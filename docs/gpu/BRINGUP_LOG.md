@@ -251,3 +251,42 @@ Entry template:
 - **Next:** the firmware boot failure is A4/A5's subject: firmware processor type (MIPS, A5.1), heap
   shift (A5.2: BXM-4-64 needed `ROGUE_FW_HEAP_MIPS_SHIFT` 24 → 25), register dump on failure (A5.3), and
   the firmware trace (A5.4).
+
+## 2026-12-18 A5 — the firmware boots once the CPU can write uncached memory   {#2026-12-18-a5-xpbmtuc}
+
+- **Goal:** find why the firmware loads and then times out (`Firmware failed to boot`, `-110`,
+  `#2026-12-18-a3-2`).
+- **Reasoning, from our own record, before any change:**
+  - The firmware processor is right. It is MIPS: the image is ELF32 `e_machine` 8. For unknown
+    hardware, 7.3.9 takes the feature set from the firmware's own header (`pvr_device.c:686`), so the
+    MIPS path is the one selected.
+  - 7.3.9's powervr maps firmware memory `pgprot_writecombine` and syncs only CPU-cached objects. On the
+    U74, with no Svpbmt, that mapping is **cached**. K2.2's research had already concluded that "mainline
+    cannot produce truly uncached memory on JH7110". A non-coherent GPU then never sees what the CPU
+    wrote, and the boot handshake never completes.
+  - domibel's working kernel names `CONFIG_ERRATA_SIFIVE_XPBMTUC`. That is Bo Gan's RFC v2 (2026-03),
+    which makes PTE bit 32 select the JH7110's uncached DRAM alias, PA + 0x4_0000_0000.
+  - The research note's "two-line `sifive_ccache.c` patch" (`7240d995571a`) was **wrong**. That commit is
+    driver-side syncs, an earlier workaround for the same problem, and is no longer on his 7.3 branch.
+    Corrected in the note and in `jh7110-gpu-hw.md`, where this becomes gap 9.
+- **Did:**
+  - `patches/linux/7.3.9/0004–0007`: Samuel Holland's `ALTERNATIVE_3` and Bo Gan's three patches, taken
+    from domibel's `jh7110_dc8200_hdmi_v7.3-rc5`.
+    - The first three are verbatim.
+    - The last is rebased onto 7.3.9, whose SiFive `MAL_9092` erratum 7.3-rc5 lacked; its `[RIO: …]` line
+      says exactly what moved.
+    - All seven apply to pristine 7.3.9 with the build's own `patch -p1 --forward`.
+  - `CONFIG_ERRATA_SIFIVE_XPBMTUC=y` added to `tools/linux/oracle.config`; the build checks it took effect.
+  - New oracle `Image` `7037658c…`, staged on `.119`, with the old one kept as `Image.prev-20261218-noxp`.
+    Matching modules were installed on the disk root.
+- **Saw:**
+  - `Using XPbmtUC bit 32` at boot. The RAM oracle and the disk root both boot as before.
+  - With the GPU dtb: `Running on unknown hardware`, `loaded firmware …`, `FW version v1.1 (build 6976702
+    OS)`, then **`[drm] Initialized powervr 1.0.0 for 18000000.gpu on minor 0`**. `/dev/dri/card0` and
+    `renderD128` exist, and the GPUA domain is on with the GPU `active`.
+  - **Control:** the same firmware, dtb, disk root and kernel version without the erratum gives
+    `-110`. The one difference is uncached memory.
+- **Evidence:** `refs/linux-oracle/fw-boot/2026-12-18-xpbmtuc-firmware-boots.txt`.
+- **Next:** A4.3's ten idle minutes, then A5.4's firmware trace, and the first GPU work on Linux (A6/A7).
+  minikern will need the same thing, its own uncached mapping of that alias (K2), before C4 boots this
+  firmware.

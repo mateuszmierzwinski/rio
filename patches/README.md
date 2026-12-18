@@ -19,6 +19,13 @@ rule 2).
 | 0001 dt-bindings: img,powervr-rogue: Add StarFive JH7110 | RIO | The `starfive,jh7110-gpu` + `img,img-bxe-4-32` compatible. For it only: six clocks (core, mem, sys, apb, core_clk, rtc), two resets (apb, doma), `dma-noncoherent`. Every other compatible keeps its limits. Adds a JH7110 example. | A2.4 |
 | 0002 riscv: dts: jh7110: Add the GPU node | RIO, based on Dominique Belhachemi's node (`f4426d014faa`) | `gpu@18000000`, PLIC 82, PD GPUA, the six clocks in the binding's order, the two resets, `dma-noncoherent` | A2.4 |
 | 0003 drm/imagination: enable JH7110's extra GPU clocks and secondary reset line | Dominique Belhachemi (`3833066ecdf4`, verbatim) | Optional `apb`/`core_clk`/`rtc` clocks and the optional `doma` reset, deasserted 1 µs after the first. Inert on every other SoC | A2.4 (gap 1 of `docs/gpu/jh7110-gpu-hw.md`) |
+| 0004 riscv: alternative: Add an ALTERNATIVE_3 macro | Samuel Holland (`038b420ffc90` on domibel/linux `jh7110_dc8200_hdmi_v7.3-rc5`, verbatim) | The three-way alternative 0007 builds on | A5 (gap 9) |
+| 0005 riscv: alternatives: support auipc+load pair | Bo Gan, XPbmtUC RFC v2 1/3 (`9e155211872c`, verbatim) | Lets a patched alternative load a variable PC-relatively | A5 (gap 9) |
+| 0006 riscv: errata: sifive: support auipc/load pair in patched alternatives | Bo Gan, RFC v2 2/3 (`728d2f2deacd`, verbatim; applies with offsets) | The SiFive errata patcher relocates such pairs | A5 (gap 9) |
+| 0007 riscv: errata: sifive: Add an "errata" to simulate Svpbmt on cores without | Bo Gan, RFC v2 3/3 (`2ac14e43fd95`), **rebased onto 7.3.9** as its `[RIO: …]` line says: the entry follows 7.3.9's `mal-9092`, `ERRATA_SIFIVE_XPBMTUC` is 3 | `CONFIG_ERRATA_SIFIVE_XPBMTUC`: on `starfive,jh7110`, PTE bit 32 selects the uncached DRAM alias (PA + 0x4_0000_0000), so `pgprot_writecombine`/`pgprot_noncached` really are uncached. Not merged upstream (RFC); domibel's working kernel carries it | A5 (gap 9) |
+
+0004–0007 are under `arch/riscv` (GPL-2.0). Like the rest, they build the oracle only: minikern does its own
+uncached mapping of the same alias (K2), from the TRM and our own reading, not from this code.
 
 **Checked 2026-12-18** with dtschema 2026.12:
 - `make dt_binding_check DT_SCHEMA_FILES=gpu/img,powervr-rogue.yaml` prints no message.

@@ -1,0 +1,27 @@
+# A4.3, 2026-12-18: ten idle minutes after the firmware booted (previous boot, same kernel/dtb/firmware). The driver's watchdog logs stalls and FW hard resets to dmesg; none appeared.
+## t0
+uptime: 38.76s
+runtime_status: active active_ms: 32739 suspended_ms: 0
+GPUA                            on                              0
+powervr dmesg lines: 4
+[    0.611081] 9p: Installing v9fs 9p2000 file system support
+[    0.848344] starfive-dwmac 16030000.ethernet: Enable RX Mitigation via HW Watchdog Timer
+[    0.952033] starfive-dwmac 16040000.ethernet: Enable RX Mitigation via HW Watchdog Timer
+[    1.086761] 9pnet: Installing 9P2000 support
+[    6.192703] powervr 18000000.gpu: [drm] Running on unknown hardware; expect issues.
+[    6.198684] powervr 18000000.gpu: [drm] loaded firmware powervr/rogue_36.50.54.182_v1.fw
+[    6.198702] powervr 18000000.gpu: [drm] FW version v1.1 (build 6976702 OS)
+[    6.237379] [drm] Initialized powervr 1.0.0 for 18000000.gpu on minor 0
+## t0 + 600 s
+uptime: 639.15s
+runtime_status: active active_ms: 633131 suspended_ms: 0
+GPUA                            on                              0
+powervr dmesg lines: 4
+[    0.611081] 9p: Installing v9fs 9p2000 file system support
+[    0.848344] starfive-dwmac 16030000.ethernet: Enable RX Mitigation via HW Watchdog Timer
+[    0.952033] starfive-dwmac 16040000.ethernet: Enable RX Mitigation via HW Watchdog Timer
+[    1.086761] 9pnet: Installing 9P2000 support
+[    6.192703] powervr 18000000.gpu: [drm] Running on unknown hardware; expect issues.
+[    6.198684] powervr 18000000.gpu: [drm] loaded firmware powervr/rogue_36.50.54.182_v1.fw
+[    6.198702] powervr 18000000.gpu: [drm] FW version v1.1 (build 6976702 OS)
+[    6.237379] [drm] Initialized powervr 1.0.0 for 18000000.gpu on minor 0

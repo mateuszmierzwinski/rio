@@ -23,7 +23,7 @@ interrupt, clocks and rates, resets, power domain, and the order in which they a
 | Power domain | `pwrc` (`0x1703_0000`) domain **`JH7110_PD_GPUA` = 2** | downstream DT; `dt-bindings/power/starfive,jh7110-pmu.h` |
 | Resets (syscrg) | `rst_apb` = `JH7110_SYSRST_GPU_APB` **21**; `rst_doma` = `JH7110_SYSRST_GPU_DOMA` **22** | downstream DT; live DT `0x15`, `0x16` |
 | DMA | **non-coherent**: the GPU sits on the system port and does not snoop the CPU caches | downstream glue uses `sifive_l2_flush64_range`; domibel's node adds `dma-noncoherent`; `docs/kernel/research/2026-12-18-dma-coherency.md` |
-| Firmware processor | **MIPS** (the firmware image is ELF32, little-endian, `e_machine` = 8), entry `0xbfc00001` | read from `rogue_36.50.54.182_v1.fw` (2026-12-18). Not yet checked against what the driver selects (A5.1) |
+| Firmware processor | **MIPS** (the firmware image is ELF32, little-endian, `e_machine` = 8), entry `0xbfc00001` | read from `rogue_36.50.54.182_v1.fw` (2026-12-18). **Confirmed on the board** the same day: 7.3.9 takes the feature set of unknown hardware from the firmware header, so it drives the MIPS path, and the firmware boots (`BRINGUP_LOG.md#2026-12-18-a5-xpbmtuc`) |
 
 ### Clocks (syscrg `0x1302_0000`)
 
@@ -83,11 +83,12 @@ hardware fact minikern's driver (track C) will meet:
 - **Rascal and dust power-up.** Before Rascal/Dust leave soft reset, they are powered through
   `RGX_CR_POWER_EVENT` (`0x0038`) for this BVNC only (commit `f781bde6ec60`, with Icenowy Zheng). Some
   bitfields there are named `GUESS_*`: reverse-engineered, not documented.
-- **Cache maintenance is required.** Without the SiFive L2 maintenance hook, "the FW handshake never
-  completes" (commit `7240d995571a`). Imagination traced fragment-job hangs to missing cache maintenance
+- **Cache maintenance is required.** Without it, "the FW handshake never completes". The cited commit
+  `7240d995571a` is explicit driver-side syncs; on 7.3 the working kernel gets there with uncached
+  memory instead (gap 9). Imagination traced fragment-job hangs to missing cache maintenance
   in `pvr_queue_signal_done_fences` and `pvr_kccb_wait_for_completion` (issue #3, 2026-09-23).
 - **The firmware heap shift is unchanged.** The firmware at `8a58f818` boots with mainline's
-  `ROGUE_FW_HEAP_MIPS_SHIFT 24`. The 24 → 25 change in issue #2 was for an older BXM-4-64 image, not
+  `ROGUE_FW_HEAP_MIPS_SHIFT 24`: **measured on our board 2026-12-18** (A5.2), unpatched 7.3.9 value. The 24 → 25 change in issue #2 was for an older BXM-4-64 image, not
   this core.
 
 ## Gaps against mainline 7.3.9 (plan A2.3)
@@ -140,6 +141,11 @@ Checked 2026-12-18 by reading the 7.3.9 source (signed tarball, `tools/linux/bui
    - If GPU_CORE is not already 594 MHz (or what the board can run), the node gets
      `assigned-clocks = <&syscrg JH7110_SYSCLK_GPU_CORE>; assigned-clock-rates = <594000000>;`, with
      `gpu_root` → PLL2 named explicitly.
+   **Measured 2026-12-18** (`/sys/kernel/debug/clk/clk_summary`, Linux 7.3.9 oracle, GPU node present):
+   `pll2_out` 1,228.8 MHz, `gpu_root` parent PLL2 at 1,228.8 MHz, `gpu_core` **409.6 MHz** (÷3),
+   `gpu_sys_clk` 307.2 MHz (from `isp_axi`), `gpu_apb` 51.2 MHz, `gpu_rtc_toggle` 2 MHz. So the core runs
+   slower than downstream's 594 MHz, the safe direction. No `assigned-clocks` is added until the firmware
+   boots; the rate is a tuning question, not a bring-up one.
 5. **The PMU's hardware-event mask.** Downstream clears it (`starfive_pmu_hw_event_turn_off_mask(0)`)
    before enabling the clocks. Mainline's PMU driver has no such call: it switches domains only
    through the software-encourage sequence.
@@ -162,3 +168,10 @@ Checked 2026-12-18 by reading the 7.3.9 source (signed tarball, `tools/linux/bui
    glue, and its purpose is undocumented.
    **Plan:** keep it out of the oracle's node unless the driver needs it, and note it in the register
    trace (A8.4) if anything ever touches it.
+9. **No uncached memory without Svpbmt** (found 2026-12-18, A5). 7.3.9's powervr maps firmware memory
+   with `pgprot_writecombine` and syncs only CPU-cached objects. On the U74 (no Svpbmt) that mapping is
+   silently **cached**, so the non-coherent GPU never sees the CPU's writes: the firmware loads but
+   never completes its boot handshake (`-110`). This is the "dma-coherency" finding of K2.2, met in
+   practice.
+   **Plan:** for the oracle, Bo Gan's XPbmtUC RFC v2 (patches 0004–0007, `CONFIG_ERRATA_SIFIVE_XPBMTUC`),
+   as domibel's working kernel carries. minikern maps the same uncached alias itself (K2, C1).

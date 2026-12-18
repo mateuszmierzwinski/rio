@@ -1,0 +1,18 @@
+# A5 / A4.2-A4.3, 2026-12-18: the firmware boots once XPbmtUC gives the CPU uncached memory (docs/gpu/BRINGUP_LOG.md#2026-12-18-a5-xpbmtuc).
+$ dmesg | grep -iE xpbmtuc|powervr|pvr
+[    0.000000] Using XPbmtUC bit 32
+[    0.000000] Kernel command line: console=ttyS0,115200 earlycon cma=128M rio.time=1797613047 root=PARTUUID=eea814c0-a23f-4143-8fc2-2004f9ee1501 rootfstype=ext4 rootwait rw powervr.init_fw_trace_mask=0x7ffe
+[    6.220414] powervr 18000000.gpu: [drm] Running on unknown hardware; expect issues.
+[    6.225278] powervr 18000000.gpu: [drm] loaded firmware powervr/rogue_36.50.54.182_v1.fw
+[    6.225292] powervr 18000000.gpu: [drm] FW version v1.1 (build 6976702 OS)
+[    6.238981] [drm] Initialized powervr 1.0.0 for 18000000.gpu on minor 0
+$ ls -la /dev/dri
+total 0
+drwxr-xr-x  3 root root        100 Dec 18 16:57 .
+drwxr-xr-x 14 root root      13120 Dec 18 16:57 ..
+drwxr-xr-x  2 root root         80 Dec 18 16:57 by-path
+crw-rw----  1 root video  226,   0 Dec 18 16:57 card0
+crw-rw----  1 root render 226, 128 Dec 18 16:57 renderD128
+$ pm_genpd_summary (GPU)
+GPUA                            on                              0
+    18000000.gpu                    active                      0           SW

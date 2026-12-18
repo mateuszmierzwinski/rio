@@ -1,0 +1,26 @@
+# A5.4, 2026-12-18: the BXE-4-32 firmware boot trace (debugfs dri/0/pvr_fw/trace_0), every group (powervr.init_fw_trace_mask=0x7ffe on the kernel command line, cold boot).
+# Linux 7.3.9 + patches 0001-0007 (XPbmtUC), Image 7037658c, GPU dtb c68690ed, firmware rogue_36.50.54.182_v1.fw 59127d3a (v1.1 build 6976702).
+$ cat /sys/module/powervr/parameters/init_fw_trace_mask
+0x007ffe
+$ cat .../pvr_fw/trace_mask
+0x00007ffe
+$ cat .../pvr_fw/trace_0
+[11616] : OSid 0 fw state transition request: from 2 to 0 (0-offline 1-ready 2-active 3-offloading). Status 1 (1-ok 0-fail)
+[11637] : OSid 0 CCB init status: 1 (1-ok 0-fail): kCCBCtl@0xc0019000 kCCB@0xc001a000 fwCCBCtl@0xc001d000 fwCCB@0xc001e000
+[11682] : Initialised Firmware with config flags 0x00000000 and extended config flags 0x00000000
+[11710] : OSid 0 fw state transition request: from 2 to 2 (0-offline 1-ready 2-active 3-offloading). Status 1 (1-ok 0-fail)
+[11723] : Initialised OS 0 with config flags 0x00000000
+[11751] : Core clock set to 409599999 Hz
+[11762] : Active PM latency set to 0ms. Core clock: 409599999 Hz
+[11781] : GPU init
+[11791] : GPIO enabled
+[11831] : Host Sync Partition marker: 1
+[33565886] : Bg Task OSid = 0
+[33565938] : Bg Task complete DM Bitfield: 1
+[33565949] : Kick MTS Irq task DM=0
+[33565964] : Irq Task (EVENT_STATUS=0x00000000)
+[33566022] : Check Pow state: Int: 0x1, Ext: 0x1, Pow flags: 0x0, Fence Counters: Check: 0 - Update: 0
+[33566036] : Idle timer start. Pow state int: 0x1, ext: 0x1, flags: 0x0
+[33566049] : GPU idle (might be powered down). Pow state int: 0x1, ext: 0x1, flags: 0x0
+[33566069] : Irq Task complete.
+$ cat .../pvr_fw/trace_1
