@@ -1,0 +1,12 @@
+# B1.3, 2026-12-18: //tests/userland/hello:hello_c, --platforms=//platforms:riscv64_linux_musl (GCC 15.1, musl 1.2.6, static), run on minikern over SSH.
+$ uname -sr; cat /proc/version
+minikern 1.1
+minikern version 1.1 (riscv64, rv64gc) #1 SMP
+$ file:  177 E L F 002 001 001 \0 \0 \0 \0 \0 \0 \0 \0 \0
+$ /tmp/hello_c; echo exit=$?
+hello from musl C (pid 117)
+exit=0
+$ /tmp/hello_c > f; cat f
+exit=0
+hello from musl C (pid 118)
+# hello_c sha256 fa2ddbe16e6459c457e119654e78a7286245a3ab1725e4ef1357ae414445f7f7; Go gate after: 39/39 (power-cycled)

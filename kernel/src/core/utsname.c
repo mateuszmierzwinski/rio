@@ -6,6 +6,17 @@
 #include "core/errno.h"
 
 static char host[UTS_NAME_MAX + 1u] = "quokka";
+static const char *release = "0.0.0";
+
+const char *utsname_release(void) {
+    return release;
+}
+
+void utsname_set_release(const char *r) {
+    if (r != NULL) {
+        release = r;
+    }
+}
 
 const char *utsname_host(void) {
     return host;

@@ -24,7 +24,18 @@ static void test_bad_names_are_refused_and_change_nothing(void) {
     KTEST_CHECK(utsname_set_host(long_name, UTS_NAME_MAX) == KERR_OK && strlen(utsname_host()) == UTS_NAME_MAX);
 }
 
+/* The release is the boot's one version: unstamped until the root sets it,
+ * and a NULL never erases it. */
+static void test_the_release_is_set_once_by_the_root(void) {
+    KTEST_CHECK(strcmp(utsname_release(), "0.0.0") == 0);
+    utsname_set_release("1.1");
+    KTEST_CHECK(strcmp(utsname_release(), "1.1") == 0);
+    utsname_set_release(NULL);
+    KTEST_CHECK(strcmp(utsname_release(), "1.1") == 0);
+}
+
 int main(void) {
+    KTEST_RUN(test_the_release_is_set_once_by_the_root);
     KTEST_RUN(test_the_name_starts_as_quokka_and_changes);
     KTEST_RUN(test_bad_names_are_refused_and_change_nothing);
     return ktest_failures();

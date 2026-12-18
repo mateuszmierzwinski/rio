@@ -95,6 +95,7 @@
 #include "kernel/xfsboot.h"
 #include "kernel/xfsmount.h"
 #include "core/ports.h"
+#include "core/utsname.h"
 
 #include <stdbool.h>
 
@@ -108,6 +109,7 @@ static const char *boot_cmdline = "";
  * wire. The hart id is in the banner because it is the one fact that
  * differs between machines that otherwise look identical. */
 static void banner(uint64_t hart) {
+    utsname_set_release(MINIKERN_VERSION); /* uname(2) and /proc/version say the same */
     kprintf("\nminikern %s (RISC-V 64, rv64gc), hart %llu\n", MINIKERN_VERSION,
             (unsigned long long)hart);
 }

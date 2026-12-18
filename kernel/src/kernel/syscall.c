@@ -1812,7 +1812,8 @@ static int64_t sys_fstat(struct trapframe *tf) {
  * here would be lying to anything that looked, and the Linux *ABI* is what
  * is shared, not the kernel. */
 static int64_t sys_uname(struct trapframe *tf) {
-    const char *const fields[6] = {"minikern", utsname_host(), "1.0", "QuokkaOS", "riscv64", ""};
+    const char *const fields[6] = {"minikern", utsname_host(), utsname_release(), "QuokkaOS",
+                                     "riscv64", ""};
     uint8_t out[6u * 65u] = {0};
     for (uint32_t f = 0; f < 6u; f++) {
         for (uint32_t i = 0; i < 64u && fields[f][i] != '\0'; i++) {

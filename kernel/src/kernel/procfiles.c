@@ -9,6 +9,7 @@
 #include "arch/riscv/trap.h"
 #include "core/caps.h"
 #include "core/loadavg.h"
+#include "core/utsname.h"
 #include "core/vfs.h"
 #include "core/vma.h"
 #include "kernel/disk.h"
@@ -251,7 +252,7 @@ static uint32_t mounts_file(char *out, uint32_t room) {
 
 static uint32_t version_file(char *out, uint32_t room) {
     struct text t = {out, room, 0};
-    put(&t, "minikern version 1.0 (riscv64, rv64gc) #1 SMP\n");
+    put(&t, "minikern version %s (riscv64, rv64gc) #1 SMP\n", utsname_release());
     return t.at;
 }
 
