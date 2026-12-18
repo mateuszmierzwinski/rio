@@ -23,12 +23,13 @@ cc_library(
 
 [cc_binary(
     name = t,
-    srcs = [t + ".c"],
+    srcs = [t + ".c"] + shaders,
     copts = LADDER_COPTS,
     visibility = ["//tests/gpu:__subpackages__"],
     deps = [":ladder"],
-) for t in [
-    "t1_instance",
-    "t2_buffer",
-    "t3_transfer",
+) for t, shaders in [
+    ("t1_instance", []),
+    ("t2_buffer", []),
+    ("t3_transfer", []),
+    ("t4_compute", ["//tests/gpu/shaders:double_comp"]),
 ]]

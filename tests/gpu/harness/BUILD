@@ -18,6 +18,7 @@ cc_library(
     srcs = [
         "output.c",
         "result.c",
+        "vk_compute.c",
         "vk_context.c",
         "vk_memory.c",
         "vk_result.c",

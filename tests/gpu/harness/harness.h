@@ -70,7 +70,23 @@ extern "C" {
 	X(vkWaitForFences)                                                     \
 	X(vkCmdFillBuffer)                                                     \
 	X(vkCmdCopyBuffer)                                                     \
-	X(vkCmdPipelineBarrier)
+	X(vkCmdPipelineBarrier)                                                \
+	X(vkCreateShaderModule)                                                \
+	X(vkDestroyShaderModule)                                               \
+	X(vkCreateDescriptorSetLayout)                                         \
+	X(vkDestroyDescriptorSetLayout)                                        \
+	X(vkCreatePipelineLayout)                                              \
+	X(vkDestroyPipelineLayout)                                             \
+	X(vkCreateComputePipelines)                                            \
+	X(vkDestroyPipeline)                                                   \
+	X(vkCreateDescriptorPool)                                              \
+	X(vkDestroyDescriptorPool)                                             \
+	X(vkAllocateDescriptorSets)                                            \
+	X(vkUpdateDescriptorSets)                                              \
+	X(vkCmdBindPipeline)                                                   \
+	X(vkCmdBindDescriptorSets)                                             \
+	X(vkCmdPushConstants)                                                  \
+	X(vkCmdDispatch)
 
 #define GH_FN_MEMBER(name) PFN_##name name;
 
@@ -168,6 +184,36 @@ typedef void (*gh_record_fn)(struct gh_vk *ctx, VkCommandBuffer cmd,
 // the device may still be reading them, and freeing them would be undefined.
 VkResult gh_submit_once(struct gh_vk *ctx, gh_record_fn record, void *user,
 			uint32_t timeout_ms);
+
+// GH_MAX_STORAGE_BUFFERS bounds the storage buffers of one compute pipeline.
+#define GH_MAX_STORAGE_BUFFERS 4u
+
+// gh_compute is a compute pipeline with its layout and one descriptor set of
+// storage buffers at bindings 0..n-1 of set 0.
+struct gh_compute {
+	VkShaderModule module;
+	VkDescriptorSetLayout set_layout;
+	VkPipelineLayout layout;
+	VkPipeline pipeline;
+	VkDescriptorPool pool;
+	VkDescriptorSet set;
+	uint32_t push_size;
+};
+
+// gh_compute_create builds a compute pipeline from SPIR-V (entry "main") whose
+// set 0 holds n_buffers storage buffers, bound to buffers[0..n-1], and whose
+// push-constant block is push_size bytes (0 = none).
+VkResult gh_compute_create(struct gh_vk *ctx, const uint32_t *spv, size_t spv_size,
+			   uint32_t push_size, const struct gh_buffer *const *buffers,
+			   uint32_t n_buffers, struct gh_compute *out);
+
+// gh_compute_destroy frees what gh_compute_create made; safe on a zeroed one.
+void gh_compute_destroy(struct gh_vk *ctx, struct gh_compute *c);
+
+// gh_compute_record binds c, pushes push (c->push_size bytes) and dispatches
+// groups_x x groups_y x 1 workgroups.
+void gh_compute_record(struct gh_vk *ctx, VkCommandBuffer cmd, const struct gh_compute *c,
+		       const void *push, uint32_t groups_x, uint32_t groups_y);
 
 // ── Output and measurement (no Vulkan) ──────────────────────────────────
 
