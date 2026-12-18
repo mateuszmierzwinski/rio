@@ -53,7 +53,7 @@ A7.11,sub,A7,Run the ladder on Linux and record golden results,T1 to T5 pass; T6
 A8,task,A,Golden traces (refs/linux-oracle/<test>/),,,,,,,,,
 A8.1,sub,A8,strace -f -v -X raw capture per test,Full ioctl arguments captured for T1 to T5,A7.11,claude,S,done,2026-12-18,2026-12-18,refs/linux-oracle/strace/README.txt,"2026-12-18: strace 6.13 -f -v -X raw per test T1-T5 on the oracle (0001-0008, Mesa 26.3.2), all exit 0; ioctl arguments captured as their bytes (size from the request number), 216-2199 ioctls per test; pointers inside not followed (A8.2/A8.5); SSH address env scrubbed"
 A8.2,sub,A8,"File-access list per test (paths opened in /sys, /proc, /dev)",Sorted unique list per test,A8.1,claude,S,todo,,,,
-A8.3,sub,A8,ftrace function trace of pvr_* per test,Trace files stored,A7.11,claude,S,todo,,,,
+A8.3,sub,A8,ftrace function trace of pvr_* per test,Trace files stored,A7.11,claude,S,done,2026-12-18,2026-12-18,refs/linux-oracle/ftrace/README.txt,"2026-12-18: function tracer over all 298 powervr functions (:mod:powervr), one test per trace T1-T5, no lost events (entries-in-buffer = entries-written), 121-162 distinct pvr_ functions per test"
 A8.4,sub,A8,Register access trace from probe through T5 (temporary hook in pvr register accessors),Read/write log with offsets and values stored,A7.11,claude,M,todo,,,,
 A8.5,sub,A8,Firmware trace and KCCB/FWCCB command dumps per test,Dumps stored and decodable,A7.11 A5.4,claude,M,todo,,,,
 A8.6,sub,A8,"Manifest per capture (kernel, Mesa, firmware hashes, test version)",manifest.json beside every capture,A8.1 A8.2 A8.3 A8.4 A8.5,claude,S,todo,,,,
