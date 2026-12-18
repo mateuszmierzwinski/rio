@@ -1,0 +1,13 @@
+MESA: warning: ../src/imagination/vulkan/winsys/powervr/pvr_drm.c:344: FINISHME: Core count fetching is unimplemented. Setting 1 for now.
+WARNING: powervr is not a conformant Vulkan implementation, testing use only.
+WARNING: powervr is not a conformant Vulkan implementation, testing use only.
+WARNING: powervr is not a conformant Vulkan implementation, testing use only.
+WARNING: powervr is not a conformant Vulkan implementation, testing use only.
+WARNING: powervr is not a conformant Vulkan implementation, testing use only.
+WARNING: powervr is not a conformant Vulkan implementation, testing use only.
+WARNING: powervr is not a conformant Vulkan implementation, testing use only.
+WARNING: powervr is not a conformant Vulkan implementation, testing use only.
+WARNING: powervr is not a conformant Vulkan implementation, testing use only.
+WARNING: powervr is not a conformant Vulkan implementation, testing use only.
+WARNING: powervr is not a conformant Vulkan implementation, testing use only.
+{"test":"T1","pass":true,"skipped":false,"checksum":"0000000036054182","ms":1428.135,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
