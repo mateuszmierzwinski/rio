@@ -1,11 +1,11 @@
 id,kind,parent,title,done_when,depends_on,owner,size,status,started,finished,evidence,notes
 P,track,,Plan tooling and process,,,,,,,,,
 P1,task,P,Plan tracking and logs,,,,,,,,,
-P1.1,sub,P1,"Add tools/planview (Go, stdlib only) and docs/plan/devplan.csv to the repo",go build ./tools/planview passes; planview -check docs/plan/devplan.csv exits 0,,claude,S,todo,,,,
-P1.2,sub,P1,Add a Bazel target for planview if Go tools in this repo build with Bazel,"bazel build //tools/planview works, or the plain go build path is documented in the README",P1.1,claude,S,todo,,,,
-P1.3,sub,P1,Run planview as a service on the workstation and expose the port,Dashboard reachable from Matt's browser; PLANVIEW_TOKEN set if reachable beyond localhost,P1.1,matt,S,todo,,,,
-P1.4,sub,P1,Add plan workflow rules to CLAUDE.md (see GPU_BRINGUP_TASKS.md 'Plan tracking'),CLAUDE.md has the CSV update rules and the planview -check step before every commit,P1.1,claude,S,todo,,,,
-P1.5,sub,P1,Create docs/gpu/BRINGUP_LOG.md and docs/gpu/versions.md,"Both files exist; versions.md has sections for kernel, Mesa, firmware, toolchain with version + hash",,claude,S,todo,,,,
+P1.1,sub,P1,"Add tools/planview (Go, stdlib only) and docs/plan/devplan.csv to the repo",go build ./tools/planview passes; planview -check docs/plan/devplan.csv exits 0,,claude,S,done,2026-12-17,2026-12-18,e136c2c,"2026-12-18: go build ./tools/planview with the pinned SDK (tools/go/go, Go 1.27.5) passes; planview -check: 0 errors, 0 warnings"
+P1.2,sub,P1,Add a Bazel target for planview if Go tools in this repo build with Bazel,"bazel build //tools/planview works, or the plain go build path is documented in the README",P1.1,claude,S,done,2026-12-17,2026-12-18,e136c2c,2026-12-18: //tools/planview:planview builds; //tools/planview:devplan_check_test runs planview -check in bazel test
+P1.3,sub,P1,Run planview as a service on the workstation and expose the port,Dashboard reachable from Matt's browser; PLANVIEW_TOKEN set if reachable beyond localhost,P1.1,matt,S,todo,,,,"2026-12-18: (claude) running on the laptop as systemd user unit planview, http://127.0.0.1:8088, loopback so no token; for another machine set -listen 0.0.0.0:8088 and PLANVIEW_TOKEN (ORG.md). Matt to confirm and mark done"
+P1.4,sub,P1,Add plan workflow rules to CLAUDE.md (see GPU_BRINGUP_TASKS.md 'Plan tracking'),CLAUDE.md has the CSV update rules and the planview -check step before every commit,P1.1,claude,S,done,2026-12-17,2026-12-18,CLAUDE.md#plan-tracking--the-development-loop,2026-12-18: rules plus planview -check before every commit (also enforced by bazel test)
+P1.5,sub,P1,Create docs/gpu/BRINGUP_LOG.md and docs/gpu/versions.md,"Both files exist; versions.md has sections for kernel, Mesa, firmware, toolchain with version + hash",,claude,S,done,2026-12-18,2026-12-18,docs/gpu/versions.md,"2026-12-18: BRINGUP_LOG.md and versions.md created; versions.md has kernel, Mesa, libdrm/loader/tools, firmware and toolchain sections with version and hash columns (values filled by A1.1, A4.1, A6.1, B1.1)"
 A,track,,Linux oracle,,,,,,,,,
 A1,task,A,Linux kernel on VF2,,,,,,,,,
 A1.1,sub,A1,Pick the latest stable mainline kernel with drm/imagination and JH7110 support,Version recorded in versions.md with the reason for the choice,P1.5,claude,S,todo,,,,
