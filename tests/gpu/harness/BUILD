@@ -20,6 +20,8 @@ cc_library(
         "result.c",
         "vk_compute.c",
         "vk_context.c",
+        "vk_graphics.c",
+        "vk_image.c",
         "vk_memory.c",
         "vk_result.c",
     ],

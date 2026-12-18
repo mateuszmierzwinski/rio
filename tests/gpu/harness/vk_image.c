@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: MIT
+//
+// Images, render targets and readback for the GPU test ladder (harness.h).
+#include <string.h>
+
+#include "harness.h"
+
+// image_memory_type prefers device-local memory the image allows, else any.
+static int image_memory_type(const struct gh_vk *ctx, uint32_t type_bits)
+{
+	int i = gh_find_memory_type(&ctx->memory, type_bits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+
+	return i >= 0 ? i : gh_find_memory_type(&ctx->memory, type_bits, 0);
+}
+
+// bind_image_memory allocates and binds the image's memory.
+static VkResult bind_image_memory(struct gh_vk *ctx, struct gh_image *img)
+{
+	VkMemoryRequirements req;
+	VkMemoryAllocateInfo info = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+	VkResult r;
+	int type;
+
+	ctx->fn.vkGetImageMemoryRequirements(ctx->device, img->image, &req);
+	type = image_memory_type(ctx, req.memoryTypeBits);
+	if (type < 0)
+		return VK_ERROR_FEATURE_NOT_PRESENT;
+	info.allocationSize = req.size;
+	info.memoryTypeIndex = (uint32_t)type;
+	r = ctx->fn.vkAllocateMemory(ctx->device, &info, NULL, &img->memory);
+	return r == VK_SUCCESS ? ctx->fn.vkBindImageMemory(ctx->device, img->image, img->memory, 0) : r;
+}
+
+// make_view makes a 2D colour view of the whole image.
+static VkResult make_view(struct gh_vk *ctx, struct gh_image *img)
+{
+	VkImageViewCreateInfo info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+		.image = img->image,
+		.viewType = VK_IMAGE_VIEW_TYPE_2D,
+		.format = img->format,
+		.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .levelCount = 1, .layerCount = 1},
+	};
+
+	return ctx->fn.vkCreateImageView(ctx->device, &info, NULL, &img->view);
+}
+
+VkResult gh_image_create(struct gh_vk *ctx, uint32_t width, uint32_t height, VkFormat format,
+			 VkImageUsageFlags usage, struct gh_image *out)
+{
+	VkImageCreateInfo info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+		.imageType = VK_IMAGE_TYPE_2D,
+		.format = format,
+		.extent = {width, height, 1},
+		.mipLevels = 1,
+		.arrayLayers = 1,
+		.samples = VK_SAMPLE_COUNT_1_BIT,
+		.tiling = VK_IMAGE_TILING_OPTIMAL,
+		.usage = usage,
+		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+	};
+	VkResult r;
+
+	memset(out, 0, sizeof *out);
+	*out = (struct gh_image){.width = width, .height = height, .format = format};
+	r = ctx->fn.vkCreateImage(ctx->device, &info, NULL, &out->image);
+	if (r == VK_SUCCESS)
+		r = bind_image_memory(ctx, out);
+	if (r == VK_SUCCESS)
+		r = make_view(ctx, out);
+	if (r != VK_SUCCESS)
+		gh_image_destroy(ctx, out);
+	return r;
+}
+
+void gh_image_destroy(struct gh_vk *ctx, struct gh_image *img)
+{
+	if (img->view)
+		ctx->fn.vkDestroyImageView(ctx->device, img->view, NULL);
+	if (img->image)
+		ctx->fn.vkDestroyImage(ctx->device, img->image, NULL);
+	if (img->memory)
+		ctx->fn.vkFreeMemory(ctx->device, img->memory, NULL);
+	memset(img, 0, sizeof *img);
+}
+
+// make_pass is one colour attachment: cleared, stored, then left ready to be
+// copied out; the external dependency orders the store before that copy.
+static VkResult make_pass(struct gh_vk *ctx, VkFormat format, VkRenderPass *pass)
+{
+	VkAttachmentDescription colour = {
+		.format = format, .samples = VK_SAMPLE_COUNT_1_BIT,
+		.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+		.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED, .finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+	};
+	VkAttachmentReference ref = {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+	VkSubpassDescription sub = {.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+				    .colorAttachmentCount = 1, .pColorAttachments = &ref};
+	VkSubpassDependency after = {
+		.srcSubpass = 0, .dstSubpass = VK_SUBPASS_EXTERNAL,
+		.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+		.dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT,
+		.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+		.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+	};
+	VkRenderPassCreateInfo info = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+				       .attachmentCount = 1, .pAttachments = &colour, .subpassCount = 1,
+				       .pSubpasses = &sub, .dependencyCount = 1, .pDependencies = &after};
+
+	return ctx->fn.vkCreateRenderPass(ctx->device, &info, NULL, pass);
+}
+
+VkResult gh_target_create(struct gh_vk *ctx, const struct gh_image *img, struct gh_target *out)
+{
+	VkFramebufferCreateInfo fb = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+				      .attachmentCount = 1, .pAttachments = &img->view,
+				      .width = img->width, .height = img->height, .layers = 1};
+	VkResult r;
+
+	memset(out, 0, sizeof *out);
+	out->width = img->width;
+	out->height = img->height;
+	r = make_pass(ctx, img->format, &out->pass);
+	fb.renderPass = out->pass;
+	if (r == VK_SUCCESS)
+		r = ctx->fn.vkCreateFramebuffer(ctx->device, &fb, NULL, &out->framebuffer);
+	if (r != VK_SUCCESS)
+		gh_target_destroy(ctx, out);
+	return r;
+}
+
+void gh_target_destroy(struct gh_vk *ctx, struct gh_target *t)
+{
+	if (t->framebuffer)
+		ctx->fn.vkDestroyFramebuffer(ctx->device, t->framebuffer, NULL);
+	if (t->pass)
+		ctx->fn.vkDestroyRenderPass(ctx->device, t->pass, NULL);
+	memset(t, 0, sizeof *t);
+}
+
+void gh_record_readback(struct gh_vk *ctx, VkCommandBuffer cmd, const struct gh_image *img,
+			const struct gh_buffer *buf)
+{
+	VkBufferImageCopy region = {
+		.imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .layerCount = 1},
+		.imageExtent = {img->width, img->height, 1},
+	};
+	VkMemoryBarrier done = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+				.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+				.dstAccessMask = VK_ACCESS_HOST_READ_BIT};
+
+	ctx->fn.vkCmdCopyImageToBuffer(cmd, img->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf->buffer,
+				       1, &region);
+	ctx->fn.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+				     0, 1, &done, 0, NULL, 0, NULL);
+}

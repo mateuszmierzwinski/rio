@@ -32,4 +32,5 @@ cc_library(
     ("t2_buffer", []),
     ("t3_transfer", []),
     ("t4_compute", ["//tests/gpu/shaders:double_comp"]),
+    ("t5_triangle", ["//tests/gpu/shaders:triangle_vert", "//tests/gpu/shaders:triangle_frag"]),
 ]]

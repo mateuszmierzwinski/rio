@@ -18,3 +18,15 @@ cc_test(
         ":double_comp",
     ],
 )
+
+spirv_header(
+    name = "triangle_vert",
+    src = "triangle.vert",
+    stage = "vert",
+)
+
+spirv_header(
+    name = "triangle_frag",
+    src = "triangle.frag",
+    stage = "frag",
+)

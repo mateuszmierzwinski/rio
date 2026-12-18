@@ -86,7 +86,21 @@ extern "C" {
 	X(vkCmdBindPipeline)                                                   \
 	X(vkCmdBindDescriptorSets)                                             \
 	X(vkCmdPushConstants)                                                  \
-	X(vkCmdDispatch)
+	X(vkCmdDispatch)                                                       \
+	X(vkCreateImageView)                                                   \
+	X(vkDestroyImageView)                                                  \
+	X(vkCreateRenderPass)                                                  \
+	X(vkDestroyRenderPass)                                                 \
+	X(vkCreateFramebuffer)                                                 \
+	X(vkDestroyFramebuffer)                                                \
+	X(vkCreateGraphicsPipelines)                                           \
+	X(vkCreateSampler)                                                     \
+	X(vkDestroySampler)                                                    \
+	X(vkCmdBeginRenderPass)                                                \
+	X(vkCmdEndRenderPass)                                                  \
+	X(vkCmdDraw)                                                           \
+	X(vkCmdCopyImageToBuffer)                                              \
+	X(vkCmdCopyBufferToImage)
 
 #define GH_FN_MEMBER(name) PFN_##name name;
 
@@ -214,6 +228,70 @@ void gh_compute_destroy(struct gh_vk *ctx, struct gh_compute *c);
 // groups_x x groups_y x 1 workgroups.
 void gh_compute_record(struct gh_vk *ctx, VkCommandBuffer cmd, const struct gh_compute *c,
 		       const void *push, uint32_t groups_x, uint32_t groups_y);
+
+// gh_image is a device-local 2D image with one mip level and a view.
+struct gh_image {
+	VkImage image;
+	VkDeviceMemory memory;
+	VkImageView view;
+	uint32_t width, height;
+	VkFormat format;
+};
+
+// gh_image_create makes a width x height image of format with usage, in
+// device-local memory (any memory type the image allows when there is none),
+// and a colour view of it. Layout starts UNDEFINED.
+VkResult gh_image_create(struct gh_vk *ctx, uint32_t width, uint32_t height, VkFormat format,
+			 VkImageUsageFlags usage, struct gh_image *out);
+
+// gh_image_destroy frees the image; safe on a zeroed one.
+void gh_image_destroy(struct gh_vk *ctx, struct gh_image *img);
+
+// gh_target is a render pass with one colour attachment (cleared, stored,
+// left in TRANSFER_SRC_OPTIMAL for readback) and its framebuffer on an image.
+struct gh_target {
+	VkRenderPass pass;
+	VkFramebuffer framebuffer;
+	uint32_t width, height;
+};
+
+// gh_target_create makes the render pass and framebuffer for img.
+VkResult gh_target_create(struct gh_vk *ctx, const struct gh_image *img, struct gh_target *out);
+
+// gh_target_destroy frees the target; safe on a zeroed one.
+void gh_target_destroy(struct gh_vk *ctx, struct gh_target *t);
+
+// gh_graphics is a graphics pipeline for a gh_target: a vertex and a fragment
+// shader, triangles from gl_VertexIndex (no vertex input), a fixed viewport
+// covering the target, optional alpha blending, and an optional descriptor
+// set layout (set 0) for what the fragment shader samples.
+struct gh_graphics {
+	VkShaderModule vert, frag;
+	VkPipelineLayout layout;
+	VkPipeline pipeline;
+};
+
+// gh_graphics_spec says what gh_graphics_create builds.
+struct gh_graphics_spec {
+	const uint32_t *vert_spv;
+	size_t vert_size;
+	const uint32_t *frag_spv;
+	size_t frag_size;
+	int blend;                       // 1: src-alpha over one-minus-src-alpha
+	VkDescriptorSetLayout set_layout; // VK_NULL_HANDLE: none
+};
+
+// gh_graphics_create builds the pipeline for target t.
+VkResult gh_graphics_create(struct gh_vk *ctx, const struct gh_target *t,
+			    const struct gh_graphics_spec *spec, struct gh_graphics *out);
+
+// gh_graphics_destroy frees the pipeline; safe on a zeroed one.
+void gh_graphics_destroy(struct gh_vk *ctx, struct gh_graphics *g);
+
+// gh_record_readback copies img (in TRANSFER_SRC_OPTIMAL) into buf, tightly
+// packed, and makes the copy visible to the host.
+void gh_record_readback(struct gh_vk *ctx, VkCommandBuffer cmd, const struct gh_image *img,
+			const struct gh_buffer *buf);
 
 // ── Output and measurement (no Vulkan) ──────────────────────────────────
 
