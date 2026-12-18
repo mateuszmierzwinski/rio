@@ -14,8 +14,8 @@ cc_test(
     name = "spirv_test",
     size = "small",
     srcs = [
-        "spirv_test.c",
         ":double_comp",
+        "spirv_test.c",
     ],
 )
 
