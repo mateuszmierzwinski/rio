@@ -18,6 +18,29 @@ exports_files(["src/arch/riscv/link.ld"])
 # includes nothing from arch/ or board/ — which is why the host tests below
 # run on day one of the port rather than at the end of it.
 
+# KDL's command registry, parser and dispatcher (plan K3.4): pure, host-tested.
+cc_library(
+    name = "kdl_cmd",
+    srcs = ["src/core/kdl_cmd.c"],
+    hdrs = ["src/core/kdl_cmd.h"],
+    strip_include_prefix = "src",
+    deps = [
+        ":core_boot",
+        ":kdl_io",
+    ],
+)
+
+cc_test(
+    name = "kdl_cmd_test",
+    size = "small",
+    srcs = ["test/kdl_cmd_test.c"],
+    deps = [
+        ":kdl_cmd",
+        ":kdl_io",
+        ":ktest",
+    ],
+)
+
 # KDL's polled console (plan K3.1): pure, host-tested against a fake 16550.
 cc_library(
     name = "kdl_io",
