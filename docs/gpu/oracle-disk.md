@@ -17,6 +17,10 @@ restored, and `p3` takes the rest. minikern finds its root by the filesystem **l
 | `tools/linux/build_linux.sh` | the oracle kernel, with NVMe/PCIe, network, XFS and ext4 built in |
 | `tools/linux/build_initramfs.sh` | a RAM-only Alpine userland: DHCP, then `apk add` of the disk tools, then sshd with this laptop's key and its own pinned host key (`.cache/linux-oracle/known_hosts`) |
 | `tools/linux/boot_linux.py` | power cycle, U-Boot `wget` of `Image` + `.dtb` + initramfs, `booti`; waits for `rio-oracle: ready` |
+| `tools/linux/rootfs-debian.sh` | run **on the board** in the RAM oracle: Debian trixie riscv64 onto `LABEL=LINUX` only (debootstrap, signature-checked), networkd on any link, sshd, serial getty, the ready unit, powervr's option and the module guards |
+| `tools/linux/install_payload.sh` | from this laptop: the oracle's modules and the PowerVR firmware (sha256-checked) into that root, then `depmod` |
+| `tools/linux/boot_linux.py --root <PARTUUID>` | the same boot without an initramfs: `root=PARTUUID=… rootwait`, ready when the disk's `rio-oracle-ready` unit prints |
+| `tools/linux/boot_board.sh minikern\|linux\|linux-ram` | **one command, either kernel** (A1.4); minikern is proven by the Go gate, Linux by its ready line and SSH |
 
 A plain power cycle afterwards boots minikern again: U-Boot's saved `bootcmd` is never changed.
 
@@ -69,3 +73,17 @@ A plain power cycle afterwards boots minikern again: U-Boot's saved `bootcmd` is
 The run is logged in `docs/gpu/BRINGUP_LOG.md` (anchor `2026-12-18-a1-3-nvme`). The old and new
 `sfdisk` dumps, `xfs_info` outputs and manifests are kept in `prebuilt/backups/` (local only) and
 summarised there.
+
+## The Debian root on `p3` (A1.3)
+
+Built 2026-12-18 by the scripts above: 250 packages, 1.0 GB. The disk's SSH host key was read from the
+partition over the pinned RAM oracle and is pinned in `.cache/linux-oracle/known_hosts_disk`, never
+accepted on first use. Its PARTUUID is `eea814c0-a23f-4143-8fc2-2004f9ee1501`.
+
+Two modules are refused (`/etc/modprobe.d/rio-oracle-guards.conf`): `jh7110_trng`, whose probe stops
+CPU 0 in about half the boots under 7.3.9, and `spi_cadence_quadspi`, so Linux never owns the flash that
+holds SPL and U-Boot. The record is `docs/gpu/BRINGUP_LOG.md#2026-12-18-a1-3-trng`.
+
+To rebuild from nothing: boot the RAM oracle, empty `/mnt/linux` (the script refuses anything not
+labelled LINUX), `ssh root@board 'cat > /tmp/r.sh && sh /tmp/r.sh' < tools/linux/rootfs-debian.sh`, then
+`tools/linux/install_payload.sh`, and re-pin the disk's new host key the same way.

@@ -146,3 +146,80 @@ Entry template:
   - this entry.
 - **Next:** the Debian riscv64 glibc rootfs on `p3` (A1.3 proper), then A1.4: one host command boots
   either kernel.
+
+## 2026-12-18 A1.3 — the Debian rootfs on LINUX, and a TRNG probe that stops a CPU   {#2026-12-18-a1-3-trng}
+
+- **Goal:** a glibc Linux root for the oracle, built by a script, on `p3` (`LABEL=LINUX`), with minikern's
+  ROOT never touched; then a disk boot that comes up every time.
+- **Setup:**
+  - The Linux 7.3.9 oracle (`Image` `1381c006…`, unchanged by the GPU patches: powervr is a module).
+  - The RAM oracle as the builder.
+  - `tools/linux/rootfs-debian.sh`, run on the board: debootstrap trixie riscv64 natively, the Release
+    signature checked against debian-archive-keyring. It refuses any device not labelled LINUX.
+  - `tools/linux/install_payload.sh` copies in the 7.3.9 modules and the PowerVR firmware, re-checked
+    against its pinned sha256 (`59127d3a…`).
+- **Did and saw:**
+  1. **Two fixes before the rootfs built.**
+     - BusyBox's wget has no timeout, and one stalled mirror connection hung debootstrap until it gave up on
+       a package. The script now uses GNU wget, with a 30 s read timeout and retries.
+     - debootstrap does not resolve `A | B` dependencies, so `systemd-resolved` (needing
+       `default-dbus-system-bus | dbus-system-bus`) stayed unconfigured. `dbus` is now named.
+     - Both runs were restarted from an empty partition, so the script is proven from scratch.
+     - Result: 250 packages, 1.0 GB, `dpkg --audit` clean.
+  2. **The script never unmounted** its bind mounts of `/proc`, `/sys` and `/dev`. A later `rm -rf` of the
+     target would have reached the RAM system's live `/dev`. An exit trap now detaches them; verified 0 left.
+  3. **The disk root boots.** ext4 is mounted read-write at 2.4 s, systemd 257 starts, and the
+     `rio-oracle-ready` unit prints `rio-oracle: ready 7.3.9`.
+     - The disk's own SSH host key was read from the partition over the pinned RAM oracle, never by trust on
+       first use: `SHA256:BtV0HEZgzlpvdL74dsPcOu4oPqj7vIFKwBGK7ooMCWI`, in
+       `.cache/linux-oracle/known_hosts_disk`.
+  4. **No network at first.** udev renames the GMACs to `end0`/`end1`, and the `.network` matched only
+     `eth*`. It now matches `end*` as well, and identifies to DHCP by MAC, so the board keeps `.20`.
+  5. **The hang.** 3 of 7 disk boots stopped at about 6–15 s, during module autoload:
+     - `rcu_sched detected stalls`, with CPU 0 answering no IPI.
+     - The last driver line differed between boots (QSPI `spl` partition, PL022), so the first guess was the
+       QSPI NOR. That module was refused, and the next boot still hung.
+     - `initcall_debug ignore_loglevel` named the culprit. On CPU 0, `starfive_trng_driver_init
+       [jh7110_trng]` is called at 15.609 s and is the one init call that never returns; every call around it
+       returns.
+  6. **The guard.** `/etc/modprobe.d/rio-oracle-guards.conf` refuses `jh7110_trng` (`blacklist` and
+     `install /bin/false`). The kernel seeds from jitter entropy without it.
+     - The QSPI refusal is kept for its own reason: that flash holds SPL and U-Boot, and the oracle has no
+       business with it.
+     - Afterwards: **6 of 6 disk boots clean**, each checked over pinned SSH, with `jh7110_trng` and
+       `spi_cadence_quadspi` not loaded. At the earlier 3-in-7 rate, six clean boots in a row would happen by
+       chance about 3 % of the time.
+     - SPL and U-Boot still boot from the flash after the hangs.
+  7. **"degraded".** `systemd-networkd-wait-online` waited for both GMACs, while only one has a cable, and
+     failed after 2 minutes on every boot. It now waits for any link (`--any --timeout=60`); after that,
+     `systemctl is-system-running` reads `running`.
+- **Evidence:**
+  - `refs/linux-oracle/boot/2026-12-18-trng-hang-initcall-debug.txt`: the hang, with initcall_debug.
+  - `tools/linux/rootfs-debian.sh`, `tools/linux/install_payload.sh`, `tools/linux/boot_linux.py --root`.
+  - This entry.
+- **Not pursued:** why the JH7110 TRNG probe stops a hart under 7.3.9. Off-plan: the oracle does not need
+  it, and debugging it is debugging Linux, not the GPU (§1, one unknown at a time). Recorded here for
+  anyone who does.
+- **Next:** A1.4, one host command (`tools/linux/boot_board.sh`) and three alternating cycles. The GPU dtb
+  is staged beside the plain one as `…-v1.3b-gpu.dtb`, for A3.2.
+
+## 2026-12-18 A1.4 — one command, either kernel   {#2026-12-18-a1-4}
+
+- **Goal:** one host command boots either kernel, and three alternating cycles succeed with no hand on
+  the board.
+- **Setup:** `tools/linux/boot_board.sh minikern|linux|linux-ram`. Nothing on the board changes to
+  switch kernels:
+  - `minikern` is a relay power cycle (the saved `bootcmd`), proven by the full Go gate (`gen_goregress.sh`);
+  - `linux` stops autoboot and netboots the oracle onto the LINUX root for that one boot, proven by the ready
+    line and then SSH with the disk's pinned key;
+  - `linux-ram` is the same with the RAM initramfs, touching no disk.
+- **Saw:** linux, minikern, three times over:
+  - every Linux boot ready in 51–53 s from power-on, `systemctl is-system-running` = `running`, 16 s of
+    uptime at the check, 0 RCU stalls;
+  - every minikern boot passed the gate 39/39, in 46–49 s.
+  - The 16 s, against 131 s before, is the any-link wait (`#2026-12-18-a1-3-trng`, step 7).
+- **Evidence:** `refs/linux-oracle/boot/2026-12-18-a1-4-alternating.txt`.
+- **Next:** A1.5, the smoke test (shell, SSH through the bridge, `/sys/class/drm`).
+- **Open question:** the gate's power cycle (4 s off) did not bring the board back once, right after a
+  minikern self-test that had powered off through SBI. A slow 8 s cycle did. One observation, so it is
+  not yet a cause: it is to be reproduced before the bridge adapter's `offTime` changes.

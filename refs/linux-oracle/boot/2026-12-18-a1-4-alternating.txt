@@ -1,0 +1,9 @@
+# A1.4 on 2026-12-18: tools/linux/boot_board.sh linux|minikern, three alternating cycles, no physical access.
+# linux: rio-oracle ready line, then over pinned SSH (known_hosts_disk) systemctl is-system-running, uptime, RCU stalls in dmesg.
+# minikern: gen_goregress.sh (relay power cycle + the full Go gate).
+cycle 1 linux: rc=0 51s running up=16s stalls=0 boot_board: linux is up
+cycle 1 minikern: rc=0 49s PASS — 39 passed, 0 failed boot_board: minikern is up
+cycle 2 linux: rc=0 53s running up=16s stalls=0 boot_board: linux is up
+cycle 2 minikern: rc=0 46s PASS — 39 passed, 0 failed boot_board: minikern is up
+cycle 3 linux: rc=0 53s running up=16s stalls=0 boot_board: linux is up
+cycle 3 minikern: rc=0 47s PASS — 39 passed, 0 failed boot_board: minikern is up
