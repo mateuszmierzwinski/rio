@@ -1,0 +1,51 @@
+# A6.5, 2026-12-18: vulkaninfo --summary on the Linux oracle (7.3.9 + 0001-0007, GPU dtb), Mesa 26.3.2 (imagination only), loader/tools v1.4.341, PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1.
+MESA: warning: ../src/imagination/vulkan/winsys/powervr/pvr_drm.c:344: FINISHME: Core count fetching is unimplemented. Setting 1 for now.
+WARNING: powervr is not a conformant Vulkan implementation, testing use only.
+==========
+VULKANINFO
+==========
+
+Vulkan Instance Version: 1.4.341
+
+
+Instance Extensions: count = 20
+-------------------------------
+VK_EXT_acquire_drm_display             : extension revision 1
+VK_EXT_debug_report                    : extension revision 10
+VK_EXT_debug_utils                     : extension revision 2
+VK_EXT_direct_mode_display             : extension revision 1
+VK_EXT_display_surface_counter         : extension revision 1
+VK_EXT_headless_surface                : extension revision 1
+VK_EXT_surface_maintenance1            : extension revision 1
+VK_EXT_swapchain_colorspace            : extension revision 5
+VK_KHR_device_group_creation           : extension revision 1
+VK_KHR_display                         : extension revision 23
+VK_KHR_external_fence_capabilities     : extension revision 1
+VK_KHR_external_memory_capabilities    : extension revision 1
+VK_KHR_external_semaphore_capabilities : extension revision 1
+VK_KHR_get_display_properties2         : extension revision 1
+VK_KHR_get_physical_device_properties2 : extension revision 2
+VK_KHR_get_surface_capabilities2       : extension revision 1
+VK_KHR_portability_enumeration         : extension revision 1
+VK_KHR_surface                         : extension revision 25
+VK_KHR_surface_maintenance1            : extension revision 1
+VK_LUNARG_direct_driver_loading        : extension revision 1
+
+Instance Layers:
+----------------
+
+Devices:
+========
+GPU0:
+	apiVersion         = 1.2.363
+	driverVersion      = 26.3.2
+	vendorID           = 0x1010
+	deviceID           = 0x36054182
+	deviceType         = PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
+	deviceName         = PowerVR B-Series BXE-4-32 MC1
+	driverID           = DRIVER_ID_IMAGINATION_OPEN_SOURCE_MESA
+	driverName         = Imagination open-source Mesa driver
+	driverInfo         = Mesa 26.3.2
+	conformanceVersion = 1.4.3.3
+	deviceUUID         = 24b1ada6-eb24-5172-55c6-fa2b276f833d
+	driverUUID         = ff97ff3e-4c8a-c36e-692d-347e1dd07de3

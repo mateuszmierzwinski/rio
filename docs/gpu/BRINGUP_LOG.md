@@ -290,3 +290,30 @@ Entry template:
 - **Next:** A4.3's ten idle minutes, then A5.4's firmware trace, and the first GPU work on Linux (A6/A7).
   minikern will need the same thing, its own uncached mapping of that alias (K2), before C4 boots this
   firmware.
+
+## 2026-12-18 A6.2–A6.5 — the Linux Vulkan stack sees the BXE-4-32   {#2026-12-18-a6}
+
+- **Goal:** Mesa's Imagination Vulkan driver on the oracle, and `vulkaninfo` listing the GPU.
+- **Setup:**
+  - The disk oracle: 7.3.9 with `0001–0007`, the GPU dtb, and firmware `8a58f818`.
+  - The userland, built natively on the board by `tools/linux/build_oracle_userland.sh` from pinned,
+    hash- and signature-checked sources: libdrm 2.4.134, Vulkan-Headers/Loader/Tools v1.4.341, and
+    **Mesa 26.3.2** (`-Dvulkan-drivers=imagination`, no GL, no gallium, no window systems).
+- **Found on the way:** Mesa 26.3 refuses `-Dllvm=disabled` ("CLC requires LLVM"). The pvr driver's
+  internal kernels are OpenCL C, compiled by `mesa_clc` at build time, which needs LLVM 19, Clang, libclc
+  and the SPIR-V translator (Debian's, on the board). The shader compiler itself stays NIR-based. The
+  same requirement lands on the musl cross build: B5.4 is blocked on those host packages (root).
+- **Device selection (A6.4), read in the source:**
+  1. `pvr_instance.c` enumerates DRM devices with `drmGetDevices2`.
+  2. It keeps **platform-bus** devices.
+  3. It picks the render node whose DRM driver name is `powervr`; the winsys is chosen by that same name
+     (`pvr_winsys.c`).
+  - There is no compatible-string list, so the JH7110 needs **no Mesa patch**.
+- **Saw (A6.5):** `vulkaninfo --summary` with `PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1`:
+  - **`PowerVR B-Series BXE-4-32 MC1`**, vendorID `0x1010`, deviceID **`0x36054182`** (the BVNC), an
+    integrated GPU;
+  - API 1.2.363, `Imagination open-source Mesa driver`, Mesa 26.3.2.
+  - Mesa's only warning: "Core count fetching is unimplemented. Setting 1 for now", which is right for this
+    MC1 core.
+- **Evidence:** `refs/linux-oracle/vulkaninfo.txt`, `refs/linux-oracle/2026-12-18-a6-2-userland.txt`.
+- **Next:** A7.11, the test ladder T1–T7 on Linux, for the golden results minikern must later match.
