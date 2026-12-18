@@ -1299,7 +1299,7 @@ static int64_t sys_newfstatat(struct trapframe *tf) {
         if (procfs_generate(path, sizing, PROCFS_MAX_BYTES, &wrote) != KERR_OK) {
             return KERR_NOENT;
         }
-        mode = 0100444u; /* a regular file, read-only to everyone */
+        mode = procfs_is_link(path) ? 0120777u : 0100444u; /* a link (lstat), or a read-only file */
         size = wrote;
         nlink = 1u;
     } else {
@@ -1423,10 +1423,19 @@ static int join_onto(const char *cwd, char *path) {
     return KERR_OK;
 }
 
+/* any_readlink reads a link wherever it lives: /proc's generated links
+ * (/proc/self/exe) first, then the filesystem. */
+static int any_readlink(const char *path, char *buf, uint32_t max, uint32_t *got) {
+    if (procfs_is_link(path)) {
+        return procfs_readlink(path, buf, max, got);
+    }
+    return xfsmount_readlink(path, buf, max, got);
+}
+
 static int kernel_readlink(void *self, const char *path, char *buf, uint32_t max,
                            uint32_t *got) {
     (void)self;
-    return xfsmount_readlink(path, buf, max, got);
+    return any_readlink(path, buf, max, got);
 }
 
 /* An absolute path with `.`, `..` and links resolved against the tree, in
@@ -1692,8 +1701,7 @@ static int64_t sys_readlinkat(struct trapframe *tf) {
     if (room == 0) {
         return KERR_INVAL;
     }
-    rc = xfsmount_readlink(path, target, room < sizeof target ? (uint32_t)room : sizeof target,
-                           &got);
+    rc = any_readlink(path, target, room < sizeof target ? (uint32_t)room : sizeof target, &got);
     if (rc != KERR_OK) {
         return rc;
     }

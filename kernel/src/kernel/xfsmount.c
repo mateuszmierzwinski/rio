@@ -1088,7 +1088,9 @@ static int ensure_component(struct xfs *vol, const char *within, uint32_t start,
     if (rc != KERR_OK) {
         return rc;
     }
-    rc = xfs_mkdir(vol, &here, within + start, n, 0, &ino);
+    /* The wall clock, as for a file: a literal 0 here left every new
+     * directory, and its parent's mtime/ctime, at 1970 (found 2026-12-18). */
+    rc = xfs_mkdir(vol, &here, within + start, n, now_seconds(), &ino);
     if (rc != KERR_OK) {
         /* Which component, and what the parent looked like: the caller sees
          * one errno for the whole path. */

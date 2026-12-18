@@ -36,6 +36,19 @@ typedef uint32_t (*procfs_fn)(char *out, uint32_t room);
  * this tree has paid for twice. */
 int procfs_add(const char *path, procfs_fn fn);
 
+/* Registers a **link**: fn writes its target (no newline). readlink and
+ * the path walk follow it; a stat that does not follow sees a link. An
+ * empty target means the caller may not see it (another user's process):
+ * readlink answers KERR_ACCES, as Linux does. */
+int procfs_add_link(const char *path, procfs_fn fn);
+
+/* Whether `path` (after the /proc/<pid> translation) is a registered link. */
+bool procfs_is_link(const char *path);
+
+/* The target of the link at `path` into buf (not NUL-terminated): KERR_OK
+ * with *got, KERR_NOENT when it is not a link, KERR_ACCES when hidden. */
+int procfs_readlink(const char *path, char *buf, uint32_t max, uint32_t *got);
+
 /* Fills `out` with the file at `path`, or returns KERR_NOENT. */
 int procfs_generate(const char *path, char *out, uint32_t room, uint32_t *wrote);
 

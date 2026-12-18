@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "arch/riscv/sbi.h"
 #include "arch/riscv/smp.h"
 #include "arch/riscv/timer.h"
 #include "arch/riscv/trap.h"
@@ -13,10 +14,12 @@
 #include "core/vfs.h"
 #include "core/vma.h"
 #include "kernel/disk.h"
+#include "kernel/mem.h"
 #include "kernel/procfs.h"
 #include "kernel/procnet.h"
 #include "kernel/proctext.h"
 #include "kernel/sched.h"
+#include "kernel/swap.h"
 #include "kernel/socket.h"
 #include "kernel/synthfs.h"
 #include "kernel/uspace.h"
@@ -54,6 +57,26 @@ static uint32_t uid_of_pid(uint32_t pid) {
 
 /* `/proc/self/maps`: one line per region, Linux's layout. Files show no
  * device, inode or name: the region records the open file, not its path. */
+/* MAPS_NAME_COLUMN: Linux pads a named mapping's line to this column
+ * (25 + 6 * sizeof(void *) - 1) before the name; measured on this board,
+ * refs/linux-oracle/proc/2026-12-18-linux-proc-formats.txt. */
+#define MAPS_NAME_COLUMN 73u
+
+/* put_maps_line writes one mapping as Linux does: addresses at least eight
+ * hex digits, `s` for a shared mapping and `p` for a private one, and a
+ * name, when there is one, from column 73. */
+static void put_maps_line(struct text *t, const struct vma *v) {
+    uint32_t start = t->at;
+    put(t, "%08llx-%08llx %c%c%c%c %08llx 00:00 0", (unsigned long long)v->start,
+        (unsigned long long)v->end, (v->prot & PROT_R) != 0 ? 'r' : '-',
+        (v->prot & PROT_W) != 0 ? 'w' : '-', (v->prot & PROT_X) != 0 ? 'x' : '-',
+        (v->flags & VMA_SHARED) != 0 ? 's' : 'p', (unsigned long long)v->offset);
+    if ((v->flags & VMA_GROWSDOWN) != 0) {
+        put(t, "%*s[stack]", (int)(MAPS_NAME_COLUMN - (t->at - start)), "");
+    }
+    put(t, "\n");
+}
+
 static uint32_t maps_file(char *out, uint32_t room) {
     struct text t = {out, room, 0};
     const struct uproc *p = subject();
@@ -62,12 +85,20 @@ static uint32_t maps_file(char *out, uint32_t room) {
     }
     for (uint32_t i = 0; p != NULL && i < p->vmas.n; i++) {
         const struct vma *v = &p->vmas.v[i];
-        put(&t, "%llx-%llx %c%c%cp %08llx 00:00 0", (unsigned long long)v->start,
-            (unsigned long long)v->end, (v->prot & PROT_R) != 0 ? 'r' : '-',
-            (v->prot & PROT_W) != 0 ? 'w' : '-', (v->prot & PROT_X) != 0 ? 'x' : '-',
-            (unsigned long long)v->offset);
-        put(&t, "%s\n", (v->flags & VMA_GROWSDOWN) != 0 ? "          [stack]" : "");
+        put_maps_line(&t, v);
     }
+    return t.at;
+}
+
+/* `/proc/self/exe`: the link to the executable. Another user's process
+ * gives an empty target (readlink then answers EACCES), as Linux hides it. */
+static uint32_t exe_link(char *out, uint32_t room) {
+    struct text t = {out, room, 0};
+    const struct uproc *p = subject();
+    if (p == NULL || !layout_visible(p)) {
+        return 0;
+    }
+    put(&t, "%s", p->exe);
     return t.at;
 }
 
@@ -149,18 +180,68 @@ static uint32_t loadavg_file(char *out, uint32_t room) {
     return t.at;
 }
 
+/* U74_ISA is what Linux 7.3.9 reports for this board's U74 harts (from
+ * the tree's riscv,isa-extensions), the same string minikern runs on:
+ * refs/linux-oracle/proc/2026-12-18-linux-proc-formats.txt. */
+#define U74_ISA "rv64imafdc_zicntr_zicsr_zifencei_zihpm_zaamo_zalrsc_zca_zcd_zba_zbb"
+
+/* SBI base extension (SBI_EXT_BASE, arch/riscv/sbi.h): the machine's vendor, architecture and
+ * implementation ids, which M-mode CSRs only firmware can read. */
+#define SBI_BASE_GET_MVENDORID 4
+#define SBI_BASE_GET_MARCHID 5
+#define SBI_BASE_GET_MIMPID 6
+
+/* machine_id asks the firmware for one of the three ids (0 if it cannot). */
+static uint64_t machine_id(long fid) {
+    struct sbi_ret r = sbi_call(SBI_EXT_BASE, fid, 0, 0, 0, 0);
+    return r.error == 0 ? (uint64_t)r.value : 0;
+}
+
+/* `/proc/cpuinfo`, in Linux's riscv layout: one block per hart that runs
+ * programs (the S7 monitor core does not), with the machine ids. */
 static uint32_t cpuinfo_file(char *out, uint32_t room) {
     struct text t = {out, room, 0};
+    uint64_t vendor = machine_id(SBI_BASE_GET_MVENDORID), arch = machine_id(SBI_BASE_GET_MARCHID);
+    uint64_t imp = machine_id(SBI_BASE_GET_MIMPID);
     uint32_t n = 0;
     for (uint32_t i = 0; i < smp_hart_count(); i++) {
         const struct smp_hart *h = smp_hart(i);
         if (h == NULL || !h->has_sv39) {
-            continue; /* the S7 monitor core runs no programs */
+            continue;
         }
-        put(&t, "processor\t: %u\nhart\t\t: %llu\nisa\t\t: rv64imafdc_zicsr_zifencei\n", n++,
+        put(&t, "processor\t: %u\nhart\t\t: %llu\nisa\t\t: " U74_ISA "\n", n++,
             (unsigned long long)h->id);
-        put(&t, "mmu\t\t: sv39\nuarch\t\t: sifive,u74-mc\n\n");
+        put(&t, "mmu\t\t: sv39\nuarch\t\t: sifive,u74-mc\n");
+        put(&t, "mvendorid\t: 0x%llx\nmarchid\t\t: 0x%llx\nmimpid\t\t: 0x%llx\n",
+            (unsigned long long)vendor, (unsigned long long)arch, (unsigned long long)imp);
+        put(&t, "hart isa\t: " U74_ISA "\n\n");
     }
+    return t.at;
+}
+
+/* put_kb writes one /proc/meminfo line: the key left in 16 columns and the
+ * value right in 8, then " kB", Linux's layout. */
+static void put_kb(struct text *t, const char *key, uint64_t pages) {
+    put(t, "%-16s%8llu kB\n", key, (unsigned long long)(pages * 4u));
+}
+
+/* `/proc/meminfo`: the lines programs read (MemTotal, MemFree,
+ * MemAvailable, swap). MemAvailable is MemFree: nothing minikern holds is
+ * counted as reclaimable, the conservative answer. Buffers and Cached are
+ * 0 for the same reason. */
+static uint32_t meminfo_file(char *out, uint32_t room) {
+    struct text t = {out, room, 0};
+    uint32_t slots = 0, used = 0;
+    uint64_t written = 0, read_back = 0;
+    swap_report(&slots, &used, &written, &read_back);
+    put_kb(&t, "MemTotal:", mem_total_pages());
+    put_kb(&t, "MemFree:", mem_free_pages_count());
+    put_kb(&t, "MemAvailable:", mem_free_pages_count());
+    put_kb(&t, "Buffers:", 0);
+    put_kb(&t, "Cached:", 0);
+    put_kb(&t, "SwapCached:", 0);
+    put_kb(&t, "SwapTotal:", slots);
+    put_kb(&t, "SwapFree:", slots - used);
     return t.at;
 }
 
@@ -469,11 +550,13 @@ void procfiles_install(void) {
     synthfs_set_pids(uspace_pid_at);
     (void)procfs_add("/proc/stat", stat_file);
     (void)procfs_add("/proc/self/maps", maps_file);
+    (void)procfs_add_link("/proc/self/exe", exe_link);
     (void)procfs_add("/proc/self/status", status_file);
     (void)procfs_add("/proc/uptime", uptime_file);
     (void)procfs_add("/proc/loadavg", loadavg_file);
     (void)timer_add_housekeeping_every(sample_load_from_beat, LOADAVG_PERIOD_NS);
     (void)procfs_add("/proc/cpuinfo", cpuinfo_file);
+    (void)procfs_add("/proc/meminfo", meminfo_file);
     (void)procfs_add("/proc/mounts", mounts_file);
     (void)procfs_add("/proc/volumes", volumes_file);
     (void)procfs_add("/proc/version", version_file);

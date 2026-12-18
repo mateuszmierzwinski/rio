@@ -1,0 +1,11 @@
+# B3a.1, 2026-12-18: the B1 toolchain C++ runtime on minikern's root (GCC 15.1 libstdc++ and libgcc_s, sha256 below match .cache/toolchains/riscv64-linux-musl/riscv64-linux-musl/lib).
+total 22411
+drwxr-xr-x 2 root root       76 Dec 18 17:36 .
+drwxr-xr-x 3 root root       17 Dec 18 17:38 ..
+-rw-r--r-- 1 root root   891112 Dec 18 17:36 libgcc_s.so.1
+lrwxrwxrwx 1 root root       19 Dec 18 17:36 libstdc++.so.6 -> libstdc++.so.6.0.34
+-rw-r--r-- 1 root root 22055504 Dec 18 17:36 libstdc++.so.6.0.34
+b8fc549de089b5de653f4e8978f90335a39eeab2e706784010bc148192ba1ebf  /usr/lib/libstdc++.so.6.0.34
+a8b098010e0f9352014ebdc98c3221710bbdaa48c9ad0dcfdfa1f94d484cf089  /usr/lib/libgcc_s.so.1
+$ find / -xdev -name "libc++*" | wc -l
+0

@@ -1,0 +1,34 @@
+# B4.1 on minikern, 2026-12-18: tests/userland/procself (static musl), the same binary that passes on the Linux oracle; kernel 8b68979e (deployed, Go gate 39/39).
+minikern 1.1
+$ /tmp/procself
+exe-readlink ok /tmp/procself
+exe-lstat-is-link ok 
+exe-stat-is-file ok 
+exe-open-is-elf ok 
+meminfo-memtotal ok MemTotal:        8388608 kB
+cpuinfo-processor ok processor	: 0
+maps-first-line ok 00010000-0001e000 r-xp 00000000 00:00 0
+procself: all ok
+exit=0
+$ ls -la /proc/self/exe
+lrwxrwxrwx 1 root root 14 Jan  1  1970 /proc/self/exe -> /bin/coreutils
+$ cat /proc/meminfo
+MemTotal:        8388608 kB
+MemFree:         8153496 kB
+MemAvailable:    8153496 kB
+Buffers:               0 kB
+Cached:                0 kB
+SwapCached:            0 kB
+SwapTotal:             0 kB
+SwapFree:              0 kB
+$ head -10 /proc/cpuinfo
+processor	: 0
+hart		: 1
+isa		: rv64imafdc_zicntr_zicsr_zifencei_zihpm_zaamo_zalrsc_zca_zcd_zba_zbb
+mmu		: sv39
+uarch		: sifive,u74-mc
+mvendorid	: 0x489
+marchid		: 0x8000000000000007
+mimpid		: 0x4210427
+hart isa	: rv64imafdc_zicntr_zicsr_zifencei_zihpm_zaamo_zalrsc_zca_zcd_zba_zbb
+

@@ -181,6 +181,10 @@ struct uproc {
      * except at the root. Inherited by a fork and **kept across an
      * `execve`**, which is what makes `cd` in a shell mean anything. */
     char cwd[128];
+    /* The executable's absolute path, as /proc/self/exe gives it: the file
+     * that was loaded (a script's interpreter, a link's target). Set at
+     * every load, kept across fork, as `name` is. */
+    char exe[128];
     /* **Resource limits, soft and hard.**
      *
      * Only the ones this kernel can actually enforce are kept: descriptors,

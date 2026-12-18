@@ -13,6 +13,7 @@
 struct entry {
     const char *path;
     procfs_fn fn;
+    bool link; /* a symbolic link whose target fn writes */
 };
 
 static struct entry files[PROCFS_MAX_FILES];
@@ -26,7 +27,8 @@ static bool same(const char *a, const char *b) {
     return a[i] == b[i];
 }
 
-int procfs_add(const char *path, procfs_fn fn) {
+/* add_entry registers path as a file, or a link, made by fn. */
+static int add_entry(const char *path, procfs_fn fn, bool link) {
     if (path == NULL || fn == NULL) {
         return KERR_INVAL;
     }
@@ -36,16 +38,24 @@ int procfs_add(const char *path, procfs_fn fn) {
              * path is a file whose content depends on which entry is found
              * first, and nothing above would report the ambiguity. */
             files[i].fn = fn;
+            files[i].link = link;
             return KERR_OK;
         }
     }
     if (count == PROCFS_MAX_FILES) {
         return KERR_NOSPC;
     }
-    files[count].path = path;
-    files[count].fn = fn;
+    files[count] = (struct entry){path, fn, link};
     count++;
     return KERR_OK;
+}
+
+int procfs_add(const char *path, procfs_fn fn) {
+    return add_entry(path, fn, false);
+}
+
+int procfs_add_link(const char *path, procfs_fn fn) {
+    return add_entry(path, fn, true);
 }
 
 /* Whose `/proc/self` a generator is describing: 0 for the caller. */
@@ -203,4 +213,42 @@ const char *procfs_name_at(uint32_t index) {
 
 const char *procfs_path_at(uint32_t index) {
     return index < count ? files[index].path : NULL;
+}
+
+/* find_any finds path directly or through the /proc/<pid> translation, and
+ * says whose it is in *pid (0: the caller). */
+static int find_any(const char *path, uint32_t *pid) {
+    char self[PROCFS_PATH_MAX];
+    int i = find(path);
+    *pid = 0;
+    if (i < 0 && procfs_translate(path, self, pid)) {
+        i = find(self);
+    }
+    return i;
+}
+
+bool procfs_is_link(const char *path) {
+    uint32_t pid;
+    int i = find_any(path, &pid);
+    return i >= 0 && files[i].link;
+}
+
+int procfs_readlink(const char *path, char *buf, uint32_t max, uint32_t *got) {
+    char text[PROCFS_PATH_MAX];
+    uint32_t wrote = 0;
+    if (!procfs_is_link(path)) {
+        return KERR_NOENT;
+    }
+    int rc = procfs_generate(path, text, sizeof text, &wrote);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    if (wrote == 0) {
+        return KERR_ACCES;
+    }
+    *got = wrote < max ? wrote : max;
+    for (uint32_t i = 0; i < *got; i++) {
+        buf[i] = text[i];
+    }
+    return KERR_OK;
 }

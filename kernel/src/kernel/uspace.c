@@ -1553,6 +1553,42 @@ static void copy_name(char to[UPROC_NAME_MAX], const char *from) {
     to[i] = '\0';
 }
 
+/* copy_path copies a path, terminated, within 128 bytes (cwd, exe). */
+static void copy_path(char to[128], const char *from) {
+    uint32_t i = 0;
+    while (from[i] != '\0' && i + 1u < 128u) {
+        to[i] = from[i];
+        i++;
+    }
+    to[i] = '\0';
+}
+
+/* exe_from_path is the absolute path of the program loaded from `path`:
+ * itself when absolute, else joined to the working directory (a leading
+ * "./" dropped). Too long to keep whole: empty, never a wrong path. */
+static void exe_from_path(struct uproc *p, const char *path) {
+    char joined[128];
+    uint32_t n = 0;
+    if (path[0] != '/') {
+        path = (path[0] == '.' && path[1] == '/') ? path + 2 : path;
+        for (uint32_t i = 0; p->cwd[1] != '\0' && p->cwd[i] != '\0' && n < sizeof joined; i++) {
+            joined[n++] = p->cwd[i]; /* the root's "/" adds nothing: the join adds it */
+        }
+        if (n < sizeof joined) {
+            joined[n++] = '/';
+        }
+    }
+    for (uint32_t i = 0; path[i] != '\0' && n < sizeof joined; i++) {
+        joined[n++] = path[i];
+    }
+    if (n >= sizeof joined) {
+        p->exe[0] = '\0'; /* too long to keep whole: empty, never a wrong path */
+        return;
+    }
+    joined[n] = '\0';
+    copy_path(p->exe, joined);
+}
+
 /* The name a program at `path` runs under: its last component. */
 static void name_from_path(char to[UPROC_NAME_MAX], const char *path) {
     const char *last = path;
@@ -1645,6 +1681,7 @@ int uspace_build_elf_args(struct uproc *p, const uint8_t *image, uint32_t bytes,
     p->entry = img.entry;
     p->built = true;
     name_from_path(p->name, path != NULL ? path : "");
+    exe_from_path(p, path != NULL ? path : "");
     /* The break starts above the last segment, page-aligned, and anonymous
      * mappings start far above it so that neither can grow into the other.
      * A program that uses `brk` and `mmap` both, as a Go runtime does, is
@@ -1711,6 +1748,7 @@ int uspace_fork_shared(struct uproc *child, struct uproc *parent) {
     child->egid = parent->egid;
     child->sgid = parent->sgid;
     copy_name(child->name, parent->name);
+    copy_path(child->exe, parent->exe);
     /* Capabilities and the syscall filter both cross `fork` unchanged: a
      * child that lost its parent's confinement would be an escape, and one
      * that lost its capabilities could not do the work it was forked for. */
@@ -1986,6 +2024,7 @@ int uspace_exec(struct uproc *p, const uint8_t *image, uint32_t bytes, const cha
      * the thread's own signal mask stays, which is what the ABI says. */
     p->pt = fresh->pt;
     copy_name(p->name, fresh->name);
+    copy_path(p->exe, fresh->exe);
     p->entry = fresh->entry;
     p->stack_top = fresh->stack_top;
     p->brk = fresh->brk;
@@ -3790,6 +3829,7 @@ int uspace_fork(struct uproc *child, struct uproc *parent) {
     child->egid = parent->egid;
     child->sgid = parent->sgid;
     copy_name(child->name, parent->name);
+    copy_path(child->exe, parent->exe);
     /* Capabilities and the syscall filter both cross `fork` unchanged: a
      * child that lost its parent's confinement would be an escape, and one
      * that lost its capabilities could not do the work it was forked for. */
