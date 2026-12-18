@@ -1,7 +1,7 @@
 # CLAUDE.md — minikern (RISC-V)
 
-> Project ruleset and record for minikern on the StarFive JH7110. Defers to `$MONOREPO/CLAUDE.md`
-> (normative) and `$MONOREPO/ORG.md`; overrides them only where §2 says so. Plan and history:
+> Project ruleset and record for minikern on the StarFive JH7110. Defers to RIO's root `CLAUDE.md`
+> (normative; the `$MONOREPO` rules, carried over) and `ORG.md`; overrides them only where §2 says so. Plan and history:
 > `docs/DEVELOPMENT_PROGRESS.md`, `docs/ROADMAP.md`. When code and this file disagree, fix this file
 > in the same change.
 

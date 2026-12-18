@@ -68,7 +68,7 @@ A10.4,sub,A10,Review and decide what to send upstream,Decision recorded,A10.1 A1
 GATE-A,gate,A,Linux oracle ready,"T1 to T5 pass on Linux and golden traces are stored. If firmware blocks with no workaround, the project pauses: do not try to fix it in minikern",A7.11 A8.6,both,,todo,,,,
 B,track,,musl + libstdc++ userland on minikern,,,,,,,,,
 B6,task,B,Go regression suite (do first),,,,,,,,,
-B6.1,sub,B6,Inventory everything that works out of the box today,"List in docs/gpu/go-regression.md (OpenRC port, NanoG, qmcd, statsd, blog service, NetFS, on-device Go builds if working), confirmed by Matt",,both,S,todo,,,,
+B6.1,sub,B6,Inventory everything that works out of the box today,"List in docs/gpu/go-regression.md (OpenRC port, NanoG, qmcd, statsd, blog service, NetFS, on-device Go builds if working), confirmed by Matt",,both,S,doing,2026-12-18,,docs/gpu/go-regression.md,"2026-12-18: (claude) inventory taken over SSH from the installed system after a power-cycle; written to docs/gpu/go-regression.md. Matt to confirm the list (and say whether zztest and the TOML service files can go), then mark done"
 B6.2,sub,B6,"HIL check: boot minikern, OpenRC brings up all services",Script verifies every service state via qmcd or UART,B6.1,claude,M,todo,,,,
 B6.3,sub,B6,"HIL check: NanoG scripted open, edit, save, reopen",Driven over SSH/pty; file content verified,B6.1,claude,M,todo,,,,
 B6.4,sub,B6,HIL check: every existing Go binary runs its health/version path,All pass,B6.1,claude,S,todo,,,,
