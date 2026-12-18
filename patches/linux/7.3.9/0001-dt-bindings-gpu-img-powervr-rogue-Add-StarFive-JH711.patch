@@ -5,16 +5,19 @@ Subject: [PATCH 1/3] dt-bindings: gpu: img,powervr-rogue: Add StarFive JH7110
  (BXE-4-32)
 
 The JH7110 integrates an Imagination BXE-4-32 MC1 (BVNC 36.50.54.182).
-Its integration needs three clocks beyond core/mem/sys -- the APB clock,
-the core clock gate and the RTC toggle -- a second reset (DOMA), the GPUA
-power domain, and is not cache coherent (the GPU sits on the system port).
+Its integration needs three clocks beyond core/mem/sys (the APB clock,
+the core clock gate and the RTC toggle), a second reset (DOMA) and the
+GPUA power domain, and it is not cache coherent: the GPU sits on the
+system port.
 
 Add the compatible and allow those properties for it only; every other
-compatible keeps its existing limits (at most three clocks, one reset, no
-reset-names, no dma-noncoherent).
+compatible keeps its existing limits (at most three clocks, one reset,
+no reset-names, no dma-noncoherent).
 
-Hardware description: StarFive JH7110 downstream kernel (6.6.y) GPU node and
-sf_7110 platform glue; RIO docs/gpu/jh7110-gpu-hw.md.
+The hardware description follows StarFive's downstream JH7110 kernel
+(6.6.y): its GPU node and the sf_7110 platform glue.
+
+Assisted-by: LLM dtschema
 ---
  .../bindings/gpu/img,powervr-rogue.yaml       | 76 ++++++++++++++++++-
  1 file changed, 74 insertions(+), 2 deletions(-)

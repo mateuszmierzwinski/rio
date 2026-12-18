@@ -4,15 +4,18 @@ Date: Fri, 18 Dec 2026 08:42:54 -0500
 Subject: [PATCH 2/3] riscv: dts: starfive: jh7110: Add the PowerVR BXE-4-32
  GPU node
 
-Describe the JH7110's BXE-4-32 MC1: registers at 0x18000000 (1 MiB), PLIC
-interrupt 82, the GPUA power domain, six syscrg clocks (core = GPU_CORE,
-mem = NOC_BUS_GPU_AXI, sys = GPU_SYS_CLK, apb, core_clk, rtc) and two resets
-(apb, doma). The GPU sits on the non-coherent system port.
+Describe the JH7110's BXE-4-32 MC1: registers at 0x18000000 (1 MiB),
+PLIC interrupt 82, the GPUA power domain, six syscrg clocks (core =
+GPU_CORE, mem = NOC_BUS_GPU_AXI, sys = GPU_SYS_CLK, apb, core_clk, rtc)
+and two resets (apb, doma). The GPU sits on the non-coherent system
+port.
 
-Based on Dominique Belhachemi's node (github.com/domibel/linux f4426d014faa),
-with the clock order and names of the binding and reset-names added; the
-values match StarFive's downstream JH7110 6.6.y node and a running board's
-live device tree (RIO docs/gpu/jh7110-gpu-hw.md).
+Based on Dominique Belhachemi's node, with the clock order and names of
+the binding and reset-names added. The values match StarFive's
+downstream JH7110 6.6.y node and the live device tree of a running
+VisionFive 2.
+
+Assisted-by: LLM dtschema
 ---
  arch/riscv/boot/dts/starfive/jh7110.dtsi | 19 +++++++++++++++++++
  1 file changed, 19 insertions(+)
