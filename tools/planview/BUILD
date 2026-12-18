@@ -12,6 +12,7 @@ go_library(
     srcs = [
         "main.go",
         "plan.go",
+        "update.go",
     ],
     embedsrcs = [
         "web/app.js",
@@ -29,8 +30,13 @@ go_binary(
 
 go_test(
     name = "planview_test",
-    srcs = ["plan_test.go"],
+    srcs = [
+        "plan_test.go",
+        "update_test.go",
+    ],
+    data = ["//docs/plan:devplan.csv"],
     embed = [":planview_lib"],
+    env = {"DEVPLAN_CSV": "$(rootpath //docs/plan:devplan.csv)"},
 )
 
 # The plan must validate: the same check the README asks for before a commit,

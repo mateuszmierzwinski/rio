@@ -59,9 +59,20 @@ func main() {
 	flag.IntVar(&cfg.ready, "ready-limit", 25, "max items in the dashboard's Ready list")
 	flag.BoolVar(&check, "check", false, "validate the CSV (path as argument or -csv) and exit")
 	flag.BoolVar(&strict, "strict", false, "with -check, also fail on warnings")
+	var upd Update
+	flag.StringVar(&upd.ID, "update", "", "edit row ID (with -status/-started/-finished/-evidence/-note) and exit")
+	flag.StringVar(&upd.Status, "status", "", "with -update: the new status")
+	flag.StringVar(&upd.Started, "started", "", "with -update: the start date (default today when -status doing)")
+	flag.StringVar(&upd.Finished, "finished", "", "with -update: the finish date (default today when -status done)")
+	flag.StringVar(&upd.Evidence, "evidence", "", "with -update: the evidence (commit, path or log anchor)")
+	flag.StringVar(&upd.Note, "note", "", "with -update: a note, appended dated after the existing ones")
+	flag.StringVar(&upd.Today, "today", time.Now().Format("2006-01-02"), "with -update: today's date")
 	flag.Parse()
 	cfg.owners = strings.Split(owners, ",")
 
+	if upd.ID != "" {
+		os.Exit(runUpdate(cfg.csvPath, upd, cfg.owners))
+	}
 	if check {
 		path := cfg.csvPath
 		if flag.NArg() > 0 {

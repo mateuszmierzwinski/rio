@@ -57,7 +57,15 @@ rules. In short:
 4. Pick work from planview's **Ready** list; track order P, A/B/K, C, D; file order within a track.
    Rows owned by `matt` are never marked done by Claude; for `both`, do your part and leave a note.
 5. Gates (`GATE-*`) are set `done` only with verified evidence. A failed gate is reported, not worked around.
-6. **Before every commit that touches the CSV:** `bazel run //tools/planview -- -check "$PWD/docs/plan/devplan.csv"`
+6. **Edit rows with `planview -update`, never by hand or with `sed`:**
+   ```
+   bazel run //tools/planview -- -csv "$PWD/docs/plan/devplan.csv" -update A1.3 -status done -evidence <ref> -note "<text>"
+   ```
+   - It changes only `status`/`started`/`finished`/`evidence`/`notes`.
+   - It dates a start or finish you leave out, and appends notes as `YYYY-MM-DD: text` after `" | "`.
+   - It writes through a CSV writer, so a note with commas cannot break a row (one did, 2026-12-18).
+   - It refuses to write a plan that would not validate.
+7. **Before every commit that touches the CSV:** `bazel run //tools/planview -- -check "$PWD/docs/plan/devplan.csv"`
    exits 0 (also enforced by `bazel test //tools/planview:devplan_check_test`). Warnings are fixed, not
    ignored. CSV changes are committed together with the work they describe.
 
