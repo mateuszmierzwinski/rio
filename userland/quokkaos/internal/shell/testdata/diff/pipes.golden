@@ -1,0 +1,130 @@
+#### simple-pipe
+status 0
+stdout 6
+Hello
+
+stderr 0
+
+#### builtin-to-external
+status 0
+stdout 6
+a
+b
+c
+
+stderr 0
+
+#### external-to-builtin
+status 0
+stdout 7
+[y][x]
+
+stderr 0
+
+#### three-stage
+status 0
+stdout 7
+1 2 3 
+
+stderr 0
+
+#### pipe-status-last
+status 0
+stdout 4
+0
+1
+
+stderr 0
+
+#### pipeline-elements-are-subshells
+status 0
+stdout 2
+1
+
+stderr 0
+
+#### pipe-into-while
+status 0
+stdout 21
+line a
+line b
+line c
+
+stderr 0
+
+#### pipe-function
+status 0
+stdout 8
+f:1
+f:2
+
+stderr 0
+
+#### pipe-compound
+status 0
+stdout 4
+a
+b
+
+stderr 0
+
+#### pipe-with-redirect
+status 0
+stdout 8
+err
+out
+
+stderr 0
+
+#### stop-writer-when-reader-exits
+status 0
+stdout 4
+y
+y
+
+stderr 0
+
+#### builtin-loop-into-head
+status 0
+stdout 9
+n0
+n1
+n2
+
+stderr 0
+
+#### pipe-subshell-exit
+status 0
+stdout 2
+3
+
+stderr 0
+
+#### long-pipeline
+status 0
+stdout 6
+start
+
+stderr 0
+
+#### pipe-heredoc
+status 0
+stdout 11
+LOWER TEXT
+
+stderr 0
+
+#### pipe-negated
+status 0
+stdout 2
+0
+
+stderr 0
+
+#### pipe-big-output
+status 0
+stdout 5
+2000
+
+stderr 0
+

@@ -1,0 +1,2 @@
+# Where sshd listens.
+SSHD_ADDR=":22"

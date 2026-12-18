@@ -1,0 +1,53 @@
+#### and-list
+true && echo yes
+false && echo no
+echo $?
+#### or-list
+false || echo fallback
+true || echo no
+echo $?
+#### and-or-chain
+false && echo a || echo b
+true && echo c || echo d
+false || false || echo e
+true && false && echo f || echo g
+#### negation
+! true; echo $?
+! false; echo $?
+! (exit 3); echo $?
+#### negation-pipeline
+! echo hi | grep -q zzz; echo $?
+#### sequence-status
+false; true; echo $?
+#### newlines-in-and-or
+true &&
+echo after-and
+false ||
+echo after-or
+#### pipe-continuation
+echo abc |
+tr a-z A-Z
+#### comments-everywhere
+# leading comment
+echo one # trailing
+# echo hidden
+  # indented comment
+echo two
+#### empty-lines
+echo a
+
+
+echo b
+#### semicolons
+echo a; echo b;echo c ;  echo d
+#### status-of-and-list
+false && true
+echo $?
+#### complex-mixed
+{ false || echo recovered; } && echo then-this
+#### async-separator-ends-list
+echo first & wait
+echo second
+#### exclamation-word-not-start
+echo !
+echo a ! b

@@ -1,0 +1,73 @@
+#### single-quotes-are-literal
+x=val
+echo 'a $x `b` \n "c"'
+#### double-quotes-expand
+x=val
+echo "a $x ${x} \$x \`b\` \\ \"q\" 'single'"
+#### backslash-outside-quotes
+echo a\ b \$x \\ \" \' c\
+d
+#### backslash-in-double-quotes-keeps-others
+echo "\a\b\c \n \$ \\"
+#### line-continuation
+echo one \
+  two \
+  three
+#### continuation-inside-double-quotes
+echo "a\
+b"
+#### single-quote-keeps-continuation
+echo 'a\
+b'
+#### adjacent-quotes-join
+x=1
+echo 'a'"b"c'd'"$x"e
+#### empty-quotes-make-arguments
+set -- '' "" x
+echo $#
+#### empty-variable-unquoted-vanishes
+e=
+set -- $e "$e" $e
+echo $#
+#### quoted-glob-characters
+touch afile bfile
+echo "*" '?' \[ a*
+#### dollar-alone
+echo $ "$" a$ "a$" $% ${#}
+#### hash-not-at-word-start
+echo a#b #comment
+echo 'a #b' "#c"
+#### comment-after-semicolon
+echo one; # echo two
+echo three # four
+#### special-chars-quoted
+echo ';' '&' '|' '(' ')' '<' '>'
+#### newline-in-double-quotes
+x="line1
+line2"
+echo "$x"
+#### single-quote-in-double
+echo "it's"
+echo 'say "hi"'
+#### escaped-dollar-in-dquote-param
+x=5
+echo "\${x} is ${x}"
+#### tab-and-spaces-between-words
+echo a	b     c
+#### quoted-assignment-value
+x='a  b'
+y="$x c"
+echo "$y"
+echo $y
+#### backslash-newline-in-word-middle
+ec\
+ho joined
+#### literal-braces
+echo { } a{b b} {}
+#### tilde-expansion
+echo ~ ~/x "~" '~' ~nosuchuser_q
+#### tilde-in-assignment
+x=~/bin:~/lib
+echo "$x"
+#### tilde-not-after-text
+echo a~ x=~

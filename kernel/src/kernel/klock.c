@@ -1,0 +1,430 @@
+#include "arch/riscv/trap.h"
+#include "kernel/klock.h"
+
+#include "arch/riscv/smp.h"
+#include "arch/riscv/sbi.h"
+#include "arch/riscv/spinlock.h"
+#include "arch/riscv/timer.h"
+
+static struct spinlock the_lock = SPINLOCK_INIT;
+
+/* Which hart holds it, plus one so that 0 can mean "nobody" — hart 0 is a
+ * real hart id here (it is the JH7110's monitor core, and on QEMU it is an
+ * ordinary one), so a sentinel of 0 would be a hart's own id. */
+static volatile uint64_t owner_plus_one;
+
+bool klock_held(void) {
+    return __atomic_load_n(&owner_plus_one, __ATOMIC_ACQUIRE) == smp_this_hart() + 1u;
+}
+
+/* Harts that were inside the kernel while another hart owned the lock.
+ *
+ * **The number every other theory rests on.** "Two harts cannot both be in
+ * that function, because the lock prevents it" is the argument that
+ * eliminated most of the §0 candidates, and nothing had ever checked the
+ * lock itself — the existing counter beside it in `trap.c` counts trap
+ * *frames*, which nest on one hart, so its reading of seven on four harts
+ * says nothing either way.
+ *
+ * There are two ways the lock could fail to be exclusive, and this catches
+ * both. The spinlock could hand two harts the same ticket, and
+ * `klock_held` could answer **yes** on a hart that owns nothing — which it
+ * decides by comparing the owner against `smp_this_hart`, so a hart that
+ * misidentifies itself skips the lock entirely and returns `false` for
+ * "somebody else took it", which the trap path reads as "I already hold
+ * it". Checking at the moment of acquisition covers the pair: having just
+ * won the spinlock, nobody else may be recorded as the owner. */
+static uint32_t lock_breaches;
+
+uint32_t klock_breaches(void) {
+    return __atomic_load_n(&lock_breaches, __ATOMIC_RELAXED);
+}
+
+/* **What the lock actually costs**, which its roadmap entry asks for before
+ * anybody splits it: "should wait until something is actually measured to
+ * be blocked on it".
+ *
+ * Three numbers, and the third is the one that decides. Acquisitions say
+ * how syscall-heavy the workload was. *Contended* acquisitions — ones that
+ * had to wait at all — say how often four harts wanted the kernel at once.
+ * And the cycles spent waiting say whether that mattered: a million
+ * contended acquisitions that each waited twenty cycles is a lock nobody is
+ * blocked on, and ten that each waited a millisecond is a lock that is the
+ * whole problem. Counting only the first two would make every busy kernel
+ * look contended.
+ *
+ * Relaxed atomics, and the cycle read is `rdcycle` on either side of the
+ * wait: this is on the path it measures, so it has to cost almost nothing.
+ * The numbers are per-machine rather than per-hart, which is the right
+ * grain for "is the lock the ceiling" and the wrong one for "which hart is
+ * starved" — that would need per-hart arrays and is not what is being
+ * asked. */
+static uint64_t held_cycles;
+static uint64_t worst_held;
+static uint64_t held_since[SMP_MAX_HARTS];
+/* **Who held it that long.** The return address of whoever took the lock,
+ * kept only for the worst hold so far — because "some critical section runs
+ * for milliseconds" is a hypothesis and an address is a fact. Resolved with
+ * `nm` against the image, which is how the long one gets a name instead of a
+ * plausible story. */
+static uint64_t worst_held_caller;
+static void *taken_by[SMP_MAX_HARTS];
+/* **What the holder was doing.** The caller's return address turned out to be
+ * `trap_handle` for nearly every acquisition — the lock is taken at trap
+ * entry, so the address says "a trap" and nothing more. The tag is set by
+ * whoever knows: the trap cause, and for a syscall its number. That is the
+ * difference between "some critical section is long" and knowing which. */
+static uint64_t tag_now[SMP_MAX_HARTS];
+static uint64_t worst_held_tag;
+/* **Which syscall a hold belongs to**, kept across the hold: a syscall's tag
+ * (`KLOCK_TAG_SYSCALL` + its number) is overwritten by later breadcrumbs, and a
+ * syscall can let the lock go and take it back (an NVMe wait, `irqwait_poll`),
+ * so the worst hold's own tag said only "returning to user" (`0x2035`). An
+ * exception's tag (a cause below 16: the trap that starts a syscall) clears
+ * it; an interrupt's does not, since one can arrive inside a syscall's
+ * unlocked window. `/proc/klock` reports it as the worst hold's syscall. */
+static uint64_t hold_syscall[SMP_MAX_HARTS];
+static uint64_t worst_held_syscall;
+
+/* **The worst hold's trail**: the last `TRAIL` tags set during each hold,
+ * kept per hart and copied when a hold becomes the worst. One tag says where a
+ * hold ended; the trail says what it went through (a syscall, the resume of a
+ * thread, a fault step, a disk wait) — the question a 190 ms hold taken after
+ * an NVMe completion left open (docs/STABILITY.md K2). */
+#define TRAIL 8u
+static uint64_t trail[SMP_MAX_HARTS][TRAIL];
+static uint32_t trail_len[SMP_MAX_HARTS];
+static uint64_t worst_trail[TRAIL];
+static uint32_t worst_trail_len;
+
+static void add_to_trail(uint32_t me, uint64_t what) {
+    trail[me][trail_len[me] % TRAIL] = what;
+    trail_len[me]++;
+}
+
+/* Copies the hart's trail, oldest first, as the worst hold's. */
+static void keep_worst_trail(uint32_t me) {
+    uint32_t n = trail_len[me] < TRAIL ? trail_len[me] : TRAIL;
+    uint32_t first = trail_len[me] - n;
+    for (uint32_t i = 0; i < n; i++) {
+        worst_trail[i] = trail[me][(first + i) % TRAIL];
+    }
+    worst_trail_len = n;
+}
+
+uint32_t klock_worst_trail(uint64_t out[], uint32_t cap) {
+    uint32_t n = worst_trail_len < cap ? worst_trail_len : cap;
+    for (uint32_t i = 0; i < n; i++) {
+        out[i] = worst_trail[i];
+    }
+    return n;
+}
+
+static void note_the_syscall(uint32_t me, uint64_t what) {
+    if (what >= KLOCK_TAG_SYSCALL && what < KLOCK_TAG_STEP) {
+        hold_syscall[me] = what - KLOCK_TAG_SYSCALL;
+    } else if (what < 16u) {
+        hold_syscall[me] = ~0ull; /* a trap that is not (yet) a syscall */
+    }
+}
+
+uint64_t klock_worst_syscall(void) {
+    return __atomic_load_n(&worst_held_syscall, __ATOMIC_RELAXED);
+}
+/* **The same, since the loaded program started** (`klock_mark_program`).
+ * A boot holds the lock for its own one-off reasons — a DHCP lease printed
+ * from the GMAC's interrupt was the worst hold of every run — and those
+ * hid what the program itself waits behind. */
+static uint64_t mark_worst, mark_caller, mark_tag;
+
+static uint64_t acquisitions;
+static uint64_t contended;
+static uint64_t wait_cycles;
+static uint64_t worst_wait;
+
+void klock_contention(uint64_t *acquires, uint64_t *waited, uint64_t *cycles, uint64_t *worst) {
+    *acquires = __atomic_load_n(&acquisitions, __ATOMIC_RELAXED);
+    *waited = __atomic_load_n(&contended, __ATOMIC_RELAXED);
+    *cycles = __atomic_load_n(&wait_cycles, __ATOMIC_RELAXED);
+    *worst = __atomic_load_n(&worst_wait, __ATOMIC_RELAXED);
+}
+
+/* The hart index of the holder, beside `owner_plus_one` (a hart id), so a
+ * waiter can read the holder's per-hart `tag_now` and `taken_by`. */
+static volatile uint32_t owner_index = SMP_MAX_HARTS;
+
+/* How long a waiter spins before it says who it is waiting for: 2 s, far
+ * past the longest hold ever measured (a console line, a polled transfer). */
+#define KLOCK_STUCK_NS 2000000000ull
+
+/* Where the stuck report goes: the UART's raw writer once the board installs
+ * it (`klock_set_raw_putc`), the firmware's console until then. */
+static void (*raw_putc)(char);
+
+void klock_set_raw_putc(void (*putc)(char)) {
+    raw_putc = putc;
+}
+
+static void (*holder_detail)(uint32_t, uint64_t[5]);
+
+void klock_set_holder_detail(void (*fill)(uint32_t hart_index, uint64_t out[5])) {
+    holder_detail = fill;
+}
+
+static void raw_puts(const char *s) {
+    while (*s != '\0') {
+        if (raw_putc != NULL) {
+            raw_putc(*s++);
+        } else {
+            sbi_console_putchar(*s++);
+        }
+    }
+}
+
+static void raw_hex(uint64_t v) {
+    char out[17];
+    for (int i = 15; i >= 0; i--) {
+        out[i] = "0123456789abcdef"[v & 0xfu];
+        v >>= 4;
+    }
+    out[16] = '\0';
+    raw_puts(out);
+}
+
+/* **The kernel lock held for seconds**: said once per wait, straight to the
+ * SBI console — `kprintf` may need the very lock being waited for. Names the
+ * holder's hart, what it was doing (`klock_tag`: a syscall is 0x1000 + its
+ * number) and where it took the lock. */
+/* The scheduler's account of the holder (`klock_set_holder_detail`): the
+ * tag says *that* hart resumed a thread; this says *where into*, which is
+ * the question a resumed thread that never gives the lock back leaves
+ * (2026-12-16: `0x3000002e` and nothing after it, `docs/STABILITY.md` K1). */
+static void report_holder_detail(uint32_t at) {
+    uint64_t d[5] = {0};
+    if (holder_detail == NULL || at >= SMP_MAX_HARTS) {
+        return;
+    }
+    uint64_t trap[3];
+    holder_detail(at, d);
+    trap_last(at, trap);
+    raw_puts("\r\n  holder: tid ");
+    raw_hex(d[0]);
+    raw_puts(" resumed into ");
+    raw_hex(d[1]);
+    raw_puts(" state ");
+    raw_hex(d[2]);
+    raw_puts(" waited on ");
+    raw_hex(d[3]);
+    raw_puts("\r\n  holder: pid+zombie ");
+    raw_hex(d[4]);
+    raw_puts(" last trap scause ");
+    raw_hex(trap[0]);
+    raw_puts(" sepc ");
+    raw_hex(trap[1]);
+    raw_puts(" stval ");
+    raw_hex(trap[2]);
+}
+
+static uint32_t stuck_reports; /* three in all */
+static bool stuck_printing;    /* one hart at a time */
+
+static void report_stuck_holder(void) {
+    uint32_t at = owner_index;
+    if (__atomic_exchange_n(&stuck_printing, true, __ATOMIC_ACQUIRE)) {
+        return; /* another hart is saying it: interleaved bytes say nothing */
+    }
+    if (__atomic_fetch_add(&stuck_reports, 1u, __ATOMIC_ACQ_REL) >= 3u) {
+        __atomic_store_n(&stuck_printing, false, __ATOMIC_RELEASE);
+        return;
+    }
+    raw_puts("\r\nKLOCK STUCK: hart ");
+    raw_hex(smp_this_hart());
+    raw_puts(" waits; holder hart+1 ");
+    raw_hex(owner_plus_one);
+    if (at < SMP_MAX_HARTS) {
+        raw_puts(" tag ");
+        raw_hex(tag_now[at]);
+        raw_puts(" taken at ");
+        raw_hex((uint64_t)(uintptr_t)taken_by[at]);
+    }
+    if (at < SMP_MAX_HARTS) {
+        raw_puts(" hook ");
+        raw_hex(timer_hook_running(at));
+    }
+    raw_puts("\r\n  tags:");
+    for (uint32_t i = 0; i < SMP_MAX_HARTS; i++) {
+        raw_puts(" ");
+        raw_hex(tag_now[i]);
+    }
+    report_holder_detail(at);
+    raw_puts("\r\n");
+    __atomic_store_n(&stuck_printing, false, __ATOMIC_RELEASE);
+}
+
+/* `spin_lock_counting`, with the stuck report: a ticket taken, then the wait,
+ * watched against the clock. Uncontended, it is one load and no clock read. */
+static void spin_lock_reporting(uint64_t *waited_cycles) {
+    uint32_t ticket = __atomic_fetch_add(&the_lock.next, 1u, __ATOMIC_ACQUIRE);
+    uint64_t began, ended, since;
+    bool said = false;
+    *waited_cycles = 0;
+    if (__atomic_load_n(&the_lock.serving, __ATOMIC_ACQUIRE) == ticket) {
+        return;
+    }
+    __asm__ volatile("rdcycle %0" : "=r"(began));
+    since = timer_ns();
+    while (__atomic_load_n(&the_lock.serving, __ATOMIC_ACQUIRE) != ticket) {
+        if (!said && timer_ns() - since > KLOCK_STUCK_NS) {
+            said = true;
+            report_stuck_holder();
+        }
+    }
+    __asm__ volatile("rdcycle %0" : "=r"(ended));
+    *waited_cycles = ended - began;
+}
+
+bool klock_enter(void) {
+    uint64_t was;
+    uint64_t began = 0; /* cycles waited, which `spin_lock_counting` fills */
+    if (klock_held()) {
+        return false;
+    }
+    __atomic_add_fetch(&acquisitions, 1u, __ATOMIC_RELAXED);
+    /* **Asked before waiting**, so that an uncontended acquisition pays one
+     * load and no clock read at all — which is the case that has to stay
+     * cheap, because it is nearly all of them. */
+    spin_lock_reporting(&began);
+    if (began != 0u) {
+        __atomic_add_fetch(&contended, 1u, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&wait_cycles, began, __ATOMIC_RELAXED);
+        if (began > __atomic_load_n(&worst_wait, __ATOMIC_RELAXED)) {
+            __atomic_store_n(&worst_wait, began, __ATOMIC_RELAXED);
+        }
+    }
+    {
+        uint32_t me = smp_hart_index();
+        if (me < SMP_MAX_HARTS) {
+            __asm__ volatile("rdcycle %0" : "=r"(held_since[me]));
+            taken_by[me] = __builtin_return_address(0);
+            trail_len[me] = 0; /* a new hold starts its own trail */
+        }
+        owner_index = me;
+    }
+    was = __atomic_exchange_n(&owner_plus_one, smp_this_hart() + 1u, __ATOMIC_ACQ_REL);
+    if (was != 0u) {
+        __atomic_add_fetch(&lock_breaches, 1u, __ATOMIC_RELAXED);
+    }
+    return true;
+}
+
+/* **How long the lock is held**, which is the other half of the question.
+ *
+ * Wait time says the lock is contended; hold time says *why*. A hart cannot
+ * wait longer than somebody else held, so a worst wait of several
+ * milliseconds is not evidence about syscall throughput at all — it is
+ * evidence that some critical section runs for milliseconds, and on this
+ * kernel the candidates are the polled ones: a disk transfer, a console
+ * write to a 115200-baud UART. Splitting the lock would not shorten them.
+ *
+ * Kept per machine and sampled on release, so an uncontended acquisition
+ * pays one clock read on each side. */
+void klock_held_times(uint64_t *total, uint64_t *worst) {
+    *total = __atomic_load_n(&held_cycles, __ATOMIC_RELAXED);
+    *worst = __atomic_load_n(&worst_held, __ATOMIC_RELAXED);
+}
+
+uint64_t klock_worst_caller(void) {
+    return __atomic_load_n(&worst_held_caller, __ATOMIC_RELAXED);
+}
+
+void klock_mark_program(void) {
+    __atomic_store_n(&mark_worst, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&mark_caller, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&mark_tag, 0u, __ATOMIC_RELAXED);
+}
+
+void klock_worst_since_mark(uint64_t *cycles, uint64_t *caller, uint64_t *tag) {
+    *cycles = __atomic_load_n(&mark_worst, __ATOMIC_RELAXED);
+    *caller = __atomic_load_n(&mark_caller, __ATOMIC_RELAXED);
+    *tag = __atomic_load_n(&mark_tag, __ATOMIC_RELAXED);
+}
+
+void klock_tag(uint64_t what) {
+    uint32_t me = smp_hart_index();
+    if (me < SMP_MAX_HARTS) {
+        __atomic_store_n(&tag_now[me], what, __ATOMIC_RELAXED);
+        note_the_syscall(me, what);
+        add_to_trail(me, what);
+    }
+}
+
+uint64_t klock_tag_now(void) {
+    uint32_t me = smp_hart_index();
+    return me < SMP_MAX_HARTS ? __atomic_load_n(&tag_now[me], __ATOMIC_RELAXED) : 0u;
+}
+
+uint64_t klock_worst_tag(void) {
+    return __atomic_load_n(&worst_held_tag, __ATOMIC_RELAXED);
+}
+
+/* Called with the lock still held, so the three stores are one record. */
+static void note_if_longest_since_mark(uint64_t took_cycles, uint32_t me) {
+    if (took_cycles <= __atomic_load_n(&mark_worst, __ATOMIC_RELAXED) || me >= SMP_MAX_HARTS) {
+        return;
+    }
+    __atomic_store_n(&mark_worst, took_cycles, __ATOMIC_RELAXED);
+    __atomic_store_n(&mark_caller, (uint64_t)(uintptr_t)taken_by[me], __ATOMIC_RELAXED);
+    __atomic_store_n(&mark_tag, tag_now[me], __ATOMIC_RELAXED);
+}
+
+void klock_exit(bool took) {
+    if (!took) {
+        return;
+    }
+    {
+        uint32_t me = smp_hart_index();
+        uint64_t since = me < SMP_MAX_HARTS ? held_since[me] : 0u;
+        if (since != 0u) {
+            uint64_t now;
+            __asm__ volatile("rdcycle %0" : "=r"(now));
+            {
+                uint64_t took_cycles = now - since;
+                __atomic_add_fetch(&held_cycles, took_cycles, __ATOMIC_RELAXED);
+                if (took_cycles > __atomic_load_n(&worst_held, __ATOMIC_RELAXED)) {
+                    __atomic_store_n(&worst_held, took_cycles, __ATOMIC_RELAXED);
+                    __atomic_store_n(&worst_held_caller,
+                                     (uint64_t)(uintptr_t)(me < SMP_MAX_HARTS ? taken_by[me] : 0),
+                                     __ATOMIC_RELAXED);
+                    __atomic_store_n(&worst_held_tag,
+                                     me < SMP_MAX_HARTS ? tag_now[me] : 0u, __ATOMIC_RELAXED);
+                    __atomic_store_n(&worst_held_syscall,
+                                     me < SMP_MAX_HARTS ? hold_syscall[me] : ~0ull, __ATOMIC_RELAXED);
+                    if (me < SMP_MAX_HARTS) {
+                        keep_worst_trail(me);
+                    }
+                }
+                note_if_longest_since_mark(took_cycles, me);
+            }
+        }
+    }
+    __atomic_store_n(&owner_plus_one, 0u, __ATOMIC_RELEASE);
+    spin_unlock(&the_lock);
+}
+
+void klock_state(uint32_t *next, uint32_t *serving, uint64_t *owner) {
+    *next = __atomic_load_n(&the_lock.next, __ATOMIC_RELAXED);
+    *serving = __atomic_load_n(&the_lock.serving, __ATOMIC_RELAXED);
+    *owner = __atomic_load_n(&owner_plus_one, __ATOMIC_RELAXED);
+}
+
+void klock_idle_wait(void) {
+    bool held = klock_held();
+    klock_exit(held);
+    /* Interrupts on only here, and only around the wait itself. The tick is
+     * what wakes this: a hart with nothing to do must still take its timer
+     * interrupt, or it would sleep through the moment work appeared. */
+    trap_wait_for_interrupt();
+    if (held) {
+        (void)klock_enter();
+    }
+}

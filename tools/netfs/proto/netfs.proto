@@ -1,0 +1,60 @@
+// netfs: a directory on the workstation, served to minikern.
+//
+// Two transports carry these messages. The kernel speaks the framed one
+// (magic "MKFS" u32 | length u32 | one Request or Response), because it has
+// no HTTP/2; the NetFS service is the same operations for gRPC clients.
+syntax = "proto3";
+
+package netfs.v1;
+
+option go_package = "mattmierzwinski.com/rio/tools/netfs/proto/netfspb";
+
+enum Op {
+  OP_UNSPECIFIED = 0;
+  OP_STAT = 1;
+  OP_READ = 2;
+  OP_LIST = 3;
+  OP_WRITE = 4;
+  OP_MKDIR = 5;
+  OP_UNLINK = 6;
+  OP_TRUNCATE = 7;
+  OP_RENAME = 8;
+  OP_READLINK = 9;   // a symbolic link's target, in Response.data
+  OP_CHMOD = 10;     // permission bits from Request.mode; anything above 0777 is EPERM
+}
+
+message Request {
+  Op op = 1;
+  string path = 2;
+  string to = 3;       // OP_RENAME's destination
+  uint64 offset = 4;   // READ/WRITE position, TRUNCATE size, LIST first index
+  uint32 length = 5;   // READ bytes wanted, LIST byte budget
+  bytes data = 6;      // WRITE
+  uint32 mode = 7;     // CHMOD
+}
+
+// A file's status, in Linux terms.
+message Stat {
+  uint32 mode = 1;     // st_mode, type bits included
+  uint32 nlink = 2;
+  uint64 size = 3;
+  int64 mtime = 4;     // seconds since the epoch
+  uint32 uid = 5;
+  uint32 gid = 6;
+}
+
+message DirEntry {
+  string name = 1;
+  uint32 mode = 2;     // type bits only
+}
+
+message Response {
+  int32 status = 1;    // >= 0 success (bytes or entries), else -errno
+  bytes data = 2;      // READ
+  Stat stat = 3;       // STAT
+  repeated DirEntry entries = 4; // LIST
+}
+
+service NetFS {
+  rpc Call(Request) returns (Response);
+}

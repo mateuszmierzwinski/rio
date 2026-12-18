@@ -1,0 +1,5 @@
+# The runlevel make_root.sh enables each script in. A script not listed here
+# goes in default. timesyncd is in boot so the clock is set before any
+# default service starts and writes a 1970 date.
+timesyncd boot
+hostname boot

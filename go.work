@@ -1,0 +1,18 @@
+go 1.27.0
+
+// Unifies every Go module in RIO into one dependency graph. Bazel's go_deps
+// reads it (MODULE.bazel: from_file(go_work)), so third-party versions are one
+// consistent set for the whole repository; the native scanners read it too.
+// A new module is added here in the same change as its go.mod, BUILD and go.sum
+// (ORG.md §2).
+use (
+	./lib/go/langkit
+	./lib/go/sealed
+	./lib/go/termkit
+	./tools/boardfs
+	./tools/netfs
+	./tools/planview
+	./tools/qmc
+	./userland/quokkaos
+	./userland/quokkaos/fssd
+)

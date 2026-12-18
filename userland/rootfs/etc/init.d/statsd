@@ -1,0 +1,8 @@
+#!/sbin/openrc-run
+description="the board's state as a web page"
+command=/bin/statsd
+command_args="-addr ${STATSD_ADDR:-:8088}"
+respawn_policy=always
+respawn_delay=500ms..5s
+respawn_max=10
+respawn_period=60s

@@ -1,0 +1,77 @@
+#### status-param
+true; echo $?
+false; echo $?
+(exit 7); echo $?
+#### dollar-zero
+echo $0
+#### dollar-hash-and-shift
+set -- a b c
+echo $#
+shift
+echo $# $1
+shift 2
+echo $#
+#### shift-too-far
+set -- a
+shift 2
+echo $? $#
+#### quoted-at-keeps-words
+set -- 'a b' c ''
+for x in "$@"; do echo "[$x]"; done
+#### unquoted-at-splits
+set -- 'a b' c ''
+for x in $@; do echo "[$x]"; done
+#### quoted-star-joins
+set -- 'a b' c
+echo "$*"
+IFS=:
+echo "$*"
+IFS=
+echo "$*"
+#### unquoted-star
+set -- 'a b' c
+for x in $*; do echo "<$x>"; done
+#### at-with-prefix-suffix
+set -- a b c
+for x in "x$@y"; do echo "[$x]"; done
+#### at-empty
+set --
+for x in "$@"; do echo no; done
+for x in "x$@"; do echo "[$x]"; done
+echo "[$*]" $#
+#### star-unset-ifs
+set -- a b
+unset IFS
+echo "$*"
+#### set-dash-dash
+set -- -x -e
+echo "$1 $2 $#"
+set --
+echo $#
+#### set-positional-without-dashes
+set a b c
+echo $2
+#### dollar-dollar-is-number
+case $$ in *[!0-9]*) echo bad;; *) echo number;; esac
+#### dollar-bang-unset-before-job
+echo "[${!-none}]"
+#### dollar-dash-has-e
+set -e
+case $- in *e*) echo has-e;; esac
+set +e
+case $- in *e*) echo still;; *) echo gone;; esac
+#### positional-in-function-restored
+set -- outer1 outer2
+f() { echo "in: $# $1"; set -- x; echo "in2: $1"; }
+f a b c
+echo "out: $# $1"
+#### lineno
+echo $LINENO
+echo \
+$LINENO
+#### at-in-assignment-joins
+set -- a b c
+x="$@"
+echo "$x"
+y=$*
+echo "$y"

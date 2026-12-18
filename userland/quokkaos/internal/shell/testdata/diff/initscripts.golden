@@ -1,0 +1,193 @@
+#### sshd-style-service
+status 0
+stdout 149
+need: net
+use: logger dns
+after: firewall
+status 1
+checkpath run/sshd 0755
+ * Starting sshd ...
+exec /usr/sbin/sshd -p 22 (pid run/sshd.pid)
+ [ ok ]
+
+stderr 33
+ * ERROR: etc/ssh does not exist
+
+#### binnacle-style-defaults
+status 0
+stdout 75
+user=binnacle
+args=-addr :8131 -data /var/lib/binnacle
+args=-addr :8131 -v
+
+stderr 0
+
+#### net-instance-names
+status 0
+stdout 119
+net instance eth0 (wired) config=dhcp
+net instance wlan0 (wireless) config=dhcp
+net instance lo (loopback) config=dhcp
+
+stderr 0
+
+#### dispatch-extra-commands
+status 0
+stdout 167
+starting
+-> start: 0
+status: started
+-> status: 0
+config ok
+-> checkconfig: 0
+syncing clock
+-> sync: 0
+stopping
+starting
+-> restart: 0
+-> bogus: 1
+stopping
+-> stop: 0
+
+stderr 23
+unknown command: bogus
+
+#### yesno-helper
+status 0
+stdout 99
+yes: yes
+No: no
+TRUE: yes
+off: no
+1: yes
+0: no
+command_background: yes
+rc_verbose: no
+odd: no
+: no
+
+stderr 25
+$odd is not set properly
+
+#### local-d-runner
+status 0
+stdout 97
+ * Starting local ...
+started one
+started two
+ * skipping non-executable 30-three.start
+retval=0
+
+stderr 0
+
+#### hostname-from-file
+status 0
+stdout 62
+hostname: quokka-board
+hostname: localhost
+hostname: fallback
+
+stderr 0
+
+#### sysctl-conf-parser
+status 0
+stdout 70
+kernel.panic -> [10]
+net.ipv4.ip_forward -> [1]
+vm.swappiness -> [60]
+
+stderr 0
+
+#### depend-tree-collector
+status 0
+stdout 137
+binnacle: need=net,localmount want=sshd before=local keyword=-shutdown
+net: provide=net use=dns
+sshd: need=net use=logger after=firewall
+
+stderr 0
+
+#### start-stop-hooks
+status 0
+stdout 180
+pre: preparing
+starting daemon
+post: waiting for readiness
+start=0
+running
+stopping
+post: cleanup
+stop=0
+state removed
+pre: preparing
+starting daemon
+start_post failed (4)
+start=1
+
+stderr 0
+
+#### service-state-values
+status 0
+stdout 50
+pid=4321 port=9900
+missing: 1
+not started
+started
+
+stderr 0
+
+#### getopts-in-start-stop-daemon-stub
+status 0
+stdout 151
+start exec=/usr/bin/statsd pid=/run/statsd.pid user=statsd bg=yes args=[-listen :9100]
+stop exec= pid=/run/statsd.pid user=root bg=no args=[]
+status 2
+
+stderr 40
+case.sh: illegal option -- Z
+bad option
+
+#### conf-d-quoting-and-defaults
+status 0
+stdout 108
+servers=2 first=pool.ntp.org interval=60 flags=-q
+server pool.ntp.org iburst
+server time.example.org iburst
+
+stderr 0
+
+#### bootmisc-cleanup
+status 0
+stdout 75
+removed a
+keep .X11-unix
+removed .lock
+keep keep.sock
+removed old.pid
+rc=0
+
+stderr 0
+
+#### runlevel-ordering
+status 0
+stdout 82
+start net
+start sshd
+start binnacle
+start statsd
+order: net sshd binnacle statsd 
+
+stderr 0
+
+#### status-and-exit-codes
+status 0
+stdout 73
+ * status: stopped
+rc=3
+ * status: started
+rc=0
+ * status: crashed
+rc=32
+
+stderr 0
+

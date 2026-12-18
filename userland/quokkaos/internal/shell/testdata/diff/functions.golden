@@ -1,0 +1,218 @@
+#### define-and-call
+status 0
+stdout 12
+hello world
+
+stderr 0
+
+#### positional-params
+status 0
+stdout 22
+3 [a] [b c] [a b c d]
+
+stderr 0
+
+#### return-status
+status 0
+stdout 4
+3
+1
+
+stderr 0
+
+#### return-default-last-status
+status 0
+stdout 2
+1
+
+stderr 0
+
+#### return-stops-function
+status 0
+stdout 4
+one
+
+stderr 0
+
+#### local-variables
+status 0
+stdout 20
+in local
+out global
+
+stderr 0
+
+#### local-without-value-is-unset
+status 0
+stdout 8
+[unset]
+
+stderr 0
+
+#### local-dynamic-scope
+status 0
+stdout 13
+inner sees o
+
+stderr 0
+
+#### local-outside-function
+status 0
+stdout 2
+1
+
+stderr 55
+case.sh: line 1: local: can only be used in a function
+
+#### function-modifies-global
+status 0
+stdout 9
+set-in-f
+
+stderr 0
+
+#### recursion
+status 0
+stdout 4
+720
+
+stderr 0
+
+#### function-overrides-command
+status 0
+stdout 18
+wrapped: hi
+plain
+
+stderr 0
+
+#### function-with-redirect
+status 0
+stdout 7
+inside
+
+stderr 0
+
+#### function-body-subshell
+status 0
+stdout 11
+sub
+parent
+
+stderr 0
+
+#### function-prefix-assignment-temporary
+status 0
+stdout 23
+in [temp]
+after [perm]
+
+stderr 0
+
+#### function-prefix-assignment-exported
+status 0
+stdout 12
+child [exp]
+
+stderr 0
+
+#### function-redefine
+status 0
+stdout 8
+one
+two
+
+stderr 0
+
+#### function-name-with-underscore
+status 0
+stdout 3
+ok
+
+stderr 0
+
+#### function-multiline
+status 0
+stdout 6
+multi
+
+stderr 0
+
+#### function-calls-function
+status 0
+stdout 4
+a
+b
+
+stderr 0
+
+#### function-with-case-on-arg
+status 0
+stdout 26
+starting
+stopping
+usage
+1
+
+stderr 0
+
+#### function-set-dash-dash
+status 0
+stdout 6
+2
+1 a
+
+stderr 0
+
+#### function-shift
+status 0
+stdout 4
+b c
+
+stderr 0
+
+#### unset-function
+status 0
+stdout 5
+gone
+
+stderr 0
+
+#### local-multiple
+status 0
+stdout 8
+1 2 [u]
+
+stderr 0
+
+#### nested-local-restore
+status 0
+stdout 14
+g 2
+f 1
+top 0
+
+stderr 0
+
+#### return-in-loop-in-function
+status 0
+stdout 4
+1
+7
+
+stderr 0
+
+#### function-exit-ends-script
+status 4
+stdout 3
+in
+
+stderr 0
+
+#### return-outside-function
+status 2
+stdout 0
+
+stderr 77
+case.sh: line 1: return: can only `return' from a function or sourced script
+

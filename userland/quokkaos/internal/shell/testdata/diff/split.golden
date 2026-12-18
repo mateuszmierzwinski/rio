@@ -1,0 +1,141 @@
+#### default-ifs
+status 0
+stdout 6
+4 a d
+
+stderr 0
+
+#### colon-ifs-empty-fields
+status 0
+stdout 13
+3
+[a]
+[]
+[b]
+
+stderr 0
+
+#### mixed-ifs
+status 0
+stdout 16
+4
+[]
+[a]
+[]
+[b]
+
+stderr 0
+
+#### leading-colon
+status 0
+stdout 5
+2 []
+
+stderr 0
+
+#### empty-ifs-no-split
+status 0
+stdout 2
+1
+
+stderr 0
+
+#### unset-ifs-default
+status 0
+stdout 2
+3
+
+stderr 0
+
+#### literal-not-split
+status 0
+stdout 4
+1
+2
+
+stderr 0
+
+#### quoted-not-split
+status 0
+stdout 2
+1
+
+stderr 0
+
+#### expansion-joins-literal
+status 0
+stdout 13
+2 prea bpost
+
+stderr 0
+
+#### cmdsubst-split
+status 0
+stdout 4
+3
+1
+
+stderr 0
+
+#### arith-split-ifs-digit
+status 0
+stdout 6
+2 5 5
+
+stderr 0
+
+#### empty-quoted-concatenated
+status 0
+stdout 4
+1
+2
+
+stderr 0
+
+#### ifs-newline-only
+status 0
+stdout 12
+[a b]
+[c d]
+
+stderr 0
+
+#### ifs-in-for-list
+status 0
+stdout 12
+a b c
+a
+b
+c
+
+stderr 0
+
+#### at-splits-each
+status 0
+stdout 2
+3
+
+stderr 0
+
+#### whitespace-only-value
+status 0
+stdout 2
+0
+
+stderr 0
+
+#### tab-separated
+status 0
+stdout 4
+2 a
+
+stderr 0
+
+#### nonwhite-ifs-trailing
+status 0
+stdout 4
+2
+2
+
+stderr 0
+

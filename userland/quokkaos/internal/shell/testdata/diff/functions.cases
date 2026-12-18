@@ -1,0 +1,130 @@
+#### define-and-call
+greet() { echo "hello $1"; }
+greet world
+#### positional-params
+f() { echo "$# [$1] [$2] [$*]"; }
+f a 'b c' d
+#### return-status
+f() { return 3; }
+f
+echo $?
+g() { false; }
+g
+echo $?
+#### return-default-last-status
+f() { false; return; }
+f
+echo $?
+#### return-stops-function
+f() { echo one; return 0; echo two; }
+f
+#### local-variables
+x=global
+f() { local x=local; echo "in $x"; }
+f
+echo "out $x"
+#### local-without-value-is-unset
+x=1
+f() { local x; echo "[${x-unset}]"; }
+f
+#### local-dynamic-scope
+x=g
+inner() { echo "inner sees $x"; }
+outer() { local x=o; inner; }
+outer
+#### local-outside-function
+local x=1
+echo $?
+#### function-modifies-global
+f() { y=set-in-f; }
+f
+echo $y
+#### recursion
+fact() {
+  if [ "$1" -le 1 ]; then echo 1; return; fi
+  local n=$1
+  local sub=$(fact $((n-1)))
+  echo $((n*sub))
+}
+fact 6
+#### function-overrides-command
+echo() { printf 'wrapped: %s\n' "$*"; }
+echo hi
+unset -f echo
+echo plain
+#### function-with-redirect
+f() { echo inside; } > out.txt
+f
+cat out.txt
+#### function-body-subshell
+f() ( x=sub; echo $x )
+x=parent
+f
+echo $x
+#### function-prefix-assignment-temporary
+f() { echo "in [$v]"; }
+v=perm
+v=temp f
+echo "after [$v]"
+#### function-prefix-assignment-exported
+f() { sh -c 'echo "child [$w]"'; }
+w=exp f
+#### function-redefine
+f() { echo one; }
+f
+f() { echo two; }
+f
+#### function-name-with-underscore
+my_func_1() { echo ok; }
+my_func_1
+#### function-multiline
+f()
+{
+  echo multi
+}
+f
+#### function-calls-function
+a() { echo a; b; }
+b() { echo b; }
+a
+#### function-with-case-on-arg
+f() {
+  case "$1" in
+    start) echo starting;;
+    stop) echo stopping;;
+    *) echo "usage"; return 1;;
+  esac
+}
+f start; f stop; f other; echo $?
+#### function-set-dash-dash
+f() { set -- x y; echo $#; }
+set -- a
+f
+echo $# $1
+#### function-shift
+f() { shift; echo "$@"; }
+f a b c
+#### unset-function
+f() { echo exists; }
+unset -f f
+f 2>/dev/null || echo gone
+#### local-multiple
+f() { local a=1 b=2 c; echo "$a $b [${c-u}]"; }
+f
+#### nested-local-restore
+x=0
+f() { local x=1; g; echo "f $x"; }
+g() { local x=2; echo "g $x"; }
+f
+echo "top $x"
+#### return-in-loop-in-function
+f() { for i in 1 2 3; do if [ $i = 2 ]; then return 7; fi; echo $i; done; }
+f
+echo $?
+#### function-exit-ends-script
+f() { echo in; exit 4; }
+f
+echo notreached
+#### return-outside-function
+return 1
+echo notreached

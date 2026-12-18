@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuokkaOS · board</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="dot"></span>QuokkaOS</div>
+  <div class="host" id="host">—</div>
+  <div class="pill" id="live">connecting…</div>
+</header>
+<main class="grid">
+  <section class="card"><h2>Uptime</h2><div class="big" id="uptime">—</div><div class="sub" id="kernel">—</div></section>
+  <section class="card"><h2>Load</h2><div class="big" id="load">—</div><div class="sub" id="switches">—</div></section>
+  <section class="card"><h2>Memory</h2><div class="big" id="mem">—</div><div class="bar"><span id="membar"></span></div></section>
+  <section class="card"><h2>Die temperature</h2><div class="big" id="temp">—</div><div class="sub">from /proc/thermal</div></section>
+  <section class="card wide"><h2>Processors</h2><div id="cpus" class="cpus"></div></section>
+  <section class="card wide"><h2>Processes</h2>
+    <table><thead><tr><th>PID</th><th>Name</th><th>PPID</th><th>UID</th><th>State</th><th>Memory</th><th>Alive</th><th>Nice</th><th>FDs</th></tr></thead>
+    <tbody id="procs"></tbody></table></section>
+  <section class="card wide"><h2>Mounts</h2>
+    <table><thead><tr><th>Source</th><th>Mounted at</th><th>Type</th></tr></thead><tbody id="mounts"></tbody></table></section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

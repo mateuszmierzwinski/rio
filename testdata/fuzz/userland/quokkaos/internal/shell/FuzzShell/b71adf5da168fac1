@@ -1,0 +1,2 @@
+go test fuzz v1
+string("printf %b '\\00\\00'")

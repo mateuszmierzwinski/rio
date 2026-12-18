@@ -1,0 +1,95 @@
+#### background-wait
+status 0
+stdout 7
+bg-out
+
+stderr 0
+
+#### background-status-via-wait
+status 0
+stdout 2
+5
+
+stderr 0
+
+#### background-pid-set
+status 0
+stdout 8
+numeric
+
+stderr 0
+
+#### background-external
+status 0
+stdout 2
+3
+
+stderr 0
+
+#### background-sequence
+status 0
+stdout 4
+a
+b
+
+stderr 0
+
+#### background-does-not-block
+status 0
+stdout 12
+immediately
+
+stderr 0
+
+#### background-kill
+status 0
+stdout 4
+143
+
+stderr 0
+
+#### background-function
+status 0
+stdout 7
+from-f
+
+stderr 0
+
+#### background-variable-isolated
+status 0
+stdout 2
+1
+
+stderr 0
+
+#### wait-unknown-pid
+status 0
+stdout 4
+127
+
+stderr 62
+case.sh: line 1: wait: pid 99999 is not a child of this shell
+
+#### background-in-loop
+status 0
+stdout 6
+1
+2
+3
+
+stderr 0
+
+#### background-stdin-null
+status 0
+stdout 10
+status ok
+
+stderr 0
+
+#### background-exit-status-is-zero
+status 0
+stdout 2
+0
+
+stderr 0
+

@@ -1,0 +1,2 @@
+# The state page's listening address.
+STATSD_ADDR=":8088"

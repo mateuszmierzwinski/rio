@@ -1,0 +1,54 @@
+/* base.css — copied from the mattmierzwinski.com blog (static/css/blog.css):
+   the design tokens, reset and typography the admin theme builds on.
+   Reader-site rules are left out. Do not edit to restyle: edit fssd.css. */
+
+/* ── DESIGN TOKENS ──────────────────────────────────────────────────────────── */
+
+:root {
+    --purple:               #422186;
+    --purple-dark:          #33004c;
+    --purple-light: rgb(177, 156, 189);
+    --purple-gradient-start:#7b2fa8;
+    --purple-gradient-end:  #3d1166;
+    --bg-light:             #f5f6fa;
+    --bg-white:             #ffffff;
+    --text-primary:         #333333;
+    --text-muted:           #666666;
+    --text-on-purple:       #ffffff;
+    --border:               #e0e0e0;
+    --red:                  #c0392b;
+    --border-radius:        0;
+    --sidebar-width:        300px;
+    --content-max:          1100px;
+    --font-brand:           "URW Gothic", Tahoma, sans-serif;
+    --font-body:            Tahoma, Arial, sans-serif;
+    --font-mono:            "Courier New", Courier, monospace;
+}
+
+/* ── RESET ──────────────────────────────────────────────────────────────────── */
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html { font-size: 16px; }
+body {
+    font-family: var(--font-body);
+    background: linear-gradient(to top, #f5f6fa, #ffffff);
+    color: var(--text-primary);
+    line-height: 1.6;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+}
+a { color: var(--purple); text-decoration: none; }
+a:hover { text-decoration: underline; }
+img { max-width: 100%; display: block; }
+
+/* ── TYPOGRAPHY ─────────────────────────────────────────────────────────────── */
+
+h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-brand);
+    font-weight: 100;
+    color: var(--purple-dark);
+    line-height: 1.25;
+}
+
+/* ── HEADER ─────────────────────────────────────────────────────────────────── */

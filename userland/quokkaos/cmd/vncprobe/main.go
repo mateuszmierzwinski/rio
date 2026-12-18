@@ -1,0 +1,81 @@
+// vncprobe connects to a VNC server as a client, the instrument the board
+// suite judges vncd with: a wrong password must be refused, the right one
+// must get the screen. It retries the connection until -wait passes, so
+// it can be started while the board boots.
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"time"
+
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/adapters/passfile"
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/rfb"
+)
+
+var (
+	addr     = flag.String("addr", "", "the server, host:port (required)")
+	passPath = flag.String("passfile", "", "file holding the password, mode 0600 (required)")
+	wait     = flag.Duration("wait", 90*time.Second, "how long to keep trying to connect")
+)
+
+func init() {
+	flag.Usage = func() {
+		fmt.Fprintf(os.Stderr, "Usage: %s -addr HOST:PORT -passfile FILE [options]\n\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "Probes a VNC server: a wrong password refused, then the screen.\n\nOptions:\n")
+		flag.PrintDefaults()
+	}
+}
+
+func main() {
+	flag.Parse()
+	if *addr == "" || *passPath == "" {
+		flag.Usage()
+		os.Exit(1)
+	}
+	if err := probe(); err != nil {
+		fmt.Fprintf(os.Stderr, "vncprobe: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+// probe waits for the server, checks a wrong password is refused, then
+// logs in and prints what it saw.
+func probe() error {
+	if err := untilAnswered(*wait); err != nil {
+		return err
+	}
+	pw, err := passfile.File{Path: *passPath}.Password()
+	if err != nil {
+		return err
+	}
+	defer clear(pw)
+	res, err := rfb.Probe(*addr, pw, 10*time.Second)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("vncprobe: wrong password refused; %dx%d %q, full update %d bytes\n",
+		res.Width, res.Height, res.Name, res.UpdateBytes)
+	return nil
+}
+
+// untilAnswered retries a deliberately wrong login until the server
+// answers it with a refusal, or `within` passes.
+func untilAnswered(within time.Duration) error {
+	deadline := time.Now().Add(within)
+	for {
+		_, err := rfb.Probe(*addr, []byte("\x00not-the-password"), 5*time.Second)
+		if errors.Is(err, rfb.ErrAuthFailed) {
+			return nil
+		}
+		if err == nil {
+			return errors.New("a wrong password was accepted")
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("no answer within %v: %w", within, err)
+		}
+		time.Sleep(2 * time.Second)
+	}
+}

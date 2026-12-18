@@ -1,0 +1,78 @@
+/* statsd — the mattmierzwinski.com backoffice's design (frosted cards, large
+   radii, pills, Plus Jakarta Sans), in white and quokka orange. */
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("fonts/plus-jakarta-sans-latin.woff2") format("woff2");
+}
+:root {
+  --q-white: #ffffff;
+  --q-cream: #fff8f1;
+  --q-line: rgba(194, 65, 12, .10);
+  --q-ink: #2b1a10;
+  --q-muted: #8a6a55;
+  --q-orange: #f97316;
+  --q-orange-deep: #c2410c;
+  --q-orange-soft: #ffedd5;
+  --q-glass: rgba(255, 255, 255, .72);
+  --q-shadow: 0 18px 40px -22px rgba(194, 65, 12, .30), 0 2px 8px -2px rgba(194, 65, 12, .07);
+  --q-bg: radial-gradient(1100px 650px at 10% -10%, #ffffff 0%, rgba(255, 255, 255, 0) 60%),
+    radial-gradient(900px 600px at 100% 0%, #ffe4cc 0%, rgba(255, 228, 204, 0) 65%),
+    linear-gradient(160deg, #fffaf5 0%, #fff1e4 55%, #ffe9d6 100%);
+  --q-font: "Plus Jakarta Sans", "Inter", "Segoe UI", system-ui, sans-serif;
+  --q-radius: 22px;
+  --q-pill: 999px;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--q-bg);
+  background-attachment: fixed;
+  color: var(--q-ink);
+  font-family: var(--q-font);
+}
+.top {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 18px 28px;
+}
+.brand { font-weight: 800; font-size: 20px; color: var(--q-orange-deep); display: flex; align-items: center; gap: 10px; }
+.dot { width: 14px; height: 14px; border-radius: 50%; background: var(--q-orange); box-shadow: 0 0 0 6px var(--q-orange-soft); }
+.host { color: var(--q-muted); font-weight: 600; flex: 1; }
+.pill {
+  padding: 6px 14px;
+  border-radius: var(--q-pill);
+  background: var(--q-orange-soft);
+  color: var(--q-orange-deep);
+  font-size: 13px;
+  font-weight: 700;
+}
+.pill.stale { background: #fde4e4; color: #c73a3a; }
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 18px;
+  padding: 0 28px 28px;
+}
+.card {
+  background: var(--q-glass);
+  backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, .85);
+  border-radius: var(--q-radius);
+  box-shadow: var(--q-shadow);
+  padding: 20px 22px;
+}
+.card.wide { grid-column: 1 / -1; }
+h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--q-muted); }
+.big { font-size: 30px; font-weight: 800; }
+.sub { color: var(--q-muted); font-size: 13px; margin-top: 4px; }
+.bar { height: 10px; border-radius: var(--q-pill); background: var(--q-orange-soft); overflow: hidden; margin-top: 10px; }
+.bar span { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--q-orange), var(--q-orange-deep)); transition: width .4s; }
+.cpus { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+.cpu b { font-size: 14px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; color: var(--q-muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--q-line); }
+td { padding: 6px 8px; border-bottom: 1px solid var(--q-line); font-variant-numeric: tabular-nums; }

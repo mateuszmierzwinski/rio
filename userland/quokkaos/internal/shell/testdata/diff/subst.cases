@@ -1,0 +1,73 @@
+#### dollar-paren
+echo "[$(echo hello)]"
+#### backticks
+echo "[`echo hello`]"
+#### strips-trailing-newlines
+x=$(printf 'a\n\n\n')
+echo "[$x]"
+x=$(printf '\n\na')
+echo "[$x]"
+#### nested
+echo $(echo $(echo deep))
+echo `echo \`echo deep2\``
+#### status-of-assignment
+x=$(false)
+echo $?
+x=$(exit 3)
+echo $?
+#### status-of-command-with-subst
+echo $(false) ok
+echo $?
+#### subshell-isolation
+x=outer
+y=$(x=inner; echo $x)
+echo $x $y
+#### cd-in-subst-isolated
+mkdir sub
+d=$(cd sub && pwd)
+case $d in */sub) echo in-sub;; esac
+case $PWD in */sub) echo moved;; *) echo stayed;; esac
+#### subst-with-quotes-inside
+x=$(echo "a  b")
+echo "$x"
+echo "$(echo "inner \"quotes\"")"
+#### subst-with-case
+x=$(case a in a) echo A;; esac)
+echo $x
+#### subst-with-parens-in-case
+x=$(case b in (b) echo B;; esac)
+echo $x
+#### subst-multiline
+x=$(
+  echo one
+  echo two
+)
+echo "$x"
+#### backtick-with-dollar-escape
+x=val
+echo `echo \$x`
+#### subst-exit-does-not-exit
+x=$(exit 5; echo no)
+echo "after [$x] $?"
+#### subst-in-heredoc
+cat <<EOF
+value $(echo inside)
+EOF
+#### subst-stderr-not-captured
+x=$(echo out; echo err >&2)
+echo "[$x]"
+#### subst-function
+f() { echo "fn $1"; }
+echo "$(f arg)"
+#### arith-inside-subst
+echo $(echo $((2+3)))
+#### empty-subst
+x=$(true)
+echo "[$x]" $?
+#### subst-trailing-spaces-kept
+x=$(printf 'a  ')
+echo "[$x]"
+#### dollar-paren-with-comment
+x=$(echo a # comment )
+)
+echo "$x"

@@ -1,0 +1,104 @@
+#### default-unset-and-empty
+unset u; e=
+echo "${u-d1} ${u:-d2} ${e-d3} ${e:-d4}"
+#### default-set
+v=val
+echo "${v-x} ${v:-y}"
+#### assign-default
+unset u; e=
+echo "${u=a1} ${e=b1} ${e:=c1}"
+echo "$u $e"
+#### alternate
+unset u; e=; v=val
+echo "[${u+alt}] [${e+alt}] [${e:+alt}] [${v:+alt}]"
+#### error-unset-message
+unset u
+echo before
+: "${u?custom message}"
+echo after
+#### error-null-default-message
+e=
+: ${e:?}
+echo after
+#### error-unset-default-message
+unset u
+echo ${u?}
+#### error-set-passes
+v=1
+echo ${v?no} ${v:?no}
+#### length
+x=hello; e=
+echo ${#x} ${#e} ${#unset_q}
+#### length-of-positional
+set -- a bb ccc
+echo ${#} ${#1} ${#3}
+#### trim-prefix
+x=/usr/local/bin/tool
+echo ${x#*/} ${x##*/} ${x#/usr}
+#### trim-suffix
+x=archive.tar.gz
+echo ${x%.*} ${x%%.*} ${x%.gz}
+#### trim-no-match
+x=abc
+echo ${x#z} ${x%z} ${x##*z*}
+#### trim-quoted-pattern
+x='a*b*c'
+echo ${x#*\*} "${x%"*c"}" ${x#'a*'}
+#### trim-bracket-pattern
+x=file123
+echo ${x%%[0-9]*} ${x##*[!0-9]}
+#### trim-with-variable-pattern
+x=service.conf; ext=.conf
+echo ${x%$ext}
+p='*.'
+echo ${x#$p} "${x#"$p"}"
+#### nested-defaults
+unset a b
+c=deep
+echo ${a:-${b:-$c}}
+#### default-word-is-split-unquoted
+unset u
+set -- ${u:-a b c}
+echo $#
+set -- "${u:-a b c}"
+echo $#
+#### default-word-expands-command
+unset u
+echo ${u:-$(echo from-subst)}
+#### alternate-not-evaluated
+v=set
+echo ${v:-$(echo not-run >&2)}
+#### braces-required-for-adjacent
+x=pre
+echo $xsuffix ${x}suffix
+#### positional-beyond-nine
+set -- 1 2 3 4 5 6 7 8 9 10 11
+echo $10 ${10} ${11}
+#### assign-default-positional-error
+${1=x}
+echo notreached
+#### param-in-dquote-with-quotes-in-word
+unset u
+echo "${u:-"a b"}" "${u:-'q'}"
+#### trim-prefix-on-empty
+e=
+echo "[${e#*}]" "[${e%%x}]"
+#### length-utf8-bytes
+x=ab
+echo ${#x}
+#### unset-variable-plain
+echo "[$nosuch_q]" [$nosuch_q]
+#### variable-names-with-digits
+a1=x _b=y
+echo $a1 $_b ${a1}z
+#### dollar-brace-hash-forms
+set -- one two
+echo ${#} ${#*} ${#@}
+#### assign-from-param
+x=1
+y=$x
+x=2
+echo $y $x
+#### default-with-glob-chars
+unset u
+echo "${u:-*}"

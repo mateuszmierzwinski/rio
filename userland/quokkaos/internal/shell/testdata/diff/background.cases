@@ -1,0 +1,54 @@
+#### background-wait
+echo bg-out > f &
+wait
+cat f
+#### background-status-via-wait
+(exit 5) &
+wait $!
+echo $?
+#### background-pid-set
+sleep 0 &
+case $! in *[!0-9]*|'') echo bad;; *) echo numeric;; esac
+wait
+#### background-external
+sh -c 'exit 3' &
+wait $!
+echo $?
+#### background-sequence
+( echo a > fa ) &
+( echo b > fb ) &
+wait
+cat fa fb
+#### background-does-not-block
+sleep 0.2 > /dev/null &
+echo immediately
+wait
+#### background-kill
+sleep 5 &
+p=$!
+kill $p
+wait $p
+echo $?
+#### background-function
+f() { echo from-f > ff; }
+f &
+wait
+cat ff
+#### background-variable-isolated
+x=1
+{ x=2; } &
+wait
+echo $x
+#### wait-unknown-pid
+wait 99999
+echo $?
+#### background-in-loop
+for i in 1 2 3; do echo $i > "out$i" & done
+wait
+cat out1 out2 out3
+#### background-stdin-null
+echo data | { read x & wait; echo "status ok"; }
+#### background-exit-status-is-zero
+false &
+echo $?
+wait

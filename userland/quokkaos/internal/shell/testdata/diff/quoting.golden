@@ -1,0 +1,181 @@
+#### single-quotes-are-literal
+status 0
+stdout 16
+a $x `b` \n "c"
+
+stderr 0
+
+#### double-quotes-expand
+status 0
+stdout 32
+a val val $x `b` \ "q" 'single'
+
+stderr 0
+
+#### backslash-outside-quotes
+status 0
+stdout 16
+a b $x \ " ' cd
+
+stderr 0
+
+#### backslash-in-double-quotes-keeps-others
+status 0
+stdout 14
+\a\b\c \n $ \
+
+stderr 0
+
+#### line-continuation
+status 0
+stdout 14
+one two three
+
+stderr 0
+
+#### continuation-inside-double-quotes
+status 0
+stdout 3
+ab
+
+stderr 0
+
+#### single-quote-keeps-continuation
+status 0
+stdout 5
+a\
+b
+
+stderr 0
+
+#### adjacent-quotes-join
+status 0
+stdout 7
+abcd1e
+
+stderr 0
+
+#### empty-quotes-make-arguments
+status 0
+stdout 2
+3
+
+stderr 0
+
+#### empty-variable-unquoted-vanishes
+status 0
+stdout 2
+1
+
+stderr 0
+
+#### quoted-glob-characters
+status 0
+stdout 12
+* ? [ afile
+
+stderr 0
+
+#### dollar-alone
+status 0
+stdout 15
+$ $ a$ a$ $% 0
+
+stderr 0
+
+#### hash-not-at-word-start
+status 0
+stdout 12
+a#b
+a #b #c
+
+stderr 0
+
+#### comment-after-semicolon
+status 0
+stdout 10
+one
+three
+
+stderr 0
+
+#### special-chars-quoted
+status 0
+stdout 14
+; & | ( ) < >
+
+stderr 0
+
+#### newline-in-double-quotes
+status 0
+stdout 12
+line1
+line2
+
+stderr 0
+
+#### single-quote-in-double
+status 0
+stdout 14
+it's
+say "hi"
+
+stderr 0
+
+#### escaped-dollar-in-dquote-param
+status 0
+stdout 10
+${x} is 5
+
+stderr 0
+
+#### tab-and-spaces-between-words
+status 0
+stdout 6
+a b c
+
+stderr 0
+
+#### quoted-assignment-value
+status 0
+stdout 13
+a  b c
+a b c
+
+stderr 0
+
+#### backslash-newline-in-word-middle
+status 0
+stdout 7
+joined
+
+stderr 0
+
+#### literal-braces
+status 0
+stdout 14
+{ } a{b b} {}
+
+stderr 0
+
+#### tilde-expansion
+status 0
+stdout 46
+/home/quokka /home/quokka/x ~ ~ ~nosuchuser_q
+
+stderr 0
+
+#### tilde-in-assignment
+status 0
+stdout 34
+/home/quokka/bin:/home/quokka/lib
+
+stderr 0
+
+#### tilde-not-after-text
+status 0
+stdout 7
+a~ x=~
+
+stderr 0
+

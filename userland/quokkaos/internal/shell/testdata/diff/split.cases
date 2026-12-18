@@ -1,0 +1,94 @@
+#### default-ifs
+x='  a   b	c
+d  '
+set -- $x
+echo $# "$1" "$4"
+#### colon-ifs-empty-fields
+IFS=:
+x='a::b:'
+set -- $x
+echo $#
+for i; do echo "[$i]"; done
+#### mixed-ifs
+IFS=' :'
+x=' :a: :b '
+set -- $x
+echo $#
+for i; do echo "[$i]"; done
+#### leading-colon
+IFS=:
+x=':a'
+set -- $x
+echo $# "[$1]"
+#### empty-ifs-no-split
+IFS=
+x='a b  c'
+set -- $x
+echo $#
+#### unset-ifs-default
+unset IFS
+x='a b	c'
+set -- $x
+echo $#
+#### literal-not-split
+IFS=:
+set -- a:b
+echo $#
+x=a:b
+set -- $x
+echo $#
+#### quoted-not-split
+x='1 2 3'
+set -- "$x"
+echo $#
+#### expansion-joins-literal
+x='a b'
+set -- pre${x}post
+echo $# $1 $2
+#### cmdsubst-split
+set -- $(echo "one two"; echo three)
+echo $#
+set -- "$(echo "one two"; echo three)"
+echo $#
+#### arith-split-ifs-digit
+IFS=1
+set -- $((515))
+echo $# "$1" "$2"
+#### empty-quoted-concatenated
+x=' a'
+set -- $x""
+echo $#
+set -- ""$x
+echo $#
+#### ifs-newline-only
+IFS='
+'
+x='a b
+c d'
+for i in $x; do echo "[$i]"; done
+#### ifs-in-for-list
+IFS=,
+for i in a,b,c; do echo $i; done
+x=a,b,c
+for i in $x; do echo $i; done
+#### at-splits-each
+set -- 'a b' 'c'
+IFS=' '
+set -- $@
+echo $#
+#### whitespace-only-value
+x='   '
+set -- $x
+echo $#
+#### tab-separated
+x='a	b'
+set -- $x
+echo $# $1
+#### nonwhite-ifs-trailing
+IFS=,
+x='a,b,'
+set -- $x
+echo $#
+x='a,,'
+set -- $x
+echo $#

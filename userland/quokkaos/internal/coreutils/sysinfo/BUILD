@@ -1,0 +1,60 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_library", "go_test")
+
+# sysinfo: the system and shell-ish commands of /bin/coreutils — echo,
+# printf, true, false, env, printenv, sleep, date, uname, hostname, arch, id,
+# whoami, groups, logname, nproc, tty, kill, nohup, expr and factor.
+go_library(
+    name = "sysinfo",
+    srcs = [
+        "arch.go",
+        "date.go",
+        "echo.go",
+        "env.go",
+        "errors.go",
+        "exec.go",
+        "expr.go",
+        "expr_keywords.go",
+        "expr_value.go",
+        "factor.go",
+        "hostname.go",
+        "id.go",
+        "interfaces.go",
+        "kill.go",
+        "models.go",
+        "nohup.go",
+        "nproc.go",
+        "output.go",
+        "printenv.go",
+        "printf.go",
+        "signals.go",
+        "sleep.go",
+        "tools.go",
+        "truefalse.go",
+        "tty.go",
+        "uname.go",
+        "users.go",
+        "utils.go",
+        "utils_factor.go",
+        "utils_time.go",
+    ],
+    importpath = "mattmierzwinski.com/rio/userland/quokkaos/internal/coreutils/sysinfo",
+    visibility = ["//userland/quokkaos:__subpackages__"],
+    deps = [
+        "//userland/quokkaos/internal/coreutils",
+        "//userland/quokkaos/internal/getopt",
+        "//userland/quokkaos/internal/posixre",
+        "//userland/quokkaos/internal/printfmt",
+        "//userland/quokkaos/internal/strftime",
+    ],
+)
+
+go_test(
+    name = "sysinfo_test",
+    size = "small",
+    srcs = glob(["*_test.go"]),
+    embed = [":sysinfo"],
+    deps = [
+        "//userland/quokkaos/internal/coreutils",
+        "//userland/quokkaos/internal/coreutils/coretest",
+    ],
+)

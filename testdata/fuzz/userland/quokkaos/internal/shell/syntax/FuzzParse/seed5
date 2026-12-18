@@ -1,0 +1,2 @@
+go test fuzz v1
+string("if a; then b; elif c; then d; else e; fi | while read l; do :; done &")

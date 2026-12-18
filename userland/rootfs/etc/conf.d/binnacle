@@ -1,0 +1,7 @@
+# Binnacle's settings. Every variable here reaches binnacle's environment
+# by name; BINNACLE_* are also used on its command line.
+BINNACLE_DATA=/var/lib/binnacle
+BINNACLE_HTTP=":8131"
+BINNACLE_GRPC=":8132"
+TMPDIR=/tmp
+HOME=/root

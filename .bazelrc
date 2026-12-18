@@ -1,0 +1,15 @@
+# C/C++ through ccache. /usr/lib64/ccache wraps clang on this machine; Bazel's
+# sandbox mounts the home directory read-only, so ccache's default
+# ~/.cache/ccache fails every compile ("ccache: error: Read-only file system").
+# The cache lives in .cache/ccache inside the workspace (gitignored, local to
+# this machine), made writable in the sandbox by .bazelrc.user below: those
+# flags need an absolute path, which a committed file cannot know.
+
+# Test output on failure, so a red run says why without digging in testlogs.
+test --test_output=errors
+
+# Machine-local settings (gitignored). Create it on a new machine with:
+#   tools/ccache/setup_bazelrc_user.sh
+
+# Without it, builds fail in the ccache wrapper (ORG.md §3).
+try-import %workspace%/.bazelrc.user

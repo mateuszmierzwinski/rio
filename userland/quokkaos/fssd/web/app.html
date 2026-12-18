@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>fssd · QuokkaOS</title>
+  <link rel="stylesheet" href="/static/css/base.css">
+  <link rel="stylesheet" href="/static/css/admin.css">
+  <link rel="stylesheet" href="/static/css/modal.css">
+  <link rel="stylesheet" href="/static/css/backoffice.css">
+  <link rel="stylesheet" href="/static/css/fssd.css">
+  <script type="module" src="/static/js/app.js"></script>
+</head>
+<body>
+<div class="admin-shell">
+  <header class="admin-topbar">
+    <a class="admin-brand" href="/"><span class="admin-brand__mark"><svg class="icon" aria-hidden="true"><use href="/static/img/icons.svg#server"/></svg></span><span class="admin-brand__text">fssd · QuokkaOS</span></a>
+    <div class="admin-breadcrumb"><a href="/">fssd</a><span>/</span><span id="crumb-title"></span></div>
+    <div class="admin-topbar__actions">
+      <span class="muted" id="whoami"></span>
+      <button type="button" class="btn btn-secondary btn-sm" id="logout"><svg class="icon" aria-hidden="true"><use href="/static/img/icons.svg#log-out"/></svg>Log out</button>
+    </div>
+  </header>
+  <div class="admin-body">
+    <aside class="admin-sidebar">
+      <ul class="admin-nav">
+        <li class="admin-nav__section">Overview</li>
+        <li><a href="/" data-page="dashboard"><svg class="icon" aria-hidden="true"><use href="/static/img/icons.svg#dashboard"/></svg><span>Dashboard</span></a></li>
+        <li><a href="/files" data-page="files"><svg class="icon" aria-hidden="true"><use href="/static/img/icons.svg#folder"/></svg><span>Files</span></a></li>
+        <li class="admin-nav__section admin-only">Storage</li>
+        <li class="admin-only"><a href="/drives" data-page="drives"><svg class="icon" aria-hidden="true"><use href="/static/img/icons.svg#hard-drive"/></svg><span>Drives</span></a></li>
+        <li class="admin-only"><a href="/shares" data-page="shares"><svg class="icon" aria-hidden="true"><use href="/static/img/icons.svg#link"/></svg><span>Shares</span></a></li>
+        <li class="admin-nav__section admin-only">Access</li>
+        <li class="admin-only"><a href="/users" data-page="users"><svg class="icon" aria-hidden="true"><use href="/static/img/icons.svg#users"/></svg><span>Users</span></a></li>
+        <li class="admin-only"><a href="/protocols" data-page="protocols"><svg class="icon" aria-hidden="true"><use href="/static/img/icons.svg#globe"/></svg><span>Protocols</span></a></li>
+        <li class="admin-nav__section">You</li>
+        <li><a href="/account" data-page="account"><svg class="icon" aria-hidden="true"><use href="/static/img/icons.svg#user"/></svg><span>Account</span></a></li>
+      </ul>
+      <div class="admin-sidebar__footer">fssd · QuokkaOS</div>
+    </aside>
+    <div class="admin-main">
+      <div class="admin-page-header"><h1 class="admin-page-title" id="page-title"></h1><div class="row" id="page-actions"></div></div>
+      <div id="flash"></div>
+      <div class="admin-content" id="content"></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

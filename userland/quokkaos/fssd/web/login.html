@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>fssd · QuokkaOS — sign in</title>
+  <link rel="stylesheet" href="/static/css/base.css">
+  <link rel="stylesheet" href="/static/css/admin.css">
+  <link rel="stylesheet" href="/static/css/backoffice.css">
+  <link rel="stylesheet" href="/static/css/fssd.css">
+  <script type="module" src="/static/js/login.js"></script>
+</head>
+<body>
+<div class="login-page">
+  <div class="login-box">
+    <a class="admin-brand" href="/"><span class="admin-brand__mark"><svg class="icon" aria-hidden="true"><use href="/static/img/icons.svg#server"/></svg></span><span class="admin-brand__text">fssd · QuokkaOS</span></a>
+    <h1 class="login-box__title" id="title">Sign in</h1>
+    <p class="login-box__subtitle" id="subtitle">The board's file storage.</p>
+    <div id="flash"></div>
+    <form id="form" novalidate>
+      <div class="form-group"><label for="name">User name</label><input type="text" id="name" autocomplete="username" required></div>
+      <div class="form-group"><label for="password">Password</label><input type="password" id="password" autocomplete="current-password" required></div>
+      <div class="form-group hidden" id="confirm-group"><label for="confirm">Repeat the password</label><input type="password" id="confirm" autocomplete="new-password"></div>
+      <button type="submit" class="btn btn-primary btn-block" id="submit">Sign in</button>
+    </form>
+    <div id="result"></div>
+  </div>
+</div>
+</body>
+</html>

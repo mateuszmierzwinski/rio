@@ -1,0 +1,165 @@
+#### output-and-append
+echo one > f
+echo two >> f
+cat f
+#### truncate
+echo long-content > f
+echo s > f
+cat f
+#### input
+echo data > f
+read v < f
+echo $v
+#### stderr-to-stdout
+{ echo out; echo err >&2; } 2>&1
+#### stderr-to-devnull
+echo visible
+echo hidden >&2 2>/dev/null
+cat /nonexistent-q 2>/dev/null
+echo $?
+#### stdout-to-devnull
+echo gone >/dev/null
+echo kept
+#### order-matters
+{ echo e >&2; } 2>&1 >/dev/null
+{ echo e2 >&2; } >/dev/null 2>&1
+echo end
+#### fd-dup-and-close
+exec 3>f3
+echo to-three >&3
+exec 3>&-
+cat f3
+#### exec-redirect-stdout
+exec >out
+echo into-file
+exec >&2
+cat out >&2
+#### redirect-before-command
+>f echo prefix
+cat f
+#### redirect-in-middle
+echo a >f b
+cat f
+#### input-from-missing-file
+cat < /nonexistent-q
+echo $?
+#### output-to-directory
+mkdir d
+echo x > d
+echo $?
+#### readwrite
+echo abc > f
+cat <> f
+#### noclobber
+echo 1 > f
+set -C
+echo 2 > f
+echo $?
+echo 3 >| f
+cat f
+#### redirect-variable-target
+name=out.txt
+echo via-var > "$name"
+cat out.txt
+#### compound-input
+printf 'l1\nl2\n' > in
+while read l; do echo "<$l>"; done < in
+#### append-creates
+echo new >> fresh
+cat fresh
+#### dup-to-closed-fd
+echo x >&5
+echo $?
+#### special-builtin-redirect-error-fatal
+: > /nonexistent-q/x
+echo notreached
+#### regular-builtin-redirect-error
+echo hi > /nonexistent-q/x
+echo after $?
+#### redirect-on-subshell
+( echo a; echo b ) > f
+cat f
+#### stdin-dup
+echo in-data > f
+exec 4<f
+read x <&4
+echo $x
+#### redirect-numbered-input
+echo zz > f
+cat 0<f
+#### heredoc-basic
+cat <<EOF
+line one
+line two
+EOF
+#### heredoc-expansion
+x=world
+cat <<EOF
+hello $x $(echo sub) $((1+1)) \$x
+EOF
+#### heredoc-quoted-delimiter
+x=world
+cat <<'EOF'
+hello $x $(echo sub)
+EOF
+cat <<"E2"
+also $x
+E2
+cat <<\E3
+again $x
+E3
+#### heredoc-strip-tabs
+cat <<-EOF
+		indented
+	more
+	EOF
+#### heredoc-two-on-one-line
+cat <<A; cat <<B
+first
+A
+second
+B
+#### heredoc-backslashes
+cat <<EOF
+a\$b \\ \x "q" 'r'
+line\
+joined
+EOF
+#### heredoc-into-function
+f() { while read l; do echo "f[$l]"; done; }
+f <<EOF
+1
+2
+EOF
+#### heredoc-empty
+cat <<EOF
+EOF
+echo after
+#### heredoc-in-subst
+x=$(cat <<EOF
+inside
+EOF
+)
+echo "$x"
+#### heredoc-unterminated
+cat <<EOF
+no end
+#### heredoc-with-pipe-after
+cat <<EOF | tr a-z A-Z
+shout
+EOF
+#### heredoc-delimiter-with-suffix-text
+cat <<END
+END not
+END
+#### heredoc-in-loop
+for i in 1 2; do
+  cat <<EOF
+iter $i
+EOF
+done
+#### heredoc-to-variable-read
+read a b <<EOF
+first second third
+EOF
+echo "$a|$b"

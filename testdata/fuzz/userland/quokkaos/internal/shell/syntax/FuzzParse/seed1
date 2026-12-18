@@ -1,0 +1,2 @@
+go test fuzz v1
+string("cat <<-EOF\\n\\tbody $x\\n\\tEOF\\n")

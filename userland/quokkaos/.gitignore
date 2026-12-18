@@ -1,0 +1,5 @@
+# Built binaries never belong in the tree: Bazel is the build authority here
+# and its outputs live in bazel-bin. One got committed-adjacent once, which
+# is what this line is for.
+/init
+/rc

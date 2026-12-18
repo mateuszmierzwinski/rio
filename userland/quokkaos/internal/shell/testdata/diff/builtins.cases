@@ -1,0 +1,411 @@
+#### colon-true-false
+:; echo $?
+true; echo $?
+false; echo $?
+: ignored args $(echo evaluated >&2)
+#### echo-forms
+echo a b
+echo -n no-newline; echo
+echo -e 'tab\there'
+echo -E 'raw\t'
+echo -n -e 'x\ny'; echo
+echo -ne 'z\n'
+echo -- -n
+echo -x
+echo
+#### echo-escapes-off-by-default
+echo 'a\nb' "c\td"
+#### echo-backslash-c
+echo -e 'stop\chere'; echo
+#### echo-octal-hex
+echo -e '\0101\x42\0'
+#### printf-basic
+printf '%s-%s\n' a b
+printf '%d|%5d|%-5d|%05d\n' 42 42 42 42
+printf '%x %X %o %u\n' 255 255 8 3
+#### printf-reuse-format
+printf '%s\n' one two three
+printf '%s=%s\n' a 1 b 2 c
+#### printf-missing-args
+printf '%s|%d|\n'
+#### printf-escapes
+printf 'a\tb\\c\101\n'
+printf '\x41\n'
+#### printf-percent-b
+printf '%b\n' 'x\ty' 'n\0101'
+#### printf-percent-b-stop
+printf '%b|' 'a\cb' second; echo
+#### printf-char
+printf '%c%c\n' hello world
+#### printf-invalid-number
+printf '%d\n' abc 12x
+echo $?
+#### printf-quote-char-number
+printf '%d %d\n' "'A" '"a'
+#### printf-width-star
+printf '%*s|%-*s|\n' 5 ab 4 cd
+#### printf-precision
+printf '%.2s|%.3d|%8.3f\n' abcdef 7 3.14159
+#### printf-floats
+printf '%e %g %g %f\n' 1234.5 0.0001 1e20 1.5
+#### printf-plus-space-hash
+printf '%+d % d %#x %#o\n' 5 5 255 8
+#### printf-no-newline
+printf 'abc'
+printf '\n'
+#### printf-percent-percent
+printf '100%%\n'
+#### printf-bad-format
+printf '%z\n' x
+echo $?
+#### printf-negative-unsigned
+printf '%u %x\n' -1 -1
+#### printf-hex-octal-args
+printf '%d %d %d\n' 0x1f 010 -3
+#### test-strings
+test abc = abc && echo eq
+test abc != abd && echo ne
+test -n "x" && echo nonempty
+test -z "" && echo empty
+test "" || echo empty-false
+test x && echo one-arg
+#### test-integers
+[ 5 -eq 5 ] && echo eq
+[ 3 -lt 5 ] && echo lt
+[ 5 -gt 3 ] && echo gt
+[ 5 -le 5 ] && echo le
+[ 5 -ge 6 ] || echo not-ge
+[ 1 -ne 2 ] && echo ne
+[ -3 -lt 2 ] && echo neg
+#### test-integer-error
+[ a -eq 1 ]
+echo $?
+#### test-files
+touch f; mkdir d; ln -s f link
+[ -e f ] && echo e
+[ -f f ] && echo f
+[ -d d ] && echo d
+[ -f d ] || echo d-not-f
+[ -h link ] && echo h
+[ -L link ] && echo L
+[ -s f ] || echo empty-file
+echo x > g
+[ -s g ] && echo nonempty-file
+[ -e nosuch ] || echo missing
+[ -r f ] && echo readable
+[ -w f ] && echo writable
+[ -x f ] || echo not-exec
+#### test-negation-and-combination
+[ ! -e nosuch ] && echo not-exists
+[ 1 = 1 -a 2 = 2 ] && echo and
+[ 1 = 2 -o 2 = 2 ] && echo or
+[ ! 1 = 2 ] && echo not-eq
+[ \( 1 = 1 \) ] && echo paren
+[ 1 = 1 -a \( 2 = 3 -o 4 = 4 \) ] && echo grouped
+#### test-missing-bracket
+[ 1 = 1
+echo $?
+#### test-too-many-args
+[ a b c d e ]
+echo $?
+#### test-unary-expected
+[ -q x ]
+echo $?
+#### test-string-compare-order
+[ a \< b ] && echo less
+[ b \> a ] && echo greater
+#### test-zero-args
+test; echo $?
+[ ]; echo $?
+#### test-bang-alone
+[ ! ]; echo $?
+[ ! "" ]; echo $?
+#### test-newer-than
+touch old; sleep 0.05; touch new
+[ new -nt old ] && echo newer
+[ old -ot new ] && echo older
+[ nosuch -ot new ] && echo missing-older
+#### test-double-equals
+[ a == a ] && echo double-eq
+#### cd-and-pwd
+mkdir -p a/b
+cd a/b
+basename "$(pwd)"
+cd ..
+basename "$PWD"
+cd - | sed "s|.*/||"
+cd ../..
+#### cd-oldpwd
+mkdir x
+cd x
+case $OLDPWD in */x) echo wrong;; *) echo oldpwd-is-parent;; esac
+#### cd-missing
+cd /nonexistent-q
+echo $?
+#### cd-to-file
+touch f
+cd f
+echo $?
+#### cd-home
+mkdir h
+HOME=$PWD/h
+cd
+basename "$PWD"
+#### export-to-child
+export A=1
+B=2
+sh -c 'echo "[$A][$B]"'
+export B
+sh -c 'echo "[$A][$B]"'
+#### export-p-lists
+export QV1=one QV2='two words' QV3
+export -p | grep QV
+#### export-invalid-name
+export 1abc=x
+echo $?
+#### readonly-assignment-fatal
+readonly R=1
+echo $R
+R=2
+echo notreached
+#### readonly-p
+readonly RQ=x
+readonly -p | grep RQ
+#### readonly-unset-fatal
+readonly R2=1
+unset R2
+echo notreached
+#### unset-variable
+x=1
+unset x
+echo "[${x-unset}]"
+unset nosuch_q
+echo $?
+#### unset-v-and-f
+f() { :; }
+v=1
+unset -v v
+unset -f f
+echo "[${v-gone}]"
+#### set-options-and-params
+set -- a b
+set -u
+echo $#
+set +u
+#### set-o
+set -o errexit
+case $- in *e*) echo e-on;; esac
+set +o errexit
+case $- in *e*) echo still;; *) echo e-off;; esac
+#### shift-numeric-error
+set -- a b
+shift x
+echo $? $#
+#### exit-status-code
+(exit 300); echo $?
+(exit -1); echo $?
+#### exit-non-numeric
+exit abc
+#### exit-default-last-status
+false
+exit
+#### eval-basic
+eval 'echo $((1+2))'
+cmd='x=5'
+eval "$cmd"
+echo $x
+#### eval-multiple-args
+eval echo a '$HOME' b
+#### eval-status
+eval false
+echo $?
+eval ''
+echo $?
+#### eval-defines-function
+eval 'f() { echo from-eval; }'
+f
+#### eval-nested
+eval 'eval "echo nested"'
+#### eval-syntax-error
+eval 'if true'
+echo after
+#### dot-source
+echo 'sourced_var=hello; echo in-file' > lib.sh
+. ./lib.sh
+echo $sourced_var
+#### dot-return
+printf 'echo before\nreturn 3\necho after\n' > r.sh
+. ./r.sh
+echo $?
+#### dot-with-args
+echo 'echo "args: $*"' > a.sh
+set -- orig
+. ./a.sh x y
+echo "back: $*"
+#### dot-missing-fatal
+. ./nosuch.sh
+echo notreached
+#### source-alias
+echo 'echo via-source' > s.sh
+source ./s.sh
+#### dot-defines-functions
+printf 'helper() { echo helped; }\n' > h.sh
+. ./h.sh
+helper
+#### command-skips-function
+echo() { printf 'func\n'; }
+command echo builtin
+#### command-v
+f() { :; }
+command -v echo
+command -v f
+command -v if
+command -v nosuch_q || echo not-found
+#### command-V
+command -V cd
+command -V :
+command -V nosuch_q
+#### type-builtin
+type echo cd :
+type if
+type nosuch_q
+echo $?
+#### hash-is-accepted
+hash -r
+echo $?
+#### read-basic
+read a b c <<EOF
+one two three four
+EOF
+echo "[$a][$b][$c]"
+#### read-fewer-fields
+read a b c <<EOF
+only
+EOF
+echo "[$a][$b][$c]"
+#### read-backslash
+read a <<'EOF'
+x\ y\\z
+EOF
+echo "[$a]"
+read -r b <<'EOF'
+x\ y\\z
+EOF
+echo "[$b]"
+#### read-continuation
+read a <<'EOF'
+first\
+second
+EOF
+echo "[$a]"
+#### read-eof-status
+printf 'no-newline' | { read x; echo "$? [$x]"; }
+read y < /dev/null
+echo $?
+#### read-reply
+read <<'EOF'
+  keep  spaces
+EOF
+echo "[$REPLY]"
+#### read-ifs
+IFS=: read user pass uid <<EOF
+quokka:x:1000:1000:Quokka:/home/quokka:/bin/sh
+EOF
+echo "$user $uid"
+#### read-trailing-delimiter
+IFS=: read a b <<EOF
+1:2:
+EOF
+echo "[$a][$b]"
+IFS=: read a b <<EOF
+1:2:3:
+EOF
+echo "[$a][$b]"
+#### read-leading-trailing-ws
+read a b <<EOF
+   x   y   z
+EOF
+echo "[$a][$b]"
+#### read-loop-lines
+printf 'a 1\nb 2\nc 3\n' > data
+while read name num; do echo "$num-$name"; done < data
+#### getopts-basic
+set -- -a -b val -c rest
+while getopts ab:c opt; do
+  echo "opt=$opt arg=${OPTARG-}"
+done
+shift $((OPTIND-1))
+echo "rest=$*"
+#### getopts-clustered
+set -- -xvf file arg
+while getopts xvf: o; do echo "$o ${OPTARG-}"; done
+echo $OPTIND
+#### getopts-invalid
+set -- -q
+getopts ab o
+echo "$? $o"
+#### getopts-silent
+set -- -q -b
+while getopts :ab: o; do echo "$o ${OPTARG-}"; done
+#### getopts-double-dash
+set -- -a -- -b
+while getopts ab o; do echo $o; done
+echo $OPTIND
+#### getopts-explicit-args
+while getopts n: o -n 5 x; do echo "$o=$OPTARG"; done
+#### getopts-missing-arg
+set -- -b
+getopts b: o
+echo "$? $o"
+#### umask-print-set
+umask 022
+umask
+umask 077
+umask
+umask -S
+umask u=rwx,g=rx,o=
+umask
+#### umask-affects-redirect
+umask 077
+echo x > f
+ls -l f | cut -c1-10
+#### wait-no-jobs
+wait
+echo $?
+#### trap-exit
+trap 'echo bye' EXIT
+echo main
+#### trap-exit-with-status
+trap 'echo "exiting with $?"' EXIT
+exit 3
+#### trap-list
+trap 'echo x' EXIT
+trap 'echo y' INT
+trap
+#### trap-reset
+trap 'echo never' EXIT
+trap - EXIT
+echo done
+#### trap-in-subshell
+trap 'echo parent-exit' EXIT
+( trap 'echo sub-exit' EXIT; echo in-sub )
+echo after-sub
+#### trap-exit-calls-exit
+trap 'echo trap; exit 9' EXIT
+echo body
+#### trap-ignore-listed
+trap '' HUP
+trap
+#### trap-invalid
+trap 'echo x' NOSUCHSIG
+echo $?
+#### kill-zero-self
+kill -0 $$
+echo $?
+#### kill-l-name
+kill -l 130
+kill -l 15
+#### pwd-builtin
+mkdir p
+cd p
+pwd | sed 's|.*/||'

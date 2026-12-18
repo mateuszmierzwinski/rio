@@ -1,0 +1,432 @@
+#include "core/bcache.h"
+
+#include <stddef.h>
+
+#include "core/errno.h"
+
+static void copy_bytes(void *dst, const void *src, uint32_t n) {
+    uint8_t *d = dst;
+    const uint8_t *s = src;
+    for (uint32_t i = 0; i < n; i++) {
+        d[i] = s[i];
+    }
+}
+
+int bcache_init(struct bcache *c, const struct blockdev *dev, void *mem, uint32_t nslots) {
+    uint8_t *at = mem;
+    if (dev == NULL || mem == NULL || nslots == 0 || nslots > BCACHE_MAX_SLOTS ||
+        dev->block_size < 512u || (dev->block_size & (dev->block_size - 1u)) != 0) {
+        return KERR_INVAL;
+    }
+    *c = (struct bcache){.dev = dev, .nslots = nslots};
+    for (uint32_t i = 0; i < nslots; i++) {
+        c->slots[i].data = at + (uint64_t)i * dev->block_size;
+    }
+    return KERR_OK;
+}
+
+/* Writes one buffer out and leaves it clean — unless its holder changed it
+ * while the device had it: `dirty` is cleared before the call, so a
+ * `bcache_dirty` during the write survives it, and a failure puts it back. */
+static int write_back(struct bcache *c, struct bbuf *b) {
+    int rc;
+    b->dirty = false;
+    rc = c->dev->write(c->dev->self, b->lba, 1, b->data);
+    if (rc != KERR_OK) {
+        b->dirty = true;
+        return rc;
+    }
+    c->writebacks++;
+    return KERR_OK;
+}
+
+static struct bbuf *find(struct bcache *c, uint64_t lba) {
+    for (uint32_t i = 0; i < c->nslots; i++) {
+        if (c->slots[i].valid && c->slots[i].lba == lba) {
+            return &c->slots[i];
+        }
+    }
+    return NULL;
+}
+
+/* The least recently acquired unpinned slot: a free one first, so a cold
+ * cache never writes anything back. NULL when every slot is pinned. */
+static struct bbuf *victim(struct bcache *c) {
+    struct bbuf *best = NULL;
+    for (uint32_t i = 0; i < c->nslots; i++) {
+        struct bbuf *b = &c->slots[i];
+        if (b->refs > 0) {
+            continue;
+        }
+        if (!b->valid) {
+            return b;
+        }
+        if (best == NULL || b->used < best->used) {
+            best = b;
+        }
+    }
+    return best;
+}
+
+/* Writes a dirty victim back, the write-ahead range first (below). */
+static int evict(struct bcache *c, struct bbuf *b);
+
+/* A slot for block lba: the cached one, or a victim given to it — read
+ * from the device when `fill` says so, left as it is when the caller is
+ * about to overwrite every byte. */
+static int claim(struct bcache *c, uint64_t lba, bool fill, struct bbuf **out) {
+    struct bbuf *b = find(c, lba);
+    int rc;
+    if (!blockdev_in_range(c->dev, lba, 1)) {
+        return KERR_INVAL;
+    }
+    if (b == NULL) {
+        b = victim(c);
+        if (b == NULL) {
+            return KERR_NOMEM;
+        }
+        if (b->valid && b->dirty && (rc = evict(c, b)) != KERR_OK) {
+            return rc;
+        }
+        if (fill && (rc = c->dev->read(c->dev->self, lba, 1, b->data)) != KERR_OK) {
+            b->valid = false;
+            return rc;
+        }
+        *b = (struct bbuf){.lba = lba, .data = b->data, .valid = true};
+        c->misses++;
+    } else {
+        c->hits++;
+    }
+    b->refs++;
+    b->used = ++c->clock;
+    *out = b;
+    return KERR_OK;
+}
+
+/* `claim` under the cache's lock: the victim is chosen and filled by one
+ * holder, so nobody else can pick the same slot while its read is waiting. */
+static int claim_locked(struct bcache *c, uint64_t lba, bool fill, struct bbuf **out) {
+    int rc;
+    exclusion_take(&c->lock);
+    rc = claim(c, lba, fill, out);
+    exclusion_give(&c->lock);
+    return rc;
+}
+
+int bcache_get(struct bcache *c, uint64_t lba, struct bbuf **out) {
+    return claim_locked(c, lba, true, out);
+}
+
+int bcache_get_zeroed(struct bcache *c, uint64_t lba, struct bbuf **out) {
+    int rc = claim_locked(c, lba, false, out);
+    if (rc == KERR_OK) {
+        for (uint32_t i = 0; i < c->dev->block_size; i++) {
+            (*out)->data[i] = 0;
+        }
+        bcache_dirty(*out);
+    }
+    return rc;
+}
+
+void bcache_put(struct bcache *c, struct bbuf *b) {
+    (void)c;
+    if (b != NULL && b->refs > 0) {
+        b->refs--;
+    }
+}
+
+void bcache_dirty(struct bbuf *b) {
+    b->dirty = true;
+}
+
+void bcache_set_gather(struct bcache *c, void *mem, uint32_t slots) {
+    c->gather = mem;
+    c->gather_slots = mem != NULL ? slots : 0u;
+}
+
+void bcache_set_lock(struct bcache *c, struct exclusion_port lock) {
+    c->lock = lock;
+}
+
+/* The dirty slot holding block lba, or NULL. */
+static struct bbuf *dirty_at(struct bcache *c, uint64_t lba) {
+    struct bbuf *b = find(c, lba);
+    return b != NULL && b->dirty ? b : NULL;
+}
+
+/* The dirty slot with the lowest block number at or above `from`, or NULL. */
+static struct bbuf *lowest_dirty_from(struct bcache *c, uint64_t from) {
+    struct bbuf *best = NULL;
+    for (uint32_t i = 0; i < c->nslots; i++) {
+        struct bbuf *b = &c->slots[i];
+        if (b->valid && b->dirty && b->lba >= from && (best == NULL || b->lba < best->lba)) {
+            best = b;
+        }
+    }
+    return best;
+}
+
+/* How many consecutive dirty blocks start at `first`, below `end`, up to the
+ * gather size (1 without a gather buffer). */
+static uint32_t run_length(struct bcache *c, const struct bbuf *first, uint64_t end) {
+    uint32_t n = 1;
+    while (n < c->gather_slots && first->lba + n < end && dirty_at(c, first->lba + n) != NULL) {
+        n++;
+    }
+    return n;
+}
+
+/* Sets `dirty` on every cached block of [lba, lba+n) — the run a failed
+ * write must leave as it found it. */
+static void mark_run(struct bcache *c, uint64_t lba, uint32_t n, bool dirty) {
+    for (uint32_t i = 0; i < n; i++) {
+        struct bbuf *b = find(c, lba + i);
+        if (b != NULL) {
+            b->dirty = dirty;
+        }
+    }
+}
+
+/* Writes `n` consecutive dirty blocks from `lba` with one device call,
+ * through the gather buffer, and leaves them clean. Cleared before the call,
+ * as `write_back` does, so a block changed while the device reads the
+ * gather buffer stays dirty; on failure the whole run is dirty again. */
+static int write_run(struct bcache *c, uint64_t lba, uint32_t n) {
+    uint32_t bs = c->dev->block_size;
+    int rc;
+    for (uint32_t i = 0; i < n; i++) {
+        copy_bytes(c->gather + (uint64_t)i * bs, dirty_at(c, lba + i)->data, bs);
+    }
+    mark_run(c, lba, n, false);
+    rc = c->dev->write(c->dev->self, lba, n, c->gather);
+    if (rc != KERR_OK) {
+        mark_run(c, lba, n, true);
+        return rc;
+    }
+    c->writebacks += n;
+    return KERR_OK;
+}
+
+/* A run that failed, block by block: what still fails **stays dirty**, as a
+ * single-block flush leaves it, so nothing is dropped; the first error is
+ * returned. */
+static int write_singly(struct bcache *c, uint64_t lba, uint32_t n) {
+    int first = KERR_OK;
+    for (uint32_t i = 0; i < n; i++) {
+        struct bbuf *b = dirty_at(c, lba + i);
+        int rc = b != NULL ? write_back(c, b) : KERR_OK;
+        first = first == KERR_OK ? rc : first;
+    }
+    return first;
+}
+
+/* Every dirty block in [lo, hi) written back, consecutive ones together
+ * when there is a gather buffer, in block order; each run is visited once,
+ * so a failing one is not retried here. A single block goes out on its own. */
+static int flush_runs(struct bcache *c, uint64_t lo, uint64_t hi) {
+    int first = KERR_OK;
+    uint64_t from = lo;
+    struct bbuf *b;
+    while ((b = lowest_dirty_from(c, from)) != NULL && b->lba < hi) {
+        uint64_t lba = b->lba;
+        uint32_t n = run_length(c, b, hi);
+        int rc = n > 1u ? write_run(c, lba, n) : KERR_IO;
+        if (rc != KERR_OK) {
+            rc = write_singly(c, lba, n);
+        }
+        first = first == KERR_OK ? rc : first;
+        from = lba + n;
+    }
+    return first;
+}
+
+/* True when a block in [lo, hi) is dirty. */
+static bool dirty_in(struct bcache *c, uint64_t lo, uint64_t hi) {
+    const struct bbuf *b = lowest_dirty_from(c, lo);
+    return b != NULL && b->lba < hi;
+}
+
+/* True when lba is inside the write-ahead range. */
+static bool in_ahead(const struct bcache *c, uint64_t lba) {
+    return c->ahead_count != 0 && lba - c->ahead_lba < c->ahead_count;
+}
+
+/* `bcache_flush_range` with the lock already held: the eviction path's
+ * write-ahead flush runs inside a `claim` that holds it. */
+static int flush_range(struct bcache *c, uint64_t lba, uint64_t count) {
+    int rc;
+    if (count == 0 || count > UINT32_MAX || !blockdev_in_range(c->dev, lba, (uint32_t)count)) {
+        return KERR_INVAL;
+    }
+    rc = flush_runs(c, lba, lba + count);
+    return rc != KERR_OK || c->dev->read_only ? rc : c->dev->flush(c->dev->self);
+}
+
+/* The write-ahead range's dirty blocks, and a device flush after them —
+ * nothing at all when none is dirty, so a cache without a journal's
+ * blocks pending pays no extra device flush. */
+static int flush_ahead(struct bcache *c) {
+    if (c->ahead_count == 0 || !dirty_in(c, c->ahead_lba, c->ahead_lba + c->ahead_count)) {
+        return KERR_OK;
+    }
+    return flush_range(c, c->ahead_lba, c->ahead_count);
+}
+
+/* Writes back a dirty victim; one outside the write-ahead range waits for
+ * that range to be on the device first, which is what keeps a journal's
+ * records ahead of the blocks they describe when eviction does the writing. */
+static int evict(struct bcache *c, struct bbuf *b) {
+    int rc = in_ahead(c, b->lba) ? KERR_OK : flush_ahead(c);
+    return rc != KERR_OK ? rc : write_back(c, b);
+}
+
+int bcache_flush_range(struct bcache *c, uint64_t lba, uint64_t count) {
+    int rc;
+    exclusion_take(&c->lock);
+    rc = flush_range(c, lba, count);
+    exclusion_give(&c->lock);
+    return rc;
+}
+
+void bcache_set_write_ahead(struct bcache *c, uint64_t lba, uint64_t count) {
+    exclusion_take(&c->lock);
+    c->ahead_lba = lba;
+    c->ahead_count = count;
+    exclusion_give(&c->lock);
+}
+
+/* `bcache_flush` with the lock held. */
+static int flush_all(struct bcache *c) {
+    int first = flush_ahead(c);
+    if (first != KERR_OK) {
+        return first; /* the journal is not on the device: nothing it covers may go */
+    }
+    first = flush_runs(c, 0, UINT64_MAX);
+    return first != KERR_OK || c->dev->read_only ? first : c->dev->flush(c->dev->self);
+}
+
+int bcache_flush(struct bcache *c) {
+    int rc;
+    exclusion_take(&c->lock);
+    rc = flush_all(c);
+    exclusion_give(&c->lock);
+    return rc;
+}
+
+void bcache_invalidate(struct bcache *c) {
+    exclusion_take(&c->lock);
+    for (uint32_t i = 0; i < c->nslots; i++) {
+        if (c->slots[i].refs == 0 && !c->slots[i].dirty) {
+            c->slots[i].valid = false;
+        }
+    }
+    exclusion_give(&c->lock);
+}
+
+/* True when a buffer in [lba, lba+count) is in use. */
+static bool busy_in(const struct bcache *c, uint64_t lba, uint32_t count) {
+    for (uint32_t i = 0; i < c->nslots; i++) {
+        const struct bbuf *b = &c->slots[i];
+        if (b->valid && b->lba - lba < count && (b->dirty || b->refs != 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* `bcache_discard` with the lock held: the busy test, the forgetting and the
+ * device call are one step, so no block can be claimed in between. */
+static int discard(struct bcache *c, uint64_t lba, uint32_t count) {
+    if (c->dev->discard == NULL || c->dev->read_only) {
+        return KERR_NOTSUP;
+    }
+    if (!blockdev_in_range(c->dev, lba, count)) {
+        return KERR_INVAL;
+    }
+    if (busy_in(c, lba, count)) {
+        return KERR_BUSY;
+    }
+    for (uint32_t i = 0; i < c->nslots; i++) {
+        if (c->slots[i].valid && c->slots[i].lba - lba < count) {
+            c->slots[i].valid = false;
+        }
+    }
+    return c->dev->discard(c->dev->self, lba, count);
+}
+
+int bcache_discard(struct bcache *c, uint64_t lba, uint32_t count) {
+    int rc;
+    exclusion_take(&c->lock);
+    rc = discard(c, lba, count);
+    exclusion_give(&c->lock);
+    return rc;
+}
+
+/* True when [off, off+n) is inside the device. */
+static bool byte_range_ok(const struct blockdev *d, uint64_t off, uint32_t n) {
+    uint64_t bytes = d->blocks * d->block_size;
+    return n == 0 || (off <= bytes && n <= bytes - off);
+}
+
+/* One block's worth of a byte range: copies in the given direction and
+ * marks the buffer dirty when writing. */
+static int transfer_one(struct bcache *c, uint64_t off, uint8_t *buf, uint32_t n, bool write) {
+    uint32_t bs = c->dev->block_size;
+    uint32_t at = (uint32_t)(off % bs);
+    struct bbuf *b;
+    int rc = claim(c, off / bs, true, &b);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    if (write) {
+        copy_bytes(b->data + at, buf, n);
+        bcache_dirty(b);
+    } else {
+        copy_bytes(buf, b->data + at, n);
+    }
+    bcache_put(c, b);
+    return KERR_OK;
+}
+
+/* The shared walk behind bcache_pread and bcache_pwrite (Rule 5.1): one
+ * block at a time, because the first and last may be partial. */
+static int transfer(struct bcache *c, uint64_t off, void *buf, uint32_t n, bool write) {
+    uint8_t *at = buf;
+    uint32_t bs = c->dev->block_size;
+    if (!byte_range_ok(c->dev, off, n)) {
+        return KERR_INVAL;
+    }
+    if (write && c->dev->read_only) {
+        return KERR_ROFS;
+    }
+    while (n > 0) {
+        uint32_t chunk = bs - (uint32_t)(off % bs);
+        int rc;
+        chunk = chunk < n ? chunk : n;
+        if ((rc = transfer_one(c, off, at, chunk, write)) != KERR_OK) {
+            return rc;
+        }
+        off += chunk;
+        at += chunk;
+        n -= chunk;
+    }
+    return KERR_OK;
+}
+
+/* `transfer` under the lock, so a byte range is read or written in one hold
+ * — a swap page is never half one writer's and half another's. */
+static int transfer_locked(struct bcache *c, uint64_t off, void *buf, uint32_t n, bool write) {
+    int rc;
+    exclusion_take(&c->lock);
+    rc = transfer(c, off, buf, n, write);
+    exclusion_give(&c->lock);
+    return rc;
+}
+
+int bcache_pread(struct bcache *c, uint64_t off, void *buf, uint32_t n) {
+    return transfer_locked(c, off, buf, n, false);
+}
+
+int bcache_pwrite(struct bcache *c, uint64_t off, const void *buf, uint32_t n) {
+    return transfer_locked(c, off, (void *)(uintptr_t)buf, n, true);
+}

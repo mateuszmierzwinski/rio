@@ -1,0 +1,49 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+# planview: the read-only dashboard and validator for docs/plan/devplan.csv
+# (README.md). Standard library only; the page and its script are embedded.
+#
+#   bazel run //tools/planview -- -check $PWD/docs/plan/devplan.csv
+exports_files(["go.mod"])
+
+go_library(
+    name = "planview_lib",
+    srcs = [
+        "main.go",
+        "plan.go",
+    ],
+    embedsrcs = [
+        "web/app.js",
+        "web/page.html",
+    ],
+    importpath = "mattmierzwinski.com/rio/tools/planview",
+    visibility = ["//visibility:private"],
+)
+
+go_binary(
+    name = "planview",
+    embed = [":planview_lib"],
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "planview_test",
+    srcs = ["plan_test.go"],
+    embed = [":planview_lib"],
+)
+
+# The plan must validate: the same check the README asks for before a commit,
+# run by `bazel test //...`.
+sh_test(
+    name = "devplan_check_test",
+    srcs = ["devplan_check_test.sh"],
+    args = [
+        "$(rootpath :planview)",
+        "$(rootpath //docs/plan:devplan.csv)",
+    ],
+    data = [
+        ":planview",
+        "//docs/plan:devplan.csv",
+    ],
+)

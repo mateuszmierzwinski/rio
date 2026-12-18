@@ -1,0 +1,2 @@
+go test fuzz v1
+string("p=0A\nkill 0A&wait A")

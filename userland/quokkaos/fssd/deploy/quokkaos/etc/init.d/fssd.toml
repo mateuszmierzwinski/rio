@@ -1,0 +1,8 @@
+description = "file storage: shares over HTTP, FTP, TFTP, S3 and WebDAV"
+command = ["/bin/fssd", "-state", "/var/lib/fssd"]
+[depend]
+use = ["timesyncd"] # after the clock service when it is there: S3 signatures carry the time
+[restart]
+policy = "always"
+backoff = "500ms..5s"
+max_in_window = "10/60s"

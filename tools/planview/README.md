@@ -1,0 +1,97 @@
+# planview
+
+A read-only progress dashboard and validator for `docs/plan/devplan.csv`. It's a single Go binary with no dependencies outside the standard library.
+
+```sh
+go build -o planview ./tools/planview
+
+# Validate. Exits 1 on errors. Run this before every commit that touches the plan.
+./planview -check docs/plan/devplan.csv
+./planview -check -strict docs/plan/devplan.csv     # also fail on warnings
+
+# Serve the dashboard
+PLANVIEW_TOKEN=change-me ./planview -csv docs/plan/devplan.csv -listen 0.0.0.0:8088 -title "riscv_minikern plan"
+```
+
+To authenticate, open `http://host:8088/?token=change-me` once. That sets a cookie for 30 days. Scripts can send `Authorization: Bearer change-me` instead.
+
+## What it shows
+
+- Overall and per-track progress bars. They're server-generated SVG; no JS charting.
+- Gate status.
+- In progress, Blocked (with the notes explaining why) and Ready. An item is Ready when it's `todo` and every dependency is `done` or `dropped`.
+- Recent git commits that touched the CSV.
+- The full plan as a collapsible tree (track → task → subtask, with gates under each track):
+  - Branch lines connect the nodes; each track and task carries a mini progress bar and counts.
+  - Status markers are inline SVG, so they look the same in every font: done is a filled check, doing is half-filled, blocked is a struck circle, dropped is crossed out.
+  - Dependencies that aren't done yet show in red. Clicking any ID opens the branches above it and scrolls to it.
+  - Tasks with work in progress, blocked or ready items start expanded.
+  - Expand all / collapse all buttons. Nodes you open or close are remembered in the browser and survive reloads.
+  - Filters: text search, status, owner, ready only. While a filter is active, matching branches open automatically.
+- The page reloads itself within about 15 s of the CSV changing. It re-reads the file on every request, so it never needs a restart.
+
+## Endpoints
+
+| Path | Returns |
+|------|---------|
+| `/` | Dashboard |
+| `/api/plan` | Full parsed plan as JSON, including computed `ready`, `unmet_deps`, counts, errors and warnings |
+| `/api/version` | Content hash, used for auto-reload |
+| `/healthz` | `ok` (no auth) |
+
+Only GET and HEAD are allowed. Responses carry a strict CSP and `nosniff`/`DENY` headers. If you serve it on a non-loopback address without a token, it logs a warning at startup.
+
+## Flags
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `-csv` | `docs/plan/devplan.csv` | Plan file |
+| `-listen` | `127.0.0.1:8088` | Bind address |
+| `-token` | `$PLANVIEW_TOKEN` | Access token; empty disables auth |
+| `-title` | `Development plan` | Page title |
+| `-git` | `true` | Show recent commits touching the CSV |
+| `-owners` | `claude,matt,both` | Allowed `owner` values |
+| `-ready-limit` | `25` | Max items in the dashboard's Ready list |
+| `-check` / `-strict` | | Validate and exit |
+
+## systemd user unit (workstation)
+
+```ini
+# ~/.config/systemd/user/planview.service
+[Unit]
+Description=planview dashboard for riscv_minikern
+
+[Service]
+WorkingDirectory=%h/src/riscv_minikern
+Environment=PLANVIEW_TOKEN=change-me
+ExecStart=%h/src/riscv_minikern/tools/planview/planview -csv docs/plan/devplan.csv -listen 0.0.0.0:8088 -title "riscv_minikern plan"
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+Enable it with `systemctl --user enable --now planview`. If you expose it beyond your LAN, put it behind your reverse proxy with TLS. Relative URLs mean a path prefix works too.
+
+## CSV format
+
+The columns are fixed and in this order:
+
+`id,kind,parent,title,done_when,depends_on,owner,size,status,started,finished,evidence,notes`
+
+- **kind:**
+  - `track` (no parent)
+  - `task` (parent: a track)
+  - `sub` (parent: a task)
+  - `gate` (parent: a track)
+- Only `sub` and `gate` rows have status, owner, size and dependencies. Tracks and tasks are computed from them.
+- **status:** `todo`, `doing`, `blocked`, `done`, `dropped`, `later`.
+- **owner:** see `-owners`.
+- **size:** `S`, `M`, `L` (optional on gates).
+- **depends_on:** space-separated ids of subs or gates. Cycles are rejected.
+- **dates:** `YYYY-MM-DD`.
+- **notes:** dated entries separated by ` | `, e.g. `2026-12-18: started | 2026-12-19: waiting for X`.
+- **Errors:** bad header, duplicate ids, unknown values, missing parents or dependencies, cycles, bad dates.
+- **Warnings:** `done` without a finished date or evidence, `doing` without a start date, `blocked` without a note, and active work that depends on something parked as `later`.
+
+Run the tests with `go test ./tools/planview/...`.

@@ -1,0 +1,42 @@
+module(name = "rio")
+
+# RIO — the operating-system monorepo: the minikern kernel (kernel/), the
+# QuokkaOS userland (userland/), the board and host tools (tools/) and the
+# libraries they share (lib/). Seeded on 2026-12-17 from $MONOREPO, whose
+# MODULE.bazel this mirrors, trimmed to what these projects use.
+
+# C/C++ rules: the kernel's cross toolchain (kernel/toolchain) and host tests.
+bazel_dep(name = "rules_cc", version = "0.2.17")
+
+# Bazel 9 removed native sh_test/sh_binary; they come from rules_shell.
+bazel_dep(name = "rules_shell", version = "0.6.1")
+
+bazel_dep(name = "rules_go", version = "0.65.0", repo_name = "io_bazel_rules_go")
+
+# gazelle supplies the go_deps extension only. BUILD files are hand-maintained:
+# never run gazelle itself (ORG.md §3).
+bazel_dep(name = "gazelle", version = "0.51.3")
+
+# Hermetic protoc and proto_library for tools/netfs; the Go gRPC plugin comes
+# from rules_go's go_grpc_v2 compiler, so no host tool is needed.
+bazel_dep(name = "protobuf", version = "33.4")
+bazel_dep(name = "rules_proto", version = "7.1.0")
+
+# A downloaded Go SDK, pinned: the same release on every machine, and the one
+# the board's userland is built with. Keep it equal to $MONOREPO's.
+go_sdk = use_extension("@io_bazel_rules_go//go:extensions.bzl", "go_sdk")
+go_sdk.download(version = "1.27.5")
+
+# One Go dependency graph for the repository, from go.work (gazelle permits a
+# single from_file tag). Adding a third-party dep: declare it in the module's
+# go.mod, refresh go.work.sum, and name its repo in use_repo below.
+go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
+go_deps.from_file(go_work = "//:go.work")
+use_repo(
+    go_deps,
+    "com_github_gin_gonic_gin",
+    "org_golang_google_grpc",
+    "org_golang_google_protobuf",
+    "org_golang_x_crypto",
+    "org_golang_x_sys",
+)

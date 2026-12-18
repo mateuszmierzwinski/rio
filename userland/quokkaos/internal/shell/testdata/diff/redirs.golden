@@ -1,0 +1,288 @@
+#### output-and-append
+status 0
+stdout 8
+one
+two
+
+stderr 0
+
+#### truncate
+status 0
+stdout 2
+s
+
+stderr 0
+
+#### input
+status 0
+stdout 5
+data
+
+stderr 0
+
+#### stderr-to-stdout
+status 0
+stdout 8
+out
+err
+
+stderr 0
+
+#### stderr-to-devnull
+status 0
+stdout 10
+visible
+1
+
+stderr 7
+hidden
+
+#### stdout-to-devnull
+status 0
+stdout 5
+kept
+
+stderr 0
+
+#### order-matters
+status 0
+stdout 6
+e
+end
+
+stderr 0
+
+#### fd-dup-and-close
+status 0
+stdout 9
+to-three
+
+stderr 0
+
+#### exec-redirect-stdout
+status 0
+stdout 0
+
+stderr 10
+into-file
+
+#### redirect-before-command
+status 0
+stdout 7
+prefix
+
+stderr 0
+
+#### redirect-in-middle
+status 0
+stdout 4
+a b
+
+stderr 0
+
+#### input-from-missing-file
+status 0
+stdout 2
+1
+
+stderr 59
+case.sh: line 1: /nonexistent-q: No such file or directory
+
+#### output-to-directory
+status 0
+stdout 2
+1
+
+stderr 35
+case.sh: line 2: d: Is a directory
+
+#### readwrite
+status 0
+stdout 4
+abc
+
+stderr 0
+
+#### noclobber
+status 0
+stdout 4
+1
+3
+
+stderr 51
+case.sh: line 3: f: cannot overwrite existing file
+
+#### redirect-variable-target
+status 0
+stdout 8
+via-var
+
+stderr 0
+
+#### compound-input
+status 0
+stdout 10
+<l1>
+<l2>
+
+stderr 0
+
+#### append-creates
+status 0
+stdout 4
+new
+
+stderr 0
+
+#### dup-to-closed-fd
+status 0
+stdout 2
+1
+
+stderr 40
+case.sh: line 1: 5: Bad file descriptor
+
+#### special-builtin-redirect-error-fatal
+status 1
+stdout 0
+
+stderr 61
+case.sh: line 1: /nonexistent-q/x: No such file or directory
+
+#### regular-builtin-redirect-error
+status 0
+stdout 8
+after 1
+
+stderr 61
+case.sh: line 1: /nonexistent-q/x: No such file or directory
+
+#### redirect-on-subshell
+status 0
+stdout 4
+a
+b
+
+stderr 0
+
+#### stdin-dup
+status 0
+stdout 8
+in-data
+
+stderr 0
+
+#### redirect-numbered-input
+status 0
+stdout 3
+zz
+
+stderr 0
+
+#### heredoc-basic
+status 0
+stdout 18
+line one
+line two
+
+stderr 0
+
+#### heredoc-expansion
+status 0
+stdout 21
+hello world sub 2 $x
+
+stderr 0
+
+#### heredoc-quoted-delimiter
+status 0
+stdout 38
+hello $x $(echo sub)
+also $x
+again $x
+
+stderr 0
+
+#### heredoc-strip-tabs
+status 0
+stdout 14
+indented
+more
+
+stderr 0
+
+#### heredoc-two-on-one-line
+status 0
+stdout 13
+first
+second
+
+stderr 0
+
+#### heredoc-backslashes
+status 0
+stdout 28
+a$b \ \x "q" 'r'
+linejoined
+
+stderr 0
+
+#### heredoc-into-function
+status 0
+stdout 10
+f[1]
+f[2]
+
+stderr 0
+
+#### heredoc-empty
+status 0
+stdout 6
+after
+
+stderr 0
+
+#### heredoc-in-subst
+status 0
+stdout 7
+inside
+
+stderr 0
+
+#### heredoc-unterminated
+status 0
+stdout 7
+no end
+
+stderr 90
+case.sh: line 2: warning: here-document at line 1 delimited by end-of-file (wanted `EOF')
+
+#### heredoc-with-pipe-after
+status 0
+stdout 6
+SHOUT
+
+stderr 0
+
+#### heredoc-delimiter-with-suffix-text
+status 0
+stdout 8
+END not
+
+stderr 0
+
+#### heredoc-in-loop
+status 0
+stdout 14
+iter 1
+iter 2
+
+stderr 0
+
+#### heredoc-to-variable-read
+status 0
+stdout 19
+first|second third
+
+stderr 0
+

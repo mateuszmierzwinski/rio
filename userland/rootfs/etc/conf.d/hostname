@@ -1,0 +1,2 @@
+# The machine's name. Unset, /etc/hostname gives it.
+#hostname="quokka"

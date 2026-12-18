@@ -1,0 +1,5 @@
+# Reviewed gitleaks false positives, pinned by fingerprint (CLAUDE.md Rule 29).
+#
+# fssd's S3 test harness: made-up keys the fake Authenticator hands out, so the
+# tests can assert they never appear in responses or logs. Not credentials.
+userland/quokkaos/fssd/internal/proto/s3/harness_test.go:generic-api-key:34

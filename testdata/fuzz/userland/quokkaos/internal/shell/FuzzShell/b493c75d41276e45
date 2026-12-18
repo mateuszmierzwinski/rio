@@ -1,0 +1,2 @@
+go test fuzz v1
+string("CcX1&72& wait\nwait")

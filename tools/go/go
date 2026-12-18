@@ -1,0 +1,25 @@
+#!/bin/sh
+# The Go command of the SDK MODULE.bazel pins (go_sdk.download), never the host's.
+#
+# Fedora's go (1.26.x on the laptop) is older than go.work's `go 1.27.0`, and an
+# older go refuses the workspace — so every native tool (go vet, govulncheck,
+# gosec, golangci-lint, `go build`) would see no packages and read as clean
+# (ORG.md §7). This finds the SDK Bazel already downloaded and runs it.
+#
+#   tools/go/go version
+#   PATH="$PWD/tools/go:$PATH" ./gen_security_posture.sh userland/quokkaos
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+cache="$root/.cache/go-sdk-bin"
+if [ ! -x "$(cat "$cache" 2>/dev/null)/go" ]; then
+	base=$(cd "$root" && bazel info output_base 2>/dev/null)
+	sdk=$(ls -d "$base"/external/rules_go++go_sdk+main___download_0_*/bin 2>/dev/null | head -1)
+	if [ -z "$sdk" ] || [ ! -x "$sdk/go" ]; then
+		(cd "$root" && bazel fetch @go_sdk//... >/dev/null 2>&1 || true)
+		sdk=$(ls -d "$base"/external/rules_go++go_sdk+main___download_0_*/bin 2>/dev/null | head -1)
+	fi
+	[ -x "$sdk/go" ] || { echo "tools/go/go: Bazel's pinned Go SDK not found under $base" >&2; exit 2; }
+	mkdir -p "$root/.cache" && printf '%s' "$sdk" > "$cache"
+fi
+GOTOOLCHAIN=local exec "$(cat "$cache")/go" "$@"

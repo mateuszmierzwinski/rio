@@ -1,0 +1,87 @@
+#### command-not-found
+nosuchcommand_q
+echo $?
+nosuchcommand_q arg 2>/dev/null
+echo $?
+#### path-not-found
+./nosuch_q
+echo $?
+#### not-executable
+touch plain
+./plain
+echo $?
+#### is-directory
+mkdir d
+./d
+echo $?
+#### syntax-unexpected-fi
+echo before
+echo a; fi
+echo notreached
+#### syntax-unexpected-then
+if then; fi
+#### syntax-eof-in-if
+echo ran
+if true; then
+  echo inside
+#### syntax-eof-in-while
+while true; do
+#### syntax-eof-in-for
+for i in 1 2; do echo $i
+#### syntax-eof-in-case
+case x in
+  x) echo x;;
+#### syntax-eof-in-brace
+{ echo a
+#### syntax-unterminated-single
+echo 'open
+#### syntax-unterminated-double
+echo "open
+#### syntax-unterminated-subst
+#@ stderr-differs: bash adds a second "unexpected end of file" line
+echo $(echo
+#### syntax-unterminated-backquote
+#@ stderr-differs: bash adds a second "unexpected end of file" line
+echo `echo
+#### syntax-empty-pipe
+| echo x
+#### syntax-double-semicolon
+echo a;; echo b
+#### syntax-missing-done
+for i in a; do echo $i; esac
+#### syntax-error-later-line
+echo first
+echo second
+)
+echo never
+#### syntax-empty-brace
+{ }
+#### syntax-redirect-without-target
+echo >
+#### syntax-and-at-end
+echo a &&
+#### syntax-bad-function-name
+1f() { :; }
+#### syntax-case-missing-paren
+case x in a echo; esac
+#### syntax-in-function-body-later
+f() {
+  echo ok
+}
+f
+f2() { echo a; fi; }
+echo never
+#### runtime-error-continues
+cd /nonexistent_q
+echo continues
+#### status-127-in-subst
+x=$(nosuch_q 2>/dev/null)
+echo $?
+#### error-in-pipeline-element
+nosuch_q 2>/dev/null | echo piped
+echo $?
+#### bad-substitution-ext
+#@ stderr-differs: bash reports a bad substitution at run time, this shell when parsing
+echo before
+x=${a!b}
+echo after

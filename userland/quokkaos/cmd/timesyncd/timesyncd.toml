@@ -1,0 +1,6 @@
+description = "the wall clock from a time server (SNTP): the board has no real-time clock"
+command = ["/bin/timesyncd"]
+[restart]
+policy = "always"
+backoff = "1s..30s"
+max_in_window = "10/60s"

@@ -1,0 +1,191 @@
+#### basic-ops
+status 0
+stdout 16
+7 9 3 1 -3 1024
+
+stderr 0
+
+#### comparison-and-logic
+status 0
+stdout 14
+1 0 1 0 0 1 0
+
+stderr 0
+
+#### bitwise
+status 0
+stdout 15
+2 7 5 -1 16 64
+
+stderr 0
+
+#### variables-without-dollar
+status 0
+stdout 8
+15 8 11
+
+stderr 0
+
+#### assignment-ops
+status 0
+stdout 12
+5
+15
+10 5 2
+
+stderr 0
+
+#### increment-decrement
+status 0
+stdout 12
+5 6 7 7 7 5
+
+stderr 0
+
+#### ternary
+status 0
+stdout 6
+10 20
+
+stderr 0
+
+#### hex-octal-base
+status 0
+stdout 15
+16 8 11 255 35
+
+stderr 0
+
+#### unset-is-zero
+status 0
+stdout 2
+1
+
+stderr 0
+
+#### empty-is-zero
+status 0
+stdout 4
+1 0
+
+stderr 0
+
+#### variable-holding-expression
+status 0
+stdout 2
+8
+
+stderr 0
+
+#### overflow-wraps
+status 0
+stdout 21
+-9223372036854775808
+
+stderr 0
+
+#### division-by-zero
+status 1
+stdout 0
+
+stderr 57
+case.sh: line 1: 1/0: division by 0 (error token is "0")
+
+#### modulo-by-zero
+status 1
+stdout 0
+
+stderr 57
+case.sh: line 1: 5%0: division by 0 (error token is "0")
+
+#### syntax-error
+status 1
+stdout 0
+
+stderr 84
+case.sh: line 1: 1+: arithmetic syntax error: operand expected (error token is "+")
+
+#### nested-arith
+status 0
+stdout 3
+10
+
+stderr 0
+
+#### arith-with-subst
+status 0
+stdout 3
+42
+
+stderr 0
+
+#### parens-and-spaces
+status 0
+stdout 3
+21
+
+stderr 0
+
+#### comma-operator
+status 0
+stdout 2
+6
+
+stderr 0
+
+#### negative-numbers
+status 0
+stdout 7
+-2 5 8
+
+stderr 0
+
+#### shift-big
+status 0
+stdout 20
+4611686018427387904
+
+stderr 0
+
+#### arith-in-loop
+status 0
+stdout 3
+10
+
+stderr 0
+
+#### arith-assign-readonly
+status 1
+stdout 0
+
+stderr 38
+case.sh: line 2: r: readonly variable
+
+#### arith-in-dquote
+status 0
+stdout 10
+9 squared
+
+stderr 0
+
+#### exponent-negative
+status 1
+stdout 0
+
+stderr 66
+case.sh: line 1: 2**-1: exponent less than 0 (error token is "1")
+
+#### arith-invalid-base-digit
+status 1
+stdout 0
+
+stderr 68
+case.sh: line 1: 08: value too great for base (error token is "08")
+
+#### arith-compare-strings-as-vars
+status 0
+stdout 2
+1
+
+stderr 0
+

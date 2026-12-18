@@ -1,0 +1,253 @@
+#### errexit-stops
+status 1
+stdout 4
+one
+
+stderr 0
+
+#### errexit-if-condition-exempt
+status 0
+stdout 9
+survived
+
+stderr 0
+
+#### errexit-while-condition-exempt
+status 0
+stdout 9
+survived
+
+stderr 0
+
+#### errexit-and-list-not-last
+status 0
+stdout 9
+survived
+
+stderr 0
+
+#### errexit-or-list
+status 1
+stdout 9
+survived
+
+stderr 0
+
+#### errexit-and-list-last-fails
+status 1
+stdout 0
+
+stderr 0
+
+#### errexit-negated
+status 0
+stdout 9
+survived
+
+stderr 0
+
+#### errexit-function-in-or
+status 0
+stdout 24
+continues-in-f
+survived
+
+stderr 0
+
+#### errexit-function-fails
+status 1
+stdout 0
+
+stderr 0
+
+#### errexit-brace-group-and-list
+status 0
+stdout 9
+survived
+
+stderr 0
+
+#### errexit-subshell
+status 1
+stdout 0
+
+stderr 0
+
+#### errexit-subshell-and-list
+status 1
+stdout 0
+
+stderr 0
+
+#### errexit-pipeline-last
+status 1
+stdout 9
+survived
+
+stderr 0
+
+#### errexit-cmdsubst-assignment
+status 1
+stdout 0
+
+stderr 0
+
+#### errexit-cmdsubst-in-argument
+status 0
+stdout 21
+ still-runs
+survived
+
+stderr 0
+
+#### errexit-in-subst-body
+status 1
+stdout 0
+
+stderr 0
+
+#### errexit-case-body
+status 1
+stdout 0
+
+stderr 0
+
+#### errexit-for-body
+status 1
+stdout 2
+1
+
+stderr 0
+
+#### errexit-off-again
+status 0
+stdout 9
+survived
+
+stderr 0
+
+#### errexit-trap-runs
+status 1
+stdout 9
+trap-ran
+
+stderr 0
+
+#### errexit-status-preserved
+status 42
+stdout 0
+
+stderr 0
+
+#### errexit-condition-function-nested
+status 0
+stdout 14
+returned-true
+
+stderr 0
+
+#### nounset-error
+status 1
+stdout 8
+default
+
+stderr 43
+case.sh: line 3: unset_q: unbound variable
+
+#### nounset-special-params-ok
+status 0
+stdout 8
+0 
+done
+
+stderr 0
+
+#### nounset-length
+status 1
+stdout 0
+
+stderr 43
+case.sh: line 2: unset_q: unbound variable
+
+#### nounset-in-arith
+status 1
+stdout 0
+
+stderr 43
+case.sh: line 2: unset_q: unbound variable
+
+#### nounset-plus-form-ok
+status 0
+stdout 7
+[] [y]
+
+stderr 0
+
+#### xtrace-basic
+status 0
+stdout 16
+hello a b
+quiet
+
+stderr 47
++ echo hello 'a b'
++ x=1
++ y=2
++ true
++ set +x
+
+#### xtrace-quoting
+status 0
+stdout 15
+ it's * a=b $x
+
+stderr 42
++ echo '' 'it'\''s' '*' a=b '$x'
++ set +x
+
+#### xtrace-function
+status 0
+stdout 5
+in-f
+
+stderr 29
++ f arg
++ echo in-f
++ set +x
+
+#### xtrace-ps4
+status 0
+stdout 7
+custom
+
+stderr 25
+>> echo custom
+>> set +x
+
+#### noexec-not-interactive
+status 0
+stdout 2
+*
+
+stderr 0
+
+#### allexport
+status 0
+stdout 4
+[1]
+
+stderr 0
+
+#### options-in-subshell-isolated
+status 0
+stdout 12
+parent-ok 1
+
+stderr 0
+
+#### errexit-exit-status-of-failing-command
+status 7
+stdout 0
+
+stderr 0
+

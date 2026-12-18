@@ -1,0 +1,369 @@
+#### if-then
+status 0
+stdout 6
+yes
+0
+
+stderr 0
+
+#### if-else
+status 0
+stdout 2
+b
+
+stderr 0
+
+#### if-elif-chain
+status 0
+stdout 4
+two
+
+stderr 0
+
+#### if-status-of-condition
+status 0
+stdout 4
+0
+3
+
+stderr 0
+
+#### if-multiline-condition
+status 0
+stdout 12
+last-counts
+
+stderr 0
+
+#### nested-if
+status 0
+stdout 11
+inner-else
+
+stderr 0
+
+#### case-basic
+status 0
+stdout 23
+fruit-a
+starts-b
+other
+
+stderr 0
+
+#### case-alternatives
+status 0
+stdout 8
+matched
+
+stderr 0
+
+#### case-paren-pattern
+status 0
+stdout 6
+paren
+
+stderr 0
+
+#### case-no-match-status
+status 0
+stdout 2
+0
+
+stderr 0
+
+#### case-empty-body
+status 0
+stdout 2
+0
+
+stderr 0
+
+#### case-last-item-no-dsemi
+status 0
+stdout 2
+b
+
+stderr 0
+
+#### case-quoted-pattern
+status 0
+stdout 18
+glob
+literal-star
+
+stderr 0
+
+#### case-pattern-from-variable
+status 0
+stdout 9
+var-glob
+
+stderr 0
+
+#### case-bracket-and-question
+status 0
+stdout 7
+br
+two
+
+stderr 0
+
+#### case-word-expansion
+status 0
+stdout 9
+expanded
+
+stderr 0
+
+#### case-multiline-items
+status 0
+stdout 6
+empty
+
+stderr 0
+
+#### case-escaped-chars
+status 0
+stdout 11
+pipe
+paren
+
+stderr 0
+
+#### for-in-list
+status 0
+stdout 6
+1
+2
+3
+
+stderr 0
+
+#### for-no-in-uses-params
+status 0
+stdout 20
+x
+y
+again x
+again y
+
+stderr 0
+
+#### for-empty-list
+status 0
+stdout 2
+0
+
+stderr 0
+
+#### for-variable-persists
+status 0
+stdout 2
+c
+
+stderr 0
+
+#### while-loop
+status 0
+stdout 6
+0
+1
+2
+
+stderr 0
+
+#### until-loop
+status 0
+stdout 6
+0
+1
+2
+
+stderr 0
+
+#### while-status
+status 0
+stdout 4
+0
+4
+
+stderr 0
+
+#### break-loop
+status 0
+stdout 4
+1
+2
+
+stderr 0
+
+#### continue-loop
+status 0
+stdout 6
+1
+3
+4
+
+stderr 0
+
+#### break-n
+status 0
+stdout 8
+1x
+done
+
+stderr 0
+
+#### continue-n
+status 0
+stdout 6
+1x
+2x
+
+stderr 0
+
+#### break-too-many-levels
+status 0
+stdout 4
+out
+
+stderr 0
+
+#### break-outside-loop
+status 0
+stdout 11
+still-here
+
+stderr 0
+
+#### while-break-status
+status 0
+stdout 2
+0
+
+stderr 0
+
+#### brace-group
+status 0
+stdout 8
+a
+b
+c
+d
+
+stderr 0
+
+#### brace-group-shares-state
+status 0
+stdout 2
+2
+
+stderr 0
+
+#### brace-group-redirect
+status 0
+stdout 8
+one
+two
+
+stderr 0
+
+#### subshell-isolates
+status 0
+stdout 11
+in 2
+out 1
+
+stderr 0
+
+#### subshell-status
+status 0
+stdout 4
+6
+1
+
+stderr 0
+
+#### subshell-cd
+status 0
+stdout 15
+in-d
+not-moved
+
+stderr 0
+
+#### subshell-exit-only-itself
+status 0
+stdout 11
+survived 2
+
+stderr 0
+
+#### nested-subshells
+status 0
+stdout 5
+deep
+
+stderr 0
+
+#### loop-in-pipeline
+status 0
+stdout 18
+got 1
+got 2
+got 3
+
+stderr 0
+
+#### while-read-heredoc
+status 0
+stdout 18
+[1] [2 3]
+[x] [y]
+
+stderr 0
+
+#### loop-redirect-output
+status 0
+stdout 4
+a
+b
+
+stderr 0
+
+#### reserved-words-as-arguments
+status 0
+stdout 44
+if then else fi for do done case esac while
+
+stderr 0
+
+#### semicolon-after-then
+status 0
+stdout 3
+ok
+
+stderr 0
+
+#### case-in-loop-with-break
+status 0
+stdout 2
+1
+
+stderr 0
+
+#### until-with-break
+status 0
+stdout 5
+once
+
+stderr 0
+
+#### deep-nesting
+status 0
+stdout 5
+deep
+
+stderr 0
+

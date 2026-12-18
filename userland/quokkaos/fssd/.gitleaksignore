@@ -1,0 +1,5 @@
+# internal/proto/s3/harness_test.go: aliceSecret is a made-up S3 secret for a
+# test user of the fake Authenticator (its tail is AWS's published SigV4
+# documentation example, "wJalrXUtnFEMI/K7MDENG"). It was never issued by
+# anything; tests assert it never appears in responses or logs.
+internal/proto/s3/harness_test.go:generic-api-key:34

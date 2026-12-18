@@ -1,0 +1,191 @@
+#### if-then
+if true; then echo yes; fi
+if false; then echo no; fi
+echo $?
+#### if-else
+if false; then echo a; else echo b; fi
+#### if-elif-chain
+x=2
+if [ $x = 1 ]; then echo one
+elif [ $x = 2 ]; then echo two
+elif [ $x = 3 ]; then echo three
+else echo other
+fi
+#### if-status-of-condition
+if false; then :; fi
+echo $?
+if false; then :; else (exit 3); fi
+echo $?
+#### if-multiline-condition
+if
+  false
+  true
+then
+  echo last-counts
+fi
+#### nested-if
+if true; then
+  if false; then echo inner-no; else echo inner-else; fi
+fi
+#### case-basic
+for w in apple banana cherry; do
+  case $w in
+    apple) echo fruit-a;;
+    b*) echo starts-b;;
+    *) echo other;;
+  esac
+done
+#### case-alternatives
+case foo in bar|foo|baz) echo matched;; esac
+#### case-paren-pattern
+case x in (x) echo paren;; esac
+#### case-no-match-status
+false
+case z in a) echo a;; esac
+echo $?
+#### case-empty-body
+case a in a) ;; esac
+echo $?
+#### case-last-item-no-dsemi
+case b in a) echo a;; b) echo b
+esac
+#### case-quoted-pattern
+x='*'
+case abc in "$x") echo literal-star;; *) echo glob;; esac
+case '*' in "$x") echo literal-star;; esac
+#### case-pattern-from-variable
+p='a*'
+case abc in $p) echo var-glob;; esac
+#### case-bracket-and-question
+case b3 in [abc][0-9]) echo br;; esac
+case xy in ??) echo two;; esac
+#### case-word-expansion
+v=hello
+case "$v-suffix" in hello-*) echo expanded;; esac
+#### case-multiline-items
+case "$1" in
+  start)
+    echo s
+    ;;
+  "")
+    echo empty
+    ;;
+esac
+#### case-escaped-chars
+case 'a|b' in a\|b) echo pipe;; esac
+case ')' in \)) echo paren;; esac
+#### for-in-list
+for i in 1 2 3; do echo $i; done
+#### for-no-in-uses-params
+set -- x y
+for p; do echo $p; done
+for p
+do echo again $p; done
+#### for-empty-list
+for i in; do echo never; done
+echo $?
+#### for-variable-persists
+for i in a b c; do :; done
+echo $i
+#### while-loop
+i=0
+while [ $i -lt 3 ]; do echo $i; i=$((i+1)); done
+#### until-loop
+i=0
+until [ $i -ge 3 ]; do echo $i; i=$((i+1)); done
+#### while-status
+while false; do :; done
+echo $?
+i=0
+while [ $i -lt 2 ]; do i=$((i+1)); (exit 4); done
+echo $?
+#### break-loop
+for i in 1 2 3 4; do
+  if [ $i = 3 ]; then break; fi
+  echo $i
+done
+#### continue-loop
+for i in 1 2 3 4; do
+  if [ $i = 2 ]; then continue; fi
+  echo $i
+done
+#### break-n
+for a in 1 2; do
+  for b in x y; do
+    echo $a$b
+    break 2
+  done
+done
+echo done
+#### continue-n
+for a in 1 2; do
+  for b in x y; do
+    if [ $b = y ]; then continue 2; fi
+    echo $a$b
+  done
+  echo never
+done
+#### break-too-many-levels
+for a in 1; do for b in 2; do break 5; done; echo no; done
+echo out
+#### break-outside-loop
+break
+echo still-here
+#### while-break-status
+while true; do break; done
+echo $?
+#### brace-group
+{ echo a; echo b; }
+{ echo c
+  echo d
+}
+#### brace-group-shares-state
+x=1
+{ x=2; }
+echo $x
+#### brace-group-redirect
+{ echo one; echo two; } > f
+cat f
+#### subshell-isolates
+x=1
+( x=2; echo in $x )
+echo out $x
+#### subshell-status
+(exit 6)
+echo $?
+( true; false )
+echo $?
+#### subshell-cd
+mkdir d
+( cd d && echo in-d )
+case $PWD in */d) echo moved;; *) echo not-moved;; esac
+#### subshell-exit-only-itself
+( exit 2 )
+echo survived $?
+#### nested-subshells
+( ( ( echo deep ) ) )
+#### loop-in-pipeline
+for i in 1 2 3; do echo $i; done | while read n; do echo "got $n"; done
+#### while-read-heredoc
+while read a b; do echo "[$a] [$b]"; done <<EOF
+1 2 3
+x y
+EOF
+#### loop-redirect-output
+for i in a b; do echo $i; done > out
+cat out
+#### reserved-words-as-arguments
+echo if then else fi for do done case esac while
+#### semicolon-after-then
+if true; then
+  :
+fi; echo ok
+#### case-in-loop-with-break
+for i in 1 2 3; do
+  case $i in 2) break;; esac
+  echo $i
+done
+#### until-with-break
+until false; do echo once; break; done
+#### deep-nesting
+if true; then for i in 1; do while true; do case x in x) { ( echo deep ); };; esac; break; done; done; fi

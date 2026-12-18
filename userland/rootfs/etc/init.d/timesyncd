@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+description="the wall clock from a time server (the board has no RTC): analysis dates depend on it"
+command=/sbin/timesyncd
+command_args="-ready-file /run/timesyncd.ready -boot-wait ${TIMESYNCD_BOOT_WAIT:-20s} -retry ${TIMESYNCD_RETRY:-5s}"
+# Ready once the clock is set, or once the boot wait passes with no answer:
+# timesyncd runs in the boot runlevel, so every default service starts with
+# the right date, and a board with no network still boots.
+ready_file=/run/timesyncd.ready
+ready_timeout=40s
+respawn_policy=always
+respawn_delay=1s..10s
+respawn_max=5
+respawn_period=60s
+
+depend() {
+	provide clock
+}

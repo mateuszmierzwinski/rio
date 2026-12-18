@@ -1,0 +1,11 @@
+#!/bin/sh
+# Bazel's C toolchain calls this as its compiler (.bazelrc.user sets CC/CXX).
+# A wrapper rather than /usr/lib64/ccache/clang: Bazel resolves that symlink to
+# /usr/bin/ccache and then runs ccache with no compiler name (ORG.md §3).
+# The cache is the workspace's .cache/ccache (gitignored), set here rather than
+# by --action_env, which tool ("exec") actions do not receive; the sandbox lets
+# it be written through --sandbox_writable_path in .bazelrc.user.
+here=$(dirname "$0")
+CCACHE_DIR="${CCACHE_DIR:-$here/../../.cache/ccache}"
+export CCACHE_DIR
+exec /usr/bin/ccache /usr/bin/clang "$@"

@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+description="Binnacle, the code-quality server (web :8131, scanner gRPC :8132)"
+command=/bin/binnacle
+command_args="-quiet -data ${BINNACLE_DATA} -journal-mode delete -http-addr ${BINNACLE_HTTP} -grpc-addr ${BINNACLE_GRPC}"
+respawn_policy=always
+respawn_delay=1s..10s
+respawn_max=5
+respawn_period=60s
+
+depend() {
+	use clock
+	after clock
+}
+
+start_pre() {
+	checkpath -d -m 0700 "${BINNACLE_DATA}"
+}

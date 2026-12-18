@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<style>
+:root{--purple:#422186;--purple-dark:#33004c;--purple-soft:#efe9fb;--branch:#cfc2ee;--ink:#1d1b22;--grey:#6b6773;--grey-light:#a29fab;--line:#e6e2ee;--bg:#f7f6fa;--red:#b3261e;--border-radius:0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"URW Gothic","URW Gothic L","Century Gothic","Avenir Next","Segoe UI",sans-serif;font-size:14px;line-height:1.45}
+a{color:var(--purple)}
+.wrap{max-width:1440px;margin:0 auto;padding:0 20px}
+.top{background:#fff;box-shadow:0 2px 14px rgba(66,33,134,.10);padding:18px 0 14px;margin-bottom:6px}
+h1{font-weight:100;font-size:34px;margin:2px 0 4px;color:var(--purple-dark)}
+.label{font-weight:200;text-transform:uppercase;letter-spacing:.16em;color:#8a8594;font-size:12px;margin:0 0 8px}
+.meta{color:var(--grey);font-size:12px}
+.nums{color:var(--grey);font-size:13px}
+.nums b{color:var(--purple);font-weight:400;font-size:18px}
+.panel{background:#fff;border-left:5px solid var(--purple);box-shadow:0 2px 14px rgba(66,33,134,.10);padding:14px 18px;margin:16px 0;border-radius:var(--border-radius)}
+.panel.err{border-left-color:var(--red)}
+.issues ul{margin:0;padding-left:18px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}
+.issues li.e{color:var(--red)}
+.issues li.w{color:#8a5a00}
+svg.bar{display:block;width:100%;margin:8px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}
+.track{display:block;text-decoration:none;color:inherit;margin:0}
+.track:hover{box-shadow:0 4px 18px rgba(66,33,134,.20)}
+.tid{display:inline-block;font-weight:200;letter-spacing:.1em;color:var(--purple);margin-right:8px}
+.tname{font-weight:200;font-size:17px}
+.small{color:var(--grey);font-size:12px}
+.red{color:var(--red)}
+.muted{color:var(--grey-light)}
+.gate-mini{display:inline-block;font-size:11px;letter-spacing:.06em;margin:6px 8px 0 0;color:var(--grey)}
+.gate-mini.s-done{color:var(--purple)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin:16px 0;align-items:start}
+.cols .panel{margin:0}
+ul.items{list-style:none;padding:0;margin:0}
+ul.items li{padding:5px 0;border-bottom:1px solid var(--line)}
+ul.items li:last-child{border-bottom:0}
+.id{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:var(--purple);text-decoration:none;white-space:nowrap}
+.own,.size{display:inline-block;font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--grey);border:1px solid var(--line);padding:0 5px;margin-left:4px;white-space:nowrap}
+.why{color:var(--red);font-size:12px;margin-top:2px}
+table.simple{width:100%;border-collapse:collapse}
+table.simple td,table.simple th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-weight:200;text-transform:uppercase;letter-spacing:.1em;color:#8a8594;font-size:11px}
+.st{display:inline-block;padding:1px 6px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;border:1px solid var(--line);white-space:nowrap}
+.st.s-doing{background:var(--purple-soft);color:var(--purple);border-color:#cfc2ee}
+.st.s-done{background:var(--purple);color:#fff;border-color:var(--purple)}
+.st.s-blocked{background:#fbeaea;color:var(--red);border-color:#efc4c1}
+.st.s-dropped,.st.s-later{color:var(--grey-light)}
+.badge{display:inline-block;font-size:10px;letter-spacing:.08em;text-transform:uppercase;padding:0 5px;border:1px solid var(--purple);color:var(--purple);white-space:nowrap}
+
+/* filter bar */
+.filters{display:flex;flex-wrap:wrap;gap:12px;align-items:center;position:sticky;top:0;z-index:5}
+.filters input[type=search]{border:1px solid var(--line);padding:7px 9px;border-radius:0;min-width:260px;font:inherit;background:#fff}
+.filters select{border:1px solid var(--line);padding:6px 8px;border-radius:0;font:inherit;background:#fff}
+.filters button{border:1px solid var(--purple);background:#fff;color:var(--purple);padding:5px 10px;border-radius:0;font:inherit;font-weight:200;text-transform:uppercase;letter-spacing:.08em;font-size:11px;cursor:pointer}
+.filters button:hover{background:var(--purple-soft)}
+.chip{font-weight:200;text-transform:uppercase;letter-spacing:.08em;font-size:11px;white-space:nowrap;cursor:pointer}
+
+/* tree */
+.tree,.tree ul{list-style:none;margin:0;padding:0}
+.tree > li{background:#fff;border-left:5px solid var(--purple);box-shadow:0 2px 14px rgba(66,33,134,.10);padding:8px 18px 10px;margin:14px 0}
+.tree ul{padding-left:30px}
+.tree ul > li{position:relative;padding-left:20px}
+.tree ul > li::before{content:"";position:absolute;left:0;top:0;bottom:0;border-left:1px solid var(--branch)}
+.tree ul > li::after{content:"";position:absolute;left:0;top:18px;width:16px;border-top:1px solid var(--branch)}
+.tree ul > li.lastvis::before{bottom:auto;height:18px}
+.tree summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;padding:6px 0;flex-wrap:wrap}
+.tree summary::-webkit-details-marker{display:none}
+.caret{display:inline-block;width:12px;color:var(--purple);transition:transform .12s;font-size:12px}
+details[open] > summary .caret{transform:rotate(90deg)}
+.tree summary:hover .ttl{color:var(--purple)}
+.node.track > details > summary .ttl{font-weight:100;font-size:24px;color:var(--purple-dark)}
+.node.task > details > summary .ttl{font-weight:400;color:var(--purple-dark)}
+.node.gates > details > summary .ttl{font-weight:200;text-transform:uppercase;letter-spacing:.12em;font-size:12px;color:var(--purple-dark)}
+.minibar{display:inline-block;width:120px}
+.minibar.wide{width:240px}
+.minibar svg.bar{margin:0}
+.cnt{color:var(--grey);font-size:12px;white-space:nowrap}
+.tnotes{color:var(--grey);font-size:12px;margin:0 0 4px 22px}
+li.complete > details > summary .ttl{color:var(--grey-light)}
+.leaf{padding-top:4px;padding-bottom:6px}
+.leaf .ln{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.leaf .g{width:16px;flex:none;align-self:flex-start;margin-top:3px}
+svg.gl{display:inline-block;vertical-align:-2px}
+.legend svg.gl{margin:0 3px 0 8px}
+.leaf .t{flex:1 1 320px;min-width:200px}
+.leaf .r{display:flex;gap:4px;align-items:baseline;margin-left:auto}
+.leaf .d2{margin-left:24px;color:var(--grey);font-size:12px}
+.leaf .d2 .k{font-weight:200;text-transform:uppercase;letter-spacing:.08em;font-size:10px;color:#8a8594;margin-right:4px}
+.leaf .deps a{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;text-decoration:none;white-space:nowrap;margin-right:4px}
+.leaf .deps a.unmet{color:var(--red)}
+.leaf .evid{margin-left:24px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:var(--purple-dark);word-break:break-all}
+.leaf .note{margin-left:24px;color:var(--grey);font-size:12px}
+.leaf.s-done .t{color:#8a8594}
+.leaf.s-dropped .t,.leaf.s-dropped .d2{text-decoration:line-through;color:var(--grey-light)}
+.leaf.s-later{color:var(--grey-light);font-style:italic}
+.leaf.s-doing > .ln{background:linear-gradient(90deg,var(--purple-soft),transparent 70%)}
+.leaf.s-blocked > .ln{background:linear-gradient(90deg,#fbeaea,transparent 70%)}
+.leaf.isgate .t{font-weight:400}
+.leaf:target,.leaf.flash{background:var(--purple-soft)}
+[id]{scroll-margin-top:96px}
+footer{color:var(--grey);font-size:12px;padding:10px 0 40px}
+@media (max-width:820px){h1{font-size:26px}.grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}.filters{position:static}.tree ul{padding-left:12px}.minibar{display:none}.leaf .d2,.leaf .evid,.leaf .note{margin-left:0}}
+</style>
+</head>
+<body data-version="{{.Plan.Version}}">
+{{define "item"}}<a class="id" href="#r-{{.ID}}">{{.ID}}</a> {{.Title}}{{if .Owner}}<span class="own">{{.Owner}}</span>{{end}}{{if .Size}}<span class="size">{{.Size}}</span>{{end}}{{end}}
+{{define "leaf"}}<li id="r-{{.ID}}" class="leaf s-{{.Status}}{{if eq .Kind "gate"}} isgate{{end}}" data-row data-status="{{.Status}}" data-owner="{{.Owner}}" data-ready="{{if .Ready}}1{{else}}0{{end}}" data-search="{{search .}}">
+ <div class="ln">
+  <span class="g" title="{{.Status}}">{{glyph .Status .Kind}}</span>
+  <span class="id">{{.ID}}</span>
+  <span class="t">{{.Title}}{{if .Ready}} <span class="badge">ready</span>{{end}}</span>
+  <span class="r"><span class="st s-{{.Status}}">{{.Status}}</span><span class="own">{{.Owner}}</span>{{if .Size}}<span class="size">{{.Size}}</span>{{end}}</span>
+ </div>
+ <div class="d2">{{if .DoneWhen}}<span class="k">done when</span>{{.DoneWhen}}{{end}}{{if .Deps}} &nbsp;<span class="deps"><span class="k">after</span>{{$u := .UnmetDeps}}{{range .Deps}}<a href="#r-{{.}}"{{if in $u .}} class="unmet" title="not done yet"{{end}}>{{.}}</a>{{end}}</span>{{end}}{{if .Started}} &nbsp;<span class="k">dates</span>{{.Started}}{{if .Finished}} → {{.Finished}}{{end}}{{end}}</div>
+ {{if .Evidence}}<div class="evid">↳ {{.Evidence}}</div>{{end}}
+ {{range notes .Notes}}<div class="note">{{.}}</div>{{end}}
+</li>{{end}}
+
+<header class="top">
+ <div class="wrap">
+  <div class="label">Development plan</div>
+  <h1>{{.Title}}</h1>
+  <div class="meta">{{.Path}} · modified {{.Modified}} · version {{.Plan.Version}}</div>
+  {{bar .Plan.Counts 14}}
+  <div class="nums"><b>{{pct .Plan.Counts}}%</b> &nbsp; {{.Plan.Counts.Done}}/{{active .Plan.Counts}} done · {{.Plan.Counts.Doing}} doing · {{.Plan.Counts.Blocked}} blocked · {{.Plan.Counts.Ready}} ready · {{.Plan.Counts.Later}} later · {{.Plan.Counts.Dropped}} dropped</div>
+ </div>
+</header>
+
+<main class="wrap">
+{{if or .Plan.Errors .Plan.Warnings}}
+<section class="panel issues{{if .Plan.Errors}} err{{end}}">
+ <div class="label">Validation</div>
+ <ul>{{range .Plan.Errors}}<li class="e">ERROR {{.}}</li>{{end}}{{range .Plan.Warnings}}<li class="w">WARN {{.}}</li>{{end}}</ul>
+</section>
+{{end}}
+
+<section>
+ <div class="label" style="margin-top:18px">Tracks</div>
+ <div class="grid">
+ {{range .Plan.Tracks}}
+  <a class="panel track" href="#t-{{.Row.ID}}">
+   <span class="tid">{{.Row.ID}}</span><span class="tname">{{.Row.Title}}</span>
+   {{bar .Counts 8}}
+   <div class="small">{{pct .Counts}}% · {{.Counts.Done}}/{{active .Counts}} done{{if .Counts.Doing}} · {{.Counts.Doing}} doing{{end}}{{if .Counts.Blocked}} · <span class="red">{{.Counts.Blocked}} blocked</span>{{end}}{{if .Counts.Later}} · {{.Counts.Later}} later{{end}}</div>
+   {{range .Gates}}<span class="gate-mini s-{{.Status}}">{{glyph .Status "gate"}} {{.ID}}</span>{{end}}
+  </a>
+ {{end}}
+ </div>
+</section>
+
+<div class="cols">
+ <section class="panel">
+  <div class="label">In progress</div>
+  {{if .Doing}}<ul class="items">{{range .Doing}}<li>{{template "item" .}}{{if .Started}} <span class="small">since {{.Started}}</span>{{end}}</li>{{end}}</ul>{{else}}<p class="muted">Nothing in progress.</p>{{end}}
+ </section>
+ <section class="panel{{if .Blocked}} err{{end}}">
+  <div class="label">Blocked</div>
+  {{if .Blocked}}<ul class="items">{{range .Blocked}}<li>{{template "item" .}}{{range notes .Notes}}<div class="why">{{.}}</div>{{end}}</li>{{end}}</ul>{{else}}<p class="muted">Nothing blocked.</p>{{end}}
+ </section>
+ <section class="panel">
+  <div class="label">Ready to start</div>
+  {{if .Ready}}<ul class="items">{{range .Ready}}<li>{{template "item" .}}</li>{{end}}</ul>{{else}}<p class="muted">Nothing ready.</p>{{end}}
+  {{if .ReadyMore}}<p class="small">+{{.ReadyMore}} more: tick “ready only” in the plan below.</p>{{end}}
+ </section>
+</div>
+
+<div class="cols">
+ <section class="panel">
+  <div class="label">Gates</div>
+  <table class="simple">
+   <tr><th></th><th>Gate</th><th>Dependencies</th><th>Status</th></tr>
+   {{range .Gates}}<tr><td>{{glyph .Row.Status "gate"}}</td><td><a class="id" href="#r-{{.Row.ID}}">{{.Row.ID}}</a> {{.Row.Title}}<div class="small">{{.Row.DoneWhen}}</div></td><td>{{.DepsDone}}/{{.DepsTotal}}</td><td><span class="st s-{{.Row.Status}}">{{.Row.Status}}</span></td></tr>{{end}}
+  </table>
+ </section>
+ <section class="panel">
+  <div class="label">Recent changes to the plan</div>
+  {{if .Commits}}<ul class="items">{{range .Commits}}<li><span class="id">{{.Hash}}</span> <span class="small">{{.Date}} · {{.Author}}</span><div>{{.Subject}}</div></li>{{end}}</ul>{{else}}<p class="muted">No git history for this file yet.</p>{{end}}
+ </section>
+</div>
+
+<div class="label" style="margin-top:22px">Plan</div>
+<div class="panel filters">
+ <input id="q" type="search" placeholder="Search id, title, notes, evidence…" autocomplete="off">
+ {{range .Statuses}}<label class="chip"><input type="checkbox" data-status-toggle value="{{.}}" checked> {{.}}</label>{{end}}
+ <select id="owner" aria-label="Owner"><option value="">all owners</option>{{range .Owners}}<option value="{{.}}">{{.}}</option>{{end}}</select>
+ <label class="chip"><input type="checkbox" id="readyonly"> ready only</label>
+ <button type="button" id="expand">expand all</button>
+ <button type="button" id="collapse">collapse all</button>
+ <span id="count" class="small"></span>
+</div>
+
+<ul class="tree" id="tree">
+{{range .Plan.Tracks}}
+ <li class="node track" id="t-{{.Row.ID}}" data-node>
+  <details open data-key="t-{{.Row.ID}}">
+   <summary><span class="caret">▶</span><span class="tid">{{.Row.ID}}</span><span class="ttl">{{.Row.Title}}</span><span class="minibar wide">{{bar .Counts 6}}</span><span class="cnt">{{pct .Counts}}% · {{.Counts.Done}}/{{active .Counts}} done{{if .Counts.Doing}} · {{.Counts.Doing}} doing{{end}}{{if .Counts.Blocked}} · <span class="red">{{.Counts.Blocked}} blocked</span>{{end}}</span></summary>
+   {{if .Row.Notes}}<div class="tnotes">{{.Row.Notes}}</div>{{end}}
+   <ul>
+   {{range .Tasks}}
+    <li class="node task{{if taskComplete .}} complete{{end}}" id="k-{{.Row.ID}}" data-node>
+     <details{{if openTask .}} open{{end}} data-key="k-{{.Row.ID}}">
+      <summary><span class="caret">▶</span><span class="id">{{.Row.ID}}</span><span class="ttl">{{.Row.Title}}</span><span class="minibar">{{bar .Counts 5}}</span><span class="cnt">{{.Counts.Done}}/{{active .Counts}}{{if .Counts.Doing}} · {{.Counts.Doing}} doing{{end}}{{if .Counts.Blocked}} · <span class="red">{{.Counts.Blocked}} blocked</span>{{end}}{{if .Counts.Ready}} · {{.Counts.Ready}} ready{{end}}</span></summary>
+      {{if .Row.Notes}}<div class="tnotes">{{.Row.Notes}}</div>{{end}}
+      <ul>{{range .Subs}}{{template "leaf" .}}{{end}}</ul>
+     </details>
+    </li>
+   {{end}}
+   {{if .Gates}}
+    <li class="node task gates" id="g-{{.Row.ID}}" data-node>
+     <details open data-key="g-{{.Row.ID}}">
+      <summary><span class="caret">▶</span><span class="ttl">Gates</span></summary>
+      <ul>{{range .Gates}}{{template "leaf" .}}{{end}}</ul>
+     </details>
+    </li>
+   {{end}}
+   </ul>
+  </details>
+ </li>
+{{end}}
+</ul>
+
+<footer>
+ Read-only view of {{.Path}}. <span class="legend">{{glyph "todo" "sub"}} todo {{glyph "doing" "sub"}} doing {{glyph "blocked" "sub"}} blocked {{glyph "done" "sub"}} done {{glyph "dropped" "sub"}} dropped {{glyph "later" "sub"}} later {{glyph "todo" "gate"}} gate</span> Sizes: S ≤ half a day, M ≤ 2 days, L &gt; 2 days. Tasks with work in progress, blocked or ready open by default. The page reloads by itself when the file changes.
+</footer>
+</main>
+<script src="static/app.js"></script>
+</body>
+</html>

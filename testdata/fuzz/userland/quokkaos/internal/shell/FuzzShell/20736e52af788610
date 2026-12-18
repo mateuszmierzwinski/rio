@@ -1,0 +1,2 @@
+go test fuzz v1
+string("kill -\xf3\x8c\xee0")

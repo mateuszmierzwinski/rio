@@ -1,0 +1,149 @@
+#### errexit-stops
+set -e
+echo one
+false
+echo two
+#### errexit-if-condition-exempt
+set -e
+if false; then echo no; fi
+echo survived
+#### errexit-while-condition-exempt
+set -e
+while false; do :; done
+until true; do :; done
+echo survived
+#### errexit-and-list-not-last
+set -e
+false && echo no
+echo survived
+#### errexit-or-list
+set -e
+false || true
+echo survived
+false || false
+echo notreached
+#### errexit-and-list-last-fails
+set -e
+true && false
+echo notreached
+#### errexit-negated
+set -e
+! true
+echo survived
+#### errexit-function-in-or
+set -e
+f() { false; echo continues-in-f; }
+f || true
+echo survived
+#### errexit-function-fails
+set -e
+f() { false; echo notreached-in-f; }
+f
+echo notreached
+#### errexit-brace-group-and-list
+set -e
+{ false && true; }
+echo survived
+#### errexit-subshell
+set -e
+(false)
+echo notreached
+#### errexit-subshell-and-list
+set -e
+(false && true)
+echo notreached
+#### errexit-pipeline-last
+set -e
+false | true
+echo survived
+true | false
+echo notreached
+#### errexit-cmdsubst-assignment
+set -e
+x=$(false)
+echo notreached
+#### errexit-cmdsubst-in-argument
+set -e
+echo "$(false)" still-runs
+echo survived
+#### errexit-in-subst-body
+set -e
+x=$(false; echo after-false-in-subst)
+echo "[$x]"
+#### errexit-case-body
+set -e
+case a in a) false;; esac
+echo notreached
+#### errexit-for-body
+set -e
+for i in 1 2; do echo $i; false; done
+echo notreached
+#### errexit-off-again
+set -e
+set +e
+false
+echo survived
+#### errexit-trap-runs
+set -e
+trap 'echo trap-ran' EXIT
+false
+#### errexit-status-preserved
+set -e
+(exit 42)
+#### errexit-condition-function-nested
+set -e
+check() { false; return 0; }
+if check; then echo returned-true; fi
+#### nounset-error
+set -u
+echo "${unset_q-default}"
+echo $unset_q
+echo notreached
+#### nounset-special-params-ok
+set -u
+set --
+echo "$#" "$@" "$*"
+echo done
+#### nounset-length
+set -u
+echo ${#unset_q}
+#### nounset-in-arith
+set -u
+echo $((unset_q + 1))
+#### nounset-plus-form-ok
+set -u
+echo "[${unset_q+x}]" "[${unset_q:-y}]"
+#### xtrace-basic
+set -x
+echo hello "a b"
+x=1
+y=2 true
+set +x
+echo quiet
+#### xtrace-quoting
+set -x
+echo '' "it's" '*' 'a=b' "\$x"
+set +x
+#### xtrace-function
+set -x
+f() { echo in-f; }
+f arg
+set +x
+#### xtrace-ps4
+PS4='>> '
+set -x
+echo custom
+set +x
+#### noexec-not-interactive
+set -f
+echo *
+#### allexport
+set -a
+AE=1
+sh -c 'echo "[$AE]"'
+#### options-in-subshell-isolated
+( set -e; false; echo no )
+echo parent-ok $?
+#### errexit-exit-status-of-failing-command
+set -e
+sh -c 'exit 7'

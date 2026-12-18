@@ -1,0 +1,40 @@
+# Bazel output symlinks
+/bazel-*
+
+# Local to this computer only — never committed, never synced.
+/concept/
+
+# Build artifacts fetched from the workstation (192.168.86.119:~/vf2) and other
+# binaries kept for reference: large, rebuildable, not source.
+/prebuilt/
+
+# The GPU firmware is under Imagination's binary licence: fetched at build
+# time, never committed into the MIT tree (docs/gpu/GPU_BRINGUP_TASKS.md §1).
+/firmware/
+
+# Per-machine tooling (scanners, sonar-scanner, toolchains)
+/tools/bin
+/tools/secscan
+
+# Tokens — never committed
+sonartoken.txt
+binnacletoken.txt
+planview_token.txt
+
+# Ephemeral scanner, coverage and test output
+.scannerwork/
+.secscan/
+coverage.out
+coverage.lcov
+coverage_html/
+__pycache__/
+
+# Built planview binary (tools/planview README's `go build -o planview`)
+/tools/planview/planview
+
+.idea/
+.claude/settings.local.json
+
+# ccache for Bazel builds (.bazelrc): local to this machine
+/.cache/
+/.bazelrc.user

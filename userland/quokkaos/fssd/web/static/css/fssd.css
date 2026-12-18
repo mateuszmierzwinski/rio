@@ -1,0 +1,40 @@
+/* fssd.css — fssd's own additions to the admin theme, written against the
+   same tokens (backoffice.css). Loaded last. */
+
+.admin-brand__mark .icon { stroke: currentColor; }
+.hidden { display: none !important; }
+.muted { color: var(--bb-grey-600); }
+.mono { font-family: var(--bb-mono); font-size: .85em; word-break: break-all; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.row > .grow { flex: 1; min-width: 200px; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.checks { display: flex; gap: 18px; flex-wrap: wrap; }
+.checks label { display: inline-flex; gap: 6px; align-items: center; font-size: .875rem; }
+.stat-cards { display: flex; flex-wrap: wrap; margin-bottom: 18px; }
+
+/* File browser */
+.crumbs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 14px; font-size: .9rem; }
+.crumbs button { background: none; border: 0; padding: 2px 6px; border-radius: var(--bb-pill); color: var(--bb-blue-deep); cursor: pointer; font: inherit; }
+.crumbs button:hover { background: var(--bb-white); }
+.crumbs span { color: var(--bb-grey-400); }
+.entry-name { display: inline-flex; gap: 8px; align-items: center; background: none; border: 0; padding: 0; font: inherit; color: var(--bb-ink); cursor: pointer; text-align: left; }
+.entry-name:hover { color: var(--bb-blue-deep); }
+.entry-name .icon { color: var(--bb-grey-400); }
+
+/* Uploads */
+.progress { height: 8px; border-radius: var(--bb-pill); background: var(--bb-grey-100); overflow: hidden; margin-top: 6px; }
+.progress__bar { height: 100%; width: 0; background: var(--bb-blue-bright); transition: width var(--bb-ease); }
+.upload-item { margin-top: 12px; font-size: .85rem; }
+
+/* The one-time S3 secret */
+.secret-box { margin-top: 12px; padding: 14px 16px; border-radius: var(--bb-radius-md); background: var(--bb-yellow); }
+.secret-box dt { font-size: .75rem; font-weight: 700; color: var(--bb-grey-600); margin-top: 6px; }
+.secret-box dd { font-family: var(--bb-mono); word-break: break-all; }
+
+/* Media preview */
+.viewer { max-width: 100%; max-height: 75vh; border-radius: var(--bb-radius-md); background: #000; display: block; }
+.viewer-wrap { margin-bottom: 14px; }
+
+@media (max-width: 860px) {
+  .grid-2 { grid-template-columns: minmax(0, 1fr); }
+}

@@ -1,0 +1,547 @@
+# CLAUDE.md — minikern (RISC-V)
+
+> Project ruleset and record for minikern on the StarFive JH7110. Defers to `$MONOREPO/CLAUDE.md`
+> (normative) and `$MONOREPO/ORG.md`; overrides them only where §2 says so. Plan and history:
+> `docs/DEVELOPMENT_PROGRESS.md`, `docs/ROADMAP.md`. When code and this file disagree, fix this file
+> in the same change.
+
+---
+
+## 0. Goal
+
+**A from-scratch kernel that copies no Linux code but implements Linux's syscall interface, so stock
+Go binaries run unchanged — on the JH7110 (VisionFive 2).** "Linux-like" means ABI-compatible: generic
+`asm-generic/unistd` numbers, calling convention, user-visible struct layouts, process start state and
+errno values. Nothing from the Linux tree is copied. Where a datasheet and another implementation
+disagree, the datasheet and a measurement decide. Successor to `arm_minikern` (32-bit H3).
+
+---
+
+## 1. Status
+
+| Phase | State |
+|---|---|
+| P0 Boot | **Done.** OpenSBI enters S-mode (hart id `a0`, tree `a1`); traps, Sv39, own 16550, 8 GiB of frames, PLIC, tick. |
+| P1 Memory/processes | **Done; kernel now runs only in the top half** (linked at `0xffffffc000200000`). Frames, heap, scheduler, futexes, demand paging, `mremap` by moving frames, `MAP_HUGETLB` 2 MiB pages, file-backed mappings. Step C done: a process's table carries only the kernel's top half (`minikern.lowmap` is the control). |
+| P2 Syscalls | **Done to the goal.** ELF64, signals (nil deref = recoverable Go panic), stock gc `linux/riscv64` binaries unchanged; `#!` scripts run as their interpreter (`core/shebang.c`); `envp` passed (until 2026-12-15 every program got `HOME=/ PATH=/`); pseudo-terminals (`kernel/pty.c`); `fork` with COW (`give_every_mapped_page` on by default, `minikern.noforkleaves` is the control), pgrp/sessions, ctty, users, rlimits. |
+| P3 SMP | **Done, measured on silicon.** Harts from the tree via SBI HSM, one kernel lock, per-hart state; Go 3.6x on 8 units on four U74s. |
+| P8 Preemption | **Dynamic ticks, on by default.** One-shot deadlines, pokes, ownerless housekeeping beat; 3 timer IRQs vs 1,504 for 15 s busy. Record: `docs/PREEMPTION_MODEL.md`, `docs/BENCHMARKS.md`. Not built: lazy FP, targeted shootdown. |
+| P4 Storage | **Done on the board.** virtio-blk, NVMe, SD (SDHCI for QEMU, DesignWare `dwmmc.c` for the board, shared `sdcard.c`); GPT/MBR; XFS v4+v5 read/write, quotas, realtime, external log; label automount (`ROOT` at `/`, others `/volumes/<label>`); dirty log → checked, mounted read-only. |
+| P7 Sockets | **Done for UDP/TCP.** Real `epoll`, checked user copies; Go's `net` works unchanged. |
+| P5 Network | **Done** over virtio-net and the board's GMAC (DHCP lease + DNS answer on silicon); IPv4/TCP stack carried over from ARM. |
+| P9 Display | **VFB and HDMI scanout on silicon (2026-10-31)**, ROADMAP §10, `docs/DISPLAY.md`. `/dev/fb0` (`minikern.vfb=WxH`): fbdev `ioctl`s, `MAP_SHARED` of the device's own frames (`file_ops.map_page`, `VMA_SHARED`: shared on `fork`, never swapped); musl programs (`musl_binary`). `minikern.hdmi=1920x1080\|1280x720`: VOUT domain, clocks, Innosilicon TX PLLs, DC8200 primary plane, 60 frames/s counted by vsync, L2 flushed 10×/s. **A picture on a monitor is not yet confirmed by eye** (no monitor attached). |
+| P6 Board hardware | Clocks, resets, both pin controllers, GPIO driven and read through jumper wires, own UART. Temperature sensor (`sfctemp`, `/proc/thermal`) and frequency scaling work; the governor runs on the sensor (thermal by default, `minikern.governor=ondemand`); **voltage scaling waits for a PMIC register map** (ROADMAP §4). |
+
+Open watch item: `minikern.endsib` is intermittent — 3 hangs in 5 boots on 2026-10-29 (a spinning sibling never left its
+hart), then 26 passes in a row on four builds. A hang now prints `trap: hart index …` for the hart that would not leave.
+ARM tree removed: github.com/mateuszmierzwinski/arm_minikern `v1.0.0` or `git show e7c6425d5:src/c/experiments/minikern/...`.
+
+---
+
+## 2. Deviations from the master ruleset
+
+| Master rule | Here |
+|---|---|
+| Hexagonal architecture | Applies: `src/core` includes nothing from `arch/` or `board/`. `src/board/jh7110/main.c` is the composition root. |
+| `interfaces.go` (7.4) | `core/ports.h` holds every port: a struct of function pointers plus `self`. |
+| `errors.go` (8.3) | `core/errno.h`, Linux errno values, because they return to user space as `-errno`. |
+| Function length (11) | Applies in full: 25 code lines, 27 tolerated, 30 only with the named test in the doc comment. |
+| gomock (17) | N/A for C: a test passes a fake port struct; harness is `test/ktest.h`. |
+| Sonar (24) | Skipped: the server (SonarQube 26.6.0) has no C/C++ analyser — commercial-edition only, checked via `/api/languages/list`. |
+| No Python | The board harness (`test/hil/*.py`, pyserial) is an external instrument like `sonar-scanner`; nothing built or tested depends on it, and shell prompt-waiting with guessed delays loses commands. |
+| Static analysis (Sonar's place) | `//:analysis` (`clang_tidy_test`, `clang_analyze_test`, `cppcheck_test`), tagged `manual` because they need host tools; the gate is zero findings, noise excluded in the script with a reason. `cppcheck` is not installed, so its target fails rather than skips. |
+| CVE suite (25) | Host adversarial tests for the untrusted parsers (device tree, XFS, partition table, ELF, EDID, `/boot/cmdline.txt`) as `//:cve`; syscall arguments via `minikern.hostile=1` on the board, whose exit bitmask of *accepted* hostile args must be 0. |
+| Security posture (29) | The master's script is Go-only; the C equivalent is `//:analysis`, a Bazel gate because a script re-running `bazel test //...` resolved to the whole monorepo. `gitleaks` runs from the root; its 28 reviewed false positives are pinned by fingerprint in `.gitleaksignore`. |
+| JH7110 tuning | `-mcpu=sifive-u74` (exactly `rv64gc`, verified with `-print-enabled-extensions`); 64-byte cache line in `arch/riscv/cache.h`, per-hart data and lock counters padded to it. |
+| Kernel network scope | **Transport-level only.** The kernel speaks IPv4/UDP/TCP and fixed framings over them (netfs = TCP + protobuf, netboot = MKNB). HTTP, HTTP/2, gRPC and TLS are application protocols and live in user space; a gRPC client was built and removed for this reason (2026-10-29). |
+| Toolchain | clang, not gcc: no riscv64 cross-gcc is installable without root (§4). **The kernel: no libc, no third-party code.** User space may link third-party C (operator decision 2026-10-31, so that GL — own or Mesa — can be built): musl 1.2.5 and the compiler-rt binary128 routines, vendored unpatched under `third_party/c/` and linked by `musl_binary`. **GL and further C-stack work scrapped for now (operator, 2026-11-01)**; what exists stays for `fbtest`/`fbdemo`. |
+
+---
+
+## 3. The hardware — measured facts
+
+Measured on the board (`docs/hardware-first-boot.log`); a documented value not listed here is unverified.
+
+| Fact | Value |
+|---|---|
+| Board | `VF7110B1-2318-D008E000`, production VisionFive 2, 8 GiB, U-Boot 2025.04 |
+| DRAM / load | 8192 MiB at `0x4000_0000` (2-cell node); image loaded at `0x4020_0000` (LMA); kernel VMA `0xffffffc000200000`. QEMU loads at `0x8020_0000` |
+| Harts | 5 in tree; **hart 0 = S7 monitor, no MMU, skipped**; 1–4 are U74s; boot hart varies (seen 4, 1, 2) |
+| PLIC | context = position in `interrupts-extended`, never the hart id: U74 S-mode contexts 2, 4, 6, 8 (QEMU hart 0 → 1) |
+| Timer | **4 MHz** (QEMU 10 MHz), from `timebase-frequency`. No RTC: epoch from `minikern.time=<unix s>` (harness fills it) |
+| SBI | timer, HSM, reset, debug console |
+| U74 MMU | does **not** set A/D in hardware — faults for software to set them; 5–7 spurious page faults per Go run are normal |
+| UART | 16550, **`reg-shift = 2`, `reg-io-width = 4`** (from the tree) |
+| Clocks/resets | syscrg `0x1302_0000`, aoncrg `0x1700_0000`; index comes from the node's own `clocks`/`resets`. Some clocks are inverters (bit 30 polarity, no gate) |
+| Pin controllers | `pinctrl@13040000` (sys), `pinctrl@17020000` (aon); **32-bit accesses only** — `DOUT`/`DOEN` are RMW of the word |
+| SD | `starfive,jh7110-mmc` = **DesignWare MSHC** at `mmc@16020000` (not Cadence SDHCI); `mmc@16010000` eMMC usually empty. 4-bit, 50 MHz high speed (CMD6), card read threshold on |
+| PCIe | `starfive,jh7110-pcie`, two controllers (VL805 USB 3 behind one, M.2 behind the other); firmware-trained link and BARs kept. Absent reads 0, not all-ones; unrouted bus = no completer = hang; only bus 0 has slots; `ranges` space code is the low 2 bits (`0x82`, `0xc3` seen) |
+| NVMe | `126f:2263` TS128GMTE110S, 122103 MiB, behind `pcie@9c0000000`; GPT one partition at 2048 |
+| GMAC | `ethernet@16030000`/`@16040000`, `snps,dwmac-5.20` (`version@0x110 = 0x4152`) → dwmac4 map, MDIO `0x200/0x204`; **cable in `@16040000`**. PHY Motorcomm **YT8531** (`0x4f51e91b`) at MDIO 0 and 1, `rgmii-id` |
+| GMAC clocks/resets | GMAC0: aoncrg 3, 2, 6 + syscrg 109, 111; GMAC1: syscrg 98, 97, 102, 106, 107. Resets aoncrg 0, 1 / syscrg 66, 67 |
+| Throughput | NVMe 337 MB/s from 64 KiB to 1 MiB reads (230 at 4 KiB) — the PCIe link, gen2 ×1, 128 B payload, is the ceiling; MDTS 256 KiB; SD 16.2 MB/s (high speed, 50 MHz); Go 3.6x on 8 units (88 → 24 ms) |
+| Display (VOUT) | Off at kernel entry; PMU `0x17030000` powers it (`domains on` 0x03 → 0x13). DC8200 at `0x2940_0000` reads revision **0x5720**, model **0x8200**, customer **0x30E** once VOUT clocks/resets are released; Innosilicon TX at `0x2959_0000`, both PLLs lock for 1080p and 720p from a 24 MHz reference. PMIC `0x11` = `0xff`: HDMI 1.8 V/0.9 V rails already on. Pixel clock = voutcrg divider of PLL2 (`/8` 148.5, `/16` 74.25 MHz, mux 0) — **31 vsyncs in 0.5 s** at both modes. StarFive's commit order works (`PANEL_CONFIG_EX` 1 → 0); **`DISP_CURRENT_LOCATION` (0x1450) reads 0 while running** — vsync is the evidence. No tree nodes for DC/HDMI: fixed addresses |
+| L2 flush | `sifive,ccache0` Flush64 (+0x200): a full 1080p frame (8.3 MB, 129,600 lines) in **~2.0 ms** |
+| XFS forks | An inode caches `XFS_FORK_MAX` = 412 bytes of fork (the 1 KiB frame limit); a larger fork is read from the inode's own block (`xfs_inode_fork`), so 1024- and 2048-byte inodes work whole |
+
+---
+
+## 4. Toolchain and build
+
+| Tool | Notes |
+|---|---|
+| **clang, the host's** (21 on the Fedora 43 workstation, 22 on the Fedora 44 laptop; `--target=riscv64-unknown-elf -mcpu=sifive-u74 -mabi=lp64d`) | builds a freestanding S-mode image with no root. Its headers are admitted by the root `/usr/lib/clang` (`toolchain/paths.bzl`), so a clang upgrade needs no edit |
+| `ld.lld`, the host's (19 or newer) | linker, via `--ld-path` = `toolchain/ld_lld.sh`, which runs the first of `/usr/bin/ld.lld`, `ld.lld-23` … `ld.lld-19` the host has. Both machines build the kernel (2026-12-16); the images differ by compiler version, not by source |
+| GNU `ar`, `nm` | work on RV64 objects |
+| `objcopy`/`objdump`/`strip` | unavailable (x86-only BFD); pointed at a failing command so a new need fails loudly |
+| `qemu-system-riscv64` 10.1.5 | `-M virt -bios default` |
+
+```bash
+bazel test  //kernel/...          # host tests
+bazel test  //kernel:hil_test     # THE BOARD (manual) — the gate
+bazel test  //kernel:qemu_tests   # emulator (manual, sidelined)
+bazel test  //kernel:cve          # parser CVE suite
+bazel test  //kernel:analysis     # static analysis (manual)
+./gen_fuzz_c.sh fuzz_xfs 600        # fuzz one parser; crashers land in //testdata/fuzz/… (replayed by :cve)
+./gen_coverage.sh                   # host-test coverage, LCOV + per-directory summary
+python3 test/hil/bench.py           # board benchmarks → docs/benchmarks.tsv, fails on a regression
+bazel build //kernel:minikern     # the image
+python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed" -t 60 -o /tmp/hil.log
+```
+
+**The board is the gate.** The QEMU suite is repaired but kept manual and sidelined, for bisecting only.
+- **Over Wi-Fi since 2026-12-16: the Purple TestBed Bridge (`docs/WIFI_BRIDGE.md`).** The board's Ethernet
+  is bridged onto Wi-Fi (it keeps .20; 100 Mbit, which needs the `dwmac.c` PHY fix of that day), its UART is
+  on `192.168.86.29:2323` (raw TCP, both ways, last 8 KB replayed), and GPIO on `:4242`, where **GPIO4
+  switches the power rail** (tag `RAIL`, proven 2026-12-16) through a Digital Loggers relay (normally-ON outlet: `SET RAIL HIGH` = off).
+  `board.py` does not run over it yet: it still opens a local serial port and GPIO relay.
+- **Board wiring on this machine (since 2026-10-28; the ESP32 relay on `/dev/ttyACM0` is gone).**
+  One CP210x USB-UART bridge (`10c4:ea60`) does both jobs:
+  - Console: `/dev/ttyUSB0`, 115200 8N1, group `dialout`. Only one reader at a time — an open
+    `minicom` makes pyserial fail with "readiness to read but returned no data" (`fuser -v /dev/ttyUSB0`).
+  - Power: the bridge's GPIO, `/dev/gpiochip1` line 0 (IO0), group `gpio`. **Since 2026-12-15 the power
+    brick is on the relay's normally-closed contact**, so energising the relay cuts power:
+    `gpioset -c gpiochip1 -d push-pull -t0 0=0` = **off**, `… 0=1` = **on** (measured: ping lost in 1 s,
+    U-Boot SPL on restore). The line reads 1 as an input, so a released line leaves the board on. (Between
+    2026-12-12 and 12-15 there was no relay and resets were by hand.) `-t0` sets and exits; the line
+    keeps its value. Run it as `sg gpio -c "gpioset …"` when the session predates the group membership.
+    A CH340 (`1a86:7523`, `/dev/ttyUSB1`) was attached with it; it is not the relay (LCUS bytes and
+    DTR/RTS switch nothing).
+  - Measured: off → console silent; on → U-Boot SPL to `DRAM: 8 GiB` in 7.8 s, then a boot menu
+    (`mmc 1` / `nvme 0` / `Exit`) and the autoboot countdown, which `board.py` interrupts.
+  - `board.py` defaults to this; `MINIKERN_RELAY_CHIP` / `_LINE` / `_GROUP` override it.
+  - **The board boots from SD by itself** (saved `bootcmd` + `bootmenu_0`, `docs/quick_run.md`); the
+    countdown is a boot menu, so the harness leaves it with **ESC** — Enter would boot the SD card.
+- Image served over HTTP on `:8780` from `~/vf2`; U-Boot `dhcp`, fetches it, `booti`.
+- `test/hil/board.py` = one boot (power-cycle, catch autoboot, fetch, set cmdline, boot, capture).
+  `test/hil/suite.py` = the cases; the kernel runs every self-test named on its cmdline in one boot.
+- The suite **builds and re-stages the image before every run and digest-checks** it against what the
+  web server serves (`bazel cquery` prints a path without building it — that served a stale image).
+- Useful cmdline: `minikern.halt=poweroff` (makes a boot a test), `minikern.uart=sbi`,
+  `minikern.time=`, `minikern.env=`, `minikern.disk=`, `minikern.diskbench=<MiB>:<blocks>`,
+  `minikern.initpath=/abs/path` (the init `minikern.init` runs, default `/sbin/init`, and `/init` when that
+  cannot be read, for cards before 2026-12-15: absolute, no `..`, under 128 bytes, else refused with a line and
+  `/sbin/init` — a recovery lever, `/sbin/init.prev-<date>` after a bad init deploy; a named path gets no fallback;
+  `cmdline_init_path`, host-tested in `cmdline_test`, which also pins that `minikern.initpath` never answers
+  for `minikern.init`);
+  `minikern.spin=1`; mechanism-off levers `tlbsafe`, `nopreempt`, `nosignals`, `smp=off`, `onetid`,
+  `keepadvice`, `noforkleaves`; `nodisklog` keeps klog off the mounted root (every other boot writes
+  `/var/log` there — **the board's NVMe drive holds the operator's data**, so a probe of it uses this);
+  `xfs_repair=1|check|off` (what a boot mount does with an XFS volume — a damaged group is rebuilt, R5; absent = repair only what is flagged
+  `NEEDSREPAIR`; the report also lands in `/boot/xfsrepair.log`); **`/boot/cmdline.txt`** appends `minikern.`
+  options to U-Boot's fixed `bootargs` (one line, 512 bytes, firmware keys win; `docs/BOOTING.md`);
+  `autotrim`, `trimtest`; `cpuwhy` (per-hart user/kernel/idle, lock, per-pid user time, top syscalls, traps every 10 s); `nothp` turns transparent huge pages off; `lowmap` shares the kernel's low half
+  into process tables again (the step C control). `MINIKERN_EXTRA` passes options to `go_qemu_test`.
+- Detectors kept in tree: `sched_stack_overflows`, `sched_slot_aliases`, `sched_spawn_failures`,
+  `smp_hart_misses`, `uspace_replaced_pages`, `uspace_impossible_frames`, `uspace_stale_records`,
+  `sched_overdue_wakes`, `sched_lost_deadlines`, `sched_missed_pokes`, `uspace_accessed_faults`,
+  `mmu_identity_conversions` (a physical address used as a pointer), `trap_report_hart`,
+  `KLOCK STUCK` (a hart that waited 2 s for the kernel lock prints the holder's hart, `klock_tag`, where it
+  took the lock and the beat hook it runs — raw SBI console, one hart at a time, three per boot),
+  `RWLOCK STUCK` (a sleeping lock take that waited ~5 s: the lock's state and who asks), `mem: REFUSED a
+  free` (`mem_refused_frees`: a free reaching firmware, image or arena frames, with the caller),
+  `uspace: ZERO-AHEAD RECORD CORRUPT` (a zeroing step outside RAM or on kept frames). `minikern.cpuwhy` also
+  prints free frames, heap traffic and the address-space counters every 10 s — the leak instrument.
+
+---
+
+## 5. Pitfalls already met
+
+**Boot, privilege, traps**
+- **An M-mode CSR read from S-mode is an illegal instruction** — `csrr misa` killed the first spike silently.
+- **The boot hart is not hart 0; hart 0 is not even an application core** — take the hart set from the tree.
+- **Device-tree cells and physical addresses are 64-bit** — the ARM reader refused the 8 GiB memory node.
+- **Link at the address you run at** — linked low, run high, a child's exit woke the parent's low alias
+  while it slept on the high one (linker-absolute vs PC-relative addresses), so every `wait4` ran 1 s.
+- **A page table must be off every hart before it is torn down** — idle harts run the beat/IRQs on their
+  `satp`; they now release to the kernel table and `uspace_destroy` calls `sched_forget_address_space`.
+- **A process's table has no identity map (step C)** — a physical address is a pointer only through
+  `mmu_phys_to_virt`; a user VA (`copy_in`/`copy_out`) is never converted.
+- **Undo kernel-table sharing at every level it was done** — teardown freed copied level-1 tables, and the
+  machine died silently when a kernel stack landed on them.
+- **A trap's origin comes from the saved `sstatus`** — testing the interrupted `sp` is always true; `tp`
+  was reloaded from garbage, all per-hart arrays indexed 0, failing only when boot hart ≠ 0.
+- **Set `sscratch` (the "came from user" marker) with interrupts off** — a trap in `uspace_enter_frame`'s
+  window overwrote the frame being loaded and entered user mode with a kernel pc.
+- **Declare dedicated registers** — `tp` holds the hart id; `-ffixed-x4` guards it though clang skips x4 today.
+- **Install ports early; composition-root order is design** — a late kernel lock drifted the ticket counters;
+  clocks enabled after storage made SD "could not be clocked".
+- **Nothing large goes on a kernel stack** (`-Wframe-larger-than=1024`) — `noinline` on XFS helpers is load-bearing.
+
+**Silent no-ops**
+- **A textual edit or regex that matches nothing — or too much — is silent** — `ticks++` vs `timer.ticks++`
+  left preemption uninstalled; stripping a `kprintf` deleted the call inside it — instrument beside, never around.
+- **An option in a notation the parser does not read was not given** — `minikern.isolate=0x8` read as 0; hex parsed now.
+- **A lookup that cannot fail fails silently** — `smp_hart_index` returned 0, sharing hart 0's state; now counted.
+- **A clamp with no comment is a defect** — `nanosleep` capped at 1 s and reported success.
+- **A registration whose result is ignored is a silent no-op** — the housekeeping beat had 4 slots and a
+  board boot registers up to 8, all `(void)`: the console poll or HDMI refresh vanished by registration order.
+
+**Syscalls, ABI, signals**
+- **Check struct layouts against this architecture's runtime** — `epoll_event` is packed only on x86-64;
+  LP64 `msghdr` is 56 bytes with every field moved; user pointers are 64-bit, not `uint32_t`.
+- **An argument read from the wrong slot can report success** — `futex` wake count is arg 3; read wrong it woke none.
+- **The kernel must not dereference a user pointer** — a bad one faults in the kernel, which is a panic.
+- **A bounds check against a constant is not a permission check** — `p >= USER_TOP` let `write`/`clock_gettime`
+  touch kernel memory; only `uspace_can_read/write` (page tables, `PTE_U`) know.
+- **A parser of untrusted input must be total** — `elf_parse` dereferenced NULL for any length > 64.
+- **Growing what a device maps changes a refusal clients rely on** — `/dev/fb0`'s overlay area placed straight
+  after the frame let "map past the end" succeed (`fbtest` 223); it now has its own offset, as Linux fbdev's MMIO.
+- **A syscall's contract is correctness; "advice" is not permission to decline** — `MADV_DONTNEED` kept
+  pages, Go skipped re-zeroing, fresh `[]bool` arrived `true` (control: `minikern.keepadvice`).
+- **Each flag is honoured, vacuous or refused, one at a time** — `MAP_SHARED`/`HUGETLB`/`GROWSDOWN` were lies.
+- **A stub written for "one of something" lies when there are two** — `getpid`/`gettid` returned 1, so
+  Go's `tgkill(pid, tid, SIGURG)` all went to thread 1.
+- **A nested signal frame goes below the current `sp`, not at the alt-stack top** (1 in 12 → 0 in 96);
+  **per-thread state kept per-process is a corruption bug** (signal mask, alternate stack).
+- **FP registers are thread state; an LR reservation is the hart's; a fault's signal must be forced** — an
+  unforced one retried the instruction for ever (four million lines).
+- **`exit` ends a thread, `exit_group` the process; a signal's default action belongs with the signal** —
+  the wrong exit left three spinners (a "hang"); per-sender defaults made `^Z` kill the job.
+- **An aligned end is not an aligned block** — start-stack alignment depended on the env-var count's parity.
+- **Freeing a TCP connection is aborting it** — a closed socket must finish the FIN exchange.
+- **Loopback delivers inside the sender's call** (K10): `tcp_emit` to 127.0.0.1 runs the peer, and its ACK
+  comes back, before `tcp_emit` returns — so a sender's sequence and state move **before** the send (rolled
+  back if it fails). Counted after, every loopback ACK was for "unsent" data: 2 s round trips, truncated
+  streams, and CLOSING pairs trading segments for ever until the 64-slot table was full.
+- **A limit sized for one of something fails a real program** (K14, K12): 32 epoll watches, when Go puts every
+  descriptor of a process into one instance — sshd's `accept` got ENOSPC and it exited; 64 TCP slots kept
+  2 s of TIME_WAIT each (now recycled when full, as Linux). Size per-process tables by `FD_MAX`.
+- **After a FIN, a read that empties the buffer is EOF and no window update is sent** (K11): the update
+  reached a reclaimed peer, its RST turned the reader's EOF into "connection reset".
+- **`splice` answers EINVAL, not ENOSYS** (K9): Go's `io.Copy` between TCP connections falls back to
+  read/write only on EINVAL — with ENOSYS an echo server echoed nothing.
+- **Every readiness change must reach the poller's wait, not only its count** — sockets bumped the count but
+  never woke `epoll_pwait`, and an ACK that freed send room told nobody: Go servers with a timer pending
+  slept to it (1–26 s a request) while timer-less qmcd looked fine. Test a daemon *with* timers.
+- **`EPOLLET` is a contract, not a hint** — epoll ignored it, so an always-writable descriptor was
+  reported on every call: idle QuokkaOS init spun at 23,000 `epoll_pwait`/s (25–70 % of every hart
+  "busy"). Edges come from the file's `poll_gen`; `minikern.cpuwhy` prints where time goes every 10 s.
+- **A failed call that sets `sepc` itself must still step** — a refused `execve` re-ran with its error as the path.
+- **A descriptor's every query must agree with the file** — `O_RDWR` unreadable, `fstat` "empty chardev",
+  `stat` ino 0, `fsync` EBADF on writers: each alone was enough to stop SQLite.
+
+**Memory and address space**
+- **No broadcast TLB flush here; a stale translation reads the wrong page** — removals reach every hart before
+  free, additions only local (broadcasting both made 1.6x into 0.6x).
+- **An assumption defended by a workaround is hidden, not measured** — `pgtable_map` set A|D always, so the
+  claim "U74 sets A/D" was unfalsifiable until reclaim cleared one bit and the core looped.
+- **The address-space record must include everything, and each building path records with its mapping** —
+  stack/trampoline unrecorded; `mmap` placed over the live stack; `uspace_stale_records` now reports.
+- **Forgetting a range is the unmapping** — `munmap` left the record, and demand paging made it a working UAF.
+- **A range check must check the whole range** — hinted `mmap` tested only its first page and zeroed a live heap.
+- **A page and a mapping differ in size** — 2 MiB: freeing the lookup address leaked 511 frames; align the gap, not the address.
+- **fork copies what is mapped, not what is recorded.**
+- **A rights change must not undo copy-on-write** — `mprotect(PROT_WRITE)` re-mapped a page still shared after
+  `fork` with the plain write bit, so parent and child wrote one frame. A writable private page whose frame has
+  another holder is now made `PTE_COW` (`protected_bits`); `minikern.protectshares` is the control (fbtest 191 vs 255).
+- **`MAP_SHARED` maps the device's frames; nothing else may stand in for them** — a shared region is backed by
+  `file_ops.map_page` on fault, populate and `fork`; `mprotect` of an absent shared page must not back an
+  anonymous zero page there.
+- **A non-huge region can hold a 2 MiB leaf (THP)** — anything that works page by page calls `split_huge`
+  first; and ask `pgtable_megapage_free` *before* allocating a megapage (allocate-then-refuse zeroed 2 MiB
+  per 4 KiB fault, 15× slower).
+- **An idempotent step changes its callers' meaning** — "already present" was then filled from the file over live data.
+- **A resource is released at its last use, not at the decision** — a slot marked free while its thread still
+  stood on its stack (`THREAD_DYING` fixes it).
+- **A process that shares another's table owns none of it** — a `vfork` child that exits before exec'ing
+  (a failed exec: Go's child exits 253) was still `built` once exit cleared `shares_pt`, so the parent's
+  `wait4` destroyed the parent's live tables: the 2026-12-14 board freezes, each after a shell pipeline
+  into a command the board lacks. Ownership is a flag that must be given up, not inferred
+  (`uspace_destroy` refuses `shares_pt`; `src/userland/vforkfail` is the regression).
+- **Freeing the tables is not freeing the memory** — `pgtable_destroy` frees table pages only, and for the
+  kernel's whole life nothing gave back the frames a process mapped: every exit leaked all of it (~20 MB a
+  short Go command), 8 GiB went in five minutes of SSH sessions and the board froze (2026-12-15).
+  `uspace_destroy` now walks every leaf (`free_every_frame`) — the tables, because the regions do not list
+  the ELF loader's text and data. Kernel stacks leaked the same way, four pages a thread (`stack_for_slot`).
+  A board run that execs a few programs on 8 GiB never shows a leak: watch `cpuwhy: free` under load.
+- **A 32-bit index shifted into an address wraps at 4 GiB** — `pmm_alloc` returned `base + (index << 12)`
+  with `index` a `uint32_t`: every frame past +4 GiB came back 4 GiB lower — a page someone already held,
+  or (a 2 MiB block) OpenSBI's PMP-protected base, where the zero-ahead hart faulted with the kernel lock
+  wanted and the board froze. The host test had a high *base* and small indexes, so it never shifted more
+  than 20 bits; widen the operand, and test the index, not only the base.
+
+**What a program is given**
+- **A loader's defaults are not the caller's environment** — `execve` never copied `envp`: every program
+  started with the kernel's `HOME=/ PATH=/`, so an SSH session could not find `/bin/top` by name and a
+  variable a parent exported never reached its child, while everything that used absolute paths worked.
+  The defaults are now only for what the kernel starts itself (`struct exec_vectors`).
+- **A per-item limit is a limit on the whole** — each `execve` argument had its own 128-byte slot, so any
+  `sh -c` longer than that (an SSH command line) failed `ENAMETOOLONG` ("file name too long"). One pool
+  now, as Linux's single limit; the stack builder recomputes string addresses instead of a 32-entry array.
+- **A deadline on a wait that is meant to be long is a failure mode** — blocking reads answered `EAGAIN`
+  after 30 s "so a mistake is diagnosable", and Go reads `EAGAIN` on a blocking descriptor as an error:
+  every idle login ended after 30 s. A login shell reads for hours on purpose.
+- **A path's last link is the one programs meet** — the resolver followed links before the last component
+  only, which is right for `lstat`/`unlink`/`readlink` and wrong for `exec`, `open` and `stat`: `/sbin/init`
+  worked because boot named its target, and `/bin/nano -> nanog` was exec'd as its link text (ENOEXEC; the
+  shell then ran it as a one-word script, so the file argument vanished). `syscall_follow_last_link`.
+- **A terminal without a pty is not a terminal** — with only the console's discipline, sshd declined the
+  terminal request, the client edited lines itself, TAB arrived as a literal tab and ^C killed the client.
+- **A struct the kernel reads from a program is the program's ABI, even when nothing uses it yet** —
+  `SO_RCVTIMEO` read the LP64 `struct timeval` as two 32-bit fields, so any timeout under a second was
+  "for ever"; and netlink's `getsockname` answered a `sockaddr_in`, so Go's `NetlinkRIB` (and with it
+  `net.Interfaces()`) failed every dump. Go's own networking sets neither, which hid both until `ping`
+  and `ifconfig` arrived (2026-12-15). The netlink board test was a C program that never asked for
+  its name; `internal/adapters/netos`'s tests, cross-built for the board, now ask what Go asks.
+- **"Moved nothing" is not "would block" when nothing was asked for** — a pipe answers a write that moved
+  no bytes with `EAGAIN` (full), and a zero-length `write` reached it the same way: `head` writing an empty
+  slice at the end of its input failed "resource temporarily unavailable". `sys_write` returns 0 for zero
+  bytes first, as Linux does (2026-12-15).
+
+**Scheduling and SMP**
+- **A thread another thread's exit has ended must never block, and a zombie is reapable only when none of its
+  threads remains** (2026-12-16, `docs/STABILITY.md` K1). Every blocking path set `THREAD_BLOCKED` over a
+  sibling's `THREAD_DYING`, and `wait4` reaped on `zombie` alone; both let a thread be resumed into freed page
+  tables with the kernel lock held (`KLOCK STUCK`, ~1 boot in 25). `told_to_end` + `sched_threads_of`.
+- **A thread an exit ends must not be ended while it holds a lock, and must run no new call** (2026-12-16,
+  `docs/STABILITY.md` K13, K15). Ended at its next wait, a thread inside an XFS read never ran its release:
+  `RWLOCK STUCK … readers 1` on the root and no file operation ever again. Holds are counted per thread
+  (`sched_hold`, through the rwlock and device ports); a holder finishes and leaves at its next wait holding
+  nothing or on its return to user. And an exit that lets the lock go to wait for its siblings lets a sibling
+  that was spinning for it run its call — a `clone` made a thread nothing waited for, resumed into freed
+  tables. An ended thread leaves at syscall entry; `clone` refuses a dying process.
+- **An exiting thread outlives its own address space** (K18, the load hang): `uspace_exit` frees the tables
+  and then closes descriptors, and a close can sleep in XFS. Resumed, the thread was handed its freed tables:
+  the next fetch faulted with the lock held (`KLOCK STUCK`, tag stuck at `0x3000_0000 + tid`, before "address
+  space loaded"). It runs on the kernel's table now (`is_the_exiting_thread`). **A guard that names the thread
+  beats a theory**: two plausible fixes (K15, K17) did not stop the hang; `space_is_alive` + provenance fields
+  (`spawned_by`, `exited_by`) named it in one run.
+- **An orphan goes to init** (K16): nothing reparented, so a zombie whose parent died held its slot for ever.
+- **"Blocking makes the hart idle, and idling releases the lock" holds only if the wait is still pending when
+  the loop looks** (K17): the exit's 100 µs sibling wait expired before the scheduling loop got to it, the
+  thread was resumed at once with the lock still held, and the sibling it waited for spun for that lock on
+  another hart. A wait whose progress depends on another hart taking the lock lets it go explicitly
+  (`let_the_lock_go_once`; the ticket lock queues the retake behind the waiters).
+- **Anything on every return to user is paid ~5,000 times a second by an idle QuokkaOS** (a dozen Go runtimes):
+  a full thread-table scan there was 44 % of all kernel-lock time. Measure with `/proc/klock`.
+- **A counter user space reads is not cosmetic** — racy `running++` lost increments: Go saw `NumCPU=2` of 4.
+- **Marking a thread is not stopping it** — a user spinner needs an interrupt; `sched_yield_now` must not
+  overwrite a state other harts set (dying threads came back runnable).
+- **A poke is not a delivery** — SSIE was off on the boot hart, invisible while pokes hit idle `wfi`; count sent and taken.
+- **The deadlock detector cannot see deadline-blocked threads** — `sched_overdue_wakes` reports a wake 1 s late.
+
+**Devices**
+- **A register named "current position" may not report one** — the DC8200's scan location read 0 with the
+  controller running; a 1 ms watch called a working scanout dead. Count an event the hardware raises (vsync)
+  over a window longer than its period (16.7 ms), and print registers when it does not come.
+- **The width and spacing of an MMIO access are its contract** — UART `reg-shift`/`reg-io-width` garbled
+  output; GPIO byte stores were discarded (1 pin of 4 worked).
+- **The PLIC ignores a completion for a source that is not enabled** — a handler that masked its own
+  source before the trap completed the claim left the gateway waiting for ever: one interrupt, then
+  silence, which read as a broken PCIe bridge for weeks. Mask after completion (`irq_mask_when_completed`).
+- **A console line is milliseconds of lock** — ~87 µs a byte at 115200: a diagnostic `kprintf` left in
+  `clone` was the "8.5 ms clone", a program's `write` held the lock 8 ms. Program output is queued now;
+  a kernel line on a hot path still costs its length — gate it (`minikern.errors`) or count it.
+- **A stale record of "what is broken" is a hypothesis** — "irqwait ignores its deadline" and "no INTx bit
+  is set" were both false when measured; rerun the reproducer before building on an old diagnosis.
+- **A 64-bit register written as two halves commits on one of them** — the VL805 takes the value when the
+  *high* half is written, so high-then-low committed every xHCI ring pointer as 0: commands ran, events
+  went elsewhere. Low half first, as xHCI orders it. And **read-modify-write of a status register must not
+  carry write-one-to-clear bits back** — PORTSC's `PED` disabled the port the reset had just enabled.
+- **Registers that cross a clock domain may sync on one particular write** — the GMAC's address reaches
+  the receive side when its *low* word is written; written low-then-high, the filter never saw the high
+  half, and a perfect read-back hid it (months of promiscuous mode). Follow the order the databook gives.
+- **A clock index belongs to a generator; read the node's `clocks`/`resets`** — aon pinctrl `rc -5`; and
+  not every CRG clock has a gate (inverters), so the read-back check answers three ways.
+- **Clocks, resets and the register window are part of a driver** — an unmapped window is a `load page fault`.
+- **A board has two of everything** — MMC, pinctrl, PCIe, GMAC: probe all, never stop at the first match.
+- **A console is not equally trustworthy at every stage** — `minikern.uart=sbi` showed the boot completing all along.
+- **SD: a CRC-less response must not be CRC-checked** (`SD_RESP_SHORT_NOCRC`); **CMD55 carries the RCA once
+  selected** (an extraction dropped it).
+- **A controller's response layout is the controller's** — SDHCI drops the CSD CRC byte; shared math gave 465 blocks.
+- **SD multi-block:** `CMD18`+`CMD12` (stop even after error), four commands set `DATA_EXPECTED`, `DATA_OVER` is per transfer.
+- **A conservative clock is a cost** — 25 MHz is every card's default; 5.0 → 8.2 MB/s. Measure with `minikern.diskbench`.
+- **PCIe: an emulator answers every bus, a root complex does not** — no completer hangs; sweep only buses bridges
+  name, slot 0 behind a bridge; keep firmware BARs.
+- **NVMe data pointers must be page-aligned; `kzalloc` is not** — QEMU accepted mid-page pointers.
+- **A netboot inherits U-Boot's device setup; a local boot does not** — the YT8531's RGMII delays were
+  U-Boot's, so from SD the GMAC received 0 frames. Program it from the tree; compare warm vs cold with
+  `minikern.gmacdump`.
+- **A wait that drops the kernel lock opens the driver to a second caller** — and everything above it:
+  NVMe's `irqwait_wait` let a second command rewrite the one static PRP list the controller was still
+  reading, and take the other waiter's completion; the buffer cache's gather buffer and a slot being filled
+  were reused the same way (right LBA, another buffer's bytes). Hold an `irqwait_device` from building the
+  command to consuming its completion (`nvme_io.c`, `bcache_set_lock`), and test with a second thread let
+  in mid-transfer plus an unlocked control (`nvme_io_test`, `bcache_concurrency_test`). XFS above the cache
+  and FAT each hold their own lock (ROADMAP §3 L1, below). **A flush that sends nothing is a write-ahead
+  order that holds only until the power goes** — `nvme_flush` was a no-op; it sends Flush when Identify says VWC.
+- **Everything that touches the network stack holds the kernel lock, the boot path included** — the
+  boot hart's netfs loads ran without it while another hart's beat polled the same ring: framing breaks
+  and a suspended receive DMA, ~5% of boots. `dwmac: … overlapping polls` counts it.
+
+**XFS**
+- **`logstart` is AG-encoded** — read and write disagreed; an empty disk passed by luck (zero = never written).
+- **`mkfs` stamps the whole log with cycle 1** — walk records; bisecting needs a partly wrapped log.
+- **`ro_compat` constrains writers only; judge `incompat` flags one by one** — refusing `mkfs` defaults made the reader useless.
+- **`nrext64` moves fields, per inode, it does not widen them** — the old offset read the attr count: empty files.
+- **On v4, v3-core fields (offset ≥ 100) are fork data** — one owner per field (`ftype` was reset later) and
+  one `xfs_reseal`, never hand-rolled checksums.
+- **Bound a writer by what the inode holds, not a local array** — 256-byte inodes (`mkfs` default) overflowed.
+- **`XFS_FORK_MAX` is 412 (v4 core), not 336** — 336 is a v5 512-byte inode's fork; the `-176` constant refused all v4.
+- **A b-tree fork is refused, never truncated** — a short `fork_len` moves every pointer.
+- **Judge soft quotas on the post-charge count** — a refund never cleared the deadline; assert on counters.
+- **`xfs_repair -n` judges every writer change** — `xfs_write_test` (host, real `mkfs.xfs` images: minimal,
+  defaults minus rmap, defaults) found 20+ writer bugs the reader never noticed: unaligned inode chunks,
+  unstamped v5 `blkno`, stale `bestfree`, unwritten `di_anextents`, wrong rmt-attr header, attr sizes, ftype.
+  Add a step to `test/xfs_writecheck.c` for any new write path; run steps alone to bisect (`<image> <step>`).
+- **The reverse map is kept, merged by the checker's own rule** — `rmaps_are_mergeable`; a merge repair makes
+  that the disk lacks reads as "missing record". rmapbt blocks come from the AGFL (topped up first, mapped
+  `OWN_AG`; `fdblocks` = freeblks + flcount + btreeblks); non-root blocks must stay half full.
+- **Every writer edit goes through a whole structure, not an in-inode shortcut** — `xfs_btree.c` (any
+  AG b-tree; keys are Linux's on-disk layout: alloc keys are the 8-byte record, not the start alone),
+  `xfs_fork.c` (load the extent map, edit, store as extents or a bmbt of least height), `xfs_fill.c` (holes,
+  unwritten, CoW). Free list first: `xfs_agfl_ensure` before any change to the AG's trees.
+- **A leaf split relinks both neighbours; a new leaf goes past the highest offset** — the old split left
+  the next leaf's `back` on the old leaf and placed leaves by child count, which collided once emptied
+  leaves were given back: the board's 1,200 names lost the last one (host step `boardgrow`).
+- **A block new to a file is zeroed, and a truncate zeroes the tail it keeps** — otherwise the disk's old
+  bytes (a deleted file's, or a trimmed block's) become readable; the trim step's poisoning drive found both.
+- **The free list fills as well as empties** — shrinking trees put blocks back on the AGFL, and a full
+  one refused the next free (`NOSPC` truncating 900 extents). `xfs_agfl_ensure` drains it by raw paths
+  (`xfs_free_raw`, `xfs_rmap_unmap_raw`) that never ask for the list again.
+- **A log is only proven against one Linux wrote** — `scripts/make_linux_log.sh` boots the host kernel under
+  QEMU (no root) to make one. The first replay of it found five bugs the self-written logs could not: the
+  writer's transactions said client `LOG` (Linux skips those), Linux logs buffers *unsealed* (reseal by
+  magic), the logged core's shape depends on `NREXT64`/`BIGTIME`, the dquot version is 1, and quota files
+  are size 0 with records packed per block.
+- **The log is a ring** — append at the head found at mount, in its cycle, padded to the stripe unit;
+  replay from the newest record's tail. `xfs_db -x -c 'logformat -c N'` makes a used log without root.
+- **The unmount record comes only after the in-place blocks are on the device** — written after every
+  commit, it said "clean" while the cache still held the metadata: a power cut mounted the board's root
+  read-write with two unreadable inodes. Now `xfs_flush` (`xfs_log_checkpoint`) writes the log (the
+  cache's write-ahead range, also honoured on eviction), then the rest, then the unmount record; records
+  since name the first open one as tail. Host step `commitcrash` (with the old order as control).
+- **Corruption met at run time is recorded (R1)** — a corrupt inode read on a writable mount sets `NEEDSREPAIR`
+  on disk at once and answers `EUCLEAN` (`KERR_UCLEAN`), not `EIO`; the next normal mount refuses the
+  filesystem; the boot repairs it (R6, `xfs_boot_mount`, by `minikern.xfs_repair`) on a mount made with
+  `repair_mount`. **R1 without R6 in the same image is a board that will not mount its root.**
+- **A bad inode's blocks are found by owner, never through its fork** — the fork is the part that cannot be
+  believed; `xfs_repair*.c` collects every reverse-map record of the bad owners in one walk and frees through
+  the writer's paths (`xfs_free_data` on reflink, so a shared block is only unshared). No reverse map: refuse.
+- **A freed inode number is the next one allocated** — repair's `lost+found` took the cleared directory's own
+  number, so a moved subdirectory's `..` already "pointed" at it and the re-parenting code ran on nothing. A test
+  of a path that depends on numbers must make the numbers differ (`repairtwo` makes `/lost+found` first).
+- **A repair is judged by `xfs_repair -n` and then by itself** — every damage step ends with a check-only repair
+  that must find nothing, and `repairclean` after all writer steps must find nothing on every image: a verifier
+  that flags a sound inode would clear somebody's file.
+- **A bad inode's type is read from its blocks, and doubt keeps the data** — its core is garbage, so "is it a
+  directory?" is asked of the first written data block the reverse map gives it (a directory block naming it
+  as owner); anything else, ambiguity included, is recovered into `/lost+found/<ino>.recovered`, never freed.
+  The recovery runs last, so the dead number is not reused while the map still credits it with the data.
+- **A create that fails must not have allocated** — `xfs_create`/`xfs_mkdir` of an existing name took and
+  wrote an inode before the directory refused the name: a disconnected inode per attempt. The name is looked
+  up first now; found by repair naming `<ino>.recovered` twice.
+- **A count the mount accepted is not a loop bound** — the mount checks only `dblocks <= agcount * agblocks`, so
+  the fuzzer's superblock claiming 4,294,967,295 groups hung the repair's header pass; repair now requires the
+  count to match the size and stops at the first faulty group (input pinned in the `FuzzXfs` corpus).
+- **A damaged group is rebuilt from what owns its blocks, never from its trees (R5)** — the trees are what failed.
+  Owners are every sound inode's forks (any group's inode), the group's headers, log and chunks, and the bad
+  inodes' reverse-map records as *evidence*, which never outranks a sound inode. A lost AGF loses only the root:
+  the reverse map's blocks name their group and the UUID, so a scan finds them and a node that walks whole is the
+  root; the dead database is then recovered from that (`repairagboth`). No map at all: say "unfound", invent nothing.
+- **The records that describe the pool must describe the pool** — the first rebuild laid the free list inside the
+  `OWN_AG` run but built the inode and reference-count trees as if it were not there: they landed on the free
+  list's blocks (`xfs_repair`: "refcount btree block claimed (state 2)"). One layout, one loop that walks it.
+- **A full group needs free-list blocks, not a run** — the rebuild first left the AGFL empty, and the writer's refill
+  asked for one run of 2 × need: on a full group every later unlink was `NOSPC`. The rebuild fills the list from
+  its pool now, and `refill` takes several runs, halving the ask.
+- **A check-only pass may only ask trees it can trust** — the plan asked the reference-count tree whether a dead
+  file's blocks were shared, through the garbage AGF, and refused. The passes read a damaged group through
+  `xfs_rp_inobt_each`/`xfs_rp_rmap_each` (evidence until it is rebuilt), and nothing else may open its trees.
+- **Every group damaged is a misreading, not damage** — the wrong device or offset; rebuilding would write a
+  filesystem over whatever it holds. Refused, as is a damaged secondary superblock.
+- **The judge can crash on the damage** — `xfs_repair -n` (host xfsprogs) segfaults on an AGF of `81 c7 …` bytes, so
+  a damaged image is judged only after our repair; the check-only report is the before-picture.
+- **A lock per object protects nothing that is shared between objects** — the XFS core's scratch (`fs->dirblock`,
+  the extent-map array, the log record, attribute buffers) was module-static, so a lock per volume still let a
+  read on one volume take another volume's bytes mid-gather (`xfs_lock_test`, the controls). It is per volume
+  now (`struct xfs_scratch`, `xfs_set_scratch`) and so is the lock; a tool that gives no scratch shares the
+  module's one and must share one lock. FAT's core still keeps module statics, so FAT has one lock for all.
+- **"Read-only" is a claim to check, not a mode to assume** — a reader that meets a corrupt inode writes the
+  superblock (R1), and a directory read on `-n size=8192` uses shared scratch: under a shared hold the first is
+  deferred to the leave (exclusive, re-checked), the second takes the lock exclusive. Entry points enter once
+  (`enter_volume`/`leave_volume`) and never call another public entry inside: the lock is not re-entrant, and a
+  callback handed to `xfsmount_list` runs with it held.
+- **A lock that its holder must read through needs to know who holds it** — the live repair holds a
+  directory exclusive and then looks it up through code that takes it shared; without an owner it waits for
+  itself. The rwlock records `who` from the sleep port (`sched_current_tid` via `irqwait_set_identity`), and
+  the kernel's port had none until the last step — host tests, with `pthread_self`, could not have shown it.
+  A port field a test fills and the kernel does not is the same failure as a port never installed.
+- **A test whose control cannot fail says nothing about the mechanism it controls** — the live repair's
+  "no half-way listing" passed with the repair-side lock removed (the blocks stayed cached between the two
+  removals, so no device wait opened a window). Say so, and prove the mechanism where it can fail (case 4).
+- **The cache's lock already serialises one volume; find what it does not cover before blaming it** — held
+  across every device call, it keeps a second operation on the same volume out of the first's device wait. The
+  interleaving was across volumes (other caches, shared statics); reasoning from "the kernel lock drops" alone
+  overstated it (ROADMAP §0).
+- **A directory read before an edit describes a directory the edit may have replaced** — `rename` is add then
+  remove, and adding a longer name can move the directory out of its inode (shortform to block); the remove
+  then searched the old shortform bytes, answered ENOENT and left the file on two names with one link
+  (the board's `/bin/sh` → `sh.prev-…`, 2026-12-15, repaired live by `xfscheck -repair`). Each step reads
+  its directory again (`add_to_fresh`/`remove_from_fresh`; host step `renamegrow`).
+- **A remover for one format is not a remover** — removing one name of a hard-linked file called the
+  *shortform* remover, so outside a small directory it answered ENOENT: no file with two links could lose
+  one in `/bin`. `xfs_dir_remove` dispatches by format (host step `renamereplace`, short, block and leaf).
+- **FAT is the boot partition** (`src/core/fat/`, `kernel/fatmount.c`): judged by `fsck.fat -n` and mtools
+  (`fat_write_test`); `volumes_resolve` returns NULL with `within` NULL for a FAT path, so nothing falls
+  back to the root XFS for `/boot`.
+
+**Method — instruments and tests**
+- **Every new syscall gets a hostile case, and every new CVE class a test** (Rule 25.2) — in
+  `minikern.hostile`'s program or `sigframe.elf`; a refusal that only shows as an exit code is not evidence
+  (a frame written over kernel memory still exited 127) — require the kernel's own refusal line.
+- **A parser of untrusted input gets a fuzzer, not only hand-written hostile cases** — the first XFS run
+  found the superblock's log fields used as shift counts before validation; `gen_fuzz_c.sh`, crashers kept.
+- **`suite.py` rebuilds the image before every case** — a half-made edit in the tree reaches the board
+  mid-batch; stage kernel changes elsewhere during a run. Batch logs overwrite by section: `-o` per case.
+- **The emulator (and a synthetic fixture) agrees with whatever you believed** — the board is the gate;
+  a real `mkfs.xfs` image found nine v4 defects the fixture could not.
+- **A fix and its control belong in the same run on the same machine** — `MADV_DONTNEED` was claimed,
+  retracted on QEMU, confirmed by the board control failing within ten rounds.
+- **A rate over fewer runs than its reciprocal is not a rate** — 0 in 20 with `smp=off` was exposure;
+  a lever that changes the workload is not a control (`smp=off` also changed `NumCPU`).
+- **A reproducer beats a theory** — a program that allocates while doing the failing operation took 1/30 boots to 1/s.
+- **Ask what the test would do if the code were wrong; if "pass", it is not a test** — a canary never preempted,
+  a re-read of a page already faulted in, a check run only as the first program, a sleep shorter than its work.
+- **A suite's expectations come from the program's own exit paths** — bitmask exits read as six fake regressions;
+  pin a range, not an exact number (the free-page count tracked code size).
+- **A test or fake that encodes an assumption protects the assumption** — a fake clock hid 3 of 5 failing points.
+- **An instrument's own race can look like the bug** — `check_the_frame_is_clean` holds the lock, not the page.
+- **A detector must count the noun it claims and be read at the right moment** — trap frames nest; counters
+  printed before any program ran proved nothing. Its blind spots go in its comment.
+- **Print what the theory is about, in the run that tests it; refusals carry their numbers** — four
+  elimination runs found nothing, one numeric refusal named the bug.
+- **A filter that cannot show a crash makes every crash a mystery** — `^gmac:` hid `PANIC: load page fault`.
+- **An instrument you can ask beats a kprintf per boot** — `tools/boardfs` found a stale `/var` (mode 00)
+  in one command after four runs; test its guards off the comfortable case (root `/` → `//`).
+- **Check the build's exit status as its own step** — `bazel build | grep` returns grep's status; the board ran the old image.
+- **Build the target whose output you ship** — `:minikern_board` is the image; `:minikern_board_elf` is its
+  symbol-bearing twin. Building only the twin left the deploy copying the previous image, and four new features
+  "failed" on the board at once (2026-12-15). One deploy step builds the image it then copies.
+- **Build the fixture before writing down what is broken** — a RAM-disk `mkfs.xfs` fixture corrected two gap descriptions.
+- **Test payloads are neither zeroes nor random** — random did not compress and overran `unzip`; zeroes prove no read.
+- **A status list that lags the code misleads** — stale "unsupported" entries reached a user-visible mount message.
+- **A jumper beats a loopback** (another pin proves the level left the pad); **an unbelievable reading is the
+  worst case** — −264 °C sent the ARM governor to the top.
+- **An anchored console pattern must allow the trailing CR.**

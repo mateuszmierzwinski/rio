@@ -1,0 +1,65 @@
+#### star-sorted
+touch c a b
+echo *
+#### question-mark
+touch a1 a2 a10
+echo a?
+#### bracket
+touch x1 x2 x3 y1
+echo x[12] x[!1] [xy]3
+#### no-match-literal
+echo *.nomatch q?z
+#### dotfiles-hidden
+touch .hidden visible
+echo *
+echo .*
+#### directories
+mkdir d1 d2; touch f
+echo d*
+echo */
+#### path-components
+mkdir -p a/b c/b; touch a/b/f1 c/b/f2 a/x
+echo */b/*
+echo a/*
+#### quoted-no-glob
+touch a b
+echo "*" '*' \*
+x='*'
+echo "$x"
+echo $x
+#### noglob-option
+touch a b
+set -f
+echo *
+set +f
+echo *
+#### glob-in-for
+touch one.conf two.conf other.txt
+for f in *.conf; do echo "file $f"; done
+#### glob-empty-directory
+for f in *; do echo "got $f"; done
+#### glob-in-variable-result
+touch img1.png img2.png
+p='*.png'
+echo $p
+#### glob-char-class
+touch a1 b2 C3
+echo [[:upper:]]* [[:digit:]]*
+#### glob-absolute
+mkdir sub; touch sub/z
+echo "$PWD"/sub/* | sed "s|$PWD|PWD|"
+#### glob-partial-quoted
+touch 'a*b' axb
+echo 'a*'*
+echo a'*'b
+#### glob-no-match-in-assignment-not-globbed
+touch q1 q2
+x=q*
+echo "$x"
+#### case-patterns-not-filesystem
+touch zz
+case zz in z*) echo matched;; esac
+#### glob-trailing-slash-file
+touch plain
+echo plain/
+echo pla*/

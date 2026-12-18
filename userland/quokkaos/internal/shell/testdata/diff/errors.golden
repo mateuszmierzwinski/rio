@@ -1,0 +1,225 @@
+#### command-not-found
+status 0
+stdout 8
+127
+127
+
+stderr 52
+case.sh: line 1: nosuchcommand_q: command not found
+
+#### path-not-found
+status 0
+stdout 4
+127
+
+stderr 55
+case.sh: line 1: ./nosuch_q: No such file or directory
+
+#### not-executable
+status 0
+stdout 4
+126
+
+stderr 44
+case.sh: line 2: ./plain: Permission denied
+
+#### is-directory
+status 0
+stdout 4
+126
+
+stderr 37
+case.sh: line 2: ./d: Is a directory
+
+#### syntax-unexpected-fi
+status 2
+stdout 7
+before
+
+stderr 87
+case.sh: line 2: syntax error near unexpected token `fi'
+case.sh: line 2: `echo a; fi'
+
+#### syntax-unexpected-then
+status 2
+stdout 0
+
+stderr 90
+case.sh: line 1: syntax error near unexpected token `then'
+case.sh: line 1: `if then; fi'
+
+#### syntax-eof-in-if
+status 2
+stdout 4
+ran
+
+stderr 82
+case.sh: line 4: syntax error: unexpected end of file from `if' command on line 2
+
+#### syntax-eof-in-while
+status 2
+stdout 0
+
+stderr 85
+case.sh: line 2: syntax error: unexpected end of file from `while' command on line 1
+
+#### syntax-eof-in-for
+status 2
+stdout 0
+
+stderr 83
+case.sh: line 2: syntax error: unexpected end of file from `for' command on line 1
+
+#### syntax-eof-in-case
+status 2
+stdout 0
+
+stderr 84
+case.sh: line 3: syntax error: unexpected end of file from `case' command on line 1
+
+#### syntax-eof-in-brace
+status 2
+stdout 0
+
+stderr 81
+case.sh: line 2: syntax error: unexpected end of file from `{' command on line 1
+
+#### syntax-unterminated-single
+status 2
+stdout 0
+
+stderr 63
+case.sh: line 1: unexpected EOF while looking for matching `''
+
+#### syntax-unterminated-double
+status 2
+stdout 0
+
+stderr 63
+case.sh: line 1: unexpected EOF while looking for matching `"'
+
+#### syntax-unterminated-subst
+status 2
+stdout 0
+
+stderr 63
+case.sh: line 3: unexpected EOF while looking for matching `)'
+
+#### syntax-unterminated-backquote
+status 2
+stdout 0
+
+stderr 63
+case.sh: line 2: unexpected EOF while looking for matching ``'
+
+#### syntax-empty-pipe
+status 2
+stdout 0
+
+stderr 84
+case.sh: line 1: syntax error near unexpected token `|'
+case.sh: line 1: `| echo x'
+
+#### syntax-double-semicolon
+status 2
+stdout 0
+
+stderr 92
+case.sh: line 1: syntax error near unexpected token `;;'
+case.sh: line 1: `echo a;; echo b'
+
+#### syntax-missing-done
+status 2
+stdout 0
+
+stderr 107
+case.sh: line 1: syntax error near unexpected token `esac'
+case.sh: line 1: `for i in a; do echo $i; esac'
+
+#### syntax-error-later-line
+status 2
+stdout 13
+first
+second
+
+stderr 77
+case.sh: line 3: syntax error near unexpected token `)'
+case.sh: line 3: `)'
+
+#### syntax-empty-brace
+status 2
+stdout 0
+
+stderr 79
+case.sh: line 1: syntax error near unexpected token `}'
+case.sh: line 1: `{ }'
+
+#### syntax-redirect-without-target
+status 2
+stdout 0
+
+stderr 88
+case.sh: line 1: syntax error near unexpected token `newline'
+case.sh: line 1: `echo >'
+
+#### syntax-and-at-end
+status 2
+stdout 0
+
+stderr 54
+case.sh: line 2: syntax error: unexpected end of file
+
+#### syntax-bad-function-name
+status 0
+stdout 0
+
+stderr 0
+
+#### syntax-case-missing-paren
+status 2
+stdout 0
+
+stderr 101
+case.sh: line 1: syntax error near unexpected token `echo'
+case.sh: line 1: `case x in a echo; esac'
+
+#### syntax-in-function-body-later
+status 2
+stdout 3
+ok
+
+stderr 97
+case.sh: line 5: syntax error near unexpected token `fi'
+case.sh: line 5: `f2() { echo a; fi; }'
+
+#### runtime-error-continues
+status 0
+stdout 10
+continues
+
+stderr 63
+case.sh: line 1: cd: /nonexistent_q: No such file or directory
+
+#### status-127-in-subst
+status 0
+stdout 4
+127
+
+stderr 0
+
+#### error-in-pipeline-element
+status 0
+stdout 8
+piped
+0
+
+stderr 0
+
+#### bad-substitution-ext
+status 1
+stdout 7
+before
+
+stderr 42
+case.sh: line 3: ${a!b}: bad substitution
+

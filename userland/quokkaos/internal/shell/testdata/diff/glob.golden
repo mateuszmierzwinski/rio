@@ -1,0 +1,135 @@
+#### star-sorted
+status 0
+stdout 14
+a b c case.sh
+
+stderr 0
+
+#### question-mark
+status 0
+stdout 6
+a1 a2
+
+stderr 0
+
+#### bracket
+status 0
+stdout 15
+x1 x2 x2 x3 x3
+
+stderr 0
+
+#### no-match-literal
+status 0
+stdout 14
+*.nomatch q?z
+
+stderr 0
+
+#### dotfiles-hidden
+status 0
+stdout 24
+case.sh visible
+.hidden
+
+stderr 0
+
+#### directories
+status 0
+stdout 14
+d1 d2
+d1/ d2/
+
+stderr 0
+
+#### path-components
+status 0
+stdout 22
+a/b/f1 c/b/f2
+a/b a/x
+
+stderr 0
+
+#### quoted-no-glob
+status 0
+stdout 20
+* * *
+*
+a b case.sh
+
+stderr 0
+
+#### noglob-option
+status 0
+stdout 14
+*
+a b case.sh
+
+stderr 0
+
+#### glob-in-for
+status 0
+stdout 28
+file one.conf
+file two.conf
+
+stderr 0
+
+#### glob-empty-directory
+status 0
+stdout 12
+got case.sh
+
+stderr 0
+
+#### glob-in-variable-result
+status 0
+stdout 18
+img1.png img2.png
+
+stderr 0
+
+#### glob-char-class
+status 0
+stdout 16
+C3 [[:digit:]]*
+
+stderr 0
+
+#### glob-absolute
+status 0
+stdout 10
+PWD/sub/z
+
+stderr 0
+
+#### glob-partial-quoted
+status 0
+stdout 8
+a*b
+a*b
+
+stderr 0
+
+#### glob-no-match-in-assignment-not-globbed
+status 0
+stdout 3
+q*
+
+stderr 0
+
+#### case-patterns-not-filesystem
+status 0
+stdout 8
+matched
+
+stderr 0
+
+#### glob-trailing-slash-file
+status 0
+stdout 13
+plain/
+pla*/
+
+stderr 0
+

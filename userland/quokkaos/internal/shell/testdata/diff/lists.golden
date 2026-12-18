@@ -1,0 +1,121 @@
+#### and-list
+status 0
+stdout 6
+yes
+1
+
+stderr 0
+
+#### or-list
+status 0
+stdout 11
+fallback
+0
+
+stderr 0
+
+#### and-or-chain
+status 0
+stdout 8
+b
+c
+e
+g
+
+stderr 0
+
+#### negation
+status 0
+stdout 6
+1
+0
+0
+
+stderr 0
+
+#### negation-pipeline
+status 0
+stdout 2
+0
+
+stderr 0
+
+#### sequence-status
+status 0
+stdout 2
+0
+
+stderr 0
+
+#### newlines-in-and-or
+status 0
+stdout 19
+after-and
+after-or
+
+stderr 0
+
+#### pipe-continuation
+status 0
+stdout 4
+ABC
+
+stderr 0
+
+#### comments-everywhere
+status 0
+stdout 8
+one
+two
+
+stderr 0
+
+#### empty-lines
+status 0
+stdout 4
+a
+b
+
+stderr 0
+
+#### semicolons
+status 0
+stdout 8
+a
+b
+c
+d
+
+stderr 0
+
+#### status-of-and-list
+status 0
+stdout 2
+1
+
+stderr 0
+
+#### complex-mixed
+status 0
+stdout 20
+recovered
+then-this
+
+stderr 0
+
+#### async-separator-ends-list
+status 0
+stdout 13
+first
+second
+
+stderr 0
+
+#### exclamation-word-not-start
+status 0
+stdout 8
+!
+a ! b
+
+stderr 0
+

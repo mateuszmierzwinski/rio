@@ -1,0 +1,155 @@
+#### status-param
+status 0
+stdout 6
+0
+1
+7
+
+stderr 0
+
+#### dollar-zero
+status 0
+stdout 8
+case.sh
+
+stderr 0
+
+#### dollar-hash-and-shift
+status 0
+stdout 8
+3
+2 b
+0
+
+stderr 0
+
+#### shift-too-far
+status 0
+stdout 4
+1 1
+
+stderr 52
+case.sh: line 2: shift: 2: shift count out of range
+
+#### quoted-at-keeps-words
+status 0
+stdout 13
+[a b]
+[c]
+[]
+
+stderr 0
+
+#### unquoted-at-splits
+status 0
+stdout 12
+[a]
+[b]
+[c]
+
+stderr 0
+
+#### quoted-star-joins
+status 0
+stdout 17
+a b c
+a b:c
+a bc
+
+stderr 0
+
+#### unquoted-star
+status 0
+stdout 12
+<a>
+<b>
+<c>
+
+stderr 0
+
+#### at-with-prefix-suffix
+status 0
+stdout 14
+[xa]
+[b]
+[cy]
+
+stderr 0
+
+#### at-empty
+status 0
+stdout 9
+[x]
+[] 0
+
+stderr 0
+
+#### star-unset-ifs
+status 0
+stdout 4
+a b
+
+stderr 0
+
+#### set-dash-dash
+status 0
+stdout 10
+-x -e 2
+0
+
+stderr 0
+
+#### set-positional-without-dashes
+status 0
+stdout 2
+b
+
+stderr 0
+
+#### dollar-dollar-is-number
+status 0
+stdout 7
+number
+
+stderr 0
+
+#### dollar-bang-unset-before-job
+status 0
+stdout 7
+[none]
+
+stderr 0
+
+#### dollar-dash-has-e
+status 0
+stdout 11
+has-e
+gone
+
+stderr 0
+
+#### positional-in-function-restored
+status 0
+stdout 29
+in: 3 a
+in2: x
+out: 2 outer1
+
+stderr 0
+
+#### lineno
+status 0
+stdout 4
+1
+2
+
+stderr 0
+
+#### at-in-assignment-joins
+status 0
+stdout 12
+a b c
+a b c
+
+stderr 0
+

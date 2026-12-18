@@ -1,0 +1,9 @@
+#!/sbin/openrc-run
+description="SSH logins (public keys only), each session runs /bin/sh"
+command=/sbin/sshd
+command_args="-addr ${SSHD_ADDR:-:22}"
+required_files="/etc/ssh/ssh_host_ed25519_key"
+respawn_policy=always
+respawn_delay=1s..10s
+respawn_max=5
+respawn_period=60s

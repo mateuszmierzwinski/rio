@@ -1,0 +1,222 @@
+#### default-unset-and-empty
+status 0
+stdout 10
+d1 d2  d4
+
+stderr 0
+
+#### default-set
+status 0
+stdout 8
+val val
+
+stderr 0
+
+#### assign-default
+status 0
+stdout 13
+a1  c1
+a1 c1
+
+stderr 0
+
+#### alternate
+status 0
+stdout 18
+[] [alt] [] [alt]
+
+stderr 0
+
+#### error-unset-message
+status 1
+stdout 7
+before
+
+stderr 35
+case.sh: line 3: u: custom message
+
+#### error-null-default-message
+status 1
+stdout 0
+
+stderr 46
+case.sh: line 2: e: parameter null or not set
+
+#### error-unset-default-message
+status 1
+stdout 0
+
+stderr 38
+case.sh: line 2: u: parameter not set
+
+#### error-set-passes
+status 0
+stdout 4
+1 1
+
+stderr 0
+
+#### length
+status 0
+stdout 6
+5 0 0
+
+stderr 0
+
+#### length-of-positional
+status 0
+stdout 6
+3 1 3
+
+stderr 0
+
+#### trim-prefix
+status 0
+stdout 40
+usr/local/bin/tool tool /local/bin/tool
+
+stderr 0
+
+#### trim-suffix
+status 0
+stdout 32
+archive.tar archive archive.tar
+
+stderr 0
+
+#### trim-no-match
+status 0
+stdout 12
+abc abc abc
+
+stderr 0
+
+#### trim-quoted-pattern
+status 0
+stdout 12
+b*c a*b b*c
+
+stderr 0
+
+#### trim-bracket-pattern
+status 0
+stdout 9
+file 123
+
+stderr 0
+
+#### trim-with-variable-pattern
+status 0
+stdout 26
+service
+conf service.conf
+
+stderr 0
+
+#### nested-defaults
+status 0
+stdout 5
+deep
+
+stderr 0
+
+#### default-word-is-split-unquoted
+status 0
+stdout 4
+3
+1
+
+stderr 0
+
+#### default-word-expands-command
+status 0
+stdout 11
+from-subst
+
+stderr 0
+
+#### alternate-not-evaluated
+status 0
+stdout 4
+set
+
+stderr 0
+
+#### braces-required-for-adjacent
+status 0
+stdout 10
+presuffix
+
+stderr 0
+
+#### positional-beyond-nine
+status 0
+stdout 9
+10 10 11
+
+stderr 0
+
+#### assign-default-positional-error
+status 0
+stdout 11
+notreached
+
+stderr 47
+case.sh: line 1: $1: cannot assign in this way
+
+#### param-in-dquote-with-quotes-in-word
+status 0
+stdout 8
+a b 'q'
+
+stderr 0
+
+#### trim-prefix-on-empty
+status 0
+stdout 6
+[] []
+
+stderr 0
+
+#### length-utf8-bytes
+status 0
+stdout 2
+2
+
+stderr 0
+
+#### unset-variable-plain
+status 0
+stdout 6
+[] []
+
+stderr 0
+
+#### variable-names-with-digits
+status 0
+stdout 7
+x y xz
+
+stderr 0
+
+#### dollar-brace-hash-forms
+status 0
+stdout 6
+2 2 2
+
+stderr 0
+
+#### assign-from-param
+status 0
+stdout 4
+1 2
+
+stderr 0
+
+#### default-with-glob-chars
+status 0
+stdout 2
+*
+
+stderr 0
+

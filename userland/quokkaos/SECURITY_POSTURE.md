@@ -1,0 +1,696 @@
+# Security posture — quokkaos
+
+What the scanners found, newest first — one entry per run of
+`$MONOREPO/gen_security_posture.sh userland/quokkaos` (CLAUDE.md Rule 29). Each entry
+is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
+28); the entry of a release says RELEASE. The counts are the scanners'; the
+triage beneath them is a person's, or an agent's, reading of the raw reports.
+
+## 2026-12-15 — 1.0.1797381659
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 13 finding(s) |
+| `go vet` | 1 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 13 high, 9 medium, 3 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 1 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 29 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 92 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 1 in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-15T18:09:34-0500) |
+| Binnacle (side by side, `gen_binnacle.sh`) | not read (the server at http://192.168.86.20:8131 did not answer) |
+
+### Triage
+
+The feature: the classic commands as `/bin/coreutils` (`cmd/coreutils`; packages `internal/coreutils/{lines,
+fields,codec,fileinfo,fileops,sysinfo}`, `internal/grep`, `internal/sed`), their shared base (`internal/coreutils`,
+`coretest`, `internal/getopt`, `internal/posixre`, `internal/printfmt`, `internal/strftime`), the real adapter
+(`internal/adapters/coreos`), the shell's fallback built-ins, and `hostname` (kernel `sethostname`).
+
+- **Fixed, new code** (verified after this run by `go vet ./...` clean, golangci-lint back to the 6 below,
+  gosec back to the 11 in the files below):
+  - two real bugs: sed went on reading after a read error and returned 2 where GNU sed 4.9 stops with 4
+    (`internal/sed/input.go`, `exec.go`; tests added), and the test file system's `Write` could write into the
+    caller's buffer (SA1023);
+  - gosec G115 (11): bounds checked one by one; each conversion is bounded where it stands and annotated with
+    the bound, or no longer converts (`unexpand`);
+  - gosec G101 in `fileinfo/pwd.go`: a false positive ("pwd" is the command), annotated;
+  - gosec G104 / errcheck: sed's unchecked flush and failure (the bug above); errcheck in tests (13): checked or
+    discarded explicitly in benchmarks;
+  - semgrep `math-random-used` (shuf): the PCG is now seeded from `crypto/rand`, annotated;
+  - golint (9): doc comments on the test fake's exported methods; go vet (1): `t.Error` with `%x`;
+  - unused (2), ineffassign (1), staticcheck QF (3): removed or rewritten.
+- **SonarQube**: the first scan of this code (19:48) raised 9 (S1192 repeated literals ×5, S1186 empty
+  functions ×2, S3776 one long test, S108 an empty loop); fixed, and the rescan at 19:51 shows 0 issues,
+  0 hotspots, gate OK, new-code coverage 89.6% (the table's SonarQube line is the earlier analysis).
+- **Race detector**: 92 targets, 0 races, in this run.
+- **Accepted, unchanged backlog:** golint 4, golangci-lint 6, gosec 1 high, 9 medium and 1 low, gitleaks 1, all
+  as in the previous entries and in code this feature did not touch.
+- Binnacle was not read: it is kept off until the operator turns it back on.
+
+## 2026-12-15 — 1.0.1797376008
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 4 finding(s) |
+| `go vet` | 3 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 1 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 7 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 76 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 1 in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-15T14:49:31-0500) |
+| Binnacle (side by side, `gen_binnacle.sh`) | not read (the server at http://192.168.86.20:8131 did not answer) |
+
+### Triage
+
+The feature: NTP during boot (timesyncd in the `boot` runlevel, ready once the clock is set or after
+`-boot-wait`; init keeps `sysinit`/`boot` services on a level change), `date` in the shell, and the
+network tools' gaps: `ping` prints `ttl=` and pings IPv6 (`-4`/`-6`, link-local with a zone), `netstat -p`
+names each socket's process, and `ifconfig`/`route` change the address and routes through netlink
+(`netinfo/request.go`, `adapters/netos/change.go`, `owners.go`). Kernel side in `riscv_minikern`.
+
+- **Fixed, new code:** `go vet`'s three findings (unkeyed `netinfo.Process` literals in
+  `adapters/netos/owners_test.go`; also golangci-lint's one new issue, the same finding) — `go vet ./...`
+  re-run clean, golangci-lint back to the 6 below. SonarQube's one new finding (S1192, `"%w: %q"` five
+  times in `nettools/utils.go`) became `badValue`; the rescan at 18:09 shows 0 issues, 0 hotspots, gate
+  OK, new-code coverage 83.1% (the table's SonarQube line is the earlier analysis the script read).
+- **On the board** (cross-built `netos_board_test`, root, `NETOS_CHANGE=1`): a route added, read back,
+  refused twice (EEXIST), deleted, refused again (ESRCH); IPv4 ping with a TTL; `netstat -p`'s owner of
+  this process's own listener. On the host the same tests run against Linux, including IPv6 ping to
+  `::1` and EPERM for a change without CAP_NET_ADMIN. The kernel's netlink change parser has its own
+  hostile-length cases in `riscv_minikern`'s `:cve` (`netlink_change_test`).
+- **gosec:** the new code carries `#nosec G115` on byte-sized netlink fields and interface indexes,
+  `G304` on `/proc/<pid>` reads built from a pid, `G306` on timesyncd's empty readiness file and
+  `G103` on a test's control-message builder; nothing new is unannotated (counts unchanged).
+- **Accepted, unchanged backlog:** golint 4, golangci-lint 6, gosec 1 high, 9 medium and 1 low, and
+  gitleaks 1, all as in the previous entry and in code this feature did not touch.
+- Binnacle was not read: it is kept off until the operator turns it back on.
+
+## 2026-12-15 — 1.0.1797363913
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 4 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 1 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 8 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 76 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 1 in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-15T14:14:46-0500) |
+| Binnacle (side by side, `gen_binnacle.sh`) | not read (the server at http://192.168.86.20:8131 did not answer) |
+
+### Triage
+
+The feature: the network tools, `ifconfig route netstat arp ping` as one binary (`cmd/nettools`,
+`internal/nettools`), their parsers (`internal/netinfo`) and their adapter over the kernel
+(`internal/adapters/netos`: netlink, `/proc/net`, ping sockets).
+
+- **Fixed, new code:** golangci-lint's two new issues (ST1005, a capitalised error in a test fake, and an
+  unused `errNotIPv4` in `nettools`). SonarQube's one new finding (S1192, the same error wrapping five times
+  in `netinfo`) became `quoted`. The rescan at 14:49 shows 0 issues, 0 hotspots, gate OK (the table's
+  SonarQube line is the earlier analysis the script read).
+- **Found by the new CVE tests and fixed in the kernel** (`internal/adapters/netos/cve_test.go`, run on the
+  host against Linux and, cross-built as `netos_board_test`, on the board against minikern: 12/12 on
+  both):
+  - `SO_RCVTIMEO` read the LP64 `struct timeval` as two 32-bit fields, so every timeout under a second
+    became "wait for ever", and `ping` to a silent host hung.
+  - `getsockname` on a netlink socket answered a `sockaddr_in`, so Go's `NetlinkRIB` failed every dump
+    with EINVAL, and so did `net.Interfaces()`.
+  - Also covered, already refused: a forged ICMP type, broadcast, an oversized request, and one socket
+    reading another's replies.
+- **gosec:** the new code carries `#nosec G103` on the three netlink struct casts (length checked before)
+  and `G304` on the `/proc/net` read (one of four fixed names, an allow-list tested in
+  `TestSystemReadsOnlyTheFourTables`).
+- **Accepted, unchanged backlog:** golint 4, golangci-lint 6, gosec 1 high, 9 medium and 1 low, and
+  gitleaks 1, all as in the previous entry and in code this feature did not touch.
+- Binnacle was not read: it is kept off until the operator turns it back on.
+
+## 2026-12-15 — 1.0.1797361818
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 4 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 1 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 7 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 73 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 1 in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-15T12:39:18-0500) |
+| Binnacle (side by side, `gen_binnacle.sh`) | not read (the server at http://192.168.86.20:8131 did not answer) |
+
+### Triage
+
+The feature: `head`/`tail` (with `-f`) and `clear` as shell built-ins, `less` and `more` (`cmd/less`,
+`internal/pager`), and the raw terminal and text layout nanog had, moved into `internal/adapters/rawterm`
+and `internal/termtext` for all three.
+
+- **Fixed, found by the new CVE tests (`internal/pager/cve_test.go`):** C1 control characters
+  (U+0080..U+009F) reached the terminal raw. U+009B is an 8-bit CSI that some terminals act on even in
+  UTF-8 mode, so a file paged in `less`, or opened in nanog, could move the cursor or erase the screen.
+  `termtext` now draws them as `<U+009B>`, as GNU less does. The same tests cover terminal escapes
+  (OSC 8 links as in less CVE-2022-46663, OSC 52 clipboard writes, titles, DCS, report requests), file
+  names (the LESSOPEN/LESSCLOSE class of CVE-2024-32487 and CVE-2022-48624, which cannot apply because
+  nothing here runs a shell), a pathological search pattern (Go's linear-time regexp), and a huge line
+  (held in 64 KiB pieces).
+- **Fixed, found on the board:** a zero-length write to a pipe returned EAGAIN in the kernel. `head` at
+  the end of its input wrote an empty slice and failed with "resource temporarily unavailable". Both
+  sides are fixed: the kernel's `write` returns 0 for zero bytes, as Linux does, and `writeSome` never
+  writes nothing. A write error is now reported as one, rather than blamed on the input file.
+- **Fixed, new code:** golangci-lint's one new issue (S1009 in `textutils_test.go`). SonarQube's two
+  duplicated-literal findings (`cmd/less/run.go`, `internal/shell/textargs.go`) became `report` and
+  `optionError`. A rescan at 14:15 shows 0 issues, 0 hotspots, gate OK (the table's SonarQube line is
+  the earlier analysis the script read).
+- **Accepted, unchanged backlog:** golint 4, golangci-lint 6 apart from the one above, gosec 1 high,
+  9 medium and 1 low, and gitleaks 1. These are the previous entry's counts, in code this feature did
+  not touch, and the triage given there stands. The new file reads (`os.Open` of a path the user typed
+  in `head`, `tail`, `less`) carry `#nosec G304` with that reason.
+- Binnacle was not read: it is kept off until the operator turns it back on.
+
+## 2026-12-15 — 1.0.1797356296
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 4 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 1 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 6 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 69 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 1 in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-15T12:17:01-0500) |
+| Binnacle (side by side, `gen_binnacle.sh`) | not read (the server at http://192.168.86.20:8131 did not answer) |
+
+### Triage
+
+Run after adding the editor (`internal/nanog`, `cmd/nanog`; `/bin/nano` links to it). **No finding in the
+new code** in any scanner: golint 4 and golangci-lint 6 are the earlier entry's counts after its fixes (the
+backlog in `internal/ready`, `internal/supervise`, `cmd/rc`, `cmd/xfscheck`, `internal/initd`); gosec's
+1 high / 9 medium / 1 low are the same backlog, none in nanog, whose file reads and writes are justified
+inline (`#nosec G304` the file the user asked to edit; `G306` an existing file keeps its mode, a new one is
+0644 as nano makes it). Race detector: 69 targets, the new one included, no reports. SonarQube scanned again
+with nanog (`gen_coverage.sh`, `sonar-scanner`, read back): 0 open issues, 0 hotspots, gate OK. Binnacle is
+stopped on purpose.
+
+## 2026-12-15 — 1.0.1797351118
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 5 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 1 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 8 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 68 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 1 in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-14T11:48:42-0500) |
+| Binnacle (side by side, `gen_binnacle.sh`) | not read (the server at http://192.168.86.20:8131 did not answer) |
+
+### Triage
+
+Run after the console work (TAB completion and line editing, `cmd/top`, the `uptime` built-in, sshd
+pseudo-terminals). Compared with the entry before it:
+
+- **New code, fixed after this run (3):** golint and staticcheck ST1008 on `lineedit/editor_test.go`
+  (`typeLine` returned the error in the middle — it is last now), and staticcheck QF1012 in
+  `internal/stats/utils.go` (`WriteString(fmt.Sprintf(…))` → `fmt.Fprintf`). The lineedit and stats tests
+  pass after both. That leaves golint at 4 and golangci-lint at 6, the earlier counts.
+- **gosec:** unchanged, 1 high, 9 medium, 1 low, none in code this work added or changed (the backlog
+  in `cmd/xfscheck`, `internal/adapters/osfs`, `internal/adapters/proc`, `cmd/init`, `cmd/qservice`, as
+  triaged before). The new code's integer conversions and the sshd shell command are justified inline
+  (`#nosec G115`, `G204`).
+- **Race detector:** 68 targets, no reports — the two new ones are `cmd/top` and `internal/shell/lineedit`.
+- **gitleaks:** the same single, earlier-triaged finding.
+- **Binnacle:** not read; the server on the board is stopped on purpose (it stays off until the operator
+  says otherwise). SonarQube's figures in the table are from the 2026-12-14 analysis; scanned again after
+  the fixes above (`gen_coverage.sh`, `sonar-scanner`, read back through the API): **0 open issues, 0
+  hotspots to review, quality gate OK**.
+
+## 2026-12-15 — 1.0.1797342108
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 5 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 1 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 6 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 66 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 1 in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-14T11:48:42-0500) |
+| Binnacle (side by side, `gen_binnacle.sh`) | not read (the server at http://192.168.86.20:8131 did not answer) |
+
+### Triage
+
+The work measured: init runs OpenRC scripts only (the TOML loader, `service.Parse`, `runlevel`'s TOML
+mode, `cmd/init/spec.go` and `exec.go` removed), init empties `/run` as PID 1 (`osfs.EmptyDir`, refusing
+`/`, empty and relative paths; only when PID 1), `supervise-daemon` re-executes itself without
+`/proc/self/exe` (`selfPath`). **New code: 0 findings** in every scanner.
+
+Counts against the previous entry (2026-12-14): golint 5 → 5, gosec 1/9/1 → 1/9/1, golangci-lint
+7 → 6, semgrep 0, govulncheck 0, race 65 → 66 targets clean, gitleaks 1/1 unchanged. The gosec
+`osfs.go` lines moved because `EmptyDir` was added above the existing writers; the findings are the same
+pre-existing G301/G302/G304 on `WriteFile` and `Logs` (world-readable state and log directories, paths
+from the admin's own config). One golint finding was in a file this work edited (`runlevel.go`, the
+`Order` comment) and is fixed after the run, so the next entry should read 4. The rest predate the work
+and stay backlog: golint on `ready`/`supervise` const comments, errcheck in `cmd/rc/ask.go` and
+`cmd/xfscheck`, the unused `initd.fileOf`, gosec G115 in `xfscheck/report.go`, the gitleaks fixture
+(reviewed in earlier entries). **Binnacle not read**: the server is stopped on the operator's
+instruction while kernel and filesystem fixes are in progress; SonarQube's result is the 2026-12-14
+analysis.
+
+## 2026-12-15 — 1.0.1797341764
+
+| Check | Result |
+|---|---|
+| run | **INCOMPLETE** — ended during: loadable packages. Checks marked "not run" did not run; this entry is not a clean posture. |
+| `golint` | not run finding(s) |
+| `go vet` | not run finding(s) |
+| `govulncheck` | not run called by this code; not run more in required modules, not called |
+| `gosec` | not run high, not run medium, not run low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | not run finding(s), not run scan error(s), exit not run |
+| `golangci-lint` | not run issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit not run: not run target(s) passed, not run failed, not run data race report(s) |
+| `gitleaks` | not run in the working tree, not run in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-14T11:48:42-0500) |
+| Binnacle (side by side, `gen_binnacle.sh`) | not read (the server at http://192.168.86.20:8131 did not answer) |
+
+### Triage
+
+Stopped before any scanner: the host's `go` (1.26.11) is older than `go.work` requires (1.27). Rerun
+immediately with Bazel's Go SDK first on `PATH`, as the script advises — the entry above.
+
+## 2026-12-14 — 1.0.1797267181
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 5 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 1 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 7 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 65 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 1 in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-14T11:48:42-0500) |
+| Binnacle (side by side, `gen_binnacle.sh`) | not read (the server at http://192.168.86.20:8131 did not answer) |
+
+### Triage
+
+Measured after O2–O6 of the OpenRC port (TASK.md): `internal/openrc` (openrc-run), `internal/daemon`,
+`internal/deptree`, `internal/boot`, `internal/rctools`, the adapters `rcstate`, `rclinks`, `daemonos`, the
+binaries `openrc-run`, `start-stop-daemon`, `supervise-daemon`, `rc-service`, `rc-update`, `rc-status`, `openrc`,
+init's script mode and the e2e test. **Everything added or changed has zero findings in every scanner and
+SonarQube's gate is OK with 0 open issues.** What the entry before this one (same day, a run mid-fix) found in
+the new code, and was fixed: Sonar S1186 ×4 (empty bodies without a comment) and S1192 ×4 (duplicated
+literals); semgrep's bash parser failing on `prelude.sh` (a `${x:+|}` it could not read; rewritten). Before
+either run, golangci-lint/golint/gosec were run on the new packages and their findings fixed (De Morgan ×2,
+S1016, three unused declarations, a G702 justified on supervise-daemon re-running itself). The race detector
+is clean over 65 targets (boot's parallel levels, supervise-daemon's supervisor and the jobs among them).
+Security fixes made on the way, each with a test: `proc.Launcher` ignored `Spec.User`, so a TOML service's
+`user =` never dropped privilege (now dropped, supplementary groups cleared, unknown user an error);
+`rc disable ../../x` removed whatever the path reached (names and levels checked in `rclinks`). The CVE
+cases for the new surface are in `internal/openrc/cve_test.go` (conf.d values never evaluated on a command
+line; service and state names cannot traverse; the caller's environment does not reach the service),
+`checkpath_test.go` (OpenRC CVE-2018-21269), `adapters/daemonos` (symlinked pidfiles, pid ≤ 1),
+`adapters/rcstate`, `adapters/rclinks` and `adapters/proc`. Not new, not adopted, unchanged since the O1
+entry: golint 5, golangci-lint 7 (cmd/rc ask errcheck ×2, cmd/xfscheck ×3 — another agent's — and two unused
+functions in init/initd), gosec 11 (cmd/xfscheck's HIGH G115, G304 and G103; osfs, proc, init/serve and
+qservice modes and paths), the fssd test vector in gitleaks. Over-long bodies that predate this work and are
+still over Rule 11 (recorded, not adopted): `cmd/init` `run` (33 lines, 35 before this work),
+`proc.(*Reaper).loop` (30), `cmd/init` `runRCOnce` (28), `environmentFor` (26). **Binnacle not scanned**
+(`gen_binnacle.sh` uploads to the board, which this work does not touch); its read did not answer. The binnacle
+project's own change is `deploy/minikern` (shell and data files, no Go), so no posture run was made for it.
+
+
+## 2026-12-14 — 1.0.1797266719
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 5 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 1 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 1 scan error(s), exit 0 |
+| `golangci-lint` | 7 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 65 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 1 in this path's history |
+| SonarQube | 8 open issue(s), 0 hotspot(s) to review, quality gate ERROR (analysis of 2026-12-14T11:41:08-0500) |
+| Binnacle (side by side, `gen_binnacle.sh`) | not read (the server at http://192.168.86.20:8131 did not answer) |
+
+### Triage
+
+Measured mid-fix (the O2–O6 code before its SonarQube findings were addressed): 8 new-code Sonar issues and a
+semgrep scan error, all fixed before the entry above, which measures the finished code. Kept because every run
+is recorded.
+
+
+## 2026-12-14 — 1.0.1797263946
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 5 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 1 high, 12 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 1 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 7 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 54 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 1 in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-14T10:54:31-0500) |
+| Binnacle (side by side, `gen_binnacle.sh`) | not read (the server at http://192.168.86.20:8131 did not answer) |
+
+### Triage
+
+Measured after O1 of the OpenRC port: `internal/shell` rewritten as a POSIX shell, with the new packages
+`internal/shell/{syntax,arith,pattern,port}` and `internal/adapters/shellos` (see `docs/shell.md`). **The new
+and changed code has zero findings in every scanner**: before this run golangci-lint, golint and gosec were run
+on those packages alone and their findings fixed (staticcheck QF1011/QF1012/QF1001/ST1005/S1011, an unused
+error, eighteen golint missing-comment findings); SonarQube's three new-code issues (S1192 duplicated format
+literal, S1186 empty function) were fixed and the quality gate is OK. The one finding this run attributed to
+the shell — semgrep's `detected-etc-shadow` on a passwd-style sample line in the differential corpus
+(`internal/shell/testdata/diff/builtins.cases`) — was test data, and the sample was changed rather than
+justified (semgrep on the shell paths now reports 0). The race detector is clean over 54 targets (the
+shell's in-process pipelines and background jobs included). Not new, not adopted: golint 5 (unchanged),
+golangci-lint 7 (4 before: the 3 new are errcheck in `cmd/xfscheck`, code another agent
+is writing in parallel, not touched here), gosec 14 (11 before: the HIGH G115, a G304 and the G103 are in
+`cmd/xfscheck`, same author), the fssd test vector in gitleaks. govulncheck now reports 0 reachable (2 before:
+the toolchain this run used is Go 1.27.5, the upgrade the last entry asked for). **Binnacle was not scanned**:
+`gen_binnacle.sh` uploads to the VisionFive 2, and this task was told not to touch the board; the run's read
+of Binnacle found it not answering. Also checked outside the script: `FuzzShell` 8 min (3.5 M execs) without a
+crasher, the 502-case differential corpus against `bash --posix` 502/502.
+
+
+## 2026-12-14 — 1.0.1797263694
+
+| Check | Result |
+|---|---|
+| run | **INCOMPLETE** — ended during: loadable packages. Checks marked "not run" did not run; this entry is not a clean posture. |
+| `golint` | not run finding(s) |
+| `go vet` | not run finding(s) |
+| `govulncheck` | not run called by this code; not run more in required modules, not called |
+| `gosec` | not run high, not run medium, not run low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | not run finding(s), not run scan error(s), exit not run |
+| `golangci-lint` | not run issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit not run: not run target(s) passed, not run failed, not run data race report(s) |
+| `gitleaks` | not run in the working tree, not run in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-14T10:54:31-0500) |
+| Binnacle (side by side, `gen_binnacle.sh`) | not read (the server at http://192.168.86.20:8131 did not answer) |
+
+### Triage
+
+Stopped at the toolchain check: the Go on PATH was 1.26 and the monorepo's go.work asks for 1.27. Rerun at
+once with Bazel's SDK first on PATH; the entry above is that run. Kept because every run is recorded.
+
+
+## 2026-12-12 — 1.0.1797091502
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 5 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 2 called by this code; 1 more in required modules, not called |
+| `gosec` | 0 high, 11 medium, 0 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 4 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 49 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 1 in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-11-03T06:51:02-0500) |
+
+### Triage
+
+Measured after the shell's findings were fixed. The SFTP subsystem (`internal/sftp`, written in-house at the
+operator's request: protocol 3 with OpenSSH's posix-rename and fsync, limits on packet size, read size and open
+handles), its OS adapter (`adapters/osfs/sftpfs.go`), sshd's subsystem support and the shell's new `ps` and
+`kill` have **zero findings in every scanner**; the race detector is clean (49 targets). The shell and sshd
+written the day before (2026-12-11) had brought 19 errcheck findings (unchecked writes to the terminal, now
+`_, _ =`), one QF1001 and five gosec G301/G302 (mkdir's 0755 and the 0644 of created files and redirects,
+the modes any shell uses — justified in `#nosec`); all are resolved here. What remains is the backlog the
+2026-11-03 entry describes, unchanged in count: golint 5, golangci-lint 4, gosec 11, the fssd test vector in
+gitleaks. govulncheck now reports two reachable standard-library and x/net findings (GO-2026-7052, GO-2026-7038):
+they need Go 1.27.5 and x/net 0.64, upgrades that are the operator's call; recorded, not adopted. OpenSSH's
+own sftp and scp clients were run against the new server end to end (a 3 MB round trip with matching hashes,
+rename over an existing file, chmod, symlink, mkdir and rmdir) before this entry.
+
+
+## 2026-12-12 — 1.0.1797090036
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 5 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 2 called by this code; 1 more in required modules, not called |
+| `gosec` | 0 high, 16 medium, 0 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 23 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 49 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 1 in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-11-03T06:51:02-0500) |
+
+### Triage
+
+Measured mid-change: the shell's findings were being fixed while this run took place. Superseded by the entry
+above, which measures the finished code; kept because every run is recorded.
+
+
+## 2026-12-12 — 1.0.1797089582
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 5 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 2 called by this code; 1 more in required modules, not called |
+| `gosec` | 0 high, 16 medium, 0 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 26 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 49 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 1 in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-11-03T06:51:02-0500) |
+
+### Triage
+
+Measured after `ps`, `kill` and the SFTP subsystem were complete (race detector clean, 49 targets), before
+the new code's three findings (two unchecked writes in `ps`, one in sshd's test) and the shell's older ones
+were fixed; superseded by the entries above. Kept because every run is recorded.
+
+
+## 2026-12-12 — 1.0.1797089250
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 5 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 2 called by this code; 1 more in required modules, not called |
+| `gosec` | 0 high, 16 medium, 0 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 24 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 1: 0 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 1 in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-11-03T06:51:02-0500) |
+
+### Triage
+
+**Not a valid race measurement**: the race pass built the tree while the shell's new `ps` and `kill` were
+registered but their file was not yet in the BUILD, so every test was skipped ("0 targets passed" is a build
+failure, not a clean result). The other scanners' counts stand; the entries above measure the finished code.
+
+## 2026-11-03 — 1.0.1793706398
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 5 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 1 more in required modules, not called |
+| `gosec` | 0 high, 11 medium, 0 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 4 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 46 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-11-01T05:21:20-0800) |
+
+### Triage
+
+New code this run: `internal/sntp` (SNTP client) and `cmd/timesyncd` (the clock service) — **zero
+findings** in either across every scanner; race detector clean (46 targets). The `#nosec G115`
+lines in `sntp/utils.go` are NTP's 32-bit fields, which wrap by design (era 0). Everything below
+predates this work and is backlog, unchanged in count by it: golint 5 (comment forms in
+`ready`, `runlevel`, `supervise`), golangci-lint 4 (errcheck on `rc`'s table writer; `reapOrphans`
+and `Supervisor.fileOf` unused), gosec 11 medium (directory/file modes and variable paths in init's
+`osfs` adapter and `rc`'s link editor — modes the runlevel layout wants, paths from service files).
+The gitleaks hit is `fssd/internal/proto/s3/harness_test.go` — the nested fssd module's S3 test
+vector, allowlisted in fssd's own `.gitleaksignore` (fssd is its own project and posture). This
+run's scope now leaves fssd out of Sonar (`sonar.exclusions`/`test.exclusions`), and
+`gen_coverage.sh` writes module-prefixed paths Sonar can map (it wrote repo paths before).
+SonarQube re-scanned after the run: first 60.6 % new-code coverage (the gate failed: timesyncd's
+UDP and clock adapters and `main` had no test); tests added for the exchange against a local
+server, its timeout, the clock call's refusal without privilege, the server list and the usage —
+then **0 issues, gate OK, new-code coverage 82.6 %**.
+
+## 2026-11-01 — 1.0.1793539397
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 5 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 1 more in required modules, not called |
+| `gosec` | 0 high, 11 medium, 0 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 4 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 15 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 0 in the working tree, 0 in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-11-01T05:21:20-0800) |
+
+### Triage
+
+The state after this round's fixes: **new code at zero** in every scanner. Totals are back to the
+2026-10-29 baseline — golint 5, gosec 0 high / 11 medium, golangci-lint 4, semgrep 0 — and Sonar is
+at 0 issues and 0 hotspots with the gate OK (first analysis of this project: `sonar-project.properties`
+and `gen_coverage.sh` were added this round, coverage 65.4 %).
+
+Accepted in the new code, each justified at its line: DES in `rfb` (G405/G502, semgrep use-of-DES),
+because VNC authentication *is* DES (RFC 6143 §7.2.2) — mitigated by the per-address lockout, the
+permission-checked password file re-read per attempt, and `cmd/vncd/README.md`'s advice to keep it on
+the LAN or behind an SSH tunnel; `unsafe` for the framebuffer ioctl (G103); the RFB wire conversions,
+routed through `wire16`/`wire32` whose bounds hold by construction (screens past 65,535 are refused
+at ServerInit).
+
+Backlog, unchanged and predating this round: gosec's 11 medium (osfs 5, rc/links 3, proc, init/serve,
+qservice: file paths from configuration), golint's 5 (comment forms in ready, runlevel, supervise),
+golangci-lint's 4 (unchecked `Fprint*` in `rc ask`, two unused functions in init and initd), and
+govulncheck's one uncalled module vulnerability.
+
+
+## 2026-11-01 — 1.0.1793539335
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 6 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 1 more in required modules, not called |
+| `gosec` | 0 high, 11 medium, 0 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 4 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 15 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 0 in the working tree, 0 in this path's history |
+| SonarQube | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-11-01T05:21:20-0800) |
+
+### Triage
+
+The second run, after fixing the first run's findings in new code: gosec, semgrep and golangci-lint
+reached zero there. golint went from 5 to 6 — moving `keyBackoff`/`keyMaxInWindow` into a const block
+had put the block between `ParseBackoff` and its doc comment. Fixed; the next entry is the run after.
+
+
+## 2026-11-01 — 1.0.1793539130
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 5 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 1 more in required modules, not called |
+| `gosec` | 15 high, 15 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 2 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 7 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 15 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 0 in the working tree, 0 in this path's history |
+| SonarQube | 0 open issue(s), ? hotspot(s) to review, quality gate ? (analysis of ?) |
+
+### Triage
+
+The first run of this round (`vncd`, `internal/rfb`, the `fbdev` and `passfile` adapters, `vncprobe`).
+New-code findings: gosec 15 high G115 (integer conversions onto RFB wire fields) and 4 medium + 1 low
+(DES, `unsafe`), semgrep 2 (DES), golangci-lint 3 (unchecked deferred `Close`). Sonar had no analysis
+yet (no `sonar-project.properties`); its first scan then showed 6 issues, 1 in new code (an
+eight-parameter test helper) and 5 old (three duplicated literals, an identical pair of test methods,
+one cognitive-complexity function). All fixed or justified before the next entry; the old ones were
+fixed rather than carried, as Rule 24.2 asks.
+
+
+## 2026-10-29 — 1.0.1793308311
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 5 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 1 more in required modules, not called |
+| `gosec` | 0 high, 11 medium, 0 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 4 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 11 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 0 in the working tree, 0 in this path's history |
+| SonarQube | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+Re-run after the toolchain moved to **Go 1.27.3** everywhere (host `~/go/go_current`, `MODULE.bazel` `go_sdk.download`, rules_go 0.65.0, gazelle 0.51.3, `golang.org/x/net` v0.62.0) and the scanners were rebuilt with it (golangci-lint 2.15): **govulncheck 0 reachable**. The stdlib backlog in the entries below is closed. The one item left is GO-2026-5932, `golang.org/x/crypto/openpgp` (unmaintained), present in required modules and **not called** by this code. The x/net items are closed by v0.62.0. Pre-existing gosec/golangci/golint backlog unchanged.
+
+## 2026-10-29 — 1.0.1793304504
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 5 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 25 called by this code; 4 more in required modules, not called |
+| `gosec` | 0 high, 11 medium, 0 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 4 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 11 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 0 in the working tree, 0 in this path's history |
+| SonarQube | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+Re-run after the fixes in the entry below: gosec 12 → 11 (procfs G304 annotated); new code (statsd, stats, procfs) at zero. The 11 gosec / 4 golangci / 5 golint left are the pre-existing init/rc/qservice backlog listed below, plus x/net v0.60.0 and the go1.26.9/.10 stdlib items.
+
+## 2026-10-29 — 1.0.1793304379
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 5 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 25 called by this code; 4 more in required modules, not called |
+| `gosec` | 0 high, 12 medium, 0 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 4 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 11 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 0 in the working tree, 0 in this path's history |
+| SonarQube | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+Run during the post-quick_run security pass (first entry for the project).
+
+- **New code (statsd, internal/stats, adapters/procfs) — held to zero:** the only finding was G304 on `procfs.ReadFile` (the collector's fixed /proc and /sys paths, never request input): accepted with `#nosec` and reason after this run. statsd itself was hardened before the run (beat-sampled snapshots, `http.Server` timeouts, CSP/nosniff/frame headers, no directory listings; `statsd_test`).
+- **Backlog (pre-existing init/rc/qservice code):** G204 in `adapters/proc` (init launching configured services — by design), G301/G302/G306 directory/file modes 0755/0644 in `osfs`, `rc/links.go`, `init/serve.go`, `qservice` (system directories and logs meant to be world-readable — to be reviewed per path), errcheck on two `fmt.Fprint*` in `rc/ask.go`, unused `reapOrphans` and `(*Supervisor).fileOf`, 5 golint comment-form findings.
+- **golang.org/x/net v0.60.0** (HTTP/2 HPACK race, flow-control, trailers; html rendering issues fixed in v0.62.0) arrives through gin's dependency graph from the shared go_deps; raising it is a monorepo `go.mod`/`MODULE.bazel` change, backlog with the SDK bump. `golang.org/x/crypto/openpgp` (unmaintained) is reported as reachable in required modules, not imported by this code.
+- **Stdlib (govulncheck):** the scanners read the host toolchain (go1.26.0); the binaries are built by Bazel with go1.26.8 (`MODULE.bazel` `go_sdk.download`), which already contains every fix up to .8. What remains is fixed in go1.26.9/.10: the net/http HTTP/1 and HTTP/2 server/transport issues, net/textproto, crypto/tls ECH, crypto/x509 distrust, html/template, and GO-2026-6604 (`os.Root` junctions — Windows only, not reachable on Linux). **Fix = raise `go_sdk.download` to 1.26.10**, a monorepo-wide toolchain change left to the operator (it rebuilds every project); backlog until then.

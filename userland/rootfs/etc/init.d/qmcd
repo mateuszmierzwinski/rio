@@ -1,0 +1,8 @@
+#!/sbin/openrc-run
+description="the Quokka Management Console daemon"
+command=/bin/qmcd
+command_args="-addr ${QMCD_ADDR:-:9910}"
+respawn_policy=always
+respawn_delay=500ms..5s
+respawn_max=10
+respawn_period=60s

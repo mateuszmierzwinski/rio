@@ -1,0 +1,2 @@
+# The management console's listening address.
+QMCD_ADDR=":9910"

@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+description="the machine's name: \$hostname from conf.d, else /etc/hostname"
+
+start() {
+	ebegin "Setting the hostname"
+	if [ -n "${hostname}" ]; then
+		hostname "${hostname}"
+	else
+		hostname -F /etc/hostname
+	fi
+	eend $?
+}

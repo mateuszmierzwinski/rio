@@ -1,0 +1,48 @@
+#### simple-pipe
+echo hello | tr h H
+#### builtin-to-external
+printf 'b\na\nc\n' | sort
+#### external-to-builtin
+printf 'x y\n' | { read a b; echo "[$b][$a]"; }
+#### three-stage
+printf '3\n1\n2\n' | sort | tr '\n' ' '
+echo
+#### pipe-status-last
+false | true
+echo $?
+true | false
+echo $?
+#### pipeline-elements-are-subshells
+x=1
+echo 2 | read x
+echo $x
+#### pipe-into-while
+printf 'a\nb\nc\n' | while read l; do echo "line $l"; done
+#### pipe-function
+f() { while read l; do echo "f:$l"; done; }
+printf '1\n2\n' | f
+#### pipe-compound
+{ echo a; echo b; } | cat
+#### pipe-with-redirect
+echo err-line 2>&1 >/dev/null | cat
+{ echo out; echo err >&2; } 2>&1 | sort
+#### stop-writer-when-reader-exits
+yes | head -n 2
+#### builtin-loop-into-head
+i=0
+while :; do echo "n$i"; i=$((i+1)); done | head -n 3
+#### pipe-subshell-exit
+echo x | (read v; exit 3)
+echo $?
+#### long-pipeline
+echo start | cat | cat | cat | cat | cat
+#### pipe-heredoc
+cat <<EOF | tr a-z A-Z
+lower text
+EOF
+#### pipe-negated
+! false | false
+echo $?
+#### pipe-big-output
+i=0
+while [ $i -lt 2000 ]; do echo "line $i"; i=$((i+1)); done | wc -l

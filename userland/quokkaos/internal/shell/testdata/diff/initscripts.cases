@@ -1,0 +1,349 @@
+#### sshd-style-service
+mkdir -p etc/init.d etc/conf.d run
+cat > etc/conf.d/sshd <<'EOF'
+# Options for sshd
+SSHD_OPTS="-p 22"
+SSHD_CONFDIR="${SSHD_CONFDIR:-etc/ssh}"
+EOF
+cat > etc/init.d/sshd <<'EOF'
+#!/sbin/openrc-run
+description="OpenBSD Secure Shell server"
+command="/usr/sbin/sshd"
+command_args="${SSHD_OPTS}"
+pidfile="${SSHD_PIDFILE:-run/${RC_SVCNAME}.pid}"
+
+depend() {
+	need net
+	use logger dns
+	after firewall
+}
+
+checkconfig() {
+	if [ ! -d "${SSHD_CONFDIR}" ]; then
+		eerror "${SSHD_CONFDIR} does not exist"
+		return 1
+	fi
+	return 0
+}
+
+start_pre() {
+	checkconfig || return 1
+	checkpath --directory --mode 0755 run/sshd
+}
+
+start() {
+	ebegin "Starting ${RC_SVCNAME}"
+	echo "exec $command $command_args (pid $pidfile)"
+	eend $?
+}
+EOF
+ebegin() { printf ' * %s ...\n' "$*"; }
+eend() { if [ "${1:-0}" -eq 0 ]; then echo ' [ ok ]'; else echo ' [ !! ]'; fi; return "${1:-0}"; }
+eerror() { printf ' * ERROR: %s\n' "$*" >&2; }
+checkpath() {
+	while [ $# -gt 1 ]; do
+		case "$1" in --directory|-d) shift;; --mode|-m) mode=$2; shift 2;; *) break;; esac
+	done
+	mkdir -p "$1" && chmod "${mode:-0755}" "$1" && echo "checkpath $1 $mode"
+}
+need() { echo "need: $*"; }
+use() { echo "use: $*"; }
+after() { echo "after: $*"; }
+RC_SVCNAME=sshd
+. etc/conf.d/sshd
+. etc/init.d/sshd
+depend
+start_pre && start
+echo "status $?"
+mkdir -p etc/ssh
+start_pre && start
+#### binnacle-style-defaults
+mkdir -p conf.d
+cat > conf.d/binnacle <<'EOF'
+BINNACLE_PORT=8131
+#BINNACLE_DATA=/var/lib/binnacle
+BINNACLE_ARGS=""
+EOF
+. conf.d/binnacle
+: ${BINNACLE_DATA:=/var/lib/binnacle}
+: "${BINNACLE_USER:=binnacle}"
+command_args="-addr :${BINNACLE_PORT:-8080} -data ${BINNACLE_DATA}${BINNACLE_ARGS:+ $BINNACLE_ARGS}"
+echo "user=$BINNACLE_USER"
+echo "args=$command_args"
+BINNACLE_ARGS="-v"
+command_args="-addr :${BINNACLE_PORT:-8080}${BINNACLE_ARGS:+ $BINNACLE_ARGS}"
+echo "args=$command_args"
+#### net-instance-names
+for RC_SVCNAME in net.eth0 net.wlan0 net.lo; do
+	IFACE=${RC_SVCNAME#*.}
+	RC_SVCBASE=${RC_SVCNAME%%.*}
+	case "$IFACE" in
+		lo) kind=loopback;;
+		eth*) kind=wired;;
+		wlan*) kind=wireless;;
+		*) kind=unknown;;
+	esac
+	eval "config=\${config_${IFACE}:-dhcp}"
+	echo "$RC_SVCBASE instance $IFACE ($kind) config=$config"
+done
+#### dispatch-extra-commands
+extra_commands="checkconfig"
+extra_started_commands="reload sync"
+start() { echo "starting"; }
+stop() { echo "stopping"; }
+status() { echo "status: started"; }
+checkconfig() { echo "config ok"; }
+reload() { echo "reloading"; }
+sync() { echo "syncing clock"; }
+run_command() {
+	case "$1" in
+		start|stop|status) "$1";;
+		restart) stop && start;;
+		*)
+			for c in $extra_commands $extra_started_commands; do
+				if [ "$c" = "$1" ]; then "$1"; return; fi
+			done
+			echo "unknown command: $1" >&2
+			return 1;;
+	esac
+}
+for cmd in start status checkconfig sync restart bogus stop; do
+	run_command "$cmd"
+	echo "-> $cmd: $?"
+done
+#### yesno-helper
+yesno() {
+	[ -z "$1" ] && return 1
+	case "$1" in
+		[Yy][Ee][Ss]|[Tt][Rr][Uu][Ee]|[Oo][Nn]|1) return 0;;
+		[Nn][Oo]|[Ff][Aa][Ll][Ss][Ee]|[Oo][Ff][Ff]|0) return 1;;
+	esac
+	eval value=\$$1
+	case "$value" in
+		[Yy][Ee][Ss]|[Tt][Rr][Uu][Ee]|[Oo][Nn]|1) return 0;;
+		[Nn][Oo]|[Ff][Aa][Ll][Ss][Ee]|[Oo][Ff][Ff]|0) return 1;;
+		*) echo "\$$1 is not set properly" >&2; return 1;;
+	esac
+}
+command_background=YES
+rc_verbose=off
+odd=maybe
+for v in yes No TRUE off 1 0 command_background rc_verbose odd ""; do
+	if yesno "$v"; then echo "$v: yes"; else echo "$v: no"; fi
+done
+#### local-d-runner
+mkdir -p local.d
+printf '#!/bin/sh\necho "started one"\n' > local.d/10-one.start
+printf '#!/bin/sh\necho "started two"\n' > local.d/20-two.start
+printf '#!/bin/sh\necho "not executable"\n' > local.d/30-three.start
+printf 'echo "stop script"\n' > local.d/10-one.stop
+chmod +x local.d/10-one.start local.d/20-two.start
+start() {
+	ebegin_msg="Starting local"
+	echo " * $ebegin_msg ..."
+	retval=0
+	for file in local.d/*.start; do
+		if [ -x "${file}" ]; then
+			has_errors=0
+			"./${file}" || retval=$?
+		else
+			echo " * skipping non-executable ${file##*/}"
+		fi
+	done
+	return $retval
+}
+start
+echo "retval=$?"
+#### hostname-from-file
+mkdir -p etc
+printf 'quokka-board\n' > etc/hostname
+read_hostname() {
+	h=
+	if [ -s etc/hostname ]; then
+		read h < etc/hostname
+	fi
+	echo "${h:-${hostname:-localhost}}"
+}
+echo "hostname: $(read_hostname)"
+rm etc/hostname
+echo "hostname: $(read_hostname)"
+hostname=fallback
+echo "hostname: $(read_hostname)"
+#### sysctl-conf-parser
+cat > sysctl.conf <<'EOF'
+# kernel tuning
+kernel.panic = 10
+
+net.ipv4.ip_forward=1
+; a semicolon comment
+vm.swappiness = 60 # trailing
+EOF
+while read -r line; do
+	case "$line" in
+		\#*|\;*|"") continue;;
+	esac
+	key=${line%%=*}
+	value=${line#*=}
+	key=$(echo $key)
+	value=${value%%#*}
+	value=$(echo $value)
+	printf '%s -> [%s]\n' "$key" "$value"
+done < sysctl.conf
+#### depend-tree-collector
+mkdir -p init.d
+cat > init.d/net <<'EOF'
+depend() { provide net; use dns; }
+EOF
+cat > init.d/sshd <<'EOF'
+depend() { need net; use logger; after firewall; }
+EOF
+cat > init.d/binnacle <<'EOF'
+depend() {
+	need net localmount
+	want sshd
+	before local
+	keyword -shutdown
+}
+EOF
+for script in init.d/*; do
+	(
+		deps=
+		for kind in need use want after before provide keyword; do
+			eval "$kind() { deps=\"\$deps $kind=\$(echo \"\$*\" | tr ' ' ',')\"; }"
+		done
+		. "./$script"
+		depend
+		echo "${script##*/}:$deps"
+	)
+done
+#### start-stop-hooks
+run_hook() {
+	if command -v "$1" >/dev/null 2>&1; then
+		"$1" || { echo "$1 failed ($?)"; return 1; }
+	fi
+	return 0
+}
+start_pre() { echo "pre: preparing"; mkdir -p state; }
+start() { echo "starting daemon"; echo running > state/status; }
+start_post() { echo "post: waiting for readiness"; [ -f state/status ]; }
+stop() { echo "stopping"; rm -f state/status; }
+stop_post() { echo "post: cleanup"; rmdir state; }
+do_start() { run_hook start_pre && start && run_hook start_post; }
+do_stop() { run_hook stop_pre && stop && run_hook stop_post; }
+do_start; echo "start=$?"
+cat state/status
+do_stop; echo "stop=$?"
+[ -d state ] || echo "state removed"
+start_post() { return 4; }
+do_start; echo "start=$?"
+#### service-state-values
+SVCDIR=svc
+service_set_value() {
+	mkdir -p "$SVCDIR/options/$RC_SVCNAME"
+	printf '%s' "$2" > "$SVCDIR/options/$RC_SVCNAME/$1"
+}
+service_get_value() {
+	f="$SVCDIR/options/$RC_SVCNAME/$1"
+	[ -e "$f" ] || return 1
+	cat "$f"
+}
+mark_service_started() { mkdir -p "$SVCDIR/started"; : > "$SVCDIR/started/$RC_SVCNAME"; }
+service_started() { [ -e "$SVCDIR/started/$1" ]; }
+RC_SVCNAME=qmcd
+service_set_value pid 4321
+service_set_value port 9900
+echo "pid=$(service_get_value pid) port=$(service_get_value port)"
+service_get_value missing || echo "missing: $?"
+service_started qmcd || echo "not started"
+mark_service_started
+service_started qmcd && echo "started"
+#### getopts-in-start-stop-daemon-stub
+start_stop_daemon() {
+	OPTIND=1
+	action= exec= pidfile= user= bg=no
+	while getopts "SKx:p:u:b" opt; do
+		case "$opt" in
+			S) action=start;;
+			K) action=stop;;
+			x) exec=$OPTARG;;
+			p) pidfile=$OPTARG;;
+			u) user=$OPTARG;;
+			b) bg=yes;;
+			*) echo "bad option" >&2; return 2;;
+		esac
+	done
+	shift $((OPTIND - 1))
+	[ "$1" = "--" ] && shift
+	echo "$action exec=$exec pid=$pidfile user=${user:-root} bg=$bg args=[$*]"
+}
+start_stop_daemon -S -b -x /usr/bin/statsd -p /run/statsd.pid -u statsd -- -listen :9100
+start_stop_daemon -K -p /run/statsd.pid
+start_stop_daemon -Z
+echo "status $?"
+#### conf-d-quoting-and-defaults
+cat > timesyncd.conf <<'EOF'
+NTP_SERVERS="pool.ntp.org  time.example.org"
+NTP_INTERVAL=${NTP_INTERVAL:-3600}
+NTP_FLAGS='-q'
+EOF
+NTP_INTERVAL=60
+. ./timesyncd.conf
+set -- $NTP_SERVERS
+echo "servers=$# first=$1 interval=$NTP_INTERVAL flags=$NTP_FLAGS"
+for s in $NTP_SERVERS; do printf 'server %s iburst\n' "$s"; done
+#### bootmisc-cleanup
+mkdir -p tmp/a/b tmp/.X11-unix var/run
+touch tmp/a/f tmp/.lock var/run/old.pid var/run/keep.sock
+cleanup_dir() {
+	dir=$1
+	[ -d "$dir" ] || return 0
+	for f in "$dir"/* "$dir"/.[!.]*; do
+		[ -e "$f" ] || continue
+		case "${f##*/}" in
+			.X11-unix|*.sock) echo "keep ${f##*/}";;
+			*) rm -rf "$f"; echo "removed ${f##*/}";;
+		esac
+	done
+}
+cleanup_dir tmp
+cleanup_dir var/run
+cleanup_dir nowhere
+echo "rc=$?"
+#### runlevel-ordering
+services="sshd binnacle net statsd"
+deps_sshd="net"
+deps_binnacle="net sshd"
+deps_net=""
+deps_statsd="binnacle"
+started=" "
+start_service() {
+	case "$started" in *" $1 "*) return 0;; esac
+	eval "deps=\$deps_$1"
+	for d in $deps; do
+		start_service "$d" || return 1
+	done
+	echo "start $1"
+	started="$started$1 "
+}
+for s in $services; do start_service "$s"; done
+echo "order:$started"
+#### status-and-exit-codes
+pidfile=svc.pid
+status() {
+	if [ ! -f "$pidfile" ]; then
+		echo " * status: stopped"
+		return 3
+	fi
+	read pid < "$pidfile"
+	if kill -0 "$pid" 2>/dev/null; then
+		echo " * status: started"
+		return 0
+	fi
+	echo " * status: crashed"
+	return 32
+}
+status; echo "rc=$?"
+echo $$ > "$pidfile"
+status; echo "rc=$?"
+echo 999999 > "$pidfile"
+status; echo "rc=$?"
