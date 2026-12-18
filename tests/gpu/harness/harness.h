@@ -198,6 +198,21 @@ uint64_t gh_image_checksum(uint32_t width, uint32_t height,
 // gh_checksum_hex writes a checksum as 16 lowercase hex digits and a NUL.
 void gh_checksum_hex(uint64_t sum, char out[17]);
 
+// gh_result is one ladder test's outcome, as the runner (plan A7.10) reads it.
+struct gh_result {
+	const char *test;     // "T1" .. "T7"
+	int pass;             // 1 pass, 0 fail
+	int skipped;          // 1 when there was no device to run on (exit 77)
+	uint64_t checksum;    // 0 when the test has no image or buffer to hash
+	double ms;            // the measured part's time (T7 reports its blur)
+	const char *device;   // VkPhysicalDeviceProperties.deviceName, or ""
+	const char *detail;   // one line on failure, or ""
+};
+
+// gh_result_write writes r as one JSON object on one line, strings escaped
+// (quote, backslash and control characters). Returns 0, or -1 from stdio.
+int gh_result_write(FILE *out, const struct gh_result *r);
+
 // gh_now_ms is the monotonic clock in milliseconds (fractional).
 double gh_now_ms(void);
 

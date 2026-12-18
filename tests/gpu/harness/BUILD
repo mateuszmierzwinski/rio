@@ -17,6 +17,7 @@ cc_library(
     name = "harness",
     srcs = [
         "output.c",
+        "result.c",
         "vk_context.c",
         "vk_memory.c",
         "vk_result.c",

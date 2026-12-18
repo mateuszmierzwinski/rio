@@ -132,8 +132,30 @@ static void clock_moves_forward(void)
 	CHECK(gh_elapsed_ms(t0) >= 0.0);
 }
 
+// result_line_is_escaped_json: a device name with a quote, a backslash and a
+// newline stays on one line and parses as the expected JSON text.
+static void result_line_is_escaped_json(void)
+{
+	struct gh_result r = {.test = "T1", .pass = 1, .checksum = 0xabcULL, .ms = 1.5,
+			      .device = "Dev \"x\"\\\n", .detail = ""};
+	const char want[] = "{\"test\":\"T1\",\"pass\":true,\"skipped\":false,"
+			    "\"checksum\":\"0000000000000abc\",\"ms\":1.500,"
+			    "\"device\":\"Dev \\\"x\\\"\\\\\\u000a\",\"detail\":\"\"}\n";
+	char *buf = NULL;
+	size_t len = 0;
+	FILE *f = open_memstream(&buf, &len);
+
+	CHECK(gh_result_write(f, &r) == 0);
+	fclose(f);
+	CHECK(buf && strcmp(buf, want) == 0);
+	if (buf && strcmp(buf, want) != 0)
+		fprintf(stderr, "got  %s\nwant %s", buf, want);
+	free(buf);
+}
+
 int main(void)
 {
+	result_line_is_escaped_json();
 	fnv_matches_published_vectors();
 	fnv_continues_across_calls();
 	image_checksum_ignores_padding();
