@@ -36,7 +36,7 @@ type report struct {
 // decodeReport reads the kernel's little-endian layout.
 func decodeReport(raw [reportBytes]byte) report {
 	var r report
-	r.RC = int64(binary.LittleEndian.Uint64(raw[0:8]))
+	r.RC = int64(binary.LittleEndian.Uint64(raw[0:8])) // #nosec G115 -- the kernel writes a signed rc as two's complement; this reinterprets, it does not narrow
 	r.Fixes = binary.LittleEndian.Uint64(raw[8:16])
 	for i := range r.Counts {
 		r.Counts[i] = binary.LittleEndian.Uint64(raw[16+8*i:])
@@ -63,12 +63,14 @@ func (r report) verdict(repair bool) string {
 	}
 }
 
-// print writes the verdict, then every count that is not zero.
+// print writes the verdict, then every count that is not zero. Write errors
+// are not reported: w is the program's stdout, and the exit status carries
+// the verdict whether or not the text arrived.
 func (r report) print(w io.Writer, path string, repair bool) {
-	fmt.Fprintf(w, "xfscheck: %s: %s\n", path, r.verdict(repair))
+	_, _ = fmt.Fprintf(w, "xfscheck: %s: %s\n", path, r.verdict(repair))
 	for i, name := range countNames {
 		if r.Counts[i] != 0 {
-			fmt.Fprintf(w, "  %-18s %d\n", name, r.Counts[i])
+			_, _ = fmt.Fprintf(w, "  %-18s %d\n", name, r.Counts[i])
 		}
 	}
 }

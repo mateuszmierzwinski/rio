@@ -105,7 +105,7 @@ func parseDateString(s string, now time.Time) (time.Time, error) {
 func parseEpoch(s string, loc *time.Location) (time.Time, error) {
 	whole, frac, _ := strings.Cut(s, ".")
 	sec, err := strconv.ParseInt(whole, 10, 64)
-	if err != nil || strings.Trim(frac, "0123456789") != "" || abs64(sec) > math.MaxInt64/2 {
+	if err != nil || strings.Trim(frac, decimalDigits) != "" || abs64(sec) > math.MaxInt64/2 {
 		return time.Time{}, errInvalidDate
 	}
 	ns := fractionNanos(frac)
@@ -209,7 +209,7 @@ func parseClock(s string) (clockTime, bool) {
 	if len(parts) == 3 {
 		sec, frac, _ := strings.Cut(strings.Replace(parts[2], ",", ".", 1), ".")
 		c.sec, e3 = strictAtoi(sec, 2, 2)
-		if strings.Trim(frac, "0123456789") != "" {
+		if strings.Trim(frac, decimalDigits) != "" {
 			return c, false
 		}
 		c.nsec = int(fractionNanos(frac))
@@ -301,7 +301,7 @@ func splitCount(tok string) (int, string, bool) {
 	case "this":
 		return 0, "", true
 	}
-	end := len(tok) - len(strings.TrimLeft(strings.TrimLeft(tok, "+-"), "0123456789"))
+	end := len(tok) - len(strings.TrimLeft(strings.TrimLeft(tok, "+-"), decimalDigits))
 	n, err := strconv.Atoi(strings.TrimPrefix(tok[:end], "+"))
 	if err != nil || abs64(int64(n)) > maxRelativeCount {
 		return 0, "", false
@@ -340,7 +340,7 @@ func applyDateUnit(t time.Time, u dateUnit) time.Time {
 // the 1900s, 00 to 68 in the 2000s, as POSIX says.
 func parseSetOperand(s string, now time.Time) (time.Time, error) {
 	main, sec, hasSec := strings.Cut(s, ".")
-	if len(main) != 8 && len(main) != 10 && len(main) != 12 || strings.Trim(main, "0123456789") != "" {
+	if len(main) != 8 && len(main) != 10 && len(main) != 12 || strings.Trim(main, decimalDigits) != "" {
 		return time.Time{}, errInvalidDate
 	}
 	f := [4]int{}
@@ -385,7 +385,7 @@ func dateFromFields(y, mo, d int, c clockTime, loc *time.Location) (time.Time, e
 
 // strictAtoi reads s as an unsigned decimal of minLen to maxLen digits.
 func strictAtoi(s string, minLen, maxLen int) (int, error) {
-	if len(s) < minLen || len(s) > maxLen || strings.Trim(s, "0123456789") != "" {
+	if len(s) < minLen || len(s) > maxLen || strings.Trim(s, decimalDigits) != "" {
 		return 0, errInvalidNumber
 	}
 	return strconv.Atoi(s)

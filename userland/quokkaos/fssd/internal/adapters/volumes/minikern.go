@@ -14,7 +14,6 @@ import (
 // maxProcBytes bounds how much of a /proc file is read.
 const maxProcBytes = 1 << 20
 
-
 // minikern is drives.Volumes over /proc/volumes and mount(2).
 type minikern struct {
 	path string // /proc/volumes

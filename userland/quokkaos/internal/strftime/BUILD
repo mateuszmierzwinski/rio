@@ -18,6 +18,9 @@ go_library(
 go_test(
     name = "strftime_test",
     size = "small",
-    srcs = glob(["*_test.go"]),
+    srcs = [
+        "strftime_test.go",
+        "utils_test.go",
+    ],
     embed = [":strftime"],
 )

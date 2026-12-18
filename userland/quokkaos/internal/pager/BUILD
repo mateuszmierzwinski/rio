@@ -23,6 +23,14 @@ go_library(
 go_test(
     name = "pager_test",
     size = "small",
-    srcs = glob(["*_test.go"]),
+    srcs = [
+        "cve_test.go",
+        "document_test.go",
+        "fakes_test.go",
+        "keys_test.go",
+        "more_test.go",
+        "utils_test.go",
+        "viewer_test.go",
+    ],
     embed = [":pager"],
 )

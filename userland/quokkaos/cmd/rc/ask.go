@@ -49,9 +49,10 @@ func ask(req control.Request) error {
 // misread a boot.
 func print(services []control.Status) {
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "SERVICE\tRUNLEVEL\tSTATE\tPID\tREADY\tRESTARTS\tLAST EXIT\tDETAIL")
+	// The tabwriter buffers: a write to it cannot fail; Flush meets stdout.
+	_, _ = fmt.Fprintln(w, "SERVICE\tRUNLEVEL\tSTATE\tPID\tREADY\tRESTARTS\tLAST EXIT\tDETAIL")
 	for _, s := range services {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\t%d\t%d\t%s\n", s.Name, dash(s.Runlevel), s.State,
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\t%d\t%d\t%s\n", s.Name, dash(s.Runlevel), s.State,
 			pid(s.PID), s.Ready, s.Restarts, s.LastExit, s.Detail)
 	}
 	_ = w.Flush()

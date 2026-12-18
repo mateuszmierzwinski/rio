@@ -6,6 +6,57 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-18 — 1.1.1797608079
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 4 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 1 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 6 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 92 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | not read (the server at http://127.0.0.1:8131 did not answer) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The run: owed under Rule 29.6 since the x/crypto bump, and the first under RIO's key. Measured before the
+fixes below; the counts are lower than 2026-12-15's (13 high, 29 golangci) because that backlog was worked
+down in the monorepo before the copy.
+
+- **Binnacle** read "did not answer": the server was up, but had never analysed `rio.userland.quokkaos`.
+  `gen_security_posture.sh` now tells the two apart. First scan: gate OK, 1 vulnerability, 22 smells,
+  12 hotspots, 91.4 % coverage.
+- **Fixed:**
+  - gin v1.10.0 → v1.12.0 (BN9401), and then quic-go v0.59.0 → v0.66.0, which gin 1.11+ pulls in and
+    which GO-2026-5676 affects (BN9403; govulncheck found no call path, Binnacle rightly blocks on the
+    module). `statsd`, the one board program linking gin, was redeployed and the Go gate passed 39/39
+    after a power cycle (`docs/gpu/evidence/2026-12-18-goregress-statsd-gin112-quic066.json`).
+  - 14 test rules listed their sources by glob (BN9001); now explicit. The test actions came back cached,
+    which proves each list equals what the glob produced. 4 unsorted lists sorted (BN9002).
+  - `control.Encode`/`EncodeResponse` share `writeLine` (S4144); sysinfo's digit set is the constant
+    `decimalDigits` (S1192); `sed`'s `skipLine` has no empty loop body (S108).
+  - golint: 4 constant comments in the expected form. golangci-lint: 5 unchecked writes made explicit
+    (tabwriter buffers; xfscheck's verdict travels in its exit status), and the unused
+    `(*Supervisor).fileOf` removed.
+  - gosec G115 in xfscheck's `decodeReport`: annotated. The kernel writes a signed rc as two's complement,
+    and the conversion reinterprets it.
+- **Accepted:**
+  - gosec G204/G301/G302/G304/G306/G103 (10). These are init, the shell, the service manager and xfscheck
+    doing their jobs: argv-form exec of programs the OS runs, `/run` and service directories, paths the
+    operator gives. Unchanged since the 2026-12-15 triage.
+  - BN9402: modern-go/concurrent's pseudo-version, transitive through gin → json-iterator; it has no
+    release to move to. Marked won't-fix in Binnacle with that reason.
+  - 12 hotspots marked safe in Binnacle, each with its reason: argv-form exec (9), md5sum/sha1sum (2),
+    and shuf's PCG seeded from crypto/rand (1).
+  - gitleaks (1, tree): `fssd/internal/proto/s3/harness_test.go:34`, AWS's documentation key, pinned in
+    the root `.gitleaksignore`.
+- **After:** Binnacle gate OK, 0 open issues, 0 hotspots to review.
+
 ## 2026-12-15 — 1.0.1797381659
 
 | Check | Result |

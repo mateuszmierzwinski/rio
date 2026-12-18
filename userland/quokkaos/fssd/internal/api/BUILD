@@ -47,7 +47,6 @@ go_library(
 go_test(
     name = "api_test",
     srcs = [
-        "transfer_slow_test.go",
         "account_controller_test.go",
         "cookies_test.go",
         "dashboard_controller_test.go",
@@ -61,6 +60,7 @@ go_test(
         "session_controller_test.go",
         "setup_controller_test.go",
         "shares_controller_test.go",
+        "transfer_slow_test.go",
         "transfer_test.go",
         "uploads_controller_test.go",
         "users_controller_test.go",

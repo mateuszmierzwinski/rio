@@ -27,11 +27,11 @@ type Prober interface {
 type Kind int
 
 const (
-	// None: the service declared no check.
+	// None means the service declared no check.
 	None Kind = iota
-	// TCP: something must accept on an address.
+	// TCP means something must accept on an address.
 	TCP
-	// File: a path must appear.
+	// File means a path must appear.
 	File
 )
 

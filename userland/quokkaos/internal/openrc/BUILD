@@ -4,10 +4,10 @@ load("@io_bazel_rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "openrc",
     srcs = [
+        "checkpath.go",
         "daemon.go",
         "depend.go",
         "errors.go",
-        "checkpath.go",
         "helpers.go",
         "interfaces.go",
         "models.go",
@@ -33,7 +33,12 @@ go_library(
 
 go_test(
     name = "openrc_test",
-    srcs = glob(["*_test.go"]),
+    srcs = [
+        "checkpath_test.go",
+        "cve_test.go",
+        "openrc_test.go",
+        "store_test.go",
+    ],
     embed = [":openrc"],
     deps = [
         "//userland/quokkaos/internal/adapters/shellos",

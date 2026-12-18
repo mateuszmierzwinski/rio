@@ -40,7 +40,17 @@ go_library(
 go_test(
     name = "fileinfo_test",
     size = "small",
-    srcs = glob(["*_test.go"]),
+    srcs = [
+        "cve_test.go",
+        "df_test.go",
+        "du_test.go",
+        "helpers_test.go",
+        "ls_test.go",
+        "mktemp_test.go",
+        "paths_test.go",
+        "stat_test.go",
+        "utils_test.go",
+    ],
     embed = [":fileinfo"],
     deps = [
         "//userland/quokkaos/internal/coreutils",

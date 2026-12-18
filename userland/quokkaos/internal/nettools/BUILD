@@ -28,7 +28,12 @@ go_library(
 go_test(
     name = "nettools_test",
     size = "small",
-    srcs = glob(["*_test.go"]),
+    srcs = [
+        "fakes_test.go",
+        "ping_test.go",
+        "tools_test.go",
+        "utils_test.go",
+    ],
     embed = [":nettools"],
     deps = ["//userland/quokkaos/internal/netinfo"],
 )

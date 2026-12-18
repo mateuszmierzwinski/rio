@@ -36,7 +36,7 @@ const (
 	Leave Decision = iota
 	// Restart it after Delay.
 	Restart
-	// GiveUp: it has restarted too often in too short a window.
+	// GiveUp means it has restarted too often in too short a window.
 	GiveUp
 )
 

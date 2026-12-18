@@ -28,7 +28,12 @@ go_library(
 go_test(
     name = "grep_test",
     size = "small",
-    srcs = glob(["*_test.go"]),
+    srcs = [
+        "cve_test.go",
+        "grep_test.go",
+        "matcher_test.go",
+        "utils_test.go",
+    ],
     embed = [":grep"],
     deps = [
         "//userland/quokkaos/internal/coreutils",

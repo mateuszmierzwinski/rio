@@ -11,6 +11,9 @@ import (
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/posixre"
 )
 
+// decimalDigits is the set strings.Trim strips to test "only digits".
+const decimalDigits = "0123456789"
+
 // isEnvOptionWord reports whether w is to be read as one of env's
 // options (or the -- that ends them) rather than an assignment or the
 // command: "-" alone, or - and anything.
@@ -224,7 +227,7 @@ func signalNameWidth(sigs []signalInfo) int {
 // optional minus and at least one digit, nothing else.
 func looksLikeInteger(s string) bool {
 	digits := strings.TrimPrefix(s, "-")
-	return digits != "" && strings.Trim(digits, "0123456789") == ""
+	return digits != "" && strings.Trim(digits, decimalDigits) == ""
 }
 
 // isNullString reports whether s is expr's false: empty, or a zero ("0",

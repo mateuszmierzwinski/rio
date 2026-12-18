@@ -26,29 +26,22 @@ const (
 // withDefaults fills every zero limit of cfg and drops an unusable passive
 // range (both ends then 0: an ephemeral port).
 func withDefaults(cfg Config) Config {
-	cfg.MaxConns = orInt(cfg.MaxConns, defaultMaxConns)
-	cfg.MaxConnsPerIP = orInt(cfg.MaxConnsPerIP, defaultMaxConnsPerIP)
-	cfg.MaxLoginFailures = orInt(cfg.MaxLoginFailures, defaultMaxLoginFailures)
-	cfg.IdleTimeout = orDuration(cfg.IdleTimeout, defaultIdleTimeout)
-	cfg.LoginTimeout = orDuration(cfg.LoginTimeout, defaultLoginTimeout)
-	cfg.DataTimeout = orDuration(cfg.DataTimeout, defaultDataTimeout)
-	cfg.FailDelay = orDuration(cfg.FailDelay, defaultFailDelay)
+	cfg.MaxConns = positiveOr(cfg.MaxConns, defaultMaxConns)
+	cfg.MaxConnsPerIP = positiveOr(cfg.MaxConnsPerIP, defaultMaxConnsPerIP)
+	cfg.MaxLoginFailures = positiveOr(cfg.MaxLoginFailures, defaultMaxLoginFailures)
+	cfg.IdleTimeout = positiveOr(cfg.IdleTimeout, defaultIdleTimeout)
+	cfg.LoginTimeout = positiveOr(cfg.LoginTimeout, defaultLoginTimeout)
+	cfg.DataTimeout = positiveOr(cfg.DataTimeout, defaultDataTimeout)
+	cfg.FailDelay = positiveOr(cfg.FailDelay, defaultFailDelay)
 	if !validPassiveRange(cfg.PassiveMin, cfg.PassiveMax) {
 		cfg.PassiveMin, cfg.PassiveMax = 0, 0
 	}
 	return cfg
 }
 
-// orInt is v, or def when v is not positive.
-func orInt(v, def int) int {
-	if v <= 0 {
-		return def
-	}
-	return v
-}
-
-// orDuration is v, or def when v is not positive.
-func orDuration(v, def time.Duration) time.Duration {
+// positiveOr is v, or def when v is not positive: a zero Config field means
+// "use the default", for counts and durations alike.
+func positiveOr[T ~int | ~int64](v, def T) T {
 	if v <= 0 {
 		return def
 	}

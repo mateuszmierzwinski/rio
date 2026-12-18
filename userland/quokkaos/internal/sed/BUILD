@@ -34,7 +34,13 @@ go_library(
 go_test(
     name = "sed_test",
     size = "small",
-    srcs = glob(["*_test.go"]),
+    srcs = [
+        "cve_test.go",
+        "errors_test.go",
+        "files_test.go",
+        "sed_test.go",
+        "utils_test.go",
+    ],
     embed = [":sed"],
     deps = ["//userland/quokkaos/internal/coreutils/coretest"],
 )

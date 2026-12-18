@@ -176,7 +176,10 @@ func (p *parser) skipBlanks() {
 
 // skipLine skips to just after the next newline.
 func (p *parser) skipLine() {
-	for !p.eof() && p.next() != '\n' {
+	for !p.eof() {
+		if p.next() == '\n' {
+			return
+		}
 	}
 }
 

@@ -22,7 +22,7 @@ go_test(
     size = "small",
     srcs = ["utils_test.go"],
     deps = [
-        ":coreutils",
         "//userland/quokkaos/internal/coreutils/coretest",
+        ":coreutils",
     ],
 )

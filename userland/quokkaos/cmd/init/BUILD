@@ -17,12 +17,12 @@ go_library(
         "//userland/quokkaos/internal/adapters/rcstate",
         "//userland/quokkaos/internal/adapters/shellos",
         "//userland/quokkaos/internal/boot",
-        "//userland/quokkaos/internal/deptree",
-        "//userland/quokkaos/internal/openrc",
-        "//userland/quokkaos/internal/shell/port",
         "//userland/quokkaos/internal/control",
+        "//userland/quokkaos/internal/deptree",
         "//userland/quokkaos/internal/graph",
+        "//userland/quokkaos/internal/openrc",
         "//userland/quokkaos/internal/runlevel",
+        "//userland/quokkaos/internal/shell/port",
     ],
 )
 

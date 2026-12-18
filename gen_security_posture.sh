@@ -94,8 +94,10 @@ quality_of() {
     hotspots="$(curl -s -m 15 -u "$auth" "$url/api/hotspots/search?projectKey=$KEY&status=TO_REVIEW&ps=500" | jq -r --arg k "$KEY" '[.hotspots[]? | select(.project == $k)] | length' 2>/dev/null)" # counted by project: Binnacle ignores projectKey (its TASK.md M16)
     gate="$(curl -s -m 15 -u "$auth" "$url/api/qualitygates/project_status?projectKey=$KEY" | jq -r '.projectStatus.status // empty' 2>/dev/null)"
     analysed="$(curl -s -m 15 -u "$auth" "$url/api/project_analyses/search?project=$KEY&ps=1" | jq -r '.analyses[0].date // empty' 2>/dev/null)"
-    if [ -n "$issues" ]; then
+    if [ -n "$issues" ] && [ -n "$analysed" ]; then
         echo "$issues open issue(s), ${hotspots:-?} hotspot(s) to review, quality gate ${gate:-?} (analysis of ${analysed:-?})"
+    elif curl -s -m 5 -o /dev/null -f "$url/api/system/status"; then
+        echo "not read (the server at $url has no analysis of $KEY: run gen_binnacle.sh first)"
     else
         echo "not read (the server at $url did not answer)"
     fi

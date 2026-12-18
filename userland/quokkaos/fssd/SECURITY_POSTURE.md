@@ -6,6 +6,45 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-18 — 1.1.1797608099
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 0 medium, 0 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 29 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 0 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | not read (the server at http://127.0.0.1:8131 did not answer) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The run: owed under Rule 29.6 since the x/crypto bump; the first under RIO's key. Measured before the
+fixes below.
+
+- **Binnacle** read "did not answer": the server was up, but had never analysed
+  `rio.userland.quokkaos.fssd` (the script's message is fixed). First scan: gate OK, 93 % coverage.
+- **Fixed:**
+  - gin v1.10.0 → v1.12.0 (BN9401), and quic-go v0.59.0 → v0.66.0, which gin 1.11+ pulls in
+    (GO-2026-5676, BN9403).
+  - The ftp package's `orInt`/`orDuration` are one generic `positiveOr` (S4144); its tests and benchmarks
+    were renamed with it.
+  - `internal/adapters/volumes/minikern.go` gofmt'd (BN1007); the api test list sorted (BN9002).
+- **Accepted:**
+  - 4 `secrets:BN8002` are false positives: AWS's published SigV4 documentation key
+    `AKIAIOSFODNN7EXAMPLE` and its 2013-05-24 example signatures, used as test vectors. Marked so in
+    Binnacle, with the reason.
+  - BN9402: modern-go/concurrent's pseudo-version, transitive (gin → json-iterator), won't-fix.
+  - 6 hash hotspots marked safe: MD5 and SHA-1 here are S3's ETag, Content-MD5 and x-amz-checksum-sha1,
+    which the protocol defines.
+- fssd is not deployed on the board, so there is no gate run for it.
+- **After:** Binnacle gate OK, 0 open issues, 0 hotspots to review.
+
 ## 2026-11-03 — 1.0.1793706403
 
 | Check | Result |

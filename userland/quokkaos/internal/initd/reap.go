@@ -3,7 +3,6 @@ package initd
 import (
 	"time"
 
-	"mattmierzwinski.com/rio/userland/quokkaos/internal/service"
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/supervise"
 )
 
@@ -137,15 +136,4 @@ func (s *Supervisor) Restart(name string) error {
 		return err
 	}
 	return s.Start(name)
-}
-
-// fileOf is one service's parsed file, for a caller that needs its
-// declaration rather than its state.
-func (s *Supervisor) fileOf(name string) *service.File {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if e := s.services[name]; e != nil {
-		return e.file
-	}
-	return nil
 }

@@ -20,6 +20,11 @@ go_library(
 go_test(
     name = "printfmt_test",
     size = "small",
-    srcs = glob(["*_test.go"]),
+    srcs = [
+        "echo_test.go",
+        "escapes_test.go",
+        "printfmt_test.go",
+        "utils_test.go",
+    ],
     embed = [":printfmt"],
 )

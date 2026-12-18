@@ -10,17 +10,18 @@ import (
 
 // Encode writes one request as a line.
 func Encode(w io.Writer, r Request) error {
-	line, err := json.Marshal(r)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(w, "%s\n", line)
-	return err
+	return writeLine(w, r)
 }
 
 // EncodeResponse writes one response as a line.
 func EncodeResponse(w io.Writer, r Response) error {
-	line, err := json.Marshal(r)
+	return writeLine(w, r)
+}
+
+// writeLine writes v as one line of JSON: the protocol's framing for both
+// directions, behind the two named facades above (Rule 5.1).
+func writeLine(w io.Writer, v any) error {
+	line, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}

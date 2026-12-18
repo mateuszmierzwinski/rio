@@ -72,7 +72,21 @@ fuzz_corpus(
 go_test(
     name = "shell_test",
     size = "medium",
-    srcs = glob(["*_test.go"]),
+    srcs = [
+        "behaviour_test.go",
+        "builtins_date_test.go",
+        "builtins_text_test.go",
+        "builtins_uptime_test.go",
+        "completion_test.go",
+        "cve_test.go",
+        "diff_test.go",
+        "fakes_test.go",
+        "fallback_test.go",
+        "fuzz_test.go",
+        "shell_test.go",
+        "textutils_test.go",
+        "utils_test.go",
+    ],
     data = [":fuzz_corpus"] + glob(["testdata/**"]),
     embed = [":shell"],
     deps = [

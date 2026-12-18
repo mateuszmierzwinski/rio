@@ -33,7 +33,15 @@ go_library(
 go_test(
     name = "codec_test",
     size = "small",
-    srcs = glob(["*_test.go"]),
+    srcs = [
+        "base_test.go",
+        "cve_test.go",
+        "hashsum_test.go",
+        "internals_test.go",
+        "od_test.go",
+        "sumtools_test.go",
+        "utils_test.go",
+    ],
     embed = [":codec"],
     deps = ["//userland/quokkaos/internal/coreutils/coretest"],
 )

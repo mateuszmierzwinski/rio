@@ -29,12 +29,12 @@ func TestWithDefaults(t *testing.T) {
 	}
 }
 
-func TestOrIntOrDuration(t *testing.T) {
-	if orInt(0, 5) != 5 || orInt(-1, 5) != 5 || orInt(2, 5) != 2 {
-		t.Error("orInt")
+func TestPositiveOrTakesTheDefaultForZeroAndBelow(t *testing.T) {
+	if positiveOr(0, 5) != 5 || positiveOr(-1, 5) != 5 || positiveOr(2, 5) != 2 {
+		t.Error("positiveOr, int")
 	}
-	if orDuration(0, time.Second) != time.Second || orDuration(time.Millisecond, time.Second) != time.Millisecond {
-		t.Error("orDuration")
+	if positiveOr(0, time.Second) != time.Second || positiveOr(time.Millisecond, time.Second) != time.Millisecond {
+		t.Error("positiveOr, duration")
 	}
 }
 
@@ -322,15 +322,15 @@ func BenchmarkWithDefaults(b *testing.B) {
 	}
 }
 
-func BenchmarkOrInt(b *testing.B) {
+func BenchmarkPositiveOrInt(b *testing.B) {
 	for b.Loop() {
-		_ = orInt(0, 8)
+		_ = positiveOr(0, 8)
 	}
 }
 
-func BenchmarkOrDuration(b *testing.B) {
+func BenchmarkPositiveOrDuration(b *testing.B) {
 	for b.Loop() {
-		_ = orDuration(0, time.Second)
+		_ = positiveOr(0, time.Second)
 	}
 }
 

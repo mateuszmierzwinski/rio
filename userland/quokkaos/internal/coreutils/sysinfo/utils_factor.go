@@ -17,7 +17,7 @@ var millerRabinBases = []uint64{2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37}
 // that fits 64 bits, an optional leading +.
 func parseFactorOperand(s string) (uint64, error) {
 	digits := strings.TrimPrefix(s, "+")
-	if digits == "" || strings.Trim(digits, "0123456789") != "" {
+	if digits == "" || strings.Trim(digits, decimalDigits) != "" {
 		return 0, errInvalidNumber
 	}
 	return strconv.ParseUint(digits, 10, 64)

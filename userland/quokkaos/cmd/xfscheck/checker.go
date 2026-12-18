@@ -70,7 +70,7 @@ func (minikernKernel) Examine(dir string, repair bool) ([reportBytes]byte, error
 	if err != nil {
 		return raw, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // a read-only directory handle: nothing to lose on close
 	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), request,
 		uintptr(unsafe.Pointer(&raw[0])))
 	if errno != 0 {

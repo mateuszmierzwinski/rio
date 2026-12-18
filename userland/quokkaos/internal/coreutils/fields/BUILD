@@ -36,7 +36,20 @@ go_library(
 go_test(
     name = "fields_test",
     size = "small",
-    srcs = glob(["*_test.go"]),
+    srcs = [
+        "comm_test.go",
+        "cut_test.go",
+        "cve_test.go",
+        "join_test.go",
+        "paste_test.go",
+        "shuf_test.go",
+        "sort_test.go",
+        "split_test.go",
+        "tools_test.go",
+        "tr_test.go",
+        "uniq_test.go",
+        "utils_test.go",
+    ],
     embed = [":fields"],
     deps = ["//userland/quokkaos/internal/coreutils/coretest"],
 )

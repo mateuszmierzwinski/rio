@@ -5,13 +5,13 @@ load("@io_bazel_rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "rfb",
     srcs = [
+        "client.go",
         "errors.go",
         "handlers.go",
         "interfaces.go",
         "lockout.go",
         "models.go",
         "output.go",
-        "client.go",
         "server.go",
         "session.go",
         "utils.go",
