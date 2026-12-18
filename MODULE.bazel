@@ -40,3 +40,26 @@ use_repo(
     "org_golang_x_crypto",
     "org_golang_x_sys",
 )
+
+# Khronos Vulkan-Headers (Apache-2.0), unmodified and outside the MIT tree:
+# fetched at a pinned tag for the GPU test ladder (tests/gpu, plan A7). The tag
+# matches the host's Vulkan loader (1.4.341, Fedora 44) so the ladder runs on
+# the laptop as well as on the board; record a change in docs/gpu/versions.md.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_archive(
+    name = "vulkan_headers",
+    build_file_content = """
+load("@rules_cc//cc:defs.bzl", "cc_library")
+cc_library(
+    name = "vulkan_headers",
+    hdrs = glob(["include/vulkan/*.h", "include/vk_video/*.h"]),
+    includes = ["include"],
+    defines = ["VK_NO_PROTOTYPES"],
+    visibility = ["//visibility:public"],
+)
+""",
+    sha256 = "8876aad926b2e72bdefddc34885472d5332e2d20aa3ed57313466f0bc982cf3f",
+    strip_prefix = "Vulkan-Headers-1.4.341",
+    urls = ["https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.341.tar.gz"],
+)

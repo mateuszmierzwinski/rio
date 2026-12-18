@@ -29,3 +29,74 @@ Entry template:
   compiler-rt (`third_party/c/`); `tools/planview` and this plan added. Built artifacts of the
   workstation's `~/vf2` copied to `prebuilt/vf2-119/` (gitignored).
 - **Next:** track A (Linux oracle) and B6 (Go regression suite) are the first Ready items.
+
+## 2026-12-18 A1.1, A2.1, A2.2, A3.1, A4.1, A6.1 — choosing the oracle's pieces   {#2026-12-18-a1-1}
+
+- **Goal:** pin the kernel, Mesa and firmware for the Linux oracle, and find out what the JH7110 GPU needs
+  from the platform and what already exists upstream.
+- **Did:** desk research from live sources (kernel.org, git.kernel.org, gitlab.freedesktop.org, StarFive's
+  downstream kernel, the Imagination firmware issues, domibel's bring-up). Every fact has a URL in
+  `docs/gpu/research/2026-12-18-track-a.md`. The deciding facts were re-checked directly: `releases.json`
+  (7.3.9 is stable), `git ls-remote` of `v7.3.9`, `mesa-26.3.2` and the firmware branch, and the firmware
+  blob's sha256 after fetching it.
+- **Saw:**
+  - **A1.1 kernel: Linux 7.3.9** (`d88db0af`). Reasons are in `versions.md`.
+  - **A2.1:** mainline (7.3.9 and linux-next `next-20261217`) has **no GPU node** in `jh7110.dtsi`, and
+    `img,powervr-rogue.yaml` has no StarFive or `img-bxe-4-32` compatible. No JH7110 GPU patch is on any
+    list (searched through patchwork; lore blocks automated access).
+    The only node is out of tree: domibel `f4426d014faa`, with
+    `"starfive,jh7110-gpu", "img,img-bxe-4-32", "img,img-rogue"` and `dma-noncoherent`. Its six
+    clock-names would fail the current binding's three-clock limit.
+  - **A2.2:** the GPU at `0x1800_0000`, PLIC 82, PD GPUA (2), resets 21 and 22, six syscrg clocks
+    (45–50), 594 MHz, and a ten-step power-up order. All are written up in `docs/gpu/jh7110-gpu-hw.md`.
+  - **A3.1:** see the next entry.
+  - **A4.1:** firmware `rogue_36.50.54.182_v1.fw` at `8a58f818` (1.1.OS@6976702), sha256 `59127d3a…`.
+    It is fetched into `firmware/` by `tools/firmware/fetch_powervr.sh` and never committed. Its ELF
+    header says **MIPS** (machine 8), entry `0xbfc00001`: evidence for A5.1, not yet compared with the
+    driver's choice.
+  - **A6.1: Mesa 26.3.2** (`959338a3`). It has `bxe-4-32.h` and selects the device by driver name
+    `powervr` (no compatible list), but needs `PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1`.
+  - **Prior art: the GPU works under Linux on a VF2 already** (linux-firmware issue #3;
+    github.com/domibel/visionfive2_gpu_bringup).
+    - Setup: v7.3-rc5 plus about 12 patches (extra clocks and the `doma` reset, a `RGX_CR_POWER_EVENT`
+      rascal/dust power-up with partly guessed bitfields, the support-check bypass, SiFive L2 cache
+      maintenance, refcount and MMU fixes). The working config includes
+      `RISCV_NONSTANDARD_CACHE_OPS` and CMA.
+    - Result: Vulkan 1.2 and GL 3.2 through Zink; vkmark 1080p cube 159 fps.
+    - Imagination traced the last blocker to missing cache maintenance on this non-coherent SoC.
+- **Evidence:** `docs/gpu/versions.md`, `docs/gpu/jh7110-gpu-hw.md`, `docs/gpu/research/2026-12-18-track-a.md`.
+- **Next:**
+  - A1.2: build 7.3.9 with the config above plus the cache-maintenance option.
+  - A2.3: check each clock, reset and domain against mainline drivers.
+  - A2.4: write the node, starting from domibel's and fitting the binding.
+  - A3.2: `exp_hw_support=1` (no local patch needed for the gate itself).
+  - Licensing: domibel's kernel patches are patches to Linux (GPL, or dual GPL/MIT inside
+    `drivers/gpu/drm/imagination`). They may be applied to the **Linux oracle** and kept as
+    `patches/linux/*.patch`, but **nothing from them is copied into minikern** unless the file's SPDX
+    offers MIT (ground rule 2).
+
+## 2026-12-18 A3.1 — how 7.3.9 gates this GPU   {#2026-12-18-a3-1}
+
+- **Mechanism (both exist):** `pvr_device.c` (7.3.9, lines 511–611) has a hard-coded support table
+  (`pvr_gpu_support_level`). It lists only 33.15.11.3, 36.52.104.182 and 36.53.104.796 as SUPPORTED, so
+  everything else is UNKNOWN. The table is bypassed by the module parameter
+  **`exp_hw_support`** (bool, perm 0600), added in commit `1c21f240fbc1`, first in v7.0-rc1.
+  - **36.50.54.182 is UNKNOWN**, so without the parameter probe fails with
+    `"Unknown GPU! Set 'exp_hw_support' to bypass this check."` and `-ENODEV`. With it, the driver
+    warns "Running on unknown hardware; expect issues."
+  - A separate `gpuid` parameter (charp, 0400) overrides the BVNC read from the hardware. It is not
+    needed here.
+- **The May 2026 revert did not land:** Geert Uytterhoeven's revert (2026-05-11) was objected to by
+  Imagination the same day. The parameter is still in 7.3.9, 7.4-rc7 and linux-next.
+- **Path for A3.2:** boot with `powervr.exp_hw_support=1`. No local patch is needed for the gate.
+- **Evidence:** `docs/gpu/research/2026-12-18-track-a.md` §A3.1 (code quoted with the URL).
+
+## 2026-12-18 K2.2 — DMA coherency and uncached memory on the JH7110   {#2026-12-18-k2-2}
+
+- **Saw:**
+  - Mainline treats all JH7110 devices as coherent and has no truly uncached mapping without Svpbmt.
+  - The GPU (with display, codecs, ISP) is on the non-snooping system port.
+  - The only S-mode cache maintenance is the L2 Flush64, which writes back and invalidates.
+  - The TRM lists an **uncached DRAM alias at PA + `0x4_0000_0000`**, which StarFive's 5.15 kernel used.
+- **Evidence:** `docs/kernel/areas.md` §1, `docs/kernel/research/2026-12-18-dma-coherency.md`.
+- **Next:** K2.1 design note on these facts. K2.3 measures the alias on the board before relying on it.

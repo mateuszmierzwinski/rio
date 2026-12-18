@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: MIT
+//
+// The GPU test ladder's harness (plan A7.1): a headless Vulkan context, PPM
+// output, checksums and millisecond timing, shared by T1..T7 (tests/gpu).
+//
+// Headless means no window-system integration at all: no surface or swapchain
+// extension is asked for, so the same program runs on mainline Linux (the
+// oracle, track A) and on minikern (track D) with nothing but a render node.
+//
+// The Vulkan loader is opened at run time (dlopen "libvulkan.so.1") and every
+// entry point is fetched through vkGetInstanceProcAddr / vkGetDeviceProcAddr.
+// Nothing links against -lvulkan, so the harness builds on any host with only
+// the Khronos headers, for glibc and for musl alike.
+#ifndef RIO_TESTS_GPU_HARNESS_H
+#define RIO_TESTS_GPU_HARNESS_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+
+#include <vulkan/vulkan.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// GH_INSTANCE_FNS lists the instance-level entry points the ladder uses; each
+// becomes a member of struct gh_vk_fns, loaded by gh_vk_open.
+#define GH_INSTANCE_FNS(X)                                                     \
+	X(vkDestroyInstance)                                                   \
+	X(vkEnumeratePhysicalDevices)                                          \
+	X(vkGetPhysicalDeviceProperties)                                       \
+	X(vkGetPhysicalDeviceFeatures)                                         \
+	X(vkGetPhysicalDeviceQueueFamilyProperties)                            \
+	X(vkGetPhysicalDeviceMemoryProperties)                                 \
+	X(vkGetPhysicalDeviceFormatProperties)                                 \
+	X(vkCreateDevice)                                                      \
+	X(vkGetDeviceProcAddr)
+
+// GH_DEVICE_FNS lists the device-level entry points, loaded per device. A test
+// that needs another one adds it here, never loads it on its own.
+#define GH_DEVICE_FNS(X)                                                       \
+	X(vkDestroyDevice)                                                     \
+	X(vkGetDeviceQueue)                                                    \
+	X(vkDeviceWaitIdle)                                                    \
+	X(vkQueueSubmit)                                                       \
+	X(vkQueueWaitIdle)                                                     \
+	X(vkCreateBuffer)                                                      \
+	X(vkDestroyBuffer)                                                     \
+	X(vkGetBufferMemoryRequirements)                                       \
+	X(vkCreateImage)                                                       \
+	X(vkDestroyImage)                                                      \
+	X(vkGetImageMemoryRequirements)                                        \
+	X(vkAllocateMemory)                                                    \
+	X(vkFreeMemory)                                                        \
+	X(vkBindBufferMemory)                                                  \
+	X(vkBindImageMemory)                                                   \
+	X(vkMapMemory)                                                         \
+	X(vkUnmapMemory)                                                       \
+	X(vkFlushMappedMemoryRanges)                                           \
+	X(vkInvalidateMappedMemoryRanges)                                      \
+	X(vkCreateCommandPool)                                                 \
+	X(vkDestroyCommandPool)                                                \
+	X(vkAllocateCommandBuffers)                                            \
+	X(vkFreeCommandBuffers)                                                \
+	X(vkBeginCommandBuffer)                                                \
+	X(vkEndCommandBuffer)                                                  \
+	X(vkCreateFence)                                                       \
+	X(vkDestroyFence)                                                      \
+	X(vkWaitForFences)                                                     \
+	X(vkCmdFillBuffer)                                                     \
+	X(vkCmdCopyBuffer)                                                     \
+	X(vkCmdPipelineBarrier)
+
+#define GH_FN_MEMBER(name) PFN_##name name;
+
+// gh_vk_fns is the dispatch table: global, instance and device entry points.
+struct gh_vk_fns {
+	PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr;
+	PFN_vkCreateInstance vkCreateInstance;
+	PFN_vkEnumerateInstanceVersion vkEnumerateInstanceVersion;
+	GH_INSTANCE_FNS(GH_FN_MEMBER)
+	GH_DEVICE_FNS(GH_FN_MEMBER)
+};
+
+// gh_vk is one headless context: the loader, an instance, the chosen physical
+// device, a logical device with one queue, and that device's memory types.
+struct gh_vk {
+	void *loader;
+	struct gh_vk_fns fn;
+	VkInstance instance;
+	VkPhysicalDevice physical;
+	VkPhysicalDeviceProperties properties;
+	VkPhysicalDeviceMemoryProperties memory;
+	uint32_t queue_family;
+	VkQueueFlags queue_flags;
+	VkDevice device;
+	VkQueue queue;
+};
+
+// gh_vk_options says which device to take. A zero value takes the first device
+// whose queue family offers compute (graphics is reported, not required).
+struct gh_vk_options {
+	const char *application;   // VkApplicationInfo name; NULL = "rio-gpu-test"
+	const char *device_name;   // substring of deviceName to prefer; NULL = any
+	int need_graphics;         // 1: skip devices with no graphics queue
+};
+
+// gh_vk_options_from_env fills options from the environment: RIO_VK_DEVICE is
+// a deviceName substring (e.g. "PowerVR", "llvmpipe"). Unset leaves it NULL.
+void gh_vk_options_from_env(struct gh_vk_options *opts);
+
+// gh_vk_open loads the loader, creates an instance (API 1.1, no layers, no
+// extensions), picks a device by opts and creates a logical device with one
+// queue. On failure it returns the VkResult and leaves ctx closed; the reason
+// is written to err (when not NULL). VK_ERROR_INITIALIZATION_FAILED stands for
+// "no loader" and VK_ERROR_INCOMPATIBLE_DRIVER for "no matching device".
+VkResult gh_vk_open(struct gh_vk *ctx, const struct gh_vk_options *opts,
+		    FILE *err);
+
+// gh_vk_close destroys the device, the instance and unloads the loader. Safe
+// on a context gh_vk_open failed to open, and safe to call twice.
+void gh_vk_close(struct gh_vk *ctx);
+
+// gh_vk_result_name is VkResult's enumerator name ("VK_ERROR_DEVICE_LOST"),
+// or "VK_RESULT_<n>" for a value this harness does not know.
+const char *gh_vk_result_name(VkResult r);
+
+// gh_find_memory_type returns the index of the first memory type allowed by
+// type_bits (from VkMemoryRequirements) that has every flag in wanted, or -1.
+int gh_find_memory_type(const VkPhysicalDeviceMemoryProperties *mem,
+			uint32_t type_bits, VkMemoryPropertyFlags wanted);
+
+// gh_buffer is a buffer, its memory and (when host-visible) its mapping.
+struct gh_buffer {
+	VkBuffer buffer;
+	VkDeviceMemory memory;
+	VkDeviceSize size;
+	int coherent;  // 1 when the memory is HOST_COHERENT (no flush needed)
+	void *map;     // non-NULL when mapped
+};
+
+// gh_buffer_create makes a host-visible buffer of size bytes with usage, bound
+// and mapped. Coherent memory is preferred; non-coherent memory is used when it
+// is all there is, and gh_buffer_flush / gh_buffer_invalidate then matter.
+VkResult gh_buffer_create(struct gh_vk *ctx, VkDeviceSize size,
+			  VkBufferUsageFlags usage, struct gh_buffer *out);
+
+// gh_buffer_destroy unmaps and frees the buffer; safe on a zeroed gh_buffer.
+void gh_buffer_destroy(struct gh_vk *ctx, struct gh_buffer *b);
+
+// gh_buffer_flush makes host writes visible to the device (non-coherent
+// memory only; a no-op for coherent memory).
+VkResult gh_buffer_flush(struct gh_vk *ctx, const struct gh_buffer *b);
+
+// gh_buffer_invalidate makes device writes visible to the host (non-coherent
+// memory only; a no-op for coherent memory).
+VkResult gh_buffer_invalidate(struct gh_vk *ctx, const struct gh_buffer *b);
+
+// gh_record_fn records commands into cmd for gh_submit_once.
+typedef void (*gh_record_fn)(struct gh_vk *ctx, VkCommandBuffer cmd,
+			     void *user);
+
+// gh_submit_once records one primary command buffer with record, submits it
+// to the context's queue and waits up to timeout_ms for its fence. A timeout
+// returns VK_TIMEOUT: the GPU did not finish, which a test reports as a hang.
+// On VK_TIMEOUT the pool, command buffer and fence are deliberately leaked:
+// the device may still be reading them, and freeing them would be undefined.
+VkResult gh_submit_once(struct gh_vk *ctx, gh_record_fn record, void *user,
+			uint32_t timeout_ms);
+
+// ── Output and measurement (no Vulkan) ──────────────────────────────────
+
+// gh_ppm_write writes width x height RGBA8 pixels (row_bytes apart) as a binary
+// PPM (P6, alpha dropped). Returns 0, or -1 with errno set by stdio.
+int gh_ppm_write(FILE *out, uint32_t width, uint32_t height, size_t row_bytes,
+		 const uint8_t *rgba);
+
+// gh_ppm_save is gh_ppm_write to a file at path, created or replaced.
+int gh_ppm_save(const char *path, uint32_t width, uint32_t height,
+		size_t row_bytes, const uint8_t *rgba);
+
+// GH_FNV_OFFSET is the FNV-1a 64-bit offset basis: the seed of a new checksum.
+#define GH_FNV_OFFSET 0xcbf29ce484222325ULL
+
+// gh_fnv1a64 continues an FNV-1a 64-bit hash over len bytes from seed.
+uint64_t gh_fnv1a64(uint64_t seed, const void *data, size_t len);
+
+// gh_image_checksum hashes an image's pixels row by row, skipping the padding
+// between row_bytes and width * bytes_per_pixel, so two images with the same
+// pixels and different pitches agree. Width, height and bytes_per_pixel are
+// hashed first. With NULL pixels or row_bytes shorter than a row, only that
+// shape is hashed: the result then differs from any real image's checksum.
+uint64_t gh_image_checksum(uint32_t width, uint32_t height,
+			   uint32_t bytes_per_pixel, size_t row_bytes,
+			   const uint8_t *pixels);
+
+// gh_checksum_hex writes a checksum as 16 lowercase hex digits and a NUL.
+void gh_checksum_hex(uint64_t sum, char out[17]);
+
+// gh_now_ms is the monotonic clock in milliseconds (fractional).
+double gh_now_ms(void);
+
+// gh_elapsed_ms is the milliseconds from start (a gh_now_ms value) to now.
+double gh_elapsed_ms(double start);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
