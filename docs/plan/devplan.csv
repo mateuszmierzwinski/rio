@@ -120,7 +120,7 @@ B5.8,sub,B5,Library resolution check on minikern for every binary,ld-musl --list
 GATE-B,gate,B,musl C/C++ userland works on minikern,"Dynamic linking, dlopen and the C++ test pass on minikern; whole stack resolves; Go suite green",B2.9 B3.5 B3a.4 B5.8 B6.6,both,,todo,,,,
 K,track,,Kernel infrastructure from BeOS,,,,,,,,,
 K1,task,K,Named kernel objects,,,,,,,,,
-K1.1,sub,K1,"Object registry: IDs, 32-byte names, type, owner",Header and design note committed,B6.5,claude,S,todo,,,,
+K1.1,sub,K1,"Object registry: IDs, 32-byte names, type, owner",Header and design note committed,B6.5,claude,S,done,2026-12-18,2026-12-18,docs/kernel/objects.md,"2026-12-18: kernel/src/core/kobject.{h,c}: embedded 32-byte-named headers in an 8192-slot registry, ids generation<<13|slot (a stale id finds nothing), full table refuses and counts, names cut to 31 and made printable, typed iteration with early stop; kobject_test 7 cases, clean under ASan/UBSan; wiring into threads/processes is K1.2"
 K1.2,sub,K1,Name threads and processes (default: exec basename),Names visible in /proc and KDL; Go suite green,K1.1,claude,S,todo,,,,
 K1.3,sub,K1,prctl PR_SET_NAME / PR_GET_NAME,Test passes; Go suite green,K1.2,claude,S,todo,,,,
 K1.4,sub,K1,/proc/self/task/<tid>/comm read and write,Test passes (musl pthread_setname_np uses it),K1.2,claude,S,todo,,,,

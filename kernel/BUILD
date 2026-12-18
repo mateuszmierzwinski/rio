@@ -18,6 +18,24 @@ exports_files(["src/arch/riscv/link.ld"])
 # includes nothing from arch/ or board/ — which is why the host tests below
 # run on day one of the port rather than at the end of it.
 
+# Named kernel objects (plan K1, docs/kernel/objects.md): pure, host-tested.
+cc_library(
+    name = "kobject",
+    srcs = ["src/core/kobject.c"],
+    hdrs = ["src/core/kobject.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "kobject_test",
+    size = "small",
+    srcs = ["test/kobject_test.c"],
+    deps = [
+        ":kobject",
+        ":ktest",
+    ],
+)
+
 cc_library(
     name = "kfmt",
     srcs = ["src/lib/kfmt.c"],
