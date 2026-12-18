@@ -34,4 +34,5 @@ cc_library(
     ("t4_compute", ["//tests/gpu/shaders:double_comp"]),
     ("t5_triangle", ["//tests/gpu/shaders:triangle_vert", "//tests/gpu/shaders:triangle_frag"]),
     ("t6_texture", ["//tests/gpu/shaders:quad_vert", "//tests/gpu/shaders:textured_frag"]),
+    ("t7_blur", ["//tests/gpu/shaders:blur_comp"]),
 ]]

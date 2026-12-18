@@ -5,6 +5,14 @@
 
 #include "ladder.h"
 
+// reported_ms is a time a test set with gh_ladder_set_ms; < 0 = none.
+static double reported_ms = -1.0;
+
+void gh_ladder_set_ms(double ms)
+{
+	reported_ms = ms;
+}
+
 // skipped writes the result of a test that had nothing to run on.
 static int skipped(const char *test)
 {
@@ -35,7 +43,7 @@ int gh_ladder_main(const char *test, gh_test_body body)
 	r.device = ctx.properties.deviceName;
 	start = gh_now_ms();
 	r.pass = body(&ctx, &r.checksum, &r.detail);
-	r.ms = gh_elapsed_ms(start);
+	r.ms = reported_ms >= 0.0 ? reported_ms : gh_elapsed_ms(start);
 	gh_result_write(stdout, &r);
 	gh_vk_close(&ctx);
 	return r.pass ? 0 : 1;

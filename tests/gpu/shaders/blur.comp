@@ -1,0 +1,39 @@
+#version 450
+// T7 (plan A7.9): one pass of a separable Gaussian blur over RGBA8 pixels
+// packed one per uint. Integer arithmetic only -- a 9-tap binomial kernel
+// (1 8 28 56 70 56 28 8 1)/256 with rounding -- so every correct GPU gives
+// the same bits and the test can compare with a CPU reference exactly.
+// Edges clamp. Run twice: horizontal (vertical = 0), then vertical.
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer Src { uint px[]; } src;
+layout(std430, set = 0, binding = 1) writeonly buffer Dst { uint px[]; } dst;
+
+layout(push_constant) uniform Pass {
+	uint width;
+	uint height;
+	uint vertical;
+} pass;
+
+const uint taps[9] = uint[](1u, 8u, 28u, 56u, 70u, 56u, 28u, 8u, 1u);
+
+uvec4 unpack(uint v)
+{
+	return uvec4(v & 255u, (v >> 8) & 255u, (v >> 16) & 255u, v >> 24);
+}
+
+void main()
+{
+	uvec2 g = gl_GlobalInvocationID.xy;
+	if (g.x >= pass.width || g.y >= pass.height)
+		return;
+	ivec2 last = ivec2(int(pass.width) - 1, int(pass.height) - 1);
+	uvec4 acc = uvec4(0u);
+	for (int k = -4; k <= 4; k++) {
+		ivec2 q = ivec2(g) + (pass.vertical != 0u ? ivec2(0, k) : ivec2(k, 0));
+		q = clamp(q, ivec2(0), last);
+		acc += unpack(src.px[uint(q.y) * pass.width + uint(q.x)]) * taps[k + 4];
+	}
+	acc = (acc + 128u) >> 8u;
+	dst.px[g.y * pass.width + g.x] = acc.x | (acc.y << 8) | (acc.z << 16) | (acc.w << 24);
+}

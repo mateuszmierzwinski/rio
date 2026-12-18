@@ -13,6 +13,28 @@ Small headless Vulkan programs that each prove one more thing about the GPU, run
 | T6 | Textured quad with blending | A7.8, D2.6 |
 | T7 | Separable Gaussian blur compute at 1920x1080, time in ms | A7.9, D2.7 |
 
+## Running the ladder (plan A7.10)
+
+```sh
+bazel run //tests/gpu:run_ladder -- -o "$PWD/ladder.json"      # host
+tests/gpu/run_ladder.sh -d <dir with t1_instance..t7_blur> -o ladder.json   # board
+RIO_VK_DEVICE=llvmpipe bazel run //tests/gpu:run_ladder         # pick a device
+```
+
+Each test writes one JSON line (`test`, `pass`, `skipped`, `checksum`, `ms`, `device`, `detail`).
+`run_ladder.sh` collects the lines into `{"pass", "passed", "failed", "skipped", "tests": [...]}`.
+
+- A test that dies without a line is recorded as failed, with its exit status (a SIGSEGV shows as 139).
+- The runner's exit status is 0 when every test passed, 1 when one failed, and 77 when none ran
+  (no device).
+- It is POSIX `sh` only, so the same script runs on the Linux oracle and on minikern.
+
+**Laptop baseline (2026-12-18)**, on Intel UHD 620 and lavapipe:
+- 7 of 7 pass on both, and the whole ladder is clean under `VK_LAYER_KHRONOS_validation`.
+- T2, T3, T4 and T7 give the same checksum on both drivers. T7's integer blur is bit-exact against a
+  CPU reference.
+- T5 and T6 are stable per driver, and their checksums differ between drivers, as rasterisers do.
+
 ## Shaders (`shaders/`, plan A7.2)
 
 Shaders are written in GLSL (`*.comp`, `*.vert`, `*.frag`). `spirv_header` in `shaders/spirv.bzl`

@@ -16,6 +16,10 @@ typedef int (*gh_test_body)(struct gh_vk *ctx, uint64_t *checksum, const char **
 // body, writes the result and returns the process exit status.
 int gh_ladder_main(const char *test, gh_test_body body);
 
+// gh_ladder_set_ms replaces the reported time (by default the whole body's)
+// with ms: T7 reports its blur, not its setup and checking.
+void gh_ladder_set_ms(double ms);
+
 // GH_SUBMIT_TIMEOUT_MS bounds one GPU submission; beyond it the test reports a
 // hang (VK_TIMEOUT) rather than waiting for ever.
 #define GH_SUBMIT_TIMEOUT_MS 10000u

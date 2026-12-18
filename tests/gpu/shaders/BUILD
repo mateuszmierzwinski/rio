@@ -42,3 +42,9 @@ spirv_header(
     src = "textured.frag",
     stage = "frag",
 )
+
+spirv_header(
+    name = "blur_comp",
+    src = "blur.comp",
+    stage = "comp",
+)
