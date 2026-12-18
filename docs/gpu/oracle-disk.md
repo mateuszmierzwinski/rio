@@ -1,0 +1,62 @@
+# The Linux oracle's disk: repartitioning the board's NVMe (plan A1.3)
+
+**Approved by Matt 2026-12-18:** a new NVMe partition for Linux, split ROOT 64 GiB / Linux about 54 GiB.
+
+The board boots minikern from the NVMe:
+- `p1` FAT `BOOT` 512 MiB, holding `minikern.bin`, which U-Boot's saved `bootcmd` loads;
+- `p2` XFS `ROOT` 118.7 GiB, of which 225 MB is used (UUID `a1b5eeac-ec54-4d2d-9f64-5585da4f3ebf`).
+
+`p2` fills the rest of the drive, and **XFS cannot shrink**. So `p2` is backed up, recreated at 64 GiB and
+restored, and `p3` takes the rest. minikern finds its root by the filesystem **label** `ROOT`
+(`kernel/docs/BOOTING.md`), so a new `p2` labelled `ROOT` boots as before. `p1` is not touched.
+
+## The tools
+
+| Tool | What |
+|---|---|
+| `tools/linux/build_linux.sh` | the oracle kernel, with NVMe/PCIe, network, XFS and ext4 built in |
+| `tools/linux/build_initramfs.sh` | a RAM-only Alpine userland: DHCP, then `apk add` of the disk tools, then sshd with this laptop's key and its own pinned host key (`.cache/linux-oracle/known_hosts`) |
+| `tools/linux/boot_linux.py` | power cycle, U-Boot `wget` of `Image` + `.dtb` + initramfs, `booti`; waits for `rio-oracle: ready` |
+
+A plain power cycle afterwards boots minikern again: U-Boot's saved `bootcmd` is never changed.
+
+## The procedure, each step checked before the next
+
+1. **Safety copy from minikern.** SFTP of `/bin /sbin /etc /root /var /boot` and an `ls -lRa` manifest,
+   into `prebuilt/backups/2026-12-18-nvme-root-from-minikern/`. This is belt and braces: scp follows
+   links and cannot keep owners.
+2. **Boot the RAM-only oracle** (`boot_linux.py`). Check that `lsblk` shows `nvme0n1p1` vfat `BOOT`
+   512 MiB and `nvme0n1p2` xfs `ROOT` with the UUID above. **Stop if anything differs.**
+3. **The authoritative backup, from Linux.**
+   - Record the old layout: `sfdisk -d /dev/nvme0n1` and `xfs_info`.
+   - Mount `p2` **read-only** and take a sha256 manifest of every regular file.
+   - Stream `tar --xattrs --acls --numeric-owner` of `/` and of `/boot` (FAT, read-only) to the laptop.
+   - **On the laptop:** unpack the tar into a scratch directory and check every file against the
+     manifest. Also compare the tar listing's count of files, directories and links with the board's.
+     **Stop unless they all match.**
+4. **Repartition.**
+   - `p1`: identical start, size, type and GUID (it is re-written from the dump, never recreated).
+   - `p2`: same start, 64 GiB, type Linux filesystem, name `ROOT`.
+   - `p3`: the rest, name `LINUX`.
+   - Re-read the table and check it with `sfdisk -d`.
+5. **Recreate ROOT.** `mkfs.xfs -L ROOT` with the **same feature set as the old filesystem**, taken from
+   its `xfs_info`:
+   - no feature the old one lacked;
+   - in particular no parent pointers (`-n parent=0`), the feature minikern's own XFS test turns off
+     (`kernel/test/xfs_write_test.sh`).
+   Compare the new `xfs_info` feature flags with the old.
+6. **Restore** the tar into the new `p2` and re-run the manifest on the board: every sha256 must match,
+   and the counts of directories and links too.
+7. **Make `p3`:** `mkfs.ext4 -L LINUX` (the Debian rootfs goes there next, plan A1.3 proper).
+8. **Back to minikern:** `sync`, unmount, plain power cycle. **The Go regression gate (`./gen_goregress.sh`)
+   must pass.** The NVMe repartition is done only when it does.
+
+**Rollback** at any point after step 4: boot the RAM oracle again, write back the old `sfdisk` dump
+(`p2` full size), `mkfs.xfs` with the old features, and restore the same tar. The verified tar from step
+3 is the safety net, and the reason step 3 must pass before step 4.
+
+## Record
+
+The run is logged in `docs/gpu/BRINGUP_LOG.md` (anchor `2026-12-18-a1-3-nvme`). The old and new
+`sfdisk` dumps, `xfs_info` outputs and manifests are kept in `prebuilt/backups/` (local only) and
+summarised there.

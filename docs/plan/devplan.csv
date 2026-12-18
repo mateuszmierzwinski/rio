@@ -40,7 +40,7 @@ A6.4,sub,A6,Check how Mesa's pvr winsys selects the device; patch for JH7110 if 
 A6.5,sub,A6,vulkaninfo lists the GPU,Output saved to refs/linux-oracle/vulkaninfo.txt,A6.4 A4.3,claude,S,todo,,,,
 A7,task,A,GPU test ladder (tests/gpu),,,,,,,,,
 A7.1,sub,A7,"Test harness: C helpers for headless instance/device, PPM writer, checksum, ms timing",Builds for both glibc Linux and musl; no WSI,,claude,M,done,2026-12-18,2026-12-18,tests/gpu/README.md,"2026-12-18: tests/gpu/harness builds -Werror for x86-64 glibc (Bazel) and riscv64 musl (B1 toolchain); vk_selftest fills/reads back on Intel UHD 620 and lavapipe, clean under ASan/UBSan; the static musl unit test passes on minikern; no surface/swapchain extension anywhere"
-A7.2,sub,A7,"Shader pipeline: GLSL to SPIR-V with glslang on the host, embedded as C arrays",Build step regenerates headers from .glsl sources,A7.1,claude,S,todo,,,,
+A7.2,sub,A7,"Shader pipeline: GLSL to SPIR-V with glslang on the host, embedded as C arrays",Build step regenerates headers from .glsl sources,A7.1,claude,S,done,2026-12-18,2026-12-18,tests/gpu/shaders/spirv.bzl,"2026-12-18: spirv_header genrule: glslc (shaderc v2026.1 / glslang, on both build hosts) -> SPIR-V 1.3 for Vulkan 1.1 -> od+awk -> uint32_t header; double.comp (T4) builds, spirv_test checks magic/size/version"
 A7.3,sub,A7,T1: create and destroy instance and device,Runs clean on Linux,A7.1,claude,S,todo,,,,
 A7.4,sub,A7,"T2: allocate, map, write and read back a buffer",Readback matches,A7.3,claude,S,todo,,,,
 A7.5,sub,A7,T3: transfer with vkCmdFillBuffer and vkCmdCopyBuffer,Readback matches,A7.4,claude,S,todo,,,,

@@ -13,6 +13,21 @@ Small headless Vulkan programs that each prove one more thing about the GPU, run
 | T6 | Textured quad with blending | A7.8, D2.6 |
 | T7 | Separable Gaussian blur compute at 1920x1080, time in ms | A7.9, D2.7 |
 
+## Shaders (`shaders/`, plan A7.2)
+
+Shaders are written in GLSL (`*.comp`, `*.vert`, `*.frag`). `spirv_header` in `shaders/spirv.bzl`
+compiles one with the host's `glslc` (shaderc v2026.1, built on glslang) for Vulkan 1.1, and writes its
+SPIR-V words into a header as `static const uint32_t <name>_spv[]` plus `<name>_spv_size` in bytes.
+The conversion uses `od` and `awk`, no Python. Because it is a build step, a changed `.glsl`
+regenerates its header and nothing generated is committed.
+
+`spirv_test` checks every embedded module:
+- the magic number;
+- a whole number of words;
+- a SPIR-V version a Vulkan 1.1 target accepts (≤ 1.3).
+
+The first shader is T4's `double.comp`.
+
 ## The harness (`harness/`, plan A7.1)
 
 `harness/harness.h` is the whole interface.

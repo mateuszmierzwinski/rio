@@ -1,0 +1,20 @@
+#version 450
+// T4 (plan A7.6): every element of a storage buffer doubled in place.
+// One invocation per uint; the push constant bounds the last workgroup.
+layout(local_size_x = 64) in;
+
+layout(std430, set = 0, binding = 0) buffer Data {
+	uint values[];
+} data;
+
+layout(push_constant) uniform Count {
+	uint n;
+} count;
+
+void main()
+{
+	uint i = gl_GlobalInvocationID.x;
+	if (i < count.n) {
+		data.values[i] = data.values[i] * 2u;
+	}
+}

@@ -1,0 +1,20 @@
+load("@rules_cc//cc:defs.bzl", "cc_test")
+load(":spirv.bzl", "spirv_header")
+
+# The ladder's shaders (plan A7.2): GLSL here, SPIR-V embedded as headers.
+exports_files(["embed.awk"])
+
+spirv_header(
+    name = "double_comp",
+    src = "double.comp",
+    stage = "comp",
+)
+
+cc_test(
+    name = "spirv_test",
+    size = "small",
+    srcs = [
+        "spirv_test.c",
+        ":double_comp",
+    ],
+)
