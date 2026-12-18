@@ -74,6 +74,24 @@ rules. In short:
 - **Stop and ask** when a licence is unclear, a clock/reset/power value cannot be taken from Linux or
   StarFive's tree, anything would need voltage changes, or firmware will not boot on Linux after the A5 checks.
 
+### Go regression gate (plan B6)
+
+`./gen_goregress.sh` power-cycles the board, waits for QuokkaOS, and checks everything in
+`docs/gpu/go-regression.md`: services, ports, every Go program's health path, and a scripted NanoG edit.
+It writes a JSON result and exits 0 only when every check passed (`tools/goregress/README.md`).
+
+- **When:** after every kernel or userland change, once it is deployed to the board (`/boot/minikern.bin`,
+  or binaries in the root), and before the commit that carries it. This applies to tracks B, K and C, not
+  only at the end.
+- **A failure blocks the change.** Restore the previous image or binary (the board keeps
+  `minikern.bin.prev-*`), find out why, fix it, and run the gate again.
+- **If a musl need conflicts with Go runtime behaviour, keep both working.** Never trade one for the
+  other.
+- **The baseline changes only with Matt's OK:** `DefaultBaseline()` in
+  `tools/goregress/internal/core/regress/baseline.go` and `docs/gpu/go-regression.md` change together.
+- Without `-boot` (`bazel run //tools/goregress/cmd/goregress`), it checks the running system only. That
+  is useful while iterating, but it is not the gate.
+
 ### Operator SMS notifications
 
 A local daemon forwards anything written to the FIFO `/tmp/sms_notify` to the operator's phone

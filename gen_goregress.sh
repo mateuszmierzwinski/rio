@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# gen_goregress.sh [goregress flags...] — the Go regression gate (plan B6.6).
+#
+# Builds tools/goregress, power-cycles the board through the bridge, waits for
+# it, and runs every check of docs/gpu/go-regression.md. The JSON result is kept
+# in .cache/goregress/<UTC timestamp>.json (gitignored); copy one into
+# docs/gpu/evidence/ when it is a plan row's evidence.
+#
+# Required before every commit that changes what runs on the board: anything
+# under kernel/ or userland/ that has been deployed to it (CLAUDE.md, "Go
+# regression gate"). Exit status is goregress's: 0 pass, 1 a check failed,
+# 2 the board did not answer.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT"
+bazel build //tools/goregress/cmd/goregress > /dev/null 2>&1 || { echo "gen_goregress: build failed" >&2; exit 2; }
+BIN="$ROOT/$(bazel cquery --output=files //tools/goregress/cmd/goregress 2> /dev/null | head -1)"
+mkdir -p .cache/goregress
+OUT=".cache/goregress/$(date -u +%Y%m%dT%H%M%SZ).json"
+set +e
+"$BIN" -boot -json "$OUT" "$@"
+rc=$?
+set -e
+echo "gen_goregress: result in $OUT (exit $rc)"
+exit "$rc"

@@ -10,6 +10,7 @@ use (
 	./lib/go/sealed
 	./lib/go/termkit
 	./tools/boardfs
+	./tools/goregress
 	./tools/netfs
 	./tools/planview
 	./tools/qmc

@@ -4,8 +4,8 @@ go 1.26.0
 
 require (
 	github.com/gin-gonic/gin v1.10.0
+	golang.org/x/crypto v0.62.0
 	mattmierzwinski.com/rio/lib/go/sealed v0.0.0
-	golang.org/x/crypto v0.56.0
 )
 
 require (
@@ -29,9 +29,13 @@ require (
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
 	github.com/ugorji/go/codec v1.2.12 // indirect
 	golang.org/x/arch v0.8.0 // indirect
-	golang.org/x/net v0.57.0 // indirect
-	golang.org/x/sys v0.47.0 // indirect
-	golang.org/x/text v0.41.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	google.golang.org/protobuf v1.34.1 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
+
+// A workspace library: resolved from the sibling directory, never fetched
+// (ORG.md §2/§6; without it the native tools ask the network for v0.0.0).
+replace mattmierzwinski.com/rio/lib/go/sealed => ../../../lib/go/sealed
