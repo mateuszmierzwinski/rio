@@ -30,3 +30,15 @@ spirv_header(
     src = "triangle.frag",
     stage = "frag",
 )
+
+spirv_header(
+    name = "quad_vert",
+    src = "quad.vert",
+    stage = "vert",
+)
+
+spirv_header(
+    name = "textured_frag",
+    src = "textured.frag",
+    stage = "frag",
+)

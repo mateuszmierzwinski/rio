@@ -293,6 +293,26 @@ void gh_graphics_destroy(struct gh_vk *ctx, struct gh_graphics *g);
 void gh_record_readback(struct gh_vk *ctx, VkCommandBuffer cmd, const struct gh_image *img,
 			const struct gh_buffer *buf);
 
+// gh_texture is a sampled image with a nearest-filtered, edge-clamped sampler
+// and the descriptor set (set 0, binding 0, combined image sampler, fragment
+// stage) a gh_graphics pipeline samples it through.
+struct gh_texture {
+	struct gh_image image;
+	VkSampler sampler;
+	VkDescriptorSetLayout set_layout;
+	VkDescriptorPool pool;
+	VkDescriptorSet set;
+};
+
+// gh_texture_create uploads width x height RGBA8 pixels (tightly packed)
+// through a staging buffer, leaves the image SHADER_READ_ONLY, and makes the
+// sampler and the descriptor set.
+VkResult gh_texture_create(struct gh_vk *ctx, uint32_t width, uint32_t height, const uint8_t *rgba,
+			   struct gh_texture *out);
+
+// gh_texture_destroy frees the texture; safe on a zeroed one.
+void gh_texture_destroy(struct gh_vk *ctx, struct gh_texture *t);
+
 // ── Output and measurement (no Vulkan) ──────────────────────────────────
 
 // gh_ppm_write writes width x height RGBA8 pixels (row_bytes apart) as a binary
