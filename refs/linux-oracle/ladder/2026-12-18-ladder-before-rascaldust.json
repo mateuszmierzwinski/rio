@@ -1,0 +1,9 @@
+{"pass": false, "passed": 2, "failed": 5, "skipped": 0, "tests": [
+  {"test":"T1","pass":true,"skipped":false,"checksum":"0000000036054182","ms":997.705,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""},
+  {"test":"T2","pass":true,"skipped":false,"checksum":"83bdc73b0ede5e32","ms":153.879,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""},
+  {"test":"T3","pass":false,"skipped":false,"checksum":"5d43b4cd0fce2325","ms":406.185,"device":"PowerVR B-Series BXE-4-32 MC1","detail":"destination differs from fill + copy"},
+  {"test":"T4","pass":false,"skipped":false,"checksum":"06ed71b24cb6c554","ms":892.845,"device":"PowerVR B-Series BXE-4-32 MC1","detail":"an element is not doubled"},
+  {"test":"T5","pass":false,"skipped":false,"checksum":"7ca18e466af30321","ms":2177.844,"device":"PowerVR B-Series BXE-4-32 MC1","detail":"corner pixel is not the clear colour"},
+  {"test":"T6","pass":false,"skipped":false,"checksum":"7ca18e466af30321","ms":2340.685,"device":"PowerVR B-Series BXE-4-32 MC1","detail":"outside the quad is not the clear colour"},
+  {"test":"T7","pass":false,"skipped":false,"checksum":"97d30483e5dd6325","ms":415.159,"device":"PowerVR B-Series BXE-4-32 MC1","detail":"output differs from the CPU reference"}
+]}

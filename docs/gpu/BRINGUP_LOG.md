@@ -317,3 +317,35 @@ Entry template:
     MC1 core.
 - **Evidence:** `refs/linux-oracle/vulkaninfo.txt`, `refs/linux-oracle/2026-12-18-a6-2-userland.txt`.
 - **Next:** A7.11, the test ladder T1–T7 on Linux, for the golden results minikern must later match.
+
+## 2026-12-18 A7.11 — the ladder passes on the BXE-4-32 under Linux   {#2026-12-18-a7-11}
+
+- **Goal:** T1–T7 on the real GPU under the Linux oracle; the golden results minikern must later match.
+- **Setup:**
+  - The disk oracle with 7.3.9 and `0001–0008`, the GPU dtb, Mesa 26.3.2.
+  - `tools/linux/run_ladder_oracle.sh` builds `tests/gpu` natively on the board. The SPIR-V headers come
+    from Bazel on the laptop; the flags are those of the BUILD files.
+- **First run (0001–0007):** T1 and T2 passed, and T2's checksum matched the laptop's. **T3–T7 failed**: wrong
+  data, and the firmware reported each compute job as `Reset reason=1 (Guilty lockup)`, `Data Master=4
+  (Compute)`. Everything that needs the shader units failed; only CPU-visible memory worked. This was gap 6
+  of `jh7110-gpu-hw.md`: this BVNC's Rascal/Dust must be powered through `RGX_CR_POWER_EVENT` before they
+  leave reset.
+- **Did:** carried Icenowy Zheng's `f781bde6ec60` verbatim as `0008`. It is GPU-internal and BVNC-gated,
+  with a bounded wait; the PMIC is untouched. The `Image` is unchanged (`7037658c…`), because only
+  `powervr.ko` changes. Nothing else changed, to keep one unknown at a time.
+- **Saw:** **7 of 7 pass**, with no reset in dmesg.
+
+  | Test | Checksum | ms | Against the laptop (Intel UHD 620, lavapipe) |
+  |---|---|---|---|
+  | T1 | `0000000036054182` | 975 | the device id |
+  | T2 | `83bdc73b0ede5e32` | 154 | identical on both |
+  | T3 | `8ce019fcad97fb25` | 52 | identical on both |
+  | T4 | `5f9454df3b19197f` | 599 | identical on both |
+  | T5 | `8071cffc0b3face9` | 332 | equals lavapipe's |
+  | T6 | `f54dcb2a82de0321` | 335 | equals Intel's |
+  | T7 | `32ff0065ebf2dbd6` | 410 | identical on both, bit-exact with the CPU reference |
+
+- **Evidence:** `refs/linux-oracle/ladder/2026-12-18-ladder-rascaldust.json` (golden), and
+  `…/2026-12-18-ladder-before-rascaldust.json` (the failing run).
+- **Next:** the A8 traces (strace, ioctls, register writes); among them, what the `GUESS_*` power-event
+  fields actually do (A8.4). minikern's driver will replay the measured sequence.

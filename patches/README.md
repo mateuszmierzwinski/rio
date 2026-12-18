@@ -24,6 +24,8 @@ rule 2).
 | 0006 riscv: errata: sifive: support auipc/load pair in patched alternatives | Bo Gan, RFC v2 2/3 (`728d2f2deacd`, verbatim; applies with offsets) | The SiFive errata patcher relocates such pairs | A5 (gap 9) |
 | 0007 riscv: errata: sifive: Add an "errata" to simulate Svpbmt on cores without | Bo Gan, RFC v2 3/3 (`2ac14e43fd95`), **rebased onto 7.3.9** as its `[RIO: …]` line says: the entry follows 7.3.9's `mal-9092`, `ERRATA_SIFIVE_XPBMTUC` is 3 | `CONFIG_ERRATA_SIFIVE_XPBMTUC`: on `starfive,jh7110`, PTE bit 32 selects the uncached DRAM alias (PA + 0x4_0000_0000), so `pgprot_writecombine`/`pgprot_noncached` really are uncached. Not merged upstream (RFC); domibel's working kernel carries it | A5 (gap 9) |
 
+| 0008 drm/imagination: power up rascal+dust via RGX_CR_POWER_EVENT on BXE-4-32 | Icenowy Zheng, co-developed by Dominique Belhachemi (`f781bde6ec60`, verbatim) | Before Rascal and Dust leave soft reset, for BVNC 36.50.54.182 only: one GPU-internal power-event request, a bounded wait for POWER_COMPLETE, clear. Without it every transfer, compute and fragment job hung ("Guilty lockup", DM Compute) and T3–T7 failed (`refs/linux-oracle/ladder/2026-12-18-ladder-before-rascaldust.json`). Some fields are `GUESS_*`; the register trace (A8.4) records what it actually does | A7 (gap 6) |
+
 0004–0007 are under `arch/riscv` (GPL-2.0). Like the rest, they build the oracle only: minikern does its own
 uncached mapping of the same alias (K2), from the TRM and our own reading, not from this code.
 
