@@ -110,10 +110,10 @@ B4.2,sub,B4,Minimal /sys for DRM device enumeration (paths from A8.2),Paths libd
 B4.3,sub,B4,libdrm enumerates the GPU node on minikern,drmGetDevices2 returns the pvr device,B4.2 B5.2,claude,S,todo,,,,Run Mesa with MESA_SHADER_CACHE_DISABLE=true during bring-up
 B5,task,B,Userland stack built against musl,,,,,,,,,
 B5.1,sub,B5,"Cross-build zlib, expat, zstd",Static and shared libs built,B1.2,claude,S,done,2026-12-18,2026-12-18,tools/toolchain/build_userland_musl.sh,"2026-12-18: zlib 1.4, expat 2.11.0, zstd 1.6.0 cross-built with the B1 musl toolchain into .cache/b5/staging (/usr layout, pkg-config prefix=/usr for PKG_CONFIG_SYSROOT_DIR); each static .a and shared .so checked to be a RISC-V shared object; sources sha256-pinned, release signatures (Mark Adler, Sebastian Pipping, Zstandard key) checked when pinned"
-B5.2,sub,B5,Cross-build libdrm,Built and installed in staging,B5.1,claude,S,todo,,,,
-B5.3,sub,B5,Cross-build Vulkan-Loader,Built and installed in staging,B5.1,claude,S,todo,,,,
+B5.2,sub,B5,Cross-build libdrm,Built and installed in staging,B5.1,claude,S,done,2026-12-18,2026-12-18,tools/toolchain/build_userland_musl.sh,"2026-12-18: libdrm 2.4.134 (core only) meson cross-built into .cache/b5/staging; libdrm.so.2.134.0 needs only musl libc.so, no RPATH, no host path in its .pc"
+B5.3,sub,B5,Cross-build Vulkan-Loader,Built and installed in staging,B5.1,claude,S,done,2026-12-18,2026-12-18,tools/toolchain/build_userland_musl.sh,2026-12-18: Vulkan-Headers + Vulkan-Loader v1.4.341 cmake cross-built (toolchain file searches the staging tree only); libvulkan.so.1.4.341 needs only musl libc.so; no riscv64 asm in the loader (as on the oracle)
 B5.4,sub,B5,"Cross-build Mesa at the A6.1 commit, Imagination Vulkan only","Meson cross file names the C and C++ compilers; minimum C++ standard checked; host has python+mako, meson, ninja, glslang",B5.2 B5.3 A6.1,claude,M,todo,,,,
-B5.5,sub,B5,Cross-build Vulkan-Tools (vulkaninfo),Built,B5.3,claude,S,todo,,,,
+B5.5,sub,B5,Cross-build Vulkan-Tools (vulkaninfo),Built,B5.3,claude,S,done,2026-12-18,2026-12-18,tools/toolchain/build_userland_musl.sh,"2026-12-18: vulkaninfo v1.4.341 cross-built: RISC-V, interpreter /lib/ld-musl-riscv64.so.1, NEEDED libstdc++.so.6 libgcc_s.so.1 libc.so (the first two are B3a.1's)"
 B5.6,sub,B5,Build tests/gpu and tests/cxx against musl,Built,A7.10 B5.3 B3a.2,claude,S,todo,,,,
 B5.7,sub,B5,Package the stack into the rootfs (ports tree or image overlay),Image contains everything,B5.4 B5.5 B5.6 B3a.1,claude,M,todo,,,,
 B5.8,sub,B5,Library resolution check on minikern for every binary,ld-musl --list resolves all libraries,B5.7 B3.4,claude,S,todo,,,,

@@ -9,7 +9,12 @@
 # packages it into the image. Each stage is recorded in staging/.stages and
 # skipped when its version is already there.
 #
-# B5.1: zlib, expat and zstd, static and shared. Sources are pinned by sha256
+# B5.1: zlib, expat and zstd, static and shared. B5.2/B5.3/B5.5: libdrm,
+# Vulkan-Headers + Vulkan-Loader and Vulkan-Tools' vulkaninfo, the same
+# pinned sources as the Linux oracle (tools/linux/build_oracle_userland.sh),
+# through a meson cross file and a CMake toolchain file generated here
+# (.cache/b5/cross/) that search the staging tree only: nothing from the
+# build host can reach a target binary. Sources are pinned by sha256
 # and their release signatures were checked when the pins were taken:
 #   zlib 1.4      — Mark Adler          5ED4 6A67 21D3 6558 7791 E2AA 783F CD8E 58BC AFBA
 #   expat 2.11.0  — Sebastian Pipping   3176 EF7D B236 7F1F CA4F 306B 1F9B 0E90 9AF3 7285
@@ -34,6 +39,10 @@ pins() {
 zlib-1.4.tar.xz 4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c https://zlib.net/zlib-1.4.tar.xz
 expat-2.11.0.tar.xz 61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa https://github.com/libexpat/libexpat/releases/download/R_2_11_0/expat-2.11.0.tar.xz
 zstd-1.6.0.tar.gz 2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8 https://github.com/meta/zstd/releases/download/v1.6.0/zstd-1.6.0.tar.gz
+libdrm-2.4.134.tar.xz ac5e74d157830eb8bee44c6a6bf3ad49774ef0dd2a72bdad74a8f20308b52a95 https://dri.freedesktop.org/libdrm/libdrm-2.4.134.tar.xz
+Vulkan-Headers-1.4.341.tar.gz 8876aad926b2e72bdefddc34885472d5332e2d20aa3ed57313466f0bc982cf3f https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.341.tar.gz
+Vulkan-Loader-1.4.341.tar.gz 9a8c6f1aace4a03641429a09bc823073f2375abf2d62ac5a4d38c46e732b2d85 https://github.com/KhronosGroup/Vulkan-Loader/archive/refs/tags/v1.4.341.tar.gz
+Vulkan-Tools-1.4.341.tar.gz a7d94a95e8c4b4331ab291638b16d1ce622cee9a1e65389790af3d3fbe2f98b7 https://github.com/KhronosGroup/Vulkan-Tools/archive/refs/tags/v1.4.341.tar.gz
 PINS
 }
 
@@ -83,23 +92,106 @@ build_zstd() {
 		PREFIX=/usr DESTDIR="$staging" >/dev/null
 }
 
+# write_cross_files writes the meson cross file and the CMake toolchain file
+# for $host, both rooted in the staging tree.
+write_cross_files() {
+	mkdir -p "$base/cross"
+	cat > "$base/cross/meson-riscv64-musl.ini" <<CROSS
+[binaries]
+c = '$tc/bin/$host-gcc'
+cpp = '$tc/bin/$host-g++'
+ar = '$tc/bin/$host-ar'
+strip = '$tc/bin/$host-strip'
+pkg-config = 'pkg-config'
+
+[properties]
+sys_root = '$staging'
+pkg_config_libdir = '$staging/usr/lib/pkgconfig:$staging/usr/share/pkgconfig'
+
+[host_machine]
+system = 'linux'
+cpu_family = 'riscv64'
+cpu = 'riscv64'
+endian = 'little'
+CROSS
+	cat > "$base/cross/riscv64-musl.cmake" <<CROSS
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR riscv64)
+set(CMAKE_C_COMPILER $tc/bin/$host-gcc)
+set(CMAKE_CXX_COMPILER $tc/bin/$host-g++)
+set(CMAKE_FIND_ROOT_PATH $staging)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+CROSS
+}
+
+# meson_cross configures, builds and installs the meson project in the
+# current directory against the staging tree.
+meson_cross() {
+	PKG_CONFIG_SYSROOT_DIR="$staging" meson setup build --cross-file "$base/cross/meson-riscv64-musl.ini" \
+		--prefix=/usr --libdir=lib --buildtype=release "$@" >/dev/null
+	ninja -C build -j "$jobs" >/dev/null
+	DESTDIR="$staging" ninja -C build install >/dev/null
+}
+
+# cmake_cross configures, builds and installs the CMake project in the
+# current directory against the staging tree.
+cmake_cross() {
+	cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE="$base/cross/riscv64-musl.cmake" \
+		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib "$@" >/dev/null
+	ninja -C build -j "$jobs" >/dev/null
+	DESTDIR="$staging" ninja -C build install >/dev/null
+}
+
+build_libdrm() {
+	unpack libdrm-2.4.134.tar.xz libdrm
+	meson_cross -Dintel=disabled -Dradeon=disabled -Damdgpu=disabled -Dnouveau=disabled \
+		-Dvmwgfx=disabled -Domap=disabled -Dexynos=disabled -Dfreedreno=disabled \
+		-Dtegra=disabled -Dvc4=disabled -Detnaviv=disabled \
+		-Dcairo-tests=disabled -Dman-pages=disabled -Dvalgrind=disabled -Dtests=false
+}
+
+build_vulkan() {
+	unpack Vulkan-Headers-1.4.341.tar.gz vk-headers
+	cmake_cross
+	unpack Vulkan-Loader-1.4.341.tar.gz vk-loader
+	cmake_cross -DVULKAN_HEADERS_INSTALL_DIR="$staging/usr" -DBUILD_TESTS=OFF \
+		-DBUILD_WSI_XCB_SUPPORT=OFF -DBUILD_WSI_XLIB_SUPPORT=OFF -DBUILD_WSI_WAYLAND_SUPPORT=OFF
+}
+
+build_vulkantools() {
+	unpack Vulkan-Tools-1.4.341.tar.gz vk-tools
+	cmake_cross -DVULKAN_HEADERS_INSTALL_DIR="$staging/usr" \
+		-DBUILD_CUBE=OFF -DBUILD_ICD=OFF -DBUILD_VULKANINFO=ON \
+		-DBUILD_WSI_XCB_SUPPORT=OFF -DBUILD_WSI_XLIB_SUPPORT=OFF \
+		-DBUILD_WSI_WAYLAND_SUPPORT=OFF -DBUILD_WSI_DIRECTFB_SUPPORT=OFF
+}
+
 # check_libs verifies each library is there static and shared, for riscv64.
 check_libs() {
-	for lib in libz libexpat libzstd; do
-		[ -f "$staging/usr/lib/$lib.a" ] || fail "$lib.a missing"
+	for lib in libz libexpat libzstd libdrm libvulkan; do
+		case "$lib" in libz | libexpat | libzstd) [ -f "$staging/usr/lib/$lib.a" ] || fail "$lib.a missing" ;; esac
 		so=$(readlink -f "$staging/usr/lib/$lib.so")
 		kind=$(file -b "$so")
 		case "$kind" in *"shared object"*"RISC-V"*) ;; *) fail "$lib.so is not a RISC-V shared object: $kind" ;; esac
-		log "$lib: $(basename "$so"), $lib.a"
+		log "$lib: $(basename "$so")"
 	done
+	kind=$(file -b "$staging/usr/bin/vulkaninfo")
+	case "$kind" in *"RISC-V"*"interpreter /lib/ld-musl-riscv64"*) ;; *) fail "vulkaninfo: $kind" ;; esac
+	log "vulkaninfo: RISC-V, linked against musl's loader"
 }
 
 [ -x "$tc/bin/$host-gcc" ] || fail "no toolchain at $tc: run tools/toolchain/build_musl_cross.sh"
-PATH="$tc/bin:$PATH"
+venv=${RIO_B5_TOOLS:-$HOME/.cache/rio-b5-tools}
+[ -x "$venv/bin/meson" ] || fail "no meson in $venv: run tools/toolchain/setup_b5_host.sh"
+PATH="$tc/bin:$venv/bin:$PATH"
 export PATH
 fetch_and_check
 mkdir -p "$work" "$staging"
-for stage in zlib:1.4 expat:2.11.0 zstd:1.6.0; do
+write_cross_files
+for stage in zlib:1.4 expat:2.11.0 zstd:1.6.0 libdrm:2.4.134 vulkan:1.4.341 vulkantools:1.4.341; do
 	name=${stage%%:*}
 	version=${stage#*:}
 	if have "$name" "$version"; then
