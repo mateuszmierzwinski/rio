@@ -100,3 +100,49 @@ Entry template:
   - The TRM lists an **uncached DRAM alias at PA + `0x4_0000_0000`**, which StarFive's 5.15 kernel used.
 - **Evidence:** `docs/kernel/areas.md` §1, `docs/kernel/research/2026-12-18-dma-coherency.md`.
 - **Next:** K2.1 design note on these facts. K2.3 measures the alias on the board before relying on it.
+
+## 2026-12-18 A1.3 — the NVMe repartitioned for the Linux oracle   {#2026-12-18-a1-3-nvme}
+
+- **Goal:** room for the oracle's rootfs on the board's NVMe without losing minikern's root. Approved by
+  Matt: ROOT 64 GiB / Linux ~54 GiB. Runbook: `docs/gpu/oracle-disk.md`.
+- **Setup:**
+  - The RAM-only oracle: Linux 7.3.9 (`1381c006…`, with NVMe/PCIe, STG clocks, network and XFS built
+    in) plus the Alpine initramfs, netbooted by `tools/linux/boot_linux.py`.
+  - Everything over SSH with its own pinned host key.
+- **Did and saw, one checked step after another:**
+  1. **Layout as expected:**
+     - `p1` vfat `BOOT` 512 MiB;
+     - `p2` xfs `ROOT` with UUID `a1b5eeac…`, 168 MB used;
+     - old `sfdisk -d` and `xfs_info` saved.
+  2. **Backup, with both partitions mounted read-only.**
+     - On the board: sha256 manifests (ROOT 85 files, 44 directories, 95 links; BOOT 41 files) and GNU
+       `tar --xattrs --acls --numeric-owner` streamed to the laptop.
+     - On the laptop: every file unpacked and matched its sha256, and the counts were identical.
+     - A second copy is on the workstation, with identical sha256 (`prebuilt/backups/…`,
+       `.119:~/vf2/backups/…`).
+  3. **New GPT:**
+     - `p1` byte-identical;
+     - `p2` at the same start, 134,217,728 sectors (64 GiB), type and GUID kept;
+     - `p3` `LINUX` from sector 135,268,352 (aligned), 114,800,640 sectors (54.7 GiB).
+     - Read back with `sfdisk -d`.
+  4. **New ROOT:** `mkfs.xfs -L ROOT` with every feature flag explicit and equal to the old `xfs_info`
+     (crc, finobt, sparse, rmapbt, reflink, bigtime, inobtcount, nrext64 on; exchange, metadir, parent
+     off; 4 KiB sectors, 512 B inodes, 16384-block log). The feature diff old → new is empty.
+  5. **Restore:**
+     - `tar --compare` reports no differences (contents, modes, owners, mtimes, link targets);
+     - all 85 sha256 match;
+     - the counts are identical.
+     - The POSIX-ACL messages during extract were harmless: the RAM kernel lacks XFS ACL support, and the
+       source had no ACLs.
+  6. **`p3`:** `mkfs.ext4 -L LINUX`. Everything unmounted.
+  7. **Back on minikern:**
+     - `./gen_goregress.sh` power-cycled the board: **39/39 pass**
+       (`.cache/goregress/20261218T140016Z.json`).
+     - `/proc/volumes`: ROOT 64 GiB with the new UUID, mounted read-write after `xfs_repair=check`;
+       `p3` `unknown` and left alone; 225 MB used as before.
+- **Evidence:**
+  - `prebuilt/backups/2026-12-18-nvme-before-repartition/`, local: before/after `sfdisk`, `xfs_info`,
+    `blkid`, manifests, counts, tars;
+  - this entry.
+- **Next:** the Debian riscv64 glibc rootfs on `p3` (A1.3 proper), then A1.4: one host command boots
+  either kernel.

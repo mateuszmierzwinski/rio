@@ -57,6 +57,15 @@ A plain power cycle afterwards boots minikern again: U-Boot's saved `bootcmd` is
 
 ## Record
 
+**Done 2026-12-18**, every step checked; the gate passed afterwards (39/39). Today's layout:
+
+| Partition | Size | Filesystem | Who |
+|---|---|---|---|
+| `nvme0n1p1` BOOT | 512 MiB | vfat | minikern's `/boot` (unchanged) |
+| `nvme0n1p2` ROOT | 64 GiB | XFS, the old features, UUID `b3e505b9-a5ac-42d8-8154-957c967f35fd` | minikern's `/` |
+| `nvme0n1p3` LINUX | 54.7 GiB | ext4, UUID `9f291de9-1f25-47e9-8172-445d13868ed5` | the Linux oracle's root (A1.3) |
+
+
 The run is logged in `docs/gpu/BRINGUP_LOG.md` (anchor `2026-12-18-a1-3-nvme`). The old and new
 `sfdisk` dumps, `xfs_info` outputs and manifests are kept in `prebuilt/backups/` (local only) and
 summarised there.

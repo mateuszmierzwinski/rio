@@ -76,7 +76,7 @@ Measured on the board (`docs/hardware-first-boot.log`); a documented value not l
 | Pin controllers | `pinctrl@13040000` (sys), `pinctrl@17020000` (aon); **32-bit accesses only** — `DOUT`/`DOEN` are RMW of the word |
 | SD | `starfive,jh7110-mmc` = **DesignWare MSHC** at `mmc@16020000` (not Cadence SDHCI); `mmc@16010000` eMMC usually empty. 4-bit, 50 MHz high speed (CMD6), card read threshold on |
 | PCIe | `starfive,jh7110-pcie`, two controllers (VL805 USB 3 behind one, M.2 behind the other); firmware-trained link and BARs kept. Absent reads 0, not all-ones; unrouted bus = no completer = hang; only bus 0 has slots; `ranges` space code is the low 2 bits (`0x82`, `0xc3` seen) |
-| NVMe | `126f:2263` TS128GMTE110S, 122103 MiB, behind `pcie@9c0000000`; GPT one partition at 2048 |
+| NVMe | `126f:2263` TS128GMTE110S, 122103 MiB, behind `pcie@9c0000000`. GPT since 2026-12-18 (`docs/gpu/oracle-disk.md`): `p1` FAT `BOOT` 512 MiB, `p2` XFS `ROOT` 64 GiB (minikern), `p3` ext4 `LINUX` 54.7 GiB (the Linux oracle; minikern leaves it alone) |
 | GMAC | `ethernet@16030000`/`@16040000`, `snps,dwmac-5.20` (`version@0x110 = 0x4152`) → dwmac4 map, MDIO `0x200/0x204`; **cable in `@16040000`**. PHY Motorcomm **YT8531** (`0x4f51e91b`) at MDIO 0 and 1, `rgmii-id` |
 | GMAC clocks/resets | GMAC0: aoncrg 3, 2, 6 + syscrg 109, 111; GMAC1: syscrg 98, 97, 102, 106, 107. Resets aoncrg 0, 1 / syscrg 66, 67 |
 | Throughput | NVMe 337 MB/s from 64 KiB to 1 MiB reads (230 at 4 KiB) — the PCIe link, gen2 ×1, 128 B payload, is the ceiling; MDTS 256 KiB; SD 16.2 MB/s (high speed, 50 MHz); Go 3.6x on 8 units (88 → 24 ms) |
