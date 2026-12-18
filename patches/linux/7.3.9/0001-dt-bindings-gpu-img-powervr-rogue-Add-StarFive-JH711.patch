@@ -1,0 +1,143 @@
+From c282f0f85bc7d770bacc50a79c95a844ba64550a Mon Sep 17 00:00:00 2001
+From: "Claude (RIO)" <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 08:42:34 -0500
+Subject: [PATCH 1/3] dt-bindings: gpu: img,powervr-rogue: Add StarFive JH7110
+ (BXE-4-32)
+
+The JH7110 integrates an Imagination BXE-4-32 MC1 (BVNC 36.50.54.182).
+Its integration needs three clocks beyond core/mem/sys -- the APB clock,
+the core clock gate and the RTC toggle -- a second reset (DOMA), the GPUA
+power domain, and is not cache coherent (the GPU sits on the system port).
+
+Add the compatible and allow those properties for it only; every other
+compatible keeps its existing limits (at most three clocks, one reset, no
+reset-names, no dma-noncoherent).
+
+Hardware description: StarFive JH7110 downstream kernel (6.6.y) GPU node and
+sf_7110 platform glue; RIO docs/gpu/jh7110-gpu-hw.md.
+---
+ .../bindings/gpu/img,powervr-rogue.yaml       | 76 ++++++++++++++++++-
+ 1 file changed, 74 insertions(+), 2 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/gpu/img,powervr-rogue.yaml b/Documentation/devicetree/bindings/gpu/img,powervr-rogue.yaml
+index e9218e0f3..5ae9dc57f 100644
+--- a/Documentation/devicetree/bindings/gpu/img,powervr-rogue.yaml
++++ b/Documentation/devicetree/bindings/gpu/img,powervr-rogue.yaml
+@@ -46,6 +46,11 @@ properties:
+               - ti,j721s2-gpu
+           - const: img,img-bxs-4-64
+           - const: img,img-rogue
++      - items:
++          - enum:
++              - starfive,jh7110-gpu
++          - const: img,img-bxe-4-32
++          - const: img,img-rogue
+ 
+       # This legacy combination of compatible strings was introduced early on
+       # before the more specific GPU identifiers were used.
+@@ -60,13 +65,16 @@ properties:
+ 
+   clocks:
+     minItems: 1
+-    maxItems: 3
++    maxItems: 6
+ 
+   clock-names:
+     items:
+       - const: core
+       - const: mem
+       - const: sys
++      - const: apb
++      - const: core_clk
++      - const: rtc
+     minItems: 1
+ 
+   interrupts:
+@@ -84,8 +92,17 @@ properties:
+ 
+   dma-coherent: true
+ 
++  dma-noncoherent: true
++
+   resets:
+-    maxItems: 1
++    minItems: 1
++    maxItems: 2
++
++  reset-names:
++    items:
++      - const: apb
++      - const: doma
++    minItems: 1
+ 
+ required:
+   - compatible
+@@ -97,6 +114,38 @@ required:
+ additionalProperties: false
+ 
+ allOf:
++  # Only the StarFive JH7110 has the three extra clocks (APB, the core gate and
++  # the RTC toggle), a second reset (DOMA) and a non-coherent system port.
++  - if:
++      properties:
++        compatible:
++          contains:
++            const: starfive,jh7110-gpu
++    then:
++      properties:
++        clocks:
++          minItems: 6
++        clock-names:
++          minItems: 6
++        resets:
++          minItems: 2
++        reset-names:
++          minItems: 2
++      required:
++        - power-domains
++        - resets
++        - reset-names
++    else:
++      properties:
++        clocks:
++          maxItems: 3
++        clock-names:
++          maxItems: 3
++        resets:
++          maxItems: 1
++        reset-names: false
++        dma-noncoherent: false
++
+   - if:
+       properties:
+         compatible:
+@@ -189,3 +238,26 @@ examples:
+         power-domains = <&k3_pds 187 TI_SCI_PD_EXCLUSIVE>;
+         power-domain-names = "a";
+     };
++
++  - |
++    #include <dt-bindings/clock/starfive,jh7110-crg.h>
++    #include <dt-bindings/power/starfive,jh7110-pmu.h>
++    #include <dt-bindings/reset/starfive,jh7110-crg.h>
++
++    gpu@18000000 {
++        compatible = "starfive,jh7110-gpu", "img,img-bxe-4-32", "img,img-rogue";
++        reg = <0x18000000 0x100000>;
++        clocks = <&syscrg JH7110_SYSCLK_GPU_CORE>,
++                 <&syscrg JH7110_SYSCLK_NOC_BUS_GPU_AXI>,
++                 <&syscrg JH7110_SYSCLK_GPU_SYS_CLK>,
++                 <&syscrg JH7110_SYSCLK_GPU_APB>,
++                 <&syscrg JH7110_SYSCLK_GPU_CORE_CLK>,
++                 <&syscrg JH7110_SYSCLK_GPU_RTC_TOGGLE>;
++        clock-names = "core", "mem", "sys", "apb", "core_clk", "rtc";
++        interrupts = <82>;
++        power-domains = <&pwrc JH7110_PD_GPUA>;
++        resets = <&syscrg JH7110_SYSRST_GPU_APB>,
++                 <&syscrg JH7110_SYSRST_GPU_DOMA>;
++        reset-names = "apb", "doma";
++        dma-noncoherent;
++    };
+-- 
+2.56.1
+

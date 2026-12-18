@@ -1,0 +1,52 @@
+From 424ac11ff385d5bc09424a849635c5cd1f6a125d Mon Sep 17 00:00:00 2001
+From: "Claude (RIO)" <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 08:42:54 -0500
+Subject: [PATCH 2/3] riscv: dts: starfive: jh7110: Add the PowerVR BXE-4-32
+ GPU node
+
+Describe the JH7110's BXE-4-32 MC1: registers at 0x18000000 (1 MiB), PLIC
+interrupt 82, the GPUA power domain, six syscrg clocks (core = GPU_CORE,
+mem = NOC_BUS_GPU_AXI, sys = GPU_SYS_CLK, apb, core_clk, rtc) and two resets
+(apb, doma). The GPU sits on the non-coherent system port.
+
+Based on Dominique Belhachemi's node (github.com/domibel/linux f4426d014faa),
+with the clock order and names of the binding and reset-names added; the
+values match StarFive's downstream JH7110 6.6.y node and a running board's
+live device tree (RIO docs/gpu/jh7110-gpu-hw.md).
+---
+ arch/riscv/boot/dts/starfive/jh7110.dtsi | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/arch/riscv/boot/dts/starfive/jh7110.dtsi b/arch/riscv/boot/dts/starfive/jh7110.dtsi
+index 82ea63f71..fd61aae1c 100644
+--- a/arch/riscv/boot/dts/starfive/jh7110.dtsi
++++ b/arch/riscv/boot/dts/starfive/jh7110.dtsi
+@@ -1206,6 +1206,25 @@ pwrc: power-controller@17030000 {
+ 			#power-domain-cells = <1>;
+ 		};
+ 
++		gpu: gpu@18000000 {
++			compatible = "starfive,jh7110-gpu", "img,img-bxe-4-32",
++				     "img,img-rogue";
++			reg = <0x0 0x18000000 0x0 0x100000>;
++			clocks = <&syscrg JH7110_SYSCLK_GPU_CORE>,
++				 <&syscrg JH7110_SYSCLK_NOC_BUS_GPU_AXI>,
++				 <&syscrg JH7110_SYSCLK_GPU_SYS_CLK>,
++				 <&syscrg JH7110_SYSCLK_GPU_APB>,
++				 <&syscrg JH7110_SYSCLK_GPU_CORE_CLK>,
++				 <&syscrg JH7110_SYSCLK_GPU_RTC_TOGGLE>;
++			clock-names = "core", "mem", "sys", "apb", "core_clk", "rtc";
++			interrupts = <82>;
++			power-domains = <&pwrc JH7110_PD_GPUA>;
++			resets = <&syscrg JH7110_SYSRST_GPU_APB>,
++				 <&syscrg JH7110_SYSRST_GPU_DOMA>;
++			reset-names = "apb", "doma";
++			dma-noncoherent;
++		};
++
+ 		csi2rx: csi@19800000 {
+ 			compatible = "starfive,jh7110-csi2rx", "cdns,csi2rx";
+ 			reg = <0x0 0x19800000 0x0 0x10000>;
+-- 
+2.56.1
+
