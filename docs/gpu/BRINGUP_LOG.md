@@ -220,9 +220,14 @@ Entry template:
   - The 16 s, against 131 s before, is the any-link wait (`#2026-12-18-a1-3-trng`, step 7).
 - **Evidence:** `refs/linux-oracle/boot/2026-12-18-a1-4-alternating.txt`.
 - **Next:** A1.5, the smoke test (shell, SSH through the bridge, `/sys/class/drm`).
-- **Open question:** the gate's power cycle (4 s off) did not bring the board back once, right after a
-  minikern self-test that had powered off through SBI. A slow 8 s cycle did. One observation, so it is
-  not yet a cause: it is to be reproduced before the bridge adapter's `offTime` changes.
+- **The gate's power cycle, settled the same day.**
+  - After minikern powers itself off through SBI (`minikern.halt=poweroff`), the gate's 4 s off time left
+    the board silent at power-on, **2 times out of 2**.
+  - An 8 s cycle by hand brought it back both times.
+  - `tools/goregress/internal/adapters/bridge` now keeps the power off for **10 s**. In the control run
+    (software power-off, then the gate) it came back and passed 39/39.
+  - From a running board, 4 s had always worked. The difference is the state a self-powered-off board is
+    left in.
 
 ## 2026-12-18 A3.2 — powervr accepts the BXE-4-32; its firmware does not boot   {#2026-12-18-a3-2}
 

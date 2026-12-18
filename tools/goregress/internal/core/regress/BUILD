@@ -23,6 +23,7 @@ go_test(
     name = "regress_test",
     size = "small",
     srcs = [
+        "baseline_test.go",
         "suite_test.go",
         "utils_test.go",
     ],

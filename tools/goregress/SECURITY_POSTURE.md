@@ -6,6 +6,36 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-18 — 1.1.1797611900
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 0 medium, 0 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 2 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 0 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-18T01:50:04-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The change: the bridge adapter keeps the power off for 10 s instead of 4. After minikern had powered itself
+off through SBI, 4 s left the board silent at power-on (2 of 2); 10 s brought it back and the gate passed
+39/39 (`docs/gpu/BRINGUP_LOG.md#2026-12-18-a1-4`).
+
+- Every scanner reports zero, and no race was found.
+- **Binnacle:** the line above is the morning's analysis, read before this run's scan. The new scan's gate
+  first said **ERROR**: coverage on new code was 78.8 % against an 80 % bar. The cause was
+  `DefaultBaseline()` (`baseline.go`, 0 %): the definition of what the gate checks had no test, so an edit
+  that checked less would have passed silently. `baseline_test.go` now pins Matt's confirmed baseline
+  (B6.1): the five services, the two HTTP endpoints, 35 uniquely named commands, absolute `-h` paths with
+  stdin closed, and a fresh table on every call. Rescan: coverage 94.2 %, gate OK, 0 issues.
+
 ## 2026-12-18 — 1.1.1797576652
 
 | Check | Result |

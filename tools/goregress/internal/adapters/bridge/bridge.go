@@ -15,8 +15,14 @@ import (
 )
 
 // Relay timing: how long the power stays off, and the bound of one command.
+//
+// offTime is 10 s because 4 s was too short after the board had powered
+// itself off through SBI (a minikern.halt=poweroff test): the board stayed
+// silent at power-on, twice in two tries, while 8 s brought it back both
+// times (docs/gpu/BRINGUP_LOG.md#2026-12-18-a1-4). From a running board 4 s
+// worked; the longer wait costs six seconds a gate run.
 const (
-	offTime        = 4 * time.Second
+	offTime        = 10 * time.Second
 	commandTimeout = 5 * time.Second
 )
 
