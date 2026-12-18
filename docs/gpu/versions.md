@@ -48,11 +48,11 @@ Checked 2026-12-18 against kernel.org `releases.json` and `git ls-remote`
 | Component | Version | Commit / hash | Used by |
 |---|---|---|---|
 | Vulkan-Headers | v1.4.341 | tarball sha256 `8876aad926b2e72bdefddc34885472d5332e2d20aa3ed57313466f0bc982cf3f` | `@vulkan_headers` (MODULE.bazel), the A7 harness; matches the laptop's loader 1.4.341 |
-| libdrm | _A6.2_ | | |
-| Vulkan-Loader | _A6.2_ | | |
-| Vulkan-Tools | _A6.2_ | | |
+| libdrm | 2.4.134 | tarball sha256 `ac5e74d157830eb8bee44c6a6bf3ad49774ef0dd2a72bdad74a8f20308b52a95`; PGP-signed by Simon Ser (`34FF 9526 CFEF 0E97 A340 E2E4 0FDE 7BE0 E88F 5E48`), checked | the oracle rootfs (`/usr/local`), core only (every vendor driver off) |
+| Vulkan-Loader | v1.4.341 | tarball sha256 `9a8c6f1aace4a03641429a09bc823073f2375abf2d62ac5a4d38c46e732b2d85` | the oracle rootfs, WSI off. **No riscv64 assembly** in this loader: functions it does not know (newer than v1.4.341) cannot be dispatched, a limit to check if Mesa 26.3.2 exposes such an extension |
+| Vulkan-Tools | v1.4.341 | tarball sha256 `a7d94a95e8c4b4331ab291638b16d1ce622cee9a1e65389790af3d3fbe2f98b7` | the oracle rootfs: `vulkaninfo` only (WSI, cube and mock ICD off); it `dlopen`s `/usr/local/lib/libvulkan.so.1` |
 
-**History:** 2026-12-18 Vulkan-Headers v1.4.341 (A7.1).
+**History:** 2026-12-18 Vulkan-Headers v1.4.341 (A7.1); libdrm 2.4.134, Vulkan-Loader and Vulkan-Tools v1.4.341 (A6.2), built natively on the board by `tools/linux/build_oracle_userland.sh`.
 
 ## Firmware (plan A4.1)
 

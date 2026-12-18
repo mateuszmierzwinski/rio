@@ -1,0 +1,26 @@
+# A6.2, 2026-12-18: the oracle GPU userland, built natively on the board by tools/linux/build_oracle_userland.sh.
+built 2026-12-18T17:07:43Z on Linux 7.3.9 riscv64
+libdrm 2.4.134
+vulkan-headers 1.4.341
+vulkan-loader /usr/local/lib/libvulkan.so.1.4.341
+vulkaninfo /usr/local/bin/vulkaninfo
+sources:
+8876aad926b2e72bdefddc34885472d5332e2d20aa3ed57313466f0bc982cf3f  ./Vulkan-Headers-1.4.341.tar.gz
+9a8c6f1aace4a03641429a09bc823073f2375abf2d62ac5a4d38c46e732b2d85  ./Vulkan-Loader-1.4.341.tar.gz
+a7d94a95e8c4b4331ab291638b16d1ce622cee9a1e65389790af3d3fbe2f98b7  ./Vulkan-Tools-1.4.341.tar.gz
+ac5e74d157830eb8bee44c6a6bf3ad49774ef0dd2a72bdad74a8f20308b52a95  ./libdrm-2.4.134.tar.xz
+$ ldd /usr/local/bin/vulkaninfo | grep -E vulkan|drm
+$ ls -la /usr/local/lib/*/libdrm.so* /usr/local/lib/libdrm.so* 2>/dev/null
+/usr/local/lib/riscv64-linux-gnu/libdrm.so
+/usr/local/lib/riscv64-linux-gnu/libdrm.so.2
+/usr/local/lib/riscv64-linux-gnu/libdrm.so.2.134.0
+$ vulkaninfo --summary  (no ICD yet: Mesa is A6.3)
+ERROR: [Loader Message] Code 0 : vkCreateInstance: Found no drivers!
+Cannot create Vulkan instance.
+This problem is often caused by a faulty installation of the Vulkan driver or attempting to use a GPU that does not support Vulkan.
+ERROR at /root/rio-build/tools/vulkaninfo/./vulkaninfo.h:611:vkCreateInstance failed with ERROR_INCOMPATIBLE_DRIVER
+exit=0
+$ LD_DEBUG=libs vulkaninfo --summary | grep libvulkan  (dlopen'd, so not in ldd)
+      1478:	  trying file=/usr/local/lib/libvulkan.so.1
+      1478:	calling init: /usr/local/lib/libvulkan.so.1
+ls: cannot access '/usr/lib/riscv64-linux-gnu/libvulkan*': No such file or directory
