@@ -1,13 +1,12 @@
-/* kobject — the registry of named kernel objects (kobject.h, K1). */
+/* kobject — the registry of named kernel objects (kobject.h, K1), built on
+ * the generation-checked handle table of core/handles.h (C0.5). */
 #include "core/kobject.h"
 
-/* The low bits of an id are its slot; the rest is the slot's generation. */
-#define SLOT_MASK (KOBJ_SLOTS - 1u)
-#define GENERATION_LIMIT (1u << (32u - KOBJ_SLOT_BITS))
+#include "core/handles.h"
 
-static struct kobject *slots[KOBJ_SLOTS];
-static uint32_t generations[KOBJ_SLOTS];
-static uint32_t next_free_hint;
+static void *objs[KOBJ_SLOTS];
+static uint32_t gens[KOBJ_SLOTS];
+static struct handles table;
 static struct kobject_stats stats;
 
 static const char *const type_names[KOBJ_TYPE_COUNT] = {
@@ -17,11 +16,7 @@ static const char *const type_names[KOBJ_TYPE_COUNT] = {
 };
 
 void kobject_init(void) {
-    for (uint32_t i = 0; i < KOBJ_SLOTS; i++) {
-        slots[i] = 0;
-        generations[i] = 1u; /* generation 0 is never used: id 0 stays invalid */
-    }
-    next_free_hint = 0;
+    (void)handles_init(&table, objs, gens, KOBJ_SLOT_BITS);
     stats = (struct kobject_stats){0};
 }
 
@@ -42,39 +37,19 @@ void kobject_set_name(struct kobject *o, const char *name) {
     }
 }
 
-/* find_free_slot returns a free slot index, searching from the hint, or
- * KOBJ_SLOTS when the table is full. */
-static uint32_t find_free_slot(void) {
-    for (uint32_t n = 0; n < KOBJ_SLOTS; n++) {
-        uint32_t i = (next_free_hint + n) & SLOT_MASK;
-        if (slots[i] == 0) {
-            next_free_hint = (i + 1u) & SLOT_MASK;
-            return i;
-        }
-    }
-    return KOBJ_SLOTS;
-}
-
-/* make_id is the id of the object now in slot i. */
-static uint32_t make_id(uint32_t i) {
-    return (generations[i] << KOBJ_SLOT_BITS) | i;
-}
-
 uint32_t kobject_register(struct kobject *o, enum kobject_type type, uint32_t owner,
                           const char *name) {
     if (o == 0 || o->id != 0 || type <= KOBJ_NONE || type >= KOBJ_TYPE_COUNT) {
         return 0;
     }
-    uint32_t i = find_free_slot();
-    if (i == KOBJ_SLOTS) {
-        stats.registry_full++;
-        return 0;
+    uint32_t id = handles_add(&table, o);
+    if (id == 0) {
+        return 0; /* full: counted by the table (kobject_stats().registry_full) */
     }
-    slots[i] = o;
     o->type = (uint16_t)type;
     o->flags = 0;
     o->owner = owner;
-    o->id = make_id(i);
+    o->id = id;
     kobject_set_name(o, name);
     stats.live[type]++;
     stats.registered++;
@@ -82,18 +57,10 @@ uint32_t kobject_register(struct kobject *o, enum kobject_type type, uint32_t ow
 }
 
 void kobject_unregister(struct kobject *o) {
-    if (o == 0 || o->id == 0) {
-        return;
-    }
-    uint32_t i = o->id & SLOT_MASK;
-    if (slots[i] != o) {
+    if (o == 0 || o->id == 0 || handles_find(&table, o->id) != o) {
         return; /* not ours: an id copied into a fresh header, never registered */
     }
-    slots[i] = 0;
-    generations[i] = (generations[i] + 1u) % GENERATION_LIMIT;
-    if (generations[i] == 0) {
-        generations[i] = 1u; /* wrap past 0, so no id is ever 0 */
-    }
+    (void)handles_remove(&table, o->id);
     if (o->type < KOBJ_TYPE_COUNT && stats.live[o->type] > 0) {
         stats.live[o->type]--;
     }
@@ -101,31 +68,41 @@ void kobject_unregister(struct kobject *o) {
 }
 
 struct kobject *kobject_find(uint32_t id) {
-    if (id == 0) {
-        return 0;
+    return handles_find(&table, id);
+}
+
+/* each_filter is kobject_each's walk state: the type asked for and the
+ * caller's callback, for the handle table's iteration. */
+struct each_filter {
+    enum kobject_type type;
+    bool (*fn)(const struct kobject *o, void *ctx);
+    void *ctx;
+    size_t seen;
+};
+
+/* each_visit applies the type filter, counts, and passes the stop on. */
+static bool each_visit(uint32_t handle, void *obj, void *ctx) {
+    struct each_filter *f = ctx;
+    const struct kobject *o = obj;
+    (void)handle;
+    if (f->type != KOBJ_NONE && o->type != (uint16_t)f->type) {
+        return true;
     }
-    struct kobject *o = slots[id & SLOT_MASK];
-    return (o != 0 && o->id == id) ? o : 0;
+    f->seen++;
+    return f->fn(o, f->ctx);
 }
 
 size_t kobject_each(enum kobject_type type, bool (*fn)(const struct kobject *o, void *ctx),
                     void *ctx) {
-    size_t seen = 0;
-    for (uint32_t i = 0; i < KOBJ_SLOTS; i++) {
-        const struct kobject *o = slots[i];
-        if (o == 0 || (type != KOBJ_NONE && o->type != (uint16_t)type)) {
-            continue;
-        }
-        seen++;
-        if (!fn(o, ctx)) {
-            break;
-        }
-    }
-    return seen;
+    struct each_filter f = {type, fn, ctx, 0};
+    (void)handles_each(&table, each_visit, &f);
+    return f.seen;
 }
 
 struct kobject_stats kobject_stats(void) {
-    return stats;
+    struct kobject_stats s = stats;
+    s.registry_full = (uint32_t)table.refused;
+    return s;
 }
 
 const char *kobject_type_name(uint16_t type) {

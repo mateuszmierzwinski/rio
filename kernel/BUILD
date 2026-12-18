@@ -60,11 +60,47 @@ cc_test(
 )
 
 # Named kernel objects (plan K1, docs/kernel/objects.md): pure, host-tested.
+# Generation-checked handles and reference counts (plan C0.5): pure, host-tested.
+cc_library(
+    name = "handles",
+    srcs = ["src/core/handles.c"],
+    hdrs = ["src/core/handles.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "handles_test",
+    size = "small",
+    srcs = ["test/handles_test.c"],
+    deps = [
+        ":handles",
+        ":ktest",
+    ],
+)
+
+cc_library(
+    name = "kref",
+    srcs = ["src/core/kref.c"],
+    hdrs = ["src/core/kref.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "kref_test",
+    size = "small",
+    srcs = ["test/kref_test.c"],
+    deps = [
+        ":kref",
+        ":ktest",
+    ],
+)
+
 cc_library(
     name = "kobject",
     srcs = ["src/core/kobject.c"],
     hdrs = ["src/core/kobject.h"],
     strip_include_prefix = "src",
+    deps = [":handles"],
 )
 
 cc_test(

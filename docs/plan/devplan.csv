@@ -155,7 +155,7 @@ C0.1,sub,C0,"Char device framework: open, ioctl, mmap, poll, release, per-file p
 C0.2,sub,C0,DMA allocator on K2 areas,Allocations visible in KDL areas,GATE-K,claude,S,todo,,,,
 C0.3,sub,C0,PLIC IRQ registration with a deferred handler thread,Test IRQ handled,K1.5,claude,M,todo,,,,
 C0.4,sub,C0,"Delayed work, timers and wait queues",Tests pass,B6.5,claude,M,todo,,,,
-C0.5,sub,C0,Handle tables (idr-like) and refcount helpers,Tests pass,B6.5,claude,S,todo,,,,
+C0.5,sub,C0,Handle tables (idr-like) and refcount helpers,Tests pass,B6.5,claude,S,done,2026-12-18,2026-12-18,kernel/src/core/handles.h,"2026-12-18: audit: no general handle table or refcount existed (XFS/pmm counts are special-purpose), but K1.1's registry had an ad-hoc one; core/handles (generation<<slot_bits|slot over caller storage, stale/forged/zero handles find nothing, full table refuses and counts, generation wraps past 0) now serves both, kobject rebuilt on it with its 7 tests unchanged; core/kref refuses wrap and revival and counts a double put instead of freeing twice; handles_test 8, kref_test 4, ASan/UBSan clean"
 C1,task,C,JH7110 platform glue,,,,,,,,,
 C1.1,sub,C1,GPU power domain on via the JH7110 PMU (values from A2.2),Domain reports on,A2.5 C0.2,claude,M,todo,,,,
 C1.2,sub,C1,Enable clocks and set rates,Rates read back as expected,C1.1,claude,M,todo,,,,
