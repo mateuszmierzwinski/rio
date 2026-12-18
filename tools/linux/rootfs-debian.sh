@@ -33,8 +33,12 @@ the_linux_partition() {
 }
 
 # bootstrap installs the base system and the extra packages onto TARGET.
+# GNU wget, with a read timeout and retries, replaces BusyBox's for the
+# downloads: BusyBox wget has no timeout, and one stalled connection to the
+# mirror hung debootstrap until it gave up on the package (2026-12-18).
 bootstrap() {
-	apk add --no-cache -q debootstrap debian-archive-keyring gpgv perl
+	apk add --no-cache -q debootstrap debian-archive-keyring gpgv perl wget
+	printf 'timeout = 30\ntries = 8\nwaitretry = 5\nretry_connrefused = on\n' > /etc/wgetrc
 	debootstrap --arch=riscv64 --include="$INCLUDE" \
 		--keyring=/usr/share/keyrings/debian-archive-keyring.gpg "$SUITE" "$TARGET" "$MIRROR"
 }
