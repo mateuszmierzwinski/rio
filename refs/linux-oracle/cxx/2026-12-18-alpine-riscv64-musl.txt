@@ -1,0 +1,8 @@
+ok dlopen
+ok static-ctor-in-dlopen
+ok exception-across-dlopen
+ok thread-local-destructors
+ok condvar-stress
+ok stl
+cxx_test: PASS
+exit=0

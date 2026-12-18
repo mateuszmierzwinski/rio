@@ -101,8 +101,8 @@ B3.4,sub,B3,Dynamic C hello runs on minikern,Output correct; Go suite green,B3.2
 B3.5,sub,B3,dlopen test: .so with a constructor and a TLS variable,Constructor runs; TLS values correct per thread,B3.4,claude,S,todo,,,,
 B3a,task,B,C++ runtime (libstdc++),,,,,,,,,
 B3a.1,sub,B3a,Package libstdc++.so.6 and libgcc_s.so.1 from the B1 toolchain into the rootfs,Both present in the image; no libc++ anywhere,B1.1,claude,S,todo,,,,
-B3a.2,sub,B3a,"tests/cxx: exception across dlopen boundary, static ctors in dlopen'd lib, thread+mutex+condvar stress, thread_local with destructor, STL basics",Program builds with the B1 toolchain,B1.1,claude,M,todo,,,,
-B3a.3,sub,B3a,Reference run of tests/cxx on Alpine riscv64 under Linux,Reference output stored,B3a.2 A1.5,claude,S,todo,,,,
+B3a.2,sub,B3a,"tests/cxx: exception across dlopen boundary, static ctors in dlopen'd lib, thread+mutex+condvar stress, thread_local with destructor, STL basics",Program builds with the B1 toolchain,B1.1,claude,M,done,2026-12-18,2026-12-18,tests/cxx/cxx_test.cc,2026-12-18: dlopen + static ctor in the plugin + exception thrown in the plugin caught in main + 8 thread_local destructors + 4x4 producer/consumer condvar stress (sum checked) + STL; passes on host glibc (cxx_host_test) and on riscv64 musl with our libstdc++/libgcc_s under the board's Linux
+B3a.3,sub,B3a,Reference run of tests/cxx on Alpine riscv64 under Linux,Reference output stored,B3a.2 A1.5,claude,S,todo,,,,"2026-12-18: reference already taken under the RAM oracle (Alpine 3.25 riscv64 musl, our toolchain's libstdc++.so.6/libgcc_s.so.1): refs/linux-oracle/cxx/2026-12-18-alpine-riscv64-musl.txt, 6/6 ok; to be marked done once A1.5 is"
 B3a.4,sub,B3a,Run tests/cxx on minikern,Output matches reference (unwinding via dl_iterate_phdr / PT_GNU_EH_FRAME works); Go suite green,B3a.1 B3a.3 B3.5 B2.3,claude,M,todo,,,,
 B4,task,B,Filesystem expectations,,,,,,,,,
 B4.1,sub,B4,"/proc/self/exe, /proc/self/maps, /proc/self/fd, /proc/meminfo, /proc/cpuinfo",Contents match Linux format closely enough for musl and Mesa,B6.5,claude,M,todo,,,,
