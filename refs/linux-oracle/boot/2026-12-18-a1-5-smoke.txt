@@ -1,0 +1,18 @@
+# A1.5 smoke test, 2026-12-18: tools/linux/boot_board.sh linux, then these commands over SSH through the Wi-Fi bridge (pinned key).
+$ id; hostname; uname -a
+uid=0(root) gid=0(root) groups=0(root)
+rio-oracle
+Linux rio-oracle 7.3.9 #1 SMP PREEMPT 2026-12-14 riscv64 GNU/Linux
+$ ls -la /sys/class/drm
+total 0
+drwxr-xr-x  2 root root    0 Dec 18 15:54 .
+drwxr-xr-x 49 root root    0 Dec 18 15:54 ..
+-r--r--r--  1 root root 4096 Dec 18 15:54 version
+$ zcat /proc/config.gz | grep DRM / POWERVR
+CONFIG_DRM=y
+CONFIG_DRM_POWERVR=m
+$ ip -br addr show end1
+end1             UP             192.168.86.20/24 metric 1024 
+$ systemctl is-system-running
+running
+# No card yet: the plain v1.3b dtb has no GPU node; the GPU dtb is A3.2.

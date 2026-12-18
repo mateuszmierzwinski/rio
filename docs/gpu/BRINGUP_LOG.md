@@ -223,3 +223,26 @@ Entry template:
 - **Open question:** the gate's power cycle (4 s off) did not bring the board back once, right after a
   minikern self-test that had powered off through SBI. A slow 8 s cycle did. One observation, so it is
   not yet a cause: it is to be reproduced before the bridge adapter's `offTime` changes.
+
+## 2026-12-18 A3.2 — powervr accepts the BXE-4-32; its firmware does not boot   {#2026-12-18-a3-2}
+
+- **Goal:** the driver no longer refuses this core.
+- **Setup:**
+  - Linux 7.3.9 with `patches/linux/7.3.9/0001–0003`.
+  - The GPU dtb `jh7110-starfive-visionfive-2-v1.3b-gpu.dtb` (`c68690ed…`), staged beside the plain one and
+    used only when asked for (`boot_linux.py --dtb …-gpu.dtb --root …`).
+  - The Debian root, with `options powervr exp_hw_support=1`, and `rogue_36.50.54.182_v1.fw` (`59127d3a…`).
+- **Safety check first:** 7.3.9's powervr asks for no regulator, OPP or devfreq. The node's
+  `power-domains` is the SoC's own PMU (`JH7110_PD_GPUA`), not the AXP15060 PMIC, whose voltages stay
+  untouched.
+- **Saw:**
+  - No patch was needed beyond A3.1's finding: the module parameter is the mechanism, and it reads `Y`.
+  - `powervr 18000000.gpu: [drm] Running on unknown hardware; expect issues.` The core is accepted.
+  - `loaded firmware powervr/rogue_36.50.54.182_v1.fw`, then `FW version v1.1 (build 6976702 OS)`.
+  - Then, 5.0 s later: `*ERROR* Firmware failed to boot` and `probe … failed with error -110`. No DRM card.
+  - The system stayed up: no stall, SSH fine. The PMU's `sync_state() pending due to 18000000.gpu` follows
+    from the failed probe.
+- **Evidence:** `refs/linux-oracle/boot/2026-12-18-a3-2-powervr-probe.txt`.
+- **Next:** the firmware boot failure is A4/A5's subject: firmware processor type (MIPS, A5.1), heap
+  shift (A5.2: BXM-4-64 needed `ROGUE_FW_HEAP_MIPS_SHIFT` 24 → 25), register dump on failure (A5.3), and
+  the firmware trace (A5.4).

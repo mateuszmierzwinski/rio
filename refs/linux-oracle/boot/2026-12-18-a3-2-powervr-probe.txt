@@ -1,0 +1,12 @@
+# A3.2, 2026-12-18: Linux 7.3.9 + patches 0001-0003, dtb jh7110-starfive-visionfive-2-v1.3b-gpu.dtb (sha256 c68690ed...), powervr exp_hw_support=1, firmware rogue_36.50.54.182_v1.fw (59127d3a...).
+$ cat /sys/module/powervr/parameters/exp_hw_support
+Y
+$ dmesg | grep -iE powervr|pvr|18000000|pd_gpu|gpua
+[    6.194178] powervr 18000000.gpu: [drm] Running on unknown hardware; expect issues.
+[    6.205142] powervr 18000000.gpu: [drm] loaded firmware powervr/rogue_36.50.54.182_v1.fw
+[    6.205159] powervr 18000000.gpu: [drm] FW version v1.1 (build 6976702 OS)
+[   11.207210] powervr 18000000.gpu: [drm] *ERROR* Firmware failed to boot
+[   11.207612] powervr 18000000.gpu: probe with driver powervr failed with error -110
+[   21.372206] jh71xx-pmu 17030000.power-controller: sync_state() pending due to 18000000.gpu
+$ ls /sys/class/drm
+version
