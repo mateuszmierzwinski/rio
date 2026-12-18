@@ -1,4 +1,5 @@
 #include "board/jh7110/uart.h"
+#include "core/kdl_io.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -357,4 +358,24 @@ const char *jh7110_uart_path(void) {
 
 phys_t jh7110_uart_base(void) {
     return uart.base;
+}
+
+/* kdl_read and kdl_write are KDL's register port: the accessors above and
+ * nothing else, so a broken queue, lock or interrupt cannot stop KDL. */
+static uint8_t kdl_read(void *self, uint32_t reg) {
+    (void)self;
+    return get(reg);
+}
+
+static void kdl_write(void *self, uint32_t reg, uint8_t value) {
+    (void)self;
+    put(reg, value);
+}
+
+bool jh7110_uart_kdl_port(struct kdl_uart_port *port) {
+    if (uart.regs == NULL) {
+        return false;
+    }
+    *port = (struct kdl_uart_port){.read = kdl_read, .write = kdl_write, .self = NULL};
+    return true;
 }

@@ -1,0 +1,13 @@
+# minikern K3.1 on the board, 2026-12-18: minikern.selftest=kdlio (kernel image sha256 342f11b7...).
+# Lines from kernel/test/hil/board.py's console log; the unprefixed line is kdl_io's own polled output.
+StarFive # setenv bootargs "console=sbi minikern.halt=poweroff minikern.selftest=kdlio minikern.halt=poweroff minikern.nodisklog minikern.time=1797609272"
+[00:00:00.000] I minikern 1.1 (RISC-V 64, rv64gc), hart 2
+[00:00:00.000] I cmdline: "console=sbi minikern.halt=poweroff minikern.selftest=kdlio minikern.halt=poweroff minikern.nodisklog minikern.time=1797609272"
+[00:00:00.000] I cmdline: "console=sbi minikern.halt=poweroff minikern.selftest=kdlio minikern.halt=poweroff minikern.nodisklog minikern.time=1797609272"
+[00:00:17.594] I cmdline: now "console=sbi minikern.halt=poweroff minikern.selftest=kdlio minikern.halt=poweroff minikern.nodisklog minikern.time=1797609272 minikern.xfs_repair=check"
+[00:00:21.101] I selftest: taking deliberate faults
+selftest: kdl-io: polled output with interrupts off
+[00:00:21.110] I selftest: kdlio: SIE was off, 53 bytes sent, 0 timeouts
+[00:00:21.117] I selftest: all faults taken and survived
+[00:00:21.139] I minikern: boot complete
+[00:00:21.142] I minikern: powering off

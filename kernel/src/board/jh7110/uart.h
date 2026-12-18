@@ -64,4 +64,11 @@ void jh7110_uart_interrupt_on_receive(void);
 void jh7110_uart_queue_stats(uint64_t *interrupts, uint64_t *sent_while_full);
 phys_t jh7110_uart_base(void);
 
+/* KDL's way to the same registers (core/kdl_io.h, plan K3.1): fills port with
+ * plain register reads and writes over the mapping made at init, honouring
+ * the board's spacing and access width, and touching none of the driver's
+ * queue, lock or interrupt state. False when no UART was taken over. */
+struct kdl_uart_port;
+bool jh7110_uart_kdl_port(struct kdl_uart_port *port);
+
 #endif

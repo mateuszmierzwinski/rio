@@ -5,6 +5,8 @@
 #include "arch/riscv/mmu.h"
 #include "arch/riscv/trap.h"
 #include "board/jh7110/selftest.h"
+#include "board/jh7110/uart.h"
+#include "core/kdl_io.h"
 #include "core/cmdline.h"
 #include "core/console.h"
 
@@ -144,6 +146,39 @@ static bool test_breakpoint(void) {
     return expectation_met("a breakpoint");
 }
 
+/* sstatus_now reads sstatus, for saving and checking the interrupt enable. */
+static uint64_t sstatus_now(void) {
+    uint64_t v;
+    __asm__ volatile("csrr %0, sstatus" : "=r"(v));
+    return v;
+}
+
+#define SSTATUS_SIE 0x2u
+
+/* KDL's console works with interrupts off (plan K3.1): turn them off, prove
+ * they are off, write a line through core/kdl_io alone -- not the console,
+ * its queue or its lock -- and check every byte went out. The previous
+ * interrupt state is restored either way. */
+static bool test_kdl_io_with_interrupts_off(void) {
+    struct kdl_uart_port port;
+    uint64_t saved = sstatus_now();
+    if (!jh7110_uart_kdl_port(&port)) {
+        kprintf("selftest: kdlio: no UART was taken over\n");
+        return false;
+    }
+    trap_disable_interrupts();
+    bool off = (sstatus_now() & SSTATUS_SIE) == 0;
+    kdl_io_init(&port);
+    kdl_io_puts("selftest: kdl-io: polled output with interrupts off\n");
+    struct kdl_io_stats st = kdl_io_stats();
+    if ((saved & SSTATUS_SIE) != 0) {
+        trap_enable_interrupts();
+    }
+    kprintf("selftest: kdlio: SIE was %s, %llu bytes sent, %llu timeouts\n", off ? "off" : "ON",
+            (unsigned long long)st.sent, (unsigned long long)st.tx_timeouts);
+    return off && st.sent > 0 && st.tx_timeouts == 0;
+}
+
 /* One name per test, so a failing one can be run on its own. `all` runs the
  * lot, which is what the test suite asks for. */
 struct selftest {
@@ -157,6 +192,7 @@ static const struct selftest tests[] = {
     {"store", test_store_fault},
     {"break", test_breakpoint},
     {"rotext", test_kernel_text_is_not_writable},
+    {"kdlio", test_kdl_io_with_interrupts_off},
 };
 
 bool selftest_run(const char *cmdline) {

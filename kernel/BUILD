@@ -18,6 +18,24 @@ exports_files(["src/arch/riscv/link.ld"])
 # includes nothing from arch/ or board/ — which is why the host tests below
 # run on day one of the port rather than at the end of it.
 
+# KDL's polled console (plan K3.1): pure, host-tested against a fake 16550.
+cc_library(
+    name = "kdl_io",
+    srcs = ["src/core/kdl_io.c"],
+    hdrs = ["src/core/kdl_io.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "kdl_io_test",
+    size = "small",
+    srcs = ["test/kdl_io_test.c"],
+    deps = [
+        ":kdl_io",
+        ":ktest",
+    ],
+)
+
 # Named kernel objects (plan K1, docs/kernel/objects.md): pure, host-tested.
 cc_library(
     name = "kobject",
@@ -2021,6 +2039,7 @@ cc_library(
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
         ":kernel_probe",
+        ":kdl_io",
         ":crypto_hash",
         ":arch_riscv",
         ":console",
