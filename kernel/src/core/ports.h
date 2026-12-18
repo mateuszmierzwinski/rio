@@ -92,6 +92,14 @@ struct cpuclock_port {
     void *self;
 };
 
+/* The monotonic clock, in nanoseconds since boot: what a deadline is
+ * measured against (core/waitq.h, core/ktimer.h). The kernel's reads the
+ * timebase; a host test's is a variable it moves by hand. */
+struct clock_port {
+    uint64_t (*now_ns)(void *self);
+    void *self;
+};
+
 /* **One holder at a time, across a wait that lets the kernel lock go.**
  *
  * A device that waits for its interrupt releases the kernel lock for the

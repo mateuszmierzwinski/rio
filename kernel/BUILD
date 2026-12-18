@@ -60,6 +60,67 @@ cc_test(
 )
 
 # Named kernel objects (plan K1, docs/kernel/objects.md): pure, host-tested.
+# Timers, deferred and delayed work, and condition waits (plan C0.4): pure,
+# host-tested over fake clock and sleep ports.
+cc_library(
+    name = "ktimer",
+    srcs = ["src/core/ktimer.c"],
+    hdrs = ["src/core/ktimer.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "ktimer_test",
+    size = "small",
+    srcs = ["test/ktimer_test.c"],
+    deps = [
+        ":ktest",
+        ":ktimer",
+    ],
+)
+
+cc_library(
+    name = "kwork",
+    srcs = ["src/core/kwork.c"],
+    hdrs = ["src/core/kwork.h"],
+    strip_include_prefix = "src",
+    deps = [
+        ":console",
+        ":ktimer",
+    ],
+)
+
+cc_test(
+    name = "kwork_test",
+    size = "small",
+    srcs = ["test/kwork_test.c"],
+    deps = [
+        ":ktest",
+        ":kwork",
+    ],
+)
+
+cc_library(
+    name = "waitq",
+    srcs = ["src/core/waitq.c"],
+    hdrs = ["src/core/waitq.h"],
+    strip_include_prefix = "src",
+    deps = [
+        ":console",
+        ":core_boot",
+    ],
+)
+
+cc_test(
+    name = "waitq_test",
+    size = "small",
+    srcs = ["test/waitq_test.c"],
+    deps = [
+        ":ktest",
+        ":waitq",
+    ],
+)
+
 # Generation-checked handles and reference counts (plan C0.5): pure, host-tested.
 cc_library(
     name = "handles",
