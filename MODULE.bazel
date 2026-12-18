@@ -64,3 +64,15 @@ cc_library(
     strip_prefix = "Vulkan-Headers-1.4.341",
     urls = ["https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.341.tar.gz"],
 )
+
+# The riscv64-linux-musl GCC toolchain (plan B1.2) for RIO's musl userland:
+# built per machine by tools/toolchain/build_musl_cross.sh, found by
+# tools/toolchain/musl_repo.bzl, selected by --platforms=//platforms:riscv64_linux_musl.
+# Registered for every build but matching only that platform.
+bazel_dep(name = "platforms", version = "1.0.0")
+
+musl_gcc_repo = use_repo_rule("//tools/toolchain:musl_repo.bzl", "musl_gcc_repo")
+
+musl_gcc_repo(name = "musl_gcc")
+
+register_toolchains("@musl_gcc//:toolchain")
