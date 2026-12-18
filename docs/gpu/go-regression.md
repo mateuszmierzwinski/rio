@@ -30,9 +30,16 @@ relay (`kernel/test/hil/board.py` `bridge_rail`).
 | default | `statsd` (`:8088`) | `GET /` answers HTTP 200 |
 | masked | `binnacle` (`1.0.0`, `:8131`/`:8132`) | not started by default (`/etc/runlevels/masked`); runs when enabled |
 
-`rc-status` lists both runlevels with every service `started`. Also present: TOML service files
-(`*.toml`) from before the OpenRC port, still linked in `default`, and a throwaway `zztest` init script
-(`supervise-daemon` test, `:9919`, not enabled). Neither is a regression target; flagged for Matt.
+`rc-status` lists both runlevels with every service `started`.
+
+**Removed 2026-12-18**, with Matt's confirmation:
+- the `*.toml` service files from before the OpenRC port, with their four links in `default` (init skips
+  `.toml` names, `internal/runlevel/runlevel.go`);
+- a throwaway `zztest` init script and its `conf.d` (`supervise-daemon` test, `:9919`, never enabled).
+
+`rc-status` afterwards: unchanged, every service `started`.
+
+**Confirmed by Matt 2026-12-18** as the regression baseline.
 
 ## Programs (all stock gc Go `linux/riscv64` binaries)
 

@@ -9,14 +9,14 @@ P1.5,sub,P1,Create docs/gpu/BRINGUP_LOG.md and docs/gpu/versions.md,"Both files 
 A,track,,Linux oracle,,,,,,,,,
 A1,task,A,Linux kernel on VF2,,,,,,,,,
 A1.1,sub,A1,Pick the latest stable mainline kernel with drm/imagination and JH7110 support,Version recorded in versions.md with the reason for the choice,P1.5,claude,S,done,2026-12-18,2026-12-18,docs/gpu/versions.md,"2026-12-18: Linux 7.3.9 (stable 2026-12-14, commit d88db0af); reason in versions.md; checked against kernel.org releases.json and git ls-remote"
-A1.2,sub,A1,"Build kernel with CONFIG_DRM_POWERVR=m, DEBUG_FS, FTRACE, FUNCTION_TRACER, DYNAMIC_DEBUG","Image, modules and dtbs built by a script in the repo, reproducibly",A1.1,claude,M,todo,,,,
+A1.2,sub,A1,"Build kernel with CONFIG_DRM_POWERVR=m, DEBUG_FS, FTRACE, FUNCTION_TRACER, DYNAMIC_DEBUG","Image, modules and dtbs built by a script in the repo, reproducibly",A1.1,claude,M,doing,2026-12-18,,,2026-12-18: tools/linux/build_linux.sh + oracle.config; 7.3.9 tarball verified against the kernel.org signed sha256 list (autosigner B8868C80...589DA6B1); LLVM=1 build running
 A1.3,sub,A1,Build a glibc Linux rootfs (Debian/Ubuntu riscv64) on separate media or NetFS,Rootfs built by script; never touches the minikern ROOT volume,,both,M,todo,,,,Matt does any physical media prep
 A1.4,sub,A1,HIL boot switching between Linux and minikern from the host,One host command boots either kernel; 3 alternating boot cycles succeed without physical access,A1.2 A1.3,both,M,todo,,,,
 A1.5,sub,A1,Smoke test Linux on VF2,Boots to shell; SSH via the ESP32 bridge works; /sys/class/drm exists,A1.4,claude,S,todo,,,,
 A2,task,A,GPU device-tree node,,,,,,,,,
 A2.1,sub,A2,"Look for an existing or in-flight JH7110 GPU node (mainline dtsi, img,powervr-rogue.yaml, lore)",Findings with links in BRINGUP_LOG.md,,claude,S,done,2026-12-18,2026-12-18,docs/gpu/BRINGUP_LOG.md#2026-12-18-a1-1,"2026-12-18: no GPU node or BXE-4-32 compatible in mainline 7.3.9 / linux-next; no JH7110 GPU patch on the lists; only out-of-tree node is domibel f4426d014faa (links in docs/gpu/research/2026-12-18-track-a.md)"
 A2.2,sub,A2,Extract GPU hardware description from StarFive's downstream DT and driver,"docs/gpu/jh7110-gpu-hw.md lists reg, IRQ, clocks + rates, resets, power domain and power-up order",,claude,S,done,2026-12-18,2026-12-18,docs/gpu/jh7110-gpu-hw.md,2026-12-18: reg / IRQ 82 / six syscrg clocks 45-50 with types and 594 MHz rate / resets 21+22 / PD GPUA / ten-step power-up order from StarFive 6.6.y c09d915; cross-checked with a working board's live DT
-A2.3,sub,A2,"Check every clock, reset and power domain from A2.2 exists in mainline JH7110 drivers",Gap list in jh7110-gpu-hw.md; each gap has a plan,A2.2 A1.1,claude,M,todo,,,,
+A2.3,sub,A2,"Check every clock, reset and power domain from A2.2 exists in mainline JH7110 drivers",Gap list in jh7110-gpu-hw.md; each gap has a plan,A2.2 A1.1,claude,M,done,2026-12-18,2026-12-18,docs/gpu/jh7110-gpu-hw.md,"2026-12-18: all six clocks, both resets and PD GPUA exist in 7.3.9; eight gaps listed with a plan each (driver clocks/reset, binding, node, core rate, PMU event mask, rascal/dust power-up, cache maintenance, second reg window)"
 A2.4,sub,A2,Write the DT node and compatible following the B-series binding pattern,dtb builds; dt-binding check passes,A2.1 A2.3,claude,S,todo,,,,
 A2.5,sub,A2,Probe: pvr driver binds and reads the core ID,dmesg shows GPU ID 36.50.54.182; log line saved as evidence,A2.4 A1.5 A3.2,claude,S,todo,,,,
 A3,task,A,Driver support gate,,,,,,,,,
@@ -39,7 +39,7 @@ A6.3,sub,A6,Build Mesa with only the Imagination Vulkan driver,-Dvulkan-drivers=
 A6.4,sub,A6,Check how Mesa's pvr winsys selects the device; patch for JH7110 if needed,Selection logic documented; patch (if any) under patches/mesa/,A6.3,claude,M,todo,,,,
 A6.5,sub,A6,vulkaninfo lists the GPU,Output saved to refs/linux-oracle/vulkaninfo.txt,A6.4 A4.3,claude,S,todo,,,,
 A7,task,A,GPU test ladder (tests/gpu),,,,,,,,,
-A7.1,sub,A7,"Test harness: C helpers for headless instance/device, PPM writer, checksum, ms timing",Builds for both glibc Linux and musl; no WSI,,claude,M,doing,2026-12-18,,,
+A7.1,sub,A7,"Test harness: C helpers for headless instance/device, PPM writer, checksum, ms timing",Builds for both glibc Linux and musl; no WSI,,claude,M,done,2026-12-18,2026-12-18,tests/gpu/README.md,"2026-12-18: tests/gpu/harness builds -Werror for x86-64 glibc (Bazel) and riscv64 musl (B1 toolchain); vk_selftest fills/reads back on Intel UHD 620 and lavapipe, clean under ASan/UBSan; the static musl unit test passes on minikern; no surface/swapchain extension anywhere"
 A7.2,sub,A7,"Shader pipeline: GLSL to SPIR-V with glslang on the host, embedded as C arrays",Build step regenerates headers from .glsl sources,A7.1,claude,S,todo,,,,
 A7.3,sub,A7,T1: create and destroy instance and device,Runs clean on Linux,A7.1,claude,S,todo,,,,
 A7.4,sub,A7,"T2: allocate, map, write and read back a buffer",Readback matches,A7.3,claude,S,todo,,,,
@@ -68,7 +68,7 @@ A10.4,sub,A10,Review and decide what to send upstream,Decision recorded,A10.1 A1
 GATE-A,gate,A,Linux oracle ready,"T1 to T5 pass on Linux and golden traces are stored. If firmware blocks with no workaround, the project pauses: do not try to fix it in minikern",A7.11 A8.6,both,,todo,,,,
 B,track,,musl + libstdc++ userland on minikern,,,,,,,,,
 B6,task,B,Go regression suite (do first),,,,,,,,,
-B6.1,sub,B6,Inventory everything that works out of the box today,"List in docs/gpu/go-regression.md (OpenRC port, NanoG, qmcd, statsd, blog service, NetFS, on-device Go builds if working), confirmed by Matt",,both,S,doing,2026-12-18,,docs/gpu/go-regression.md,"2026-12-18: (claude) inventory taken over SSH from the installed system after a power-cycle; written to docs/gpu/go-regression.md. Matt to confirm the list (and say whether zztest and the TOML service files can go), then mark done"
+B6.1,sub,B6,Inventory everything that works out of the box today,"List in docs/gpu/go-regression.md (OpenRC port, NanoG, qmcd, statsd, blog service, NetFS, on-device Go builds if working), confirmed by Matt",,both,S,done,2026-12-18,2026-12-18,docs/gpu/go-regression.md,"2026-12-18: (claude) inventory taken over SSH from the installed system after a power-cycle; written to docs/gpu/go-regression.md. Matt to confirm the list (and say whether zztest and the TOML service files can go), then mark done | 2026-12-18: Matt confirmed the list; zztest and the *.toml service files removed from the board with his OK, rc-status unchanged"
 B6.2,sub,B6,"HIL check: boot minikern, OpenRC brings up all services",Script verifies every service state via qmcd or UART,B6.1,claude,M,todo,,,,
 B6.3,sub,B6,"HIL check: NanoG scripted open, edit, save, reopen",Driven over SSH/pty; file content verified,B6.1,claude,M,todo,,,,
 B6.4,sub,B6,HIL check: every existing Go binary runs its health/version path,All pass,B6.1,claude,S,todo,,,,
@@ -79,7 +79,7 @@ B0.1,sub,B0,"Syscall set used by Mesa, libdrm and the tests (from A8.1)",List sa
 B0.2,sub,B0,"Syscall set of musl static/dynamic hello, pthread test and the C++ test (Alpine riscv64 under Linux)",List saved,A1.5,claude,S,todo,,,,
 B0.3,sub,B0,Compare against minikern's syscall table,"docs/gpu/syscall_gap.md with columns syscall, needed by, status",B0.1 B0.2,claude,S,todo,,,,
 B1,task,B,musl + libstdc++ toolchain,,,,,,,,,
-B1.1,sub,B1,Build a pinned riscv64-linux-musl GCC toolchain with C and C++ (musl-cross-make),"Versions of GCC, binutils, musl recorded; produces musl, libstdc++, libgcc, libgcc_s",P1.5,claude,M,doing,2026-12-18,,,2026-12-18: tools/toolchain/build_musl_cross.sh pins musl-cross-make 33ed1915 + GCC 15.1.0 / binutils 2.44 / musl 1.2.6 / Linux headers 6.15.7; first build running
+B1.1,sub,B1,Build a pinned riscv64-linux-musl GCC toolchain with C and C++ (musl-cross-make),"Versions of GCC, binutils, musl recorded; produces musl, libstdc++, libgcc, libgcc_s",P1.5,claude,M,done,2026-12-18,2026-12-18,docs/gpu/versions.md,2026-12-18: tools/toolchain/build_musl_cross.sh pins musl-cross-make 33ed1915 + GCC 15.1.0 / binutils 2.44 / musl 1.2.6 / Linux headers 6.15.7; first build running | 2026-12-18: built (host GCC 16 needs -fno-char8_t for GCC 15.1 libcody); produces musl libc.a/libc.so + ld-musl-riscv64.so.1 / libstdc++.so.6 + .a / libgcc.a + libgcc_eh.a / libgcc_s.so.1; static and dynamic C and C++ (threads + exceptions) link
 B1.2,sub,B1,Integrate the toolchain into the build (Bazel cc_toolchain),Userland C/C++ targets build,B1.1,claude,M,todo,,,,
 B1.3,sub,B1,Static C hello runs on minikern,Output correct; Go suite green,B1.2 B6.5,claude,S,todo,,,,
 B1.4,sub,B1,Static C++ hello with exceptions and std::thread runs on minikern,Output correct; Go suite green,B1.3 B2.1 B2.2,claude,S,todo,,,,

@@ -90,9 +90,75 @@ hardware fact minikern's driver (track C) will meet:
   `ROGUE_FW_HEAP_MIPS_SHIFT 24`. The 24 → 25 change in issue #2 was for an older BXM-4-64 image, not
   this core.
 
-## Gaps against mainline (plan A2.3)
+## Gaps against mainline 7.3.9 (plan A2.3)
 
-To be filled by A2.3: whether every clock, reset and power-domain entry above exists and works in
-mainline v7.3.9's JH7110 clock, reset and PMU drivers, with a plan for each gap. The indices above come
-from mainline's own binding headers, so the IDs exist. What is still to check is the behaviour: rate
-setting on `gpu_root`/GPU_CORE, and the PMU event mask.
+Checked 2026-12-18 by reading the 7.3.9 source (signed tarball, `tools/linux/build_linux.sh`):
+`drivers/clk/starfive/clk-starfive-jh7110-sys.c`, `include/dt-bindings/{clock,reset,power}/starfive,jh7110-*.h`,
+`drivers/pmdomain/starfive/jh71xx-pmu.c`, `arch/riscv/boot/dts/starfive/jh7110*.dtsi`, and
+`drivers/gpu/drm/imagination/pvr_power.c`, `pvr_device.c` and the binding.
+
+### What mainline already has
+
+| Item | In 7.3.9 | Notes |
+|---|---|---|
+| `GPU_ROOT` (3) | `JH71X0__MUX(…, "gpu_root", 0, 2, PLL2_OUT, PLL1_OUT)` | **not** in any `assigned-clocks`, so its parent is whatever the firmware left |
+| `GPU_CORE` (45) | `JH71X0__DIV(…, "gpu_core", 7, GPU_ROOT)` | settable divider 1–7, so 594 MHz = PLL2 1188 MHz / 2 |
+| `GPU_CORE_CLK` (46) | gate, parent GPU_CORE | matches downstream |
+| `GPU_SYS_CLK` (47) | gate, parent ISP_AXI | matches |
+| `GPU_APB` (48) | gate, parent APB_BUS | matches |
+| `GPU_RTC_TOGGLE` (49) | gated divider (max 12), parent OSC | matches |
+| `NOC_BUS_GPU_AXI` (50) | gate, parent GPU_CORE | matches |
+| Resets 21 (`GPU_APB`), 22 (`GPU_DOMA`) | in the binding; the JH7110 reset driver handles any index of the syscrg reset registers | `NOC_BUS_GPU_AXI` reset (27) also exists; downstream never touches it |
+| Power domain `JH7110_PD_GPUA` | `jh71xx-pmu.c`: name "GPUA", bit 2 | switched through `SW_TURN_ON_POWER` (`0x0C`) and the `SW_ENCOURAGE` (`0x44`) sequence |
+| L2 maintenance for non-coherent DMA | `sifive_ccache.c` marks `starfive,jh7110-ccache` with `QUIRK_NONSTANDARD_CACHE_OPS` | registered **only** with `CONFIG_RISCV_NONSTANDARD_CACHE_OPS`, which on a JH7110 config only `STARFIVE_STARLINK_CACHE` selects. `tools/linux/oracle.config` enables it, with the reason |
+
+### The gaps, and the plan for each
+
+1. **The pvr driver knows three clocks and one reset.** `pvr_power.c` enables `core`, `sys` and `mem`,
+   then deasserts a single reset. `apb`, `rtc` and `core_clk` would stay off (or be switched off as
+   unused), and the `doma` reset would stay asserted.
+   **Plan:** carry domibel's `3833066ecdf4` (optional `apb`/`core_clk`/`rtc` clocks, a secondary
+   `doma` reset deasserted 1 µs after the first) as `patches/linux/7.3.9/` for the oracle (A2.4).
+   minikern's own glue (C1) does the full downstream order itself.
+2. **The binding allows at most three clocks and one reset**, so a node with six clocks fails
+   `dt-binding check` (A2.4's done-when).
+   **Plan:** extend `img,powervr-rogue.yaml` with a `starfive,jh7110-gpu` branch (six clocks, two
+   resets) in the same patch series. That is also the upstream form (A10.1).
+3. **No GPU node** (A2.1).
+   **Plan:** A2.4 writes it, starting from domibel's `f4426d014faa`:
+   - `starfive,jh7110-gpu` + `img,img-bxe-4-32` + `img,img-rogue`;
+   - the six clocks;
+   - resets 21 and 22;
+   - `power-domains = <&pwrc JH7110_PD_GPUA>`;
+   - `interrupts = <82>`;
+   - `dma-noncoherent`.
+4. **The core rate is not assigned anywhere.** `gpu_root`'s parent and PLL2's rate are left to the
+   firmware.
+   **Plan:**
+   - A1.5 reads `/sys/kernel/debug/clk/clk_summary` on the board and records `gpu_root`'s parent and
+     rate and PLL2's rate here.
+   - If GPU_CORE is not already 594 MHz (or what the board can run), the node gets
+     `assigned-clocks = <&syscrg JH7110_SYSCLK_GPU_CORE>; assigned-clock-rates = <594000000>;`, with
+     `gpu_root` → PLL2 named explicitly.
+5. **The PMU's hardware-event mask.** Downstream clears it (`starfive_pmu_hw_event_turn_off_mask(0)`)
+   before enabling the clocks. Mainline's PMU driver has no such call: it switches domains only
+   through the software-encourage sequence.
+   **Plan:** the working mainline-based bring-up powers GPUA with the mainline driver and nothing else,
+   so the mask is believed unnecessary for software power-on. A2.5 confirms it: the domain reports on
+   and the core-ID registers read. If it fails there, the mask is the first suspect, and its register
+   offset is taken from StarFive's `jh7110_pmu.c`.
+6. **Rascal/dust power-up for this BVNC.** domibel's `f781bde6ec60` powers them through
+   `RGX_CR_POWER_EVENT` (`0x0038`) before taking them out of soft reset; some bitfields are named
+   `GUESS_*`.
+   **Plan:** not needed to probe or to boot the firmware, but needed for render and compute jobs.
+   Carried as a patch for the oracle when A7 reaches compute (A7.6). Its register writes are recorded
+   by the A8.4 trace, so minikern's driver replays the *measured* sequence rather than the guessed
+   field names.
+7. **Driver cache maintenance on a non-coherent SoC.** Imagination traced the fragment-job hangs to two
+   places (issue #3).
+   **Plan:** carry Alessio Belle's debug patches (or their later form) for the oracle when A7 reaches
+   T5. minikern's driver does the equivalent through `area_sync_*` (K2).
+8. **The second `reg` window** (`0x0130_C000`, 64 KiB) is in StarFive's node but never mapped by their
+   glue, and its purpose is undocumented.
+   **Plan:** keep it out of the oracle's node unless the driver needs it, and note it in the register
+   trace (A8.4) if anything ever touches it.
