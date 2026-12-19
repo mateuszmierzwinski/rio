@@ -1,0 +1,20 @@
+count ok 1
+devices ok 1
+bus-is-platform ok 2
+nodes-are-primary-and-render ok 5
+primary-node ok 0
+render-node ok 0
+full-name ok 0
+compatible ok 0
+# compatible starfive,jh7110-gpu
+# compatible img,img-bxe-4-32
+# compatible img,img-rogue
+version ok 3
+# powervr 1.0.0, Imagination PowerVR (Series 6 and later) & IMG Graphics
+is-a-render-node ok 2
+device-of-a-descriptor ok 0
+timelines ok 1
+syncobj-create ok 0
+syncobj-wait ok 0
+syncobj-destroy ok 0
+PASS
