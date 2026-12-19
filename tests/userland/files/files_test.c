@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -199,27 +200,40 @@ static void check_access(void)
 	check_rc("access-effective", faccessat(dir, "plain", R_OK, AT_EACCESS), 0);
 }
 
-/* Another user is judged by the mode, not by the file being there. Needs
- * root to become one, so a plain user's run leaves it out. */
-static void check_other_user(void)
+/* read_as_other is how many of access, faccessat and open disagree with
+ * `allowed`, for uid 1000 with the file's group among its supplementary
+ * groups or with none. A plain user stays itself, and owns the file. */
+static int read_as_other(int with_group, int allowed)
 {
 	int status = -1;
-	put_file("plain", "p");
-	fchmodat(dir, "plain", 0640, 0);
 	pid_t child = fork();
 	if (child == 0) {
-		int wrong = 0;
-		wrong += geteuid() == 0 && (setgid(1000) != 0 || setuid(1000) != 0);
-		struct stat st;
-		fstatat(dir, "plain", &st, 0);
-		int mine = st.st_uid == getuid();
-		wrong += (syscall(SYS_faccessat, dir, "plain", R_OK) == 0) != mine;
-		wrong += (faccessat(dir, "plain", R_OK, AT_EACCESS) == 0) != mine;
-		wrong += closed(openat(dir, "plain", O_RDONLY)) != (mine ? 0 : -EACCES);
+		gid_t group = 0;
+		int wrong = 0, root = geteuid() == 0;
+		if (root) {
+			wrong += setgroups(with_group, &group) != 0 || setgid(1000) != 0 || setuid(1000) != 0;
+		}
+		allowed |= !root;
+		wrong += (syscall(SYS_faccessat, dir, "plain", R_OK) == 0) != allowed;
+		wrong += (faccessat(dir, "plain", R_OK, AT_EACCESS) == 0) != allowed;
+		wrong += closed(openat(dir, "plain", O_RDONLY)) != (allowed ? 0 : -EACCES);
 		_exit(wrong);
 	}
 	waitpid(child, &status, 0);
-	check_rc("access-agrees-with-open", status, 0);
+	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+/* Another user is judged by the mode, not by the file being there. Needs
+ * root to become one, so a plain user's run shows only its own access. */
+static void check_other_user(void)
+{
+	put_file("plain", "p");
+	fchmodat(dir, "plain", 0640, 0);
+	check_rc("access-of-another-user", read_as_other(0, 0), 0);
+	check_rc("access-by-supplementary-group", read_as_other(1, 1), 0);
+	fchmodat(dir, "plain", 0604, 0);
+	check_rc("access-kept-from-a-group", read_as_other(1, 0), 0);
+	check_rc("access-left-to-the-others", read_as_other(0, 1), 0);
 }
 
 static void check_directories(void)

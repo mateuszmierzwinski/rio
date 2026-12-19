@@ -1943,7 +1943,12 @@ uint32_t uspace_egid(void) {
     return p == NULL ? 0u : p->egid;
 }
 
+uint32_t uspace_group_for(const struct uproc *p, uint32_t gid, uint32_t file_gid) {
+    return p == NULL ? gid : access_group(gid, p->groups, p->ngroups, file_gid);
+}
+
 bool uspace_may_access(uint32_t file_uid, uint32_t file_gid, uint32_t mode, uint32_t want) {
+    uint32_t group = uspace_group_for(uspace_current(), uspace_egid(), file_gid);
     /* The rule itself is pure and host-tested in `core/access.c`; what this
      * layer knows is who is asking. */
     /* **A capability, not a uid.** `CAP_DAC_OVERRIDE` is what overrides
@@ -1958,7 +1963,7 @@ bool uspace_may_access(uint32_t file_uid, uint32_t file_gid, uint32_t mode, uint
     if ((want & ~(uint32_t)ACCESS_READ) == 0u && uspace_capable(CAP_DAC_READ_SEARCH)) {
         return true;
     }
-    return access_permitted_strict(uspace_euid(), uspace_egid(), file_uid, file_gid, mode, want);
+    return access_permitted_strict(uspace_euid(), group, file_uid, file_gid, mode, want);
 }
 
 /* Whether this process has claimed this signal for itself. */

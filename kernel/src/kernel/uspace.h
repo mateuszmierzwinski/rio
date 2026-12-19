@@ -475,6 +475,10 @@ uint64_t uspace_rlimit_nproc(void);
 uint32_t uspace_count_by_uid(uint32_t uid);
 uint32_t uspace_egid(void);
 
+/* The group p, whose own is `gid` (real or effective), is judged by for a
+ * file of `file_gid`, its supplementary groups counted (core/access.h). */
+uint32_t uspace_group_for(const struct uproc *p, uint32_t gid, uint32_t file_gid);
+
 /* Whether the caller may open something with these owners and mode, for
  * `want` of `PERM_READ`/`PERM_WRITE`/`PERM_EXEC`.
  *

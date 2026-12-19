@@ -68,7 +68,19 @@ static void test_the_execute_bit_is_its_own(void) {
     KTEST_CHECK(access_permitted(OWNER, GROUP, OWNER, GROUP, 0744u, ACCESS_EXEC));
 }
 
+static void test_supplementary_groups_count(void) {
+    static const uint32_t groups[] = {3u, GROUP, 9u};
+    KTEST_CHECK(access_group(7u, groups, 3u, GROUP) == GROUP);
+    KTEST_CHECK(access_group(7u, groups, 1u, GROUP) == 7u); /* only the first n */
+    KTEST_CHECK(access_group(7u, NULL, 0u, GROUP) == 7u);
+    KTEST_CHECK(access_group(GROUP, NULL, 0u, GROUP) == GROUP);
+    /* And against a member, when the mode keeps the group out. */
+    KTEST_CHECK(!access_permitted(OTHER, access_group(7u, groups, 3u, GROUP), OWNER, GROUP, 0604u,
+                                  ACCESS_READ));
+}
+
 int main(void) {
+    KTEST_RUN(test_supplementary_groups_count);
     KTEST_RUN(test_the_ordinary_modes);
     KTEST_RUN(test_the_class_is_exclusive);
     KTEST_RUN(test_every_requested_bit_is_required);

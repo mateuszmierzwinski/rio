@@ -1,5 +1,14 @@
 #include "core/access.h"
 
+uint32_t access_group(uint32_t gid, const uint32_t *groups, uint32_t n, uint32_t file_gid) {
+    for (uint32_t i = 0; i < n; i++) {
+        if (groups[i] == file_gid) {
+            return file_gid;
+        }
+    }
+    return gid;
+}
+
 bool access_permitted(uint32_t euid, uint32_t egid, uint32_t file_uid, uint32_t file_gid,
                       uint32_t mode, uint32_t want) {
     /* The root exemption, and then the ordinary rule. Kept as a facade over

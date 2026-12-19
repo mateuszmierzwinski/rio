@@ -1,0 +1,37 @@
+# entries-in-buffer/entries-written: 36/36   #P:4
+97.843110 pvr_device_init: rio-reg r64 00020 00240032003600b6
+97.848817 pvr_fw_start: rio-reg w32 0a100 00000000
+97.848821 pvr_fw_start: rio-reg r32 0a100 00000000
+97.848823 pvr_fw_start: rio-reg w64 00100 ffeffffffffffc3d
+97.848824 pvr_fw_start: rio-reg w64 00108 00000000001fffff
+97.848826 pvr_fw_start: rio-reg r64 00100 00000005e8000020
+97.848828 pvr_fw_start: rio-reg r64 00108 0000000000000000
+97.848829 pvr_fw_start: rio-reg w32 00038 ff000703
+97.848833 pvr_fw_start: rio-reg p32 00130 want 00000400 mask 00000400 got 00000400 rc 0
+97.848834 pvr_fw_start: rio-reg w32 00038 00000000
+97.848836 pvr_fw_start: rio-reg w32 00138 00000400
+97.848837 pvr_fw_start: rio-reg w64 00100 ffeffe071ffffc3d
+97.848838 pvr_fw_start: rio-reg w64 00108 0000000000000000
+97.848840 pvr_fw_start: rio-reg r64 00100 0000000508000020
+97.848842 pvr_fw_start: rio-reg r64 00108 0000000000000000
+97.848843 pvr_fw_start: rio-reg w64 00100 0000000100000000
+97.848844 pvr_fw_start: rio-reg w64 00108 0000000000000000
+97.848846 pvr_fw_start: rio-reg r64 00100 0000000100000000
+97.848847 pvr_fw_start: rio-reg r64 00108 0000000000000000
+97.848848 pvr_fw_start: rio-reg r32 03800 00000003
+97.848850 pvr_fw_start: rio-reg w32 03800 00200003
+97.848852 pvr_mips_wrapper_init: rio-reg w32 00810 0001cf80
+97.848853 pvr_mips_wrapper_init: rio-reg w64 00818 000000001fc00001
+97.848854 pvr_mips_wrapper_init: rio-reg w64 00820 00000001123f600c
+97.848856 pvr_mips_wrapper_init: rio-reg w64 00858 0000000000000001
+97.848857 pvr_mips_wrapper_init: rio-reg w64 00860 00000001123f600c
+97.848858 pvr_mips_wrapper_init: rio-reg w64 00828 000000001fc01001
+97.848860 pvr_mips_wrapper_init: rio-reg w64 00830 00000001123f500c
+97.848861 pvr_mips_wrapper_init: rio-reg w64 00838 000000001fc02001
+97.848862 pvr_mips_wrapper_init: rio-reg w64 00840 00000001123f100c
+97.848863 pvr_mips_wrapper_init: rio-reg w64 00b50 0000000000000000
+97.848865 pvr_mips_wrapper_init: rio-reg w32 008c8 00000000
+97.848866 pvr_fw_start: rio-reg w64 038c0 000000008882af00
+97.848871 pvr_fw_start: rio-reg w64 00100 0000000000000000
+97.848872 pvr_fw_start: rio-reg r64 00100 0000000000000000
+97.849080 pvr_mips_irq_clear: rio-reg w32 008b0 00000001

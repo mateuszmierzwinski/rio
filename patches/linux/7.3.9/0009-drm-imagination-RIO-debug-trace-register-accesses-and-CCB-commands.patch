@@ -1,0 +1,164 @@
+From: "Claude (RIO)" <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 13:03:12 -0500
+Subject: [PATCH] drm/imagination: RIO debug: trace register accesses and CCB
+ commands
+
+Oracle-only debug aid (RIO plan A8.4, A8.5), off unless powervr.rio_trace=1:
+every pvr_cr_read/write32/64 and register poll (offset, value, and for
+polls the mask and result), and every KCCB command sent and FWCCB command
+received (slot, type, raw bytes in 32-byte rows; layouts in
+pvr_rogue_fwif.h), go to the ftrace buffer via trace_printk. minikern's
+driver replays the measured sequence. trace_printk makes the kernel print
+its debug banner when the module loads; this patch is never upstream.
+---
+
+diff -ruN a/drivers/gpu/drm/imagination/pvr_ccb.c b/drivers/gpu/drm/imagination/pvr_ccb.c
+--- a/drivers/gpu/drm/imagination/pvr_ccb.c
++++ b/drivers/gpu/drm/imagination/pvr_ccb.c
+@@ -182,6 +182,18 @@
+  * pvr_fwccb_process() - Process any pending FWCCB commands
+  * @pvr_dev: Target PowerVR device
+  */
++/* RIO oracle debug: one CCB command, as its type and raw bytes. */
++static void
++pvr_rio_trace_cmd(const char *ccb, u32 slot, const void *cmd, size_t size)
++{
++	size_t off;
++
++	trace_printk("rio-ccb %s slot %u type %08x size %zu\n", ccb, slot, *(const u32 *)cmd, size);
++	for (off = 0; off < size; off += 32)
++		trace_printk("rio-ccb %s slot %u +%03zx %*phN\n", ccb, slot, off,
++			     (int)min_t(size_t, 32, size - off), (const u8 *)cmd + off);
++}
++
+ void pvr_fwccb_process(struct pvr_device *pvr_dev)
+ {
+ 	struct rogue_fwif_fwccb_cmd *fwccb = pvr_dev->fwccb.ccb;
+@@ -193,6 +205,9 @@
+ 	while ((read_offset = READ_ONCE(ctrl->read_offset)) != READ_ONCE(ctrl->write_offset)) {
+ 		struct rogue_fwif_fwccb_cmd cmd = fwccb[read_offset];
+ 
++		if (unlikely(pvr_rio_trace))
++			pvr_rio_trace_cmd("fwccb", read_offset, &cmd, sizeof(cmd));
++
+ 		WRITE_ONCE(ctrl->read_offset, (read_offset + 1) & READ_ONCE(ctrl->wrap_mask));
+ 
+ 		/* Drop FWCCB lock while we process command. */
+@@ -284,6 +299,8 @@
+ 
+ 	memcpy(&kccb[old_write_offset], cmd,
+ 	       sizeof(struct rogue_fwif_kccb_cmd));
++	if (unlikely(pvr_rio_trace))
++		pvr_rio_trace_cmd("kccb", old_write_offset, cmd, sizeof(*cmd));
+ 	if (kccb_slot) {
+ 		*kccb_slot = old_write_offset;
+ 		/* Clear return status for this slot. */
+diff -ruN a/drivers/gpu/drm/imagination/pvr_device.h b/drivers/gpu/drm/imagination/pvr_device.h
+--- a/drivers/gpu/drm/imagination/pvr_device.h
++++ b/drivers/gpu/drm/imagination/pvr_device.h
+@@ -30,6 +30,15 @@
+ #include <linux/workqueue.h>
+ #include <linux/xarray.h>
+ 
++/*
++ * RIO oracle debug (patches/linux/7.3.9/0009): when powervr.rio_trace=1,
++ * every register access and every KCCB/FWCCB command is logged to the
++ * ftrace buffer, so another driver can replay the measured sequence.
++ * Off by default; trace_printk makes the kernel print its debug banner
++ * when the module loads.
++ */
++extern bool pvr_rio_trace;
++
+ /* Forward declaration from <linux/clk.h>. */
+ struct clk;
+ 
+@@ -574,7 +583,11 @@
+ static __always_inline u32
+ pvr_cr_read32(const struct pvr_device *pvr_dev, u32 reg)
+ {
+-	return ioread32(pvr_dev->regs + reg);
++	u32 val = ioread32(pvr_dev->regs + reg);
++
++	if (unlikely(pvr_rio_trace))
++		trace_printk("rio-reg r32 %05x %08x\n", reg, val);
++	return val;
+ }
+ 
+ /**
+@@ -587,7 +600,11 @@
+ static __always_inline u64
+ pvr_cr_read64(const struct pvr_device *pvr_dev, u32 reg)
+ {
+-	return ioread64(pvr_dev->regs + reg);
++	u64 val = ioread64(pvr_dev->regs + reg);
++
++	if (unlikely(pvr_rio_trace))
++		trace_printk("rio-reg r64 %05x %016llx\n", reg, val);
++	return val;
+ }
+ 
+ /**
+@@ -599,6 +616,8 @@
+ static __always_inline void
+ pvr_cr_write32(struct pvr_device *pvr_dev, u32 reg, u32 val)
+ {
++	if (unlikely(pvr_rio_trace))
++		trace_printk("rio-reg w32 %05x %08x\n", reg, val);
+ 	iowrite32(val, pvr_dev->regs + reg);
+ }
+ 
+@@ -611,6 +630,8 @@
+ static __always_inline void
+ pvr_cr_write64(struct pvr_device *pvr_dev, u32 reg, u64 val)
+ {
++	if (unlikely(pvr_rio_trace))
++		trace_printk("rio-reg w64 %05x %016llx\n", reg, val);
+ 	iowrite64(val, pvr_dev->regs + reg);
+ }
+ 
+@@ -632,9 +653,13 @@
+ 		  u32 reg_mask, u64 timeout_usec)
+ {
+ 	u32 value;
+-
+-	return readl_poll_timeout(pvr_dev->regs + reg_addr, value,
++	int err = readl_poll_timeout(pvr_dev->regs + reg_addr, value,
+ 		(value & reg_mask) == reg_value, 0, timeout_usec);
++
++	if (unlikely(pvr_rio_trace))
++		trace_printk("rio-reg p32 %05x want %08x mask %08x got %08x rc %d\n",
++			     reg_addr, reg_value, reg_mask, value, err);
++	return err;
+ }
+ 
+ /**
+@@ -655,9 +680,13 @@
+ 		  u64 reg_mask, u64 timeout_usec)
+ {
+ 	u64 value;
+-
+-	return readq_poll_timeout(pvr_dev->regs + reg_addr, value,
++	int err = readq_poll_timeout(pvr_dev->regs + reg_addr, value,
+ 		(value & reg_mask) == reg_value, 0, timeout_usec);
++
++	if (unlikely(pvr_rio_trace))
++		trace_printk("rio-reg p64 %05x want %016llx mask %016llx got %016llx rc %d\n",
++			     reg_addr, reg_value, reg_mask, value, err);
++	return err;
+ }
+ 
+ /**
+diff -ruN a/drivers/gpu/drm/imagination/pvr_drv.c b/drivers/gpu/drm/imagination/pvr_drv.c
+--- a/drivers/gpu/drm/imagination/pvr_drv.c
++++ b/drivers/gpu/drm/imagination/pvr_drv.c
+@@ -1530,6 +1530,10 @@
+ };
+ module_platform_driver(pvr_driver);
+ 
++bool pvr_rio_trace;
++module_param_named(rio_trace, pvr_rio_trace, bool, 0644);
++MODULE_PARM_DESC(rio_trace, "RIO oracle debug: log register accesses and CCB commands to ftrace");
++
+ MODULE_AUTHOR("Imagination Technologies Ltd.");
+ MODULE_DESCRIPTION(PVR_DRIVER_DESC);
+ MODULE_LICENSE("Dual MIT/GPL");

@@ -259,6 +259,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   the joiner slept for ever, long after the call that "worked". `execve` must forget that address.
 - **Ask who may, not only whether it exists** (2026-12-19) — `kill` and `tgkill` had no permission check at all:
   any user could end root's services. One rule now, `core/sigperm.h`, for `kill`, `tkill` and `tgkill`.
+- **What `setgroups` stores must be asked** (2026-12-19) — supplementary groups were kept, inherited and read back, and no
+  permission check looked at them: a member was refused what the group may do, and let in where the mode keeps the group
+  out (0604). `uspace_group_for`. Found by running our own tests on real Linux: **qemu-user as an ordinary user is not the
+  reference for what root does**, and the three "quirks" noted from it are indeed only its own.
 - **A signal's default may be to do nothing** (2026-12-19, B2.3) — every `SIG_DFL` was fatal, so `SIGCHLD`, `SIGURG` or
   `SIGWINCH` sent to a program that had not asked for it killed it. Defaults and which calls `SA_RESTART` repeats are
   `core/sigrules.h`; a fault's `si_code` was also left behind for the next signal to report.

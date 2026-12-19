@@ -26,6 +26,8 @@ rule 2).
 
 | 0008 drm/imagination: power up rascal+dust via RGX_CR_POWER_EVENT on BXE-4-32 | Icenowy Zheng, co-developed by Dominique Belhachemi (`f781bde6ec60`, verbatim) | Before Rascal and Dust leave soft reset, for BVNC 36.50.54.182 only: one GPU-internal power-event request, a bounded wait for POWER_COMPLETE, clear. Without it every transfer, compute and fragment job hung ("Guilty lockup", DM Compute) and T3–T7 failed (`refs/linux-oracle/ladder/2026-12-18-ladder-before-rascaldust.json`). Some fields are `GUESS_*`; the register trace (A8.4) records what it actually does | A7 (gap 6) |
 
+| 0009 drm/imagination: RIO debug: trace register accesses and CCB commands | RIO | **Oracle-only debug aid, off by default** (`powervr.rio_trace=1`): every register read, write and poll, and every KCCB sent and FWCCB received (slot, type, raw bytes), to the ftrace buffer via `trace_printk`. Its output is what minikern's driver replays. Never for upstream | A8.4, A8.5 |
+
 0004–0007 are under `arch/riscv` (GPL-2.0). Like the rest, they build the oracle only: minikern does its own
 uncached mapping of the same alias (K2), from the TRM and our own reading, not from this code.
 

@@ -33,6 +33,12 @@
  * `uproc` table, and calling it something else there would be worse. */
 #define ACCESS_ROOT 0u
 
+/* The group an identity is judged by for a file of `file_gid`: that one when
+ * it is the identity's own or among its `n` supplementary groups, else its
+ * own. Membership takes rights away as well as giving them: mode 0604 keeps
+ * the group's members out, however they came to be members. */
+uint32_t access_group(uint32_t gid, const uint32_t *groups, uint32_t n, uint32_t file_gid);
+
 /* Whether an identity may do `want` to a file with these owners and mode.
  *
  * `want` may combine bits, and then **all** of them must be permitted: a

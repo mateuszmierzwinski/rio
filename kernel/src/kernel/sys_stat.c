@@ -304,7 +304,8 @@ static bool may_use(const struct file_stat *st, uint32_t want, bool effective) {
     if (effective || (me->uid == me->euid && me->gid == me->egid)) {
         return uspace_may_access(st->uid, st->gid, st->mode, want);
     }
-    return access_permitted(me->uid, me->gid, st->uid, st->gid, st->mode, want);
+    return access_permitted(me->uid, uspace_group_for(me, me->gid, st->gid), st->uid, st->gid,
+                            st->mode, want);
 }
 
 static int64_t check_access(struct trapframe *tf, uint32_t flags) {
