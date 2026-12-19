@@ -19,7 +19,8 @@ struct pvr_cmd_ports {
     /* +1 and -1 around what must be finished: a thread that is killed while it
      * sleeps in between goes on until then (sched_hold). */
     void (*hold)(int32_t delta);
-    /* The firmware wants something of the kernel that may take time: pages. */
+    /* The firmware asks for pages, or tells of a job that it ended. Must not
+     * sleep. */
     void (*asked)(const struct rogue_fwif_fwccb_cmd *cmd);
 };
 

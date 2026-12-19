@@ -87,3 +87,9 @@ RIO_VK_DEVICE=llvmpipe bazel-bin/tests/gpu/harness/vk_selftest
 
 The Khronos headers come from `@vulkan_headers` (Vulkan-Headers v1.4.341, Apache-2.0). They are fetched
 by Bazel, unmodified, and never copied into this MIT tree.
+
+## Programs that misbehave (plan C8.6, C9.1)
+
+`misbehave/misbehave forever|wild|good`: a compute job that never ends, one whose buffer's memory is freed, and an
+honest one. Each then checks that an honest job on a new device works. Not part of the ladder, as `forever` takes
+half a minute and keeps other compute jobs waiting. What Linux does is in `refs/linux-oracle/misbehave.txt`.

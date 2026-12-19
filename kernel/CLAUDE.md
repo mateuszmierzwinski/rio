@@ -192,6 +192,9 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   thread `pvr_sched` does; nobody else may wait for the firmware in the interrupt's thread, whose wake they wait for. The test of it
   is the ladder (`/usr/lib/rio/gpu/run_ladder.sh`, with `PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1`): checksums as in `refs/linux-oracle/ladder`,
   and `ioctl_diff.py` against its strace. T7 takes 40 s, as it reckons its picture on the CPU too. Without work the GPU sleeps after 2 s.
+  What misbehaves is tested with `tests/gpu/misbehave forever|wild` (`refs/linux-oracle/misbehave.txt`): the firmware ends an endless job after
+  30 s; a killed program's spaces are unmapped so that its jobs end at once. **The age of a job says nothing**: it may wait behind others.
+  Only when no job ends for 60 s is the GPU reset, and that loses everybody's jobs, whose programs are told VK_SUCCESS, as on Linux.
 - **A signal ends a sleep early, and `sched_wait_on` then says KERR_TIMEDOUT** like at the deadline (Go's runtime signals its
   threads all the time): who waits for a device looks at the clock and waits again. And **a thread killed in its sleep
   never comes back** unless it said `sched_hold(1)`: hold around whatever must not stay half done.

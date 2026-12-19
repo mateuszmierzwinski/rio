@@ -1,0 +1,16 @@
+#version 450
+// C8.6: never ends while the first word is zero, which nobody changes. It
+// writes, so that no compiler may take the loop away.
+layout(local_size_x = 64) in;
+
+layout(std430, set = 0, binding = 0) volatile buffer Data {
+	uint values[];
+} data;
+
+void main()
+{
+	uint i = 1u + gl_LocalInvocationIndex;
+	while (data.values[0] == 0u) {
+		data.values[i] += 1u;
+	}
+}

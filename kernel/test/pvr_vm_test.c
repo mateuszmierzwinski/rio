@@ -142,6 +142,8 @@ static void test_cut_in_two(void) {
     KTEST_CHECK(shows(0, a, 2) && shows(3, a, 5) && shows(4, b, 7) && shows(5, b, 8) && shows(6, a, 8));
     KTEST_CHECK(shows(9, a, 11) && shows(10, NULL, 0));
     KTEST_CHECK(unmap(0, 10) == KERR_NOENT && unmap(0, 3) == KERR_NOENT && unmap(6, 5) == KERR_NOENT);
+    KTEST_CHECK(pvr_vm_region_below(&vm, BASE) == NULL && pvr_vm_region_below(&vm, BASE + 4 * PAGE)->at == BASE);
+    KTEST_CHECK(pvr_vm_region_below(&vm, BASE + 99 * PAGE)->at == BASE + 6 * PAGE);
     KTEST_CHECK(unmap(0, 4) == KERR_OK && unmap(6, 4) == KERR_OK && regions() == 1 && vm.mmu.pages == 2);
     KTEST_CHECK(unmap(4, 2) == KERR_OK && unmap(4, 2) == KERR_NOENT && vm.mmu.pages == 0);
     finish();

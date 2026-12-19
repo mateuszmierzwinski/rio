@@ -50,7 +50,9 @@ bool pvr_vm_is_stale(const struct pvr_vm *vm);
 /* It was told: gives back what is gone. */
 void pvr_vm_let_go(struct pvr_vm *vm);
 
-/* The region that `at` is in, or NULL. */
+/* The region that `at` is in, or NULL; and the last one that ends at or before
+ * it, or NULL. */
 const struct pvr_region *pvr_vm_region(const struct pvr_vm *vm, uint64_t at);
+const struct pvr_region *pvr_vm_region_below(const struct pvr_vm *vm, uint64_t at);
 
 #endif

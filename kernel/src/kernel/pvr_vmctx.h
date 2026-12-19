@@ -33,6 +33,14 @@ void pvr_vmctx_put(struct pvr_vmctx *v); /* the last one may sleep */
 
 void pvr_vmctx_drop_all(struct drm_client *c);
 
+/* Takes every mapping away, for the program is gone: what the GPU still does
+ * there ends at its next step. May sleep. */
+void pvr_vmctx_unmap_all(struct pvr_vmctx *v);
+
+/* Says in the log what the GPU found at an address where it faulted: how far
+ * the page tables lead, and the mapping before it. */
+void pvr_vmctx_say_fault(const struct pvr_vmctx *v, uint64_t at);
+
 /* The debugger's `pvr_mmu`: the spaces, or one address walked as the GPU
  * walks it. */
 void pvr_vmctx_install_commands(void);

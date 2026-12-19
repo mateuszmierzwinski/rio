@@ -48,3 +48,9 @@ spirv_header(
     src = "blur.comp",
     stage = "comp",
 )
+
+spirv_header(
+    name = "forever_comp",
+    src = "forever.comp",
+    stage = "comp",
+)

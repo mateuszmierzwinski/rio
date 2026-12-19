@@ -4,6 +4,7 @@
 #include <stddef.h>
 
 #include "core/caps.h"
+#include "core/console.h"
 #include "core/errno.h"
 #include "core/kdl_cmd.h"
 #include "core/kdl_io.h"
@@ -143,7 +144,7 @@ static void tell_of_queue(const struct pvr_queue *q) {
     t->dm = data_master(q->type);
     t->priority = x->priority;
     t->max_deadline_ms = DEADLINE_MS;
-    t->pid = uspace_current()->pid;
+    t->pid = x->pid;
     t->server_common_context_id = x->id;
     t->fw_mem_context_fw_addr = x->vm->firmware.address;
     t->context_state_addr = q->state.address;
@@ -248,6 +249,7 @@ static int make(const struct drm_client *c, const struct create_args *a, struct 
     }
     x->id = ++ids;
     x->refs = 1;
+    x->pid = uspace_current()->pid;
     x->vm = pvr_vmctx_get(c, a->vm);
     rc = x->vm == NULL ? KERR_INVAL : fill_in(x, a);
     x->firmware.fill = fill_context;
@@ -339,9 +341,15 @@ static int32_t destroy_one(struct drm_client *c, void *data) {
     return KERR_OK;
 }
 
+/* The program is gone. A job of it that never ends would keep the GPU from all
+ * others until the firmware ends it, which takes half a minute. */
 static bool drop_one(uint32_t handle, void *obj, void *ctx) {
-    (void)obj;
-    close_one(handles_remove(ctx, handle));
+    struct pvr_ctx *x = obj;
+    (void)handles_remove(ctx, handle);
+    if (pvr_sched_is_running(x)) {
+        pvr_vmctx_unmap_all(x->vm);
+    }
+    close_one(x);
     return true;
 }
 
@@ -353,6 +361,53 @@ const struct drm_request *pvr_ctx_request(uint32_t nr) {
     static const struct drm_request create_it = {DRM_IOWR(0x47, struct create_args), true, create};
     static const struct drm_request destroy_it = {DRM_IOW(0x48, struct destroy_args), true, destroy_one};
     return nr == 0x47u ? &create_it : nr == 0x48u ? &destroy_it : NULL;
+}
+
+/* ── what the firmware ended ────────────────────────────────────────────── */
+
+static const char *reason_of(uint32_t reason) {
+    switch (reason) {
+    case ROGUE_CONTEXT_RESET_REASON_GUILTY_LOCKUP:
+        return "it hung the GPU";
+    case ROGUE_CONTEXT_RESET_REASON_INNOCENT_LOCKUP:
+        return "another hung the GPU";
+    case ROGUE_CONTEXT_RESET_REASON_GUILTY_OVERRUNING:
+        return "it ran for too long";
+    case ROGUE_CONTEXT_RESET_REASON_INNOCENT_OVERRUNING:
+        return "another ran for too long";
+    default:
+        return "for a reason of the firmware's";
+    }
+}
+
+static const char *master_name(uint32_t dm) {
+    switch (dm) {
+    case PVR_FWIF_DM_GEOM:
+        return "geometry";
+    case PVR_FWIF_DM_FRAG:
+        return "fragment or transfer";
+    case PVR_FWIF_DM_CDM:
+        return "compute";
+    default:
+        return "other";
+    }
+}
+
+bool pvr_ctx_say_reset(const struct rogue_fwif_fwccb_cmd_context_reset_data *d) {
+    bool fault = (d->flags & ROGUE_FWIF_FWCCB_CMD_CONTEXT_RESET_FLAG_PF) != 0;
+    const struct pvr_ctx *x = all;
+    while (x != NULL && x->id != d->server_common_context_id) {
+        x = x->next;
+    }
+    kprintf("pvr: the firmware ended %s job %u of context %u, process %u: %s (%u)\n", master_name(d->dm),
+            d->reset_job_ref, d->server_common_context_id, x == NULL ? 0 : x->pid, reason_of(d->reset_reason),
+            d->reset_reason);
+    if (fault && x != NULL) {
+        pvr_vmctx_say_fault(x->vm, d->fault_address);
+    } else if (fault) {
+        kprintf("pvr: it used GPU address 0x%llx\n", (unsigned long long)d->fault_address);
+    }
+    return fault;
 }
 
 /* ── the debugger ───────────────────────────────────────────────────────── */

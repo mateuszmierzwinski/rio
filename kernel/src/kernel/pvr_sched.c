@@ -17,6 +17,7 @@
 static struct pvr_queue *queues;
 static struct pvr_job *finished; /* their fences are signalled; their holds are not given back */
 static uint32_t running;
+static uint64_t progress_ns; /* when a job was last done, or the first one given */
 static bool look; /* for the thread */
 
 /* ── jobs ───────────────────────────────────────────────────────────────── */
@@ -91,6 +92,10 @@ static void queue_up(struct pvr_job **list, struct pvr_job *j) {
     *list = j;
 }
 
+void pvr_sched_progress(void) {
+    progress_ns = timer_ns();
+}
+
 /* ── done ───────────────────────────────────────────────────────────────── */
 
 /* Whoever waits for j goes on. */
@@ -111,6 +116,7 @@ static void finish(struct pvr_queue *q) {
     if (j->state == PVR_JOB_IN_FIRMWARE) {
         q->done = j->number;
         running--;
+        pvr_sched_progress();
     }
     end(j);
     pvr_sched_look_again();
@@ -200,8 +206,9 @@ static void put_job(struct pvr_job *j) {
     done = (struct rogue_fwif_ufo){.addr = q->timeline.address, .value = j->number};
     pvr_cccb_put(&q->ring, ROGUE_FWIF_CCB_CMD_TYPE_UPDATE, &done, sizeof done, 0);
     j->state = PVR_JOB_IN_FIRMWARE;
-    j->given_ns = timer_ns();
-    running++;
+    if (running++ == 0) {
+        pvr_sched_progress();
+    }
 }
 
 static void tell_of(const struct pvr_job *j, struct rogue_fwif_kccb_cmd_kick_data *k) {
@@ -326,15 +333,18 @@ void pvr_sched_lost(void) {
     }
 }
 
-uint32_t pvr_sched_running(uint64_t *oldest_ns) {
-    uint64_t now = timer_ns();
-    *oldest_ns = 0;
-    for (const struct pvr_queue *q = queues; q != NULL; q = q->next) {
-        if (q->first != NULL && q->first->state == PVR_JOB_IN_FIRMWARE && now - q->first->given_ns > *oldest_ns) {
-            *oldest_ns = now - q->first->given_ns;
+uint32_t pvr_sched_running(uint64_t *without_progress_ns) {
+    *without_progress_ns = running == 0 ? 0 : timer_ns() - progress_ns;
+    return running;
+}
+
+bool pvr_sched_is_running(const struct pvr_ctx *x) {
+    for (uint32_t i = 0; i < x->queues; i++) {
+        if (x->queue[i].first != NULL && x->queue[i].first->state == PVR_JOB_IN_FIRMWARE) {
+            return true;
         }
     }
-    return running;
+    return false;
 }
 
 /* Whether a job could go if the GPU were awake. */

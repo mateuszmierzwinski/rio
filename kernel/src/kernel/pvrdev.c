@@ -35,7 +35,7 @@
 #define IDLE_NS 2000000000ull
 
 static struct fdt tree;
-static bool installed;
+static bool installed, debugging;
 
 /* ── what the driver needs ──────────────────────────────────────────────── */
 
@@ -87,22 +87,37 @@ static void let_interrupts(bool on) {
     }
 }
 
+/* With `debug`, the first fault stops the machine in KDL: the space is then as
+ * the GPU found it. Later ones may follow from it. */
+static void asked(const struct rogue_fwif_fwccb_cmd *cmd) {
+    static bool stopped;
+    if (cmd->cmd_type != ROGUE_FWIF_FWCCB_CMD_CONTEXT_RESET_NOTIFICATION) {
+        pvr_freelist_asked(cmd);
+        return;
+    }
+    pvr_sched_progress();
+    if (pvr_ctx_say_reset(&cmd->cmd_data.cmd_context_reset_notification) && debugging && !stopped) {
+        stopped = true;
+        kdl_enter("the GPU used an address that it may not");
+    }
+}
+
 static struct pvr_ports ports = {.firmware = read_firmware,
                                  .drop = drop_firmware,
                                  .sleep_until = sleep_until,
-                                 .cmd = {.wait = sched_wait_on, .wake = wake_all, .hold = sched_hold, .asked = pvr_freelist_asked},
+                                 .cmd = {.wait = sched_wait_on, .wake = wake_all, .hold = sched_hold, .asked = asked},
                                  .irq = let_interrupts,
                                  .lost = pvr_sched_lost,
                                  .settled = pvr_sched_look_again};
 
-/* Jobs do not end: longer than the firmware itself lets one run. And without
- * any, the GPU sleeps after a while. */
+/* No job is done any more, for longer than the firmware itself lets one run:
+ * it does not look after them. And without any, the GPU sleeps after a while. */
 static void look_at_the_jobs(void) {
     const struct pvr_gpu *g = pvr_gpu();
-    uint64_t oldest;
-    uint32_t running = pvr_sched_running(&oldest);
-    if (oldest > JOB_LIMIT_NS) {
-        (void)pvr_gpu_reset("a job does not end");
+    uint64_t stuck;
+    uint32_t running = pvr_sched_running(&stuck);
+    if (stuck > JOB_LIMIT_NS) {
+        (void)pvr_gpu_reset("no job ends");
     } else if (running == 0 && g->up && !g->asleep && !g->busy && timer_ns() - g->used_ns > IDLE_NS) {
         (void)pvr_gpu_sleep();
     }
@@ -139,9 +154,9 @@ static int word_off(const char *rest) {
 }
 
 static int word_sleep(const char *rest) {
-    uint64_t oldest;
+    uint64_t stuck;
     (void)rest;
-    return pvr_sched_running(&oldest) != 0 ? KERR_BUSY : pvr_gpu_sleep();
+    return pvr_sched_running(&stuck) != 0 ? KERR_BUSY : pvr_gpu_sleep();
 }
 
 static int word_wake(const char *rest) {
@@ -417,6 +432,7 @@ int pvrdev_install(const struct fdt *fdt, bool debug) {
     int rc = sched_start_kernel_thread("pvr_watch", watch, NULL, 0);
     tree = *fdt;
     installed = true;
+    debugging = debug;
     ports.crashed = debug ? kdl_enter : NULL;
     pvr_kdl_install();
     pvr_vmctx_install_commands();

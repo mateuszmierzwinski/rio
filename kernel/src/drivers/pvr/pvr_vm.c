@@ -62,6 +62,14 @@ const struct pvr_region *pvr_vm_region(const struct pvr_vm *vm, uint64_t at) {
     return r != NULL && r->at <= at ? r : NULL;
 }
 
+const struct pvr_region *pvr_vm_region_below(const struct pvr_vm *vm, uint64_t at) {
+    const struct pvr_region *below = NULL;
+    for (const struct pvr_region *r = vm->regions; r != NULL && end_of(r) <= at; r = r->next) {
+        below = r;
+    }
+    return below;
+}
+
 /* The part of r from `at` on becomes `tail`, behind it. */
 static void split(struct pvr_region *r, uint64_t at, struct pvr_region *tail) {
     *tail = *r;

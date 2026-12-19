@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 
+#include "core/console.h"
 #include "core/errno.h"
 #include "core/kdl_cmd.h"
 #include "core/kdl_io.h"
@@ -203,6 +204,14 @@ static int32_t unmap(struct drm_client *c, void *data) {
     return rc;
 }
 
+void pvr_vmctx_unmap_all(struct pvr_vmctx *v) {
+    lock(v);
+    while (v->vm.regions != NULL) {
+        (void)pvr_vm_unmap(&v->vm, v->vm.regions->at, v->vm.regions->bytes);
+    }
+    settle_and_unlock(v);
+}
+
 static bool drop_one(uint32_t handle, void *obj, void *ctx) {
     (void)obj;
     pvr_vmctx_put(handles_remove(ctx, handle));
@@ -221,6 +230,26 @@ const struct drm_request *pvr_vmctx_request(uint32_t nr) {
         {DRM_IOW(0x46, struct unmap_args), true, unmap},
     };
     return nr >= 0x43u && nr <= 0x46u ? &requests[nr - 0x43u] : NULL;
+}
+
+/* ── faults ─────────────────────────────────────────────────────────────── */
+
+void pvr_vmctx_say_fault(const struct pvr_vmctx *v, uint64_t at) {
+    const struct pvr_region *below = pvr_vm_region_below(&v->vm, at), *here = pvr_vm_region(&v->vm, at);
+    struct pvr_mmu_walk w;
+    int rc = pvr_mmu_walk(&v->vm.mmu, at, &w);
+    kprintf("pvr: GPU address 0x%llx in space %u: catalogue[%u] %08x, directory[%u] %016llx, table[%u] %016llx%s\n",
+            (unsigned long long)at, v->id, w.pc_index, w.pc_entry, w.pd_index, (unsigned long long)w.pd_entry,
+            w.pt_index, (unsigned long long)w.pt_entry, rc == KERR_OK ? "" : ": nothing is mapped there");
+    if (here != NULL) {
+        kprintf("pvr: it is in a mapping at 0x%llx of %llu bytes%s\n", (unsigned long long)here->at,
+                (unsigned long long)here->bytes, (here->flags & PVR_PAGE_PM_PROTECT) != 0 ? ", which only the GPU's "
+                "parameter manager may use" : "");
+    } else if (below != NULL) {
+        kprintf("pvr: the mapping before it, at 0x%llx of %llu bytes, ends %llu bytes below\n",
+                (unsigned long long)below->at, (unsigned long long)below->bytes,
+                (unsigned long long)(at - below->at - below->bytes));
+    }
 }
 
 /* ── the debugger ───────────────────────────────────────────────────────── */

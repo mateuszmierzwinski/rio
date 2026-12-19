@@ -198,9 +198,9 @@ C8.2,sub,C8,Free lists create/destroy,Tests pass,C8.1,claude,M,done,2026-12-19,2
 C8.3,sub,C8,HWRT datasets create/destroy,Tests pass,C8.2,claude,M,done,2026-12-19,2026-12-19,refs/minikern/2026-12-19-gpu-jobs.txt,2026-12-19: T5 and T6 paint through them; the tiling arithmetic is host-tested (pvr_rt_math_test).
 C8.4,sub,C8,SUBMIT_JOBS: transfer and compute,Jobs complete and signal,C8.1 C6.3,claude,L,done,2026-12-19,2026-12-19,refs/minikern/2026-12-19-gpu-jobs.txt,2026-12-19: T3 and T4 pass with Linux's checksums.
 C8.5,sub,C8,SUBMIT_JOBS: geometry and fragment,Jobs complete and signal,C8.3 C8.4,claude,L,done,2026-12-19,2026-12-19,refs/minikern/2026-12-19-gpu-jobs.txt,"2026-12-19: T5 to T7 pass with Linux's checksums; geometry and fragments go in one kick, as in Linux. Their requests equal the oracle's."
-C8.6,sub,C8,"Job timeout, reset and recovery",Hung job recovers without reboot,C8.4 C5.4,claude,M,todo,,,,
+C8.6,sub,C8,"Job timeout, reset and recovery",Hung job recovers without reboot,C8.4 C5.4,claude,M,done,2026-12-19,2026-12-19,refs/minikern/2026-12-19-gpu-misbehave.txt,"2026-12-19: An endless job is ended by the firmware after 30 s, a killed program's at once; a hung processor and a forced reset under a job recover too, without a reboot. Linux does the same, case by case."
 C9,task,C,Faults,,,,,,,,,
-C9.1,sub,C9,Decode and log GPU MMU faults; enter KDL on first fault in debug builds,Deliberate bad VA produces a decoded fault,C3.1 K3.2,claude,S,todo,,,,
+C9.1,sub,C9,Decode and log GPU MMU faults; enter KDL on first fault in debug builds,Deliberate bad VA produces a decoded fault,C3.1 K3.2,claude,S,done,2026-12-19,2026-12-19,refs/minikern/2026-12-19-gpu-misbehave.txt,"2026-12-19: Process, job, page-table walk and the nearest mapping in the log; with minikern.pvrkdl the first fault enters KDL."
 C9.2,sub,C9,Surface firmware asserts with file/line from the assert buffer,Simulated assert decoded,C5.2,claude,S,done,2026-12-19,2026-12-19,refs/minikern/2026-12-19-fw-commands.txt,"2026-12-19: Text, file and line from the assert buffer; simulated, as nothing made the real firmware stop itself."
 GATE-C,gate,C,Kernel side of the GPU works,"A musl test does DEV_QUERY, creates and maps a BO and pings the firmware through the KCCB; Go suite green",C6.4 C7.3 C5.4 B3.4,both,,todo,,,,
 D,track,,Mesa on minikern,,,,,,,,,

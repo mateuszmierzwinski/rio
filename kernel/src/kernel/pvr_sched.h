@@ -45,7 +45,6 @@ struct pvr_job {
     struct pvr_job *pair;
     struct pvr_dep *deps;
     struct pvr_job *next;
-    uint64_t given_ns;
 };
 
 void pvr_sched_start(void); /* its thread; once */
@@ -77,8 +76,15 @@ void pvr_sched_cancel(struct pvr_ctx *x);
  * far as anybody waits for them, and their contexts are faulty. */
 void pvr_sched_lost(void);
 
-/* Jobs with the firmware; and for how long the oldest, in ns. */
-uint32_t pvr_sched_running(uint64_t *oldest_ns);
+/* Jobs with the firmware; and for how long none of them was done or ended, in
+ * ns. Not how old one is: it may wait for its turn behind others. */
+uint32_t pvr_sched_running(uint64_t *without_progress_ns);
+
+/* The firmware ended a job by force: that is progress too. */
+void pvr_sched_progress(void);
+
+/* Whether the firmware has a job of x. */
+bool pvr_sched_is_running(const struct pvr_ctx *x);
 
 /* Frees a job that was never pushed. May sleep. */
 void pvr_job_free(struct pvr_job *j);

@@ -1,0 +1,50 @@
+# C8.6, 2026-12-19: tests/gpu/misbehave under the Linux oracle (7.3.9 + 0001-0009, Mesa 26.3.2): a job that never ends, one on freed memory,
+# others at the same time, and programs killed under such a job.
+built
+== good
+an honest job: VK_SUCCESS, its result right
+== wild
+the job: VK_SUCCESS after 0.0 s
+another on the same device: VK_SUCCESS
+an honest job: VK_SUCCESS, its result right
+[   28.897494] powervr 18000000.gpu: [drm] Received context reset notification on context 2
+[   28.897510] powervr 18000000.gpu: [drm]   Reset reason=1 (Guilty lockup)
+[   28.897516] powervr 18000000.gpu: [drm]   Data Master=4 (Compute)
+[   28.897521] powervr 18000000.gpu: [drm]   Job ref=1
+[   28.897526] powervr 18000000.gpu: [drm]   Page fault occurred, fault address=80000b8000
+[   28.898228] powervr 18000000.gpu: [drm] Received context reset notification on context 2
+[   28.898234] powervr 18000000.gpu: [drm]   Reset reason=1 (Guilty lockup)
+[   28.898239] powervr 18000000.gpu: [drm]   Data Master=4 (Compute)
+[   28.898245] powervr 18000000.gpu: [drm]   Job ref=1
+[   28.898250] powervr 18000000.gpu: [drm]   Page fault occurred, fault address=80000b8000
+== others while one never ends
+{"test":"T2","pass":true,"skipped":false,"checksum":"83bdc73b0ede5e32","ms"
+  0 s
+{"test":"T3","pass":true,"skipped":false,"checksum":"8ce019fcad97fb25","ms"
+  0 s
+{"test":"T4","pass":false,"skipped":false,"checksum":"0000000000000000","ms
+  10 s
+{"test":"T5","pass":true,"skipped":false,"checksum":"8071cffc0b3face9","ms"
+  1 s
+the job: VK_SUCCESS after 30.0 s
+the loop went round 14314173 times
+another on the same device: VK_TIMEOUT
+an honest job: VK_SUCCESS, its result right
+== killed
+an honest job: VK_SUCCESS, its result right
+  honest one after 1 s
+[   95.481458] powervr 18000000.gpu: [drm] Received context reset notification on context 2
+[   95.481474] powervr 18000000.gpu: [drm]   Reset reason=1 (Guilty lockup)
+[   95.481480] powervr 18000000.gpu: [drm]   Data Master=4 (Compute)
+[   95.481486] powervr 18000000.gpu: [drm]   Job ref=1
+[   95.481490] powervr 18000000.gpu: [drm]   Page fault occurred, fault address=80000b70e0
+[   98.500103] powervr 18000000.gpu: [drm] Received context reset notification on context 2
+[   98.500119] powervr 18000000.gpu: [drm]   Reset reason=1 (Guilty lockup)
+[   98.500125] powervr 18000000.gpu: [drm]   Data Master=4 (Compute)
+[   98.500131] powervr 18000000.gpu: [drm]   Job ref=1
+[   98.500136] powervr 18000000.gpu: [drm]   Page fault occurred, fault address=80000b7000
+[  101.519165] powervr 18000000.gpu: [drm] Received context reset notification on context 2
+[  101.519181] powervr 18000000.gpu: [drm]   Reset reason=1 (Guilty lockup)
+[  101.519187] powervr 18000000.gpu: [drm]   Data Master=4 (Compute)
+[  101.519192] powervr 18000000.gpu: [drm]   Job ref=1
+[  101.519197] powervr 18000000.gpu: [drm]   Page fault occurred, fault address=80000b7080

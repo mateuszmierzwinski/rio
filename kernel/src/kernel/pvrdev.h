@@ -23,8 +23,8 @@
 #include "core/fdt.h"
 
 /* Makes the nodes, and keeps the tree, whose blob stays. `debug`: a crash of
- * the GPU enters KDL before it is started anew, which stops the machine until
- * somebody goes on. */
+ * the GPU enters KDL before it is started anew, and so does the first address
+ * that it uses and may not. It stops the machine until somebody goes on. */
 int pvrdev_install(const struct fdt *fdt, bool debug);
 
 /* Somebody opened the GPU: switches it on if it is off. What fails is said, and

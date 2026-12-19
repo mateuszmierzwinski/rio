@@ -1,0 +1,68 @@
+# 2026-12-19, plan C8.6 and C9.1: jobs that misbehave, kernel b4ad443dc16bc5f0, board VisionFive 2. tests/gpu/misbehave; Linux's answers
+# to the same are in refs/linux-oracle/misbehave.txt: the same, with the same faulting address.
+== wild
+the job: VK_SUCCESS after 0.1 s
+another on the same device: VK_SUCCESS
+an honest job: VK_SUCCESS, its result right
+== others while one never ends
+{"test":"T2","pass":true,"skipped":false,"checksum":"83bdc73b0ede5e32","ms"
+  2 s
+{"test":"T3","pass":true,"skipped":false,"checksum":"8ce019fcad97fb25","ms"
+  1 s
+{"test":"T4","pass":false,"skipped":false,"checksum":"0000000000000000","ms
+  11 s
+{"test":"T5","pass":true,"skipped":false,"checksum":"8071cffc0b3face9","ms"
+  3 s
+the job: VK_SUCCESS after 30.0 s
+the loop went round 14176408 times
+another on the same device: VK_TIMEOUT
+an honest job: VK_SUCCESS, its result right
+== killed while its job never ends
+an honest job: VK_SUCCESS, its result right
+  honest one after 1 s
+# up=1 asleep=0 core=36.50.54.182 core_hz=409599999 lost=0 sent=905 interrupts=845 missed=0 from_firmware=9 resets=0 sleeps=1
+Areas:               316 kB
+== the GPU reset under a job
+the job: VK_SUCCESS after 3.2 s
+the loop went round 1494184 times
+another on the same device: VK_ERROR_OUT_OF_DEVICE_MEMORY
+an honest job: VK_SUCCESS, its result right
+== its processor hung under a job
+the job: VK_SUCCESS after 4.7 s
+the loop went round 2236519 times
+another on the same device: VK_ERROR_OUT_OF_DEVICE_MEMORY
+an honest job: VK_SUCCESS, its result right
+# up=1 asleep=0 core=36.50.54.182 core_hz=409599999 lost=0 sent=1114 interrupts=1045 missed=0 from_firmware=9 resets=2 sleeps=1
+{"test":"T5","pass":true,"skipped":false,"checksum":"8071cffc0b3face9","ms":755.
+off=0
+MemFree:         8060216 kB
+Areas:                 0 kB
+minikern
+== with minikern.pvrkdl: the first fault stops the machine in KDL
+the board was already in the debugger
+kdl> dmesg 6
+log text=[00:03:40.129] I pvr: firmware powervr/rogue_36.50.54.182_v1.fw: version 1.1 build 6976702, 131072 bytes
+log text=[00:03:40.142] I pvr: the firmware runs, after 172 us
+log text=[00:03:40.156] I syscall: 47 is not implemented
+log text=[00:03:40.789] I pvr: the firmware ended compute job 1 of context 2, process 672: it hung the GPU (1)
+log text=[00:03:40.798] I pvr: GPU address 0x80000b8000 in space 2: catalogue[512] 009e3c51, directory[0] 000000009e3c6001, table[184] 0000000000000000: nothing is mapped there
+log text=[00:03:40.812] I pvr: the mapping before it, at 0x80000b7000 of 4096 bytes, ends 0 bytes below
+kdl> pvr_ctx
+ctx id=4 type=0 priority=1 holders=1 closed=0 faulty=0 vm=2 firmware=0xc0085000
+queue ctx=4 type=geometry given=0 done=0 timeline=0 write=0 read=0 dep=0 at=0xc0085000
+queue ctx=4 type=fragment given=0 done=0 timeline=0 write=0 read=0 dep=0 at=0xc0085098
+ctx id=3 type=1 priority=1 holders=1 closed=0 faulty=0 vm=2 firmware=0xc006e000
+queue ctx=3 type=compute given=0 done=0 timeline=0 write=0 read=0 dep=0 at=0xc006e000
+ctx id=2 type=1 priority=1 holders=2 closed=0 faulty=0 vm=2 firmware=0xc0062000
+queue ctx=2 type=compute given=1 done=0 timeline=1 write=184 read=184 dep=184 at=0xc0062000
+job ctx=2 id=1 state=1 number=1 command=0x2abc80cd waits_for=0
+ctx id=1 type=2 priority=1 holders=1 closed=0 faulty=0 vm=2 firmware=0xc0031000
+queue ctx=1 type=transfer given=0 done=0 timeline=0 write=0 read=0 dep=0 at=0xc0031000
+kdl> pvr_mmu 80000b8000
+walk vm=2 at=0x80000b8000 pc=512.0x009e3c51 pd=0.0x000000009e3c6001 pt=184.0x0000000000000000 phys=0x0 flags=0 rc=-2
+walk vm=1 at=0x80000b8000 pc=512.0x009e3be1 pd=0.0x000000009e3bf001 pt=184.0x0000000000000000 phys=0x0 flags=0 rc=-2
+kdl> pvr_fwtrace 3
+the job: VK_SUCCESS after 7.6 s
+another on the same device: VK_SUCCESS
+an honest job: VK_SUCCESS, its result right
+# up=1 asleep=0 core=36.50.54.182 core_hz=409599999 lost=0 sent=103 interrupts=105 missed=0 from_firmware=2 resets=0 sleeps=1

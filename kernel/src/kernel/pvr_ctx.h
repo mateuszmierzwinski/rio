@@ -42,6 +42,7 @@ struct pvr_queue {
 struct pvr_ctx {
     uint32_t id; /* from 1, never used again: what the firmware reports */
     uint32_t refs;
+    uint32_t pid; /* who made it */
     enum pvr_ctx_type type;
     uint32_t priority;
     bool closed; /* its handle is gone: what waits is not run any more */
@@ -66,6 +67,10 @@ void pvr_ctx_put(struct pvr_ctx *x);
 struct pvr_queue *pvr_ctx_queue(struct pvr_ctx *x, enum pvr_job_type type);
 
 void pvr_ctx_drop_all(struct drm_client *c);
+
+/* Says in the log which job the firmware ended and why. True when it used an
+ * address that it may not. */
+bool pvr_ctx_say_reset(const struct rogue_fwif_fwccb_cmd_context_reset_data *d);
 
 /* The debugger's `pvr_ctx`. */
 void pvr_ctx_install_commands(void);
