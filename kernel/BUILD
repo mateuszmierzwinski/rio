@@ -78,6 +78,24 @@ cc_test(
     ],
 )
 
+# Default signal actions and restarted calls (plan B2.3): pure, host-tested.
+cc_library(
+    name = "sigrules",
+    srcs = ["src/core/sigrules.c"],
+    hdrs = ["src/core/sigrules.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "sigrules_test",
+    size = "small",
+    srcs = ["test/sigrules_test.c"],
+    deps = [
+        ":ktest",
+        ":sigrules",
+    ],
+)
+
 # What a futex operation word asks for (plan B2.2): pure, host-tested.
 cc_library(
     name = "futexop",
@@ -1653,7 +1671,9 @@ cc_library(
         "src/kernel/sys_proc.c",
         "src/kernel/sys_socket.c",
         "src/kernel/sys_thread.c",
+        "src/kernel/sys_time.c",
         "src/kernel/seccomp.c",
+        "src/kernel/shmem.c",
         "src/kernel/sock_netlink.c",
         "src/kernel/sock_unix.c",
         "src/kernel/sock_icmp.c",
@@ -1681,6 +1701,7 @@ cc_library(
         "src/kernel/signal.h",
         "src/kernel/sched.h",
         "src/kernel/seccomp.h",
+        "src/kernel/shmem.h",
         "src/kernel/syscall.h",
         "src/kernel/uspace.h",
     ],
@@ -1690,6 +1711,7 @@ cc_library(
         ":ptyname",
         ":futexop",
         ":sigperm",
+        ":sigrules",
         ":netlink_change",
         ":fbinfo",
         ":pathres",

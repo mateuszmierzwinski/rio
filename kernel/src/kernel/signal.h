@@ -38,6 +38,7 @@
 #define SIGTRAP 5
 #define SIGABRT 6
 #define SIGBUS 7
+#define BUS_ADRERR 2 /* `si_code`: a mapped page past the end of its file */
 #define SIGFPE 8
 #define SIGKILL 9
 /* The signals that act on the **process** rather than on a handler.
@@ -72,6 +73,17 @@
 #define SA_ONSTACK 0x08000000u
 #define SA_RESTART 0x10000000u
 #define SA_NODEFER 0x40000000u
+#define SA_RESETHAND 0x80000000u
+
+/* `si_code` for a signal a process sent, and one the kernel did. */
+#define SI_USER 0
+#define SI_TKILL (-6)
+#define SI_KERNEL 0x80
+
+/* The origin of a signal the running process sends (SI_USER or SI_TKILL),
+ * and of one the kernel raises for a reason of its own. */
+struct sig_origin signal_from_sender(int32_t code);
+#define SIGNAL_FROM_KERNEL ((struct sig_origin){SI_KERNEL, 0})
 
 /* What `rt_sigaction` is given. `sa_restorer` is **not** part of this
  * architecture's structure — a runtime that appends one is writing a word
@@ -125,10 +137,6 @@ int signal_altstack(const struct user_sigaltstack *in, struct user_sigaltstack *
 int signal_altstack_at(virt_t current_sp, const struct user_sigaltstack *in,
                        struct user_sigaltstack *out);
 
-/* Raises a signal against the process. It is delivered on the way back to
- * user mode, not here — a signal raised from inside a syscall must not
- * rewrite the frame the syscall is still using. */
-void signal_raise(uint32_t signo, virt_t fault_address, int32_t code);
 
 /* How many signal frames could not be written or read where a stack
  * pointer put them, each ending its process with SIGSEGV. */
@@ -148,7 +156,14 @@ struct uproc;
 
 /* Raises a signal on the process: it waits in the process's pending set
  * until a thread with it unblocked takes it. */
-void signal_raise_shared(struct uproc *p, uint32_t signo);
+void signal_raise_shared(struct uproc *p, uint32_t signo, struct sig_origin from);
+
+/* Whether a signal would do nothing and can be forgotten now: ignored (by
+ * choice or by default) and neither blocked nor waited for, as on Linux. */
+bool signal_dropped_by(const struct thread_signals *who, const struct uproc *p, uint32_t signo);
+
+/* Whether signo should end who's sleep: not blocked, or being waited for. */
+bool signal_wakes(const struct thread_signals *who, uint32_t signo);
 
 /* Whether `who`, a thread of `p`, could take signal `signo` now: it does
  * not block it. */
@@ -158,8 +173,22 @@ bool signal_unblocked_in(const struct thread_signals *who, uint32_t signo);
  * process's. */
 uint64_t signal_deliverable_for(const struct thread_signals *who, const struct uproc *p);
 
-void signal_raise_on(struct thread_signals *who, uint32_t signo, virt_t fault_address,
-                     int32_t code);
+void signal_raise_on(struct thread_signals *who, uint32_t signo, struct sig_origin from);
+
+/* The signals pending for the caller, its own and its process's, that it
+ * blocks: `rt_sigpending`. */
+uint64_t signal_pending_blocked(void);
+
+/* `rt_sigtimedwait`: takes a pending signal of `set` without running its
+ * handler, waiting for one until deadline_ns (0: for ever). The number, with
+ * *info filled; KERR_AGAIN at the deadline, KERR_INTR when another signal's
+ * handler has to run. */
+struct user_siginfo;
+int signal_wait(uint64_t set, uint64_t deadline_ns, struct user_siginfo *info);
+
+/* Notes that the call whose `ecall` is at pc was ended by a signal and may
+ * be made again with a0 as it was. */
+void signal_note_interrupted(uint64_t a0, virt_t pc);
 
 /* Delivers whatever is pending by rewriting `tf` to enter the handler.
  *
@@ -176,8 +205,9 @@ bool signal_deliver(struct trapframe *tf);
 void signal_restore_mask_later(uint64_t original);
 
 /* The way-to-user-mode half: a mask still waiting to be put back is put
- * back now. Called after `signal_deliver` on the return path. */
-void signal_finish_return(void);
+ * back now, and a call a signal ended without a handler running is made
+ * again. Called after `signal_deliver` on the return path. */
+void signal_finish_return(struct trapframe *tf);
 
 /* Whether a signal is pending whose action is to kill the process, and
  * which one. For the caller that has to end it. */

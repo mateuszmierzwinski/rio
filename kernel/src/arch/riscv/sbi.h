@@ -106,6 +106,9 @@ long sbi_hart_status(uint64_t hartid);
  * translation does not fault — it reads the **wrong page**, so a program
  * gets a value that was never written and faults later somewhere else, on
  * an address that means nothing. */
+/* `fence.i` on other harts; the mask as for `sbi_remote_sfence_vma`. */
+long sbi_remote_fence_i(uint64_t hart_mask, uint64_t hart_mask_base);
+
 long sbi_remote_sfence_vma(uint64_t hart_mask, uint64_t hart_mask_base, uint64_t start,
                            uint64_t size);
 

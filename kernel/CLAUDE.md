@@ -245,6 +245,14 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   the joiner slept for ever, long after the call that "worked". `execve` must forget that address.
 - **Ask who may, not only whether it exists** (2026-12-19) — `kill` and `tgkill` had no permission check at all:
   any user could end root's services. One rule now, `core/sigperm.h`, for `kill`, `tkill` and `tgkill`.
+- **A signal's default may be to do nothing** (2026-12-19, B2.3) — every `SIG_DFL` was fatal, so `SIGCHLD`, `SIGURG` or
+  `SIGWINCH` sent to a program that had not asked for it killed it. Defaults and which calls `SA_RESTART` repeats are
+  `core/sigrules.h`; a fault's `si_code` was also left behind for the next signal to report.
+- **`mprotect` must not touch what a page holds** (2026-12-19, B2.4) — `PROT_NONE` dropped the pages (the bytes came back
+  as zeroes), and a page not present was backed with zeroes: over a page out in swap, and in place of a file's contents,
+  which is what a loader's RELRO step does. Withheld pages are leaves without `PTE_U` (`PTE_HELD`); absent ones wait for
+  their fault. Code written through one hart is fetched by another: `mmu_sync_code_everywhere`.
+- **A call's price was its place in a list** (2026-12-19) — the dispatcher searched six tables in turn; it is an index now.
 - **A subsystem installed at the tail of an unrelated one goes with it** — `/proc` was installed only when the
   temperature sensor bound, so the emulator never had one and a failed sensor would have taken it away.
 - **A failed call that sets `sepc` itself must still step** — a refused `execve` re-ran with its error as the path.

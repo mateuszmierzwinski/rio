@@ -1843,7 +1843,8 @@ fm_unaligned:
     bgez    a0, fm_toolong
     ori     s2, s2, 16
 
-    /* A mapping past the end of the file is refused. */
+    /* A mapping past the end of the file is made, as a loader needs; only
+     * a touch there is an error (tests/userland/memory). */
 fm_toolong:
     li      a0, 0
     li      a1, 64
@@ -1854,7 +1855,7 @@ fm_toolong:
     li      a5, 0
     li      a7, SYS_MMAP
     ecall
-    bgez    a0, fm_done
+    bltz    a0, fm_done
     ori     s2, s2, 32
 
 fm_done:

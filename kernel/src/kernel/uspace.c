@@ -9,6 +9,7 @@
 #include "core/elf.h"
 #include "core/access.h"
 #include "core/errno.h"
+#include "core/sigrules.h"
 #include "core/ustack.h"
 #include "kernel/mem.h"
 #include "kernel/random.h"
@@ -46,6 +47,12 @@ static uint32_t fault_trace;
 static int drop_pages(struct uproc *p, virt_t at, uint64_t bytes);
 static int drop_pages_counted(struct uproc *p, virt_t at, uint64_t bytes, uint64_t *dropped);
 static void published_removal(void);
+/* The signal a fault raises, and its `si_code`. */
+struct fault_signal {
+    uint32_t signo;
+    int32_t code;
+};
+static bool past_the_file(const struct vma *r, virt_t page);
 static uint64_t freed_frames; /* defined with its reader, below */
 static void record_stack(struct uproc *p);
 static void drop_every_file(struct uproc *p);
@@ -579,7 +586,7 @@ static void on_user_return(struct trapframe *tf) {
     if (!signal_deliver(tf) && ended_by_a_signal()) {
         return;
     }
-    signal_finish_return();
+    signal_finish_return(tf);
     /* **On the way back to user mode, say when to be interrupted next.**
      * Every trap can change the answer — a syscall that blocked, a signal
      * that woke something, a thread that ended — and this is the one place
@@ -785,6 +792,9 @@ static bool page_in_from_swap(struct trapframe *tf) {
     }
     pages_in_from_swap++;
     published_addition();
+    if ((region->prot & PROT_EXEC) != 0) {
+        mmu_sync_code_everywhere();
+    }
     return true;
 }
 
@@ -937,31 +947,46 @@ static bool retry_after_stale_translation(struct trapframe *tf) {
  * `SEGV_MAPERR` means "nothing is mapped there", which is exactly what a
  * nil dereference is, and a runtime treats that code differently from an
  * access violation. */
-static bool fault_becomes_a_signal(struct trapframe *tf) {
-    uint64_t code = tf->scause & ~SCAUSE_INTERRUPT;
-    uint32_t signo;
-    int32_t si_code;
-    switch (code) {
+/* page_fault_signal says what a page fault nothing resolved means: no
+ * memory there (MAPERR), a file mapping past its file's end (`SIGBUS`), or
+ * memory the program may not use that way (ACCERR). */
+static struct fault_signal page_fault_signal(virt_t at) {
+    const struct vma *r = vma_find(&uspace_current()->vmas, at);
+    if (r == NULL) {
+        return (struct fault_signal){SIGSEGV, SEGV_MAPERR};
+    }
+    if (r->prot != 0 && past_the_file(r, at & ~(virt_t)(PAGE_SIZE - 1u))) {
+        return (struct fault_signal){SIGBUS, BUS_ADRERR};
+    }
+    return (struct fault_signal){SIGSEGV, SEGV_ACCERR};
+}
+
+/* signal_of_fault is the signal a user fault raises; signo 0 for a trap that
+ * raises none. */
+static struct fault_signal signal_of_fault(const struct trapframe *tf) {
+    switch (tf->scause & ~SCAUSE_INTERRUPT) {
     case EXC_INSN_PAGE_FAULT:
     case EXC_LOAD_PAGE_FAULT:
     case EXC_STORE_PAGE_FAULT:
-        signo = SIGSEGV;
-        si_code = SEGV_MAPERR;
-        break;
+        return page_fault_signal(tf->stval);
     case EXC_LOAD_MISALIGNED:
     case EXC_STORE_MISALIGNED:
-        signo = SIGBUS;
-        si_code = BUS_ADRALN;
-        break;
+        return (struct fault_signal){SIGBUS, BUS_ADRALN};
     case EXC_ILLEGAL_INSN:
-        signo = SIGILL;
-        si_code = ILL_ILLOPC;
-        break;
+        return (struct fault_signal){SIGILL, ILL_ILLOPC};
     default:
+        return (struct fault_signal){0, 0};
+    }
+}
+
+static bool fault_becomes_a_signal(struct trapframe *tf) {
+    struct fault_signal raised = uspace_current() != NULL ? signal_of_fault(tf)
+                                                          : (struct fault_signal){0, 0};
+    if (raised.signo == 0) {
         return false;
     }
     klock_tag(KLOCK_TAG_STEP + 0x30u);
-    signal_raise_fault(signo, tf->stval, si_code);
+    signal_raise_fault(raised.signo, tf->stval, raised.code);
     /* Delivered here rather than on the way out, because the frame this
      * rewrites is the faulting one: the handler must start instead of the
      * instruction that faulted, not after it. */
@@ -1050,9 +1075,13 @@ static bool on_user_trap(struct trapframe *tf) {
     }
     if ((tf->scause & ~SCAUSE_INTERRUPT) == EXC_ECALL_FROM_U) {
         bool step = syscall_steps_over_ecall(tf);
-        bool exec = tf->x[17] == SYS_EXECVE;
+        uint64_t nr = tf->x[17], a0 = tf->x[10];
+        bool exec = nr == SYS_EXECVE, timed = tf->x[13] != 0; /* futex's timeout is argument 3 */
         uint64_t at = tf->sepc;
         (void)syscall_dispatch(tf);
+        if (step && (int64_t)tf->x[10] == KERR_INTR && sig_call_restarts(nr, timed)) {
+            signal_note_interrupted(a0, at);
+        }
         /* Past the `ecall`, or the process makes the same call for ever.
          * `ecall` is always 4 bytes, unlike most of this ISA.
          *
@@ -1170,7 +1199,11 @@ static bool on_user_trap(struct trapframe *tf) {
     if (syscall_tracing_errors()) {
         trap_dump(tf);
     }
-    uspace_exit(-(int64_t)SIGSEGV); /* a fault nothing handled: killed by SIGSEGV, as on Linux */
+    {
+        /* A fault nothing handled: killed by the signal it raised. */
+        uint32_t signo = uspace_current() != NULL ? signal_of_fault(tf).signo : 0;
+        uspace_exit(-(int64_t)(signo != 0 ? signo : SIGSEGV));
+    }
     return true;
 }
 
@@ -1290,6 +1323,9 @@ int64_t uspace_run(struct uproc *p) {
  * read is not a thing a linker emits — and write and execute follow the
  * flags. */
 static uint64_t prot_bits(uint32_t prot) {
+    if (prot == 0) {
+        return PTE_R | PTE_HELD; /* kept, and out of the program's reach */
+    }
     return PTE_R | PTE_U | ((prot & PROT_WRITE) != 0 ? PTE_W : 0u) |
            ((prot & PROT_EXEC) != 0 ? PTE_X : 0u);
 }
@@ -1864,15 +1900,27 @@ static bool stops_by_default(uint32_t signo) {
 }
 
 void uspace_deliver_signal(struct uproc *p, uint32_t signo) {
+    uspace_deliver_signal_from(p, signo, SIGNAL_FROM_KERNEL);
+}
+
+bool uspace_signal_is_for_process(const struct uproc *p, uint32_t signo) {
+    return signo == SIGCONT || signo == SIGSTOP ||
+           (stops_by_default(signo) && p->actions[signo].sa_handler == SIG_DFL);
+}
+
+void uspace_deliver_signal_from(struct uproc *p, uint32_t signo, struct sig_origin from) {
     if (signo == SIGCONT) {
         (void)sched_continue_process(p->pid);
+        if (handler_installed(p, signo)) {
+            (void)sched_raise_on_process(p->pid, signo, from);
+        }
         return;
     }
-    if (signo == SIGSTOP || (stops_by_default(signo) && !handler_installed(p, signo))) {
+    if (uspace_signal_is_for_process(p, signo)) {
         (void)sched_stop_process(p->pid);
         return;
     }
-    (void)sched_raise_on_process(p->pid, signo);
+    (void)sched_raise_on_process(p->pid, signo, from);
 }
 
 static void raise_one(struct uproc *p, uint32_t signo) {
@@ -2007,7 +2055,6 @@ int uspace_exec(struct uproc *p, const uint8_t *image, uint32_t bytes, const cha
                             .gid = p->gid,
                             .euid = p->euid,
                             .suid = p->suid,
-                            .shared_pending = p->shared_pending,
                             .egid = p->egid,
                             .sgid = p->sgid,
                             .rlim_nofile_soft = p->rlim_nofile_soft,
@@ -2399,8 +2446,22 @@ struct uproc *uspace_alloc(void) {
     return NULL;
 }
 
+/* A child's time becomes its parent's "children" when it is waited for,
+ * with what it had from its own. */
+static void give_time_to_parent(const struct uproc *p) {
+    struct uproc *parent = uspace_by_pid(p->parent_pid);
+    uint64_t user = uspace_user_ns(p);
+    if (parent == NULL || !p->zombie) {
+        return;
+    }
+    user = user < p->cpu_ns ? user : p->cpu_ns;
+    parent->children_user_ns += user + p->children_user_ns;
+    parent->children_sys_ns += p->cpu_ns - user + p->children_sys_ns;
+}
+
 void uspace_release(struct uproc *p) {
     if (p != NULL) {
+        give_time_to_parent(p);
         fd_release_table(p); /* one that never ran to exit (a failed fork) */
         *p = (struct uproc){0};
     }
@@ -3392,6 +3453,9 @@ static int back_file_megapage(struct uproc *p, const struct vma *r, virt_t base)
         return rc != KERR_OK ? rc : KERR_IO;
     }
     copy_to_frames(phys, bytes + at, MEGAPAGE_SIZE);
+    if ((r->prot & PROT_EXEC) != 0) {
+        mmu_sync_code_everywhere();
+    }
     file_megapages++;
     return KERR_OK;
 }
@@ -3436,6 +3500,17 @@ static int back_shared_page(struct uproc *p, const struct vma *r, virt_t va) {
     }
     shared_pages++;
     return KERR_OK;
+}
+
+/* Whether a page of a private file mapping lies wholly past the file's end,
+ * where Linux answers a touch with `SIGBUS`: zeroes there would be invented
+ * file contents. */
+static bool past_the_file(const struct vma *r, virt_t page) {
+    const uint8_t *bytes = NULL;
+    uint32_t size = 0;
+    return r->file != NULL && (r->flags & VMA_SHARED) == 0 &&
+           fdobjects_file_of_object(r->file, &bytes, &size) == KERR_OK &&
+           r->offset + (page - r->start) >= size;
 }
 
 /* Backs whatever the region says belongs at `va`: a 2 MiB block for a
@@ -3485,12 +3560,18 @@ static int back_for_region_traced(struct uproc *p, const struct vma *r, virt_t b
         return KERR_OK;
     }
     klock_tag(KLOCK_TAG_STEP + 0x44u);
+    if (past_the_file(r, page)) {
+        return KERR_FAULT; /* there is no such part of the file: `SIGBUS` */
+    }
     rc = back_one_page(p, page, r->prot);
     if (rc == KERR_EXIST) {
         return KERR_OK; /* somebody else backed it; its contents are theirs */
     }
     if (rc == KERR_OK && r->file != NULL) {
         fill_from_file(p, r, page);
+        if ((r->prot & PROT_EXEC) != 0) {
+            mmu_sync_code_everywhere();
+        }
     }
     return rc;
 }
@@ -3584,7 +3665,7 @@ static int give_this_leaf(void *ctx, virt_t va, phys_t pa, uint64_t prot, uint64
     phys_t already = 0;
     uint64_t flags = 0, span = 0;
     (void)pa;
-    if ((prot & PTE_U) == 0 || size != PAGE_SIZE) {
+    if ((prot & (PTE_U | PTE_HELD)) == 0 || size != PAGE_SIZE) {
         return KERR_OK; /* the kernel's own, or a large page the regions own */
     }
     if (pgtable_lookup(&h->child->pt, va, &already, &flags, &span)) {
@@ -3634,7 +3715,7 @@ static int give_page_cow(struct uproc *child, struct uproc *parent, virt_t va) {
     if (!pgtable_lookup(&parent->pt, va, &phys, &prot, &size)) {
         return KERR_OK; /* a hole: nothing to give */
     }
-    if ((prot & PTE_U) == 0) {
+    if ((prot & (PTE_U | PTE_HELD)) == 0) {
         return KERR_OK; /* the kernel's own mapping, shared another way */
     }
     if ((prot & PTE_W) != 0) {
@@ -4131,8 +4212,11 @@ int uspace_map(struct uproc *p, const struct uspace_mapping *m, virt_t *out) {
     uint64_t pages = 0;
     virt_t base;
     int rc;
-    if (p == NULL || m == NULL || out == NULL || !page_count(m->bytes, &pages)) {
+    if (p == NULL || m == NULL || out == NULL || m->bytes == 0) {
         return KERR_INVAL;
+    }
+    if (!page_count(m->bytes, &pages)) {
+        return KERR_NOMEM; /* longer than the address space */
     }
     if (m->fixed) {
         rc = fixed_is_allowed(p, m, pages);
@@ -4766,18 +4850,11 @@ static uint64_t protected_bits(struct uproc *p, virt_t va, phys_t phys, uint32_t
 static int protect_one(struct uproc *p, virt_t va, uint32_t prot) {
     phys_t phys = 0;
     uint64_t flags = 0, size = 0;
-    if (!pgtable_lookup(&p->pt, va, &phys, &flags, &size)) {
-        /* Making a reservation usable: there is nothing there yet, so
-         * this is the moment it gets a page. `PROT_NONE` needs none, and a
-         * shared device page is the device's, faulted in on first touch —
-         * never an anonymous zero page. */
-        return prot == 0 || in_shared_region(p, va) ? KERR_OK : back_one_page(p, va, prot);
-    }
-    if (size != PAGE_SIZE) {
+    /* Absent: never touched, or out in swap. Either way the fault that
+     * brings it in reads the region's new rights. Backing it here put a zero
+     * page over a swapped page's slot, or in place of a file's contents. */
+    if (!pgtable_lookup(&p->pt, va, &phys, &flags, &size) || size != PAGE_SIZE) {
         return KERR_OK;
-    }
-    if (prot == 0) {
-        return drop_pages(p, va, PAGE_SIZE);
     }
     (void)pgtable_unmap(&p->pt, va);
     return pgtable_map(&p->pt, va, phys, PAGE_SIZE, protected_bits(p, va, phys, prot));
@@ -4785,8 +4862,7 @@ static int protect_one(struct uproc *p, virt_t va, uint32_t prot) {
 
 /* The megapages in [at, end), before the page-by-page pass.
  *
- * One covered whole keeps its 2 MiB and takes the new rights (or goes, for
- * `PROT_NONE`). One covered in part is split, so the pass below changes
+ * One covered whole keeps its 2 MiB and takes the new rights. One covered in part is split, so the pass below changes
  * only what was named — except in a `MAP_HUGETLB` region, which Linux too
  * only protects in whole pages: `EINVAL` there. Re-mapping 4 KiB over a
  * megapage, as this did, dropped the other 511 pages' contents. */
@@ -4803,8 +4879,6 @@ static int protect_megapages(struct uproc *p, virt_t at, virt_t end, uint32_t pr
         }
         if (va < at || va + MEGAPAGE_SIZE > end) {
             rc = r != NULL && (r->flags & VMA_HUGE) != 0 ? KERR_INVAL : split_huge(p, at > va ? at : va);
-        } else if (prot == 0) {
-            rc = drop_pages(p, va, MEGAPAGE_SIZE);
         } else {
             (void)pgtable_unmap(&p->pt, va);
             rc = pgtable_map(&p->pt, va, phys & ~(phys_t)(MEGAPAGE_SIZE - 1u), MEGAPAGE_SIZE,
@@ -4831,35 +4905,64 @@ static bool write_beyond_the_open(struct uproc *p, virt_t at, virt_t end, uint32
     return false;
 }
 
+/* Whether every page of [at, end) is something the process has: in a
+ * region, or mapped by the loader, which records no region. */
+static bool all_is_mapped(struct uproc *p, virt_t at, virt_t end, bool *all_recorded) {
+    *all_recorded = true;
+    for (virt_t va = at; va < end; va += PAGE_SIZE) {
+        if (vma_find(&p->vmas, va) == NULL) {
+            *all_recorded = false;
+            if (pgtable_empty_span(&p->pt, va) != 0) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/* Records a range's new rights: the record is what answers a fault, so it
+ * changes with the pages. KERR_NOMEM when part of the range is not mapped
+ * at all (Linux's answer) or the record has no room to split. */
+static int record_rights(struct uproc *p, virt_t at, virt_t end, uint32_t prot) {
+    bool all_recorded = false;
+    int rc = vma_protect(&p->vmas, at, end, prot);
+    if (rc != KERR_NOMEM) {
+        return rc;
+    }
+    return all_is_mapped(p, at, end, &all_recorded) && !all_recorded ? KERR_OK : KERR_NOMEM;
+}
+
 int uspace_protect(struct uproc *p, virt_t at, uint64_t bytes, uint32_t prot) {
     uint64_t pages = 0;
-    if (write_beyond_the_open(p, at, at + bytes, prot)) {
-        return KERR_ACCES;
-    }
-    /* The record follows the rights, not only the ranges: a region whose
-     * permissions changed is still the same region, and a reader of the set
-     * that saw stale rights would answer a fault wrongly. */
-    (void)vma_protect(&p->vmas, at, at + bytes, prot);
-    if ((at & (PAGE_SIZE - 1u)) != 0 || !page_count(bytes, &pages)) {
+    virt_t end;
+    int rc;
+    if ((at & (PAGE_SIZE - 1u)) != 0) {
         return KERR_INVAL;
     }
-    {
-        int rc = protect_megapages(p, at, at + pages * PAGE_SIZE, prot);
-        if (rc != KERR_OK) {
-            return rc;
-        }
+    if (bytes == 0) {
+        return KERR_OK;
     }
-    for (uint64_t i = 0; i < pages; i++) {
-        int rc = protect_one(p, at + i * PAGE_SIZE, prot);
-        if (rc != KERR_OK) {
-            return rc;
-        }
+    if (!page_count(bytes, &pages) || at >= USER_TOP || pages * PAGE_SIZE > USER_TOP - at) {
+        return KERR_NOMEM;
+    }
+    end = at + pages * PAGE_SIZE;
+    if (write_beyond_the_open(p, at, end, prot)) {
+        return KERR_ACCES;
+    }
+    rc = record_rights(p, at, end, prot);
+    rc = rc != KERR_OK ? rc : protect_megapages(p, at, end, prot);
+    for (virt_t va = at; rc == KERR_OK && va < end;) {
+        uint64_t empty = pgtable_empty_span(&p->pt, va);
+        rc = empty != 0 ? KERR_OK : protect_one(p, va, prot);
+        va += empty != 0 ? empty : PAGE_SIZE;
     }
     /* `mprotect` both adds and takes away, and which one it did is not
-     * tracked here — so it takes the safe side. It is rare compared with
-     * `mmap`, so there is nothing to win by being clever. */
+     * tracked here — so it takes the safe side. */
     published_removal();
-    return KERR_OK;
+    if ((prot & PROT_EXEC) != 0) {
+        mmu_sync_code_everywhere(); /* it may have been written as data until now */
+    }
+    return rc;
 }
 
 virt_t uspace_brk(struct uproc *p, virt_t want) {

@@ -161,6 +161,16 @@ extern const struct syscall_entry sys_priv_table[];
  * (`kernel/sys_thread.c`). */
 extern const struct syscall_entry sys_thread_table[];
 
+/* The clocks, the sleeps, the interval timer, time used and `getrandom`
+ * (`kernel/sys_time.c`). */
+extern const struct syscall_entry sys_time_table[];
+
+/* A `struct rusage` written to a user address: KERR_FAULT or 0. The second
+ * form is a whole process's, for `wait4`. */
+struct uproc;
+int64_t syscall_put_rusage(virt_t at, uint64_t user_ns, uint64_t sys_ns, uint64_t rss);
+int64_t syscall_put_rusage_of(virt_t at, const struct uproc *p);
+
 /* Whether the running process may send signo to target (core/sigperm.h):
  * the one question `kill`, `tkill` and `tgkill` ask. */
 struct uproc;

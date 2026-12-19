@@ -82,6 +82,12 @@ const char *fdobjects_file_path(int32_t fd);
  * backed from. KERR_BADF for a descriptor that is not open, KERR_NODEV for
  * one that is not a file — which is what `mmap` answers for a console or a
  * socket. */
+/* The file a private mapping of descriptor fd reads from, loaded, with a
+ * reference for the caller. A descriptor open for reading gives its own
+ * object; one open read-write gives a new one of the file as it is now.
+ * KERR_ACCES when fd cannot be read, KERR_NODEV when it is not a file. */
+int fdobjects_mapped_file(int32_t fd, struct file **out);
+
 int fdobjects_file_bytes(int32_t fd, const uint8_t **bytes, uint32_t *size);
 
 /* The file object itself, or NULL when that descriptor is not a regular

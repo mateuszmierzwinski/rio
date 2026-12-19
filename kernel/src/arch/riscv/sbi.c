@@ -95,6 +95,12 @@ long sbi_hart_status(uint64_t hartid) {
 #define SBI_EXT_RFENCE 0x52464E43u
 #define SBI_RFENCE_SFENCE_VMA 1u
 
+long sbi_remote_fence_i(uint64_t hart_mask, uint64_t hart_mask_base) {
+    return sbi_call(SBI_EXT_RFENCE, 0 /* remote_fence_i */, (long)hart_mask, (long)hart_mask_base,
+                    0, 0)
+        .error;
+}
+
 long sbi_remote_sfence_vma(uint64_t hart_mask, uint64_t hart_mask_base, uint64_t start,
                            uint64_t size) {
     struct sbi_ret r = sbi_call(SBI_EXT_RFENCE, SBI_RFENCE_SFENCE_VMA, (long)hart_mask,

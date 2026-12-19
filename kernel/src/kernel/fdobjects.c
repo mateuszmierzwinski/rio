@@ -395,6 +395,7 @@ static struct diskfile diskfiles[FILES_MAX];
 
 static int32_t read_path_bounced(const char *path, void *buf, uint32_t n, uint64_t at);
 static uint32_t writers_of(const char *path);
+static const char *readable_writer_path(const struct file *f, bool *is_writer);
 static void copy_path(const char *from, char *to, uint32_t room);
 
 /* A free slot, **claimed at once**: the open that fills it can sleep
@@ -540,6 +541,45 @@ int fdobjects_file_of_object(void *object, const uint8_t **bytes, uint32_t *size
     *bytes = d->bytes;
     *size = d->mapped_size;
     return KERR_OK;
+}
+
+/* A loaded object of the file at path, for a mapping alone. */
+static int mapped_copy_of(const char *path, struct file **out) {
+    struct diskfile *d = diskfile_alloc();
+    int rc;
+    if (d == NULL) {
+        return KERR_NOMEM;
+    }
+    copy_path(path, d->path, sizeof d->path);
+    d->identity = reclock_identity(path);
+    rc = diskfile_load(d);
+    *out = rc == KERR_OK ? file_new(&diskfile_ops, d, O_RDONLY) : NULL;
+    if (*out == NULL) {
+        kfree(d->bytes);
+        *d = (struct diskfile){0};
+        return rc != KERR_OK ? rc : KERR_NOMEM;
+    }
+    return KERR_OK;
+}
+
+int fdobjects_mapped_file(int32_t fd, struct file **out) {
+    struct file *f = fd_get(fd);
+    bool is_writer = false;
+    const char *path;
+    int rc;
+    if (f == NULL) {
+        return KERR_BADF;
+    }
+    path = readable_writer_path(f, &is_writer);
+    if (is_writer) {
+        return path == NULL ? KERR_ACCES : mapped_copy_of(path, out);
+    }
+    if (f->ops != &diskfile_ops) {
+        return KERR_NODEV;
+    }
+    rc = diskfile_load(f->priv);
+    *out = rc == KERR_OK ? file_get(f) : NULL;
+    return rc;
 }
 
 static int open_directory(const char *path);
@@ -964,6 +1004,14 @@ static int apply_create_mode(const char *path, bool existed, uint32_t mode) {
      * chmod: the file is created as that filesystem makes files, which is
      * what Linux's vfat does with a create's mode too. */
     return rc == KERR_PERM || rc == KERR_NOTSUP ? KERR_OK : rc;
+}
+
+/* The path of a file open for writing that may be read too (O_RDWR), or
+ * NULL; *is_writer says whether f is open for writing at all. */
+static const char *readable_writer_path(const struct file *f, bool *is_writer) {
+    const struct writefile *w = f->priv;
+    *is_writer = f->ops == &writefile_ops;
+    return *is_writer && w->readable ? w->path : NULL;
 }
 
 static int open_for_writing(const char *path, uint32_t flags, uint32_t mode) {

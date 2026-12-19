@@ -28,6 +28,7 @@
 
 #include "arch/riscv/pgtable.h"
 #include "arch/riscv/trap.h"
+#include "core/sigrules.h"
 #include "core/caps.h"
 #include "core/types.h"
 #include "core/vma.h"
@@ -231,11 +232,17 @@ struct uproc {
      * /proc/ps cpu_ns — what `top` shows. Kernel time is not charged per
      * process. Added to atomically from the trap path, lock-free. */
     uint64_t user_ns;
+    uint64_t cpu_ns; /* user and kernel, added as its threads leave a hart */
+    uint64_t children_user_ns; /* of children it has waited for, and theirs */
+    uint64_t children_sys_ns;
+    uint64_t alarm_ns; /* when its ITIMER_REAL rings, 0 for not set */
+    uint64_t alarm_every_ns;
     struct user_sigaction actions[SIG_COUNT];
     /* Signals sent to the process (`kill`) rather than to a thread: any
      * thread with one unblocked takes it. Kept across `execve`, cleared for
      * a fork's child — as on Linux. */
     uint64_t shared_pending;
+    struct sig_origin shared_origin[SIG_ORIGINS]; /* where each of those came from */
 
     /* ── the address space ─────────────────────────────────────────────── */
     /* `shares_pt` says the tables belong to another process: a `vfork` child
@@ -795,6 +802,13 @@ void uspace_swap_report(uint64_t *in, uint64_t *out);
  * the reader rather than stopping it. A rule about what a signal means
  * belongs with the signal, not with each of its senders. */
 void uspace_deliver_signal(struct uproc *p, uint32_t signo);
+
+/* The same, saying who sent it (the form above is the kernel itself). */
+void uspace_deliver_signal_from(struct uproc *p, uint32_t signo, struct sig_origin from);
+
+/* Whether a signal acts on p as a whole (it stops or continues it) rather
+ * than being delivered to a thread. */
+bool uspace_signal_is_for_process(const struct uproc *p, uint32_t signo);
 
 /* Frames about to be returned through to user mode whose `sepc` or stack
  * pointer was a kernel address. A program cannot cause one: any value but

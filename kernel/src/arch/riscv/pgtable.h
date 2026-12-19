@@ -84,6 +84,13 @@
 #define PTE_RSW1 (1ull << 9)
 #define PTE_COW PTE_RSW0
 
+/* `PTE_HELD` marks a page whose program may not touch it at all
+ * (`mprotect(PROT_NONE)`) and whose bytes must still be there when it may
+ * again. Sv39 has no leaf without rights (that is a pointer to a table), so
+ * it is a leaf without `PTE_U`: every user access faults, and the frame
+ * stays the process's for `fork`, `munmap` and exit to find. */
+#define PTE_HELD PTE_RSW1
+
 /* What the hardware actually looks at, so a `prot` value can be compared
  * without the software's own bits getting in the way. */
 #define PTE_HARDWARE_BITS (PTE_V | PTE_R | PTE_W | PTE_X | PTE_U | PTE_G | PTE_A | PTE_D)

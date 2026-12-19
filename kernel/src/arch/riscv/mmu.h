@@ -109,6 +109,11 @@ uint32_t mmu_table_pages_used(void);
  */
 void mmu_flush_tlb_everywhere(void);
 
+/* Makes instructions just written visible to every hart's fetch: `fence.i`
+ * here and, through the firmware, on the others. A thread may be running, or
+ * run next, on any of them. */
+void mmu_sync_code_everywhere(void);
+
 /* This hart only, which is enough when a mapping has been **added**.
  *
  * The asymmetry is the whole performance story. Removing or narrowing a

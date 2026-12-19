@@ -128,6 +128,7 @@ struct thread {
     int32_t nice;
     uint32_t weight;
     uint64_t vruntime;
+    uint64_t cpu_ns; /* time it has had a hart, charged as it leaves one */
     /* Which harts may run this thread, by **index** into the hart table and
      * not by hart id — the ids are the firmware's and on this board they
      * start at 1, so a mask of ids would be off by one against every other
@@ -1010,6 +1011,43 @@ static void charge_vruntime(uint32_t slot, uint64_t started) {
     uint64_t now = timer_ns();
     uint64_t ran = now > started ? now - started : 0u;
     threads[slot].vruntime += fair_vruntime_delta(ran, threads[slot].weight);
+    threads[slot].cpu_ns += ran;
+    if (threads[slot].proc != NULL) {
+        threads[slot].proc->cpu_ns += ran;
+    }
+}
+
+/* What the thread in `slot` has run since it was last charged: 0 unless it
+ * is on a hart now. */
+static uint64_t running_since(uint32_t slot) {
+    uint64_t now = timer_ns();
+    for (uint32_t h = 0; h < SMP_MAX_HARTS; h++) {
+        if (harts[h].current == slot && threads[slot].state == THREAD_RUNNING) {
+            return now > harts[h].slice_started ? now - harts[h].slice_started : 0u;
+        }
+    }
+    return 0u;
+}
+
+bool sched_thread_cpu_ns(uint64_t tid, uint64_t *ns) {
+    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
+        if (threads[i].state != THREAD_FREE && threads[i].tid == tid) {
+            *ns = threads[i].cpu_ns + running_since(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+uint64_t sched_process_cpu_ns(const struct uproc *p) {
+    uint64_t ns = p != NULL ? p->cpu_ns : 0u;
+    for (uint32_t h = 0; p != NULL && h < SMP_MAX_HARTS; h++) {
+        uint32_t slot = harts[h].current;
+        if (slot < SCHED_MAX_THREADS && threads[slot].proc == p) {
+            ns += running_since(slot);
+        }
+    }
+    return ns;
 }
 
 /* Whether a runnable thread in `slot` can be placed on this hart. */
@@ -1322,7 +1360,7 @@ static uint32_t thread_to_wake(uint32_t pid, uint32_t signo) {
         if (!live_thread_of(i, pid)) {
             continue;
         }
-        if (signal_unblocked_in(&threads[i].signals, signo)) {
+        if (signal_wakes(&threads[i].signals, signo)) {
             return i;
         }
         first = first == SCHED_MAX_THREADS ? i : first;
@@ -1335,12 +1373,15 @@ static uint32_t thread_to_wake(uint32_t pid, uint32_t signo) {
  * is the thread woken here; otherwise the first to unblock it. Putting it
  * on the first thread instead lost it whenever that thread blocked it: a
  * Go program's main thread, a server's non-signal threads. */
-bool sched_raise_on_process(uint32_t pid, uint32_t signo) {
+bool sched_raise_on_process(uint32_t pid, uint32_t signo, struct sig_origin from) {
     uint32_t i = thread_to_wake(pid, signo);
     if (i == SCHED_MAX_THREADS) {
         return false;
     }
-    signal_raise_shared(threads[i].proc, signo);
+    if (signal_dropped_by(&threads[i].signals, threads[i].proc, signo)) {
+        return true;
+    }
+    signal_raise_shared(threads[i].proc, signo, from);
     /* A thread that is blocked or stopped has to be made runnable or the
      * signal waits for an event that a stopped process will not see. */
     if (threads[i].state == THREAD_BLOCKED || threads[i].state == THREAD_STOPPED) {
@@ -1350,18 +1391,21 @@ bool sched_raise_on_process(uint32_t pid, uint32_t signo) {
     return true;
 }
 
-bool sched_raise_on_thread(uint64_t tid, uint32_t signo) {
+bool sched_raise_on_thread(uint64_t tid, uint32_t signo, struct sig_origin from) {
     for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
         if (threads[i].state == THREAD_FREE || threads[i].tid != tid) {
             continue;
         }
-        signal_raise_on(&threads[i].signals, signo, 0, 0);
+        if (signal_dropped_by(&threads[i].signals, threads[i].proc, signo)) {
+            return true;
+        }
+        signal_raise_on(&threads[i].signals, signo, from);
         /* **Woken when it is sleeping and will take it**, as a signal ends
          * an interruptible sleep on Linux. Only pending, a thread parked in
          * `futex` with no deadline never ran its handler — and Go's
          * `syscall.Setuid` signals every thread and waits for each, so the
          * whole program stopped. A signal it blocks leaves it asleep. */
-        if (threads[i].state == THREAD_BLOCKED && signal_unblocked_in(&threads[i].signals, signo)) {
+        if (threads[i].state == THREAD_BLOCKED && signal_wakes(&threads[i].signals, signo)) {
             place_on_runqueue(i);
             poke_idle_harts();
         }

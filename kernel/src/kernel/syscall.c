@@ -1,3 +1,4 @@
+#include "kernel/shmem.h"
 #include "kernel/syscall.h"
 #include "kernel/mem.h"
 
@@ -33,6 +34,8 @@
 #include "kernel/sched.h"
 #include "kernel/swap.h"
 #include "kernel/signal.h"
+#include "arch/riscv/mmu.h"
+#include "arch/riscv/sigframe.h"
 #include "arch/riscv/timer.h"
 #include "kernel/uspace.h"
 #include "kernel/volumes.h"
@@ -156,8 +159,8 @@ static uint64_t complained[8];
  *     pages cannot be evicted either. Saying so is not the same as ignoring
  *     it, and writing it down is what stops someone "implementing" it.
  *   - **refused**: it would otherwise be accepted and not delivered.
- *     `MAP_SHARED` is honoured only for a device that maps its own frames
- *     (a framebuffer, `file_ops.map_page`); of anonymous memory or of a
+ *     `MAP_SHARED` is honoured for anonymous memory (`kernel/shmem.h`) and
+ *     for a device that maps its own frames (`file_ops.map_page`); of a
  *     regular file it would be a private mapping that two processes each
  *     believe the other can see — writes that silently go nowhere — so
  *     there it is refused. `MAP_GROWSDOWN` would promise a mapping that grows
@@ -192,11 +195,9 @@ static const struct refused_map_flag refused_map_flags[] = {
     {MAP_GROWSDOWN, "MAP_GROWSDOWN"},
 };
 
-/* The two `MAP_SHARED` requests there are no shared frames for, named for
- * the log like the refused flags. Their bits are above every real flag's:
- * they only mark "already said" in `complained_flags`. */
-static const struct refused_map_flag shared_anonymous = {1ull << 40,
-                                                         "MAP_SHARED of anonymous memory"};
+/* The `MAP_SHARED` request there are no shared frames for, named for the
+ * log like the refused flags. Its bit is above every real flag's: it only
+ * marks "already said" in `complained_flags`. */
 static const struct refused_map_flag shared_unmappable = {
     1ull << 41, "MAP_SHARED of a file with no frames to share"};
 
@@ -265,32 +266,22 @@ static const struct refused_map_flag *refused_flag(uint64_t flags) {
  * the descriptor keeps its mapping, and that is not a courtesy — it is the
  * ordinary way the call is used.
  *
- * Two restrictions, both refusals rather than approximations. The offset
- * must be page aligned, because a mapping starts at a page and there is no
- * way to honour a byte offset without copying the whole thing. And the
- * mapping may not reach past the file's last page: Linux answers a touch
- * there with `SIGBUS`, this kernel has no `SIGBUS` to raise, and a mapping
- * that quietly handed out zeroes instead would be inventing file contents.
- */
+ * The offset must be page aligned, because a mapping starts at a page.
+ * The mapping **may** reach past the file's end: a loader maps a library's
+ * whole span from its file and lays the rest over it afterwards. Touching a
+ * page that is wholly past the end is `SIGBUS` (`back_for_region`). */
 static int file_backing(struct uspace_mapping *m, int32_t fd, uint64_t offset) {
-    const uint8_t *bytes = NULL;
-    uint32_t size = 0;
-    uint64_t last;
-    int rc = fdobjects_file_bytes(fd, &bytes, &size);
-    if (rc != KERR_OK) {
-        return rc;
-    }
+    int rc;
     if ((offset & (PAGE_SIZE - 1u)) != 0) {
         return KERR_INVAL;
     }
-    last = ((uint64_t)size + PAGE_SIZE - 1u) & ~(uint64_t)(PAGE_SIZE - 1u);
-    if (offset > last || m->bytes > last - offset) {
-        return KERR_INVAL;
+    if (offset + m->bytes < offset) {
+        return KERR_OVERFLOW;
     }
-    m->file = file_get(fdobjects_file_of(fd));
+    rc = fdobjects_mapped_file(fd, &m->file);
     m->offset = offset;
     m->huge = false; /* a file is read in 4 KiB pages, so it is mapped in them */
-    return m->file == NULL ? KERR_NODEV : KERR_OK;
+    return rc;
 }
 
 #define MAP_PROT_READ 0x1u
@@ -367,12 +358,16 @@ static void refuse_mapping_once(const struct refused_map_flag *no) {
  * device's frames shared. */
 static int backing_for(struct uspace_mapping *m, uint64_t flags, int32_t fd, uint64_t offset) {
     int rc;
+    if ((flags & (MAP_SHARED | MAP_PRIVATE)) == 0 || m->bytes == 0) {
+        return KERR_INVAL;
+    }
     if ((flags & MAP_SHARED) == 0) {
         return (flags & MAP_ANONYMOUS) != 0 ? KERR_OK : file_backing(m, fd, offset);
     }
     if ((flags & MAP_ANONYMOUS) != 0) {
-        refuse_mapping_once(&shared_anonymous);
-        return KERR_INVAL;
+        m->shared = true;
+        m->huge = false; /* the object's frames, one page at a time */
+        return shmem_new(m->bytes, &m->file);
     }
     rc = shared_backing(m, fd, offset);
     if (rc == KERR_NODEV) {
@@ -481,6 +476,21 @@ void syscall_keep_discarded_pages(bool on) {
 #define MADV_FREE 8u
 #define MADV_AUDIT 0x4d494eu
 
+/* The advice that is right to accept and do nothing about: it promises the
+ * program nothing (NORMAL, RANDOM, SEQUENTIAL, WILLNEED, MERGEABLE, huge page
+ * hints, DUMP, COLD, COLLAPSE), or names what happens anyway (DOFORK,
+ * KEEPONFORK). The rest changes what memory holds or who gets it and is not
+ * built: `EINVAL`, as a Linux without it answers. */
+#define MADV_HARMLESS                                                                           \
+    (1u << 0 | 1u << 1 | 1u << 2 | 1u << 3 | 1u << 11 | 1u << 12 | 1u << 13 | 1u << 14 |        \
+     1u << 15 | 1u << 16 | 1u << 17 | 1u << 19 | 1u << 20 | 1u << 25)
+
+/* Whether advice, about memory at `at`, is a request Linux takes. */
+static bool advice_is_valid(uint32_t advice, uint64_t at) {
+    uint32_t known = MADV_HARMLESS | 1u << MADV_DONTNEED | 1u << MADV_FREE | 1u << MADV_PAGEOUT;
+    return advice < 32u && (known >> advice & 1u) != 0 && (at & (PAGE_SIZE - 1u)) == 0;
+}
+
 static int64_t sys_madvise(struct trapframe *tf) {
     uint64_t at = sysarg(tf, 0);
     uint64_t bytes = sysarg(tf, 1);
@@ -493,6 +503,9 @@ static int64_t sys_madvise(struct trapframe *tf) {
             uspace_audit_aliases(uspace_current());
         }
         return 0;
+    }
+    if (!advice_is_valid(advice, at)) {
+        return KERR_INVAL;
     }
     /* **`MADV_DONTNEED` and `MADV_FREE` are honoured, and have to be.**
      *
@@ -511,9 +524,6 @@ static int64_t sys_madvise(struct trapframe *tf) {
      * fault on the next touch, which is exactly what `MADV_DONTNEED` costs
      * and what the caller has already decided it can afford. */
     if ((advice == MADV_DONTNEED || advice == MADV_FREE) && !keep_discarded_pages) {
-        if ((at & (PAGE_SIZE - 1u)) != 0) {
-            return KERR_INVAL;
-        }
         return uspace_discard_range(uspace_current(), at, bytes) == KERR_OK ? 0 : KERR_INVAL;
     }
     if (advice != MADV_PAGEOUT) {
@@ -553,55 +563,15 @@ static int64_t sys_mprotect(struct trapframe *tf) {
     return uspace_protect(uspace_current(), sysarg(tf, 0), sysarg(tf, 1), (uint32_t)sysarg(tf, 2));
 }
 
-/* `clock_gettime`. **`CLOCK_REALTIME` is the date**, from the epoch the
- * command line gave (`wallclock_ns`); it was the time since boot, so a Go
- * program's `time.Now()` said 1970 on a kernel that knew the date. */
-static int64_t sys_clock_gettime(struct trapframe *tf) {
-    struct user_timespec *out = (struct user_timespec *)(uintptr_t)sysarg(tf, 1);
-    uint64_t ns = sysarg(tf, 0) == CLOCK_REALTIME ? wallclock_ns() : timer_ns();
-    if (sysarg(tf, 0) != CLOCK_REALTIME && sysarg(tf, 0) != CLOCK_MONOTONIC) {
+/* `riscv_flush_icache(start, end, flags)`: what `__clear_cache` calls after
+ * writing code. Every hart, whatever was asked: the cheaper "only this
+ * thread" needs it repeated when the thread moves. */
+static int64_t sys_riscv_flush_icache(struct trapframe *tf) {
+    if ((sysarg(tf, 2) & ~1ull) != 0) {
         return KERR_INVAL;
     }
-    if (!may_write(out, sizeof *out)) {
-        return KERR_FAULT;
-    }
-    out->sec = (int64_t)(ns / 1000000000ull);
-    out->nsec = (int64_t)(ns % 1000000000ull);
+    mmu_sync_code_everywhere();
     return 0;
-}
-
-/* clock_settime(CLOCK_REALTIME, ts): `CAP_SYS_TIME`, as on Linux. The board
- * has no real-time clock and a card boot has no `minikern.time`, so without
- * this a booted system believed it was 1970 for good — and an S3 server
- * refuses every signed request as "time too skewed". Other clocks cannot be
- * set (EINVAL), and the nanoseconds must be a fraction of a second. */
-static int64_t sys_clock_settime(struct trapframe *tf) {
-    const struct user_timespec *in = (const struct user_timespec *)(uintptr_t)sysarg(tf, 1);
-    struct user_timespec ts;
-    if (!uspace_capable(CAP_SYS_TIME)) {
-        return KERR_PERM;
-    }
-    if (sysarg(tf, 0) != CLOCK_REALTIME) {
-        return KERR_INVAL;
-    }
-    if (uspace_copy_in(&ts, (virt_t)(uintptr_t)in, sizeof ts) != KERR_OK) {
-        return KERR_FAULT;
-    }
-    if (ts.sec < 0 || ts.nsec < 0 || ts.nsec >= 1000000000) {
-        return KERR_INVAL;
-    }
-    return wallclock_set_ns((uint64_t)ts.sec * 1000000000ull + (uint64_t)ts.nsec);
-}
-
-static int64_t sys_getrandom(struct trapframe *tf) {
-    uint8_t *to = (uint8_t *)(uintptr_t)sysarg(tf, 0);
-    uint64_t n = sysarg(tf, 1);
-    if (!may_write(to, n)) {
-        return KERR_FAULT;
-    }
-    n = n > 4096u ? 4096u : n;
-    random_fill(to, (uint32_t)n);
-    return (int64_t)n;
 }
 
 /* The calls whose honest answer is "yes, fine".
@@ -2574,55 +2544,6 @@ static int64_t sys_riscv_hwprobe(struct trapframe *tf) {
     return 0;
 }
 
-/* Sleeping, without a scheduler to sleep against.
- *
- * This **spins on the timer** until the deadline, which is honest about what
- * it is: there is no other thread to run yet, so a yielding sleep and a
- * spinning one are the same thing from outside. It becomes a real sleep when
- * the scheduler arrives, and this is the call that will prove it.
- *
- * It is bounded at a second regardless of what was asked, because a runtime
- * that sleeps forever on a kernel with no way to wake it is a hang with no
- * diagnosis, and a bounded sleep that returns early is something a caller
- * must already handle — `nanosleep` returns `EINTR` with time remaining. */
-/* Reports what a sleep had left, into `rem` when the caller gave one. */
-static int64_t interrupted_sleep(uint64_t deadline, struct user_timespec *rem) {
-    uint64_t now = timer_ns(), left = deadline > now ? deadline - now : 0;
-    if (rem != NULL) {
-        if (!may_write(rem, sizeof *rem)) {
-            return KERR_FAULT;
-        }
-        rem->sec = (int64_t)(left / 1000000000ull);
-        rem->nsec = (int64_t)(left % 1000000000ull);
-    }
-    return KERR_INTR;
-}
-
-/* Sleeps to `deadline`. **A signal ends it early, and says so**: `EINTR`
- * and the time left, which is how a program that sleeps in a loop keeps its
- * interval. Returning 0 there — as this did — told the program the whole
- * time had passed. A wake-up with no signal behind it sleeps again. */
-static int64_t sleep_until_or_signal(uint64_t deadline, struct user_timespec *rem) {
-    while (timer_ns() < deadline) {
-        if (!sched_sleep_until(deadline)) {
-            /* No thread to block — before the scheduler is running. Then
-             * the clock is the only thing to wait on. */
-            __asm__ volatile("wfi");
-            continue;
-        }
-        if (timer_ns() < deadline && sched_signal_pending()) {
-            return interrupted_sleep(deadline, rem);
-        }
-    }
-    return 0;
-}
-
-/* A sleep's request, in nanoseconds: KERR_FAULT or KERR_INVAL for one a
- * program could not have meant. */
-static int read_request(const struct user_timespec *req, uint64_t *ns) {
-    return syscall_read_timespec((virt_t)(uintptr_t)req, ns);
-}
-
 /* The longest a timespec is taken to mean, in seconds: 136 years. A larger
  * one (INT64_MAX is a common way to say "for ever") overflowed the
  * nanoseconds and became a wait of no time at all. */
@@ -2641,55 +2562,12 @@ int syscall_read_timespec(virt_t at, uint64_t *ns) {
     return KERR_OK;
 }
 
-#define TIMER_ABSTIME 1u
-
 uint64_t syscall_absolute_deadline(bool realtime, uint64_t at) {
     uint64_t now = timer_ns();
     if (!realtime) {
         return at;
     }
     return at > wallclock_ns() ? now + (at - wallclock_ns()) : now;
-}
-
-/* `clock_nanosleep(clock, flags, req, rem)`: what `sleep()` and `usleep()`
- * call through a libc, and it was missing. Relative or `TIMER_ABSTIME`, on
- * the two clocks this kernel has; `rem` only for a relative sleep, as on
- * Linux. */
-static int64_t sys_clock_nanosleep(struct trapframe *tf) {
-    uint64_t clock = sysarg(tf, 0), want = 0;
-    bool absolute = (sysarg(tf, 1) & TIMER_ABSTIME) != 0;
-    int rc = read_request((const struct user_timespec *)(uintptr_t)sysarg(tf, 2), &want);
-    if (rc != KERR_OK) {
-        return rc;
-    }
-    if (clock != CLOCK_REALTIME && clock != CLOCK_MONOTONIC) {
-        return KERR_INVAL;
-    }
-    if (absolute) {
-        return sleep_until_or_signal(syscall_absolute_deadline(clock == CLOCK_REALTIME, want), NULL);
-    }
-    return sleep_until_or_signal(timer_ns() + want,
-                                 (struct user_timespec *)(uintptr_t)sysarg(tf, 3));
-}
-
-static int64_t sys_nanosleep(struct trapframe *tf) {
-    const struct user_timespec *req = (const struct user_timespec *)(uintptr_t)sysarg(tf, 0);
-    uint64_t want, deadline;
-    int rc = read_request(req, &want);
-    if (rc != KERR_OK) {
-        return rc;
-    }
-    syscall_trace_sleep("nanosleep", want);
-    /* **A sleep sleeps for as long as it was asked.** This clamped it to one
-     * second, with no reason written down, and that is not a cautious
-     * approximation — it is the call returning early and reporting success,
-     * which to the program is indistinguishable from time having passed.
-     * `time.Sleep(5s)` came back after one. It was found by a test that
-     * needed a two-second wait to mean anything: the wait did not happen,
-     * so the thing it was waiting for had not happened either, and the test
-     * passed for a reason that had nothing to do with what it checked. */
-    deadline = timer_ns() + want;
-    return sleep_until_or_signal(deadline, (struct user_timespec *)(uintptr_t)sysarg(tf, 1));
 }
 
 static int64_t sys_sched_yield(struct trapframe *tf) {
@@ -2855,6 +2733,60 @@ static int64_t sys_rt_sigprocmask(struct trapframe *tf) {
     return signal_mask((uint32_t)sysarg(tf, 0), set, old);
 }
 
+/* `rt_sigpending(set, size)`: what waits for the caller behind its mask. */
+static int64_t sys_rt_sigpending(struct trapframe *tf) {
+    uint64_t set = signal_pending_blocked();
+    if (sysarg(tf, 1) > SIGSET_BYTES) {
+        return KERR_INVAL;
+    }
+    return uspace_copy_out(sysarg(tf, 0), &set, (uint32_t)sysarg(tf, 1)) == KERR_OK ? 0 : KERR_FAULT;
+}
+
+/* `rt_sigsuspend(mask, size)`: sleeps under another mask until a handler has
+ * to run. The old mask comes back after that handler, not before it, or the
+ * signal it was waiting for would be blocked again. */
+static int64_t sys_rt_sigsuspend(struct trapframe *tf) {
+    static const uint8_t never = 0;
+    uint64_t set = 0, old = 0;
+    if (sysarg(tf, 1) != SIGSET_BYTES) {
+        return KERR_INVAL;
+    }
+    if (uspace_copy_in(&set, sysarg(tf, 0), sizeof set) != KERR_OK) {
+        return KERR_FAULT;
+    }
+    (void)signal_mask(SIG_SETMASK, &set, &old);
+    while (!sched_signal_pending()) {
+        (void)sched_wait_on(&never, 0);
+    }
+    signal_restore_mask_later(old);
+    return KERR_INTR;
+}
+
+/* `rt_sigtimedwait(set, info, timeout, size)`: takes a signal as a value. */
+static int64_t sys_rt_sigtimedwait(struct trapframe *tf) {
+    struct user_siginfo info = {0};
+    uint64_t set = 0, wait_ns = 0, deadline = 0;
+    if (sysarg(tf, 3) != SIGSET_BYTES) {
+        return KERR_INVAL;
+    }
+    if (uspace_copy_in(&set, sysarg(tf, 0), sizeof set) != KERR_OK) {
+        return KERR_FAULT;
+    }
+    if (sysarg(tf, 2) != 0) {
+        int rc = syscall_read_timespec(sysarg(tf, 2), &wait_ns);
+        if (rc != KERR_OK) {
+            return rc;
+        }
+        deadline = timer_ns() + wait_ns;
+    }
+    int signo = signal_wait(set, deadline, &info);
+    if (signo > 0 && sysarg(tf, 1) != 0 &&
+        uspace_copy_out(sysarg(tf, 1), &info, sizeof info) != KERR_OK) {
+        return KERR_FAULT;
+    }
+    return signo;
+}
+
 static int64_t sys_sigaltstack(struct trapframe *tf) {
     const struct user_sigaltstack *in =
         (const struct user_sigaltstack *)(uintptr_t)sysarg(tf, 0);
@@ -2885,9 +2817,6 @@ static const struct syscall_entry table[] = {
     {SYS_MREMAP, "mremap", sys_mremap},
     {SYS_MPROTECT, "mprotect", sys_mprotect},
     {SYS_MADVISE, "madvise", sys_madvise},
-    {SYS_CLOCK_GETTIME, "clock_gettime", sys_clock_gettime},
-    {112u, "clock_settime", sys_clock_settime},
-    {SYS_GETRANDOM, "getrandom", sys_getrandom},
     {SYS_GETPID, "getpid", sys_getpid},
     {SYS_GETTID, "gettid", sys_gettid},
     {SYS_SET_ROBUST_LIST, "set_robust_list", sys_ok},
@@ -2895,6 +2824,10 @@ static const struct syscall_entry table[] = {
     {SYS_RT_SIGACTION, "rt_sigaction", sys_rt_sigaction},
     {SYS_RT_SIGPROCMASK, "rt_sigprocmask", sys_rt_sigprocmask},
     {SYS_RT_SIGRETURN, "rt_sigreturn", sys_rt_sigreturn},
+    {133u, "rt_sigsuspend", sys_rt_sigsuspend},
+    {136u, "rt_sigpending", sys_rt_sigpending},
+    {259u, "riscv_flush_icache", sys_riscv_flush_icache},
+    {137u, "rt_sigtimedwait", sys_rt_sigtimedwait},
     {29u, "ioctl", sys_ioctl},
     {SYS_SCHED_GETAFFINITY, "sched_getaffinity", sys_sched_getaffinity},
     {SYS_SCHED_SETAFFINITY, "sched_setaffinity", sys_sched_setaffinity},
@@ -2948,13 +2881,12 @@ static const struct syscall_entry table[] = {
     {83u, "fdatasync", sys_fsync},
     {54u, "fchownat", sys_fchownat},
     {SYS_RISCV_HWPROBE, "riscv_hwprobe", sys_riscv_hwprobe},
-    {SYS_NANOSLEEP, "nanosleep", sys_nanosleep},
-    {115u, "clock_nanosleep", sys_clock_nanosleep},
     {40u, "mount", sys_mount},
     {39u, "umount2", sys_umount2},
     {SYS_RSEQ, "rseq", sys_ok},
     {SYS_SPLICE, "splice", sys_splice_unsupported},
     {SYS_TEE, "tee", sys_splice_unsupported},
+    {0, NULL, NULL},
 };
 
 /* Complains about a number once. The log line is the point of the whole
@@ -2973,33 +2905,31 @@ static void complain_once(uint64_t nr) {
 /* Every domain's table, searched in turn. The core one first because it
  * holds what every program uses. */
 /* The entry for a number, or NULL. */
+/* Every domain's table, in the order a number is looked for. */
+static const struct syscall_entry *const domains[] = {
+    table, sys_socket_table, sys_proc_table, sys_priv_table, sys_thread_table, sys_time_table,
+};
+
+/* The entry of each number, found once. A call used to search the tables in
+ * turn, so its price was its place in them: the clock, asked for more than
+ * anything else, had become the last of some 150 entries. */
+static const struct syscall_entry *entries[SYSCALL_COUNTED];
+
+static void index_the_tables(void) {
+    for (uint32_t i = 0; i < sizeof domains / sizeof domains[0]; i++) {
+        for (const struct syscall_entry *e = domains[i]; e->call != NULL; e++) {
+            if (e->nr < SYSCALL_COUNTED && entries[e->nr] == NULL) {
+                entries[e->nr] = e;
+            }
+        }
+    }
+}
+
 static const struct syscall_entry *entry_of(uint64_t nr) {
-    for (uint32_t i = 0; i < sizeof table / sizeof table[0]; i++) {
-        if (table[i].nr == nr) {
-            return &table[i];
-        }
+    if (entries[SYS_WRITE] == NULL) {
+        index_the_tables(); /* the first call of the boot, under the kernel lock */
     }
-    for (const struct syscall_entry *d = sys_socket_table; d->call != NULL; d++) {
-        if (d->nr == nr) {
-            return d;
-        }
-    }
-    for (const struct syscall_entry *d = sys_proc_table; d->call != NULL; d++) {
-        if (d->nr == nr) {
-            return d;
-        }
-    }
-    for (const struct syscall_entry *d = sys_priv_table; d->call != NULL; d++) {
-        if (d->nr == nr) {
-            return d;
-        }
-    }
-    for (const struct syscall_entry *d = sys_thread_table; d->call != NULL; d++) {
-        if (d->nr == nr) {
-            return d;
-        }
-    }
-    return NULL;
+    return nr < SYSCALL_COUNTED ? entries[nr] : NULL;
 }
 
 /* The name of a number, for the trace and for the complaint. */

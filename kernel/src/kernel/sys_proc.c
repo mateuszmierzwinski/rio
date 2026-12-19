@@ -720,7 +720,7 @@ static void deliver_in_group(struct uproc *p, uint32_t signo) {
     }
     group_reached++;
     if (signo != 0) {
-        uspace_deliver_signal(p, signo);
+        uspace_deliver_signal_from(p, signo, signal_from_sender(SI_USER));
     }
 }
 
@@ -745,7 +745,7 @@ static int64_t kill_one(uint32_t pid, uint32_t signo) {
         return KERR_PERM;
     }
     if (signo != 0) {
-        uspace_deliver_signal(target, signo);
+        uspace_deliver_signal_from(target, signo, signal_from_sender(SI_USER));
     }
     return 0;
 }
@@ -934,6 +934,9 @@ static int64_t sys_wait4(struct trapframe *tf) {
      * back out; a terminating signal in bits 0..6 (`WTERMSIG`). */
     encoded = wait_status_of(child);
     if (status_at != 0 && uspace_copy_out(status_at, &encoded, 4) != KERR_OK) {
+        return KERR_FAULT;
+    }
+    if (sysarg(tf, 3) != 0 && syscall_put_rusage_of(sysarg(tf, 3), child) != 0) {
         return KERR_FAULT;
     }
     uspace_destroy(child);

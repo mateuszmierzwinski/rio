@@ -338,6 +338,13 @@ void mmu_flush_tlb_everywhere(void) {
     }
 }
 
+void mmu_sync_code_everywhere(void) {
+    __asm__ volatile("fence rw, rw\n\tfence.i" : : : "memory");
+    if (sbi_has_rfence()) {
+        (void)sbi_remote_fence_i(0, (uint64_t)-1);
+    }
+}
+
 bool mmu_can_flush_remotely(void) {
     return sbi_has_rfence();
 }

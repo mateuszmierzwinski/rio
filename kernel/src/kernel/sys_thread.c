@@ -222,7 +222,7 @@ void syscall_allow_tgkill(bool on) {
  * runtime preempting a goroutine has chosen which thread to interrupt. With
  * signal 0 it only asks whether it could. tgid 0 means any process. */
 static int64_t signal_thread(uint32_t tgid, uint64_t tid, uint32_t signo) {
-    const struct uproc *target = sched_proc_of(tid);
+    struct uproc *target = sched_proc_of(tid);
     if (signo >= SIG_COUNT || tid == 0) {
         return KERR_INVAL;
     }
@@ -232,7 +232,12 @@ static int64_t signal_thread(uint32_t tgid, uint64_t tid, uint32_t signo) {
     if (!syscall_may_signal(target, signo)) {
         return KERR_PERM;
     }
-    return signo == 0 || sched_raise_on_thread(tid, signo) ? 0 : KERR_SRCH;
+    if (signo != 0 && uspace_signal_is_for_process(target, signo)) {
+        uspace_deliver_signal_from(target, signo, signal_from_sender(SI_TKILL));
+        return 0; /* a stop stops the whole process, whichever thread was named */
+    }
+    return signo == 0 || sched_raise_on_thread(tid, signo, signal_from_sender(SI_TKILL)) ? 0
+                                                                                         : KERR_SRCH;
 }
 
 /* `tgkill(tgid, tid, sig)`: what Go preempts with, and what a libc uses when

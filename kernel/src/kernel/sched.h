@@ -28,6 +28,7 @@
 #include <stdint.h>
 
 #include "arch/riscv/trap.h"
+#include "core/sigrules.h"
 #include "core/types.h"
 
 /* A process, defined in `uspace.h`. Declared here rather than included,
@@ -58,8 +59,13 @@ struct thread_signals {
     uint64_t altstack_sp;
     uint64_t altstack_size;
     int32_t altstack_flags;
-    virt_t fault_address;
-    int32_t fault_code;
+    struct sig_origin origin[SIG_ORIGINS];
+    uint64_t waiting; /* what `rt_sigtimedwait` is asleep for: it wakes blocked or not */
+    /* A call a signal ended (KERR_INTR), to be made again when no handler
+     * runs or the one that does has SA_RESTART. */
+    bool restart;
+    uint64_t restart_a0; /* its first argument, which the result replaced */
+    virt_t restart_pc;   /* its `ecall` */
     /* The signal number of a pending **fault**, which may not be ignored or
      * blocked away: the faulting instruction would be retried for ever. 0
      * when none is pending. */
@@ -172,7 +178,7 @@ struct thread_signals *sched_signals_of(uint64_t tid);
 
 /* Raises signo on one thread (`tgkill`), waking it if it is blocked and
  * does not block the signal. False when there is no such thread. */
-bool sched_raise_on_thread(uint64_t tid, uint32_t signo);
+bool sched_raise_on_thread(uint64_t tid, uint32_t signo, struct sig_origin from);
 
 /* How many thread switches a hart has made, by enumeration index. The
  * measurement that distinguishes "four harts available" from "four harts
@@ -181,6 +187,11 @@ uint32_t sched_hart_switches(uint32_t hart_index);
 
 /* How long a hart has spent with nothing to run, by enumeration index. */
 uint64_t sched_hart_idle_ns(uint32_t hart_index);
+
+/* Time on a hart, user and kernel, up to now: a thread's (false when there is
+ * no such thread) and a whole process's, ended threads included. */
+bool sched_thread_cpu_ns(uint64_t tid, uint64_t *ns);
+uint64_t sched_process_cpu_ns(const struct uproc *p);
 
 /* How long a hart has been in the scheduler, by enumeration index: its
  * busy time is this less its idle time, not the time since boot. */
@@ -569,7 +580,7 @@ uint32_t sched_stop_process(uint32_t pid);
  * process" is approximated by its first live thread: right for the signals
  * a shell sends, and not right for a multi-threaded program catching them.
  * Returns false if the process has no thread to raise it on. */
-bool sched_raise_on_process(uint32_t pid, uint32_t signo);
+bool sched_raise_on_process(uint32_t pid, uint32_t signo, struct sig_origin from);
 
 /* Whether the running thread has an unblocked signal waiting.
  *

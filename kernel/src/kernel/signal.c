@@ -6,6 +6,8 @@
 #include "core/console.h"
 #include "arch/riscv/sigframe.h"
 #include "core/errno.h"
+#include "core/sigrules.h"
+#include "arch/riscv/timer.h"
 #include "kernel/klock.h"
 #include "kernel/sched.h"
 #include "kernel/uspace.h"
@@ -96,6 +98,11 @@ static uint64_t bit_of(uint32_t signo) {
     return 1ull << (signo - 1u);
 }
 
+/* SIGKILL and SIGSTOP, which no mask may hold back, whatever was asked. */
+#define UNBLOCKABLE ((1ull << (SIGKILL - 1)) | (1ull << (SIGSTOP - 1)))
+
+_Static_assert(SIG_ORIGINS == SIG_COUNT, "an origin for every signal number");
+
 void signal_reset(void) {
     struct user_sigaction *a = actions();
     sig.delivered = 0;
@@ -104,26 +111,27 @@ void signal_reset(void) {
      * mask and the pending set but resets every *handler*, because the
      * handlers belonged to code that is no longer there. */
     for (uint32_t i = 0; a != NULL && i < SIG_COUNT; i++) {
-        a[i] = (struct user_sigaction){0};
+        /* An **ignored** signal stays ignored, which is how `nohup` works. */
+        uint64_t keep = a[i].sa_handler == SIG_IGN ? SIG_IGN : SIG_DFL;
+        a[i] = (struct user_sigaction){.sa_handler = keep};
     }
 }
 
 int signal_action(uint32_t signo, const struct user_sigaction *in, struct user_sigaction *out) {
     struct user_sigaction *a = actions();
-    if (!valid_signal(signo) || a == NULL) {
+    /* SIGKILL and SIGSTOP cannot be caught or ignored. A kernel that allowed
+     * it would have no way left to stop a process. */
+    if (!valid_signal(signo) || a == NULL ||
+        (in != NULL && (signo == SIGKILL || signo == SIGSTOP))) {
         return KERR_INVAL;
     }
+    /* Read before anything is written: both pointers may be one. */
+    struct user_sigaction want = in != NULL ? *in : a[signo];
+    want.sa_mask &= ~UNBLOCKABLE;
     if (out != NULL) {
         *out = a[signo];
     }
-    if (in != NULL) {
-        /* SIGKILL cannot be caught or ignored. A kernel that allowed it
-         * would have no way left to stop a process. */
-        if (signo == SIGKILL) {
-            return KERR_INVAL;
-        }
-        a[signo] = *in;
-    }
+    a[signo] = want;
     return KERR_OK;
 }
 
@@ -134,6 +142,7 @@ int signal_mask(uint32_t how, const uint64_t *set, uint64_t *old) {
         return KERR_SRCH;
     }
     was = me->blocked;
+    uint64_t want = set != NULL ? *set : 0; /* before *old is written: they may be one */
     if (old != NULL) {
         *old = was;
     }
@@ -142,19 +151,18 @@ int signal_mask(uint32_t how, const uint64_t *set, uint64_t *old) {
     }
     switch (how) {
     case SIG_BLOCK:
-        me->blocked = was | *set;
+        me->blocked = was | want;
         break;
     case SIG_UNBLOCK:
-        me->blocked = was & ~*set;
+        me->blocked = was & ~want;
         break;
     case SIG_SETMASK:
-        me->blocked = *set;
+        me->blocked = want;
         break;
     default:
         return KERR_INVAL;
     }
-    /* SIGKILL is never blocked, whatever was asked. */
-    me->blocked &= ~bit_of(SIGKILL);
+    me->blocked &= ~UNBLOCKABLE;
     return KERR_OK;
 }
 
@@ -197,13 +205,12 @@ int signal_altstack(const struct user_sigaltstack *in, struct user_sigaltstack *
     return signal_altstack_at(0, in, out);
 }
 
-void signal_raise(uint32_t signo, virt_t fault_address, int32_t code) {
-    signal_raise_on(mine(), signo, fault_address, code);
-}
-
 void signal_raise_fault(uint32_t signo, virt_t fault_address, int32_t code) {
     struct thread_signals *me = mine();
-    signal_raise_on(me, signo, fault_address, code);
+    if (me != NULL) {
+        me->pending &= ~bit_of(signo); /* a fault's own address, not an older sender's */
+    }
+    signal_raise_on(me, signo, (struct sig_origin){code, fault_address});
     /* Marked as coming from a fault, which is what makes it un-ignorable:
      * see `signal_is_fatal`. */
     if (me != NULL) {
@@ -211,24 +218,45 @@ void signal_raise_fault(uint32_t signo, virt_t fault_address, int32_t code) {
     }
 }
 
-void signal_raise_on(struct thread_signals *who, uint32_t signo, virt_t fault_address,
-                     int32_t code) {
-    if (who == NULL || !valid_signal(signo)) {
-        return;
+struct sig_origin signal_from_sender(int32_t code) {
+    const struct uproc *me = uspace_current();
+    uint64_t pid = me != NULL ? me->pid : 0, uid = me != NULL ? me->uid : 0;
+    return (struct sig_origin){code, pid | uid << 32};
+}
+
+/* pend adds signo to a pending set with where it came from. One already
+ * pending keeps its first origin: the two become one delivery. */
+static void pend(uint64_t *set, struct sig_origin *origins, uint32_t signo, struct sig_origin from) {
+    if ((*set & bit_of(signo)) == 0) {
+        origins[signo] = from;
     }
-    who->pending |= bit_of(signo);
-    /* Only a fault carries an address, and only one fault can be pending at
-     * a time: a second one means the process is ending anyway. */
-    if (fault_address != 0 || code != 0) {
-        who->fault_address = fault_address;
-        who->fault_code = code;
+    *set |= bit_of(signo);
+}
+
+void signal_raise_on(struct thread_signals *who, uint32_t signo, struct sig_origin from) {
+    if (who != NULL && valid_signal(signo)) {
+        pend(&who->pending, who->origin, signo, from);
     }
 }
 
-void signal_raise_shared(struct uproc *p, uint32_t signo) {
+void signal_raise_shared(struct uproc *p, uint32_t signo, struct sig_origin from) {
     if (p != NULL && valid_signal(signo)) {
-        p->shared_pending |= bit_of(signo);
+        pend(&p->shared_pending, p->shared_origin, signo, from);
     }
+}
+
+bool signal_wakes(const struct thread_signals *who, uint32_t signo) {
+    return valid_signal(signo) && ((who->blocked & ~who->waiting) & bit_of(signo)) == 0;
+}
+
+/* does_nothing: whether an action leaves a signal without effect. */
+static bool does_nothing(const struct user_sigaction *a, uint32_t signo) {
+    return a->sa_handler == SIG_IGN || (a->sa_handler == SIG_DFL && sig_ignored_by_default(signo));
+}
+
+bool signal_dropped_by(const struct thread_signals *who, const struct uproc *p, uint32_t signo) {
+    return p != NULL && valid_signal(signo) && does_nothing(&p->actions[signo], signo) &&
+           ((who->blocked | who->waiting) & bit_of(signo)) == 0;
 }
 
 bool signal_unblocked_in(const struct thread_signals *who, uint32_t signo) {
@@ -240,16 +268,28 @@ uint64_t signal_deliverable_for(const struct thread_signals *who, const struct u
     return (who->pending | shared) & ~who->blocked;
 }
 
-/* Takes signal `signo` off what is waiting for the running thread: its own
- * copy first, the process's otherwise — so one `kill` is delivered once,
- * to one thread. */
-static void take(struct thread_signals *me, uint32_t signo) {
+/* Takes signal `signo` off what is waiting for the running thread and says
+ * where it came from: its own copy first, the process's otherwise — so one
+ * `kill` is delivered once, to one thread. */
+static struct sig_origin take(struct thread_signals *me, uint32_t signo) {
     struct uproc *p = uspace_current();
-    if ((me->pending & bit_of(signo)) != 0) {
+    if ((me->pending & bit_of(signo)) != 0 || p == NULL) {
         me->pending &= ~bit_of(signo);
-    } else if (p != NULL) {
-        p->shared_pending &= ~bit_of(signo);
+        return me->origin[signo];
     }
+    p->shared_pending &= ~bit_of(signo);
+    return p->shared_origin[signo];
+}
+
+/* info_of is what a handler, or a waiter, is told about a signal. */
+static struct user_siginfo info_of(uint32_t signo, struct sig_origin from) {
+    return (struct user_siginfo){
+        .si_signo = (int32_t)signo, .si_code = from.code, .si_addr = from.value};
+}
+
+/* lowest is the lowest signal number in set, or 0. */
+static uint32_t lowest(uint64_t set) {
+    return set != 0 ? (uint32_t)__builtin_ctzll(set) + 1u : 0u;
 }
 
 /* The lowest-numbered signal that is pending — for this thread or for its
@@ -257,13 +297,55 @@ static void take(struct thread_signals *me, uint32_t signo) {
  * the ABI promises, and a runtime that expects SIGSEGV before SIGURG gets
  * it. */
 static uint32_t next_deliverable(const struct thread_signals *me) {
-    uint64_t ready = signal_deliverable_for(me, uspace_current());
-    for (uint32_t signo = 1; signo < SIG_COUNT; signo++) {
-        if ((ready & bit_of(signo)) != 0) {
-            return signo;
+    return lowest(signal_deliverable_for(me, uspace_current()));
+}
+
+uint64_t signal_pending_blocked(void) {
+    const struct thread_signals *me = mine();
+    const struct uproc *p = uspace_current();
+    return me != NULL && p != NULL ? (me->pending | p->shared_pending) & me->blocked : 0;
+}
+
+int signal_wait(uint64_t set, uint64_t deadline_ns, struct user_siginfo *info) {
+    struct thread_signals *me = mine();
+    const struct uproc *p = uspace_current();
+    set &= ~UNBLOCKABLE;
+    while (me != NULL && p != NULL) {
+        uint32_t signo = lowest((me->pending | p->shared_pending) & set);
+        if (signo != 0) {
+            *info = info_of(signo, take(me, signo));
+            return (int)signo;
         }
+        if (signal_deliverable_for(me, p) != 0) {
+            return KERR_INTR;
+        }
+        if (deadline_ns != 0 && timer_ns() >= deadline_ns) {
+            return KERR_AGAIN;
+        }
+        me->waiting = set;
+        (void)sched_wait_on(&me->waiting, deadline_ns);
+        me->waiting = 0;
     }
-    return 0;
+    return KERR_SRCH;
+}
+
+void signal_note_interrupted(uint64_t a0, virt_t pc) {
+    struct thread_signals *me = mine();
+    if (me != NULL) {
+        me->restart = true;
+        me->restart_a0 = a0;
+        me->restart_pc = pc;
+    }
+}
+
+/* settle_interrupted decides an interrupted call's end: made again (its
+ * argument and its `ecall` put back) or left to report EINTR. */
+static void settle_interrupted(struct thread_signals *me, struct trapframe *tf, bool again) {
+    if (me->restart && again) {
+        tf->x[10] = me->restart_a0;
+        tf->sepc = me->restart_pc;
+    }
+    me->restart = false;
 }
 
 bool signal_is_fatal(uint32_t *signo) {
@@ -295,8 +377,8 @@ bool signal_is_fatal(uint32_t *signo) {
     /* No handler means the default action, and for everything this kernel
      * raises the default action is to end the process. Ignoring is the one
      * exception and is handled by clearing it here. */
-    if (a[s].sa_handler == SIG_IGN) {
-        take(me, s);
+    if (does_nothing(&a[s], s)) {
+        (void)take(me, s);
         return signal_is_fatal(signo);
     }
     if (a[s].sa_handler == SIG_DFL) {
@@ -343,10 +425,7 @@ static virt_t handler_stack(const struct thread_signals *me, const struct user_s
 /* Fills the context a handler will read, and that `rt_sigreturn` will read
  * back. The register order is the ABI's: `pc`, then `x1`..`x31`. */
 static void save_context(const struct thread_signals *me, struct rt_sigframe *frame,
-                         const struct trapframe *tf, uint32_t signo) {
-    frame->info = (struct user_siginfo){.si_signo = (int32_t)signo,
-                                        .si_code = me->fault_code,
-                                        .si_addr = me->fault_address};
+                         const struct trapframe *tf) {
     frame->uc = (struct user_ucontext){0};
     frame->uc.uc_sigmask[0] = me->restore_mask ? me->saved_mask : me->blocked;
     frame->uc.uc_stack.ss_sp = me->altstack_sp;
@@ -400,21 +479,39 @@ uint64_t signal_refused_frames(void) {
     return refused_frames;
 }
 
+/* enter_handler writes the frame at sp (checked writable) and points tf at
+ * the handler: a0 the signal, a1 its siginfo, a2 the interrupted context,
+ * and ra **this process's** trampoline. With address randomisation the page
+ * is at `p->trampoline`, and the un-randomised constant is the stack. */
+static void enter_handler(struct trapframe *tf, struct thread_signals *me, struct user_sigaction *a,
+                          uint32_t signo, virt_t sp) {
+    struct rt_sigframe *frame = (struct rt_sigframe *)(uintptr_t)sp;
+    settle_interrupted(me, tf, (a->sa_flags & SA_RESTART) != 0);
+    save_context(me, frame, tf);
+    me->restore_mask = false; /* the frame carries it now */
+    frame->info = info_of(signo, take(me, signo));
+    /* Blocked while the handler runs, plus whatever it asked to block, so a
+     * fault inside a SIGSEGV handler does not recurse for ever. */
+    me->blocked |= a->sa_mask | ((a->sa_flags & SA_NODEFER) != 0 ? 0u : bit_of(signo));
+    tf->x[2] = sp;
+    tf->x[10] = signo;
+    tf->x[11] = (uint64_t)(uintptr_t)&frame->info;
+    tf->x[12] = (uint64_t)(uintptr_t)&frame->uc;
+    tf->x[1] = uspace_trampoline();
+    tf->sepc = a->sa_handler;
+    if ((a->sa_flags & SA_RESETHAND) != 0) {
+        a->sa_handler = SIG_DFL;
+    }
+}
+
 bool signal_deliver(struct trapframe *tf) {
     struct thread_signals *me = delivery_off ? NULL : mine();
-    uint32_t signo;
-    const struct user_sigaction *a;
-    struct rt_sigframe *frame;
-    virt_t sp;
-    if (me == NULL) {
-        return false;
-    }
-    signo = next_deliverable(me);
+    uint32_t signo = me != NULL ? next_deliverable(me) : 0;
     klock_tag(KLOCK_TAG_STEP + 0x35u);
     if (signo == 0) {
         return false;
     }
-    a = &actions()[signo];
+    struct user_sigaction *a = &actions()[signo];
     if (a->sa_handler == SIG_DFL || a->sa_handler == SIG_IGN) {
         return false; /* the caller deals with the default action */
     }
@@ -422,35 +519,19 @@ bool signal_deliver(struct trapframe *tf) {
      * ABI requires of any stack pointer — a handler that spills a 128-bit
      * value relative to an unaligned one faults inside the handler, which is
      * the hardest kind of fault to read. */
-    sp = (handler_stack(me, a, tf) - sizeof(struct rt_sigframe)) & ~15ull;
+    virt_t sp = (handler_stack(me, a, tf) - sizeof(struct rt_sigframe)) & ~15ull;
     klock_tag(KLOCK_TAG_STEP + 0x36u);
     if (!uspace_can_write(sp, sizeof(struct rt_sigframe))) {
-        take(me, signo);
+        (void)take(me, signo);
         return refuse_the_frame(sp, "written");
     }
     klock_tag(KLOCK_TAG_STEP + 0x32u);
-    frame = (struct rt_sigframe *)(uintptr_t)sp;
-    save_context(me, frame, tf, signo);
+    enter_handler(tf, me, a, signo, sp);
     klock_tag(KLOCK_TAG_STEP + 0x34u);
-    me->restore_mask = false; /* the frame carries it now */
-    take(me, signo);
-    /* Blocked while the handler runs, plus whatever it asked to block, so a
-     * fault inside a SIGSEGV handler does not recurse for ever. */
-    me->blocked |= a->sa_mask | ((a->sa_flags & SA_NODEFER) != 0 ? 0u : bit_of(signo));
-    tf->x[2] = sp;                       /* sp: the frame */
-    tf->x[10] = signo;                   /* a0: which signal */
-    tf->x[11] = (uint64_t)(uintptr_t)&frame->info; /* a1: the siginfo */
-    tf->x[12] = (uint64_t)(uintptr_t)&frame->uc;   /* a2: the context */
-    /* **This process's trampoline, not the constant.** With address
-     * randomisation the page is mapped at `p->trampoline`, and sending a
-     * handler back to the un-randomised address would return it into
-     * whatever is mapped there — which is the stack. */
-    tf->x[1] = uspace_trampoline();      /* ra: where a returning handler lands */
-    tf->sepc = a->sa_handler;
-    sig.delivered++;
     /* Bounded, not masked: `SIG_COUNT` is 65, so a mask would fold every
      * real signal onto a wrong index — and the first version of this
      * reported "signal 0" for all forty-four of them. */
+    sig.delivered++;
     sig.by_signal[signo < SIG_COUNT ? signo : 0u]++;
     return true;
 }
@@ -463,8 +544,11 @@ void signal_restore_mask_later(uint64_t original) {
     }
 }
 
-void signal_finish_return(void) {
+void signal_finish_return(struct trapframe *tf) {
     struct thread_signals *me = mine();
+    if (me != NULL) {
+        settle_interrupted(me, tf, true); /* no handler ran: the signal was nothing to it */
+    }
     if (me != NULL && me->restore_mask) {
         me->blocked = me->saved_mask;
         me->restore_mask = false;
@@ -495,7 +579,7 @@ int signal_return(struct trapframe *tf) {
         (void)refuse_the_frame(tf->x[2], "restored");
         return KERR_FAULT;
     }
-    me->blocked = frame->uc.uc_sigmask[0];
+    me->blocked = frame->uc.uc_sigmask[0] & ~UNBLOCKABLE;
     tf->sepc = frame->uc.uc_mcontext.sc_regs.pc;
     for (uint32_t i = 1; i < 32u; i++) {
         tf->x[i] = frame->uc.uc_mcontext.sc_regs.x[i - 1u];
