@@ -45,12 +45,6 @@
 #define CLONE_VFORK 0x00004000u
 #define CLONE_THREAD 0x00010000u
 
-/* The largest program this will load, and the largest argument list. */
-/* Sixty-four. Sixteen matched `/init`'s, and the first real web service —
- * the blog, Gin and SQLite with its templates embedded, 20 MB stripped —
- * walked past it. A limit that rejects a program for carrying the symbols
- * that make its faults diagnosable is a limit arguing for worse debugging. */
-#define EXEC_MAX_BYTES (64u * 1024u * 1024u)
 /* How many arguments `execve` takes: as many as the stack builder places
  * (`USTACK_MAX_STRINGS`). It was 32, so a shell glob over a directory of a
  * few dozen files — `cat g*` with 200 names, 1 KB of strings — failed with
@@ -247,7 +241,7 @@ static int follow_scripts(char *path, struct exec_args *a, uint32_t *argc, uint8
             copy_path(path, a->line[level].interp);
             rc = syscall_follow_last_link(path, EXEC_MAX_PATH);
             rc = rc != KERR_OK ? rc : perm_may_exec(path);
-            rc = rc != KERR_OK ? rc : xfsmount_read_file(path, EXEC_MAX_BYTES, image, size);
+            rc = rc != KERR_OK ? rc : xfsmount_read_file(path, WHOLE_FILE_MAX_BYTES, image, size);
         }
     }
     return rc;
@@ -279,7 +273,7 @@ int syscall_read_interpreter(struct exec_files *files) {
     }
     rc = syscall_follow_last_link(path, sizeof path);
     rc = rc != KERR_OK ? rc : perm_may_exec(path);
-    rc = rc != KERR_OK ? rc : xfsmount_read_file(path, EXEC_MAX_BYTES, &bytes, &files->interp_bytes);
+    rc = rc != KERR_OK ? rc : xfsmount_read_file(path, WHOLE_FILE_MAX_BYTES, &bytes, &files->interp_bytes);
     files->interp = rc == KERR_OK ? bytes : NULL;
     return rc;
 }
@@ -292,7 +286,7 @@ static int read_files(char *path, struct exec_args *args, uint32_t *argc,
     int rc = syscall_program_path(path);
     *files = (struct exec_files){0};
     rc = rc != KERR_OK ? rc : perm_may_exec(path);
-    rc = rc != KERR_OK ? rc : xfsmount_read_file(path, EXEC_MAX_BYTES, &image, &files->bytes);
+    rc = rc != KERR_OK ? rc : xfsmount_read_file(path, WHOLE_FILE_MAX_BYTES, &image, &files->bytes);
     rc = rc != KERR_OK ? rc : follow_scripts(path, args, argc, &image, &files->bytes);
     if (rc != KERR_OK) {
         return rc;

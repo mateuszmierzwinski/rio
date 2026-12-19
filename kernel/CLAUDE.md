@@ -424,6 +424,8 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   could do it. `fd_use` holds until the call returns (`fd_done`); a thread ended in its sleep leaves its holds to whoever ends
   the process (`file_lost`). `fd_get` is only for a look, and for `poll` and `epoll`: what they watch must be able to close.
   `tests/userland/closing`.
+- **`fd_install` takes the file, also when it fails** (2026-12-19) — five callers, four of which put it a second time: memory given
+  back twice at the descriptor limit. Test each call with no descriptor left.
 - **A poke is not a delivery** — SSIE was off on the boot hart, invisible while pokes hit idle `wfi`; count sent and taken.
 - **A kernel thread is a thread without a process** (2026-12-19, C0.3; `sched_start_kernel_thread`) — it runs on the kernel's
   table, always with the kernel lock, and outlives init's start, which wipes the thread table and restarts the ids. Its

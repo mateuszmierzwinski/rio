@@ -1,0 +1,34 @@
+deqp-vk built against musl (tools/linux/build_cts.sh <work> <ld> <musl toolchain>) on minikern in QEMU, 2026-12-19 (plan D5.1).
+With tools/toolchain/package_userland.sh's overlay. No GPU driver there: it ends where the GPU would answer.
+deqp-vk vulkan-cts-1.4.7.2 bd3cef040530c66b56a7ad0dbb4d853e44588d5b for riscv64-linux-musl
+clang version 21.1.8 (Fedora 21.1.8-6.fc43)
+GNU ld (GNU Binutils) 2.44
+target: riscv64-linux-musl
+pins: mcm=33ed1915d66485ac9a5efd5995410bca6cd8ff26 gcc=15.1.0 binutils=2.44 musl=1.2.6 linux=6.15.7 gmp=6.3.0 mpc=1.3.1 mpfr=4.2.2
+built: 2026-12-18T05:57:21Z on fedora with gcc (GCC) 16.2.1 20261029 (Red Hat 16.2.1-3)
+gcc: riscv64-linux-musl-gcc (GCC) 15.1.0
+deqp-vk sha256: 29682bcaa95b7689cb463e456e9f19722f4a4748b89be758496103d0b28140cb
+
+Writing test log into /dev/null
+dEQP Core vulkan-cts-1.4.7.2-0-gbd3cef040530c66b56a7ad0dbb4d853e44588d5b (0xbd3cef04) starting..
+  target implementation = 'Vulkan Headless'
+Writing test cases from 'dEQP-VK' to file 'dEQP-VK-cases.txt'..
+## --deqp-case=dEQP-VK.info.* --deqp-runmode=txt-caselist -> exit 0 signal 0
+list: GROUP: dEQP-VK.info
+list: TEST: dEQP-VK.info.build
+list: TEST: dEQP-VK.info.device
+list: TEST: dEQP-VK.info.device_extension_dependencies
+list: TEST: dEQP-VK.info.device_extension_supported
+list: TEST: dEQP-VK.info.device_extensions
+list: TEST: dEQP-VK.info.device_features
+list: TEST: dEQP-VK.info.device_group_peer_memory_features
+list: TEST: dEQP-VK.info.device_layers
+list: TEST: dEQP-VK.info.device_mandatory_features
+list: TEST: dEQP-VK.info.device_memory_budget
+list: TEST: dEQP-VK.info.device_memory_budget_multi_instance
+## 24 lines
+Writing test log into /dev/null
+dEQP Core vulkan-cts-1.4.7.2-0-gbd3cef040530c66b56a7ad0dbb4d853e44588d5b (0xbd3cef04) starting..
+  target implementation = 'Vulkan Headless'
+FATAL ERROR: vk.enumeratePhysicalDevices(instance, &numDevices, nullptr): VK_ERROR_INITIALIZATION_FAILED at vkQueryUtil.cpp:84
+## --deqp-case=dEQP-VK.info.* --deqp-log-filename=/dev/null -> exit 0 signal 9

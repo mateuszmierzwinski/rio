@@ -401,12 +401,11 @@ static const struct file_ops random_ops = {.read = random_read, .write = null_wr
  * opens, and a file server sending fifty photos at once does not hold fifty
  * photos in kernel memory. A **mapping** still wants the file's bytes in
  * memory (the fault path cannot sleep on a disk), so `mmap` loads them
- * once, up to DISKFILE_MAX_BYTES, and reads then come from that copy, so a
+ * once, up to WHOLE_FILE_MAX_BYTES, and reads then come from that copy, so a
  * mapping and a read agree.
  *
  * Reads are live, as Linux's are: a file another descriptor writes is read
  * as it is now, and its end is its size now. */
-#define DISKFILE_MAX_BYTES (64u * 1024u * 1024u) /* what `execve` takes too; libstdc++ is 22 MiB */
 #define DISKFILE_PATH_MAX 256u
 
 struct diskfile {
@@ -514,7 +513,7 @@ static int diskfile_load(struct diskfile *d) {
     if (d->bytes != NULL) {
         return KERR_OK;
     }
-    rc = xfsmount_read_file(d->path, DISKFILE_MAX_BYTES, &bytes, &size);
+    rc = xfsmount_read_file(d->path, WHOLE_FILE_MAX_BYTES, &bytes, &size);
     if (rc != KERR_OK) {
         return rc;
     }

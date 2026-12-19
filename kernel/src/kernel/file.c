@@ -177,6 +177,17 @@ void file_discard(struct file *f) {
     kfree(f);
 }
 
+bool fd_has_room(void) {
+    struct file **table = table_of_current();
+    uint64_t limit = uspace_rlimit_nofile();
+    for (uint32_t i = 0; table != NULL && i < FD_MAX && i < limit; i++) {
+        if (table[i] == NULL) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Puts f at the lowest free descriptor from `min` up, taking its reference. */
 static int install_from(struct file *f, uint32_t min) {
     struct file **table = table_of_current();

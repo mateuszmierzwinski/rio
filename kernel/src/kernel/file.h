@@ -175,8 +175,13 @@ int fd_copy_table(struct uproc *to, const struct uproc *from);
 void fd_release_table(struct uproc *p);
 
 /* Takes a file and gives it the lowest free descriptor. The file's reference
- * is transferred. Negative on failure (KERR_MFILE when the table is full). */
+ * is transferred, **also on failure** (negative; KERR_MFILE when the table is
+ * full): f is gone then, and the caller must not put it again. */
 int fd_install(struct file *f);
+
+/* Whether there is a descriptor free, for a call that would otherwise take
+ * something from a queue and have nowhere to put it. */
+bool fd_has_room(void);
 
 /* The file a descriptor names, or NULL. Does not take a reference: the
  * caller is inside a syscall and holds the kernel lock, so the table cannot

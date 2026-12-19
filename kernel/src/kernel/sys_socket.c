@@ -4,6 +4,7 @@
  * family's shape: sockaddr_in, sockaddr_in6, sockaddr_un or sockaddr_nl. */
 #include "core/errno.h"
 #include "kernel/uspace.h"
+#include "kernel/mem.h"
 #include "kernel/socket.h"
 #include "kernel/netlink.h"
 #include "kernel/syscall.h"
@@ -338,16 +339,46 @@ static struct sock *sock_fd(int32_t fd, int *err) {
 
 static int64_t sys_socket(struct trapframe *tf) {
     struct file *f;
-    int32_t fd;
     int rc = socket_create((int)sysarg(tf, 0), (int)sysarg(tf, 1), (int)sysarg(tf, 2), &f);
+    return rc != KERR_OK ? rc : install_descriptor(f, (sysarg(tf, 1) & SOCK_CLOEXEC) != 0);
+}
+
+/* Two sockets that are connected to each other, or none. */
+static int make_a_pair(struct trapframe *tf, struct file *f[2]) {
+    int domain = (int)sysarg(tf, 0), type = (int)sysarg(tf, 1), protocol = (int)sysarg(tf, 2);
+    int rc = domain != AF_UNIX ? EOPNOTSUPP : socket_create(domain, type, protocol, &f[0]);
     if (rc != KERR_OK) {
         return rc;
     }
-    fd = install_descriptor(f, (sysarg(tf, 1) & SOCK_CLOEXEC) != 0);
-    if (fd < 0) {
-        file_put(f);
+    rc = socket_create(domain, type, protocol, &f[1]);
+    if (rc != KERR_OK) {
+        file_put(f[0]);
+        return rc;
     }
-    return fd;
+    rc = unix_sock_pair(socket_of(f[0]), socket_of(f[1]));
+    if (rc != KERR_OK) {
+        file_put(f[0]);
+        file_put(f[1]);
+    }
+    return rc;
+}
+
+static int64_t sys_socketpair(struct trapframe *tf) {
+    bool cloexec = (sysarg(tf, 1) & SOCK_CLOEXEC) != 0;
+    struct file *f[2];
+    int32_t fds[2];
+    int rc = make_a_pair(tf, f);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    fds[0] = install_descriptor(f[0], cloexec);
+    fds[1] = install_descriptor(f[1], cloexec);
+    rc = fds[0] < 0 || fds[1] < 0 ? KERR_MFILE : uspace_copy_out(sysarg(tf, 3), fds, sizeof fds);
+    if (rc != KERR_OK) {
+        (void)fd_close(fds[0]);
+        (void)fd_close(fds[1]);
+    }
+    return rc;
 }
 
 /* bind and connect share a shape: a socket and an address. */
@@ -388,6 +419,9 @@ static int64_t sys_accept4(struct trapframe *tf) {
     if (s == NULL) {
         return err;
     }
+    if (!fd_has_room()) {
+        return KERR_MFILE; /* the connection waits on, as on Linux */
+    }
     err = s->ops->accept(s, &c, (s->file->flags & O_NONBLOCK) != 0);
     if (err != KERR_OK) {
         return err;
@@ -395,12 +429,12 @@ static int64_t sys_accept4(struct trapframe *tf) {
     f = socket_file(c, (sysarg(tf, 3) & SOCK_NONBLOCK) ? O_NONBLOCK : 0u);
     if (f == NULL) {
         c->ops->release(c);
+        kfree(c);
         return KERR_NOMEM;
     }
     fd = install_descriptor(f, (sysarg(tf, 3) & SOCK_CLOEXEC) != 0);
     if (fd < 0) {
-        file_put(f);
-        return fd;
+        return fd; /* c is gone with its file */
     }
     (void)put_addr(c->domain, sysarg(tf, 1), sysarg(tf, 2), c->remote);
     return fd;
@@ -795,6 +829,7 @@ static int64_t sys_getsockopt(struct trapframe *tf) {
  * having carried the logic across unaltered. */
 const struct syscall_entry sys_socket_table[] = {
     {198, "socket", sys_socket},
+    {199, "socketpair", sys_socketpair},
     {200, "bind", sys_bind},
     {201, "listen", sys_listen},
     {202, "accept", sys_accept},

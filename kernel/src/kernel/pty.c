@@ -488,7 +488,6 @@ static struct pty *new_pair(void) {
 int pty_open_master(uint32_t flags) {
     struct pty *p = new_pair();
     struct file *f;
-    int fd;
     if (p == NULL) {
         return KERR_NOSPC;
     }
@@ -499,11 +498,7 @@ int pty_open_master(uint32_t flags) {
         return KERR_NOMEM;
     }
     p->master = f;
-    fd = fd_install(f);
-    if (fd < 0) {
-        file_put(f); /* releases the pair with it */
-    }
-    return fd;
+    return fd_install(f); /* without a place, it releases the pair */
 }
 
 /* The number in `/dev/pts/<n>`, or PTY_MAX when the path is not one. */
@@ -530,7 +525,6 @@ static uint32_t free_slave_slot(const struct pty *p) {
 static int open_slave(struct pty *p, uint32_t flags) {
     uint32_t slot = free_slave_slot(p);
     struct file *f;
-    int fd;
     if (slot == PTY_SLAVE_FILES) {
         return KERR_BUSY;
     }
@@ -541,11 +535,7 @@ static int open_slave(struct pty *p, uint32_t flags) {
     p->slaves[slot] = f;
     p->slave_opens++;
     p->slave_seen = true;
-    fd = fd_install(f);
-    if (fd < 0) {
-        file_put(f);
-    }
-    return fd;
+    return fd_install(f);
 }
 
 int pty_open_slave_path(const char *path, uint32_t flags) {

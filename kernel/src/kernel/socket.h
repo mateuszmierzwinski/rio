@@ -151,6 +151,9 @@ void unix_name_release(uint16_t index);
 /* Fits a unix socket to s. */
 int unix_sock_init(struct sock *s, int type);
 
+/* Connects two new unix sockets of one type to each other (`socketpair`). */
+int unix_sock_pair(struct sock *a, struct sock *b);
+
 /* Fits a netlink socket to s. */
 int netlink_sock_init(struct sock *s, int type, int protocol);
 

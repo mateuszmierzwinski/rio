@@ -69,6 +69,12 @@ int32_t xfsmount_list_root(void);
  * proves the extent map and the data path rather than just the metadata. */
 int xfsmount_show_file(const char *path);
 
+/* The largest file that is taken whole: a program to run, a file to map. The
+ * limit is on the memory, one piece of that size, until a page cache reads
+ * what is touched (ROADMAP 2). It was 64 MiB; Vulkan's conformance suite is
+ * one program of 72. */
+#define WHOLE_FILE_MAX_BYTES (256u * 1024u * 1024u)
+
 /* Reads a file into memory the caller must free with `kfree`. Reports the
  * size. KERR_NOENT when it is not there, KERR_NOMEM when it does not fit,
  * KERR_FBIG when it is larger than `limit` — which is a refusal and not a

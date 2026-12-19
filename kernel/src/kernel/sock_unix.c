@@ -76,6 +76,7 @@ struct dgram {
  * at once rather than on a timeout. */
 struct unix_sock {
     struct sock *peer;
+    bool paired; /* datagrams without a name go to the peer (`socketpair`) */
     /* Which half this socket reads from and which it writes into. A stream
      * pair allocates two and crosses them over, so neither end needs to know
      * which of the two it was given. */
@@ -350,13 +351,12 @@ static int unix_accept(struct sock *s, struct sock **out, bool nonblock) {
     return KERR_OK;
 }
 
-/* Queues one datagram on the socket bound to `to`. */
-static int32_t post_datagram(struct sock *from, struct sock_addr to, const uint8_t *buf, uint32_t n) {
-    struct sock *target = owner_of(to.unix_name);
+/* Queues one datagram on a socket; NULL when nobody is there. */
+static int32_t post_datagram(struct sock *from, struct sock *target, const uint8_t *buf, uint32_t n) {
     struct unix_sock *u;
     uint32_t slot;
     if (target == NULL) {
-        return ECONNREFUSED; /* nobody is bound to that name */
+        return ECONNREFUSED;
     }
     if (n > DGRAM_BYTES) {
         return EMSGSIZE; /* a datagram is not split: that would make it a stream */
@@ -386,10 +386,10 @@ static int32_t unix_send(struct sock *s, const void *buf, uint32_t n, const stru
     uint32_t done = 0;
     if (s->type == SOCK_DGRAM) {
         struct sock_addr dst = to != NULL ? *to : s->remote;
-        if (dst.unix_name == 0) {
+        if (dst.unix_name == 0 && !u->paired) {
             return EDESTADDRREQ;
         }
-        return post_datagram(s, dst, buf, n);
+        return post_datagram(s, dst.unix_name == 0 ? u->peer : owner_of(dst.unix_name), buf, n);
     }
     if (!s->connected || u->out == NULL) {
         return ENOTCONN;
@@ -577,6 +577,17 @@ static const struct sock_ops unix_ops = {
     .shutdown = unix_shutdown,
     .release = unix_release,
 };
+
+int unix_sock_pair(struct sock *a, struct sock *b) {
+    if (a->type == SOCK_STREAM) {
+        return pair_them_up(a, b);
+    }
+    un(a)->peer = b;
+    un(b)->peer = a;
+    un(a)->paired = un(b)->paired = true;
+    a->connected = b->connected = true;
+    return KERR_OK;
+}
 
 int unix_sock_init(struct sock *s, int type) {
     struct unix_sock *u;

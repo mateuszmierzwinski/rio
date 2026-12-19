@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# build_cts.sh <work directory> <riscv64 GNU ld>: deqp-vk, the Vulkan
-# conformance tests, for the Linux oracle's Debian (plan A9.1).
+# build_cts.sh <work directory> <riscv64 GNU ld> [<musl toolchain>]: deqp-vk,
+# the Vulkan conformance tests, for the Linux oracle's Debian (plan A9.1), or,
+# given RIO's toolchain (.cache/toolchains/riscv64-linux-musl, or a copy with
+# its riscv64-linux-musl/ and lib/gcc/), for minikern (plan D5.1).
 #
 # Runs on any x86-64 host with clang, cmake, ninja, python3 and dpkg-deb; no
 # root. The linker is RIO's own (.cache/toolchains/riscv64-linux-musl/bin/
@@ -8,7 +10,7 @@
 #
 #   1. the sysroot: glibc and libstdc++ of Debian trixie riscv64, the oracle's
 #      own release, each package checked against the archive's index (its
-#      SHA-256, the index over TLS);
+#      SHA-256, the index over TLS); or the toolchain's musl and libstdc++;
 #   2. VK-GL-CTS at the pinned commit, its own dependencies as its
 #      fetch_sources.py pins them;
 #   3. deqp-vk for the target without a window system: the tests of A9.2 draw to
@@ -17,7 +19,12 @@
 # The result is <work directory>/out: deqp-vk, the data it reads, BUILDINFO.
 set -euo pipefail
 
-work="$1" ld="$(readlink -f "$2")"
+work="$1" ld="$(readlink -f "$2")" musl="${3:+$(readlink -f "$3")}"
+if [ -n "$musl" ]; then
+    triple=riscv64-linux-musl sysroot="$musl/riscv64-linux-musl" gcc="$musl"
+else
+    triple=riscv64-linux-gnu sysroot="$work/sysroot" gcc="$work/sysroot/usr"
+fi
 tag=vulkan-cts-1.4.7.2
 commit=bd3cef040530c66b56a7ad0dbb4d853e44588d5b
 mirror=https://deb.debian.org/debian
@@ -51,12 +58,12 @@ configure() {
     cat > riscv64.cmake <<CMAKE
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR riscv64)
-set(CMAKE_SYSROOT $work/sysroot)
+set(CMAKE_SYSROOT $sysroot)
 set(CMAKE_C_COMPILER clang)
 set(CMAKE_CXX_COMPILER clang++)
-set(CMAKE_C_COMPILER_TARGET riscv64-linux-gnu)
-set(CMAKE_CXX_COMPILER_TARGET riscv64-linux-gnu)
-set(flags "-march=rv64gc -mabi=lp64d --gcc-toolchain=$work/sysroot/usr")
+set(CMAKE_C_COMPILER_TARGET $triple)
+set(CMAKE_CXX_COMPILER_TARGET $triple)
+set(flags "-march=rv64gc -mabi=lp64d --gcc-toolchain=$gcc")
 set(CMAKE_C_FLAGS_INIT "\${flags}")
 set(CMAKE_CXX_FLAGS_INIT "\${flags}")
 set(CMAKE_EXE_LINKER_FLAGS_INIT "--ld-path=$ld")
@@ -71,13 +78,19 @@ CMAKE
         > configure.log 2>&1 || { tail -30 configure.log; exit 1; }
 }
 
-log "sysroot"; fetch_sysroot
+[ -n "$musl" ] || { log "sysroot"; fetch_sysroot; }
 log "sources"; fetch_cts
 log "configure"; configure
 log "build"; nice ninja -C build deqp-vk > build.log 2>&1 || { grep -E 'error|undefined' build.log | head -20; tail -5 build.log; exit 1; }
 rm -rf out; mkdir out
 cp build/external/vulkancts/modules/vulkan/deqp-vk out/
 cp -r build/external/vulkancts/modules/vulkan/vulkan out/ 2> /dev/null || true
-{ echo "deqp-vk $tag $commit"; clang --version | head -1; "$ld" --version | head -1; for p in $packages; do
-    dpkg-deb -f "debs/$p.deb" Package Version | paste -sd' '; done; } > out/BUILDINFO
+target() {
+    if [ -n "$musl" ]; then
+        cat "$musl/BUILDINFO"
+    else
+        for p in $packages; do dpkg-deb -f "debs/$p.deb" Package Version | paste -sd' '; done
+    fi
+}
+{ echo "deqp-vk $tag $commit for $triple"; clang --version | head -1; "$ld" --version | head -1; target; } > out/BUILDINFO
 log "done: $(du -sh out | cut -f1)"
