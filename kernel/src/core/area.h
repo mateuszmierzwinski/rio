@@ -27,7 +27,9 @@ enum area_lock {
 
 enum area_cache {
     AREA_CACHED,
-    AREA_UNCACHED, /* every mapping goes past the caches */
+    /* Every mapping goes past the caches. **Only for a device that does not look
+     * in them** (GPU, display): one that does never meets what the CPU writes. */
+    AREA_UNCACHED,
 };
 
 struct area_request {

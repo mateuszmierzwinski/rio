@@ -318,6 +318,8 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   memory was given its pages, and `minikern.halt` had vanished by the end. `bootinfo.blob`; freeing it is refused too.
 - **A search that failed must go on after what stopped it** (2026-12-19) — `alloc_run` went on one frame further and
   counted the same short run again for each of its frames: 94 ms for 4 MiB, lock held. 7 ms now.
+- **Uncached memory is for a device that does not look in the caches** (2026-12-19, K2.6) — given to one that does (the DMA
+  controller was measured; GMAC and NVMe work without flushes), nothing arrives: its writes stay in L2, and the CPU reads past it. `areas.md` 2.3.
 - **An uncached page's table entry holds the alias, not the frame** (2026-12-19, K2.5) — `mem_free_pages`, `mem_share_page`
   and `mem_page_shares` fold it back (`mmu_frame_of`). Anything else that takes a frame from a table must do so too.
 - **No broadcast TLB flush here; a stale translation reads the wrong page** — removals reach every hart before

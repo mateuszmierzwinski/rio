@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 
+#include "core/fdt.h"
 #include "core/types.h"
 
 struct area;
@@ -32,6 +33,10 @@ enum testarea_op {
     TESTAREA_FOR_DEVICE, /* the two syncs; value is how many bytes */
     TESTAREA_FOR_CPU,
     TESTAREA_RUNS, /* value: in how many pieces it lies */
+    /* The DMA controller copies the page at offset to the same page of area
+     * `value`, by the addresses a device is given. ENOENT where there is no
+     * controller. (It cannot reach the alias: such a copy never ends.) */
+    TESTAREA_DMA,
 };
 
 struct testarea_do {
@@ -42,6 +47,11 @@ struct testarea_do {
 };
 
 int32_t testarea_ioctl(uint32_t request, virt_t arg);
+/* The tree to find the DMA controller in, for the copy. It is switched
+ * on by the first one and not at boot: a block nobody has tried must not
+ * be able to keep the board from starting. */
+void testarea_set_tree(const struct fdt *fdt);
+
 struct area *testarea_at(uint64_t offset, uint64_t *inside);
 
 #endif

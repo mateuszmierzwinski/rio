@@ -119,3 +119,11 @@ in-one-piece ok 1
 without-a-pool-fewer ok 9
 areas: all ok
 PASS
+
+== The DMA controller (K2.6), the board, kernel e325b00aba84885e, booted once with minikern.testdev; three runs of areas_test 1000, exit 0 each.
+of 6400 lines with only the sync before 6400, only the one after 6400, without any 6400 (cached areas; it looks in the caches)
+round-trip-with-both-syncs ok 6400
+of 64 lines it wrote, memory has 2 / 4 / 4 before a flush and 64 after; of 64 written past the caches it reads 13 / 19 / 19, and 51 / 45 / 45 as they were
+Before that, uncached areas given to it: 0 of 6400 lines came through. A copy with alias addresses never ended (status 0).
+
+== tools/hil/kdl_accept.sh on the same kernel, a normal boot: 160 commands, PASS; Go gate 39 of 39.

@@ -159,6 +159,9 @@ likely main user later is the display: three buffers of 1080p at 32 bits a pixel
   - **Nobody writes them through the direct map** while the area lives. `area_map_kernel` is the only way the kernel
     reaches them. A clean line the CPU fetched early is harmless: it is never written back. A dirty one would be.
   - No atomics: an `lr`/`sc` or AMO there takes an access fault (§1.4), which a user program gets as a signal.
+  - **Only for a device that does not look in the caches**: the GPU and the display, on the system port. A device that does look
+    (the DMA controller; GMAC and NVMe too, which work here without any flush) reads and writes through L2, and what the CPU does past the
+    caches and what that device does then never meet: 0 of 6400 lines came through (§3). Such a device gets `CACHED`.
   - Where there is no alias, `UNCACHED` gives ordinary mappings, and `areas` shows `cache=uncached_as_cached`. Only QEMU is such
     a machine, and its devices are coherent. The path stays because every kernel test away from the board runs there
     (`kernel/test/*_qemu_test.sh`); if those go, it goes.
@@ -244,8 +247,13 @@ more than 256 KiB lets the kernel lock go between pieces; the caller's hold keep
 - **At most 200 mappings of one area at a time**: a frame counts its holders in a byte. The next `mmap` gets `ENOSPC`.
 - **An area that a process owns is deleted when it ends**, after its descriptors closed. What a device still holds stays,
   listed as `deleted=1`, until the driver lets go.
-- **What the board test shows, and what it does not.** Its "device" is the CPU going past the caches, through the system port that
-  the GPU also uses. Without a sync it misses 63 of 64 writes; with one it sees all. No DMA master has read an area yet: the
-  board's GMAC and NVMe are coherent and would pass without any sync. The first real one is the GPU.
+- **Two kinds of device, both tested on the board.**
+  - *One that does not look in the caches*: the CPU stands in for it, going past them through the system port, which the GPU also
+    uses. Without a sync it misses 63 of 64 writes; with one it sees all.
+  - *A real bus master*: the SoC's DMA controller (`drivers/dmac_jh7110`, tests only) copies from one area to another. Cached areas
+    come through whole, 6400 of 6400 lines, and also without syncs: it looks in L2. Of 64 lines it had written, 2 to 4 were
+    in memory before `area_sync_for_cpu` and 64 after it; of 64 written past the caches it still read about 48 as they
+    were. It cannot reach the alias itself: a copy with such an address never ends.
+  - The GPU will be the first real master that does not look.
 
 Measured on the board: 4 MiB contiguous, zeroed and flushed, in 7 ms on average. Results: `refs/minikern/2026-12-19-areas.txt`.

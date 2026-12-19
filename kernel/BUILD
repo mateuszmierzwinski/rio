@@ -141,6 +141,21 @@ cc_test(
     ],
 )
 
+# The SoC's DMA controller, for the tests of areas.
+cc_library(
+    name = "drivers_dmac",
+    srcs = ["src/drivers/dmac_jh7110.c"],
+    hdrs = ["src/drivers/dmac_jh7110.h"],
+    strip_include_prefix = "src",
+    target_compatible_with = ["//kernel/platforms:riscv64"],
+    deps = [
+        ":arch_riscv",
+        ":console",
+        ":core_boot",
+        ":drivers_gpio",
+    ],
+)
+
 # Areas over the machine's memory: the pool, the flush, the commands.
 cc_library(
     name = "kernel_areas",
@@ -1937,6 +1952,7 @@ cc_library(
         ":kernel_kdl",
         ":area",
         ":kernel_areas",
+        ":drivers_dmac",
         ":handles",
         ":ksyms",
         ":syncobj",

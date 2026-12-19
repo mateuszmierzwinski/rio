@@ -42,6 +42,7 @@ enum crg_domain {
     /* The display's own generator, inside the VOUT power domain: it reads 0
      * and ignores writes until that domain is on (`pmu_jh7110`). */
     CRG_VOUT = 2,
+    CRG_STG = 3, /* PCIe, USB and the DMA controller */
     CRG_DOMAINS,
 };
 

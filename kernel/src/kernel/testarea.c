@@ -5,7 +5,9 @@
 #include <stddef.h>
 
 #include "arch/riscv/mmu.h"
+#include "core/console.h"
 #include "core/errno.h"
+#include "drivers/dmac_jh7110.h"
 #include "kernel/areas.h"
 #include "kernel/uspace.h"
 
@@ -75,6 +77,40 @@ static uint64_t runs_of(const struct area *a) {
     return n;
 }
 
+/* Both areas are held on for good when a copy did not end: the controller may
+ * still write. */
+static int32_t dma_copy(struct area *from, const struct testarea_do *d) {
+    struct area *to = area_find((uint32_t)d->value);
+    phys_t source = 0, target = 0;
+    uint64_t run = 0;
+    int rc;
+    if (to == NULL || d->offset % AREA_PAGE != 0 ||
+        area_phys(from, d->offset, &source, &run) != KERR_OK ||
+        area_phys(to, d->offset, &target, &run) != KERR_OK) {
+        return KERR_INVAL;
+    }
+    rc = dmac_copy(target, source, AREA_PAGE);
+    if (rc == KERR_TIMEDOUT) {
+        area_get(from);
+        area_get(to);
+    }
+    return rc;
+}
+
+static struct fdt tree; /* the blob stays (kernel/mem.c) */
+static bool tried;
+
+void testarea_set_tree(const struct fdt *fdt) {
+    tree = *fdt;
+}
+
+static void find_the_dmac(void) {
+    if (!tried) {
+        tried = true;
+        kprintf("testarea: dma controller rc %d\n", dmac_init(&tree));
+    }
+}
+
 static int32_t act(struct area *a, struct testarea_do *d) {
     switch (d->op) {
     case TESTAREA_DELETE:
@@ -94,6 +130,9 @@ static int32_t act(struct area *a, struct testarea_do *d) {
     case TESTAREA_RUNS:
         d->value = runs_of(a);
         return KERR_OK;
+    case TESTAREA_DMA:
+        find_the_dmac();
+        return dma_copy(a, d);
     default:
         return d->op <= TESTAREA_DEVICE_WRITE ? word(a, d) : KERR_INVAL;
     }

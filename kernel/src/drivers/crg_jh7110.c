@@ -22,6 +22,7 @@ static const struct domain_layout layouts[CRG_DOMAINS] = {
     {"starfive,jh7110-syscrg", 0x2f8u, 0x308u, 126u},
     {"starfive,jh7110-aoncrg", 0x038u, 0x03cu, 8u},
     {"starfive,jh7110-voutcrg", 0x048u, 0x04cu, 13u},
+    {"starfive,jh7110-stgcrg", 0x074u, 0x078u, 23u},
 };
 
 static struct {
@@ -179,22 +180,19 @@ static int domain_of_phandle(const struct fdt *fdt, uint32_t phandle, enum crg_d
     if (fdt_find_phandle(fdt, phandle, path, sizeof path) != KERR_OK) {
         return KERR_NOENT;
     }
-    /* The system generator is the one at 0x13020000 and the always-on one at
-     * 0x17000000; which is which comes from the address rather than the
-     * node's name, because a name is a label and an address is a fact. */
+    /* Which is which comes from the address rather than the node's name,
+     * because a name is a label and an address is a fact. */
     {
         phys_t base = 0;
         uint64_t size = 0;
         if (fdt_device_reg(fdt, path, 0, &base, &size) != KERR_OK) {
             return KERR_NOENT;
         }
-        if (base == crg_base(CRG_SYS)) {
-            *out = CRG_SYS;
-            return KERR_OK;
-        }
-        if (base == crg_base(CRG_AON)) {
-            *out = CRG_AON;
-            return KERR_OK;
+        for (uint32_t d = 0; d < CRG_DOMAINS; d++) {
+            if (domains[d].up && domains[d].base == base) {
+                *out = (enum crg_domain)d;
+                return KERR_OK;
+            }
         }
     }
     return KERR_NOENT;

@@ -26,7 +26,7 @@
 
 enum { NO_LOCK, FULL_LOCK, CONTIGUOUS };
 enum { CACHED, UNCACHED };
-enum { DELETE, HOLD, LET_GO, KERNEL_READ, KERNEL_WRITE, DEVICE_READ, DEVICE_WRITE, FOR_DEVICE, FOR_CPU, RUNS };
+enum { DELETE, HOLD, LET_GO, KERNEL_READ, KERNEL_WRITE, DEVICE_READ, DEVICE_WRITE, FOR_DEVICE, FOR_CPU, RUNS, DMA };
 
 struct make {
 	uint64_t bytes;
@@ -190,6 +190,112 @@ static void check_device(void)
 	act(uncached, DELETE, 0, NULL);
 }
 
+/* ── a real device (K2.6): the SoC's DMA controller ─────────────────────── */
+
+#define WORDS (PAGE / 8)
+#define LINE 8 /* words */
+
+static void fill(volatile uint64_t *p, uint64_t with)
+{
+	for (long i = 0; i < WORDS; i++) {
+		p[i] = with + (uint64_t)i;
+	}
+	__sync_synchronize();
+}
+
+/* lines counts the cache lines of p that hold what fill gave them. */
+static long lines(volatile uint64_t *p, uint64_t with)
+{
+	long n = 0;
+	for (long i = 0; i < WORDS; i += LINE) {
+		long right = 0;
+		for (long w = i; w < i + LINE; w++) {
+			right += p[w] == with + (uint64_t)w;
+		}
+		n += right == LINE;
+	}
+	return n;
+}
+
+static long copy(long from, long to)
+{
+	uint64_t target = (uint64_t)to;
+	return act(from, DMA, 0, &target);
+}
+
+/* A round trip: the CPU writes a, the controller copies a to b, the CPU reads
+ * b. Returns how many of 64 lines came through, with and without the syncs. */
+static long round_trip(long a, long b, int sync_out, int sync_in, uint64_t with)
+{
+	uint64_t size = PAGE;
+	volatile uint64_t *from = map(a, PAGE, PROT_READ | PROT_WRITE, 0), *to = map(b, PAGE, PROT_READ | PROT_WRITE, 0);
+	long came;
+	fill(to, 0xffffffff00000000u); /* both ends are in the caches, and b is written */
+	act(b, FOR_DEVICE, 0, &size);
+	(void)lines(to, 0); /* and read again: clean lines, which a device's write leaves stale */
+	fill(from, with);
+	if (sync_out) {
+		act(a, FOR_DEVICE, 0, &size);
+	}
+	long rc = copy(a, b);
+	if (sync_in) {
+		act(b, FOR_CPU, 0, &size);
+	}
+	came = rc == 0 ? lines(to, with) : rc;
+	munmap((void *)from, PAGE);
+	munmap((void *)to, PAGE);
+	return came;
+}
+
+/* This controller looks in the caches, and what goes past them misses it: an
+ * uncached area is for a device that does not look (areas.md 2.3). Shown on
+ * cached areas, where a sync can then bring the two together. */
+static void check_past_the_caches(long a, long b)
+{
+	uint64_t size = PAGE, v;
+	long early = 0, synced = 0, old = 0, fresh = 0;
+	round_trip(a, b, 1, 1, 1000);
+	round_trip(a, b, 1, 0, 5000); /* the controller has just written b */
+	for (long i = 0; i < WORDS; i += LINE) {
+		early += word_of(b, DEVICE_READ, i * 8) == 5000 + (uint64_t)i;
+	}
+	act(b, FOR_CPU, 0, &size);
+	for (long i = 0; i < WORDS; i += LINE) {
+		synced += word_of(b, DEVICE_READ, i * 8) == 5000 + (uint64_t)i;
+		v = 9000 + (uint64_t)i;
+		act(a, DEVICE_WRITE, i * 8, &v); /* past the caches, over what the controller has read */
+	}
+	copy(a, b);
+	for (long i = 0; i < WORDS; i += LINE) {
+		old += word_of(b, KERNEL_READ, i * 8) == 5000 + (uint64_t)i;
+		fresh += word_of(b, KERNEL_READ, i * 8) == 9000 + (uint64_t)i;
+	}
+	printf("# of 64 lines it wrote, memory has %ld before a flush and %ld after; of 64 written past the caches it reads %ld, and %ld as they were\n", early, synced, fresh, old);
+	check_rc("a-flush-brings-it-to-memory", synced, 64);
+}
+
+static void check_dma(void)
+{
+	long a = make(PAGE, FULL_LOCK, CACHED), b = make(PAGE, FULL_LOCK, CACHED);
+	long whole = 0, out = 0, in = 0, none = 0;
+	printf("# the DMA controller\n");
+	if (copy(a, b) == -ENOENT) {
+		printf("# there is none here\n");
+		return;
+	}
+	for (uint64_t n = 1; n <= 100; n++) {
+		whole += round_trip(a, b, 1, 1, n << 20);
+		out += round_trip(a, b, 1, 0, n << 24);
+		in += round_trip(a, b, 0, 1, n << 26);
+		none += round_trip(a, b, 0, 0, n << 28);
+	}
+	printf("# of 6400 lines with only the sync before %ld, only the one after %ld, without any %ld\n", out, in, none);
+	check_rc("round-trip-with-both-syncs", whole, 6400);
+	check_past_the_caches(a, b);
+	act(a, DELETE, 0, NULL);
+	act(b, DELETE, 0, NULL);
+}
+
 /* ── the end of an owner (K2.7) ─────────────────────────────────────────── */
 
 static void check_owner_ends(void)
@@ -315,6 +421,7 @@ int main(int argc, char **argv)
 	check_mapping(CONTIGUOUS, UNCACHED, "contiguous, uncached");
 	check_refusals();
 	check_device();
+	check_dma();
 	check_owner_ends();
 	check_contiguous();
 	check_cycles(argc > 1 ? atol(argv[1]) : 10000);

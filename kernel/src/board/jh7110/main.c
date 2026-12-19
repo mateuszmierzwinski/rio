@@ -44,6 +44,7 @@
 #include "kernel/backtrace.h"
 #include "kernel/kdl.h"
 #include "kernel/kdl_cmds.h"
+#include "kernel/testarea.h"
 #include "kernel/testdev.h"
 #include "kernel/testirq.h"
 #include "kernel/irqwait.h"
@@ -5736,6 +5737,9 @@ static void offer_uncached_memory(uint64_t dtb) {
     struct fdt fdt;
     if (fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) == KERR_OK) {
         areas_find_the_cache(&fdt);
+        if (cmdline_has(boot_cmdline, "minikern.testdev")) {
+            testarea_set_tree(&fdt);
+        }
         (void)aliastest_install(&fdt);
     }
 }
