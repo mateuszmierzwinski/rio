@@ -6,7 +6,7 @@ attribute. It is modelled on BeOS/Haiku areas (`docs/gpu/GPU_BRINGUP_TASKS.md`, 
 GPU driver's DMA allocator (C0), GPU page tables (C3), firmware sections (C4) and buffer objects (C7).
 
 - **§1 (this file, K2.2):** the hardware facts the cache attribute has to be built on.
-- **§2 (K2.1):** the design note: API, lock modes, cache attributes, ownership. **Matt approves it
+- **§2 (K2.1):** the design note: API, lock modes, cache attributes, ownership. Proposed; **Matt approves it
   before any code (K2.3).**
 
 ## 1. DMA coherency and uncached memory on the JH7110 (plan K2.2)
@@ -72,4 +72,133 @@ minikern already has the Flush64 path: `kernel/CLAUDE.md` §3 measured a full 10
 
 ## 2. Design note (plan K2.1)
 
-_Not written yet. It needs K1.1 (the object registry). Matt approves it before K2.3._
+**Status: proposed on 2026-12-19, waiting for Matt's approval.** Nothing below is built. The four decisions that
+need a yes or no are in §2.9.
+
+### 2.1 What an area is
+
+```c
+enum area_lock  { AREA_NO_LOCK, AREA_FULL_LOCK, AREA_CONTIGUOUS };
+enum area_cache { AREA_CACHED, AREA_UNCACHED };
+
+struct area_request {
+    const char *name;      /* required: `pvr_fw_heap` */
+    uint64_t bytes;        /* rounded up to pages; 1 page to 1 GiB */
+    enum area_lock lock;
+    enum area_cache cache;
+    struct uproc *owner;   /* NULL: the kernel */
+};
+
+int  area_create(const struct area_request *want, struct area **out);
+void area_delete(struct area *a);            /* the creator's hold, given back once */
+void area_get(struct area *a);               /* one more holder */
+void area_put(struct area *a);               /* the last one frees it */
+
+int  area_phys(const struct area *a, uint64_t offset, phys_t *phys, uint64_t *run);
+int  area_map_kernel(struct area *a, void **at);          /* once; unmapped when it is freed */
+int  area_map_user(struct area *a, struct uproc *p, uint32_t prot, virt_t *at);
+
+void area_sync_for_device(struct area *a, uint64_t offset, uint64_t bytes);
+void area_sync_for_cpu(struct area *a, uint64_t offset, uint64_t bytes);
+```
+
+- `area_phys` gives the physical address at `offset` and how many bytes from there are contiguous. Walking an area
+  with it **is** the scatter list; there is no second structure to keep in step.
+- Errors are `KERR_*`. A request the hardware cannot honour is refused, never weakened: an area that says `uncached`
+  and is not would be found weeks later, as a GPU hang.
+- The pure part (`core/area.h`: sizes, states, refcount, run merging) is host-tested. The frames, the mappings and the
+  flushes are ports, so the tests can refuse any of them.
+
+### 2.2 Lock modes
+
+| Mode | Frames | For |
+|---|---|---|
+| `NO_LOCK` | come at the first touch of a user mapping, zeroed. `area_phys`, `area_map_kernel` and `uncached` are refused | memory no device sees |
+| `FULL_LOCK` | all at `area_create`, anywhere; they stay until the area is freed | buffer objects, page tables, firmware memory |
+| `CONTIGUOUS` | all at `area_create`, in one run | what a device cannot scatter |
+
+**`NO_LOCK` is not swapped in this version.** Swap works on private pages of one process; a page of an area can be
+mapped by several. No planned user needs it, and the mode keeps its meaning ("may be paged") when swap learns to.
+
+**`CONTIGUOUS` takes from a pool reserved at boot**, 32 MiB (`minikern.contig=<MiB>`), and from ordinary memory when the
+pool is full. A run found by searching depends on what ran before; a reserved one is there after any amount of
+fragmentation, which is what K2.4 asks. The pool is 0.4 % of the board's memory. It lends nothing out meanwhile.
+
+### 2.3 Cache attribute
+
+- **`CACHED`**: ordinary mappings, and the two sync calls (§2.4).
+- **`UNCACHED`**: every mapping the area gives, kernel or user, points at `PA + 0x4_0000_0000` (§1.1). The device is given
+  `area_phys`, the plain address. The Linux oracle drives this GPU the same way on this board (A5:
+  `docs/gpu/jh7110-gpu-hw.md`), so the alias itself is proven.
+  - The frames are zeroed, then flushed, before the first mapping, and flushed again before they go back to the
+    allocator.
+  - **Nobody writes them through the direct map** while the area lives. `area_map_kernel` is the only way the kernel
+    reaches them. A clean line the CPU fetched early is harmless: it is never written back. A dirty one would be.
+  - No atomics: an `lr`/`sc` or AMO there is undefined by the manuals. In a user program it must end as a signal, not as
+    a wrong value. K2.3 measures which it is.
+  - Where there is no alias (QEMU) the devices are coherent and `UNCACHED` gives ordinary mappings; `areas` shows
+    `cache=uncached_as_cached`.
+
+**One trap in our own code:** a user page-table entry of an uncached area holds an address outside RAM, and `munmap`, `fork`
+and exit give frames back by the address in the entry. They must fold the alias to the frame first, in one helper, or
+every such page is refused by the allocator and leaks. This gets a host test and a leak count in K2.5.
+
+### 2.4 Sync, and who owns the bytes
+
+A cached area belongs to the CPU or to the device, range by range:
+
+1. The CPU writes. `area_sync_for_device(range)`: written back and dropped from the caches. **The range is the device's.**
+2. The device works. The CPU neither reads nor writes the range.
+3. The device says it is done. `area_sync_for_cpu(range)`: dropped from the caches. **The range is the CPU's.**
+
+This hardware has no "invalidate without writing back" (§1.3), so a CPU write in step 2 can land on top of what the
+device wrote. Ranges are widened to whole 64-byte lines, so **two owners never share a line**: drivers align to it.
+
+Both calls end with a full fence, do nothing on an uncached area, and cost about 2 ms for 8 MB (measured, §1.1). A flush of
+more than 256 KiB lets the kernel lock go between pieces; the caller's hold keeps the area alive.
+
+### 2.5 Ownership and lifetime
+
+- **Holders are counted:** the creator, each user mapping (its region holds one, also after `fork`), and each driver use
+  that outlives a call, such as a job the GPU is running. The last `area_put` frees.
+- **Process exit** deletes every area the process owns, after its address space is gone. An area a device still uses
+  stays until that hold ends. Freeing memory under a running GPU job is the one thing this design must never do.
+- `area_delete` twice is refused and counted. A deleted area that others hold takes no new mappings.
+- **User mappings** use what `/dev/fb0` and shared anonymous memory use now (`file_ops.map_page`, `VMA_SHARED`): shared by
+  `fork`, never swapped, never copied.
+- A frame's own share count stops at 255 and then leaks the frame by design. An area mapped more often than that
+  (one buffer, 255 processes) is refused at the mapping, with `KERR_NOSPC`.
+
+### 2.6 Security
+
+- Frames are zeroed at creation, always. There is no flag to skip it.
+- Frames come through the same gate as a program's memory (`mem_alloc_user_pages`), so a program that makes buffer
+  objects for ever gets `ENOMEM` and the kernel keeps its reserve.
+- `area_map_user` never gives execute permission.
+- Sizes and offsets come from `ioctl`s: the arithmetic is checked for wrapping in the pure part, with hostile host tests.
+
+### 2.7 What can be seen
+
+- A `KOBJ_AREA` in the registry (K1). Unlike a thread, an area that gets no id is refused: the registry is how leaks are
+  found.
+- KDL `areas` (id, name, owner, bytes, lock, cache, holders, mappings) and `area <id>` (its runs), one record a line. They
+  finish K3.5.
+- `/proc/meminfo` gets `Areas:`, beside `ContigTotal:` and `ContigFree:`.
+
+### 2.8 How each row is verified
+
+| Row | Evidence |
+|---|---|
+| K2.3 | **First the three measurements of §1.3 on the board**, with the alias standing in for the device: it goes past the caches as the GPU does, so the CPU can write one way, read the other, and compare bytes. The design changes if they disagree. Then host tests of the pure part |
+| K2.4 | a program fragments memory page by page, then 4 MiB contiguous succeeds; without the pool it fails (the control) |
+| K2.5 | map, `fork`, `munmap`, exit, cached and uncached, with the free-frame count back to its start |
+| K2.6 | a pattern written cached and read through the alias, and the reverse, with and without the sync: without it, old bytes must show (the control) |
+| K2.7 | `kill -9` of an owner, with and without a device hold |
+| K2.8 | 10,000 cycles of mixed modes: nothing in `areas`, nothing in the free-frame count; the Go gate |
+
+### 2.9 Decisions for Matt
+
+1. **`NO_LOCK` areas are not swapped** in this version (§2.2).
+2. **32 MiB is reserved at boot** for contiguous areas and used for nothing else (§2.2).
+3. **`UNCACHED` is the SoC's alias** at `PA + 0x4_0000_0000`, as the Linux oracle uses it (§2.3).
+4. **Areas replace nothing that works**: NVMe, Ethernet and the framebuffer keep their own buffers (plan, K2).

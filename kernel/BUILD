@@ -59,6 +59,55 @@ cc_test(
     ],
 )
 
+# `--define=minikern_hardened=1`: a kernel without the debugger (plan K3.11).
+config_setting(
+    name = "hardened",
+    define_values = {"minikern_hardened": "1"},
+)
+
+# Names for addresses and the walk of a stack (plan K3.7): pure, host-tested.
+cc_library(
+    name = "ksyms",
+    srcs = ["src/core/ksyms.c"],
+    hdrs = ["src/core/ksyms.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "ksyms_test",
+    size = "small",
+    srcs = ["test/ksyms_test.c"],
+    deps = [
+        ":ksyms",
+        ":ktest",
+    ],
+)
+
+cc_library(
+    name = "unwind",
+    srcs = ["src/core/unwind.c"],
+    hdrs = ["src/core/unwind.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "unwind_test",
+    size = "small",
+    srcs = ["test/unwind_test.c"],
+    deps = [
+        ":ktest",
+        ":unwind",
+    ],
+)
+
+# The empty table a kernel's first link carries (riscv_minikern.bzl).
+genrule(
+    name = "ksyms_none",
+    outs = ["ksyms_none.S"],
+    cmd = "$(location //kernel/toolchain:ksyms.sh) > $@",
+    tools = ["//kernel/toolchain:ksyms.sh"],
+)
+
 # KDL itself: the ways in, the other harts, the prompt (plan K3.2, K3.3).
 cc_library(
     name = "kernel_kdl",
@@ -1726,6 +1775,7 @@ cc_library(
         "src/arch/riscv/switch.S",
         "src/arch/riscv/uspace_entry.S",
         "src/kernel/sched.c",
+        "src/kernel/backtrace.c",
         "src/kernel/chardev.c",
         "src/kernel/fbdev.c",
         "src/kernel/fdobjects.c",
@@ -1763,6 +1813,7 @@ cc_library(
     ],
     hdrs = [
         "src/arch/riscv/sigframe.h",
+        "src/kernel/backtrace.h",
         "src/kernel/chardev.h",
         "src/kernel/fbdev.h",
         "src/kernel/i2cdev.h",
@@ -1796,6 +1847,8 @@ cc_library(
         ":cpumap",
         ":kobject",
         ":kernel_kdl",
+        ":ksyms",
+        ":unwind",
         ":netlink_change",
         ":fbinfo",
         ":pathres",
@@ -2304,7 +2357,10 @@ cc_library(
     # The series comes from the monorepo's single constant (Rule 28). It has
     # to be defined on the target that compiles main.c, not on the binary:
     # a local_define does not reach a dependency.
-    local_defines = ['MINIKERN_VERSION=\\"%s\\"' % RIO_VERSION],
+    local_defines = ['MINIKERN_VERSION=\\"%s\\"' % RIO_VERSION] + select({
+        ":hardened": ["MINIKERN_HARDENED"],
+        "//conditions:default": [],
+    }),
     strip_include_prefix = "src",
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [

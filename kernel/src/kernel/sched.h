@@ -151,6 +151,11 @@ void sched_exit_proc(struct uproc *p, bool is_root);
  * would skip loading the new process's table and run it on the old one's. */
 void sched_forget_address_space(const struct uproc *p);
 
+/* Whether another hart has p's page table loaded now, and so may remember
+ * translations from it; `vfork`'s sharers count. A hart that has not cannot:
+ * loading a table forgets the one before. Under the kernel lock. */
+bool sched_space_is_elsewhere(const struct uproc *p);
+
 /* How many harts are inside the scheduling loop. The boot hart waits for
  * this to reach zero before freeing anything a hart might still be standing
  * on. */
@@ -581,11 +586,13 @@ struct sched_thread_info {
     uint32_t hart; /* where it runs or last ran */
     const char *name;
     const char *state;
+    bool running; /* on `hart`, now */
     int32_t nice;
     uint64_t cpu_ns;
     uint64_t deadline_ns;
     uint64_t ksp;
     uint64_t resumes_at; /* where in the kernel, for one that is not running */
+    uint64_t resumes_fp; /* and its frame pointer there */
     uint64_t waits_on;
     const struct trapframe *user;
 };

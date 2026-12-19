@@ -72,7 +72,10 @@ static void put_maps_line(struct text *t, const struct vma *v) {
         (v->prot & PROT_W) != 0 ? 'w' : '-', (v->prot & PROT_X) != 0 ? 'x' : '-',
         (v->flags & VMA_SHARED) != 0 ? 's' : 'p', (unsigned long long)v->offset);
     if ((v->flags & VMA_GROWSDOWN) != 0) {
-        put(t, "%*s[stack]", (int)(MAPS_NAME_COLUMN - (t->at - start)), "");
+        while (t->at - start < MAPS_NAME_COLUMN && t->at + 1u < t->room) {
+            put(t, " ");
+        }
+        put(t, "[stack]");
     }
     put(t, "\n");
 }

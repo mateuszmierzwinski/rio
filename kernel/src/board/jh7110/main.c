@@ -39,6 +39,7 @@
 #include "core/console.h"
 #include "core/klog.h"
 #include "core/kdl_io.h"
+#include "kernel/backtrace.h"
 #include "kernel/kdl.h"
 #include "kernel/kdl_cmds.h"
 #include "kernel/testdev.h"
@@ -542,7 +543,27 @@ static void keep_the_repair_report_on_boot(void) {
 
 /* The kernel debugger (kernel/kdl.h), from the moment there is a UART.
  * `minikern.kdltest=panic` then takes a fault on purpose, to land in it. */
-static void bring_up_the_debugger(void) {
+#ifdef MINIKERN_HARDENED
+/* A hardened build (`--define=minikern_hardened=1`) has no debugger: nobody at
+ * the console may stop the machine or read its memory, and a panic names its
+ * cause and no address. Nothing refers to KDL's commands or to the symbols
+ * then, so the linker leaves them out. */
+static void on_panic(const struct trapframe *tf) {
+    kprintf("PANIC: %s; stopped\n", trap_cause_name(tf->scause));
+}
+
+static void install_the_debugger(void) {
+    trap_set_panic_hook(on_panic);
+}
+#else
+/* A panic says how it came about before anybody asks, debugger or not. */
+static void on_panic(const struct trapframe *tf) {
+    trap_dump(tf);
+    backtrace_of_panic(tf);
+    kdl_enter_panic(tf);
+}
+
+static void install_the_debugger(void) {
     struct kdl_uart_port port;
     struct kdl_config config = {.uart = &port, .while_waiting = watchdog_keep_alive};
     if (!jh7110_uart_kdl_port(&port)) {
@@ -551,8 +572,14 @@ static void bring_up_the_debugger(void) {
     config.break_option = cmdline_value(boot_cmdline, "minikern.kdlbreak", &config.break_length);
     kdl_init(&config);
     kdl_cmds_install();
+    backtrace_install();
     klock_set_debugger(kdl_stop_here, kdl_listen);
-    trap_set_panic_hook(kdl_enter_panic);
+    trap_set_panic_hook(on_panic);
+}
+#endif
+
+static void bring_up_the_debugger(void) {
+    install_the_debugger();
     if (cmdline_equals(boot_cmdline, "minikern.kdltest", "panic")) {
         *(volatile uint32_t *)0x7777777700000000ull = 1u; /* no address at all */
     }

@@ -97,9 +97,10 @@ void trap_set_panic_hook(void (*hook)(const struct trapframe *tf)) {
 
 static void unexpected(struct trapframe *tf) {
     kprintf("\nPANIC: unhandled trap in the kernel\n");
-    trap_dump(tf);
     if (panic_hook != NULL) {
         panic_hook(tf);
+    } else {
+        trap_dump(tf);
     }
     for (;;) {
         __asm__ volatile("wfi");

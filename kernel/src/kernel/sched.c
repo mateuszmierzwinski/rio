@@ -1377,6 +1377,7 @@ bool sched_describe_slot(uint32_t slot, struct sched_thread_info *out) {
                                       .hart = t->last_hart,
                                       .name = t->object.name,
                                       .state = state_names[states[slot_of(t)]],
+                                      .running = states[slot_of(t)] == THREAD_RUNNING,
                                       .nice = t->nice,
                                       .cpu_ns = t->cpu_ns,
                                       .deadline_ns = states[slot_of(t)] == THREAD_BLOCKED ? t->futex_deadline : 0,
@@ -1387,7 +1388,8 @@ bool sched_describe_slot(uint32_t slot, struct sched_thread_info *out) {
     }
     if (states[slot_of(t)] != THREAD_RUNNING && t->ksp >= kstack_base(t) &&
         t->ksp < kstack_base(t) + KSTACK_PAGES * PAGE_SIZE) {
-        out->resumes_at = *(const uint64_t *)(uintptr_t)t->ksp; /* SW_RA, switch.S */
+        out->resumes_at = ((const uint64_t *)(uintptr_t)t->ksp)[0]; /* SW_RA, switch.S */
+        out->resumes_fp = ((const uint64_t *)(uintptr_t)t->ksp)[1]; /* SW_S(0) */
     }
     return true;
 }
@@ -1995,6 +1997,16 @@ static void unload_before_idling(struct hartstate *h) {
         uspace_release_address_space();
         h->loaded = NULL;
     }
+}
+
+bool sched_space_is_elsewhere(const struct uproc *p) {
+    for (uint32_t i = 0; i < SMP_MAX_HARTS; i++) {
+        const struct uproc *there = harts[i].loaded;
+        if (i != smp_hart_index() && there != NULL && there->pt.root_phys == p->pt.root_phys) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void sched_forget_address_space(const struct uproc *p) {

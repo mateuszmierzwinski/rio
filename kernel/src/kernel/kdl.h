@@ -24,6 +24,7 @@
 #ifndef MINIKERN_KERNEL_KDL_H
 #define MINIKERN_KERNEL_KDL_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -51,7 +52,7 @@ void kdl_enter_panic(const struct trapframe *tf);
 void kdl_received(uint8_t byte);
 
 /* Stops here while a debugger wants the harts. Cheap when none does. */
-void kdl_stop_here(void);
+bool kdl_stop_here(void);
 
 /* Reads the UART for the sequence, for a hart that cannot get the lock. */
 void kdl_listen(void);
@@ -59,5 +60,8 @@ void kdl_listen(void);
 /* Called each time the prompt is left, before the other harts go on: for
  * whoever judges lateness by the clock, which ran while they stood still. */
 void kdl_set_went_on(void (*fn)(uint64_t now_ns));
+
+/* The frame pointer of a hart that is parked, 0 for one that is not. */
+uint64_t kdl_frame_of(uint32_t hart);
 
 #endif

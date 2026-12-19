@@ -230,3 +230,5 @@ RIO_HIL_WRAP=tools/hil/at_home.py ./gen_goregress.sh
 - **Never run a board tool unwrapped from another network.** `192.168.86.x` is then whatever that network makes of it.
 - Build first: inside the wrapper there is no internet and no Bazel server.
 - `kernel/test/on_workstation.sh` runs the QEMU tests there (the laptop has no QEMU).
+- A board that does not answer is asked why first: `tools/hil/hang_dump.sh` (the Go gate calls it). It stays stopped
+  afterwards, until a power cycle.

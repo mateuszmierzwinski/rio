@@ -793,8 +793,8 @@ static int inode_for(const char *name, struct xfs_inode *ip) {
     return rc != KERR_OK ? rc : xfs_inode_read(&fs, ino, ip);
 }
 
-static int attr_set_in_root(const char *name, const char *attr, const void *value,
-                            uint32_t valuelen) {
+static __attribute__((noinline)) int attr_set_in_root(const char *name, const char *attr,
+                                                      const void *value, uint32_t valuelen) {
     struct xfs_inode ip;
     int rc = inode_for(name, &ip);
     rc = rc != KERR_OK ? rc

@@ -18,10 +18,13 @@ bazel build //tools/goregress/cmd/goregress > /dev/null 2>&1 || { echo "gen_gore
 BIN="$ROOT/$(bazel cquery --output=files //tools/goregress/cmd/goregress 2> /dev/null | head -1)"
 mkdir -p .cache/goregress
 OUT=".cache/goregress/$(date -u +%Y%m%dT%H%M%SZ).json"
+tools/hil/hang_dump.sh # a hung board is asked why, before its power is cut
 set +e
 # RIO_HIL_WRAP: away from home, tools/hil/at_home.py carries the gate there.
 ${RIO_HIL_WRAP:-} "$BIN" -boot -json "$OUT" "$@"
 rc=$?
 set -e
+# 2: the board never answered. The next thing it gets is a power cycle.
+[ "$rc" -ne 2 ] || tools/hil/hang_dump.sh
 echo "gen_goregress: result in $OUT (exit $rc)"
 exit "$rc"

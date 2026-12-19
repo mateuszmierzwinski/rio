@@ -6,8 +6,11 @@
 // and brk do to the bytes.
 #define _GNU_SOURCE
 #include <fcntl.h>
+#include <pthread.h>
+#include <sched.h>
 #include <setjmp.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +23,7 @@
 #include "tests/userland/check/check.h"
 
 #define PAGE 4096L
+#define COW_ROUNDS 50L
 #define RW (PROT_READ | PROT_WRITE)
 #define ANON (MAP_PRIVATE | MAP_ANONYMOUS)
 
@@ -363,6 +367,81 @@ static void check_fork(void)
 
 /* What an allocator does all day, checked: sizes that cross the mmap
  * threshold, realloc growth, and every byte still its owner's. */
+/* What two threads on two CPUs pass between them, on a page `fork` shares. */
+struct relay {
+	atomic_int turn;
+	atomic_int leave; /* the children may go */
+	volatile long *page;
+	int stale;
+};
+
+static void on_cpu(int cpu)
+{
+	cpu_set_t set;
+	CPU_ZERO(&set);
+	CPU_SET(cpu, &set);
+	sched_setaffinity(0, sizeof set, &set);
+}
+
+/* Waits without a system call: one could hide what this is looking for. */
+static void until(struct relay *r, int turn)
+{
+	while (atomic_load(&r->turn) != turn) {
+	}
+}
+
+/* Reads the page before the writer's copy is made, and after. */
+static void *second_reader(void *arg)
+{
+	struct relay *r = arg;
+	on_cpu(1);
+	for (long round = 1; round <= COW_ROUNDS; round++) {
+		until(r, 1);
+		r->stale += r->page[0] != round;
+		atomic_store(&r->turn, 2);
+		until(r, 3);
+		r->stale += r->page[0] != -round;
+		atomic_store(&r->turn, 0);
+	}
+	return NULL;
+}
+
+/* After `fork`, the first write gives the writer's process another frame.
+ * Its other threads must see that one at once: with the old translation left
+ * on their CPUs they went on reading the child's frame (libc-test's
+ * raise-race lost counts by it, one run in hundreds). */
+static void check_fork_with_threads(void)
+{
+	struct relay *r = mmap(NULL, PAGE, RW, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	pthread_t reader;
+	r->page = mmap(NULL, PAGE, RW, ANON, -1, 0);
+	on_cpu(0);
+	pthread_create(&reader, NULL, second_reader, r);
+	for (long round = 1; round <= COW_ROUNDS; round++) {
+		pid_t child;
+		r->page[0] = round;
+		atomic_store(&r->leave, 0);
+		child = fork();
+		if (child == 0) {
+			while (atomic_load(&r->leave) == 0) {
+				usleep(100);
+			}
+			_exit(r->page[0] == round ? 0 : 1);
+		}
+		atomic_store(&r->turn, 1);
+		until(r, 2);
+		r->page[0] = -round; /* copied here: the child still holds the old frame */
+		atomic_store(&r->turn, 3);
+		until(r, 0);
+		atomic_store(&r->leave, 1);
+		int status = 0;
+		waitpid(child, &status, 0);
+		r->stale += status != 0;
+	}
+	pthread_join(reader, NULL);
+	check_rc("fork-copy-seen-by-every-thread", r->stale, 0);
+}
+
 static void check_malloc(void)
 {
 	enum { SLOTS = 64, ROUNDS = 4000 };
@@ -405,6 +484,7 @@ int main(void)
 	check_brk();
 	check_stack();
 	check_fork();
+	check_fork_with_threads();
 	check_malloc();
 	return check_result("memory");
 }

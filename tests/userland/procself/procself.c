@@ -92,6 +92,21 @@ static int first_line(const char *path, char *buf, size_t cap)
 	return ok;
 }
 
+/* line_with leaves in buf the first line of path that holds word. */
+static int line_with(const char *path, const char *word, char *buf, size_t cap)
+{
+	FILE *f = fopen(path, "r");
+	int found = 0;
+	while (f != NULL && !found && fgets(buf, (int)cap, f) != NULL) {
+		found = strstr(buf, word) != NULL;
+	}
+	if (f != NULL) {
+		fclose(f);
+	}
+	buf[strcspn(buf, "\n")] = '\0';
+	return found;
+}
+
 /* names_seen counts the lines of /proc/kobjects that end in name. */
 static int names_seen(const char *name)
 {
@@ -209,6 +224,9 @@ static void check_formats(void)
 	ok = first_line("/proc/self/maps", line, sizeof line) &&
 	     sscanf(line, "%lx-%lx %4s", &start, &end, perms) == 3 && end > start;
 	check_text("maps-first-line", ok, line);
+	ok = line_with("/proc/self/maps", "[stack]", line, sizeof line) &&
+	     strstr(line, " 0      ") != NULL && strstr(line, " [stack]") != NULL;
+	check_text("maps-names-the-stack", ok, line);
 }
 
 int main(void)

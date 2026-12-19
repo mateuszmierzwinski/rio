@@ -80,7 +80,7 @@ ask procs 'proc pid=1 ppid=0 name="init"'
 ask irqs 'name="uart0_irq"'
 ask timers "clock now_us="
 ask "dmesg 3" "aslr"
-ask "mem 0x80200000 32" "mem at=0x80200010 0x"
+ask "mem 0x80200000 32" "mem at=0x80200010 w0=0x"
 ask "mem 0x7000000000000000 8" "error=not-mapped" 1
 ask "r 0x10000005 1" "reg at=0x10000005 value=0x"
 ask "r 0x3" "error=bad-size-or-alignment" 1
@@ -90,6 +90,17 @@ ask "w ! 0x10000007 0x5a 1" "reg at=0x10000007 wrote=0x5a"
 ask "r 0x10000007 1" "reg at=0x10000007 value=0x5a"
 ask "w ! 0x10000007 0xa5 1" "reg at=0x10000007 wrote=0xa5"
 ask "r 0x10000007 1" "reg at=0x10000007 value=0xa5"
+ask "bt 1" "at=sched_"
+ask bt "at=ktty_poll+"
+ask "bt 99999" "error=no-such-thread" 1
+ask "bt hart 77" "error=that-hart-is-not-parked" 1
+for hart in 0 1 2 3; do printf 'bt hart %d\r' $hart >&7; expect "KDL_END rc=" 3; done
+[ "$(tr -d '\r' < "$log" | grep -c 'at=kdl_stop_here+\|at=trap_entry+')" -ge 4 ] || fail "the parked harts have no calls"
+! grep -q 'at=?' "$log" || fail "a call without a name"
+# Every line of every answer is a record: names, then key=value.
+bad="$(tr -d '\r\0' < "$log" | awk '/^KDL> /{on=1;next} /^KDL_END rc=-?[0-9]+$/{on=0;next} on' |
+    grep -vE '^([a-z]+ )?(text=.*|[a-z0-9_]+=("[^"]*"|[^ "]+)( [a-z0-9_]+=("[^"]*"|[^ "]+))*)$' || true)"
+[ -z "$bad" ] || fail "not a record: $(head -3 <<< "$bad")"
 echo "ok commands"
 printf 'nonsense 1 2\r' >&7
 expect "KDL_END rc=127" 3
@@ -107,6 +118,7 @@ expect "spin: came back" 5
 expect "spin: done" 30
 wait "$qemu" || fail "qemu exited $?"
 grep -qE '/init exited with 0 after ' "$log" || fail "the program did not end well"
+! grep -q "KLOCK STUCK" "$log" || fail "the time in KDL was blamed on the lock"
 ! grep -q "past its deadline" "$log" || fail "the time in KDL was blamed on the scheduler"
 echo "ok driver entry, and the program ended by itself"
 exec 7>&-
@@ -115,6 +127,8 @@ seen=0
 boot "minikern.kdltest=panic"
 expect "PANIC" 30
 expect "*** KDL: panic" 5
+tr -d '\r' < "$log" | grep -q '^bt n=0 pc=0x[0-9a-f]* at=kmain_high+' || fail "the panic does not say where"
+tr -d '\r' < "$log" | grep -q '^bt n=[1-9] pc=0x[0-9a-f]* at=kmain+' || fail "the panic does not say from where"
 printf 'cont\r' >&7
 expect "error=entered-on-a-panic" 3
 printf 'help\r' >&7

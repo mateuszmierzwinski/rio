@@ -117,6 +117,8 @@ trap_entry:
 
     mv      a0, sp
     call    trap_handle
+    .globl trap_returned            /* what `bt` knows a trap by */
+trap_returned:
 
     /* sepc may have been advanced by the handler — past an ecall, or past an
      * instruction a self-test meant to skip — so it is reloaded rather than

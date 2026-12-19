@@ -3,7 +3,10 @@ load(":cc_toolchain_config.bzl", "rv64gc_toolchain_config")
 
 package(default_visibility = ["//kernel:__subpackages__"])
 
-exports_files(["paths.bzl"])
+exports_files([
+    "ksyms.sh",
+    "paths.bzl",
+])
 
 filegroup(name = "empty")
 

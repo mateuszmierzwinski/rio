@@ -1,0 +1,543 @@
+K1.6, K3.7-K3.12: kernel 6c18e5265168bd7e on the board, 2026-12-19.
+
+--- 20 times: help; threads; mem; bt; irqs; procs; r, over the real UART: the same answer every time.
+--- (r asks for a register no driver mapped, and is refused: exit 1)
+stopped: break-in
+hart=1
+harts_parked=1c
+kdl> help
+command name=help help="list the commands"
+command name=cont help="leave the debugger; not after a panic"
+command name=reboot help="reset the machine"
+command name=threads help="every thread"
+command name=thread help="thread <tid>: one, with its user registers"
+command name=procs help="every process"
+command name=dmesg help="dmesg [lines]: the end of the kernel log"
+command name=irqs help="interrupt handlers and how often each ran"
+command name=timers help="the clock, the beat, and who sleeps until when"
+command name=mem help="mem <address> <bytes>: physical or kernel virtual"
+command name=r help="r <address> [1|2|4|8]: reads one register"
+command name=w help="w ! <address> <value> [1|2|4|8]: writes one"
+command name=bt help="bt [tid | hart <n>]: the calls that led there"
+kdl> threads
+thread tid=1 pid=1 name="init" state=blocked hart=4 nice=0 cpu_ms=113 deadline_ms=315574 pc=0x1dcbe
+thread tid=2 pid=1 name="init" state=blocked hart=4 nice=0 cpu_ms=450 deadline_ms=315468 pc=0x7ccd4
+thread tid=3 pid=1 name="init" state=blocked hart=3 nice=0 cpu_ms=84 deadline_ms=-1 pc=0x7ccd4
+thread tid=4 pid=1 name="init" state=blocked hart=1 nice=0 cpu_ms=60 deadline_ms=-1 pc=0x7ccd4
+thread tid=5 pid=1 name="init" state=blocked hart=3 nice=0 cpu_ms=83 deadline_ms=-1 pc=0x7ccd4
+thread tid=6 pid=1 name="init" state=blocked hart=2 nice=0 cpu_ms=987 deadline_ms=315468 pc=0x1dcbe
+thread tid=46 pid=1 name="init" state=blocked hart=1 nice=0 cpu_ms=134 deadline_ms=-1 pc=0x7ccd4
+thread tid=106 pid=84 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7a0fc
+thread tid=118 pid=95 name="statsd" state=blocked hart=1 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7e6fc
+thread tid=107 pid=92 name="sshd" state=blocked hart=2 nice=0 cpu_ms=11 deadline_ms=-1 pc=0x7b664
+thread tid=108 pid=84 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=731 deadline_ms=315828 pc=0x1be36
+thread tid=29 pid=29 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=80 deadline_ms=-1 pc=0x7a0fc
+thread tid=109 pid=92 name="sshd" state=blocked hart=3 nice=0 cpu_ms=2027 deadline_ms=315352 pc=0x1bf66
+thread tid=110 pid=92 name="sshd" state=blocked hart=1 nice=0 cpu_ms=4437 deadline_ms=-1 pc=0x7b664
+thread tid=30 pid=29 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=543 deadline_ms=316064 pc=0x7a0fc
+thread tid=111 pid=84 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=421 deadline_ms=-1 pc=0x7a0fc
+thread tid=54 pid=1 name="init" state=blocked hart=3 nice=0 cpu_ms=729 deadline_ms=-1 pc=0x7ccd4
+thread tid=112 pid=112 name="qmcd" state=blocked hart=3 nice=0 cpu_ms=253 deadline_ms=-1 pc=0x7c174
+thread tid=31 pid=29 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=1049 deadline_ms=-1 pc=0x7a0fc
+thread tid=32 pid=29 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=2 deadline_ms=-1 pc=0x7a0fc
+thread tid=33 pid=29 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=12 deadline_ms=315465 pc=0x1be36
+thread tid=34 pid=29 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7a0fc
+thread tid=35 pid=29 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=58 deadline_ms=-1 pc=0x7a0fc
+thread tid=36 pid=29 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=801 deadline_ms=316064 pc=0x1be36
+thread tid=37 pid=37 name="timesyncd" state=blocked hart=4 nice=0 cpu_ms=68 deadline_ms=-1 pc=0x79aa4
+thread tid=38 pid=29 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=1 deadline_ms=-1 pc=0x7a0fc
+thread tid=39 pid=37 name="timesyncd" state=blocked hart=2 nice=0 cpu_ms=15 deadline_ms=336070 pc=0x79aa4
+thread tid=40 pid=37 name="timesyncd" state=blocked hart=4 nice=0 cpu_ms=1117 deadline_ms=3616060 pc=0x1bc66
+thread tid=41 pid=37 name="timesyncd" state=blocked hart=2 nice=0 cpu_ms=2 deadline_ms=-1 pc=0x79aa4
+thread tid=42 pid=37 name="timesyncd" state=blocked hart=2 nice=0 cpu_ms=2 deadline_ms=-1 pc=0x79aa4
+thread tid=43 pid=37 name="timesyncd" state=blocked hart=2 nice=0 cpu_ms=1 deadline_ms=-1 pc=0x79aa4
+thread tid=44 pid=37 name="timesyncd" state=blocked hart=1 nice=0 cpu_ms=10 deadline_ms=-1 pc=0x79aa4
+thread tid=45 pid=37 name="timesyncd" state=blocked hart=1 nice=0 cpu_ms=6 deadline_ms=-1 pc=0x79aa4
+thread tid=113 pid=95 name="statsd" state=blocked hart=4 nice=0 cpu_ms=26131 deadline_ms=316189 pc=0x7e6fc
+thread tid=114 pid=95 name="statsd" state=blocked hart=4 nice=0 cpu_ms=15761 deadline_ms=-1 pc=0x7e6fc
+thread tid=115 pid=95 name="statsd" state=blocked hart=2 nice=0 cpu_ms=13991 deadline_ms=-1 pc=0x7e6fc
+thread tid=119 pid=95 name="statsd" state=blocked hart=4 nice=0 cpu_ms=14195 deadline_ms=316189 pc=0x1e53e
+thread tid=120 pid=112 name="qmcd" state=blocked hart=2 nice=0 cpu_ms=9 deadline_ms=321723 pc=0x7c174
+thread tid=121 pid=95 name="statsd" state=blocked hart=1 nice=0 cpu_ms=10959 deadline_ms=-1 pc=0x7e6fc
+thread tid=101 pid=92 name="sshd" state=blocked hart=4 nice=0 cpu_ms=2164 deadline_ms=372142 pc=0x7b664
+thread tid=122 pid=112 name="qmcd" state=blocked hart=1 nice=0 cpu_ms=7216 deadline_ms=315352 pc=0x1d776
+thread tid=116 pid=95 name="statsd" state=blocked hart=4 nice=0 cpu_ms=4 deadline_ms=-1 pc=0x7e6fc
+thread tid=102 pid=92 name="sshd" state=blocked hart=3 nice=0 cpu_ms=679 deadline_ms=-1 pc=0x7b664
+thread tid=103 pid=92 name="sshd" state=blocked hart=1 nice=0 cpu_ms=10 deadline_ms=-1 pc=0x7b664
+thread tid=104 pid=92 name="sshd" state=blocked hart=3 nice=0 cpu_ms=3 deadline_ms=-1 pc=0x7b664
+thread tid=105 pid=75 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=874 deadline_ms=315613 pc=0x1be36
+thread tid=69 pid=69 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=172 deadline_ms=-1 pc=0x7a0fc
+thread tid=117 pid=84 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=926 deadline_ms=-1 pc=0x7a0fc
+thread tid=123 pid=112 name="qmcd" state=blocked hart=1 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7c174
+thread tid=124 pid=112 name="qmcd" state=blocked hart=3 nice=0 cpu_ms=1 deadline_ms=-1 pc=0x7c174
+thread tid=155 pid=92 name="sshd" state=blocked hart=3 nice=0 cpu_ms=959 deadline_ms=-1 pc=0x7b664
+thread tid=518 pid=95 name="statsd" state=blocked hart=4 nice=0 cpu_ms=2984 deadline_ms=-1 pc=0x7e6fc
+thread tid=75 pid=75 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=150 deadline_ms=-1 pc=0x7a0fc
+thread tid=76 pid=69 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=399 deadline_ms=316259 pc=0x7a0fc
+thread tid=77 pid=69 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=8 deadline_ms=315465 pc=0x1be36
+thread tid=78 pid=69 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=898 deadline_ms=-1 pc=0x7a0fc
+thread tid=79 pid=69 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=4 deadline_ms=-1 pc=0x7a0fc
+thread tid=84 pid=84 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=210 deadline_ms=-1 pc=0x7a0fc
+thread tid=85 pid=75 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=176 deadline_ms=315613 pc=0x7a0fc
+thread tid=86 pid=75 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=142 deadline_ms=-1 pc=0x7a0fc
+thread tid=87 pid=75 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=1 deadline_ms=-1 pc=0x7a0fc
+thread tid=88 pid=75 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=1008 deadline_ms=-1 pc=0x7a0fc
+thread tid=89 pid=69 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7a0fc
+thread tid=90 pid=69 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=940 deadline_ms=316259 pc=0x1be36
+thread tid=91 pid=75 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7a0fc
+thread tid=92 pid=92 name="sshd" state=blocked hart=4 nice=0 cpu_ms=1880 deadline_ms=-1 pc=0x7b664
+thread tid=93 pid=75 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=12 deadline_ms=315465 pc=0x1be36
+thread tid=94 pid=75 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=2 deadline_ms=-1 pc=0x7a0fc
+thread tid=95 pid=95 name="statsd" state=blocked hart=2 nice=0 cpu_ms=564 deadline_ms=-1 pc=0x7e6fc
+thread tid=96 pid=84 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=233 deadline_ms=315828 pc=0x7a0fc
+thread tid=97 pid=84 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=8 deadline_ms=-1 pc=0x7a0fc
+thread tid=98 pid=84 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=3 deadline_ms=-1 pc=0x7a0fc
+thread tid=99 pid=84 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=16 deadline_ms=315574 pc=0x1be36
+thread tid=100 pid=69 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=656 deadline_ms=-1 pc=0x7a0fc
+kdl> mem 0x40200000 1024
+mem at=0x40200000 w0=0x000000000400006f w8=0x0000000000200000
+mem at=0x40200010 w0=0x0000000001c04000 w8=0x0000000000000000
+mem at=0x40200020 w0=0x0000000000000002 w8=0x0000000000000000
+mem at=0x40200030 w0=0x0000005643534952 w8=0x0000000005435352
+mem at=0x40200040 w0=0x1040107318001073 w8=0x84ae842a10017073
+mem at=0x40200050 w0=0xfb028293000ed297 w8=0xef83031301c04317
+mem at=0x40200060 w0=0x0002b0230062f663 w8=0x00000297bfdd02a1
+mem at=0x40200070 w0=0x01828317f9428293 w8=0x00533023f8c30313
+mem at=0x40200080 w0=0xf803839301827397 w8=0x1f1310000e934e01
+mem at=0x40200090 w0=0x1f930cff6f1301ce w8=0x01efb0239f9e003e
+mem at=0x402000a0 w0=0xdf13ffde66e30e05 w8=0x0cff6f130f7201e2
+mem at=0x402000b0 w0=0x01efb0a37ff38f93 w8=0x1ff24fa100c3df13
+mem at=0x402000c0 w0=0x180f107301ff6f33 w8=0x0000029712000073
+mem at=0x402000d0 w0=0x0001828200c2b283 w8=0xffffffc0002000e0
+mem at=0x402000e0 w0=0xf202829301807297 w8=0x0333001403936311
+mem at=0x402000f0 w0=0x8522006281330273 w8=0x00000097440185a6
+mem at=0x40200100 w0=0x105000730f0080e7 w8=0xe022e4061141bff5
+mem at=0x40200110 w0=0x8593000d75970800 w8=0x6998659461901e65
+mem at=0x40200120 w0=0xe918e514e1106d8c w8=0x0141640260a2ed0c
+mem at=0x40200130 w0=0xf4067179c6318082 w8=0xe44ee84aec26f022
+mem at=0x40200140 w0=0x00c5893384ae1800 w8=0x00081097a80149a9
+mem at=0x40200150 w0=0x8e630485046080e7 w8=0x17e30004c5030124
+mem at=0x40200160 w0=0x000810974535ff35 w8=0x0004c50302e080e7
+mem at=0x40200170 w0=0x694264e270a2bff1 w8=0x80826145740269a2
+mem at=0x40200180 w0=0xe426e822ec061101 w8=0x0008109784aa1000
+mem at=0x40200190 w0=0x0008109718e080e7 w8=0x00083097fa0080e7
+mem at=0x402001a0 w0=0x00082097130080e7 w8=0x20978526f0a080e7
+mem at=0x402001b0 w0=0x75179dc080e70008 w8=0x5c2505134585002c
+mem at=0x402001c0 w0=0x3097a02906b5202f w8=0x70970d4080e70008
+mem at=0x402001d0 w0=0xd9652a4080e70002 w8=0x248080e700048097
+mem at=0x402001e0 w0=0x80e70004b097d57d w8=0xed867115b7d5b440
+mem at=0x402001f0 w0=0xfd4ee1cae5a6e9a2 w8=0xed5ef15af556f952
+mem at=0x40200200 w0=0x89aa892e1180e962 w8=0x112080e700081097
+mem at=0x40200210 w0=0xf24080e700081097 w8=0x0007d5970007c517
+mem at=0x40200220 w0=0x0f8585931d650513 w8=0xc00080e700083097
+mem at=0x40200230 w0=0xf6043423f2840513 w8=0xf6043c23f6043823
+mem at=0x40200240 w0=0xf4043823f4043423 w8=0xf6043023f4043c23
+mem at=0x40200250 w0=0xeba080e700000097 w8=0x000be097f2840513
+mem at=0x40200260 w0=0x000dc4973ac080e7 w8=0x409785268fc48493
+mem at=0x40200270 w0=0x4517cde080e7000c w8=0xe445051385a6000e
+mem at=0x40200280 w0=0x80e7000be097864e w8=0x0513544955373ae0
+mem at=0x40200290 w0=0x80e700081097d455 w8=0xd597000e2497f1e0
+mem at=0x402002a0 w0=0x8b93df148493000d w8=0x8a5ec1118a269495
+mem at=0x402002b0 w0=0x34d5051300485537 w8=0xef8080e700081097
+mem at=0x402002c0 w0=0x55378adec1118aa6 w8=0x1097354505135352
+mem at=0x402002d0 w0=0x8b26ee2080e70008 w8=0x444245378b5ec111
+mem at=0x402002e0 w0=0x0008109734e50513 w8=0x84dec111ecc080e7
+mem at=0x402002f0 w0=0x9ca080e700081097 w8=0x879385d2000de797
+mem at=0x40200300 w0=0x872686da865668c7 w8=0x000d851787dec111
+mem at=0x40200310 w0=0x000be097a2f50513 w8=0xf484059331c080e7
+mem at=0x40200320 w0=0x80e700001097854a w8=0x80e70008309781e0
+mem at=0x40200330 w0=0x051300082517fa20 w8=0x80e7000be097f485
+mem at=0x40200340 w0=0x0593f80405133b80 w8=0x3023f8043023fa04
+mem at=0x40200350 w0=0x80e700080097fa04 w8=0x2597000ec5172440
+mem at=0x40200360 w0=0x3a03d3058593000e w8=0x3503fa043483f804
+mem at=0x40200370 w0=0x80e7000c3097ca65 w8=0x4605f48425832ba0
+mem at=0x40200380 w0=0xf584358300c59563 w8=0x0513000dd517e585
+mem at=0x40200390 w0=0x80e7000be0977935 w8=0x00080097854a29e0
+mem at=0x402003a0 w0=0x854e85aa62a080e7 w8=0x856080e700001097
+mem at=0x402003b0 w0=0x767d15fd94d26585 w8=0x00c5f53384aa95a6
+mem at=0x402003c0 w0=0x00080097002005b7 w8=0x3497c4991ae080e7
+mem at=0x402003d0 w0=0x574484934501000e w8=0xc6b7000d7597a709
+mem at=0x402003e0 w0=0x8693000d76170013 w8=0x06b6c01025736ef6
+mem at=0x402003f0 w0=0x0ff57593fe65ba03 w8=0x3a836e56869395d2
+kdl> bt
+bt n=0 pc=0xffffffc000250594 at=kdl_run_line+0x454
+bt n=1 pc=0xffffffc00024f504 at=enter+0x220
+bt n=2 pc=0xffffffc0002321c2 at=ktty_poll+0x6c
+bt n=3 pc=0xffffffc0002831ea at=trap_handle+0x200
+bt n=4 pc=0xffffffc000283382 at=trap_entry+0x92
+bt n=5 pc=0xffffffc0002832aa at=trap_wait_for_interrupt+0x10
+bt n=6 pc=0xffffffc00027d4d4 at=klock_idle_wait+0x3c
+bt n=7 pc=0xffffffc0002246be at=sched_run+0xda
+bt n=8 pc=0xffffffc000246256 at=uspace_run+0x190
+bt n=9 pc=0xffffffc00020a898 at=run_init_from_disk+0x1a2
+bt n=10 pc=0xffffffc00020631e at=run_user_programs+0x11ac
+bt n=11 pc=0xffffffc0002044b0 at=kmain_high+0x38b2
+bt n=12 pc=0xffffffc0002003b0 at=kmain+0x1c4
+bt n=13 pc=0xffffffc000200104 at=_start_high+0x24
+kdl> irqs
+irq source=32 name="uart0_irq" taken=18
+irq source=78 name="gmac1_irq" taken=3156
+total taken=3174 unclaimed=0
+kdl> procs
+proc pid=1 ppid=0 name="init" uid=0 threads=8 regions=21 zombie=0 cpu_ms=2642
+proc pid=29 ppid=1 name="supervise-daemo" uid=0 threads=9 regions=21 zombie=0 cpu_ms=2550
+proc pid=112 ppid=84 name="qmcd" uid=0 threads=5 regions=21 zombie=0 cpu_ms=7481
+proc pid=37 ppid=29 name="timesyncd" uid=0 threads=8 regions=22 zombie=0 cpu_ms=1225
+proc pid=69 ppid=1 name="supervise-daemo" uid=0 threads=8 regions=21 zombie=0 cpu_ms=3082
+proc pid=75 ppid=1 name="supervise-daemo" uid=0 threads=9 regions=22 zombie=0 cpu_ms=2369
+proc pid=84 ppid=1 name="supervise-daemo" uid=0 threads=9 regions=21 zombie=0 cpu_ms=2554
+proc pid=92 ppid=69 name="sshd" uid=0 threads=9 regions=22 zombie=0 cpu_ms=12173
+proc pid=95 ppid=75 name="statsd" uid=0 threads=9 regions=21 zombie=0 cpu_ms=84593
+kdl> r 0x13030000
+error=not-mapped
+(rc 1)
+
+--- named threads, and every parked hart
+stopped: break-in
+hart=1
+harts_parked=1c
+kdl> threads
+thread tid=1 pid=1 name="init" state=blocked hart=4 nice=0 cpu_ms=113 deadline_ms=389736 pc=0x1dcbe
+thread tid=2 pid=1 name="init" state=blocked hart=4 nice=0 cpu_ms=454 deadline_ms=389744 pc=0x7ccd4
+thread tid=3 pid=1 name="init" state=blocked hart=3 nice=0 cpu_ms=84 deadline_ms=-1 pc=0x7ccd4
+thread tid=4 pid=1 name="init" state=blocked hart=1 nice=0 cpu_ms=60 deadline_ms=-1 pc=0x7ccd4
+thread tid=5 pid=1 name="init" state=blocked hart=3 nice=0 cpu_ms=83 deadline_ms=-1 pc=0x7ccd4
+thread tid=6 pid=1 name="init" state=blocked hart=2 nice=0 cpu_ms=1108 deadline_ms=389744 pc=0x1dcbe
+thread tid=46 pid=1 name="init" state=blocked hart=1 nice=0 cpu_ms=134 deadline_ms=-1 pc=0x7ccd4
+thread tid=106 pid=84 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7a0fc
+thread tid=118 pid=95 name="statsd" state=blocked hart=1 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7e6fc
+thread tid=107 pid=92 name="sshd" state=blocked hart=4 nice=0 cpu_ms=11 deadline_ms=-1 pc=0x7b664
+thread tid=108 pid=84 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=824 deadline_ms=389828 pc=0x1be36
+thread tid=29 pid=29 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=80 deadline_ms=-1 pc=0x7a0fc
+thread tid=109 pid=92 name="sshd" state=blocked hart=1 nice=0 cpu_ms=2226 deadline_ms=-1 pc=0x7b664
+thread tid=110 pid=92 name="sshd" state=blocked hart=4 nice=0 cpu_ms=4830 deadline_ms=390165 pc=0x1bf66
+thread tid=30 pid=29 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=548 deadline_ms=390064 pc=0x7a0fc
+thread tid=111 pid=84 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=547 deadline_ms=-1 pc=0x7a0fc
+thread tid=54 pid=1 name="init" state=blocked hart=4 nice=0 cpu_ms=781 deadline_ms=-1 pc=0x7ccd4
+thread tid=112 pid=112 name="qmcd" state=blocked hart=3 nice=0 cpu_ms=253 deadline_ms=-1 pc=0x7c174
+thread tid=31 pid=29 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=1174 deadline_ms=390064 pc=0x1be36
+thread tid=32 pid=29 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=2 deadline_ms=-1 pc=0x7a0fc
+thread tid=33 pid=29 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=12 deadline_ms=389736 pc=0x1be36
+thread tid=34 pid=29 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7a0fc
+thread tid=35 pid=29 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=58 deadline_ms=-1 pc=0x7a0fc
+thread tid=36 pid=29 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=809 deadline_ms=-1 pc=0x7a0fc
+thread tid=37 pid=37 name="timesyncd" state=blocked hart=4 nice=0 cpu_ms=68 deadline_ms=-1 pc=0x79aa4
+thread tid=38 pid=29 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=1 deadline_ms=-1 pc=0x7a0fc
+thread tid=39 pid=37 name="timesyncd" state=blocked hart=2 nice=0 cpu_ms=16 deadline_ms=435734 pc=0x79aa4
+thread tid=40 pid=37 name="timesyncd" state=blocked hart=4 nice=0 cpu_ms=1210 deadline_ms=3616060 pc=0x1bc66
+thread tid=41 pid=37 name="timesyncd" state=blocked hart=2 nice=0 cpu_ms=2 deadline_ms=-1 pc=0x79aa4
+thread tid=42 pid=37 name="timesyncd" state=blocked hart=2 nice=0 cpu_ms=2 deadline_ms=-1 pc=0x79aa4
+thread tid=43 pid=37 name="timesyncd" state=blocked hart=2 nice=0 cpu_ms=1 deadline_ms=-1 pc=0x79aa4
+thread tid=44 pid=37 name="timesyncd" state=blocked hart=1 nice=0 cpu_ms=10 deadline_ms=-1 pc=0x79aa4
+thread tid=45 pid=37 name="timesyncd" state=blocked hart=1 nice=0 cpu_ms=6 deadline_ms=-1 pc=0x79aa4
+thread tid=113 pid=95 name="statsd" state=blocked hart=1 nice=0 cpu_ms=27363 deadline_ms=390189 pc=0x7e6fc
+thread tid=114 pid=95 name="statsd" state=blocked hart=2 nice=0 cpu_ms=16221 deadline_ms=-1 pc=0x7e6fc
+thread tid=115 pid=95 name="statsd" state=blocked hart=3 nice=0 cpu_ms=14738 deadline_ms=-1 pc=0x7e6fc
+thread tid=119 pid=95 name="statsd" state=blocked hart=1 nice=0 cpu_ms=14904 deadline_ms=-1 pc=0x7e6fc
+thread tid=120 pid=112 name="qmcd" state=blocked hart=1 nice=0 cpu_ms=9 deadline_ms=435734 pc=0x7c174
+thread tid=121 pid=95 name="statsd" state=blocked hart=4 nice=0 cpu_ms=11281 deadline_ms=-1 pc=0x7e6fc
+thread tid=101 pid=92 name="sshd" state=blocked hart=1 nice=0 cpu_ms=2618 deadline_ms=443246 pc=0x7b664
+thread tid=122 pid=112 name="qmcd" state=blocked hart=4 nice=0 cpu_ms=7526 deadline_ms=389738 pc=0x1d776
+thread tid=116 pid=95 name="statsd" state=blocked hart=4 nice=0 cpu_ms=4 deadline_ms=-1 pc=0x7e6fc
+thread tid=102 pid=92 name="sshd" state=blocked hart=4 nice=0 cpu_ms=1050 deadline_ms=389737 pc=0x1bf66
+thread tid=103 pid=92 name="sshd" state=blocked hart=1 nice=0 cpu_ms=10 deadline_ms=-1 pc=0x7b664
+thread tid=104 pid=92 name="sshd" state=blocked hart=3 nice=0 cpu_ms=3 deadline_ms=-1 pc=0x7b664
+thread tid=105 pid=75 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=1032 deadline_ms=390613 pc=0x1be36
+thread tid=69 pid=69 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=172 deadline_ms=-1 pc=0x7a0fc
+thread tid=117 pid=84 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=926 deadline_ms=-1 pc=0x7a0fc
+thread tid=123 pid=112 name="qmcd" state=blocked hart=1 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7c174
+thread tid=124 pid=112 name="qmcd" state=blocked hart=3 nice=0 cpu_ms=1 deadline_ms=-1 pc=0x7c174
+thread tid=155 pid=92 name="sshd" state=blocked hart=3 nice=0 cpu_ms=960 deadline_ms=-1 pc=0x7b664
+thread tid=518 pid=95 name="statsd" state=blocked hart=3 nice=0 cpu_ms=3397 deadline_ms=390188 pc=0x1e53e
+thread tid=75 pid=75 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=150 deadline_ms=-1 pc=0x7a0fc
+thread tid=76 pid=69 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=417 deadline_ms=390259 pc=0x7a0fc
+thread tid=77 pid=69 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=9 deadline_ms=389735 pc=0x1be36
+thread tid=78 pid=69 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=905 deadline_ms=390259 pc=0x1be36
+thread tid=79 pid=69 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=4 deadline_ms=-1 pc=0x7a0fc
+thread tid=25725 pid=25725 name="sh" state=blocked hart=4 nice=0 cpu_ms=69 deadline_ms=390193 pc=0x1d9ae
+thread tid=25726 pid=25725 name="sh" state=blocked hart=4 nice=0 cpu_ms=25 deadline_ms=443256 pc=0x7b85c
+thread tid=25727 pid=25725 name="sh" state=blocked hart=1 nice=0 cpu_ms=2 deadline_ms=-1 pc=0x7b85c
+thread tid=25728 pid=25725 name="sh" state=blocked hart=4 nice=0 cpu_ms=6 deadline_ms=390276 pc=0x1d9ae
+thread tid=84 pid=84 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=210 deadline_ms=-1 pc=0x7a0fc
+thread tid=85 pid=75 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=179 deadline_ms=390613 pc=0x7a0fc
+thread tid=86 pid=75 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=150 deadline_ms=-1 pc=0x7a0fc
+thread tid=87 pid=75 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=1 deadline_ms=-1 pc=0x7a0fc
+thread tid=88 pid=75 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=1019 deadline_ms=-1 pc=0x7a0fc
+thread tid=89 pid=69 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7a0fc
+thread tid=90 pid=69 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=1128 deadline_ms=-1 pc=0x7a0fc
+thread tid=91 pid=75 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7a0fc
+thread tid=92 pid=92 name="sshd" state=blocked hart=3 nice=0 cpu_ms=2332 deadline_ms=-1 pc=0x7b664
+thread tid=93 pid=75 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=12 deadline_ms=389735 pc=0x1be36
+thread tid=94 pid=75 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=2 deadline_ms=-1 pc=0x7a0fc
+thread tid=95 pid=95 name="statsd" state=blocked hart=2 nice=0 cpu_ms=564 deadline_ms=-1 pc=0x7e6fc
+thread tid=96 pid=84 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=238 deadline_ms=389828 pc=0x7a0fc
+thread tid=97 pid=84 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=8 deadline_ms=-1 pc=0x7a0fc
+thread tid=98 pid=84 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=3 deadline_ms=-1 pc=0x7a0fc
+thread tid=99 pid=84 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=16 deadline_ms=389735 pc=0x1be36
+thread tid=100 pid=69 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=738 deadline_ms=-1 pc=0x7a0fc
+thread tid=25729 pid=25725 name="sh" state=blocked hart=1 nice=0 cpu_ms=2 deadline_ms=-1 pc=0x7b85c
+thread tid=25730 pid=25730 name="musl-main" state=blocked hart=1 nice=0 cpu_ms=16 deadline_ms=-1 pc=0x12088
+thread tid=25731 pid=25730 name="musl-reader" state=blocked hart=2 nice=0 cpu_ms=0 deadline_ms=408194 pc=0x12088
+thread tid=25732 pid=25730 name="musl-writer" state=blocked hart=2 nice=0 cpu_ms=0 deadline_ms=408195 pc=0x12088
+thread tid=25733 pid=25733 name="go-writer" state=blocked hart=3 nice=0 cpu_ms=47 deadline_ms=408244 pc=0x1b5d6
+thread tid=25734 pid=25733 name="gothreadnames" state=blocked hart=4 nice=0 cpu_ms=3 deadline_ms=443246 pc=0x72d3c
+thread tid=25735 pid=25733 name="gothreadnames" state=blocked hart=1 nice=0 cpu_ms=2 deadline_ms=-1 pc=0x72d3c
+thread tid=25736 pid=25733 name="gothreadnames" state=blocked hart=2 nice=0 cpu_ms=2 deadline_ms=-1 pc=0x72d3c
+thread tid=25737 pid=25733 name="go-reader" state=blocked hart=2 nice=0 cpu_ms=1 deadline_ms=408244 pc=0x1b5d6
+thread tid=25738 pid=25733 name="gothreadnames" state=blocked hart=4 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x72d3c
+kdl> bt hart 1
+error=that-hart-is-not-parked
+(rc 1)
+kdl> bt hart 2
+bt n=0 pc=0xffffffc00027c436 at=klock_enter+0x48
+bt n=1 pc=0xffffffc00028307e at=trap_handle+0x94
+bt n=2 pc=0xffffffc000283382 at=trap_entry+0x92
+bt n=3 pc=0xffffffc0002832aa at=trap_wait_for_interrupt+0x10
+bt n=4 pc=0xffffffc00027d4d4 at=klock_idle_wait+0x3c
+bt n=5 pc=0xffffffc0002246be at=sched_run+0xda
+bt n=6 pc=0xffffffc00024ad5a at=uspace_join+0x34
+bt n=7 pc=0xffffffc0002001ea at=smp_secondary_main+0x6a
+bt n=8 pc=0xffffffc000281d58 at=_secondary_high+0x20
+kdl> bt hart 3
+bt n=0 pc=0xffffffc00027c436 at=klock_enter+0x48
+bt n=1 pc=0xffffffc00028307e at=trap_handle+0x94
+bt n=2 pc=0xffffffc000283382 at=trap_entry+0x92
+bt n=3 pc=0xffffffc0002832aa at=trap_wait_for_interrupt+0x10
+bt n=4 pc=0xffffffc00027d4d4 at=klock_idle_wait+0x3c
+bt n=5 pc=0xffffffc0002246be at=sched_run+0xda
+bt n=6 pc=0xffffffc00024ad5a at=uspace_join+0x34
+bt n=7 pc=0xffffffc0002001ea at=smp_secondary_main+0x6a
+bt n=8 pc=0xffffffc000281d58 at=_secondary_high+0x20
+kdl> bt hart 4
+bt n=0 pc=0xffffffc00027c436 at=klock_enter+0x48
+bt n=1 pc=0xffffffc00028307e at=trap_handle+0x94
+bt n=2 pc=0xffffffc000283382 at=trap_entry+0x92
+bt n=3 pc=0xffffffc0002832aa at=trap_wait_for_interrupt+0x10
+bt n=4 pc=0xffffffc00027d4d4 at=klock_idle_wait+0x3c
+bt n=5 pc=0xffffffc0002246be at=sched_run+0xda
+bt n=6 pc=0xffffffc00024ad5a at=uspace_join+0x34
+bt n=7 pc=0xffffffc0002001ea at=smp_secondary_main+0x6a
+bt n=8 pc=0xffffffc000281d58 at=_secondary_high+0x20
+
+--- a simulated hang: the board was left stopped, and gen_goregress.sh run
+== a simulated hang, then the gate
+stopped: exit 0
+hang_dump: 192.168.86.20 does not answer; asking its kernel debugger
+hang_dump: .cache/kdl/20261219T122250Z.txt (194 lines)
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted true)
+gen_goregress: result in .cache/goregress/20261219T122226Z.json (exit 0)
+== all done
+
+--- the dump it took before it cut the power
+the board was already in the debugger
+kdl> bt
+bt n=0 pc=0xffffffc000250594 at=kdl_run_line+0x454
+bt n=1 pc=0xffffffc00024f504 at=enter+0x220
+bt n=2 pc=0xffffffc0002321c2 at=ktty_poll+0x6c
+bt n=3 pc=0xffffffc0002831ea at=trap_handle+0x200
+bt n=4 pc=0xffffffc000283382 at=trap_entry+0x92
+bt n=5 pc=0xffffffc0002832aa at=trap_wait_for_interrupt+0x10
+bt n=6 pc=0xffffffc00027d4d4 at=klock_idle_wait+0x3c
+bt n=7 pc=0xffffffc0002246be at=sched_run+0xda
+bt n=8 pc=0xffffffc000246256 at=uspace_run+0x190
+bt n=9 pc=0xffffffc00020a898 at=run_init_from_disk+0x1a2
+bt n=10 pc=0xffffffc00020631e at=run_user_programs+0x11ac
+bt n=11 pc=0xffffffc0002044b0 at=kmain_high+0x38b2
+bt n=12 pc=0xffffffc0002003b0 at=kmain+0x1c4
+bt n=13 pc=0xffffffc000200104 at=_start_high+0x24
+kdl> bt hart 1
+error=that-hart-is-not-parked
+(rc 1)
+kdl> bt hart 2
+bt n=0 pc=0xffffffc00027c436 at=klock_enter+0x48
+bt n=1 pc=0xffffffc00028307e at=trap_handle+0x94
+bt n=2 pc=0xffffffc000283382 at=trap_entry+0x92
+bt n=3 pc=0xffffffc0002832aa at=trap_wait_for_interrupt+0x10
+bt n=4 pc=0xffffffc00027d4d4 at=klock_idle_wait+0x3c
+bt n=5 pc=0xffffffc0002246be at=sched_run+0xda
+bt n=6 pc=0xffffffc00024ad5a at=uspace_join+0x34
+bt n=7 pc=0xffffffc0002001ea at=smp_secondary_main+0x6a
+bt n=8 pc=0xffffffc000281d58 at=_secondary_high+0x20
+kdl> bt hart 3
+bt n=0 pc=0xffffffc00027c436 at=klock_enter+0x48
+bt n=1 pc=0xffffffc00028307e at=trap_handle+0x94
+bt n=2 pc=0xffffffc000283382 at=trap_entry+0x92
+bt n=3 pc=0xffffffc0002832aa at=trap_wait_for_interrupt+0x10
+bt n=4 pc=0xffffffc00027d4d4 at=klock_idle_wait+0x3c
+bt n=5 pc=0xffffffc0002246be at=sched_run+0xda
+bt n=6 pc=0xffffffc00024ad5a at=uspace_join+0x34
+bt n=7 pc=0xffffffc0002001ea at=smp_secondary_main+0x6a
+bt n=8 pc=0xffffffc000281d58 at=_secondary_high+0x20
+kdl> bt hart 4
+bt n=0 pc=0xffffffc00027c436 at=klock_enter+0x48
+bt n=1 pc=0xffffffc00028307e at=trap_handle+0x94
+bt n=2 pc=0xffffffc000283382 at=trap_entry+0x92
+bt n=3 pc=0xffffffc0002832aa at=trap_wait_for_interrupt+0x10
+bt n=4 pc=0xffffffc00027d4d4 at=klock_idle_wait+0x3c
+bt n=5 pc=0xffffffc0002246be at=sched_run+0xda
+bt n=6 pc=0xffffffc00024ad5a at=uspace_join+0x34
+bt n=7 pc=0xffffffc0002001ea at=smp_secondary_main+0x6a
+bt n=8 pc=0xffffffc000281d58 at=_secondary_high+0x20
+kdl> threads
+thread tid=1 pid=1 name="init" state=blocked hart=4 nice=0 cpu_ms=113 deadline_ms=414060 pc=0x1dcbe
+thread tid=2 pid=1 name="init" state=blocked hart=4 nice=0 cpu_ms=459 deadline_ms=414076 pc=0x7ccd4
+thread tid=3 pid=1 name="init" state=blocked hart=3 nice=0 cpu_ms=84 deadline_ms=-1 pc=0x7ccd4
+thread tid=4 pid=1 name="init" state=blocked hart=1 nice=0 cpu_ms=60 deadline_ms=-1 pc=0x7ccd4
+thread tid=5 pid=1 name="init" state=blocked hart=3 nice=0 cpu_ms=83 deadline_ms=-1 pc=0x7ccd4
+thread tid=6 pid=1 name="init" state=blocked hart=4 nice=0 cpu_ms=1129 deadline_ms=-1 pc=0x7ccd4
+thread tid=46 pid=1 name="init" state=blocked hart=1 nice=0 cpu_ms=134 deadline_ms=-1 pc=0x7ccd4
+thread tid=106 pid=84 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7a0fc
+thread tid=118 pid=95 name="statsd" state=blocked hart=1 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7e6fc
+thread tid=107 pid=92 name="sshd" state=blocked hart=2 nice=0 cpu_ms=12 deadline_ms=-1 pc=0x7b664
+thread tid=108 pid=84 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=854 deadline_ms=414828 pc=0x1be36
+thread tid=29 pid=29 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=80 deadline_ms=-1 pc=0x7a0fc
+thread tid=109 pid=92 name="sshd" state=blocked hart=2 nice=0 cpu_ms=2281 deadline_ms=413953 pc=0x1bf66
+thread tid=110 pid=92 name="sshd" state=blocked hart=2 nice=0 cpu_ms=4883 deadline_ms=-1 pc=0x7b664
+thread tid=30 pid=29 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=553 deadline_ms=414064 pc=0x7a0fc
+thread tid=111 pid=84 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=558 deadline_ms=-1 pc=0x7a0fc
+thread tid=54 pid=1 name="init" state=blocked hart=1 nice=0 cpu_ms=799 deadline_ms=414075 pc=0x1dcbe
+thread tid=112 pid=112 name="qmcd" state=blocked hart=3 nice=0 cpu_ms=253 deadline_ms=-1 pc=0x7c174
+thread tid=31 pid=29 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=1200 deadline_ms=414064 pc=0x1be36
+thread tid=32 pid=29 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=2 deadline_ms=-1 pc=0x7a0fc
+thread tid=33 pid=29 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=12 deadline_ms=414060 pc=0x1be36
+thread tid=34 pid=29 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7a0fc
+thread tid=35 pid=29 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=58 deadline_ms=-1 pc=0x7a0fc
+thread tid=36 pid=29 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=824 deadline_ms=-1 pc=0x7a0fc
+thread tid=37 pid=37 name="timesyncd" state=blocked hart=4 nice=0 cpu_ms=68 deadline_ms=-1 pc=0x79aa4
+thread tid=38 pid=29 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=1 deadline_ms=-1 pc=0x7a0fc
+thread tid=39 pid=37 name="timesyncd" state=blocked hart=2 nice=0 cpu_ms=16 deadline_ms=435734 pc=0x79aa4
+thread tid=40 pid=37 name="timesyncd" state=blocked hart=1 nice=0 cpu_ms=1229 deadline_ms=3616060 pc=0x1bc66
+thread tid=41 pid=37 name="timesyncd" state=blocked hart=2 nice=0 cpu_ms=2 deadline_ms=-1 pc=0x79aa4
+thread tid=42 pid=37 name="timesyncd" state=blocked hart=2 nice=0 cpu_ms=2 deadline_ms=-1 pc=0x79aa4
+thread tid=43 pid=37 name="timesyncd" state=blocked hart=2 nice=0 cpu_ms=1 deadline_ms=-1 pc=0x79aa4
+thread tid=44 pid=37 name="timesyncd" state=blocked hart=1 nice=0 cpu_ms=10 deadline_ms=-1 pc=0x79aa4
+thread tid=45 pid=37 name="timesyncd" state=blocked hart=1 nice=0 cpu_ms=6 deadline_ms=-1 pc=0x79aa4
+thread tid=113 pid=95 name="statsd" state=blocked hart=1 nice=0 cpu_ms=29448 deadline_ms=414189 pc=0x7e6fc
+thread tid=114 pid=95 name="statsd" state=blocked hart=2 nice=0 cpu_ms=17282 deadline_ms=-1 pc=0x7e6fc
+thread tid=115 pid=95 name="statsd" state=blocked hart=4 nice=0 cpu_ms=15722 deadline_ms=-1 pc=0x7e6fc
+thread tid=119 pid=95 name="statsd" state=blocked hart=1 nice=0 cpu_ms=15877 deadline_ms=414189 pc=0x1e53e
+thread tid=120 pid=112 name="qmcd" state=blocked hart=1 nice=0 cpu_ms=9 deadline_ms=435734 pc=0x7c174
+thread tid=121 pid=95 name="statsd" state=blocked hart=4 nice=0 cpu_ms=11281 deadline_ms=-1 pc=0x7e6fc
+thread tid=101 pid=92 name="sshd" state=blocked hart=4 nice=0 cpu_ms=2649 deadline_ms=470743 pc=0x7b664
+thread tid=122 pid=112 name="qmcd" state=blocked hart=1 nice=0 cpu_ms=7852 deadline_ms=413953 pc=0x1d776
+thread tid=116 pid=95 name="statsd" state=blocked hart=4 nice=0 cpu_ms=4 deadline_ms=-1 pc=0x7e6fc
+thread tid=102 pid=92 name="sshd" state=blocked hart=4 nice=0 cpu_ms=1355 deadline_ms=-1 pc=0x7b664
+thread tid=103 pid=92 name="sshd" state=blocked hart=1 nice=0 cpu_ms=10 deadline_ms=-1 pc=0x7b664
+thread tid=104 pid=92 name="sshd" state=blocked hart=3 nice=0 cpu_ms=3 deadline_ms=-1 pc=0x7b664
+thread tid=105 pid=75 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=1047 deadline_ms=414613 pc=0x1be36
+thread tid=69 pid=69 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=172 deadline_ms=-1 pc=0x7a0fc
+thread tid=117 pid=84 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=926 deadline_ms=-1 pc=0x7a0fc
+thread tid=123 pid=112 name="qmcd" state=blocked hart=1 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7c174
+thread tid=124 pid=112 name="qmcd" state=blocked hart=3 nice=0 cpu_ms=1 deadline_ms=-1 pc=0x7c174
+thread tid=155 pid=92 name="sshd" state=blocked hart=4 nice=0 cpu_ms=960 deadline_ms=-1 pc=0x7b664
+thread tid=518 pid=95 name="statsd" state=blocked hart=1 nice=0 cpu_ms=4592 deadline_ms=-1 pc=0x7e6fc
+thread tid=75 pid=75 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=150 deadline_ms=-1 pc=0x7a0fc
+thread tid=76 pid=69 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=430 deadline_ms=414259 pc=0x7a0fc
+thread tid=77 pid=69 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=9 deadline_ms=414060 pc=0x1be36
+thread tid=78 pid=69 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=934 deadline_ms=-1 pc=0x7a0fc
+thread tid=79 pid=69 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=4 deadline_ms=-1 pc=0x7a0fc
+thread tid=84 pid=84 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=210 deadline_ms=-1 pc=0x7a0fc
+thread tid=85 pid=75 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=185 deadline_ms=414613 pc=0x7a0fc
+thread tid=86 pid=75 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=150 deadline_ms=-1 pc=0x7a0fc
+thread tid=87 pid=75 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=1 deadline_ms=-1 pc=0x7a0fc
+thread tid=88 pid=75 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=1044 deadline_ms=-1 pc=0x7a0fc
+thread tid=89 pid=69 name="supervise-daemo" state=blocked hart=4 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7a0fc
+thread tid=90 pid=69 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=1128 deadline_ms=-1 pc=0x7a0fc
+thread tid=91 pid=75 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=0 deadline_ms=-1 pc=0x7a0fc
+thread tid=92 pid=92 name="sshd" state=blocked hart=3 nice=0 cpu_ms=2334 deadline_ms=-1 pc=0x7b664
+thread tid=93 pid=75 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=13 deadline_ms=414059 pc=0x1be36
+thread tid=94 pid=75 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=2 deadline_ms=-1 pc=0x7a0fc
+thread tid=95 pid=95 name="statsd" state=blocked hart=2 nice=0 cpu_ms=564 deadline_ms=-1 pc=0x7e6fc
+thread tid=96 pid=84 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=243 deadline_ms=414828 pc=0x7a0fc
+thread tid=97 pid=84 name="supervise-daemo" state=blocked hart=1 nice=0 cpu_ms=8 deadline_ms=-1 pc=0x7a0fc
+thread tid=98 pid=84 name="supervise-daemo" state=blocked hart=3 nice=0 cpu_ms=3 deadline_ms=-1 pc=0x7a0fc
+thread tid=99 pid=84 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=17 deadline_ms=414060 pc=0x1be36
+thread tid=100 pid=69 name="supervise-daemo" state=blocked hart=2 nice=0 cpu_ms=759 deadline_ms=414258 pc=0x1be36
+kdl> procs
+proc pid=1 ppid=0 name="init" uid=0 threads=8 regions=21 zombie=0 cpu_ms=2864
+proc pid=29 ppid=1 name="supervise-daemo" uid=0 threads=9 regions=21 zombie=0 cpu_ms=2735
+proc pid=112 ppid=84 name="qmcd" uid=0 threads=5 regions=21 zombie=0 cpu_ms=8118
+proc pid=37 ppid=29 name="timesyncd" uid=0 threads=8 regions=22 zombie=0 cpu_ms=1336
+proc pid=69 ppid=1 name="supervise-daemo" uid=0 threads=8 regions=21 zombie=0 cpu_ms=3440
+proc pid=75 ppid=1 name="supervise-daemo" uid=0 threads=9 regions=22 zombie=0 cpu_ms=2596
+proc pid=84 ppid=1 name="supervise-daemo" uid=0 threads=9 regions=21 zombie=0 cpu_ms=2823
+proc pid=92 ppid=69 name="sshd" uid=0 threads=9 regions=22 zombie=0 cpu_ms=14490
+proc pid=95 ppid=75 name="statsd" uid=0 threads=9 regions=21 zombie=0 cpu_ms=94773
+kdl> irqs
+irq source=32 name="uart0_irq" taken=32
+irq source=78 name="gmac1_irq" taken=3881
+total taken=3913 unclaimed=0
+kdl> timers
+clock now_us=444181749 beats=5664 beat_in_us=-30219642
+sleeper tid=1 name="init" in_us=-30121554
+sleeper tid=2 name="init" in_us=-30105144
+sleeper tid=108 name="supervise-daemo" in_us=-29353681
+sleeper tid=109 name="sshd" in_us=-30228729
+sleeper tid=30 name="supervise-daemo" in_us=-30116827
+sleeper tid=54 name="init" in_us=-30105787
+sleeper tid=31 name="supervise-daemo" in_us=-30117510
+sleeper tid=33 name="supervise-daemo" in_us=-30121533
+sleeper tid=39 name="timesyncd" in_us=-8447132
+sleeper tid=40 name="timesyncd" in_us=3171878430
+sleeper tid=113 name="statsd" in_us=-29992325
+sleeper tid=119 name="statsd" in_us=-29992401
+sleeper tid=120 name="qmcd" in_us=-8447217
+sleeper tid=101 name="sshd" in_us=26561880
+sleeper tid=122 name="qmcd" in_us=-30228745
+sleeper tid=105 name="supervise-daemo" in_us=-29568741
+sleeper tid=76 name="supervise-daemo" in_us=-29922001
+sleeper tid=77 name="supervise-daemo" in_us=-30121578
+sleeper tid=85 name="supervise-daemo" in_us=-29567793
+sleeper tid=93 name="supervise-daemo" in_us=-30121768
+sleeper tid=96 name="supervise-daemo" in_us=-29352919
+sleeper tid=99 name="supervise-daemo" in_us=-30121747
+sleeper tid=100 name="supervise-daemo" in_us=-29922818
+kdl> dmesg 400
+log text=[00:04:35.671] I aslr: stack 3fffca3000, mmap floor 200209b000, trampoline 3fff4a2000
+log text=[00:04:37.427] I aslr: stack 3fff231000, mmap floor 20039c2000, trampoline 3ffea30000
+log text=[00:04:39.041] I aslr: stack 3fffc1c000, mmap floor 20008e6000, trampoline 3fff41b000
+log text=[00:04:40.815] I aslr: stack 3ffff99000, mmap floor 2002ff7000, trampoline 3fff798000
+log text=[00:04:42.666] I aslr: stack 3fff09a000, mmap floor 2000a6f000, trampoline 3ffe899000
+log text=[00:04:44.231] I aslr: stack 3ffff1b000, mmap floor 20008e3000, trampoline 3fff71a000
+log text=[00:04:45.937] I aslr: stack 3fff922000, mmap floor 20006e4000, trampoline 3fff121000
+log text=[00:04:47.672] I aslr: stack 3fff91d000, mmap floor 2003787000, trampoline 3fff11c000
+log text=[00:04:49.583] I aslr: stack 3fffc47000, mmap floor 2000a00000, trampoline 3fff446000
+log text=[00:04:51.314] I aslr: stack 3fff481000, mmap floor 2001419000, trampoline 3ffec80000
+log text=[00:04:53.235] I aslr: stack 3fffcdd000, mmap floor 2002ef3000, trampoline 3fff4dc000
+log text=[00:04:55.063] I aslr: stack 3fff2a0000, mmap floor 20037b8000, trampoline 3ffea9f000
+log text=[00:04:56.877] I aslr: stack 3fff019000, mmap floor 20008ad000, trampoline 3ffe818000
+log text=[00:04:58.759] I aslr: stack 3fff7b5000, mmap floor 2002d45000, trampoline 3ffefb4000
+log text=[00:05:00.432] I aslr: stack 3fff55c000, mmap floor 2001b35000, trampoline 3ffed5b000
+log text=[00:05:02.023] I aslr: stack 3fff00a000, mmap floor 2001c35000, trampoline 3ffe809000
+log text=[00:05:03.770] I aslr: stack 3fff635000, mmap floor 20036d4000, trampoline 3ffee34000
+log text=[00:05:05.545] I aslr: stack 3fffd4f000, mmap floor 2003d81000, trampoline 3fff54e000
+log text=[00:05:07.172] I aslr: stack 3fff698000, mmap floor 2003f08000, trampoline 3ffee97000
+log text=[00:05:08.943] I aslr: stack 3fff127000, mmap floor 20027fc000, trampoline 3ffe926000
+log text=[00:05:10.948] I aslr: stack 3fff392000, mmap floor 2002f21000, trampoline 3ffeb91000
+log text=[00:05:11.063] I aslr: stack 3fff57a000, mmap floor 20030dc000, trampoline 3ffed79000
+log text=[00:05:11.802] I aslr: stack 3fff415000, mmap floor 200298a000, trampoline 3ffec14000
+log text=[00:06:17.205] I aslr: stack 3fff73a000, mmap floor 200199b000, trampoline 3ffef39000
+log text=[00:06:17.290] I aslr: stack 3fffc54000, mmap floor 2001c5a000, trampoline 3fff453000
+log text=[00:06:23.149] I aslr: stack 3fff195000, mmap floor 2002cba000, trampoline 3ffe994000
+log text=[00:06:23.182] I aslr: stack 3fffb83000, mmap floor 200189e000, trampoline 3fff382000
+log text=[00:06:23.223] I aslr: stack 3fff43f000, mmap floor 2000f79000, trampoline 3ffec3e000
+log text=[00:06:48.584] I aslr: stack 3fff711000, mmap floor 2001016000, trampoline 3ffef10000
+log text=[00:06:50.336] I aslr: stack 3fffc6b000, mmap floor 200312d000, trampoline 3fff46a000
+
+--- QEMU: kdl_qemu_test.sh, kdl_tool_qemu_test.sh, hardened_qemu_test.sh
+ok commands
+ok break-in, commands, cont
+ok driver entry, and the program ended by itself
+ok panic
+ok a hung kernel
+ok reboot, from a hung kernel
+PASS
+ok a hundred commands, then cont
+ok a panic
+ok a hung kernel
+ok names: musl-main musl-reader musl-writer
+ok names: go-reader go-writer
+PASS
+ok no commands, no symbol table
+ok a panic says its cause only, and nobody gets in
+PASS

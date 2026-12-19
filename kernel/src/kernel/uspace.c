@@ -653,6 +653,36 @@ static bool resolve_copy_on_write(struct trapframe *tf) {
     return uspace_break_cow(me, va);
 }
 
+/* Copies a shared page into a frame of the writer's own and maps that.
+ *
+ * **Every hart that runs this process forgets the old frame, before it is
+ * given back.** The flush was local, so the process's other threads went on
+ * reading the frame it had just left: the other process's from then on, and
+ * anybody's once that one let go of it (found 2026-12-19, by a thread whose
+ * counter lost increments: it read the old count and stored into the new
+ * frame). Only harts with this table loaded can remember it, so a process
+ * on one hart pays nothing more. */
+static bool copy_for_the_writer(struct uproc *me, virt_t va, phys_t phys, uint64_t prot) {
+    phys_t fresh = 0;
+    if (mem_alloc_user_pages(1, 1, &fresh) != KERR_OK) {
+        return false;
+    }
+    copy_to_frames(fresh, frame_at(phys), PAGE_SIZE);
+    (void)pgtable_unmap(&me->pt, va);
+    if (pgtable_map(&me->pt, va, fresh, PAGE_SIZE, prot) != KERR_OK) {
+        (void)mem_free_pages(fresh, 1);
+        return false;
+    }
+    if (sched_space_is_elsewhere(me)) {
+        mmu_flush_tlb_everywhere();
+    } else {
+        mmu_flush_tlb_local();
+    }
+    (void)mem_free_pages(phys, 1); /* one holder fewer, not necessarily freed */
+    cow_copies++;
+    return true;
+}
+
 /* Gives a process its own copy of a shared page, or takes the last one over.
  *
  * **Reachable from a syscall as well as from a fault**, which is the whole
@@ -673,7 +703,7 @@ static bool resolve_copy_on_write(struct trapframe *tf) {
  * caller's signal that the refusal is real.
  */
 bool uspace_break_cow(struct uproc *me, virt_t va) {
-    phys_t phys = 0, fresh = 0;
+    phys_t phys = 0;
     uint64_t prot = 0, size = 0;
     if (me == NULL) {
         return false;
@@ -702,19 +732,7 @@ bool uspace_break_cow(struct uproc *me, virt_t va) {
         mmu_flush_tlb_local();
         return true;
     }
-    if (mem_alloc_user_pages(1, 1, &fresh) != KERR_OK) {
-        return false;
-    }
-    copy_to_frames(fresh, frame_at(phys), PAGE_SIZE);
-    (void)pgtable_unmap(&me->pt, va);
-    if (pgtable_map(&me->pt, va, fresh, PAGE_SIZE, (prot & ~PTE_COW) | PTE_W) != KERR_OK) {
-        (void)mem_free_pages(fresh, 1);
-        return false;
-    }
-    (void)mem_free_pages(phys, 1); /* one holder fewer, not necessarily freed */
-    cow_copies++;
-    mmu_flush_tlb_local();
-    return true;
+    return copy_for_the_writer(me, va, phys, (prot & ~PTE_COW) | PTE_W);
 }
 
 /* **Demand paging**: a fault inside a region the process was given, on a

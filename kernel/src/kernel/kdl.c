@@ -24,6 +24,7 @@ static struct {
     void (*while_waiting)(void);
     uint32_t owner; /* the hart at the prompt, NOBODY when there is none */
     bool parked[SMP_MAX_HARTS];
+    uint64_t frames[SMP_MAX_HARTS]; /* where each parked hart stands, for `bt` */
     bool leaving;   /* `cont` was given */
     bool for_good;  /* entered on a panic */
     bool listening; /* a hart is reading the UART for the sequence */
@@ -35,21 +36,27 @@ static uint32_t owner(void) {
 
 /* ── the other harts ────────────────────────────────────────────────────── */
 
-void kdl_stop_here(void) {
+bool kdl_stop_here(void) {
     uint32_t me = smp_hart_index();
     if (owner() == NOBODY || owner() == me || me >= SMP_MAX_HARTS) {
-        return;
+        return false;
     }
+    kdl.frames[me] = (uint64_t)(uintptr_t)__builtin_frame_address(0);
     __atomic_store_n(&kdl.parked[me], true, __ATOMIC_RELEASE);
     while (owner() != NOBODY) {
         __asm__ volatile("nop" : : : "memory");
     }
     __atomic_store_n(&kdl.parked[me], false, __ATOMIC_RELEASE);
     __asm__ volatile("fence.i" : : : "memory"); /* the debugger may have written code */
+    return true;
 }
 
 static bool is_parked(uint32_t hart) {
     return __atomic_load_n(&kdl.parked[hart], __ATOMIC_ACQUIRE);
+}
+
+uint64_t kdl_frame_of(uint32_t hart) {
+    return hart < SMP_MAX_HARTS && is_parked(hart) ? kdl.frames[hart] : 0;
 }
 
 /* The harts that run, this one aside, that have (not) parked. */
@@ -134,7 +141,7 @@ static bool take(void) {
         return true;
     }
     if (nobody != me) {
-        kdl_stop_here();
+        (void)kdl_stop_here();
         return false;
     }
     kdl_io_puts("\nerror=fault-inside-kdl\n");
@@ -176,7 +183,7 @@ void kdl_enter(const char *reason) {
 }
 
 void kdl_enter_panic(const struct trapframe *tf) {
-    (void)tf; /* printed by the trap path; `bt` will read it (K3.7) */
+    (void)tf; /* printed by the trap path; `bt` finds it on this stack */
     kdl.for_good = true;
     enter("panic");
 }

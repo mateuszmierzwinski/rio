@@ -159,6 +159,16 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   `help` lists the commands (`threads`, `procs`, `dmesg`, `irqs`, `timers`, `mem`, `r`, `w !`, `cont`, `reboot`). It answers when the
   kernel hangs with its lock held too: a hart that waits for the lock reads the UART itself. A panic lands there.
   `minikern.kdlbreak=<hex>|off`, `minikern.kdltest=panic`; `test/kdl_qemu_test.sh` drives all of it.
+  - **From the host: `tools/kdl`** (README there) breaks in over the bridge, runs commands and parses them. Every line a command
+    prints is a record, `[name] key=value …`; the tests refuse any other. `tools/hil/hang_dump.sh` takes a dump of a board
+    that does not answer, and the Go gate calls it before it cuts the power.
+  - **`bt [tid | hart <n>]` names the calls** that led anywhere in the kernel, through traps (`core/unwind.h`). The kernel is
+    linked twice: the first link's functions become the second's table (`toolchain/ksyms.sh`), and `.text` comes first, so
+    the table moves nothing; an image that does not match its table says so and gives addresses. An inlined function shows
+    as its caller. **A hart that hangs with interrupts off never parks, and its registers cannot be read**: for it there is
+    only what `KLOCK STUCK` says.
+  - **`--define=minikern_hardened=1`** builds a kernel without any of it: no break-in, no table, and a panic names its cause
+    and no address (`test/hardened_qemu_test.sh`).
 - Detectors kept in tree: `sched_stack_overflows`, `sched_slot_aliases`, `sched_spawn_failures`,
   `smp_hart_misses`, `uspace_replaced_pages`, `uspace_impossible_frames`, `uspace_stale_records`,
   `sched_overdue_wakes`, `sched_lost_deadlines`, `sched_missed_pokes`, `uspace_accessed_faults`,
@@ -285,6 +295,11 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **Never take apart the table you are running on** (2026-12-19, B3) — `execve` freed the old address space while the hart
   was still on it, starting with the kernel's half: it lived on what the TLB remembered, until a dynamic program had more
   to free and the hart faulted for ever in the trap entry, its stack gone, with no output. The new space loads first.
+- **Replacing a page is a removal too** (2026-12-19) — the copy a write makes after `fork` was flushed on the writer's hart only,
+  so the process's other threads went on reading the old frame, the child's by then and anybody's later. Every threaded
+  program that forks with copy-on-write had it (50 rounds of 50 in `memory_test`); it showed as one hang in hundreds of
+  `raise-race` runs, as a counter that lost increments. Go's forks share the space and never met it. **A stress that passed
+  once is one sample**: the same 30 minutes were clean the run before.
 - **`fork` gives each page once** (2026-12-19) — the break was walked again after the pass that gives every leaf, so a
   process with a heap on its break (every musl program that allocates) could not fork: EEXIST. Go never uses the break.
 - **No broadcast TLB flush here; a stale translation reads the wrong page** — removals reach every hart before

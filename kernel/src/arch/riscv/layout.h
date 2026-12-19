@@ -46,6 +46,7 @@
 #define KERNEL_VIRT_BASE  0xFFFFFFC000000000ull
 #define DIRECT_MAP_BASE   0xFFFFFFC800000000ull
 #define DEVICE_MAP_BASE   0xFFFFFFD000000000ull
+#define DEVICE_MAP_END    0xFFFFFFD400000000ull /* 16 GiB: the direct map may start here */
 
 /* The image sits 2 MiB into its slot, matching the 2 MiB the boot protocol's
  * `text_offset` puts it at in physical memory — so the low 30 bits of a

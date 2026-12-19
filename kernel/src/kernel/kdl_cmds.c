@@ -12,6 +12,7 @@
 #include "core/kdl_cmd.h"
 #include "core/kdl_io.h"
 #include "core/klog.h"
+#include "kernel/backtrace.h"
 #include "kernel/irq.h"
 #include "kernel/kdl.h"
 #include "kernel/sched.h"
@@ -103,7 +104,7 @@ static int cmd_thread(int argc, char **argv, void *ctx) {
                    r + 1u, (unsigned long long)x[1], r + 2u, (unsigned long long)x[2], r + 3u,
                    (unsigned long long)x[3]);
         }
-        return 0;
+        return backtrace_of_thread(tid);
     }
     return refuse("no-such-thread");
 }
@@ -126,6 +127,23 @@ static int cmd_procs(int argc, char **argv, void *ctx) {
 
 /* ── the kernel's own record ────────────────────────────────────────────── */
 
+/* One record a line; its `text` is all that follows, quotes included. */
+static void put_lines(char *text) {
+    while (*text != '\0') {
+        char *end = text;
+        while (*end != '\0' && *end != '\n') {
+            end++;
+        }
+        kdl_io_puts("log text=");
+        if (*end == '\n') {
+            *end++ = '\0';
+        }
+        kdl_io_puts(text);
+        kdl_io_puts("\n");
+        text = end;
+    }
+}
+
 static int cmd_dmesg(int argc, char **argv, void *ctx) {
     static char text[32768];
     uint64_t want = DMESG_LINES;
@@ -142,7 +160,7 @@ static int cmd_dmesg(int argc, char **argv, void *ctx) {
             break;
         }
     }
-    kdl_io_puts(text + from);
+    put_lines(text + from);
     return 0;
 }
 
@@ -209,7 +227,7 @@ static int cmd_mem(int argc, char **argv, void *ctx) {
         if (p == NULL || q == NULL) {
             return refuse("not-mapped");
         }
-        RECORD("mem at=0x%llx 0x%016llx 0x%016llx", (unsigned long long)(at + i),
+        RECORD("mem at=0x%llx w0=0x%016llx w8=0x%016llx", (unsigned long long)(at + i),
                (unsigned long long)*(const volatile uint64_t *)p,
                (unsigned long long)*(const volatile uint64_t *)q);
     }

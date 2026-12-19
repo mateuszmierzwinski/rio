@@ -177,6 +177,7 @@ _start_high:
 
     mv      a0, s0
     mv      a1, s1
+    li      s0, 0               /* no caller: `bt` stops here */
     call    kmain               /* a0 = hart id, a1 = device tree, as given */
 
     /* kmain does not return. If it ever does, stop this hart rather than
@@ -239,6 +240,7 @@ _secondary_high:
     mul     t1, t1, t2
     add     sp, t0, t1
 
+    li      s0, 0
     call    smp_secondary_main  /* a0 = hart id */
 
 1:  wfi

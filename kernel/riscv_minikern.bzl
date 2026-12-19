@@ -49,6 +49,18 @@ kernel_image = rule(
     doc = "Builds the kernel for the board platform and names the ELF the firmware loads.",
 )
 
+def _kernel_link(name, srcs, deps, linkopts, **kwargs):
+    cc_binary(
+        name = name,
+        srcs = srcs,
+        additional_linker_inputs = ["src/arch/riscv/link.ld"],
+        linkopts = linkopts,
+        local_defines = ['MINIKERN_VERSION=\\"%s\\"' % RIO_VERSION],
+        target_compatible_with = ["//kernel/platforms:riscv64"],
+        deps = deps,
+        **kwargs
+    )
+
 def kernel_binary(name, srcs, deps, load_address = None, binary = False, **kwargs):
     """A cc_binary with the kernel's link script and the version stamped in.
 
@@ -65,18 +77,21 @@ def kernel_binary(name, srcs, deps, load_address = None, binary = False, **kwarg
     linkopts = ["-Wl,-T,$(location src/arch/riscv/link.ld)"]
     if load_address:
         linkopts.append("-Wl,--defsym=KERNEL_LOAD=%s" % load_address)
-    if binary:
-        linkopts.append("-Wl,--oformat=binary")
-    cc_binary(
-        name = name,
-        srcs = srcs,
-        additional_linker_inputs = ["src/arch/riscv/link.ld"],
-        linkopts = linkopts,
-        local_defines = ['MINIKERN_VERSION=\\"%s\\"' % RIO_VERSION],
+
+    # Linked twice: the first link, an ELF with an empty symbol table, says
+    # where the functions are; the second carries that table (core/ksyms.h).
+    _kernel_link(name + "_first", srcs + [":ksyms_none"], deps, linkopts, tags = ["manual"])
+    native.genrule(
+        name = name + "_ksyms",
+        srcs = [":" + name + "_first"],
+        outs = [name + "_ksyms.S"],
+        cmd = "$(location //kernel/toolchain:ksyms.sh) /usr/bin/nm $< > $@",
+        tags = ["manual"],
         target_compatible_with = ["//kernel/platforms:riscv64"],
-        deps = deps,
-        **kwargs
+        tools = ["//kernel/toolchain:ksyms.sh"],
     )
+    final = ["-Wl,--oformat=binary"] if binary else []
+    _kernel_link(name, srcs + [":" + name + "_ksyms"], deps, linkopts + final, **kwargs)
 
 def user_binary(name, srcs, **kwargs):
     """A user-mode program: the same toolchain, a different address.

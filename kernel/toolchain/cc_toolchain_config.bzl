@@ -54,6 +54,8 @@ _COMPILE_FLAGS = [
     "-ffunction-sections",
     "-fdata-sections",
     "-O2",
+    # `bt` in the kernel debugger follows the frame records (core/unwind.h).
+    "-fno-omit-frame-pointer",
     "-g",
     "-Wall",
     "-Wextra",
