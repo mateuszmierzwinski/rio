@@ -135,26 +135,15 @@ int signal_action(uint32_t signo, const struct user_sigaction *in, struct user_s
     return KERR_OK;
 }
 
-int signal_mask(uint32_t how, const uint64_t *set, uint64_t *old) {
-    struct thread_signals *me = mine();
-    uint64_t was;
-    if (me == NULL) {
-        return KERR_SRCH;
-    }
-    was = me->blocked;
-    uint64_t want = set != NULL ? *set : 0; /* before *old is written: they may be one */
-    if (old != NULL) {
-        *old = was;
-    }
-    if (set == NULL) {
-        return KERR_OK;
-    }
+/* Changes a thread's mask as `sigprocmask` names the ways; SIGKILL and
+ * SIGSTOP stay out of it whatever was asked. */
+static int change_mask(struct thread_signals *me, uint32_t how, uint64_t want) {
     switch (how) {
     case SIG_BLOCK:
-        me->blocked = was | want;
+        me->blocked |= want;
         break;
     case SIG_UNBLOCK:
-        me->blocked = was & ~want;
+        me->blocked &= ~want;
         break;
     case SIG_SETMASK:
         me->blocked = want;
@@ -164,6 +153,18 @@ int signal_mask(uint32_t how, const uint64_t *set, uint64_t *old) {
     }
     me->blocked &= ~UNBLOCKABLE;
     return KERR_OK;
+}
+
+int signal_mask(uint32_t how, const uint64_t *set, uint64_t *old) {
+    struct thread_signals *me = mine();
+    uint64_t want = set != NULL ? *set : 0; /* before *old is written: they may be one */
+    if (me == NULL) {
+        return KERR_SRCH;
+    }
+    if (old != NULL) {
+        *old = me->blocked;
+    }
+    return set == NULL ? KERR_OK : change_mask(me, how, want);
 }
 
 /* Whether the interrupted code was already running on the alternate stack —

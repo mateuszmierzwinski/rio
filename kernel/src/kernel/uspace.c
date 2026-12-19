@@ -77,7 +77,7 @@ static uint64_t prot_bits(uint32_t prot);
  * frame-size guard said so the first time one was put there — and because a
  * process must outlive whatever created it. */
 static struct uproc procs[PROC_MAX];
-static uint32_t next_pid = 1;
+static uint32_t processes_created;
 
 static struct uproc *running;
 static struct uproc *building;
@@ -2424,10 +2424,31 @@ static void choose_layout(struct uproc *p) {
             (unsigned long long)p->trampoline, aslr_on ? "" : " (randomisation off)");
 }
 
+/* An id for a new process. With none left the count starts again, so the
+ * next one is init and is process 1. */
+static uint32_t new_pid(void) {
+    bool any = false;
+    for (uint32_t i = 0; i < PROC_MAX; i++) {
+        any = any || procs[i].used;
+    }
+    if (!any) {
+        sched_restart_ids();
+    }
+    processes_created++;
+    return (uint32_t)sched_new_id();
+}
+
+/* The umask of a process nobody forked, init's, as Linux starts it. With 0
+ * there, every directory a program made came out writable by everyone: few
+ * programs set one, trusting whoever started them. */
+#define FIRST_UMASK 022u
+
 struct uproc *uspace_alloc(void) {
     for (uint32_t i = 0; i < PROC_MAX; i++) {
         if (!procs[i].used) {
-            procs[i] = (struct uproc){.used = true, .pid = next_pid, .started_ns = timer_ns()};
+            uint32_t pid = new_pid();
+            procs[i] = (struct uproc){
+                .used = true, .pid = pid, .started_ns = timer_ns(), .umask = FIRST_UMASK};
             /* **The sets come from the uid, once, here.** A process whose
              * capabilities were left zero would be a root process that
              * could do nothing, and the first one has to be able to read
@@ -2437,9 +2458,8 @@ struct uproc *uspace_alloc(void) {
              * first process one without a special case: a group of one is
              * still a group, and `setpgid`/`setsid` then move it the same
              * way they move anything else. A fork inherits both. */
-            procs[i].pgid = next_pid;
-            procs[i].sid = next_pid;
-            next_pid++;
+            procs[i].pgid = pid;
+            procs[i].sid = pid;
             return &procs[i];
         }
     }
@@ -2530,7 +2550,7 @@ uint32_t uspace_pid_at(uint32_t index) {
 }
 
 uint32_t uspace_processes_created(void) {
-    return next_pid - 1u;
+    return processes_created;
 }
 
 /* Walked a region at a time and a leaf at a time: a 2 MiB leaf counts once,
@@ -4932,6 +4952,17 @@ static int record_rights(struct uproc *p, virt_t at, virt_t end, uint32_t prot) 
     return all_is_mapped(p, at, end, &all_recorded) && !all_recorded ? KERR_OK : KERR_NOMEM;
 }
 
+/* Every page there is in [at, end), stepping over what is empty. */
+static int protect_pages(struct uproc *p, virt_t at, virt_t end, uint32_t prot) {
+    int rc = KERR_OK;
+    while (rc == KERR_OK && at < end) {
+        uint64_t empty = pgtable_empty_span(&p->pt, at);
+        rc = empty != 0 ? KERR_OK : protect_one(p, at, prot);
+        at += empty != 0 ? empty : PAGE_SIZE;
+    }
+    return rc;
+}
+
 int uspace_protect(struct uproc *p, virt_t at, uint64_t bytes, uint32_t prot) {
     uint64_t pages = 0;
     virt_t end;
@@ -4951,11 +4982,7 @@ int uspace_protect(struct uproc *p, virt_t at, uint64_t bytes, uint32_t prot) {
     }
     rc = record_rights(p, at, end, prot);
     rc = rc != KERR_OK ? rc : protect_megapages(p, at, end, prot);
-    for (virt_t va = at; rc == KERR_OK && va < end;) {
-        uint64_t empty = pgtable_empty_span(&p->pt, va);
-        rc = empty != 0 ? KERR_OK : protect_one(p, va, prot);
-        va += empty != 0 ? empty : PAGE_SIZE;
-    }
+    rc = rc != KERR_OK ? rc : protect_pages(p, at, end, prot);
     /* `mprotect` both adds and takes away, and which one it did is not
      * tracked here — so it takes the safe side. */
     published_removal();
@@ -4988,7 +5015,7 @@ virt_t uspace_brk(struct uproc *p, virt_t want) {
 
 uint32_t uspace_current_umask(void) {
     const struct uproc *me = uspace_current();
-    return me == NULL ? 0u : me->umask;
+    return me == NULL ? FIRST_UMASK : me->umask; /* the kernel's own files too */
 }
 
 void uspace_set_umask_for_test(uint32_t mask) {

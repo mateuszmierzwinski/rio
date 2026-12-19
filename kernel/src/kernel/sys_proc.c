@@ -337,6 +337,8 @@ static int64_t do_execve(struct trapframe *tf, struct exec_args *args) {
         return rc;
     }
     (void)sched_take_clear_tid(); /* it named the old program's memory */
+    sched_become_first_thread();
+    me->membarriers = 0;
     /* `execve` does not return: the thread restarts at the new program's
      * entry point with a new stack, which `uspace_exec` has written into the
      * frame. */

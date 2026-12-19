@@ -128,6 +128,7 @@ struct thread {
     int32_t nice;
     uint32_t weight;
     uint64_t vruntime;
+    char name[THREAD_NAME_BYTES]; /* PR_SET_NAME; empty: the program's */
     uint64_t cpu_ns; /* time it has had a hart, charged as it leaves one */
     /* Which harts may run this thread, by **index** into the hart table and
      * not by hart id — the ids are the firmware's and on this board they
@@ -281,7 +282,19 @@ static uint64_t sleeps;
 static uint64_t late_total;
 static uint64_t worst_late;
 static bool deadlock_reported;
-static uint64_t next_tid = 1;
+/* **One counter for threads and processes**, as on Linux: a process's first
+ * thread has its pid, and no other thread's id is a pid. They were counted
+ * apart, so `gettid() == getpid()`, how a program asks whether this is its
+ * main thread, was false in the main thread and could be true in another. */
+static uint64_t next_id = 1;
+
+uint64_t sched_new_id(void) {
+    return next_id++;
+}
+
+void sched_restart_ids(void) {
+    next_id = 1;
+}
 
 static bool tracing;
 
@@ -356,7 +369,6 @@ int sched_init(struct uproc *proc, const struct trapframe *frame, uint64_t sp, u
         harts[i] = (struct hartstate){.current = SCHED_NO_THREAD};
     }
     scheduler_initialised = true;
-    next_tid = 1;
     process_over = false;
     idle_ticks = 0;
     deadlock_reported = false;
@@ -501,7 +513,7 @@ static int spawn(struct uproc *proc, const struct trapframe *frame, uint64_t sp,
     }
     *(volatile uint64_t *)mmu_phys_to_virt(stack) = KSTACK_CANARY;
     threads[slot] = (struct thread){.kstack = stack,
-                                    .tid = next_tid++,
+                                    .tid = sched_threads_of(proc) == 0 ? proc->pid : sched_new_id(),
                                     .state = THREAD_RUNNABLE,
                                     .owns_stack = true,
                                     .last_hart = SMP_MAX_HARTS,
@@ -1281,9 +1293,79 @@ uint64_t sched_affinity(void) {
  * would simply never be chosen again — a hang that looks like the scheduler
  * losing a thread rather than like a bad argument. The caller is told
  * instead, and keeps the affinity it had. */
+/* The thread `tid` names, or NULL; 0 is the caller. */
+static struct thread *thread_named(uint64_t tid) {
+    if (tid == 0) {
+        return running_thread();
+    }
+    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
+        if (threads[i].state != THREAD_FREE && threads[i].tid == tid) {
+            return &threads[i];
+        }
+    }
+    return NULL;
+}
+
+bool sched_affinity_of(uint64_t tid, uint64_t *mask) {
+    const struct thread *t = thread_named(tid);
+    if (t != NULL) {
+        *mask = placeable(t);
+    }
+    return t != NULL;
+}
+
+const char *sched_thread_name(void) {
+    const struct thread *t = running_thread();
+    return t != NULL ? t->name : "";
+}
+
+void sched_set_thread_name(const char *name) {
+    struct thread *t = running_thread();
+    for (uint32_t i = 0; t != NULL && i < THREAD_NAME_BYTES; i++) {
+        t->name[i] = i + 1u < THREAD_NAME_BYTES ? name[i] : '\0';
+        if (t->name[i] == '\0') {
+            return;
+        }
+    }
+}
+
+void sched_become_first_thread(void) {
+    struct thread *t = running_thread();
+    if (t != NULL && t->proc != NULL) {
+        t->tid = t->proc->pid;
+        t->name[0] = '\0';
+    }
+}
+
+/* Has a thread that is running where it no longer may give the hart up: a
+ * hart alone with one thread has no tick to notice it by. */
+static void leave_if_not_allowed(const struct thread *t) {
+    for (uint32_t h = 0; h < SMP_MAX_HARTS; h++) {
+        if (harts[h].current < SCHED_MAX_THREADS && &threads[harts[h].current] == t &&
+            !may_run_here(t, h)) {
+            harts[h].preempt_pending = true;
+            poke_idle_harts();
+        }
+    }
+}
+
+bool sched_set_affinity_of(uint64_t tid, uint64_t mask) {
+    struct thread *t = thread_named(tid);
+    uint64_t usable = mask & smp_running_mask() & ~isolated;
+    if (t == NULL || t == running_thread()) {
+        return t != NULL && sched_set_affinity(mask);
+    }
+    if (usable == 0) {
+        return false;
+    }
+    t->harts = mask & smp_running_mask();
+    leave_if_not_allowed(t);
+    return true;
+}
+
 bool sched_set_affinity(uint64_t mask) {
     struct thread *t = running_thread();
-    uint64_t exists = smp_hart_count() >= 64u ? ~0ull : (1ull << smp_hart_count()) - 1u;
+    uint64_t exists = smp_running_mask(); /* a hart nobody runs on is a wait for ever */
     if (t == NULL || (mask & exists & ~isolated) == 0) {
         return false;
     }
@@ -2415,15 +2497,6 @@ void sched_exit_proc(struct uproc *p, bool is_root) {
         t->state = THREAD_DYING;
         yield_to_scheduler();
     }
-}
-
-/* How many harts a process may run on. The harts that reached the kernel,
- * which is what the scheduler can actually hand a thread to — not the
- * number in the device tree, because a hart the firmware refused to start
- * is not a CPU this machine has. */
-uint32_t sched_cpus(void) {
-    uint32_t n = smp_running_count();
-    return n == 0 ? 1u : (n > SMP_MAX_HARTS ? SMP_MAX_HARTS : n);
 }
 
 /* Says which harts are still in the scheduling loop and what each is

@@ -53,6 +53,10 @@ const struct smp_hart *smp_hart(uint32_t index);
 /* How many are running kernel code, the boot hart included. */
 uint32_t smp_running_count(void);
 
+/* The same harts as a mask of places in the table: the ones that run
+ * programs. Not `0..n-1` on the board, whose place 0 is the S7. */
+uint64_t smp_running_mask(void);
+
 /* Starts every startable hart at `entry` (a **physical** address, because a
  * hart begins with translation off), handing each `opaque` in `a1`. Reports
  * how many the firmware accepted — a hart that refuses to start is logged

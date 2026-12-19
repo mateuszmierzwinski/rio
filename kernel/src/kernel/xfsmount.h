@@ -164,6 +164,10 @@ int xfsmount_write_at(const char *dir, const char *leaf, uint64_t off, const voi
 /* Makes `path` a directory, and every directory above it. An existing
  * component is not an error, which is what makes this safe on every boot. */
 int xfsmount_mkdir_p(const char *path);
+
+/* Makes one directory, with exactly these permission bits: KERR_EXIST when
+ * the name is taken, the lookup's error when its parent is not there. */
+int xfsmount_mkdir(const char *path, uint32_t mode);
 int xfsmount_write(const char *name, uint64_t off, const void *buf, uint32_t len);
 
 /* Reads a range of a file in the root directory. The whole-file reader
@@ -269,6 +273,10 @@ int xfsmount_times(const char *path, uint64_t *atime_s, uint64_t *mtime_s, uint6
  * not a copy. This is the mechanism a bounded log file rotates with: there
  * is no ftruncate either, so moving the file aside is the only option. */
 int xfsmount_rename_path(const char *from, const char *to);
+
+/* The same, refused with KERR_EXIST when `to` is there (RENAME_NOREPLACE):
+ * one step under the volume's lock. KERR_INVAL off the XFS volumes. */
+int xfsmount_rename_new(const char *from, const char *to);
 
 /* Reads a symbolic link's target into `out`, without a terminator.
  *

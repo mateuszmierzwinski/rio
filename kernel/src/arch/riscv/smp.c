@@ -212,6 +212,14 @@ uint32_t smp_running_count(void) {
     return __atomic_load_n(&running, __ATOMIC_SEQ_CST);
 }
 
+uint64_t smp_running_mask(void) {
+    uint64_t mask = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        mask |= __atomic_load_n(&harts[i].running, __ATOMIC_SEQ_CST) ? 1ull << i : 0u;
+    }
+    return mask;
+}
+
 /* A hart reporting that it reached the kernel.
  *
  * **Every hart calls this at once, so none of it may be a plain

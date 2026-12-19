@@ -8,4 +8,5 @@ cc_binary(
     copts = ["-Wall", "-Wextra", "-Werror"],
     target_compatible_with = ["//platforms:musl"],
     linkopts = ["-static"],
+    deps = ["//tests/userland/check"],
 )

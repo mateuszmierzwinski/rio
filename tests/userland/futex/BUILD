@@ -11,4 +11,5 @@ cc_binary(
         "-pthread",
         "-static",
     ],
+    deps = ["//tests/userland/check"],
 )

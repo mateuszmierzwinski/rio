@@ -1148,6 +1148,66 @@ int xfsmount_mkdir_p(const char *path) {
     return rc;
 }
 
+/* The inode a path names, on a frame of its own: the kernel's frame limit
+ * allows one inode a function. */
+static __attribute__((noinline)) int ino_at(struct xfs *vol, const char *within, uint64_t *ino) {
+    struct xfs_inode here;
+    int rc = xfs_path_lookup(vol, within, &here);
+    *ino = rc == KERR_OK ? here.ino : 0;
+    return rc;
+}
+
+/* Whether a directory can be made at `within`: nothing has the name, and
+ * what is above it is there. */
+static int name_is_free(struct xfs *vol, const char *within) {
+    char dir[MKDIR_PATH_MAX];
+    const char *leaf = NULL;
+    uint64_t ino = 0;
+    int rc = ino_at(vol, within, &ino);
+    if (rc != KERR_NOENT) {
+        return rc == KERR_OK ? KERR_EXIST : rc;
+    }
+    rc = split_parent(within, dir, sizeof dir, &leaf);
+    return rc != KERR_OK ? rc : ino_at(vol, dir, &ino);
+}
+
+/* The same question of a filesystem that is not XFS, asked by path. */
+static int mkdir_elsewhere(const struct vfs_mount *m, const char *path, const char *in) {
+    char dir[MKDIR_PATH_MAX];
+    const char *leaf = NULL;
+    uint32_t mode = 0, nlink = 0;
+    uint64_t size = 0;
+    int rc = xfsmount_stat_full(path, &mode, &size, &nlink);
+    if (rc != KERR_NOENT) {
+        return rc == KERR_OK ? KERR_EXIST : rc;
+    }
+    rc = split_parent(path, dir, sizeof dir, &leaf);
+    rc = rc != KERR_OK ? rc : xfsmount_stat_full(dir, &mode, &size, &nlink);
+    return rc != KERR_OK ? rc : m->ops->mkdir_p(m->self, in);
+}
+
+/* A new directory's mode, where the filesystem keeps one. */
+static int set_new_mode(const char *path, uint32_t mode) {
+    int rc = xfsmount_chmod_path(path, mode);
+    return rc == KERR_PERM || rc == KERR_NOTSUP ? KERR_OK : rc;
+}
+
+int xfsmount_mkdir(const char *path, uint32_t mode) {
+    const char *in = NULL, *within = NULL;
+    const struct vfs_mount *m = vfs_resolve(path, &in);
+    struct xfs *vol;
+    int rc;
+    if (m != NULL) {
+        rc = mkdir_elsewhere(m, path, in);
+        return rc != KERR_OK ? rc : set_new_mode(path, mode);
+    }
+    vol = enter_path(path, &within, EXCLUSIVE);
+    rc = vol == NULL ? KERR_NODEV : name_is_free(vol, within);
+    rc = rc != KERR_OK ? rc : mkdir_p_in(vol, within);
+    leave_volume(vol);
+    return rc != KERR_OK ? rc : set_new_mode(path, mode);
+}
+
 /* Writes `len` bytes at `off` into `dir/leaf`, creating the file if it is
  * not there.
  *
@@ -1466,6 +1526,26 @@ static int rename_in(struct xfs *vol, const char *fromwithin, const char *towith
     rc = rc != KERR_OK ? rc : dir_and_leaf(vol, towithin, todir, sizeof todir, &toleaf, &tolen);
     return rc != KERR_OK ? rc
                          : rename_resolved(vol, fromdir, fromleaf, fromlen, todir, toleaf, tolen);
+}
+
+/* The rename on `vol`, entered, to a name nothing has. */
+static int rename_new_in(struct xfs *vol, const char *fromwithin, const char *towithin) {
+    uint64_t ino = 0;
+    int rc = ino_at(vol, towithin, &ino);
+    if (rc == KERR_NOENT) {
+        return rename_in(vol, fromwithin, towithin);
+    }
+    return rc == KERR_OK ? KERR_EXIST : rc;
+}
+
+int xfsmount_rename_new(const char *from, const char *to) {
+    const char *fa = NULL, *fb = NULL;
+    const struct vfs_mount *m = NULL;
+    int frc = vfs_resolve_pair(from, to, &m, &fa, &fb);
+    if (frc != KERR_NOENT) {
+        return frc != KERR_OK ? frc : KERR_INVAL;
+    }
+    return on_one_volume(from, to, rename_new_in);
 }
 
 int xfsmount_rename_path(const char *from, const char *to) {

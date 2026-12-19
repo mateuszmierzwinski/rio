@@ -1,3 +1,4 @@
+#include "kernel/abiput.h"
 #include "kernel/shmem.h"
 #include "kernel/syscall.h"
 #include "kernel/mem.h"
@@ -658,61 +659,6 @@ static int64_t sys_gettid(struct trapframe *tf) {
  * 0..n-1, and this machine's hart ids are not that (the JH7110's are an S7
  * at 0 and four U74s at 1-4). Reporting hart 4 as bit 4 would describe a
  * five-CPU machine with a hole in it. */
-/* `sched_getaffinity(pid, len, mask)`.
- *
- * Reports **this thread's** mask, which until affinity existed was "every
- * CPU the machine has" — true then and a lie afterwards. A runtime that sets
- * an affinity and reads it back has to see what it set, and one that reads
- * it without setting it has to see the harts it can actually be placed on:
- * a reserved hart is not available to it, however present it is. */
-static int64_t sys_sched_getaffinity(struct trapframe *tf) {
-    uint8_t *mask = (uint8_t *)(uintptr_t)sysarg(tf, 2);
-    uint64_t bytes = sysarg(tf, 1);
-    uint32_t cpus = sched_cpus();
-    uint64_t allowed = sched_affinity();
-    if (bytes == 0 || !may_write(mask, bytes > 128u ? 128u : bytes)) {
-        return KERR_FAULT;
-    }
-    bytes = bytes > 128u ? 128u : bytes;
-    for (uint64_t i = 0; i < bytes; i++) {
-        mask[i] = 0u;
-    }
-    for (uint32_t cpu = 0; cpu < cpus && cpu / 8u < bytes; cpu++) {
-        if ((allowed & (1ull << cpu)) != 0) {
-            mask[cpu / 8u] |= (uint8_t)(1u << (cpu % 8u));
-        }
-    }
-    return (int64_t)(bytes < 8u ? bytes : 8u);
-}
-
-/* `sched_setaffinity(pid, len, mask)`.
- *
- * `pid` of 0 only — another thread's affinity needs a thread table lookup
- * this deliberately does not do yet, and answering about the caller instead
- * would be worse than refusing.
- *
- * The mask is read from user memory a byte at a time through the checked
- * copy, because it is a user pointer and the kernel must not dereference
- * one: a wrong pointer here would fault in the kernel, where a fault is a
- * panic, and one bad argument from any program would stop the machine. */
-static int64_t sys_sched_setaffinity(struct trapframe *tf) {
-    uint64_t pid = sysarg(tf, 0);
-    uint64_t bytes = sysarg(tf, 1);
-    virt_t user = (virt_t)sysarg(tf, 2);
-    uint64_t want = 0;
-    if (pid != 0) {
-        return KERR_PERM;
-    }
-    if (user == 0 || bytes == 0) {
-        return KERR_FAULT;
-    }
-    bytes = bytes > 8u ? 8u : bytes;
-    if (uspace_copy_in(&want, user, (uint32_t)bytes) != KERR_OK) {
-        return KERR_FAULT;
-    }
-    return sched_set_affinity(want) ? 0 : KERR_INVAL;
-}
-
 /* `setpriority(which, who, nice)`.
  *
  * Only `PRIO_PROCESS` with `who` of 0 — "me" — is supported, which is what a
@@ -872,266 +818,6 @@ static int64_t sys_ioctl(struct trapframe *tf) {
  * and a number in a `switch` cannot be waited on.
  */
 
-/* A runtime **checks descriptors 0, 1 and 2 before it does anything else** —
- * `runtime.checkfds` asks `fcntl(F_GETFD)` of each — and anything other than
- * success or EBADF makes it abort with "cannot open standard fds" before
- * `main` is reached. That was the first thing a real Go binary did here. */
-#define F_DUPFD 0u
-#define F_GETFD 1u
-#define F_SETFD 2u
-#define F_GETFL 3u
-#define F_SETFL 4u
-
-static int64_t sys_fcntl(struct trapframe *tf) {
-    struct file *f = fd_get((int32_t)sysarg(tf, 0));
-    if (f == NULL) {
-        return KERR_BADF;
-    }
-    switch (sysarg(tf, 1)) {
-    case F_DUPFD:
-        return fd_dup((int32_t)sysarg(tf, 0));
-    case F_GETFD:
-        return fd_cloexec((int32_t)sysarg(tf, 0)) ? 1 : 0;
-    case F_SETFD:
-        fd_set_cloexec((int32_t)sysarg(tf, 0), (sysarg(tf, 2) & 1u) != 0);
-        return 0;
-    case F_GETFL:
-        return (int64_t)(f->flags & O_NONBLOCK) | 2; /* O_RDWR */
-    case F_SETFL:
-        /* Only the status flags a caller may change. A runtime sets
-         * O_NONBLOCK on every socket it opens, so this is not optional. */
-        f->flags = (f->flags & ~O_NONBLOCK) | (sysarg(tf, 2) & O_NONBLOCK);
-        return 0;
-    default:
-        /* Record locks (kernel/flock.c); anything else is unknown. */
-        return flock_handles(sysarg(tf, 1))
-                   ? flock_fcntl((int32_t)sysarg(tf, 0), (uint32_t)sysarg(tf, 1), sysarg(tf, 2))
-                   : KERR_INVAL;
-    }
-}
-
-/* How often a blocked read looks again, whatever woke it or did not.
- *
- * A blocking read waits **as long as Linux's does**: until there is
- * something, the far end goes, or a signal arrives (EINTR). It gave up after
- * 30 s with EAGAIN, on the reasoning that no program reads that long on
- * purpose — but a login shell waiting for its next command does exactly
- * that, and Go takes EAGAIN on a blocking descriptor as an error: every idle
- * SSH session ended after 30 s (2026-12-15). Each wait is still bounded, so
- * no wake is relied on. */
-#define READ_RECHECK_NS 20000000ull
-
-/* After an object answered "would block" (`KERR_AGAIN`): a non-blocking
- * descriptor gets the EAGAIN, a pending signal ends the wait as EINTR, and a
- * blocking one waits for the object's readiness (the poller key every object
- * wakes) and returns 0 so the caller tries again. One rule for reads and
- * writes: a blocking descriptor blocks, in both directions. */
-static int64_t wait_until_ready(const struct file *f) {
-    if ((f->flags & O_NONBLOCK) != 0) {
-        return KERR_AGAIN;
-    }
-    if (sched_signal_pending()) {
-        return KERR_INTR;
-    }
-    (void)sched_futex_wait(SCHED_POLLER_KEY, timer_ns() + READ_RECHECK_NS);
-    return 0;
-}
-
-static int64_t sys_read(struct trapframe *tf) {
-    struct file *f = fd_get((int32_t)sysarg(tf, 0));
-    void *to = (void *)(uintptr_t)sysarg(tf, 1);
-    uint64_t n = sysarg(tf, 2);
-    uint32_t room;
-    if (f == NULL) {
-        return KERR_BADF;
-    }
-    if (f->ops->read == NULL) {
-        return KERR_INVAL;
-    }
-    room = (uint32_t)(n > (1u << 20) ? (1u << 20) : n);
-    if (n != 0 && !may_write(to, room)) {
-        return KERR_FAULT;
-    }
-    /* **A blocking descriptor blocks.** It did not: every object here
-     * answers `EAGAIN` when it has nothing, which is right for a
-     * non-blocking caller and was being handed to blocking ones too.
-     *
-     * Go hid that for sockets — its netpoller sets `O_NONBLOCK` and waits in
-     * epoll — but `os/exec` reads the child's status pipe with a *blocking*
-     * read, and a child that succeeds writes nothing at all. So the parent
-     * got `EAGAIN`, and Go reads a failed read of that pipe as **the child
-     * having failed**: every `exec` reported `fork/exec: resource
-     * temporarily unavailable` while nothing on the exec path had refused
-     * anything. Four boots went into clone, execve, the process table and
-     * the thread table before the dispatcher was asked which syscall
-     * answered `EAGAIN` and said `read`.
-     *
-     * The wait is on the poller key, which is what every object already
-     * wakes when its readiness changes. */
-    for (;;) {
-        int64_t got = f->ops->read(f, to, room);
-        int64_t waited;
-        if (got != KERR_AGAIN) {
-            return got;
-        }
-        if ((waited = wait_until_ready(f)) != 0) {
-            return waited;
-        }
-    }
-}
-
-/* pread64(fd, buf, count, offset) and pwrite64: a transfer at a position,
- * leaving the descriptor's own offset alone — how SQLite reads and writes
- * every page of a database. An object with no positions is ESPIPE, as on
- * Linux; the buffer is checked by the copy that uses it. */
-static int64_t positional(struct trapframe *tf, bool writing) {
-    struct file *f = fd_get((int32_t)sysarg(tf, 0));
-    uint64_t n = sysarg(tf, 2);
-    int64_t off = (int64_t)sysarg(tf, 3);
-    uint32_t room = (uint32_t)(n > (1u << 20) ? (1u << 20) : n);
-    if (f == NULL) {
-        return KERR_BADF;
-    }
-    if (writing ? f->ops->pwrite == NULL : f->ops->pread == NULL) {
-        return KERR_SPIPE;
-    }
-    if (off < 0) {
-        return KERR_INVAL;
-    }
-    return writing ? f->ops->pwrite(f, (const void *)(uintptr_t)sysarg(tf, 1), room, (uint64_t)off)
-                   : f->ops->pread(f, (void *)(uintptr_t)sysarg(tf, 1), room, (uint64_t)off);
-}
-
-static int64_t sys_pread64(struct trapframe *tf) {
-    return positional(tf, false);
-}
-
-static int64_t sys_pwrite64(struct trapframe *tf) {
-    return positional(tf, true);
-}
-
-/* One write to an object, waiting while it is full if the descriptor blocks.
- *
- * **A blocking writer was handed the would-block.** `sys_read` had learned to
- * wait (2026-12-15) and writes never had: a full pipe answers `KERR_AGAIN`, so
- * the 4 KiB pipe between `cat file` and `wc` filled and `cat` failed with
- * "resource temporarily unavailable" at 8 KiB, and a command's output over SSH
- * (a pipe to sshd) stopped at 4 KiB, while SFTP, which writes a socket Go
- * polls, was whole (2026-12-16). A partial write is returned as it is; the
- * caller writes the rest, as with Linux. */
-static int64_t write_blocking(struct file *f, const void *from, uint32_t n) {
-    for (;;) {
-        int64_t put = f->ops->write(f, from, n);
-        int64_t waited;
-        if (put != KERR_AGAIN) {
-            return put;
-        }
-        if ((waited = wait_until_ready(f)) != 0) {
-            return waited;
-        }
-    }
-}
-
-static int64_t sys_write(struct trapframe *tf) {
-    struct file *f = fd_get((int32_t)sysarg(tf, 0));
-    const void *from = (const void *)(uintptr_t)sysarg(tf, 1);
-    uint64_t n = sysarg(tf, 2);
-    if (f == NULL) {
-        return KERR_BADF;
-    }
-    if (f->ops->write == NULL) {
-        return KERR_INVAL;
-    }
-    /* **A write of nothing writes nothing, successfully**, as on Linux. The
-     * objects answer "moved nothing" as a would-block (a full pipe), so a
-     * zero-length write reached them as EAGAIN, and Go's bufio.Writer.Flush
-     * of an empty line end, or `head` at the end of its input, failed with
-     * "resource temporarily unavailable" (2026-12-15). */
-    if (n == 0) {
-        return 0;
-    }
-    if (!may_read(from, n > (1u << 20) ? (1u << 20) : n)) {
-        return KERR_FAULT;
-    }
-    return write_blocking(f, from, (uint32_t)(n > (1u << 20) ? (1u << 20) : n));
-}
-
-/* The scattered form, which a Go runtime uses for everything it prints. */
-static int64_t sys_writev(struct trapframe *tf) {
-    const struct user_iovec *iov = (const struct user_iovec *)(uintptr_t)sysarg(tf, 1);
-    struct file *f = fd_get((int32_t)sysarg(tf, 0));
-    uint64_t count = sysarg(tf, 2);
-    int64_t total = 0;
-    if (f == NULL) {
-        return KERR_BADF;
-    }
-    if (count > 1024u || !may_read(iov, count * sizeof *iov)) {
-        return KERR_INVAL;
-    }
-    if (f->ops->write == NULL) {
-        return KERR_INVAL;
-    }
-    for (uint64_t i = 0; i < count; i++) {
-        int64_t wrote; /* write_blocking's width; a file op's int32_t widens into it */
-        if (iov[i].len == 0) {
-            continue;
-        }
-        if (!may_read((const void *)(uintptr_t)iov[i].base, iov[i].len)) {
-            return total > 0 ? total : KERR_FAULT;
-        }
-        /* Only the first piece waits: once some bytes are in, a full object
-         * ends the call with that count, which the caller resubmits. */
-        wrote = total == 0 ? write_blocking(f, (const void *)(uintptr_t)iov[i].base, (uint32_t)iov[i].len)
-                           : f->ops->write(f, (const void *)(uintptr_t)iov[i].base, (uint32_t)iov[i].len);
-        if (wrote < 0) {
-            return total > 0 ? total : wrote;
-        }
-        total += wrote;
-    }
-    return total;
-}
-
-static int64_t sys_close(struct trapframe *tf) {
-    flock_closing((int32_t)sysarg(tf, 0)); /* POSIX: any close drops the file's locks */
-    return fd_close((int32_t)sysarg(tf, 0));
-}
-
-static int64_t sys_dup(struct trapframe *tf) {
-    return fd_dup((int32_t)sysarg(tf, 0));
-}
-
-/* `dup3`: duplicate onto a chosen descriptor. This is what puts a pipe on
- * descriptor 1 before an `exec`, and the reason the call exists. Unlike
- * `dup2` it refuses `from == to`, which is how a caller can tell the two
- * apart. */
-static int64_t sys_dup3(struct trapframe *tf) {
-    int32_t from = (int32_t)sysarg(tf, 0), to = (int32_t)sysarg(tf, 1);
-    uint64_t flags = sysarg(tf, 2);
-    int rc;
-    if (from == to || (flags & ~(uint64_t)O_CLOEXEC) != 0) {
-        return KERR_INVAL;
-    }
-    rc = fd_dup_to(from, to);
-    if (rc >= 0 && (flags & O_CLOEXEC) != 0) {
-        fd_set_cloexec(to, true);
-    }
-    return rc;
-}
-
-static int64_t sys_pipe2(struct trapframe *tf) {
-    int32_t fds[2] = {-1, -1};
-    int rc = fdobjects_open_pipe(fds, (uint32_t)sysarg(tf, 1) & (O_NONBLOCK | O_CLOEXEC));
-    if (rc != KERR_OK) {
-        return rc;
-    }
-    if (uspace_copy_out(sysarg(tf, 0), fds, sizeof fds) != KERR_OK) {
-        (void)fd_close(fds[0]);
-        (void)fd_close(fds[1]);
-        return KERR_FAULT;
-    }
-    return 0;
-}
-
 /* Opening a path. There is no filesystem in a process's view of the world,
  * so this is the short list of synthesised files in `fdobjects.c` and
  * `ENOENT` for everything else — which is the right answer for a probe and
@@ -1140,173 +826,76 @@ static int64_t sys_pipe2(struct trapframe *tf) {
  * `/dev/null` is the entry that had to exist: a runtime opens it for any
  * command whose input it was not given, so `os/exec` could not start a
  * program at all without it. */
-#define OPEN_MAX_PATH 256u
+#define OPEN_MAX_PATH SYSCALL_PATH_MAX
 
 /* Defined with the other path helpers, below. */
 static int copy_in_path_at(struct trapframe *tf, uint32_t dirfd_argno, uint32_t argno,
                            char *path);
+
+int syscall_path_at(struct trapframe *tf, uint32_t dirfd_argno, uint32_t argno, char *path,
+                    bool follow) {
+    int rc = copy_in_path_at(tf, dirfd_argno, argno, path);
+    return rc != KERR_OK || !follow ? rc : syscall_follow_last_link(path, OPEN_MAX_PATH);
+}
 
 /* **The access mode has to get through.** This once masked the flags down
  * to `O_NONBLOCK | O_CLOEXEC`, so `flags & 3` was always `O_RDONLY` and the
  * descriptor layer's write path could never be reached. `O_CREAT` and
  * `O_TRUNC` come through for the same reason: the layer below decides what
  * they mean. The path resolves against `dirfd` like every *at call's. */
-/* `O_NOFOLLOW` (asm-generic) and `AT_SYMLINK_NOFOLLOW`: act on a link
- * itself rather than on what it names. */
-#define O_NOFOLLOW_FLAG 0400000u
-#define AT_SYMLINK_NOFOLLOW_FLAG 0x100u
+static int any_readlink(const char *path, char *buf, uint32_t max, uint32_t *got);
 
-static int64_t sys_openat(struct trapframe *tf) {
-    char path[OPEN_MAX_PATH];
-    int rc = copy_in_path_at(tf, 0, 1, path);
-    if (rc == KERR_OK && ((uint32_t)sysarg(tf, 2) & O_NOFOLLOW_FLAG) == 0) {
-        rc = syscall_follow_last_link(path, sizeof path);
-    }
-    if (rc != KERR_OK) {
-        return rc;
-    }
-    rc = fdobjects_open_path_mode(path,
-                                  (uint32_t)sysarg(tf, 2) &
-                                      (O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC | O_APPEND |
-                                       O_NONBLOCK | O_CLOEXEC),
-                                  (uint32_t)sysarg(tf, 3));
-    if (rc >= 0) {
-        file_set_path(fd_get(rc), path);
-    }
-    return rc;
+
+/* Whether path, its last component not followed, is a symbolic link. */
+static bool is_a_link(const char *path) {
+    char target[OPEN_MAX_PATH];
+    uint32_t got = 0;
+    return any_readlink(path, target, sizeof target, &got) == KERR_OK;
 }
 
-/* `struct stat` as the generic ABI lays it out — which is what riscv64 uses,
- * so these offsets are the ones a Go binary reads.
- *
- * **Written field by field at fixed offsets rather than as a C struct.**
- * This kernel's own `struct` would have to match the ABI's padding exactly,
- * and the one time that was done by declaring a struct — `epoll_event` — it
- * was packed on the assumption that x86-64's layout is everyone's, and a Go
- * runtime dereferenced half a pointer inside `runtime.netpoll`. Offsets in
- * one place, copied out once, cannot drift from a declaration somewhere
- * else. */
-#define STAT_BYTES 128u
-#define STAT_DEV 0u
-#define STAT_INO 8u
-#define STAT_MODE 16u
-#define STAT_NLINK 20u
-#define STAT_UID 24u
-#define STAT_GID 28u
-#define STAT_SIZE 48u
-#define STAT_BLKSIZE 56u
-#define STAT_BLOCKS 64u
-#define STAT_ATIME 72u /* each a seconds then a nanoseconds field, eight bytes apiece */
-#define STAT_MTIME 88u
-#define STAT_CTIME 104u
-
-/* The block size reported. A program that divides a size by this to size a
- * buffer gets a sensible answer, and `st_blocks` is in 512-byte units
- * whatever it says — a detail that has nothing to do with it and is the
- * usual mistake. */
-#define STAT_REPORTED_BLKSIZE 4096u
-
-static void put_stat_u32(uint8_t *at, uint32_t off, uint32_t v) {
-    for (uint32_t i = 0; i < 4u; i++) {
-        at[off + i] = (uint8_t)(v >> (i * 8u));
+/* What opening a link itself answers. O_EXCL creates, so a name that is
+ * taken is taken, wherever it points: following it let a planted link choose
+ * the file a program thought it had made. O_NOFOLLOW refuses. */
+static int refuse_link(uint32_t flags) {
+    if ((flags & O_EXCL) != 0) {
+        return KERR_EXIST;
     }
+    return (flags & O_DIRECTORY) != 0 ? KERR_NOTDIR : KERR_LOOP;
 }
 
-static void put_stat_u64(uint8_t *at, uint32_t off, uint64_t v) {
-    for (uint32_t i = 0; i < 8u; i++) {
-        at[off + i] = (uint8_t)(v >> (i * 8u));
-    }
-}
-
-/* The three times into a stat at the offsets of their seconds fields (the
- * nanoseconds stay zero). True when the file has times. */
-static bool put_times(const char *path, uint8_t *out, uint32_t atime_at, uint32_t mtime_at,
-                      uint32_t ctime_at) {
-    uint64_t a = 0, m = 0, c = 0;
-    if (xfsmount_times(path, &a, &m, &c) != KERR_OK) {
-        return false;
-    }
-    put_stat_u64(out, atime_at, a);
-    put_stat_u64(out, mtime_at, m);
-    put_stat_u64(out, ctime_at, c);
-    return true;
-}
-
-/* `newfstatat(dirfd, path, statbuf, flags)`: a relative path resolves
- * against `dirfd`, or the working directory for `AT_FDCWD`
- * (`copy_in_path_at`).
- */
-static bool is_synthesised_resolv(const char *path) {
-    const char *want = "/etc/resolv.conf";
-    uint32_t i = 0;
-    while (want[i] != '\0' && path[i] == want[i]) {
-        i++;
-    }
-    return want[i] == '\0' && path[i] == '\0';
-}
-
-static int64_t sys_newfstatat(struct trapframe *tf) {
-    char path[OPEN_MAX_PATH];
-    uint8_t out[STAT_BYTES] = {0};
+/* An open's path, its last link followed, refused or neither as the flags
+ * say, and the O_DIRECTORY promise kept. */
+static int path_to_open(struct trapframe *tf, uint32_t flags, char *path) {
+    bool itself = (flags & O_NOFOLLOW) != 0 || (flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL);
     uint32_t mode = 0, nlink = 0;
     uint64_t size = 0;
-    int rc = copy_in_path_at(tf, 0, 1, path);
-    if (rc == KERR_OK && ((uint32_t)sysarg(tf, 3) & AT_SYMLINK_NOFOLLOW_FLAG) == 0) {
-        rc = syscall_follow_last_link(path, sizeof path);
+    int rc = syscall_path_at(tf, 0, 1, path, !itself);
+    if (rc == KERR_OK && itself && is_a_link(path)) {
+        return refuse_link(flags);
     }
-    if (rc != KERR_OK) {
+    if (rc != KERR_OK || (flags & O_DIRECTORY) == 0) {
         return rc;
     }
-    if (procfs_has(path)) {
-        /* **`/proc` has to answer a stat as well as an open.**
-         *
-         * The generated files were wired into the open path only, so
-         * anything that stats before reading — which is what Go's
-         * `os.ReadFile` and every sensible client does — got `ENOENT` from
-         * the filesystem and never tried to open them. A synthesised file
-         * consulted in one place and not the other is the same shape as
-         * every other half-wired mechanism this tree has paid for.
-         *
-         * The size is the file's own current length, taken by generating
-         * it: these are a few hundred bytes and the content is the only
-         * thing that knows how long it is. A guessed size would make a
-         * reader stop short or wait for bytes that never come. */
-        static char sizing[PROCFS_MAX_BYTES];
-        uint32_t wrote = 0;
-        if (procfs_generate(path, sizing, PROCFS_MAX_BYTES, &wrote) != KERR_OK) {
-            return KERR_NOENT;
-        }
-        mode = procfs_is_link(path) ? 0120777u : 0100444u; /* a link (lstat), or a read-only file */
-        size = wrote;
-        nlink = 1u;
-    } else {
-        rc = xfsmount_stat_full(path, &mode, &size, &nlink);
-        if (rc == KERR_NOENT && is_synthesised_resolv(path)) {
-            /* **The resolver's file answers a stat too**, as /proc's do:
-             * it opened and read fine, but Go's resolver stats it first and,
-             * told it does not exist, asked [::1]:53 — so no name resolved on
-             * a card-booted board, and its clock could never be set. */
-            mode = 0100644u;
-            size = fdobjects_resolv_bytes();
-            nlink = 1u;
-            rc = KERR_OK;
-        }
-        if (rc != KERR_OK) {
-            return rc;
-        }
+    rc = xfsmount_stat_full(path, &mode, &size, &nlink);
+    return rc == KERR_OK && (mode & 0170000u) != 0040000u ? KERR_NOTDIR : rc;
+}
+
+/* An O_PATH descriptor names a place: opened as for reading, and then no
+ * call reads through it (`takes`, sys_io.c). */
+static int64_t sys_openat(struct trapframe *tf) {
+    char path[OPEN_MAX_PATH];
+    uint32_t flags = (uint32_t)sysarg(tf, 2);
+    uint32_t keep = (flags & O_PATH) != 0 ? O_CLOEXEC
+                                          : O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC | O_APPEND |
+                                                O_NONBLOCK | O_CLOEXEC;
+    int rc = path_to_open(tf, flags, path);
+    rc = rc != KERR_OK ? rc : fdobjects_open_path_mode(path, flags & keep, (uint32_t)sysarg(tf, 3));
+    if (rc >= 0) {
+        struct file *f = fd_get(rc);
+        file_set_path(f, path);
+        f->flags |= flags & O_PATH;
     }
-    put_stat_u32(out, STAT_MODE, mode);
-    put_stat_u32(out, STAT_NLINK, nlink);
-    put_stat_u64(out, STAT_SIZE, size);
-    put_stat_u32(out, STAT_BLKSIZE, STAT_REPORTED_BLKSIZE);
-    /* `st_blocks` is in 512-byte units by definition, regardless of
-     * `st_blksize`. Rounded up, because a file of one byte occupies a block
-     * and reporting zero would have `du` call it empty. */
-    put_stat_u64(out, STAT_BLOCKS, (size + 511u) / 512u);
-    put_stat_u64(out, STAT_INO, reclock_identity(path)); /* see put_fstat */
-    put_stat_u64(out, STAT_DEV, 1u);
-    (void)put_times(path, out, STAT_ATIME, STAT_MTIME, STAT_CTIME);
-    return uspace_copy_out(sysarg(tf, 2), out, STAT_BYTES) == KERR_OK ? 0 : KERR_FAULT;
+    return rc;
 }
 
 /* `getdents64(fd, buf, count)`.
@@ -1355,12 +944,10 @@ static int64_t sys_getdents64(struct trapframe *tf) {
 
 /* `mkdirat(dirfd, path, mode)` and `unlinkat(dirfd, path, flags)`.
  *
- * Absolute paths only, for the same reason as `newfstatat`: there is no
- * per-process working directory to resolve a relative one against, and
- * guessing would act on a different file than the caller named. The mode is
- * accepted and ignored — this filesystem writer sets 0755 on a directory
- * itself, and pretending to honour a mode it does not store would be a
- * worse answer than visibly not taking one. */
+ * `mkdirat` makes one directory, with the mode asked for less the umask. It
+ * used to make the parents too, answer success for a name already taken and
+ * give 0755 whatever was asked: a program that makes a private directory
+ * (0700), or takes a lock by making one, got neither. */
 /* Joins a relative path onto the working directory, in place.
  *
  * **This is what makes `chdir` a setting rather than a stored string.** The
@@ -1483,7 +1070,9 @@ static int64_t sys_mkdirat(struct trapframe *tf) {
     char path[OPEN_MAX_PATH];
     int rc = copy_in_path_at(tf, 0, 1, path);
     rc = rc != KERR_OK ? rc : perm_may_change_entry(path);
-    return rc != KERR_OK ? rc : xfsmount_mkdir_p(path);
+    return rc != KERR_OK ? rc
+                         : xfsmount_mkdir(path, xfsmount_create_permissions(
+                                                    (uint32_t)sysarg(tf, 2) & 01777u));
 }
 
 /* AT_REMOVEDIR: unlinkat removes a directory only when asked to. */
@@ -1557,6 +1146,9 @@ static int copy_in_path_at(struct trapframe *tf, uint32_t dirfd_argno, uint32_t 
     }
     if (dirfd == AT_FDCWD_VALUE) {
         return join_onto_cwd(path);
+    }
+    if (fd_get(dirfd) == NULL) {
+        return KERR_BADF;
     }
     base = fdobjects_dir_path(fd_get(dirfd));
     rc = base == NULL ? KERR_NOTDIR : join_onto(base, path);
@@ -1705,16 +1297,18 @@ static int64_t sys_linkat(struct trapframe *tf) {
 
 /* renameat2(olddirfd, oldpath, newdirfd, newpath, flags).
  *
- * The flags are refused rather than ignored: `RENAME_NOREPLACE` and
- * `RENAME_EXCHANGE` change what the call means, and a caller that asked for
- * "do not replace" and got a replacement has lost a file. Zero flags is the
- * ordinary rename, which is what this does. */
+ * `RENAME_NOREPLACE` is decided inside the filesystem's lock, so nothing can
+ * take the name between the look and the move. `RENAME_EXCHANGE` is refused
+ * as a filesystem without it refuses: EINVAL. */
+#define RENAME_NOREPLACE 1ull
+
 static int64_t sys_renameat2(struct trapframe *tf) {
     char from[OPEN_MAX_PATH];
     char to[OPEN_MAX_PATH];
+    uint64_t flags = sysarg(tf, 4);
     int rc;
-    if (sysarg(tf, 4) != 0) {
-        return KERR_NOTSUP;
+    if ((flags & ~RENAME_NOREPLACE) != 0) {
+        return KERR_INVAL;
     }
     rc = copy_in_path_at(tf, 0, 1, from);
     if (rc != KERR_OK) {
@@ -1723,89 +1317,10 @@ static int64_t sys_renameat2(struct trapframe *tf) {
     rc = copy_in_path_at(tf, 2, 3, to);
     rc = rc != KERR_OK ? rc : perm_may_change_entry(from);
     rc = rc != KERR_OK ? rc : perm_may_change_entry(to);
-    return rc != KERR_OK ? rc : xfsmount_rename_path(from, to);
-}
-
-/* fstat(fd, statbuf) — the board asked for this one by name.
- *
- * **Found by running a userland, not by reading a list.** Go's `os` package
- * stats its own descriptors during process setup, and the kernel answered
- * ENOSYS; the program carried on and then failed somewhere less obvious.
- * That is the shape of an ABI gap: it does not announce itself where it
- * happens.
- *
- * What it reports is what a descriptor can honestly say. A descriptor with
- * bytes behind it is a regular file of that size; anything else — a console,
- * a pipe, a socket — is a character device of no size, which is what makes a
- * Go program treat it as a stream it must not try to seek. Claiming a
- * regular file for a pipe would be worse than this: a caller would then
- * believe a seek could work.
- */
-/* Writes an `fstat` answer. A file opened for writing reports the file's
- * real mode, size and links and its path identity as the inode — the same
- * one `stat` reports, which SQLite checks to know its database was not
- * moved; it used to say "character device, empty" for every one. */
-static int64_t put_fstat(virt_t to, uint32_t mode, uint64_t size, uint32_t nlink, uint64_t ino) {
-    uint8_t out[STAT_BYTES] = {0};
-    put_stat_u32(out, STAT_MODE, mode);
-    put_stat_u32(out, STAT_NLINK, nlink);
-    put_stat_u64(out, STAT_SIZE, size);
-    put_stat_u32(out, STAT_BLKSIZE, STAT_REPORTED_BLKSIZE);
-    put_stat_u64(out, STAT_BLOCKS, (size + 511u) / 512u);
-    put_stat_u64(out, STAT_INO, ino);
-    put_stat_u64(out, STAT_DEV, 1u);
-    return uspace_copy_out(to, out, STAT_BYTES) == KERR_OK ? 0 : KERR_FAULT;
-}
-
-static int64_t sys_fstat(struct trapframe *tf) {
-    const uint8_t *bytes = NULL;
-    uint32_t size = 0, nlink = 1u;
-    int32_t fd = (int32_t)sysarg(tf, 0);
-    uint32_t mode = 0020666u; /* a character device, the honest default */
-    /* The descriptor number as an inode, widened before the addition
-     * rather than after it: `(uint64_t)(fd + 1)` overflows in `int` first,
-     * which clang-tidy objects to and is right to. */
-    uint64_t real_size = 0, ino = (uint64_t)fd + 1u;
-    if (fdobjects_stat_of(fd, &mode, &real_size, &nlink, &ino) == KERR_OK) {
-        return put_fstat(sysarg(tf, 1), mode, real_size, nlink, ino);
+    if (rc != KERR_OK) {
+        return rc;
     }
-    {
-        /* **A generated file is a regular file to fstat too.** It answered
-         * EBADF, and Go's resolver, which fstats the file it opened, then
-         * took its defaults ([::1]:53): no name resolved on the board. */
-        bool resolver = false;
-        if (fdobjects_snapshot_len(fd, &real_size, &resolver)) {
-            return put_fstat(sysarg(tf, 1), resolver ? 0100644u : 0100444u, real_size, 1u, ino);
-        }
-    }
-    if (fdobjects_file_of(fd) == NULL) {
-        return KERR_BADF;
-    }
-    if (fdobjects_file_bytes(fd, &bytes, &size) == KERR_OK) {
-        mode = 0100644u;
-    } else {
-        size = 0;
-    }
-    return put_fstat(sysarg(tf, 1), mode, size, 1u, ino);
-}
-
-/* uname(buf) — six 65-byte fields, in order.
- *
- * A Go program reads this during start-up on some paths, and a userland that
- * cannot say what it is running on has no way to report itself. The strings
- * are the ones this system actually is: a kernel that called itself Linux
- * here would be lying to anything that looked, and the Linux *ABI* is what
- * is shared, not the kernel. */
-static int64_t sys_uname(struct trapframe *tf) {
-    const char *const fields[6] = {"minikern", utsname_host(), utsname_release(), "QuokkaOS",
-                                     "riscv64", ""};
-    uint8_t out[6u * 65u] = {0};
-    for (uint32_t f = 0; f < 6u; f++) {
-        for (uint32_t i = 0; i < 64u && fields[f][i] != '\0'; i++) {
-            out[f * 65u + i] = (uint8_t)fields[f][i];
-        }
-    }
-    return uspace_copy_out(sysarg(tf, 0), out, sizeof out) == KERR_OK ? 0 : KERR_FAULT;
+    return flags != 0 ? xfsmount_rename_new(from, to) : xfsmount_rename_path(from, to);
 }
 
 /* sethostname(name, len): root's (CAP_SYS_ADMIN, as Linux asks), the name
@@ -1849,25 +1364,39 @@ static int64_t sys_fchmodat(struct trapframe *tf) {
     return rc != KERR_OK ? rc : xfsmount_chmod_path(path, (uint32_t)sysarg(tf, 2));
 }
 
+/* The path behind a file or directory descriptor, copied out of the object:
+ * the check that follows can sleep. KERR_BADF for one with no path. */
+static int descriptor_path(int32_t fd, char *out) {
+    const char *path = fdobjects_file_path(fd);
+    if (path == NULL) {
+        return KERR_BADF;
+    }
+    for (uint32_t i = 0; i < OPEN_MAX_PATH; i++) {
+        out[i] = path[i];
+        if (path[i] == '\0') {
+            return KERR_OK;
+        }
+    }
+    return KERR_NAMETOOLONG;
+}
+
 /* fchmod(fd, mode): fchmodat's check and change, on the path the
  * descriptor was opened from. Go's `File.Chmod` is this call; without it a
  * program that tightens a file it just created (a key, a config written
  * 0600) failed with ENOSYS. `EBADF` for a descriptor with no path. */
 static int64_t sys_fchmod(struct trapframe *tf) {
-    const char *path = fdobjects_file_path((int32_t)sysarg(tf, 0));
-    char copy[OPEN_MAX_PATH];
-    uint32_t i = 0;
-    int rc;
-    if (path == NULL) {
-        return KERR_BADF;
-    }
-    while (path[i] != '\0' && i + 1u < sizeof copy) {
-        copy[i] = path[i];
-        i++;
-    }
-    copy[i] = '\0';
-    rc = perm_may_chmod(copy);
-    return rc != KERR_OK ? rc : xfsmount_chmod_path(copy, (uint32_t)sysarg(tf, 1));
+    char path[OPEN_MAX_PATH];
+    int rc = descriptor_path((int32_t)sysarg(tf, 0), path);
+    rc = rc != KERR_OK ? rc : perm_may_chmod(path);
+    return rc != KERR_OK ? rc : xfsmount_chmod_path(path, (uint32_t)sysarg(tf, 1));
+}
+
+static int64_t sys_fchown(struct trapframe *tf) {
+    char path[OPEN_MAX_PATH];
+    uint32_t uid = (uint32_t)sysarg(tf, 1), gid = (uint32_t)sysarg(tf, 2);
+    int rc = descriptor_path((int32_t)sysarg(tf, 0), path);
+    rc = rc != KERR_OK ? rc : perm_may_chown(path, uid, gid);
+    return rc != KERR_OK ? rc : xfsmount_chown_path(path, uid, gid);
 }
 
 static int64_t sys_fchownat(struct trapframe *tf) {
@@ -1960,47 +1489,6 @@ static int64_t sys_statfs(struct trapframe *tf) {
     return uspace_copy_out(sysarg(tf, 1), out, STATFS_BYTES) == KERR_OK ? 0 : KERR_FAULT;
 }
 
-/* faccessat(dirfd, path, mode, flags) — may I?
- *
- * **Existence is what this can honestly answer.** The permission bits are
- * read and tested against the request, but this kernel has one user for most
- * purposes and no group list on a file beyond its owner's — so a test that
- * pretended to be a full access check would be telling a caller something it
- * cannot know. What it does is real: `F_OK` is existence, and the read,
- * write and execute bits are tested against the file's own mode, which
- * catches the ordinary mistake of running something that is not executable.
- */
-#define ACCESS_X_OK 1u
-#define ACCESS_W_OK 2u
-#define ACCESS_R_OK 4u
-
-static int64_t sys_faccessat(struct trapframe *tf) {
-    char path[OPEN_MAX_PATH];
-    uint32_t mode = 0;
-    uint64_t size = 0;
-    uint32_t nlink = 0;
-    uint32_t want = (uint32_t)sysarg(tf, 2);
-    int rc = copy_in_path_at(tf, 0, 1, path);
-    rc = rc != KERR_OK ? rc : syscall_follow_last_link(path, sizeof path);
-    if (rc != KERR_OK) {
-        return rc;
-    }
-    rc = xfsmount_stat_full(path, &mode, &size, &nlink);
-    if (rc != KERR_OK) {
-        return rc;
-    }
-    if ((want & ACCESS_R_OK) != 0 && (mode & 0444u) == 0) {
-        return KERR_ACCES;
-    }
-    if ((want & ACCESS_W_OK) != 0 && (mode & 0222u) == 0) {
-        return KERR_ACCES;
-    }
-    if ((want & ACCESS_X_OK) != 0 && (mode & 0111u) == 0) {
-        return KERR_ACCES;
-    }
-    return 0;
-}
-
 /* umask(mask) — the bits a create must not grant.
  *
  * Returns the previous value, which is the only way to read it: there is no
@@ -2016,48 +1504,6 @@ static int64_t sys_umask(struct trapframe *tf) {
     was = me->umask;
     me->umask = (uint32_t)sysarg(tf, 0) & 07777u;
     return (int64_t)was;
-}
-
-/* utimensat(dirfd, path, times, flags).
- *
- * `UTIME_NOW` and `UTIME_OMIT` are the two special nanosecond values, and
- * both have to be handled: a caller passing NULL times means "both now",
- * which is `touch`, and the commonest use of this call by far.
- */
-#define UTIME_NOW 0x3fffffffu
-#define UTIME_OMIT 0x3ffffffeu
-
-static int64_t sys_utimensat(struct trapframe *tf) {
-    char path[OPEN_MAX_PATH];
-    virt_t times = sysarg(tf, 2);
-    uint64_t pair[4] = {0, 0, 0, 0};
-    uint64_t now = wallclock_seconds();
-    uint64_t atime = now;
-    uint64_t mtime = now;
-    int rc = copy_in_path_at(tf, 0, 1, path);
-    if (rc != KERR_OK) {
-        return rc;
-    }
-    if (times != 0) {
-        if (uspace_copy_in(pair, times, sizeof pair) != KERR_OK) {
-            return KERR_FAULT;
-        }
-        atime = pair[1] == UTIME_NOW ? now : pair[0];
-        mtime = pair[3] == UTIME_NOW ? now : pair[2];
-        /* **`UTIME_OMIT` keeps what is there**, read back first: writing
-         * `now` for an omitted field is the opposite of what was asked. */
-        if (pair[1] == UTIME_OMIT || pair[3] == UTIME_OMIT) {
-            uint64_t a = 0, m = 0, c = 0;
-            rc = xfsmount_times(path, &a, &m, &c);
-            if (rc != KERR_OK) {
-                return rc;
-            }
-            atime = pair[1] == UTIME_OMIT ? a : atime;
-            mtime = pair[3] == UTIME_OMIT ? m : mtime;
-        }
-    }
-    rc = perm_may_set_times(path, times != 0 && pair[1] != UTIME_NOW && pair[3] != UTIME_NOW);
-    return rc != KERR_OK ? rc : xfsmount_utimes_path(path, atime, mtime);
 }
 
 /* truncate(path, length) and ftruncate(fd, length).
@@ -2080,8 +1526,11 @@ static int64_t sys_truncate(struct trapframe *tf) {
 
 static int64_t sys_ftruncate(struct trapframe *tf) {
     const char *path = fdobjects_path_of((int32_t)sysarg(tf, 0));
-    if (path == NULL) {
+    if (fd_get((int32_t)sysarg(tf, 0)) == NULL) {
         return KERR_BADF;
+    }
+    if (path == NULL || (int64_t)sysarg(tf, 1) < 0) {
+        return KERR_INVAL; /* not open for writing, or no length */
     }
     return xfsmount_truncate_path(path, sysarg(tf, 1));
 }
@@ -2114,6 +1563,15 @@ static int64_t sys_chdir(struct trapframe *tf) {
     return uspace_set_cwd(path);
 }
 
+static int64_t sys_fchdir(struct trapframe *tf) {
+    struct file *f = fd_get((int32_t)sysarg(tf, 0));
+    const char *path = fdobjects_dir_path(f);
+    if (f == NULL) {
+        return KERR_BADF;
+    }
+    return path == NULL ? KERR_NOTDIR : uspace_set_cwd(path);
+}
+
 /* getcwd returns the **length including the terminator**, which is what
  * Linux does and is not the obvious choice: a caller that treated it as the
  * string length would strip the last character of the path. */
@@ -2131,77 +1589,6 @@ static int64_t sys_getcwd(struct trapframe *tf) {
         return KERR_FAULT;
     }
     return (int64_t)n + 1;
-}
-
-/* statx(dirfd, path, flags, mask, buf).
- *
- * **Written by offset, and the mask is answered honestly.** `statx` differs
- * from `stat` in exactly one way that matters: it reports which fields it
- * actually filled, in `stx_mask`. A kernel that set the whole mask and left
- * fields zero would have callers believe a zero timestamp or a zero inode
- * number. So this sets only the bits it has values for — type, mode, link
- * count, owner, size and the block count — and leaves the rest clear,
- * which is what tells a caller not to read them.
- *
- * `statx` was the last name on the roadmap's list of missing file syscalls
- * and the one with the least to gain: Go falls back to `fstatat`, so nothing
- * in this userland asks for it. It is here so the list is finished rather
- * than nearly finished.
- */
-#define STATX_BYTES 256u
-#define STATX_MASK 0u
-#define STATX_BLKSIZE 4u
-#define STATX_NLINK 16u
-#define STATX_UID 20u
-#define STATX_GID 24u
-#define STATX_MODE 28u
-#define STATX_INO 32u
-#define STATX_SIZE 40u
-#define STATX_BLOCKS 48u
-#define STATX_ATIME 64u /* struct statx_timestamp: s64 seconds, u32 nanoseconds, pad */
-#define STATX_CTIME 96u
-#define STATX_MTIME 112u
-/* The bits for the fields below, from the ABI. */
-#define STATX_HAVE (0x001u | 0x002u | 0x004u | 0x008u | 0x100u | 0x200u)
-#define STATX_TIMES (0x020u | 0x040u | 0x080u) /* atime, mtime, ctime: when the file has them */
-
-static int64_t sys_statx(struct trapframe *tf) {
-    char path[OPEN_MAX_PATH];
-    uint8_t out[STATX_BYTES] = {0};
-    uint32_t mode = 0;
-    uint64_t size = 0;
-    uint32_t nlink = 0;
-    uint32_t uid = 0;
-    uint32_t gid = 0;
-    int rc = copy_in_path_at(tf, 0, 1, path);
-    if (rc != KERR_OK) {
-        return rc;
-    }
-    rc = xfsmount_stat_full(path, &mode, &size, &nlink);
-    if (rc != KERR_OK) {
-        return rc;
-    }
-    /* The owner is a second lookup because `stat_full` does not report it.
-     * A failure here is not fatal: the mask simply does not claim it. */
-    if (xfsmount_owner_of(path, &uid, &gid) == KERR_OK) {
-        put_stat_u32(out, STATX_UID, uid);
-        put_stat_u32(out, STATX_GID, gid);
-    }
-    put_stat_u32(out, STATX_MASK,
-                 STATX_HAVE | (put_times(path, out, STATX_ATIME, STATX_MTIME, STATX_CTIME)
-                                   ? STATX_TIMES
-                                   : 0u));
-    put_stat_u32(out, STATX_BLKSIZE, STAT_REPORTED_BLKSIZE);
-    put_stat_u32(out, STATX_NLINK, nlink);
-    /* `stx_mode` is sixteen bits at offset 28, with `stx_gid` before it —
-     * which is the ordering a struct declaration would get right and a hand
-     * written offset gets wrong, so it is written as the 32-bit store the
-     * little-endian layout makes equivalent. */
-    put_stat_u32(out, STATX_MODE, mode & 0xffffu);
-    put_stat_u64(out, STATX_INO, reclock_identity(path)); /* see put_fstat */
-    put_stat_u64(out, STATX_SIZE, size);
-    put_stat_u64(out, STATX_BLOCKS, (size + 511u) / 512u);
-    return uspace_copy_out(sysarg(tf, 4), out, STATX_BYTES) == KERR_OK ? 0 : KERR_FAULT;
 }
 
 static int64_t sys_eventfd2(struct trapframe *tf) {
@@ -2576,126 +1963,6 @@ static int64_t sys_sched_yield(struct trapframe *tf) {
     return 0;
 }
 
-/* Resource limits. A runtime reads the stack limit during initialisation to
- * decide how much of its own stack it may use, so an error here is not
- * ignorable — and a *small* answer would make it refuse to start threads.
- *
- * The honest numbers are this kernel's own: a thread's stack is what it was
- * given, and nothing here enforces a limit on anything, so every limit is
- * reported as unlimited except the stack, whose real value is known. */
-#define RLIMIT_STACK 3u
-#define RLIMIT_NPROC 6u
-#define RLIMIT_NOFILE 7u
-#define RLIM_INFINITY 0xFFFFFFFFFFFFFFFFull
-
-struct user_rlimit {
-    uint64_t soft;
-    uint64_t hard;
-};
-
-/* `prlimit64(pid, resource, new, old)`.
- *
- * This **answered and enforced nothing** until now: every limit read as
- * infinite except the stack, and setting one was refused. A stored limit
- * that nothing consults is worse than an absent one, because a program
- * reads it and plans around a number nothing will hold it to — so the two
- * that this kernel can actually enforce are enforced, and the rest still
- * read as infinite because that is the truth about them.
- *
- * The privilege rule is POSIX's and is the whole point of a hard limit: a
- * process may lower either, may raise its **soft** limit up to the hard
- * one, and may raise the **hard** limit only as root. Without that, a limit
- * is a suggestion a program can decline.
- */
-static int64_t rlimit_get(struct uproc *me, uint64_t which, struct user_rlimit *out) {
-    switch (which) {
-    case RLIMIT_STACK:
-        out->soft = USER_STACK_PAGES * PAGE_SIZE;
-        out->hard = out->soft;
-        return 0;
-    case RLIMIT_NOFILE:
-        out->soft = me->rlim_nofile_soft == 0 ? FD_MAX : me->rlim_nofile_soft;
-        out->hard = me->rlim_nofile_hard == 0 ? FD_MAX : me->rlim_nofile_hard;
-        return 0;
-    case RLIMIT_NPROC:
-        out->soft = me->rlim_nproc_soft == 0 ? RLIM_INFINITY : me->rlim_nproc_soft;
-        out->hard = me->rlim_nproc_hard == 0 ? RLIM_INFINITY : me->rlim_nproc_hard;
-        return 0;
-    default:
-        out->soft = RLIM_INFINITY;
-        out->hard = RLIM_INFINITY;
-        return 0;
-    }
-}
-
-static int64_t rlimit_set(struct uproc *me, uint64_t which, const struct user_rlimit *in) {
-    uint64_t *soft, *hard;
-    uint64_t ceiling;
-    switch (which) {
-    case RLIMIT_NOFILE:
-        soft = &me->rlim_nofile_soft;
-        hard = &me->rlim_nofile_hard;
-        ceiling = FD_MAX;
-        break;
-    case RLIMIT_NPROC:
-        soft = &me->rlim_nproc_soft;
-        hard = &me->rlim_nproc_hard;
-        ceiling = PROC_MAX;
-        break;
-    default:
-        /* Not storable here, and **refused rather than accepted and
-         * dropped**: a caller that is told its limit was set and finds it
-         * was not has been lied to. */
-        return KERR_PERM;
-    }
-    if (in->soft > in->hard) {
-        return KERR_INVAL;
-    }
-    {
-        uint64_t current_hard = *hard == 0 ? ceiling : *hard;
-        /* Raising the hard limit is root's alone. Lowering is anybody's,
-         * and is one-way for the same reason dropping a uid is. */
-        if (in->hard > current_hard && !uspace_capable(CAP_SYS_RESOURCE)) {
-            return KERR_PERM;
-        }
-    }
-    *soft = in->soft > ceiling ? ceiling : in->soft;
-    *hard = in->hard > ceiling ? ceiling : in->hard;
-    return 0;
-}
-
-static int64_t sys_prlimit64(struct trapframe *tf) {
-    uint64_t which = sysarg(tf, 1);
-    const struct user_rlimit *in = (const struct user_rlimit *)(uintptr_t)sysarg(tf, 2);
-    struct user_rlimit *out = (struct user_rlimit *)(uintptr_t)sysarg(tf, 3);
-    struct uproc *me = uspace_current();
-    struct user_rlimit want;
-    if (me == NULL) {
-        return KERR_SRCH;
-    }
-    if (sysarg(tf, 0) != 0) {
-        return KERR_PERM; /* another process's limits need a lookup this does not do */
-    }
-    /* **Read before write**, so a caller doing both in one call sees the
-     * old values rather than the ones it just set — which is what the
-     * interface promises and what makes the save-and-restore idiom work. */
-    if (out != NULL) {
-        struct user_rlimit old;
-        (void)rlimit_get(me, which, &old);
-        if (!may_write(out, sizeof *out) ||
-            uspace_copy_out((virt_t)(uintptr_t)out, &old, sizeof old) != KERR_OK) {
-            return KERR_FAULT;
-        }
-    }
-    if (in == NULL) {
-        return 0;
-    }
-    if (uspace_copy_in(&want, (virt_t)(uintptr_t)in, sizeof want) != KERR_OK) {
-        return KERR_FAULT;
-    }
-    return rlimit_set(me, which, &want);
-}
-
 /* ── signals ───────────────────────────────────────────────────────────────
  *
  * These were answered with "yes, fine" until now, which was the right
@@ -2808,8 +2075,6 @@ static int64_t sys_rt_sigreturn(struct trapframe *tf) {
 }
 
 static const struct syscall_entry table[] = {
-    {SYS_WRITE, "write", sys_write},
-    {SYS_WRITEV, "writev", sys_writev},
     {SYS_EXIT_GROUP, "exit_group", sys_exit},
     {SYS_BRK, "brk", sys_brk},
     {SYS_MMAP, "mmap", sys_mmap},
@@ -2829,8 +2094,6 @@ static const struct syscall_entry table[] = {
     {259u, "riscv_flush_icache", sys_riscv_flush_icache},
     {137u, "rt_sigtimedwait", sys_rt_sigtimedwait},
     {29u, "ioctl", sys_ioctl},
-    {SYS_SCHED_GETAFFINITY, "sched_getaffinity", sys_sched_getaffinity},
-    {SYS_SCHED_SETAFFINITY, "sched_setaffinity", sys_sched_setaffinity},
     {SYS_SCHED_SETSCHEDULER, "sched_setscheduler", sys_sched_setscheduler},
     {SYS_SCHED_GETSCHEDULER, "sched_getscheduler", sys_sched_getscheduler},
     {SYS_SCHED_GET_PRIORITY_MAX, "sched_get_priority_max", sys_sched_get_priority_max},
@@ -2838,23 +2101,13 @@ static const struct syscall_entry table[] = {
     {SYS_SETPRIORITY, "setpriority", sys_setpriority},
     {SYS_GETPRIORITY, "getpriority", sys_getpriority},
     {SYS_SCHED_YIELD, "sched_yield", sys_sched_yield},
-    {SYS_PRLIMIT64, "prlimit64", sys_prlimit64},
     {SYS_EPOLL_CREATE1, "epoll_create1", sys_epoll_create1},
     {SYS_EPOLL_CTL, "epoll_ctl", sys_epoll_ctl},
     {SYS_EPOLL_PWAIT, "epoll_pwait", sys_epoll_pwait},
     {73u, "ppoll", sys_ppoll},
     {72u, "pselect6", sys_pselect6},
     {SYS_EVENTFD2, "eventfd2", sys_eventfd2},
-    {SYS_FCNTL, "fcntl", sys_fcntl},
-    {SYS_READ, "read", sys_read},
-    {SYS_CLOSE, "close", sys_close},
-    {SYS_DUP, "dup", sys_dup},
-    {SYS_DUP3, "dup3", sys_dup3},
-    {SYS_PIPE2, "pipe2", sys_pipe2},
     {SYS_OPENAT, "openat", sys_openat},
-    {79u, "newfstatat", sys_newfstatat},
-    {80u, "fstat", sys_fstat},
-    {160u, "uname", sys_uname},
     {161u, "sethostname", sys_sethostname},
     {61u, "getdents64", sys_getdents64},
     {34u, "mkdirat", sys_mkdirat},
@@ -2864,19 +2117,16 @@ static const struct syscall_entry table[] = {
     {78u, "readlinkat", sys_readlinkat},
     {276u, "renameat2", sys_renameat2},
     {52u, "fchmod", sys_fchmod},
+    {50u, "fchdir", sys_fchdir},
+    {55u, "fchown", sys_fchown},
     {53u, "fchmodat", sys_fchmodat},
     {62u, "lseek", sys_lseek},
-    {SYS_PREAD64, "pread64", sys_pread64},
-    {68u, "pwrite64", sys_pwrite64},
     {43u, "statfs", sys_statfs},
     {45u, "truncate", sys_truncate},
     {49u, "chdir", sys_chdir},
-    {291u, "statx", sys_statx},
     {17u, "getcwd", sys_getcwd},
     {46u, "ftruncate", sys_ftruncate},
-    {48u, "faccessat", sys_faccessat},
     {166u, "umask", sys_umask},
-    {88u, "utimensat", sys_utimensat},
     {82u, "fsync", sys_fsync},
     {83u, "fdatasync", sys_fsync},
     {54u, "fchownat", sys_fchownat},
@@ -2907,7 +2157,9 @@ static void complain_once(uint64_t nr) {
 /* The entry for a number, or NULL. */
 /* Every domain's table, in the order a number is looked for. */
 static const struct syscall_entry *const domains[] = {
-    table, sys_socket_table, sys_proc_table, sys_priv_table, sys_thread_table, sys_time_table,
+    table,          sys_io_table,   sys_stat_table,   sys_socket_table,
+    sys_proc_table, sys_priv_table, sys_thread_table, sys_time_table,
+    sys_info_table,
 };
 
 /* The entry of each number, found once. A call used to search the tables in

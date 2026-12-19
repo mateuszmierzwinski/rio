@@ -252,6 +252,12 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   as zeroes), and a page not present was backed with zeroes: over a page out in swap, and in place of a file's contents,
   which is what a loader's RELRO step does. Withheld pages are leaves without `PTE_U` (`PTE_HELD`); absent ones wait for
   their fault. Code written through one hart is fetched by another: `mmu_sync_code_everywhere`.
+- **A default the kernel forced hides what programs leave out** (2026-12-19, B2.6) — `mkdir` gave 0755 whatever was asked;
+  honouring the mode made every new directory world-writable, because init had umask 0. It starts at 022, as on Linux.
+  `O_EXCL` followed a symbolic link and `O_NOFOLLOW` and `O_DIRECTORY` were ignored, though programs rely on them for safety.
+- **A CPU number is not a hart's place** (2026-12-19, B2.7) — place 0 is the S7 on the board, so a thread pinned to "CPU 0"
+  waited for a hart that never schedules. `core/cpumap.h` at the system-call boundary. QEMU has no such hart: only the board
+  showed it.
 - **A call's price was its place in a list** (2026-12-19) — the dispatcher searched six tables in turn; it is an index now.
 - **A subsystem installed at the tail of an unrelated one goes with it** — `/proc` was installed only when the
   temperature sensor bound, so the emulator never had one and a failed sensor would have taken it away.

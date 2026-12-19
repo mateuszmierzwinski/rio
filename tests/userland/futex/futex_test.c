@@ -16,18 +16,13 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "tests/userland/check/check.h"
+
 #define WAITERS 4
 #define CHURN 500
 #define MS 1000000L
 
-static int failures;
 static atomic_int word, other, asleep, awake;
-
-static void report(const char *name, int ok, long detail)
-{
-	printf("%s %s %ld\n", name, ok ? "ok" : "FAIL", detail);
-	failures += !ok;
-}
 
 /* ftx is the system call, with its error as a negative number. */
 static long ftx(void *addr, int op, unsigned val, const void *arg4, void *addr2, unsigned val3)
@@ -55,7 +50,7 @@ static void check_timeout(const char *name, int op, const struct timespec *ts)
 	long t0 = now_ms(CLOCK_MONOTONIC);
 	long rc = ftx(&word, op, 0, ts, NULL, FUTEX_BITSET_MATCH_ANY);
 	long took = now_ms(CLOCK_MONOTONIC) - t0;
-	report(name, rc == -ETIMEDOUT && took >= 48 && took < 1000, rc == -ETIMEDOUT ? took : rc);
+	check_that(name, rc == -ETIMEDOUT && took >= 48 && took < 1000, rc == -ETIMEDOUT ? took : rc);
 }
 
 static void check_timeouts(void)
@@ -69,31 +64,31 @@ static void check_timeouts(void)
 	real = in_ms(CLOCK_REALTIME, 50);
 	check_timeout("wait-bitset-realtime", FUTEX_WAIT_BITSET_PRIVATE | FUTEX_CLOCK_REALTIME, &real);
 	long rc = ftx(&word, FUTEX_WAIT_BITSET_PRIVATE, 0, &past, NULL, 1);
-	report("wait-past-deadline", rc == -ETIMEDOUT, rc);
+	check_that("wait-past-deadline", rc == -ETIMEDOUT, rc);
 	rc = ftx(&word, FUTEX_WAIT_PRIVATE, 0, &bad, NULL, 0);
-	report("wait-bad-nanoseconds", rc == -EINVAL, rc);
+	check_that("wait-bad-nanoseconds", rc == -EINVAL, rc);
 	rc = ftx(&word, FUTEX_WAIT_PRIVATE, 0, &neg, NULL, 0);
-	report("wait-negative-time", rc == -EINVAL, rc);
+	check_that("wait-negative-time", rc == -EINVAL, rc);
 }
 
 static void check_refusals(void)
 {
 	long rc = ftx(&word, FUTEX_WAIT_PRIVATE, 7, NULL, NULL, 0);
-	report("wait-value-changed", rc == -EAGAIN, rc);
+	check_that("wait-value-changed", rc == -EAGAIN, rc);
 	rc = ftx((char *)&word + 1, FUTEX_WAIT_PRIVATE, 0, NULL, NULL, 0);
-	report("wait-misaligned", rc == -EINVAL, rc);
+	check_that("wait-misaligned", rc == -EINVAL, rc);
 	rc = ftx((void *)16, FUTEX_WAIT_PRIVATE, 0, NULL, NULL, 0);
-	report("wait-unmapped", rc == -EFAULT, rc);
+	check_that("wait-unmapped", rc == -EFAULT, rc);
 	rc = ftx(&word, FUTEX_WAIT_BITSET_PRIVATE, 0, NULL, NULL, 0);
-	report("wait-empty-bitset", rc == -EINVAL, rc);
+	check_that("wait-empty-bitset", rc == -EINVAL, rc);
 	rc = ftx(&word, 99, 0, NULL, NULL, 0);
-	report("unknown-command", rc == -ENOSYS, rc);
+	check_that("unknown-command", rc == -ENOSYS, rc);
 	rc = ftx(&word, FUTEX_WAKE_PRIVATE, 1, NULL, NULL, 0);
-	report("wake-nobody", rc == 0, rc);
+	check_that("wake-nobody", rc == 0, rc);
 	rc = ftx(&word, FUTEX_CMP_REQUEUE_PRIVATE, 1, (void *)1, &other, 9);
-	report("cmp-requeue-changed", rc == -EAGAIN, rc);
+	check_that("cmp-requeue-changed", rc == -EAGAIN, rc);
 	rc = ftx(&word, FUTEX_REQUEUE_PRIVATE, 1, (void *)(long)INT_MIN, &other, 0);
-	report("requeue-negative", rc == -EINVAL, rc);
+	check_that("requeue-negative", rc == -EINVAL, rc);
 }
 
 /* waiter sleeps on `word` with its own bit until it is woken for real. */
@@ -123,7 +118,7 @@ static void start_waiters(pthread_t *t)
 	for (long i = 0; i < WAITERS; i++) {
 		pthread_create(&t[i], NULL, waiter, (void *)i);
 	}
-	report("waiters-asleep", settle(&asleep, WAITERS), asleep);
+	check_that("waiters-asleep", settle(&asleep, WAITERS), asleep);
 }
 
 static void check_bitset_wake(void)
@@ -131,9 +126,9 @@ static void check_bitset_wake(void)
 	pthread_t t[WAITERS];
 	start_waiters(t);
 	long rc = ftx(&word, FUTEX_WAKE_BITSET_PRIVATE, INT_MAX, NULL, NULL, 0x5);
-	report("wake-bitset-two", rc == 2 && settle(&awake, 2), rc);
+	check_that("wake-bitset-two", rc == 2 && settle(&awake, 2), rc);
 	rc = ftx(&word, FUTEX_WAKE_PRIVATE, INT_MAX, NULL, NULL, 0);
-	report("wake-the-rest", rc == 2, rc);
+	check_that("wake-the-rest", rc == 2, rc);
 	for (int i = 0; i < WAITERS; i++) {
 		pthread_join(t[i], NULL);
 	}
@@ -146,11 +141,11 @@ static void check_requeue(void)
 	pthread_t t[WAITERS];
 	start_waiters(t);
 	long rc = ftx(&word, FUTEX_CMP_REQUEUE_PRIVATE, 1, (void *)2, &other, 0);
-	report("requeue-total", rc == 3 && settle(&awake, 1), rc);
+	check_that("requeue-total", rc == 3 && settle(&awake, 1), rc);
 	rc = ftx(&other, FUTEX_WAKE_PRIVATE, INT_MAX, NULL, NULL, 0);
-	report("requeued-on-second", rc == 2, rc);
+	check_that("requeued-on-second", rc == 2, rc);
 	rc = ftx(&word, FUTEX_WAKE_PRIVATE, INT_MAX, NULL, NULL, 0);
-	report("left-on-first", rc == 1, rc);
+	check_that("left-on-first", rc == 1, rc);
 	for (int i = 0; i < WAITERS; i++) {
 		pthread_join(t[i], NULL);
 	}
@@ -181,7 +176,7 @@ static void check_signal(void)
 	settle(&asleep, 1);
 	int killed = pthread_kill(t, SIGUSR1);
 	pthread_join(t, NULL);
-	report("signal-interrupts-wait", killed == 0 && rc == -EINTR, rc);
+	check_that("signal-interrupts-wait", killed == 0 && rc == -EINTR, rc);
 }
 
 static _Thread_local int mine;
@@ -210,8 +205,8 @@ static void check_churn(void)
 		pthread_join(b, &tb);
 		bad += x <= 0 || y <= 0 || x == y || x == main_tid || ta == (void *)&mine;
 	}
-	report("churn-tls-tid-join", bad == 0, bad);
-	report("set-tid-address", syscall(SYS_set_tid_address, &other) == main_tid, main_tid);
+	check_that("churn-tls-tid-join", bad == 0, bad);
+	check_that("set-tid-address", syscall(SYS_set_tid_address, &other) == main_tid, main_tid);
 }
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -257,13 +252,13 @@ static void check_broadcast(void)
 	pthread_mutex_lock(&lock);
 	int rc = pthread_cond_timedwait(&cond, &lock, &at);
 	pthread_mutex_unlock(&lock);
-	report("cond-broadcast-rounds", generation == CHURN, generation);
-	report("cond-timedwait", rc == ETIMEDOUT, rc);
+	check_that("cond-broadcast-rounds", generation == CHURN, generation);
+	check_that("cond-timedwait", rc == ETIMEDOUT, rc);
 }
 
 int main(void)
 {
-	setvbuf(stdout, NULL, _IOLBF, 0);
+	check_start();
 	check_timeouts();
 	check_refusals();
 	check_bitset_wake();
@@ -271,6 +266,5 @@ int main(void)
 	check_signal();
 	check_churn();
 	check_broadcast();
-	printf("futex: %s\n", failures == 0 ? "all ok" : "FAILED");
-	return failures == 0 ? 0 : 1;
+	return check_result("futex");
 }

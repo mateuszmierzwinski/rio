@@ -5,6 +5,9 @@
 #
 #   on_workstation.sh <test script> <file argument>... [-- <plain argument>...]
 #
+# A file argument written +<file> is copied too but not passed to the script:
+# one a plain argument names.
+#
 # The script and its files are copied into a fresh directory there, run, and
 # removed. RIO_WORKSTATION names the machine (default: the VPN address of
 # 192.168.86.119, whose pinned host key is what is checked).
@@ -17,8 +20,9 @@ shift
 files=("$script")
 args=()
 while [ $# -gt 0 ] && [ "$1" != "--" ]; do
-    files+=("$(readlink -f "$1")")
-    args+=("$(basename "$(readlink -f "$1")")")
+    file="$(readlink -f "${1#+}")"
+    files+=("$file")
+    [ "${1:0:1}" = + ] || args+=("$(basename "$file")")
     shift
 done
 [ $# -eq 0 ] || shift

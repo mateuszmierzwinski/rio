@@ -172,7 +172,8 @@ void file_put(struct file *f) {
     kfree(f);
 }
 
-int fd_install(struct file *f) {
+/* Puts f at the lowest free descriptor from `min` up, taking its reference. */
+static int install_from(struct file *f, uint32_t min) {
     struct file **table = table_of_current();
     if (f == NULL) {
         return KERR_NOMEM;
@@ -190,7 +191,7 @@ int fd_install(struct file *f) {
      * the same answer a full table gives, because to the caller they are
      * the same situation. */
     uint64_t limit = uspace_rlimit_nofile();
-    for (uint32_t i = 0; i < FD_MAX && i < limit; i++) {
+    for (uint32_t i = min; i < FD_MAX && i < limit; i++) {
         if (table[i] == NULL) {
             table[i] = f;
             /* A new object brings the flag it was opened with; the flag
@@ -202,6 +203,10 @@ int fd_install(struct file *f) {
     }
     file_put(f);
     return KERR_MFILE;
+}
+
+int fd_install(struct file *f) {
+    return install_from(f, 0);
 }
 
 struct file *fd_get(int32_t fd) {
@@ -220,12 +225,19 @@ int fd_close(int32_t fd) {
     return KERR_OK;
 }
 
-int fd_dup(int32_t fd) {
+int fd_dup_from(int32_t fd, uint64_t min) {
     struct file *f = fd_get(fd);
     if (f == NULL) {
         return KERR_BADF;
     }
-    return fd_install(file_get(f)); /* the copy is not close-on-exec */
+    if (min >= FD_MAX) {
+        return KERR_INVAL;
+    }
+    return install_from(file_get(f), (uint32_t)min); /* the copy is not close-on-exec */
+}
+
+int fd_dup(int32_t fd) {
+    return fd_dup_from(fd, 0);
 }
 
 int fd_dup_to(int32_t from, int32_t to) {

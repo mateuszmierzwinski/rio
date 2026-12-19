@@ -677,7 +677,6 @@ struct writefile {
     char leaf[WRITEFILE_PATH_MAX];
     char path[WRITEFILE_PATH_MAX * 2u]; /* dir and leaf together, for stat */
     uint64_t offset;
-    bool append; /* O_APPEND: every write goes to the end as it is now */
     bool readable; /* O_RDWR: reads go to the file at the offset too */
     uint64_t identity; /* reclock_identity of the path it was opened as */
     bool orphan; /* unlinked while open: removed at the last close */
@@ -758,7 +757,7 @@ static int32_t writefile_write(struct file *f, const void *buf, uint32_t n) {
     if (w == NULL) {
         return KERR_BADF;
     }
-    if (w->append) {
+    if ((f->flags & O_APPEND) != 0) {
         /* **The end as it is now**, not as it was at open: another writer
          * may have grown the file since, and appending means after it. */
         uint32_t mode = 0, nlink = 0;
@@ -1030,14 +1029,13 @@ static int open_for_writing(const char *path, uint32_t flags, uint32_t mode) {
     rc = rc != KERR_OK ? rc : xfsmount_write_at(w->dir, w->leaf, 0, NULL, 0);
     rc = rc != KERR_OK || (flags & O_TRUNC) == 0 ? rc : xfsmount_truncate_path(path, 0);
     rc = rc != KERR_OK ? rc : apply_create_mode(path, existed, mode);
-    f = rc == KERR_OK ? file_new(&writefile_ops, w, O_WRONLY) : NULL;
+    f = rc == KERR_OK ? file_new(&writefile_ops, w, flags & (O_ACCMODE | O_APPEND | O_NONBLOCK | O_CLOEXEC)) : NULL;
     if (f == NULL) {
         w->used = false;
         return rc != KERR_OK ? rc : KERR_NOMEM;
     }
     copy_path(path, w->path, sizeof w->path);
     w->offset = 0;
-    w->append = (flags & O_APPEND) != 0;
     w->readable = (flags & O_ACCMODE) == O_RDWR;
     w->identity = reclock_identity(path);
     return fd_install(f);
@@ -1370,6 +1368,9 @@ int32_t fdobjects_getdents(struct file *f, void *buf, uint32_t room) {
     if (rc != KERR_OK && !fill.full) {
         return rc;
     }
+    if (fill.full && fill.used == 0) {
+        return KERR_INVAL; /* no room for even one: not the end of the directory */
+    }
     d->handed_over = fill.seen - (fill.full ? 1u : 0u);
     return (int32_t)fill.used;
 }
@@ -1685,8 +1686,18 @@ static void pipe_release_write(struct file *f) {
     }
 }
 
+/* `FIONREAD`: what a read would take now. */
+static int32_t pipe_ioctl(struct file *f, uint32_t request, virt_t arg) {
+    int32_t n = (int32_t)pipe_used(f->priv);
+    if (request != FIONREAD_REQ) {
+        return KERR_NOTTY;
+    }
+    return uspace_copy_out(arg, &n, sizeof n) == KERR_OK ? KERR_OK : KERR_FAULT;
+}
+
 static const struct file_ops pipe_read_ops = {
     .kind = "pipe:",
+    .ioctl = pipe_ioctl,
     .read = pipe_read,
     .poll = pipe_read_poll,
     .release = pipe_release_read,
@@ -1953,8 +1964,8 @@ static uint64_t written_size(int32_t fd) {
 }
 
 /* Where a seek on `f` starts from and how long its object is, for the
- * three kinds of descriptor that have a position: a file being read, one
- * being written, and a positional device. `ESPIPE` for the rest. */
+ * kinds of descriptor that have a position: a file being read, one being
+ * written, a directory, and a positional device. `ESPIPE` for the rest. */
 static int seek_span(const struct file *f, int32_t fd, uint64_t *at, uint64_t *size) {
     if (f->ops == &diskfile_ops) {
         const struct diskfile *d = f->priv;
@@ -1963,6 +1974,11 @@ static int seek_span(const struct file *f, int32_t fd, uint64_t *at, uint64_t *s
     } else if (f->ops == &writefile_ops) {
         *at = ((const struct writefile *)f->priv)->offset;
         *size = written_size(fd);
+    } else if (f->ops == &dirfile_ops) {
+        /* Counted in entries, as each record's `d_off` is: `rewinddir` and
+         * `seekdir`. No program can know where it ends. */
+        *at = ((const struct dirfile *)f->priv)->handed_over;
+        *size = INT64_MAX;
     } else if (f->ops->pread != NULL && f->ops->size != NULL) {
         *at = f->pos;
         *size = f->ops->size((struct file *)f);
@@ -1978,6 +1994,8 @@ static void seek_store(struct file *f, uint64_t at) {
         ((struct diskfile *)f->priv)->offset = at;
     } else if (f->ops == &writefile_ops) {
         ((struct writefile *)f->priv)->offset = at;
+    } else if (f->ops == &dirfile_ops) {
+        ((struct dirfile *)f->priv)->handed_over = (uint32_t)at;
     } else {
         f->pos = at;
     }

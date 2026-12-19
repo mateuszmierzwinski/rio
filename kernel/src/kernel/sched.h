@@ -111,6 +111,9 @@ struct thread_signals {
  * with the kernel lock held. */
 #define SCHED_MAX_THREADS 512u
 
+/* What `prctl(PR_SET_NAME)` keeps, the terminator included. */
+#define THREAD_NAME_BYTES 16u
+
 /* Starts the scheduler and makes the process's first thread, which enters
  * user mode at `frame`'s `sepc` with `frame`'s registers and `sp`. Reports
  * its thread id.
@@ -146,11 +149,6 @@ void sched_exit_proc(struct uproc *p, bool is_root);
  * process slot is reused, and a hart whose record still named the slot
  * would skip loading the new process's table and run it on the old one's. */
 void sched_forget_address_space(const struct uproc *p);
-
-/* How many harts a process may run on: those that reached the kernel. This
- * is what `sched_getaffinity` reports, and therefore what a Go runtime's
- * `NumCPU` and `GOMAXPROCS` become. */
-uint32_t sched_cpus(void);
 
 /* How many harts are inside the scheduling loop. The boot hart waits for
  * this to reach zero before freeing anything a hart might still be standing
@@ -548,6 +546,24 @@ bool sched_set_nice(int32_t nice);
  * accepted into a thread that will never be chosen again. */
 uint64_t sched_affinity(void);
 bool sched_set_affinity(uint64_t mask);
+
+/* The same for any thread by id, 0 being the caller: false when there is no
+ * such thread (or, for the second, nowhere left for it to run). */
+bool sched_affinity_of(uint64_t tid, uint64_t *mask);
+bool sched_set_affinity_of(uint64_t tid, uint64_t mask);
+
+/* The next id for a thread or a process, and a fresh start for a machine
+ * with no process left. */
+uint64_t sched_new_id(void);
+void sched_restart_ids(void);
+
+/* After `execve`: the calling thread is the process's first, whatever it
+ * was, so its id is the pid and its name is the program's. */
+void sched_become_first_thread(void);
+
+/* The calling thread's own name, "" when it has none. */
+const char *sched_thread_name(void);
+void sched_set_thread_name(const char *name);
 
 /* **Isolation**: harts the scheduler places no work on at all, so that
  * something else can have them. A property of the machine's configuration,

@@ -250,7 +250,8 @@ struct uproc {
      * tables twice would hand the same pages back twice. */
     bool shares_pt;
 
-    uint64_t main_tid; /* the first thread's id */
+    uint64_t main_tid; /* the first thread's id: the pid, once it exists */
+    uint32_t membarriers; /* which `membarrier` commands it has registered for */
     virt_t brk;        /* the program break, past the last segment */
     virt_t brk_floor;  /* where it started, which it may not go below */
     virt_t mmap_next;  /* the cursor anonymous mappings are placed at */

@@ -67,6 +67,9 @@
 #define O_APPEND 02000u
 #define O_NONBLOCK 0x800u
 #define O_CLOEXEC 0x80000u
+#define O_DIRECTORY 0200000u
+#define O_NOFOLLOW 0400000u
+#define O_PATH 010000000u
 
 struct file;
 
@@ -173,6 +176,10 @@ int fd_close(int32_t fd);
 
 /* Duplicates a descriptor into the lowest free one, for `dup`. */
 int fd_dup(int32_t fd);
+
+/* The same, at the lowest free one from `min` up (`F_DUPFD`): KERR_INVAL for
+ * a min no descriptor can have. */
+int fd_dup_from(int32_t fd, uint64_t min);
 
 /* Duplicates onto a **chosen** descriptor, closing whatever was there. This
  * is what puts a pipe on descriptor 1 before an `exec`, and it is the reason

@@ -10,6 +10,7 @@
 #include "core/console.h"
 #include "core/errno.h"
 #include "kernel/mem.h"
+#include "kernel/sched.h"
 #include "kernel/seccomp.h"
 #include "kernel/syscall.h"
 #include "kernel/uspace.h"
@@ -20,6 +21,8 @@
  * rather than zero: a program that asks for something and is told "fine"
  * will act as though it got it, which for a privilege operation means
  * acting as though it is confined when it is not. */
+#define PR_SET_NAME          15
+#define PR_GET_NAME          16
 #define PR_SET_SECCOMP       22
 #define PR_GET_SECCOMP       21
 #define PR_SET_NO_NEW_PRIVS  38
@@ -152,6 +155,32 @@ static int64_t sys_seccomp(struct trapframe *tf) {
     }
 }
 
+/* A thread's name, as `pthread_setname_np` gives it: cut at 15 bytes, never
+ * refused for its length. */
+static int64_t set_thread_name(virt_t from) {
+    char name[THREAD_NAME_BYTES] = {0};
+    for (uint32_t i = 0; i + 1u < sizeof name; i++) {
+        if (uspace_copy_in(&name[i], from + i, 1) != KERR_OK) {
+            return KERR_FAULT;
+        }
+        if (name[i] == '\0') {
+            break;
+        }
+    }
+    sched_set_thread_name(name);
+    return 0;
+}
+
+/* The name given, or the program's for a thread that was given none. */
+static int64_t get_thread_name(virt_t to, const struct uproc *me) {
+    char out[THREAD_NAME_BYTES] = {0};
+    const char *name = sched_thread_name()[0] != '\0' ? sched_thread_name() : me->name;
+    for (uint32_t i = 0; i + 1u < sizeof out && name[i] != '\0'; i++) {
+        out[i] = name[i];
+    }
+    return uspace_copy_out(to, out, sizeof out) == KERR_OK ? 0 : KERR_FAULT;
+}
+
 /* `prctl`, for the operations that are about privilege.
  *
  * Everything else returns `EINVAL`. The call used to return zero for
@@ -165,6 +194,10 @@ static int64_t sys_prctl(struct trapframe *tf) {
         return KERR_INVAL;
     }
     switch (op) {
+    case PR_SET_NAME:
+        return set_thread_name((virt_t)a);
+    case PR_GET_NAME:
+        return get_thread_name((virt_t)a, me);
     case PR_SET_NO_NEW_PRIVS:
         if (a != 1u) {
             return KERR_INVAL; /* it cannot be turned off */

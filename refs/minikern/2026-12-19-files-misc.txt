@@ -1,0 +1,773 @@
+# files_test and misc_test on the board (minikern 2b2a99fc5cc877c4, 2026-12-19) and on Linux (qemu-riscv64).
+
+== tests
+minikern 1.1
+$ ./misc_test
+sysinfo ok 0
+sysinfo-uptime ok 117
+sysinfo-ram ok 8192
+sysinfo-procs ok 78
+sysinfo-bad-pointer ok -14
+sysconf-memory-agrees ok 2097152
+uname ok 0
+uname-machine ok 0
+uname-bad-pointer ok -14
+gethostname ok 0
+getcpu ok 0
+getcpu-numbers ok 1
+getaffinity ok 0
+getaffinity-counts ok 4
+getaffinity-raw-size ok 8
+getaffinity-odd-size ok -22
+setaffinity-one ok 0
+setaffinity-took ok 1
+every-cpu-can-be-pinned ok 4
+setaffinity-back ok 0
+setaffinity-nothing ok -22
+affinity-of-nobody ok -3
+getrlimit-nofile ok 0
+nofile-sane ok 256
+setrlimit-lower ok 0
+setrlimit-took ok 40
+nofile-is-enforced ok 31
+setrlimit-back ok 0
+soft-over-hard ok -22
+getrlimit-the-rest ok 0
+stack-limit ok 262144
+rlimit-unknown ok -22
+prlimit-own-pid ok 0
+prlimit-nobody ok -3
+exit-group-ends-every-thread ok 1792
+exit-from-a-thread ok 1280
+exit-code-is-a-byte ok 13312
+abort ok 6
+wait-nobody ok -10
+wait-nohang ok 0
+wait-then ok 1
+waitid ok 0
+waitid-info ok 3
+waitid-nowait-left-it ok 1
+fionread-pipe ok 3
+fionbio ok 1
+fioclex ok 1
+winsize-of-a-pipe ok -25
+isatty-pipe ok 0
+tcgetattr-of-null ok -25
+ioctl-unknown ok -25
+ioctl-closed ok -9
+openpt ok 4
+isatty-pty ok 1
+winsize-set ok 0
+winsize-seen ok 99
+tcgetattr-pty ok 0
+pty-starts-canonical ok 32827
+pty-raw-read ok 113
+prctl-set-name ok 0
+prctl-get-name ok 0
+prctl-unknown ok -22
+getppid ok 637
+gettid-is-the-pid ok 649
+getpgid ok 1
+getsid ok 1
+getpgid-nobody ok -3
+getgroups ok 0
+getresuid ok 0
+membarrier-query ok 121
+membarrier-unregistered ok -1
+membarrier-register ok 0
+membarrier ok 0
+membarrier-unknown ok -22
+personality-query ok 1
+sched-yield ok 0
+no-such-call ok -38
+misc: all ok
+exit=0
+$ ./files_test
+open-missing ok -2
+creat-excl ok 0
+creat-excl-again ok -17
+creat-keeps-without-trunc ok 5
+trunc ok 0
+append-goes-to-the-end ok 0
+open-directory-flag ok -20
+open-through-a-file ok -20
+write-a-directory ok -21
+open-empty-name ok -2
+open-bad-dirfd ok -9
+open-absolute-ignores-dirfd ok 0
+openat-of-a-file-fd ok -20
+write-to-a-reader ok -9
+read-from-a-writer ok -9
+open-name-too-long ok -36
+o-path-as-dirfd ok 0
+o-path-does-not-read ok -9
+lseek-set ok 3
+read-moves-on ok 5
+lseek-end ok 9
+lseek-negative ok -22
+pread-stays ok 9
+pwrite ok 2
+dup-shares-the-offset ok 1
+readv ok 5
+readv-scatters ok 0
+read-at-the-end ok 0
+write-past-the-end-grows ok 21
+the-gap-is-zero ok 0
+ftruncate-shrinks ok 4
+ftruncate-grows ok 8
+grown-part-is-zero ok 0
+ftruncate-a-reader ok -22
+pread-negative ok -22
+fstat ok 0
+stat-regular ok 33184
+stat-size-links ok 5
+stat-blksize ok 4096
+stat-owner ok 0
+newfstatat ok 0
+stat-agrees-with-fstat ok -2254555358881872244
+stat-mtime-is-now ok 1797669095
+fstatat-empty-path ok 0
+fstatat-empty-without-flag ok -2
+stat-directory ok 1
+stat-missing ok -2
+stat-bad-flag ok -22
+statx ok 0
+statx-agrees ok 5
+statx-of-a-descriptor ok 5
+statx-missing ok -2
+fchmod ok 384
+utimensat ok 2000
+futimens ok 2000
+symlinkat ok 0
+readlinkat ok 6
+readlinkat-text ok 0
+readlinkat-cuts ok 3
+readlinkat-of-a-file ok -22
+readlinkat-no-room ok -22
+lstat-is-the-link ok 1
+stat-follows ok 1
+open-nofollow ok -40
+open-a-loop ok -40
+open-dangling ok -2
+excl-does-not-follow ok -17
+linkat ok 0
+linkat-counts ok 2
+linkat-existing ok -17
+renameat ok 0
+rename-took-the-old-name ok -2
+rename-missing ok -2
+rename-replaces ok 9
+rename-noreplace ok -17
+access-exists ok 0
+access-read-write ok 0
+access-execute ok -13
+access-missing ok -2
+access-bad-mode ok -22
+access-effective ok 0
+access-agrees-with-open ok 0
+mkdirat ok 0
+mkdirat-mode ok 488
+mkdirat-no-parent ok -2
+mkdirat-in-a-file ok -20
+mkdirat-again ok -17
+getdents-names ok 100
+getdents-dots ok 2
+getdents-types ok 100
+rewinddir ok 0
+seekdir ok 41
+getdents-no-room ok -22
+unlink-a-directory ok -21
+rmdir-not-empty ok -39
+rmdir-a-file ok -20
+rmdir ok 0
+getdents-of-a-file ok -20
+unlink-while-open ok 0
+unlinked-still-reads ok 1
+chdir ok 0
+getcwd ok 0
+relative-to-cwd ok 0
+chdir-up ok 0
+fchdir ok 0
+fchdir-moved ok 0
+getcwd-no-room ok -34
+chdir-to-a-file ok -20
+getfd-cloexec ok 1
+getfl ok 2
+dupfd-from-50 ok 50
+dupfd-cloexec ok 60
+dup3-same ok -22
+dup3-onto ok 60
+dup3-bad-flag ok -22
+dup3-closed ok -9
+setfl-append ok 1026
+fcntl-unknown ok -22
+fcntl-closed ok -9
+close-twice ok -9
+pipe2 ok 0
+pipe2-nonblock ok -11
+pipe2-cloexec ok 1
+pipe-lseek ok -29
+pipe-is-a-fifo ok 1
+pipe-fills ok 4096
+pipe-no-reader ok -32
+pipe2-bad-flag ok -22
+umask ok 416
+umask-says-the-old ok 23
+leaves-nothing-behind ok 0
+files: all ok
+exit=0
+$ ./time_test
+clock-realtime ok 1
+clock-monotonic ok 1
+clock-process-cpu ok 1
+clock-thread-cpu ok 1
+clock-monotonic-raw ok 1
+clock-realtime-coarse ok 1
+clock-monotonic-coarse ok 1
+clock-boottime ok 1
+clock-unknown ok -22
+getres-unknown ok -22
+getres-null ok 0
+clock-bad-pointer ok -14
+settime-monotonic ok -22
+monotonic-never-back ok 0
+sleep-uses-no-cpu ok 0
+spinning-uses-cpu ok 80
+gettimeofday-is-realtime ok 0
+times-counts-hundredths ok 10
+clock-counts-cpu ok 567047
+nanosleep ok 0
+nanosleep-lasts ok 50
+nanosleep-bad-nsec ok -22
+nanosleep-negative ok -22
+absolute-sleep ok 0
+absolute-sleep-ends-on-time ok 0
+absolute-in-the-past ok 0
+absolute-realtime ok 0
+absolute-realtime-on-time ok 18
+sleep-unknown-clock ok -22
+sleep-interrupted ok -4
+sleep-says-what-was-left ok 2899
+getrandom ok 4096
+getrandom-nonblock ok 4096
+getrandom-differs ok 0
+getrandom-is-spread ok 256
+getrandom-nothing ok 0
+getrandom-unknown-flag ok -22
+getrandom-bad-pointer ok -14
+poll-writable-only ok 1
+poll-revents ok 4
+poll-times-out ok 0
+poll-timeout-lasts ok 65
+poll-readable ok 1
+poll-pollin ok 1
+poll-hangup ok 1
+poll-pollhup ok 17
+poll-closed ok 1
+poll-pollnval ok 32
+poll-nothing-sleeps ok 0
+poll-nothing-lasts ok 0
+poll-interrupted ok -4
+poll-woken-by-a-write ok 1
+poll-woken-at-once ok 51
+ppoll-lets-the-signal-in ok -4
+ppoll-ran-the-handler ok 3
+ppoll-mask-is-back ok 0
+pselect-lets-the-signal-in ok -4
+ppoll-without-a-mask ok 0
+select-writable ok 1
+select-sets ok 0
+select-times-out ok 0
+select-clears ok 0
+select-readable ok 1
+select-closed ok -9
+setitimer ok 0
+getitimer ok 59562
+itimer-interrupts-a-sleep ok -4
+itimer-rang-once ok 1
+alarm-says-what-was-left ok 10
+getrusage ok 0
+getrusage-counts ok 634
+getrusage-unknown ok -22
+wait4-usage ok 0
+wait4-counts-the-child ok 87
+children-grow-by-it ok 87
+pthread-getcpuclockid ok 0
+another-threads-clock ok 70
+clock-getcpuclockid ok 0
+no-such-process-clock ok -22
+repeating-timer ok 10
+setitimer-says-the-old ok 20000
+timer-off-is-off ok 10
+setitimer-bad-usec ok -22
+fork-has-no-timer ok 0
+time: all ok
+exit=0
+$ ./memory_test
+anonymous-is-zero ok 0
+page-aligned ok 0
+unmap-the-middle ok 0
+middle-is-gone ok 0
+sides-are-kept ok 0
+fixed-fills-the-hole ok 0
+fixed-replaces-what-was-there ok 0
+noreplace-refuses ok -17
+a-hint-never-replaces ok 0
+unmap-all ok 0
+unmap-nothing-is-fine ok 0
+mmap-zero-length ok -22
+mmap-neither-shared-nor-private ok -22
+mmap-fixed-misaligned ok -22
+mmap-bad-descriptor ok -9
+mmap-absurd-length ok -12
+munmap-misaligned ok -22
+munmap-zero-length ok -22
+mprotect-misaligned ok -22
+mprotect-unmapped ok -12
+mprotect-read-only ok 0
+read-only-reads-not-writes ok 0
+neighbours-still-write ok 0
+mprotect-none ok 0
+none-does-not-read ok 0
+mprotect-back ok 0
+bytes-survive-protection ok 0
+commit-inside-a-reservation ok 0
+reservation-edges-fault ok 0
+generated-code-runs ok 0
+data-does-not-run ok 11
+file-private-shows-the-file ok 0
+past-the-end-is-zero ok 0
+private-write-stays-private ok 97
+file-offset ok 0
+mapping-outlives-the-descriptor ok 0
+private-write-needs-only-read ok 0
+file-offset-misaligned ok -22
+loader-layout ok 0
+loader-relro ok 0
+relro-keeps-the-relocation ok 0
+map-past-the-end ok 0
+touch-past-the-end-is-sigbus ok 0
+untouched-file-page-keeps-the-file ok 98
+withheld-page-in-the-child ok 0
+withheld-page-in-the-parent ok 6
+killed-by-sigsegv ok 11
+killed-by-sigill ok 4
+dontneed ok 0
+dontneed-reads-zero ok 0
+dontneed-memory-is-usable ok 0
+madvise-misaligned ok -22
+madvise-unknown ok -22
+willneed-is-advice ok 0
+shrink-in-place ok 0
+grow-blocked-without-maymove ok -12
+grow-moves-the-bytes ok 0
+the-old-place-is-gone ok 0
+mremap-to-nothing ok -22
+brk-grows ok 0
+brk-memory-is-zero ok 0
+brk-shrinks ok 0
+brk-again-is-zero-again ok 0
+brk-refusal-keeps-the-break ok 0
+child-saw-the-parents-bytes ok 0
+private-after-fork ok 112
+shared-after-fork ok 0
+malloc-churn ok 0
+memory: all ok
+exit=0
+$ ./signal_test
+raise-delivers-at-once ok 1
+raise-code-is-tkill ok -6
+kill-code-and-pid ok 0
+blocked-stays-pending ok 0
+unblocked-arrives-once ok 1
+no-longer-pending ok 0
+same-signal-waits-for-return ok 1
+sa-mask-defers-the-other ok 1
+other-signal-nests ok 2
+resethand-resets ok 1
+ignored-is-harmless ok 0
+sigaction-reads-back ok 4
+kill-cannot-be-caught ok -22
+stop-cannot-be-caught ok -22
+default-ends-the-process ok 15
+sigaltstack-set ok 0
+sigaltstack-too-small ok -12
+sigaltstack-reads-back ok 0
+onstack-handler-runs-there ok 1
+without-the-flag-it-does-not ok 1
+sigaltstack-disabled ok 2
+fault-address-and-code ok 1
+fault-on-read-only ok 2
+siglongjmp-restores-the-mask ok 0
+signal-ran-on-the-reader ok 1
+sa-restart-read-goes-on ok 1
+signal-ran-on-the-reader ok 1
+without-it-read-is-eintr ok -4
+nanosleep-never-restarts ok -4
+nanosleep-says-what-is-left ok 4
+sigsuspend-takes-the-pending ok -4
+sigsuspend-ran-it ok 1
+sigtimedwait-nothing ok -11
+sigtimedwait-takes-pending ok 12
+sigwait-runs-no-handler ok 0
+process-signal-finds-a-thread ok 1
+setuid-broadcast-with-threads ok 0
+cancel-blocked-threads ok 20
+registers-survive-handlers ok 2000
+signal: all ok
+exit=0
+$ ./futex_test
+wait-relative ok 50
+wait-relative-shared ok 51
+wait-bitset-monotonic ok 50
+wait-bitset-realtime ok 49
+wait-past-deadline ok -110
+wait-bad-nanoseconds ok -22
+wait-negative-time ok -22
+wait-value-changed ok -11
+wait-misaligned ok -22
+wait-unmapped ok -14
+wait-empty-bitset ok -22
+unknown-command ok -38
+wake-nobody ok 0
+cmp-requeue-changed ok -11
+requeue-negative ok -22
+waiters-asleep ok 4
+wake-bitset-two ok 2
+wake-the-rest ok 2
+waiters-asleep ok 4
+requeue-total ok 3
+requeued-on-second ok 2
+left-on-first ok 1
+signal-interrupts-wait ok -4
+churn-tls-tid-join ok 0
+set-tid-address ok 700
+cond-broadcast-rounds ok 500
+cond-timedwait ok 110
+futex: all ok
+exit=0
+$ ./sigperm_test
+drop-root ok 0
+kill-root ok -1
+kill-probe-root ok -1
+tkill-root ok -1
+tgkill-root ok -1
+sigcont-same-session ok 0
+kill-self-probe ok 0
+tkill-self ok 0
+own-signal-arrived ok 10
+tgkill-wrong-process ok -3
+tkill-no-such-thread ok -3
+tkill-bad-signal ok -22
+tgkill-zero-tgid ok -22
+attacker-refused ok 0
+group-drop-root ok 0
+kill-root-group ok -1
+kill-own-group-probe ok 0
+kill-empty-group ok -3
+group-attacker-refused ok 0
+parent-untouched ok 0
+root-kills-user ok 0
+user-died-of-it ok 9
+sigperm: all ok
+exit=0
+$ ./procself
+exe-readlink ok /tmp/rt/procself
+exe-lstat-is-link ok 
+exe-stat-is-file ok 
+exe-open-is-elf ok 
+fd-of-file ok /tmp/rt/procself
+fd-lstat-is-link ok 
+fd-stat-is-file ok 
+pipe ok 
+fd-pipe-both-ends ok pipe:[6150]
+fd-directory-lists-them ok 
+fd-closed-is-gone ok 
+fd-odd-names-refused ok 
+meminfo-memtotal ok MemTotal:        8388608 kB
+cpuinfo-processor ok processor	: 0
+maps-first-line ok 00010000-0001f000 r-xp 00000000 00:00 0
+procself: all ok
+exit=0
+$ ./pthread_test
+pthread: counter 400000, per-thread 100000 100000 100000 100000: ok
+exit=0
+misc_test: 20 of 20 runs exited 0
+files_test: 20 of 20 runs exited 0
+time_test: 20 of 20 runs exited 0
+memory_test: 20 of 20 runs exited 0
+signal_test: 20 of 20 runs exited 0
+futex_test: 20 of 20 runs exited 0
+sigperm_test: 20 of 20 runs exited 0
+procself: 20 of 20 runs exited 0
+pthread_test: 20 of 20 runs exited 0
+== done
+== shell
+mkdir-p ok
+mkdir: cannot create directory 'rt2/a': File exists
+mkdir-twice-refused ok
+no-parent-refused ok
+mkdir: cannot create directory 'rt2/x/y': No such file or directory
+hi
+more
+rt2:
+total 1
+drwxr-xr-x 3 root root 24 Dec 19 08:34 a
+-rw-r--r-- 1 root root  8 Dec 19 08:34 f
+
+rt2/a:
+total 1
+drwxr-xr-x 2 root root 6 Dec 19 08:34 b
+-rw-r--r-- 1 root root 8 Dec 19 08:34 g
+hi
+more
+  File: rt2/f
+  Size: 8         	Blocks: 1          IO Block: 4096   regular file
+Device: 0,1	Inode: 2871573301479412617 Links: 1
+Access: (0600/-rw-------)  Uid: (    0/    root)   Gid: (    0/    root)
+Access: 2026-12-19 08:34:42.000000000 +0000
+Modify: 2026-12-19 08:34:42.000000000 +0000
+Change: 2026-12-19 08:34:44.000000000 +0000
+ Birth: -
+crw-rw-rw- 1 root root       0 Jan  1  1970 /dev/null
+-rw-r--r-- 1 root root      30 Dec 12 02:20 /etc/passwd
+-rwxr-xr-x 1 root root 3932320 Dec 15 22:58 /sbin/init
+MemTotal:        8388608 kB
+MemFree:         8141564 kB
+MemAvailable:    8141564 kB
+devnull ok
+2
+ls: rt2: No such file or directory
+drwxr-xr-x 2 root root 6 Dec 19 08:34 /tmp/dd
+Name:	init
+Pid:	1
+PPid:	0
+Uid:	0	0	0	0
+ls: /home: No such file or directory
+drwxr-xr-x 6 root root 137 Jan  1  1970 /etc
+drwx------ 3 root root  48 Dec 15 19:16 /root
+drwx------ 2 root root  66 Dec 15 17:17 /root/.ssh
+drwxrwxrwt 3 root root  63 Dec 19 08:34 /tmp
+ timesyncd  [ started ]  
+Runlevel: default
+ qmcd    [ started ]  
+ sshd    [ started ]  
+ statsd  [ started ]  
+4194304 bytes (4.2 MB, 4.0 MiB) copied, 1.93848 s, 2.2 MB/s
+-rw-r--r-- 1 root root 4194304 Dec 19 08:34 /tmp/big
+== all done
+
+== Linux: files_test
+open-missing ok -2
+creat-excl ok 0
+creat-excl-again ok -17
+creat-keeps-without-trunc ok 5
+trunc ok 0
+append-goes-to-the-end ok 0
+open-directory-flag ok -20
+open-through-a-file ok -20
+write-a-directory ok -21
+open-empty-name ok -2
+open-bad-dirfd ok -9
+open-absolute-ignores-dirfd ok 0
+openat-of-a-file-fd ok -20
+write-to-a-reader ok -9
+read-from-a-writer ok -9
+open-name-too-long ok -36
+o-path-as-dirfd ok 0
+o-path-does-not-read ok -9
+lseek-set ok 3
+read-moves-on ok 5
+lseek-end ok 9
+lseek-negative ok -22
+pread-stays ok 9
+pwrite ok 2
+dup-shares-the-offset ok 1
+readv ok 5
+readv-scatters ok 0
+read-at-the-end ok 0
+write-past-the-end-grows ok 21
+the-gap-is-zero ok 0
+ftruncate-shrinks ok 4
+ftruncate-grows ok 8
+grown-part-is-zero ok 0
+ftruncate-a-reader ok -22
+pread-negative ok -22
+fstat ok 0
+stat-regular ok 33184
+stat-size-links ok 5
+stat-blksize ok 4096
+stat-owner ok 1000
+newfstatat ok 0
+stat-agrees-with-fstat ok 1222983
+stat-mtime-is-now ok 1797667473
+fstatat-empty-path ok 0
+fstatat-empty-without-flag ok -2
+stat-directory ok 1
+stat-missing ok -2
+stat-bad-flag ok -22
+statx ok 0
+statx-agrees ok 5
+statx-of-a-descriptor ok 5
+statx-missing ok -2
+fchmod ok 384
+utimensat ok 2000
+futimens ok 2000
+symlinkat ok 0
+readlinkat ok 6
+readlinkat-text ok 0
+readlinkat-cuts ok 3
+readlinkat-of-a-file ok -22
+readlinkat-no-room ok -22
+lstat-is-the-link ok 1
+stat-follows ok 1
+open-nofollow ok -40
+open-a-loop ok -40
+open-dangling ok -2
+excl-does-not-follow ok -17
+linkat ok 0
+linkat-counts ok 2
+linkat-existing ok -17
+renameat ok 0
+rename-took-the-old-name ok -2
+rename-missing ok -2
+rename-replaces ok 9
+rename-noreplace ok -17
+access-exists ok 0
+access-read-write ok 0
+access-execute ok -13
+access-missing ok -2
+access-bad-mode ok -22
+access-effective ok 0
+access-agrees-with-open ok 0
+mkdirat ok 0
+mkdirat-mode ok 488
+mkdirat-no-parent ok -2
+mkdirat-in-a-file ok -20
+mkdirat-again ok -17
+getdents-names ok 100
+getdents-dots ok 2
+getdents-types ok 100
+rewinddir ok 0
+seekdir ok 63
+getdents-no-room ok -22
+unlink-a-directory ok -21
+rmdir-not-empty ok -39
+rmdir-a-file ok -20
+rmdir ok 0
+getdents-of-a-file ok -20
+unlink-while-open ok 0
+unlinked-still-reads ok 1
+chdir ok 0
+getcwd ok 0
+relative-to-cwd ok 0
+chdir-up ok 0
+fchdir ok 0
+fchdir-moved ok 0
+getcwd-no-room ok -34
+chdir-to-a-file ok -20
+getfd-cloexec ok 1
+getfl ok 2
+dupfd-from-50 ok 50
+dupfd-cloexec ok 60
+dup3-same ok -22
+dup3-onto ok 60
+dup3-bad-flag ok -22
+dup3-closed ok -9
+setfl-append ok 1026
+fcntl-unknown ok -22
+fcntl-closed ok -9
+close-twice ok -9
+pipe2 ok 0
+pipe2-nonblock ok -11
+pipe2-cloexec ok 1
+pipe-lseek ok -29
+pipe-is-a-fifo ok 1
+pipe-fills ok 65536
+pipe-no-reader ok -32
+pipe2-bad-flag ok -22
+umask ok 416
+umask-says-the-old ok 23
+leaves-nothing-behind ok 0
+files: all ok
+exit=0
+
+== Linux: misc_test
+sysinfo ok 0
+sysinfo-uptime ok 2736170
+sysinfo-ram ok 128628
+sysinfo-procs ok 1958
+sysinfo-bad-pointer ok -14
+sysconf-memory-agrees ok 32928812
+uname ok 0
+uname-machine ok 0
+uname-bad-pointer ok -14
+gethostname ok 0
+getcpu ok 0
+getcpu-numbers ok 8
+getaffinity ok 0
+getaffinity-counts ok 32
+getaffinity-raw-size ok 8
+getaffinity-odd-size ok -22
+setaffinity-one ok 0
+setaffinity-took ok 1
+setaffinity-back ok 0
+setaffinity-nothing ok -22
+affinity-of-nobody ok -3
+getrlimit-nofile ok 0
+nofile-sane ok 1024
+setrlimit-lower ok 0
+setrlimit-took ok 40
+nofile-is-enforced ok 37
+setrlimit-back ok 0
+soft-over-hard ok -22
+getrlimit-the-rest ok 0
+stack-limit ok 8388608
+rlimit-unknown ok -22
+prlimit-own-pid ok 0
+prlimit-nobody ok -3
+exit-group-ends-every-thread ok 1792
+exit-from-a-thread ok 1280
+exit-code-is-a-byte ok 13312
+abort ok 134
+wait-nobody ok -10
+wait-nohang ok 0
+wait-then ok 1
+waitid ok 0
+waitid-info ok 3
+waitid-nowait-left-it ok 1
+fionread-pipe ok 3
+fionbio ok 1
+fioclex ok 1
+winsize-of-a-pipe ok -25
+isatty-pipe ok 0
+tcgetattr-of-null ok -25
+ioctl-unknown ok -25
+ioctl-closed ok -9
+openpt ok 3
+isatty-pty ok 1
+winsize-set ok 0
+winsize-seen ok 99
+tcgetattr-pty ok 0
+pty-starts-canonical ok 35387
+pty-raw-read ok 113
+prctl-set-name ok 0
+prctl-get-name ok 0
+prctl-unknown ok -22
+getppid ok 4097503
+gettid-is-the-pid ok 4097504
+getpgid ok 1
+getsid ok 1
+getpgid-nobody ok -3
+getgroups ok 10
+getresuid ok 1000
+membarrier-query ok 1023
+membarrier-unregistered ok -1
+membarrier-register ok 0
+membarrier ok 0
+membarrier-unknown ok -22
+personality-query ok 1
+sched-yield ok 0
+no-such-call ok -38
+misc: all ok
+exit=0

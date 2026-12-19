@@ -78,6 +78,24 @@ cc_test(
     ],
 )
 
+# CPU numbers as programs know them, and harts (plan B2.7): pure, host-tested.
+cc_library(
+    name = "cpumap",
+    srcs = ["src/core/cpumap.c"],
+    hdrs = ["src/core/cpumap.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "cpumap_test",
+    size = "small",
+    srcs = ["test/cpumap_test.c"],
+    deps = [
+        ":cpumap",
+        ":ktest",
+    ],
+)
+
 # Default signal actions and restarted calls (plan B2.3): pure, host-tested.
 cc_library(
     name = "sigrules",
@@ -1668,8 +1686,11 @@ cc_library(
         "src/kernel/pty.c",
         "src/kernel/sock_tcp.c",
         "src/kernel/sys_priv.c",
+        "src/kernel/sys_info.c",
+        "src/kernel/sys_io.c",
         "src/kernel/sys_proc.c",
         "src/kernel/sys_socket.c",
+        "src/kernel/sys_stat.c",
         "src/kernel/sys_thread.c",
         "src/kernel/sys_time.c",
         "src/kernel/seccomp.c",
@@ -1702,6 +1723,7 @@ cc_library(
         "src/kernel/sched.h",
         "src/kernel/seccomp.h",
         "src/kernel/shmem.h",
+        "src/kernel/abiput.h",
         "src/kernel/syscall.h",
         "src/kernel/uspace.h",
     ],
@@ -1712,6 +1734,7 @@ cc_library(
         ":futexop",
         ":sigperm",
         ":sigrules",
+        ":cpumap",
         ":netlink_change",
         ":fbinfo",
         ":pathres",

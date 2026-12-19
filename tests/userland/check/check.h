@@ -24,6 +24,13 @@ static inline void check_that(const char *name, int ok, long detail)
 	check_failures += !ok;
 }
 
+/* check_text is the same with words for the detail. */
+static inline void check_text(const char *name, int ok, const char *detail)
+{
+	printf("%s %s %s\n", name, ok ? "ok" : "FAIL", detail);
+	check_failures += !ok;
+}
+
 /* check_rc reports a call's result against the one wanted: pass the return
  * value, -1 standing for errno; want is a value or a negative errno. */
 static inline void check_rc(const char *name, long rc, long want)

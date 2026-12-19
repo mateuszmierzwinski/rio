@@ -199,6 +199,24 @@ void syscall_trace_sleep(const char *what, uint64_t ns);
  * `CLONE_THREAD` case. */
 int64_t syscall_clone_thread(struct trapframe *tf);
 
+/* Descriptors and transfers (`kernel/sys_io.c`), and what files are
+ * (`kernel/sys_stat.c`). */
+extern const struct syscall_entry sys_io_table[];
+extern const struct syscall_entry sys_stat_table[];
+
+/* The machine, the limits and the rest a program asks about itself
+ * (`kernel/sys_info.c`). */
+extern const struct syscall_entry sys_info_table[];
+
+/* The longest path a call takes, its terminator included. */
+#define SYSCALL_PATH_MAX 256u
+
+/* A *at call's path from its arguments: copied in, resolved against the
+ * descriptor or the working directory, and its last link followed when asked.
+ * `path` holds SYSCALL_PATH_MAX bytes. */
+int syscall_path_at(struct trapframe *tf, uint32_t dirfd_argno, uint32_t argno, char *path,
+                    bool follow);
+
 /* Resolves an absolute path in place, following symbolic links all the way,
  * the last component included (`room` is the buffer's size). */
 int syscall_follow_last_link(char *path, uint32_t room);
