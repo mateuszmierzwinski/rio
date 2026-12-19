@@ -174,6 +174,15 @@ static bool already_on_altstack(const struct thread_signals *me, virt_t sp) {
            sp < me->altstack_sp + me->altstack_size;
 }
 
+/* `ss_flags` as `sigaltstack` reports it: whether there is one, and whether
+ * the thread is on it now. */
+static int32_t altstack_state(const struct thread_signals *me, virt_t sp) {
+    if (me->altstack_size == 0 || (me->altstack_flags & SS_DISABLE) != 0) {
+        return SS_DISABLE;
+    }
+    return already_on_altstack(me, sp) ? SS_ONSTACK : 0;
+}
+
 int signal_altstack_at(virt_t current_sp, const struct user_sigaltstack *in,
                        struct user_sigaltstack *out) {
     struct thread_signals *me = mine();
@@ -183,13 +192,16 @@ int signal_altstack_at(virt_t current_sp, const struct user_sigaltstack *in,
     if (out != NULL) {
         out->ss_sp = me->altstack_sp;
         out->ss_size = me->altstack_size;
-        out->ss_flags = me->altstack_flags;
+        out->ss_flags = altstack_state(me, current_sp);
         out->pad = 0;
     }
     /* Changing the alternate stack while running on it is refused, because
      * the frame that will be returned through is on it. */
     if (in != NULL && already_on_altstack(me, current_sp)) {
         return KERR_PERM;
+    }
+    if (in != NULL && (in->ss_flags & ~(SS_DISABLE | SS_ONSTACK)) != 0) {
+        return KERR_INVAL;
     }
     if (in != NULL) {
         me->altstack_sp = in->ss_sp;
@@ -211,7 +223,7 @@ void signal_raise_fault(uint32_t signo, virt_t fault_address, int32_t code) {
     if (me != NULL) {
         me->pending &= ~bit_of(signo); /* a fault's own address, not an older sender's */
     }
-    signal_raise_on(me, signo, (struct sig_origin){code, fault_address});
+    signal_raise_on(me, signo, (struct sig_origin){.code = code, .value = fault_address});
     /* Marked as coming from a fault, which is what makes it un-ignorable:
      * see `signal_is_fatal`. */
     if (me != NULL) {
@@ -222,27 +234,59 @@ void signal_raise_fault(uint32_t signo, virt_t fault_address, int32_t code) {
 struct sig_origin signal_from_sender(int32_t code) {
     const struct uproc *me = uspace_current();
     uint64_t pid = me != NULL ? me->pid : 0, uid = me != NULL ? me->uid : 0;
-    return (struct sig_origin){code, pid | uid << 32};
+    return (struct sig_origin){.code = code, .value = pid | uid << 32};
 }
 
-/* pend adds signo to a pending set with where it came from. One already
- * pending keeps its first origin: the two become one delivery. */
-static void pend(uint64_t *set, struct sig_origin *origins, uint32_t signo, struct sig_origin from) {
-    if ((*set & bit_of(signo)) == 0) {
-        origins[signo] = from;
+/* A pending set, where each of its signals came from, and how many more of
+ * each real-time one there are: a thread's own, or a process's. */
+struct pending_set {
+    uint64_t *bits;
+    struct sig_origin *origins;
+    uint16_t *queued;
+};
+
+static struct pending_set own_pending(struct thread_signals *who) {
+    return (struct pending_set){&who->pending, who->origin, who->queued};
+}
+
+static struct pending_set shared_pending(struct uproc *p) {
+    return (struct pending_set){&p->shared_pending, p->shared_origin, p->shared_queued};
+}
+
+/* Adds signo. An ordinary one already pending keeps its first origin: the
+ * two become one delivery. A **real-time** one is counted, as each sent is
+ * owed a delivery; they were merged too, and a program that counts them
+ * (libc-test's raise-race sends 100) waited for ever. Their origins are the
+ * first one's. */
+static void pend(struct pending_set set, uint32_t signo, struct sig_origin from) {
+    bool already = (*set.bits & bit_of(signo)) != 0;
+    if (!already) {
+        set.origins[signo] = from;
+    } else if (signo >= SIG_REALTIME_FIRST && set.queued[signo - SIG_REALTIME_FIRST] < UINT16_MAX) {
+        set.queued[signo - SIG_REALTIME_FIRST]++;
     }
-    *set |= bit_of(signo);
+    *set.bits |= bit_of(signo);
+}
+
+/* Takes one signo off a set that has it. */
+static struct sig_origin unpend(struct pending_set set, uint32_t signo) {
+    if (signo >= SIG_REALTIME_FIRST && set.queued[signo - SIG_REALTIME_FIRST] != 0) {
+        set.queued[signo - SIG_REALTIME_FIRST]--;
+    } else {
+        *set.bits &= ~bit_of(signo);
+    }
+    return set.origins[signo];
 }
 
 void signal_raise_on(struct thread_signals *who, uint32_t signo, struct sig_origin from) {
     if (who != NULL && valid_signal(signo)) {
-        pend(&who->pending, who->origin, signo, from);
+        pend(own_pending(who), signo, from);
     }
 }
 
 void signal_raise_shared(struct uproc *p, uint32_t signo, struct sig_origin from) {
     if (p != NULL && valid_signal(signo)) {
-        pend(&p->shared_pending, p->shared_origin, signo, from);
+        pend(shared_pending(p), signo, from);
     }
 }
 
@@ -274,18 +318,16 @@ uint64_t signal_deliverable_for(const struct thread_signals *who, const struct u
  * `kill` is delivered once, to one thread. */
 static struct sig_origin take(struct thread_signals *me, uint32_t signo) {
     struct uproc *p = uspace_current();
-    if ((me->pending & bit_of(signo)) != 0 || p == NULL) {
-        me->pending &= ~bit_of(signo);
-        return me->origin[signo];
-    }
-    p->shared_pending &= ~bit_of(signo);
-    return p->shared_origin[signo];
+    return (me->pending & bit_of(signo)) != 0 || p == NULL ? unpend(own_pending(me), signo)
+                                                           : unpend(shared_pending(p), signo);
 }
 
 /* info_of is what a handler, or a waiter, is told about a signal. */
 static struct user_siginfo info_of(uint32_t signo, struct sig_origin from) {
-    return (struct user_siginfo){
-        .si_signo = (int32_t)signo, .si_code = from.code, .si_addr = from.value};
+    return (struct user_siginfo){.si_signo = (int32_t)signo,
+                                 .si_code = from.code,
+                                 .si_addr = from.value,
+                                 .si_status = from.status};
 }
 
 /* lowest is the lowest signal number in set, or 0. */
@@ -431,6 +473,7 @@ static void save_context(const struct thread_signals *me, struct rt_sigframe *fr
     frame->uc.uc_sigmask[0] = me->restore_mask ? me->saved_mask : me->blocked;
     frame->uc.uc_stack.ss_sp = me->altstack_sp;
     frame->uc.uc_stack.ss_size = me->altstack_size;
+    frame->uc.uc_stack.ss_flags = altstack_state(me, tf->x[2]);
     /* A cookie in a word no part of the ABI reads, checked on the way back.
      * A frame that comes back changed has been written over by something —
      * a nested handler placed wrongly, a stack that was too small — and

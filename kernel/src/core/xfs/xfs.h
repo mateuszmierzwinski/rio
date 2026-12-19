@@ -820,7 +820,8 @@ int xfs_counters(struct xfs *fs, struct xfs_counters *out);
  * of the two rather than taken from the caller: it records when the inode
  * last changed, and letting it be backdated would let a modified file claim
  * it had not been touched. */
-int xfs_utimes(struct xfs *fs, const struct xfs_inode *ip, uint64_t atime_s, uint64_t mtime_s);
+int xfs_utimes(struct xfs *fs, const struct xfs_inode *ip, uint64_t atime_s, uint64_t mtime_s,
+               uint64_t now_s);
 
 /* An inode's access, modification and change times, in seconds since the
  * Unix epoch, whichever encoding (classic or bigtime) the inode uses. */

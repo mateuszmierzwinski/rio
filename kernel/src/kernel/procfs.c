@@ -224,10 +224,30 @@ static bool is_fd_link(const char *path) {
     return fd_link(path, target, sizeof target) != 0;
 }
 
+static const struct procfs_threads *threads;
+
+void procfs_set_threads(const struct procfs_threads *t) {
+    threads = t;
+}
+
+uint32_t procfs_thread_at(uint32_t pid, uint32_t index) {
+    return threads != NULL ? threads->at(pid, index) : 0;
+}
+
+struct task_path procfs_task(const char *path) {
+    struct task_path t = taskpath_parse(path);
+    char name[32];
+    if (t.part != TASK_NONE &&
+        (threads == NULL || threads->name(t.pid, t.tid, name, sizeof name) == 0)) {
+        t.part = TASK_NONE;
+    }
+    return t;
+}
+
 bool procfs_has(const char *path) {
     char self[PROCFS_PATH_MAX];
     uint32_t pid = 0;
-    if (is_fd_link(path)) {
+    if (is_fd_link(path) || procfs_task(path).part == TASK_COMM) {
         return true;
     }
     return find(path) >= 0 || (procfs_translate(path, self, &pid) && find(self) >= 0);
@@ -236,7 +256,12 @@ bool procfs_has(const char *path) {
 int procfs_generate(const char *path, char *out, uint32_t room, uint32_t *wrote) {
     char self[PROCFS_PATH_MAX];
     uint32_t pid = 0;
+    struct task_path task = procfs_task(path);
     int i = find(path);
+    if (task.part == TASK_COMM) {
+        *wrote = threads->name(task.pid, task.tid, out, room);
+        return KERR_OK;
+    }
     if (i < 0 && (*wrote = fd_link(path, out, room)) != 0) {
         return KERR_OK;
     }

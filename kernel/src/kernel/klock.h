@@ -99,6 +99,11 @@ void klock_tag(uint64_t what);
 /* The stuck report's writer: a byte straight to the console hardware, taking
  * no lock (the board's UART); the firmware's console when none is given. */
 void klock_set_raw_putc(void (*putc)(char));
+
+/* The debugger's two looks (kernel/kdl.h): `asked` by every hart that wants
+ * the lock, before it waits and as it does; `stuck` again and again by one
+ * that has waited KLOCK_STUCK_NS. */
+void klock_set_debugger(void (*asked)(void), void (*stuck)(void));
 /* Who can say more about a holder than its tag: the scheduler, which fills
  * `out` with the holder hart's thread id, the address that thread resumed
  * into, its state, what it last waited on, and its process: pid in the low

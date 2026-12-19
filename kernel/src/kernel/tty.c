@@ -1,3 +1,4 @@
+#include "kernel/kdl.h"
 #include "kernel/tty.h"
 
 #include <stddef.h>
@@ -233,6 +234,7 @@ void ktty_poll(void) {
         if (term.input.read(term.input.self, &byte, 1u) != 1) {
             return;
         }
+        kdl_received(byte); /* the debugger's way in; the byte is the terminal's too */
         switch (tty_input(&term.line, byte, echo_out, &echo_len)) {
         case TTY_SIGNAL_INTR:
             echo(echo_out, echo_len);

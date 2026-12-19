@@ -32,11 +32,16 @@
 #include "drivers/pci.h"
 #include "drivers/virtio_blk.h"
 #include "board/jh7110/version.h"
+#include "core/kobject.h"
 #include "core/bootinfo.h"
 #include "core/bootopts.h"
 #include "core/cmdline.h"
 #include "core/console.h"
 #include "core/klog.h"
+#include "core/kdl_io.h"
+#include "kernel/kdl.h"
+#include "kernel/kdl_cmds.h"
+#include "kernel/testdev.h"
 #include "kernel/irqwait.h"
 #include "kernel/file.h"
 #include "core/display_mode.h"
@@ -304,6 +309,7 @@ static bool find_a_loaded_range(const char *key, phys_t *at, uint64_t *bytes) {
 }
 
 static void bring_up_memory(const struct bootinfo *info) {
+    kobject_init(); /* before anything that has a name: threads, processes */
     uint64_t arena = arena_after_the_image();
     if (mem_init(info, arena, TABLE_ARENA_BYTES) != KERR_OK) {
         kprintf("mem: no usable memory map\n");
@@ -347,7 +353,7 @@ static void on_uart_interrupt(void *self) {
  * lock for a copy rather than ~87 µs a byte. Kernel lines stay synchronous.
  * `minikern.consolesync` is the control. */
 static void queue_the_console_output(uint64_t dtb) {
-    static const struct irq_handler handler = {.handle = on_uart_interrupt, .self = NULL};
+    static const struct irq_handler handler = {.handle = on_uart_interrupt, .name = "uart0_irq"};
     struct fdt fdt;
     uint32_t source;
     if (cmdline_has(boot_cmdline, "minikern.consolesync") || jh7110_uart_path()[0] == '\0' ||
@@ -534,6 +540,24 @@ static void keep_the_repair_report_on_boot(void) {
             rc == KERR_OK ? "written to" : "NOT written to", rc);
 }
 
+/* The kernel debugger (kernel/kdl.h), from the moment there is a UART.
+ * `minikern.kdltest=panic` then takes a fault on purpose, to land in it. */
+static void bring_up_the_debugger(void) {
+    struct kdl_uart_port port;
+    struct kdl_config config = {.uart = &port, .while_waiting = watchdog_keep_alive};
+    if (!jh7110_uart_kdl_port(&port)) {
+        return;
+    }
+    config.break_option = cmdline_value(boot_cmdline, "minikern.kdlbreak", &config.break_length);
+    kdl_init(&config);
+    kdl_cmds_install();
+    klock_set_debugger(kdl_stop_here, kdl_listen);
+    trap_set_panic_hook(kdl_enter_panic);
+    if (cmdline_equals(boot_cmdline, "minikern.kdltest", "panic")) {
+        *(volatile uint32_t *)0x7777777700000000ull = 1u; /* no address at all */
+    }
+}
+
 /* Takes the board's own UART over from the firmware's console.
  *
  * Deliberately after translation is on, because the UART's registers have to
@@ -569,6 +593,7 @@ static void adopt_the_real_uart(uint64_t dtb) {
     }
     console_attach(&port);
     klock_set_raw_putc(jh7110_uart_putc_raw);
+    bring_up_the_debugger();
     kprintf("uart: %s at %016llx, taken over from sbi\n", jh7110_uart_path(),
             (unsigned long long)jh7110_uart_base());
 }
@@ -2825,7 +2850,7 @@ static void bring_up_network(uint64_t dtb) {
         }
     }
     if (!net_over_gmac) {
-        static const struct irq_handler handler = {.handle = on_net_interrupt, .self = NULL};
+        static const struct irq_handler handler = {.handle = on_net_interrupt, .name = "virtio_net_irq"};
         net_irq_armed = irq_register(virtio_net_irq(), &handler) == KERR_OK;
     } else {
         /* **The GMAC's own interrupt, which this device cannot do without.**
@@ -2836,7 +2861,7 @@ static void bring_up_network(uint64_t dtb) {
          * wants it waits for ever. Found exactly that way — the deadlock
          * detector fired on a user-space resolver that had already sent its
          * query. */
-        static const struct irq_handler gmac = {.handle = on_gmac_interrupt, .self = NULL};
+        static const struct irq_handler gmac = {.handle = on_gmac_interrupt, .name = "gmac1_irq"};
         uint32_t source = dwmac_irq();
         dwmac_report_filter();
         if (cmdline_has(boot_cmdline, "minikern.nettrace")) {
@@ -4873,6 +4898,10 @@ static bool run_init_from_disk(const char *path) {
     struct exec_files files;
     int64_t status;
     int rc;
+    knet_start_alone(); /* unless a card brought the stack up */
+    if (cmdline_has(boot_cmdline, "minikern.testdev")) {
+        kprintf("testdev: rc %d\n", testdev_install());
+    }
     if (proc == NULL) {
         kprintf("init: no free process slot\n");
         return true;

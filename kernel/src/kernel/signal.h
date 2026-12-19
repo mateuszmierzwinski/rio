@@ -62,6 +62,7 @@
 #define SIGPIPE 13
 #define SIGALRM 14
 #define SIGTERM 15
+#define SIGCHLD 17
 #define SIGURG 23
 
 /* `sa_handler`'s two reserved values. */
@@ -74,6 +75,7 @@
 #define SA_RESTART 0x10000000u
 #define SA_NODEFER 0x40000000u
 #define SA_RESETHAND 0x80000000u
+#define SA_NOCLDWAIT 0x00000002u /* on SIGCHLD: children leave no zombies */
 
 /* `si_code` for a signal a process sent, and one the kernel did. */
 #define SI_USER 0
@@ -83,7 +85,11 @@
 /* The origin of a signal the running process sends (SI_USER or SI_TKILL),
  * and of one the kernel raises for a reason of its own. */
 struct sig_origin signal_from_sender(int32_t code);
-#define SIGNAL_FROM_KERNEL ((struct sig_origin){SI_KERNEL, 0})
+#define SIGNAL_FROM_KERNEL ((struct sig_origin){.code = SI_KERNEL})
+
+/* Why a SIGCHLD came (`si_code`). */
+#define CLD_EXITED 1
+#define CLD_KILLED 2
 
 /* What `rt_sigaction` is given. `sa_restorer` is **not** part of this
  * architecture's structure — a runtime that appends one is writing a word

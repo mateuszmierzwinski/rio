@@ -6,7 +6,7 @@
 #include "arch/riscv/timer.h"
 #include "core/console.h"
 #include "core/errno.h"
-#include "kernel/fdobjects.h"
+#include "kernel/chardev.h"
 #include "kernel/file.h"
 #include "kernel/uspace.h"
 
@@ -128,12 +128,7 @@ static int32_t wd_ioctl(struct file *f, uint32_t request, virt_t arg) {
 /* The holder goes: with the magic close the kernel feeds again, without it
  * nothing does — the daemon died, and the reset is the point. */
 static void wd_release(struct file *f) {
-    /* **Only the holder's file.** A refused second open is built and put
-     * back, which runs this too — and once cleared `held` and announced a
-     * close without 'V' while the real holder still fed it. */
-    if (f->priv != &wd) {
-        return;
-    }
+    (void)f;
     wd.held = false;
     if (wd.magic) {
         wd.kernel_feeds = true;
@@ -152,7 +147,8 @@ static const struct file_ops watchdog_ops = {
 };
 
 int watchdog_start(const struct watchdog_port *port, uint32_t seconds, uint32_t starve_after_s) {
-    static const struct device_owner root_only = {0600u, 0u, 0u};
+    static const struct chardev device = {
+        .path = WATCHDOG_PATH, .ops = &watchdog_ops, .owner = {.mode = 0600u}, .major = 10, .minor = 130};
     int rc;
     if (seconds < TIMEOUT_MIN_S || seconds > TIMEOUT_MAX_S) {
         return KERR_INVAL;
@@ -160,11 +156,10 @@ int watchdog_start(const struct watchdog_port *port, uint32_t seconds, uint32_t 
     wd.port = *port;
     wd.seconds = seconds;
     rc = wd.port.arm(wd.port.self, seconds);
-    rc = rc != KERR_OK ? rc : fdobjects_add_device(WATCHDOG_PATH, &watchdog_ops, NULL, &root_only);
+    rc = rc != KERR_OK ? rc : chardev_register(&device);
     if (rc != KERR_OK) {
         return rc;
     }
-    (void)synthfs_add_device(WATCHDOG_PATH, &root_only);
     wd.kernel_feeds = true;
     feed();
     wd.starve_at_ns = starve_after_s != 0 ? timer_ns() + (uint64_t)starve_after_s * 1000000000ull : 0;
@@ -177,6 +172,12 @@ void watchdog_stop(void) {
     wd.kernel_feeds = false;
     if (wd.port.stop != NULL && wd.port.stop(wd.port.self) == KERR_OK) {
         kprintf("wdt: stopped for the power-off\n");
+    }
+}
+
+void watchdog_keep_alive(void) {
+    if (wd.kernel_feeds && timer_ns() - wd.last_feed_ns >= FEED_EVERY_NS) {
+        feed();
     }
 }
 

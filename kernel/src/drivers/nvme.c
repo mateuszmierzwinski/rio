@@ -635,7 +635,7 @@ int nvme_use_interrupts(const struct fdt *fdt) {
      * a port that was not installed. It has cost this tree three bugs, and
      * reading the code for a different reason is how it was noticed. */
     nvme_plic_source = source;
-    rc = irqwait_arm(&nvme_done, source, quiet_the_pin);
+    rc = irqwait_arm(&nvme_done, "nvme0_irq", source, quiet_the_pin);
     if (rc != KERR_OK) {
         kprintf("nvme: interrupt %u could not be armed (rc %d); completions stay polled\n",
                 source, rc);

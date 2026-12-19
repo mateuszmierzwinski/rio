@@ -28,6 +28,7 @@
 
 #include "arch/riscv/pgtable.h"
 #include "arch/riscv/trap.h"
+#include "core/kobject.h"
 #include "core/sigrules.h"
 #include "core/caps.h"
 #include "core/types.h"
@@ -40,6 +41,12 @@
  * bottom half, and nowhere near the kernel's. */
 #define USER_TEXT 0x10000ull
 #define USER_STACK_PAGES 64u
+
+/* How far a stack may grow, Linux's 8 MiB: the pages above are there from the
+ * start, the rest come when touched. 256 KiB was the whole of it until
+ * 2026-12-19, enough for Go, whose stacks are its own, and not for a C++
+ * compiler (Mesa's) working on its main thread. */
+#define USER_STACK_LIMIT_PAGES 2048u
 
 /* The top of user space, and the stack just under it.
  *
@@ -79,7 +86,7 @@
  * were refused". Deriving it means it cannot drift into the stack when
  * either constant changes; making it per-process means it cannot drift when
  * the stack itself moves. */
-#define SIGNAL_TRAMPOLINE (USER_STACK_TOP - (uint64_t)(USER_STACK_PAGES + 1u) * 4096ull)
+#define SIGNAL_TRAMPOLINE (USER_STACK_TOP - (uint64_t)(USER_STACK_LIMIT_PAGES + 1u) * 4096ull)
 
 /* How far the three regions may be shifted, in pages.
  *
@@ -130,8 +137,14 @@
  * (`clone: every one of the 16 process slots is in use`, `sh: … resource
  * temporarily unavailable`). A `struct uproc` is measured at 8,000 bytes
  * (`nm -S`), not the two and a half once estimated, so this table and
- * `exec_scratch` are 1 MB together. */
-#define PROC_MAX 64u
+ * `exec_scratch` are 1 MB together.
+ *
+ * **Two hundred and fifty-six** (2026-12-19): a program that starts a hundred
+ * children at once is ordinary (libc-test's raise-race, `make -j`). With
+ * VMA_MAX raised the same day a `struct uproc` is about 23 KB, so the two
+ * tables are 12 MB of the board's 8 GB. Finding a process by pid reads a
+ * table of pids, not this one (`uspace_by_pid`). */
+#define PROC_MAX 256u
 
 /* How many supplementary groups a process may hold.
  *
@@ -204,6 +217,8 @@ struct uproc {
     uint64_t rlim_nofile_hard;
     uint64_t rlim_nproc_soft;
     uint64_t rlim_nproc_hard;
+    uint64_t rlim_stack_soft; /* bytes; the next program's stack may grow this far */
+    uint64_t rlim_stack_hard;
     /* **What this process may do, one bit per privileged operation.** The
      * uid above says who it is; this says what that lets it do, and the
      * checks consult only this — so root is a process whose set happens to
@@ -213,6 +228,9 @@ struct uproc {
      * `kernel/seccomp.h`. */
     struct seccomp_state seccomp;
     bool used;
+    struct kobject object; /* its place in the registry, under `name` (plan K1) */
+    uint32_t exit_signal; /* what its parent is sent when it ends; 0 for nothing */
+    bool unwanted;      /* its parent asked for no zombies: freed by whoever looks next */
     bool zombie;        /* finished, and keeping its status for its parent */
     uint64_t exited_ns; /* when, and by which thread, it became a zombie (K18 evidence) */
     uint64_t exited_by;
@@ -248,6 +266,7 @@ struct uproc {
      * a fork's child — as on Linux. */
     uint64_t shared_pending;
     struct sig_origin shared_origin[SIG_ORIGINS]; /* where each of those came from */
+    uint16_t shared_queued[SIG_REALTIMES];
 
     /* ── the address space ─────────────────────────────────────────────── */
     /* `shares_pt` says the tables belong to another process: a `vfork` child
@@ -342,6 +361,15 @@ void uspace_report_pids(const char *why);
  * question of whether recording the segments makes `fork` mis-count the
  * text pages it then shares. Capped at a few calls. */
 void uspace_report_entry_shares(const char *when, const struct uproc *p);
+
+/* How an ended child ended: by a signal or not, and which, or its exit code. */
+bool uspace_was_killed(const struct uproc *child);
+uint32_t uspace_ending(const struct uproc *child);
+
+/* The last thread of an ended process has left its hart: it can be reaped
+ * now, and its parent is told, by its wait and by a signal. Called by the
+ * scheduler, once. */
+void uspace_became_reapable(struct uproc *p);
 
 /* A zombie child of `parent`, or NULL when it has none. */
 struct uproc *uspace_reapable_child(uint32_t parent_pid);

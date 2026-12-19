@@ -17,6 +17,7 @@
 #include "kernel/file.h"
 #include "kernel/perm.h"
 #include "kernel/procfs.h"
+#include "kernel/synthfs.h"
 #include "kernel/syscall.h"
 #include "kernel/uspace.h"
 #include "kernel/wallclock.h"
@@ -37,6 +38,7 @@ struct file_stat {
     uint32_t uid;
     uint32_t gid;
     uint64_t size;
+    uint64_t rdev; /* the number of the device the node is, 0 for anything else */
     uint64_t ino; /* the path's identity, the same from stat and fstat: SQLite compares them */
     uint64_t atime; /* seconds */
     uint64_t mtime;
@@ -63,7 +65,8 @@ static int describe_generated(const char *path, struct file_stat *st) {
     if (procfs_generate(path, sizing, PROCFS_MAX_BYTES, &wrote) != KERR_OK) {
         return KERR_NOENT;
     }
-    st->mode = procfs_is_link(path) ? 0120777u : 0100444u;
+    st->mode = procfs_is_link(path) ? 0120777u
+               : procfs_task(path).part == TASK_COMM ? 0100644u : 0100444u;
     st->size = wrote;
     st->nlink = 1u;
     return KERR_OK;
@@ -86,6 +89,7 @@ static int describe_stored(const char *path, struct file_stat *st) {
     if (xfsmount_owner_of(path, &st->uid, &st->gid) != KERR_OK) {
         st->uid = st->gid = 0; /* a filesystem that keeps none: root's, as vfat's */
     }
+    st->rdev = synthfs_number_of(path);
     st->has_times = xfsmount_times(path, &st->atime, &st->mtime, &st->ctime) == KERR_OK;
     return KERR_OK;
 }
@@ -182,6 +186,7 @@ static int describe_at(struct trapframe *tf, uint32_t flags, struct file_stat *s
 #define STAT_NLINK 20u
 #define STAT_UID 24u
 #define STAT_GID 28u
+#define STAT_RDEV 32u
 #define STAT_SIZE 48u
 #define STAT_BLKSIZE 56u
 #define STAT_BLOCKS 64u
@@ -203,6 +208,7 @@ static int64_t put_stat(virt_t to, const struct file_stat *st) {
     put_stat_u32(out, STAT_NLINK, st->nlink);
     put_stat_u32(out, STAT_UID, st->uid);
     put_stat_u32(out, STAT_GID, st->gid);
+    put_stat_u64(out, STAT_RDEV, st->rdev);
     put_stat_u64(out, STAT_SIZE, st->size);
     put_stat_u32(out, STAT_BLKSIZE, STAT_REPORTED_BLKSIZE);
     /* `st_blocks` is in 512-byte units by definition, regardless of
@@ -247,6 +253,8 @@ static int64_t sys_fstat(struct trapframe *tf) {
 #define STATX_ATIME 64u /* struct statx_timestamp: s64 seconds, u32 nanoseconds, pad */
 #define STATX_CTIME 96u
 #define STATX_MTIME 112u
+#define STATX_RDEV_MAJOR 128u
+#define STATX_RDEV_MINOR 132u
 #define STATX_DEV_MINOR 140u /* `st_dev` 1 is major 0, minor 1 */
 /* The mask's bits, from the ABI: type, mode, nlink, uid, gid, ino, size,
  * blocks; and the three times. */
@@ -267,6 +275,8 @@ static int64_t put_statx(virt_t to, const struct file_stat *st) {
     put_stat_u64(out, STATX_ATIME, st->atime);
     put_stat_u64(out, STATX_MTIME, st->mtime);
     put_stat_u64(out, STATX_CTIME, st->ctime);
+    put_stat_u32(out, STATX_RDEV_MAJOR, (uint32_t)(st->rdev >> 8) & 0xfffu);
+    put_stat_u32(out, STATX_RDEV_MINOR, (uint32_t)((st->rdev & 0xffu) | (st->rdev >> 12 & ~0xffull)));
     put_stat_u32(out, STATX_DEV_MINOR, 1u);
     return uspace_copy_out(to, out, STATX_BYTES) == KERR_OK ? 0 : KERR_FAULT;
 }

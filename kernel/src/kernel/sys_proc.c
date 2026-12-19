@@ -408,6 +408,9 @@ static int64_t do_execve(struct trapframe *tf, struct exec_args *args) {
  * because it is what a runtime asks for when it wants to exec something
  * cheaply, and it is genuinely cheaper than a fork even now.
  */
+/* The low byte of `clone`'s flags: what its parent is sent when it ends. */
+#define CLONE_EXIT_SIGNAL 0xffull
+
 static int64_t sys_clone(struct trapframe *tf) {
     uint64_t flags = sysarg(tf, 0), stack = sysarg(tf, 1);
     struct uproc *parent = uspace_current();
@@ -472,6 +475,7 @@ static int64_t sys_clone(struct trapframe *tf) {
         return rc;
     }
     child->main_tid = tid;
+    child->exit_signal = (uint32_t)(flags & CLONE_EXIT_SIGNAL);
     /* **`CLONE_VFORK`: the parent waits.** Not as a nicety — the child is
      * using the parent's address space, including its stack, so a parent
      * that carried on would be writing where the child is. It resumes when
@@ -872,23 +876,9 @@ static int64_t sys_swapoff(struct trapframe *tf) {
     return swap_disable();
 }
 
-/* **How a child ended, in the form `wait4` and `waitid` report.** A death by
- * signal is recorded as minus the signal (`uspace_exit(-signo)`) and an exit
- * as its low byte. They were reported alike — a child killed by SIGSEGV read
- * as `WIFEXITED` with code 245 — so a shell, or Go's `os/exec`, could not
- * tell a crash from an exit. */
-static bool killed_by_signal(const struct uproc *child) {
-    return child->status < 0;
-}
-
-static uint32_t ending_number(const struct uproc *child) {
-    return killed_by_signal(child) ? (uint32_t)(-child->status) & 0x7fu
-                                   : (uint32_t)child->status & 0xffu;
-}
-
 static int32_t wait_status_of(const struct uproc *child) {
-    return killed_by_signal(child) ? (int32_t)ending_number(child)
-                                   : (int32_t)(ending_number(child) << 8);
+    return uspace_was_killed(child) ? (int32_t)uspace_ending(child)
+                                   : (int32_t)(uspace_ending(child) << 8);
 }
 
 static int64_t sys_wait4(struct trapframe *tf) {
@@ -1025,8 +1015,6 @@ static int64_t sys_wait4(struct trapframe *tf) {
 #define SI_UID 20u
 #define SI_STATUS 24u
 #define SI_BYTES 128u
-#define CLD_EXITED 1u
-#define CLD_KILLED 2u
 
 static void write_le32(uint8_t *at, uint32_t v) {
     at[0] = (uint8_t)v;
@@ -1079,10 +1067,10 @@ static int64_t sys_waitid(struct trapframe *tf) {
      * as a C struct here would be this compiler's idea of the layout rather
      * than the ABI's, and the two have differed in this tree before. */
     write_le32(info + SI_SIGNO, 17u); /* SIGCHLD */
-    write_le32(info + SI_CODE, killed_by_signal(child) ? CLD_KILLED : CLD_EXITED);
+    write_le32(info + SI_CODE, uspace_was_killed(child) ? CLD_KILLED : CLD_EXITED);
     write_le32(info + SI_PID, child->pid);
     write_le32(info + SI_UID, child->uid);
-    write_le32(info + SI_STATUS, ending_number(child));
+    write_le32(info + SI_STATUS, uspace_ending(child));
     if (infop != 0 && uspace_copy_out(infop, info, SI_BYTES) != KERR_OK) {
         return KERR_FAULT;
     }

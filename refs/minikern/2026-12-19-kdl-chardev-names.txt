@@ -1,0 +1,161 @@
+K1.2-K1.5, C0.1, K3.2-K3.6: kernel 57ae86f24cd7b78c on the board, 2026-12-19 (gate 39/39).
+
+--- board: programs
+misc_test: 20 of 20 runs exited 0
+procself: 20 of 20 runs exited 0
+signal_test: 20 of 20 runs exited 0
+memory_test: 20 of 20 runs exited 0
+files_test: 20 of 20 runs exited 0
+time_test: 20 of 20 runs exited 0
+futex_test: 20 of 20 runs exited 0
+sigperm_test: 20 of 20 runs exited 0
+pthread_test: 20 of 20 runs exited 0
+dyn_test: 20 of 20 runs exited 0
+cxx_test: 20 of 20 runs exited 0
+--- board: a system call, ns: two runs before (4ffd9ee6), two after (thread states in their own array)
+rdtime 433 ns
+getpid 22297 ns
+gettid 21117 ns
+clock_gettime 22125 ns
+unknown 21131 ns
+read-bad-fd 20729 ns
+rdtime 403 ns
+getpid 20309 ns
+gettid 20306 ns
+clock_gettime 22426 ns
+unknown 21235 ns
+read-bad-fd 20868 ns
+rdtime 387 ns
+getpid 11616 ns
+gettid 10242 ns
+clock_gettime 11480 ns
+unknown 10972 ns
+read-bad-fd 10256 ns
+rdtime 406 ns
+getpid 10498 ns
+gettid 10186 ns
+clock_gettime 11863 ns
+unknown 10094 ns
+read-bad-fd 10612 ns
+--- board: KDL over the real UART (the host tool prints the first lines of each answer)
+== kdl
+kd
+*** KDL: break-in
+hart=2
+harts_parked=1a
+kdl> 
+procs
+KDL> procs
+proc pid=1 ppid=0 name="init" uid=0 threads=7 regions=21 zombie=0 cpu_ms=2676
+proc pid=111 ppid=84 name="qmcd" uid=0 threads=5 regions=21 zombie=0 cpu_ms=6497
+proc pid=39 ppid=24 name="timesyncd" uid=0 threads=8 regions=21 zombie=0 cpu_ms=1296
+proc pid=24 ppid=1 name="supervise-daemo" uid=0 threads=8 regions=21 zombie=0 cpu_ms=2665
+proc pid=69 ppid=1 name="supervise-daemo" uid=0 threads=8 regions=21 zombie=0 cpu_ms=2424
+proc pid=75 ppid=1 name="supervise-daemo" uid=0 threads=8 regions=21 zombie=0 cpu_ms=2684
+proc pid=84 ppid=1 name="supervise-daemo" uid=0 threads=8 regions=21 zombie=0 cpu_ms=2424
+proc pid=90 ppid=69 name="statsd" uid=0 threads=9 regions=23 zombie=0 cpu_ms=60445
+proc pid=94 ppid=75 name="sshd" uid=0 threads=10 regions=21 zombie=0 cpu_ms=12066
+KDL_END rc=0
+kdl> 
+threads
+KDL> threads
+thread tid=1 pid=1 name="init" state=blocked hart=2 nice=0 cpu_ms=417 deadline_ms=-1 pc=0x7ccd4
+thread tid=2 pid=1 name="init" state=blocked hart=4 nice=0 cpu_ms=367 deadline_ms=303139 pc=0x7ccd4
+thread tid=3 pid=1 name="init" state=blocked hart=2 nice=0 cpu_ms=75 deadline_ms=-1 pc=0x7ccd4
+thread tid=4 pid=1 name="init" state=blocked hart=2 nice=0 cpu_ms=843 deadline_ms=303139 pc=0x1dcbe
+thread tid=5 pid=1 name="init" state=blocked hart=4 nice=0 cpu_ms=35 deadline_ms=303336 pc=0x1dcbe
+thread tid=47 pid=1 name="init" state=blocked hart=2 nice=0 cpu_ms=2 deadline_ms=-1 pc=0x7ccd4
+irqs
+KDL> irqs
+irq source=32 name="uart0_irq" taken=17
+irq source=78 name="gmac1_irq" taken=3203
+total taken=3220 unclaimed=0
+KDL_END rc=0
+kdl> 
+timers
+KDL> timers
+clock now_us=316095862 beats=4968 beat_in_us=-12959554
+sleeper tid=2 name="init" in_us=-12956000
+sleeper tid=4 name="init" in_us=-12956438
+sleeper tid=5 name="init" in_us=-12759696
+dmesg 3
+KDL> dmesg 3
+[00:04:58.763] I aslr: stack 3fff137000, mmap floor 20021e9000, trampoline 3ffe936000
+[00:04:58.868] I aslr: stack 3fff805000, mmap floor 20027c5000, trampoline 3fff004000
+[00:04:59.457] I aslr: stack 3fff677000, mmap floor 200097b000, trampoline 3ffee76000
+KDL_END rc=0
+cont
+KDL> cont
+KDL_END rc=0
+*** KDL: going on
+l
+KDL-BOARD: ok
+--- QEMU: kernel/test/kdl_qemu_test.sh
+ok commands
+ok break-in, commands, cont
+ok driver entry, and the program ended by itself
+ok panic
+ok a hung kernel
+ok reboot, from a hung kernel
+PASS
+--- QEMU: tests/userland/chardev with minikern.testdev
+lseek ok -29
+ioctl-unknown ok -25
+copyback: 0x0000000000000000 could not be backed for want 4
+ioctl-bad-pointer ok -14
+copyrange: refused 0xffffffc000200000 n 4 want 4: at or past USER_TOP
+ioctl-kernel-pointer ok -14
+copyrange: refused 0x0000000000000000 n 4 want 4: null
+ioctl-null ok -14
+mapped ok 0
+a-new-page-is-zero ok 0
+two-mappings-one-page ok 77
+another-open-another-page ok 0
+the-shared-page-is-shared ok 1234
+map-past-the-end ok -22
+write-map-of-a-reader ok -13
+mprotect-past-the-open ok -13
+a-mapping-outlives-its-descriptor ok 77
+w4: pid 1 wants 4: lookup found it, round 0, waited 0 ms
+exit: pid 4 exited 0; parent 1 is waiting
+a-child-shares-the-page ok 78
+one-mapping-left-holds-it ok 0
+the-last-munmap-releases ok 1
+everything-is-given-back ok 1
+w4: pid 1 wants 5: lookup found it, round 0, waited 0 ms
+
+uspace: pid 5 killed by signal 9
+exit: pid 5 exited -9; parent 1 is waiting
+a-killed-holder-is-released ok 1
+w4: pid 1 wants 6: lookup found it, round 0, waited 0 ms
+exit: pid 6 exited 0; parent 1 is waiting
+another-user-is-refused ok 0
+chardev: all ok
+init: /init exited with 0 after 187 syscalls (0 stale-translation faults)
+mem: 247 frames freed by unmapping
+mmu: 0 identity addresses converted after the switch
+mem: 0 transparent huge pages, 0 megapages split, 0 from a file
+mem: 8 pages backed on demand, 0 populated up front, 0 moved by mremap, 0 huge, 0 from a file
+mem: 0 pages given up on advice
+mem: 11 shared device pages mapped, 0 made copy-on-write by mprotect
+trap: 7 traps in flight at most, 0 frames handed out twice, 0 allocator collisions
+mem: the kernel heap took 898 pages and gave back 17
+klock: 797 acquisitions, 574 waited (720 per mille)
+klock: 312381345 cycles waiting, 544218 average, 9617762 worst (9617 us at 1 GHz)
+klock: held 207664289 cycles total, 260557 average, 9046553 worst (9046 us at 1 GHz)
+klock: the longest hold was taken at ffffffc000279de4, doing 8245
+klock: during the program the longest hold was 9046 us at 1 GHz
+klock: the longest hold was taken at ffffffc000279de4, doing 8245
+uspace: 0 huge pages from the zeroed pool, 0 zeroed in the fault
+uart: 42 transmit interrupts; 0 bytes sent while the ring was full
+signal: 0 delivered (most often 0, 0 times), 0 frames overwritten
+sched: 2 sleeps, woken 1173 us late on average, 1443 us at worst
+sched: 0 missed pokes, 0 lost deadlines
+sched: 7 deadlines armed already past (worst 8206 us behind); 5 followed by a tick, worst 1094 us later
+sched:   1 re-armed before the tick; worst behind by source: slice 8206 us, beat 0 us, sleeper 584 us
+smp: switches/ticks by hart: 0=13/40t 1=12/39t 2=14/40t 3=14/38t
+smp: hart index is a load (0 scans, 0 unidentified)
+pgtable: no process wrote into the kernel's tables
+minikern: boot complete
+minikern: powering off
+PASS

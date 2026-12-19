@@ -1714,7 +1714,7 @@ int xfsmount_utimes_path(const char *path, uint64_t atime_s, uint64_t mtime_s) {
     struct xfs *vol = NULL;
     struct xfs_inode ip;
     int rc = enter_and_look_up(path, EXCLUSIVE, &vol, &ip);
-    rc = rc != KERR_OK ? rc : xfs_utimes(vol, &ip, atime_s, mtime_s);
+    rc = rc != KERR_OK ? rc : xfs_utimes(vol, &ip, atime_s, mtime_s, now_seconds());
     rc = rc != KERR_OK ? rc : xfs_flush(vol);
     leave_volume(vol);
     return rc;

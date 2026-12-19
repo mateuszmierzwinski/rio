@@ -146,6 +146,7 @@ struct user_rlimit {
     uint64_t hard;
 };
 #define RLIMIT_COUNT 16u
+#define STACK_LIMIT ((uint64_t)USER_STACK_LIMIT_PAGES * PAGE_SIZE)
 
 /* `prlimit64(pid, resource, new, old)`.
  *
@@ -164,8 +165,8 @@ struct user_rlimit {
 static int64_t rlimit_get(struct uproc *me, uint64_t which, struct user_rlimit *out) {
     switch (which) {
     case RLIMIT_STACK:
-        out->soft = USER_STACK_PAGES * PAGE_SIZE;
-        out->hard = out->soft;
+        out->soft = me->rlim_stack_soft == 0 ? STACK_LIMIT : me->rlim_stack_soft;
+        out->hard = me->rlim_stack_hard == 0 ? STACK_LIMIT : me->rlim_stack_hard;
         return 0;
     case RLIMIT_NOFILE:
         out->soft = me->rlim_nofile_soft == 0 ? FD_MAX : me->rlim_nofile_soft;
@@ -195,6 +196,11 @@ static int64_t rlimit_set(struct uproc *me, uint64_t which, const struct user_rl
         soft = &me->rlim_nproc_soft;
         hard = &me->rlim_nproc_hard;
         ceiling = PROC_MAX;
+        break;
+    case RLIMIT_STACK: /* taken up by the next `execve`, as `record_stack` says */
+        soft = &me->rlim_stack_soft;
+        hard = &me->rlim_stack_hard;
+        ceiling = STACK_LIMIT;
         break;
     default:
         /* Not storable here, and **refused rather than accepted and

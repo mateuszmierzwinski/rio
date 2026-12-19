@@ -42,4 +42,8 @@ void watchdog_stop(void);
 /* How many times it has been fed, by anyone. */
 uint64_t watchdog_feeds(void);
 
+/* Feeds it now if the kernel is the one that does: for the debugger, which
+ * stops the beat that would. */
+void watchdog_keep_alive(void);
+
 #endif

@@ -63,6 +63,11 @@ uint64_t mmu_direct_map_base(void);
  * nothing rather than the wrong thing. */
 void *mmu_map_device(phys_t base, uint64_t bytes);
 
+/* Where a driver has already mapped the register at `phys`, or NULL when none
+ * has: for the debugger, which must not reach for a device that nobody
+ * claimed (an unclocked one never answers the bus). */
+void *mmu_device_at(phys_t phys);
+
 /* **A physical address the kernel can read, and the reverse.**
  *
  * `mmu_phys_to_virt` answers through the direct map, which covers all of

@@ -308,6 +308,18 @@ void *mmu_map_device(phys_t base, uint64_t bytes) {
     return (void *)(uintptr_t)(window + (base - at));
 }
 
+void *mmu_device_at(phys_t phys) {
+    for (uint64_t off = 0; off < device_next; off += PAGE_SIZE) {
+        phys_t page = 0;
+        uint64_t prot = 0, size = 0;
+        if (pgtable_lookup(&kernel_table, DEVICE_MAP_BASE + off, &page, &prot, &size) &&
+            page_down(page) == page_down(phys)) {
+            return (void *)(uintptr_t)(DEVICE_MAP_BASE + off + (phys - page_down(phys)));
+        }
+    }
+    return NULL;
+}
+
 struct pgtable *mmu_kernel_table(void) {
     return &kernel_table;
 }

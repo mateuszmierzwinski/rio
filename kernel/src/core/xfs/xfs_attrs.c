@@ -137,7 +137,8 @@ int xfs_times(struct xfs *fs, const struct xfs_inode *ip, uint64_t *atime_s, uin
     return KERR_OK;
 }
 
-int xfs_utimes(struct xfs *fs, const struct xfs_inode *ip, uint64_t atime_s, uint64_t mtime_s) {
+int xfs_utimes(struct xfs *fs, const struct xfs_inode *ip, uint64_t atime_s, uint64_t mtime_s,
+               uint64_t now_s) {
     uint64_t block;
     uint32_t boffset;
     struct bbuf *b;
@@ -163,7 +164,7 @@ int xfs_utimes(struct xfs *fs, const struct xfs_inode *ip, uint64_t atime_s, uin
      * had not been touched. */
     xfs_put_time(di, XFS_DI_ATIME, atime_s);
     xfs_put_time(di, XFS_DI_MTIME, mtime_s);
-    xfs_put_time(di, XFS_DI_CTIME, atime_s > mtime_s ? atime_s : mtime_s);
+    xfs_put_time(di, XFS_DI_CTIME, now_s);
     xfs_reseal(fs, di, fs->inodesize, XFS_DI_CRC);
     bcache_dirty(b);
     bcache_put(fs->cache, b);

@@ -4,7 +4,7 @@
 #include <stddef.h>
 
 #include "core/errno.h"
-#include "kernel/fdobjects.h"
+#include "kernel/chardev.h"
 #include "kernel/file.h"
 #include "kernel/uspace.h"
 #include "lib/kfmt.h"
@@ -132,7 +132,6 @@ static const struct file_ops i2c_ops = {
 };
 
 int i2cdev_install(uint32_t number, const struct i2c_port *port) {
-    static const struct device_owner root_only = {0600u, 0u, 0u};
     int rc;
     if (number >= I2C_BUSES_MAX || buses[number].up) {
         return KERR_INVAL;
@@ -140,11 +139,15 @@ int i2cdev_install(uint32_t number, const struct i2c_port *port) {
     buses[number].port = *port;
     buses[number].path[0] = '\0';
     (void)kfmt_snprintf(buses[number].path, sizeof buses[number].path, "/dev/i2c-%u", number);
-    rc = fdobjects_add_device(buses[number].path, &i2c_ops, &buses[number].port, &root_only);
+    rc = chardev_register(&(struct chardev){.path = buses[number].path,
+                                            .ops = &i2c_ops,
+                                            .priv = &buses[number].port,
+                                            .owner = {.mode = 0600u},
+                                            .major = 89,
+                                            .minor = number});
     if (rc != KERR_OK) {
         return rc;
     }
-    (void)synthfs_add_device(buses[number].path, &root_only);
     buses[number].up = true;
     return KERR_OK;
 }

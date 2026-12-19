@@ -208,6 +208,9 @@ extern const struct syscall_entry sys_stat_table[];
  * (`kernel/sys_info.c`). */
 extern const struct syscall_entry sys_info_table[];
 
+/* Priorities and scheduling policies (`kernel/sys_sched.c`). */
+extern const struct syscall_entry sys_sched_table[];
+
 /* The path `execve` was given (SYSCALL_PATH_MAX bytes of room), as the
  * file it runs: from the working directory when relative, every link
  * followed. */

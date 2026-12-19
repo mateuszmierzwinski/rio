@@ -3,7 +3,6 @@
 
 #include <stddef.h>
 
-#include "arch/riscv/mmu.h"
 #include "core/errno.h"
 #include "kernel/mem.h"
 
@@ -16,13 +15,6 @@ struct shmem {
     phys_t frame[]; /* 0: never touched */
 };
 
-static void zero_page(phys_t at) {
-    volatile uint64_t *to = mmu_phys_to_virt(at);
-    for (uint32_t i = 0; i < PAGE_BYTES / sizeof *to; i++) {
-        to[i] = 0;
-    }
-}
-
 /* The frame behind a page, made on its first use. The object keeps its own
  * hold on it: a mapping adds a share and gives only that back. */
 static int32_t shmem_map_page(struct file *f, uint64_t offset, phys_t *phys) {
@@ -32,13 +24,10 @@ static int32_t shmem_map_page(struct file *f, uint64_t offset, phys_t *phys) {
         return KERR_INVAL;
     }
     if (s->frame[i] == 0) {
-        phys_t fresh = 0;
-        int rc = mem_alloc_user_pages(1, 1, &fresh);
+        int rc = mem_alloc_zeroed_user_page(&s->frame[i]);
         if (rc != KERR_OK) {
             return rc;
         }
-        zero_page(fresh);
-        s->frame[i] = fresh;
     }
     *phys = s->frame[i];
     return KERR_OK;

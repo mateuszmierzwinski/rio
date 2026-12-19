@@ -4,7 +4,7 @@
 #include <stddef.h>
 
 #include "core/errno.h"
-#include "kernel/fdobjects.h"
+#include "kernel/chardev.h"
 #include "kernel/file.h"
 #include "kernel/uspace.h"
 #include "lib/kfmt.h"
@@ -148,7 +148,6 @@ static const struct file_ops spi_ops = {
 };
 
 int spidev_install(uint32_t bus, uint32_t cs, const struct spi_port *port) {
-    static const struct device_owner root_only = {0600u, 0u, 0u};
     struct dev *d = NULL;
     for (uint32_t i = 0; i < SPIDEVS_MAX && d == NULL; i++) {
         d = devs[i].up ? NULL : &devs[i];
@@ -158,11 +157,15 @@ int spidev_install(uint32_t bus, uint32_t cs, const struct spi_port *port) {
     }
     *d = (struct dev){.port = *port, .max_hz = SPEED_DEFAULT_HZ};
     (void)kfmt_snprintf(d->path, sizeof d->path, "/dev/spidev%u.%u", bus, cs);
-    int rc = fdobjects_add_device(d->path, &spi_ops, d, &root_only);
+    int rc = chardev_register(&(struct chardev){.path = d->path,
+                                            .ops = &spi_ops,
+                                            .priv = d,
+                                            .owner = {.mode = 0600u},
+                                            .major = 153,
+                                            .minor = bus * 10u + cs});
     if (rc != KERR_OK) {
         return rc;
     }
-    (void)synthfs_add_device(d->path, &root_only);
     d->up = true;
     return KERR_OK;
 }

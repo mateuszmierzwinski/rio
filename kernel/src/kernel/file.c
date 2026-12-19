@@ -166,6 +166,10 @@ void file_put(struct file *f) {
     if (f->ops->release != NULL) {
         f->ops->release(f);
     }
+    file_discard(f);
+}
+
+void file_discard(struct file *f) {
     if (f->path != NULL) {
         kfree(f->path);
     }

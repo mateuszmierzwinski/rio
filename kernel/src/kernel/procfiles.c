@@ -114,6 +114,27 @@ static uint32_t fd_target(uint32_t pid, uint32_t n, char *out, uint32_t room) {
     return file_describe(p->fds[n], out, room);
 }
 
+/* A process's thread by id, 0 for its first; NULL when it has none such. */
+static const struct uproc *process_with(uint32_t pid, uint32_t *tid) {
+    const struct uproc *p = pid == 0 ? uspace_current() : uspace_by_pid(pid);
+    *tid = p != NULL && *tid == 0 ? p->pid : *tid;
+    return p != NULL && sched_proc_of(*tid) == p ? p : NULL;
+}
+
+/* `/proc/<pid>/task/<tid>/comm`: the thread's name and a newline. */
+static uint32_t thread_name(uint32_t pid, uint32_t tid, char *out, uint32_t room) {
+    struct text t = {out, room, 0};
+    if (process_with(pid, &tid) != NULL) {
+        put(&t, "%s\n", sched_name_of(tid));
+    }
+    return t.at;
+}
+
+static uint32_t thread_at(uint32_t pid, uint32_t index) {
+    const struct uproc *p = pid == 0 ? uspace_current() : uspace_by_pid(pid);
+    return p != NULL ? (uint32_t)sched_thread_of(p, index) : 0;
+}
+
 /* `/proc/self/status`: the name and the identity lines. */
 static uint32_t status_file(char *out, uint32_t room) {
     struct text t = {out, room, 0};
@@ -125,6 +146,21 @@ static uint32_t status_file(char *out, uint32_t room) {
     put(&t, "Uid:\t%u\t%u\t%u\t%u\n", p->uid, p->euid, p->suid, p->euid);
     put(&t, "Gid:\t%u\t%u\t%u\t%u\n", p->gid, p->egid, p->sgid, p->egid);
     put(&t, "Threads:\t%u\n", sched_live_threads_of(p));
+    return t.at;
+}
+
+static bool put_object(const struct kobject *o, void *to) {
+    struct text *t = to;
+    put(t, "%08x %s %u %s\n", o->id, kobject_type_name(o->type), o->owner, o->name);
+    return t->at + KOBJ_NAME_MAX * 2u < t->room;
+}
+
+/* `/proc/kobjects`: every named object of the kernel, one a line: its id,
+ * what it is, the process it belongs to (0 the kernel's), its name. As many
+ * as fit the file. */
+static uint32_t kobjects_file(char *out, uint32_t room) {
+    struct text t = {out, room, 0};
+    (void)kobject_each(KOBJ_NONE, put_object, &t);
     return t.at;
 }
 
@@ -459,7 +495,7 @@ static uint32_t ps_uid(char *out, uint32_t room) {
     return p != NULL ? one_value(out, room, p->uid) : 0u;
 }
 
-/* The program's name and a newline: `/proc/self/comm`, `/proc/ps/…/name`. */
+/* The program's name and a newline: `/proc/ps/…/name`. */
 static uint32_t ps_name(char *out, uint32_t room) {
     struct text t = {out, room, 0};
     const struct uproc *p = subject();
@@ -533,7 +569,6 @@ static void install_ps(void) {
     (void)procfs_add("/proc/self/ps/ppid", ps_ppid);
     (void)procfs_add("/proc/self/ps/uid", ps_uid);
     (void)procfs_add("/proc/self/ps/name", ps_name);
-    (void)procfs_add("/proc/self/comm", ps_name);
     (void)procfs_add("/proc/self/ps/state", ps_state);
     (void)procfs_add("/proc/self/ps/memory_bytes", ps_memory);
     (void)procfs_add("/proc/self/ps/time_alive", ps_time_alive);
@@ -546,11 +581,15 @@ static void install_ps(void) {
 /* The device nodes the kernel's own objects answer for, so `stat` and a
  * directory listing see them. */
 static void install_device_nodes(void) {
-    static const char *const devs[] = {"/dev/null", "/dev/zero", "/dev/urandom", "/dev/random",
-                                       "/dev/console", "/dev/tty", "/dev/ptmx",
-                                       "/dev/virtual/kernel_logger"};
+    static const struct {
+        const char *path;
+        uint32_t major, minor; /* Linux's */
+    } devs[] = {{"/dev/null", 1, 3},    {"/dev/zero", 1, 5}, {"/dev/urandom", 1, 9},
+                {"/dev/random", 1, 8},  {"/dev/tty", 5, 0},  {"/dev/console", 5, 1},
+                {"/dev/ptmx", 5, 2},    {"/dev/virtual/kernel_logger", 1, 11}};
     for (uint32_t i = 0; i < sizeof devs / sizeof devs[0]; i++) {
-        (void)synthfs_add_device(devs[i], NULL);
+        (void)synthfs_add_device(devs[i].path, NULL,
+                                 synthfs_device_number(devs[i].major, devs[i].minor));
     }
 }
 
@@ -564,8 +603,11 @@ void procfiles_install(void) {
     (void)procfs_add("/proc/self/maps", maps_file);
     (void)procfs_add_link("/proc/self/exe", exe_link);
     procfs_set_descriptors(fd_target);
+    static const struct procfs_threads threads = {thread_name, thread_at};
+    procfs_set_threads(&threads);
     (void)procfs_add("/proc/self/status", status_file);
     (void)procfs_add("/proc/uptime", uptime_file);
+    (void)procfs_add("/proc/kobjects", kobjects_file);
     (void)procfs_add("/proc/loadavg", loadavg_file);
     (void)timer_add_housekeeping_every(sample_load_from_beat, LOADAVG_PERIOD_NS);
     (void)procfs_add("/proc/cpuinfo", cpuinfo_file);

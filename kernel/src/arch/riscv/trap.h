@@ -72,6 +72,9 @@ const char *trap_cause_name(uint64_t scause);
  * bring-up faults diagnosable instead of a silent hang. */
 void trap_dump(const struct trapframe *tf);
 
+/* Called after a panic has been printed: the debugger, which does not return. */
+void trap_set_panic_hook(void (*hook)(const struct trapframe *tf));
+
 /* Called from the entry code with the saved frame. Exported because the
  * assembly calls it; not meant for anyone else. */
 void trap_handle(struct trapframe *tf);

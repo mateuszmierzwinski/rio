@@ -13,6 +13,7 @@
 #ifndef MINIKERN_KERNEL_IRQ_H
 #define MINIKERN_KERNEL_IRQ_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* The PLIC's architectural maximum. The JH7110 uses 136 sources and QEMU's
@@ -23,10 +24,11 @@
 struct irq_handler {
     void (*handle)(void *self);
     void *self;
+    const char *name; /* "nvme0_irq": what the registry, and KDL, call it */
 };
 
 /* Installs a handler and enables the source at the controller. KERR_INVAL
- * for an out-of-range source or a source that already has a handler —
+ * for an out-of-range source, a handler without a name or a source that already has a handler —
  * silently replacing one is how two drivers come to share an interrupt and
  * each believe it is theirs. */
 int irq_register(uint32_t source, const struct irq_handler *h);
@@ -48,6 +50,10 @@ void irq_mask_when_completed(uint32_t source);
 /* Called by the trap right after the claim is completed: applies a mask
  * the handler asked for. */
 void irq_completed(uint32_t source);
+
+/* Every handler: its source, its name and how often it ran, until fn says
+ * stop (false). */
+void irq_each(bool (*fn)(uint32_t source, const char *name, uint64_t taken));
 
 /* How many interrupts have been dispatched, and how many had no handler. */
 uint64_t irq_count(void);

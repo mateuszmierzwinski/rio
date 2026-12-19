@@ -76,6 +76,9 @@ static void check_anonymous(void)
 	q = mmap(p, PAGE, RW, ANON, -1, 0);
 	check_that("a-hint-never-replaces", q != p && rc_of(q) == 0, rc_of(q));
 	munmap(q, PAGE);
+	q = mmap((void *)0x30000000, PAGE, RW, ANON, -1, 0);
+	check_that("a-free-hint-is-taken", q == (char *)0x30000000, (long)q);
+	munmap(q, PAGE);
 	check_rc("unmap-all", munmap(p, 8 * PAGE), 0);
 	check_rc("unmap-nothing-is-fine", munmap(p, 8 * PAGE), 0);
 }
@@ -296,6 +299,20 @@ static void check_mremap(void)
 	check_that("mremap-to-nothing", rc_of(q) == -EINVAL, rc_of(q));
 }
 
+/* Uses n KiB of stack, touching every page. */
+static __attribute__((noinline)) long deep(int kib)
+{
+	volatile char here[1024];
+	here[0] = (char)kib;
+	here[1023] = 1;
+	return kib <= 0 ? here[1023] : deep(kib - 1) + here[1023];
+}
+
+static void check_stack(void)
+{
+	check_that("stack-of-several-megabytes", deep(5000) == 5001, 0);
+}
+
 static void check_brk(void)
 {
 	char *end = (char *)syscall(SYS_brk, 0);
@@ -315,6 +332,12 @@ static void check_brk(void)
 	check_that("fork-with-a-heap-on-the-break", status == 0, status);
 	check_that("brk-refusal-keeps-the-break", (char *)syscall(SYS_brk, (void *)16) == end + PAGE, 0);
 	syscall(SYS_brk, end);
+	char *wall = (char *)(((uintptr_t)end + 5 * PAGE) & ~(uintptr_t)(PAGE - 1));
+	if (mmap(wall, PAGE, RW, ANON | MAP_FIXED, -1, 0) == wall) {
+		wall[0] = 'w';
+		check_that("brk-stops-at-a-mapping", (char *)syscall(SYS_brk, end + 20 * PAGE) == end && wall[0] == 'w', 0);
+		munmap(wall, PAGE);
+	}
 }
 
 static void check_fork(void)
@@ -380,6 +403,7 @@ int main(void)
 	check_madvise();
 	check_mremap();
 	check_brk();
+	check_stack();
 	check_fork();
 	check_malloc();
 	return check_result("memory");

@@ -9,7 +9,7 @@
 #include "kernel/mem.h"
 #include "kernel/procfs.h"
 
-#define DEVICES_MAX 16u
+#define DEVICES_MAX 48u
 #define PATH_MAX_LEN PROCFS_PATH_MAX
 
 #define MODE_FILE 0100444u
@@ -23,11 +23,18 @@ static const struct device_owner anyone = {MODE_CHAR & 0777u, 0, 0};
 static uint32_t device_count;
 static uint32_t (*pid_at)(uint32_t index);
 
-int synthfs_add_device(const char *path, const struct device_owner *owner) {
+static uint64_t numbers[DEVICES_MAX];
+
+uint64_t synthfs_device_number(uint32_t major, uint32_t minor) {
+    return (minor & 0xffu) | (uint64_t)major << 8 | (uint64_t)(minor & ~0xffu) << 12;
+}
+
+int synthfs_add_device(const char *path, const struct device_owner *owner, uint64_t number) {
     if (device_count == DEVICES_MAX) {
         return KERR_NOSPC;
     }
     owners[device_count] = owner != NULL ? *owner : anyone;
+    numbers[device_count] = number;
     devices[device_count++] = path;
     return KERR_OK;
 }
@@ -42,6 +49,15 @@ static bool same(const char *a, const char *b) {
         i++;
     }
     return a[i] == b[i];
+}
+
+uint64_t synthfs_number_of(const char *path) {
+    for (uint32_t i = 0; i < device_count; i++) {
+        if (same(path, devices[i])) {
+            return numbers[i];
+        }
+    }
+    return 0;
 }
 
 /* The `i`th known path: the generated files, then the devices. */
@@ -197,6 +213,19 @@ static const struct device_owner *owner_of_device(const char *path) {
     return NULL;
 }
 
+/* What a path among a process's threads is; 0 for any other path. */
+static uint32_t task_mode(const char *path) {
+    switch (procfs_task(path).part) {
+    case TASK_LIST:
+    case TASK_THREAD:
+        return MODE_DIR;
+    case TASK_COMM:
+        return 0100644u; /* a name can be written by its own process */
+    default:
+        return 0;
+    }
+}
+
 static int classify(const char *path, void *self, uint32_t *mode) {
     char mirror[PATH_MAX_LEN];
     uint32_t uid = 0;
@@ -204,6 +233,10 @@ static int classify(const char *path, void *self, uint32_t *mode) {
     const char *p;
     if (procfs_is_link(path)) {
         *mode = MODE_LINK;
+        return KERR_OK;
+    }
+    *mode = task_mode(path);
+    if (*mode != 0) {
         return KERR_OK;
     }
     for (uint32_t i = 0; (p = known_at(i, &device)) != NULL; i++) {
@@ -406,11 +439,33 @@ static int list_descriptors(uint32_t pid, xfs_dirent_fn fn, void *ctx) {
     return rc;
 }
 
-/* A process's own directory: its known files, and fd/. */
+static const struct xfs_dirent comm_entry = {
+    .ino = 30006u, .name = "comm", .name_len = 4, .type = XFS_DIR3_FT_REG};
+
+/* A process's own directory: its known files, its name, fd/ and task/. */
 static int list_process(const char *mirror, xfs_dirent_fn fn, void *ctx) {
-    struct xfs_dirent fd = {.ino = 30004u, .name = "fd", .name_len = 2, .type = XFS_DIR3_FT_DIR};
+    const struct xfs_dirent more[] = {
+        comm_entry,
+        {.ino = 30004u, .name = "fd", .name_len = 2, .type = XFS_DIR3_FT_DIR},
+        {.ino = 30005u, .name = "task", .name_len = 4, .type = XFS_DIR3_FT_DIR}};
     int rc = list_known(mirror, fn, ctx);
-    return rc == KERR_OK && same(mirror, "/proc/self") ? fn(ctx, &fd) : rc;
+    for (uint32_t i = 0; rc == KERR_OK && same(mirror, "/proc/self") && i < 3u; i++) {
+        rc = fn(ctx, &more[i]);
+    }
+    return rc;
+}
+
+/* task/: a directory a thread, and in each its name. */
+static int list_task(const struct task_path *t, xfs_dirent_fn fn, void *ctx) {
+    uint32_t tid;
+    int rc = KERR_OK;
+    if (t->part == TASK_THREAD) {
+        return fn(ctx, &comm_entry);
+    }
+    for (uint32_t i = 0; rc == KERR_OK && (tid = procfs_thread_at(t->pid, i)) != 0; i++) {
+        rc = emit_number(fn, ctx, tid, 50000u + tid, XFS_DIR3_FT_DIR);
+    }
+    return rc;
 }
 
 /* The directories that are not made of known paths: /proc/ps and its
@@ -443,15 +498,31 @@ static int list_proc_root(xfs_dirent_fn fn, void *ctx) {
     return rc != KERR_OK ? rc : fn(ctx, &ps);
 }
 
+/* "." and "..", which every directory lists first; these did not, and a
+ * program that counts on them (or just counts) was two short. */
+static int list_dots(xfs_dirent_fn fn, void *ctx) {
+    const struct xfs_dirent dots[] = {
+        {.ino = 1u, .name = ".", .name_len = 1, .type = XFS_DIR3_FT_DIR},
+        {.ino = 1u, .name = "..", .name_len = 2, .type = XFS_DIR3_FT_DIR}};
+    int rc = fn(ctx, &dots[0]);
+    return rc != KERR_OK ? rc : fn(ctx, &dots[1]);
+}
+
 static int list_op(void *self, const char *in, xfs_dirent_fn fn, void *ctx) {
     char dir[PATH_MAX_LEN], mirror[PATH_MAX_LEN];
+    struct task_path task;
     uint32_t pid = 0;
     int rc = full_path(self, in, dir);
+    rc = rc != KERR_OK ? rc : list_dots(fn, ctx);
     if (rc != KERR_OK || list_special(dir, fn, ctx, &rc)) {
         return rc;
     }
     if (procfs_fd_dir(dir, &pid)) {
         return list_descriptors(pid, fn, ctx);
+    }
+    task = procfs_task(dir);
+    if (task.part == TASK_LIST || task.part == TASK_THREAD) {
+        return list_task(&task, fn, ctx);
     }
     if (mirrored_dir(dir, mirror)) {
         return list_process(mirror, fn, ctx);

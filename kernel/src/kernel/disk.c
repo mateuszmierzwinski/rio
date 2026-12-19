@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 
+#include "core/kobject.h"
 #include "core/blockscale.h"
 #include "core/partition.h"
 #include "core/xfs/xfs.h"
@@ -379,6 +380,18 @@ static int adopt_the_root(const struct fdt *fdt) {
     return KERR_OK;
 }
 
+/* Every volume in the registry of kernel objects, under its own name
+ * ("nvme0p2"): what KDL and /proc/kobjects list. Again after a rescan. */
+static void name_the_volumes(void) {
+    static struct kobject objects[VOLUME_SLOTS];
+    for (uint32_t i = 0; i < VOLUME_SLOTS; i++) {
+        kobject_unregister(&objects[i]);
+        if (i < vol_count) {
+            (void)kobject_register(&objects[i], KOBJ_DEVICE, 0, vol_info[i].name);
+        }
+    }
+}
+
 /* Each other disk's partition table: kept, because its presented volumes
  * point into it for as long as the kernel runs. */
 static struct partition other_parts[WAYS][PARTITION_MAX];
@@ -391,6 +404,7 @@ static struct partition other_parts[WAYS][PARTITION_MAX];
 static void present_other_disks(const struct fdt *fdt) {
     uint32_t from = 0;
     root_disk_count = vol_count;
+    name_the_volumes();
     /* **Every kind, whatever `minikern.disk=` asked for.** The preference
      * chooses where the root comes from; it used to be the only disk
      * attached, so a card-booted board (`minikern.disk=sd`) could not list

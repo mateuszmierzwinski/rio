@@ -197,6 +197,9 @@ struct file *file_new(const struct file_ops *ops, void *priv, uint32_t flags);
 struct file *file_get(struct file *f);
 void file_put(struct file *f);
 
+/* Frees a file whose object never came to be: its `release` is not called. */
+void file_discard(struct file *f);
+
 /* Says that a file's readiness may have changed, so anything waiting on it
  * looks again. Called by whatever changed it — a packet arriving, a
  * connection completing — and **not** by the waiter, which is the whole

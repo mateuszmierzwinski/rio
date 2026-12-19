@@ -64,7 +64,15 @@ static bool bigtime(const uint8_t *di) {
            (xfs_be64(di + XFS_DI_FLAGS2) & XFS_DIFLAG2_BIGTIME) != 0;
 }
 
+/* The last second each form can hold: 2038, and 2486. */
+#define CLASSIC_LAST 0x7fffffffull
+#define BIGTIME_LAST (UINT64_MAX / 1000000000ull - XFS_BIGTIME_EPOCH_OFFSET)
+
+/* A time the inode cannot hold becomes the last one it can, as on Linux; cut
+ * to its low bits, a date in 2106 was stored as 1970. */
 void xfs_put_time(uint8_t *di, uint32_t off, uint64_t secs) {
+    uint64_t last = bigtime(di) ? BIGTIME_LAST : CLASSIC_LAST;
+    secs = secs < last ? secs : last;
     if (bigtime(di)) {
         xfs_put_be64(di + off, (secs + XFS_BIGTIME_EPOCH_OFFSET) * 1000000000ull);
         return;

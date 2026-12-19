@@ -41,6 +41,40 @@ cc_test(
     ],
 )
 
+# The bytes that break into KDL (plan K3.2): pure, host-tested.
+cc_library(
+    name = "kdl_break",
+    srcs = ["src/core/kdl_break.c"],
+    hdrs = ["src/core/kdl_break.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "kdl_break_test",
+    size = "small",
+    srcs = ["test/kdl_break_test.c"],
+    deps = [
+        ":kdl_break",
+        ":ktest",
+    ],
+)
+
+# KDL itself: the ways in, the other harts, the prompt (plan K3.2, K3.3).
+cc_library(
+    name = "kernel_kdl",
+    srcs = ["src/kernel/kdl.c"],
+    hdrs = ["src/kernel/kdl.h"],
+    strip_include_prefix = "src",
+    target_compatible_with = ["//kernel/platforms:riscv64"],
+    deps = [
+        ":arch_riscv",
+        ":core_boot",
+        ":kdl_break",
+        ":kdl_cmd",
+        ":kdl_io",
+    ],
+)
+
 # KDL's polled console (plan K3.1): pure, host-tested against a fake 16550.
 cc_library(
     name = "kdl_io",
@@ -93,6 +127,24 @@ cc_test(
     deps = [
         ":cpumap",
         ":ktest",
+    ],
+)
+
+# The /proc paths that name threads (plan K1.4): pure, host-tested.
+cc_library(
+    name = "taskpath",
+    srcs = ["src/core/taskpath.c"],
+    hdrs = ["src/core/taskpath.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "taskpath_test",
+    size = "small",
+    srcs = ["test/taskpath_test.c"],
+    deps = [
+        ":ktest",
+        ":taskpath",
     ],
 )
 
@@ -1674,14 +1726,17 @@ cc_library(
         "src/arch/riscv/switch.S",
         "src/arch/riscv/uspace_entry.S",
         "src/kernel/sched.c",
+        "src/kernel/chardev.c",
         "src/kernel/fbdev.c",
         "src/kernel/fdobjects.c",
         "src/kernel/i2cdev.c",
+        "src/kernel/kdl_cmds.c",
         "src/kernel/spidev.c",
         "src/kernel/pwmdev.c",
         "src/kernel/watchdog.c",
         "src/kernel/flock.c",
         "src/kernel/perm.c",
+        "src/kernel/testdev.c",
         "src/kernel/tty.c",
         "src/kernel/pty.c",
         "src/kernel/sock_tcp.c",
@@ -1689,6 +1744,7 @@ cc_library(
         "src/kernel/sys_info.c",
         "src/kernel/sys_io.c",
         "src/kernel/sys_proc.c",
+        "src/kernel/sys_sched.c",
         "src/kernel/sys_socket.c",
         "src/kernel/sys_stat.c",
         "src/kernel/sys_thread.c",
@@ -1707,14 +1763,17 @@ cc_library(
     ],
     hdrs = [
         "src/arch/riscv/sigframe.h",
+        "src/kernel/chardev.h",
         "src/kernel/fbdev.h",
         "src/kernel/i2cdev.h",
+        "src/kernel/kdl_cmds.h",
         "src/kernel/spidev.h",
         "src/kernel/pwmdev.h",
         "src/kernel/watchdog.h",
         "src/kernel/fdobjects.h",
         "src/kernel/flock.h",
         "src/kernel/perm.h",
+        "src/kernel/testdev.h",
         "src/kernel/tty.h",
         "src/kernel/pty.h",
         "src/kernel/socket.h",
@@ -1735,6 +1794,8 @@ cc_library(
         ":sigperm",
         ":sigrules",
         ":cpumap",
+        ":kobject",
+        ":kernel_kdl",
         ":netlink_change",
         ":fbinfo",
         ":pathres",
@@ -1918,6 +1979,7 @@ cc_library(
     deps = [
         ":core_boot",
         ":kernel_mem",
+        ":taskpath",
         ":vfs",
     ],
 )
@@ -1985,6 +2047,7 @@ cc_library(
         ":drivers_pci",
         ":drivers_ramdisk",
         ":irqwait",
+        ":kobject",
         ":drivers_virtio",
         ":kernel_mem",
         ":partition",
@@ -2215,6 +2278,7 @@ cc_library(
     deps = [
         ":entropy",
         ":console",
+        ":kobject",
         ":pgtable",
     ],
     # _start is referenced by nothing, so without this the linker drops it
@@ -2244,6 +2308,7 @@ cc_library(
     strip_include_prefix = "src",
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
+        ":kernel_kdl",
         ":kernel_probe",
         ":kdl_io",
         ":crypto_hash",

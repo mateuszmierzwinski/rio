@@ -89,9 +89,18 @@ void trap_dump(const struct trapframe *tf) {
 /* What the kernel does with a fault it did not expect, which for now is to
  * report it fully and stop. Resuming would be guessing, and a kernel that
  * guesses after a store fault corrupts whatever it guesses about. */
+static void (*panic_hook)(const struct trapframe *tf);
+
+void trap_set_panic_hook(void (*hook)(const struct trapframe *tf)) {
+    panic_hook = hook;
+}
+
 static void unexpected(struct trapframe *tf) {
     kprintf("\nPANIC: unhandled trap in the kernel\n");
     trap_dump(tf);
+    if (panic_hook != NULL) {
+        panic_hook(tf);
+    }
     for (;;) {
         __asm__ volatile("wfi");
     }

@@ -7,6 +7,7 @@
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <setjmp.h>
+#include <errno.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -356,6 +357,125 @@ static void check_registers(void)
 	check_that("registers-survive-handlers", sum == want && hits == 2000, hits);
 }
 
+static volatile sig_atomic_t counted;
+
+static void count(int signo)
+{
+	(void)signo;
+	counted++;
+}
+
+/* A real-time signal is delivered as often as it was sent; an ordinary one
+ * at least once. */
+static void check_queueing(void)
+{
+	sigset_t set;
+	signal(SIGRTMIN + 3, count);
+	sigemptyset(&set);
+	sigaddset(&set, SIGRTMIN + 3);
+	sigprocmask(SIG_BLOCK, &set, NULL);
+	for (int i = 0; i < 50; i++) {
+		raise(SIGRTMIN + 3);
+		kill(getpid(), SIGRTMIN + 3);
+	}
+	sigprocmask(SIG_UNBLOCK, &set, NULL);
+	check_rc("realtime-signals-queue", counted, 100);
+}
+
+static int altstack_flags = -1;
+
+static void on_altstack(int signo)
+{
+	stack_t now;
+	(void)signo;
+	altstack_flags = sigaltstack(NULL, &now) == 0 ? now.ss_flags : -2;
+}
+
+static void check_altstack_state(void)
+{
+	static char room[65536];
+	stack_t ss = {.ss_sp = room, .ss_size = sizeof room}, was;
+	struct sigaction sa = {.sa_handler = on_altstack, .sa_flags = SA_ONSTACK};
+	sigaltstack(&(stack_t){.ss_flags = SS_DISABLE}, NULL);
+	sigaltstack(&ss, &was);
+	check_rc("altstack-none", was.ss_flags, SS_DISABLE);
+	sigaction(SIGUSR2, &sa, NULL);
+	raise(SIGUSR2);
+	check_rc("altstack-says-it-is-in-use", altstack_flags, SS_ONSTACK);
+	sigaltstack(&(stack_t){.ss_flags = SS_DISABLE}, &was);
+	check_rc("altstack-idle", was.ss_flags, 0);
+	ss.ss_flags = 64;
+	check_rc("altstack-bad-flag", sigaltstack(&ss, NULL), -EINVAL);
+}
+
+static volatile sig_atomic_t chld_count, chld_reaped;
+static siginfo_t chld_info;
+
+/* The classic handler: reaps whatever has ended, without waiting. A child
+ * announced before it can be reaped would be lost here. */
+static void on_chld(int signo, siginfo_t *info, void *uc)
+{
+	int saved = errno;
+	(void)signo;
+	(void)uc;
+	chld_info = *info;
+	chld_count++;
+	while (waitpid(-1, NULL, WNOHANG) > 0) {
+		chld_reaped++;
+	}
+	errno = saved;
+}
+
+static pid_t child_that_ends(int code, int signo)
+{
+	pid_t pid = fork();
+	if (pid == 0) {
+		if (signo != 0) {
+			raise(signo);
+		}
+		_exit(code);
+	}
+	return pid;
+}
+
+static void wait_for_reaped(int want)
+{
+	for (int i = 0; i < 2000 && chld_reaped < want; i++) {
+		usleep(1000);
+	}
+}
+
+static void check_sigchld(void)
+{
+	struct sigaction sa = {.sa_sigaction = on_chld, .sa_flags = SA_SIGINFO | SA_RESTART}, old;
+	sigaction(SIGCHLD, &sa, &old);
+	pid_t pid = child_that_ends(7, 0);
+	wait_for_reaped(1);
+	check_that("sigchld-reaps-in-the-handler", chld_reaped == 1, chld_reaped);
+	check_that("sigchld-info", chld_info.si_code == CLD_EXITED && chld_info.si_status == 7 && chld_info.si_pid == pid, chld_info.si_status);
+	child_that_ends(0, SIGKILL);
+	wait_for_reaped(2);
+	check_that("sigchld-killed", chld_info.si_code == CLD_KILLED && chld_info.si_status == SIGKILL, chld_info.si_status);
+	chld_reaped = 0;
+	for (int i = 0; i < 30; i++) {
+		child_that_ends(0, 0);
+	}
+	wait_for_reaped(30);
+	check_rc("sigchld-loses-no-child", chld_reaped, 30);
+	signal(SIGCHLD, SIG_IGN);
+	pid = child_that_ends(0, 0);
+	check_rc("ignored-children-leave-nothing", waitpid(pid, NULL, 0), -ECHILD);
+	sa = (struct sigaction){.sa_handler = SIG_DFL, .sa_flags = SA_NOCLDWAIT};
+	sigaction(SIGCHLD, &sa, NULL);
+	pid = child_that_ends(0, 0);
+	check_rc("nocldwait-leaves-nothing", waitpid(pid, NULL, 0), -ECHILD);
+	signal(SIGCHLD, SIG_DFL);
+	pid = child_that_ends(3, 0);
+	int status = 0;
+	check_rc("default-keeps-the-zombie", waitpid(pid, &status, 0) == pid ? WEXITSTATUS(status) : -1, 3);
+	sigaction(SIGCHLD, &old, NULL);
+}
+
 int main(void)
 {
 	check_start();
@@ -369,5 +489,8 @@ int main(void)
 	check_process_directed();
 	check_cancellation();
 	check_registers();
+	check_sigchld();
+	check_queueing();
+	check_altstack_state();
 	return check_result("signal");
 }

@@ -6,20 +6,25 @@
 #include "arch/riscv/plic.h"
 #include "core/console.h"
 #include "core/errno.h"
+#include "core/kobject.h"
 
 static struct irq_handler handlers[IRQ_MAX_SOURCES];
+static struct kobject names[IRQ_MAX_SOURCES];
 static bool complained[IRQ_MAX_SOURCES];
 static uint64_t dispatched;
+static uint64_t taken[IRQ_MAX_SOURCES];
 static uint64_t spurious;
 
 int irq_register(uint32_t source, const struct irq_handler *h) {
-    if (source == 0 || source >= IRQ_MAX_SOURCES || h->handle == NULL) {
+    if (source == 0 || source >= IRQ_MAX_SOURCES || h->handle == NULL ||
+        h->name == NULL) {
         return KERR_INVAL;
     }
     if (handlers[source].handle != NULL) {
         return KERR_EXIST;
     }
     handlers[source] = *h;
+    (void)kobject_register(&names[source], KOBJ_IRQ, 0, h->name);
     plic_enable(source);
     return KERR_OK;
 }
@@ -39,6 +44,7 @@ void irq_dispatch(uint32_t source) {
         return;
     }
     dispatched++;
+    taken[source]++;
     handlers[source].handle(handlers[source].self);
 }
 
@@ -54,6 +60,14 @@ void irq_completed(uint32_t source) {
     if (source < IRQ_MAX_SOURCES && mask_after_completion[source]) {
         mask_after_completion[source] = false;
         plic_disable(source);
+    }
+}
+
+void irq_each(bool (*fn)(uint32_t source, const char *name, uint64_t count)) {
+    for (uint32_t i = 0; i < IRQ_MAX_SOURCES; i++) {
+        if (handlers[i].handle != NULL && !fn(i, handlers[i].name, taken[i])) {
+            return;
+        }
     }
 }
 

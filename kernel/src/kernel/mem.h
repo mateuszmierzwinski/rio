@@ -44,6 +44,9 @@ int mem_alloc_pages(uint32_t npages, uint32_t align_pages, phys_t *phys);
  * take free memory into the kernel's reserve, so exhaustion by a process
  * ends that process and never starves the kernel. */
 int mem_alloc_user_pages(uint32_t npages, uint32_t align_pages, phys_t *phys);
+
+/* One such frame, full of zeroes: for an object programs will map. */
+int mem_alloc_zeroed_user_page(phys_t *phys);
 uint64_t mem_user_refusals(void);
 
 /* The frame allocator itself, for the counters it keeps about its own

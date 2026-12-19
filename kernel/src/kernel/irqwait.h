@@ -66,7 +66,7 @@ void irqwait_set_sleeper(int (*wait)(const void *chan, uint64_t deadline_ns),
  * information beyond having happened. It is called **in the handler**, so
  * it must do nothing but read — and in particular must not take the kernel
  * lock, which the handler already holds. */
-int irqwait_arm(struct irqwait *w, uint32_t source, uint32_t (*read_status)(void));
+int irqwait_arm(struct irqwait *w, const char *name, uint32_t source, uint32_t (*read_status)(void));
 
 /* Waits for the interrupt, or `KERR_TIMEDOUT`.
  *

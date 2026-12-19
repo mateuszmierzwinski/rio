@@ -27,6 +27,11 @@ void knet_set_tickless(bool on);
 /* Starts DHCP and the tick (once the device is up). */
 void knet_start(uint32_t xid);
 
+/* Starts the stack with no network card, if nothing has started it: sockets
+ * work over loopback and anything further is ENETUNREACH. Without it the
+ * first socket call read through null pointers in the kernel. */
+void knet_start_alone(void);
+
 /* Brings the interface up with an address given rather than asked for, and
  * starts no DHCP client at all.
  *

@@ -165,6 +165,20 @@ void klock_set_raw_putc(void (*putc)(char)) {
     raw_putc = putc;
 }
 
+static void (*debugger_asked)(void);
+static void (*debugger_stuck)(void);
+
+void klock_set_debugger(void (*asked)(void), void (*stuck)(void)) {
+    debugger_stuck = stuck;
+    debugger_asked = asked;
+}
+
+static void look_for_the_debugger(void) {
+    if (debugger_asked != NULL) {
+        debugger_asked();
+    }
+}
+
 static void (*holder_detail)(uint32_t, uint64_t[5]);
 
 void klock_set_holder_detail(void (*fill)(uint32_t hart_index, uint64_t out[5])) {
@@ -278,6 +292,10 @@ static void spin_lock_reporting(uint64_t *waited_cycles) {
             said = true;
             report_stuck_holder();
         }
+        look_for_the_debugger();
+        if (said && debugger_stuck != NULL) {
+            debugger_stuck();
+        }
     }
     __asm__ volatile("rdcycle %0" : "=r"(ended));
     *waited_cycles = ended - began;
@@ -289,6 +307,7 @@ bool klock_enter(void) {
     if (klock_held()) {
         return false;
     }
+    look_for_the_debugger();
     __atomic_add_fetch(&acquisitions, 1u, __ATOMIC_RELAXED);
     /* **Asked before waiting**, so that an uncontended acquisition pays one
      * load and no clock read at all — which is the case that has to stay

@@ -1,3 +1,4 @@
+#include "kernel/chardev.h"
 #include "kernel/fdobjects.h"
 
 #include "core/reclock.h"
@@ -316,6 +317,33 @@ static const struct file_ops procfile_ops = {
     .read = snapshot_read,
     .release = snapshot_release,
     .write = klog_write_refused,
+};
+
+/* Writing a thread's name, as `pthread_setname_np` does for another thread:
+ * at most 15 bytes of it, a newline at the end dropped. Only for a thread of
+ * the caller's own process (EINVAL, as Linux). */
+static int32_t comm_write(struct file *f, const void *buf, uint32_t n) {
+    struct task_path t = procfs_task(f->path != NULL ? f->path : "");
+    const struct uproc *me = uspace_current();
+    uint64_t tid = t.tid != 0 ? t.tid : t.pid != 0 ? t.pid : me->pid;
+    char name[THREAD_NAME_BYTES] = {0};
+    uint32_t take = n < sizeof name ? n : (uint32_t)sizeof name - 1u;
+    if (t.part != TASK_COMM || sched_proc_of(tid) != me) {
+        return KERR_INVAL;
+    }
+    if (uspace_copy_in(name, (virt_t)(uintptr_t)buf, take) != KERR_OK) {
+        return KERR_FAULT;
+    }
+    if (take > 0 && name[take - 1u] == '\n') {
+        name[take - 1u] = '\0';
+    }
+    return sched_set_name_of(tid, name) ? (int32_t)n : KERR_SRCH;
+}
+
+static const struct file_ops comm_ops = {
+    .read = snapshot_read,
+    .release = snapshot_release,
+    .write = comm_write,
 };
 
 static const struct file_ops resolv_ops = {
@@ -1445,67 +1473,6 @@ static int fill_resolv(const char *path, struct snapshot *snap, uint32_t room) {
     return KERR_OK;
 }
 
-/* Devices drivers registered (`fdobjects_add_device`). Few: one per piece
- * of hardware with a node, so a small fixed table. */
-#define DRIVER_DEVICES_MAX 16u /* fb0, the watchdog, up to seven I²C buses, and room */
-
-struct driver_device {
-    const char *path;
-    const struct file_ops *ops;
-    void *priv;
-    struct device_owner owner;
-};
-
-static struct driver_device driver_devices[DRIVER_DEVICES_MAX];
-static uint32_t driver_device_count;
-
-static const struct driver_device *driver_device(const char *path) {
-    for (uint32_t i = 0; i < driver_device_count; i++) {
-        if (same_path(path, driver_devices[i].path)) {
-            return &driver_devices[i];
-        }
-    }
-    return NULL;
-}
-
-int fdobjects_add_device(const char *path, const struct file_ops *ops, void *priv,
-                         const struct device_owner *owner) {
-    if (driver_device(path) != NULL) {
-        return KERR_EXIST;
-    }
-    if (driver_device_count >= DRIVER_DEVICES_MAX) {
-        return KERR_NOMEM;
-    }
-    driver_devices[driver_device_count++] = (struct driver_device){path, ops, priv, *owner};
-    return KERR_OK;
-}
-
-/* What an open with `flags` asks of a node's permission bits. */
-static uint32_t access_wanted(uint32_t flags) {
-    uint32_t mode = flags & O_ACCMODE;
-    return (mode != O_WRONLY ? PERM_READ : 0u) | (mode != O_RDONLY ? PERM_WRITE : 0u);
-}
-
-/* Opens a driver's device — when its owner's bits allow it, which is the
- * check every other node gets from its filesystem. */
-static int open_driver_device(const struct driver_device *d, uint32_t flags) {
-    if (!uspace_may_access(d->owner.uid, d->owner.gid, d->owner.mode, access_wanted(flags))) {
-        return KERR_ACCES;
-    }
-    struct file *f = file_new(d->ops, d->priv, flags);
-    int32_t rc = f == NULL ? KERR_NOMEM : KERR_OK;
-    if (rc == KERR_OK && d->ops->open != NULL) {
-        rc = d->ops->open(f);
-    }
-    if (rc != KERR_OK) {
-        if (f != NULL) {
-            file_put(f);
-        }
-        return rc;
-    }
-    return fd_install(f);
-}
-
 /* The kernel's own device objects by path, or NULL. */
 static const struct file_ops *device_ops(const char *path) {
     if (same_path(path, "/dev/null")) {
@@ -1539,14 +1506,14 @@ static int open_pty_path(const char *path, uint32_t flags) {
 
 int fdobjects_open_path_mode(const char *path, uint32_t flags, uint32_t mode) {
     const struct file_ops *ops = device_ops(path);
-    const struct driver_device *driver = driver_device(path);
     struct file *f;
-    int pty = open_pty_path(path, flags);
+    int device, pty = open_pty_path(path, flags);
     if (pty != KERR_NXIO) {
         return pty;
     }
-    if (driver != NULL) {
-        return open_driver_device(driver, flags);
+    device = chardev_open(path, flags);
+    if (device != KERR_NXIO) {
+        return device;
     }
     if (ops != NULL) {
         f = file_new(ops, NULL, flags);
@@ -1556,7 +1523,8 @@ int fdobjects_open_path_mode(const char *path, uint32_t flags, uint32_t mode) {
         return open_snapshot(&klog_ops, KLOG_SNAPSHOT_BYTES, path, fill_klog, flags);
     }
     if (procfs_has(path)) {
-        return open_snapshot(&procfile_ops, PROCFS_MAX_BYTES, path, fill_proc, flags);
+        return open_snapshot(procfs_task(path).part == TASK_COMM ? &comm_ops : &procfile_ops,
+                             PROCFS_MAX_BYTES, path, fill_proc, flags);
     }
     if (same_path(path, "/etc/resolv.conf")) {
         /* **The filesystem first.** An operator's own file is a decision
@@ -2189,10 +2157,10 @@ const char *fdobjects_file_path(int32_t fd) {
 
 bool fdobjects_snapshot_len(int32_t fd, uint64_t *len, bool *writable_by_owner) {
     struct file *f = fd_get(fd);
-    if (f == NULL || (f->ops != &procfile_ops && f->ops != &resolv_ops)) {
+    if (f == NULL || (f->ops != &procfile_ops && f->ops != &comm_ops && f->ops != &resolv_ops)) {
         return false;
     }
     *len = ((const struct snapshot *)f->priv)->len;
-    *writable_by_owner = f->ops == &resolv_ops;
+    *writable_by_owner = f->ops == &resolv_ops || f->ops == &comm_ops;
     return true;
 }

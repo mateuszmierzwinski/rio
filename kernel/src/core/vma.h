@@ -14,7 +14,9 @@
 
 #include "core/types.h"
 
-#define VMA_MAX 128u
+/* A library takes three or four regions and a thread two: a dynamic C++
+ * program with Mesa's libraries passes 128, which this was until 2026-12-19. */
+#define VMA_MAX 512u
 #define VMA_PAGE 4096u
 
 /* prot is Linux PROT_* (1 read, 2 write, 4 exec; 0 = reserved, no access). */

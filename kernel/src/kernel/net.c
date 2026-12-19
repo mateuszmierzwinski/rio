@@ -98,10 +98,13 @@ static void on_tick(void *self, uint64_t now_ns) {
     maybe_ping(k);
 }
 
+static bool stack_is_up;
+
 struct frame_sink knet_init(const uint8_t mac[ETH_ALEN], const struct netdev_port *dev) {
     static const struct net_events events = {.dhcp_bound = on_bound, .echo_reply = on_echo_reply};
     struct udp_handler echo = net_echo_service();
     uint32_t seed;
+    stack_is_up = true;
     net_init(&knet.nif, mac, dev, &events);
     random_fill(&seed, sizeof seed);
     (void)tcp_init(&knet.tcp, &knet.nif, seed);
@@ -155,6 +158,25 @@ void knet_start(uint32_t xid) {
     seed_ephemeral_ports();
     knet.nif.now_ms = timer_ns() / 1000000u;
     dhcp_start(&knet.nif, xid);
+    keep_the_stack_ticking();
+}
+
+static int send_nowhere(void *self, const uint8_t *frame, uint32_t len) {
+    (void)self;
+    (void)frame;
+    (void)len;
+    return KERR_NETUNREACH;
+}
+
+void knet_start_alone(void) {
+    static const struct netdev_port no_card = {.send = send_nowhere};
+    static const uint8_t no_address[ETH_ALEN];
+    if (stack_is_up) {
+        return;
+    }
+    (void)knet_init(no_address, &no_card);
+    seed_ephemeral_ports();
+    knet.nif.now_ms = timer_ns() / 1000000u;
     keep_the_stack_ticking();
 }
 

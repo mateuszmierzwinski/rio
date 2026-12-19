@@ -15,6 +15,7 @@
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/sysinfo.h>
+#include <sys/statvfs.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -47,6 +48,8 @@ static void check_machine(void)
 	check_rc("uname-bad-pointer", syscall(SYS_uname, 8), -EFAULT);
 	char host[65];
 	check_that("gethostname", gethostname(host, sizeof host) == 0 && strcmp(host, u.nodename) == 0, 0);
+	struct statvfs fs;
+	check_that("statvfs", statvfs("/", &fs) == 0 && fs.f_namemax == 255 && fs.f_frsize >= 512 && fs.f_blocks > 0 && fs.f_bfree <= fs.f_blocks, (long)fs.f_namemax);
 	unsigned cpu = 99, node = 99;
 	check_rc("getcpu", syscall(SYS_getcpu, &cpu, &node, NULL), 0);
 	check_that("getcpu-numbers", cpu < 1024 && node == 0, cpu);
@@ -116,6 +119,9 @@ static void check_limits(void)
 	check_rc("getrlimit-the-rest", bad, 0);
 	getrlimit(RLIMIT_STACK, &r);
 	check_that("stack-limit", r.rlim_cur >= (1u << 16), (long)r.rlim_cur);
+	struct rlimit small = {1 << 20, r.rlim_max};
+	check_rc("stack-limit-lowered", setrlimit(RLIMIT_STACK, &small) == 0 && getrlimit(RLIMIT_STACK, &back) == 0 ? (long)back.rlim_cur : -1, 1 << 20);
+	setrlimit(RLIMIT_STACK, &r);
 	check_rc("rlimit-unknown", syscall(SYS_prlimit64, 0, 99, NULL, &r), -EINVAL);
 	check_rc("prlimit-own-pid", prlimit(getpid(), RLIMIT_NOFILE, NULL, &r), 0);
 	check_rc("prlimit-nobody", prlimit(999999, RLIMIT_NOFILE, NULL, &r), -ESRCH);
@@ -266,6 +272,34 @@ static void check_ioctl(void)
 	close(m);
 }
 
+static void check_scheduling(void)
+{
+	struct sched_param p = {0}, rt = {.sched_priority = 10};
+	errno = 0;
+	check_that("getpriority", getpriority(PRIO_PROCESS, 0) == 0 && errno == 0, getpriority(PRIO_PROCESS, 0));
+	check_rc("raw-getpriority-is-biased", syscall(SYS_getpriority, PRIO_PROCESS, 0), 20);
+	check_rc("batch-by-thread-id", syscall(SYS_sched_setscheduler, gettid(), SCHED_BATCH, &p), 0);
+	check_rc("getscheduler", syscall(SYS_sched_getscheduler, 0), SCHED_BATCH);
+	check_rc("nice-by-thread-id", setpriority(PRIO_PROCESS, gettid(), 19), 0);
+	check_rc("nice-took", getpriority(PRIO_PROCESS, 0), 19);
+	check_rc("nice-nobody", setpriority(PRIO_PROCESS, 999999, 1), -ESRCH);
+	check_rc("fair-with-a-priority", syscall(SYS_sched_setscheduler, 0, SCHED_OTHER, &rt), -EINVAL);
+	check_rc("fifo-without-a-priority", syscall(SYS_sched_setscheduler, 0, SCHED_FIFO, &p), -EINVAL);
+	check_rc("policy-unknown", syscall(SYS_sched_setscheduler, 0, 77, &p), -EINVAL);
+	check_rc("priority-range", sched_get_priority_max(SCHED_FIFO) * 100 + sched_get_priority_min(SCHED_RR), 9901);
+	int status = 0;
+	pid_t child = fork();
+	if (child == 0) {
+		setrlimit(RLIMIT_RTPRIO, &(struct rlimit){0, 0}); /* some systems grant it */
+		int wrong = geteuid() == 0 && (setgid(1000) != 0 || setuid(1000) != 0);
+		wrong += setpriority(PRIO_PROCESS, 0, -5) == 0 || errno != EACCES;
+		wrong += syscall(SYS_sched_setscheduler, 0, SCHED_FIFO, &rt) == 0 || errno != EPERM;
+		_exit(wrong);
+	}
+	waitpid(child, &status, 0);
+	check_rc("a-user-cannot-ask-for-more", status, 0);
+}
+
 static void check_self(void)
 {
 	char name[16] = "";
@@ -304,5 +338,6 @@ int main(int argc, char **argv)
 	check_endings();
 	check_ioctl();
 	check_self();
+	check_scheduling();
 	return check_result("misc");
 }

@@ -34,8 +34,9 @@ struct user_siginfo {
     int32_t si_errno;
     int32_t si_code;
     int32_t pad;
-    uint64_t si_addr;
-    uint8_t rest[104];
+    uint64_t si_addr;  /* a fault's address; a sender's pid and, above it, uid */
+    int32_t si_status; /* SIGCHLD: the exit code, or the signal that ended it */
+    uint8_t rest[100];
 };
 
 struct user_stack {

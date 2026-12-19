@@ -53,6 +53,7 @@ struct fault_signal {
     int32_t code;
 };
 static bool past_the_file(const struct vma *r, virt_t page);
+static void free_the_unwanted(void);
 static uint64_t freed_frames; /* defined with its reader, below */
 static void record_stack(struct uproc *p);
 static void drop_every_file(struct uproc *p);
@@ -77,6 +78,7 @@ static uint64_t prot_bits(uint32_t prot);
  * frame-size guard said so the first time one was put there — and because a
  * process must outlive whatever created it. */
 static struct uproc procs[PROC_MAX];
+static uint32_t pids[PROC_MAX]; /* each slot's pid, 0 for a free one: what a lookup reads */
 static uint32_t processes_created;
 
 static struct uproc *running;
@@ -1490,28 +1492,6 @@ void uspace_set_extra_env(const char *text, uint32_t len) {
 /* Builds the stack: the block is assembled in the page that will be the top
  * of the stack, then mapped. Assembling it in place would need the process's
  * address space to be loaded, which it is not yet. */
-/* Makes freshly written instructions visible to instruction fetch.
- *
- * **The thing a kernel that loads programs cannot do without, and this one
- * had nowhere.** `load_segment` writes a program's code with ordinary
- * stores, which land in the data path; on RISC-V an instruction fetch is
- * not required to see them until the fetching hart executes `fence.i`.
- * Nothing in this kernel ever did.
- *
- * It went unnoticed because the path that loads a program at boot does a
- * great deal between writing the code and running it — bringing up devices,
- * mounting a filesystem — and the lines are evicted on the way. `execve`
- * writes and enters immediately, so the stale lines are still there, and the
- * hart fetches whatever the previous program left at those addresses. That
- * reads as an address space which is provably correct in memory and in the
- * page tables, and which executes something else: a Go program faulting at
- * a fixed address inside a function it never called, and a six-instruction
- * assembly program producing no output and no fault at all.
- *
- * The data fence comes first and is not decoration: `fence.i` orders
- * instruction fetch against *completed* stores, so a store still in a
- * buffer would be missed by it.
- */
 /* Set by the board when `minikern.execpatch` is given. */
 static bool patch_entry_for_measurement;
 
@@ -1533,10 +1513,6 @@ int uspace_poke_user_words(struct uproc *p, uint64_t at, const uint32_t *words, 
         *(volatile uint32_t *)(frame_at(page) + (va & (PAGE_SIZE - 1u))) = words[i];
     }
     return KERR_OK;
-}
-
-static void make_code_visible(void) {
-    __asm__ volatile("fence rw, rw\n\tfence.i" : : : "memory");
 }
 
 static int build_start_state(struct uproc *p, const struct elf_image *img, virt_t base,
@@ -1759,6 +1735,35 @@ static int load_files(struct uproc *p, const struct exec_files *files, struct el
     return files->interp == NULL ? KERR_NOEXEC : load_interpreter(p, files, base, &p->entry);
 }
 
+/* Builds a program's address space, and makes the instructions it wrote
+ * visible to instruction fetch.
+ *
+ * **The thing a kernel that loads programs cannot do without, and this one
+ * had nowhere.** `load_segment` writes a program's code with ordinary
+ * stores, which land in the data path; on RISC-V an instruction fetch is
+ * not required to see them until the fetching hart executes `fence.i`.
+ * Nothing in this kernel ever did.
+ *
+ * It went unnoticed because the path that loads a program at boot does a
+ * great deal between writing the code and running it — bringing up devices,
+ * mounting a filesystem — and the lines are evicted on the way. `execve`
+ * writes and enters immediately, so the stale lines are still there, and the
+ * hart fetches whatever the previous program left at those addresses. That
+ * reads as an address space which is provably correct in memory and in the
+ * page tables, and which executes something else: a Go program faulting at
+ * a fixed address inside a function it never called, and a six-instruction
+ * assembly program producing no output and no fault at all.
+ *
+ * The data fence comes first and is not decoration: `fence.i` orders
+ * instruction fetch against *completed* stores, so a store still in a
+ * buffer would be missed by it.
+ *
+ * **On every hart** (`mmu_sync_code_everywhere`). It was this one only, and
+ * a program that moved to another hart ran whatever that hart remembered of
+ * the pages from their last owner: an illegal instruction or a wild store,
+ * one run in six of a musl program between others (2026-12-19, the thread
+ * stress of plan B2.9). Running one program again and again never shows it:
+ * what is remembered is then the same. */
 int uspace_build_elf_args(struct uproc *p, const struct exec_files *files, const char *path,
                           const struct exec_vectors *v) {
     struct elf_image img;
@@ -1770,7 +1775,7 @@ int uspace_build_elf_args(struct uproc *p, const struct exec_files *files, const
         return rc;
     }
     patch_entry_if_asked(p, p->entry);
-    make_code_visible();
+    mmu_sync_code_everywhere();
     rc = build_start_state(p, &img, base, path, v);
     rc = rc != KERR_OK ? rc : map_signal_trampoline(p);
     rc = rc != KERR_OK ? rc : share_kernel_mappings(&p->pt);
@@ -1779,6 +1784,7 @@ int uspace_build_elf_args(struct uproc *p, const struct exec_files *files, const
     }
     p->built = true;
     name_from_path(p->name, path != NULL ? path : "");
+    kobject_set_name(&p->object, p->name);
     exe_from_path(p, path != NULL ? path : "");
     set_the_break(p, &img);
     return KERR_OK;
@@ -1830,6 +1836,7 @@ int uspace_fork_shared(struct uproc *child, struct uproc *parent) {
     child->egid = parent->egid;
     child->sgid = parent->sgid;
     copy_name(child->name, parent->name);
+    kobject_set_name(&child->object, child->name);
     copy_path(child->exe, parent->exe);
     /* Capabilities and the syscall filter both cross `fork` unchanged: a
      * child that lost its parent's confinement would be an escape, and one
@@ -1839,6 +1846,8 @@ int uspace_fork_shared(struct uproc *child, struct uproc *parent) {
     child->rlim_nofile_hard = parent->rlim_nofile_hard;
     child->rlim_nproc_soft = parent->rlim_nproc_soft;
     child->rlim_nproc_hard = parent->rlim_nproc_hard;
+    child->rlim_stack_soft = parent->rlim_stack_soft;
+    child->rlim_stack_hard = parent->rlim_stack_hard;
     /* **The credential and the environment a child is born into.**
      *
      * Added together with the syscalls that set them, because this list is
@@ -2107,6 +2116,8 @@ int uspace_exec(struct uproc *p, const struct exec_files *files, const char *pat
                             .rlim_nofile_hard = p->rlim_nofile_hard,
                             .rlim_nproc_soft = p->rlim_nproc_soft,
                             .rlim_nproc_hard = p->rlim_nproc_hard,
+                            .rlim_stack_soft = p->rlim_stack_soft,
+                            .rlim_stack_hard = p->rlim_stack_hard,
                             .used = true};
     rc = uspace_build_elf_args(fresh, files, path, v);
     if (rc != KERR_OK) {
@@ -2117,6 +2128,7 @@ int uspace_exec(struct uproc *p, const struct exec_files *files, const char *pat
      * the thread's own signal mask stays, which is what the ABI says. */
     p->pt = fresh->pt;
     copy_name(p->name, fresh->name);
+    kobject_set_name(&p->object, p->name);
     copy_path(p->exe, fresh->exe);
     p->entry = fresh->entry;
     p->stack_top = fresh->stack_top;
@@ -2455,7 +2467,7 @@ static void choose_layout(struct uproc *p) {
     /* **Derived from the stack it protects, not randomised separately.**
      * Two independent slides could put the trampoline inside the stack,
      * which is the collision this address has already had once. */
-    p->trampoline = p->stack_top - (uint64_t)(USER_STACK_PAGES + 1u) * PAGE_SIZE;
+    p->trampoline = p->stack_top - (uint64_t)(USER_STACK_LIMIT_PAGES + 1u) * PAGE_SIZE;
     p->mmap_floor = USER_MMAP_BASE + slide(ASLR_MMAP_PAGES);
     kprintf("aslr: stack %llx, mmap floor %llx, trampoline %llx%s\n",
             (unsigned long long)p->stack_top, (unsigned long long)p->mmap_floor,
@@ -2482,11 +2494,14 @@ static uint32_t new_pid(void) {
 #define FIRST_UMASK 022u
 
 struct uproc *uspace_alloc(void) {
+    free_the_unwanted();
     for (uint32_t i = 0; i < PROC_MAX; i++) {
         if (!procs[i].used) {
             uint32_t pid = new_pid();
             procs[i] = (struct uproc){
                 .used = true, .pid = pid, .started_ns = timer_ns(), .umask = FIRST_UMASK};
+            pids[i] = pid;
+            (void)kobject_register(&procs[i].object, KOBJ_PROCESS, pid, "");
             /* **The sets come from the uid, once, here.** A process whose
              * capabilities were left zero would be a root process that
              * could do nothing, and the first one has to be able to read
@@ -2521,6 +2536,8 @@ void uspace_release(struct uproc *p) {
     if (p != NULL) {
         give_time_to_parent(p);
         fd_release_table(p); /* one that never ran to exit (a failed fork) */
+        pids[p - procs] = 0;
+        kobject_unregister(&p->object);
         *p = (struct uproc){0};
     }
 }
@@ -2573,7 +2590,7 @@ void uspace_report_entry_shares(const char *when, const struct uproc *p) {
 
 struct uproc *uspace_by_pid(uint32_t pid) {
     for (uint32_t i = 0; i < PROC_MAX; i++) {
-        if (procs[i].used && procs[i].pid == pid) {
+        if (pids[i] == pid && pid != 0) {
             return &procs[i];
         }
     }
@@ -2584,7 +2601,7 @@ uint32_t uspace_pid_at(uint32_t index) {
     if (index >= PROC_MAX) {
         return UINT32_MAX;
     }
-    return procs[index].used ? procs[index].pid : 0u;
+    return pids[index];
 }
 
 uint32_t uspace_processes_created(void) {
@@ -2627,6 +2644,66 @@ uint32_t uspace_open_fds(const struct uproc *p) {
         n += p->fds[i] != NULL ? 1u : 0u;
     }
     return n;
+}
+
+/* **How a child ended, in the form `wait4` and `waitid` report.** A death by
+ * signal is recorded as minus the signal (`uspace_exit(-signo)`) and an exit
+ * as its low byte. They were reported alike — a child killed by SIGSEGV read
+ * as `WIFEXITED` with code 245 — so a shell, or Go's `os/exec`, could not
+ * tell a crash from an exit. */
+bool uspace_was_killed(const struct uproc *child) {
+    return child->status < 0;
+}
+
+uint32_t uspace_ending(const struct uproc *child) {
+    return uspace_was_killed(child) ? (uint32_t)(-child->status) & 0x7fu
+                                   : (uint32_t)child->status & 0xffu;
+}
+
+/* Whether a parent wants no zombies: it ignores SIGCHLD on purpose, or says
+ * so with SA_NOCLDWAIT. The default, which also does nothing, keeps them. */
+static bool wants_no_zombies(const struct uproc *parent) {
+    const struct user_sigaction *a = &parent->actions[SIGCHLD];
+    return a->sa_handler == SIG_IGN || (a->sa_flags & SA_NOCLDWAIT) != 0;
+}
+
+/* The SIGCHLD a parent gets, or whatever its `clone` asked for.
+ *
+ * **Not when the child calls exit, but when it can be reaped**: a handler
+ * answers with `waitpid(WNOHANG)`, and told a moment too early it would find
+ * nothing and never be told again. Nothing sent it at all until 2026-12-19:
+ * Go waits in `waitid`, so only a C program could notice. */
+static void tell_the_parent(struct uproc *p, struct uproc *parent) {
+    struct sig_origin from = {.code = uspace_was_killed(p) ? CLD_KILLED : CLD_EXITED,
+                              .status = (int32_t)uspace_ending(p),
+                              .value = p->pid | (uint64_t)p->uid << 32};
+    if (p->exit_signal != 0) {
+        uspace_deliver_signal_from(parent, p->exit_signal, from);
+    }
+}
+
+void uspace_became_reapable(struct uproc *p) {
+    struct uproc *parent = uspace_by_pid(p->parent_pid);
+    if (parent == NULL || parent->zombie) {
+        return;
+    }
+    tell_the_parent(p, parent);
+    if (wants_no_zombies(parent)) {
+        p->unwanted = true;
+        p->parent_pid = 0; /* so that a `wait` for it answers ECHILD */
+    }
+    (void)sched_wake_on(parent, SCHED_MAX_THREADS);
+}
+
+/* Frees the ended processes nobody will wait for. Not where they end: that
+ * is the scheduler's own ground, and freeing one closes files. */
+static void free_the_unwanted(void) {
+    for (uint32_t i = 0; i < PROC_MAX; i++) {
+        if (procs[i].used && procs[i].unwanted && sched_threads_of(&procs[i]) == 0) {
+            uspace_destroy(&procs[i]);
+            uspace_release(&procs[i]);
+        }
+    }
 }
 
 struct uproc *uspace_reapable_child(uint32_t parent_pid) {
@@ -2696,6 +2773,7 @@ static void give_children_to_init(const struct uproc *me) {
         struct uproc *c = &procs[i];
         if (c->used && c != me && c->parent_pid == me->pid) {
             c->parent_pid = 1u;
+            c->exit_signal = SIGCHLD;
             orphans_given++;
             reapable |= c->zombie;
         }
@@ -3671,7 +3749,12 @@ uint32_t uspace_replaced_pages(void) {
  * path asks `mmap` for it — which is exactly why it has to be recorded by
  * each of them rather than by the one that happened to be written first. */
 static void record_stack(struct uproc *p) {
-    virt_t stack_low = p->stack_top - (virt_t)USER_STACK_PAGES * PAGE_SIZE;
+    uint64_t most = (uint64_t)USER_STACK_LIMIT_PAGES * PAGE_SIZE;
+    uint64_t least = (uint64_t)USER_STACK_PAGES * PAGE_SIZE; /* what is mapped already */
+    uint64_t want = p->rlim_stack_soft == 0 ? most : p->rlim_stack_soft & ~(PAGE_SIZE - 1u);
+    virt_t stack_low;
+    want = want < least ? least : (want > most ? most : want);
+    stack_low = p->stack_top - want;
     (void)vma_insert(&p->vmas, stack_low, p->stack_top, PROT_READ | PROT_WRITE, VMA_GROWSDOWN);
 }
 
@@ -3966,6 +4049,7 @@ int uspace_fork(struct uproc *child, struct uproc *parent) {
     child->egid = parent->egid;
     child->sgid = parent->sgid;
     copy_name(child->name, parent->name);
+    kobject_set_name(&child->object, child->name);
     copy_path(child->exe, parent->exe);
     /* Capabilities and the syscall filter both cross `fork` unchanged: a
      * child that lost its parent's confinement would be an escape, and one
@@ -3975,6 +4059,8 @@ int uspace_fork(struct uproc *child, struct uproc *parent) {
     child->rlim_nofile_hard = parent->rlim_nofile_hard;
     child->rlim_nproc_soft = parent->rlim_nproc_soft;
     child->rlim_nproc_hard = parent->rlim_nproc_hard;
+    child->rlim_stack_soft = parent->rlim_stack_soft;
+    child->rlim_stack_hard = parent->rlim_stack_hard;
     /* **The credential and the environment a child is born into.**
      *
      * Added together with the syscalls that set them, because this list is
@@ -4019,9 +4105,34 @@ int uspace_fork(struct uproc *child, struct uproc *parent) {
  * is why the bump cursor is gone: a cursor can only ever move forwards, so
  * it could not step over a reservation without eventually walking off the
  * end of user space. */
+#define LOWEST_MAPPING 0x10000ull /* Linux's mmap_min_addr: a null pointer stays a fault */
+
+/* Whether a hint below the mapping window can be taken as it is. A loader
+ * asks this way for the addresses a program was linked at (`ld.so --list`),
+ * and refuses to go on when it is given others. The break and the loader's
+ * own segments are not in the record, so the tables are asked too. */
+static bool low_hint_is_free(const struct uproc *p, virt_t at, virt_t bytes) {
+    if ((at & (PAGE_SIZE - 1u)) != 0 || at < LOWEST_MAPPING || at >= p->mmap_floor ||
+        bytes > p->mmap_floor - at || !vma_range_free(&p->vmas, at, at + bytes) ||
+        (at < p->brk && at + bytes > p->brk_floor)) {
+        return false;
+    }
+    for (virt_t va = at; va < at + bytes;) {
+        uint64_t empty = pgtable_empty_span(&p->pt, va);
+        if (empty == 0) {
+            return false;
+        }
+        va += empty;
+    }
+    return true;
+}
+
 static virt_t place_mapping(struct uproc *p, virt_t at, uint64_t pages, virt_t align) {
     virt_t bytes = pages * PAGE_SIZE;
     virt_t chosen = 0;
+    if (low_hint_is_free(p, at, bytes) && (align <= 1u || at % align == 0)) {
+        return at;
+    }
     if (vma_find_free(&p->vmas, bytes, at, p->mmap_floor, p->stack_top, align, &chosen) !=
         KERR_OK) {
         return 0;
@@ -5031,8 +5142,9 @@ int uspace_protect(struct uproc *p, virt_t at, uint64_t bytes, uint32_t prot) {
 virt_t uspace_brk(struct uproc *p, virt_t want) {
     virt_t from = (p->brk + PAGE_SIZE - 1u) & ~(PAGE_SIZE - 1u);
     virt_t to = (want + PAGE_SIZE - 1u) & ~(PAGE_SIZE - 1u);
-    if (want == 0 || want < p->brk_floor || want >= p->mmap_floor) {
-        return p->brk;
+    if (want == 0 || want < p->brk_floor || want >= p->mmap_floor ||
+        (from < to && !vma_range_free(&p->vmas, from, to))) {
+        return p->brk; /* out of its range, or into something mapped in the way */
     }
     for (virt_t va = from; va < to; va += PAGE_SIZE) {
         if (back_one_page(p, va, PROT_READ | PROT_WRITE) != KERR_OK) {

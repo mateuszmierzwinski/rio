@@ -466,7 +466,7 @@ int dwmmc_use_interrupts(const struct fdt *fdt) {
         kprintf("mmc: no interrupt in the tree for %s; transfers stay polled\n", mmc.path);
         return KERR_NOENT;
     }
-    rc = irqwait_arm(&mmc.done, source, data_over_status);
+    rc = irqwait_arm(&mmc.done, "mmc_irq", source, data_over_status);
     if (rc != KERR_OK) {
         kprintf("mmc: interrupt %u could not be armed (rc %d); transfers stay polled\n", source,
                 rc);

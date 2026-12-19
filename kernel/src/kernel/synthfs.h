@@ -23,7 +23,12 @@ struct device_owner {
  * character device and lists in its directory. `owner` NULL is root's and
  * open to everyone (0666), which is what the memory devices and the
  * console are. */
-int synthfs_add_device(const char *path, const struct device_owner *owner);
+int synthfs_add_device(const char *path, const struct device_owner *owner, uint64_t number);
+
+/* A device's number as `st_rdev` holds it, and the number of the node at
+ * `path`, 0 for a path that is not one. */
+uint64_t synthfs_device_number(uint32_t major, uint32_t minor);
+uint64_t synthfs_number_of(const char *path);
 
 /* Where the live pids come from (`uspace_pid_at`): 0 for a free slot,
  * UINT32_MAX past the last. Without it /proc lists no processes. */

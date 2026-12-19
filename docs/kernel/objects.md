@@ -24,7 +24,7 @@ registration's.
 ## The registry
 
 - **A fixed table of 8192 slots** (`KOBJ_SLOTS`), pointers to the embedded headers. That is 64 KiB of
-  pointers. It covers the scheduler's 512 threads and 64 processes with room for the areas the GPU driver
+  pointers. It covers the scheduler's 512 threads and 256 processes with room for the areas the GPU driver
   will make (firmware sections, page tables, buffer objects). A full table refuses the registration
   (`id` 0) and **counts it** (`kobject_stats().registry_full`). It is never silent: a lost name is a bug
   report, not a hang.
@@ -71,5 +71,9 @@ registration's.
 
 - `kernel/src/core/kobject.h`, `kobject.c`: the registry. It is pure and has no `arch/` include, so it is
   host-tested in `kernel/test/kobject_test.c`.
-- Wiring it into threads and processes is K1.2, `prctl` is K1.3, `/proc/.../comm` is K1.4, and kernel
-  threads, IRQs, devices and areas are K1.5.
+- Threads and processes embed their header since 2026-12-19 (K1.2: `sched.c`, `uspace.c`); a thread starts with its
+  creator's name, `execve` gives it the program's, `prctl(PR_SET_NAME)` its own (K1.3). Interrupt handlers are named where
+  they register (`struct irq_handler.name`, required), character devices by their node (`kernel/chardev.h`), block
+  volumes by `/dev` name (K1.5). minikern has no kernel threads yet: the first will be the deferred interrupt handler
+  (C0.3). Areas take theirs when K2 makes them.
+- `/proc/kobjects` lists them all, one a line: id, type, owner's pid, name. `/proc/.../comm` is K1.4.

@@ -311,6 +311,21 @@ int mem_alloc_user_pages(uint32_t npages, uint32_t align_pages, phys_t *phys) {
     return mem_alloc_pages(npages, align_pages, phys);
 }
 
+int mem_alloc_zeroed_user_page(phys_t *phys) {
+    phys_t fresh = 0;
+    int rc = mem_alloc_user_pages(1, 1, &fresh);
+    volatile uint64_t *to;
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    to = mmu_phys_to_virt(fresh);
+    for (uint32_t i = 0; i < PAGE_SIZE / sizeof *to; i++) {
+        to[i] = 0;
+    }
+    *phys = fresh;
+    return KERR_OK;
+}
+
 int mem_free_pages(phys_t phys, uint32_t npages) {
     bool mine;
     int rc;

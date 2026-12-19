@@ -3,12 +3,16 @@
 // B4.1: the /proc files musl and Mesa read, checked the way they use them.
 // Prints one "name=... ok|FAIL detail" line per check and exits 0 only when
 // every check passed. Runs the same on Linux (the reference) and minikern.
+#define _GNU_SOURCE
 #include <dirent.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "tests/userland/check/check.h"
@@ -88,6 +92,109 @@ static int first_line(const char *path, char *buf, size_t cap)
 	return ok;
 }
 
+/* names_seen counts the lines of /proc/kobjects that end in name. */
+static int names_seen(const char *name)
+{
+	char line[256];
+	int n = 0;
+	FILE *f = fopen("/proc/kobjects", "r");
+	while (f != NULL && fgets(line, sizeof line, f) != NULL) {
+		line[strcspn(line, "\n")] = '\0';
+		const char *last = strrchr(line, ' ');
+		n += last != NULL && strcmp(last + 1, name) == 0;
+	}
+	if (f != NULL) {
+		fclose(f);
+	}
+	return n;
+}
+
+static void *named(void *arg)
+{
+	char inherited[16] = "";
+	prctl(PR_GET_NAME, inherited);
+	*(int *)arg = strcmp(inherited, "parent-name") == 0;
+	prctl(PR_SET_NAME, "worker:disk$0");
+	*(int *)arg += names_seen("worker:disk$0") == 1;
+	return NULL;
+}
+
+static pthread_barrier_t met;
+
+static void *waits(void *arg)
+{
+	*(pid_t *)arg = gettid();
+	pthread_barrier_wait(&met);
+	pthread_barrier_wait(&met);
+	return NULL;
+}
+
+static int entries(const char *path)
+{
+	int n = 0;
+	DIR *d = opendir(path);
+	while (d != NULL && readdir(d) != NULL) {
+		n++;
+	}
+	if (d != NULL) {
+		closedir(d);
+	}
+	return d != NULL ? n : -1;
+}
+
+/* Another thread's name, as musl sets and gets it: through /proc. */
+static void check_thread_comm(void)
+{
+	pthread_t t;
+	pid_t tid = 0, child;
+	char name[32] = "", path[64];
+	int status = -1, before = entries("/proc/self/task");
+	pthread_barrier_init(&met, NULL, 2);
+	pthread_create(&t, NULL, waits, &tid);
+	pthread_barrier_wait(&met);
+	check_rc("setname-of-another", -pthread_setname_np(t, "other-thread"), 0);
+	check_text("getname-of-another", pthread_getname_np(t, name, sizeof name) == 0 && strcmp(name, "other-thread") == 0, name);
+	check_rc("setname-too-long", -pthread_setname_np(t, "sixteen-bytes-it"), -ERANGE);
+	pthread_setname_np(pthread_self(), "main-one");
+	int fd = open("/proc/self/comm", O_RDONLY);
+	ssize_t n = read(fd, name, sizeof name - 1);
+	close(fd);
+	name[n > 0 ? n : 0] = '\0';
+	check_text("own-comm", strcmp(name, "main-one\n") == 0, name);
+	struct stat st;
+	snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+	check_rc("comm-stats", stat(path, &st) == 0 ? (long)(st.st_mode & 0777) : -1, 0644);
+	check_rc("task-lists-both", entries("/proc/self/task") - before, 1);
+	check_rc("no-such-thread", open("/proc/self/task/999999/comm", O_RDONLY), -ENOENT);
+	child = fork();
+	if (child == 0) {
+		snprintf(path, sizeof path, "/proc/%d/task/%d/comm", getppid(), tid);
+		fd = open(path, O_WRONLY);
+		_exit(fd >= 0 && write(fd, "stolen", 6) >= 0);
+	}
+	waitpid(child, &status, 0);
+	check_rc("not-another-processs", status, 0);
+	pthread_barrier_wait(&met);
+	pthread_join(t, NULL);
+	check_that("task-has-the-dots", before >= 3 && entries("/proc/self/fd") >= 5, before);
+}
+
+/* Threads by name: minikern's own list (plan K1), which Linux has not. */
+static void check_names(void)
+{
+	pthread_t t;
+	int good = 0;
+	if (access("/proc/kobjects", R_OK) != 0) {
+		return;
+	}
+	prctl(PR_SET_NAME, "parent-name");
+	pthread_create(&t, NULL, named, &good);
+	pthread_join(t, NULL);
+	check_text("thread-names-in-proc", good == 2, "");
+	check_text("interrupts-are-named", names_seen("uart0_irq") == 1 || names_seen("nvme0_irq") == 1, "");
+	check_text("a-gone-thread-is-gone", names_seen("worker:disk$0") == 0 && names_seen("parent-name") == 1, "");
+}
+
 /* formats: the first line of each file has Linux's shape. */
 static void check_formats(void)
 {
@@ -110,5 +217,7 @@ int main(void)
 	check_exe();
 	check_fd();
 	check_formats();
+	check_thread_comm();
+	check_names();
 	return check_result("procself");
 }

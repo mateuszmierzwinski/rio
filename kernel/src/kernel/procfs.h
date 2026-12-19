@@ -20,6 +20,7 @@
 
 #include <stdbool.h>
 
+#include "core/taskpath.h"
 #include "core/types.h"
 
 /* How much one `/proc` file may produce. Four kilobytes is a page and far
@@ -54,6 +55,21 @@ bool procfs_fd_dir(const char *path, uint32_t *pid);
 
 /* Descriptor n of pid as a link's target, through fn; 0 for none. */
 uint32_t procfs_descriptor(uint32_t pid, uint32_t n, char *out, uint32_t room);
+
+/* A process's threads, for /proc/<pid>/task and the names in it
+ * (core/taskpath.h). `name` writes a thread's and returns its length, 0 when
+ * the process (0: the caller's) has no such thread; tid 0 is its first.
+ * `at` gives its `index`th thread's id, 0 past the last. */
+struct procfs_threads {
+    uint32_t (*name)(uint32_t pid, uint32_t tid, char *out, uint32_t room);
+    uint32_t (*at)(uint32_t pid, uint32_t index);
+};
+void procfs_set_threads(const struct procfs_threads *t);
+
+/* What path names there, if the process and the thread are: TASK_NONE
+ * otherwise. */
+struct task_path procfs_task(const char *path);
+uint32_t procfs_thread_at(uint32_t pid, uint32_t index);
 
 /* The longest link target: a path as `open` takes one. */
 #define PROCFS_TARGET_MAX 256u

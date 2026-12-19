@@ -1,0 +1,156 @@
+B2.9, 2026-12-19, VisionFive 2, kernel build 4ffd9ee645d8fed0 (gate 39/39).
+libc-test commit 63e36e93 (tools/toolchain/build_libctest.sh), statically linked to musl 1.2.6.
+
+124 of 131 selected programs pass. The seven that fail, and why:
+  regex-backref-oob, regexec-backref, strptime, strtold, wordexp
+      fail the same way on Linux: musl's, or the test's, not the kernel's
+  utime                        dates past 2^32 s are not read back by the filesystem
+  pthread_atfork-errno-clobber root is exempt from RLIMIT_NPROC here
+
+Left out, because minikern does not have what they test:
+  SysV IPC (3), robust mutexes (2), PI mutex, memory-limit tests (malloc-oom,
+  pthread_create-oom, setenv-oom, malloc-brk-fail), /dev/shm users (sem_open,
+  sem_close-unmap, pthread_cancel-points)
+
+--- per program
+argv ok 0
+basename ok 0
+clocale_mbfuncs ok 0
+clock_gettime ok 0
+crypt ok 0
+daemon-failure ok 0
+dirname ok 0
+dlopen ok 0
+dn_expand-empty ok 0
+dn_expand-ptr-0 ok 0
+env ok 0
+execle-env ok 0
+fcntl ok 0
+fdopen ok 0
+fflush-exit ok 0
+fgets-eof ok 0
+fgetwc-buffering ok 0
+flockfile-list ok 0
+fnmatch ok 0
+fpclassify-invalid-ld80 ok 0
+fscanf ok 0
+ftello-unflushed-append ok 0
+fwscanf ok 0
+getpwnam_r-crash ok 0
+getpwnam_r-errno ok 0
+iconv-roundtrips ok 0
+iconv_open ok 0
+inet_ntop-v4mapped ok 0
+inet_pton ok 0
+inet_pton-empty-last-field ok 0
+iswspace-null ok 0
+lrand48-signextend ok 0
+lseek-large ok 0
+malloc-0 ok 0
+mbc ok 0
+mbsrtowcs-overflow ok 0
+memmem-oob ok 0
+memmem-oob-read ok 0
+memstream ok 0
+mkdtemp-failure ok 0
+mkstemp-failure ok 0
+mntent ok 0
+popen ok 0
+printf-1e9-oob ok 0
+printf-fmt-g-round ok 0
+printf-fmt-g-zeros ok 0
+printf-fmt-n ok 0
+pthread_atfork-errno-clobber FAIL 1
+pthread_cancel ok 0
+pthread_cancel-sem_wait ok 0
+pthread_cond ok 0
+pthread_cond-smasher ok 0
+pthread_cond_wait-cancel_ignored ok 0
+pthread_condattr_setclock ok 0
+pthread_exit-cancel ok 0
+pthread_exit-dtor ok 0
+pthread_mutex ok 0
+pthread_once-deadlock ok 0
+pthread_rwlock-ebusy ok 0
+pthread_tsd ok 0
+putenv-doublefree ok 0
+qsort ok 0
+raise-race ok 0
+random ok 0
+regex-backref-0 ok 0
+regex-backref-oob FAIL 1
+regex-bracket-icase ok 0
+regex-ere-backref ok 0
+regex-escaped-high-byte ok 0
+regex-negated-range ok 0
+regexec-backref FAIL 1
+regexec-nosub ok 0
+rewind-clear-error ok 0
+rlimit-open-files ok 0
+scanf-bytes-consumed ok 0
+scanf-match-literal-eof ok 0
+scanf-nullbyte-char ok 0
+search_hsearch ok 0
+search_insque ok 0
+search_lsearch ok 0
+search_tsearch ok 0
+sem_init ok 0
+setjmp ok 0
+setvbuf-unget ok 0
+sigaltstack ok 0
+sigprocmask-internal ok 0
+sigreturn ok 0
+snprintf ok 0
+socket ok 0
+spawn ok 0
+sscanf ok 0
+sscanf-eof ok 0
+sscanf_long ok 0
+stat ok 0
+statvfs ok 0
+strftime ok 0
+string ok 0
+string_memcpy ok 0
+string_memmem ok 0
+string_memset ok 0
+string_strchr ok 0
+string_strcspn ok 0
+string_strstr ok 0
+strptime FAIL 1
+strtod ok 0
+strtod_long ok 0
+strtod_simple ok 0
+strtof ok 0
+strtol ok 0
+strtold FAIL 1
+strverscmp ok 0
+swprintf ok 0
+syscall-sign-extend ok 0
+tgmath ok 0
+time ok 0
+tls_align ok 0
+tls_align_dlopen ok 0
+tls_get_new-dtv ok 0
+tls_init ok 0
+tls_init_dlopen ok 0
+tls_local_exec ok 0
+udiv ok 0
+ungetc ok 0
+uselocale-0 ok 0
+utime FAIL 1
+vfork ok 0
+wcsncpy-read-overflow ok 0
+wcsstr ok 0
+wcsstr-false-negative ok 0
+wcstol ok 0
+wordexp FAIL 1
+--- 30-minute thread stress, then dynamic programs
+stress: 858 runs ok, 0 failed, Sat Dec 19 10:48:15 UTC 2026
+MemTotal:        8388608 kB
+MemFree:         8139824 kB
+dynamic: all ok
+cxx_test: PASS
+dyn_test: 20 of 20 runs exited 0
+cxx_test: 20 of 20 runs exited 0
+MemTotal:        8388608 kB
+MemFree:         8140584 kB

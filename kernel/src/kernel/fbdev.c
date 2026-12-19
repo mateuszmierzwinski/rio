@@ -6,10 +6,9 @@
 #include "arch/riscv/pgtable.h"
 #include "core/console.h"
 #include "core/errno.h"
-#include "kernel/fdobjects.h"
+#include "kernel/chardev.h"
 #include "kernel/file.h"
 #include "kernel/mem.h"
-#include "kernel/synthfs.h"
 #include "kernel/uspace.h"
 
 /* What `FBIOGET_FSCREENINFO` names the device, as Linux drivers name theirs. */
@@ -295,12 +294,12 @@ int fbdev_install(const struct fb_mode *mode, const struct device_owner *owner) 
         return rc;
     }
     fb.mode = *mode;
-    rc = fdobjects_add_device(FBDEV_PATH, &fb_ops, NULL, owner);
+    rc = chardev_register(&(struct chardev){
+        .path = FBDEV_PATH, .ops = &fb_ops, .owner = *owner, .major = 29, .minor = 0});
     if (rc != KERR_OK) {
         (void)mem_free_pages(fb.base, (uint32_t)(allocated_bytes() / PAGE_SIZE));
         return rc;
     }
-    (void)synthfs_add_device(FBDEV_PATH, owner);
     fb.installed = true;
     kprintf("fb: %s %ux%u, stride %u, %llu KiB\n", FBDEV_PATH, mode->width, mode->height,
             mode->stride, (unsigned long long)(fb.bytes / 1024u));

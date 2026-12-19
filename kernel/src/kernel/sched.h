@@ -60,6 +60,7 @@ struct thread_signals {
     uint64_t altstack_size;
     int32_t altstack_flags;
     struct sig_origin origin[SIG_ORIGINS];
+    uint16_t queued[SIG_REALTIMES]; /* how many more of each real-time one wait */
     uint64_t waiting; /* what `rt_sigtimedwait` is asleep for: it wakes blocked or not */
     /* A call a signal ended (KERR_INTR), to be made again when no handler
      * runs or the one that does has SA_RESTART. */
@@ -561,9 +562,41 @@ void sched_restart_ids(void);
  * was, so its id is the pid and its name is the program's. */
 void sched_become_first_thread(void);
 
-/* The calling thread's own name, "" when it has none. */
+/* The calling thread's name: its creator's until it, or an `execve`, changes it. */
 const char *sched_thread_name(void);
 void sched_set_thread_name(const char *name);
+
+/* Any thread's, by id ("" when there is none), and setting it: false when
+ * there is no such thread. */
+const char *sched_name_of(uint64_t tid);
+bool sched_set_name_of(uint64_t tid, const char *name);
+
+/* A thread as the debugger shows it. `user` is the frame it last entered the
+ * kernel with; deadline 0 is none. Read with every other hart stopped, or
+ * under the kernel lock. False for an unused slot. */
+struct trapframe;
+struct sched_thread_info {
+    uint64_t tid;
+    uint32_t pid;
+    uint32_t hart; /* where it runs or last ran */
+    const char *name;
+    const char *state;
+    int32_t nice;
+    uint64_t cpu_ns;
+    uint64_t deadline_ns;
+    uint64_t ksp;
+    uint64_t resumes_at; /* where in the kernel, for one that is not running */
+    uint64_t waits_on;
+    const struct trapframe *user;
+};
+bool sched_describe_slot(uint32_t slot, struct sched_thread_info *out);
+
+/* The debugger let the machine go on: deadlines that passed while it was held
+ * are not the scheduler's lateness. */
+void sched_machine_went_on(uint64_t now);
+
+/* A process's `index`th live thread's id, 0 past the last. */
+uint64_t sched_thread_of(const struct uproc *p, uint32_t index);
 
 /* **Isolation**: harts the scheduler places no work on at all, so that
  * something else can have them. A property of the machine's configuration,
@@ -610,6 +643,25 @@ uint32_t sched_continue_process(uint32_t pid);
 uint32_t sched_rt_priority(void);
 bool sched_rt_is_round_robin(void);
 bool sched_set_rt(uint32_t priority, bool round_robin);
+
+/* The policies, by Linux's numbers. */
+#define SCHED_OTHER 0
+#define SCHED_FIFO 1
+#define SCHED_RR 2
+#define SCHED_BATCH 3
+#define SCHED_IDLE 5
+
+/* All that says how a thread is scheduled. */
+struct sched_policy {
+    int32_t policy;
+    int32_t nice;
+    uint32_t rt_priority; /* 0 unless the policy is a real-time one */
+};
+
+/* A thread's, by id, 0 being the caller; false when there is no such one.
+ * Setting one's own may give the hart up at once. */
+bool sched_policy_of(uint64_t tid, struct sched_policy *out);
+bool sched_set_policy_of(uint64_t tid, const struct sched_policy *want);
 
 void sched_set_isolated(uint64_t mask);
 

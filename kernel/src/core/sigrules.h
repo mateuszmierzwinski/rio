@@ -23,8 +23,11 @@
  * sender's pid and uid). */
 struct sig_origin {
     int32_t code;
+    int32_t status; /* SIGCHLD: how the child ended, the exit code or the signal */
     uint64_t value;
 };
+#define SIG_REALTIME_FIRST 32u
+#define SIG_REALTIMES 33u /* 32 to 64: each one sent is one delivered */
 #define SIG_ORIGINS 65u /* one per signal number; signal.c checks it is SIG_COUNT */
 
 /* Whether signo's default action is to do nothing. */

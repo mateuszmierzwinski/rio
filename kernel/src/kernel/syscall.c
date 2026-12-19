@@ -14,12 +14,8 @@
 
 /* `setpriority`'s first argument. Only the process one is meaningful here:
  * there are no process groups and one user. */
-#define PRIO_PROCESS 0u
 
 /* The scheduling policies, as user space numbers them. */
-#define SCHED_OTHER 0
-#define SCHED_FIFO 1
-#define SCHED_RR 2
 
 #include <stddef.h>
 
@@ -659,109 +655,6 @@ static int64_t sys_gettid(struct trapframe *tf) {
  * 0..n-1, and this machine's hart ids are not that (the JH7110's are an S7
  * at 0 and four U74s at 1-4). Reporting hart 4 as bit 4 would describe a
  * five-CPU machine with a hole in it. */
-/* `setpriority(which, who, nice)`.
- *
- * Only `PRIO_PROCESS` with `who` of 0 — "me" — is supported, which is what a
- * runtime asking for a nice value actually uses. Another process's priority
- * needs the permission model this kernel does not have (there is one
- * privilege level), so asking about one is refused rather than silently
- * answered about the caller.
- *
- * POSIX says the value is **clamped, not refused**, which `fair_clamp_nice`
- * does. A caller that asks for -30 gets -20 and a success, because the
- * alternative — an error it almost certainly does not check — would leave it
- * running at a priority it did not ask for and does not know about. */
-static int64_t sys_setpriority(struct trapframe *tf) {
-    uint64_t which = sysarg(tf, 0);
-    uint64_t who = sysarg(tf, 1);
-    int32_t nice = (int32_t)(int64_t)sysarg(tf, 2);
-    if (which != PRIO_PROCESS || who != 0) {
-        return KERR_INVAL;
-    }
-    return sched_set_nice(nice) ? 0 : KERR_INVAL;
-}
-
-/* `getpriority(which, who)`.
- *
- * Returns the nice value itself, **not** Linux's `20 - nice` encoding: that
- * bias exists so the libc wrapper can tell -1 from an error, and it is the
- * wrapper's job rather than the kernel's. A program using the raw syscall
- * gets the raw value, which is what `setpriority` took. */
-static int64_t sys_getpriority(struct trapframe *tf) {
-    uint64_t which = sysarg(tf, 0);
-    uint64_t who = sysarg(tf, 1);
-    if (which != PRIO_PROCESS || who != 0) {
-        return KERR_INVAL;
-    }
-    return sched_nice();
-}
-
-/* `sched_setscheduler(pid, policy, param)`.
- *
- * `pid` of 0 only, as with affinity: another thread's policy needs a table
- * lookup this does not do, and answering about the caller instead would be
- * worse than refusing.
- *
- * The priority comes from a `struct sched_param` in user memory — one `int`,
- * read through the checked copy because the kernel must not dereference a
- * user pointer. `SCHED_OTHER` must carry priority 0, which is what the
- * standard says and what distinguishes "put me back in the fair class" from
- * "put me in the fair class at priority 40", a request with no meaning. */
-static int64_t sys_sched_setscheduler(struct trapframe *tf) {
-    uint64_t pid = sysarg(tf, 0);
-    int32_t policy = (int32_t)(int64_t)sysarg(tf, 1);
-    virt_t param = (virt_t)sysarg(tf, 2);
-    int32_t priority = 0;
-    if (pid != 0) {
-        return KERR_PERM;
-    }
-    if (param != 0 && uspace_copy_in(&priority, param, sizeof priority) != KERR_OK) {
-        return KERR_FAULT;
-    }
-    if (priority < 0 || (uint32_t)priority > SCHED_RT_PRIORITY_MAX) {
-        return KERR_INVAL;
-    }
-    switch (policy) {
-    case SCHED_OTHER:
-        return priority == 0 && sched_set_rt(0, false) ? 0 : KERR_INVAL;
-    case SCHED_FIFO:
-        return priority > 0 && sched_set_rt((uint32_t)priority, false) ? 0 : KERR_INVAL;
-    case SCHED_RR:
-        return priority > 0 && sched_set_rt((uint32_t)priority, true) ? 0 : KERR_INVAL;
-    default:
-        return KERR_INVAL;
-    }
-}
-
-static int64_t sys_sched_getscheduler(struct trapframe *tf) {
-    if (sysarg(tf, 0) != 0) {
-        return KERR_PERM;
-    }
-    if (sched_rt_priority() == 0) {
-        return SCHED_OTHER;
-    }
-    return sched_rt_is_round_robin() ? SCHED_RR : SCHED_FIFO;
-}
-
-/* The priority range a policy accepts. Real-time is 1..99 and the fair class
- * is 0..0 — the range POSIX defines and every program that asks expects, so
- * these are interface facts rather than this kernel's choices. */
-static int64_t sys_sched_get_priority_max(struct trapframe *tf) {
-    int32_t policy = (int32_t)(int64_t)sysarg(tf, 0);
-    if (policy == SCHED_FIFO || policy == SCHED_RR) {
-        return (int64_t)SCHED_RT_PRIORITY_MAX;
-    }
-    return policy == SCHED_OTHER ? 0 : KERR_INVAL;
-}
-
-static int64_t sys_sched_get_priority_min(struct trapframe *tf) {
-    int32_t policy = (int32_t)(int64_t)sysarg(tf, 0);
-    if (policy == SCHED_FIFO || policy == SCHED_RR) {
-        return 1;
-    }
-    return policy == SCHED_OTHER ? 0 : KERR_INVAL;
-}
-
 /* `ioctl(fd, request, arg)`.
  *
  * Dispatched to the object, and **`ENOTTY` when the object has no `ioctl`**
@@ -1471,7 +1364,8 @@ static int64_t sys_fsync(struct trapframe *tf) {
 #define STATFS_BAVAIL 32u
 #define STATFS_FILES 40u
 #define STATFS_FFREE 48u
-#define STATFS_NAMELEN 72u
+#define STATFS_NAMELEN 64u /* after f_fsid; it was written into f_frsize */
+#define STATFS_FRSIZE 72u
 #define XFS_SUPER_MAGIC 0x58465342u /* "XFSB" */
 
 static int64_t sys_statfs(struct trapframe *tf) {
@@ -1497,6 +1391,7 @@ static int64_t sys_statfs(struct trapframe *tf) {
     put_stat_u64(out, STATFS_FILES, c.inodes);
     put_stat_u64(out, STATFS_FFREE, c.free_inodes);
     put_stat_u64(out, STATFS_NAMELEN, 255u);
+    put_stat_u64(out, STATFS_FRSIZE, c.blocksize);
     return uspace_copy_out(sysarg(tf, 1), out, STATFS_BYTES) == KERR_OK ? 0 : KERR_FAULT;
 }
 
@@ -2105,12 +2000,6 @@ static const struct syscall_entry table[] = {
     {259u, "riscv_flush_icache", sys_riscv_flush_icache},
     {137u, "rt_sigtimedwait", sys_rt_sigtimedwait},
     {29u, "ioctl", sys_ioctl},
-    {SYS_SCHED_SETSCHEDULER, "sched_setscheduler", sys_sched_setscheduler},
-    {SYS_SCHED_GETSCHEDULER, "sched_getscheduler", sys_sched_getscheduler},
-    {SYS_SCHED_GET_PRIORITY_MAX, "sched_get_priority_max", sys_sched_get_priority_max},
-    {SYS_SCHED_GET_PRIORITY_MIN, "sched_get_priority_min", sys_sched_get_priority_min},
-    {SYS_SETPRIORITY, "setpriority", sys_setpriority},
-    {SYS_GETPRIORITY, "getpriority", sys_getpriority},
     {SYS_SCHED_YIELD, "sched_yield", sys_sched_yield},
     {SYS_EPOLL_CREATE1, "epoll_create1", sys_epoll_create1},
     {SYS_EPOLL_CTL, "epoll_ctl", sys_epoll_ctl},
@@ -2170,7 +2059,7 @@ static void complain_once(uint64_t nr) {
 static const struct syscall_entry *const domains[] = {
     table,          sys_io_table,   sys_stat_table,   sys_socket_table,
     sys_proc_table, sys_priv_table, sys_thread_table, sys_time_table,
-    sys_info_table,
+    sys_info_table, sys_sched_table,
 };
 
 /* The entry of each number, found once. A call used to search the tables in

@@ -4,7 +4,7 @@
 #include <stddef.h>
 
 #include "core/errno.h"
-#include "kernel/fdobjects.h"
+#include "kernel/chardev.h"
 #include "kernel/file.h"
 #include "kernel/uspace.h"
 #include "lib/kfmt.h"
@@ -137,18 +137,20 @@ static const struct file_ops pwm_ops = {
 };
 
 int pwmdev_install(uint32_t number, const struct pwm_port *port) {
-    static const struct device_owner root_only = {0600u, 0u, 0u};
     int rc;
     if (chip.up || port->channels == 0 || port->channels > CHANNELS_MAX) {
         return KERR_INVAL;
     }
     chip.port = *port;
     (void)kfmt_snprintf(chip.path, sizeof chip.path, "/dev/pwmchip%u", number);
-    rc = fdobjects_add_device(chip.path, &pwm_ops, NULL, &root_only);
+    rc = chardev_register(&(struct chardev){.path = chip.path,
+                                            .ops = &pwm_ops,
+                                            .owner = {.mode = 0600u},
+                                            .major = 241,
+                                            .minor = number});
     if (rc != KERR_OK) {
         return rc;
     }
-    (void)synthfs_add_device(chip.path, &root_only);
     chip.up = true;
     return KERR_OK;
 }

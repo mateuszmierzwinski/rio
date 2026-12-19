@@ -155,6 +155,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   options to U-Boot's fixed `bootargs` (one line, 512 bytes, firmware keys win; `docs/BOOTING.md`);
   `autotrim`, `trimtest`; `cpuwhy` (per-hart user/kernel/idle, lock, per-pid user time, top syscalls, traps every 10 s); `nothp` turns transparent huge pages off; `lowmap` shares the kernel's low half
   into process tables again (the step C control). `MINIKERN_EXTRA` passes options to `go_qemu_test`.
+- **KDL, the kernel debugger** (`kernel/kdl.h`, plan K3): send Ctrl-] Ctrl-] `kdl` to the console's UART. Every hart parks, and
+  `help` lists the commands (`threads`, `procs`, `dmesg`, `irqs`, `timers`, `mem`, `r`, `w !`, `cont`, `reboot`). It answers when the
+  kernel hangs with its lock held too: a hart that waits for the lock reads the UART itself. A panic lands there.
+  `minikern.kdlbreak=<hex>|off`, `minikern.kdltest=panic`; `test/kdl_qemu_test.sh` drives all of it.
 - Detectors kept in tree: `sched_stack_overflows`, `sched_slot_aliases`, `sched_spawn_failures`,
   `smp_hart_misses`, `uspace_replaced_pages`, `uspace_impossible_frames`, `uspace_stale_records`,
   `sched_overdue_wakes`, `sched_lost_deadlines`, `sched_missed_pokes`, `uspace_accessed_faults`,
@@ -254,6 +258,12 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   their fault. Code written through one hart is fetched by another: `mmu_sync_code_everywhere`.
 - **`execve` takes a relative path** (2026-12-19) — it was refused, hidden by shells that pass absolute ones. Its buffer was
   128 bytes and the resolver writes 256: check both ends of a call before joining two that never met.
+- **A child's end is a signal, sent when it can be reaped** (2026-12-19) — `SIGCHLD` was never sent (Go waits in `waitid`).
+  Sent at `exit` it would come too early: a handler's `waitpid(WNOHANG)` finds nothing while the last thread is still on its
+  hart, and is never told again. `uspace_became_reapable`.
+- **Real-time signals are counted, others merged** (2026-12-19) — libc-test's `raise-race` sends 100 and waits for 100.
+- **A refused `open` must not `release`** (2026-12-19, C0.1) — the watchdog carried a workaround for it. `kernel/chardev.h`
+  says what each step of an open may expect; a driver's node is registered there once, with its device number.
 - **A default the kernel forced hides what programs leave out** (2026-12-19, B2.6) — `mkdir` gave 0755 whatever was asked;
   honouring the mode made every new directory world-writable, because init had umask 0. It starts at 022, as on Linux.
   `O_EXCL` followed a symbolic link and `O_NOFOLLOW` and `O_DIRECTORY` were ignored, though programs rely on them for safety.
@@ -268,6 +278,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   `stat` ino 0, `fsync` EBADF on writers: each alone was enough to stop SQLite.
 
 **Memory and address space**
+- **New code is synced to every hart's instruction cache, not the writer's** (2026-12-19, B2.9) — `execve` did `fence.i`
+  here only, so a thread that moved ran what the next hart remembered of those pages from their last program: an illegal
+  instruction or a wild store, one run in six of a musl program between others. `mmu_sync_code_everywhere`. **Alternate
+  programs in a stress test**: the same one again and again leaves identical leftovers and passes for ever.
 - **Never take apart the table you are running on** (2026-12-19, B3) — `execve` freed the old address space while the hart
   was still on it, starting with the kernel's half: it lived on what the TLB remembered, until a dynamic program had more
   to free and the hart faulted for ever in the trap entry, its stack gone, with no output. The new space loads first.
@@ -364,6 +378,9 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   thread was resumed at once with the lock still held, and the sibling it waited for spun for that lock on
   another hart. A wait whose progress depends on another hart taking the lock lets it go explicitly
   (`let_the_lock_go_once`; the ticket lock queues the retake behind the waiters).
+- **A table is as fast as what a scan touches** (2026-12-19) — counting who wants to run, on every return to user, read the
+  state field of 512 entries over a kilobyte apart: a cache miss each, half of every system call (21 us to 10.5 on the board).
+  The states are an array of bytes of their own now (`states`, sched.c).
 - **Anything on every return to user is paid ~5,000 times a second by an idle QuokkaOS** (a dozen Go runtimes):
   a full thread-table scan there was 44 % of all kernel-lock time. Measure with `/proc/klock`.
 - **A counter user space reads is not cosmetic** — racy `running++` lost increments: Go saw `NumCPU=2` of 4.

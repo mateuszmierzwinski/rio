@@ -67,7 +67,8 @@ static void on_interrupt(void *self) {
     }
 }
 
-int irqwait_arm(struct irqwait *w, uint32_t source, uint32_t (*read_status)(void)) {
+int irqwait_arm(struct irqwait *w, const char *name, uint32_t source,
+                uint32_t (*read_status)(void)) {
     struct irq_handler h;
     int rc;
     if (w == NULL || source == 0u) {
@@ -79,6 +80,7 @@ int irqwait_arm(struct irqwait *w, uint32_t source, uint32_t (*read_status)(void
     slots[slots_used] = (struct armed){.w = w, .read_status = read_status};
     h.handle = on_interrupt;
     h.self = &slots[slots_used];
+    h.name = name;
     rc = irq_register(source, &h);
     if (rc != KERR_OK) {
         return rc;
