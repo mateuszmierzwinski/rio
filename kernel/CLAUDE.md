@@ -110,6 +110,9 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 ```
 
 **The board is the gate.** The QEMU suite is repaired but kept manual and sidelined, for bisecting only.
+- **Away from the board:** `test/on_workstation.sh test/prog_qemu_test.sh <image> <program>` runs a self-checking
+  program as `/init` in QEMU on the workstation, and `tools/hil/at_home.py <tool>` runs any board tool over the VPN
+  (`RIO_HIL_WRAP=tools/hil/at_home.py ./gen_goregress.sh` is the gate).
 - **Over Wi-Fi since 2026-12-16: the Purple TestBed Bridge (`docs/WIFI_BRIDGE.md`).** The board's Ethernet
   is bridged onto Wi-Fi (it keeps .20; 100 Mbit, which needs the `dwmac.c` PHY fix of that day), its UART is
   on `192.168.86.29:2323` (raw TCP, both ways, last 8 KB replayed), and GPIO on `:4242`, where **GPIO4
@@ -237,6 +240,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **`EPOLLET` is a contract, not a hint** — epoll ignored it, so an always-writable descriptor was
   reported on every call: idle QuokkaOS init spun at 23,000 `epoll_pwait`/s (25–70 % of every hart
   "busy"). Edges come from the file's `poll_gen`; `minikern.cpuwhy` prints where time goes every 10 s.
+- **A flag `clone` ignores is a promise broken later** (2026-12-19) — musl exits a thread with its thread-list
+  lock held and lets the kernel's `CLONE_CHILD_CLEARTID` clear-and-wake be the unlock; ignored, the next exit and
+  the joiner slept for ever, long after the call that "worked". `execve` must forget that address.
+- **Ask who may, not only whether it exists** (2026-12-19) — `kill` and `tgkill` had no permission check at all:
+  any user could end root's services. One rule now, `core/sigperm.h`, for `kill`, `tkill` and `tgkill`.
+- **A subsystem installed at the tail of an unrelated one goes with it** — `/proc` was installed only when the
+  temperature sensor bound, so the emulator never had one and a failed sensor would have taken it away.
 - **A failed call that sets `sepc` itself must still step** — a refused `execve` re-ran with its error as the path.
 - **A descriptor's every query must agree with the file** — `O_RDWR` unreadable, `fstat` "empty chardev",
   `stat` ino 0, `fsync` EBADF on writers: each alone was enough to stop SQLite.

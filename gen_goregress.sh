@@ -19,7 +19,8 @@ BIN="$ROOT/$(bazel cquery --output=files //tools/goregress/cmd/goregress 2> /dev
 mkdir -p .cache/goregress
 OUT=".cache/goregress/$(date -u +%Y%m%dT%H%M%SZ).json"
 set +e
-"$BIN" -boot -json "$OUT" "$@"
+# RIO_HIL_WRAP: away from home, tools/hil/at_home.py carries the gate there.
+${RIO_HIL_WRAP:-} "$BIN" -boot -json "$OUT" "$@"
 rc=$?
 set -e
 echo "gen_goregress: result in $OUT (exit $rc)"

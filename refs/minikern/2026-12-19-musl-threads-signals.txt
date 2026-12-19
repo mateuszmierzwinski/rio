@@ -1,0 +1,90 @@
+# B2.1, B2.2, B1.4, B4.1 on the board, 2026-12-19: kernel a4032a2f..., static musl programs of //tests/userland, over the VPN.
+== gate, new kernel
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted true)
+gen_goregress: result in .cache/goregress/20261219T071702Z.json (exit 0)
+== tests
+minikern 1.1
+$ ./procself
+exe-readlink ok /tmp/b2/procself
+exe-lstat-is-link ok 
+exe-stat-is-file ok 
+exe-open-is-elf ok 
+fd-of-file ok /tmp/b2/procself
+fd-lstat-is-link ok 
+fd-stat-is-file ok 
+pipe ok 
+fd-pipe-both-ends ok pipe:[5652]
+fd-directory-lists-them ok 
+fd-closed-is-gone ok 
+fd-odd-names-refused ok 
+meminfo-memtotal ok MemTotal:        8388608 kB
+cpuinfo-processor ok processor	: 0
+maps-first-line ok 00010000-0001f000 r-xp 00000000 00:00 0
+procself: all ok
+exit=0
+$ ./futex_test
+wait-relative ok 50
+wait-relative-shared ok 51
+wait-bitset-monotonic ok 50
+wait-bitset-realtime ok 50
+wait-past-deadline ok -110
+wait-bad-nanoseconds ok -22
+wait-negative-time ok -22
+wait-value-changed ok -11
+wait-misaligned ok -22
+wait-unmapped ok -14
+wait-empty-bitset ok -22
+unknown-command ok -38
+wake-nobody ok 0
+cmp-requeue-changed ok -11
+requeue-negative ok -22
+waiters-asleep ok 4
+wake-bitset-two ok 2
+wake-the-rest ok 2
+waiters-asleep ok 4
+requeue-total ok 3
+requeued-on-second ok 2
+left-on-first ok 1
+signal-interrupts-wait ok -4
+churn-tls-tid-join ok 0
+set-tid-address ok 659
+cond-broadcast-rounds ok 500
+cond-timedwait ok 110
+futex: all ok
+exit=0
+$ ./sigperm_test
+drop-root ok 0
+kill-root ok -1
+kill-probe-root ok -1
+tkill-root ok -1
+tgkill-root ok -1
+sigcont-same-session ok 0
+kill-self-probe ok 0
+tkill-self ok 0
+own-signal-arrived ok 10
+tgkill-wrong-process ok -3
+tkill-no-such-thread ok -3
+tkill-bad-signal ok -22
+tgkill-zero-tgid ok -22
+attacker-refused ok 0
+group-drop-root ok 0
+kill-root-group ok -1
+kill-own-group-probe ok 0
+kill-empty-group ok -3
+group-attacker-refused ok 0
+parent-untouched ok 0
+root-kills-user ok 0
+user-died-of-it ok 9
+sigperm: all ok
+exit=0
+$ ./pthread_test
+pthread: counter 400000, per-thread 100000 100000 100000 100000: ok
+exit=0
+$ ./hello_cxx
+hello from C++: 4 exceptions caught on 4 threads
+exit=0
+futex_test: 20 of 20 runs exited 0
+sigperm_test: 20 of 20 runs exited 0
+pthread_test: 20 of 20 runs exited 0
+hello_cxx: 20 of 20 runs exited 0
+== done

@@ -7,6 +7,7 @@
 #include "core/errno.h"
 #include "kernel/mem.h"
 #include "kernel/uspace.h"
+#include "lib/kfmt.h"
 
 /* The running process's table, which **lives in the process**: two
  * processes with one descriptor table would see each other's files, and the
@@ -108,6 +109,36 @@ int fd_copy_table(struct uproc *to, const struct uproc *from) {
     return KERR_OK;
 }
 
+static uint32_t last_serial;
+
+void file_set_path(struct file *f, const char *path) {
+    uint32_t n = 0;
+    while (path[n] != '\0') {
+        n++;
+    }
+    char *copy = f != NULL && f->path == NULL ? kzalloc(n + 1u) : NULL;
+    if (copy == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        copy[i] = path[i];
+    }
+    f->path = copy;
+}
+
+uint32_t file_describe(const struct file *f, char *out, uint32_t room) {
+    const char *kind = f->ops->kind != NULL ? f->ops->kind : "anon_inode:[unknown]";
+    uint32_t end = 0;
+    while (kind[end] != '\0') {
+        end++;
+    }
+    size_t n = f->path != NULL ? kfmt_snprintf(out, room, "%s", f->path)
+               : end > 0 && kind[end - 1u] == ':'
+                   ? kfmt_snprintf(out, room, "%s[%u]", kind, f->serial)
+                   : kfmt_snprintf(out, room, "%s", kind);
+    return n < room ? (uint32_t)n : 0u;
+}
+
 struct file *file_new(const struct file_ops *ops, void *priv, uint32_t flags) {
     struct file *f = kzalloc(sizeof *f);
     if (f == NULL) {
@@ -117,6 +148,7 @@ struct file *file_new(const struct file_ops *ops, void *priv, uint32_t flags) {
     f->priv = priv;
     f->flags = flags;
     f->refs = 1;
+    f->serial = ++last_serial;
     return f;
 }
 
@@ -133,6 +165,9 @@ void file_put(struct file *f) {
     }
     if (f->ops->release != NULL) {
         f->ops->release(f);
+    }
+    if (f->path != NULL) {
+        kfree(f->path);
     }
     kfree(f);
 }

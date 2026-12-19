@@ -126,7 +126,7 @@ bool syscall_tracing_errors(void) {
     return tracing_errors;
 }
 
-static void trace_sleep(const char *what, uint64_t ns) {
+void syscall_trace_sleep(const char *what, uint64_t ns) {
     if (!tracing_sleeps) {
         return;
     }
@@ -233,10 +233,9 @@ struct user_iovec {
 /* The low byte, as Linux keeps it: `exit(-1)` is status 255. A negative
  * status is how a death by signal is recorded (`uspace_exit(-signo)`), and a
  * program's own exit must never read as one. */
-#define EXIT_CODE_MASK 0xffu
 
 static int64_t sys_exit(struct trapframe *tf) {
-    uspace_exit((int64_t)(sysarg(tf, 0) & EXIT_CODE_MASK));
+    uspace_exit((int64_t)(sysarg(tf, 0) & SYSCALL_EXIT_CODE_MASK));
     return 0; /* not reached */
 }
 
@@ -661,8 +660,7 @@ void syscall_one_tid(bool on) {
     one_tid = on;
 }
 
-static int64_t sys_gettid(struct trapframe *tf) {
-    (void)tf;
+int64_t syscall_current_tid(void) {
     /* **A lever that puts the defect back**, because the only way to find
      * out what a wrong answer was costing is to ask for it again. The
      * four-hart race in `ROADMAP.md` §0 was measured at one run in eight on
@@ -671,6 +669,11 @@ static int64_t sys_gettid(struct trapframe *tf) {
      * same kind of switch as `minikern.nopreempt` and `minikern.tlbsafe`:
      * one mechanism off, everything else unchanged. */
     return one_tid ? 1 : (int64_t)sched_current_tid();
+}
+
+static int64_t sys_gettid(struct trapframe *tf) {
+    (void)tf;
+    return syscall_current_tid();
 }
 
 /* Which CPUs this thread may run on.
@@ -1192,11 +1195,15 @@ static int64_t sys_openat(struct trapframe *tf) {
     if (rc != KERR_OK) {
         return rc;
     }
-    return fdobjects_open_path_mode(path,
-                                    (uint32_t)sysarg(tf, 2) &
-                                        (O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC | O_APPEND |
-                                         O_NONBLOCK | O_CLOEXEC),
-                                    (uint32_t)sysarg(tf, 3));
+    rc = fdobjects_open_path_mode(path,
+                                  (uint32_t)sysarg(tf, 2) &
+                                      (O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC | O_APPEND |
+                                       O_NONBLOCK | O_CLOEXEC),
+                                  (uint32_t)sysarg(tf, 3));
+    if (rc >= 0) {
+        file_set_path(fd_get(rc), path);
+    }
+    return rc;
 }
 
 /* `struct stat` as the generic ABI lays it out — which is what riscv64 uses,
@@ -2268,7 +2275,7 @@ static int64_t sys_epoll_pwait(struct trapframe *tf) {
     /* A negative timeout means "for ever", which here is bounded: with
      * nothing able to arrive from outside, sleeping for ever would be a
      * deadlock this kernel caused. */
-    trace_sleep(timeout_ms < 0 ? "epoll_pwait (indefinite)" : "epoll_pwait",
+    syscall_trace_sleep(timeout_ms < 0 ? "epoll_pwait (indefinite)" : "epoll_pwait",
                 timeout_ms < 0 ? 10000000ull : (uint64_t)timeout_ms * 1000000ull);
     deadline = timer_ns() + (timeout_ms < 0 ? 10000000ull : (uint64_t)timeout_ms * 1000000ull);
     /* Waiting on a **key**, so an eventfd write — a runtime interrupting its
@@ -2613,23 +2620,32 @@ static int64_t sleep_until_or_signal(uint64_t deadline, struct user_timespec *re
 /* A sleep's request, in nanoseconds: KERR_FAULT or KERR_INVAL for one a
  * program could not have meant. */
 static int read_request(const struct user_timespec *req, uint64_t *ns) {
-    if (!may_read(req, sizeof *req)) {
+    return syscall_read_timespec((virt_t)(uintptr_t)req, ns);
+}
+
+/* The longest a timespec is taken to mean, in seconds: 136 years. A larger
+ * one (INT64_MAX is a common way to say "for ever") overflowed the
+ * nanoseconds and became a wait of no time at all. */
+#define TIMESPEC_MAX_SECONDS 0xffffffffll
+
+int syscall_read_timespec(virt_t at, uint64_t *ns) {
+    struct user_timespec ts;
+    if (uspace_copy_in(&ts, at, sizeof ts) != KERR_OK) {
         return KERR_FAULT;
     }
-    if (req->sec < 0 || req->nsec < 0 || req->nsec >= 1000000000) {
+    if (ts.sec < 0 || ts.nsec < 0 || ts.nsec >= 1000000000) {
         return KERR_INVAL;
     }
-    *ns = (uint64_t)req->sec * 1000000000ull + (uint64_t)req->nsec;
+    ts.sec = ts.sec > TIMESPEC_MAX_SECONDS ? TIMESPEC_MAX_SECONDS : ts.sec;
+    *ns = (uint64_t)ts.sec * 1000000000ull + (uint64_t)ts.nsec;
     return KERR_OK;
 }
 
 #define TIMER_ABSTIME 1u
 
-/* The monotonic deadline for an absolute time on `clock`. A realtime one
- * moves with the epoch; one already past is now. */
-static uint64_t absolute_deadline(uint64_t clock, uint64_t at) {
+uint64_t syscall_absolute_deadline(bool realtime, uint64_t at) {
     uint64_t now = timer_ns();
-    if (clock == CLOCK_MONOTONIC) {
+    if (!realtime) {
         return at;
     }
     return at > wallclock_ns() ? now + (at - wallclock_ns()) : now;
@@ -2650,7 +2666,7 @@ static int64_t sys_clock_nanosleep(struct trapframe *tf) {
         return KERR_INVAL;
     }
     if (absolute) {
-        return sleep_until_or_signal(absolute_deadline(clock, want), NULL);
+        return sleep_until_or_signal(syscall_absolute_deadline(clock == CLOCK_REALTIME, want), NULL);
     }
     return sleep_until_or_signal(timer_ns() + want,
                                  (struct user_timespec *)(uintptr_t)sysarg(tf, 3));
@@ -2663,7 +2679,7 @@ static int64_t sys_nanosleep(struct trapframe *tf) {
     if (rc != KERR_OK) {
         return rc;
     }
-    trace_sleep("nanosleep", want);
+    syscall_trace_sleep("nanosleep", want);
     /* **A sleep sleeps for as long as it was asked.** This clamped it to one
      * second, with no reason written down, and that is not a cautious
      * approximation — it is the call returning early and reporting success,
@@ -2676,134 +2692,10 @@ static int64_t sys_nanosleep(struct trapframe *tf) {
     return sleep_until_or_signal(deadline, (struct user_timespec *)(uintptr_t)sysarg(tf, 1));
 }
 
-/* `clone`'s flags. Only what distinguishes a thread from a process is
- * checked: this kernel makes threads, and a request for anything else is
- * refused rather than quietly given a thread instead — a caller that asked
- * for a separate address space and got a shared one would corrupt memory
- * long after the call succeeded. */
-#define CLONE_VM 0x00000100u
-#define CLONE_THREAD 0x00010000u
-
-/* A cloned **thread**, which is what `CLONE_THREAD` means: everything
- * shared. `sys_proc.c` decides which kind of clone was asked for and calls
- * this for the thread case. */
-int64_t syscall_clone_thread(struct trapframe *tf) {
-    uint64_t flags = sysarg(tf, 0), stack = sysarg(tf, 1);
-    uint64_t tid = 0;
-    struct trapframe child = *tf;
-    int rc;
-    if ((flags & CLONE_VM) == 0 || (flags & CLONE_THREAD) == 0) {
-        return KERR_NOSYS; /* fork is not implemented; a thread is */
-    }
-    /* **Left as a range check, and that is correct here.** The others in
-     * this file became permission checks because the kernel dereferences
-     * those pointers; it never touches this one. It becomes the child's
-     * stack pointer, used in *user* mode — so a value pointing into the
-     * kernel's identity map faults on the child's first push, because that
-     * mapping has no `PTE_U`. A bad stack is the child's problem and shows
-     * up as its own SIGSEGV, which is what it should be. */
-    if (stack == 0 || stack >= USER_TOP) {
-        return KERR_INVAL;
-    }
-    /* The child resumes **after** the `ecall`, which the dispatcher has not
-     * stepped over yet — so the child's program counter is computed here
-     * rather than inherited. Getting this wrong makes the child re-execute
-     * the clone, which forks threads until the table is full. */
-    child.sepc = tf->sepc + 4u;
-    rc = sched_spawn(&child, stack, &tid);
-    return rc == KERR_OK ? (int64_t)tid : rc;
-}
-
-/* `futex` — the operation a Go runtime blocks its threads on.
- *
- * Only WAIT and WAKE, with or without the private flag, because those are
- * what a runtime uses to implement everything else. The value check is here
- * rather than in the scheduler: the whole correctness of a futex is that
- * the test and the sleep happen with no window between them, and on one
- * hart inside a syscall there is none. */
-#define FUTEX_WAIT 0u
-#define FUTEX_WAKE 1u
-#define FUTEX_PRIVATE_FLAG 128u
-#define FUTEX_CLOCK_REALTIME 256u
-
-static int64_t sys_futex(struct trapframe *tf) {
-    const volatile uint32_t *word = (const volatile uint32_t *)(uintptr_t)sysarg(tf, 0);
-    uint64_t op = sysarg(tf, 1) & ~(uint64_t)(FUTEX_PRIVATE_FLAG | FUTEX_CLOCK_REALTIME);
-    const struct user_timespec *ts = (const struct user_timespec *)(uintptr_t)sysarg(tf, 3);
-    uint64_t deadline = 0;
-    if (!may_write(word, sizeof(uint32_t))) {
-        return KERR_FAULT;
-    }
-    if (op == FUTEX_WAKE) {
-        /* The count is the **third** argument — the same slot that WAIT
-         * uses for the value it expects. That overlap is the whole trap: a
-         * wake read from the wrong slot finds 0 there, wakes nobody, and
-         * reports success, so a runtime's `notewakeup` returns happily
-         * while the thread it meant to start sleeps for ever. It cost a
-         * deadlock to find, and only a trace showing a wake and a wait on
-         * the same address with nothing in between could show it. */
-        return sched_futex_wake_user(sysarg(tf, 0), (uint32_t)sysarg(tf, 2));
-    }
-    if (op != FUTEX_WAIT) {
-        return KERR_NOSYS;
-    }
-    /* The value changed before the sleep, so there is nothing to wait for.
-     * This is not an optimisation: a futex that slept here would miss the
-     * wake that already happened. */
-    if (*word != (uint32_t)sysarg(tf, 2)) {
-        return KERR_AGAIN;
-    }
-    if (ts != NULL && may_read(ts, sizeof *ts)) {
-        uint64_t ns = (uint64_t)ts->sec * 1000000000ull + (uint64_t)ts->nsec;
-        trace_sleep("futex", ns);
-        deadline = timer_ns() + ns;
-    }
-    return sched_futex_wait_user(sysarg(tf, 0), deadline) ? 0 : KERR_AGAIN;
-}
-
-/* One thread ending, as against the whole program. A Go runtime's worker
- * threads end with `exit`; `exit_group` is what `main` returning does, and
- * conflating the two kills the program the first time a worker finishes. */
-static int64_t sys_exit_thread(struct trapframe *tf) {
-    sched_exit_thread((int64_t)(sysarg(tf, 0) & EXIT_CODE_MASK));
-    return 0; /* not reached */
-}
-
 static int64_t sys_sched_yield(struct trapframe *tf) {
     (void)tf;
     sched_yield_now();
     return 0;
-}
-
-/* Signalling a thread. A runtime uses it to preempt a goroutine that is not
- * cooperating, by sending SIGURG to the thread running it. */
-/* Whether a runtime may signal its own threads (`minikern.nopreempt` turns
- * it off). Async preemption is the one signal that arrives at an arbitrary
- * instruction in ordinary code, so when something corrupts user data under
- * load it is the first thing worth subtracting. */
-static bool tgkill_allowed = true;
-
-void syscall_allow_tgkill(bool on) {
-    tgkill_allowed = on;
-}
-
-static int64_t sys_tgkill(struct trapframe *tf) {
-    uint64_t tid = sysarg(tf, 1);
-    uint32_t signo = (uint32_t)sysarg(tf, 2);
-    struct thread_signals *target = sched_signals_of(tid);
-    if (!tgkill_allowed) {
-        return 0; /* accepted and dropped: a missed preemption, not an error */
-    }
-    if (signo == 0) {
-        return target != NULL ? 0 : KERR_SRCH; /* the "does it exist?" probe */
-    }
-    if (target == NULL) {
-        return KERR_SRCH;
-    }
-    /* **The named thread**, not the process. A runtime preempting a
-     * goroutine has chosen which thread to interrupt, and delivering to a
-     * different one preempts the wrong goroutine. */
-    return sched_raise_on_thread(tid, signo) ? 0 : KERR_SRCH;
 }
 
 /* Resource limits. A runtime reads the stack limit during initialisation to
@@ -2986,7 +2878,6 @@ static int64_t sys_rt_sigreturn(struct trapframe *tf) {
 static const struct syscall_entry table[] = {
     {SYS_WRITE, "write", sys_write},
     {SYS_WRITEV, "writev", sys_writev},
-    {SYS_EXIT, "exit", sys_exit_thread},
     {SYS_EXIT_GROUP, "exit_group", sys_exit},
     {SYS_BRK, "brk", sys_brk},
     {SYS_MMAP, "mmap", sys_mmap},
@@ -2999,7 +2890,6 @@ static const struct syscall_entry table[] = {
     {SYS_GETRANDOM, "getrandom", sys_getrandom},
     {SYS_GETPID, "getpid", sys_getpid},
     {SYS_GETTID, "gettid", sys_gettid},
-    {SYS_SET_TID_ADDRESS, "set_tid_address", sys_getpid},
     {SYS_SET_ROBUST_LIST, "set_robust_list", sys_ok},
     {SYS_SIGALTSTACK, "sigaltstack", sys_sigaltstack},
     {SYS_RT_SIGACTION, "rt_sigaction", sys_rt_sigaction},
@@ -3015,8 +2905,6 @@ static const struct syscall_entry table[] = {
     {SYS_SETPRIORITY, "setpriority", sys_setpriority},
     {SYS_GETPRIORITY, "getpriority", sys_getpriority},
     {SYS_SCHED_YIELD, "sched_yield", sys_sched_yield},
-    {SYS_FUTEX, "futex", sys_futex},
-    {SYS_TGKILL, "tgkill", sys_tgkill},
     {SYS_PRLIMIT64, "prlimit64", sys_prlimit64},
     {SYS_EPOLL_CREATE1, "epoll_create1", sys_epoll_create1},
     {SYS_EPOLL_CTL, "epoll_ctl", sys_epoll_ctl},
@@ -3102,6 +2990,11 @@ static const struct syscall_entry *entry_of(uint64_t nr) {
         }
     }
     for (const struct syscall_entry *d = sys_priv_table; d->call != NULL; d++) {
+        if (d->nr == nr) {
+            return d;
+        }
+    }
+    for (const struct syscall_entry *d = sys_thread_table; d->call != NULL; d++) {
         if (d->nr == nr) {
             return d;
         }

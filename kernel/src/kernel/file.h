@@ -71,6 +71,10 @@
 struct file;
 
 struct file_ops {
+    /* What /proc/<pid>/fd calls an object that was not opened by a path:
+     * "pipe:" and "socket:" get the file's serial ("pipe:[12]"), anything
+     * else is used as it is. NULL: "anon_inode:[unknown]". */
+    const char *kind;
     /* Negative returns are errno. A read of 0 means end of file; a
      * would-block is KERR_AGAIN, which is what a non-blocking caller
      * expects and what the netpoller is built around. */
@@ -123,9 +127,22 @@ struct file {
     /* A positional device's offset: `read` and `write` start here and move
      * it, `lseek` sets it. Unused by objects that keep their own. */
     uint64_t pos;
+    /* The resolved path it was opened by (allocated, freed with the file),
+     * or NULL. It is the name at the open: a later rename or unlink does not
+     * change it. */
+    char *path;
+    uint32_t serial; /* tells objects apart in /proc; both ends of a pipe share one */
 };
 
 struct uproc;
+
+/* Remembers the path f was opened by. Without memory for the copy the file
+ * works and /proc names it by its kind. */
+void file_set_path(struct file *f, const char *path);
+
+/* What f is, for /proc/<pid>/fd: its path, or its kind and serial. Writes at
+ * most room bytes and returns how many; 0 when it does not fit whole. */
+uint32_t file_describe(const struct file *f, char *out, uint32_t room);
 
 /* Closes every descriptor of the running process. */
 void fd_reset(void);

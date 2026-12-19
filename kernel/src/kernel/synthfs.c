@@ -14,6 +14,7 @@
 
 #define MODE_FILE 0100444u
 #define MODE_DIR 0040555u
+#define MODE_LINK 0120777u
 #define MODE_CHAR 0020666u
 
 static const char *devices[DEVICES_MAX];
@@ -201,6 +202,10 @@ static int classify(const char *path, void *self, uint32_t *mode) {
     uint32_t uid = 0;
     bool device = false;
     const char *p;
+    if (procfs_is_link(path)) {
+        *mode = MODE_LINK;
+        return KERR_OK;
+    }
     for (uint32_t i = 0; (p = known_at(i, &device)) != NULL; i++) {
         if (same(p, path)) {
             *mode = device ? (MODE_CHAR & ~0777u) | owner_of_device(p)->mode : MODE_FILE;
@@ -209,6 +214,10 @@ static int classify(const char *path, void *self, uint32_t *mode) {
     }
     if (procfs_has(path) && !mirrored_dir(path, mirror)) {
         *mode = MODE_FILE; /* a per-process file, served by its /proc/self one */
+        return KERR_OK;
+    }
+    if (procfs_fd_dir(path, &uid)) {
+        *mode = MODE_DIR;
         return KERR_OK;
     }
     if (same(path, self) || is_fixed_dir(path) || mirrored_dir(path, mirror) ||
@@ -343,6 +352,11 @@ static bool listed_before(const char *dir, uint32_t upto, const char *p, uint32_
     return false;
 }
 
+/* leaf_type is a known path's entry type: a device, a link or a file. */
+static uint8_t leaf_type(const char *p, bool device) {
+    return device ? XFS_DIR3_FT_CHRDEV : procfs_is_link(p) ? XFS_DIR3_FT_SYMLINK : XFS_DIR3_FT_REG;
+}
+
 /* The known paths' next components below dir, each once. "/proc/self" is
  * not listed in /proc/ps's terms: it is a link on Linux, here a directory. */
 static int list_known(const char *dir, xfs_dirent_fn fn, void *ctx) {
@@ -361,7 +375,7 @@ static int list_known(const char *dir, xfs_dirent_fn fn, void *ctx) {
             bool leaf = p[at + len] == '\0';
             struct xfs_dirent d = {.ino = 100u + i, .name = p + at, .name_len = len,
                                    .type = !leaf ? XFS_DIR3_FT_DIR
-                                                 : (device ? XFS_DIR3_FT_CHRDEV : XFS_DIR3_FT_REG)};
+                                                 : leaf_type(p, device)};
             rc = fn(ctx, &d);
         }
     }
@@ -378,6 +392,25 @@ static int list_ps_root(xfs_dirent_fn fn, void *ctx) {
     int rc = fn(ctx, &pid);
     rc = rc != KERR_OK ? rc : fn(ctx, &user);
     return rc != KERR_OK ? rc : fn(ctx, &name);
+}
+
+/* /proc/<pid>/fd: a link per open descriptor. */
+static int list_descriptors(uint32_t pid, xfs_dirent_fn fn, void *ctx) {
+    char target[PROCFS_TARGET_MAX];
+    int rc = KERR_OK;
+    for (uint32_t n = 0; rc == KERR_OK && n < PROCFS_DESCRIPTORS; n++) {
+        if (procfs_descriptor(pid, n, target, sizeof target) != 0) {
+            rc = emit_number(fn, ctx, n, 40000u + n, XFS_DIR3_FT_SYMLINK);
+        }
+    }
+    return rc;
+}
+
+/* A process's own directory: its known files, and fd/. */
+static int list_process(const char *mirror, xfs_dirent_fn fn, void *ctx) {
+    struct xfs_dirent fd = {.ino = 30004u, .name = "fd", .name_len = 2, .type = XFS_DIR3_FT_DIR};
+    int rc = list_known(mirror, fn, ctx);
+    return rc == KERR_OK && same(mirror, "/proc/self") ? fn(ctx, &fd) : rc;
 }
 
 /* The directories that are not made of known paths: /proc/ps and its
@@ -412,14 +445,18 @@ static int list_proc_root(xfs_dirent_fn fn, void *ctx) {
 
 static int list_op(void *self, const char *in, xfs_dirent_fn fn, void *ctx) {
     char dir[PATH_MAX_LEN], mirror[PATH_MAX_LEN];
+    uint32_t pid = 0;
     int rc = full_path(self, in, dir);
     if (rc != KERR_OK || list_special(dir, fn, ctx, &rc)) {
         return rc;
     }
-    if (mirrored_dir(dir, mirror)) {
-        return list_known(mirror, fn, ctx);
+    if (procfs_fd_dir(dir, &pid)) {
+        return list_descriptors(pid, fn, ctx);
     }
-    return same(dir, "/proc") ? list_proc_root(fn, ctx) : list_known(dir, fn, ctx);
+    if (mirrored_dir(dir, mirror)) {
+        return list_process(mirror, fn, ctx);
+    }
+    return same(dir, "/proc") ? list_proc_root(fn, ctx) : list_process(dir, fn, ctx);
 }
 
 static int read_op(void *self, const char *in, uint32_t limit, uint8_t **out, uint32_t *size) {

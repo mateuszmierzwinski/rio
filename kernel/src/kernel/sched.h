@@ -198,6 +198,10 @@ void sched_report_threads(void);
  * appears. */
 struct uproc *sched_current_proc(void);
 
+/* The process thread `tid` belongs to, or NULL when there is no such
+ * thread or it is ending. */
+struct uproc *sched_proc_of(uint64_t tid);
+
 /* Makes a thread in a **given** process, for a child's first thread. The
  * ordinary `sched_spawn` puts the new thread in the creator's process, which
  * is what `clone` with `CLONE_THREAD` means. */
@@ -292,7 +296,7 @@ bool sched_futex_wait(virt_t addr, uint64_t deadline_ns);
  * process woke a thread in the other, and the thread it was meant for slept
  * for ever. A vfork child shares its parent's address space and so its
  * futexes, as on Linux. */
-bool sched_futex_wait_user(virt_t addr, uint64_t deadline_ns);
+bool sched_futex_wait_user(virt_t addr, uint64_t deadline_ns, uint32_t bits);
 
 /* The key a thread waiting for descriptor readiness is blocked on.
  *
@@ -344,8 +348,24 @@ void sched_sleep_report(uint64_t *count, uint64_t *average_late_us, uint64_t *wo
 uint32_t sched_futex_wake(virt_t addr, uint32_t count);
 
 /* Wakes up to `count` threads waiting on the user futex `addr` in the
- * caller's own address space. */
-uint32_t sched_futex_wake_user(virt_t addr, uint32_t count);
+ * caller's own address space, of those whose wait has a bit in `bits`
+ * (all ones for a plain wake). */
+uint32_t sched_futex_wake_user(virt_t addr, uint32_t count, uint32_t bits);
+
+/* Moves up to `count` waiters from the user futex `from` to `to` without
+ * waking them (FUTEX_REQUEUE): a condition variable's broadcast hands its
+ * waiters to the mutex one at a time instead of waking them all to fight
+ * for it. Returns how many moved. */
+uint32_t sched_futex_move_user(virt_t from, virt_t to, uint32_t count);
+
+/* Where thread `tid`'s exit writes a 0 and wakes a waiter; 0 for nowhere.
+ * `clone(CLONE_CHILD_CLEARTID)` and `set_tid_address` set it. */
+void sched_set_clear_tid(uint64_t tid, virt_t addr);
+
+/* The running thread's such address, which is then forgotten: its exit
+ * uses it once, and an `execve` drops it, because it names memory of the
+ * program that is gone. */
+virt_t sched_take_clear_tid(void);
 
 /* Ends the calling thread. Does not return. When it was the last one, the
  * process is over and this leaves through `uspace_exit`. */

@@ -215,3 +215,18 @@ Here they are declared where they are used.
 - **Copying out of `bazel-bin` right after `bazel coverage`** gives you an instrumented binary.
 - **A Go program as PID 1 in a bare root** has no zoneinfo (import `time/tzdata`) and no CA bundle.
 - **Perl `-pi` with non-ASCII replacements double-encodes the file.** Use the editor tool.
+
+## Reaching the board from elsewhere (since 2026-12-19)
+
+Away from the home network, the workstation (192.168.86.119) is `10.9.0.20` on the VPN, and the board, its bridge and
+the image server are reached through it. `tools/hil/at_home.py <command>` runs a board tool in a private network
+namespace where the home addresses exist and are tunnelled there, so no tool needs a second configuration:
+
+```
+tools/hil/at_home.py tools/linux/boot_board.sh linux
+RIO_HIL_WRAP=tools/hil/at_home.py ./gen_goregress.sh
+```
+
+- **Never run a board tool unwrapped from another network.** `192.168.86.x` is then whatever that network makes of it.
+- Build first: inside the wrapper there is no internet and no Bazel server.
+- `kernel/test/on_workstation.sh` runs the QEMU tests there (the laptop has no QEMU).

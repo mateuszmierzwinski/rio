@@ -102,6 +102,18 @@ static uint32_t exe_link(char *out, uint32_t room) {
     return t.at;
 }
 
+/* `/proc/<pid>/fd/<n>`: what descriptor n is. Shown to whoever may see the
+ * process's memory layout, which is Linux's rule for both. */
+_Static_assert(PROCFS_DESCRIPTORS == FD_MAX, "/proc/<pid>/fd must reach every descriptor");
+
+static uint32_t fd_target(uint32_t pid, uint32_t n, char *out, uint32_t room) {
+    const struct uproc *p = pid == 0 ? uspace_current() : uspace_by_pid(pid);
+    if (p == NULL || n >= FD_MAX || p->fds[n] == NULL || !layout_visible(p)) {
+        return 0;
+    }
+    return file_describe(p->fds[n], out, room);
+}
+
 /* `/proc/self/status`: the name and the identity lines. */
 static uint32_t status_file(char *out, uint32_t room) {
     struct text t = {out, room, 0};
@@ -551,6 +563,7 @@ void procfiles_install(void) {
     (void)procfs_add("/proc/stat", stat_file);
     (void)procfs_add("/proc/self/maps", maps_file);
     (void)procfs_add_link("/proc/self/exe", exe_link);
+    procfs_set_descriptors(fd_target);
     (void)procfs_add("/proc/self/status", status_file);
     (void)procfs_add("/proc/uptime", uptime_file);
     (void)procfs_add("/proc/loadavg", loadavg_file);

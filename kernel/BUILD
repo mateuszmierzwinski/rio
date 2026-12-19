@@ -60,6 +60,44 @@ cc_test(
 )
 
 # Named kernel objects (plan K1, docs/kernel/objects.md): pure, host-tested.
+# Who may signal whom: kill, tkill and tgkill's one rule. Pure, host-tested.
+cc_library(
+    name = "sigperm",
+    srcs = ["src/core/sigperm.c"],
+    hdrs = ["src/core/sigperm.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "sigperm_test",
+    size = "small",
+    srcs = ["test/sigperm_test.c"],
+    deps = [
+        ":ktest",
+        ":sigperm",
+    ],
+)
+
+# What a futex operation word asks for (plan B2.2): pure, host-tested.
+cc_library(
+    name = "futexop",
+    srcs = ["src/core/futexop.c"],
+    hdrs = ["src/core/futexop.h"],
+    strip_include_prefix = "src",
+    deps = [":core_boot"],
+)
+
+cc_test(
+    name = "futexop_test",
+    size = "small",
+    srcs = ["test/futexop_test.c"],
+    deps = [
+        ":core_boot",
+        ":futexop",
+        ":ktest",
+    ],
+)
+
 # Timers, deferred and delayed work, and condition waits (plan C0.4): pure,
 # host-tested over fake clock and sleep ports.
 cc_library(
@@ -1614,6 +1652,7 @@ cc_library(
         "src/kernel/sys_priv.c",
         "src/kernel/sys_proc.c",
         "src/kernel/sys_socket.c",
+        "src/kernel/sys_thread.c",
         "src/kernel/seccomp.c",
         "src/kernel/sock_netlink.c",
         "src/kernel/sock_unix.c",
@@ -1649,6 +1688,8 @@ cc_library(
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
         ":ptyname",
+        ":futexop",
+        ":sigperm",
         ":netlink_change",
         ":fbinfo",
         ":pathres",

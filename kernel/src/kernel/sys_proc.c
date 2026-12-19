@@ -27,6 +27,7 @@
 #include "arch/riscv/sbi.h"
 #include "arch/riscv/timer.h"
 #include "core/errno.h"
+#include "core/sigperm.h"
 #include "core/shebang.h"
 #include "kernel/file.h"
 #include "core/access.h"
@@ -335,6 +336,7 @@ static int64_t do_execve(struct trapframe *tf, struct exec_args *args) {
         }
         return rc;
     }
+    (void)sched_take_clear_tid(); /* it named the old program's memory */
     /* `execve` does not return: the thread restarts at the new program's
      * entry point with a new stack, which `uspace_exec` has written into the
      * frame. */
@@ -710,35 +712,62 @@ static int64_t sys_setsid(struct trapframe *tf) {
  * pending set, so "the process" means the thread that will notice first,
  * which is right for the signals a shell sends and would not be for a
  * multi-threaded program catching them. Stated rather than hidden. */
+static uint32_t group_reached; /* members the last group signal was allowed to reach */
+
 static void deliver_in_group(struct uproc *p, uint32_t signo) {
-    uspace_deliver_signal(p, signo);
+    if (!syscall_may_signal(p, signo)) {
+        return;
+    }
+    group_reached++;
+    if (signo != 0) {
+        uspace_deliver_signal(p, signo);
+    }
+}
+
+bool syscall_may_signal(const struct uproc *target, uint32_t signo) {
+    const struct uproc *me = uspace_current();
+    if (me == NULL || me == target) {
+        return true;
+    }
+    const struct sig_sender from = {me->uid, me->euid, me->sid, uspace_capable(CAP_KILL)};
+    const struct sig_target to = {target->uid, target->suid, target->sid};
+    return sig_permitted(&from, &to, signo == SIGCONT);
+}
+
+/* kill_one signals one process: KERR_SRCH when there is none, KERR_PERM when
+ * it is not the caller's to signal (asked with signal 0 too, as Linux does). */
+static int64_t kill_one(uint32_t pid, uint32_t signo) {
+    struct uproc *target = uspace_by_pid(pid);
+    if (target == NULL || target->zombie) {
+        return KERR_SRCH;
+    }
+    if (!syscall_may_signal(target, signo)) {
+        return KERR_PERM;
+    }
+    if (signo != 0) {
+        uspace_deliver_signal(target, signo);
+    }
+    return 0;
 }
 
 static int64_t sys_kill(struct trapframe *tf) {
-    int64_t pid = (int64_t)sysarg(tf, 0);
+    int64_t pid = (int32_t)sysarg(tf, 0);
     uint32_t signo = (uint32_t)sysarg(tf, 1);
     struct uproc *me = uspace_current();
     if (signo >= SIG_COUNT) {
         return KERR_INVAL;
     }
     if (pid > 0) {
-        struct uproc *target = uspace_by_pid((uint32_t)pid);
-        if (target == NULL || target->zombie) {
-            return KERR_SRCH;
-        }
-        if (signo != 0) {
-            uspace_deliver_signal(target, signo);
-        }
-        return 0;
+        return kill_one((uint32_t)pid, signo);
     }
-    {
-        uint32_t pgid = pid == 0 ? (me == NULL ? 0u : me->pgid) : (uint32_t)(-pid);
-        uint32_t n = signo == 0 ? uspace_for_each_in_group(pgid, NULL, 0)
-                                : uspace_for_each_in_group(pgid, deliver_in_group, signo);
-        /* A group with no members is `ESRCH`, the same as a pid with no
-         * process: "nobody got it" is the fact the caller needs either way. */
-        return n == 0 ? KERR_SRCH : 0;
+    uint32_t pgid = pid == 0 ? (me == NULL ? 0u : me->pgid) : (uint32_t)(-pid);
+    group_reached = 0;
+    /* A group with no members is `ESRCH`, the same as a pid with no process;
+     * one whose members are all somebody else's is `EPERM`. */
+    if (uspace_for_each_in_group(pgid, deliver_in_group, signo) == 0) {
+        return KERR_SRCH;
     }
+    return group_reached == 0 ? KERR_PERM : 0;
 }
 
 /* `wait4`: collect a finished child's status.

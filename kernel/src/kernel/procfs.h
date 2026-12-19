@@ -42,6 +42,22 @@ int procfs_add(const char *path, procfs_fn fn);
  * readlink answers KERR_ACCES, as Linux does. */
 int procfs_add_link(const char *path, procfs_fn fn);
 
+/* `/proc/<pid>/fd/<n>`: the links whose names are numbers. fn writes what
+ * descriptor n of process pid (0: the caller) is and returns its length, 0
+ * when there is no such descriptor or the caller may not see it. */
+#define PROCFS_DESCRIPTORS 256u /* how many a directory asks about: FD_MAX (procfiles.c checks) */
+typedef uint32_t (*procfs_descriptor_fn)(uint32_t pid, uint32_t n, char *out, uint32_t room);
+void procfs_set_descriptors(procfs_descriptor_fn fn);
+
+/* Whether path is such a directory, and whose. */
+bool procfs_fd_dir(const char *path, uint32_t *pid);
+
+/* Descriptor n of pid as a link's target, through fn; 0 for none. */
+uint32_t procfs_descriptor(uint32_t pid, uint32_t n, char *out, uint32_t room);
+
+/* The longest link target: a path as `open` takes one. */
+#define PROCFS_TARGET_MAX 256u
+
 /* Whether `path` (after the /proc/<pid> translation) is a registered link. */
 bool procfs_is_link(const char *path);
 

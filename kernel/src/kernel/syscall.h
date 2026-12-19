@@ -21,6 +21,7 @@
 #include <stdint.h>
 
 #include "arch/riscv/trap.h"
+#include "core/types.h"
 
 /* The generic numbers this kernel knows about. Named here so the table and
  * the handlers cannot drift apart. */
@@ -155,6 +156,34 @@ extern const struct syscall_entry sys_proc_table[];
 /* `capget`, `capset`, `prctl` and `seccomp` — the calls whose purpose is to
  * reduce what a process may do (`kernel/sys_priv.c`). */
 extern const struct syscall_entry sys_priv_table[];
+
+/* A thread's own calls: `futex`, `set_tid_address`, `exit`
+ * (`kernel/sys_thread.c`). */
+extern const struct syscall_entry sys_thread_table[];
+
+/* Whether the running process may send signo to target (core/sigperm.h):
+ * the one question `kill`, `tkill` and `tgkill` ask. */
+struct uproc;
+bool syscall_may_signal(const struct uproc *target, uint32_t signo);
+
+/* What an exit status keeps of its argument. */
+#define SYSCALL_EXIT_CODE_MASK 0xffu
+
+/* The calling thread's id, as `gettid` reports it (`minikern.onetid`
+ * included). */
+int64_t syscall_current_tid(void);
+
+/* A `struct timespec` at a user address as nanoseconds: KERR_FAULT, or
+ * KERR_INVAL for a negative time or a nanosecond part that is not one. */
+int syscall_read_timespec(virt_t at, uint64_t *ns);
+
+/* The monotonic deadline for an absolute time, on the wall clock when
+ * realtime. A wall-clock time moves with the epoch; one already past is
+ * now. */
+uint64_t syscall_absolute_deadline(bool realtime, uint64_t at);
+
+/* Says how long a call is about to sleep, under the sleep trace. */
+void syscall_trace_sleep(const char *what, uint64_t ns);
 
 /* A cloned thread, which the process domain's `clone` calls for the
  * `CLONE_THREAD` case. */

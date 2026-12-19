@@ -2340,63 +2340,6 @@ static uint32_t thermal_file(char *out, uint32_t room) {
     return at;
 }
 
-/* `/proc/meminfo`, in the two fields anything reading it actually wants.
- *
- * **The units are the file's, not the kernel's.** `MemTotal: N kB` is the
- * format every reader of this file has been written against, and its `kB` is
- * 1024 bytes however it is spelled; reporting pages here, or bytes with a
- * `kB` suffix, is the kind of mistake that reads as a working file with a
- * thousand-fold wrong number in it.
- *
- * `MemAvailable` is the free-page count rather than an estimate of what
- * could be reclaimed: this kernel reclaims nothing, so the two are the same
- * number and the honest one is the one it can measure. */
-static uint32_t meminfo_file(char *out, uint32_t room) {
-    uint64_t total_kb = (uint64_t)mem_total_pages() * (PAGE_SIZE / 1024ull);
-    uint64_t free_kb = (uint64_t)mem_free_pages_count() * (PAGE_SIZE / 1024ull);
-    uint32_t at = 0;
-    at += (uint32_t)kfmt_snprintf(out + at, room - at, "MemTotal:       %llu kB\n",
-                                  (unsigned long long)total_kb);
-    at += (uint32_t)kfmt_snprintf(out + at, room - at, "MemFree:        %llu kB\n",
-                                  (unsigned long long)free_kb);
-    at += (uint32_t)kfmt_snprintf(out + at, room - at, "MemAvailable:   %llu kB\n",
-                                  (unsigned long long)free_kb);
-    return at;
-}
-
-/* `/proc/stat`'s `cpu` line, from the one quantity this kernel measures.
- *
- * **Four columns, and two of them are honestly zero.** The format is
- * `cpu user nice system idle`, and this kernel has no user/kernel time
- * split: every nanosecond a hart is not idle is spent on behalf of a
- * program, in a kernel that programs enter by trapping. So the busy time
- * goes in `system`, where it is true, rather than being divided between
- * `user` and `system` by a guess — a reader computing utilisation adds the
- * three busy columns and gets the right answer either way, and a reader
- * showing them separately is told something measured rather than invented.
- *
- * The unit is the file's: USER_HZ ticks of 10 ms, which is what every reader
- * of this file assumes regardless of the kernel's own tick.
- *
- * **What is deliberately not here**: `ctxt`, `processes`, the per-hart `cpuN`
- * lines, and the rest of the file. The thermal reading is what this is for
- * at the moment, and a `cpu` line computed from a quantity the scheduler
- * actually measures is worth more than a fuller file with guessed columns in
- * it. The roadmap carries the remainder. */
-static uint32_t stat_file(char *out, uint32_t room) {
-    uint64_t harts = smp_hart_count() == 0 ? 1u : smp_hart_count();
-    uint64_t idle_ticks = sched_idle_ns() / 10000000ull;
-    uint64_t wall_ticks = (timer_ns() / 10000000ull) * harts;
-    uint64_t busy_ticks = wall_ticks > idle_ticks ? wall_ticks - idle_ticks : 0;
-    uint32_t at = 0;
-    at += (uint32_t)kfmt_snprintf(out + at, room - at, "cpu  0 0 %llu %llu\n",
-                                  (unsigned long long)busy_ticks,
-                                  (unsigned long long)idle_ticks);
-    at += (uint32_t)kfmt_snprintf(out + at, room - at, "harts %llu\n",
-                                  (unsigned long long)harts);
-    return at;
-}
-
 /* The framebuffer's mode: `minikern.vfb=<width>x<height>`, or the HDMI
  * mode when only `minikern.hdmi=` is given. KERR_NOENT when neither asks
  * for one; a malformed value is said and refused — it would otherwise size
@@ -2754,6 +2697,18 @@ static void start_the_governor(const struct fdt *fdt) {
     }
 }
 
+/* `/proc`, `/sys` and `/dev`, on every machine. It was the tail of the
+ * temperature sensor's bring-up, so a board whose sensor did not bind (and
+ * the emulator, which has none) ran its programs with no /proc at all. */
+static void bring_up_proc(void) {
+    (void)procfs_add("/proc/klock", klock_file);
+    procfiles_install();
+    /* `minikern.cpuwhy`: where the processors' time goes, every 10 s. */
+    if (cmdline_has(boot_cmdline, "minikern.cpuwhy")) {
+        cpuwhy_install(cpufreq_jh7110_current_khz);
+    }
+}
+
 static void bring_up_thermal(uint64_t dtb) {
     struct fdt fdt;
     if (fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) != KERR_OK) {
@@ -2768,14 +2723,6 @@ static void bring_up_thermal(uint64_t dtb) {
      * has cost this tree two bugs. */
     (void)procfs_add("/proc/thermal", thermal_file);
     (void)procfs_add("/proc/net/dwmac", dwmac_file);
-    (void)procfs_add("/proc/klock", klock_file);
-    (void)procfs_add("/proc/meminfo", meminfo_file);
-    (void)procfs_add("/proc/stat", stat_file);
-    procfiles_install();
-    /* `minikern.cpuwhy`: where the processors' time goes, every 10 s. */
-    if (cmdline_has(boot_cmdline, "minikern.cpuwhy")) {
-        cpuwhy_install(cpufreq_jh7110_current_khz);
-    }
     /* **Sampling starts with the sensor**, not with the terminal it was
      * first attached to: the range is only the boot's range if it begins
      * where the readings begin. */
@@ -5743,6 +5690,7 @@ static void kmain_after_devices(uint64_t hart, uint64_t dtb) {
             kprintf("time: **no epoch given**; timestamps are seconds since boot\n");
         }
     }
+    bring_up_proc();
     bring_up_thermal(dtb);
     bring_up_display(dtb);
     if (cmdline_has(boot_cmdline, "minikern.probe")) {

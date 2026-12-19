@@ -95,6 +95,10 @@ struct thread {
     uint32_t last_hart;
     virt_t futex_addr;
     uint64_t futex_space;   /* whose address `futex_addr` is: 0 for a kernel key */
+    uint32_t futex_bits;    /* which FUTEX_WAKE_BITSETs reach this wait */
+    /* Where this thread's exit writes a 0 and wakes one futex waiter
+     * (CLONE_CHILD_CLEARTID, set_tid_address); 0 for nowhere. */
+    virt_t clear_tid;
     const void *wait_chan;  /* a kernel object being waited on; see sched.h */
     uint64_t futex_deadline;
     bool woken;
@@ -1936,23 +1940,61 @@ static uint64_t space_of(const struct thread *t) {
     return t != NULL && t->proc != NULL ? (uint64_t)t->proc->pt.root_phys : 0u;
 }
 
-static bool futex_wait_in(uint64_t space, virt_t addr, uint64_t deadline_ns);
-static uint32_t futex_wake_in(uint64_t space, virt_t addr, uint32_t count);
+#define FUTEX_ANY_BITS 0xffffffffu
 
-bool sched_futex_wait(virt_t addr, uint64_t deadline_ns) {
-    return futex_wait_in(0, addr, deadline_ns);
+/* Whether t is asleep on the futex at addr of that address space. */
+static bool waits_on_futex(const struct thread *t, uint64_t space, virt_t addr) {
+    return t->state == THREAD_BLOCKED && t->wait_chan == NULL && t->futex_addr == addr &&
+           t->futex_space == space;
 }
 
-bool sched_futex_wait_user(virt_t addr, uint64_t deadline_ns) {
-    return futex_wait_in(space_of(running_thread()), addr, deadline_ns);
+static bool futex_wait_in(uint64_t space, virt_t addr, uint64_t deadline_ns, uint32_t bits);
+static uint32_t futex_wake_in(uint64_t space, virt_t addr, uint32_t count, uint32_t bits);
+
+bool sched_futex_wait(virt_t addr, uint64_t deadline_ns) {
+    return futex_wait_in(0, addr, deadline_ns, FUTEX_ANY_BITS);
+}
+
+bool sched_futex_wait_user(virt_t addr, uint64_t deadline_ns, uint32_t bits) {
+    return futex_wait_in(space_of(running_thread()), addr, deadline_ns, bits);
 }
 
 uint32_t sched_futex_wake(virt_t addr, uint32_t count) {
-    return futex_wake_in(0, addr, count);
+    return futex_wake_in(0, addr, count, FUTEX_ANY_BITS);
 }
 
-uint32_t sched_futex_wake_user(virt_t addr, uint32_t count) {
-    return futex_wake_in(space_of(running_thread()), addr, count);
+uint32_t sched_futex_wake_user(virt_t addr, uint32_t count, uint32_t bits) {
+    return futex_wake_in(space_of(running_thread()), addr, count, bits);
+}
+
+uint32_t sched_futex_move_user(virt_t from, virt_t to, uint32_t count) {
+    uint64_t space = space_of(running_thread());
+    uint32_t moved = 0;
+    for (uint32_t i = 0; i < SCHED_MAX_THREADS && moved < count; i++) {
+        if (waits_on_futex(&threads[i], space, from)) {
+            threads[i].futex_addr = to;
+            moved++;
+        }
+    }
+    return moved;
+}
+
+void sched_set_clear_tid(uint64_t tid, virt_t addr) {
+    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
+        if (threads[i].state != THREAD_FREE && threads[i].tid == tid) {
+            threads[i].clear_tid = addr;
+            return;
+        }
+    }
+}
+
+virt_t sched_take_clear_tid(void) {
+    struct thread *t = running_thread();
+    virt_t addr = t != NULL ? t->clear_tid : 0;
+    if (t != NULL) {
+        t->clear_tid = 0;
+    }
+    return addr;
 }
 
 /* **A thread another thread's exit has ended does not block: it leaves.**
@@ -2009,13 +2051,14 @@ void sched_leave_if_ended(void) {
     }
 }
 
-static bool futex_wait_in(uint64_t space, virt_t addr, uint64_t deadline_ns) {
+static bool futex_wait_in(uint64_t space, virt_t addr, uint64_t deadline_ns, uint32_t bits) {
     struct thread *t = running_thread();
     if (t == NULL || leave_if_told_to_end(t)) {
         return false;
     }
     t->futex_addr = addr;
     t->futex_space = space;
+    t->futex_bits = bits;
     t->wait_chan = NULL;
     t->futex_deadline = deadline_ns;
     note_deadline(t, deadline_ns);
@@ -2092,7 +2135,7 @@ void sched_sleep_report(uint64_t *count, uint64_t *average_late_us, uint64_t *wo
     *worst_late_us = worst_late / 1000u;
 }
 
-static uint32_t futex_wake_in(uint64_t space, virt_t addr, uint32_t count) {
+static uint32_t futex_wake_in(uint64_t space, virt_t addr, uint32_t count, uint32_t bits) {
     uint32_t woke = 0;
     bool poked = false;
     /* Logged even when it matches nothing. A wake with no waiter is the
@@ -2104,8 +2147,7 @@ static uint32_t futex_wake_in(uint64_t space, virt_t addr, uint32_t count) {
         return 0; /* no futex lives at address 0; a sleeper's slot does */
     }
     for (uint32_t i = 0; i < SCHED_MAX_THREADS && woke < count; i++) {
-        if (threads[i].state == THREAD_BLOCKED && threads[i].wait_chan == NULL &&
-            threads[i].futex_addr == addr && threads[i].futex_space == space) {
+        if (waits_on_futex(&threads[i], space, addr) && (threads[i].futex_bits & bits) != 0) {
             place_on_runqueue(i);
             threads[i].woken = true;
             threads[i].futex_addr = 0;
@@ -2210,6 +2252,16 @@ struct uproc *sched_current_proc(void) {
 struct thread_signals *sched_current_signals(void) {
     struct thread *t = running_thread();
     return t == NULL ? NULL : &t->signals;
+}
+
+struct uproc *sched_proc_of(uint64_t tid) {
+    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
+        if (threads[i].state != THREAD_FREE && threads[i].state != THREAD_DYING &&
+            threads[i].tid == tid) {
+            return threads[i].proc;
+        }
+    }
+    return NULL;
 }
 
 struct thread_signals *sched_signals_of(uint64_t tid) {

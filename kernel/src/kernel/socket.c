@@ -31,6 +31,7 @@ static void sock_release(struct file *f) {
 }
 
 static const struct file_ops socket_ops = {
+    .kind = "socket:",
     .read = sock_read, .write = sock_write, .poll = sock_poll, .release = sock_release,
 };
 

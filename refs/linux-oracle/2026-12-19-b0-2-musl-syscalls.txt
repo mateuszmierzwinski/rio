@@ -1,0 +1,24 @@
+# B0.2, 2026-12-19: the Linux system calls of the musl test programs (name:count), the same binaries minikern runs
+# (GCC 15.1, musl 1.2.6, riscv64). Traced with qemu-riscv64 10.1.5 -strace on the workstation, which passes each call to
+# Linux: the board was out of reach, and the set is the program's and libc's choice, not the kernel's. The dynamic
+# programs used our own ld-musl, libstdc++ and libgcc_s (not Alpine's). Counts of futex/sched_yield vary by run.
+hello_c exit=0 hello from musl C (pid 4067757)
+hello_c_dynamic exit=0 hello from musl C (pid 4067761)
+pthread_test exit=0 pthread: counter 400000, per-thread 100000 100000 100000 100000: ok
+hello_cxx exit=0 hello from C++: 4 exceptions caught on 4 threads
+futex_test exit=0 futex: all ok
+cxx_test exit=0 cxx_test: PASS
+## cxx_test
+brk:2 clone:15 close:3 exit:11 exit_group:1 fcntl:3 fstat:3 futex:41097 ioctl:1 membarrier:2 mmap:29 mprotect:21 munmap:20 openat:4 read:3 riscv_hwprobe:1 rt_sigaction:2 rt_sigprocmask:65 set_tid_address:1 writev:2 
+## futex_test
+clock_gettime:13 clone:1011 exit:934 exit_group:1 futex:7883 gettid:1000 mmap:989 mprotect:961 munmap:1013 nanosleep:445 rt_sigaction:1 rt_sigprocmask:3583 sched_yield:5504 set_tid_address:2 tkill:1 writev:28 
+## hello_c_dynamic
+brk:2 exit_group:1 getpid:1 ioctl:1 mmap:1 mprotect:2 set_tid_address:1 writev:1 
+## hello_c
+exit_group:1 getpid:1 ioctl:1 set_tid_address:1 writev:1 
+## hello_cxx
+brk:2 clone:4 exit:4 exit_group:1 futex:16 ioctl:1 mmap:9 mprotect:4 munmap:5 rt_sigprocmask:16 set_tid_address:1 writev:1 
+## pthread_test
+clone:4 exit:3 exit_group:1 futex:101633 ioctl:1 mmap:4 mprotect:4 munmap:4 rt_sigprocmask:15 set_tid_address:1 writev:1 
+## union
+brk clock_gettime clone close exit exit_group fcntl fstat futex getpid gettid ioctl membarrier mmap mprotect munmap nanosleep openat read riscv_hwprobe rt_sigaction rt_sigprocmask sched_yield set_tid_address tkill writev 

@@ -170,9 +170,66 @@ static int find(const char *path) {
     return -1;
 }
 
+static procfs_descriptor_fn descriptors;
+
+void procfs_set_descriptors(procfs_descriptor_fn fn) {
+    descriptors = fn;
+}
+
+uint32_t procfs_descriptor(uint32_t pid, uint32_t n, char *out, uint32_t room) {
+    return descriptors != NULL ? descriptors(pid, n, out, room) : 0;
+}
+
+/* fd_rest is what follows "/proc/self/fd" in path, after the /proc/<pid>
+ * translation: "" for the directory, "/<n>" for a link in it, or false. */
+static bool fd_rest(const char *path, char *rest, uint32_t *pid) {
+    char self[PROCFS_PATH_MAX];
+    const char *tail = after(path, "/proc/self/fd");
+    *pid = 0;
+    if (tail == NULL && procfs_translate(path, self, pid)) {
+        tail = after(self, "/proc/self/fd");
+    }
+    for (uint32_t i = 0; tail != NULL && i < 8u; i++) {
+        rest[i] = tail[i];
+        if (tail[i] == '\0') {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool procfs_fd_dir(const char *path, uint32_t *pid) {
+    char rest[8];
+    return descriptors != NULL && fd_rest(path, rest, pid) && rest[0] == '\0';
+}
+
+/* fd_link writes what the link /proc/<pid>/fd/<n> points at; 0 when path is
+ * not one. The number is canonical: no sign, no leading zero. */
+static uint32_t fd_link(const char *path, char *out, uint32_t room) {
+    char rest[8];
+    uint32_t pid = 0, n = 0, i = 1u;
+    if (!fd_rest(path, rest, &pid) || rest[0] != '/' || rest[1] == '\0' ||
+        (rest[1] == '0' && rest[2] != '\0')) {
+        return 0;
+    }
+    for (; rest[i] >= '0' && rest[i] <= '9'; i++) {
+        n = n * 10u + (uint32_t)(rest[i] - '0');
+    }
+    return rest[i] == '\0' ? procfs_descriptor(pid, n, out, room) : 0;
+}
+
+/* is_fd_link: whether path is a link to an open descriptor. */
+static bool is_fd_link(const char *path) {
+    char target[PROCFS_TARGET_MAX];
+    return fd_link(path, target, sizeof target) != 0;
+}
+
 bool procfs_has(const char *path) {
     char self[PROCFS_PATH_MAX];
     uint32_t pid = 0;
+    if (is_fd_link(path)) {
+        return true;
+    }
     return find(path) >= 0 || (procfs_translate(path, self, &pid) && find(self) >= 0);
 }
 
@@ -180,6 +237,9 @@ int procfs_generate(const char *path, char *out, uint32_t room, uint32_t *wrote)
     char self[PROCFS_PATH_MAX];
     uint32_t pid = 0;
     int i = find(path);
+    if (i < 0 && (*wrote = fd_link(path, out, room)) != 0) {
+        return KERR_OK;
+    }
     if (i < 0 && procfs_translate(path, self, &pid)) {
         i = find(self);
     }
@@ -230,11 +290,11 @@ static int find_any(const char *path, uint32_t *pid) {
 bool procfs_is_link(const char *path) {
     uint32_t pid;
     int i = find_any(path, &pid);
-    return i >= 0 && files[i].link;
+    return i >= 0 ? files[i].link : is_fd_link(path);
 }
 
 int procfs_readlink(const char *path, char *buf, uint32_t max, uint32_t *got) {
-    char text[PROCFS_PATH_MAX];
+    char text[PROCFS_TARGET_MAX];
     uint32_t wrote = 0;
     if (!procfs_is_link(path)) {
         return KERR_NOENT;

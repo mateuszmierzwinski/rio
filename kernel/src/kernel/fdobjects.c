@@ -121,6 +121,7 @@ static int32_t console_file_write(struct file *f, const void *buf, uint32_t n) {
 }
 
 static const struct file_ops console_ops = {
+    .kind = "/dev/console",
     .read = console_file_read,
     .write = console_file_write,
     .poll = console_file_poll,
@@ -187,6 +188,7 @@ static void eventfd_release(struct file *f) {
 }
 
 static const struct file_ops eventfd_ops = {
+    .kind = "anon_inode:[eventfd]",
     .read = eventfd_read,
     .write = eventfd_write,
     .poll = eventfd_poll,
@@ -1636,12 +1638,14 @@ static void pipe_release_write(struct file *f) {
 }
 
 static const struct file_ops pipe_read_ops = {
+    .kind = "pipe:",
     .read = pipe_read,
     .poll = pipe_read_poll,
     .release = pipe_release_read,
 };
 
 static const struct file_ops pipe_write_ops = {
+    .kind = "pipe:",
     .write = pipe_write,
     .poll = pipe_write_poll,
     .release = pipe_release_write,
@@ -1678,6 +1682,7 @@ int fdobjects_open_pipe(int32_t out[2], uint32_t flags) {
     }
     pp->reader = r;
     pp->writer = w;
+    w->serial = r->serial; /* one pipe, seen from both ends */
     return install_both_ends(out, r, w);
 }
 
@@ -1731,6 +1736,7 @@ static uint32_t epoll_poll(struct file *f) {
 }
 
 static const struct file_ops epoll_ops = {
+    .kind = "anon_inode:[eventpoll]",
     .poll = epoll_poll,
     .release = epoll_release,
 };
