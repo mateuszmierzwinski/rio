@@ -78,6 +78,9 @@ ask "thread 1" "user x0=0x0 x1="
 ask "thread 99999" "error=no-such-thread" 1
 ask procs 'proc pid=1 ppid=0 name="init"'
 ask irqs 'name="uart0_irq"'
+ask irqs 'name="testirq"'
+ask threads 'pid=0 name="testirq" state=blocked'
+ask "bt 1099511627776" "at=kernel_thread_start+"
 ask timers "clock now_us="
 ask "dmesg 3" "aslr"
 ask "mem 0x80200000 32" "mem at=0x80200010 w0=0x"

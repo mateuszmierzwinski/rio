@@ -43,6 +43,7 @@
 #include "kernel/kdl.h"
 #include "kernel/kdl_cmds.h"
 #include "kernel/testdev.h"
+#include "kernel/testirq.h"
 #include "kernel/irqwait.h"
 #include "kernel/file.h"
 #include "core/display_mode.h"
@@ -4926,9 +4927,6 @@ static bool run_init_from_disk(const char *path) {
     int64_t status;
     int rc;
     knet_start_alone(); /* unless a card brought the stack up */
-    if (cmdline_has(boot_cmdline, "minikern.testdev")) {
-        kprintf("testdev: rc %d\n", testdev_install());
-    }
     if (proc == NULL) {
         kprintf("init: no free process slot\n");
         return true;
@@ -5715,11 +5713,24 @@ void kmain(uint64_t hart, uint64_t dtb) {
 /* The boot from the point where the devices are up — shared, because
  * `kmain_high` is where it is reached from and `kmain` only gets here when
  * translation never came up at all. */
+/* `minikern.testdev`: devices with nothing behind them, for the tests. */
+static void offer_the_test_devices(uint64_t dtb) {
+    struct fdt fdt;
+    int rc;
+    if (!cmdline_has(boot_cmdline, "minikern.testdev")) {
+        return;
+    }
+    rc = fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES);
+    kprintf("testdev: rc %d\n", testdev_install());
+    kprintf("testirq: rc %d\n", rc != KERR_OK ? rc : testirq_install(&fdt));
+}
+
 static void kmain_after_devices(uint64_t hart, uint64_t dtb) {
     bring_up_other_harts(dtb, hart);
     start_the_watchdog(dtb);
     offer_the_i2c_buses(dtb);
     offer_spi_and_pwm(dtb);
+    offer_the_test_devices(dtb);
     /* **After the harts are up**, because half of what it measures is about
      * them: how many are schedulable, and what an interrupt between two of
      * them costs. */

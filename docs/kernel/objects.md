@@ -74,6 +74,6 @@ registration's.
 - Threads and processes embed their header since 2026-12-19 (K1.2: `sched.c`, `uspace.c`); a thread starts with its
   creator's name, `execve` gives it the program's, `prctl(PR_SET_NAME)` its own (K1.3). Interrupt handlers are named where
   they register (`struct irq_handler.name`, required), character devices by their node (`kernel/chardev.h`), block
-  volumes by `/dev` name (K1.5). minikern has no kernel threads yet: the first will be the deferred interrupt handler
-  (C0.3). Areas take theirs when K2 makes them.
+  volumes by `/dev` name (K1.5). Kernel threads are named when they start
+  (`sched_start_kernel_thread`, C0.3); an interrupt's thread has its source's name (`kernel/irqthread.h`). Areas take theirs when K2 makes them.
 - `/proc/kobjects` lists them all, one a line: id, type, owner's pid, name. `/proc/.../comm` is K1.4.

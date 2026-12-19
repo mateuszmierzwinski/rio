@@ -114,7 +114,7 @@ static int refuse(const char *why) {
 
 static bool decimal(const char *s, uint64_t *out) {
     *out = 0;
-    for (; *s >= '0' && *s <= '9' && *out < 1000000000ull; s++) {
+    for (; *s >= '0' && *s <= '9' && *out < UINT64_MAX / 100u; s++) {
         *out = *out * 10u + (uint64_t)(*s - '0');
     }
     return *s == '\0';

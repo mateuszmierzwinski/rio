@@ -1,0 +1,36 @@
+C0.3: an interrupt served by a kernel thread. QEMU, tests/userland/chardev with minikern.testdev;
+the line is the goldfish clock's, level triggered. The board runs the same kernel (7d9ccaa628678746, gate 39/39)
+but starts no kernel thread yet.
+
+uart: program output queued, transmit interrupt 10, 16-byte FIFO
+testdev: rc 0
+testirq: rc 0
+interrupt-counts ok 0
+# the interrupts are a device's
+interrupt-each-served-once ok 0
+interrupt-masked-until-served ok 20
+interrupt-work-can-sleep ok 0
+uart: 48 transmit interrupts; 0 bytes sent while the ring was full
+PASS
+
+--- KDL
+ok commands
+ok break-in, commands, cont
+ok driver entry, and the program ended by itself
+ok panic
+ok a hung kernel
+ok reboot, from a hung kernel
+PASS
+
+--- board
+misc_test: 20 of 20 runs exited 0
+procself: 20 of 20 runs exited 0
+signal_test: 20 of 20 runs exited 0
+memory_test: 20 of 20 runs exited 0
+files_test: 20 of 20 runs exited 0
+time_test: 20 of 20 runs exited 0
+futex_test: 20 of 20 runs exited 0
+sigperm_test: 20 of 20 runs exited 0
+pthread_test: 20 of 20 runs exited 0
+dyn_test: 20 of 20 runs exited 0
+cxx_test: 20 of 20 runs exited 0

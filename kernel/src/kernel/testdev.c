@@ -9,6 +9,7 @@
 #include "kernel/chardev.h"
 #include "kernel/kdl.h"
 #include "kernel/mem.h"
+#include "kernel/testirq.h"
 #include "kernel/uspace.h"
 
 #define MAILBOX_BYTES 64u
@@ -29,6 +30,9 @@ struct mailbox {
 };
 
 #define TESTDEV_HANG 0x5204u /* `_IO('R', 4)`: never returns, with the kernel lock held */
+
+#define TESTDEV_INTERRUPT 0x5205u /* `_IO('R', 5)`: raises the test interrupt */
+#define TESTDEV_INTERRUPTS 0x80105206u /* `_IOR('R', 6, struct testirq_counts)` */
 
 /* What TESTDEV_COUNTS answers. */
 struct testdev_counts {
@@ -107,6 +111,13 @@ static int32_t test_ioctl(struct file *f, uint32_t request, virt_t arg) {
     case TESTDEV_DEBUGGER:
         kdl_enter("testdev");
         return KERR_OK;
+    case TESTDEV_INTERRUPT:
+        testirq_raise();
+        return KERR_OK;
+    case TESTDEV_INTERRUPTS: {
+        const struct testirq_counts now = testirq_counts();
+        return uspace_copy_out(arg, &now, sizeof now);
+    }
     case TESTDEV_HANG:
         for (;;) {
             __asm__ volatile("nop");

@@ -427,6 +427,17 @@ bool sched_take_preempt_request(void);
  * from a stack that is not one of them. */
 void sched_shutdown(void);
 
+/* Starts a kernel thread: fn(arg), in the kernel and nowhere else, with the
+ * kernel lock held whenever it runs. It belongs to no process, so signals,
+ * `exit_group` and the calls that name a thread by its id never reach it. It
+ * waits with `sched_wait_on` and `sched_sleep_until` like any thread, and ends
+ * by returning. First in, first out at real-time `priority` (1 to 99), or
+ * fair with 0.
+ *
+ * May be called before init exists; it first runs when the harts schedule.
+ * `name` is required and is what the debugger calls it. */
+int sched_start_kernel_thread(const char *name, void (*fn)(void *), void *arg, uint32_t priority);
+
 /* How many threads have been found to have overflowed their kernel stack.
  * Any value but zero means memory that belonged to something else was
  * written, and nothing after it can be trusted. */

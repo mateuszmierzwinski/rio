@@ -402,6 +402,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **Marking a thread is not stopping it** — a user spinner needs an interrupt; `sched_yield_now` must not
   overwrite a state other harts set (dying threads came back runnable).
 - **A poke is not a delivery** — SSIE was off on the boot hart, invisible while pokes hit idle `wfi`; count sent and taken.
+- **A kernel thread is a thread without a process** (2026-12-19, C0.3; `sched_start_kernel_thread`) — it runs on the kernel's
+  table, always with the kernel lock, and outlives init's start, which wipes the thread table and restarts the ids. Its
+  own ids begin at 2^40, so no program can name one. An interrupt whose work must wait uses `kernel/irqthread.h`: the
+  source stays masked until the thread is done, as a level-triggered line needs.
 - **The deadlock detector cannot see deadline-blocked threads** — `sched_overdue_wakes` reports a wake 1 s late.
 
 **Devices**

@@ -23,6 +23,12 @@
 #define PAGE 4096
 #define TESTDEV_ID _IOR('R', 1, unsigned)
 #define TESTDEV_COUNTS _IOR('R', 2, struct counts)
+#define TESTDEV_INTERRUPT _IO('R', 5)
+#define TESTDEV_INTERRUPTS _IOR('R', 6, struct interrupts)
+
+struct interrupts {
+	unsigned checks, works, in_interrupt, real;
+};
 
 struct counts {
 	unsigned open;
@@ -124,6 +130,30 @@ static void check_requests(void)
 	check_rc("ioctl-null", result(ioctl(probe, TESTDEV_ID, 0)), -EFAULT);
 }
 
+/* An interrupt is served by a thread of the kernel that sleeps before it
+ * lowers the line: once for each, however long the line stays up. */
+static void check_interrupts(void)
+{
+	struct interrupts before = {0}, now = {0};
+	int lost = 0;
+	check_rc("interrupt-counts", result(ioctl(probe, TESTDEV_INTERRUPTS, &before)), 0);
+	for (unsigned i = 1; i <= 20; i++) {
+		ioctl(probe, TESTDEV_INTERRUPT);
+		for (int waited = 0; waited < 1000; waited++) {
+			ioctl(probe, TESTDEV_INTERRUPTS, &now);
+			if (now.works - before.works >= i) {
+				break;
+			}
+			usleep(1000);
+		}
+		lost += now.works - before.works != i;
+	}
+	printf("# the interrupts are %s\n", now.real ? "a device's" : "made by software");
+	check_rc("interrupt-each-served-once", lost, 0);
+	check_rc("interrupt-masked-until-served", (int)(now.checks - before.checks), 20);
+	check_rc("interrupt-work-can-sleep", (int)now.in_interrupt, 0);
+}
+
 static int *map(int fd, int prot, off_t at)
 {
 	return mmap(NULL, PAGE, prot, MAP_SHARED, fd, at);
@@ -204,6 +234,7 @@ int main(void)
 	check_opens();
 	check_transfers();
 	check_requests();
+	check_interrupts();
 	check_mappings();
 	check_other_processes();
 	return check_result("chardev");

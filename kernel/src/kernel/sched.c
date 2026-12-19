@@ -119,7 +119,9 @@ struct thread {
     uint64_t spawned_by;
     bool owns_stack;
     struct thread_signals signals;
-    struct uproc *proc;  /* the process this thread belongs to */
+    struct uproc *proc;  /* the process this thread belongs to; NULL for a kernel thread */
+    void (*entry)(void *); /* what a kernel thread runs; NULL for a program's */
+    void *entry_arg;
     /* The fair class. `nice` is what a program sets, `weight` is what the
      * scheduler divides by, and `vruntime` is the clock that decides who
      * runs next — smallest first. The weight is kept beside the nice value
@@ -373,9 +375,16 @@ static void describe_resumed(uint32_t at, uint64_t out[5]) {
     out[4] = p != NULL ? (uint64_t)p->pid | (p->zombie ? 1ull << 32 : 0u) : 0u;
 }
 
+static bool is_kernel_thread(uint32_t slot) {
+    return states[slot] != THREAD_FREE && threads[slot].entry != NULL;
+}
+
 int sched_init(struct uproc *proc, const struct trapframe *frame, uint64_t sp, uint64_t *tid) {
     klock_set_holder_detail(describe_resumed);
     for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
+        if (is_kernel_thread(i)) {
+            continue; /* a driver's, from before there was an init */
+        }
         kobject_unregister(&threads[i].object);
         threads[i] = (struct thread){0};
         states[i] = THREAD_FREE;
@@ -469,25 +478,28 @@ static void thread_trampoline(void) {
     uspace_enter_frame(frame);
 }
 
+/* The switch frame sits just below the initial trap frame, with `ra` pointing
+ * at what the thread does first and the callee-saved registers zero (so a
+ * walk of its calls ends there). 14 words is `context_switch`'s frame: ra,
+ * s0..s11, and a word of padding to keep the stack 16-byte aligned. */
+static void prepare_switch(struct thread *t, void (*first)(void)) {
+    uint64_t *switch_frame = (uint64_t *)(uintptr_t)((uint64_t)(uintptr_t)initial_frame_of(t) - 112u);
+    for (uint32_t i = 0; i < 14u; i++) {
+        switch_frame[i] = 0;
+    }
+    switch_frame[0] = (uint64_t)(uintptr_t)first;
+    t->ksp = (uint64_t)(uintptr_t)switch_frame;
+}
+
 static void prepare_stack(struct thread *t, const struct trapframe *frame, uint64_t sp,
                           bool is_child) {
     struct trapframe *initial = initial_frame_of(t);
-    uint64_t *switch_frame;
     *initial = *frame;
     if (is_child) {
         initial->x[10] = 0;  /* a0: the child's half of clone's return */
     }
     initial->x[2] = sp;  /* the stack the caller gave it */
-    /* The switch frame sits just below the initial frame, with `ra` pointing
-     * at the trampoline and the callee-saved registers zero. 14 words is
-     * `context_switch`'s frame: ra, s0..s11, and a word of padding to keep
-     * the stack 16-byte aligned. */
-    switch_frame = (uint64_t *)(uintptr_t)((uint64_t)(uintptr_t)initial - 112u);
-    for (uint32_t i = 0; i < 14u; i++) {
-        switch_frame[i] = 0;
-    }
-    switch_frame[0] = (uint64_t)(uintptr_t)thread_trampoline;
-    t->ksp = (uint64_t)(uintptr_t)switch_frame;
+    prepare_switch(t, thread_trampoline);
 }
 
 /* **The slot's own stack again, when it has one.** A free slot keeps the
@@ -513,10 +525,9 @@ static void register_thread(struct thread *t) {
     (void)kobject_register(&t->object, KOBJ_THREAD, t->proc->pid, name);
 }
 
-static int spawn(struct uproc *proc, const struct trapframe *frame, uint64_t sp, bool is_child,
-                 uint64_t *tid) {
+/* A free slot and a kernel stack for it, its canary written. */
+static int claim_slot(uint32_t *claimed, phys_t *stack) {
     uint32_t slot = find_free_slot();
-    phys_t stack = 0;
     int rc;
     if (slot == SCHED_MAX_THREADS) {
         /* **Said once, with the number.** This is EAGAIN, and so are three
@@ -530,11 +541,23 @@ static int spawn(struct uproc *proc, const struct trapframe *frame, uint64_t sp,
         }
         return KERR_AGAIN;
     }
-    rc = stack_for_slot(slot, &stack);
+    rc = stack_for_slot(slot, stack);
     if (rc != KERR_OK) {
         return rc;
     }
-    *(volatile uint64_t *)mmu_phys_to_virt(stack) = KSTACK_CANARY;
+    *(volatile uint64_t *)mmu_phys_to_virt(*stack) = KSTACK_CANARY;
+    *claimed = slot;
+    return KERR_OK;
+}
+
+static int spawn(struct uproc *proc, const struct trapframe *frame, uint64_t sp, bool is_child,
+                 uint64_t *tid) {
+    uint32_t slot = 0;
+    phys_t stack = 0;
+    int rc = claim_slot(&slot, &stack);
+    if (rc != KERR_OK) {
+        return rc;
+    }
     threads[slot] = (struct thread){.kstack = stack,
                                     .tid = sched_threads_of(proc) == 0 ? proc->pid : sched_new_id(),
                                     .owns_stack = true,
@@ -574,6 +597,50 @@ static int spawn(struct uproc *proc, const struct trapframe *frame, uint64_t sp,
     poke_idle_harts();
     *tid = threads[slot].tid;
     trace("created, entering at", slot, frame->sepc);
+    return KERR_OK;
+}
+
+/* Kernel threads' ids: apart from the counter programs' come from, which
+ * starts again so that init is 1. */
+#define KERNEL_TID_FIRST (1ull << 40)
+
+static void yield_to_scheduler(void);
+
+/* What a kernel thread does first, on its own stack. */
+static void kernel_thread_start(void) {
+    struct thread *t = running_thread();
+    t->entry(t->entry_arg);
+    states[slot_of(t)] = THREAD_DYING; /* the loop frees the slot once off this stack */
+    yield_to_scheduler();
+}
+
+int sched_start_kernel_thread(const char *name, void (*fn)(void *), void *arg, uint32_t priority) {
+    static uint64_t started;
+    uint32_t slot = 0;
+    phys_t stack = 0;
+    int rc;
+    if (name == NULL || fn == NULL || priority > 99u) {
+        return KERR_INVAL;
+    }
+    rc = claim_slot(&slot, &stack);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    threads[slot] = (struct thread){.kstack = stack,
+                                    .tid = KERNEL_TID_FIRST + started++,
+                                    .owns_stack = true,
+                                    .last_hart = SMP_MAX_HARTS,
+                                    .entry = fn,
+                                    .entry_arg = arg,
+                                    .spawned_ns = timer_ns(),
+                                    .weight = fair_weight_of_nice(0),
+                                    .vruntime = min_vruntime(),
+                                    .harts = ~0ull,
+                                    .rt_priority = priority};
+    (void)kobject_register(&threads[slot].object, KOBJ_THREAD, 0, name);
+    prepare_switch(&threads[slot], kernel_thread_start);
+    states[slot] = THREAD_RUNNABLE;
+    poke_idle_harts();
     return KERR_OK;
 }
 
@@ -1325,7 +1392,7 @@ static struct thread *thread_named(uint64_t tid) {
         return running_thread();
     }
     for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
-        if (states[i] != THREAD_FREE && threads[i].tid == tid) {
+        if (states[i] != THREAD_FREE && threads[i].tid == tid && !is_kernel_thread(i)) {
             return &threads[i];
         }
     }
@@ -1589,7 +1656,7 @@ bool sched_raise_on_process(uint32_t pid, uint32_t signo, struct sig_origin from
 
 bool sched_raise_on_thread(uint64_t tid, uint32_t signo, struct sig_origin from) {
     for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
-        if (states[i] == THREAD_FREE || threads[i].tid != tid) {
+        if (states[i] == THREAD_FREE || threads[i].tid != tid || is_kernel_thread(i)) {
             continue;
         }
         if (signal_dropped_by(&threads[i].signals, threads[i].proc, signo)) {
@@ -1841,6 +1908,21 @@ uint32_t sched_bad_resumes(void) {
  * A thread that fails this is **not run**. The alternative is to run it and
  * watch the machine misbehave somewhere else, which is what has been
  * happening. */
+/* The address space a thread is resumed in. A kernel thread has none, and an
+ * exiting one may have outlived its own (`is_the_exiting_thread`): both do
+ * kernel work only, on the kernel's table, and nothing is "loaded" then. */
+static void load_the_space_of(struct hartstate *h, const struct thread *t) {
+    bool gone = t->proc != NULL && !space_is_alive(t->proc);
+    if (t->proc == NULL || gone) {
+        uspace_release_address_space();
+        h->loaded = NULL;
+        kernel_table_resumes += gone ? 1u : 0u;
+    } else if (h->loaded != t->proc) {
+        uspace_adopt_address_space(t->proc);
+        h->loaded = t->proc;
+    }
+}
+
 static bool resume_is_sane(uint32_t t) {
     uint64_t base = kstack_base(&threads[t]);
     uint64_t sp = threads[t].ksp;
@@ -2117,17 +2199,7 @@ void sched_run(void) {
          * process it never changed, so nothing noticed it was not being
          * checked; with two, a hart that skips this runs one process's code
          * against another's page tables. */
-        if (!space_is_alive(threads[t].proc)) {
-            /* The exiting thread, resumed after its own exit freed the
-             * tables (`is_the_exiting_thread`): kernel work only, on the
-             * kernel's table. Nothing is "loaded" for the next one. */
-            uspace_release_address_space();
-            h->loaded = NULL;
-            kernel_table_resumes++;
-        } else if (h->loaded != threads[t].proc) {
-            uspace_adopt_address_space(threads[t].proc);
-            h->loaded = threads[t].proc;
-        }
+        load_the_space_of(h, &threads[t]);
         klock_tag(0x31000000u + threads[t].tid); /* resume, step 1: address space loaded */
         fp_restore(threads[t].fp);
         /* Armed for whichever comes first — this thread's slice, a
@@ -2448,7 +2520,7 @@ uint32_t sched_wake_on(const void *chan, uint32_t max) {
 uint32_t sched_live_threads(void) {
     uint32_t live = 0;
     for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
-        live += states[i] != THREAD_FREE && states[i] != THREAD_DYING ? 1u : 0u;
+        live += states[i] != THREAD_FREE && states[i] != THREAD_DYING && !is_kernel_thread(i) ? 1u : 0u;
     }
     return live;
 }
@@ -3172,6 +3244,9 @@ bool sched_take_preempt_request(void) {
 
 void sched_shutdown(void) {
     for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
+        if (is_kernel_thread(i)) {
+            continue; /* it waits for the next program's run */
+        }
         if (threads[i].owns_stack && threads[i].kstack != 0) {
             mem_free_pages(threads[i].kstack, KSTACK_PAGES);
         }
