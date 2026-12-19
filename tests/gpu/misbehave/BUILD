@@ -5,9 +5,9 @@ load("@rules_cc//cc:defs.bzl", "cc_binary")
 cc_binary(
     name = "misbehave",
     srcs = [
-        "misbehave.c",
         "//tests/gpu/shaders:double_comp",
         "//tests/gpu/shaders:forever_comp",
+        "misbehave.c",
     ],
     copts = [
         "-std=c11",
