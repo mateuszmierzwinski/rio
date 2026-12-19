@@ -51,6 +51,7 @@
 #include "drivers/dc8200.h"
 #include "drivers/display_jh7110.h"
 #include "drivers/inno_hdmi.h"
+#include "kernel/drmdev.h"
 #include "kernel/fbdev.h"
 #include "kernel/fdobjects.h"
 #include "lib/kfmt.h"
@@ -5725,12 +5726,21 @@ static void offer_the_test_devices(uint64_t dtb) {
     kprintf("testirq: rc %d\n", rc != KERR_OK ? rc : testirq_install(&fdt));
 }
 
+/* `minikern.pvr`: the GPU's nodes. Off by default while no driver stands
+ * behind them: a program that finds a card expects one. */
+static void offer_the_gpu(void) {
+    if (cmdline_has(boot_cmdline, "minikern.pvr")) {
+        kprintf("drm: rc %d\n", drmdev_install());
+    }
+}
+
 static void kmain_after_devices(uint64_t hart, uint64_t dtb) {
     bring_up_other_harts(dtb, hart);
     start_the_watchdog(dtb);
     offer_the_i2c_buses(dtb);
     offer_spi_and_pwm(dtb);
     offer_the_test_devices(dtb);
+    offer_the_gpu();
     /* **After the harts are up**, because half of what it measures is about
      * them: how many are schedulable, and what an interrupt between two of
      * them costs. */

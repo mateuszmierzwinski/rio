@@ -1,0 +1,28 @@
+drm: rc 0
+card0-is-listed ok 1
+renderD128-is-listed ok 1
+# /dev/dri/card0
+stat ok 0
+character-device ok 8624
+number ok 57856
+opens ok 3
+opens-again-beside-it ok 4
+fstat-agrees ok 57856
+unknown-drm-request ok -22
+request-of-another-kind ok -25
+no-event-waits ok 0
+first-closes ok 0
+second-outlives-it ok -25
+# /dev/dri/renderD128
+stat ok 0
+character-device ok 8624
+number ok 57984
+opens ok 3
+opens-again-beside-it ok 4
+fstat-agrees ok 57984
+unknown-drm-request ok -22
+request-of-another-kind ok -25
+no-event-waits ok 0
+first-closes ok 0
+second-outlives-it ok -25
+PASS
