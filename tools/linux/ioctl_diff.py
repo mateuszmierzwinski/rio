@@ -5,7 +5,8 @@ Each is a trace of minikern's /dev/rio-drmtrace (kernel/src/kernel/drm_trace.h)
 or an strace -X raw of the Linux oracle (refs/linux-oracle/strace, plan A8.1),
 plain or .xz. Only DRM requests count, in their order. What differs between
 any two runs is put aside first:
-  - pointers into the program, and absolute times (`T`);
+  - pointers into the program and a buffer's mmap offset (`P`), and absolute
+    times (`T`);
   - handles: a new one is the lowest number no live one has, #1 first (Linux
     uses a number again after it is given back, minikern never does), and one
     that names nothing is `?`;
@@ -31,8 +32,8 @@ NAMES = {**DRM, 0xC4: "SYNCOBJ_RESET", 0xC5: "SYNCOBJ_SIGNAL", 0xCA: "SYNCOBJ_TI
 FOREVER = (0, 2**63 - 1)
 
 # Where each request's structure (include/uapi/drm/drm.h, pvr_drm.h) holds an
-# 8-byte pointer, an 8-byte absolute time, and 4-byte handles by their kind.
-POINTERS = {0x00: (24, 40, 56), 0x40: (8,), 0x47: (16, 24), 0x4D: (8,), 0xA0: (0, 8, 16, 24),
+# 8-byte pointer (or an offset only its kernel understands), an 8-byte
+POINTERS = {0x00: (24, 40, 56), 0x40: (8,), 0x42: (8,), 0x47: (16, 24), 0x4D: (8,), 0xA0: (0, 8, 16, 24),
             0xC3: (0,), 0xC4: (0,), 0xC5: (0,), 0xCA: (0, 8), 0xCB: (0, 8), 0xCD: (0, 8)}
 TIMES = {0xC3: (8,), 0xCA: (16,)}
 CREATES, DESTROYS = (0x41, 0xBF), (0x09, 0xC0)

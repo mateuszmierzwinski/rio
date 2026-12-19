@@ -16,8 +16,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -327,6 +329,168 @@ static void check_sleeping(void)
 	destroy(p.a, 0);
 }
 
+/* ── buffers ────────────────────────────────────────────────────────────── */
+
+struct create_bo {
+	uint64_t size;
+	uint32_t handle, pad;
+	uint64_t flags;
+};
+struct bo_offset {
+	uint32_t handle, pad;
+	uint64_t offset;
+};
+
+#define PAGE 4096L
+#define BYPASS 1
+#define PROTECT 2
+#define CPU 4
+
+/* make_bo returns the handle, or the error. */
+static long make_bo(uint64_t size, uint64_t flags, uint32_t pad)
+{
+	struct create_bo a = {.size = size, .pad = pad, .flags = flags};
+	long rc = result(ioctl(gpu, _IOWR('d', 0x41, struct create_bo), &a));
+	return rc == 0 ? (long)a.handle : rc;
+}
+
+static long offset_of(int fd, uint32_t handle, uint32_t pad)
+{
+	struct bo_offset a = {.handle = handle, .pad = pad};
+	long rc = result(ioctl(fd, _IOWR('d', 0x42, struct bo_offset), &a));
+	return rc == 0 ? (long)a.offset : rc;
+}
+
+static long close_bo(uint32_t handle)
+{
+	struct pair p = {handle, 0};
+	return result(ioctl(gpu, GEM_CLOSE, &p));
+}
+
+static long map_error(int fd, long bytes, int flags, long offset)
+{
+	void *p = mmap(NULL, (size_t)bytes, PROT_READ | PROT_WRITE, flags, fd, offset);
+	long rc = p == MAP_FAILED ? -errno : 0;
+	if (rc == 0) {
+		munmap(p, (size_t)bytes);
+	}
+	return rc;
+}
+
+static void check_bo_refusals(void)
+{
+	printf("# buffers that are refused\n");
+	check_rc("no-size", make_bo(0, 0, 0), -EINVAL);
+	check_rc("part-of-a-page", make_bo(100, 0, 0), -EINVAL);
+	check_rc("a-page-and-a-bit", make_bo(PAGE + 1, CPU, 0), -EINVAL);
+	check_rc("padding", make_bo(PAGE, 0, 1), -EINVAL);
+	check_rc("flag-3", make_bo(PAGE, 8, 0), -EINVAL);
+	check_rc("flag-62-is-the-kernel's", make_bo(PAGE, 1ull << 62, 0), -EINVAL);
+	check_rc("flag-63-is-the-kernel's", make_bo(PAGE, 1ull << 63, 0), -EINVAL);
+	check_rc("protected-and-mapped", make_bo(PAGE, PROTECT | CPU, 0), -EINVAL);
+	check_rc("that-and-bypass", make_bo(PAGE, PROTECT | CPU | BYPASS, 0), -EINVAL);
+	check_rc("close-none", close_bo(0), -EINVAL);
+	check_rc("close-unknown", close_bo(12345), -EINVAL);
+	check_rc("offset-of-none", offset_of(gpu, 0, 0), -ENOENT);
+	check_rc("offset-of-unknown", offset_of(gpu, 12345, 0), -ENOENT);
+	check_rc("offset-padding-first", offset_of(gpu, 12345, 1), -EINVAL);
+	check_rc("map-no-buffer", map_error(gpu, PAGE, MAP_SHARED, 0), -EINVAL);
+}
+
+static void check_bo_flags(void)
+{
+	static const int allowed[] = {0, BYPASS, PROTECT, PROTECT | BYPASS, CPU, CPU | BYPASS};
+	printf("# flags\n");
+	for (unsigned i = 0; i < sizeof allowed / sizeof allowed[0]; i++) {
+		long h = make_bo(2 * PAGE, (uint64_t)allowed[i], 0), at = offset_of(gpu, (uint32_t)h, 0);
+		check_that("made", h > 0, h > 0 ? 0 : h);
+		check_that("has-an-offset", at > 0 && at % PAGE == 0, at > 0 ? 0 : at);
+		check_rc("maps-if-allowed", map_error(gpu, 2 * PAGE, MAP_SHARED, at), allowed[i] & CPU ? 0 : -EINVAL);
+		check_rc("closes", close_bo((uint32_t)h), 0);
+	}
+}
+
+static void check_bo_mapping(void)
+{
+	long h = make_bo(4 * PAGE, CPU, 0), at = offset_of(gpu, (uint32_t)h, 0);
+	int other = open(RENDER, O_RDWR | O_CLOEXEC), zero = 1, status = -1;
+	printf("# a buffer's memory\n");
+	check_rc("the-offset-stays", offset_of(gpu, (uint32_t)h, 0) == at, 1);
+	check_rc("map-too-much", map_error(gpu, 5 * PAGE, MAP_SHARED, at), -EINVAL);
+	check_rc("map-from-inside", map_error(gpu, PAGE, MAP_SHARED, at + PAGE), -EINVAL);
+	check_rc("map-the-start", map_error(gpu, PAGE, MAP_SHARED, at), 0);
+	check_rc("map-private", map_error(gpu, PAGE, MAP_PRIVATE, at), -EINVAL);
+	check_that("another-open-may-not", map_error(other, PAGE, MAP_SHARED, at) < 0, 0);
+	check_rc("nor-ask-where", offset_of(other, (uint32_t)h, 0), -ENOENT);
+	close(other);
+	volatile uint64_t *a = mmap(NULL, 4 * PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, gpu, at);
+	volatile uint64_t *b = mmap(NULL, 4 * PAGE, PROT_READ, MAP_SHARED, gpu, at);
+	if (a == MAP_FAILED || b == MAP_FAILED) {
+		check_rc("maps-twice", -errno, 0);
+		return;
+	}
+	for (long i = 0; i < 4 * PAGE / 8; i++) {
+		zero &= a[i] == 0;
+		a[i] = (uint64_t)i * 3;
+	}
+	check_rc("starts-as-zeroes", zero, 1);
+	check_rc("the-other-mapping-sees-it", b[4 * PAGE / 8 - 1] == (4 * PAGE / 8 - 1) * 3, 1);
+	pid_t child = fork();
+	if (child == 0) {
+		a[7] = 70;
+		_exit(b[8] == 24 ? 0 : 1);
+	}
+	waitpid(child, &status, 0);
+	check_rc("a-child-shares-it", status == 0 && b[7] == 70, 1);
+	check_rc("closed-while-mapped", close_bo((uint32_t)h), 0);
+	check_rc("closed-once", close_bo((uint32_t)h), -EINVAL);
+	check_rc("offset-after-that", offset_of(gpu, (uint32_t)h, 0), -ENOENT);
+	check_that("no-new-mapping", map_error(gpu, PAGE, MAP_SHARED, at) < 0, 0);
+	a[9] = 90;
+	check_rc("the-mappings-stay", b[9] == 90, 1);
+	munmap((void *)a, 4 * PAGE);
+	munmap((void *)b, 4 * PAGE);
+}
+
+static long free_kb(void)
+{
+	char line[128];
+	long kb = -1;
+	FILE *f = fopen("/proc/meminfo", "r");
+	while (f != NULL && fgets(line, sizeof line, f) != NULL && sscanf(line, "MemFree: %ld", &kb) != 1) {
+	}
+	fclose(f);
+	return kb;
+}
+
+/* A client that ends without closing its buffers leaves nothing. */
+static void check_bo_leaks(void)
+{
+	int keep = gpu, made = 0, right = 1;
+	long before = 0;
+	printf("# clients that do not clean up\n");
+	for (int round = 0; round < 12; round++) {
+		gpu = open(RENDER, O_RDWR | O_CLOEXEC);
+		for (int i = 0; i < 100; i++) {
+			long h = make_bo(16 * PAGE, CPU, 0);
+			volatile uint32_t *p = mmap(NULL, 16 * PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, gpu, offset_of(gpu, (uint32_t)h, 0));
+			made += h > 0;
+			right &= p != MAP_FAILED;
+			if (p != MAP_FAILED) {
+				right &= p[16 * PAGE / 4 - 1] == 0;
+				p[16 * PAGE / 4 - 1] = 0xdeadbeef;
+				munmap((void *)p, 16 * PAGE);
+			}
+		}
+		close(gpu);
+		before = round == 1 ? free_kb() : before;
+	}
+	gpu = keep;
+	check_rc("all-made", made, 1200);
+	check_rc("all-zero-at-first", right, 1);
+	check_that("nothing-left", before - free_kb() < 6400, before - free_kb()); /* a round is 6400 kB */
+}
+
 /* With DRITRACE set, minikern's recording of all this, for ioctl_diff.py. */
 static void record(const char *command)
 {
@@ -363,6 +527,12 @@ int main(void)
 	check_binary();
 	check_timeline();
 	check_sleeping();
+	check_bo_refusals();
+	check_bo_flags();
+	check_bo_mapping();
 	record("0");
+	if (getenv("DRITRACE") == NULL) { // 2400 requests that a comparison does not need
+		check_bo_leaks();
+	}
 	return check_result("dri");
 }

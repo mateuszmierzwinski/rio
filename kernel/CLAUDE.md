@@ -172,7 +172,8 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **Areas** (`core/area.h`, `kernel/areas.h`, `docs/kernel/areas.md`): the memory drivers share with programs and devices.
   `minikern.contig=<MiB>` is the pool for contiguous ones (64; 0 for none), `/proc/meminfo` and KDL's `areas` show them,
   and a driver gives programs its areas by `file_ops.map_area`. `tests/userland/areas` needs `minikern.testdev`.
-- **The GPU's nodes** (`minikern.pvr`, off until a driver stands behind them): `kernel/drmdev.h`, `drm_syncobj.h`. `echo 1 >
+- **The GPU's nodes** (`minikern.pvr`, off until a driver stands behind them): `kernel/drmdev.h`, `drm_syncobj.h`,
+  `pvr_bo.h` (buffers: uncached areas). `echo 1 >
   /dev/rio-drmtrace` records every request in the form of the oracle's strace, and `tools/linux/ioctl_diff.py <a> <b>` compares the two.
   A new request is right when `tests/userland/dri` passes on the Linux oracle **and** the diff is empty.
 - Detectors kept in tree: `sched_stack_overflows`, `sched_slot_aliases`, `sched_spawn_failures`,

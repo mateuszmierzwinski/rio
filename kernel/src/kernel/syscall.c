@@ -269,7 +269,11 @@ static const struct refused_map_flag *refused_flag(uint64_t flags) {
  * whole span from its file and lays the rest over it afterwards. Touching a
  * page that is wholly past the end is `SIGBUS` (`back_for_region`). */
 static int file_backing(struct uspace_mapping *m, int32_t fd, uint64_t offset) {
+    const struct file *f = fd_get(fd);
     int rc;
+    if (f != NULL && f->ops->map_area != NULL) {
+        return KERR_INVAL; /* a device's memory is shared or not mapped at all, as on Linux */
+    }
     if ((offset & (PAGE_SIZE - 1u)) != 0) {
         return KERR_INVAL;
     }

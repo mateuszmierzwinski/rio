@@ -9,6 +9,7 @@
 #include "kernel/drm_trace.h"
 #include "kernel/mem.h"
 #include "kernel/procfs.h"
+#include "kernel/pvr_bo.h"
 #include "kernel/uspace.h"
 
 #define DRM_MAJOR 226u
@@ -83,17 +84,6 @@ static int32_t get_cap(struct drm_client *c, void *data) {
     }
 }
 
-struct drm_gem_close {
-    uint32_t handle, pad;
-};
-
-/* No client has a buffer before the driver makes them (C7). */
-static int32_t close_buffer(struct drm_client *c, void *data) {
-    (void)c;
-    (void)data;
-    return KERR_INVAL;
-}
-
 struct drm_mode_resources {
     uint64_t lists[4];
     uint32_t counts[4];
@@ -109,18 +99,19 @@ static int32_t no_display(struct drm_client *c, void *data) {
 
 static const struct drm_request requests[] = {
     {DRM_IOWR(0x00, struct drm_version), true, get_version},
-    {DRM_IOW(0x09, struct drm_gem_close), true, close_buffer},
     {DRM_IOWR(0x0c, struct drm_get_cap), true, get_cap},
     {DRM_IOWR(0xa0, struct drm_mode_resources), false, no_display},
 };
 
 static const struct drm_request *find_request(uint32_t nr) {
+    const struct drm_request *r;
     for (uint32_t i = 0; i < sizeof requests / sizeof requests[0]; i++) {
         if (IOC_NR(requests[i].code) == nr) {
             return &requests[i];
         }
     }
-    return drm_syncobj_request(nr);
+    r = pvr_bo_request(nr);
+    return r != NULL ? r : drm_syncobj_request(nr);
 }
 
 /* ── the nodes ──────────────────────────────────────────────────────────── */
@@ -138,6 +129,7 @@ static int32_t drm_open(struct file *f) {
     c->id = next_id++;
     c->primary = *primary;
     (void)handles_init(&c->syncobjs, c->syncobj_slots, c->syncobj_generations, DRM_SYNCOBJ_SLOT_BITS);
+    (void)handles_init(&c->buffers, c->buffer_slots, c->buffer_generations, DRM_BUFFER_SLOT_BITS);
     f->priv = c;
     clients++;
     return KERR_OK;
@@ -145,6 +137,7 @@ static int32_t drm_open(struct file *f) {
 
 static void drm_release(struct file *f) {
     drm_syncobj_drop_all(f->priv);
+    pvr_bo_drop_all(f->priv);
     kfree(f->priv);
     clients--;
 }
@@ -191,11 +184,17 @@ static uint32_t drm_poll(struct file *f) {
     return 0;
 }
 
+static struct area *drm_map_area(struct file *f, uint64_t offset, uint64_t *inside) {
+    *inside = 0;
+    return pvr_bo_at(f->priv, offset);
+}
+
 static const struct file_ops drm_ops = {
     .open = drm_open,
     .release = drm_release,
     .ioctl = drm_ioctl,
     .poll = drm_poll,
+    .map_area = drm_map_area,
 };
 
 /* ── /sys ───────────────────────────────────────────────────────────────── */

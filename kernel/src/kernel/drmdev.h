@@ -17,6 +17,7 @@
 
 #include "core/handles.h"
 
+#define DRM_BUFFER_SLOT_BITS 12u  /* 4096 buffers a client */
 #define DRM_SYNCOBJ_SLOT_BITS 10u /* 1024 sync objects a client; Mesa's triangle uses 6 at once */
 
 /* One open. */
@@ -26,6 +27,9 @@ struct drm_client {
     struct handles syncobjs;
     void *syncobj_slots[1u << DRM_SYNCOBJ_SLOT_BITS];
     uint32_t syncobj_generations[1u << DRM_SYNCOBJ_SLOT_BITS];
+    struct handles buffers; /* kernel/pvr_bo.h */
+    void *buffer_slots[1u << DRM_BUFFER_SLOT_BITS];
+    uint32_t buffer_generations[1u << DRM_BUFFER_SLOT_BITS];
 };
 
 /* A request: `data` is the program's structure, already here, and goes back
