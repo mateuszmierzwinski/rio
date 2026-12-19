@@ -136,6 +136,33 @@ static void many_fences_in_one_point(void) {
     KTEST_CHECK(live == 0);
 }
 
+/* The longest timeline of the widest points, moved into itself: every step
+ * must stay cheap, as the kernel lock is held (seconds, when each was not). */
+static void the_worst_timeline(void) {
+    struct syncobj *s = syncobj_create();
+    struct sync_fence *of[SYNC_LEAVES_MAX], *all = NULL;
+    for (uint32_t i = 0; i < SYNC_LEAVES_MAX; i++) {
+        of[i] = submit(s, i + 1u);
+    }
+    for (uint32_t point = SYNC_LEAVES_MAX + 1u; point <= SYNC_POINTS_MAX; point++) {
+        KTEST_CHECK(syncobj_find(s, 0, &all) == KERR_OK && syncobj_add_point(s, all, point) == KERR_OK);
+        sync_fence_put(all);
+    }
+    for (uint32_t i = 1; i < SYNC_LEAVES_MAX; i++) {
+        sync_fence_signal(of[i]); /* all but the oldest */
+    }
+    for (uint32_t look = 0; look < SYNC_POINTS_MAX; look++) {
+        KTEST_CHECK(find(s, 0) == 0);
+    }
+    sync_fence_signal(of[0]);
+    KTEST_CHECK(find(s, 0) == 1 && syncobj_reached(s) == SYNC_POINTS_MAX);
+    for (uint32_t i = 0; i < SYNC_LEAVES_MAX; i++) {
+        sync_fence_put(of[i]);
+    }
+    syncobj_put(s);
+    KTEST_CHECK(live == 0);
+}
+
 static void no_memory_changes_nothing(void) {
     struct syncobj *s = syncobj_create();
     struct sync_fence *f = submit(s, 4);
@@ -198,6 +225,7 @@ int main(void) {
     KTEST_RUN(a_timeline_is_reached_in_order);
     KTEST_RUN(a_timeline_moved_into_itself);
     KTEST_RUN(many_fences_in_one_point);
+    KTEST_RUN(the_worst_timeline);
     KTEST_RUN(no_memory_changes_nothing);
     KTEST_RUN(waiting);
     KTEST_RUN(waiting_for_a_submission_only);

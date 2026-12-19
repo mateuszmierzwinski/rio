@@ -1,0 +1,12 @@
+deqp-vk vulkan-cts-1.4.7.2 bd3cef040530c66b56a7ad0dbb4d853e44588d5b
+clang version 21.1.8 (Fedora 21.1.8-6.fc43)
+GNU ld (GNU Binutils) 2.44
+Package: libc6 Version: 2.41-12+deb13u5
+Package: libc6-dev Version: 2.41-12+deb13u5
+Package: linux-libc-dev Version: 6.12.107-1
+Package: libgcc-s1 Version: 14.2.0-19
+Package: libgcc-14-dev Version: 14.2.0-19
+Package: libstdc++6 Version: 14.2.0-19
+Package: libstdc++-14-dev Version: 14.2.0-19
+Package: libcrypt-dev Version: 1:4.4.38-1
+Package: libcrypt1 Version: 1:4.4.38-1

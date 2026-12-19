@@ -14,7 +14,8 @@ enum fence_kind {
 struct sync_fence {
     uint32_t refs;
     enum fence_kind kind;
-    bool signalled;            /* FENCE_LEAF */
+    bool signalled;            /* it, or for a point its own part: once true, for ever */
+    uint64_t collected;        /* a leaf: the flattening that last took it */
     uint32_t depth;            /* FENCE_POINT: points from here down */
     uint64_t seqno;            /* FENCE_POINT */
     uint64_t seqno_before;     /* the last point's before this one, even when that is dropped */
@@ -76,21 +77,23 @@ void sync_fence_signal(struct sync_fence *f) {
     }
 }
 
-/* A leaf or an ALL; a point without what came before it. */
-static bool own_part_signalled(const struct sync_fence *f) {
-    if (f->kind == FENCE_LEAF) {
+/* A leaf or an ALL; a point without what came before it. **A yes is
+ * remembered**: a wait may look at a thousand objects of a thousand points of
+ * hundreds of fences, with the kernel lock held, again and again. */
+static bool own_part_signalled(struct sync_fence *f) {
+    if (f->signalled || f->kind == FENCE_LEAF) {
         return f->signalled;
     }
     for (uint32_t i = 0; i < f->count; i++) {
-        const struct sync_fence *part = f->of[i];
-        if (part->kind == FENCE_LEAF ? !part->signalled : !own_part_signalled(part)) {
+        if (!own_part_signalled(f->of[i])) {
             return false;
         }
     }
+    f->signalled = true;
     return true;
 }
 
-bool sync_fence_signalled(const struct sync_fence *f) {
+bool sync_fence_signalled(struct sync_fence *f) {
     for (; f != NULL; f = f->before) {
         if (!own_part_signalled(f)) {
             return false;
@@ -104,21 +107,18 @@ bool sync_fence_signalled(const struct sync_fence *f) {
 struct leaves {
     struct sync_fence *of[SYNC_LEAVES_MAX];
     uint32_t count;
+    uint64_t pass; /* this flattening's number, which marks what it took */
 };
 
 /* Adds a pending leaf that is not there yet; false when there are too many. */
 static bool add_leaf(struct leaves *l, struct sync_fence *leaf) {
-    if (leaf->signalled) {
+    if (leaf->signalled || leaf->collected == l->pass) {
         return true;
-    }
-    for (uint32_t i = 0; i < l->count; i++) {
-        if (l->of[i] == leaf) {
-            return true;
-        }
     }
     if (l->count == SYNC_LEAVES_MAX) {
         return false;
     }
+    leaf->collected = l->pass;
     l->of[l->count++] = leaf;
     return true;
 }
@@ -141,6 +141,7 @@ static struct sync_fence *flattened(struct sync_fence *f) {
     static struct leaves l; /* 2 KiB: too much for a kernel stack; the lock is held */
     struct sync_fence *all;
     l.count = 0;
+    l.pass++;
     for (struct sync_fence *at = f; at != NULL; at = at->before) {
         if (!add_leaves_of(&l, at)) {
             return NULL;
@@ -228,7 +229,7 @@ uint64_t syncobj_submitted(const struct syncobj *s) {
 
 uint64_t syncobj_reached(const struct syncobj *s) {
     uint64_t reached = syncobj_submitted(s);
-    for (const struct sync_fence *f = s->fence; f != NULL; f = f->before) {
+    for (struct sync_fence *f = s->fence; f != NULL; f = f->before) {
         if (!own_part_signalled(f)) {
             reached = f->seqno_before; /* 0 for what was there before the first point */
         }

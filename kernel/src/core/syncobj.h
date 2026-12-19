@@ -40,7 +40,7 @@ struct sync_fence *sync_fence_create(bool signalled);
 struct sync_fence *sync_fence_get(struct sync_fence *f);
 void sync_fence_put(struct sync_fence *f); /* NULL is nothing */
 void sync_fence_signal(struct sync_fence *f);
-bool sync_fence_signalled(const struct sync_fence *f);
+bool sync_fence_signalled(struct sync_fence *f);
 
 struct syncobj *syncobj_create(void);
 struct syncobj *syncobj_get(struct syncobj *s);
