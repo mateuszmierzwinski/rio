@@ -163,10 +163,14 @@ cc_library(
     srcs = [
         "src/drivers/pvr/pvr_dump.c",
         "src/drivers/pvr/pvr_fwimage.c",
+        "src/drivers/pvr/pvr_limits.c",
+        "src/drivers/pvr/pvr_mmu.c",
     ],
     hdrs = [
         "src/drivers/pvr/pvr_dump.h",
         "src/drivers/pvr/pvr_fwimage.h",
+        "src/drivers/pvr/pvr_limits.h",
+        "src/drivers/pvr/pvr_mmu.h",
     ],
     strip_include_prefix = "src",
     deps = [
@@ -179,6 +183,16 @@ cc_test(
     name = "pvr_fwimage_test",
     size = "small",
     srcs = ["test/pvr_fwimage_test.c"],
+    deps = [
+        ":ktest",
+        ":pvr_pure",
+    ],
+)
+
+cc_test(
+    name = "pvr_mmu_test",
+    size = "small",
+    srcs = ["test/pvr_mmu_test.c"],
     deps = [
         ":ktest",
         ":pvr_pure",
@@ -1948,6 +1962,7 @@ cc_library(
         "src/kernel/drm_trace.c",
         "src/kernel/drmdev.c",
         "src/kernel/pvr_bo.c",
+        "src/kernel/pvr_query.c",
         "src/kernel/pvrdev.c",
         "src/kernel/fbdev.c",
         "src/kernel/fdobjects.c",
@@ -1995,6 +2010,7 @@ cc_library(
         "src/kernel/drm_trace.h",
         "src/kernel/drmdev.h",
         "src/kernel/pvr_bo.h",
+        "src/kernel/pvr_query.h",
         "src/kernel/pvrdev.h",
         "src/kernel/fbdev.h",
         "src/kernel/i2cdev.h",

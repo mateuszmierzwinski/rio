@@ -10,6 +10,7 @@
 #include "kernel/mem.h"
 #include "kernel/procfs.h"
 #include "kernel/pvr_bo.h"
+#include "kernel/pvr_query.h"
 #include "kernel/uspace.h"
 
 #define DRM_MAJOR 226u
@@ -110,7 +111,8 @@ static const struct drm_request *find_request(uint32_t nr) {
             return &requests[i];
         }
     }
-    r = pvr_bo_request(nr);
+    r = pvr_query_request(nr);
+    r = r != NULL ? r : pvr_bo_request(nr);
     return r != NULL ? r : drm_syncobj_request(nr);
 }
 

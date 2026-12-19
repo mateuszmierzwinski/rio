@@ -1,0 +1,304 @@
+/* pvr_mmu — see pvr_mmu.h. */
+#include "drivers/pvr/pvr_mmu.h"
+
+#include <stddef.h>
+
+#include "core/errno.h"
+#include "pvr_rogue_mmu_defs.h"
+
+#define PC_ENTRIES ROGUE_MMUCTRL_ENTRIES_PC_VALUE
+#define PD_ENTRIES ROGUE_MMUCTRL_ENTRIES_PD_VALUE
+#define PT_ENTRIES ROGUE_MMUCTRL_ENTRIES_PT_VALUE
+#define PT_BYTES (1ull << ROGUE_MMUCTRL_VADDR_PD_INDEX_SHIFT) /* what one table maps */
+#define PD_BYTES (1ull << ROGUE_MMUCTRL_VADDR_PC_INDEX_SHIFT)
+
+/* A table, and what it leads to. */
+struct pvr_mmu_node {
+    struct pvr_table_memory memory;
+    struct pvr_mmu_node *parent;
+    struct pvr_mmu_node *next; /* among the unused */
+    uint32_t index;            /* in the parent */
+    uint32_t used;             /* entries that are valid */
+    struct pvr_mmu_node *child[]; /* not in a page table */
+};
+
+/* ── entries ────────────────────────────────────────────────────────────── */
+
+static uint32_t pc_index(uint64_t at) {
+    return (uint32_t)((at & ~ROGUE_MMUCTRL_VADDR_PC_INDEX_CLRMSK) >> ROGUE_MMUCTRL_VADDR_PC_INDEX_SHIFT);
+}
+
+static uint32_t pd_index(uint64_t at) {
+    return (uint32_t)((at & ~ROGUE_MMUCTRL_VADDR_PD_INDEX_CLRMSK) >> ROGUE_MMUCTRL_VADDR_PD_INDEX_SHIFT);
+}
+
+static uint32_t pt_index(uint64_t at) {
+    return (uint32_t)((at & ~ROGUE_MMUCTRL_VADDR_PT_INDEX_CLRMSK) >> ROGUE_MMUCTRL_VADDR_PT_INDEX_SHIFT);
+}
+
+static uint32_t pc_entry(phys_t directory) {
+    return (uint32_t)(directory >> ROGUE_MMUCTRL_PC_DATA_PD_BASE_ALIGNSHIFT)
+               << ROGUE_MMUCTRL_PC_DATA_PD_BASE_SHIFT |
+           ROGUE_MMUCTRL_PC_DATA_VALID_EN;
+}
+
+static uint64_t pd_entry(phys_t table) {
+    return (table & ~ROGUE_MMUCTRL_PT_BASE_4KB_RANGE_CLRMSK) | ROGUE_MMUCTRL_PD_DATA_PAGE_SIZE_4KB |
+           ROGUE_MMUCTRL_PD_DATA_VALID_EN;
+}
+
+static uint64_t pt_entry(phys_t page, uint32_t flags) {
+    return (page & ~ROGUE_MMUCTRL_PAGE_4KB_RANGE_CLRMSK) |
+           ((flags & PVR_PAGE_READ_ONLY) != 0 ? ROGUE_MMUCTRL_PT_DATA_READ_ONLY_EN : 0) |
+           ((flags & PVR_PAGE_SLC_BYPASS) != 0 ? ROGUE_MMUCTRL_PT_DATA_SLC_BYPASS_CTRL_EN : 0) |
+           ((flags & PVR_PAGE_PM_PROTECT) != 0 ? ROGUE_MMUCTRL_PT_DATA_PM_META_PROTECT_EN : 0) |
+           ROGUE_MMUCTRL_PT_DATA_VALID_EN;
+}
+
+/* What was written before is there before the entry that leads to it. */
+static void publish(void) {
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+}
+
+static volatile uint64_t *entries(const struct pvr_mmu_node *n) {
+    return n->memory.cpu;
+}
+
+/* Entry i of a catalogue or a directory: which of the two is the parent's
+ * absence. */
+static void lead_to(struct pvr_mmu_node *n, uint32_t i, const struct pvr_mmu_node *child) {
+    publish();
+    if (n->parent == NULL) {
+        ((volatile uint32_t *)n->memory.cpu)[i] = child == NULL ? 0 : pc_entry(child->memory.phys);
+    } else {
+        entries(n)[i] = child == NULL ? 0 : pd_entry(child->memory.phys);
+    }
+}
+
+/* ── tables ─────────────────────────────────────────────────────────────── */
+
+static struct pvr_mmu_node *make_node(struct pvr_mmu *m, uint32_t children) {
+    struct pvr_mmu_node *n =
+        m->ports->alloc((uint32_t)(sizeof *n + children * sizeof n->child[0]));
+    if (n != NULL && m->ports->table(&n->memory) != KERR_OK) {
+        m->ports->release(n);
+        n = NULL;
+    }
+    return n;
+}
+
+static void free_node(struct pvr_mmu *m, struct pvr_mmu_node *n) {
+    m->ports->untable(&n->memory);
+    m->ports->release(n);
+}
+
+int pvr_mmu_init(struct pvr_mmu *m, const struct pvr_mmu_ports *ports) {
+    *m = (struct pvr_mmu){.ports = ports};
+    m->root = make_node(m, PC_ENTRIES);
+    return m->root == NULL ? KERR_NOMEM : KERR_OK;
+}
+
+phys_t pvr_mmu_root(const struct pvr_mmu *m) {
+    return m->root->memory.phys;
+}
+
+/* The table behind entry i of n, made when it is not there. */
+static struct pvr_mmu_node *child_of(struct pvr_mmu *m, struct pvr_mmu_node *n, uint32_t i) {
+    struct pvr_mmu_node *c = n->child[i];
+    if (c != NULL) {
+        return c;
+    }
+    c = make_node(m, n->parent == NULL ? PD_ENTRIES : 0);
+    if (c == NULL) {
+        return NULL;
+    }
+    c->parent = n;
+    c->index = i;
+    n->child[i] = c;
+    n->used++;
+    lead_to(n, i, c);
+    m->tables++;
+    m->stale |= n->parent == NULL ? PVR_STALE_CATALOGUE : PVR_STALE_DIRECTORY;
+    return c;
+}
+
+/* Takes n out of the tree when nothing is left in it, and what that empties
+ * above it; never the root. */
+static void retire_if_empty(struct pvr_mmu *m, struct pvr_mmu_node *n) {
+    while (n->used == 0 && n->parent != NULL) {
+        struct pvr_mmu_node *up = n->parent;
+        lead_to(up, n->index, NULL);
+        up->child[n->index] = NULL;
+        up->used--;
+        m->tables--;
+        m->stale |= up->parent == NULL ? PVR_STALE_CATALOGUE : PVR_STALE_DIRECTORY;
+        n->next = m->unused;
+        m->unused = n;
+        n = up;
+    }
+}
+
+/* ── mappings ───────────────────────────────────────────────────────────── */
+
+static bool range_ok(uint64_t at, uint64_t pages) {
+    return at % PVR_MMU_PAGE == 0 && pages != 0 && at < PVR_MMU_SPACE &&
+           pages <= (PVR_MMU_SPACE - at) / PVR_MMU_PAGE;
+}
+
+/* The page table of `at`, if there is one. */
+static struct pvr_mmu_node *table_at(const struct pvr_mmu *m, uint64_t at) {
+    const struct pvr_mmu_node *directory = m->root->child[pc_index(at)];
+    return directory == NULL ? NULL : directory->child[pd_index(at)];
+}
+
+/* From `at` to where the next page table begins. */
+static uint64_t to_the_next_table(uint64_t at, uint64_t end) {
+    uint64_t next = (at / PT_BYTES + 1u) * PT_BYTES;
+    return next < end ? next : end;
+}
+
+/* Clears [at, end) in the one table it lies in; returns how many were there. */
+static uint32_t clear_in(const struct pvr_mmu *m, uint64_t at, uint64_t end) {
+    struct pvr_mmu_node *t = table_at(m, at);
+    uint32_t n = 0;
+    for (; t != NULL && at < end; at += PVR_MMU_PAGE) {
+        if (entries(t)[pt_index(at)] != 0) {
+            entries(t)[pt_index(at)] = 0;
+            t->used--;
+            n++;
+        }
+    }
+    return n;
+}
+
+int pvr_mmu_unmap(struct pvr_mmu *m, uint64_t at, uint64_t pages) {
+    uint64_t end = at + pages * PVR_MMU_PAGE, next;
+    if (!range_ok(at, pages)) {
+        return KERR_INVAL;
+    }
+    for (; at < end; at = next) {
+        struct pvr_mmu_node *t = table_at(m, at);
+        uint32_t gone;
+        next = to_the_next_table(at, end);
+        if (m->root->child[pc_index(at)] == NULL) {
+            next = (at / PD_BYTES + 1u) * PD_BYTES; /* nothing in this whole GiB */
+            continue;
+        }
+        gone = clear_in(m, at, next);
+        m->pages -= gone;
+        m->stale |= gone != 0 ? PVR_STALE_TABLE : 0;
+        if (t != NULL) {
+            retire_if_empty(m, t);
+        }
+    }
+    return KERR_OK;
+}
+
+/* Maps up to the end of the table that `at` is in. On failure `*at` is how
+ * far it came. */
+static int map_in_table(struct pvr_mmu *m, uint64_t *at, uint64_t end, phys_t phys, uint32_t flags) {
+    struct pvr_mmu_node *d = child_of(m, m->root, pc_index(*at));
+    struct pvr_mmu_node *t = d == NULL ? NULL : child_of(m, d, pd_index(*at));
+    if (t == NULL) {
+        if (d != NULL) {
+            retire_if_empty(m, d);
+        }
+        return KERR_NOMEM;
+    }
+    for (; *at < end; *at += PVR_MMU_PAGE, phys += PVR_MMU_PAGE) {
+        if (entries(t)[pt_index(*at)] != 0) {
+            return KERR_EXIST; /* t is not empty: this one is in it */
+        }
+        entries(t)[pt_index(*at)] = pt_entry(phys, flags);
+        t->used++;
+        m->pages++;
+        m->stale |= PVR_STALE_TABLE;
+    }
+    return KERR_OK;
+}
+
+int pvr_mmu_map(struct pvr_mmu *m, uint64_t at, phys_t phys, uint64_t pages, uint32_t flags) {
+    uint64_t now = at, end = at + pages * PVR_MMU_PAGE;
+    if (!range_ok(at, pages) || phys % PVR_MMU_PAGE != 0 || phys >= PVR_MMU_SPACE ||
+        pages > (PVR_MMU_SPACE - phys) / PVR_MMU_PAGE) {
+        return KERR_INVAL;
+    }
+    while (now < end) {
+        int rc = map_in_table(m, &now, to_the_next_table(now, end), phys + (now - at), flags);
+        if (rc != KERR_OK) {
+            if (now > at) {
+                (void)pvr_mmu_unmap(m, at, (now - at) / PVR_MMU_PAGE);
+            }
+            return rc;
+        }
+    }
+    publish();
+    return KERR_OK;
+}
+
+void pvr_mmu_free_unused(struct pvr_mmu *m) {
+    while (m->unused != NULL) {
+        struct pvr_mmu_node *n = m->unused;
+        m->unused = n->next;
+        free_node(m, n);
+    }
+}
+
+void pvr_mmu_fini(struct pvr_mmu *m) {
+    if (m->root == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; i < PC_ENTRIES; i++) {
+        struct pvr_mmu_node *d = m->root->child[i];
+        for (uint32_t j = 0; d != NULL && j < PD_ENTRIES; j++) {
+            if (d->child[j] != NULL) {
+                free_node(m, d->child[j]);
+            }
+        }
+        if (d != NULL) {
+            free_node(m, d);
+        }
+    }
+    pvr_mmu_free_unused(m);
+    free_node(m, m->root);
+    *m = (struct pvr_mmu){0};
+}
+
+/* ── the walk ───────────────────────────────────────────────────────────── */
+
+static uint32_t flags_of(uint64_t entry) {
+    return ((entry & ROGUE_MMUCTRL_PT_DATA_READ_ONLY_EN) != 0 ? PVR_PAGE_READ_ONLY : 0) |
+           ((entry & ROGUE_MMUCTRL_PT_DATA_SLC_BYPASS_CTRL_EN) != 0 ? PVR_PAGE_SLC_BYPASS : 0) |
+           ((entry & ROGUE_MMUCTRL_PT_DATA_PM_META_PROTECT_EN) != 0 ? PVR_PAGE_PM_PROTECT : 0);
+}
+
+int pvr_mmu_walk(const struct pvr_mmu *m, uint64_t at, struct pvr_mmu_walk *out) {
+    const struct pvr_mmu_node *d, *t;
+    *out = (struct pvr_mmu_walk){.pc_index = pc_index(at), .pd_index = pd_index(at), .pt_index = pt_index(at)};
+    if (at >= PVR_MMU_SPACE) {
+        return KERR_INVAL;
+    }
+    out->pc_entry = ((const volatile uint32_t *)m->root->memory.cpu)[out->pc_index];
+    if ((out->pc_entry & ROGUE_MMUCTRL_PC_DATA_VALID_EN) == 0) {
+        return KERR_NOENT;
+    }
+    d = m->root->child[out->pc_index];
+    if (d == NULL || out->pc_entry != pc_entry(d->memory.phys)) {
+        return KERR_FAULT;
+    }
+    out->pd_entry = entries(d)[out->pd_index];
+    if ((out->pd_entry & ROGUE_MMUCTRL_PD_DATA_VALID_EN) == 0) {
+        return KERR_NOENT;
+    }
+    t = d->child[out->pd_index];
+    if (t == NULL || out->pd_entry != pd_entry(t->memory.phys)) {
+        return KERR_FAULT;
+    }
+    out->pt_entry = entries(t)[out->pt_index];
+    if ((out->pt_entry & ROGUE_MMUCTRL_PT_DATA_VALID_EN) == 0) {
+        return KERR_NOENT;
+    }
+    out->phys = (out->pt_entry & ~ROGUE_MMUCTRL_PAGE_4KB_RANGE_CLRMSK) | (at % PVR_MMU_PAGE);
+    out->flags = flags_of(out->pt_entry);
+    return KERR_OK;
+}
