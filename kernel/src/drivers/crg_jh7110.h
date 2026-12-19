@@ -120,6 +120,28 @@ int crg_enable_clock(enum crg_domain domain, uint32_t index);
  * is how a driver comes to look like it works. */
 int crg_release_reset(enum crg_domain domain, uint32_t id);
 
+/* The ways back, confirmed the same way: KERR_IO for a clock whose gate stays
+ * on, KERR_TIMEDOUT for a block that does not go into reset. */
+int crg_disable_clock(enum crg_domain domain, uint32_t index);
+int crg_hold_reset(enum crg_domain domain, uint32_t id);
+
+/* ── PLL2, of which the buses, the display and the GPU run ───────────────── */
+
+/* Its rate from its three words in the system controller (at 0x2c, 0x30 and
+ * 0x34): the oscillator's 24 MHz times the feedback (with a fraction in
+ * 1/2^24, unless it is in whole-number mode), divided by the pre- and the
+ * post-divider. 0 for words that make no sense. */
+static inline uint64_t crg_pll2_rate(uint32_t w2c, uint32_t w30, uint32_t w34) {
+    uint64_t times = (w2c >> 17) & 0xfffu;
+    uint64_t by = (uint64_t)(w34 & 0x3fu) << ((w30 >> 28) & 3u);
+    bool whole = ((w2c >> 15) & 3u) == 3u, fraction = ((w2c >> 15) & 3u) == 0;
+    uint64_t part = fraction ? 24000000ull * (w30 & 0xffffffu) >> 24 : 0;
+    return by == 0 || (!whole && !fraction) ? 0 : (24000000ull * times + part) / by;
+}
+
+/* The same, read now; 0 when this is not a JH7110. It is never set here. */
+uint64_t crg_pll2_hz(void);
+
 /* Switches on everything a device node asks for: each clock in its `clocks`
  * property and each reset in its `resets`.
  *

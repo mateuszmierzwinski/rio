@@ -9,6 +9,7 @@
 #include "core/errno.h"
 #include "drivers/dmac_jh7110.h"
 #include "kernel/areas.h"
+#include "kernel/dmamem.h"
 #include "kernel/uspace.h"
 
 #define ID_SHIFT 30u /* an area is 1 GiB at most */
@@ -111,6 +112,26 @@ static void find_the_dmac(void) {
     }
 }
 
+/* The word at the end is written by the kernel, for the device to find. */
+static int32_t driver_memory(struct testarea_do *d) {
+    static struct dma_mem mem;
+    const struct dma_request want = {.name = "test_dma", .bytes = d->value, .one_run = d->offset == 1u};
+    int rc;
+    dma_free(&mem);
+    d->id = 0;
+    if (d->value == 0) {
+        return KERR_OK;
+    }
+    rc = dma_alloc(&want, &mem);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    ((volatile uint64_t *)mem.cpu)[mem.bytes / 8u - 1u] = dma_address(&mem, mem.bytes - 8u);
+    dma_publish();
+    d->id = mem.area->object.id;
+    return KERR_OK;
+}
+
 static int32_t act(struct area *a, struct testarea_do *d) {
     switch (d->op) {
     case TESTAREA_DELETE:
@@ -151,6 +172,8 @@ int32_t testarea_ioctl(uint32_t request, virt_t arg) {
     }
     if (request == TESTAREA_MAKE) {
         rc = make(&data.make);
+    } else if (data.act.op == TESTAREA_DRIVER_MEMORY) {
+        rc = driver_memory(&data.act);
     } else {
         a = area_find(data.act.id);
         rc = a == NULL ? KERR_NOENT : act(a, &data.act);

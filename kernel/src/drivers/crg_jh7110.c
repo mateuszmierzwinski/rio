@@ -92,33 +92,61 @@ int crg_enable_clock(enum crg_domain domain, uint32_t index) {
     return KERR_IO;
 }
 
+int crg_disable_clock(enum crg_domain domain, uint32_t index) {
+    uint32_t off = crg_clock_offset(index);
+    if (domain >= CRG_DOMAINS || !domains[domain].up) {
+        return KERR_NOENT;
+    }
+    write_reg(domain, off, read_reg(domain, off) & ~CLOCK_ENABLE);
+    return (read_reg(domain, off) & CLOCK_ENABLE) == 0 ? KERR_OK : KERR_IO;
+}
+
 volatile uint32_t *crg_regs(enum crg_domain domain) {
     return domain >= CRG_DOMAINS || !domains[domain].up ? NULL : domains[domain].regs;
 }
 
-int crg_release_reset(enum crg_domain domain, uint32_t id) {
-    uint32_t bank, mask, assert_off, status_off;
+/* Holds a block in reset, or lets it go, and waits until the status bank
+ * says so: 1 for a released line. Confirmed rather than assumed, because a
+ * block still in reset accepts every write and ignores all of them. */
+static int move_reset(enum crg_domain domain, uint32_t id, bool hold) {
+    uint32_t bank = crg_reset_bank(id), mask = 1u << crg_reset_bit(id), assert_off, want;
     if (domain >= CRG_DOMAINS || !domains[domain].up) {
         return KERR_NOENT;
     }
     if (id >= layouts[domain].resets) {
         return KERR_INVAL;
     }
-    bank = crg_reset_bank(id);
-    mask = 1u << crg_reset_bit(id);
     assert_off = layouts[domain].assert_offset + bank;
-    status_off = layouts[domain].status_offset + bank;
-    /* Clearing the bit releases; setting it holds the block in reset. */
-    write_reg(domain, assert_off, read_reg(domain, assert_off) & ~mask);
+    want = hold ? 0u : mask;
+    write_reg(domain, assert_off, (read_reg(domain, assert_off) & ~mask) | (hold ? mask : 0u));
     for (uint32_t spin = 0; spin < CONFIRM_SPINS; spin++) {
-        /* A released line reads back as 1 in the status bank. Confirmed
-         * rather than assumed, because a block still in reset accepts every
-         * write and ignores all of them. */
-        if ((read_reg(domain, status_off) & mask) != 0) {
+        if ((read_reg(domain, layouts[domain].status_offset + bank) & mask) == want) {
             return KERR_OK;
         }
     }
     return KERR_TIMEDOUT;
+}
+
+int crg_release_reset(enum crg_domain domain, uint32_t id) {
+    return move_reset(domain, id, false);
+}
+
+int crg_hold_reset(enum crg_domain domain, uint32_t id) {
+    return move_reset(domain, id, true);
+}
+
+/* The system controller, which holds the PLLs' words (the SoC's memory map;
+ * the tree names it, but this is asked only where syscrg was found). */
+#define SYS_SYSCON 0x13030000ull
+#define SYS_SYSCON_BYTES 0x1000ull
+
+uint64_t crg_pll2_hz(void) {
+    static volatile uint32_t *syscon;
+    if (!domains[CRG_SYS].up) {
+        return 0;
+    }
+    syscon = syscon != NULL ? syscon : mmu_map_device(SYS_SYSCON, SYS_SYSCON_BYTES);
+    return syscon == NULL ? 0 : crg_pll2_rate(syscon[0x2c / 4], syscon[0x30 / 4], syscon[0x34 / 4]);
 }
 
 int crg_jh7110_attach(enum crg_domain domain, phys_t base, uint64_t size) {

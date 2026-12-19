@@ -48,6 +48,14 @@ static void make_an_area(int fd)
 		mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, (off_t)m.id << 30);
 		printf("spin: area %u\n", m.id);
 	}
+	/* And a driver's memory of 8 KiB in one run (TESTAREA_DRIVER_MEMORY). */
+	struct testarea_do {
+		unsigned id, op;
+		unsigned long offset, value, pad;
+	} d = {0, 11, 1, 8192, 0};
+	if (fd >= 0 && ioctl(fd, _IOWR('R', 8, struct testarea_do), &d) == 0) {
+		printf("spin: driver memory %u\n", d.id);
+	}
 }
 
 int main(void)

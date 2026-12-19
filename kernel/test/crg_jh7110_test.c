@@ -47,7 +47,23 @@ static void test_every_reset_is_its_own_bit(void) {
     }
 }
 
+/* PLL2's words: the two rates this SoC is run at, both in whole-number mode,
+ * then a fraction, the post-divider, and words that make no sense. */
+static void test_the_rate_of_pll2(void) {
+    const uint32_t whole = 3u << 15, times_99 = 99u << 17, times_256 = 256u << 17;
+    KTEST_CHECK(crg_pll2_rate(whole | times_99, 0, 2) == 1188000000ull);
+    KTEST_CHECK(crg_pll2_rate(whole | times_256, 0, 5) == 1228800000ull);
+    KTEST_CHECK(crg_pll2_rate(whole | times_99, 1u << 28, 2) == 594000000ull);
+    KTEST_CHECK(crg_pll2_rate(whole | times_99, 0x800000u, 2) == 1188000000ull); /* ignored */
+    KTEST_CHECK(crg_pll2_rate(times_99, 0x800000u, 2) == 1194000000ull);         /* 99.5 times */
+    KTEST_CHECK(crg_pll2_rate(1u << 15 | times_99, 0, 2) == 0);
+    KTEST_CHECK(crg_pll2_rate(whole | times_99, 0, 0) == 0);
+    /* Bits of its neighbours in the same words change nothing. */
+    KTEST_CHECK(crg_pll2_rate(whole | times_99 | 0x7fffu | 7u << 29, 0xc0000000u, 0xffffffc2u) == 1188000000ull);
+}
+
 int main(void) {
+    KTEST_RUN(test_the_rate_of_pll2);
     KTEST_RUN(test_a_word_per_clock);
     KTEST_RUN(test_resets_are_banked_by_thirty_two);
     KTEST_RUN(test_every_reset_is_its_own_bit);

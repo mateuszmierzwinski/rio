@@ -1,0 +1,104 @@
+# 2026-12-19, plan C0.2, C1, C2.1: the GPU under minikern for the first time. Kernel d71aa131dd735060, board VisionFive 2.
+# /dev/rio-gpu after 20 times off and on (the record is the last start's), then the kernel's log and KDL's pvr_info.
+# tools/linux/reg_diff.py refs/linux-oracle/regs/probe.log <record>: the same 1 accesses (of 36 in Linux's record).
+# up=1 core=36.50.54.182 core_hz=409599999 lost=0
+154.056278 minikern: rio-reg r64 00020 00240032003600b6
+kdl> dmesg 12
+log text=[00:02:33.974] I pvr: clocks as found: root 00000000 core 00000003 core_clk 00000000 sys 00000000 apb 00000000 rtc 0000000c axi 00000000
+log text=[00:02:33.986] I pvr: clocks set: root 00000000 core 00000003 core_clk 80000000 sys 80000000 apb 80000000 rtc 8000000c axi 80000000
+log text=[00:02:33.997] I pvr: core at 409599 kHz (PLL2 1228799 kHz / 3)
+log text=[00:02:34.003] I pvr: core 36.50.54.182
+log text=[00:02:34.008] I pvr: firmware powervr/rogue_36.50.54.182_v1.fw: version 1.1 build 6976702, 131072 bytes
+log text=[00:02:34.019] I pvr: power domain GPUA on (rc 0, domains on 07, before 07, status 00000000)
+log text=[00:02:34.027] I pvr: clocks as found: root 00000000 core 00000003 core_clk 00000000 sys 00000000 apb 00000000 rtc 0000000c axi 00000000
+log text=[00:02:34.039] I pvr: clocks set: root 00000000 core 00000003 core_clk 80000000 sys 80000000 apb 80000000 rtc 8000000c axi 80000000
+log text=[00:02:34.050] I pvr: core at 409599 kHz (PLL2 1228799 kHz / 3)
+log text=[00:02:34.056] I pvr: core 36.50.54.182
+log text=[00:02:34.060] I pvr: firmware powervr/rogue_36.50.54.182_v1.fw: version 1.1 build 6976702, 131072 bytes
+kdl> pvr_info
+gpu core=36.50.54.182 core_hz=409599999
+firmware version=1.1 build=6976702 bytes=131072 code=102400 data=20480
+section id=4 type=code at=0xc0000000 max=0x2f000 bytes=0x17000 offset=0x0
+section id=5 type=code at=0x9fc02000 max=0x2000 bytes=0x1000 offset=0x17000
+section id=6 type=code at=0xbfc00000 max=0x1000 bytes=0x1000 offset=0x18000
+section id=7 type=data at=0xc0032000 max=0x8000 bytes=0x3000 offset=0x0
+section id=8 type=data at=0xbfc01000 max=0x1000 bytes=0x1000 offset=0x3000
+section id=9 type=data at=0xcf600000 max=0x1000 bytes=0x1000 offset=0x4000
+feature name=axi_acelite
+feature name=cdm_control_stream_format value=1
+feature name=common_store_size_in_dwords value=16384
+feature name=compute
+feature name=compute_overlap
+feature name=coreid_per_os
+feature name=fbcdc value=50
+feature name=fbcdc_algorithm value=50
+feature name=fbcdc_architecture value=7
+feature name=fbc_max_default_descriptors value=0
+feature name=fbc_max_large_descriptors value=0
+feature name=gpu_multicore_support
+feature name=gpu_virtualisation
+feature name=gs_rta_support
+feature name=irq_per_os
+feature name=isp_max_tiles_in_flight value=4
+feature name=isp_samples_per_pixel value=1
+feature name=layout_mars value=1
+feature name=max_partitions value=10
+feature name=meta_coremem_size value=0
+feature name=mips
+feature name=num_clusters value=1
+feature name=num_isp_ipp_pipes value=4
+feature name=num_osids value=8
+feature name=num_raster_pipes value=1
+feature name=pbe2_in_xe
+feature name=pbvnc_coreid_reg
+feature name=perfbus
+feature name=phys_bus_width value=36
+feature name=roguexe
+feature name=simple_internal_parameter_format
+feature name=simple_internal_parameter_format_v2
+feature name=simple_parameter_format_version value=2
+feature name=slc_banks value=1
+feature name=slc_cache_line_size_bits value=512
+feature name=slc_size_configurable
+feature name=slc_size_in_kilobytes value=16
+feature name=soc_timer
+feature name=sys_bus_secure_reset
+feature name=tile_size_x value=16
+feature name=tile_size_y value=16
+feature name=tpu_cem_datamaster_global_registers
+feature name=tpu_dm_global_registers
+feature name=usc_min_output_registers_per_pix value=2
+feature name=virtual_address_space_bits value=40
+feature name=xe_architecture value=1
+feature name=xe_memory_hierarchy
+feature name=xe_tpu2
+feature name=xpu_max_regbanks_addr_width value=19
+feature name=xpu_max_slaves value=3
+feature name=xpu_register_broadcast value=1
+quirk name=brn63553
+quirk name=brn71242
+enhancement name=ern35421
+enhancement name=ern38748
+enhancement name=ern42290
+enhancement name=ern42606
+enhancement name=ern47025
+enhancement name=ern57596
+kdl> areas
+total live=0 waiting=0 bytes=0 made=48956 refused=28 pool_bytes=67108864 pool_free=67108864 elsewhere=1984
+# areas_test on the board with a driver's memory (kernel/dmamem.h):
+# driver memory in pages
+allocate ok 0
+a-device-finds-the-kernels-word ok 2535739384
+runs ok 0
+in-one-piece-if-asked ok 1
+free ok 0
+it-is-gone ok -2
+too-much ok -22
+# driver memory in one run
+allocate ok 0
+a-device-finds-the-kernels-word ok 1110441976
+runs ok 0
+in-one-piece-if-asked ok 1
+free ok 0
+it-is-gone ok -2
+too-much ok -22

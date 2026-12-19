@@ -36,6 +36,9 @@ int pmu_jh7110_init(const struct fdt *fdt) {
     phys_t base = 0;
     uint64_t size = 0;
     void *at;
+    if (regs != NULL) {
+        return KERR_OK;
+    }
     if (fdt_find_compatible(fdt, PMU_COMPATIBLE, path, sizeof path) != KERR_OK ||
         fdt_device_reg(fdt, path, 0, &base, &size) != KERR_OK) {
         return KERR_NOENT;

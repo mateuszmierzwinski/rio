@@ -176,6 +176,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   `pvr_bo.h` (buffers: uncached areas). `echo 1 >
   /dev/rio-drmtrace` records every request in the form of the oracle's strace, and `tools/linux/ioctl_diff.py <a> <b>` compares the two.
   A new request is right when `tests/userland/dri` passes on the Linux oracle **and** the diff is empty.
+- **The GPU's driver** (`drivers/pvr/`, plan C): what Linux's files of the same names do, over `third_party/c/powervr` (its
+  headers, unchanged, under MIT: never edit them, import again). `echo 1 > /dev/rio-gpu` switches it on and `echo 0` off,
+  **not the boot**: what hangs the bus must not keep the board from starting. `cat /dev/rio-gpu` is every register access in
+  the oracle's form, and `tools/linux/reg_diff.py refs/linux-oracle/regs/probe.log <it>` compares. KDL: `pvr_info`.
+  The firmware is read from `/lib/firmware/powervr/`, and is never in this repository.
+- **Memory for a device**: `kernel/dmamem.h` (`dma_alloc`), an area with the kernel's view of it. `snoops` says whether the
+  device looks in the caches; get it wrong and nothing arrives (`docs/kernel/areas.md` §2.3).
 - Detectors kept in tree: `sched_stack_overflows`, `sched_slot_aliases`, `sched_spawn_failures`,
   `smp_hart_misses`, `uspace_replaced_pages`, `uspace_impossible_frames`, `uspace_stale_records`,
   `sched_overdue_wakes`, `sched_lost_deadlines`, `sched_missed_pokes`, `uspace_accessed_faults`,

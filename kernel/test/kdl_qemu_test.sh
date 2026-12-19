@@ -86,7 +86,8 @@ ask "dmesg 3" "aslr"
 area="$(tr -d '\r\0' < "$log" | sed -n 's/.*spin: area \([0-9]*\)$/\1/p' | head -1)"
 [ -n "$area" ] || fail "the program made no area"
 ask areas "area id=$area name=\"test_area\" owner=1 bytes=12288 backed=12288 lock=full_lock"
-ask areas "total live=1 waiting=0 bytes=12288"
+ask areas 'name="test_dma" owner=0 bytes=8192 backed=8192 lock=contiguous'
+ask areas "total live=2 waiting=0 bytes=20480"
 ask "area $area" "holders=2 mapped=1 deleted=0"
 ask "area $area" "run offset=0x0 phys=0x"
 ask "area 99999" "error=no-such-area" 1

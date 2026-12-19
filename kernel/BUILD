@@ -156,11 +156,93 @@ cc_library(
     ],
 )
 
+# The GPU (plan C). The pure part: its firmware's image, and what it says of
+# the core.
+cc_library(
+    name = "pvr_pure",
+    srcs = [
+        "src/drivers/pvr/pvr_dump.c",
+        "src/drivers/pvr/pvr_fwimage.c",
+    ],
+    hdrs = [
+        "src/drivers/pvr/pvr_dump.h",
+        "src/drivers/pvr/pvr_fwimage.h",
+    ],
+    strip_include_prefix = "src",
+    deps = [
+        ":core_boot",
+        "//third_party/c/powervr",
+    ],
+)
+
+cc_test(
+    name = "pvr_fwimage_test",
+    size = "small",
+    srcs = ["test/pvr_fwimage_test.c"],
+    deps = [
+        ":ktest",
+        ":pvr_pure",
+    ],
+)
+
+# Registers with their record, power, the core's id.
+cc_library(
+    name = "drivers_pvr",
+    srcs = [
+        "src/drivers/pvr/pvr_gpu.c",
+        "src/drivers/pvr/pvr_kdl.c",
+        "src/drivers/pvr/pvr_power.c",
+        "src/drivers/pvr/pvr_regs.c",
+    ],
+    hdrs = [
+        "src/drivers/pvr/pvr_gpu.h",
+        "src/drivers/pvr/pvr_kdl.h",
+        "src/drivers/pvr/pvr_power.h",
+        "src/drivers/pvr/pvr_regs.h",
+    ],
+    strip_include_prefix = "src",
+    target_compatible_with = ["//kernel/platforms:riscv64"],
+    deps = [
+        ":arch_riscv",
+        ":console",
+        ":core_boot",
+        ":drivers_gpio",
+        ":drivers_pmu",
+        ":kdl_cmd",
+        ":kdl_io",
+        ":kernel_areas",
+        ":kfmt",
+        ":pvr_pure",
+    ],
+)
+
+# The JH7110's power domains.
+cc_library(
+    name = "drivers_pmu",
+    srcs = ["src/drivers/pmu_jh7110.c"],
+    hdrs = [
+        "src/drivers/mmio_poll.h",
+        "src/drivers/pmu_jh7110.h",
+    ],
+    strip_include_prefix = "src",
+    target_compatible_with = ["//kernel/platforms:riscv64"],
+    deps = [
+        ":arch_riscv",
+        ":core_boot",
+    ],
+)
+
 # Areas over the machine's memory: the pool, the flush, the commands.
 cc_library(
     name = "kernel_areas",
-    srcs = ["src/kernel/areas.c"],
-    hdrs = ["src/kernel/areas.h"],
+    srcs = [
+        "src/kernel/areas.c",
+        "src/kernel/dmamem.c",
+    ],
+    hdrs = [
+        "src/kernel/areas.h",
+        "src/kernel/dmamem.h",
+    ],
     strip_include_prefix = "src",
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
@@ -1416,14 +1498,11 @@ cc_library(
         "src/drivers/dc8200.c",
         "src/drivers/display_jh7110.c",
         "src/drivers/inno_hdmi.c",
-        "src/drivers/pmu_jh7110.c",
     ],
     hdrs = [
         "src/drivers/dc8200.h",
         "src/drivers/display_jh7110.h",
         "src/drivers/inno_hdmi.h",
-        "src/drivers/mmio_poll.h",
-        "src/drivers/pmu_jh7110.h",
     ],
     strip_include_prefix = "src",
     target_compatible_with = ["//kernel/platforms:riscv64"],
@@ -1434,6 +1513,7 @@ cc_library(
         ":drivers_ccache",
         ":drivers_gpio",
         ":drivers_i2c",
+        ":drivers_pmu",
     ],
 )
 
@@ -1868,6 +1948,7 @@ cc_library(
         "src/kernel/drm_trace.c",
         "src/kernel/drmdev.c",
         "src/kernel/pvr_bo.c",
+        "src/kernel/pvrdev.c",
         "src/kernel/fbdev.c",
         "src/kernel/fdobjects.c",
         "src/kernel/i2cdev.c",
@@ -1914,6 +1995,7 @@ cc_library(
         "src/kernel/drm_trace.h",
         "src/kernel/drmdev.h",
         "src/kernel/pvr_bo.h",
+        "src/kernel/pvrdev.h",
         "src/kernel/fbdev.h",
         "src/kernel/i2cdev.h",
         "src/kernel/irqthread.h",
@@ -1953,6 +2035,7 @@ cc_library(
         ":area",
         ":kernel_areas",
         ":drivers_dmac",
+        ":drivers_pvr",
         ":handles",
         ":ksyms",
         ":syncobj",

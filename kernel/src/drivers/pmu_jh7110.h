@@ -23,8 +23,8 @@
 #define PMU_DOMAIN_GPUA (1u << 2)
 #define PMU_DOMAIN_VOUT (1u << 4)
 
-/* Finds and maps the PMU (`power-controller@17030000`). KERR_NOENT when the
- * tree does not describe one. */
+/* Finds and maps the PMU (`power-controller@17030000`). Once; asked again it
+ * says KERR_OK. KERR_NOENT when the tree does not describe one. */
 int pmu_jh7110_init(const struct fdt *fdt);
 
 /* The domains currently on, as bits. 0 before `pmu_jh7110_init`. */

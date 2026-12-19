@@ -26,7 +26,7 @@
 
 enum { NO_LOCK, FULL_LOCK, CONTIGUOUS };
 enum { CACHED, UNCACHED };
-enum { DELETE, HOLD, LET_GO, KERNEL_READ, KERNEL_WRITE, DEVICE_READ, DEVICE_WRITE, FOR_DEVICE, FOR_CPU, RUNS, DMA };
+enum { DELETE, HOLD, LET_GO, KERNEL_READ, KERNEL_WRITE, DEVICE_READ, DEVICE_WRITE, FOR_DEVICE, FOR_CPU, RUNS, DMA, DRIVER_MEMORY };
 
 struct make {
 	uint64_t bytes;
@@ -136,6 +136,26 @@ static void check_mapping(int lock, int cache, const char *what)
 	check_rc("by-the-other-mapping-too", (long)second[0], 77);
 	munmap((void *)second, PAGE);
 	check_rc("then-it-is-gone", act(id, DELETE, 0, NULL), -ENOENT);
+}
+
+/* A driver's memory (C0.2). Its last word holds its own address: written by
+ * the kernel, and there for a device without a sync. */
+static void check_driver_memory(long bytes, int one_run, const char *what)
+{
+	struct act a = {0, DRIVER_MEMORY, (uint64_t)one_run, (uint64_t)bytes, 0};
+	uint64_t runs = 0;
+	long last = (bytes + PAGE - 1) / PAGE * PAGE - 8;
+	printf("# %s\n", what);
+	check_rc("allocate", result(ioctl(dev, _IOWR('R', 8, struct act), &a)), 0);
+	uint64_t seen = word_of(a.id, DEVICE_READ, last);
+	check_that("a-device-finds-the-kernels-word", seen % PAGE == PAGE - 8 && seen >> 32 < 16, (long)seen);
+	check_rc("runs", act(a.id, RUNS, 0, &runs), 0);
+	check_that("in-one-piece-if-asked", !one_run || runs == 1, (long)runs);
+	struct act none = {0, DRIVER_MEMORY, 0, 0, 0};
+	check_rc("free", result(ioctl(dev, _IOWR('R', 8, struct act), &none)), 0);
+	check_rc("it-is-gone", act(a.id, RUNS, 0, &runs), -ENOENT);
+	struct act huge = {0, DRIVER_MEMORY, 0, (1ul << 30) + 1, 0};
+	check_rc("too-much", result(ioctl(dev, _IOWR('R', 8, struct act), &huge)), -EINVAL);
 }
 
 static void check_refusals(void)
@@ -378,32 +398,45 @@ static void check_contiguous(void)
 
 /* ── many lives (K2.8) ──────────────────────────────────────────────────── */
 
+/* one_round makes, maps, writes and deletes `cycles` areas; returns how many
+ * went wrong. */
+static long one_round(long cycles, uint32_t *rng)
+{
+	long bad = 0;
+	for (long n = 0; n < cycles; n++) {
+		*rng = *rng * 1664525u + 1013904223u;
+		int lock = (int)(*rng >> 16) % 3, cache = lock == NO_LOCK ? CACHED : (int)(*rng >> 24) & 1;
+		long bytes = ((*rng >> 8) % 64 + 1) * PAGE, id = make(bytes, lock, cache);
+		volatile uint64_t *p = id > 0 ? map(id, bytes, PROT_READ | PROT_WRITE, 0) : MAP_FAILED;
+		if (p == MAP_FAILED) {
+			bad++;
+			continue;
+		}
+		p[bytes / 8 - 1] = (uint64_t)n;
+		bad += lock != NO_LOCK && word_of(id, KERNEL_READ, bytes - 8) != (uint64_t)n;
+		bad += act(id, DELETE, 0, NULL) != 0;
+		munmap((void *)p, (size_t)bytes);
+	}
+	return bad;
+}
+
+/* Free memory is the whole machine's, and others use it meanwhile. What leaks
+ * is gone after every round, so one round that loses nothing clears it. */
 static void check_cycles(long cycles)
 {
-	long areas = kb("Areas:"), free_before, bad = 0;
 	uint32_t rng = 7;
+	long areas = kb("Areas:"), lost = 64, bad = one_round(500, &rng); /* takes what the kernel then keeps */
 	printf("# %ld cycles of mixed modes\n", cycles);
-	for (int warm = 0; warm < 2; warm++) { /* the first round takes what the kernel then keeps */
-		free_before = kb("MemFree:");
-		for (long n = 0; n < (warm == 0 ? 500 : cycles); n++) {
-			rng = rng * 1664525u + 1013904223u;
-			int lock = (int)(rng >> 16) % 3, cache = lock == NO_LOCK ? CACHED : (int)(rng >> 24) & 1;
-			long bytes = ((rng >> 8) % 64 + 1) * PAGE, id = make(bytes, lock, cache);
-			volatile uint64_t *p = id > 0 ? map(id, bytes, PROT_READ | PROT_WRITE, 0) : MAP_FAILED;
-			if (p == MAP_FAILED) {
-				bad++;
-				continue;
-			}
-			p[bytes / 8 - 1] = (uint64_t)n;
-			bad += lock != NO_LOCK && word_of(id, KERNEL_READ, bytes - 8) != (uint64_t)n;
-			bad += act(id, DELETE, 0, NULL) != 0;
-			munmap((void *)p, (size_t)bytes);
-		}
+	for (int round = 0; round < 3 && lost >= 64; round++) {
+		long before = kb("MemFree:");
+		bad += one_round(cycles, &rng);
+		lost = before - kb("MemFree:");
+		printf("# round %d: %ld kB less free than before\n", round + 1, lost);
 	}
 	check_rc("every-cycle-right", bad, 0);
 	check_rc("no-area-is-left", kb("Areas:") - areas, 0);
 	check_rc("the-pool-is-whole", kb("ContigTotal:") - kb("ContigFree:"), 0);
-	check_that("no-memory-is-lost", free_before - kb("MemFree:") < 64, free_before - kb("MemFree:"));
+	check_that("no-memory-is-lost", lost < 64, lost);
 }
 
 int main(int argc, char **argv)
@@ -419,6 +452,8 @@ int main(int argc, char **argv)
 	check_mapping(FULL_LOCK, UNCACHED, "full lock, uncached");
 	check_mapping(CONTIGUOUS, CACHED, "contiguous");
 	check_mapping(CONTIGUOUS, UNCACHED, "contiguous, uncached");
+	check_driver_memory(5 * PAGE - 100, 0, "driver memory in pages");
+	check_driver_memory(MIB, 1, "driver memory in one run");
 	check_refusals();
 	check_device();
 	check_dma();

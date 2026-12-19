@@ -37,6 +37,11 @@ enum testarea_op {
      * `value`, by the addresses a device is given. ENOENT where there is no
      * controller. (It cannot reach the alias: such a copy never ends.) */
     TESTAREA_DMA,
+    /* A driver's memory (kernel/dmamem.h) of `value` bytes, for a device that
+     * does not look in the caches; offset 1: in one run. `id` is out, the
+     * area's. There is one at a time; the next call, or one of 0 bytes, gives
+     * it back. */
+    TESTAREA_DRIVER_MEMORY,
 };
 
 struct testarea_do {

@@ -80,6 +80,7 @@
 #include "kernel/spidev.h"
 #include "kernel/watchdog.h"
 #include "kernel/procfiles.h"
+#include "kernel/pvrdev.h"
 #include "core/boardspec.h"
 #include "kernel/random.h"
 #include "kernel/sched.h"
@@ -5746,9 +5747,13 @@ static void offer_uncached_memory(uint64_t dtb) {
 
 /* `minikern.pvr`: the GPU's nodes. Off by default while no driver stands
  * behind them: a program that finds a card expects one. */
-static void offer_the_gpu(void) {
+static void offer_the_gpu(uint64_t dtb) {
+    struct fdt fdt;
     if (cmdline_has(boot_cmdline, "minikern.pvr")) {
         kprintf("drm: rc %d\n", drmdev_install());
+        if (fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) == KERR_OK) {
+            kprintf("pvr: node rc %d\n", pvrdev_install(&fdt));
+        }
     }
 }
 
@@ -5758,7 +5763,7 @@ static void kmain_after_devices(uint64_t hart, uint64_t dtb) {
     offer_the_i2c_buses(dtb);
     offer_spi_and_pwm(dtb);
     offer_the_test_devices(dtb);
-    offer_the_gpu();
+    offer_the_gpu(dtb);
     offer_uncached_memory(dtb);
     /* **After the harts are up**, because half of what it measures is about
      * them: how many are schedulable, and what an interrupt between two of

@@ -146,6 +146,9 @@ Checked 2026-12-18 by reading the 7.3.9 source (signed tarball, `tools/linux/bui
    `gpu_sys_clk` 307.2 MHz (from `isp_axi`), `gpu_apb` 51.2 MHz, `gpu_rtc_toggle` 2 MHz. So the core runs
    slower than downstream's 594 MHz, the safe direction. No `assigned-clocks` is added until the firmware
    boots; the rate is a tuning question, not a bring-up one.
+   **minikern, 2026-12-19:** the same words in the same registers (root 0, core divider 3) and the same PLL2, read from its
+   own registers (`crg_pll2_hz`): 1,228.8 MHz, core 409.6 MHz. `kernel/src/drivers/pvr/pvr_power.c` switches the clocks on in
+   Linux's order; the firmware finds them all off, and the GPUA domain already on (`domains 07`).
 5. **The PMU's hardware-event mask.** Downstream clears it (`starfive_pmu_hw_event_turn_off_mask(0)`)
    before enabling the clocks. Mainline's PMU driver has no such call: it switches domains only
    through the software-encourage sequence.
