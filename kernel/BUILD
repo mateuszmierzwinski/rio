@@ -100,6 +100,25 @@ cc_test(
     ],
 )
 
+# Fences and sync objects (plan C6.3): pure, host-tested.
+cc_library(
+    name = "syncobj",
+    srcs = ["src/core/syncobj.c"],
+    hdrs = ["src/core/syncobj.h"],
+    strip_include_prefix = "src",
+    deps = [":core_boot"],
+)
+
+cc_test(
+    name = "syncobj_test",
+    size = "small",
+    srcs = ["test/syncobj_test.c"],
+    deps = [
+        ":ktest",
+        ":syncobj",
+    ],
+)
+
 # The empty table a kernel's first link carries (riscv_minikern.bzl).
 genrule(
     name = "ksyms_none",
@@ -1777,6 +1796,8 @@ cc_library(
         "src/kernel/sched.c",
         "src/kernel/backtrace.c",
         "src/kernel/chardev.c",
+        "src/kernel/drm_syncobj.c",
+        "src/kernel/drm_trace.c",
         "src/kernel/drmdev.c",
         "src/kernel/fbdev.c",
         "src/kernel/fdobjects.c",
@@ -1818,6 +1839,8 @@ cc_library(
         "src/arch/riscv/sigframe.h",
         "src/kernel/backtrace.h",
         "src/kernel/chardev.h",
+        "src/kernel/drm_syncobj.h",
+        "src/kernel/drm_trace.h",
         "src/kernel/drmdev.h",
         "src/kernel/fbdev.h",
         "src/kernel/i2cdev.h",
@@ -1853,7 +1876,9 @@ cc_library(
         ":cpumap",
         ":kobject",
         ":kernel_kdl",
+        ":handles",
         ":ksyms",
+        ":syncobj",
         ":unwind",
         ":netlink_change",
         ":fbinfo",

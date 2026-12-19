@@ -7,6 +7,7 @@ cc_binary(
     copts = ["-Wall", "-Wextra", "-Werror", "-Wno-unused-result"],
     target_compatible_with = ["//platforms:musl"],
     linkopts = [
+        "-pthread",
         "-static",
     ],
     deps = ["//tests/userland/check"],

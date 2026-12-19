@@ -1,0 +1,245 @@
+{
+  "board": "192.168.86.20",
+  "booted": true,
+  "started_at": "2026-12-19T13:45:32Z",
+  "finished_at": "2026-12-19T13:47:17Z",
+  "pass": true,
+  "passed": 39,
+  "failed": 0,
+  "results": [
+    {
+      "name": "services started",
+      "pass": true,
+      "detail": "hostname timesyncd qmcd sshd statsd: started",
+      "duration_ms": 1849
+    },
+    {
+      "name": "statsd answers",
+      "pass": true,
+      "detail": "http://192.168.86.20:8088/: 200",
+      "duration_ms": 298
+    },
+    {
+      "name": "qmcd health",
+      "pass": true,
+      "detail": "http://192.168.86.20:9910/v1/health: 200",
+      "duration_ms": 275
+    },
+    {
+      "name": "/sbin/init -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1538
+    },
+    {
+      "name": "/sbin/openrc -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1718
+    },
+    {
+      "name": "/sbin/openrc-run -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1430
+    },
+    {
+      "name": "/bin/rc -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1492
+    },
+    {
+      "name": "/sbin/rc-service -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1468
+    },
+    {
+      "name": "/sbin/rc-status -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1774
+    },
+    {
+      "name": "/sbin/rc-update -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1331
+    },
+    {
+      "name": "/sbin/start-stop-daemon -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1324
+    },
+    {
+      "name": "/sbin/reboot -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1620
+    },
+    {
+      "name": "/bin/sshd -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1640
+    },
+    {
+      "name": "/bin/statsd -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 2208
+    },
+    {
+      "name": "/bin/qmcd -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1703
+    },
+    {
+      "name": "/sbin/timesyncd -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1298
+    },
+    {
+      "name": "/bin/binnacle -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 2082
+    },
+    {
+      "name": "/bin/top -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1326
+    },
+    {
+      "name": "/bin/less -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1539
+    },
+    {
+      "name": "/bin/nanog -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1772
+    },
+    {
+      "name": "/sbin/xfscheck -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1500
+    },
+    {
+      "name": "/bin/coreutils -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1641
+    },
+    {
+      "name": "/bin/sh -h",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1400
+    },
+    {
+      "name": "shell",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1461
+    },
+    {
+      "name": "uname",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1774
+    },
+    {
+      "name": "proc version",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1516
+    },
+    {
+      "name": "ls and wc",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1762
+    },
+    {
+      "name": "sort and uniq",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1744
+    },
+    {
+      "name": "sed and grep",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1944
+    },
+    {
+      "name": "sha256sum",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1542
+    },
+    {
+      "name": "base64",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1941
+    },
+    {
+      "name": "files in /tmp",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 2318
+    },
+    {
+      "name": "date",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1600
+    },
+    {
+      "name": "ping loopback",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1917
+    },
+    {
+      "name": "ifconfig",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 2114
+    },
+    {
+      "name": "netstat",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1978
+    },
+    {
+      "name": "rc-status",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1536
+    },
+    {
+      "name": "less as a filter",
+      "pass": true,
+      "detail": "exit 0",
+      "duration_ms": 1595
+    },
+    {
+      "name": "nanog open, edit, save, reopen",
+      "pass": true,
+      "detail": "/tmp/goregress-nanog.txt: written, read back, reopened",
+      "duration_ms": 9428
+    }
+  ]
+}

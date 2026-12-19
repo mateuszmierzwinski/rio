@@ -49,6 +49,7 @@
 #define KERR_PROTO   (-71)  /* a peer broke its own protocol */
 #define KERR_XDEV    (-18)  /* EXDEV: a link across two filesystems */
 #define KERR_NOTSUP  (-95)  /* EOPNOTSUPP: understood, and refused */
+#define KERR_TIME (-62)  /* a timer ran out: DRM's waits, where others say ETIMEDOUT */
 #define KERR_TIMEDOUT (-110)
 #define KERR_NETUNREACH (-101) /* no route to that network */
 /* A filesystem's log holds work that was never committed to its metadata.

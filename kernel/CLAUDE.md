@@ -169,6 +169,9 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     only what `KLOCK STUCK` says.
   - **`--define=minikern_hardened=1`** builds a kernel without any of it: no break-in, no table, and a panic names its cause
     and no address (`test/hardened_qemu_test.sh`).
+- **The GPU's nodes** (`minikern.pvr`, off until a driver stands behind them): `kernel/drmdev.h`, `drm_syncobj.h`. `echo 1 >
+  /dev/rio-drmtrace` records every request in the form of the oracle's strace, and `tools/linux/ioctl_diff.py <a> <b>` compares the two.
+  A new request is right when `tests/userland/dri` passes on the Linux oracle **and** the diff is empty.
 - Detectors kept in tree: `sched_stack_overflows`, `sched_slot_aliases`, `sched_spawn_failures`,
   `smp_hart_misses`, `uspace_replaced_pages`, `uspace_impossible_frames`, `uspace_stale_records`,
   `sched_overdue_wakes`, `sched_lost_deadlines`, `sched_missed_pokes`, `uspace_accessed_faults`,

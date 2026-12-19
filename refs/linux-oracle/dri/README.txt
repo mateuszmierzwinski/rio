@@ -1,0 +1,4 @@
+# tests/userland/dri (static musl binary) under strace -f -v -X raw -s 4096 -xx -e trace=ioctl on the Linux oracle:
+# 7.3.9 + 0001-0009, the board's BXE-4-32, 2026-12-19; the kernel, driver and firmware of ../regs/manifest.json. 109 of
+# 109 checks passed there. It is the reference for minikern's own recording (refs/minikern/2026-12-19-dri-test.trace):
+#   python3 tools/linux/ioctl_diff.py refs/linux-oracle/dri/dri_test.strace <trace>

@@ -1,0 +1,137 @@
+C6.2, C6.3, C6.5, B4.2: tests/userland/dri on minikern (QEMU, minikern.pvr) and on the Linux oracle (7.3.9 + 0001-0009,
+the board's GPU), 2026-12-19. The same static binary: 109 of 109 on both.
+
+tools/linux/ioctl_diff.py refs/linux-oracle/dri/dri_test.strace refs/minikern/2026-12-19-dri-test.trace
+(the one difference is which of two threads' requests, ending together, is written first)
+--- refs/linux-oracle/dri/dri_test.strace
++++ refs/minikern/2026-12-19-dri-test.trace
+@@ -69,8 +69,8 @@
+ SYNCOBJ_DESTROY 0xc00864c0 {#1 0} => {#1 0} = 0
+ SYNCOBJ_DESTROY 0xc00864c0 {#2 0} => {#2 0} = 0
+ SYNCOBJ_CREATE 0xc00864bf {0 0} => {#1 0} = 0
++SYNCOBJ_SIGNAL 0xc01064c5 {P 1 0} => {P 1 0} = 0
+ SYNCOBJ_WAIT 0xc02864c3 {P T 1 3 5 0 0 0} => {P T 1 3 ffffffff 0 0 0} = 0
+-SYNCOBJ_SIGNAL 0xc01064c5 {P 1 0} => {P 1 0} = 0
+ SYNCOBJ_DESTROY 0xc00864c0 {#1 0} => {#1 0} = 0
+ SYNCOBJ_CREATE 0xc00864bf {0 1} => {#1 1} = 0
+ SYNCOBJ_DESTROY 0xc00864c0 {? 0} => {? 0} = EINVAL
+
+card0-is-listed ok 1
+renderD128-is-listed ok 1
+# /dev/dri/card0
+stat ok 0
+character-device ok 8624
+number ok 57856
+opens ok 3
+opens-again-beside-it ok 4
+fstat-agrees ok 57856
+unknown-drm-request ok -22
+request-of-another-kind ok -25
+no-event-waits ok 0
+first-closes ok 0
+second-outlives-it ok -25
+# /dev/dri/renderD128
+stat ok 0
+character-device ok 8624
+number ok 57984
+opens ok 3
+opens-again-beside-it ok 4
+fstat-agrees ok 57984
+unknown-drm-request ok -22
+request-of-another-kind ok -25
+no-event-waits ok 0
+first-closes ok 0
+second-outlives-it ok -25
+# /sys/dev/char/226:0
+drm-is-a-directory ok 1
+subsystem-is-platform ok 0
+uevent-names-the-driver ok 0
+uevent-has-the-compatibles ok 0
+cpu-capacity ok 0
+# /sys/dev/char/226:128
+drm-is-a-directory ok 1
+subsystem-is-platform ok 0
+uevent-names-the-driver ok 0
+uevent-has-the-compatibles ok 0
+cpu-capacity ok 0
+# requests, card0
+version-lengths ok 0
+version-is-1.0.0 ok 1
+version-tells-the-lengths ok 55
+version-name ok 0
+version-name-cut ok 7
+version-bad-pointer ok -14
+null-structure ok -14
+cap-monotonic ok 1
+cap-syncobj ok 1
+cap-timeline ok 1
+cap-of-a-display ok -95
+cap-unknown ok -95
+close-no-buffer ok -22
+display-resources ok -95
+# requests, renderD128
+version-lengths ok 0
+version-is-1.0.0 ok 1
+version-tells-the-lengths ok 55
+version-name ok 0
+version-name-cut ok 7
+version-bad-pointer ok -14
+null-structure ok -14
+cap-monotonic ok 1
+cap-syncobj ok 1
+cap-timeline ok 1
+cap-of-a-display ok -95
+cap-unknown ok -95
+close-no-buffer ok -22
+display-resources ok -13
+# sync objects
+create ok 1024
+create-bad-flags ok 0
+wait-for-nothing ok 1005
+wait-signalled ok 1000
+wait-nothing-submitted ok -22
+wait-for-submit-polls ok -62
+wait-any-finds-the-second ok 1001
+wait-all-does-not ok -62
+wait-unknown-handle ok -2
+wait-bad-flags ok -22
+wait-available-is-a-timeline's ok -22
+wait-bad-pointer ok -14
+wait-times-out ok -62
+after-its-time ok 54524400
+signal ok 0
+is-signalled ok 1000
+reset ok 0
+is-empty-again ok -22
+reset-none ok -22
+reset-padding ok -22
+destroy ok 0
+destroy-twice ok -22
+destroy-padding ok -22
+padding-destroyed-nothing ok 0
+# timelines
+query-empty ok 0
+signal-point ok 0
+query ok 4
+query-submitted ok 4
+query-bad-flags ok -22
+wait-earlier-point ok 0
+wait-later-point ok -22
+wait-later-point-submit ok -62
+wait-available ok 0
+signal-point-0-keeps-it ok 0
+and-the-count ok 4
+transfer-to-binary ok 0
+binary-has-it ok 1000
+transfer-to-a-point ok 0
+the-point-is-reached ok 9
+transfer-missing-point ok -22
+transfer-no-source ok -2
+transfer-no-target ok -2
+transfer-bad-flags ok -22
+transfer-padding ok -22
+# sleeping waits
+a-signal-ends-a-wait ok 999
+another-open-has-none-of-it ok -22
+for-ever-is-a-time-too ok 1000
+PASS

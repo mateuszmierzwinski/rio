@@ -8,7 +8,7 @@
 /* How many `/proc` files there may be. Small on purpose: this is for state a
  * person or a script reads, and a long list is a sign something belongs in a
  * real filesystem instead. */
-#define PROCFS_MAX_FILES 48u
+#define PROCFS_MAX_FILES 72u
 
 struct entry {
     const char *path;

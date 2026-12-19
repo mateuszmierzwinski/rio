@@ -401,13 +401,34 @@ static uint32_t thp_size_file(char *out, uint32_t room) {
 }
 
 /* The harts that run programs, as a range: "0-3". */
-static uint32_t cpus_file(char *out, uint32_t room) {
-    struct text t = {out, room, 0};
+static uint32_t cpu_count(void) {
     uint32_t n = 0;
     for (uint32_t i = 0; i < smp_hart_count(); i++) {
         const struct smp_hart *h = smp_hart(i);
         n += h != NULL && h->has_sv39 ? 1u : 0u;
     }
+    return n;
+}
+
+/* How strong a CPU is beside the strongest, 1024: all U74s are alike. Mesa
+ * asks, to tell big cores from little ones. */
+static uint32_t cpu_capacity_file(char *out, uint32_t room) {
+    struct text t = {out, room, 0};
+    put(&t, "1024\n");
+    return t.at;
+}
+
+static void install_cpu_capacities(void) {
+    static char paths[SMP_MAX_HARTS][48];
+    for (uint32_t i = 0; i < cpu_count(); i++) {
+        (void)kfmt_snprintf(paths[i], sizeof paths[i], "/sys/devices/system/cpu/cpu%u/cpu_capacity", i);
+        (void)procfs_add(paths[i], cpu_capacity_file);
+    }
+}
+
+static uint32_t cpus_file(char *out, uint32_t room) {
+    struct text t = {out, room, 0};
+    uint32_t n = cpu_count();
     put(&t, n > 1u ? "0-%u\n" : "0\n", n - 1u);
     return t.at;
 }
@@ -623,6 +644,7 @@ void procfiles_install(void) {
     (void)procfs_add("/sys/kernel/mm/transparent_hugepage/hpage_pmd_size", thp_size_file);
     (void)procfs_add("/sys/devices/system/cpu/online", cpus_file);
     (void)procfs_add("/sys/devices/system/cpu/possible", cpus_file);
+    install_cpu_capacities();
     install_device_nodes();
     (void)synthfs_mount();
 }

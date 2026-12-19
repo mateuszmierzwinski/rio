@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: MIT
 //
-// C6.1: the GPU's device nodes, asked as libdrm asks (refs/linux-oracle/
-// mesa-files.txt): found in /dev/dri, their numbers, opened side by side, and
-// the errors of requests nobody has. Runs on Linux with a GPU as well.
+// C6.1, C6.2, C6.3, B4.2: the GPU's nodes and what every DRM device answers,
+// asked as libdrm and Mesa ask (refs/linux-oracle): the nodes and /sys, the
+// version and capabilities, and sync objects. Runs on Linux with this GPU as
+// well, and there every answer must be the same.
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
+#include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "tests/userland/check/check.h"
@@ -61,6 +67,282 @@ static void check_node(const char *path, unsigned want)
 	close(second);
 }
 
+/* ── /sys ───────────────────────────────────────────────────────────────── */
+
+static int holds(const char *path, const char *text)
+{
+	char buf[1024] = "";
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	long n = fd < 0 ? 0 : read(fd, buf, sizeof buf - 1);
+	close(fd);
+	return n > 0 && strstr(buf, text) != NULL;
+}
+
+static void check_sys(const char *node)
+{
+	char path[128], to[256] = "";
+	struct stat st;
+	printf("# /sys/dev/char/%s\n", node);
+	snprintf(path, sizeof path, "/sys/dev/char/%s/device/drm", node);
+	check_rc("drm-is-a-directory", stat(path, &st) == 0 ? S_ISDIR(st.st_mode) : -errno, 1);
+	snprintf(path, sizeof path, "/sys/dev/char/%s/device/subsystem", node);
+	check_that("subsystem-is-platform", readlink(path, to, sizeof to - 1) > 0 && strcmp(strrchr(to, '/'), "/platform") == 0, 0);
+	snprintf(path, sizeof path, "/sys/dev/char/%s/device/uevent", node);
+	check_that("uevent-names-the-driver", holds(path, "DRIVER=powervr\n"), 0);
+	check_that("uevent-has-the-compatibles", holds(path, "OF_COMPATIBLE_0=starfive,jh7110-gpu\n") && holds(path, "OF_COMPATIBLE_N=3\n"), 0);
+	check_that("cpu-capacity", holds("/sys/devices/system/cpu/cpu0/cpu_capacity", "1024\n"), 0);
+}
+
+/* ── requests every device has ──────────────────────────────────────────── */
+
+struct version {
+	int major, minor, patch;
+	uint64_t name_len;
+	char *name;
+	uint64_t date_len;
+	char *date;
+	uint64_t desc_len;
+	char *desc;
+};
+struct cap {
+	uint64_t capability, value;
+};
+struct pair {
+	uint32_t a, b;
+};
+
+#define VERSION _IOWR('d', 0x00, struct version)
+#define GEM_CLOSE _IOW('d', 0x09, struct pair)
+#define GET_CAP _IOWR('d', 0x0c, struct cap)
+
+static long cap(int fd, uint64_t which, uint64_t *value)
+{
+	struct cap c = {which, 77};
+	long rc = result(ioctl(fd, GET_CAP, &c));
+	*value = c.value;
+	return rc;
+}
+
+static void check_requests(int fd, int primary)
+{
+	char name[16] = "", few[4] = "";
+	struct version v = {0};
+	struct pair p = {5, 0};
+	uint64_t value = 0, mode[8] = {0};
+	printf("# requests, %s\n", primary ? "card0" : "renderD128");
+	check_rc("version-lengths", result(ioctl(fd, VERSION, &v)), 0);
+	check_that("version-is-1.0.0", v.major == 1 && v.minor == 0 && v.patch == 0, v.major);
+	check_that("version-tells-the-lengths", v.name_len == 7 && v.date_len == 1 && v.desc_len == 55, (long)v.desc_len);
+	v.name = name;
+	check_that("version-name", ioctl(fd, VERSION, &v) == 0 && strcmp(name, "powervr") == 0, 0);
+	v = (struct version){.name = few, .name_len = 3};
+	check_that("version-name-cut", ioctl(fd, VERSION, &v) == 0 && strcmp(few, "pow") == 0 && v.name_len == 7, (long)v.name_len);
+	v = (struct version){.name = (char *)8, .name_len = 7};
+	check_rc("version-bad-pointer", result(ioctl(fd, VERSION, &v)), -EFAULT);
+	check_rc("null-structure", result(ioctl(fd, VERSION, NULL)), -EFAULT);
+	check_that("cap-monotonic", cap(fd, 0x6, &value) == 0 && value == 1, (long)value);
+	check_that("cap-syncobj", cap(fd, 0x13, &value) == 0 && value == 1, (long)value);
+	check_that("cap-timeline", cap(fd, 0x14, &value) == 0 && value == 1, (long)value);
+	check_rc("cap-of-a-display", cap(fd, 0x1, &value), -EOPNOTSUPP);
+	check_rc("cap-unknown", cap(fd, 0x999, &value), -EOPNOTSUPP);
+	check_rc("close-no-buffer", result(ioctl(fd, GEM_CLOSE, &p)), -EINVAL);
+	check_rc("display-resources", result(ioctl(fd, _IOWR('d', 0xa0, mode), mode)), primary ? -EOPNOTSUPP : -EACCES);
+}
+
+/* ── sync objects ───────────────────────────────────────────────────────── */
+
+struct wait {
+	uint64_t handles;
+	int64_t timeout;
+	uint32_t count, flags, first, pad;
+	uint64_t deadline;
+};
+struct timeline_wait {
+	uint64_t handles, points;
+	int64_t timeout;
+	uint32_t count, flags, first, pad;
+	uint64_t deadline;
+};
+struct array {
+	uint64_t handles;
+	uint32_t count, pad;
+};
+struct timeline_array {
+	uint64_t handles, points;
+	uint32_t count, flags;
+};
+struct transfer {
+	uint32_t from, to;
+	uint64_t from_point, to_point;
+	uint32_t flags, pad;
+};
+
+#define ALL 1u
+#define FOR_SUBMIT 2u
+#define AVAILABLE 4u
+
+static int gpu; /* the render node */
+
+static uint32_t create(uint32_t flags)
+{
+	struct pair p = {0, flags};
+	return ioctl(gpu, _IOWR('d', 0xbf, struct pair), &p) == 0 ? p.a : 0;
+}
+
+static long destroy(uint32_t handle, uint32_t pad)
+{
+	struct pair p = {handle, pad};
+	return result(ioctl(gpu, _IOWR('d', 0xc0, struct pair), &p));
+}
+
+static int64_t from_now(long ms)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000000000ll + t.tv_nsec + ms * 1000000ll;
+}
+
+/* wait_on returns the result, or 1000 + first_signaled on success. */
+static long wait_on(uint32_t *handles, uint32_t count, uint32_t flags, int64_t timeout)
+{
+	struct wait w = {(uintptr_t)handles, timeout, count, flags, 5, 0, 0};
+	long rc = result(ioctl(gpu, _IOWR('d', 0xc3, struct wait), &w));
+	return rc != 0 ? rc : 1000 + (long)(int)w.first;
+}
+
+static long wait_point(uint32_t handle, uint64_t point, uint32_t flags, int64_t timeout)
+{
+	struct timeline_wait w = {(uintptr_t)&handle, (uintptr_t)&point, timeout, 1, flags, 0, 0, 0};
+	return result(ioctl(gpu, _IOWR('d', 0xca, struct timeline_wait), &w));
+}
+
+static long on_array(int nr, uint32_t *handles, uint32_t count, uint32_t pad)
+{
+	struct array a = {(uintptr_t)handles, count, pad};
+	return result(ioctl(gpu, _IOWR('d', nr, struct array), &a));
+}
+
+static long signal_point(uint32_t handle, uint64_t point)
+{
+	struct timeline_array a = {(uintptr_t)&handle, (uintptr_t)&point, 1, 0};
+	return result(ioctl(gpu, _IOWR('d', 0xcd, struct timeline_array), &a));
+}
+
+static long query(uint32_t handle, uint32_t flags)
+{
+	uint64_t point = 99;
+	struct timeline_array a = {(uintptr_t)&handle, (uintptr_t)&point, 1, flags};
+	long rc = result(ioctl(gpu, _IOWR('d', 0xcb, struct timeline_array), &a));
+	return rc != 0 ? rc : (long)point;
+}
+
+static long move(uint32_t from, uint64_t from_point, uint32_t to, uint64_t to_point, uint32_t flags, uint32_t pad)
+{
+	struct transfer t = {from, to, from_point, to_point, flags, pad};
+	return result(ioctl(gpu, _IOWR('d', 0xcc, struct transfer), &t));
+}
+
+static void check_binary(void)
+{
+	uint32_t h[3] = {create(0), create(1), 0};
+	printf("# sync objects\n");
+	check_that("create", h[0] != 0 && h[1] != 0 && h[0] != h[1], h[0]);
+	check_rc("create-bad-flags", create(2), 0);
+	check_rc("wait-for-nothing", wait_on(NULL, 0, 0, 0), 1005);
+	check_rc("wait-signalled", wait_on(&h[1], 1, ALL, 0), 1000);
+	check_rc("wait-nothing-submitted", wait_on(&h[0], 1, 0, 0), -EINVAL);
+	check_rc("wait-for-submit-polls", wait_on(&h[0], 1, FOR_SUBMIT, 0), -ETIME);
+	check_rc("wait-any-finds-the-second", wait_on(h, 2, FOR_SUBMIT, 0), 1001);
+	check_rc("wait-all-does-not", wait_on(h, 2, FOR_SUBMIT | ALL, 0), -ETIME);
+	check_rc("wait-unknown-handle", wait_on(h, 3, FOR_SUBMIT, 0), -ENOENT);
+	check_rc("wait-bad-flags", wait_on(h, 1, 64, 0), -EINVAL);
+	check_rc("wait-available-is-a-timeline's", wait_on(h, 1, AVAILABLE, 0), -EINVAL);
+	check_rc("wait-bad-pointer", wait_on((uint32_t *)8, 1, 0, 0), -EFAULT);
+	int64_t began = from_now(0);
+	check_rc("wait-times-out", wait_on(&h[0], 1, FOR_SUBMIT, from_now(50)), -ETIME);
+	check_that("after-its-time", from_now(0) - began >= 50000000, (long)(from_now(0) - began));
+	check_rc("signal", on_array(0xc5, h, 1, 0), 0);
+	check_rc("is-signalled", wait_on(&h[0], 1, 0, 0), 1000);
+	check_rc("reset", on_array(0xc4, h, 2, 0), 0);
+	check_rc("is-empty-again", wait_on(&h[1], 1, 0, 0), -EINVAL);
+	check_rc("reset-none", on_array(0xc4, h, 0, 0), -EINVAL);
+	check_rc("reset-padding", on_array(0xc4, h, 1, 1), -EINVAL);
+	check_rc("destroy", destroy(h[0], 0), 0);
+	check_rc("destroy-twice", destroy(h[0], 0), -EINVAL);
+	check_rc("destroy-padding", destroy(h[1], 1), -EINVAL);
+	check_rc("padding-destroyed-nothing", destroy(h[1], 0), 0);
+}
+
+static void check_timeline(void)
+{
+	uint32_t t = create(0), b = create(0);
+	printf("# timelines\n");
+	check_rc("query-empty", query(t, 0), 0);
+	check_rc("signal-point", signal_point(t, 4), 0);
+	check_rc("query", query(t, 0), 4);
+	check_rc("query-submitted", query(t, 1), 4);
+	check_rc("query-bad-flags", query(t, 2), -EINVAL);
+	check_rc("wait-earlier-point", wait_point(t, 2, 0, 0), 0);
+	check_rc("wait-later-point", wait_point(t, 5, 0, 0), -EINVAL);
+	check_rc("wait-later-point-submit", wait_point(t, 5, FOR_SUBMIT, 0), -ETIME);
+	check_rc("wait-available", wait_point(t, 4, AVAILABLE, 0), 0);
+	check_rc("signal-point-0-keeps-it", signal_point(t, 0), 0);
+	check_rc("and-the-count", query(t, 0), 4);
+	check_rc("transfer-to-binary", move(t, 4, b, 0, 0, 0), 0);
+	check_rc("binary-has-it", wait_on(&b, 1, 0, 0), 1000);
+	check_rc("transfer-to-a-point", move(b, 0, t, 9, 0, 0), 0);
+	check_rc("the-point-is-reached", query(t, 0), 9);
+	check_rc("transfer-missing-point", move(t, 50, b, 0, 0, 0), -EINVAL);
+	check_rc("transfer-no-source", move(12345, 0, b, 0, 0, 0), -ENOENT);
+	check_rc("transfer-no-target", move(t, 0, 12345, 0, 0, 0), -ENOENT);
+	check_rc("transfer-bad-flags", move(t, 0, b, 0, 1, 0), -EINVAL);
+	check_rc("transfer-padding", move(t, 0, b, 0, 0, 1), -EINVAL);
+	destroy(t, 0);
+	destroy(b, 0);
+}
+
+static void *signals_later(void *handle)
+{
+	usleep(30000);
+	on_array(0xc5, handle, 1, 0);
+	return NULL;
+}
+
+/* A sleeping wait is ended by another thread, and by nothing else; and what
+ * it waits for may be destroyed meanwhile. */
+static void check_sleeping(void)
+{
+	uint32_t h = create(0), other;
+	pthread_t t;
+	printf("# sleeping waits\n");
+	pthread_create(&t, NULL, signals_later, &h);
+	check_rc("a-signal-ends-a-wait", wait_on(&h, 1, ALL | FOR_SUBMIT, from_now(5000)), 1000 - 1);
+	pthread_join(t, NULL);
+	destroy(h, 0);
+	other = open(RENDER, O_RDWR | O_CLOEXEC);
+	struct pair p = {create(1), 0};
+	check_rc("another-open-has-none-of-it", result(ioctl(other, _IOWR('d', 0xc0, struct pair), &p)), -EINVAL);
+	close(other);
+	check_rc("for-ever-is-a-time-too", wait_on(&p.a, 1, 0, INT64_MAX), 1000);
+	destroy(p.a, 0);
+}
+
+/* With DRITRACE set, minikern's recording of all this, for ioctl_diff.py. */
+static void record(const char *command)
+{
+	int fd = getenv("DRITRACE") == NULL ? -1 : open("/dev/rio-drmtrace", O_RDWR | O_CLOEXEC);
+	char buf[4096];
+	long n;
+	if (fd < 0) {
+		return;
+	}
+	write(fd, command, 1);
+	while (*command == '0' && (n = read(fd, buf, sizeof buf)) > 0) {
+		write(STDOUT_FILENO, buf, (size_t)n);
+	}
+	close(fd);
+}
+
 int main(void)
 {
 	check_start();
@@ -71,5 +353,16 @@ int main(void)
 	check_listing();
 	check_node(CARD, 0);
 	check_node(RENDER, 128);
+	check_sys("226:0");
+	check_sys("226:128");
+	record("1");
+	int card = open(CARD, O_RDWR | O_CLOEXEC);
+	gpu = open(RENDER, O_RDWR | O_CLOEXEC);
+	check_requests(card, 1);
+	check_requests(gpu, 0);
+	check_binary();
+	check_timeline();
+	check_sleeping();
+	record("0");
 	return check_result("dri");
 }
