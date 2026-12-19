@@ -1,0 +1,116 @@
+# Made by tools/linux/trace_summary.py from refs/linux-oracle/strace (A8.1, 2026-12-18).
+
+## T1
+/dev/dri  openat ok
+/dev/dri/card0  newfstatat ok
+/dev/dri/card0  openat ok
+/dev/dri/renderD128  newfstatat ok
+/dev/dri/renderD128  openat ok
+/proc  readlinkat EINVAL
+/proc/<pid>  readlinkat EINVAL
+/proc/<pid>/exe  readlinkat ok
+/proc/self  readlinkat ok
+/proc/self/exe  readlinkat ok
+/sys/dev/char/226:0/device/drm  newfstatat ok
+/sys/dev/char/226:0/device/subsystem  readlinkat ok
+/sys/dev/char/226:0/device/uevent  openat ok
+/sys/dev/char/226:128/device/drm  newfstatat ok
+/sys/dev/char/226:128/device/subsystem  readlinkat ok
+/sys/dev/char/226:128/device/uevent  openat ok
+/sys/devices/system/cpu/cpu0/cpu_capacity  openat ok
+/sys/devices/system/cpu/cpu1/cpu_capacity  openat ok
+/sys/devices/system/cpu/cpu2/cpu_capacity  openat ok
+/sys/devices/system/cpu/cpu3/cpu_capacity  openat ok
+/sys/devices/system/cpu/possible  openat ok
+
+## T2
+/dev/dri  openat ok
+/dev/dri/card0  newfstatat ok
+/dev/dri/card0  openat ok
+/dev/dri/renderD128  newfstatat ok
+/dev/dri/renderD128  openat ok
+/proc  readlinkat EINVAL
+/proc/<pid>  readlinkat EINVAL
+/proc/<pid>/exe  readlinkat ok
+/proc/self  readlinkat ok
+/proc/self/exe  readlinkat ok
+/sys/dev/char/226:0/device/drm  newfstatat ok
+/sys/dev/char/226:0/device/subsystem  readlinkat ok
+/sys/dev/char/226:0/device/uevent  openat ok
+/sys/dev/char/226:128/device/drm  newfstatat ok
+/sys/dev/char/226:128/device/subsystem  readlinkat ok
+/sys/dev/char/226:128/device/uevent  openat ok
+/sys/devices/system/cpu/cpu0/cpu_capacity  openat ok
+/sys/devices/system/cpu/cpu1/cpu_capacity  openat ok
+/sys/devices/system/cpu/cpu2/cpu_capacity  openat ok
+/sys/devices/system/cpu/cpu3/cpu_capacity  openat ok
+/sys/devices/system/cpu/possible  openat ok
+
+## T3
+/dev/dri  openat ok
+/dev/dri/card0  newfstatat ok
+/dev/dri/card0  openat ok
+/dev/dri/renderD128  newfstatat ok
+/dev/dri/renderD128  openat ok
+/proc  readlinkat EINVAL
+/proc/<pid>  readlinkat EINVAL
+/proc/<pid>/exe  readlinkat ok
+/proc/self  readlinkat ok
+/proc/self/exe  readlinkat ok
+/sys/dev/char/226:0/device/drm  newfstatat ok
+/sys/dev/char/226:0/device/subsystem  readlinkat ok
+/sys/dev/char/226:0/device/uevent  openat ok
+/sys/dev/char/226:128/device/drm  newfstatat ok
+/sys/dev/char/226:128/device/subsystem  readlinkat ok
+/sys/dev/char/226:128/device/uevent  openat ok
+/sys/devices/system/cpu/cpu0/cpu_capacity  openat ok
+/sys/devices/system/cpu/cpu1/cpu_capacity  openat ok
+/sys/devices/system/cpu/cpu2/cpu_capacity  openat ok
+/sys/devices/system/cpu/cpu3/cpu_capacity  openat ok
+/sys/devices/system/cpu/possible  openat ok
+
+## T4
+/dev/dri  openat ok
+/dev/dri/card0  newfstatat ok
+/dev/dri/card0  openat ok
+/dev/dri/renderD128  newfstatat ok
+/dev/dri/renderD128  openat ok
+/proc  readlinkat EINVAL
+/proc/<pid>  readlinkat EINVAL
+/proc/<pid>/exe  readlinkat ok
+/proc/self  readlinkat ok
+/proc/self/exe  readlinkat ok
+/sys/dev/char/226:0/device/drm  newfstatat ok
+/sys/dev/char/226:0/device/subsystem  readlinkat ok
+/sys/dev/char/226:0/device/uevent  openat ok
+/sys/dev/char/226:128/device/drm  newfstatat ok
+/sys/dev/char/226:128/device/subsystem  readlinkat ok
+/sys/dev/char/226:128/device/uevent  openat ok
+/sys/devices/system/cpu/cpu0/cpu_capacity  openat ok
+/sys/devices/system/cpu/cpu1/cpu_capacity  openat ok
+/sys/devices/system/cpu/cpu2/cpu_capacity  openat ok
+/sys/devices/system/cpu/cpu3/cpu_capacity  openat ok
+/sys/devices/system/cpu/possible  openat ok
+
+## T5
+/dev/dri  openat ok
+/dev/dri/card0  newfstatat ok
+/dev/dri/card0  openat ok
+/dev/dri/renderD128  newfstatat ok
+/dev/dri/renderD128  openat ok
+/proc  readlinkat EINVAL
+/proc/<pid>  readlinkat EINVAL
+/proc/<pid>/exe  readlinkat ok
+/proc/self  readlinkat ok
+/proc/self/exe  readlinkat ok
+/sys/dev/char/226:0/device/drm  newfstatat ok
+/sys/dev/char/226:0/device/subsystem  readlinkat ok
+/sys/dev/char/226:0/device/uevent  openat ok
+/sys/dev/char/226:128/device/drm  newfstatat ok
+/sys/dev/char/226:128/device/subsystem  readlinkat ok
+/sys/dev/char/226:128/device/uevent  openat ok
+/sys/devices/system/cpu/cpu0/cpu_capacity  openat ok
+/sys/devices/system/cpu/cpu1/cpu_capacity  openat ok
+/sys/devices/system/cpu/cpu2/cpu_capacity  openat ok
+/sys/devices/system/cpu/cpu3/cpu_capacity  openat ok
+/sys/devices/system/cpu/possible  openat ok

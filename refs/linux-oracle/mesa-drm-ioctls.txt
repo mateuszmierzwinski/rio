@@ -1,0 +1,24 @@
+# Made by tools/linux/trace_summary.py from refs/linux-oracle/strace (A8.1, 2026-12-18).
+                            T1     T2     T3     T4     T5
+VERSION                     66      6      6      6      6  0xc0406400
+GEM_CLOSE                  374     35     37     36     65  0x40086409
+GET_CAP                     33      3      3      3      3  0xc010640c
+PVR_DEV_QUERY              143     13     13     13     13  0xc0106440
+PVR_CREATE_BO              374     35     37     36     65  0xc0186441
+PVR_GET_BO_MMAP_OFFSET     154     15     17     16     38  0xc0106442
+PVR_CREATE_VM_CONTEXT       22      2      2      2      2  0xc0086443
+PVR_DESTROY_VM_CONTEXT      22      2      2      2      2  0x40086444
+PVR_VM_MAP                 374     35     37     36     65  0x40286445
+PVR_VM_UNMAP               374     35     37     36     65  0x40186446
+PVR_CREATE_CONTEXT          44      4      4      4      4  0xc0286447
+PVR_DESTROY_CONTEXT         44      4      4      4      4  0x40086448
+PVR_CREATE_FREE_LIST        22      2      2      2      3  0xc0206449
+PVR_DESTROY_FREE_LIST       22      2      2      2      3  0x4008644a
+PVR_CREATE_HWRT_DATASET     11      1      1      1      2  0xc088644b
+PVR_DESTROY_HWRT_DATASET    11      1      1      1      2  0x4008644c
+PVR_SUBMIT_JOBS              0      0      2      1     20  0x4010644d
+MODE_GETRESOURCES           11      1      1      1      1  0xc04064a0
+SYNCOBJ_CREATE              33      3      5      5     53  0xc00864bf
+SYNCOBJ_DESTROY             33      3      5      5     53  0xc00864c0
+SYNCOBJ_WAIT                22      2      3      3     21  0xc02864c3
+SYNCOBJ_TRANSFER             0      0      1      1     40  0xc02064cc

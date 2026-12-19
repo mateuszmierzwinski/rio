@@ -1,0 +1,44 @@
+# Made by tools/linux/trace_summary.py from refs/linux-oracle/strace (A8.1, 2026-12-18).
+# Mesa 26.3.2, the Vulkan loader, libdrm, glibc and the test together; calls per test, then the errors seen.
+                            T1     T2     T3     T4     T5
+brk                         58     52     52     53     54
+clone3                      22      2      2      2      2
+close                      282     42     42     42     42
+execve                       1      1      1      1      1
+exit                        22      2      2      2      2
+exit_group                   1      1      1      1      1
+faccessat                  111     11     11     11     11  ENOENT
+fstat                      227     37     37     37     37
+futex                      163     23     23     24     24
+getdents64                  88      8      8      8      8
+getegid                     12      2      2      2      2
+geteuid                     12      2      2      2      2
+getgid                      12      2      2      2      2
+getpid                       1      1      1      1      1
+getrandom                   34      4      4      4      4
+gettid                      22      2      2      2      2
+getuid                      12      2      2      2      2
+ioctl                     2190    205    223    217    531  EOPNOTSUPP
+madvise                     22      2      2      2      2
+mmap                       212     49     51     50     72
+mprotect                    20     16     16     16     16
+munmap                     178     28     30     29     51
+newfstatat                 176     16     16     16     16
+openat                     524     64     64     64     64  ENOENT
+prctl                       22      2      2      2      2
+prlimit64                    1      1      1      1      1
+read                       305     45     45     45     45
+readlinkat                 173     23     23     23     23  EINVAL
+riscv_hwprobe                1      1      1      1      1
+rseq                        23      3      3      3      3
+rt_sigaction                 1      1      1      1      1
+rt_sigprocmask             133     13     13     13     13
+sched_getaffinity            1      1      1      1      1
+sched_setaffinity           11      1      1      1      1
+sched_setscheduler          22      2      2      2      2
+set_robust_list             23      3      3      3      3
+set_tid_address              1      1      1      1      1
+setpriority                 22      2      2      2      2
+statfs                      11      1      1      1      1
+sysinfo                     11      1      1      1      1
+write                       13      3      3      3      3
