@@ -183,7 +183,7 @@ static int transfer_refused(const struct transfer *t) {
  * an empty line end, or `head` at the end of its input, failed with
  * "resource temporarily unavailable" (2026-12-15). */
 static int64_t whole(struct trapframe *tf, bool writing, bool placed) {
-    struct transfer t = {fd_get((int32_t)sysarg(tf, 0)), writing, placed,
+    struct transfer t = {fd_use((int32_t)sysarg(tf, 0)), writing, placed,
                          placed ? sysarg(tf, 3) : 0};
     uint32_t n = clamped(sysarg(tf, 2));
     int rc = transfer_refused(&t);
@@ -244,22 +244,22 @@ static int64_t scattered(struct transfer *t, virt_t iov, uint64_t count) {
 }
 
 static int64_t sys_readv(struct trapframe *tf) {
-    struct transfer t = {fd_get((int32_t)sysarg(tf, 0)), false, false, 0};
+    struct transfer t = {fd_use((int32_t)sysarg(tf, 0)), false, false, 0};
     return scattered(&t, sysarg(tf, 1), sysarg(tf, 2));
 }
 
 static int64_t sys_writev(struct trapframe *tf) {
-    struct transfer t = {fd_get((int32_t)sysarg(tf, 0)), true, false, 0};
+    struct transfer t = {fd_use((int32_t)sysarg(tf, 0)), true, false, 0};
     return scattered(&t, sysarg(tf, 1), sysarg(tf, 2));
 }
 
 static int64_t sys_preadv(struct trapframe *tf) {
-    struct transfer t = {fd_get((int32_t)sysarg(tf, 0)), false, true, sysarg(tf, 3)};
+    struct transfer t = {fd_use((int32_t)sysarg(tf, 0)), false, true, sysarg(tf, 3)};
     return scattered(&t, sysarg(tf, 1), sysarg(tf, 2));
 }
 
 static int64_t sys_pwritev(struct trapframe *tf) {
-    struct transfer t = {fd_get((int32_t)sysarg(tf, 0)), true, true, sysarg(tf, 3)};
+    struct transfer t = {fd_use((int32_t)sysarg(tf, 0)), true, true, sysarg(tf, 3)};
     return scattered(&t, sysarg(tf, 1), sysarg(tf, 2));
 }
 
@@ -272,7 +272,7 @@ static int64_t sys_pwritev(struct trapframe *tf) {
 /* The second forms: offset -1 means the descriptor's own position. */
 static int64_t scattered2(struct trapframe *tf, bool writing) {
     uint64_t at = sysarg(tf, 3);
-    struct transfer t = {fd_get((int32_t)sysarg(tf, 0)), writing, at != (uint64_t)-1, at};
+    struct transfer t = {fd_use((int32_t)sysarg(tf, 0)), writing, at != (uint64_t)-1, at};
     if ((sysarg(tf, 5) & ~(uint64_t)(RWF_HIPRI | RWF_NOAPPEND)) != 0) {
         return KERR_NOTSUP;
     }
@@ -316,7 +316,7 @@ static int64_t dup_from(int32_t fd, uint64_t min, bool cloexec) {
 static int64_t sys_fcntl(struct trapframe *tf) {
     int32_t fd = (int32_t)sysarg(tf, 0);
     uint64_t arg = sysarg(tf, 2);
-    struct file *f = fd_get(fd);
+    struct file *f = fd_use(fd);
     if (f == NULL) {
         return KERR_BADF;
     }

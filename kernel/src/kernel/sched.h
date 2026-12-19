@@ -273,6 +273,16 @@ void sched_yield_now(void);
  * that holds nothing, or on its way back to user mode. */
 void sched_hold(int32_t delta);
 
+/* The files the running thread's call acts on (kernel/file.h, `fd_use`). True
+ * when f is new among them, so that the caller owes it a hold; false without a
+ * thread, for a file already there, and when there is no place left (counted). */
+struct file;
+bool sched_use_file(struct file *f);
+
+/* Moves them to out (FD_USE_MAX places) and returns how many. */
+uint32_t sched_take_used_files(struct file **out);
+uint32_t sched_files_without_a_place(void);
+
 /* Releases with nothing held, counted (a lock given by another thread than
  * the one that took it would make the per-thread count wrong). */
 uint32_t sched_unbalanced_holds(void);

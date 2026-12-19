@@ -116,7 +116,7 @@ static void describe_object(const struct file *f, struct file_stat *st) {
 /* A descriptor's: by the path its object follows (an unlinked file's has
  * moved aside), by the path it was opened at, or by what it is. */
 static int describe_fd(int32_t fd, struct file_stat *st) {
-    const struct file *f = fd_get(fd);
+    const struct file *f = fd_use(fd);
     const char *path = f != NULL ? fdobjects_file_path(fd) : NULL;
     uint32_t mode = 0, nlink = 0;
     uint64_t size = 0, ino = 0;

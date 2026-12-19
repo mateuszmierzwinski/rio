@@ -528,7 +528,7 @@ static int diskfile_load(struct diskfile *d) {
  * — and `KERR_NODEV` for a descriptor that is not a file, which is `mmap`'s
  * answer for a console or a socket. */
 int fdobjects_file_bytes(int32_t fd, const uint8_t **bytes, uint32_t *size) {
-    struct file *f = fd_get(fd);
+    struct file *f = fd_use(fd);
     struct diskfile *d;
     int rc;
     if (f == NULL) {
@@ -548,7 +548,7 @@ int fdobjects_file_bytes(int32_t fd, const uint8_t **bytes, uint32_t *size) {
 }
 
 struct file *fdobjects_file_of(int32_t fd) {
-    struct file *f = fd_get(fd);
+    struct file *f = fd_use(fd);
     return f != NULL && f->ops == &diskfile_ops ? f : NULL;
 }
 
@@ -591,7 +591,7 @@ static int mapped_copy_of(const char *path, struct file **out) {
 }
 
 int fdobjects_mapped_file(int32_t fd, struct file **out) {
-    struct file *f = fd_get(fd);
+    struct file *f = fd_use(fd);
     bool is_writer = false;
     const char *path;
     int rc;
@@ -1784,7 +1784,7 @@ int fdobjects_open_epoll(uint32_t flags) {
 
 /* The instance a descriptor names, or NULL when it is not one. */
 static struct epoll *epoll_of(int32_t epfd) {
-    struct file *f = fd_get(epfd);
+    struct file *f = fd_use(epfd);
     return f != NULL && f->ops == &epoll_ops ? f->priv : NULL;
 }
 
@@ -1991,7 +1991,7 @@ int fdobjects_seek(int32_t fd, int64_t offset, uint32_t whence, uint64_t *result
     /* **The descriptor itself, not `fdobjects_file_of`**, which answers for
      * read descriptors only: every `lseek` on a file opened for writing was
      * `EBADF`, and the write branch below was never reached. */
-    struct file *f = fd_get(fd);
+    struct file *f = fd_use(fd);
     uint64_t base = 0;
     uint64_t size = 0;
     int rc = f != NULL ? seek_span(f, fd, &base, &size) : KERR_BADF;
@@ -2048,7 +2048,7 @@ int32_t fdobjects_read_for_test(int32_t fd, void *buf, uint32_t n) {
  * the syscall, so a second call cannot be in flight.
  */
 static struct writefile *writefile_of(int32_t fd) {
-    struct file *f = fd_get(fd);
+    struct file *f = fd_use(fd);
     return f != NULL && f->ops == &writefile_ops ? f->priv : NULL;
 }
 
@@ -2064,7 +2064,7 @@ int fdobjects_identity_of(int32_t fd, uint64_t *identity) {
 int fdobjects_stat_of(int32_t fd, uint32_t *mode, uint64_t *size, uint32_t *nlink,
                       uint64_t *ino) {
     const struct writefile *w = writefile_of(fd);
-    struct file *f = fd_get(fd);
+    struct file *f = fd_use(fd);
     if (w == NULL && f != NULL && f->ops == &diskfile_ops) {
         const struct diskfile *d = f->priv;
         *ino = d->identity;
@@ -2078,7 +2078,7 @@ int fdobjects_stat_of(int32_t fd, uint32_t *mode, uint64_t *size, uint32_t *nlin
 }
 
 int fdobjects_sync(int32_t fd) {
-    struct file *f = fd_get(fd);
+    struct file *f = fd_use(fd);
     if (f == NULL) {
         return KERR_BADF;
     }
@@ -2093,7 +2093,7 @@ int fdobjects_sync(int32_t fd) {
 
 const char *fdobjects_path_of(int32_t fd) {
     static char joined[WRITEFILE_PATH_MAX * 2u];
-    struct file *f = fd_get(fd); /* a write descriptor: `fdobjects_file_of` never returns one */
+    struct file *f = fd_use(fd); /* a write descriptor: `fdobjects_file_of` never returns one */
     const struct writefile *w;
     uint32_t at = 0;
     if (f == NULL || f->ops != &writefile_ops) {
@@ -2142,7 +2142,7 @@ bool fdobjects_open_under(const char *at) {
 /* The path any file descriptor was opened from — a file being read or
  * written, or a directory — for `fchmod`; NULL for anything else. */
 const char *fdobjects_file_path(int32_t fd) {
-    struct file *f = fd_get(fd);
+    struct file *f = fd_use(fd);
     if (f == NULL) {
         return NULL;
     }
@@ -2156,7 +2156,7 @@ const char *fdobjects_file_path(int32_t fd) {
 }
 
 bool fdobjects_snapshot_len(int32_t fd, uint64_t *len, bool *writable_by_owner) {
-    struct file *f = fd_get(fd);
+    struct file *f = fd_use(fd);
     if (f == NULL || (f->ops != &procfile_ops && f->ops != &comm_ops && f->ops != &resolv_ops)) {
         return false;
     }

@@ -6,6 +6,7 @@
 
 #include "core/errno.h"
 #include "kernel/mem.h"
+#include "kernel/sched.h"
 #include "kernel/uspace.h"
 #include "lib/kfmt.h"
 
@@ -216,6 +217,46 @@ int fd_install(struct file *f) {
 struct file *fd_get(int32_t fd) {
     struct file **table = table_of_current();
     return table != NULL && fd >= 0 && (uint32_t)fd < FD_MAX ? table[fd] : NULL;
+}
+
+struct file *fd_use(int32_t fd) {
+    struct file *f = fd_get(fd);
+    if (f != NULL && sched_use_file(f)) {
+        (void)file_get(f);
+    }
+    return f;
+}
+
+static struct file *lost; /* files with lost holds */
+
+void file_lost(struct file *f) {
+    if (f->lost_holds++ == 0) {
+        f->next_lost = lost;
+        lost = f;
+    }
+}
+
+/* Off the list before anything is given back: a release may sleep, and
+ * others add to the list meanwhile. */
+static void give_back_the_lost(void) {
+    while (lost != NULL) {
+        struct file *f = lost;
+        uint32_t holds = f->lost_holds;
+        lost = f->next_lost;
+        f->lost_holds = 0;
+        for (; holds > 0; holds--) {
+            file_put(f);
+        }
+    }
+}
+
+void fd_done(void) {
+    struct file *used[FD_USE_MAX];
+    uint32_t n = sched_take_used_files(used);
+    for (uint32_t i = 0; i < n; i++) {
+        file_put(used[i]);
+    }
+    give_back_the_lost();
 }
 
 int fd_close(int32_t fd) {

@@ -141,7 +141,13 @@ struct file {
      * change it. */
     char *path;
     uint32_t serial; /* tells objects apart in /proc; both ends of a pipe share one */
+    /* Holds of threads that were ended in the middle of a call, until they are
+     * given back (`file_lost`). */
+    struct file *next_lost;
+    uint32_t lost_holds;
 };
+
+#define FD_USE_MAX 3u /* files one call acts on at most: two, and one to spare */
 
 struct uproc;
 
@@ -176,6 +182,20 @@ int fd_install(struct file *f);
  * caller is inside a syscall and holds the kernel lock, so the table cannot
  * change underneath it. */
 struct file *fd_get(int32_t fd);
+
+/* The same for a call that acts on it: the file stays until the call returns
+ * (`fd_done`), also when another thread closes the descriptor meanwhile. **Any
+ * call that may sleep, or let the kernel lock go, uses this.** `fd_get` is for
+ * a look, and for `poll` and `epoll`, which look again after each sleep: a
+ * watched file that they held would not close while they wait. */
+struct file *fd_use(int32_t fd);
+
+/* A call returns: gives back what `fd_use` held for this thread, and what
+ * threads ended in the middle of a call held. May sleep, as a close may. */
+void fd_done(void);
+
+/* A thread that held f is gone, and its hold with it. Never sleeps. */
+void file_lost(struct file *f);
 
 /* Closes a descriptor. KERR_BADF when it was not open. */
 int fd_close(int32_t fd);

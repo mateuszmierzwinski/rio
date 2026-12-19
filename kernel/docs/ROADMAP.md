@@ -542,6 +542,7 @@ does — a run-time corruption must not take the board down to read-only.** In o
 ## 5. Networking
 
 ### Open
+- [ ] **`socketpair` (199) is not there** (S, found 2026-12-19) — a Unix stream pair; programs use it between parent and child.
 - [ ] **Network configuration that survives a reboot** (S) — `ifconfig`/`route` change the stack through
   netlink since 2026-12-15, but a reboot is DHCP again. A QuokkaOS `net` service reading `/etc/conf.d/net` at
   boot is the place; the kernel needs nothing more. Also open there: link down, MTU and route metrics, and
@@ -567,6 +568,9 @@ does — a run-time corruption must not take the board down to read-only.** In o
 ### Open
 
 ### Done
+- [x] **A descriptor closed under a sleeping call was a use after free** (2026-12-19) — one thread in `read`, another closes: the
+  kernel jumped through the freed file, for any user. Calls hold what they act on now (`fd_use`). `tests/userland/closing`: 7
+  checks, the kernel before dies at the first; Linux agrees (the GPU's check only there where a GPU is).
 - [x] **The CVE suite's three named gaps** — `sigframe.elf` (board, "§6: hostile signal frames, a full descriptor table, a path pulled away", 127): a signal delivered onto a stack pointer aimed at the kernel or at nothing, `rt_sigreturn` through such a pointer, the descriptor table filled to `EMFILE` and recovered, and a path argument unmapped and remapped by another thread through 3,000 `openat`s. Each hostile case runs in a child; the parent reporting is the kernel surviving. **It found the worst bug of the round: signal delivery wrote its 1,088-byte frame wherever the thread's `sp` pointed, unchecked** — the control (check removed) wrote it over kernel memory at `ffffffc0003ffbc0` without a fault. Delivery now writes only where `uspace_can_write` allows and otherwise ends the process with SIGSEGV (handler reset first, as Linux's `force_sigsegv`), `rt_sigreturn` reads only where `uspace_can_read` allows, a forged or clobbered frame ends the process instead of returning (its `ecall` never steps, so it re-ran for ever), and each refusal is printed — the case requires the "not written" lines, which the control lacks. The standing obligation — a case for every new syscall and every CVE class (Rule 25.2) — is now a rule in CLAUDE.md §5, not an item.
 - [x] **W^X for user mappings** — `mmap` and `mprotect` refuse a mapping both writable and executable with `EACCES` (Linux's answer under SELinux `execmem`); the JIT's write-then-flip to read-and-execute still works. `minikern.allowwx` is the control. Board: "§6: W^X — no page both writable and executable" exits 63 (all six checks); the control exits 58 (the two refusals let through, nothing else changed).
 - [x] **Permission checks on every mutating path** — `kernel/perm.c`: write-open, create (`O_CREAT`/`O_EXCL`), mkdir, unlink, rename, link, symlink, chmod, chown, utimensat, truncate, execve; every `*at` call resolves its `dirfd`. Board `permgo` (re-run 2026-11-01): as uid 1000 every write to a root-owned file is refused.

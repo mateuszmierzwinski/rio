@@ -330,7 +330,7 @@ static int put_addr(int domain, virt_t uaddr, virt_t ulen_addr, struct sock_addr
 }
 
 static struct sock *sock_fd(int32_t fd, int *err) {
-    struct file *f = fd_get(fd);
+    struct file *f = fd_use(fd);
     struct sock *s = socket_of(f);
     *err = f == NULL ? KERR_BADF : (s == NULL ? ENOTSOCK : KERR_OK);
     return s;

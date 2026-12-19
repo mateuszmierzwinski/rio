@@ -418,6 +418,11 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **A counter user space reads is not cosmetic** — racy `running++` lost increments: Go saw `NumCPU=2` of 4.
 - **Marking a thread is not stopping it** — a user spinner needs an interrupt; `sched_yield_now` must not
   overwrite a state other harts set (dying threads came back runnable).
+- **A call holds the file it acts on** (2026-12-19) — `read`, `ioctl`, a socket call kept the bare pointer over their sleeps, so a
+  thread that closed the descriptor meanwhile freed it under them and the kernel jumped through what was left: any program
+  could do it. `fd_use` holds until the call returns (`fd_done`); a thread ended in its sleep leaves its holds to whoever ends
+  the process (`file_lost`). `fd_get` is only for a look, and for `poll` and `epoll`: what they watch must be able to close.
+  `tests/userland/closing`.
 - **A poke is not a delivery** — SSIE was off on the boot hart, invisible while pokes hit idle `wfi`; count sent and taken.
 - **A kernel thread is a thread without a process** (2026-12-19, C0.3; `sched_start_kernel_thread`) — it runs on the kernel's
   table, always with the kernel lock, and outlives init's start, which wipes the thread table and restarts the ids. Its

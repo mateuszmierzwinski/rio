@@ -1,3 +1,4 @@
+#include "kernel/file.h"
 #include "kernel/sched.h"
 
 #include "arch/riscv/cache.h"
@@ -113,6 +114,8 @@ struct thread {
      * `RWLOCK STUCK … readers 1` on the root volume, a board no file
      * operation could reach. */
     uint32_t holds;
+    /* The files its call acts on, each held once (`sched_use_file`). */
+    struct file *uses[FD_USE_MAX];
     /* When and by whom this thread was made: evidence for K18's refusal
      * line (a thread found in a process whose exit had finished). */
     uint64_t spawned_ns;
@@ -843,9 +846,18 @@ static void make_it_leave(uint32_t slot) {
  *
  * **Its kernel stack stays with the slot**, for the next thread spawned
  * there (`stack_for_slot`); `sched_shutdown` frees what is left. */
+/* A thread ends in the middle of a call: somebody else gives its files back. */
+static void lose_its_files(struct thread *t) {
+    for (uint32_t i = 0; i < FD_USE_MAX && t->uses[i] != NULL; i++) {
+        file_lost(t->uses[i]);
+        t->uses[i] = NULL;
+    }
+}
+
 static void abandon(struct thread *t) {
     phys_t stack = t->kstack;
     bool owned = t->owns_stack;
+    lose_its_files(t);
     kobject_unregister(&t->object);
     *t = (struct thread){0}; /* no stale pointers left in it */
     states[slot_of(t)] = THREAD_FREE;
@@ -2055,6 +2067,7 @@ static void let_go_of(struct hartstate *h, uint32_t t) {
     bool ended = states[t] == THREAD_DYING;
     if (ended) {
         states[t] = THREAD_FREE;
+        lose_its_files(&threads[t]);
         kobject_unregister(&threads[t].object);
     }
     h->current = SCHED_NO_THREAD;
@@ -2352,6 +2365,37 @@ void sched_hold(int32_t delta) {
         unbalanced_holds++;
         t->holds = 0;
     }
+}
+
+static uint32_t no_place;
+
+bool sched_use_file(struct file *f) {
+    struct thread *t = running_thread();
+    for (uint32_t i = 0; t != NULL && i < FD_USE_MAX; i++) {
+        if (t->uses[i] == f) {
+            return false;
+        }
+        if (t->uses[i] == NULL) {
+            t->uses[i] = f;
+            return true;
+        }
+    }
+    no_place += t != NULL ? 1u : 0u;
+    return false;
+}
+
+uint32_t sched_take_used_files(struct file **out) {
+    struct thread *t = running_thread();
+    uint32_t n = 0;
+    for (; t != NULL && n < FD_USE_MAX && t->uses[n] != NULL; n++) {
+        out[n] = t->uses[n];
+        t->uses[n] = NULL;
+    }
+    return n;
+}
+
+uint32_t sched_files_without_a_place(void) {
+    return no_place;
 }
 
 uint32_t sched_unbalanced_holds(void) {

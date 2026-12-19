@@ -352,7 +352,7 @@ static int frames_backing(struct uspace_mapping *m, struct file *f, uint64_t off
  * faulting later on a page nobody can back. KERR_NODEV when the object has
  * no frames to share (`refused` says so in the log). */
 static int shared_backing(struct uspace_mapping *m, int32_t fd, uint64_t offset) {
-    struct file *f = fd_get(fd);
+    struct file *f = fd_use(fd);
     uint64_t span = (m->bytes + PAGE_SIZE - 1u) & ~(uint64_t)(PAGE_SIZE - 1u);
     uint64_t inside = 0;
     struct area *a;
@@ -717,7 +717,7 @@ static int64_t descriptor_ioctl(int32_t fd, struct file *f, uint32_t request, vi
 }
 
 static int64_t sys_ioctl(struct trapframe *tf) {
-    struct file *f = fd_get((int32_t)sysarg(tf, 0));
+    struct file *f = fd_use((int32_t)sysarg(tf, 0));
     uint32_t request = (uint32_t)sysarg(tf, 1);
     virt_t arg = (virt_t)sysarg(tf, 2);
     int64_t rc;
@@ -848,7 +848,7 @@ static int64_t getdents_bounced(struct file *f, virt_t to, uint32_t room) {
 }
 
 static int64_t sys_getdents64(struct trapframe *tf) {
-    struct file *f = fd_get((int32_t)sysarg(tf, 0));
+    struct file *f = fd_use((int32_t)sysarg(tf, 0));
     void *to = (void *)(uintptr_t)sysarg(tf, 1);
     uint64_t room = sysarg(tf, 2);
     if (f == NULL) {
@@ -1080,10 +1080,10 @@ static int copy_in_path_at(struct trapframe *tf, uint32_t dirfd_argno, uint32_t 
     if (dirfd == AT_FDCWD_VALUE) {
         return join_onto_cwd(path);
     }
-    if (fd_get(dirfd) == NULL) {
+    if (fd_use(dirfd) == NULL) {
         return KERR_BADF;
     }
-    base = fdobjects_dir_path(fd_get(dirfd));
+    base = fdobjects_dir_path(fd_use(dirfd));
     rc = base == NULL ? KERR_NOTDIR : join_onto(base, path);
     return rc != KERR_OK ? rc : resolve_path(path);
 }
@@ -1461,7 +1461,7 @@ static int64_t sys_truncate(struct trapframe *tf) {
 
 static int64_t sys_ftruncate(struct trapframe *tf) {
     const char *path = fdobjects_path_of((int32_t)sysarg(tf, 0));
-    if (fd_get((int32_t)sysarg(tf, 0)) == NULL) {
+    if (fd_use((int32_t)sysarg(tf, 0)) == NULL) {
         return KERR_BADF;
     }
     if (path == NULL || (int64_t)sysarg(tf, 1) < 0) {
@@ -1499,7 +1499,7 @@ static int64_t sys_chdir(struct trapframe *tf) {
 }
 
 static int64_t sys_fchdir(struct trapframe *tf) {
-    struct file *f = fd_get((int32_t)sysarg(tf, 0));
+    struct file *f = fd_use((int32_t)sysarg(tf, 0));
     const char *path = fdobjects_dir_path(f);
     if (f == NULL) {
         return KERR_BADF;
@@ -2168,7 +2168,7 @@ bool syscall_steps_over_ecall(const struct trapframe *tf) {
     return tf->x[17] != SYS_RT_SIGRETURN && tf->x[17] != SYS_EXECVE;
 }
 
-bool syscall_dispatch(struct trapframe *tf) {
+static bool run_call(struct trapframe *tf) {
     uint64_t nr = tf->x[17]; /* a7 */
     bool tracing = traced();
     calls++;
@@ -2252,6 +2252,12 @@ bool syscall_dispatch(struct trapframe *tf) {
     complain_once(nr);
     tf->x[10] = (uint64_t)(int64_t)KERR_NOSYS;
     return true;
+}
+
+bool syscall_dispatch(struct trapframe *tf) {
+    bool mine = run_call(tf);
+    fd_done();
+    return mine;
 }
 
 uint64_t syscall_count(void) {
