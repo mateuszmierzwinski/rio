@@ -6,7 +6,6 @@
 #include "arch/riscv/timer.h"
 #include "core/console.h"
 #include "core/errno.h"
-#include "drivers/pvr/pvr_start.h"
 #include "pvr_rogue_heap_config.h"
 #include "pvr_rogue_mips.h"
 
@@ -103,7 +102,7 @@ static int make_part(struct pvr_fw *fw, const struct pvr_fw_machine *m, enum pvr
     return make(fw, parts[p].name, bytes, p == PVR_FW_CODE || page != NO_PLACE, page, &fw->part[p]);
 }
 
-static void free_all(struct pvr_fw *fw) {
+void pvr_fw_free(struct pvr_fw *fw) {
     for (uint32_t p = 0; p < PVR_FW_PARTS; p++) {
         pvr_fw_object_free(fw, &fw->part[p]);
     }
@@ -125,7 +124,7 @@ static int make_all(struct pvr_fw *fw, const struct pvr_fw_machine *m) {
 
 /* ── what it is told ────────────────────────────────────────────────────── */
 
-static void *cpu(const struct pvr_fw *fw, enum pvr_fw_part p) {
+void *pvr_fw_cpu(const struct pvr_fw *fw, enum pvr_fw_part p) {
     return fw->part[p].mem.cpu;
 }
 
@@ -133,29 +132,28 @@ static uint32_t address(const struct pvr_fw *fw, enum pvr_fw_part p) {
     return fw->part[p].address;
 }
 
-static void tell_the_rings(const struct pvr_fw *fw) {
-    struct rogue_fwif_ccb_ctl *to = cpu(fw, PVR_FW_KCCB_CTL), *from = cpu(fw, PVR_FW_FWCCB_CTL);
-    to->wrap_mask = PVR_KCCB_COMMANDS - 1u;
-    to->cmd_size = sizeof(struct rogue_fwif_kccb_cmd);
-    from->wrap_mask = PVR_FWCCB_COMMANDS - 1u;
-    from->cmd_size = sizeof(struct rogue_fwif_fwccb_cmd);
+static void tell_the_rings(struct pvr_fw *fw) {
+    pvr_ccb_init(&fw->to, pvr_fw_cpu(fw, PVR_FW_KCCB_CTL), pvr_fw_cpu(fw, PVR_FW_KCCB), PVR_KCCB_COMMANDS,
+                 sizeof(struct rogue_fwif_kccb_cmd));
+    pvr_ccb_init(&fw->from, pvr_fw_cpu(fw, PVR_FW_FWCCB_CTL), pvr_fw_cpu(fw, PVR_FW_FWCCB), PVR_FWCCB_COMMANDS,
+                 sizeof(struct rogue_fwif_fwccb_cmd));
 }
 
 static void tell_the_trace(const struct pvr_fw *fw) {
-    struct rogue_fwif_tracebuf *t = cpu(fw, PVR_FW_TRACE_CTL);
+    struct rogue_fwif_tracebuf *t = pvr_fw_cpu(fw, PVR_FW_TRACE_CTL);
     t->tracebuf_size_in_dwords = ROGUE_FW_TRACE_BUF_DEFAULT_SIZE_IN_DWORDS;
-    t->log_type = ROGUE_FWIF_LOG_TYPE_NONE;
+    t->log_type = fw->log_groups == 0 ? ROGUE_FWIF_LOG_TYPE_NONE : fw->log_groups | ROGUE_FWIF_LOG_TYPE_TRACE;
     t->tracebuf[0].trace_buffer_fw_addr = address(fw, PVR_FW_TRACE0);
     t->tracebuf[1].trace_buffer_fw_addr = address(fw, PVR_FW_TRACE1);
     /* Linux leaves its own pointers in `trace_buffer`; they are nobody's else. */
 }
 
 static void tell_the_settings(const struct pvr_fw *fw, const struct pvr_fw_machine *m) {
-    struct rogue_fwif_sysdata *sys = cpu(fw, PVR_FW_SYSDATA);
-    struct rogue_fwif_runtime_cfg *run = cpu(fw, PVR_FW_RUNTIME_CFG);
-    struct rogue_fwif_gpu_util_fwcb *util = cpu(fw, PVR_FW_GPU_UTIL);
-    struct rogue_fwif_osdata *os = cpu(fw, PVR_FW_OSDATA);
-    uint32_t *fault = cpu(fw, PVR_FW_FAULT_PAGE);
+    struct rogue_fwif_sysdata *sys = pvr_fw_cpu(fw, PVR_FW_SYSDATA);
+    struct rogue_fwif_runtime_cfg *run = pvr_fw_cpu(fw, PVR_FW_RUNTIME_CFG);
+    struct rogue_fwif_gpu_util_fwcb *util = pvr_fw_cpu(fw, PVR_FW_GPU_UTIL);
+    struct rogue_fwif_osdata *os = pvr_fw_cpu(fw, PVR_FW_OSDATA);
+    uint32_t *fault = pvr_fw_cpu(fw, PVR_FW_FAULT_PAGE);
     sys->config_flags = m->core->features.slc_size_in_kilobytes < SLC_KIB_FOR_OVERLAP
                             ? (u32)ROGUE_FWIF_INICFG_DISABLE_DM_OVERLAP
                             : 0;
@@ -170,7 +168,7 @@ static void tell_the_settings(const struct pvr_fw *fw, const struct pvr_fw_machi
 }
 
 static void tell_osinit(const struct pvr_fw *fw) {
-    struct rogue_fwif_osinit *i = cpu(fw, PVR_FW_OSINIT);
+    struct rogue_fwif_osinit *i = pvr_fw_cpu(fw, PVR_FW_OSINIT);
     i->kernel_ccbctl_fw_addr = address(fw, PVR_FW_KCCB_CTL);
     i->kernel_ccb_fw_addr = address(fw, PVR_FW_KCCB);
     i->kernel_ccb_rtn_slots_fw_addr = address(fw, PVR_FW_KCCB_ANSWERS);
@@ -183,7 +181,7 @@ static void tell_osinit(const struct pvr_fw *fw) {
 }
 
 static void tell_sysinit(const struct pvr_fw *fw, const struct pvr_fw_machine *m) {
-    struct rogue_fwif_sysinit *i = cpu(fw, PVR_FW_SYSINIT);
+    struct rogue_fwif_sysinit *i = pvr_fw_cpu(fw, PVR_FW_SYSINIT);
     i->fault_phys_addr = dma_address(&fw->part[PVR_FW_FAULT_PAGE].mem, 0);
     i->pds_exec_base = ROGUE_PDSCODEDATA_HEAP_BASE;
     i->usc_exec_base = ROGUE_USCCODE_HEAP_BASE;
@@ -198,8 +196,7 @@ static void tell_sysinit(const struct pvr_fw *fw, const struct pvr_fw_machine *m
 }
 
 /* What the processor reads before it has page tables: physical addresses. */
-static int tell_the_processor(const struct pvr_fw *fw, const struct pvr_fw_machine *m,
-                              struct pvr_boot_places *at) {
+static int tell_the_processor(struct pvr_fw *fw, const struct pvr_fw_machine *m) {
     const struct pvr_fw_layout_entry *boot = pvr_fwimage_section(m->image, MIPS_BOOT_CODE),
                                      *exceptions = pvr_fwimage_section(m->image, MIPS_EXCEPTIONS_CODE),
                                      *data = pvr_fwimage_section(m->image, MIPS_BOOT_DATA),
@@ -209,10 +206,10 @@ static int tell_the_processor(const struct pvr_fw *fw, const struct pvr_fw_machi
         data->alloc_size < ROGUE_MIPSFW_BOOTLDR_CONF_OFFSET + sizeof *b) {
         return KERR_INVAL;
     }
-    at->boot_code = dma_address(&fw->part[PVR_FW_CODE].mem, boot->alloc_offset);
-    at->exceptions = dma_address(&fw->part[PVR_FW_CODE].mem, exceptions->alloc_offset);
-    at->boot_data = dma_address(&fw->part[PVR_FW_DATA].mem, data->alloc_offset);
-    b = (void *)((uint8_t *)cpu(fw, PVR_FW_DATA) + data->alloc_offset + ROGUE_MIPSFW_BOOTLDR_CONF_OFFSET);
+    fw->places.boot_code = dma_address(&fw->part[PVR_FW_CODE].mem, boot->alloc_offset);
+    fw->places.exceptions = dma_address(&fw->part[PVR_FW_CODE].mem, exceptions->alloc_offset);
+    fw->places.boot_data = dma_address(&fw->part[PVR_FW_DATA].mem, data->alloc_offset);
+    b = (void *)((uint8_t *)pvr_fw_cpu(fw, PVR_FW_DATA) + data->alloc_offset + ROGUE_MIPSFW_BOOTLDR_CONF_OFFSET);
     b->stack_phys_addr = dma_address(&fw->part[PVR_FW_DATA].mem, stack->alloc_offset);
     b->reg_base = m->registers;
     for (uint32_t i = 0; i < ROGUE_MIPSFW_MAX_NUM_PAGETABLE_PAGES; i++) {
@@ -223,9 +220,10 @@ static int tell_the_processor(const struct pvr_fw *fw, const struct pvr_fw_machi
     return KERR_OK;
 }
 
-static int fill(const struct pvr_fw *fw, const struct pvr_fw_machine *m, struct pvr_boot_places *at) {
-    int rc = pvr_fwimage_load(m->image, cpu(fw, PVR_FW_CODE), cpu(fw, PVR_FW_DATA));
-    rc = rc != KERR_OK ? rc : tell_the_processor(fw, m, at);
+static int fill(struct pvr_fw *fw) {
+    const struct pvr_fw_machine *m = &fw->machine;
+    int rc = pvr_fwimage_load(m->image, pvr_fw_cpu(fw, PVR_FW_CODE), pvr_fw_cpu(fw, PVR_FW_DATA));
+    rc = rc != KERR_OK ? rc : tell_the_processor(fw, m);
     if (rc != KERR_OK) {
         kprintf("pvr: the firmware's program makes no sense\n");
         return rc;
@@ -241,12 +239,12 @@ static int fill(const struct pvr_fw *fw, const struct pvr_fw_machine *m, struct 
 
 /* ── the start ──────────────────────────────────────────────────────────── */
 
-static int wait_until_it_runs(const struct pvr_fw *fw, void (*sleep_until)(uint64_t ns)) {
-    const volatile struct rogue_fwif_sysinit *i = cpu(fw, PVR_FW_SYSINIT);
+static int wait_until_it_runs(const struct pvr_fw *fw) {
+    const volatile struct rogue_fwif_sysinit *i = pvr_fw_cpu(fw, PVR_FW_SYSINIT);
     uint64_t from = timer_ns(), now = from;
     while (!i->firmware_started && now - from < BOOT_LIMIT_NS) {
         if (now - from > BOOT_SPIN_NS) {
-            sleep_until(now + BOOT_STEP_NS);
+            fw->machine.sleep_until(now + BOOT_STEP_NS);
         }
         now = timer_ns();
     }
@@ -258,30 +256,38 @@ static int wait_until_it_runs(const struct pvr_fw *fw, void (*sleep_until)(uint6
     return KERR_OK;
 }
 
-int pvr_fw_boot(struct pvr_fw *fw, const struct pvr_fw_machine *m) {
-    struct pvr_boot_places at = {0};
+int pvr_fw_make(struct pvr_fw *fw, const struct pvr_fw_machine *m) {
+    static const struct pvr_fw nothing; /* too much for the stack */
+    uint32_t log_groups = fw->log_groups;
     int rc;
-    *fw = (struct pvr_fw){0};
+    *fw = nothing;
+    fw->machine = *m;
+    fw->log_groups = log_groups;
     rc = make_all(fw, m);
-    rc = rc != KERR_OK ? rc : fill(fw, m, &at);
+    rc = rc != KERR_OK ? rc : fill(fw);
     if (rc != KERR_OK) {
         kprintf("pvr: no firmware in memory (rc %d)\n", rc);
-        free_all(fw);
-        return rc;
+        pvr_fw_free(fw);
     }
-    rc = pvr_start(m->core, &at);
-    fw->running = true; /* it may have begun to write, whatever comes of it */
-    return rc != KERR_OK ? rc : wait_until_it_runs(fw, m->sleep_until);
+    return rc;
 }
 
-void pvr_fw_down(struct pvr_fw *fw, void (*off)(void)) {
-    if (fw->running) {
-        int rc = pvr_halt();
-        if (rc != KERR_OK) {
-            kprintf("pvr: something in the GPU was still at work (rc %d)\n", rc);
+int pvr_fw_make_again(struct pvr_fw *fw) {
+    for (uint32_t p = 0; p < PVR_FW_PARTS; p++) {
+        volatile uint64_t *at = pvr_fw_cpu(fw, (enum pvr_fw_part)p);
+        bool log = p == PVR_FW_TRACE0 || p == PVR_FW_TRACE1;
+        for (uint64_t i = 0; !log && i < fw->part[p].mem.bytes / sizeof *at; i++) {
+            at[i] = 0;
         }
     }
-    fw->running = false;
-    off();
-    free_all(fw);
+    return fill(fw);
+}
+
+int pvr_fw_run(struct pvr_fw *fw) {
+    volatile struct rogue_fwif_sysinit *i = pvr_fw_cpu(fw, PVR_FW_SYSINIT);
+    int rc;
+    i->firmware_started = false; /* what an earlier start left */
+    dma_publish();
+    rc = pvr_start(fw->machine.core, &fw->places);
+    return rc != KERR_OK ? rc : wait_until_it_runs(fw);
 }

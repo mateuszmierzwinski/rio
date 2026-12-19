@@ -175,12 +175,12 @@ C4.3,sub,C4,FWIF init and config structures,Structures built,C4.2,claude,L,done,
 C4.4,sub,C4,Boot firmware and wait for READY,READY reached on minikern,C4.3 C0.3,claude,M,done,2026-12-19,2026-12-19,refs/minikern/2026-12-19-fw-boot.txt,"2026-12-19: READY after 175 us, first try; 31 starts, all good."
 C4.5,sub,C4,Byte-diff FWIF structures against the Linux dump (A8.5),Identical except addresses,C4.4 A8.5,claude,S,todo,,,,
 C5,task,C,Firmware plumbing,,,,,,,,,
-C5.1,sub,C5,KCCB submit and FWCCB processing,Firmware ping round-trips,C4.4,claude,M,todo,,,,
-C5.2,sub,C5,Health check and firmware trace to UART,Trace readable on UART,C5.1,claude,M,todo,,,,
-C5.3,sub,C5,Power handshake (idle/off),Idle and wake cycles clean,C5.1,claude,M,todo,,,,
-C5.4,sub,C5,Hard reset and recovery path,Forced reset recovers to READY,C5.1,claude,L,todo,,,,
-C5.5,sub,C5,"Register pvr_* KDL commands (pvr_regs, pvr_fwtrace, pvr_kccb, pvr_fwccb, pvr_ctx, pvr_bo)",All commands work,C5.2 K3.8,claude,M,todo,,,,
-C5.6,sub,C5,kdl_enter on health-check failure or firmware assert,Simulated failure lands in KDL,C5.2 K3.2,claude,S,todo,,,,
+C5.1,sub,C5,KCCB submit and FWCCB processing,Firmware ping round-trips,C4.4,claude,M,done,2026-12-19,2026-12-19,refs/minikern/2026-12-19-fw-commands.txt,"2026-12-19: Command, interrupt, answer in about 100 us; 200 of 200, and no answer late. The ping is an MMU cache flush with Linux's very bytes: the firmware takes HEALTH_CHECK without an answer."
+C5.2,sub,C5,Health check and firmware trace to UART,Trace readable on UART,C5.1,claude,M,done,2026-12-19,2026-12-19,refs/minikern/2026-12-19-fw-commands.txt,2026-12-19: Looked at twice a second; the log decoded in KDL over the UART and in /dev/rio-gpu-log.
+C5.3,sub,C5,Power handshake (idle/off),Idle and wake cycles clean,C5.1,claude,M,done,2026-12-19,2026-12-19,refs/minikern/2026-12-19-fw-commands.txt,"2026-12-19: 300 cycles of sleep and wake, clean. By hand so far: going to sleep when idle comes with the jobs (C8)."
+C5.4,sub,C5,Hard reset and recovery path,Forced reset recovers to READY,C5.1,claude,L,done,2026-12-19,2026-12-19,refs/minikern/2026-12-19-fw-commands.txt,"2026-12-19: Forced resets come back to READY (520), also after a hung processor, found by the watcher, and under kill -9."
+C5.5,sub,C5,"Register pvr_* KDL commands (pvr_regs, pvr_fwtrace, pvr_kccb, pvr_fwccb, pvr_ctx, pvr_bo)",All commands work,C5.2 K3.8,claude,M,doing,2026-12-19,,,"2026-12-19: pvr_info, pvr_regs, pvr_fwtrace, pvr_kccb and pvr_fwccb are there; pvr_bo and pvr_ctx come with C7.3 and C8."
+C5.6,sub,C5,kdl_enter on health-check failure or firmware assert,Simulated failure lands in KDL,C5.2 K3.2,claude,S,done,2026-12-19,2026-12-19,refs/minikern/2026-12-19-fw-commands.txt,"2026-12-19: Both simulated failures land in KDL, with minikern.pvrkdl. Without it the GPU is reset and the machine goes on: a board that serves must not stop for its GPU."
 C6,task,C,uAPI,,,,,,,,,
 C6.1,sub,C6,/dev/dri/card0 and /dev/dri/renderD128 nodes,Nodes open from userland,C0.1,claude,S,done,,2026-12-19,refs/minikern/2026-12-19-dri-nodes.txt,"2026-12-19: kernel/drmdev.h, behind minikern.pvr until a driver stands behind the nodes; opened from a musl program in QEMU. On the board the option is off, so the nodes were not opened there. dri_test has still to run on the Linux oracle, to confirm the errno of an unused DRM request."
 C6.2,sub,C6,"DRM core ioctls actually used per A8.1 (version, get_cap, gem_close, ...)",Behaviour and errno match Linux,C6.1 A8.1,claude,M,done,,2026-12-19,refs/minikern/2026-12-19-dri-requests.txt,"2026-12-19: VERSION, GET_CAP, GEM_CLOSE (no buffers before C7), MODE_GETRESOURCES: the same bytes and errno as the real driver, request by request. One deliberate difference: the PRIME capability is 0, not 3, as buffers cannot be passed between processes."
@@ -201,7 +201,7 @@ C8.5,sub,C8,SUBMIT_JOBS: geometry and fragment,Jobs complete and signal,C8.3 C8.
 C8.6,sub,C8,"Job timeout, reset and recovery",Hung job recovers without reboot,C8.4 C5.4,claude,M,todo,,,,
 C9,task,C,Faults,,,,,,,,,
 C9.1,sub,C9,Decode and log GPU MMU faults; enter KDL on first fault in debug builds,Deliberate bad VA produces a decoded fault,C3.1 K3.2,claude,S,todo,,,,
-C9.2,sub,C9,Surface firmware asserts with file/line from the assert buffer,Simulated assert decoded,C5.2,claude,S,todo,,,,
+C9.2,sub,C9,Surface firmware asserts with file/line from the assert buffer,Simulated assert decoded,C5.2,claude,S,done,2026-12-19,2026-12-19,refs/minikern/2026-12-19-fw-commands.txt,"2026-12-19: Text, file and line from the assert buffer; simulated, as nothing made the real firmware stop itself."
 GATE-C,gate,C,Kernel side of the GPU works,"A musl test does DEV_QUERY, creates and maps a BO and pings the firmware through the KCCB; Go suite green",C6.4 C7.3 C5.4 B3.4,both,,todo,,,,
 D,track,,Mesa on minikern,,,,,,,,,
 D1,task,D,Device visible to Vulkan,,,,,,,,,

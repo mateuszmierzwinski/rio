@@ -1,0 +1,55 @@
+# 2026-12-19, plan C5: commands to the GPU's firmware and back, its log, sleep, reset, and a crash found. Kernel 67ef0896de29aefc
+# (the first two parts) and a9851895de2c72f2 (the debugger: minikern.pvrkdl), board VisionFive 2. 'sh: ... write error' is the shell's
+# word for the error that the GPU's node gave.
+== words to /dev/rio-gpu
+$ 1; ping; 200 pings; log 80007ffe; ping; the end of /dev/rio-gpu-log; 20 times sleep, wake, ping; ping asleep (refused); 10 resets;
+$ hang, ping (told: gone), 3 s later the watcher has reset it; confuse (no such command: no answer, no harm); off and on
+200 pings, 0 failed; 20 sleeps, 0 failed; 10 resets, 0 failed; after hang: resets 10 -> 11 by itself, ping rc=0
+300 cycles of sleep, wake, ping: 0 failed, missed=0
+40 times kill -9 of a program in the middle of reset/ping/sleep/wake (510 resets, 497 sleeps): ping rc=0 after it, Areas 0 kB when off
+== KDL by itself after: hang
+the board was already in the debugger
+kdl> dmesg 4
+log text=[00:02:25.547] I pvr: core 36.50.54.182
+log text=[00:02:25.553] I pvr: firmware powervr/rogue_36.50.54.182_v1.fw: version 1.1 build 6976702, 131072 bytes
+log text=[00:02:25.566] I pvr: the firmware runs, after 174 us
+log text=[00:02:25.572] I pvr: the firmware answers after 101 us
+kdl> pvr_fwtrace 4
+fw text=[49988] : Kick MTS Irq task DM=0
+fw text=[50001] : Irq Task (EVENT_STATUS=0x00000000)
+fw text=[50030] : Check Pow state: Int: 0x1, Ext: 0x3, Pow flags: 0x0, Fence Counters: Check: 0 - Update: 0
+fw text=[50052] : Irq Task complete.
+kdl> pvr_kccb
+ring slots=128 next=3 waiting=1
+command slot=0 taken=1 answer=0x1 type=0x2abc00ce flags=0x0 data=00000000.00000000.00000000.00000000
+command slot=1 taken=1 answer=0x1 type=0x2abc0066 flags=0x0 data=0400001f.c0022000.00000000.00000000
+command slot=2 taken=0 answer=0x0 type=0x2abc0073 flags=0x0 data=00000000.00000000.00000000.00000000
+== KDL by itself after: assert
+the board was already in the debugger
+kdl> dmesg 4
+log text=[00:02:44.614] I aslr: stack 3fffbb3000, mmap floor 20022a4000, trampoline 3fff3b2000
+log text=[00:02:44.762] I aslr: stack 3fff1c7000, mmap floor 2000865000, trampoline 3ffe9c6000
+log text=[00:02:44.858] I pvr: the firmware answers after 98 us
+log text=[00:02:44.904] I pvr: firmware: ASSERTION 0==1 failed at test:42
+kdl> pvr_fwtrace 4
+fw text=[18390019] : Kick MTS Irq task DM=0
+fw text=[18390032] : Irq Task (EVENT_STATUS=0x00000000)
+fw text=[18390060] : Check Pow state: Int: 0x1, Ext: 0x3, Pow flags: 0x0, Fence Counters: Check: 0 - Update: 0
+fw text=[18390082] : Irq Task complete.
+fw text=ASSERTION 0==1 failed at test:42
+kdl> pvr_kccb
+ring slots=128 next=14 waiting=0
+command slot=0 taken=1 answer=0x0 type=0x2abc0073 flags=0x0 data=00000000.00000000.00000000.00000000
+command slot=1 taken=1 answer=0x0 type=0x2abc0073 flags=0x0 data=00000000.00000000.00000000.00000000
+command slot=2 taken=1 answer=0x0 type=0x2abc0073 flags=0x0 data=00000000.00000000.00000000.00000000
+command slot=3 taken=1 answer=0x0 type=0x2abc0073 flags=0x0 data=00000000.00000000.00000000.00000000
+command slot=4 taken=1 answer=0x0 type=0x2abc0073 flags=0x0 data=00000000.00000000.00000000.00000000
+command slot=5 taken=1 answer=0x0 type=0x2abc0073 flags=0x0 data=00000000.00000000.00000000.00000000
+command slot=6 taken=1 answer=0x0 type=0x2abc0073 flags=0x0 data=00000000.00000000.00000000.00000000
+command slot=7 taken=1 answer=0x1 type=0x2abc0066 flags=0x0 data=0400001f.c0022000.00000000.00000000
+command slot=8 taken=1 answer=0x0 type=0x2abc0073 flags=0x0 data=00000000.00000000.00000000.00000000
+command slot=9 taken=1 answer=0x0 type=0x2abc0073 flags=0x0 data=00000000.00000000.00000000.00000000
+command slot=10 taken=1 answer=0x0 type=0x2abc0073 flags=0x0 data=00000000.00000000.00000000.00000000
+command slot=11 taken=1 answer=0x0 type=0x2abc0073 flags=0x0 data=00000000.00000000.00000000.00000000
+command slot=12 taken=1 answer=0x1 type=0x2abc00ce flags=0x0 data=00000000.00000000.00000000.00000000
+command slot=13 taken=1 answer=0x1 type=0x2abc0066 flags=0x0 data=0400001f.c0022000.00000000.00000000

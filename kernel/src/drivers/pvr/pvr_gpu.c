@@ -5,6 +5,7 @@
 
 #include "core/console.h"
 #include "core/errno.h"
+#include "drivers/pvr/pvr_fwtrace.h"
 #include "drivers/pvr/pvr_power.h"
 #include "drivers/pvr/pvr_regs.h"
 #include "drivers/pvr/pvr_start.h"
@@ -19,8 +20,17 @@
 /* This driver is written for one core, and tells no other what to do. */
 #define THE_CORE PVR_BVNC(36, 50, 54, 182)
 
+#define STALLS_MAX 2u /* looks without a step, with commands waiting: Linux's */
+
 static struct pvr_gpu gpu;
 static struct pvr_ports around;
+static struct fdt tree; /* its blob stays */
+
+struct pvr_gpu *pvr_gpu(void) {
+    return &gpu;
+}
+
+/* ── its identity and its firmware ──────────────────────────────────────── */
 
 static int who_is_it(void) {
     gpu.bvnc = pvr_read64(ROGUE_CR_CORE_ID__PBVNC);
@@ -28,6 +38,11 @@ static int who_is_it(void) {
             PVR_BVNC_PART(gpu.bvnc, 2), PVR_BVNC_PART(gpu.bvnc, 3),
             gpu.bvnc == THE_CORE ? "" : ", which this driver does not know");
     return gpu.bvnc == THE_CORE ? KERR_OK : KERR_NODEV;
+}
+
+static void drop_the_firmware(void) {
+    around.drop((uint8_t *)(uintptr_t)gpu.firmware.data);
+    gpu.firmware = (struct pvr_fwimage){0};
 }
 
 /* By the name Linux gives it. */
@@ -45,8 +60,8 @@ static int load_the_firmware(void) {
     }
     if (rc != KERR_OK) {
         kprintf("pvr: firmware %s: %s (rc %d)\n", name, why, rc);
-        around.drop(data);
-        gpu.firmware = (struct pvr_fwimage){0};
+        gpu.firmware.data = data;
+        drop_the_firmware();
         return rc;
     }
     kprintf("pvr: firmware %s: version %u.%u build %u, %u bytes\n", name,
@@ -55,77 +70,236 @@ static int load_the_firmware(void) {
     return KERR_OK;
 }
 
-static void drop_the_firmware(void) {
-    around.drop((uint8_t *)(uintptr_t)gpu.firmware.data);
-    gpu.firmware = (struct pvr_fwimage){0};
-}
-
-static int boot_the_firmware(void) {
+static int make_the_firmware(void) {
     const struct pvr_fw_machine m = {.image = &gpu.firmware,
                                      .core = &gpu.core,
                                      .registers = GPU_BASE,
                                      .core_hz = (uint32_t)pvr_core_hz(),
                                      .sleep_until = around.sleep_until};
-    int rc = pvr_fw_boot(&gpu.fw, &m);
+    int rc = load_the_firmware();
     if (rc != KERR_OK) {
-        pvr_fw_down(&gpu.fw, pvr_power_off);
+        return rc;
+    }
+    rc = pvr_fw_make(&gpu.fw, &m);
+    if (rc != KERR_OK) {
         drop_the_firmware();
-        return rc;
-    }
-    pvr_irq_clear();
-    return KERR_OK;
-}
-
-static int bring_up(void) {
-    int rc = pvr_regs_map(GPU_BASE, GPU_BYTES);
-    rc = rc != KERR_OK ? rc : who_is_it();
-    rc = rc != KERR_OK ? rc : load_the_firmware();
-    return rc != KERR_OK ? rc : boot_the_firmware();
-}
-
-static int start(const struct fdt *fdt) {
-    int rc = pvr_power_on(fdt);
-    if (rc != KERR_OK) {
-        return rc;
-    }
-    rc = bring_up();
-    if (rc != KERR_OK) {
-        pvr_power_off();
     }
     return rc;
 }
 
-int pvr_gpu_start(const struct fdt *fdt, const struct pvr_ports *ports) {
+/* ── running and not ────────────────────────────────────────────────────── */
+
+/* The processor stopped, and the clocks off: nothing of the GPU writes to
+ * memory after it. */
+static void halt(void) {
+    int rc;
+    around.irq(false);
+    pvr_cmd_close(&gpu.cmd);
+    rc = pvr_halt();
+    if (rc != KERR_OK) {
+        kprintf("pvr: something in the GPU was still at work (rc %d)\n", rc);
+    }
+    pvr_power_off();
+}
+
+/* With power and clocks on. */
+static int run(void) {
+    int rc = pvr_fw_run(&gpu.fw);
+    if (rc != KERR_OK) {
+        halt();
+        return rc;
+    }
+    pvr_irq_clear();
+    gpu.stalls = 0;
+    gpu.seen_executed = 0;
+    pvr_cmd_open(&gpu.cmd, &gpu.fw, &around.cmd);
+    around.irq(true);
+    return KERR_OK;
+}
+
+static int power_up_and_run(void) {
+    int rc = pvr_power_on(&tree);
+    return rc != KERR_OK ? rc : run();
+}
+
+static void forget(void) {
+    gpu.up = false;
+    gpu.asleep = false;
+    pvr_fw_free(&gpu.fw);
+    drop_the_firmware();
+}
+
+static int start(void) {
+    int rc = pvr_power_on(&tree);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    rc = pvr_regs_map(GPU_BASE, GPU_BYTES);
+    rc = rc != KERR_OK ? rc : who_is_it();
+    rc = rc != KERR_OK ? rc : make_the_firmware();
+    if (rc != KERR_OK) {
+        pvr_power_off();
+        return rc;
+    }
+    rc = run();
+    if (rc != KERR_OK) {
+        forget();
+        return rc;
+    }
+    gpu.up = true;
+    return KERR_OK;
+}
+
+static int reset(void) {
+    int rc;
+    if (!gpu.asleep) {
+        halt();
+    }
+    gpu.resets++;
+    rc = pvr_fw_make_again(&gpu.fw);
+    rc = rc != KERR_OK ? rc : power_up_and_run();
+    if (rc != KERR_OK) {
+        kprintf("pvr: the GPU does not come back (rc %d); it is off\n", rc);
+        forget();
+        return rc;
+    }
+    gpu.asleep = false;
+    return KERR_OK;
+}
+
+static int go_to_sleep(void) {
+    int rc = pvr_cmd_quiesce(&gpu.cmd);
+    if (rc != KERR_OK) {
+        kprintf("pvr: the firmware does not let go (rc %d)\n", rc);
+        (void)reset();
+        return rc;
+    }
+    halt();
+    gpu.asleep = true;
+    gpu.sleeps++;
+    return KERR_OK;
+}
+
+static int wake_up(void) {
+    int rc = power_up_and_run();
+    if (rc != KERR_OK) {
+        return reset();
+    }
+    gpu.asleep = false;
+    return KERR_OK;
+}
+
+/* ── for others ─────────────────────────────────────────────────────────── */
+
+/* One at a time: each of them sleeps in between. Killed then, it finishes:
+ * otherwise the GPU would be busy for ever. */
+static int alone(int (*fn)(void)) {
     int rc;
     if (gpu.busy) {
         return KERR_BUSY;
     }
-    if (gpu.up) {
-        return KERR_OK;
-    }
-    around = *ports;
     gpu.busy = true;
-    rc = start(fdt);
-    gpu.up = rc == KERR_OK;
+    around.cmd.hold(1);
+    rc = fn();
+    around.cmd.hold(-1);
     gpu.busy = false;
     return rc;
 }
 
-int pvr_gpu_stop(void) {
-    if (gpu.busy) {
-        return KERR_BUSY;
+int pvr_gpu_start(const struct fdt *fdt, const struct pvr_ports *ports) {
+    if (gpu.busy || gpu.up) {
+        return gpu.busy ? KERR_BUSY : KERR_OK;
     }
-    if (!gpu.up) {
-        return KERR_OK;
+    around = *ports;
+    tree = *fdt;
+    return alone(start);
+}
+
+static int stop(void) {
+    if (!gpu.asleep) {
+        (void)pvr_cmd_quiesce(&gpu.cmd); /* if it can: it is halted in any case */
+        halt();
     }
-    gpu.busy = true;
-    gpu.up = false;
-    pvr_fw_down(&gpu.fw, pvr_power_off);
-    drop_the_firmware();
-    gpu.busy = false;
+    forget();
     return KERR_OK;
 }
 
-const struct pvr_gpu *pvr_gpu(void) {
-    return &gpu;
+int pvr_gpu_stop(void) {
+    return gpu.up ? alone(stop) : gpu.busy ? KERR_BUSY : KERR_OK;
+}
+
+int pvr_gpu_sleep(void) {
+    return !gpu.up ? KERR_NODEV : gpu.asleep ? KERR_OK : alone(go_to_sleep);
+}
+
+int pvr_gpu_wake(void) {
+    return !gpu.up ? KERR_NODEV : !gpu.asleep ? KERR_OK : alone(wake_up);
+}
+
+int pvr_gpu_reset(const char *why) {
+    if (!gpu.up || gpu.busy) {
+        return gpu.busy ? KERR_BUSY : KERR_NODEV;
+    }
+    kprintf("pvr: starting the GPU anew: %s\n", why);
+    return alone(reset);
+}
+
+/* ── is it alive? ───────────────────────────────────────────────────────── */
+
+static void crashed(const char *why) {
+    if (around.crashed != NULL) {
+        around.crashed(why);
+    }
+    (void)pvr_gpu_reset(why);
+}
+
+static bool stopped_itself(void) {
+    const volatile struct rogue_fwif_tracebuf *t = pvr_fw_cpu(&gpu.fw, PVR_FW_TRACE_CTL);
+    char line[PVR_FWTRACE_LINE];
+    if (!pvr_fwtrace_assert(&t->tracebuf[0], line, sizeof line)) {
+        return false;
+    }
+    kprintf("pvr: firmware: %s", line);
+    return true;
+}
+
+/* Commands wait, and none was done since the last look. An idle firmware gets
+ * one to do, whose answer nobody waits for. */
+static bool stalled(void) {
+    const struct rogue_fwif_kccb_cmd check = {.cmd_type = ROGUE_FWIF_KCCB_CMD_HEALTH_CHECK};
+    const volatile struct rogue_fwif_osdata *os = pvr_fw_cpu(&gpu.fw, PVR_FW_OSDATA);
+    uint32_t executed = os->kccb_cmds_executed, slot;
+    if (executed != gpu.seen_executed) {
+        gpu.seen_executed = executed;
+        gpu.stalls = 0;
+    } else if (pvr_ccb_waiting(&gpu.fw.to) != 0) {
+        gpu.stalls++;
+    } else {
+        (void)pvr_cmd_send(&gpu.cmd, &check, &slot); /* there is room, so it does not wait */
+    }
+    return gpu.stalls >= STALLS_MAX;
+}
+
+void pvr_gpu_look_after(void) {
+    if (!gpu.up || gpu.asleep || gpu.busy) {
+        return;
+    }
+    if (stopped_itself()) {
+        crashed("its firmware stopped itself");
+    } else if (stalled()) {
+        crashed("its firmware does not answer");
+    } else if (gpu.cmd.restart_wanted) {
+        crashed("its firmware asked for it");
+    }
+}
+
+bool pvr_gpu_irq_is_ours(void) {
+    return gpu.cmd.open && pvr_irq_pending() != 0;
+}
+
+void pvr_gpu_irq(void) {
+    while (pvr_gpu_irq_is_ours()) {
+        pvr_irq_clear();
+        pvr_cmd_interrupt(&gpu.cmd);
+    }
 }

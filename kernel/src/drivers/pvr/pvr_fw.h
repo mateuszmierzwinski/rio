@@ -8,8 +8,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "drivers/pvr/pvr_ccb.h"
 #include "drivers/pvr/pvr_fwheap.h"
 #include "drivers/pvr/pvr_fwimage.h"
+#include "drivers/pvr/pvr_start.h"
 #include "kernel/dmamem.h"
 #include "pvr_rogue_fwif.h"
 
@@ -46,13 +48,6 @@ enum pvr_fw_part {
     PVR_FW_PARTS,
 };
 
-struct pvr_fw {
-    bool running;
-    struct pvr_fwheap heap;
-    struct dma_mem table; /* the heap's, 4 pages */
-    struct pvr_fw_object part[PVR_FW_PARTS];
-};
-
 /* What the firmware must be told of the machine. */
 struct pvr_fw_machine {
     const struct pvr_fwimage *image;
@@ -62,19 +57,39 @@ struct pvr_fw_machine {
     void (*sleep_until)(uint64_t ns);
 };
 
-/* Builds all of it, starts the processor and waits until the firmware says
- * that it runs; may sleep. What fails is said. `pvr_fw_down` follows in every
- * case: after a failure the GPU may still be at work in this memory. */
-int pvr_fw_boot(struct pvr_fw *fw, const struct pvr_fw_machine *m);
+struct pvr_fw {
+    struct pvr_fw_machine machine;
+    struct pvr_fwheap heap;
+    struct dma_mem table; /* the heap's, 4 pages */
+    struct pvr_fw_object part[PVR_FW_PARTS];
+    struct pvr_boot_places places;
+    struct pvr_ccb to, from;  /* commands to the firmware, and from it */
+    uint32_t log_groups;      /* what it logs: ROGUE_FWIF_LOG_TYPE_GROUP_* */
+};
 
-/* The GPU in reset, and the memory back. Once the firmware ran, only
- * switching the clocks off makes sure that the GPU writes no more:
- * `off` does that, between the two. */
-void pvr_fw_down(struct pvr_fw *fw, void (*off)(void));
+/* Builds all of it in memory. What fails is said, and leaves nothing. The GPU
+ * is not touched. */
+int pvr_fw_make(struct pvr_fw *fw, const struct pvr_fw_machine *m);
+
+/* As it was when it was made, but for its log: for a start after a crash. The
+ * GPU must be off. */
+int pvr_fw_make_again(struct pvr_fw *fw);
+
+/* Starts the processor and waits until the firmware says that it runs; may
+ * sleep. What fails is said, and the GPU may then still be at work in this
+ * memory: halt it and switch it off. The same after `pvr_fw_make`, and after
+ * a halt with the memory as the firmware left it. */
+int pvr_fw_run(struct pvr_fw *fw);
+
+/* Gives the memory back. The GPU must be off: until then it may write. */
+void pvr_fw_free(struct pvr_fw *fw);
 
 /* More memory for the firmware: zeroed, in its heap. */
 int pvr_fw_object_make(struct pvr_fw *fw, const char *name, uint32_t bytes, struct pvr_fw_object *out);
 void pvr_fw_object_free(struct pvr_fw *fw, struct pvr_fw_object *o);
+
+/* Where the kernel sees a part. */
+void *pvr_fw_cpu(const struct pvr_fw *fw, enum pvr_fw_part p);
 
 /* A part's name, for the debugger. */
 const char *pvr_fw_part_name(enum pvr_fw_part p);

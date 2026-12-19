@@ -1,6 +1,7 @@
 /* pvr_gpu — the one GPU of this machine: a PowerVR BXE-4-32 MC1 on the
- * JH7110 (plan C1, C2). Follows drivers/gpu/drm/imagination/pvr_device.c of
- * Linux 7.3.9 in what it does and in which order. */
+ * JH7110 (plan C1 to C5): on and off, asleep and awake, and back after a
+ * crash. Follows pvr_device.c and pvr_power.c of drivers/gpu/drm/imagination
+ * in Linux 7.3.9 in what it does and in which order. */
 #ifndef MINIKERN_DRIVERS_PVR_GPU_H
 #define MINIKERN_DRIVERS_PVR_GPU_H
 
@@ -8,8 +9,11 @@
 #include <stdint.h>
 
 #include "core/fdt.h"
+#include "drivers/pvr/pvr_cmd.h"
 #include "drivers/pvr/pvr_fw.h"
 #include "drivers/pvr/pvr_fwimage.h"
+
+#define PVR_IRQ 82u /* the SoC's interrupt source */
 
 /* Which core it is: branch, version, number of units, configuration, 16 bits
  * each from the top, as register CORE_ID__PBVNC has them. */
@@ -18,12 +22,17 @@
 #define PVR_BVNC_PART(bvnc, n) ((uint32_t)((bvnc) >> (48u - 16u * (n))) & 0xffffu) /* n: 0 is b */
 
 struct pvr_gpu {
-    bool up;   /* it has power, said who it is, and its firmware runs */
-    bool busy; /* somebody is at it, and may sleep */
+    bool up;     /* it said who it is, and its firmware is in memory */
+    bool asleep; /* up, and without clocks: only the memory is kept */
+    bool busy;   /* somebody changes one of these, and may sleep */
     uint64_t bvnc;
     struct pvr_fwimage firmware;
     struct pvr_device core; /* what it has and needs, as its firmware says */
     struct pvr_fw fw;
+    struct pvr_cmd cmd;
+    uint32_t resets, sleeps;
+    uint32_t stalls;        /* looks at it in which nothing had moved */
+    uint32_t seen_executed; /* commands done, at the last look */
 };
 
 /* What the driver needs of the kernel around it. */
@@ -34,17 +43,41 @@ struct pvr_ports {
     void (*drop)(uint8_t *data);
     /* The thread that calls sleeps until then, and others have the kernel lock. */
     void (*sleep_until)(uint64_t ns);
+    struct pvr_cmd_ports cmd;
+    /* Lets PVR_IRQ through, or not. It calls pvr_gpu_irq_is_ours, and in a
+     * thread pvr_gpu_irq. */
+    void (*irq)(bool on);
+    /* The GPU crashed: for the debugger, before it is started anew. NULL: go
+     * on without. */
+    void (*crashed)(const char *why);
 };
 
-/* Power, clocks, resets, the core's id, its firmware, started. May sleep.
- * KERR_OK too when it is up already; KERR_BUSY while another is at it;
- * KERR_NODEV for no GPU, or one this driver does not know. What fails is said,
- * and leaves it off. */
+/* Each of these may sleep, gives KERR_BUSY while another is at it, and says
+ * what fails. */
+
+/* Power, clocks, resets, the core's id, its firmware, started. KERR_OK too
+ * when it is up already; KERR_NODEV for no GPU, or one this driver does not
+ * know. What fails leaves it off. */
 int pvr_gpu_start(const struct fdt *fdt, const struct pvr_ports *ports);
 
-/* Off again; nothing when it is not up. KERR_BUSY as above. */
+/* Off again; nothing when it is not up. */
 int pvr_gpu_stop(void);
 
-const struct pvr_gpu *pvr_gpu(void);
+/* Without clocks until `pvr_gpu_wake`, once its work is done. KERR_TIMEDOUT
+ * when the firmware does not let go; it is started anew then. */
+int pvr_gpu_sleep(void);
+int pvr_gpu_wake(void);
+
+/* Everything off and on, and the firmware from its beginning: after a crash.
+ * When it does not come back, the GPU is off. */
+int pvr_gpu_reset(const char *why);
+
+/* Twice a second: is the firmware alive? Starts it anew when not. */
+void pvr_gpu_look_after(void);
+
+bool pvr_gpu_irq_is_ours(void);
+void pvr_gpu_irq(void);
+
+struct pvr_gpu *pvr_gpu(void);
 
 #endif

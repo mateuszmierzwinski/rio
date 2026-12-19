@@ -5752,7 +5752,7 @@ static void offer_the_gpu(uint64_t dtb) {
     if (cmdline_has(boot_cmdline, "minikern.pvr")) {
         kprintf("drm: rc %d\n", drmdev_install());
         if (fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) == KERR_OK) {
-            kprintf("pvr: node rc %d\n", pvrdev_install(&fdt));
+            kprintf("pvr: node rc %d\n", pvrdev_install(&fdt, cmdline_has(boot_cmdline, "minikern.pvrkdl")));
         }
     }
 }

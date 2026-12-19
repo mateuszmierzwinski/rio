@@ -1,16 +1,28 @@
-/* pvrdev — /dev/rio-gpu: the GPU switched on and off by hand, while its driver
- * grows (plan C1; with `minikern.pvr`).
+/* pvrdev — the GPU's driver in this kernel, and its switch (plan C1, C5; with
+ * `minikern.pvr`): the interrupt, the watcher, the files it reads, and two
+ * nodes for who works on it.
  *
- * `echo 1 > /dev/rio-gpu` starts it, `echo 0` stops it. Reading gives its
- * state in one line, then every register access so far in the form of the
- * Linux oracle's record (drivers/pvr/pvr_regs.h). Not at boot: what hangs the
- * bus must not be able to keep the board from starting again. */
+ * `/dev/rio-gpu` takes a word: `1` and `0` (on and off), `sleep`, `wake`,
+ * `reset`, `ping` (a command to the firmware and its answer), `log <hex>` (what the
+ * firmware logs: ROGUE_FWIF_LOG_TYPE_GROUP_*, 80007ffe for all), and three for
+ * the tests: `hang` stops the firmware's processor, `assert` leaves what a
+ * firmware that stopped itself leaves, and `confuse` sends it a command that
+ * there is not. Reading gives its state in
+ * one line, then every register access since `1`, in the form of the Linux
+ * oracle's record (drivers/pvr/pvr_regs.h). `/dev/rio-gpu-log` is the
+ * firmware's log, as Linux's debugfs prints it.
+ *
+ * Not at boot: what hangs the bus must not keep the board from starting. */
 #ifndef MINIKERN_KERNEL_PVRDEV_H
 #define MINIKERN_KERNEL_PVRDEV_H
 
+#include <stdbool.h>
+
 #include "core/fdt.h"
 
-/* Makes the node, and keeps the tree, whose blob stays. */
-int pvrdev_install(const struct fdt *fdt);
+/* Makes the nodes, and keeps the tree, whose blob stays. `debug`: a crash of
+ * the GPU enters KDL before it is started anew, which stops the machine until
+ * somebody goes on. */
+int pvrdev_install(const struct fdt *fdt, bool debug);
 
 #endif

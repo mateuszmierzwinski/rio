@@ -161,22 +161,27 @@ cc_library(
 cc_library(
     name = "pvr_pure",
     srcs = [
+        "src/drivers/pvr/pvr_ccb.c",
         "src/drivers/pvr/pvr_dump.c",
         "src/drivers/pvr/pvr_fwheap.c",
         "src/drivers/pvr/pvr_fwimage.c",
+        "src/drivers/pvr/pvr_fwtrace.c",
         "src/drivers/pvr/pvr_limits.c",
         "src/drivers/pvr/pvr_mmu.c",
     ],
     hdrs = [
+        "src/drivers/pvr/pvr_ccb.h",
         "src/drivers/pvr/pvr_dump.h",
         "src/drivers/pvr/pvr_fwheap.h",
         "src/drivers/pvr/pvr_fwimage.h",
+        "src/drivers/pvr/pvr_fwtrace.h",
         "src/drivers/pvr/pvr_limits.h",
         "src/drivers/pvr/pvr_mmu.h",
     ],
     strip_include_prefix = "src",
     deps = [
         ":core_boot",
+        ":kfmt",
         "//third_party/c/powervr",
     ],
 )
@@ -185,6 +190,26 @@ cc_test(
     name = "pvr_fwimage_test",
     size = "small",
     srcs = ["test/pvr_fwimage_test.c"],
+    deps = [
+        ":ktest",
+        ":pvr_pure",
+    ],
+)
+
+cc_test(
+    name = "pvr_ccb_test",
+    size = "small",
+    srcs = ["test/pvr_ccb_test.c"],
+    deps = [
+        ":ktest",
+        ":pvr_pure",
+    ],
+)
+
+cc_test(
+    name = "pvr_fwtrace_test",
+    size = "small",
+    srcs = ["test/pvr_fwtrace_test.c"],
     deps = [
         ":ktest",
         ":pvr_pure",
@@ -215,6 +240,7 @@ cc_test(
 cc_library(
     name = "drivers_pvr",
     srcs = [
+        "src/drivers/pvr/pvr_cmd.c",
         "src/drivers/pvr/pvr_fw.c",
         "src/drivers/pvr/pvr_gpu.c",
         "src/drivers/pvr/pvr_kdl.c",
@@ -223,6 +249,7 @@ cc_library(
         "src/drivers/pvr/pvr_start.c",
     ],
     hdrs = [
+        "src/drivers/pvr/pvr_cmd.h",
         "src/drivers/pvr/pvr_fw.h",
         "src/drivers/pvr/pvr_gpu.h",
         "src/drivers/pvr/pvr_kdl.h",
