@@ -598,6 +598,10 @@ does — a run-time corruption must not take the board down to read-only.** In o
   array of their own: counting who wants to run, on every return to user, read 512 entries a kilobyte apart. It is not
   the emulated clock: `rdtime` is 0.4 µs. Not yet looked at: the remote fence, `sched_arm_timer`'s firmware call, the
   lock's own records, the core's clock rate under the governor. Linux answers in well under 1 µs.
+- **`munmap` of much memory in single pages is one long hold of the kernel lock** (seen 2026-12-19): 1.9 GiB, half of it
+  present as 4 KiB pages, takes 8 s in QEMU, and every other hart waits. Not measured on the board. It could let the lock go
+  between steps, as `areas.c` does. The `klock` lines' "us at 1 GHz" are about three times too large in QEMU, whose cycle
+  counter is the host's.
 
 ### Done
 - [x] **NVMe beyond 334 MB/s — measured: the link is the ceiling, and a 1 MiB read was broken** — before building queue depth, the curve (reads only, `minikern.nomount minikern.nodisklog`): 4 KiB 230 MB/s, 64 KiB 333, 256 KiB 338, and **1 MiB failed**. The driver never read the drive's MDTS and sent up to its PRP list's 2 MiB; the drive allows 256 KiB (MDTS 6), so requests are now split by it (`take_transfer_limit`) and 1 MiB reads 337 MB/s. The link the drive trained to is now read and printed: **gen2 ×1** (the drive can do gen3 ×4), 128 B payload — 500 MB/s raw, ~420 after TLP overhead. Throughput is flat from 64 KiB to 1 MiB although 256 KiB commands are a quarter as many, so the gaps between commands are not what limits it, and more commands in flight cannot lift sequential reads past the link. Small reads (4 KiB, 230 MB/s) are latency-bound, but this kernel's block interface is synchronous — one request outstanding — so queue depth there needs an asynchronous block layer first, which nothing here asks for.

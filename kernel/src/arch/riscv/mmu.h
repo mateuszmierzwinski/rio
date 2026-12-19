@@ -88,6 +88,14 @@ void mmu_kernel_phys_range(phys_t *base, uint64_t *bytes);
 void *mmu_phys_to_virt(phys_t phys);
 phys_t mmu_virt_to_phys(const void *virt);
 
+/* **The uncached alias of memory** (areas.md 1): on the JH7110 all of RAM is
+ * there a second time, `offset` higher, past the caches. `mmu_uncached` gives
+ * a frame's address there, for a page-table entry; `mmu_frame_of` goes back,
+ * for whoever reads one. Both give what they got when no alias was set. */
+void mmu_set_uncached_alias(uint64_t offset);
+phys_t mmu_uncached(phys_t phys);
+phys_t mmu_frame_of(phys_t phys);
+
 /* The kernel's table, for anything that needs to add to it. */
 struct pgtable *mmu_kernel_table(void);
 

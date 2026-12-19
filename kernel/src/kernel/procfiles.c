@@ -17,6 +17,7 @@
 #include "kernel/mem.h"
 #include "kernel/procfs.h"
 #include "kernel/procnet.h"
+#include "kernel/areas.h"
 #include "kernel/proctext.h"
 #include "kernel/sched.h"
 #include "kernel/swap.h"
@@ -279,7 +280,8 @@ static void put_kb(struct text *t, const char *key, uint64_t pages) {
 /* `/proc/meminfo`: the lines programs read (MemTotal, MemFree,
  * MemAvailable, swap). MemAvailable is MemFree: nothing minikern holds is
  * counted as reclaimable, the conservative answer. Buffers and Cached are
- * 0 for the same reason. */
+ * 0 for the same reason. Areas and the pool for contiguous ones are minikern's
+ * own; the pool is set aside, so it is not in MemFree. */
 static uint32_t meminfo_file(char *out, uint32_t room) {
     struct text t = {out, room, 0};
     uint32_t slots = 0, used = 0;
@@ -293,6 +295,9 @@ static uint32_t meminfo_file(char *out, uint32_t room) {
     put_kb(&t, "SwapCached:", 0);
     put_kb(&t, "SwapTotal:", slots);
     put_kb(&t, "SwapFree:", slots - used);
+    put_kb(&t, "Areas:", (uint32_t)area_stats().pages);
+    put_kb(&t, "ContigTotal:", areas_pool().pages);
+    put_kb(&t, "ContigFree:", areas_pool().free);
     return t.at;
 }
 

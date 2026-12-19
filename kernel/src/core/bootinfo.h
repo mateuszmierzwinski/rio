@@ -29,7 +29,9 @@ struct bootinfo {
     const char *cmdline;  /* "" when absent; points into the blob itself */
     phys_t initrd_start;    /* physical; both 0 when the loader passed none */
     phys_t initrd_end;      /* exclusive */
-    uint32_t block_size;    /* the blob's own size: it is kept while cmdline points into it */
+    const void *blob;       /* the tree itself, as it was given: kept for good, as cmdline
+                             * points into it and drivers read it when they start */
+    uint32_t block_size;    /* its size */
 };
 
 

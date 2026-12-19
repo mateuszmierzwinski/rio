@@ -31,6 +31,8 @@ static void test_reads_a_riscv_device_tree(void) {
     KTEST_CHECK(info.mem_base == 0x40000000ull);
     KTEST_CHECK(info.mem_size == 0x40000000ull);
     KTEST_CHECK_STR(info.cmdline, "console=sbi minikern.halt=poweroff");
+    /* Where it lies: what keeps it from being handed out (kernel/mem.c). */
+    KTEST_CHECK(info.blob == b.blob && info.block_size == len);
 }
 
 /* **Eight gibibytes**, which is a VisionFive 2 configuration and the case

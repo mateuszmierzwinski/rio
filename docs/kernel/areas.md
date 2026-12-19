@@ -227,3 +227,25 @@ more than 256 KiB lets the kernel lock go between pieces; the caller's hold keep
    proposed; the display's buffers are the likely main user.
 3. **`UNCACHED` is the SoC's alias** at `PA + 0x4_0000_0000` (§2.3): **yes, if the measurements of K2.3 agree**. They do (§1.4).
 4. **Areas replace nothing that works**: NVMe, Ethernet and the framebuffer keep their own buffers (plan, K2): **yes**.
+
+## 3. As built (2026-12-19, K2.3 to K2.8)
+
+| Part | Where |
+|---|---|
+| The area, its modes, holders and syncs; no hardware in it | `kernel/src/core/area.{c,h}`, host test `kernel/test/area_test.c` |
+| Frames, the pool, the kernel's mappings, KDL and `/proc/meminfo` | `kernel/src/kernel/areas.{c,h}` |
+| A program's mapping: a file without a name that holds the area | `kernel/src/kernel/areafile.{c,h}`, `file_ops.map_area` |
+| The alias address, and back to the frame | `mmu_uncached`, `mmu_frame_of` |
+| Areas on request, for the tests | `kernel/src/kernel/testarea.{c,h}` (`minikern.testdev`), `tests/userland/areas` |
+
+- **The kernel's mappings** of scattered or uncached areas lie in a window of 512 MiB (`AREA_MAP_BASE`), with an unmapped page
+  after each. A cached area in one piece uses the kernel's ordinary map of memory.
+- **Creating and syncing let the kernel lock go** every 64 pages. A driver must not rely on it being held across them.
+- **At most 200 mappings of one area at a time**: a frame counts its holders in a byte. The next `mmap` gets `ENOSPC`.
+- **An area that a process owns is deleted when it ends**, after its descriptors closed. What a device still holds stays,
+  listed as `deleted=1`, until the driver lets go.
+- **What the board test shows, and what it does not.** Its "device" is the CPU going past the caches, through the system port that
+  the GPU also uses. Without a sync it misses 63 of 64 writes; with one it sees all. No DMA master has read an area yet: the
+  board's GMAC and NVMe are coherent and would pass without any sync. The first real one is the GPU.
+
+Measured on the board: 4 MiB contiguous, zeroed and flushed, in 7 ms on average. Results: `refs/minikern/2026-12-19-areas.txt`.

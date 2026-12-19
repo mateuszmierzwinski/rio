@@ -24,8 +24,8 @@ triage beneath them is a person's, or an agent's, reading of the raw reports.
 
 ### Triage
 
-First run of this project, at the change that lets the panel take decisions (reviews). 89 findings before and after it,
-but for the five below; none is in the new code without a reason.
+First run of this project, at the change that lets the panel take decisions (reviews). There was no scan before it, so
+there is no count to compare with; what is old and what is new was told apart by the lines the change touched.
 
 - **Fixed here:** the five unchecked writes (`golangci-lint`, `gosec` G104), all from before; one repeated literal in the new
   code (Binnacle).
@@ -36,7 +36,7 @@ but for the five below; none is in the new code without a reason.
   command line, and documents go through `os.Root` and no link); G302 (the review log is committed, so readable).
 - **Accepted, from before:** G203 in `main.go` (constant SVG), G204 (git, with the plan's own path), G124 (the cookie is
   `Secure` when the request came over TLS; the panel on loopback has none).
-- **Backlog, from before, not touched:** Binnacle's 67 issues in `web/app.js` (its 2016 style), `plan.go` and `main.go`
+- **Backlog, from before, not touched:** Binnacle's 67 issues in `web/app.js` (`var`, `getAttribute`), `plan.go` and `main.go`
   (long functions: `Parse`, `serve`). Its one "bug" is an `<li>` in a template whose list is where it is used.
 - **What the tests hold against** (`TestCVE*` in `review_http_test.go`): forged decisions from another site, DNS rebinding,
   reading outside the documents, scripts in documents, oversized forms, and an open port without a token.

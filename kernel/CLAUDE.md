@@ -169,6 +169,9 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     only what `KLOCK STUCK` says.
   - **`--define=minikern_hardened=1`** builds a kernel without any of it: no break-in, no table, and a panic names its cause
     and no address (`test/hardened_qemu_test.sh`).
+- **Areas** (`core/area.h`, `kernel/areas.h`, `docs/kernel/areas.md`): the memory drivers share with programs and devices.
+  `minikern.contig=<MiB>` is the pool for contiguous ones (64; 0 for none), `/proc/meminfo` and KDL's `areas` show them,
+  and a driver gives programs its areas by `file_ops.map_area`. `tests/userland/areas` needs `minikern.testdev`.
 - **The GPU's nodes** (`minikern.pvr`, off until a driver stands behind them): `kernel/drmdev.h`, `drm_syncobj.h`. `echo 1 >
   /dev/rio-drmtrace` records every request in the form of the oracle's strace, and `tools/linux/ioctl_diff.py <a> <b>` compares the two.
   A new request is right when `tests/userland/dri` passes on the Linux oracle **and** the diff is empty.
@@ -309,6 +312,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   once is one sample**: the same 30 minutes were clean the run before.
 - **`fork` gives each page once** (2026-12-19) — the break was walked again after the pass that gives every leaf, so a
   process with a heap on its break (every musl program that allocates) could not fork: EEXIST. Go never uses the break.
+- **What is kept must be kept where it is** (2026-12-19) — the device tree, which the command line and every driver's probe
+  read, was "reserved" next to the page-table arena because its address was not at hand. A program that used nearly all
+  memory was given its pages, and `minikern.halt` had vanished by the end. `bootinfo.blob`; freeing it is refused too.
+- **A search that failed must go on after what stopped it** (2026-12-19) — `alloc_run` went on one frame further and
+  counted the same short run again for each of its frames: 94 ms for 4 MiB, lock held. 7 ms now.
+- **An uncached page's table entry holds the alias, not the frame** (2026-12-19, K2.5) — `mem_free_pages`, `mem_share_page`
+  and `mem_page_shares` fold it back (`mmu_frame_of`). Anything else that takes a frame from a table must do so too.
 - **No broadcast TLB flush here; a stale translation reads the wrong page** — removals reach every hart before
   free, additions only local (broadcasting both made 1.6x into 0.6x).
 - **An assumption defended by a workaround is hidden, not measured** — `pgtable_map` set A|D always, so the

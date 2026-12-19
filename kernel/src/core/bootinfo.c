@@ -71,6 +71,7 @@ int bootinfo_from_fdt(const void *blob, size_t max_size, struct bootinfo *out) {
     if (read_memory(&fdt, &info) != KERR_OK) {
         return KERR_INVAL;
     }
+    info.blob = blob;
     info.block_size = fdt.total_size;
     fdt_read_initrd(&fdt, &info);
     *out = info;

@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #define THREADS 4
@@ -33,12 +34,30 @@ static void *spin(void *arg)
 	return (void *)(unsigned long)(sum == again && half == 0.5);
 }
 
+/* For the debugger's `areas` and `area <id>`: three pages, uncached, in
+ * frames of their own (kernel/testarea.h). The first is mapped. */
+struct testarea_make {
+	unsigned long bytes;
+	unsigned lock, cache, id, real;
+};
+
+static void make_an_area(int fd)
+{
+	struct testarea_make m = {3 * 4096, 1, 1, 0, 0};
+	if (fd >= 0 && ioctl(fd, _IOWR('R', 7, struct testarea_make), &m) == 0) {
+		mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, (off_t)m.id << 30);
+		printf("spin: area %u\n", m.id);
+	}
+}
+
 int main(void)
 {
 	pthread_t t[THREADS];
 	void *good;
 	long all = 1;
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	int fd = open("/dev/rio-test", O_RDWR);
+	make_an_area(fd);
 	for (long i = 0; i < THREADS; i++) {
 		pthread_create(&t[i], NULL, spin, (void *)(i + 1));
 	}
@@ -46,7 +65,6 @@ int main(void)
 		printf("spin: %d\n", i);
 		usleep(500000);
 	}
-	int fd = open("/dev/rio-test", O_RDWR);
 	if (fd >= 0 && getenv("KDLSPIN") != NULL) {
 		printf("spin: hangs the kernel\n");
 		ioctl(fd, TESTDEV_HANG);

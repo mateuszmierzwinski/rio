@@ -83,6 +83,13 @@ ask threads 'pid=0 name="testirq" state=blocked'
 ask "bt 1099511627776" "at=kernel_thread_start+"
 ask timers "clock now_us="
 ask "dmesg 3" "aslr"
+area="$(tr -d '\r\0' < "$log" | sed -n 's/.*spin: area \([0-9]*\)$/\1/p' | head -1)"
+[ -n "$area" ] || fail "the program made no area"
+ask areas "area id=$area name=\"test_area\" owner=1 bytes=12288 backed=12288 lock=full_lock"
+ask areas "total live=1 waiting=0 bytes=12288"
+ask "area $area" "holders=2 mapped=1 deleted=0"
+ask "area $area" "run offset=0x0 phys=0x"
+ask "area 99999" "error=no-such-area" 1
 ask "mem 0x80200000 32" "mem at=0x80200010 w0=0x"
 ask "mem 0x7000000000000000 8" "error=not-mapped" 1
 ask "r 0x10000005 1" "reg at=0x10000005 value=0x"

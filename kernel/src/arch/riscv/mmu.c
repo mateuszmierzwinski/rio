@@ -320,6 +320,22 @@ void *mmu_device_at(phys_t phys) {
     return NULL;
 }
 
+static uint64_t alias_offset; /* 0: there is none */
+
+void mmu_set_uncached_alias(uint64_t offset) {
+    alias_offset = offset;
+}
+
+phys_t mmu_uncached(phys_t phys) {
+    return phys + alias_offset;
+}
+
+phys_t mmu_frame_of(phys_t phys) {
+    bool alias = alias_offset != 0 && phys >= ram_origin + alias_offset &&
+                 phys < ram_origin + alias_offset + ram_span;
+    return alias ? phys - alias_offset : phys;
+}
+
 struct pgtable *mmu_kernel_table(void) {
     return &kernel_table;
 }

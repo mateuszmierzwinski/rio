@@ -100,6 +100,28 @@ cc_test(
     ],
 )
 
+# Areas, the kernel's memory objects (plan K2): the pure part, host-tested.
+cc_library(
+    name = "area",
+    srcs = ["src/core/area.c"],
+    hdrs = ["src/core/area.h"],
+    strip_include_prefix = "src",
+    deps = [
+        ":core_boot",
+        ":kobject",
+    ],
+)
+
+cc_test(
+    name = "area_test",
+    size = "small",
+    srcs = ["test/area_test.c"],
+    deps = [
+        ":area",
+        ":ktest",
+    ],
+)
+
 # Fences and sync objects (plan C6.3): pure, host-tested.
 cc_library(
     name = "syncobj",
@@ -116,6 +138,28 @@ cc_test(
     deps = [
         ":ktest",
         ":syncobj",
+    ],
+)
+
+# Areas over the machine's memory: the pool, the flush, the commands.
+cc_library(
+    name = "kernel_areas",
+    srcs = ["src/kernel/areas.c"],
+    hdrs = ["src/kernel/areas.h"],
+    strip_include_prefix = "src",
+    target_compatible_with = ["//kernel/platforms:riscv64"],
+    deps = [
+        ":arch_riscv",
+        ":area",
+        ":console",
+        ":core_boot",
+        ":drivers_ccache",
+        ":kdl_cmd",
+        ":kdl_io",
+        ":kernel_mem",
+        ":klock",
+        ":pgtable",
+        ":kfmt",
     ],
 )
 
@@ -1337,6 +1381,16 @@ cc_library(
     ],
 )
 
+# The L2 cache controller's flush: for scanout, and for memory a device shares.
+cc_library(
+    name = "drivers_ccache",
+    srcs = ["src/drivers/ccache_jh7110.c"],
+    hdrs = ["src/drivers/ccache_jh7110.h"],
+    strip_include_prefix = "src",
+    target_compatible_with = ["//kernel/platforms:riscv64"],
+    deps = [":arch_riscv"],
+)
+
 # The display path on the board's HDMI (ROADMAP §10, docs/DISPLAY.md): the
 # PMU's VOUT power domain, the L2 flush for scanout, the Innosilicon HDMI
 # transmitter, the DC8200 display controller, and the bring-up that strings
@@ -1344,14 +1398,12 @@ cc_library(
 cc_library(
     name = "drivers_display",
     srcs = [
-        "src/drivers/ccache_jh7110.c",
         "src/drivers/dc8200.c",
         "src/drivers/display_jh7110.c",
         "src/drivers/inno_hdmi.c",
         "src/drivers/pmu_jh7110.c",
     ],
     hdrs = [
-        "src/drivers/ccache_jh7110.h",
         "src/drivers/dc8200.h",
         "src/drivers/display_jh7110.h",
         "src/drivers/inno_hdmi.h",
@@ -1364,6 +1416,7 @@ cc_library(
         ":arch_riscv",
         ":console",
         ":display_mode",
+        ":drivers_ccache",
         ":drivers_gpio",
         ":drivers_i2c",
     ],
@@ -1809,6 +1862,8 @@ cc_library(
         "src/kernel/watchdog.c",
         "src/kernel/flock.c",
         "src/kernel/perm.c",
+        "src/kernel/areafile.c",
+        "src/kernel/testarea.c",
         "src/kernel/testdev.c",
         "src/kernel/testirq.c",
         "src/kernel/tty.c",
@@ -1852,6 +1907,8 @@ cc_library(
         "src/kernel/fdobjects.h",
         "src/kernel/flock.h",
         "src/kernel/perm.h",
+        "src/kernel/areafile.h",
+        "src/kernel/testarea.h",
         "src/kernel/testdev.h",
         "src/kernel/testirq.h",
         "src/kernel/tty.h",
@@ -1876,6 +1933,8 @@ cc_library(
         ":cpumap",
         ":kobject",
         ":kernel_kdl",
+        ":area",
+        ":kernel_areas",
         ":handles",
         ":ksyms",
         ":syncobj",
@@ -2089,12 +2148,14 @@ cc_library(
 cc_library(
     name = "kernel_procfiles",
     srcs = [
+        "src/kernel/aliastest.c",
         "src/kernel/cpuwhy.c",
         "src/kernel/procfiles.c",
         "src/kernel/procnet.c",
         "src/kernel/proctext.c",
     ],
     hdrs = [
+        "src/kernel/aliastest.h",
         "src/kernel/cpuwhy.h",
         "src/kernel/procfiles.h",
         "src/kernel/procnet.h",
@@ -2103,8 +2164,11 @@ cc_library(
     strip_include_prefix = "src",
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
+        ":kernel_areas",
         ":klock",
         ":arch_riscv",
+        ":core_boot",
+        ":drivers_ccache",
         ":kernel_disk",
         ":kernel_net",
         ":net",
@@ -2395,6 +2459,7 @@ cc_library(
     strip_include_prefix = "src",
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
+        ":kernel_areas",
         ":kernel_kdl",
         ":kernel_probe",
         ":kdl_io",

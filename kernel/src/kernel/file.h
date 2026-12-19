@@ -71,6 +71,7 @@
 #define O_NOFOLLOW 0400000u
 #define O_PATH 010000000u
 
+struct area;
 struct file;
 
 struct file_ops {
@@ -107,6 +108,11 @@ struct file_ops {
      * frame. NULL means the object cannot be mapped shared, and `mmap`
      * refuses `MAP_SHARED` of it. */
     int32_t (*map_page)(struct file *f, uint64_t offset, phys_t *phys);
+    /* The area that a mapping at `offset` is of, and where in it: a driver
+     * whose buffers are areas (core/area.h) gives each a range of its offsets.
+     * NULL for an offset that is none of them, which `map_page` is then asked
+     * about. The mapping holds the area, not the descriptor. */
+    struct area *(*map_area)(struct file *f, uint64_t offset, uint64_t *inside);
     /* A positional device's length, for `lseek(SEEK_END)`. Together with
      * `pread` it makes the device seekable, its position kept in the
      * descriptor (`struct file.pos`); NULL leaves `lseek` refusing it with

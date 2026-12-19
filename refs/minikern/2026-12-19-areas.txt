@@ -1,0 +1,121 @@
+Areas (plan K2.3 to K2.8, K3.5), 2026-12-19: tests/userland/areas.
+
+== The board (VisionFive 2, 8 GiB), kernel 44aee2ef802b6538, booted once with minikern.testdev.
+Go gate 39 of 39 on that boot, and again on the normal boot after it. areas_test ran four times, exit 0 each time.
+The "device" is the CPU through the system port (the uncached alias), not a DMA master.
+
+$ ./areas_test
+# no lock
+make ok 8969
+mmap ok 274867490816
+starts-as-zeroes ok 1
+the-kernel-does-not-map-it ok -12
+a-second-mapping-inside ok 77
+fork-shares-it ok 1
+delete-while-mapped ok 0
+it-is-still-there ok 1
+by-the-other-mapping-too ok 77
+then-it-is-gone ok -2
+# full lock
+make ok 8972
+mmap ok 274867490816
+starts-as-zeroes ok 1
+the-kernel-sees-a-write ok 77
+and-is-seen ok 4660
+a-second-mapping-inside ok 77
+fork-shares-it ok 1
+delete-while-mapped ok 0
+it-is-still-there ok 1
+by-the-other-mapping-too ok 77
+then-it-is-gone ok -2
+# full lock, uncached
+make ok 8975
+mmap ok 274867490816
+starts-as-zeroes ok 1
+the-kernel-sees-a-write ok 77
+and-is-seen ok 4660
+a-second-mapping-inside ok 77
+fork-shares-it ok 1
+delete-while-mapped ok 0
+it-is-still-there ok 1
+by-the-other-mapping-too ok 77
+then-it-is-gone ok -2
+# contiguous
+make ok 8978
+mmap ok 274867490816
+starts-as-zeroes ok 1
+the-kernel-sees-a-write ok 77
+and-is-seen ok 4660
+a-second-mapping-inside ok 77
+fork-shares-it ok 1
+delete-while-mapped ok 0
+it-is-still-there ok 1
+by-the-other-mapping-too ok 77
+then-it-is-gone ok -2
+# contiguous, uncached
+make ok 8981
+mmap ok 274867490816
+starts-as-zeroes ok 1
+the-kernel-sees-a-write ok 77
+and-is-seen ok 4660
+a-second-mapping-inside ok 77
+fork-shares-it ok 1
+delete-while-mapped ok 0
+it-is-still-there ok 1
+by-the-other-mapping-too ok 77
+then-it-is-gone ok -2
+# refusals
+make-nothing ok -22
+make-too-much ok -22
+make-negative ok -22
+make-uncached-no-lock ok -22
+make-no-such-mode ok -22
+map-past-the-end ok -22
+map-from-past-the-end ok -22
+map-executable ok -13
+map-nothing-there ok -22
+delete ok 0
+# a device, past the caches
+after-a-sync-the-device-sees-it ok 64
+uncached-needs-none ok 64
+without-a-sync-it-does-not ok 63
+the-device-writes-uncached ok 2222
+the-device-writes-cached-and-a-sync ok 2222
+# an owner that ends
+eight-mib-more ok 8192
+killed ok 9
+only-the-held-one-stays ok 1024
+it-is-whole ok 1
+the-device-lets-go ok 0
+nothing-stays ok 0
+# contiguous: 7869 MiB in pieces
+# too much memory to cut up here; only the pool is tried
+# made after 3.5 s, the longest took 0.04
+# 512 areas of 4 MiB were had
+in-one-piece ok 1
+four-mib-in-one-piece ok 512
+# given back after 3.5 s
+the-pool-is-whole-again ok 0
+# 10000 cycles of mixed modes
+every-cycle-right ok 0
+no-area-is-left ok 0
+the-pool-is-whole ok 0
+no-memory-is-lost ok 0
+areas: all ok
+exit=0
+
+== QEMU, 2 GiB, memory cut into single free pages first: with the 64 MiB pool, and without (the control).
+-- areas
+# contiguous: 1891 MiB in pieces
+# 25 areas of 4 MiB were had
+in-one-piece ok 1
+four-mib-in-one-piece ok 25
+areas: all ok
+PASS
+-- areas0
+# contiguous: 1955 MiB in pieces
+# 9 areas of 4 MiB were had
+in-one-piece ok 1
+without-a-pool-fewer ok 9
+areas: all ok
+PASS

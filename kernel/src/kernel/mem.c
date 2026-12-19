@@ -136,14 +136,16 @@ struct page_port mem_page_port(void) {
  *
  * Also reserved: the kernel image itself, the page-table arena, and the
  * device tree the firmware left in RAM — the command line still points into
- * it. */
+ * it. **Where it is, not where one might expect it** (2026-12-19): the frames
+ * above the arena were kept in its place, so a program that used nearly all
+ * memory was given the tree, and `minikern.halt` was no longer there to read. */
 /* **What may never be freed**: RAM's base up to the end of the kernel image
- * (firmware, then the image), and the page-table arena. `pmm_free` cannot
+ * (firmware, then the image), the page-table arena and the device tree. `pmm_free` cannot
  * tell a reserved frame from an allocated one — both are "used" — so a free
  * that reaches one silently hands the firmware's memory to the next
  * allocation; the zero-ahead hart then wrote OpenSBI's PMP-protected frames
  * and the board froze (2026-12-15). Refused here, and the caller named. */
-static phys_t kept_lo, kept_hi, arena_lo, arena_hi;
+static phys_t kept_lo, kept_hi, arena_lo, arena_hi, tree_lo, tree_hi;
 static uint32_t refused_frees;
 
 uint32_t mem_refused_frees(void) {
@@ -155,18 +157,19 @@ static bool overlaps(phys_t a, uint64_t bytes, phys_t lo, phys_t hi) {
 }
 
 bool mem_range_is_kept(phys_t phys, uint64_t bytes) {
-    return overlaps(phys, bytes, kept_lo, kept_hi) || overlaps(phys, bytes, arena_lo, arena_hi);
+    return overlaps(phys, bytes, kept_lo, kept_hi) || overlaps(phys, bytes, arena_lo, arena_hi) ||
+           overlaps(phys, bytes, tree_lo, tree_hi);
 }
 
 /* Whether freeing `npages` at `phys` would release a kept frame: refused,
  * counted, and the first few reported with the caller's return address. */
 static bool frees_kept_frames(phys_t phys, uint32_t npages, const void *caller) {
     uint64_t bytes = (uint64_t)npages * PMM_PAGE_SIZE;
-    if (!overlaps(phys, bytes, kept_lo, kept_hi) && !overlaps(phys, bytes, arena_lo, arena_hi)) {
+    if (!mem_range_is_kept(phys, bytes)) {
         return false;
     }
     if (refused_frees++ < 4u) {
-        kprintf("mem: REFUSED a free of %u page(s) at %llx (firmware/kernel/arena), from %p\n",
+        kprintf("mem: REFUSED a free of %u page(s) at %llx (firmware/kernel/arena/tree), from %p\n",
                 npages, (unsigned long long)phys, caller);
     }
     return true;
@@ -197,12 +200,10 @@ static void reserve_what_is_in_use(const struct bootinfo *info, phys_t arena_bas
     kept_hi = kernel_hi;
     arena_lo = arena_base;
     arena_hi = arena_base + arena_bytes;
-    if (info->block_size != 0) {
-        /* The blob's own address is not in the boot info — what is kept is
-         * its size — so the arena's neighbour above it is reserved
-         * generously rather than precisely. A frame lost is better than a
-         * frame handed out twice. */
-        pmm_reserve(&frames, arena_base + arena_bytes, info->block_size);
+    if (info->blob != NULL) {
+        tree_lo = mmu_virt_to_phys(info->blob);
+        tree_hi = tree_lo + info->block_size;
+        pmm_reserve(&frames, tree_lo, info->block_size);
     }
 }
 
@@ -329,6 +330,7 @@ int mem_alloc_zeroed_user_page(phys_t *phys) {
 int mem_free_pages(phys_t phys, uint32_t npages) {
     bool mine;
     int rc;
+    phys = mmu_frame_of(phys); /* an uncached page's entry holds its alias */
     if (never_reuse) {
         return KERR_OK;
     }
@@ -342,11 +344,11 @@ int mem_free_pages(phys_t phys, uint32_t npages) {
 }
 
 int mem_share_page(phys_t phys) {
-    return pmm_share(&frames, phys);
+    return pmm_share(&frames, mmu_frame_of(phys));
 }
 
 uint32_t mem_page_shares(phys_t phys) {
-    return pmm_shares(&frames, phys);
+    return pmm_shares(&frames, mmu_frame_of(phys));
 }
 
 void *kmalloc(uint32_t bytes) {

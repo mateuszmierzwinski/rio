@@ -9,6 +9,7 @@
 #include "kernel/chardev.h"
 #include "kernel/kdl.h"
 #include "kernel/mem.h"
+#include "kernel/testarea.h"
 #include "kernel/testirq.h"
 #include "kernel/uspace.h"
 
@@ -118,6 +119,9 @@ static int32_t test_ioctl(struct file *f, uint32_t request, virt_t arg) {
         const struct testirq_counts now = testirq_counts();
         return uspace_copy_out(arg, &now, sizeof now);
     }
+    case TESTAREA_MAKE:
+    case TESTAREA_DO:
+        return testarea_ioctl(request, arg);
     case TESTDEV_HANG:
         for (;;) {
             __asm__ volatile("nop");
@@ -141,6 +145,11 @@ static int32_t test_map_page(struct file *f, uint64_t offset, phys_t *phys) {
     }
 }
 
+static struct area *test_map_area(struct file *f, uint64_t offset, uint64_t *inside) {
+    (void)f;
+    return testarea_at(offset, inside);
+}
+
 static const struct file_ops test_ops = {
     .read = test_read,
     .write = test_write,
@@ -148,6 +157,7 @@ static const struct file_ops test_ops = {
     .release = test_release,
     .ioctl = test_ioctl,
     .map_page = test_map_page,
+    .map_area = test_map_area,
     .open = test_open,
 };
 

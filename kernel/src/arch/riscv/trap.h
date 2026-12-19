@@ -103,7 +103,11 @@ void trap_disable_interrupts(void);
  * frame (typically by advancing `sepc` past the instruction), and the trap
  * returns; false means the fault was not the expected one and the kernel
  * reports it and stops. NULL clears it. */
-void trap_set_expected(bool (*handler)(struct trapframe *tf));
+/* **It is the one handler of every exception**, the system calls of a running
+ * program included. A probe that borrows it while programs run must pass on
+ * what is not its own to the handler this returns, and put that back. */
+typedef bool (*trap_handler_fn)(struct trapframe *tf);
+trap_handler_fn trap_set_expected(trap_handler_fn handler);
 
 /* The kernel lock, as a port: taken on entering the kernel and released on
  * leaving it. A port rather than a direct call because `arch/` may not

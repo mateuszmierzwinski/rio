@@ -111,8 +111,10 @@ static void unexpected(struct trapframe *tf) {
  * faulted, so a deliberate fault can be taken and survived. */
 static bool (*expected_handler)(struct trapframe *tf);
 
-void trap_set_expected(bool (*handler)(struct trapframe *tf)) {
+trap_handler_fn trap_set_expected(trap_handler_fn handler) {
+    trap_handler_fn before = expected_handler;
     expected_handler = handler;
+    return before;
 }
 
 /* An interrupt, which is a normal event and not a fault: the timer ticks,

@@ -39,6 +39,8 @@
 #include "core/console.h"
 #include "core/klog.h"
 #include "core/kdl_io.h"
+#include "kernel/aliastest.h"
+#include "kernel/areas.h"
 #include "kernel/backtrace.h"
 #include "kernel/kdl.h"
 #include "kernel/kdl_cmds.h"
@@ -329,6 +331,7 @@ static void bring_up_memory(const struct bootinfo *info) {
         kprintf("disk: a filesystem image is in memory at %016llx, %llu bytes\n",
                 (unsigned long long)disk_image_at, (unsigned long long)disk_image_bytes);
     }
+    areas_start((uint32_t)cmdline_number(boot_cmdline, "minikern.contig", AREAS_POOL_MIB));
     kprintf("mem: %u of %u pages free (%u MiB of %u MiB)\n", mem_free_pages_count(),
             mem_total_pages(), mem_free_pages_count() / 256u, mem_total_pages() / 256u);
 }
@@ -575,6 +578,7 @@ static void install_the_debugger(void) {
     kdl_init(&config);
     kdl_cmds_install();
     backtrace_install();
+    areas_install_commands();
     klock_set_debugger(kdl_stop_here, kdl_listen);
     trap_set_panic_hook(on_panic);
 }
@@ -5726,6 +5730,16 @@ static void offer_the_test_devices(uint64_t dtb) {
     kprintf("testirq: rc %d\n", rc != KERR_OK ? rc : testirq_install(&fdt));
 }
 
+/* Uncached areas, and how such memory behaves here for who asks
+ * (/proc/uncached_alias). */
+static void offer_uncached_memory(uint64_t dtb) {
+    struct fdt fdt;
+    if (fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) == KERR_OK) {
+        areas_find_the_cache(&fdt);
+        (void)aliastest_install(&fdt);
+    }
+}
+
 /* `minikern.pvr`: the GPU's nodes. Off by default while no driver stands
  * behind them: a program that finds a card expects one. */
 static void offer_the_gpu(void) {
@@ -5741,6 +5755,7 @@ static void kmain_after_devices(uint64_t hart, uint64_t dtb) {
     offer_spi_and_pwm(dtb);
     offer_the_test_devices(dtb);
     offer_the_gpu();
+    offer_uncached_memory(dtb);
     /* **After the harts are up**, because half of what it measures is about
      * them: how many are schedulable, and what an interrupt between two of
      * them costs. */

@@ -8,6 +8,7 @@
 #include "core/console.h"
 #include "core/elf.h"
 #include "core/access.h"
+#include "core/area.h"
 #include "core/errno.h"
 #include "core/sigrules.h"
 #include "core/ustack.h"
@@ -2873,6 +2874,7 @@ void uspace_exit(int64_t status) {
          * parent reading its child's output through `os/exec` waited for
          * an end of file that never came. */
         fd_release_table(me);
+        (void)area_drop_owner(me->pid); /* after the drivers had their say */
         reclock_release_owner(me->pid); /* and the record locks with them */
         /* Whoever is waiting — a `vfork` parent, or one in `wait4`. */
         (void)sched_wake_on(me, SCHED_MAX_THREADS);

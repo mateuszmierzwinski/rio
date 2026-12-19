@@ -28,6 +28,7 @@
  * root entries rather than walking anything.
  *
  *   256  KERNEL_VIRT_BASE   the image, linked here, 1 GiB
+ *   264  AREA_MAP_BASE      areas, as drivers ask for them, 512 MiB
  *   288  DIRECT_MAP_BASE    all of RAM, read-write, never executable
  *   320  DEVICE_MAP_BASE    MMIO, as drivers ask for it
  *
@@ -44,6 +45,10 @@
  * `0x4000_0000`), so a window based at RAM's base could not reach them
  * with an unsigned offset at all. */
 #define KERNEL_VIRT_BASE  0xFFFFFFC000000000ull
+/* Where the kernel sees areas that are scattered or uncached (plan K2.5): one
+ * root entry of its own, filled before any process copies the root. */
+#define AREA_MAP_BASE     0xFFFFFFC200000000ull
+#define AREA_MAP_BYTES    0x20000000ull /* 512 MiB */
 #define DIRECT_MAP_BASE   0xFFFFFFC800000000ull
 #define DEVICE_MAP_BASE   0xFFFFFFD000000000ull
 #define DEVICE_MAP_END    0xFFFFFFD400000000ull /* 16 GiB: the direct map may start here */

@@ -115,13 +115,31 @@ static int alloc_one(struct pmm *p, uint32_t *index) {
     return KERR_NOMEM;
 }
 
-/* First aligned run of npages free frames. */
+/* The first free frame from i on, or npages; full words at a glance. */
+static uint32_t next_free(const struct pmm *p, uint32_t i) {
+    while (i < p->npages && page_used(p, i)) {
+        i = p->bitmap[i / 32u] == ~0u ? (i / 32u + 1u) * 32u : i + 1u;
+    }
+    return i < p->npages ? i : p->npages;
+}
+
+/* First aligned run of npages free frames. A run that is too short ends at a
+ * used frame, and no run can start before that one: the search goes on after
+ * it. (Going on one frame further counted the same run again for each of its
+ * frames: 94 ms for 4 MiB on the board, with the kernel lock held.) */
 static int alloc_run(const struct pmm *p, uint32_t npages, uint32_t align, uint32_t *index) {
-    for (uint32_t i = 0; i + npages <= p->npages; i += align) {
-        if (free_run(p, i, npages) == npages) {
-            *index = i;
+    uint64_t i = 0;
+    while (i + npages <= p->npages) {
+        uint32_t free_at = next_free(p, (uint32_t)i);
+        uint32_t n;
+        i = ((uint64_t)free_at + align - 1u) / align * align;
+        n = i + npages <= p->npages ? free_run(p, (uint32_t)i, npages) : 0;
+        if (n == npages) {
+            *index = (uint32_t)i;
             return KERR_OK;
         }
+        i += n + 1u;
+        i = (i + align - 1u) / align * align;
     }
     return KERR_NOMEM;
 }

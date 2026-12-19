@@ -1,3 +1,4 @@
+#include "kernel/areafile.h"
 #include "kernel/abiput.h"
 #include "kernel/shmem.h"
 #include "kernel/syscall.h"
@@ -311,6 +312,39 @@ static bool open_mode_allows(const struct file *f, uint32_t prot) {
            !((prot & MAP_PROT_WRITE) != 0 && mode == O_RDONLY);
 }
 
+/* An area (kernel/areafile.h) for a `MAP_SHARED` request: a mapping holds it
+ * itself, so the descriptor may close and the driver delete it. */
+static int area_backing(struct uspace_mapping *m, struct area *a, uint64_t span, uint64_t inside) {
+    uint64_t bytes = (uint64_t)a->pages * PAGE_SIZE;
+    int rc;
+    if ((m->prot & MAP_PROT_EXEC) != 0) {
+        return KERR_ACCES;
+    }
+    if (inside >= bytes || span > bytes - inside) {
+        return KERR_INVAL;
+    }
+    rc = areafile_new(a, &m->file);
+    m->offset = inside;
+    m->shared = rc == KERR_OK;
+    m->huge = false;
+    return rc;
+}
+
+/* A device's own frames. The last page is asked for now, so that a mapping
+ * past the device's end is refused here and not at a fault later. */
+static int frames_backing(struct uspace_mapping *m, struct file *f, uint64_t offset, uint64_t span) {
+    phys_t last = 0;
+    if (f->ops->map_page == NULL ||
+        f->ops->map_page(f, offset + span - PAGE_SIZE, &last) != KERR_OK) {
+        return KERR_INVAL;
+    }
+    m->file = file_get(f);
+    m->offset = offset;
+    m->shared = true;
+    m->huge = false; /* one page at a time */
+    return KERR_OK;
+}
+
 /* Attaches a device's own frames to a `MAP_SHARED` request.
  *
  * The device answers for every page: the last one is asked for here, so a
@@ -320,11 +354,12 @@ static bool open_mode_allows(const struct file *f, uint32_t prot) {
 static int shared_backing(struct uspace_mapping *m, int32_t fd, uint64_t offset) {
     struct file *f = fd_get(fd);
     uint64_t span = (m->bytes + PAGE_SIZE - 1u) & ~(uint64_t)(PAGE_SIZE - 1u);
-    phys_t last = 0;
+    uint64_t inside = 0;
+    struct area *a;
     if (f == NULL) {
         return KERR_BADF;
     }
-    if (f->ops->map_page == NULL) {
+    if (f->ops->map_page == NULL && f->ops->map_area == NULL) {
         return KERR_NODEV;
     }
     if ((offset & (PAGE_SIZE - 1u)) != 0 || span == 0 || offset + span < offset) {
@@ -333,14 +368,8 @@ static int shared_backing(struct uspace_mapping *m, int32_t fd, uint64_t offset)
     if (!open_mode_allows(f, m->prot)) {
         return KERR_ACCES;
     }
-    if (f->ops->map_page(f, offset + span - PAGE_SIZE, &last) != KERR_OK) {
-        return KERR_INVAL;
-    }
-    m->file = file_get(f);
-    m->offset = offset;
-    m->shared = true;
-    m->huge = false; /* the device's frames, one page at a time */
-    return KERR_OK;
+    a = f->ops->map_area == NULL ? NULL : f->ops->map_area(f, offset, &inside);
+    return a != NULL ? area_backing(m, a, span, inside) : frames_backing(m, f, offset, span);
 }
 
 /* Says once why a request was refused — the reason `EINVAL` cannot carry. */
