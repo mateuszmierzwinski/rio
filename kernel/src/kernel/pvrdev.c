@@ -11,6 +11,7 @@
 #include "drivers/pvr/pvr_regs.h"
 #include "kernel/chardev.h"
 #include "kernel/mem.h"
+#include "kernel/sched.h"
 #include "kernel/uspace.h"
 #include "kernel/xfsmount.h"
 #include "lib/kfmt.h"
@@ -31,7 +32,12 @@ static void drop_firmware(uint8_t *data) {
     kfree(data);
 }
 
-static const struct pvr_ports ports = {.firmware = read_firmware, .drop = drop_firmware};
+static void sleep_until(uint64_t ns) {
+    (void)sched_sleep_until(ns);
+}
+
+static const struct pvr_ports ports = {
+    .firmware = read_firmware, .drop = drop_firmware, .sleep_until = sleep_until};
 
 /* One open: which line comes next, 0 for the state. */
 static int32_t gpu_open(struct file *f) {
@@ -79,7 +85,7 @@ static int32_t gpu_write(struct file *f, const void *buf, uint32_t n) {
     }
     switch (command) {
     case '0':
-        pvr_gpu_stop();
+        rc = pvr_gpu_stop();
         break;
     case '1':
         pvr_regs_forget();

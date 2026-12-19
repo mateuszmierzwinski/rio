@@ -1,0 +1,51 @@
+# 2026-12-19, plan C4: the GPU's firmware runs on minikern. Kernel 9bcff776fa0ec8aa, board VisionFive 2, firmware 1.1 build 6976702.
+# After 175 us; switched off and on 30 times, each time clean (last stop below).
+# tools/linux/reg_diff.py refs/linux-oracle/regs/probe.log <this> --ignore 820 830 840 860 (physical addresses): the same 36 accesses (of 36 in Linux's record)
+# Only the first start after the power domain came on reads SOFT_RESET differently, twice: 0000000100000020 and 000000050b9fdc3d.
+# up=1 core=36.50.54.182 core_hz=409599999 lost=0
+202.443474 minikern: rio-reg r64 00020 00240032003600b6
+202.462657 minikern: rio-reg w32 0a100 00000000
+202.462659 minikern: rio-reg r32 0a100 00000000
+202.462659 minikern: rio-reg w64 00100 ffeffffffffffc3d
+202.462660 minikern: rio-reg w64 00108 00000000001fffff
+202.462661 minikern: rio-reg r64 00100 00000005e8000020
+202.462661 minikern: rio-reg r64 00108 0000000000000000
+202.462662 minikern: rio-reg w32 00038 ff000703
+202.462664 minikern: rio-reg p32 00130 want 00000400 mask 00000400 got 00000400 rc 0
+202.462664 minikern: rio-reg w32 00038 00000000
+202.462665 minikern: rio-reg w32 00138 00000400
+202.462665 minikern: rio-reg w64 00100 ffeffe071ffffc3d
+202.462666 minikern: rio-reg w64 00108 0000000000000000
+202.462667 minikern: rio-reg r64 00100 0000000508000020
+202.462667 minikern: rio-reg r64 00108 0000000000000000
+202.462668 minikern: rio-reg w64 00100 0000000100000000
+202.462668 minikern: rio-reg w64 00108 0000000000000000
+202.462669 minikern: rio-reg r64 00100 0000000100000000
+202.462670 minikern: rio-reg r64 00108 0000000000000000
+202.462671 minikern: rio-reg r32 03800 00000003
+202.462671 minikern: rio-reg w32 03800 00200003
+202.462672 minikern: rio-reg w32 00810 0001cf80
+202.462672 minikern: rio-reg w64 00818 000000001fc00001
+202.462673 minikern: rio-reg w64 00820 000000004dc9c00c
+202.462673 minikern: rio-reg w64 00858 0000000000000001
+202.462674 minikern: rio-reg w64 00860 000000004dc9c00c
+202.462675 minikern: rio-reg w64 00828 000000001fc01001
+202.462675 minikern: rio-reg w64 00830 000000004dca000c
+202.462676 minikern: rio-reg w64 00838 000000001fc02001
+202.462676 minikern: rio-reg w64 00840 000000004dc9b00c
+202.462677 minikern: rio-reg w64 00b50 0000000000000000
+202.462677 minikern: rio-reg w32 008c8 00000000
+202.462678 minikern: rio-reg w64 038c0 000000008882af00
+202.462682 minikern: rio-reg w64 00100 0000000000000000
+202.462683 minikern: rio-reg r64 00100 0000000000000000
+202.467473 minikern: rio-reg w32 008b0 00000001
+# the last stop
+200.834230 minikern: rio-stop w32 00b40 00000000
+200.834231 minikern: rio-stop w32 00b30 00000000
+200.834233 minikern: rio-stop p32 01358 want 00000000 mask 000000ff got 00000000 rc 0
+200.834234 minikern: rio-stop p32 01350 want 00000000 mask 000000ff got 00000000 rc 0
+200.834235 minikern: rio-stop p32 01320 want 00000000 mask 0fffffff got 00000000 rc 0
+200.834237 minikern: rio-stop p32 01338 want 00000000 mask 0000ffff got 00000000 rc 0
+200.834238 minikern: rio-stop p64 03870 want 0000000000000000 mask 800003ff03ffffff got 0000000000000000 rc 0
+200.834239 minikern: rio-stop p32 008f8 want 00000006 mask 00000006 got 00000006 rc 0
+200.834240 minikern: rio-stop w64 00100 ffeffffffffffc3d

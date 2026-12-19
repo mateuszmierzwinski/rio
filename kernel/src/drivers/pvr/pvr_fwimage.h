@@ -34,6 +34,12 @@ struct pvr_fwimage {
 int pvr_fwimage_open(struct pvr_fwimage *img, const void *data, uint32_t size, uint64_t bvnc,
                      struct pvr_device *core, const char **why);
 
+/* Writes the program into the two buffers, of code_bytes and data_bytes, each
+ * segment where the section says that holds its address, and zeroes the rest
+ * of them. KERR_INVAL, with the buffers half written, when the ELF is none for
+ * a 32-bit MIPS, or a segment is in no section or not in the file. */
+int pvr_fwimage_load(const struct pvr_fwimage *img, volatile uint8_t *code, volatile uint8_t *data);
+
 /* The section with that id, or NULL. */
 const struct pvr_fw_layout_entry *pvr_fwimage_section(const struct pvr_fwimage *img,
                                                       enum pvr_fw_section_id id);

@@ -113,3 +113,73 @@ const struct pvr_fw_layout_entry *pvr_fwimage_section(const struct pvr_fwimage *
     }
     return NULL;
 }
+
+/* ── the program ────────────────────────────────────────────────────────── */
+
+#define ELF_MAGIC 0x464c457fu
+#define ELF_CLASS32_LSB 0x0101u /* bytes 4 and 5 */
+#define ELF_MIPS 8u
+#define ELF_LOAD 1u
+
+struct elf32_head {
+    uint32_t magic;
+    uint16_t class_and_order;
+    uint8_t rest[10];
+    uint16_t type, machine;
+    uint32_t version, entry, phoff, shoff, flags;
+    uint16_t ehsize, phentsize, phnum, shentsize, shnum, shstrndx;
+};
+
+struct elf32_segment {
+    uint32_t type, offset, vaddr, paddr, filesz, memsz, flags, align;
+};
+
+static const struct pvr_fw_layout_entry *section_of(const struct pvr_fwimage *img, const struct elf32_segment *s) {
+    for (uint32_t i = 0; i < img->header->layout_entry_num; i++) {
+        const struct pvr_fw_layout_entry *e = &img->layout[i];
+        if (s->vaddr >= e->base_addr && s->vaddr - e->base_addr < e->alloc_size &&
+            s->memsz <= e->alloc_size - (s->vaddr - e->base_addr)) {
+            return e;
+        }
+    }
+    return NULL;
+}
+
+static int load_segment(const struct pvr_fwimage *img, const struct elf32_segment *s, volatile uint8_t *code,
+                        volatile uint8_t *data) {
+    const struct pvr_fw_layout_entry *e = section_of(img, s);
+    volatile uint8_t *to;
+    if (e == NULL || s->filesz > s->memsz || s->offset > img->elf_bytes ||
+        s->filesz > img->elf_bytes - s->offset) {
+        return KERR_INVAL;
+    }
+    to = (e->type == FW_CODE ? code : data) + e->alloc_offset + (s->vaddr - e->base_addr);
+    for (uint32_t i = 0; i < s->filesz; i++) {
+        to[i] = img->data[s->offset + i];
+    }
+    return KERR_OK;
+}
+
+static void clear(volatile uint8_t *p, uint32_t bytes) {
+    for (uint32_t i = 0; i < bytes; i++) {
+        p[i] = 0;
+    }
+}
+
+int pvr_fwimage_load(const struct pvr_fwimage *img, volatile uint8_t *code, volatile uint8_t *data) {
+    const struct elf32_head *h = (const void *)img->data;
+    const struct elf32_segment *s;
+    int rc = KERR_OK;
+    if (h->magic != ELF_MAGIC || h->class_and_order != ELF_CLASS32_LSB || h->machine != ELF_MIPS ||
+        h->phentsize != sizeof *s || h->phoff % sizeof(uint32_t) != 0 || h->phoff > img->elf_bytes ||
+        h->phnum > (img->elf_bytes - h->phoff) / sizeof *s) {
+        return KERR_INVAL;
+    }
+    clear(code, img->code_bytes);
+    clear(data, img->data_bytes);
+    s = (const void *)(img->data + h->phoff);
+    for (uint32_t i = 0; rc == KERR_OK && i < h->phnum; i++) {
+        rc = s[i].type == ELF_LOAD ? load_segment(img, &s[i], code, data) : KERR_OK;
+    }
+    return rc;
+}

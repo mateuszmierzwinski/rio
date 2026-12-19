@@ -162,12 +162,14 @@ cc_library(
     name = "pvr_pure",
     srcs = [
         "src/drivers/pvr/pvr_dump.c",
+        "src/drivers/pvr/pvr_fwheap.c",
         "src/drivers/pvr/pvr_fwimage.c",
         "src/drivers/pvr/pvr_limits.c",
         "src/drivers/pvr/pvr_mmu.c",
     ],
     hdrs = [
         "src/drivers/pvr/pvr_dump.h",
+        "src/drivers/pvr/pvr_fwheap.h",
         "src/drivers/pvr/pvr_fwimage.h",
         "src/drivers/pvr/pvr_limits.h",
         "src/drivers/pvr/pvr_mmu.h",
@@ -190,6 +192,16 @@ cc_test(
 )
 
 cc_test(
+    name = "pvr_fwheap_test",
+    size = "small",
+    srcs = ["test/pvr_fwheap_test.c"],
+    deps = [
+        ":ktest",
+        ":pvr_pure",
+    ],
+)
+
+cc_test(
     name = "pvr_mmu_test",
     size = "small",
     srcs = ["test/pvr_mmu_test.c"],
@@ -203,16 +215,20 @@ cc_test(
 cc_library(
     name = "drivers_pvr",
     srcs = [
+        "src/drivers/pvr/pvr_fw.c",
         "src/drivers/pvr/pvr_gpu.c",
         "src/drivers/pvr/pvr_kdl.c",
         "src/drivers/pvr/pvr_power.c",
         "src/drivers/pvr/pvr_regs.c",
+        "src/drivers/pvr/pvr_start.c",
     ],
     hdrs = [
+        "src/drivers/pvr/pvr_fw.h",
         "src/drivers/pvr/pvr_gpu.h",
         "src/drivers/pvr/pvr_kdl.h",
         "src/drivers/pvr/pvr_power.h",
         "src/drivers/pvr/pvr_regs.h",
+        "src/drivers/pvr/pvr_start.h",
     ],
     strip_include_prefix = "src",
     target_compatible_with = ["//kernel/platforms:riscv64"],

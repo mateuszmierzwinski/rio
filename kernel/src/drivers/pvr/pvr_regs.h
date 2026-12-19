@@ -26,6 +26,7 @@ void pvr_write64(uint32_t reg, uint64_t value);
 /* Until (register & mask) == want: KERR_OK, or KERR_TIMEDOUT. Spins, so for
  * microseconds only. The record has its last value. */
 int pvr_poll32(uint32_t reg, uint32_t want, uint32_t mask, uint64_t limit_us);
+int pvr_poll64(uint32_t reg, uint64_t want, uint64_t mask, uint64_t limit_us);
 
 /* Line n of the record, from 0, as text with its newline; its length, 0 past
  * the end. Kept from the start; what comes after it is full is counted. */

@@ -272,27 +272,38 @@ static uint32_t flags_of(uint64_t entry) {
            ((entry & ROGUE_MMUCTRL_PT_DATA_PM_META_PROTECT_EN) != 0 ? PVR_PAGE_PM_PROTECT : 0);
 }
 
+/* The table behind the entry of the catalogue or of a directory. */
+static int follow(uint64_t entry, uint64_t should_be, uint64_t valid) {
+    if ((entry & valid) == 0) {
+        return KERR_NOENT;
+    }
+    return entry == should_be ? KERR_OK : KERR_FAULT;
+}
+
+static int find_table(const struct pvr_mmu *m, struct pvr_mmu_walk *out, const struct pvr_mmu_node **table) {
+    const struct pvr_mmu_node *d = m->root->child[out->pc_index], *t;
+    int rc;
+    out->pc_entry = ((const volatile uint32_t *)m->root->memory.cpu)[out->pc_index];
+    rc = follow(out->pc_entry, d == NULL ? 0 : pc_entry(d->memory.phys), ROGUE_MMUCTRL_PC_DATA_VALID_EN);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    t = d->child[out->pd_index];
+    out->pd_entry = entries(d)[out->pd_index];
+    *table = t;
+    return follow(out->pd_entry, t == NULL ? 0 : pd_entry(t->memory.phys), ROGUE_MMUCTRL_PD_DATA_VALID_EN);
+}
+
 int pvr_mmu_walk(const struct pvr_mmu *m, uint64_t at, struct pvr_mmu_walk *out) {
-    const struct pvr_mmu_node *d, *t;
+    const struct pvr_mmu_node *t = NULL;
+    int rc;
     *out = (struct pvr_mmu_walk){.pc_index = pc_index(at), .pd_index = pd_index(at), .pt_index = pt_index(at)};
     if (at >= PVR_MMU_SPACE) {
         return KERR_INVAL;
     }
-    out->pc_entry = ((const volatile uint32_t *)m->root->memory.cpu)[out->pc_index];
-    if ((out->pc_entry & ROGUE_MMUCTRL_PC_DATA_VALID_EN) == 0) {
-        return KERR_NOENT;
-    }
-    d = m->root->child[out->pc_index];
-    if (d == NULL || out->pc_entry != pc_entry(d->memory.phys)) {
-        return KERR_FAULT;
-    }
-    out->pd_entry = entries(d)[out->pd_index];
-    if ((out->pd_entry & ROGUE_MMUCTRL_PD_DATA_VALID_EN) == 0) {
-        return KERR_NOENT;
-    }
-    t = d->child[out->pd_index];
-    if (t == NULL || out->pd_entry != pd_entry(t->memory.phys)) {
-        return KERR_FAULT;
+    rc = find_table(m, out, &t);
+    if (rc != KERR_OK) {
+        return rc;
     }
     out->pt_entry = entries(t)[out->pt_index];
     if ((out->pt_entry & ROGUE_MMUCTRL_PT_DATA_VALID_EN) == 0) {

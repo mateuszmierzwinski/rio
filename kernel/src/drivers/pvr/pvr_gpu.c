@@ -7,6 +7,7 @@
 #include "core/errno.h"
 #include "drivers/pvr/pvr_power.h"
 #include "drivers/pvr/pvr_regs.h"
+#include "drivers/pvr/pvr_start.h"
 #include "lib/kfmt.h"
 #include "pvr_rogue_cr_defs.h"
 
@@ -54,39 +55,75 @@ static int load_the_firmware(void) {
     return KERR_OK;
 }
 
+static void drop_the_firmware(void) {
+    around.drop((uint8_t *)(uintptr_t)gpu.firmware.data);
+    gpu.firmware = (struct pvr_fwimage){0};
+}
+
+static int boot_the_firmware(void) {
+    const struct pvr_fw_machine m = {.image = &gpu.firmware,
+                                     .core = &gpu.core,
+                                     .registers = GPU_BASE,
+                                     .core_hz = (uint32_t)pvr_core_hz(),
+                                     .sleep_until = around.sleep_until};
+    int rc = pvr_fw_boot(&gpu.fw, &m);
+    if (rc != KERR_OK) {
+        pvr_fw_down(&gpu.fw, pvr_power_off);
+        drop_the_firmware();
+        return rc;
+    }
+    pvr_irq_clear();
+    return KERR_OK;
+}
+
 static int bring_up(void) {
     int rc = pvr_regs_map(GPU_BASE, GPU_BYTES);
     rc = rc != KERR_OK ? rc : who_is_it();
-    return rc != KERR_OK ? rc : load_the_firmware();
+    rc = rc != KERR_OK ? rc : load_the_firmware();
+    return rc != KERR_OK ? rc : boot_the_firmware();
 }
 
-int pvr_gpu_start(const struct fdt *fdt, const struct pvr_ports *ports) {
-    int rc;
-    if (gpu.up) {
-        return KERR_OK;
-    }
-    around = *ports;
-    rc = pvr_power_on(fdt);
+static int start(const struct fdt *fdt) {
+    int rc = pvr_power_on(fdt);
     if (rc != KERR_OK) {
         return rc;
     }
     rc = bring_up();
     if (rc != KERR_OK) {
         pvr_power_off();
-        return rc;
     }
-    gpu.up = true;
-    return KERR_OK;
+    return rc;
 }
 
-void pvr_gpu_stop(void) {
-    if (!gpu.up) {
-        return;
+int pvr_gpu_start(const struct fdt *fdt, const struct pvr_ports *ports) {
+    int rc;
+    if (gpu.busy) {
+        return KERR_BUSY;
     }
+    if (gpu.up) {
+        return KERR_OK;
+    }
+    around = *ports;
+    gpu.busy = true;
+    rc = start(fdt);
+    gpu.up = rc == KERR_OK;
+    gpu.busy = false;
+    return rc;
+}
+
+int pvr_gpu_stop(void) {
+    if (gpu.busy) {
+        return KERR_BUSY;
+    }
+    if (!gpu.up) {
+        return KERR_OK;
+    }
+    gpu.busy = true;
     gpu.up = false;
-    pvr_power_off();
-    around.drop((uint8_t *)(uintptr_t)gpu.firmware.data);
-    gpu.firmware = (struct pvr_fwimage){0};
+    pvr_fw_down(&gpu.fw, pvr_power_off);
+    drop_the_firmware();
+    gpu.busy = false;
+    return KERR_OK;
 }
 
 const struct pvr_gpu *pvr_gpu(void) {
