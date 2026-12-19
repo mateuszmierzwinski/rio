@@ -1410,28 +1410,34 @@ static int load_segment(struct uproc *p, const struct elf_load *l, const uint8_t
     return record_segment(p, start, end, l->prot);
 }
 
-/* The auxiliary vector a Go runtime reads. AT_PAGESZ and AT_RANDOM are the
- * two it cannot do without; the rest describe the image it was loaded from.
- *
- * **No AT_HWCAP bit for thread-local storage**, unlike the architecture this
- * migrated from, where a C runtime checked `HWCAP_TLS` to decide whether to
- * read the thread pointer from a register or from a helper page the kernel
- * had to map. Here `tp` is in the ABI, so there is nothing to advertise and
- * no helper page to provide. */
-static uint32_t build_auxv(const struct elf_image *img, struct auxv_pair *out) {
-    uint32_t n = 0;
-    out[n++] = (struct auxv_pair){AT_PAGESZ, PAGE_SIZE};
-    out[n++] = (struct auxv_pair){AT_PHDR, img->phdr_vaddr};
-    out[n++] = (struct auxv_pair){AT_PHENT, img->phent};
-    out[n++] = (struct auxv_pair){AT_PHNUM, img->phnum};
-    out[n++] = (struct auxv_pair){AT_ENTRY, img->entry};
-    out[n++] = (struct auxv_pair){AT_UID, 0};
-    out[n++] = (struct auxv_pair){AT_EUID, 0};
-    out[n++] = (struct auxv_pair){AT_GID, 0};
-    out[n++] = (struct auxv_pair){AT_EGID, 0};
-    out[n++] = (struct auxv_pair){AT_CLKTCK, 100};
-    out[n++] = (struct auxv_pair){AT_HWCAP, 0};
-    out[n++] = (struct auxv_pair){AT_HWCAP2, 0};
+/* The ISA letters of a U74, as Linux's AT_HWCAP gives them: bit 0 is `a`,
+ * and so on for c, d, f, i and m. */
+#define HWCAP_RV64GC 0x112du
+
+/* Whether a program runs with rights the one that started it may not have,
+ * which tells a libc not to trust its environment (LD_LIBRARY_PATH). */
+static bool runs_elevated(const struct uproc *p) {
+    return p->uid != p->euid || p->gid != p->egid;
+}
+
+/* The auxiliary vector. AT_PAGESZ and AT_RANDOM are the two no runtime can
+ * do without; a dynamic loader starts from the rest: AT_BASE is where it was
+ * put itself (0 with no loader), AT_PHDR and AT_ENTRY the program's, not its
+ * own. The ids said 0 to everyone until 2026-12-19. */
+static uint32_t build_auxv(const struct uproc *p, const struct elf_image *img, virt_t base,
+                           struct auxv_pair *out) {
+    const struct auxv_pair all[] = {
+        {AT_HWCAP, HWCAP_RV64GC}, {AT_PAGESZ, PAGE_SIZE},    {AT_CLKTCK, 100},
+        {AT_PHDR, img->phdr_vaddr}, {AT_PHENT, img->phent},  {AT_PHNUM, img->phnum},
+        {AT_BASE, base},          {AT_FLAGS, 0},             {AT_ENTRY, img->entry},
+        {AT_UID, p->uid},         {AT_EUID, p->euid},        {AT_GID, p->gid},
+        {AT_EGID, p->egid},       {AT_SECURE, runs_elevated(p) ? 1u : 0u}, {AT_HWCAP2, 0},
+    };
+    uint32_t n = (uint32_t)(sizeof all / sizeof all[0]);
+    _Static_assert(sizeof all / sizeof all[0] + 3u <= USTACK_MAX_AUXV, "room for the builder's own");
+    for (uint32_t i = 0; i < n; i++) {
+        out[i] = all[i];
+    }
     return n;
 }
 
@@ -1533,8 +1539,8 @@ static void make_code_visible(void) {
     __asm__ volatile("fence rw, rw\n\tfence.i" : : : "memory");
 }
 
-static int build_start_state(struct uproc *p, const struct elf_image *img, const char *path,
-                             const struct exec_vectors *v) {
+static int build_start_state(struct uproc *p, const struct elf_image *img, virt_t base,
+                             const char *path, const struct exec_vectors *v) {
     struct auxv_pair auxv[USTACK_MAX_AUXV];
     /* The kernel's own default, for a program it starts itself (`/init`).
      * Everything `execve` starts gets what its caller passed. */
@@ -1549,7 +1555,7 @@ static int build_start_state(struct uproc *p, const struct elf_image *img, const
     virt_t sp = 0;
     uint32_t used = 0;
     int rc;
-    args.nauxv = build_auxv(img, auxv);
+    args.nauxv = build_auxv(p, img, base, auxv);
     random_fill(args.random, sizeof args.random);
     rc = mem_alloc_user_pages(USER_STACK_PAGES, 1, &stack);
     if (rc != KERR_OK) {
@@ -1558,7 +1564,6 @@ static int build_start_state(struct uproc *p, const struct elf_image *img, const
     zero_frames(stack, USER_STACK_PAGES * PAGE_SIZE);
     /* The block lands at the very top of the stack, so it is built into the
      * last page's worth of the allocation. */
-    record_fixed_regions(p);
     rc = ustack_build((uint8_t *)frame_at(stack), USER_STACK_PAGES * PAGE_SIZE, p->stack_top,
                       &args, &sp, &used);
     if (rc != KERR_OK) {
@@ -1573,10 +1578,10 @@ static int build_start_state(struct uproc *p, const struct elf_image *img, const
     return rc;
 }
 
-int uspace_build_elf(struct uproc *p, const uint8_t *image, uint32_t bytes, const char *path) {
+int uspace_build_elf(struct uproc *p, const struct exec_files *files, const char *path) {
     const char *argv[1] = {path};
     const struct exec_vectors v = {.argv = argv, .argc = 1u};
-    return uspace_build_elf_args(p, image, bytes, path, &v);
+    return uspace_build_elf_args(p, files, path, &v);
 }
 
 /* Copies a process name, terminated, within UPROC_NAME_MAX. */
@@ -1637,18 +1642,20 @@ static void name_from_path(char to[UPROC_NAME_MAX], const char *path) {
     }
 }
 
-int uspace_build_elf_args(struct uproc *p, const uint8_t *image, uint32_t bytes, const char *path,
-                          const struct exec_vectors *v) {
-    struct pt_mem mem = {.alloc = proc_alloc, .free = proc_free, .to_virt = proc_to_virt};
-    struct elf_image img;
-    int rc;
-    /* Only what **this function owns** is cleared: the address space and the
-     * things derived from it. Zeroing the whole process here wiped its
-     * identity as well — `used` and `pid` — so the next `uspace_alloc`
-     * handed the same slot out again and the parent's descriptor table
-     * disappeared the moment it forked. The symptom was a child whose every
-     * descriptor operation failed, which looked like the child's table never
-     * having been copied rather than the parent's having been deleted. */
+static virt_t place_mapping(struct uproc *p, virt_t at, uint64_t pages, virt_t align);
+static uint64_t slide(uint32_t limit_pages);
+
+/* Clears the address space and what is derived from it, and nothing else.
+ *
+ * Zeroing the whole process here wiped its identity as well — `used` and
+ * `pid` — so the next `uspace_alloc` handed the same slot out again and the
+ * parent's descriptor table disappeared the moment it forked. A process slot
+ * is reused, so the previous occupant's regions have to go too, and a region
+ * that was reading from a file is a reference this process stops holding.
+ *
+ * The layout is chosen last: every mapping is placed relative to it, so this
+ * is the one point where choosing is neither undone nor too late. */
+static void start_afresh(struct uproc *p) {
     p->pt = (struct pgtable){0};
     p->entry = 0;
     p->stack_top = 0;
@@ -1660,81 +1667,120 @@ int uspace_build_elf_args(struct uproc *p, const uint8_t *image, uint32_t bytes,
     p->main_tid = 0;
     p->built = false;
     p->shares_pt = false;
-    /* A fresh address space has nothing in it. A process slot is reused, so
-     * the previous occupant's regions would otherwise still be recorded and
-     * placement would refuse addresses that are free — and a region that
-     * was reading from a file is a reference this process stops holding. */
     drop_every_file(p);
     p->vmas.n = 0;
-    /* **After the reset and before the first mapping.** The reset zeroes
-     * the layout, and every mapping below is placed relative to it, so this
-     * is the one point where choosing is neither undone nor too late. */
     choose_layout(p);
-    rc = elf_parse(image, bytes, USER_TOP, &img);
+}
+
+static int load_segments(struct uproc *p, const struct elf_image *img, const uint8_t *image) {
+    int rc = KERR_OK;
+    for (uint32_t i = 0; rc == KERR_OK && i < img->nloads; i++) {
+        rc = load_segment(p, &img->loads[i], image);
+    }
+    return rc;
+}
+
+/* The program itself: where it asks to be, or at a place of its own when it
+ * can run anywhere. */
+static int load_program(struct uproc *p, const struct exec_files *files, struct elf_image *img) {
+    int rc = elf_parse(files->image, files->bytes, USER_TOP, img);
+    if (rc == KERR_OK && img->movable) {
+        rc = elf_place(img, USER_PIE_BASE + slide(ASLR_PIE_PAGES), USER_TOP);
+    }
+    return rc != KERR_OK ? rc : load_segments(p, img, files->image);
+}
+
+/* The dynamic loader, among the mappings, where a library would go. *base is
+ * where it was put and *entry where the program now starts: with it. One that
+ * cannot be moved, or that names an interpreter of its own, is refused. */
+static int load_interpreter(struct uproc *p, const struct exec_files *files, virt_t *base,
+                            virt_t *entry) {
+    struct elf_image img;
+    virt_t low = 0;
+    uint64_t span;
+    int rc = elf_parse(files->interp, files->interp_bytes, USER_TOP, &img);
+    if (rc != KERR_OK || !img.movable || img.interp_len != 0) {
+        return rc != KERR_OK ? rc : KERR_NOEXEC;
+    }
+    span = elf_span(&img, &low);
+    *base = place_mapping(p, 0, span / PAGE_SIZE, 0u);
+    if (*base == 0) {
+        return KERR_NOMEM;
+    }
+    *base -= low;
+    rc = elf_place(&img, *base, USER_TOP);
+    *entry = img.entry;
+    return rc != KERR_OK ? rc : load_segments(p, &img, files->interp);
+}
+
+/* **A measurement of the instruction fetch itself** (`minikern.execpatch`),
+ * which is the one thing no print can show: two words at the entry whose
+ * failure names itself, `addi t0, zero, 0x7ad` then `ld t1, 0(t0)`. A hart
+ * that fetches them faults loading 0x7ad, a number that appears nowhere
+ * else. Behind a flag because it destroys the program it is measuring. */
+static void patch_entry_if_asked(struct uproc *p, virt_t entry) {
+    static const uint32_t words[2] = {0x7ad00293u, 0x0002b303u};
+    if (patch_entry_for_measurement) {
+        kprintf("exec-probe: entry %llx %s\n", (unsigned long long)entry,
+                uspace_poke_user_words(p, entry, words, 2u) == KERR_OK
+                    ? "patched to fault on 0x7ad"
+                    : "could not be patched");
+    }
+}
+
+/* The break: above the program's last segment, page-aligned, with a random
+ * gap, and far below the first anonymous mapping, so that neither can grow
+ * into the other. The floor moves with it, or `brk` could be wound back into
+ * the gap and then into the image. */
+static void set_the_break(struct uproc *p, const struct elf_image *img) {
+    virt_t low = 0;
+    uint64_t span = elf_span(img, &low);
+    p->brk = low + span + slide(ASLR_BRK_PAGES);
+    p->brk_floor = p->brk;
+    p->mmap_next = p->mmap_floor;
+}
+
+/* Loads a program, and its dynamic loader when it has one. The stack and the
+ * trampoline are recorded before the loader is placed, so that it cannot be
+ * put on either. */
+static int load_files(struct uproc *p, const struct exec_files *files, struct elf_image *img,
+                      virt_t *base) {
+    struct pt_mem mem = {.alloc = proc_alloc, .free = proc_free, .to_virt = proc_to_virt};
+    int rc = pgtable_create(&p->pt, &mem);
+    rc = rc != KERR_OK ? rc : load_program(p, files, img);
     if (rc != KERR_OK) {
         return rc;
     }
-    rc = pgtable_create(&p->pt, &mem);
-    for (uint32_t i = 0; rc == KERR_OK && i < img.nloads; i++) {
-        rc = load_segment(p, &img.loads[i], image);
+    record_fixed_regions(p);
+    p->entry = img->entry;
+    if (img->interp_len == 0) {
+        return KERR_OK;
     }
-    /* **Before the stack, because the stack is not the point** — the code
-     * is. Doing it here covers both callers: the boot loader of `/init` and
-     * `execve`, which is the one that needs it. */
-    /* **A measurement of the instruction fetch itself**, which is the one
-     * thing no print can show.
-     *
-     * Everything around the fetch has been checked and is right: the
-     * segments, the entry, the stack, `argc`, `sstatus`, `satp`, the TLB
-     * fence. A hart that `sret`s into that and produces neither output nor
-     * a fault is fetching *something*, and the way to learn what is to put
-     * an instruction there whose failure names itself.
-     *
-     * Two words are written at the entry: `addi t0, zero, 0x7ad` then
-     * `ld t1, 0(t0)`. If the hart fetches them it faults loading address
-     * 0x7ad — a number that appears nowhere else — and the fault report
-     * says so. If it faults somewhere else, or not at all, then what is
-     * being executed is not what was written, and that is the answer.
-     *
-     * Behind a flag because it destroys the program it is measuring. */
-    if (patch_entry_for_measurement) {
-        uint64_t at = img.entry;
-        uint32_t words[2] = {0x7ad00293u, 0x0002b303u};
-        if (uspace_poke_user_words(p, at, words, 2u) == KERR_OK) {
-            kprintf("exec-probe: entry %llx patched to fault on 0x7ad\n",
-                    (unsigned long long)at);
-        } else {
-            kprintf("exec-probe: could not patch entry %llx\n", (unsigned long long)at);
-        }
+    return files->interp == NULL ? KERR_NOEXEC : load_interpreter(p, files, base, &p->entry);
+}
+
+int uspace_build_elf_args(struct uproc *p, const struct exec_files *files, const char *path,
+                          const struct exec_vectors *v) {
+    struct elf_image img;
+    virt_t base = 0;
+    int rc;
+    start_afresh(p);
+    rc = load_files(p, files, &img, &base);
+    if (rc != KERR_OK) {
+        return rc;
     }
+    patch_entry_if_asked(p, p->entry);
     make_code_visible();
-    rc = rc != KERR_OK ? rc : build_start_state(p, &img, path, v);
+    rc = build_start_state(p, &img, base, path, v);
     rc = rc != KERR_OK ? rc : map_signal_trampoline(p);
     rc = rc != KERR_OK ? rc : share_kernel_mappings(&p->pt);
     if (rc != KERR_OK) {
         return rc;
     }
-    p->entry = img.entry;
     p->built = true;
     name_from_path(p->name, path != NULL ? path : "");
     exe_from_path(p, path != NULL ? path : "");
-    /* The break starts above the last segment, page-aligned, and anonymous
-     * mappings start far above it so that neither can grow into the other.
-     * A program that uses `brk` and `mmap` both, as a Go runtime does, is
-     * entitled to assume they are not the same region. */
-    for (uint32_t i = 0; i < img.nloads; i++) {
-        virt_t end = img.loads[i].vaddr + img.loads[i].memsz;
-        p->brk = end > p->brk ? end : p->brk;
-    }
-    p->brk = (p->brk + PAGE_SIZE - 1u) & ~(PAGE_SIZE - 1u);
-    /* **The gap before the heap is part of the randomisation.** Without it
-     * the break starts at a fixed distance above the image, so a program
-     * whose load address is known has a known heap — and on a kernel with
-     * no PIE support the load address *is* known. The floor moves with it,
-     * or `brk` could be wound back into the gap and then into the image. */
-    p->brk += slide(ASLR_BRK_PAGES);
-    p->brk_floor = p->brk;
-    p->mmap_next = p->mmap_floor;
+    set_the_break(p, &img);
     return KERR_OK;
 }
 
@@ -2035,7 +2081,7 @@ static void free_tables(struct pgtable *pt) {
     uspace_destroy(&free_holder);
 }
 
-int uspace_exec(struct uproc *p, const uint8_t *image, uint32_t bytes, const char *path,
+int uspace_exec(struct uproc *p, const struct exec_files *files, const char *path,
                 const struct exec_vectors *v) {
     struct pgtable old = p->pt;
     bool had_own = !p->shares_pt;
@@ -2062,7 +2108,7 @@ int uspace_exec(struct uproc *p, const uint8_t *image, uint32_t bytes, const cha
                             .rlim_nproc_soft = p->rlim_nproc_soft,
                             .rlim_nproc_hard = p->rlim_nproc_hard,
                             .used = true};
-    rc = uspace_build_elf_args(fresh, image, bytes, path, v);
+    rc = uspace_build_elf_args(fresh, files, path, v);
     if (rc != KERR_OK) {
         return rc;
     }
@@ -2098,6 +2144,9 @@ int uspace_exec(struct uproc *p, const uint8_t *image, uint32_t bytes, const cha
      * assembly program with one thread and one `execve` reproduced it
      * identically, which is what finally pointed here: the parent's
      * threads had nothing to do with it. */
+    if (had_own) {
+        drop_every_file(p); /* what the old program had mapped; a borrower owns none */
+    }
     p->vmas = fresh->vmas;
     /* **The other two the field-by-field copy omitted.** The build path
      * writes eleven fields of the address space and this adopted nine, which
@@ -2129,31 +2178,20 @@ int uspace_exec(struct uproc *p, const uint8_t *image, uint32_t bytes, const cha
     cap_after_exec(&p->caps, p->euid, seccomp_no_new_privs(p));
     fd_close_on_exec();
     signal_reset();
-    /* **The old tables are freed while the old address space is still
-     * loaded, and that order is load-bearing.**
-     *
-     * I reordered this — adopting the new space first — on the argument that
-     * freeing the tables `satp` points at is obviously wrong. It is not:
-     * `uspace_destroy` walks those tables to find the pages to release, and
-     * with the *new* space loaded that walk reaches for mappings the new
-     * space does not have. The board answered with a kernel fault during an
-     * exec, reported as a user fault because the trap path assumes a fault
-     * in a process is the process's: `pid 1 tid 0, sp ffffffc0…` with
-     * kernel pointers in its argument registers.
-     *
-     * So the original order stands, and what makes it safe is narrower than
-     * "it works": the kernel is mapped in every address space, nothing
-     * between the free and the adopt allocates, and the freed pages are not
-     * handed out until something asks. That is worth stating because it is
-     * the kind of invariant a later change breaks without noticing — as this
-     * one did. */
+    /* **The new space is loaded before the old tables are freed.** Freeing
+     * starts by taking the kernel's half out of them, so a hart still on them
+     * lives on what its TLB remembers: the first translation it has to look up
+     * is gone, its stack with it, and it faults for ever inside the trap
+     * entry. It was the other way round, and worked by that luck, until a
+     * program with more to free came along (a dynamic one, 2026-12-19). The
+     * walk that frees reads tables through the kernel's own map of memory,
+     * so it does not matter whose space is loaded. */
+    uspace_adopt_address_space(p);
     if (had_own) {
         free_tables(&old);
     }
     /* Whoever was waiting for this child to stop borrowing can go. */
     (void)sched_wake_on(p, SCHED_MAX_THREADS);
-    /* This hart's loaded address space is now stale. */
-    uspace_adopt_address_space(p);
     return KERR_OK;
 }
 
@@ -3850,6 +3888,14 @@ static int give_region(struct uproc *child, struct uproc *parent, const struct v
     return KERR_OK;
 }
 
+static int give_the_break(struct uproc *child, struct uproc *parent) {
+    int rc = KERR_OK;
+    for (virt_t at = parent->brk_floor; rc == KERR_OK && at < parent->brk; at += PAGE_SIZE) {
+        rc = give_page_cow(child, parent, at);
+    }
+    return rc;
+}
+
 static int give_address_space(struct uproc *child, struct uproc *parent) {
     for (uint32_t i = 0; i < parent->vmas.n; i++) {
         int rc = give_region(child, parent, &parent->vmas.v[i]);
@@ -3857,21 +3903,11 @@ static int give_address_space(struct uproc *child, struct uproc *parent) {
             return rc;
         }
     }
-    /* The break is not an `mmap` region and is not recorded as one, so it
-     * is walked explicitly. */
-    if (fork_gives_every_leaf) {
-        int rc = give_every_mapped_page(child, parent);
-        if (rc != KERR_OK) {
-            return rc;
-        }
-    }
-    for (virt_t at = parent->brk_floor; at < parent->brk; at += PAGE_SIZE) {
-        int rc = give_page_cow(child, parent, at);
-        if (rc != KERR_OK) {
-            return rc;
-        }
-    }
-    return KERR_OK;
+    /* Every leaf, the break's included. Without that pass (the control) the
+     * break is walked by itself, as it is not recorded as a region. **Never
+     * both**: the second found the child's page there already, and no process
+     * with a heap on its break could fork (EEXIST, 2026-12-19). */
+    return fork_gives_every_leaf ? give_every_mapped_page(child, parent) : give_the_break(child, parent);
 }
 
 /* A real `fork`: the child gets an address space **of its own**.

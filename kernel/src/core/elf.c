@@ -9,6 +9,8 @@
 #define PH_SIZE 56u
 #define EM_RISCV 243u
 #define ET_EXEC 2u
+#define ET_DYN 3u
+#define PAGE_MASK 4095ull
 #define PT_LOAD 1u
 #define PT_INTERP 3u
 #define PT_PHDR 6u
@@ -57,7 +59,8 @@ static bool fits(uint64_t off, uint64_t n, size_t len) {
  * than a file that is not an ELF at all. */
 static bool is_ours(const uint8_t *d) {
     return d[0] == 0x7f && d[1] == 'E' && d[2] == 'L' && d[3] == 'F' && d[4] == ELFCLASS64 &&
-           d[5] == ELFDATA2LSB && d[6] == 1 && le16(d + EH_TYPE) == ET_EXEC &&
+           d[5] == ELFDATA2LSB && d[6] == 1 &&
+           (le16(d + EH_TYPE) == ET_EXEC || le16(d + EH_TYPE) == ET_DYN) &&
            le16(d + EH_MACHINE) == EM_RISCV;
 }
 
@@ -103,6 +106,60 @@ static virt_t phdr_address(const struct elf_image *img, uint64_t phoff, uint64_t
     return 0;
 }
 
+/* Records where the interpreter's path is. It has to be a path the kernel
+ * can use as it stands: inside the file, absolute, and ended where it says. */
+static int note_interp(const uint8_t *data, const uint8_t *ph, size_t len, struct elf_image *out) {
+    uint64_t at = le64(ph + PH_OFFSET), n = le64(ph + PH_FILESZ);
+    if (out->interp_len != 0 || n < 2u || n > ELF_INTERP_MAX || !fits(at, n, len) ||
+        data[at] != '/' || data[at + n - 1u] != 0) {
+        return KERR_INVAL;
+    }
+    out->interp_at = at;
+    out->interp_len = (uint32_t)n;
+    return KERR_OK;
+}
+
+/* One program header: a segment to load, the interpreter, or one this
+ * kernel has no use for. `PT_GNU_STACK` is among those: a stack is never
+ * executable here, whatever it asks (W^X). */
+static int take_header(const uint8_t *data, const uint8_t *ph, size_t len, virt_t user_top,
+                       struct elf_image *out) {
+    switch (le32(ph + PH_TYPE)) {
+    case PT_LOAD:
+        return add_load(ph, len, user_top, out);
+    case PT_INTERP:
+        return note_interp(data, ph, len, out);
+    default:
+        return KERR_OK;
+    }
+}
+
+uint64_t elf_span(const struct elf_image *img, virt_t *low) {
+    virt_t first = img->loads[0].vaddr, last = 0;
+    for (uint32_t i = 0; i < img->nloads; i++) {
+        const struct elf_load *l = &img->loads[i];
+        first = l->vaddr < first ? l->vaddr : first;
+        last = l->vaddr + l->memsz > last ? l->vaddr + l->memsz : last;
+    }
+    *low = first & ~PAGE_MASK;
+    return ((last + PAGE_MASK) & ~PAGE_MASK) - *low;
+}
+
+int elf_place(struct elf_image *img, virt_t bias, virt_t user_top) {
+    virt_t low = 0;
+    uint64_t span = elf_span(img, &low);
+    if (!img->movable || (bias & PAGE_MASK) != 0 || bias >= user_top || low > user_top - bias ||
+        span > user_top - bias - low || img->entry >= user_top - bias) {
+        return KERR_INVAL;
+    }
+    for (uint32_t i = 0; i < img->nloads; i++) {
+        img->loads[i].vaddr += bias;
+    }
+    img->entry += bias;
+    img->phdr_vaddr += img->phdr_vaddr != 0 ? bias : 0;
+    return KERR_OK;
+}
+
 int elf_parse(const uint8_t *data, size_t len, virt_t user_top, struct elf_image *out) {
     uint64_t phoff;
     uint32_t phent, phnum;
@@ -130,22 +187,21 @@ int elf_parse(const uint8_t *data, size_t len, virt_t user_top, struct elf_image
     if (phent != PH_SIZE || phnum == 0 || !fits(phoff, (uint64_t)phent * phnum, len)) {
         return KERR_INVAL;
     }
-    *out = (struct elf_image){.entry = le64(data + EH_ENTRY), .phent = phent, .phnum = phnum};
+    *out = (struct elf_image){.entry = le64(data + EH_ENTRY),
+                              .phent = phent,
+                              .phnum = phnum,
+                              .movable = le16(data + EH_TYPE) == ET_DYN};
     for (uint32_t i = 0; i < phnum; i++) {
-        const uint8_t *ph = data + phoff + (uint64_t)i * phent;
-        uint32_t type = le32(ph + PH_TYPE);
-        if (type == PT_INTERP) {
-            return KERR_NOEXEC; /* dynamically linked: there is no loader here */
-        }
-        if (type == PT_LOAD) {
-            int rc = add_load(ph, len, user_top, out);
-            if (rc != KERR_OK) {
-                return rc;
-            }
+        int rc = take_header(data, data + phoff + (uint64_t)i * phent, len, user_top, out);
+        if (rc != KERR_OK) {
+            return rc;
         }
     }
     if (out->nloads == 0 || out->entry >= user_top) {
         return KERR_INVAL;
+    }
+    if (out->movable && out->entry == 0) {
+        return KERR_NOEXEC; /* a shared library: nothing to start */
     }
     out->phdr_vaddr = phdr_address(out, phoff, (uint64_t)phent * phnum);
     return KERR_OK;

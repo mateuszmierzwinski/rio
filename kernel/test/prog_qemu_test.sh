@@ -9,7 +9,8 @@
 # made is missing, and it ended inside the time limit. A hang is a failure
 # with its own message: a lost futex wake or a join nobody wakes looks like
 # nothing at all otherwise. MINIKERN_EXTRA adds kernel options. The last form
-# adds files to the root: a dynamic program's loader and libraries.
+# adds files to the root: a dynamic program's loader and libraries. A path
+# ending in / is a directory, and its file a tar to unpack there.
 #
 # The emulator is for finding and bisecting; the board stays the gate.
 set -euo pipefail
@@ -29,7 +30,10 @@ fail() { echo "FAIL: $1" >&2; exit 1; }
 mkdir "$tmp/root"
 install -m 755 "$program" "$tmp/root/init"
 for extra in "${@:4}"; do
-    install -D -m 755 "${extra#*=}" "$tmp/root/${extra%%=*}"
+    case "$extra" in
+        */=*) mkdir -p "$tmp/root/${extra%%=*}" && tar -xf "${extra#*=}" -C "$tmp/root/${extra%%=*}" ;;
+        *) install -D -m 755 "${extra#*=}" "$tmp/root/${extra%%=*}" ;;
+    esac
 done
 
 # mkfs.xfs's prototype of a directory's contents, one entry a line.

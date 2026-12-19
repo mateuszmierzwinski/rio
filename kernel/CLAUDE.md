@@ -252,6 +252,8 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   as zeroes), and a page not present was backed with zeroes: over a page out in swap, and in place of a file's contents,
   which is what a loader's RELRO step does. Withheld pages are leaves without `PTE_U` (`PTE_HELD`); absent ones wait for
   their fault. Code written through one hart is fetched by another: `mmu_sync_code_everywhere`.
+- **`execve` takes a relative path** (2026-12-19) — it was refused, hidden by shells that pass absolute ones. Its buffer was
+  128 bytes and the resolver writes 256: check both ends of a call before joining two that never met.
 - **A default the kernel forced hides what programs leave out** (2026-12-19, B2.6) — `mkdir` gave 0755 whatever was asked;
   honouring the mode made every new directory world-writable, because init had umask 0. It starts at 022, as on Linux.
   `O_EXCL` followed a symbolic link and `O_NOFOLLOW` and `O_DIRECTORY` were ignored, though programs rely on them for safety.
@@ -266,6 +268,11 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   `stat` ino 0, `fsync` EBADF on writers: each alone was enough to stop SQLite.
 
 **Memory and address space**
+- **Never take apart the table you are running on** (2026-12-19, B3) — `execve` freed the old address space while the hart
+  was still on it, starting with the kernel's half: it lived on what the TLB remembered, until a dynamic program had more
+  to free and the hart faulted for ever in the trap entry, its stack gone, with no output. The new space loads first.
+- **`fork` gives each page once** (2026-12-19) — the break was walked again after the pass that gives every leaf, so a
+  process with a heap on its break (every musl program that allocates) could not fork: EEXIST. Go never uses the break.
 - **No broadcast TLB flush here; a stale translation reads the wrong page** — removals reach every hart before
   free, additions only local (broadcasting both made 1.6x into 0.6x).
 - **An assumption defended by a workaround is hidden, not measured** — `pgtable_map` set A|D always, so the

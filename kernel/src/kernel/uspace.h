@@ -94,6 +94,11 @@
 #define ASLR_BRK_PAGES   16384u /* 64 MiB */
 #define ASLR_MMAP_PAGES  16384u /* 64 MiB */
 
+/* Where a position-independent program goes: far above any fixed one, with
+ * 64 GiB for its break before the first mapping. */
+#define USER_PIE_BASE    0x1000000000ull
+#define ASLR_PIE_PAGES   262144u /* 1 GiB */
+
 
 /* The kernel registers that must survive a trip through user mode: the
  * return address, the stack pointer, and s0..s11 — exactly what a C caller
@@ -354,14 +359,23 @@ struct exec_vectors {
     uint32_t envc;
 };
 
-/* Replaces `p`'s program with the ELF in `image`, keeping its identity, its
+/* What a program is made of, read into memory: its own file, and the dynamic
+ * loader's when it names one (`interp` NULL otherwise). Neither is kept. */
+struct exec_files {
+    const uint8_t *image;
+    uint32_t bytes;
+    const uint8_t *interp;
+    uint32_t interp_bytes;
+};
+
+/* Replaces `p`'s program with the one in `files`, keeping its identity, its
  * descriptors (minus close-on-exec) and its thread, and giving it a fresh
  * address space, break, mapping cursor and start state.
  *
  * The old address space is freed **only once the new one is built**, so a
  * failure leaves the process able to carry on — which is what a program that
  * handles a failing `execve` is entitled to. */
-int uspace_exec(struct uproc *p, const uint8_t *image, uint32_t bytes, const char *path,
+int uspace_exec(struct uproc *p, const struct exec_files *files, const char *path,
                 const struct exec_vectors *v);
 
 /* Points `tf` at the newly execed program, so the calling thread restarts
@@ -600,15 +614,15 @@ virt_t uspace_brk(struct uproc *p, virt_t want);
  * `argv[0]` and the path are what the program will see; the image itself is
  * not kept, so the caller may free it the moment this returns.
  *
- * KERR_NOEXEC for something that is not a static RISC-V 64 executable,
+ * KERR_NOEXEC for something that is not a RISC-V 64 program,
  * KERR_INVAL for headers that contradict the file, KERR_NOMEM when pages
  * run out. */
-int uspace_build_elf(struct uproc *p, const uint8_t *image, uint32_t bytes, const char *path);
+int uspace_build_elf(struct uproc *p, const struct exec_files *files, const char *path);
 
 /* The same, with the arguments and environment a caller supplies — which
  * is what `execve` needs and what `argv[0]` being the program's own choice
  * means. */
-int uspace_build_elf_args(struct uproc *p, const uint8_t *image, uint32_t bytes, const char *path,
+int uspace_build_elf_args(struct uproc *p, const struct exec_files *files, const char *path,
                           const struct exec_vectors *v);
 
 /* Releases the process's pages and its table. */

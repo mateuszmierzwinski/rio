@@ -378,7 +378,7 @@ static const struct file_ops random_ops = {.read = random_read, .write = null_wr
  *
  * Reads are live, as Linux's are: a file another descriptor writes is read
  * as it is now, and its end is its size now. */
-#define DISKFILE_MAX_BYTES (16u * 1024u * 1024u)
+#define DISKFILE_MAX_BYTES (64u * 1024u * 1024u) /* what `execve` takes too; libstdc++ is 22 MiB */
 #define DISKFILE_PATH_MAX 256u
 
 struct diskfile {

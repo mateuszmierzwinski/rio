@@ -208,6 +208,17 @@ extern const struct syscall_entry sys_stat_table[];
  * (`kernel/sys_info.c`). */
 extern const struct syscall_entry sys_info_table[];
 
+/* The path `execve` was given (SYSCALL_PATH_MAX bytes of room), as the
+ * file it runs: from the working directory when relative, every link
+ * followed. */
+int syscall_program_path(char *path);
+
+/* Reads the dynamic loader the program in `files` names, following links and
+ * asking for execute permission, into files->interp (NULL when it names
+ * none). The caller frees it with the image. */
+struct exec_files;
+int syscall_read_interpreter(struct exec_files *files);
+
 /* The longest path a call takes, its terminator included. */
 #define SYSCALL_PATH_MAX 256u
 

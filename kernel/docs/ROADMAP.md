@@ -115,6 +115,11 @@ git, and the pitfalls are in `CLAUDE.md` §5.
 
 ### Open
 
+- **A mapped file is held whole, once per open** (2026-12-19, B3). `mmap` reads the file into the kernel's heap, up to
+  64 MiB, and each faulted page is then a copy: five programs using `libstdc++.so` (22 MiB unstripped) hold it five times,
+  before their own pages. Good enough for the first Mesa runs with stripped libraries; LLVM will not fit. What it needs:
+  file pages read on demand and shared (a fault that may sleep on the disk, a page cache keyed by inode and offset).
+
 
 - [x] **`pgtable_map` could write through a borrowed kernel table** — since step C a process borrows only the kernel's top half, and its own mappings are all below `USER_TOP`, so no walk for a user address reaches a kernel table. The boot counter stays (`pgtable: no process wrote into the kernel's tables`).
 - [x] **ELF segments are in the region record** — `load_segment` records each segment (`record_segment`); a page two segments share gets the union of their rights in the earlier region, as its mapping does. The `wait4` case that hung at round one under the old layout passes its 200 rounds.

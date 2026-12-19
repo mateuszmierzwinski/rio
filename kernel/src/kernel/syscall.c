@@ -1030,6 +1030,17 @@ static int resolve_path(char *path) {
     return resolve_path_into(path, OPEN_MAX_PATH, false);
 }
 
+int syscall_program_path(char *path) {
+    int rc = KERR_OK;
+    if (path[0] == '\0') {
+        return KERR_NOENT;
+    }
+    if (path[0] != '/') {
+        rc = join_onto(uspace_current_cwd(), path);
+    }
+    return rc != KERR_OK ? rc : syscall_follow_last_link(path, OPEN_MAX_PATH);
+}
+
 /* The last component followed as well, when it is a symbolic link: what
  * `execve`, and `open` and `stat` without their no-follow flags, act on.
  * Nothing followed it — `/bin/nano -> nanog` was read as the four bytes of

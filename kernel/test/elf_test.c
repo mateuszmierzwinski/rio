@@ -98,9 +98,6 @@ static void test_refuses_what_it_cannot_run(void) {
     build_image();
     image[5] = 2; /* big-endian */
     KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_NOEXEC);
-    build_image();
-    put32(image + EH + 0, 3); /* PT_INTERP: dynamically linked */
-    KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_NOEXEC);
     /* And something that is not an ELF, including a file too short to tell. */
     memset(image, 0, sizeof image);
     KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_NOEXEC);
@@ -139,7 +136,79 @@ static void test_refuses_headers_that_do_not_add_up(void) {
     KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_INVAL);
 }
 
+/* The same program linked to run anywhere: addresses from 0. */
+static void build_movable(void) {
+    build_image();
+    put16(image + 16, 3); /* ET_DYN */
+    put64(image + 24, 0x120ull);
+    put64(image + EH + 16, 0);
+}
+
+static void test_places_a_movable_program(void) {
+    struct elf_image img;
+    virt_t low = 1;
+    build_movable();
+    KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_OK && img.movable);
+    KTEST_CHECK(elf_span(&img, &low) == 4096u && low == 0);
+    KTEST_CHECK(elf_place(&img, 0x200000ull, USER_TOP) == KERR_OK);
+    KTEST_CHECK(img.entry == 0x200120ull && img.loads[0].vaddr == 0x200000ull);
+    KTEST_CHECK(img.phdr_vaddr == 0x200000ull + EH);
+}
+
+/* Not whole pages, past the end, wrapping round, or a program that cannot
+ * be moved at all. */
+static void test_refuses_a_place_that_is_not_one(void) {
+    struct elf_image img;
+    build_movable();
+    KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_OK);
+    KTEST_CHECK(elf_place(&img, 0x200010ull, USER_TOP) == KERR_INVAL);
+    KTEST_CHECK(elf_place(&img, USER_TOP, USER_TOP) == KERR_INVAL);
+    KTEST_CHECK(elf_place(&img, ~0xfffull, USER_TOP) == KERR_INVAL);
+    KTEST_CHECK(elf_place(&img, USER_TOP - 4096u, USER_TOP) == KERR_OK);
+    build_image();
+    KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_OK && !img.movable);
+    KTEST_CHECK(elf_place(&img, 0x200000ull, USER_TOP) == KERR_INVAL);
+    build_movable();
+    put64(image + 24, 0); /* a library: no entry */
+    KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_NOEXEC);
+}
+
+/* A second header naming the interpreter, its path at 600. */
+static void build_interpreted(const char *path, uint64_t len) {
+    build_movable();
+    put16(image + 56, 2);
+    put32(image + EH + PH + 0, 3); /* PT_INTERP */
+    put64(image + EH + PH + 8, 600u);
+    put64(image + EH + PH + 32, len);
+    memcpy(image + 600, path, strlen(path) + 1u);
+}
+
+static void test_names_the_interpreter(void) {
+    static const char ld[] = "/lib/ld-musl-riscv64.so.1";
+    struct elf_image img;
+    build_interpreted(ld, sizeof ld);
+    KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_OK);
+    KTEST_CHECK(img.interp_at == 600u && img.interp_len == sizeof ld);
+    build_interpreted(ld, sizeof ld - 1u); /* no terminator */
+    KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_INVAL);
+    build_interpreted("ld.so", 6u); /* relative */
+    KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_INVAL);
+    build_interpreted(ld, 5000u); /* past the end of the file */
+    KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_INVAL);
+    build_interpreted(ld, 0);
+    KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_INVAL);
+    build_interpreted(ld, sizeof ld);
+    put64(image + EH + PH + 8, ~0ull - 4u); /* an offset that wraps */
+    KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_INVAL);
+    build_interpreted(ld, sizeof ld);
+    put32(image + EH + 0, 3); /* two of them */
+    KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_INVAL);
+}
+
 int main(void) {
+    KTEST_RUN(test_places_a_movable_program);
+    KTEST_RUN(test_refuses_a_place_that_is_not_one);
+    KTEST_RUN(test_names_the_interpreter);
     KTEST_RUN(test_reads_a_static_riscv_executable);
     KTEST_RUN(test_refuses_what_it_cannot_run);
     KTEST_RUN(test_refuses_headers_that_do_not_add_up);

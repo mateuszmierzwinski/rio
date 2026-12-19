@@ -45,6 +45,7 @@
 #define AT_EGID 14u
 #define AT_HWCAP 16u
 #define AT_CLKTCK 17u
+#define AT_SECURE 23u
 #define AT_RANDOM 25u
 #define AT_HWCAP2 26u
 #define AT_EXECFN 31u

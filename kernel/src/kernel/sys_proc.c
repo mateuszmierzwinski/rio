@@ -21,6 +21,7 @@
  */
 #include <stddef.h>
 
+#include "core/elf.h"
 #include "core/console.h"
 #include "kernel/mem.h"
 #include "kernel/perm.h"
@@ -57,7 +58,7 @@
  * no count limit, only a byte one, and the bytes are still bounded here by
  * `EXEC_ARG_BYTES`; the pointer array is 32 KB of a per-call heap block. */
 #define EXEC_MAX_ARGS 4096u
-#define EXEC_MAX_PATH 128u
+#define EXEC_MAX_PATH SYSCALL_PATH_MAX /* `syscall_program_path` writes that much */
 /* Every argument string together, packed, so one argument may use all of it.
  * Each had its own 128-byte slot, and `sh -c` with a longer command line —
  * any SSH command over ~125 characters — failed with ENAMETOOLONG. Linux
@@ -261,13 +262,60 @@ static int copy_arguments_in(struct trapframe *tf, struct exec_args *a, uint32_t
                          : copy_vector_in(sysarg(tf, 2), a->strings, &used, a->envp, EXEC_MAX_ENV, envc);
 }
 
+int syscall_read_interpreter(struct exec_files *files) {
+    char path[EXEC_MAX_PATH];
+    struct elf_image img;
+    uint8_t *bytes = NULL;
+    int rc = elf_parse(files->image, files->bytes, USER_TOP, &img);
+    files->interp = NULL;
+    if (rc != KERR_OK || img.interp_len == 0) {
+        return rc;
+    }
+    if (img.interp_len > sizeof path) {
+        return KERR_NAMETOOLONG;
+    }
+    for (uint32_t i = 0; i < img.interp_len; i++) {
+        path[i] = (char)files->image[img.interp_at + i]; /* its NUL comes with it */
+    }
+    rc = syscall_follow_last_link(path, sizeof path);
+    rc = rc != KERR_OK ? rc : perm_may_exec(path);
+    rc = rc != KERR_OK ? rc : xfsmount_read_file(path, EXEC_MAX_BYTES, &bytes, &files->interp_bytes);
+    files->interp = rc == KERR_OK ? bytes : NULL;
+    return rc;
+}
+
+/* Reads everything `execve` runs: the program, the interpreter of a script,
+ * and the dynamic loader. On failure nothing is left allocated. */
+static int read_files(char *path, struct exec_args *args, uint32_t *argc,
+                      struct exec_files *files) {
+    uint8_t *image = NULL;
+    int rc = syscall_program_path(path);
+    *files = (struct exec_files){0};
+    rc = rc != KERR_OK ? rc : perm_may_exec(path);
+    rc = rc != KERR_OK ? rc : xfsmount_read_file(path, EXEC_MAX_BYTES, &image, &files->bytes);
+    rc = rc != KERR_OK ? rc : follow_scripts(path, args, argc, &image, &files->bytes);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    files->image = image;
+    rc = syscall_read_interpreter(files);
+    if (rc != KERR_OK) {
+        kfree_image(image);
+    }
+    return rc;
+}
+
+static void free_files(const struct exec_files *files) {
+    kfree_image((void *)files->image);
+    kfree_image((void *)files->interp);
+}
+
 static int64_t do_execve(struct trapframe *tf, struct exec_args *args) {
     char path[EXEC_MAX_PATH];
     const char **argv = args->argv;
     uint32_t argc = 0, envc = 0;
     struct uproc *me = uspace_current();
-    uint8_t *image = NULL;
-    uint32_t size = 0;
+    struct exec_files files;
     uint32_t left;
     int rc = copy_string_in(path, sizeof path, sysarg(tf, 0));
     if (rc != KERR_OK || me == NULL) {
@@ -296,10 +344,7 @@ static int64_t do_execve(struct trapframe *tf, struct exec_args *args) {
         }
     }
     exec_stage(me, "reading");
-    rc = path[0] == '/' ? syscall_follow_last_link(path, sizeof path) : KERR_OK;
-    rc = rc != KERR_OK ? rc : perm_may_exec(path);
-    rc = rc != KERR_OK ? rc : xfsmount_read_file(path, EXEC_MAX_BYTES, &image, &size);
-    rc = rc != KERR_OK ? rc : follow_scripts(path, args, &argc, &image, &size);
+    rc = read_files(path, args, &argc, &files);
     exec_stage(me, "read");
     if (rc != KERR_OK) {
         /* Traced, because a failing `execve` is reported to the caller as one
@@ -323,13 +368,13 @@ static int64_t do_execve(struct trapframe *tf, struct exec_args *args) {
         /* Refused rather than risked: an `execve` that fails is something a
          * program can be told about, and memory corruption is not. */
         kprintf("exec: **%u thread(s) will not leave their hart; %s not started**\n", left, path);
-        kfree_image(image);
+        free_files(&files);
         return KERR_AGAIN;
     }
-    rc = uspace_exec(me, image, size, path,
+    rc = uspace_exec(me, &files, path,
                      &(struct exec_vectors){.argv = argv, .argc = argc, .envp = args->envp, .envc = envc});
     exec_stage(me, "built");
-    kfree_image(image);
+    free_files(&files);
     if (rc != KERR_OK) {
         if (syscall_tracing_sleeps()) {
             kprintf("exec: %s will not load (rc %d)\n", path, rc);

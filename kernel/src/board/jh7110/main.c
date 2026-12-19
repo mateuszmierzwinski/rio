@@ -4824,7 +4824,7 @@ static void run_program_from_memory(const uint8_t *image, uint32_t size, const c
         kprintf("init: no free process slot\n");
         return;
     }
-    rc = uspace_build_elf(proc, image, size, name);
+    rc = uspace_build_elf(proc, &(struct exec_files){.image = image, .bytes = size}, name);
     if (rc != KERR_OK) {
         kprintf("init: %s will not load (rc %d)\n", name, rc);
         uspace_release(proc);
@@ -4870,6 +4870,7 @@ static bool run_init_from_disk(const char *path) {
     struct uproc *proc = uspace_alloc();
     uint8_t *image = NULL;
     uint32_t size = 0;
+    struct exec_files files;
     int64_t status;
     int rc;
     if (proc == NULL) {
@@ -4883,16 +4884,19 @@ static bool run_init_from_disk(const char *path) {
         return false;
     }
     kprintf("init: %s is %u bytes\n", path, size);
-    rc = uspace_build_elf(proc, image, size, path);
-    /* The image is copied into the process's pages, so it is not needed
+    files = (struct exec_files){.image = image, .bytes = size};
+    rc = syscall_read_interpreter(&files);
+    rc = rc != KERR_OK ? rc : uspace_build_elf(proc, &files, path);
+    /* The files are copied into the process's pages, so they are not needed
      * once the address space is built. */
     kfree(image);
+    kfree((void *)files.interp);
     if (rc != KERR_OK) {
         /* Each refusal says which one it was. "Headers refused" for
          * everything made a collision while building the address space look
          * like a bad executable, which sent the search to the wrong file. */
         kprintf("init: %s will not load (rc %d: %s)\n", path, rc,
-                rc == KERR_NOEXEC  ? "not a static RISC-V 64 executable"
+                rc == KERR_NOEXEC  ? "not a RISC-V 64 program"
                 : rc == KERR_INVAL ? "the headers contradict the file"
                 : rc == KERR_EXIST ? "its address space collides with the kernel's mappings"
                 : rc == KERR_NOMEM ? "out of memory"

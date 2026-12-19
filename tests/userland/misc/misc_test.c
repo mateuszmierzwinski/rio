@@ -175,6 +175,24 @@ static void aborts(void)
 	abort();
 }
 
+/* A program started by a path relative to where its parent is, as make and
+ * every script that says ./configure does. */
+static void runs_itself_from_here(void)
+{
+	char path[256] = "";
+	readlink("/proc/self/exe", path, sizeof path - 1);
+	char *slash = strrchr(path, '/');
+	if (slash == NULL) {
+		_exit(98);
+	}
+	char here[258];
+	snprintf(here, sizeof here, "./%s", slash + 1);
+	*slash = '\0';
+	chdir(path[0] != '\0' ? path : "/");
+	execl(here, here, "relative", (char *)NULL);
+	_exit(errno);
+}
+
 static void check_endings(void)
 {
 	int status = ended(exits_with_threads);
@@ -193,6 +211,13 @@ static void check_endings(void)
 	}
 	check_rc("wait-nohang", waitpid(pid, NULL, WNOHANG), 0);
 	check_rc("wait-then", waitpid(pid, NULL, 0) == pid, 1);
+	status = ended(runs_itself_from_here);
+#ifdef __riscv
+	struct utsname u;
+	uname(&u);
+	if (strcmp(u.sysname, "Linux") != 0) /* qemu-user cannot exec for a test */
+#endif
+		check_rc("exec-by-a-relative-path", WIFEXITED(status) ? WEXITSTATUS(status) : -status, 43);
 	siginfo_t si = {0};
 	pid = fork();
 	if (pid == 0) {
@@ -267,8 +292,11 @@ static void check_self(void)
 	check_rc("no-such-call", syscall(500), -ENOSYS);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+	if (argc > 1) {
+		return strcmp(argv[1], "relative") == 0 ? 43 : 1;
+	}
 	check_start();
 	check_machine();
 	check_affinity();

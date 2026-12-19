@@ -166,7 +166,8 @@ int main(int argc, char **argv)
 {
 	Plugin p;
 	const bool loaded = load(plugin_path(argc, argv), p);
-	report("dlopen", loaded, loaded ? "" : (dlerror() ? dlerror() : "symbols missing"));
+	const char *why = loaded ? nullptr : dlerror();  // once: asking clears it
+	report("dlopen", loaded, loaded ? "" : (why ? why : "symbols missing"));
 	if (loaded) {
 		report("static-ctor-in-dlopen", p.ctor_ran(), "the plugin's static constructor did not run");
 		check_exception_across_dlopen(p);

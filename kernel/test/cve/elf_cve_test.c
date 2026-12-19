@@ -267,7 +267,48 @@ static void test_an_entry_point_outside_every_segment(void) {
     KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_INVAL);
 }
 
+/* The interpreter's path is copied into a kernel buffer and opened with the
+ * kernel's rights to read: its length, its place and its end are all the
+ * file's word. Two loaders and one loading itself are the caller's refusals. */
+static void test_the_interpreter_path_cannot_reach_outside(void) {
+    static const struct {
+        uint64_t at, len;
+    } bad[] = {{sizeof image - 4u, 64u}, {~0ull - 8u, 16u}, {512u, ~0ull}, {512u, 4096u}, {512u, 1u}};
+    struct elf_image img;
+    for (uint32_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        build_valid();
+        put16(image + 56, 2);
+        put32(image + EH + PH, 3); /* PT_INTERP */
+        put64(image + EH + PH + 8, bad[i].at);
+        put64(image + EH + PH + 32, bad[i].len);
+        image[512] = '/';
+        KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_INVAL);
+    }
+}
+
+/* A movable image and a place for it whose sum wraps round to something
+ * small: past a check of the sum, into the kernel's half or page zero. */
+static void test_placement_cannot_wrap(void) {
+    struct elf_image img;
+    build_valid();
+    put16(image + 16, 3); /* ET_DYN */
+    put64(image + EH + 16, USER_TOP - 8192u);
+    KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_OK);
+    KTEST_CHECK(elf_place(&img, 8192u, USER_TOP) == KERR_INVAL);
+    KTEST_CHECK(elf_place(&img, 0ull - 4096u, USER_TOP) == KERR_INVAL);
+    KTEST_CHECK(img.loads[0].vaddr == USER_TOP - 8192u); /* refused whole */
+    /* An entry outside every segment moves too (found by the fuzzer,
+     * 2026-12-19): the segments fitted and it did not. */
+    build_valid();
+    put16(image + 16, 3);
+    put64(image + 24, USER_TOP - 8u);
+    KTEST_CHECK(elf_parse(image, sizeof image, USER_TOP, &img) == KERR_OK);
+    KTEST_CHECK(elf_place(&img, 4096u, USER_TOP) == KERR_INVAL);
+}
+
 int main(void) {
+    KTEST_RUN(test_the_interpreter_path_cannot_reach_outside);
+    KTEST_RUN(test_placement_cannot_wrap);
     KTEST_RUN(test_the_valid_image_is_still_accepted);
     KTEST_RUN(test_segment_address_arithmetic_cannot_wrap);
     KTEST_RUN(test_a_segment_may_not_land_on_the_kernel);

@@ -305,6 +305,14 @@ static void check_brk(void)
 	check_that("brk-shrinks", (char *)syscall(SYS_brk, end) == end, 0);
 	syscall(SYS_brk, end + PAGE);
 	check_that("brk-again-is-zero-again", all(end + 16, PAGE - 16, 0), 0);
+	int status = -1;
+	end[20] = 'h';
+	pid_t child = fork();
+	if (child == 0) {
+		_exit(end[20] != 'h');
+	}
+	waitpid(child, &status, 0);
+	check_that("fork-with-a-heap-on-the-break", status == 0, status);
 	check_that("brk-refusal-keeps-the-break", (char *)syscall(SYS_brk, (void *)16) == end + PAGE, 0);
 	syscall(SYS_brk, end);
 }
