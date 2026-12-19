@@ -15,6 +15,7 @@ struct sync_fence {
     uint32_t refs;
     enum fence_kind kind;
     bool signalled;            /* it, or for a point its own part: once true, for ever */
+    void *owner;               /* a leaf: who signals it, until then */
     uint64_t collected;        /* a leaf: the flattening that last took it */
     uint32_t depth;            /* FENCE_POINT: points from here down */
     uint64_t seqno;            /* FENCE_POINT */
@@ -70,9 +71,18 @@ void sync_fence_put(struct sync_fence *f) {
     }
 }
 
+void sync_fence_set_owner(struct sync_fence *leaf, void *owner) {
+    leaf->owner = owner;
+}
+
+void *sync_fence_owner(const struct sync_fence *leaf) {
+    return leaf->owner;
+}
+
 void sync_fence_signal(struct sync_fence *f) {
     if (!f->signalled) {
         f->signalled = true;
+        f->owner = NULL;
         port.changed();
     }
 }
@@ -135,11 +145,10 @@ static bool add_leaves_of(struct leaves *l, struct sync_fence *f) {
     return true;
 }
 
-/* What f still waits for, as one leaf or one flat list: a reference of the
- * caller's, or NULL. */
-static struct sync_fence *flattened(struct sync_fence *f) {
-    static struct leaves l; /* 2 KiB: too much for a kernel stack; the lock is held */
-    struct sync_fence *all;
+/* What f still waits for, into one list that all calls share: 2 KiB are too
+ * much for a kernel stack, and the lock is held. NULL when they are too many. */
+static const struct leaves *pending_leaves(struct sync_fence *f) {
+    static struct leaves l;
     l.count = 0;
     l.pass++;
     for (struct sync_fence *at = f; at != NULL; at = at->before) {
@@ -147,12 +156,31 @@ static struct sync_fence *flattened(struct sync_fence *f) {
             return NULL;
         }
     }
-    if (l.count < 2u) {
-        return l.count == 0 ? sync_fence_create(true) : sync_fence_get(l.of[0]);
+    return &l;
+}
+
+int sync_fence_leaves(struct sync_fence *f, struct sync_fence **of) {
+    const struct leaves *l = pending_leaves(f);
+    for (uint32_t i = 0; l != NULL && i < l->count; i++) {
+        of[i] = sync_fence_get(l->of[i]);
     }
-    all = new_fence(FENCE_ALL, l.count);
-    for (uint32_t i = 0; all != NULL && i < l.count; i++) {
-        all->of[i] = sync_fence_get(l.of[i]);
+    return l == NULL ? KERR_NOSPC : (int)l->count;
+}
+
+/* The same as one leaf or one flat list: a reference of the caller's, or
+ * NULL. */
+static struct sync_fence *flattened(struct sync_fence *f) {
+    const struct leaves *l = pending_leaves(f);
+    struct sync_fence *all;
+    if (l == NULL) {
+        return NULL;
+    }
+    if (l->count < 2u) {
+        return l->count == 0 ? sync_fence_create(true) : sync_fence_get(l->of[0]);
+    }
+    all = new_fence(FENCE_ALL, l->count);
+    for (uint32_t i = 0; all != NULL && i < l->count; i++) {
+        all->of[i] = sync_fence_get(l->of[i]);
     }
     return all;
 }

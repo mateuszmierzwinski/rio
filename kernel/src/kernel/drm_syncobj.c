@@ -6,6 +6,7 @@
 #include "arch/riscv/timer.h"
 #include "core/errno.h"
 #include "kernel/mem.h"
+#include "kernel/pvr_sched.h"
 #include "kernel/sched.h"
 #include "kernel/uspace.h"
 
@@ -19,6 +20,7 @@ static const char changes;
 
 static void wake_the_waiters(void) {
     (void)sched_wake_on(&changes, UINT32_MAX);
+    pvr_sched_look_again();
 }
 
 static struct syncobj *find(const struct drm_client *c, uint32_t handle) {

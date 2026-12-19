@@ -7,7 +7,10 @@ cc_library(
     name = "powervr",
     srcs = [
         "compat/layout_check.c",
+        "compat/pvr_device.c",
         "imagination/pvr_device_info.c",
+        "imagination/pvr_stream.c",
+        "imagination/pvr_stream_defs.c",
     ],
     hdrs = glob([
         "compat/**/*.h",

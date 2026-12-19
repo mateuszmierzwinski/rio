@@ -113,6 +113,7 @@ static int run(void) {
     pvr_irq_clear();
     gpu.stalls = 0;
     gpu.seen_executed = 0;
+    gpu.used_ns = timer_ns();
     pvr_cmd_open(&gpu.cmd, &gpu.fw, &around.cmd);
     around.irq(true);
     return KERR_OK;
@@ -156,6 +157,7 @@ static int reset(void) {
     if (!gpu.asleep) {
         halt();
     }
+    around.lost();
     gpu.resets++;
     rc = pvr_fw_make_again(&gpu.fw);
     rc = rc != KERR_OK ? rc : power_up_and_run();
@@ -202,6 +204,7 @@ static int alone(int (*fn)(void)) {
     rc = fn();
     around.cmd.hold(-1);
     gpu.busy = false;
+    around.settled();
     return rc;
 }
 
@@ -253,10 +256,47 @@ int pvr_gpu_reset(const char *why) {
 }
 
 #define LOOK_AGAIN_NS 1000000ull
+#define CLEANUPS_MAX 100u
 
 static void wait_while_busy(void) {
     while (gpu.busy) {
         around.sleep_until(timer_ns() + LOOK_AGAIN_NS);
+    }
+}
+
+bool pvr_gpu_has_room(void) {
+    return !gpu.busy && pvr_cmd_has_room(&gpu.cmd);
+}
+
+void pvr_gpu_give(const struct rogue_fwif_kccb_cmd *cmd) {
+    uint32_t slot;
+    gpu.used_ns = timer_ns();
+    pvr_cmd_give(&gpu.cmd, cmd, &slot);
+}
+
+int pvr_gpu_run(const struct rogue_fwif_kccb_cmd *cmd, uint32_t *answer) {
+    int rc = KERR_BUSY;
+    while (rc == KERR_BUSY) {
+        wait_while_busy();
+        rc = pvr_gpu_wake();
+    }
+    gpu.used_ns = timer_ns();
+    return rc != KERR_OK ? rc : pvr_cmd_run(&gpu.cmd, cmd, answer);
+}
+
+/* It may say that it is not done with the object yet. Nothing uses it any
+ * more, so that passes. */
+void pvr_gpu_clean_up(uint32_t type, uint32_t address) {
+    struct rogue_fwif_kccb_cmd cmd = {.cmd_type = ROGUE_FWIF_KCCB_CMD_CLEANUP};
+    uint32_t answer = ROGUE_FWIF_KCCB_RTN_SLOT_CLEANUP_BUSY;
+    int rc = KERR_OK;
+    cmd.cmd_data.cleanup_data.cleanup_type = (enum rogue_fwif_cleanup_type)type;
+    cmd.cmd_data.cleanup_data.cleanup_data.context_fw_addr = address; /* all of them are in this place */
+    for (uint32_t i = 0; i < CLEANUPS_MAX && rc == KERR_OK && (answer & ROGUE_FWIF_KCCB_RTN_SLOT_CLEANUP_BUSY) != 0; i++) {
+        rc = pvr_gpu_run(&cmd, &answer);
+    }
+    if (rc != KERR_OK || (answer & ROGUE_FWIF_KCCB_RTN_SLOT_CLEANUP_BUSY) != 0) {
+        kprintf("pvr: the firmware keeps an object of type %u at %08x (rc %d, %x)\n", type, address, rc, answer);
     }
 }
 

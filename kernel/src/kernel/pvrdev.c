@@ -18,6 +18,9 @@
 #include "kernel/kdl.h"
 #include "kernel/mem.h"
 #include "kernel/pvr_bo.h"
+#include "kernel/pvr_ctx.h"
+#include "kernel/pvr_freelist.h"
+#include "kernel/pvr_sched.h"
 #include "kernel/pvr_vmctx.h"
 #include "kernel/sched.h"
 #include "kernel/uspace.h"
@@ -28,6 +31,8 @@
 #define FIRMWARE_DIRECTORY "/lib/firmware/" /* where Linux looks */
 #define LOOK_EVERY_NS 500000000ull          /* as Linux's watchdog */
 #define STATE_ROOM 256u
+#define JOB_LIMIT_NS 60000000000ull /* Linux's */
+#define IDLE_NS 2000000000ull
 
 static struct fdt tree;
 static bool installed;
@@ -60,6 +65,7 @@ static bool is_ours(void *self) {
 static void serve(void *self) {
     (void)self;
     pvr_gpu_irq();
+    pvr_sched_run();
 }
 
 /* The line is up before the driver listens, and would interrupt for ever: so
@@ -84,14 +90,30 @@ static void let_interrupts(bool on) {
 static struct pvr_ports ports = {.firmware = read_firmware,
                                  .drop = drop_firmware,
                                  .sleep_until = sleep_until,
-                                 .cmd = {.wait = sched_wait_on, .wake = wake_all, .hold = sched_hold},
-                                 .irq = let_interrupts};
+                                 .cmd = {.wait = sched_wait_on, .wake = wake_all, .hold = sched_hold, .asked = pvr_freelist_asked},
+                                 .irq = let_interrupts,
+                                 .lost = pvr_sched_lost,
+                                 .settled = pvr_sched_look_again};
+
+/* Jobs do not end: longer than the firmware itself lets one run. And without
+ * any, the GPU sleeps after a while. */
+static void look_at_the_jobs(void) {
+    const struct pvr_gpu *g = pvr_gpu();
+    uint64_t oldest;
+    uint32_t running = pvr_sched_running(&oldest);
+    if (oldest > JOB_LIMIT_NS) {
+        (void)pvr_gpu_reset("a job does not end");
+    } else if (running == 0 && g->up && !g->asleep && !g->busy && timer_ns() - g->used_ns > IDLE_NS) {
+        (void)pvr_gpu_sleep();
+    }
+}
 
 static void watch(void *arg) {
     (void)arg;
     for (;;) {
         (void)sched_sleep_until(timer_ns() + LOOK_EVERY_NS);
         pvr_gpu_look_after();
+        look_at_the_jobs();
     }
 }
 
@@ -117,8 +139,9 @@ static int word_off(const char *rest) {
 }
 
 static int word_sleep(const char *rest) {
+    uint64_t oldest;
     (void)rest;
-    return pvr_gpu_sleep();
+    return pvr_sched_running(&oldest) != 0 ? KERR_BUSY : pvr_gpu_sleep();
 }
 
 static int word_wake(const char *rest) {
@@ -138,7 +161,7 @@ static int word_reset(const char *rest) {
 
 static int word_ping(const char *rest) {
     uint64_t from = timer_ns();
-    int rc = pvr_cmd_forget_tables(&pvr_gpu()->cmd);
+    int rc = pvr_gpu()->up ? pvr_cmd_forget_tables(&pvr_gpu()->cmd) : KERR_IO;
     (void)rest;
     if (rc == KERR_OK) {
         kprintf("pvr: the firmware answers after %llu us\n", (unsigned long long)((timer_ns() - from) / 1000u));
@@ -398,6 +421,8 @@ int pvrdev_install(const struct fdt *fdt, bool debug) {
     pvr_kdl_install();
     pvr_vmctx_install_commands();
     pvr_bo_install_commands();
+    pvr_ctx_install_commands();
+    pvr_sched_start();
     rc = rc != KERR_OK ? rc : make_node("/dev/rio-gpu", &gpu_ops, 2);
     rc = rc != KERR_OK ? rc : make_node("/dev/rio-gpu-log", &log_ops, 3);
     return rc != KERR_OK ? rc : make_node("/dev/rio-gpu-memory", &memory_ops, 4);

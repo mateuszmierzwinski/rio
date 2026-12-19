@@ -10,7 +10,11 @@
 #include "kernel/mem.h"
 #include "kernel/procfs.h"
 #include "kernel/pvr_bo.h"
+#include "kernel/pvr_ctx.h"
+#include "kernel/pvr_freelist.h"
 #include "kernel/pvr_query.h"
+#include "kernel/pvr_submit.h"
+#include "kernel/pvr_target.h"
 #include "kernel/pvr_vmctx.h"
 #include "kernel/pvrdev.h"
 #include "kernel/uspace.h"
@@ -116,6 +120,10 @@ static const struct drm_request *find_request(uint32_t nr) {
     r = pvr_query_request(nr);
     r = r != NULL ? r : pvr_bo_request(nr);
     r = r != NULL ? r : pvr_vmctx_request(nr);
+    r = r != NULL ? r : pvr_ctx_request(nr);
+    r = r != NULL ? r : pvr_freelist_request(nr);
+    r = r != NULL ? r : pvr_target_request(nr);
+    r = r != NULL ? r : pvr_submit_request(nr);
     return r != NULL ? r : drm_syncobj_request(nr);
 }
 
@@ -137,6 +145,9 @@ static int32_t drm_open(struct file *f) {
     (void)handles_init(&c->syncobjs, c->syncobj_slots, c->syncobj_generations, DRM_SYNCOBJ_SLOT_BITS);
     (void)handles_init(&c->buffers, c->buffer_slots, c->buffer_generations, DRM_BUFFER_SLOT_BITS);
     (void)handles_init(&c->vms, c->vm_slots, c->vm_generations, DRM_VM_SLOT_BITS);
+    (void)handles_init(&c->contexts, c->context_slots, c->context_generations, DRM_CONTEXT_SLOT_BITS);
+    (void)handles_init(&c->freelists, c->freelist_slots, c->freelist_generations, DRM_FREELIST_SLOT_BITS);
+    (void)handles_init(&c->targets, c->target_slots, c->target_generations, DRM_TARGET_SLOT_BITS);
     c->next = first_client;
     first_client = c;
     f->priv = c;
@@ -160,6 +171,9 @@ static void forget_client(const struct drm_client *c) {
 
 static void drm_release(struct file *f) {
     drm_syncobj_drop_all(f->priv);
+    pvr_ctx_drop_all(f->priv);
+    pvr_target_drop_all(f->priv);
+    pvr_freelist_drop_all(f->priv);
     pvr_vmctx_drop_all(f->priv);
     pvr_bo_drop_all(f->priv);
     forget_client(f->priv);

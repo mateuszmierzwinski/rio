@@ -162,6 +162,7 @@ cc_library(
     name = "pvr_pure",
     srcs = [
         "src/drivers/pvr/pvr_ccb.c",
+        "src/drivers/pvr/pvr_cccb.c",
         "src/drivers/pvr/pvr_dump.c",
         "src/drivers/pvr/pvr_fwheap.c",
         "src/drivers/pvr/pvr_fwimage.c",
@@ -169,10 +170,12 @@ cc_library(
         "src/drivers/pvr/pvr_heaps.c",
         "src/drivers/pvr/pvr_limits.c",
         "src/drivers/pvr/pvr_mmu.c",
+        "src/drivers/pvr/pvr_rt_math.c",
         "src/drivers/pvr/pvr_vm.c",
     ],
     hdrs = [
         "src/drivers/pvr/pvr_ccb.h",
+        "src/drivers/pvr/pvr_cccb.h",
         "src/drivers/pvr/pvr_dump.h",
         "src/drivers/pvr/pvr_fwheap.h",
         "src/drivers/pvr/pvr_fwimage.h",
@@ -180,6 +183,7 @@ cc_library(
         "src/drivers/pvr/pvr_heaps.h",
         "src/drivers/pvr/pvr_limits.h",
         "src/drivers/pvr/pvr_mmu.h",
+        "src/drivers/pvr/pvr_rt_math.h",
         "src/drivers/pvr/pvr_vm.h",
     ],
     strip_include_prefix = "src",
@@ -235,6 +239,26 @@ cc_test(
     name = "pvr_vm_test",
     size = "small",
     srcs = ["test/pvr_vm_test.c"],
+    deps = [
+        ":ktest",
+        ":pvr_pure",
+    ],
+)
+
+cc_test(
+    name = "pvr_cccb_test",
+    size = "small",
+    srcs = ["test/pvr_cccb_test.c"],
+    deps = [
+        ":ktest",
+        ":pvr_pure",
+    ],
+)
+
+cc_test(
+    name = "pvr_rt_math_test",
+    size = "small",
+    srcs = ["test/pvr_rt_math_test.c"],
     deps = [
         ":ktest",
         ":pvr_pure",
@@ -2020,8 +2044,14 @@ cc_library(
         "src/kernel/drm_trace.c",
         "src/kernel/drmdev.c",
         "src/kernel/pvr_bo.c",
+        "src/kernel/pvr_ctx.c",
+        "src/kernel/pvr_freelist.c",
         "src/kernel/pvr_query.c",
+        "src/kernel/pvr_sched.c",
+        "src/kernel/pvr_submit.c",
+        "src/kernel/pvr_uobj.c",
         "src/kernel/pvr_tables.c",
+        "src/kernel/pvr_target.c",
         "src/kernel/pvr_vmctx.c",
         "src/kernel/pvrdev.c",
         "src/kernel/fbdev.c",
@@ -2070,8 +2100,14 @@ cc_library(
         "src/kernel/drm_trace.h",
         "src/kernel/drmdev.h",
         "src/kernel/pvr_bo.h",
+        "src/kernel/pvr_ctx.h",
+        "src/kernel/pvr_freelist.h",
         "src/kernel/pvr_query.h",
+        "src/kernel/pvr_sched.h",
+        "src/kernel/pvr_submit.h",
+        "src/kernel/pvr_uobj.h",
         "src/kernel/pvr_tables.h",
+        "src/kernel/pvr_target.h",
         "src/kernel/pvr_vmctx.h",
         "src/kernel/pvrdev.h",
         "src/kernel/fbdev.h",

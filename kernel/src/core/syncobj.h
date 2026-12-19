@@ -37,6 +37,16 @@ void sync_init(const struct sync_ports *ports);
 
 /* A new leaf, the caller's one reference; NULL without memory. */
 struct sync_fence *sync_fence_create(bool signalled);
+
+/* Who will signal a leaf: said by that one, and forgotten once it has. So a
+ * fence that has an owner has one that is still there. */
+void sync_fence_set_owner(struct sync_fence *leaf, void *owner);
+void *sync_fence_owner(const struct sync_fence *leaf);
+
+/* The leaves that f still waits for, a reference of the caller's to each, in
+ * `of`, which has room for SYNC_LEAVES_MAX. Returns how many, or KERR_NOSPC for
+ * more than that, and then none. */
+int sync_fence_leaves(struct sync_fence *f, struct sync_fence **of);
 struct sync_fence *sync_fence_get(struct sync_fence *f);
 void sync_fence_put(struct sync_fence *f); /* NULL is nothing */
 void sync_fence_signal(struct sync_fence *f);

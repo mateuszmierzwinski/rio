@@ -1,0 +1,23 @@
+# 2026-12-19, plan C8.1 to C8.5: jobs on the GPU under minikern, kernel 0b83ef215ed89687, board VisionFive 2, firmware 1.1 build 6976702,
+# the Mesa 26.3.2 of B5 (tools/toolchain/package_userland.sh). The test ladder of plan A7; all seven checksums are those of the Linux oracle
+# (refs/linux-oracle/ladder/2026-12-18-ladder-rascaldust.json).
+== tools/linux/ioctl_diff.py refs/linux-oracle/strace/<test>.txt.xz <the same test here>
+t1_instance: the same 2189 requests, the same answers
+t2_buffer: the same 204 requests, the same answers
+t3_transfer: --- refs/linux-oracle/strace/t3_transfer.txt.xz
+t4_compute: the same 216 requests, the same answers
+t5_triangle: the same 530 requests, the same answers
+t3's one difference: first_signaled of a wait for all, which is 0 when the job was done before the wait looked and unknown when it was not.
+-SYNCOBJ_WAIT 0xc02864c3 {P T 1 3 0 0 0 0} => {P T 1 3 0 0 0 0} = 0
++SYNCOBJ_WAIT 0xc02864c3 {P T 1 3 0 0 0 0} => {P T 1 3 ffffffff 0 0 0} = 0
+== T1 to T7, the first run
+{"test":"T1","pass":true,"checksum":"0000000036054182","ms":3263.520}
+{"test":"T2","pass":true,"checksum":"83bdc73b0ede5e32","ms":235.729}
+{"test":"T3","pass":true,"checksum":"8ce019fcad97fb25","ms":70.266}
+{"test":"T4","pass":true,"checksum":"5f9454df3b19197f","ms":769.834}
+{"test":"T5","pass":true,"checksum":"8071cffc0b3face9","ms":461.686}
+{"test":"T6","pass":true,"checksum":"f54dcb2a82de0321","ms":469.610}
+{"test":"T7","pass":true,"checksum":"32ff0065ebf2dbd6","ms":410.266}
+== T2 to T7 ten times each: 60 of 60
+== T3, T4, T5 and T7 at once: all pass
+== 60 programs (T4, T5, T6) killed after 0.8 to 1.9 s: T3 to T6 pass after it, no reset, missed=0; GPU off after it: Areas 0 kB, MemFree as before

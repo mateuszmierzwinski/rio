@@ -73,8 +73,11 @@ static bool core_ok(const struct pvr_fwimage *img, struct pvr_device *core, cons
     words += h->brn_mask_size;
     pvr_device_info_set_enhancements(core, words, (u32)h->ern_mask_size);
     words += h->ern_mask_size;
-    return pvr_device_info_set_features(core, words, (u32)h->feature_mask_size,
-                                        (u32)h->feature_param_size) == 0;
+    if (pvr_device_info_set_features(core, words, (u32)h->feature_mask_size, (u32)h->feature_param_size) != 0) {
+        return false;
+    }
+    pvr_stream_create_musthave_masks(core);
+    return true;
 }
 
 int pvr_fwimage_open(struct pvr_fwimage *img, const void *data, uint32_t size, uint64_t bvnc,

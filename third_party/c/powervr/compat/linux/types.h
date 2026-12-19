@@ -21,6 +21,9 @@ typedef uint64_t __u64;
 
 #define __aligned(n) __attribute__((aligned(n)))
 #define __packed __attribute__((packed))
+#ifndef __always_inline
+#define __always_inline inline __attribute__((always_inline))
+#endif
 #define aligned_u64 u64 __aligned(8)
 
 #endif

@@ -8,10 +8,10 @@
 #include "drivers/pvr/pvr_gpu.h"
 #include "drivers/pvr/pvr_heaps.h"
 #include "drivers/pvr/pvr_limits.h"
+#include "kernel/pvr_uobj.h"
 #include "kernel/uspace.h"
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
-#define USER_STRUCT_MAX (1u << 20)
 
 struct pvr_dev_query {
     uint32_t type, size;
@@ -39,68 +39,15 @@ struct number_list {
     uint32_t pad;
 };
 
-struct object_list {
-    uint32_t stride, count;
-    uint64_t array;
-};
-
 struct static_data_area {
     uint16_t usage, heap;
     uint32_t size;
     uint64_t offset;
 };
 
-/* ── structures of a size that the program says ─────────────────────────── */
-
-/* What a longer one of the program's has beyond ours must be zero: it asks for
- * something that is not known here. */
-static int rest_is_zero(uint64_t from, uint32_t bytes) {
-    uint8_t some[256];
-    for (uint32_t done = 0, n; done < bytes; done += n) {
-        n = bytes - done < sizeof some ? bytes - done : (uint32_t)sizeof some;
-        if (uspace_copy_in(some, from + done, n) != KERR_OK) {
-            return KERR_FAULT;
-        }
-        for (uint32_t i = 0; i < n; i++) {
-            if (some[i] != 0) {
-                return KERR_2BIG;
-            }
-        }
-    }
-    return KERR_OK;
-}
-
-/* Every member of a structure that is read is mandatory. */
-static int get_object(void *out, uint32_t ours, uint64_t from, uint32_t theirs) {
-    int rc = theirs < ours ? KERR_INVAL : theirs > USER_STRUCT_MAX ? KERR_2BIG : KERR_OK;
-    rc = rc != KERR_OK ? rc : rest_is_zero(from + ours, theirs - ours);
-    return rc != KERR_OK ? rc : uspace_copy_in(out, from, ours) == KERR_OK ? KERR_OK : KERR_FAULT;
-}
-
-/* Of one that is written, the first `least` bytes are. */
-static int put_object(uint64_t to, uint32_t theirs, const void *in, uint32_t ours, uint32_t least) {
-    static const uint8_t zeroes[256];
-    if (theirs < least) {
-        return KERR_INVAL;
-    }
-    if (uspace_copy_out(to, in, theirs < ours ? theirs : ours) != KERR_OK) {
-        return KERR_FAULT;
-    }
-    if (theirs > USER_STRUCT_MAX) {
-        return KERR_2BIG;
-    }
-    for (uint32_t done = ours, n; done < theirs; done += n) {
-        n = theirs - done < sizeof zeroes ? theirs - done : (uint32_t)sizeof zeroes;
-        if (uspace_copy_out(to + done, zeroes, n) != KERR_OK) {
-            return KERR_FAULT;
-        }
-    }
-    return KERR_OK;
-}
-
 /* The answer's own structure, and how much of it was given. */
 static int answer_at_least(struct pvr_dev_query *q, const void *in, uint32_t ours, uint32_t least) {
-    int rc = put_object(q->pointer, q->size, in, ours, least);
+    int rc = pvr_uobj_put(q->pointer, q->size, in, ours, least);
     if (rc == KERR_OK && q->size > ours) {
         q->size = ours;
     }
@@ -140,7 +87,7 @@ static int number_list(struct pvr_dev_query *q, const struct number *all, uint32
     struct number_list list;
     uint32_t have[8];
     uint16_t count = 0, must = 0;
-    int rc = get_object(&list, sizeof list, q->pointer, q->size);
+    int rc = pvr_uobj_get(&list, sizeof list, sizeof list, q->pointer, q->size);
     if (rc != KERR_OK) {
         return rc;
     }
@@ -184,8 +131,8 @@ static int enhancements(const struct pvr_gpu *g, struct pvr_dev_query *q) {
 
 /* A list of `n` objects of `bytes` each. */
 static int object_list(struct pvr_dev_query *q, const void *all, uint32_t n, uint32_t bytes, bool empty_is_fine) {
-    struct object_list list;
-    int rc = get_object(&list, sizeof list, q->pointer, q->size);
+    struct pvr_uobj_list list;
+    int rc = pvr_uobj_get(&list, sizeof list, sizeof list, q->pointer, q->size);
     if (rc != KERR_OK) {
         return rc;
     }
@@ -199,7 +146,7 @@ static int object_list(struct pvr_dev_query *q, const void *all, uint32_t n, uin
         return KERR_INVAL;
     }
     for (uint32_t i = 0; i < list.count; i++) {
-        rc = put_object(list.array + (uint64_t)i * list.stride, list.stride, (const uint8_t *)all + i * bytes, bytes,
+        rc = pvr_uobj_put(list.array + (uint64_t)i * list.stride, list.stride, (const uint8_t *)all + i * bytes, bytes,
                         bytes);
         if (rc != KERR_OK) {
             return rc;
@@ -236,8 +183,8 @@ static const struct {
     [RUNTIME_INFO] = {runtime_info, sizeof(struct runtime_info)},
     [QUIRKS] = {quirks, sizeof(struct number_list)},
     [ENHANCEMENTS] = {enhancements, sizeof(struct number_list)},
-    [HEAP_INFO] = {heap_info, sizeof(struct object_list)},
-    [STATIC_DATA_AREAS] = {static_data_areas, sizeof(struct object_list)},
+    [HEAP_INFO] = {heap_info, sizeof(struct pvr_uobj_list)},
+    [STATIC_DATA_AREAS] = {static_data_areas, sizeof(struct pvr_uobj_list)},
 };
 
 static int32_t dev_query(struct drm_client *c, void *data) {

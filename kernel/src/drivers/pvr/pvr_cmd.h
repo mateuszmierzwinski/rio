@@ -19,6 +19,8 @@ struct pvr_cmd_ports {
     /* +1 and -1 around what must be finished: a thread that is killed while it
      * sleeps in between goes on until then (sched_hold). */
     void (*hold)(int32_t delta);
+    /* The firmware wants something of the kernel that may take time: pages. */
+    void (*asked)(const struct rogue_fwif_fwccb_cmd *cmd);
 };
 
 struct pvr_cmd {
@@ -39,6 +41,10 @@ void pvr_cmd_close(struct pvr_cmd *c);
 /* Sends one and does not wait for its answer; waits for a free slot, up to the
  * limit (KERR_BUSY). KERR_IO when nobody listens. */
 int pvr_cmd_send(struct pvr_cmd *c, const struct rogue_fwif_kccb_cmd *cmd, uint32_t *slot);
+
+/* Sends one if there is room, without waiting for anything. */
+bool pvr_cmd_has_room(const struct pvr_cmd *c);
+void pvr_cmd_give(struct pvr_cmd *c, const struct rogue_fwif_kccb_cmd *cmd, uint32_t *slot);
 
 /* Sends one and waits until the firmware has done it: its answer's bits
  * (ROGUE_FWIF_KCCB_RTN_SLOT_*) in `*answer`, which may be NULL.

@@ -219,9 +219,35 @@ static void waiting_for_a_submission_only(void) {
     KTEST_CHECK(live == 0);
 }
 
+/* What a fence still waits for, each once, and who signals it. */
+static void leaves_and_their_owners(void) {
+    static struct sync_fence *of[SYNC_LEAVES_MAX];
+    struct syncobj *s = syncobj_create();
+    struct sync_fence *a = submit(s, 1), *b = submit(s, 2), *f = NULL;
+    int owner;
+    sync_fence_set_owner(a, &owner);
+    KTEST_CHECK(syncobj_add_point(s, a, 3) == KERR_OK && syncobj_find(s, 0, &f) == KERR_OK);
+    KTEST_CHECK(sync_fence_leaves(f, of) == 2); /* a is in it twice */
+    for (int i = 0; i < 2; i++) {
+        KTEST_CHECK((sync_fence_owner(of[i]) == &owner) == (of[i] == a));
+        sync_fence_put(of[i]);
+    }
+    sync_fence_signal(a);
+    KTEST_CHECK(sync_fence_owner(a) == NULL && sync_fence_leaves(f, of) == 1 && of[0] == b);
+    sync_fence_put(of[0]);
+    sync_fence_signal(b);
+    KTEST_CHECK(sync_fence_leaves(f, of) == 0 && sync_fence_leaves(NULL, of) == 0);
+    sync_fence_put(f);
+    sync_fence_put(a);
+    sync_fence_put(b);
+    syncobj_put(s);
+    KTEST_CHECK(live == 0);
+}
+
 int main(void) {
     sync_init(&ports);
     KTEST_RUN(a_binary_object);
+    KTEST_RUN(leaves_and_their_owners);
     KTEST_RUN(a_timeline_is_reached_in_order);
     KTEST_RUN(a_timeline_moved_into_itself);
     KTEST_RUN(many_fences_in_one_point);

@@ -11,6 +11,10 @@
 
 #define GENERAL_PURPOSE 0u /* the firmware's own worker, which reads the ring */
 
+static volatile uint32_t *answers(const struct pvr_cmd *c) {
+    return pvr_fw_cpu(c->fw, PVR_FW_KCCB_ANSWERS);
+}
+
 void pvr_cmd_open(struct pvr_cmd *c, struct pvr_fw *fw, const struct pvr_cmd_ports *ports) {
     c->fw = fw;
     c->ports = ports;
@@ -26,14 +30,22 @@ void pvr_cmd_close(struct pvr_cmd *c) {
     }
 }
 
-static volatile uint32_t *answers(const struct pvr_cmd *c) {
-    return pvr_fw_cpu(c->fw, PVR_FW_KCCB_ANSWERS);
-}
-
 /* Until something happens; false once the deadline has passed. */
 static bool wait_more(struct pvr_cmd *c, uint64_t deadline) {
     (void)c->ports->wait(c, deadline);
     return timer_ns() < deadline;
+}
+
+bool pvr_cmd_has_room(const struct pvr_cmd *c) {
+    return c->open && !pvr_ccb_full(&c->fw->to);
+}
+
+void pvr_cmd_give(struct pvr_cmd *c, const struct rogue_fwif_kccb_cmd *cmd, uint32_t *slot) {
+    *slot = pvr_ccb_next(&c->fw->to);
+    answers(c)[*slot] = ROGUE_FWIF_KCCB_RTN_SLOT_NO_RESPONSE;
+    (void)pvr_ccb_put(&c->fw->to, cmd); /* there is room */
+    pvr_write32(ROGUE_CR_MTS_SCHEDULE, GENERAL_PURPOSE);
+    c->sent++;
 }
 
 int pvr_cmd_send(struct pvr_cmd *c, const struct rogue_fwif_kccb_cmd *cmd, uint32_t *slot) {
@@ -48,11 +60,7 @@ int pvr_cmd_send(struct pvr_cmd *c, const struct rogue_fwif_kccb_cmd *cmd, uint3
     if (!c->open) {
         return KERR_IO;
     }
-    *slot = pvr_ccb_next(&c->fw->to);
-    answers(c)[*slot] = ROGUE_FWIF_KCCB_RTN_SLOT_NO_RESPONSE;
-    (void)pvr_ccb_put(&c->fw->to, cmd); /* there is room */
-    pvr_write32(ROGUE_CR_MTS_SCHEDULE, GENERAL_PURPOSE);
-    c->sent++;
+    pvr_cmd_give(c, cmd, slot);
     return KERR_OK;
 }
 
@@ -95,12 +103,29 @@ int pvr_cmd_run(struct pvr_cmd *c, const struct rogue_fwif_kccb_cmd *cmd, uint32
     return rc;
 }
 
+/* The firmware found the hardware hung, and went on without that job. */
+static void say_reset(const struct rogue_fwif_fwccb_cmd_context_reset_data *d) {
+    kprintf("pvr: context %u%s was reset, reason %u, data master %u, job %u\n", d->server_common_context_id,
+            (d->flags & ROGUE_FWIF_FWCCB_CMD_CONTEXT_RESET_FLAG_ALL_CTXS) != 0 ? " and all others" : "",
+            d->reset_reason, d->dm, d->reset_job_ref);
+    if ((d->flags & ROGUE_FWIF_FWCCB_CMD_CONTEXT_RESET_FLAG_PF) != 0) {
+        kprintf("pvr: it used GPU address 0x%llx, where nothing is mapped\n", (unsigned long long)d->fault_address);
+    }
+}
+
 static void take_command(struct pvr_cmd *c, const struct rogue_fwif_fwccb_cmd *cmd) {
     c->from_firmware++;
     switch (cmd->cmd_type) {
     case ROGUE_FWIF_FWCCB_CMD_REQUEST_GPU_RESTART:
         kprintf("pvr: the firmware asks for a restart\n");
         c->restart_wanted = true;
+        break;
+    case ROGUE_FWIF_FWCCB_CMD_FREELIST_GROW:
+    case ROGUE_FWIF_FWCCB_CMD_FREELISTS_RECONSTRUCTION:
+        c->ports->asked(cmd);
+        break;
+    case ROGUE_FWIF_FWCCB_CMD_CONTEXT_RESET_NOTIFICATION:
+        say_reset(&cmd->cmd_data.cmd_context_reset_notification);
         break;
     case ROGUE_FWIF_FWCCB_CMD_UPDATE_STATS:
         break; /* nobody reads them */

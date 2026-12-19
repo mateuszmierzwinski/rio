@@ -10,7 +10,7 @@
 - **`imagination/`**: unchanged copies. They say what the hardware and its firmware expect, down to the byte, so
   `diff` against a newer Linux shows what moved. Nothing here is edited; a change is a new import.
 - **`compat/`**: RIO's own. The few Linux types and macros that those files use, and the part of `struct pvr_device`
-  that `pvr_device_info.c` fills in. No Linux code.
+  that `pvr_device_info.c` and `pvr_stream.c` use. No Linux code.
 
 Checked: every file in `imagination/` has the line `SPDX-License-Identifier: GPL-2.0-only OR MIT`
 (`//third_party/c/powervr:license_test`).
