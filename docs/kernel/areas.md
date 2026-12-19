@@ -6,8 +6,7 @@ attribute. It is modelled on BeOS/Haiku areas (`docs/gpu/GPU_BRINGUP_TASKS.md`, 
 GPU driver's DMA allocator (C0), GPU page tables (C3), firmware sections (C4) and buffer objects (C7).
 
 - **§1 (this file, K2.2):** the hardware facts the cache attribute has to be built on.
-- **§2 (K2.1):** the design note: API, lock modes, cache attributes, ownership. Proposed; **Matt approves it
-  before any code (K2.3).**
+- **§2 (K2.1):** the design note: API, lock modes, cache attributes, ownership. Approved 2026-12-19.
 
 ## 1. DMA coherency and uncached memory on the JH7110 (plan K2.2)
 
@@ -70,10 +69,28 @@ minikern already has the Flush64 path: `kernel/CLAUDE.md` §3 measured a full 10
    - an uncached read after a device write needs no maintenance.
    The design note (K2.1) is written against these facts and revised if the board disagrees.
 
+### 1.4 Measured on the board (2026-12-19, K2.3)
+
+`/proc/uncached_alias` (`kernel/aliastest.h`) and `tests/userland/alias`; the record is `refs/minikern/2026-12-19-uncached-alias.txt`.
+1024 lines a time, 200 times, from every CPU in turn. No device was free to take part: the CPU plays it, through the alias.
+
+| Question of §1.3 | Answer |
+|---|---|
+| Is a write through the alias in memory without a flush? | **Yes**, 1024 of 1024 lines every time |
+| Is a cached write invisible until its flush? | **Yes, it needs the flush**: all lines are there after it. Before it none is, but for the odd line a cache writes back by itself (4 rounds in 200) |
+| Does an uncached read after a device write need anything first? | **No**: fresh every time, even while the cache holds the old bytes |
+| Does a flush reach data that is dirty in **another hart's** cache? | **Yes**, 200 of 200: a driver may sync from any hart |
+| What do atomics do there? | `amoadd` and `sc` take a store access fault (cause 7), `lr` a load one (5): a clean fault, never a wrong value |
+| Is the danger of §2.4 real? | **Yes**: a dirty cached line, flushed, replaces what the device wrote |
+
+For 64 KiB: cached write 70 us and read 26 us, flush 80 us, write through the alias 83 us, read through it 160 us. **An uncached
+area is about six times slower to read than a cached one that is in the cache**, and as fast to write as a cached one and its
+flush: right for what the CPU writes and the device reads, wrong for reading results back.
+
 ## 2. Design note (plan K2.1)
 
-**Status: proposed on 2026-12-19, waiting for Matt's approval.** Nothing below is built. The four decisions that
-need a yes or no are in §2.9.
+**Status: approved by Matt on 2026-12-19**, with the corrections in §2.9. The board measurements
+that the third decision waited for agree with it (§1.4).
 
 ### 2.1 What an area is
 
@@ -120,24 +137,31 @@ void area_sync_for_cpu(struct area *a, uint64_t offset, uint64_t bytes);
 **`NO_LOCK` is not swapped in this version.** Swap works on private pages of one process; a page of an area can be
 mapped by several. No planned user needs it, and the mode keeps its meaning ("may be paged") when swap learns to.
 
-**`CONTIGUOUS` takes from a pool reserved at boot**, 32 MiB (`minikern.contig=<MiB>`), and from ordinary memory when the
-pool is full. A run found by searching depends on what ran before; a reserved one is there after any amount of
-fragmentation, which is what K2.4 asks. The pool is 0.4 % of the board's memory. It lends nothing out meanwhile.
+**`CONTIGUOUS` takes from a pool reserved at boot**, 64 MiB (`minikern.contig=<MiB>`, default 64), and from ordinary memory
+when the pool is full. A run found by searching depends on what ran before; a reserved one is there after any amount of
+fragmentation, which is what K2.4 asks. The pool is 0.8 % of the board's memory. It lends nothing out meanwhile. Its
+likely main user later is the display: three buffers of 1080p at 32 bits a pixel are 25 MB (Matt, 2026-12-19).
 
 ### 2.3 Cache attribute
 
 - **`CACHED`**: ordinary mappings, and the two sync calls (§2.4).
 - **`UNCACHED`**: every mapping the area gives, kernel or user, points at `PA + 0x4_0000_0000` (§1.1). The device is given
-  `area_phys`, the plain address. The Linux oracle drives this GPU the same way on this board (A5:
-  `docs/gpu/jh7110-gpu-hw.md`), so the alias itself is proven.
+  `area_phys`, the plain address.
+  - **What is known of it.** Mainline Linux and StarFive's 6.x kernels do not use the alias (§1.2). **Our oracle does, and only
+    because it is patched:** it is mainline 7.3.9 with Bo Gan's out-of-tree XPbmtUC series (`patches/linux/7.3.9/0004`–`0007`,
+    `CONFIG_ERRATA_SIFIVE_XPBMTUC`), where PTE bit 32 adds `0x4_0000_0000` to the physical address, and powervr's write-combined
+    mappings get that bit. It says `Using XPbmtUC bit 32` at boot. With it the GPU's firmware boots; the same kernel without
+    the option times out (`docs/gpu/BRINGUP_LOG.md#2026-12-18-a5-xpbmtuc`).
+  - That shows the alias works for a CPU that writes and a GPU that reads, under that kernel. The three
+    facts of §1.3 one by one, and for minikern, are measured in §1.4.
   - The frames are zeroed, then flushed, before the first mapping, and flushed again before they go back to the
     allocator.
   - **Nobody writes them through the direct map** while the area lives. `area_map_kernel` is the only way the kernel
     reaches them. A clean line the CPU fetched early is harmless: it is never written back. A dirty one would be.
-  - No atomics: an `lr`/`sc` or AMO there is undefined by the manuals. In a user program it must end as a signal, not as
-    a wrong value. K2.3 measures which it is.
-  - Where there is no alias (QEMU) the devices are coherent and `UNCACHED` gives ordinary mappings; `areas` shows
-    `cache=uncached_as_cached`.
+  - No atomics: an `lr`/`sc` or AMO there takes an access fault (§1.4), which a user program gets as a signal.
+  - Where there is no alias, `UNCACHED` gives ordinary mappings, and `areas` shows `cache=uncached_as_cached`. Only QEMU is such
+    a machine, and its devices are coherent. The path stays because every kernel test away from the board runs there
+    (`kernel/test/*_qemu_test.sh`); if those go, it goes.
 
 **One trap in our own code:** a user page-table entry of an uncached area holds an address outside RAM, and `munmap`, `fork`
 and exit give frames back by the address in the entry. They must fold the alias to the frame first, in one helper, or
@@ -196,9 +220,10 @@ more than 256 KiB lets the kernel lock go between pieces; the caller's hold keep
 | K2.7 | `kill -9` of an owner, with and without a device hold |
 | K2.8 | 10,000 cycles of mixed modes: nothing in `areas`, nothing in the free-frame count; the Go gate |
 
-### 2.9 Decisions for Matt
+### 2.9 Decisions (Matt, 2026-12-19)
 
-1. **`NO_LOCK` areas are not swapped** in this version (§2.2).
-2. **32 MiB is reserved at boot** for contiguous areas and used for nothing else (§2.2).
-3. **`UNCACHED` is the SoC's alias** at `PA + 0x4_0000_0000`, as the Linux oracle uses it (§2.3).
-4. **Areas replace nothing that works**: NVMe, Ethernet and the framebuffer keep their own buffers (plan, K2).
+1. **`NO_LOCK` areas are not swapped** in this version (§2.2): **yes**.
+2. **Memory reserved at boot** for contiguous areas and used for nothing else (§2.2): **yes, 64 MiB by default**, not the 32
+   proposed; the display's buffers are the likely main user.
+3. **`UNCACHED` is the SoC's alias** at `PA + 0x4_0000_0000` (§2.3): **yes, if the measurements of K2.3 agree**. They do (§1.4).
+4. **Areas replace nothing that works**: NVMe, Ethernet and the framebuffer keep their own buffers (plan, K2): **yes**.

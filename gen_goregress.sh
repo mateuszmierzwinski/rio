@@ -14,6 +14,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
+. tools/hil/wrap.sh # away from home the gate goes over the VPN
 bazel build //tools/goregress/cmd/goregress > /dev/null 2>&1 || { echo "gen_goregress: build failed" >&2; exit 2; }
 BIN="$ROOT/$(bazel cquery --output=files //tools/goregress/cmd/goregress 2> /dev/null | head -1)"
 mkdir -p .cache/goregress

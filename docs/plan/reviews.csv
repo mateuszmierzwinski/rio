@@ -1,0 +1,5 @@
+time,row,event,doc,sha256,by,text
+2026-12-19T16:16:07Z,GATE-A,request,,d15c8771d0dedd215c49a7a5f5c07f3f349419f9f4deb19b7e6e5d875f92816f,claude,"May I mark GATE-A (Linux oracle ready) as done? Its evidence: T1 to T5 pass on Linux with the golden checksums, and the traces are stored with manifests in refs/linux-oracle (ladder, strace, ftrace, regs, fwtrace). The Vulkan conformance subset is there too (deqp): 12299 pass, none fail."
+2026-12-19T16:16:07Z,A5.5,request,,c79303a5b8530ce9bdafafeac0cc92f4f4e0d9aa0a1f43ed93104e248e210e0c,claude,May I mark A5.5 as dropped? It was for the case that the firmware still fails after A5.1 to A5.4; it boots since 2026-12-18 (A4.3 is done).
+2026-12-19T16:16:54Z,GATE-A,approve,,d15c8771d0dedd215c49a7a5f5c07f3f349419f9f4deb19b7e6e5d875f92816f,matt,
+2026-12-19T16:17:39Z,A5.5,approve,,c79303a5b8530ce9bdafafeac0cc92f4f4e0d9aa0a1f43ed93104e248e210e0c,matt,

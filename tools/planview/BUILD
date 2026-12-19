@@ -1,8 +1,8 @@
 load("@io_bazel_rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
-# planview: the read-only dashboard and validator for docs/plan/devplan.csv
-# (README.md). Standard library only; the page and its script are embedded.
+# planview: the dashboard, review page and validator for docs/plan/devplan.csv
+# (README.md). Standard library only; the pages and their script are embedded.
 #
 #   bazel run //tools/planview -- -check $PWD/docs/plan/devplan.csv
 exports_files(["go.mod"])
@@ -12,14 +12,23 @@ go_library(
     srcs = [
         "main.go",
         "plan.go",
+        "review.go",
+        "review_http.go",
         "update.go",
     ],
     embedsrcs = [
         "web/app.js",
         "web/page.html",
+        "web/review.css",
+        "web/review.html",
     ],
     importpath = "mattmierzwinski.com/rio/tools/planview",
     visibility = ["//visibility:private"],
+    deps = [
+        "//tools/planview/internal/adapters/files",
+        "//tools/planview/internal/markdown",
+        "//tools/planview/internal/review",
+    ],
 )
 
 go_binary(
@@ -32,6 +41,7 @@ go_test(
     name = "planview_test",
     srcs = [
         "plan_test.go",
+        "review_http_test.go",
         "update_test.go",
     ],
     data = ["//docs/plan:devplan.csv"],

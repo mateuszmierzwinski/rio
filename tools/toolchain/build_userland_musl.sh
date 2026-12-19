@@ -14,7 +14,8 @@
 # pinned sources as the Linux oracle (tools/linux/build_oracle_userland.sh),
 # through a meson cross file and a CMake toolchain file generated here
 # (.cache/b5/cross/) that search the staging tree only: nothing from the
-# build host can reach a target binary. Sources are pinned by sha256
+# build host can reach a target binary. B5.4: Mesa, the Imagination Vulkan
+# driver only, in two stages (build_mesahost says why). Sources are pinned by sha256
 # and their release signatures were checked when the pins were taken:
 #   zlib 1.4      — Mark Adler          5ED4 6A67 21D3 6558 7791 E2AA 783F CD8E 58BC AFBA
 #   expat 2.11.0  — Sebastian Pipping   3176 EF7D B236 7F1F CA4F 306B 1F9B 0E90 9AF3 7285
@@ -26,6 +27,7 @@ tc="$root/.cache/toolchains/riscv64-linux-musl"
 base="$root/.cache/b5"
 src="$base/src"
 work="$base/build"
+hosttools="$base/hosttools"
 staging="$base/staging"
 host=riscv64-linux-musl
 jobs=$(nproc)
@@ -43,6 +45,7 @@ libdrm-2.4.134.tar.xz ac5e74d157830eb8bee44c6a6bf3ad49774ef0dd2a72bdad74a8f20308
 Vulkan-Headers-1.4.341.tar.gz 8876aad926b2e72bdefddc34885472d5332e2d20aa3ed57313466f0bc982cf3f https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.341.tar.gz
 Vulkan-Loader-1.4.341.tar.gz 9a8c6f1aace4a03641429a09bc823073f2375abf2d62ac5a4d38c46e732b2d85 https://github.com/KhronosGroup/Vulkan-Loader/archive/refs/tags/v1.4.341.tar.gz
 Vulkan-Tools-1.4.341.tar.gz a7d94a95e8c4b4331ab291638b16d1ce622cee9a1e65389790af3d3fbe2f98b7 https://github.com/KhronosGroup/Vulkan-Tools/archive/refs/tags/v1.4.341.tar.gz
+mesa-26.3.2.tar.xz a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d https://archive.mesa3d.org/mesa-26.3.2.tar.xz
 PINS
 }
 
@@ -169,6 +172,42 @@ build_vulkantools() {
 		-DBUILD_WSI_WAYLAND_SUPPORT=OFF -DBUILD_WSI_DIRECTFB_SUPPORT=OFF
 }
 
+# Mesa's options for the Imagination Vulkan driver and nothing else, as on the
+# Linux oracle (tools/linux/oracle-userland-board.sh).
+mesa_options="-Dvulkan-drivers=imagination -Dgallium-drivers= -Dplatforms= -Dopengl=false -Dgles1=disabled
+	-Dgles2=disabled -Degl=disabled -Dglx=disabled -Dgbm=disabled -Dvalgrind=disabled -Dlibunwind=disabled
+	-Dvulkan-layers= -Dtools="
+
+# build_mesahost builds the four programs of Mesa's own build that make its
+# internal shaders: they run here, on the build host, and are no part of what
+# the board gets. They need the host's LLVM, clang, libclc and SPIRV-Tools
+# (Fedora: llvm-devel clang-devel libclc-devel libclc-spirv
+# spirv-llvm-translator-devel spirv-tools spirv-tools-devel glslang).
+build_mesahost() {
+	unpack mesa-26.3.2.tar.xz mesa-host
+	# shellcheck disable=SC2086  # the options are words
+	PKG_CONFIG_PATH="$hosttools/lib/pkgconfig" CC=gcc CXX=g++ meson setup build --buildtype=release \
+		$mesa_options -Dllvm=enabled -Dmesa-clc=enabled > setup.log 2>&1 || { tail -30 setup.log; fail "mesa-host setup"; }
+	set -- $(ninja -C build -t targets all | sed -nE 's,^(src/([a-z0-9_]+/)*(mesa_clc|vtn_bindgen2|pdsc_precomp|pco_clc)): .*,\1,p')
+	[ $# -eq 4 ] || fail "mesa-host: expected four programs, found: $*"
+	ninja -C build -j "$jobs" "$@" > build.log 2>&1 || { tail -40 build.log; fail "mesa-host build"; }
+	mkdir -p "$hosttools/bin"
+	(cd build && cp "$@" "$hosttools/bin/")
+}
+
+# build_mesa cross-builds the driver, its shaders made by build_mesahost's
+# programs. No LLVM on the board: this driver's own compiler does not use it.
+build_mesa() {
+	unpack mesa-26.3.2.tar.xz mesa
+	# shellcheck disable=SC2086
+	PATH="$hosttools/bin:$PATH" PKG_CONFIG_SYSROOT_DIR="$staging" meson setup build \
+		--cross-file "$base/cross/meson-riscv64-musl.ini" --prefix=/usr --libdir=lib --buildtype=release \
+		$mesa_options -Dllvm=disabled -Dmesa-clc=system -Dprecomp-compiler=system \
+		> setup.log 2>&1 || { tail -30 setup.log; fail "mesa setup"; }
+	ninja -C build -j "$jobs" > build.log 2>&1 || { grep -E 'error|undefined' build.log | head -20; tail -5 build.log; fail "mesa build"; }
+	DESTDIR="$staging" ninja -C build install > /dev/null
+}
+
 # check_libs verifies each library is there static and shared, for riscv64.
 check_libs() {
 	for lib in libz libexpat libzstd libdrm libvulkan; do
@@ -181,6 +220,12 @@ check_libs() {
 	kind=$(file -b "$staging/usr/bin/vulkaninfo")
 	case "$kind" in *"RISC-V"*"interpreter /lib/ld-musl-riscv64"*) ;; *) fail "vulkaninfo: $kind" ;; esac
 	log "vulkaninfo: RISC-V, linked against musl's loader"
+	driver="$staging/usr/lib/libvulkan_powervr_mesa.so"
+	needs=$("$host-readelf" -d "$driver" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p' | sort | paste -sd' ')
+	for need in $needs; do
+		[ -e "$staging/usr/lib/$need" ] || [ -e "$tc/$host/lib/$need" ] || fail "the driver needs $need, which is nowhere"
+	done
+	log "libvulkan_powervr_mesa.so needs: $needs"
 }
 
 [ -x "$tc/bin/$host-gcc" ] || fail "no toolchain at $tc: run tools/toolchain/build_musl_cross.sh"
@@ -191,7 +236,7 @@ export PATH
 fetch_and_check
 mkdir -p "$work" "$staging"
 write_cross_files
-for stage in zlib:1.4 expat:2.11.0 zstd:1.6.0 libdrm:2.4.134 vulkan:1.4.341 vulkantools:1.4.341; do
+for stage in zlib:1.4 expat:2.11.0 zstd:1.6.0 libdrm:2.4.134 vulkan:1.4.341 vulkantools:1.4.341 mesahost:26.3.2 mesa:26.3.2; do
 	name=${stage%%:*}
 	version=${stage#*:}
 	if have "$name" "$version"; then

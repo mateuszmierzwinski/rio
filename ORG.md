@@ -224,7 +224,7 @@ namespace where the home addresses exist and are tunnelled there, so no tool nee
 
 ```
 tools/hil/at_home.py tools/linux/boot_board.sh linux
-RIO_HIL_WRAP=tools/hil/at_home.py ./gen_goregress.sh
+./gen_goregress.sh          # and tools/hil/hang_dump.sh: they wrap themselves (tools/hil/wrap.sh)
 ```
 
 - **Never run a board tool unwrapped from another network.** `192.168.86.x` is then whatever that network makes of it.

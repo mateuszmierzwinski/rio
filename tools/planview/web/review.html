@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Row.ID}} · {{.Title}}</title>
+<link rel="stylesheet" href="static/review.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+ <div class="label"><a href="./">← {{.Title}}</a> · review</div>
+ <h1>{{.Row.ID}} · {{.Row.Title}}</h1>
+ <div class="small"><span class="st">{{.Row.Status}}</span> owner {{.Row.Owner}}{{if .Row.DoneWhen}} · done when: {{.Row.DoneWhen}}{{end}}</div>
+</div></header>
+
+<main class="wrap cols">
+<section class="read">
+{{if .Message}}<div class="panel err" role="alert"><b>Nothing was recorded.</b> {{.Message}}</div>{{end}}
+{{with .Open}}
+ {{if .Ask}}<div class="panel ask"><div class="label">What is asked</div><p class="text">{{.Ask}}</p></div>{{end}}
+ {{if .Doc}}
+ <article class="panel doc">
+  <div class="label">{{.Doc}} <span class="mono">@{{short .SHA}}</span>{{if $.File}} · <a href="{{$.File}}" target="_blank" rel="noopener">open the file</a>{{end}}</div>
+  {{if .Missing}}<p class="red">This document is no longer there.</p>
+  {{else if $.Image}}<img src="{{$.File}}" alt="{{.Doc}}">
+  {{else if $.Body}}{{$.Body}}
+  {{else}}<p>This kind of file opens on its own: <a href="{{$.File}}" target="_blank" rel="noopener">{{.Doc}}</a>.</p>{{end}}
+ </article>
+ {{end}}
+{{else}}
+ <div class="panel"><p>Nothing is attached to this row yet, and nothing is asked. Attach a document on the right.</p></div>
+{{end}}
+</section>
+
+<aside>
+{{with .Open}}
+ <div class="panel decide{{if .Waiting}} open{{end}}">
+  <div class="label">Your decision</div>
+  <p><span class="state s-{{.State}}">{{stateText .State}}</span></p>
+  {{if $.Writable}}{{if not .Missing}}
+  <form method="post" action="review-decide">
+   <input type="hidden" name="csrf" value="{{$.CSRF}}">
+   <input type="hidden" name="row" value="{{.Row}}">
+   <input type="hidden" name="doc" value="{{.Doc}}">
+   <input type="hidden" name="sha" value="{{.SHA}}">
+   <label for="text">Comment <span class="small">(needed to ask for changes)</span></label>
+   <textarea id="text" name="text" rows="6" maxlength="4000">{{$.Draft}}</textarea>
+   <div class="buttons">
+    <button class="yes" name="decision" value="approve">Approve</button>
+    <button class="no" name="decision" value="changes">Request changes</button>
+    <button name="decision" value="comment">Comment only</button>
+   </div>
+  </form>
+  <p class="small">Recorded as {{$.Reviewer}}, for {{if .Doc}}this text of the document (<span class="mono">{{short .SHA}}</span>){{else}}this question{{end}}. If it changes later, it will ask again.</p>
+  {{end}}{{else}}<p class="small">This panel is read-only.</p>{{end}}
+ </div>
+ <div class="panel">
+  <div class="label">History</div>
+  <ul class="items">{{range .History}}<li><b>{{eventText .Event}}</b> <span class="small">{{when .Time}} · {{.By}} · <span class="mono">{{short .SHA}}</span></span>{{if .Text}}<p class="text">{{.Text}}</p>{{end}}</li>{{end}}</ul>
+ </div>
+{{end}}
+ {{if .Items}}<div class="panel">
+  <div class="label">On this row</div>
+  <ul class="items">{{range .Items}}<li><a href="{{.Href}}">{{if .Doc}}{{.Doc}}{{else}}the question{{end}}</a> <span class="state s-{{.State}}">{{stateText .State}}</span></li>{{end}}</ul>
+ </div>{{end}}
+ {{if .Writable}}<div class="panel">
+  <div class="label">Attach a document</div>
+  <form method="post" action="review-attach">
+   <input type="hidden" name="csrf" value="{{.CSRF}}">
+   <input type="hidden" name="row" value="{{.Row.ID}}">
+   <label for="doc">From the repository</label>
+   <input id="doc" name="doc" list="documents" placeholder="docs/…" autocomplete="off" required>
+   <datalist id="documents">{{range .Documents}}<option value="{{.}}"></option>{{end}}</datalist>
+   <input name="text" placeholder="a note (optional)" maxlength="4000" aria-label="Note">
+   <div class="buttons"><button>Attach</button></div>
+  </form>
+  <form method="post" action="review-upload" enctype="multipart/form-data">
+   <input type="hidden" name="csrf" value="{{.CSRF}}">
+   <input type="hidden" name="row" value="{{.Row.ID}}">
+   <label for="file">From this computer <span class="small">(text, Markdown, PDF or picture, up to 10 MB)</span></label>
+   <input id="file" type="file" name="file" accept=".md,.txt,.pdf,.png,.jpg,.jpeg,.csv,.json,.log,.patch" required>
+   <input name="text" placeholder="a note (optional)" maxlength="4000" aria-label="Note">
+   <div class="buttons"><button>Upload</button></div>
+  </form>
+  <p class="small">An uploaded file is kept in docs/plan/attachments/{{.Row.ID}}/ and goes into git with the next commit.</p>
+ </div>{{end}}
+</aside>
+</main>
+</body>
+</html>

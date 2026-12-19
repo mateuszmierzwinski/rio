@@ -127,22 +127,7 @@ func appendNote(existing, note string) string {
 // runUpdate applies u to the plan at path and writes it back only when the
 // result still validates without errors; it returns the exit status.
 func runUpdate(path string, u Update, owners []string) int {
-	data, err := os.ReadFile(path)
-	if err == nil {
-		data, err = applyUpdate(data, u)
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	if p := Parse(data, owners); len(p.Errors) > 0 {
-		for _, e := range p.Errors {
-			fmt.Fprintln(os.Stderr, e)
-		}
-		fmt.Fprintln(os.Stderr, "planview: the update would leave the plan invalid; nothing written")
-		return 1
-	}
-	if err := writeAtomically(path, data); err != nil {
+	if err := changePlan(path, owners, u); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}

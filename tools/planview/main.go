@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-// Command planview serves a read-only progress dashboard for a development plan kept as a
-// CSV file in a git repository, and validates that file from the command line.
+// Command planview serves a progress dashboard for a development plan kept as a CSV file in
+// a git repository, with a page where the reviewer reads documents and decides on them, and
+// validates that file from the command line.
 //
 //	planview -check docs/plan/devplan.csv          # validate, exit 1 on errors
 //	planview -csv docs/plan/devplan.csv -listen 127.0.0.1:8088
@@ -26,9 +27,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"mattmierzwinski.com/rio/tools/planview/internal/review"
 )
 
-//go:embed web/page.html web/app.js
+//go:embed web/page.html web/app.js web/review.html web/review.css
 var webFS embed.FS
 
 const cookieName = "planview_token"
@@ -41,6 +44,8 @@ type config struct {
 	git     bool
 	owners  []string
 	ready   int
+	// reviewer is whose decisions the page records; "" makes it read-only.
+	reviewer string
 }
 
 func main() {
@@ -59,17 +64,28 @@ func main() {
 	flag.IntVar(&cfg.ready, "ready-limit", 25, "max items in the dashboard's Ready list")
 	flag.BoolVar(&check, "check", false, "validate the CSV (path as argument or -csv) and exit")
 	flag.BoolVar(&strict, "strict", false, "with -check, also fail on warnings")
+	flag.StringVar(&cfg.reviewer, "reviewer", "matt", "whose decisions the review page records; empty makes the page read-only")
+	reviews := flag.Bool("reviews", false, "print what waits for the reviewer and what was decided, and exit")
+	request := flag.String("request", "", "put a document (-doc) or a question (-note) of this row before the reviewer, and exit")
+	doc := flag.String("doc", "", "with -request: the document, relative to the repository")
+	by := flag.String("by", "claude", "with -request: who asks")
 	var upd Update
 	flag.StringVar(&upd.ID, "update", "", "edit row ID (with -status/-started/-finished/-evidence/-note) and exit")
 	flag.StringVar(&upd.Status, "status", "", "with -update: the new status")
 	flag.StringVar(&upd.Started, "started", "", "with -update: the start date (default today when -status doing)")
 	flag.StringVar(&upd.Finished, "finished", "", "with -update: the finish date (default today when -status done)")
 	flag.StringVar(&upd.Evidence, "evidence", "", "with -update: the evidence (commit, path or log anchor)")
-	flag.StringVar(&upd.Note, "note", "", "with -update: a note, appended dated after the existing ones")
+	flag.StringVar(&upd.Note, "note", "", "with -update: a note, appended dated after the existing ones; with -request: what is asked")
 	flag.StringVar(&upd.Today, "today", time.Now().Format("2006-01-02"), "with -update: today's date")
 	flag.Parse()
 	cfg.owners = strings.Split(owners, ",")
 
+	if *request != "" {
+		os.Exit(runRequest(cfg, *by, *request, *doc, upd.Note))
+	}
+	if *reviews {
+		os.Exit(runReviews(cfg))
+	}
 	if upd.ID != "" {
 		os.Exit(runUpdate(cfg.csvPath, upd, cfg.owners))
 	}
@@ -177,22 +193,31 @@ type pageData struct {
 	Blocked   []*Row
 	Ready     []*Row
 	ReadyMore int
+	Waiting   []itemView
+	Reviewer  string
 	Gates     []gateView
 	Commits   []commit
-	Owners    []string
-	Statuses  []string
+	Version   string // of everything on the page
+	// ReviewError: the log cannot be read, which must not look like "nothing waits".
+	ReviewError string
+	Owners      []string
+	Statuses    []string
 }
 
 var funcs = template.FuncMap{
-	"bar":    barSVG,
-	"lower":  strings.ToLower,
-	"join":   strings.Join,
-	"glyph":  glyph,
-	"search": searchText,
-	"notes":  splitNotes,
-	"pct":    func(c Counts) int { return c.Percent() },
-	"active": func(c Counts) int { return c.Active() },
-	"in":     contains,
+	"bar":       barSVG,
+	"lower":     strings.ToLower,
+	"join":      strings.Join,
+	"glyph":     glyph,
+	"search":    searchText,
+	"notes":     splitNotes,
+	"short":     review.Short,
+	"when":      when,
+	"stateText": stateText,
+	"eventText": eventText,
+	"pct":       func(c Counts) int { return c.Percent() },
+	"active":    func(c Counts) int { return c.Active() },
+	"in":        contains,
 	// openTask: tasks with work in progress, blocked or ready start expanded.
 	"openTask": func(t *Task) bool { return t.Counts.Doing+t.Counts.Blocked+t.Counts.Ready > 0 },
 	"taskComplete": func(t *Task) bool {
@@ -277,6 +302,27 @@ func searchText(r *Row) string {
 		r.Owner, r.Status}, " "))
 }
 
+// stateText and eventText are the page's words for a review.
+func stateText(s review.State) string {
+	return map[review.State]string{
+		review.StateWaiting:  "waits for your decision",
+		review.StateApproved: "approved",
+		review.StateOutdated: "approved, but edited since: look again",
+		review.StateChanges:  "changes requested",
+		review.StateAttached: "attached, nothing asked",
+	}[s]
+}
+
+func eventText(e review.Event) string {
+	return map[review.Event]string{
+		review.EventRequest: "asked for a review",
+		review.EventAttach:  "attached",
+		review.EventApprove: "approved",
+		review.EventChanges: "requested changes",
+		review.EventComment: "commented",
+	}[e]
+}
+
 func splitNotes(s string) []string {
 	if s == "" {
 		return nil
@@ -301,11 +347,29 @@ func serve(cfg config) error {
 		return err
 	}
 	tmpl := template.Must(template.New("page").Funcs(funcs).Parse(string(pageSrc)))
+	reviewSrc, err := webFS.ReadFile("web/review.html")
+	if err != nil {
+		return err
+	}
+	reviewCSS, err := webFS.ReadFile("web/review.css")
+	if err != nil {
+		return err
+	}
 	st := &store{cfg: cfg}
+	reviews, err := newReviewHandler(cfg, st, template.Must(template.New("review").Funcs(funcs).Parse(string(reviewSrc))))
+	if err != nil {
+		return err
+	}
 
 	mux := http.NewServeMux()
+	reviews.routes(mux)
+	mux.HandleFunc("/static/review.css", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(reviewCSS)
+	})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("ok\n"))
+		_, _ = w.Write([]byte("ok\n"))
 	})
 	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -313,7 +377,7 @@ func serve(cfg config) error {
 	mux.HandleFunc("/static/app.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
-		w.Write(appJS)
+		_, _ = w.Write(appJS)
 	})
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, r *http.Request) {
 		p, mod, err := st.get()
@@ -321,7 +385,7 @@ func serve(cfg config) error {
 			http.Error(w, "plan unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		writeJSON(w, map[string]any{"version": p.Version, "modified": mod.Format(time.RFC3339)})
+		writeJSON(w, map[string]any{"version": pageVersion(p, reviews), "modified": mod.Format(time.RFC3339)})
 	})
 	mux.HandleFunc("/api/plan", func(w http.ResponseWriter, r *http.Request) {
 		p, mod, err := st.get()
@@ -360,7 +424,12 @@ func serve(cfg config) error {
 			Modified: mod.Local().Format("2006-01-02 15:04"),
 			Doing:    p.Filter(func(r *Row) bool { return r.Status == "doing" }),
 			Blocked:  p.Filter(func(r *Row) bool { return r.Status == "blocked" }),
-			Owners:   cfg.owners, Statuses: Statuses,
+			Owners:   cfg.owners, Statuses: Statuses, Reviewer: cfg.reviewer,
+			Version: pageVersion(p, reviews),
+		}
+		if d.Waiting, err = reviews.waiting(); err != nil {
+			log.Printf("review log: %v", err)
+			d.ReviewError = err.Error()
 		}
 		ready := p.Filter(func(r *Row) bool { return r.Ready })
 		if len(ready) > cfg.ready {
@@ -384,12 +453,12 @@ func serve(cfg config) error {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Write([]byte(buf.String()))
+		_, _ = w.Write([]byte(buf.String()))
 	})
 
 	srv := &http.Server{
 		Addr:              cfg.listen,
-		Handler:           secure(auth(cfg.token, mux)),
+		Handler:           secure(onlyThisHost(cfg, auth(cfg.token, mux))),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -407,6 +476,22 @@ func serve(cfg config) error {
 	return err
 }
 
+// pageVersion changes when the plan does, or a review: the open dashboard then reloads.
+func pageVersion(p *Plan, h *reviewHandler) string {
+	entries, err := h.service.Items()
+	if err != nil {
+		return p.Version + "-unreadable"
+	}
+	n := 0
+	for _, i := range entries {
+		n += len(i.History)
+		if i.Waiting() {
+			n += 1 << 20 // a document edited after its approval waits again, without an entry
+		}
+	}
+	return fmt.Sprintf("%s-%x", p.Version, n)
+}
+
 func isLoopback(host string) bool {
 	if host == "localhost" {
 		return true
@@ -420,7 +505,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Cache-Control", "no-store")
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	enc.Encode(v)
+	_ = enc.Encode(v) // the client went away
 }
 
 func secure(next http.Handler) http.Handler {
@@ -428,9 +513,12 @@ func secure(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
+		// Not no-referrer: a browser then sends a form with "Origin: null", and the review page
+		// could not tell its own form from another site's.
+		h.Set("Referrer-Policy", "same-origin")
 		h.Set("X-Frame-Options", "DENY")
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		action := r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/review-")
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !action {
 			http.Error(w, "read-only", http.StatusMethodNotAllowed)
 			return
 		}

@@ -1,0 +1,42 @@
+# Security posture — planview
+
+What the scanners found, newest first — one entry per run of
+`./gen_security_posture.sh tools/planview` (CLAUDE.md Rule 29). Each entry
+is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
+28); the entry of a release says RELEASE. The counts are the scanners'; the
+triage beneath them is a person's, or an agent's, reading of the raw reports.
+
+## 2026-12-19 — 1.1.1797698180
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 12 medium, 4 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 3 finding(s), 1 scan error(s), exit 0 |
+| `golangci-lint` | 5 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 5 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 0 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 68 open issue(s), 1 hotspot(s) to review, quality gate OK (analysis of 2026-12-19T11:35:27-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+First run of this project, at the change that lets the panel take decisions (reviews). 89 findings before and after it,
+but for the five below; none is in the new code without a reason.
+
+- **Fixed here:** the five unchecked writes (`golangci-lint`, `gosec` G104), all from before; one repeated literal in the new
+  code (Binnacle).
+- **Handled, so accepted, in the new code:** G120 (the form's size is capped by `MaxBytesReader` before it is parsed, and
+  tested); G203 and semgrep's template finding in `review_http.go` and `internal/markdown` (everything of a document is
+  escaped; hostile inputs and a fuzzer check that only this package's tags come out); G705 (a document is served only as
+  text, PDF or a picture, with `nosniff`); G304 (`files.go`, `review.go`: the paths are the plan's and the log's, given on the
+  command line, and documents go through `os.Root` and no link); G302 (the review log is committed, so readable).
+- **Accepted, from before:** G203 in `main.go` (constant SVG), G204 (git, with the plan's own path), G124 (the cookie is
+  `Secure` when the request came over TLS; the panel on loopback has none).
+- **Backlog, from before, not touched:** Binnacle's 67 issues in `web/app.js` (its 2016 style), `plan.go` and `main.go`
+  (long functions: `Parse`, `serve`). Its one "bug" is an `<li>` in a template whose list is where it is used.
+- **What the tests hold against** (`TestCVE*` in `review_http_test.go`): forged decisions from another site, DNS rebinding,
+  reading outside the documents, scripts in documents, oversized forms, and an open port without a token.

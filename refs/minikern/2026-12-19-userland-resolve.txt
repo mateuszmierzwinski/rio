@@ -1,0 +1,47 @@
+B5.7, B5.8: tools/toolchain/package_userland.sh's overlay on minikern in QEMU, 2026-12-19; musl's loader --list on each.
+/usr/lib/libdrm.so.2 ok 0
+/usr/lib/libexpat.so.1 ok 0
+/usr/lib/libgcc_s.so.1 ok 0
+/usr/lib/libstdc++.so.6 ok 0
+/usr/lib/libvulkan_powervr_mesa.so ok 0
+/usr/lib/libvulkan.so.1 ok 0
+/usr/lib/libz.so.1 ok 0
+/usr/lib/libzstd.so.1 ok 0
+/usr/lib/rio/cxx/cxx_test ok 0
+/usr/lib/rio/cxx/libplugin.so ok 0
+/usr/lib/rio/gpu/t1_instance ok 0
+/usr/lib/rio/gpu/t2_buffer ok 0
+/usr/lib/rio/gpu/t3_transfer ok 0
+/usr/lib/rio/gpu/t4_compute ok 0
+/usr/lib/rio/gpu/t5_triangle ok 0
+/usr/lib/rio/gpu/t6_texture ok 0
+/usr/lib/rio/gpu/t7_blur ok 0
+/usr/lib/rio/gpu/vk_selftest ok 0
+/usr/bin/vulkaninfo ok 0
+something-was-there ok 19
+PASS
+
+12523d1cafa8af85f031b026f74fc1fa714d3d5812e614f1439a4d54594a1a5b  ./lib/libc.so
+d10a8ead68f9499014c5c856f1aa3c9023b8739d396ec64841ab07c008d3cb38  ./usr/bin/vulkaninfo
+653145e84f6ccd3b2dd263de7030d6827047bad58f2b074959f9028456eebe3f  ./usr/lib/libdrm.so.2
+52f03b1a569f78837786d1992c41ef13c42ab8351dac1a905540b6fc0e27a1aa  ./usr/lib/libexpat.so.1
+e5fdea9c9876f0e7396bec28a155bfc13402ab8c5b2be4b15150e9a3e273af42  ./usr/lib/libgcc_s.so.1
+44c2be76d4a71dc8b31a53760d8827e69777ae3f8b2e37d216409d33da24381d  ./usr/lib/libstdc++.so.6
+46715f2339d00e42b6bb042fd3505c174e2d3633b91c0b862233b88245a83f0e  ./usr/lib/libvulkan_powervr_mesa.so
+484d6803d9645c9389adbd481d1f85665719576a6a673e0509b486c8bd6e9a89  ./usr/lib/libvulkan.so.1
+a09f695a938bca820b391398c7a1433242b64cf97f933f6d72a7dd25437ee808  ./usr/lib/libz.so.1
+e45da3bc79eaa4fcf4179c328edf282c740eb0ac86a4d3b14ca843eb90baa31e  ./usr/lib/libzstd.so.1
+a774d8da7abff090fb77a77544f6d1f942dcdf60a971c0025dead9038b587582  ./usr/lib/rio/cxx/cxx_test
+29fc504c39cafb308c15a20e37b5ad73c6465b5fec4b5cccfc4a176c5efb6cf8  ./usr/lib/rio/cxx/libplugin.so
+ca1d973b31b8decf58c92424e23c36057c5249b3bf2d89c7f10721dc833ddefb  ./usr/lib/rio/gpu/run_ladder.sh
+4437ff4a7cdce023ab29473f6ab190f871596104c7e07fe7b0bf6fe5b049d41b  ./usr/lib/rio/gpu/t1_instance
+de9f04ec1da926ea49d7ee3ba41eb6b328018f3250f70689c0a19e32dbf96cc8  ./usr/lib/rio/gpu/t2_buffer
+d4448e37639a6a351164b3f7f564fcc080ff5b264d6591f09ded92d7721e1484  ./usr/lib/rio/gpu/t3_transfer
+f1224ff500116721290444b1254c1a5802b242fe327e96323ef926b9f7a620b9  ./usr/lib/rio/gpu/t4_compute
+d5a1b6989d8320304684474c42d73afed1d9f7bd3648166ce0ea197c6f4fdeba  ./usr/lib/rio/gpu/t5_triangle
+222d2b915ce58869ae590c41264ae332f08c88ca12f39297cb6b4dabbad50de5  ./usr/lib/rio/gpu/t6_texture
+9bf8e46f69880108b54e9e00ce09ac45bbd1c065fe01275e2c7fc6989ff59104  ./usr/lib/rio/gpu/t7_blur
+ff4879334951115cabedad8f25eceda78cf09ff7f732b74a92120791ea54381d  ./usr/lib/rio/gpu/vk_selftest
+2c96ea0db60570d6420dd3a6670cec4d3ac424e93c4fea5b1a22f7ee1d5f4f12  ./usr/share/drirc.d/00-mesa-defaults.conf
+98d9719cca76fcd59ee694fda0c952f3dfbe9a4df4a2ded9ba2b9058e2716111  ./usr/share/drirc.d/00-pvr-defaults.conf
+ee54eb8213e0884d68dfe76f8acdcd0b8e0b9300766b8f946abc7db486d549b7  ./usr/share/vulkan/icd.d/powervr_mesa_icd.riscv64.json

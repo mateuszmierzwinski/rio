@@ -65,7 +65,12 @@ rules. In short:
    - It dates a start or finish you leave out, and appends notes as `YYYY-MM-DD: text` after `" | "`.
    - It writes through a CSV writer, so a note with commas cannot break a row (one did, 2026-12-18).
    - It refuses to write a plan that would not validate.
-7. **Before every commit that touches the CSV:** `bazel run //tools/planview -- -check "$PWD/docs/plan/devplan.csv"`
+7. **Approvals are Matt's, and are given in the panel** (`http://127.0.0.1:8088/`, `tools/planview/README.md`, "Reviews").
+   Ask with `planview -request <row> [-doc <path>] -note "<what is asked>"`, read the answer with `planview -reviews`.
+   - Claude never approves: it sends no form to the panel, and writes no line of `docs/plan/reviews.csv` by hand. An
+     approval given in the conversation counts too; it is recorded as a note that says so, not as a panel entry.
+   - An approval is of the text as it was. A document edited since waits again (`changed`), and is treated as not approved.
+8. **Before every commit that touches the CSV:** `bazel run //tools/planview -- -check "$PWD/docs/plan/devplan.csv"`
    exits 0 (also enforced by `bazel test //tools/planview:devplan_check_test`). Warnings are fixed, not
    ignored. CSV changes are committed together with the work they describe.
 

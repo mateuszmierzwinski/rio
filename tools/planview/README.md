@@ -1,9 +1,9 @@
 # planview
 
-A read-only progress dashboard and validator for `docs/plan/devplan.csv`. It's a single Go binary with no dependencies outside the standard library.
+A progress dashboard, a review page and a validator for `docs/plan/devplan.csv`. It's a single Go binary with no dependencies outside the standard library.
 
 ```sh
-go build -o planview ./tools/planview
+bazel build //tools/planview
 
 # Validate. Exits 1 on errors. Run this before every commit that touches the plan.
 ./planview -check docs/plan/devplan.csv
@@ -30,6 +30,30 @@ To authenticate, open `http://host:8088/?token=change-me` once. That sets a cook
   - Filters: text search, status, owner, ready only. While a filter is active, matching branches open automatically.
 - The page reloads itself within about 15 s of the CSV changing. It re-reads the file on every request, so it never needs a restart.
 
+## Reviews
+
+What waits for the reviewer is at the top of the dashboard. Every row has a **review / attach** link, where the reviewer
+
+- reads the document, rendered, or opens the file (Markdown, text, PDF, pictures, patches);
+- **approves**, **requests changes** (with a comment), or only comments;
+- attaches a document of the repository, or uploads one (up to 10 MB, kept in `docs/plan/attachments/<row>/`).
+
+```sh
+planview -csv docs/plan/devplan.csv -request K2.1 -doc docs/kernel/areas.md -note "four decisions, in 2.9"   # ask
+planview -csv docs/plan/devplan.csv -request GATE-A -note "May I close it?"                                 # a question
+planview -csv docs/plan/devplan.csv -reviews                                                                # what became of it
+```
+
+- **An approval is of the exact text that was on the screen**, by its SHA-256. If the document is edited afterwards, the page
+  says so and it waits again; if it changes while it is being read, the decision is refused and the comment kept.
+- **There is no way to decide on the command line.** The decision is a person's, in the browser.
+- Everything goes into `docs/plan/reviews.csv`, which is only ever added to, and a dated note goes into the row. Both are
+  committed. A decision does not change a status; that is done with `-update`, as before.
+- The page takes decisions only when it listens on this machine, or has a token. It refuses a form another site sent
+  (a secret in the form, `Origin`, `Sec-Fetch-Site`) and a request by another host name (DNS rebinding).
+- Only documents are shown: under `docs/`, `refs/`, `kernel/docs/` and `patches/`, by extension, and through no symbolic link.
+  Nothing in a document is used as HTML.
+
 ## Endpoints
 
 | Path | Returns |
@@ -37,9 +61,12 @@ To authenticate, open `http://host:8088/?token=change-me` once. That sets a cook
 | `/` | Dashboard |
 | `/api/plan` | Full parsed plan as JSON, including computed `ready`, `unmet_deps`, counts, errors and warnings |
 | `/api/version` | Content hash, used for auto-reload |
+| `/review?row=ID[&doc=PATH]` | The review page of a row |
+| `/doc?path=PATH` | A document as a file |
+| `POST /review-decide`, `/review-attach`, `/review-upload` | The page's forms |
 | `/healthz` | `ok` (no auth) |
 
-Only GET and HEAD are allowed. Responses carry a strict CSP and `nosniff`/`DENY` headers. If you serve it on a non-loopback address without a token, it logs a warning at startup.
+Apart from those forms only GET and HEAD are allowed. Responses carry a strict CSP and `nosniff`/`DENY` headers. If you serve it on a non-loopback address without a token, it logs a warning at startup.
 
 ## Flags
 
@@ -52,6 +79,9 @@ Only GET and HEAD are allowed. Responses carry a strict CSP and `nosniff`/`DENY`
 | `-git` | `true` | Show recent commits touching the CSV |
 | `-owners` | `claude,matt,both` | Allowed `owner` values |
 | `-ready-limit` | `25` | Max items in the dashboard's Ready list |
+| `-reviewer` | `matt` | Whose decisions the review page records; empty makes it read-only |
+| `-request`, `-doc`, `-note`, `-by` | | Put a document or a question before the reviewer, and exit |
+| `-reviews` | | Print every item and what became of it, and exit |
 | `-check` / `-strict` | | Validate and exit |
 
 ## systemd user unit (workstation)
@@ -94,4 +124,4 @@ The columns are fixed and in this order:
 - **Errors:** bad header, duplicate ids, unknown values, missing parents or dependencies, cycles, bad dates.
 - **Warnings:** `done` without a finished date or evidence, `doing` without a start date, `blocked` without a note, and active work that depends on something parked as `later`.
 
-Run the tests with `go test ./tools/planview/...`.
+Run the tests with `bazel test //tools/planview/...`.

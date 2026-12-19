@@ -80,7 +80,7 @@ func TestQuotedFieldsAndBOM(t *testing.T) {
 }
 
 func TestAuth(t *testing.T) {
-	h := auth("s3cret", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }))
+	h := auth("s3cret", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) }))
 	try := func(req *http.Request) *httptest.ResponseRecorder {
 		rr := httptest.NewRecorder()
 		h.ServeHTTP(rr, req)

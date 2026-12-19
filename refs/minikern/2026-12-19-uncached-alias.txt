@@ -1,0 +1,102 @@
+K2.3, first step: the JH7110's uncached alias of memory, measured on the board 2026-12-19 (docs/kernel/areas.md 1.3).
+64 KiB, 1024 cache lines; the CPU plays the device through the alias. Lines marked UNEXPECTED in the first part are a
+cache dropping a line by itself: the wording was wrong, not the hardware, and was changed afterwards.
+
+-r--r--r-- 1 root root 510 Jan  1  1970 /proc/uncached_alias
+--- read 1
+hart=2 phys=42aed000 lines=1024
+alias_write_is_in_memory=1024/1024 as-expected
+cache_keeps_its_old_line=1022/1024 UNEXPECTED
+cached_write_seen_unflushed=0/1024 as-expected
+cached_write_seen_flushed=1024/1024 as-expected
+alias_read_is_fresh=1024/1024 as-expected
+cached_read_after_sync=1024/1024 as-expected
+dirty_line_overwrites_device=1024/1024 as-expected
+amoadd=trap cause=7
+lr=trap cause=5
+lr_sc=trap cause=7
+ns_for_64K cached_write=73000 cached_read=25750 flush=79750 alias_write=83000 alias_read=162000
+--- read 2
+hart=2 phys=42aed000 lines=1024
+alias_write_is_in_memory=1024/1024 as-expected
+cache_keeps_its_old_line=1024/1024 as-expected
+cached_write_seen_unflushed=0/1024 as-expected
+cached_write_seen_flushed=1024/1024 as-expected
+alias_read_is_fresh=1024/1024 as-expected
+cached_read_after_sync=1024/1024 as-expected
+dirty_line_overwrites_device=1024/1024 as-expected
+amoadd=trap cause=7
+lr=trap cause=5
+lr_sc=trap cause=7
+ns_for_64K cached_write=66750 cached_read=25500 flush=79750 alias_write=83000 alias_read=160750
+--- read 3
+other_hart wrote=2 flushed_by=3 seen_before=1024/1024 seen_after=1024/1024 as-expected
+hart=3 phys=42aed000 lines=1024
+alias_write_is_in_memory=1024/1024 as-expected
+cache_keeps_its_old_line=1023/1024 UNEXPECTED
+cached_write_seen_unflushed=0/1024 as-expected
+cached_write_seen_flushed=1024/1024 as-expected
+alias_read_is_fresh=1024/1024 as-expected
+cached_read_after_sync=1024/1024 as-expected
+dirty_line_overwrites_device=1024/1024 as-expected
+amoadd=trap cause=7
+lr=trap cause=5
+lr_sc=trap cause=7
+ns_for_64K cached_write=70750 cached_read=25750 flush=79500 alias_write=82750 alias_read=160500
+--- read 4
+other_hart wrote=3 flushed_by=4 seen_before=1024/1024 seen_after=1024/1024 as-expected
+hart=4 phys=42aed000 lines=1024
+alias_write_is_in_memory=1024/1024 as-expected
+cache_keeps_its_old_line=1024/1024 as-expected
+cached_write_seen_unflushed=0/1024 as-expected
+cached_write_seen_flushed=1024/1024 as-expected
+alias_read_is_fresh=1024/1024 as-expected
+cached_read_after_sync=1024/1024 as-expected
+dirty_line_overwrites_device=1024/1024 as-expected
+amoadd=trap cause=7
+lr=trap cause=5
+lr_sc=trap cause=7
+ns_for_64K cached_write=70000 cached_read=25750 flush=80000 alias_write=83000 alias_read=160500
+--- read 5
+other_hart wrote=4 flushed_by=3 seen_before=1024/1024 seen_after=1024/1024 as-expected
+hart=3 phys=42aed000 lines=1024
+alias_write_is_in_memory=1024/1024 as-expected
+cache_keeps_its_old_line=1023/1024 UNEXPECTED
+cached_write_seen_unflushed=0/1024 as-expected
+cached_write_seen_flushed=1024/1024 as-expected
+alias_read_is_fresh=1024/1024 as-expected
+cached_read_after_sync=1024/1024 as-expected
+dirty_line_overwrites_device=1023/1024 UNEXPECTED
+amoadd=trap cause=7
+lr=trap cause=5
+lr_sc=trap cause=7
+ns_for_64K cached_write=72000 cached_read=25500 flush=79500 alias_write=82750 alias_read=160250
+--- read 6
+other_hart wrote=3 flushed_by=2 seen_before=1024/1024 seen_after=1024/1024 as-expected
+hart=2 phys=42aed000 lines=1024
+alias_write_is_in_memory=1024/1024 as-expected
+cache_keeps_its_old_line=1024/1024 as-expected
+cached_write_seen_unflushed=0/1024 as-expected
+cached_write_seen_flushed=1024/1024 as-expected
+alias_read_is_fresh=1024/1024 as-expected
+cached_read_after_sync=1024/1024 as-expected
+dirty_line_overwrites_device=1024/1024 as-expected
+amoadd=trap cause=7
+lr=trap cause=5
+lr_sc=trap cause=7
+ns_for_64K cached_write=71750 cached_read=25500 flush=80000 alias_write=83000 alias_read=161250
+
+--- tests/userland/alias: 200 reads, each from the next CPU
+alias_write_is_in_memory=1024/1024 ok 200
+cached_write_seen_flushed=1024/1024 ok 200
+alias_read_is_fresh=1024/1024 ok 200
+cached_read_after_sync=1024/1024 ok 200
+amoadd=trap cause=7 ok 200
+lr=trap cause=5 ok 200
+lr_sc=trap cause=7 ok 200
+a-cached-write-needs-its-flush ok 200
+# 200 reads found another hart's data; 200 times some was still only in its cache
+some-was-still-dirty-there ok 200
+flushed-from-here-it-is-in-memory ok 200
+alias: all ok
+exit 0

@@ -8,11 +8,12 @@
 # so this belongs right before a power cycle, where gen_goregress.sh calls it.
 #
 # Always exits 0: no dump is not a reason to keep a dead board. With
-# RIO_HIL_WRAP it goes over the VPN as the gate does. RIO_BOARD and RIO_UART
+# RIO_HIL_WRAP (tools/hil/wrap.sh sets it) it goes over the VPN as the gate does. RIO_BOARD and RIO_UART
 # name the board and the bridge's UART port.
 set -uo pipefail
 
 cd "$(dirname "$0")/../.."
+. tools/hil/wrap.sh
 board="${RIO_BOARD:-192.168.86.20}"
 uart="${RIO_UART:-192.168.86.29:2323}"
 
