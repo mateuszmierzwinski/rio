@@ -194,44 +194,48 @@ int pvr_mmu_unmap(struct pvr_mmu *m, uint64_t at, uint64_t pages) {
     return KERR_OK;
 }
 
-/* Maps up to the end of the table that `at` is in. On failure `*at` is how
- * far it came. */
-static int map_in_table(struct pvr_mmu *m, uint64_t *at, uint64_t end, phys_t phys, uint32_t flags) {
-    struct pvr_mmu_node *d = child_of(m, m->root, pc_index(*at));
-    struct pvr_mmu_node *t = d == NULL ? NULL : child_of(m, d, pd_index(*at));
-    if (t == NULL) {
-        if (d != NULL) {
-            retire_if_empty(m, d);
-        }
-        return KERR_NOMEM;
+/* The page table of `at`, made when it is not there. */
+static struct pvr_mmu_node *make_table_at(struct pvr_mmu *m, uint64_t at) {
+    struct pvr_mmu_node *d = child_of(m, m->root, pc_index(at));
+    struct pvr_mmu_node *t = d == NULL ? NULL : child_of(m, d, pd_index(at));
+    if (t == NULL && d != NULL) {
+        retire_if_empty(m, d);
     }
-    for (; *at < end; *at += PVR_MMU_PAGE, phys += PVR_MMU_PAGE) {
-        if (entries(t)[pt_index(*at)] != 0) {
-            return KERR_EXIST; /* t is not empty: this one is in it */
+    return t;
+}
+
+int pvr_mmu_prepare(struct pvr_mmu *m, uint64_t at, uint64_t pages) {
+    uint64_t end = at + pages * PVR_MMU_PAGE;
+    if (!range_ok(at, pages)) {
+        return KERR_INVAL;
+    }
+    for (uint64_t now = at; now < end; now = to_the_next_table(now, end)) {
+        if (make_table_at(m, now) == NULL) {
+            for (uint64_t back = at; back < now; back = to_the_next_table(back, end)) {
+                retire_if_empty(m, table_at(m, back));
+            }
+            return KERR_NOMEM;
         }
-        entries(t)[pt_index(*at)] = pt_entry(phys, flags);
-        t->used++;
-        m->pages++;
-        m->stale |= PVR_STALE_TABLE;
     }
     return KERR_OK;
 }
 
 int pvr_mmu_map(struct pvr_mmu *m, uint64_t at, phys_t phys, uint64_t pages, uint32_t flags) {
-    uint64_t now = at, end = at + pages * PVR_MMU_PAGE;
-    if (!range_ok(at, pages) || phys % PVR_MMU_PAGE != 0 || phys >= PVR_MMU_SPACE ||
-        pages > (PVR_MMU_SPACE - phys) / PVR_MMU_PAGE) {
-        return KERR_INVAL;
+    uint64_t end = at + pages * PVR_MMU_PAGE;
+    int rc = phys % PVR_MMU_PAGE != 0 || phys >= PVR_MMU_SPACE || pages > (PVR_MMU_SPACE - phys) / PVR_MMU_PAGE
+                 ? KERR_INVAL
+                 : pvr_mmu_prepare(m, at, pages);
+    if (rc != KERR_OK) {
+        return rc;
     }
-    while (now < end) {
-        int rc = map_in_table(m, &now, to_the_next_table(now, end), phys + (now - at), flags);
-        if (rc != KERR_OK) {
-            if (now > at) {
-                (void)pvr_mmu_unmap(m, at, (now - at) / PVR_MMU_PAGE);
-            }
-            return rc;
-        }
+    for (; at < end; at += PVR_MMU_PAGE, phys += PVR_MMU_PAGE) {
+        struct pvr_mmu_node *t = table_at(m, at);
+        bool was = entries(t)[pt_index(at)] != 0;
+        entries(t)[pt_index(at)] = pt_entry(phys, flags);
+        t->used += was ? 0 : 1u;
+        m->pages += was ? 0 : 1u;
     }
+    m->stale |= PVR_STALE_TABLE;
     publish();
     return KERR_OK;
 }

@@ -11,6 +11,8 @@
 #include "kernel/procfs.h"
 #include "kernel/pvr_bo.h"
 #include "kernel/pvr_query.h"
+#include "kernel/pvr_vmctx.h"
+#include "kernel/pvrdev.h"
 #include "kernel/uspace.h"
 
 #define DRM_MAJOR 226u
@@ -113,12 +115,14 @@ static const struct drm_request *find_request(uint32_t nr) {
     }
     r = pvr_query_request(nr);
     r = r != NULL ? r : pvr_bo_request(nr);
+    r = r != NULL ? r : pvr_vmctx_request(nr);
     return r != NULL ? r : drm_syncobj_request(nr);
 }
 
 /* ── the nodes ──────────────────────────────────────────────────────────── */
 
 static uint32_t clients;
+static struct drm_client *first_client;
 static uint32_t next_id = 1;
 
 /* `f->priv` is which node it is until the client takes its place. */
@@ -132,16 +136,34 @@ static int32_t drm_open(struct file *f) {
     c->primary = *primary;
     (void)handles_init(&c->syncobjs, c->syncobj_slots, c->syncobj_generations, DRM_SYNCOBJ_SLOT_BITS);
     (void)handles_init(&c->buffers, c->buffer_slots, c->buffer_generations, DRM_BUFFER_SLOT_BITS);
+    (void)handles_init(&c->vms, c->vm_slots, c->vm_generations, DRM_VM_SLOT_BITS);
+    c->next = first_client;
+    first_client = c;
     f->priv = c;
     clients++;
+    pvrdev_wanted();
     return KERR_OK;
+}
+
+struct drm_client *drmdev_first_client(void) {
+    return first_client;
+}
+
+static void forget_client(const struct drm_client *c) {
+    struct drm_client **link = &first_client;
+    while (*link != c) {
+        link = &(*link)->next;
+    }
+    *link = c->next;
+    clients--;
 }
 
 static void drm_release(struct file *f) {
     drm_syncobj_drop_all(f->priv);
+    pvr_vmctx_drop_all(f->priv);
     pvr_bo_drop_all(f->priv);
+    forget_client(f->priv);
     kfree(f->priv);
-    clients--;
 }
 
 /* The sizes may differ: a program older or newer than this kernel knows a

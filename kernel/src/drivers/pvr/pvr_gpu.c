@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 
+#include "arch/riscv/timer.h"
 #include "core/console.h"
 #include "core/errno.h"
 #include "drivers/pvr/pvr_fwtrace.h"
@@ -159,12 +160,10 @@ static int reset(void) {
     rc = pvr_fw_make_again(&gpu.fw);
     rc = rc != KERR_OK ? rc : power_up_and_run();
     if (rc != KERR_OK) {
-        kprintf("pvr: the GPU does not come back (rc %d); it is off\n", rc);
-        forget();
-        return rc;
+        kprintf("pvr: the GPU does not come back (rc %d)\n", rc);
     }
-    gpu.asleep = false;
-    return KERR_OK;
+    gpu.asleep = rc != KERR_OK;
+    return rc;
 }
 
 static int go_to_sleep(void) {
@@ -215,6 +214,7 @@ int pvr_gpu_start(const struct fdt *fdt, const struct pvr_ports *ports) {
     return alone(start);
 }
 
+/* `pvr_gpu_get` waits while this runs, so nobody becomes a user meanwhile. */
 static int stop(void) {
     if (!gpu.asleep) {
         (void)pvr_cmd_quiesce(&gpu.cmd); /* if it can: it is halted in any case */
@@ -225,7 +225,7 @@ static int stop(void) {
 }
 
 int pvr_gpu_stop(void) {
-    return gpu.up ? alone(stop) : gpu.busy ? KERR_BUSY : KERR_OK;
+    return gpu.users != 0 ? KERR_BUSY : gpu.up ? alone(stop) : gpu.busy ? KERR_BUSY : KERR_OK;
 }
 
 int pvr_gpu_sleep(void) {
@@ -236,12 +236,52 @@ int pvr_gpu_wake(void) {
     return !gpu.up ? KERR_NODEV : !gpu.asleep ? KERR_OK : alone(wake_up);
 }
 
+static int rewind(void) {
+    return pvr_fw_make_again(&gpu.fw);
+}
+
+int pvr_gpu_rewind(void) {
+    return !gpu.up ? KERR_NODEV : !gpu.asleep ? KERR_INVAL : alone(rewind);
+}
+
 int pvr_gpu_reset(const char *why) {
     if (!gpu.up || gpu.busy) {
         return gpu.busy ? KERR_BUSY : KERR_NODEV;
     }
     kprintf("pvr: starting the GPU anew: %s\n", why);
     return alone(reset);
+}
+
+#define LOOK_AGAIN_NS 1000000ull
+
+static void wait_while_busy(void) {
+    while (gpu.busy) {
+        around.sleep_until(timer_ns() + LOOK_AGAIN_NS);
+    }
+}
+
+int pvr_gpu_get(void) {
+    wait_while_busy();
+    if (!gpu.up) {
+        return KERR_IO;
+    }
+    gpu.users++;
+    return KERR_OK;
+}
+
+void pvr_gpu_put(void) {
+    gpu.users--;
+}
+
+void pvr_gpu_forget_tables(void) {
+    int rc = pvr_cmd_forget_tables(&gpu.cmd);
+    if (rc == KERR_OK || (rc == KERR_IO && !gpu.busy)) {
+        return; /* told; or it is off */
+    }
+    if (rc != KERR_IO) {
+        (void)pvr_gpu_reset("it does not forget its page tables");
+    }
+    wait_while_busy();
 }
 
 /* ── is it alive? ───────────────────────────────────────────────────────── */

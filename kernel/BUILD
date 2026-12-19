@@ -166,8 +166,10 @@ cc_library(
         "src/drivers/pvr/pvr_fwheap.c",
         "src/drivers/pvr/pvr_fwimage.c",
         "src/drivers/pvr/pvr_fwtrace.c",
+        "src/drivers/pvr/pvr_heaps.c",
         "src/drivers/pvr/pvr_limits.c",
         "src/drivers/pvr/pvr_mmu.c",
+        "src/drivers/pvr/pvr_vm.c",
     ],
     hdrs = [
         "src/drivers/pvr/pvr_ccb.h",
@@ -175,11 +177,14 @@ cc_library(
         "src/drivers/pvr/pvr_fwheap.h",
         "src/drivers/pvr/pvr_fwimage.h",
         "src/drivers/pvr/pvr_fwtrace.h",
+        "src/drivers/pvr/pvr_heaps.h",
         "src/drivers/pvr/pvr_limits.h",
         "src/drivers/pvr/pvr_mmu.h",
+        "src/drivers/pvr/pvr_vm.h",
     ],
     strip_include_prefix = "src",
     deps = [
+        ":area",
         ":core_boot",
         ":kfmt",
         "//third_party/c/powervr",
@@ -220,6 +225,16 @@ cc_test(
     name = "pvr_fwheap_test",
     size = "small",
     srcs = ["test/pvr_fwheap_test.c"],
+    deps = [
+        ":ktest",
+        ":pvr_pure",
+    ],
+)
+
+cc_test(
+    name = "pvr_vm_test",
+    size = "small",
+    srcs = ["test/pvr_vm_test.c"],
     deps = [
         ":ktest",
         ":pvr_pure",
@@ -2006,6 +2021,8 @@ cc_library(
         "src/kernel/drmdev.c",
         "src/kernel/pvr_bo.c",
         "src/kernel/pvr_query.c",
+        "src/kernel/pvr_tables.c",
+        "src/kernel/pvr_vmctx.c",
         "src/kernel/pvrdev.c",
         "src/kernel/fbdev.c",
         "src/kernel/fdobjects.c",
@@ -2054,6 +2071,8 @@ cc_library(
         "src/kernel/drmdev.h",
         "src/kernel/pvr_bo.h",
         "src/kernel/pvr_query.h",
+        "src/kernel/pvr_tables.h",
+        "src/kernel/pvr_vmctx.h",
         "src/kernel/pvrdev.h",
         "src/kernel/fbdev.h",
         "src/kernel/i2cdev.h",

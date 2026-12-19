@@ -36,9 +36,10 @@ FOREVER = (0, 2**63 - 1)
 POINTERS = {0x00: (24, 40, 56), 0x40: (8,), 0x42: (8,), 0x47: (16, 24), 0x4D: (8,), 0xA0: (0, 8, 16, 24),
             0xC3: (0,), 0xC4: (0,), 0xC5: (0,), 0xCA: (0, 8), 0xCB: (0, 8), 0xCD: (0, 8)}
 TIMES = {0xC3: (8,), 0xCA: (16,)}
-CREATES, DESTROYS = (0x41, 0xBF), (0x09, 0xC0)
+CREATES, DESTROYS = (0x41, 0x43, 0xBF), (0x09, 0x44, 0xC0)
 ERRNO = {**errno.errorcode, 95: "EOPNOTSUPP"}  # Python knows its other name
-HANDLES = {0x09: ((0, "bo"),), 0x41: ((8, "bo"),), 0x42: ((0, "bo"),), 0x45: ((16, "bo"),),
+HANDLES = {0x09: ((0, "bo"),), 0x41: ((8, "bo"),), 0x42: ((0, "bo"),), 0x43: ((0, "vm"),), 0x44: ((0, "vm"),),
+           0x45: ((0, "vm"), (16, "bo")), 0x46: ((0, "vm"),),
            0xBF: ((0, "sync"),), 0xC0: ((0, "sync"),), 0xCC: ((0, "sync"), (4, "sync"))}
 
 

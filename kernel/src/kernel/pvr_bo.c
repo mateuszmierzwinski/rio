@@ -5,7 +5,10 @@
 #include <stddef.h>
 
 #include "core/errno.h"
+#include "core/kdl_cmd.h"
+#include "core/kdl_io.h"
 #include "kernel/mem.h"
+#include "lib/kfmt.h"
 
 #define KNOWN_FLAGS \
     (PVR_BO_BYPASS_DEVICE_CACHE | PVR_BO_PM_FW_PROTECT | PVR_BO_ALLOW_CPU_USERSPACE_ACCESS)
@@ -128,4 +131,31 @@ const struct drm_request *pvr_bo_request(uint32_t nr) {
     default:
         return NULL;
     }
+}
+
+/* ── the debugger ───────────────────────────────────────────────────────── */
+
+static bool say_one(uint32_t handle, void *obj, void *ctx) {
+    const struct pvr_bo *bo = obj;
+    const struct drm_client *c = ctx;
+    char line[160];
+    (void)kfmt_snprintf(line, sizeof line, "bo client=%u handle=%u area=%u bytes=%llu flags=0x%llx holders=%u\n",
+                        c->id, handle, bo->area->object.id, (unsigned long long)bo->area->pages * AREA_PAGE,
+                        (unsigned long long)bo->flags, bo->area->refs);
+    kdl_io_puts(line);
+    return true;
+}
+
+static int cmd_bo(int argc, char **argv, void *ctx) {
+    (void)argc;
+    (void)argv;
+    (void)ctx;
+    for (struct drm_client *c = drmdev_first_client(); c != NULL; c = c->next) {
+        (void)handles_each(&c->buffers, say_one, c);
+    }
+    return 0;
+}
+
+void pvr_bo_install_commands(void) {
+    (void)kdl_add_command("pvr_bo", "every program's GPU buffers", cmd_bo, NULL);
 }

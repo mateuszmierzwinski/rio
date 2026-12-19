@@ -64,9 +64,14 @@ void pvr_mmu_fini(struct pvr_mmu *m);
 /* Where the catalogue is: what a context's registers and the firmware get. */
 phys_t pvr_mmu_root(const struct pvr_mmu *m);
 
-/* Maps `pages` pages that lie together at `phys` from `at` on. All of them or
- * none: KERR_INVAL for addresses that are no pages or past the space,
- * KERR_EXIST when one of them is mapped, KERR_NOMEM. */
+/* Makes the tables for a range, so that mapping it cannot fail for want of
+ * them. KERR_NOMEM, and then nothing is changed; KERR_INVAL for addresses that
+ * are no pages or past the space. A range that is then not mapped after all
+ * has to be unmapped, or its tables stay. */
+int pvr_mmu_prepare(struct pvr_mmu *m, uint64_t at, uint64_t pages);
+
+/* Maps `pages` pages that lie together at `phys` from `at` on, in the place of
+ * what was there. All of them or none; errors as above. */
 int pvr_mmu_map(struct pvr_mmu *m, uint64_t at, phys_t phys, uint64_t pages, uint32_t flags);
 
 /* Takes the mappings of a range away; what is not mapped is passed over. */

@@ -120,15 +120,24 @@ static void test_refusals(void) {
     finish();
 }
 
-/* A mapping that meets another leaves that one, and nothing of itself. */
+/* A mapping takes the place of what it meets, each page counted once. */
 static void test_an_overlap(void) {
     start();
     KTEST_CHECK(pvr_mmu_map(&m, 6 * MIB, 0x7000, 1, 0) == KERR_OK);
-    KTEST_CHECK(pvr_mmu_map(&m, 0, 0x40000000ull, 3 * 512 + 1, 0) == KERR_EXIST);
-    KTEST_CHECK(m.pages == 1 && m.tables == 2);
-    KTEST_CHECK(pvr_mmu_walk(&m, 6 * MIB, &w) == KERR_OK && w.phys == 0x7000);
-    KTEST_CHECK(pvr_mmu_walk(&m, 0, &w) == KERR_NOENT);
-    KTEST_CHECK(pvr_mmu_map(&m, 6 * MIB, 0x8000, 1, 0) == KERR_EXIST && m.pages == 1);
+    KTEST_CHECK(pvr_mmu_map(&m, 0, 0x40000000ull, 3 * 512 + 1, 0) == KERR_OK);
+    KTEST_CHECK(m.pages == 3 * 512 + 1 && m.tables == 5);
+    KTEST_CHECK(pvr_mmu_walk(&m, 6 * MIB, &w) == KERR_OK && w.phys == 0x40000000ull + 6 * MIB);
+    finish();
+}
+
+/* Tables made ahead, and given up again by unmapping. */
+static void test_prepared(void) {
+    start();
+    KTEST_CHECK(pvr_mmu_prepare(&m, GIB - 4096, 2) == KERR_OK && m.tables == 4 && m.pages == 0);
+    tables_left = 0;
+    KTEST_CHECK(pvr_mmu_map(&m, GIB, 0x5000, 1, 0) == KERR_OK);
+    KTEST_CHECK(pvr_mmu_unmap(&m, GIB - 4096, 2) == KERR_OK && m.tables == 0);
+    KTEST_CHECK(pvr_mmu_prepare(&m, 0, 0) == KERR_INVAL && pvr_mmu_prepare(&m, 1, 1) == KERR_INVAL);
     finish();
 }
 
@@ -140,6 +149,11 @@ static void test_no_memory(void) {
         records_left = i % 2 == 0 ? -1 : i / 2;
         KTEST_CHECK(pvr_mmu_map(&m, 2 * GIB - 4096, 0, 1026, 0) == KERR_NOMEM);
         KTEST_CHECK(m.pages == 0 && m.tables == 0);
+        tables_left = records_left = -1;
+        KTEST_CHECK(pvr_mmu_map(&m, 2 * GIB, 0x9000, 1, 0) == KERR_OK); /* what is there outlives a failure */
+        tables_left = records_left = 0;
+        KTEST_CHECK(pvr_mmu_map(&m, 2 * GIB - 4096, 0, 1026, 0) == KERR_NOMEM && m.pages == 1 && m.tables == 2);
+        KTEST_CHECK(pvr_mmu_walk(&m, 2 * GIB, &w) == KERR_OK && w.phys == 0x9000);
         tables_left = records_left = -1;
         KTEST_CHECK(pvr_mmu_map(&m, 2 * GIB - 4096, 0, 1026, 0) == KERR_OK);
         finish();
@@ -176,18 +190,15 @@ static void test_against_a_list(void) {
         rng = rng * 1664525u + 1013904223u;
         uint32_t from = (rng >> 8) % PAGES, n = 1u + (rng >> 4) % 900u;
         n = from + n > PAGES ? PAGES - from : n;
-        bool put = (rng & 0x80000000u) != 0, free = true;
+        bool put = (rng & 0x80000000u) != 0;
         uint64_t phys = 0x40000000ull + 4096ull * ((rng >> 3) % 100000u);
-        for (uint32_t i = from; i < from + n; i++) {
-            free = free && list[i] == 0;
-        }
         if (put) {
-            KTEST_CHECK(pvr_mmu_map(&m, BASE + from * 4096ull, phys, n, 0) == (free ? KERR_OK : KERR_EXIST));
+            KTEST_CHECK(pvr_mmu_map(&m, BASE + from * 4096ull, phys, n, 0) == KERR_OK);
         } else {
             KTEST_CHECK(pvr_mmu_unmap(&m, BASE + from * 4096ull, n) == KERR_OK);
         }
-        for (uint32_t i = from; (!put || free) && i < from + n; i++) {
-            mapped += put ? 1u : 0u;
+        for (uint32_t i = from; i < from + n; i++) {
+            mapped += put && list[i] == 0 ? 1u : 0u;
             mapped -= !put && list[i] != 0 ? 1u : 0u;
             list[i] = put ? phys + (i - from) * 4096ull : 0;
         }
@@ -209,6 +220,7 @@ int main(void) {
     KTEST_RUN(test_across_tables);
     KTEST_RUN(test_refusals);
     KTEST_RUN(test_an_overlap);
+    KTEST_RUN(test_prepared);
     KTEST_RUN(test_no_memory);
     KTEST_RUN(test_damage_is_seen);
     KTEST_RUN(test_against_a_list);

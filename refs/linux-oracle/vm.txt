@@ -1,0 +1,80 @@
+# C7.3, 2026-12-19: tests/userland/pvrvm under the Linux oracle (7.3.9 + 0001-0009, GPU dtb): each request and its answer. Twice the same.
+# spaces
+vm > 0 && other > 0 && vm != other = 1
+make_vm(1) = -22
+destroy_vm(0, 0) = -22
+destroy_vm(12345, 0) = -22
+destroy_vm(other, 1) = -22
+destroy_vm(other, 0) = 0
+destroy_vm(other, 0) = -22
+destroy_vm(vm, 0) = 0
+# wrong requests
+ask(_IOW('d', 0x45, struct map), &flags) = -22
+ask(_IOW('d', 0x45, struct map), &pad) = -22
+ask(_IOW('d', 0x45, struct map), &odd) = -22
+ask(_IOW('d', 0x45, struct map), &bit) = -22
+ask(_IOW('d', 0x45, struct map), &inside) = -22
+ask(_IOW('d', 0x45, struct map), &wraps) = -22
+ask(_IOW('d', 0x46, struct unmap), &unpad) = -22
+map(0, GENERAL, b, 0, 1) = -22
+map(12345, GENERAL, b, 0, 1) = -22
+map(vm, GENERAL, 0, 0, 1) = -2
+map(vm, GENERAL, 12345, 0, 1) = -2
+map(vm, GENERAL, b, 0, 0) = -22
+map(vm, GENERAL, b, 0, 17) = -22
+map(vm, GENERAL, b, 16, 1) = -22
+map(vm, GENERAL, b, 15, 2) = -22
+unmap(12345, GENERAL, 1) = -22
+unmap(vm, GENERAL, 1) = -2
+unmap(vm, GENERAL, 0) = -2
+unmap(vm, 1, 1) = -2
+# heaps
+map(vm, 0, b, 0, 1) = -22
+map(vm, GENERAL - PAGE, b, 0, 1) = -22
+map(vm, GENERAL - PAGE, b, 0, 2) = -22
+map(vm, GENERAL, b, 0, 1) = 0
+map(vm, GENERAL_END - PAGE, b, 0, 1) = 0
+map(vm, GENERAL_END - PAGE, b, 0, 2) = -22
+map(vm, GENERAL_END, b, 0, 1) = -22
+map(vm, PDS, b, 0, 1) = 0
+map(vm, USC, b, 0, 1) = 0
+map(vm, REGION_HEADERS, b, 0, 1) = -22
+map(vm, 1ull << 40, b, 0, 1) = -22
+map(vm, ~0ull - 4095, b, 0, 1) = -22
+unmap(vm, GENERAL, 1) = 0
+unmap(vm, GENERAL_END - PAGE, 1) = 0
+unmap(vm, PDS, 1) = 0
+unmap(vm, USC, 1) = 0
+# overlaps
+map(vm, GENERAL, b, 0, 10) = 0
+map(vm, GENERAL + 4 * PAGE, c, 3, 2) = 0
+unmap(vm, GENERAL, 10) = -2
+unmap(vm, GENERAL, 3) = -2
+unmap(vm, GENERAL + PAGE, 1) = -2
+unmap(vm, GENERAL + 4 * PAGE, 2) = 0
+unmap(vm, GENERAL + 4 * PAGE, 2) = -2
+unmap(vm, GENERAL, 4) = 0
+unmap(vm, GENERAL + 6 * PAGE, 4) = 0
+map(vm, GENERAL, b, 0, 4) = 0
+map(vm, GENERAL + 4 * PAGE, b, 4, 4) = 0
+map(vm, GENERAL + 2 * PAGE, c, 0, 4) = 0
+unmap(vm, GENERAL, 2) = 0
+unmap(vm, GENERAL + 6 * PAGE, 2) = 0
+map(vm, GENERAL + 2 * PAGE, c, 0, 4) = 0
+unmap(vm, GENERAL + 2 * PAGE, 4) = 0
+map(vm, GENERAL + 0x1ff000, b, 0, 16) = 0
+unmap(vm, GENERAL + 0x1ff000, 16) = 0
+map(vm, GENERAL + (1ull << 30) - PAGE, b, 0, 16) = 0
+unmap(vm, GENERAL + (1ull << 30) - PAGE, 16) = 0
+# lives
+map(vm, GENERAL, b, 0, 16) = 0
+map(vm, GENERAL + 16 * PAGE, b, 0, 16) = 0
+map(other, GENERAL, b, 0, 16) = 0
+map(vm, PDS, p, 0, 4) = 0
+close_bo(b) = 0
+map(vm, GENERAL + 64 * PAGE, b, 0, 1) = -2
+unmap(vm, GENERAL, 16) = 0
+destroy_vm(vm, 0) = 0
+unmap(vm, GENERAL + 16 * PAGE, 16) = -22
+unmap(other, GENERAL, 16) = 0
+close_bo(p) = 0

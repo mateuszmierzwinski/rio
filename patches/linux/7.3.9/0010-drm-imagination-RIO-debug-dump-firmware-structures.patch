@@ -1,0 +1,67 @@
+From: RIO oracle tooling
+Subject: [PATCH 0010] drm/imagination: RIO debug: dump the firmware's
+ structures before it starts
+
+Oracle-only debug aid, off by default (powervr.rio_trace=1): the address, the
+size and the bytes of every firmware object as pvr_fw_init() leaves it, to the
+ftrace buffer. Of the firmware's own code and data only the addresses and the
+boot data that the driver writes. minikern's driver is compared with it (plan
+C3.2, C4.5). Never for upstream.
+
+diff -ruN a/drivers/gpu/drm/imagination/pvr_fw.c b/drivers/gpu/drm/imagination/pvr_fw.c
+--- a/drivers/gpu/drm/imagination/pvr_fw.c	2026-12-19 17:28:57.892908798 -0500
++++ b/drivers/gpu/drm/imagination/pvr_fw.c	2026-12-19 17:28:57.894594478 -0500
+@@ -923,6 +923,43 @@
+ 	return pvr_fw_get_device_info(pvr_dev);
+ }
+ 
++/*
++ * RIO oracle debug: every firmware object as the firmware will find it, in the
++ * order of creation: its address and size, and its 32-byte lines that are not
++ * zero. Of code and data, which are Imagination's, only where they are, and the
++ * boot data that this driver writes.
++ */
++static void
++pvr_rio_trace_fw_objects(struct pvr_device *pvr_dev)
++{
++	const struct pvr_fw_layout_entry *boot = pvr_fw_find_layout_entry(pvr_dev, MIPS_BOOT_DATA);
++	struct pvr_fw_mem *fw_mem = &pvr_dev->fw_dev.mem;
++	struct pvr_fw_object *obj;
++	u32 n = 0;
++
++	list_for_each_entry(obj, &pvr_dev->fw_dev.fw_objs.list, node) {
++		size_t size = pvr_gem_object_size(obj->gem), from = 0, to = min_t(size_t, size, SZ_64K);
++		u8 *cpu = pvr_fw_object_vmap(obj);
++		u32 fw_addr;
++
++		pvr_fw_object_get_fw_addr(obj, &fw_addr);
++		trace_printk("rio-fw %u at %08x size %zu\n", n, fw_addr, size);
++		if (obj == fw_mem->code_obj)
++			to = 0;
++		if (obj == fw_mem->data_obj) {
++			from = boot ? boot->alloc_offset : 0;
++			to = boot ? from + SZ_64 : 0;
++		}
++		for (size_t off = from; !IS_ERR(cpu) && off < to; off += 32) {
++			if (memchr_inv(cpu + off, 0, 32))
++				trace_printk("rio-fw %u +%05zx %*phN\n", n, off, 32, cpu + off);
++		}
++		if (!IS_ERR(cpu))
++			pvr_fw_object_vunmap(obj);
++		n++;
++	}
++}
++
+ /**
+  * pvr_fw_init() - Initialise and boot firmware
+  * @pvr_dev: Target PowerVR device
+@@ -994,6 +1031,9 @@
+ 	if (err)
+ 		goto err_kccb_rtn_release;
+ 
++	if (unlikely(pvr_rio_trace))
++		pvr_rio_trace_fw_objects(pvr_dev);
++
+ 	err = pvr_fw_start(pvr_dev);
+ 	if (err)
+ 		goto err_destroy_structures;

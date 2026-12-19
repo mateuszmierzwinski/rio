@@ -38,4 +38,7 @@ struct area *pvr_bo_at(const struct drm_client *c, uint64_t offset);
 /* Gives up every buffer of a client that closes. */
 void pvr_bo_drop_all(struct drm_client *c);
 
+/* The debugger's `pvr_bo`: every client's buffers. */
+void pvr_bo_install_commands(void);
+
 #endif

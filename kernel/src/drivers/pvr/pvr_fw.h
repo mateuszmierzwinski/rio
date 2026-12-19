@@ -20,6 +20,11 @@ struct pvr_fw_object {
     struct dma_mem mem;
     uint32_t page;    /* in the firmware's heap */
     uint32_t address; /* as the firmware sees it; 0: there is none */
+    /* Writes what the firmware must find in it, over zeroes: when it is made,
+     * and again after a crash. NULL: zeroes. Must not sleep. */
+    void (*fill)(void *cpu, void *self);
+    void *self;
+    struct pvr_fw_object *next; /* among those made by pvr_fw_object_make */
 };
 
 /* What every start needs. The order is Linux's. */
@@ -64,6 +69,7 @@ struct pvr_fw {
     struct pvr_fw_object part[PVR_FW_PARTS];
     struct pvr_boot_places places;
     struct pvr_ccb to, from;  /* commands to the firmware, and from it */
+    struct pvr_fw_object *objects; /* the others: not among the parts */
     uint32_t log_groups;      /* what it logs: ROGUE_FWIF_LOG_TYPE_GROUP_* */
 };
 
@@ -84,7 +90,8 @@ int pvr_fw_run(struct pvr_fw *fw);
 /* Gives the memory back. The GPU must be off: until then it may write. */
 void pvr_fw_free(struct pvr_fw *fw);
 
-/* More memory for the firmware: zeroed, in its heap. */
+/* More memory for the firmware, in its heap. `out` stays where it is until it
+ * is freed. Give `fill` and `self` in it, the rest zero. */
 int pvr_fw_object_make(struct pvr_fw *fw, const char *name, uint32_t bytes, struct pvr_fw_object *out);
 void pvr_fw_object_free(struct pvr_fw *fw, struct pvr_fw_object *o);
 

@@ -6,9 +6,9 @@
 
 #include "core/errno.h"
 #include "drivers/pvr/pvr_gpu.h"
+#include "drivers/pvr/pvr_heaps.h"
 #include "drivers/pvr/pvr_limits.h"
 #include "kernel/uspace.h"
-#include "pvr_rogue_heap_config.h"
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define USER_STRUCT_MAX (1u << 20)
@@ -42,11 +42,6 @@ struct number_list {
 struct object_list {
     uint32_t stride, count;
     uint64_t array;
-};
-
-struct heap {
-    uint64_t base, size;
-    uint32_t flags, page_size_log2;
 };
 
 struct static_data_area {
@@ -213,17 +208,12 @@ static int object_list(struct pvr_dev_query *q, const void *all, uint32_t n, uin
     return answer(q, &list, sizeof list);
 }
 
-/* The region headers have a heap of their own only where BRN 63142 is. */
 static int heap_info(const struct pvr_gpu *g, struct pvr_dev_query *q) {
-    const struct heap all[] = {
-        {ROGUE_GENERAL_HEAP_BASE, ROGUE_GENERAL_HEAP_SIZE, 0, 12},
-        {ROGUE_PDSCODEDATA_HEAP_BASE, ROGUE_PDSCODEDATA_HEAP_SIZE, 0, 12},
-        {ROGUE_USCCODE_HEAP_BASE, ROGUE_USCCODE_HEAP_SIZE, 0, 12},
-        {ROGUE_RGNHDR_HEAP_BASE, g->core.quirks.has_brn63142 ? ROGUE_RGNHDR_HEAP_SIZE : 0, 0, 12},
-        {ROGUE_VISTEST_HEAP_BASE, ROGUE_VISTEST_HEAP_SIZE, 0, 12},
-        {ROGUE_TRANSFER_FRAG_HEAP_BASE, ROGUE_TRANSFER_FRAG_HEAP_SIZE, 0, 12},
-    };
-    return object_list(q, all, COUNT(all), sizeof all[0], true);
+    struct pvr_heap all[PVR_HEAPS];
+    for (uint32_t i = 0; i < PVR_HEAPS; i++) {
+        all[i] = pvr_heap(&g->core, i);
+    }
+    return object_list(q, all, PVR_HEAPS, sizeof all[0], true);
 }
 
 /* Where programs keep what the firmware wants of them. */

@@ -1,0 +1,198 @@
+# C3.1 to C3.3, C4.5, C7.3, 2026-12-19, kernel 0af0713ab976c0b1, board VisionFive 2.
+== what the firmware is told (/dev/rio-gpu-memory after sleep and rewind), tools/linux/fw_diff.py refs/linux-oracle/fw-structures.txt <this>:
+21 objects, 1144 words, 0 differences; set aside, as addresses:
+  data+0x3000: the stack
+  data+0x3010: the processor's page table
+  data+0x3018: the processor's page table
+  data+0x3020: the processor's page table
+  data+0x3028: the processor's page table
+  sysinit+0x0: the fault page
+  trace_ctl+0x10: Linux's pointer to trace 0
+  trace_ctl+0x1b8: Linux's pointer to trace 1
+rio-fw 0 at c0000000 size 102400
+rio-fw 1 at c0032000 size 20480
+rio-fw 1 +03000 004098f3000000000000001800000000003096f300000000004096f300000000
+rio-fw 1 +03020 005096f300000000006096f3000000000c000000040000000000000000000000
+rio-fw 2 at c0fd0000 size 4096
+rio-fw 3 at c0019000 size 4096
+rio-fw 3 +00080 000000007f000000580000000000000000000000000000000000000000000000
+rio-fw 4 at c001a000 size 12288
+rio-fw 5 at c001d000 size 4096
+rio-fw 5 +00080 000000001f000000580000000000000000000000000000000000000000000000
+rio-fw 6 at c001e000 size 4096
+rio-fw 7 at c001f000 size 4096
+rio-fw 8 at c0020000 size 4096
+rio-fw 9 at c0021000 size 4096
+rio-fw 10 at c0022000 size 4096
+rio-fw 11 at c0023000 size 4096
+rio-fw 12 at c0024000 size 4096
+rio-fw 12 +00000 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00020 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00040 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00060 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00080 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +000a0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +000c0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +000e0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00100 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00120 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00140 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00160 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00180 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +001a0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +001c0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +001e0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00200 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00220 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00240 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00260 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00280 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +002a0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +002c0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +002e0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00300 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00320 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00340 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00360 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00380 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +003a0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +003c0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +003e0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00400 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00420 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00440 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00460 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00480 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +004a0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +004c0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +004e0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00500 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00520 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00540 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00560 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00580 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +005a0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +005c0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +005e0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00600 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00620 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00640 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00660 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00680 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +006a0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +006c0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +006e0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00700 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00720 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00740 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00760 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00780 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +007a0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +007c0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +007e0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00800 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00820 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00840 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00860 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00880 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +008a0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +008c0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +008e0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00900 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00920 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00940 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00960 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00980 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +009a0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +009c0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +009e0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00a00 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00a20 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00a40 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00a60 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00a80 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00aa0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00ac0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00ae0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00b00 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00b20 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00b40 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00b60 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00b80 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00ba0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00bc0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00be0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00c00 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00c20 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00c40 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00c60 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00c80 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00ca0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00cc0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00ce0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00d00 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00d20 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00d40 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00d60 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00d80 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00da0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00dc0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00de0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00e00 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00e20 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00e40 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00e60 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00e80 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00ea0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00ec0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00ee0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00f00 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00f20 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00f40 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00f60 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00f80 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00fa0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00fc0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 12 +00fe0 e0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beaddee0beadde
+rio-fw 13 at c0025000 size 12288
+rio-fw 14 at c0028000 size 4096
+rio-fw 14 +00000 000000000000000001000000ffff691801000000000000000000000000000000
+rio-fw 15 at c0037000 size 49152
+rio-fw 16 at c0043000 size 49152
+rio-fw 17 at c0029000 size 4096
+rio-fw 17 +00000 000000000000000000000000007003c000000000000000000000000000000000
+rio-fw 17 +001a0 0000000000000000000000000000000000000000003004c00000000000000000
+rio-fw 17 +00340 000000000000000000000000000000000000000000000000e02e000000000000
+rio-fw 18 at c002a000 size 4096
+rio-fw 18 +00220 00000000000000000000000000000000000000000000000000000000000002c0
+rio-fw 19 at c0fe0000 size 4096
+rio-fw 19 +00000 009001c000a001c000f001c000d001c000e001c00000000000000000001002c0
+rio-fw 19 +00020 0000000000a002c0030000000000000000000000000000000300000000000000
+rio-fw 20 at c0ff0000 size 4096
+rio-fw 20 +00000 001099f30000000000000000da00000000000000e00000000000000000000000
+rio-fw 20 +00120 00000000000000000000000000000000000000000000000000000000008002c0
+rio-fw 20 +00140 009002c0003002c0005002c0000000000000000000000000ffff691800000000
+rio-fw 20 +00160 0000000001000000000000000000000000000000000000000000000000000000
+== tests/userland/pvrvm: diff with refs/linux-oracle/vm.txt, its # line left out: none of 79 lines.
+== pvrvm stress 1500: 12 programs of four threads in one space, every third killed in the middle: 0 of 12 went wrong, areas 576 kB before and after;
+   81859 times the GPU was told to forget its tables, no answer late; off after it, Areas 0 kB.
+== KDL in the middle of stress 3000
+stopped: break-in
+hart=1
+harts_parked=1c
+kdl> pvr_mmu
+vm id=34 holders=2 root=0xc0b3f000 tables=10 bytes=9154560 stale=0 firmware=0xc002c000
+vm id=33 holders=1 root=0xc0b3e000 tables=0 bytes=0 stale=0 firmware=0xc002b000
+kdl> pvr_bo
+bo client=90 handle=9897 area=108353 bytes=151552 flags=0x0 holders=2
+bo client=90 handle=9900 area=108356 bytes=102400 flags=0x0 holders=2
+bo client=90 handle=9902 area=108358 bytes=217088 flags=0x0 holders=2
+bo client=90 handle=9903 area=108359 bytes=159744 flags=0x0 holders=1
+kdl> pvr_mmu 8000010000
+walk vm=34 at=0x8000010000 pc=512.0x00c0b401 pd=0.0x00000000c0b44001 pt=16.0x00000000ea69e001 phys=0xea69e000 flags=0 rc=0
+walk vm=33 at=0x8000010000 pc=512.0x00000000 pd=0.0x0000000000000000 pt=16.0x0000000000000000 phys=0x0 flags=0 rc=-2
+region vm=34 at=0x8000001000 bytes=16384 area=108007 offset=0x0 flags=0
+region vm=34 at=0x8000005000 bytes=24576 area=107863 offset=0x2000 flags=0
+region vm=34 at=0x800000b000 bytes=40960 area=107930 offset=0x0 flags=0
+region vm=34 at=0x8000034000 bytes=28672 area=107930 offset=0x29000 flags=0
+region vm=34 at=0x800003b000 bytes=57344 area=108090 offset=0x0 flags=0

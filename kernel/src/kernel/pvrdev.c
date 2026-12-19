@@ -17,6 +17,8 @@
 #include "kernel/irqthread.h"
 #include "kernel/kdl.h"
 #include "kernel/mem.h"
+#include "kernel/pvr_bo.h"
+#include "kernel/pvr_vmctx.h"
 #include "kernel/sched.h"
 #include "kernel/uspace.h"
 #include "kernel/xfsmount.h"
@@ -28,6 +30,7 @@
 #define STATE_ROOM 256u
 
 static struct fdt tree;
+static bool installed;
 
 /* ── what the driver needs ──────────────────────────────────────────────── */
 
@@ -102,6 +105,12 @@ static int word_on(const char *rest) {
     return pvr_gpu_start(&tree, &ports);
 }
 
+void pvrdev_wanted(void) {
+    if (installed && !pvr_gpu()->up) {
+        (void)word_on("");
+    }
+}
+
 static int word_off(const char *rest) {
     (void)rest;
     return pvr_gpu_stop();
@@ -115,6 +124,11 @@ static int word_sleep(const char *rest) {
 static int word_wake(const char *rest) {
     (void)rest;
     return pvr_gpu_wake();
+}
+
+static int word_rewind(const char *rest) {
+    (void)rest;
+    return pvr_gpu_rewind();
 }
 
 static int word_reset(const char *rest) {
@@ -179,7 +193,7 @@ static const struct {
     int (*fn)(const char *rest);
 } words[] = {{"0", word_off},     {"1", word_on},       {"sleep", word_sleep},    {"wake", word_wake},
              {"reset", word_reset}, {"ping", word_ping}, {"log", word_log},        {"hang", word_hang},
-             {"confuse", word_confuse}, {"assert", word_assert}};
+             {"confuse", word_confuse}, {"assert", word_assert}, {"rewind", word_rewind}};
 
 /* What follows the word, or NULL when the line begins with another. */
 static const char *after_word(const char *line, const char *word) {
@@ -298,6 +312,72 @@ static int32_t log_read(struct file *f, void *buf, uint32_t n) {
     return read_lines(next_entry, &o->trace, buf, n);
 }
 
+/* Where a reading of the firmware's memory is: line 0 of a part is its place,
+ * line n its n-th 32 bytes. */
+struct memory_open {
+    uint32_t part, line;
+};
+
+#define SHOWN 32u
+#define SHOWN_MAX 65536u
+
+/* Of code and data, which are Imagination's, only the 64 bytes of boot data
+ * that this driver writes. */
+static void shown_of(uint32_t part, uint32_t *from, uint32_t *to) {
+    const struct pvr_gpu *g = pvr_gpu();
+    const struct pvr_fw_layout_entry *boot = pvr_fwimage_section(&g->firmware, MIPS_BOOT_DATA);
+    uint32_t bytes = (uint32_t)g->fw.part[part].mem.bytes;
+    *from = part == PVR_FW_DATA && boot != NULL ? boot->alloc_offset : 0;
+    *to = part == PVR_FW_CODE ? 0 : part == PVR_FW_DATA ? *from + 64u : bytes < SHOWN_MAX ? bytes : SHOWN_MAX;
+}
+
+static bool any(const volatile uint8_t *p) {
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < SHOWN; i++) {
+        sum |= p[i];
+    }
+    return sum != 0;
+}
+
+static uint32_t say_bytes(uint32_t part, uint32_t offset, const volatile uint8_t *p, char *line) {
+    uint32_t len = (uint32_t)kfmt_snprintf(line, PVR_FWTRACE_LINE, "rio-fw %u +%05x ", part, offset);
+    for (uint32_t i = 0; i < SHOWN; i++) {
+        len += (uint32_t)kfmt_snprintf(line + len, PVR_FWTRACE_LINE - len, "%02x", p[i]);
+    }
+    line[len++] = '\n';
+    return len;
+}
+
+static uint32_t next_memory(void *state, char *line) {
+    struct memory_open *o = state;
+    const struct pvr_gpu *g = pvr_gpu();
+    for (; g->up && o->part < PVR_FW_PARTS; o->part++, o->line = 0) {
+        const struct pvr_fw_object *p = &g->fw.part[o->part];
+        uint32_t from, to, offset;
+        shown_of(o->part, &from, &to);
+        if (o->line++ == 0) {
+            return (uint32_t)kfmt_snprintf(line, PVR_FWTRACE_LINE, "rio-fw %u at %08x size %llu\n", o->part,
+                                           p->address, (unsigned long long)p->mem.bytes);
+        }
+        for (offset = from + (o->line - 2u) * SHOWN; offset < to; offset += SHOWN, o->line++) {
+            if (any((uint8_t *)p->mem.cpu + offset)) {
+                return say_bytes(o->part, offset, (uint8_t *)p->mem.cpu + offset, line);
+            }
+        }
+    }
+    return 0;
+}
+
+static int32_t memory_open(struct file *f) {
+    f->priv = kzalloc(sizeof(struct memory_open));
+    return f->priv == NULL ? KERR_NOMEM : KERR_OK;
+}
+
+static int32_t memory_read(struct file *f, void *buf, uint32_t n) {
+    return read_lines(next_memory, f->priv, buf, n);
+}
+
+static const struct file_ops memory_ops = {.open = memory_open, .release = free_state, .read = memory_read};
 static const struct file_ops gpu_ops = {
     .open = gpu_open, .release = free_state, .read = gpu_read, .write = gpu_write};
 static const struct file_ops log_ops = {.open = log_open, .release = free_state, .read = log_read};
@@ -313,8 +393,12 @@ static int make_node(const char *path, const struct file_ops *ops, uint32_t mino
 int pvrdev_install(const struct fdt *fdt, bool debug) {
     int rc = sched_start_kernel_thread("pvr_watch", watch, NULL, 0);
     tree = *fdt;
+    installed = true;
     ports.crashed = debug ? kdl_enter : NULL;
     pvr_kdl_install();
+    pvr_vmctx_install_commands();
+    pvr_bo_install_commands();
     rc = rc != KERR_OK ? rc : make_node("/dev/rio-gpu", &gpu_ops, 2);
-    return rc != KERR_OK ? rc : make_node("/dev/rio-gpu-log", &log_ops, 3);
+    rc = rc != KERR_OK ? rc : make_node("/dev/rio-gpu-log", &log_ops, 3);
+    return rc != KERR_OK ? rc : make_node("/dev/rio-gpu-memory", &memory_ops, 4);
 }

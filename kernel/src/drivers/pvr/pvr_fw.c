@@ -78,11 +78,27 @@ static int make(struct pvr_fw *fw, const char *name, uint32_t bytes, bool fixed,
 }
 
 int pvr_fw_object_make(struct pvr_fw *fw, const char *name, uint32_t bytes, struct pvr_fw_object *out) {
-    *out = (struct pvr_fw_object){0};
-    return make(fw, name, bytes, false, 0, out);
+    int rc = make(fw, name, bytes, false, 0, out);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    if (out->fill != NULL) {
+        out->fill(out->mem.cpu, out->self);
+    }
+    dma_publish();
+    out->next = fw->objects;
+    fw->objects = out;
+    return KERR_OK;
 }
 
 void pvr_fw_object_free(struct pvr_fw *fw, struct pvr_fw_object *o) {
+    struct pvr_fw_object **link = &fw->objects;
+    while (*link != NULL && *link != o) {
+        link = &(*link)->next;
+    }
+    if (*link != NULL) {
+        *link = o->next;
+    }
     if (o->address != 0) {
         pvr_fwheap_give(&fw->heap, o->page, (uint32_t)(o->mem.bytes / AREA_PAGE));
     }
@@ -272,12 +288,23 @@ int pvr_fw_make(struct pvr_fw *fw, const struct pvr_fw_machine *m) {
     return rc;
 }
 
+static void wipe(const struct pvr_fw_object *o) {
+    volatile uint64_t *at = o->mem.cpu;
+    for (uint64_t i = 0; i < o->mem.bytes / sizeof *at; i++) {
+        at[i] = 0;
+    }
+}
+
 int pvr_fw_make_again(struct pvr_fw *fw) {
     for (uint32_t p = 0; p < PVR_FW_PARTS; p++) {
-        volatile uint64_t *at = pvr_fw_cpu(fw, (enum pvr_fw_part)p);
-        bool log = p == PVR_FW_TRACE0 || p == PVR_FW_TRACE1;
-        for (uint64_t i = 0; !log && i < fw->part[p].mem.bytes / sizeof *at; i++) {
-            at[i] = 0;
+        if (p != PVR_FW_TRACE0 && p != PVR_FW_TRACE1) {
+            wipe(&fw->part[p]);
+        }
+    }
+    for (struct pvr_fw_object *o = fw->objects; o != NULL; o = o->next) {
+        wipe(o);
+        if (o->fill != NULL) {
+            o->fill(o->mem.cpu, o->self);
         }
     }
     return fill(fw);

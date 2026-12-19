@@ -10,9 +10,11 @@
  * there is not. Reading gives its state in
  * one line, then every register access since `1`, in the form of the Linux
  * oracle's record (drivers/pvr/pvr_regs.h). `/dev/rio-gpu-log` is the
- * firmware's log, as Linux's debugfs prints it.
+ * firmware's log, as Linux's debugfs prints it. `/dev/rio-gpu-memory` is what
+ * the firmware is told before it starts, in the form of patch 0010 of the
+ * oracle: after `sleep` and `rewind`.
  *
- * Not at boot: what hangs the bus must not keep the board from starting. */
+ * Not at boot, but for the first program that opens the GPU: what hangs the bus must not keep the board from starting. */
 #ifndef MINIKERN_KERNEL_PVRDEV_H
 #define MINIKERN_KERNEL_PVRDEV_H
 
@@ -24,5 +26,9 @@
  * the GPU enters KDL before it is started anew, which stops the machine until
  * somebody goes on. */
 int pvrdev_install(const struct fdt *fdt, bool debug);
+
+/* Somebody opened the GPU: switches it on if it is off. What fails is said, and
+ * the requests then say KERR_IO. */
+void pvrdev_wanted(void);
 
 #endif

@@ -30,6 +30,7 @@ struct pvr_gpu {
     struct pvr_device core; /* what it has and needs, as its firmware says */
     struct pvr_fw fw;
     struct pvr_cmd cmd;
+    uint32_t users; /* address spaces, whose memory the firmware knows */
     uint32_t resets, sleeps;
     uint32_t stalls;        /* looks at it in which nothing had moved */
     uint32_t seen_executed; /* commands done, at the last look */
@@ -60,16 +61,30 @@ struct pvr_ports {
  * know. What fails leaves it off. */
 int pvr_gpu_start(const struct fdt *fdt, const struct pvr_ports *ports);
 
-/* Off again; nothing when it is not up. */
+/* Off again; nothing when it is not up. KERR_BUSY too while it has users. */
 int pvr_gpu_stop(void);
+
+/* For who keeps memory with the firmware: waits while the GPU is started or
+ * reset, then counts. KERR_IO when it is not up. */
+int pvr_gpu_get(void);
+void pvr_gpu_put(void);
+
+/* The GPU has forgotten all page tables when this comes back, if only because
+ * it was off or had to be reset. */
+void pvr_gpu_forget_tables(void);
 
 /* Without clocks until `pvr_gpu_wake`, once its work is done. KERR_TIMEDOUT
  * when the firmware does not let go; it is started anew then. */
 int pvr_gpu_sleep(void);
 int pvr_gpu_wake(void);
 
+/* Asleep, puts the firmware's memory back to what it was before it ever ran,
+ * to be looked at; `pvr_gpu_wake` then starts it from its beginning.
+ * KERR_INVAL when awake. */
+int pvr_gpu_rewind(void);
+
 /* Everything off and on, and the firmware from its beginning: after a crash.
- * When it does not come back, the GPU is off. */
+ * When it does not come back, the GPU is asleep, and may be tried again. */
 int pvr_gpu_reset(const char *why);
 
 /* Twice a second: is the firmware alive? Starts it anew when not. */

@@ -184,7 +184,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   `assert` to break it. KDL: `pvr_info`, `pvr_regs`, `pvr_fwtrace`, `pvr_kccb`, `pvr_fwccb`. A crash is found within a
   second or two and the firmware started anew; with `minikern.pvrkdl` the machine stops in KDL first.
   The firmware is read from `/lib/firmware/powervr/`, and is never in this repository. `DEV_QUERY` (`kernel/pvr_query.h`) is
-  right when `tests/userland/pvrquery` prints what `refs/linux-oracle/dev-query.txt` has.
+  right when `tests/userland/pvrquery` prints what `refs/linux-oracle/dev-query.txt` has, and the address spaces
+  (`kernel/pvr_vmctx.h`) when `pvrvm` prints `refs/linux-oracle/vm.txt`; `pvrvm stress 1500` must leave `Areas` as it was.
+  What the firmware is told: `sleep`, `rewind`, `cat /dev/rio-gpu-memory`, and `tools/linux/fw_diff.py` against the oracle's.
+  Opening a DRM node switches the GPU on. KDL: `pvr_mmu [address]`, `pvr_bo`.
 - **A signal ends a sleep early, and `sched_wait_on` then says KERR_TIMEDOUT** like at the deadline (Go's runtime signals its
   threads all the time): who waits for a device looks at the clock and waits again. And **a thread killed in its sleep
   never comes back** unless it said `sched_hold(1)`: hold around whatever must not stay half done.

@@ -18,6 +18,7 @@
 #include "core/handles.h"
 
 #define DRM_BUFFER_SLOT_BITS 12u  /* 4096 buffers a client */
+#define DRM_VM_SLOT_BITS 6u       /* 64 address spaces a client; Mesa makes one a device */
 #define DRM_SYNCOBJ_SLOT_BITS 10u /* 1024 sync objects a client; Mesa's triangle uses 6 at once */
 
 /* One open. */
@@ -30,6 +31,10 @@ struct drm_client {
     struct handles buffers; /* kernel/pvr_bo.h */
     void *buffer_slots[1u << DRM_BUFFER_SLOT_BITS];
     uint32_t buffer_generations[1u << DRM_BUFFER_SLOT_BITS];
+    struct handles vms; /* kernel/pvr_vmctx.h */
+    void *vm_slots[1u << DRM_VM_SLOT_BITS];
+    uint32_t vm_generations[1u << DRM_VM_SLOT_BITS];
+    struct drm_client *next;
 };
 
 /* A request: `data` is the program's structure, already here, and goes back
@@ -45,7 +50,8 @@ struct drm_request {
 
 int drmdev_install(void);
 
-/* How many are open now. */
+/* How many are open now, and the first of them. */
 uint32_t drmdev_clients(void);
+struct drm_client *drmdev_first_client(void);
 
 #endif
