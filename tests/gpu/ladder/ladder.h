@@ -20,6 +20,15 @@ int gh_ladder_main(const char *test, gh_test_body body);
 // with ms: T7 reports its blur, not its setup and checking.
 void gh_ladder_set_ms(double ms);
 
+// gh_ladder_stable_renders draws s runs times and compares every checksum with
+// the first. Returns 1 when all agree, with the checksum; else 0 and detail.
+int gh_ladder_stable_renders(struct gh_vk *ctx, struct gh_scene *s, int runs, uint64_t *checksum,
+			     const char **detail);
+
+// gh_ladder_save writes s's pixels (RGBA8) as <RIO_GPU_OUT>/<name>.ppm, when
+// that variable names a directory.
+void gh_ladder_save(const struct gh_scene *s, const char *name);
+
 // GH_SUBMIT_TIMEOUT_MS bounds one GPU submission; beyond it the test reports a
 // hang (VK_TIMEOUT) rather than waiting for ever.
 #define GH_SUBMIT_TIMEOUT_MS 10000u

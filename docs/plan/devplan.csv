@@ -221,10 +221,10 @@ D4.1,sub,D4,1-hour loop of T5 and T7 with auto KDL dump and power-cycle on hang,
 D5,task,D,dEQP-VK on minikern (optional),,,,,,,,,
 D5.1,sub,D5,Build deqp-vk against musl,Runs on minikern,A9.1 B5.7,claude,M,done,,2026-12-19,refs/minikern/2026-12-19-deqp-musl.txt; tools/linux/build_cts.sh,"Optional | 2026-12-19: Loads, lists its cases and starts Vulkan through the loader and Mesa, in QEMU. It ends at vkEnumeratePhysicalDevices: no GPU driver on minikern yet. Running tests is D5.2. Needed a program of 72 MiB to be allowed (limit now 256)."
 D5.2,sub,D5,Run the A9.2 subset,Pass list at least as good as Linux,D5.1 D2.5,claude,M,done,2026-12-20,2026-12-20,refs/minikern/2026-12-20-deqp.txt,"Optional | 2026-12-20: All 16943 cases as on Linux. The first run had 15 worse; memfd_create, buffer sharing (PRIME) and higher limits for buffers and mappings made them pass."
-GATE-D,gate,D,Mesa runs natively on minikern,T1 to T7 match Linux; performance within 10% or explained; 1-hour stability run clean; Go suite green,D2.6 D2.7 D3.1 D4.1,both,,todo,,,,
+GATE-D,gate,D,Mesa runs natively on minikern,T1 to T7 match Linux; performance within 10% or explained; 1-hour stability run clean; Go suite green,D2.6 D2.7 D3.1 D4.1,both,,done,,2026-12-20,refs/minikern/2026-12-20-gate-d.txt,"2026-12-20: (matt, panel) APPROVED refs/minikern/2026-12-20-gate-d.txt @848576fc | 2026-12-20: Approved by Matt in the panel (12:59:56Z) and in conversation."
 E,track,,Presentation (separate project),,,,,,,,,
 E1,task,E,Interim output,,,,,,,,,
-E1.1,sub,E1,"Render offscreen, then CPU-copy into the existing framebuffer (if HDMI fb exists) or dump PPM over NetFS",Rendered image visible on screen or retrievable over NetFS,GATE-D,claude,M,todo,,,,
+E1.1,sub,E1,"Render offscreen, then CPU-copy into the existing framebuffer (if HDMI fb exists) or dump PPM over NetFS",Rendered image visible on screen or retrievable over NetFS,GATE-D,claude,M,done,2026-12-20,2026-12-20,refs/minikern/2026-12-20-first-picture.txt; tests/gpu/show,"2026-12-20: Drawn at 1920x1080, copied into /dev/fb0 (HDMI option) and retrieved over NetFS; both the same pixels. No monitor is attached, so not seen on one."
 E2,task,E,Display path,,,,,,,,,
 E2.1,sub,E2,JH7110 display controller and HDMI driver,Separate plan exists,,claude,L,later,,,,
 E2.2,sub,E2,KMS and dma-buf scanout of GPU buffers,Direct scanout works,E2.1 GATE-D,claude,L,later,,,,

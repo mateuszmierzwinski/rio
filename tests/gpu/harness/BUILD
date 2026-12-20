@@ -24,6 +24,7 @@ cc_library(
         "vk_image.c",
         "vk_memory.c",
         "vk_result.c",
+        "vk_scene.c",
         "vk_texture.c",
     ],
     hdrs = ["harness.h"],

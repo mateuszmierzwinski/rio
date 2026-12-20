@@ -8,7 +8,7 @@
 #                    for; stripped
 #   /usr/share       where the loader finds the driver (icd.d), Mesa's drirc.d
 #   /usr/bin         vulkaninfo
-#   /usr/lib/rio     the tests: gpu/ (the ladder), cxx/
+#   /usr/lib/rio     the tests: gpu/ (the ladder, show), cxx/
 #
 # From what build_musl_cross.sh, build_userland_musl.sh and Bazel have built;
 # nothing is compiled here but the tests. /usr/share/rio-userland.txt lists every
@@ -49,7 +49,7 @@ cp -r "$staging/usr/share/drirc.d" "$root/usr/share/"
 
 platform=(-c opt --platforms=//platforms:riscv64_linux_musl) # optimised, as the oracle's are: times are compared
 ladder="t1_instance t2_buffer t3_transfer t4_compute t5_triangle t6_texture t7_blur"
-targets=(//tests/cxx:cxx_test //tests/cxx:libplugin.so //tests/gpu/harness:vk_selftest)
+targets=(//tests/cxx:cxx_test //tests/cxx:libplugin.so //tests/gpu/harness:vk_selftest //tests/gpu/show:show)
 for t in $ladder; do targets+=("//tests/gpu/ladder:$t"); done
 bazel build "${platform[@]}" "${targets[@]}" > /dev/null 2>&1 || { log "the tests do not build"; exit 1; }
 for t in "${targets[@]}"; do

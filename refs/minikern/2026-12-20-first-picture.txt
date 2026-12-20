@@ -1,0 +1,46 @@
+E1.1: the GPU's first picture on minikern's screen (2026-12-20)
+
+Board booted with minikern.testdev minikern.pvr minikern.hdmi=1920x1080
+minikern.netfs=192.168.86.119:8081, the kernel of 2d42dc7; Go gate 39 of 39 on
+that boot and on the normal boot after it. /dev/fb0 is the memory that the
+display controller is given to scan out.
+
+  - drawn by the GPU at 1920x1080, copied to /dev/fb0 by the CPU, read back
+    with `cat /dev/fb0`: 2026-12-20-first-picture.png
+  - the same picture written over NetFS (/net/first.ppm), same sha256 on the
+    board and on the workstation
+  - the screen's pixels equal the NetFS file's, all 2073600 of them
+  - at 256x256 the file's checksum is T5's on Linux, 8071cffc0b3face9
+  - T5 and T6, now drawn through the shared gh_scene: Linux's checksums
+
+Not shown: the picture on a monitor. None is attached to the board.
+The copy takes 147 ms, so fewer than 7 pictures a second; direct scanout is
+plan E2.2. The cause was not measured.
+
+minikern 1.1
+788ae0147bdf979a6575938ca2d7d4403788588f7be2010f03776c968fd1ab49  /dev/fb0
+$ ./show
+show: 1920x1080 drawn by PowerVR B-Series BXE-4-32 MC1 in 63.4 ms
+show: copied to /dev/fb0 in 146.1 ms
+exit=0
+$ ./show
+show: 1920x1080 drawn by PowerVR B-Series BXE-4-32 MC1 in 23.3 ms
+show: copied to /dev/fb0 in 147.4 ms
+exit=0
+$ ./show -p /net/first.ppm
+show: 1920x1080 drawn by PowerVR B-Series BXE-4-32 MC1 in 22.8 ms
+show: written to /net/first.ppm
+exit=0
+$ ./show -p /net/t5size.ppm -g 256x256
+show: 256x256 drawn by PowerVR B-Series BXE-4-32 MC1 in 13.4 ms
+show: written to /net/t5size.ppm
+exit=0
+$ ./t5_triangle
+{"test":"T5","pass":true,"skipped":false,"checksum":"8071cffc0b3face9","ms":424.528,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+exit=0
+$ ./t6_texture
+{"test":"T6","pass":true,"skipped":false,"checksum":"f54dcb2a82de0321","ms":431.495,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+exit=0
+7aeff3524387b34c42c1466280c1ae780eaa4b1e669a196eaa612383fabd73a2  /dev/fb0
+dce4bf90f5cf7a17fecccf8f6fcccb28094a8507871a1836b6fd628d77c66e29  /net/first.ppm
+40284bb9185c436e56c225867ad081f07741b6f5c232fa15f3ad3c2d3036eed5  /net/t5size.ppm

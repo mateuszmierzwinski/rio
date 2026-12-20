@@ -66,6 +66,7 @@ The first shader is T4's `double.comp`.
 - **Output.** `gh_ppm_write`/`gh_ppm_save` write binary PPM (P6, alpha dropped).
   `gh_image_checksum` is FNV-1a 64 over the pixels row by row: it ignores row padding, so the same image
   at two pitches has the same checksum. `gh_now_ms` reads the monotonic clock.
+- **Scenes.** `gh_scene` is one picture, drawn offscreen and read back: T5, T6 and `show` use it.
 - **Entry points.** The ones the ladder uses are listed once, in `GH_INSTANCE_FNS`/`GH_DEVICE_FNS`. A test
   that needs another adds it there.
 
@@ -93,6 +94,14 @@ by Bazel, unmodified, and never copied into this MIT tree.
 `misbehave/misbehave forever|wild|good`: a compute job that never ends, one whose buffer's memory is freed, and an
 honest one. Each then checks that an honest job on a new device works. Not part of the ladder, as `forever` takes
 half a minute and keeps other compute jobs waiting. What Linux does is in `refs/linux-oracle/misbehave.txt`.
+
+## A picture on a screen (`show/`, plan E1.1)
+
+`show` draws T5's triangle at the size of `/dev/fb0` and the CPU copies it there; `show -p out.ppm [-g WxH]` writes a
+file instead. With `-g 256x256` the file has T5's own pixels. On minikern the screen comes from the boot options
+`minikern.hdmi=1920x1080` (HDMI) or `minikern.vfb=1920x1080` (memory only, as `vncd` serves it). Results:
+`refs/minikern/2026-12-20-first-picture.txt`. Programs that use the GPU need
+`PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1` (Mesa does not call this GPU conformant). Showing the GPU's memory without a copy is plan E2.
 
 ## On minikern (plan D)
 

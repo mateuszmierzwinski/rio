@@ -313,6 +313,30 @@ VkResult gh_texture_create(struct gh_vk *ctx, uint32_t width, uint32_t height, c
 // gh_texture_destroy frees the texture; safe on a zeroed one.
 void gh_texture_destroy(struct gh_vk *ctx, struct gh_texture *t);
 
+// gh_scene is one picture of 32-bit pixels: the image it is drawn into, the
+// pipeline that draws it, and the buffer it is read back to (tightly packed).
+// The caller sets clear, vertices and set between create and render.
+struct gh_scene {
+	struct gh_image image;
+	struct gh_target target;
+	struct gh_graphics pipe;
+	struct gh_buffer readback;
+	VkClearColorValue clear;
+	uint32_t vertices;    // drawn in one call, from gl_VertexIndex
+	VkDescriptorSet set;  // set 0, or VK_NULL_HANDLE
+};
+
+// gh_scene_create makes a width x height scene in format, drawn by spec.
+VkResult gh_scene_create(struct gh_vk *ctx, uint32_t width, uint32_t height, VkFormat format,
+			 const struct gh_graphics_spec *spec, struct gh_scene *out);
+
+// gh_scene_render draws the scene once and waits until its pixels are in
+// s->readback.map, for at most timeout_ms (VK_TIMEOUT: see gh_submit_once).
+VkResult gh_scene_render(struct gh_vk *ctx, struct gh_scene *s, uint32_t timeout_ms);
+
+// gh_scene_destroy frees the scene; safe on a zeroed one.
+void gh_scene_destroy(struct gh_vk *ctx, struct gh_scene *s);
+
 // ── Output and measurement (no Vulkan) ──────────────────────────────────
 
 // gh_ppm_write writes width x height RGBA8 pixels (row_bytes apart) as a binary
