@@ -6,6 +6,31 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-20 — 1.1.1797750097
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 92 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-18T11:10:18-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The run: the shell's `( cmd & )` fix (a subshell's background jobs ended with it). The change adds no finding.
+
+- **Accepted, as on 2026-12-18 and unchanged:** gosec's 10 (init, shell and service manager running programs and
+  touching service directories) and gitleaks' 1 (AWS's documentation key in `fssd`'s test).
+- **Gone since then:** gosec's one high (G115 in xfscheck, annotated that day), golint's 4 and golangci-lint's 6.
+- **Binnacle**, scanned again after this entry was made: gate OK.
+
 ## 2026-12-18 — 1.1.1797608079
 
 | Check | Result |

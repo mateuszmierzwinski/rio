@@ -100,6 +100,30 @@ func TestStepBudgetEndsInfiniteLoops(t *testing.T) {
 	}
 }
 
+// A program or a list started in ( … & ) goes on when the subshell is over;
+// it once ended with it, often before the program had even started.
+func TestBackgroundJobsOutliveTheirSubshell(t *testing.T) {
+	for _, script := range []string{
+		"(/bin/sh -c 'sleep 0.2; echo ran' > out &)",
+		"({ sleep 0.2; echo ran > out; } &)",
+		"((/bin/sh -c 'sleep 0.2; echo ran' > out &))",
+	} {
+		s := osShell(t.TempDir(), []string{"PATH=/usr/bin:/bin"}, "")
+		out, errOut, st := runIn(s, script+"; until [ -s out ]; do n=x$n; [ ${#n} -lt 50 ] || exit 9; sleep 0.1; done; cat out")
+		if out != "ran\n" || st != 0 {
+			t.Errorf("%s: out %q err %q status %d", script, out, errOut, st)
+		}
+	}
+}
+
+// $(…) has one reader: what a job in it would write later is not waited for.
+func TestBackgroundJobsEndWithTheirCommandSubstitution(t *testing.T) {
+	out, errOut, st := runIn(osShell(t.TempDir(), []string{"PATH=/usr/bin:/bin"}, ""), "(x=$( { sleep 0.3; echo late; } & echo now); sleep 0.5; echo \"$x\")")
+	if out != "now\n" || st != 0 {
+		t.Fatalf("%q %q %d", out, errOut, st)
+	}
+}
+
 func TestBackgroundJobKilledByPid(t *testing.T) {
 	out, errOut, st := runIn(limitedShell(Limits{}), "while :; do :; done & p=$!; kill -TERM $p; wait $p; echo $?")
 	if st != 0 || out != "143\n" {

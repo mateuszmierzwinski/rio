@@ -68,11 +68,15 @@ func (s *Shell) killedStatus() int {
 	return 143
 }
 
-// runSubshell runs ( list ).
+// runSubshell runs ( list ). Its background jobs outlive it, as processes
+// would: they end with the shell around it at the latest.
 func (s *Shell) runSubshell(stmts []*syntax.Stmt) error {
 	sub, err := s.forkSubshell()
 	if err != nil {
 		return err
+	}
+	if sub.jobBase == nil {
+		sub.jobBase = s.ctx
 	}
 	sub.runAsChild(func() error { return sub.runStmts(stmts) })
 	s.status = sub.status
@@ -80,12 +84,14 @@ func (s *Shell) runSubshell(stmts []*syntax.Stmt) error {
 }
 
 // commandSubst runs $(…) and returns its output without trailing newlines.
-// The output is bounded by Limits.MaxValue.
+// The output is bounded by Limits.MaxValue. A background job in it ends with
+// it, for nobody reads what it would still write.
 func (s *Shell) commandSubst(stmts []*syntax.Stmt) (string, error) {
 	sub, err := s.forkSubshell()
 	if err != nil {
 		return "", err
 	}
+	sub.jobBase = nil
 	buf := &limitBuffer{max: s.limits.MaxValue}
 	sub.fds[1] = writerEntry(buf)
 	sub.runAsChild(func() error { return sub.runStmts(stmts) })
