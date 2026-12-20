@@ -1,0 +1,30 @@
+# 2026-12-20, plan D5.2: Khronos' tests on minikern, the 16943 cases of refs/linux-oracle/deqp, with tools/linux/run_cts_minikern.sh.
+# Every case has Linux's result, so the list is refs/linux-oracle/deqp/results.txt.xz. Kernel 47582ec17426f800; the four cases that share
+# buffers again on dc85e79e2f09dacf, which differs from it in how a shared buffer is opened. Linux took 50 minutes.
+09:41:24 run_cts_minikern: 16943 cases; # up=1 asleep=1 core=36.50.54.182 core_hz=0 lost=188436 sent=32637 interrupts=32790 missed=0 from_firmware=194 resets=0 sleeps=7
+10:19:47 run_cts_minikern:    4644 NotSupported   12299 Pass ; # up=1 asleep=1 core=36.50.54.182 core_hz=0 lost=718937 sent=118141 interrupts=121936 missed=0 from_firmware=391 resets=0 sleeps=119
+10:19:48 run_cts_minikern: 0 differ from Linux, 0 of them for the worse; /home/mmierzwinski/ExtDrive/RIO/.cache/cts/20261220T094117Z
+
+== the first run, kernel b4ad443dc16bc5f0: 15 did worse
+08:21:23 run_cts_minikern: copying deqp-vk to the board
+08:22:57 run_cts_minikern: 16943 cases; # up=1 asleep=1 core=36.50.54.182 core_hz=0 lost=6174 sent=2375 interrupts=2372 missed=0 from_firmware=0 resets=0 sleeps=5
+09:03:43 run_cts_minikern:       2 Fail    4652 NotSupported   12284 Pass       5 ResourceError ; # up=1 asleep=1 core=36.50.54.182 core_hz=0 lost=361275 sent=58696 interrupts=62264 missed=0 from_firmware=218 resets=0 sleeps=118
+09:03:43 run_cts_minikern: 15 differ from Linux, 15 of them for the worse; /home/mmierzwinski/ExtDrive/RIO/.cache/cts/20261220T082119Z
+dEQP-VK.memory.map_placed.exact_size.size_1048576 Pass NotSupported
+dEQP-VK.memory.map_placed.exact_size.size_4096 Pass NotSupported
+dEQP-VK.memory.map_placed.exact_size.size_65536 Pass NotSupported
+dEQP-VK.memory.map_placed.exact_size.size_8192 Pass NotSupported
+dEQP-VK.memory.map_placed.unmap_reserve.size_1048576 Pass NotSupported
+dEQP-VK.memory.map_placed.unmap_reserve.size_4096 Pass NotSupported
+dEQP-VK.memory.map_placed.unmap_reserve.size_65536 Pass NotSupported
+dEQP-VK.memory.map_placed.unmap_reserve.size_8192 Pass NotSupported
+dEQP-VK.memory.opaque_and_dma.b8g8r8a8_unorm_sample Pass ResourceError
+dEQP-VK.memory.opaque_and_dma.b8g8r8a8_unorm_transfer Pass ResourceError
+dEQP-VK.memory.opaque_and_dma.r8g8b8a8_unorm_sample Pass ResourceError
+dEQP-VK.memory.opaque_and_dma.r8g8b8a8_unorm_transfer Pass ResourceError
+dEQP-VK.memory.pipeline_barrier.graphics.host_write_uniform_buffer.1048576 Pass Fail
+dEQP-VK.memory.pipeline_barrier.graphics.host_write_uniform_buffer.65536 Pass Fail
+dEQP-VK.memory.pipeline_barrier.graphics.transfer_dst_uniform_buffer.1048576 Pass ResourceError
+
+Why: no memfd_create (map_placed); no PRIME (opaque_and_dma); 4096 GPU buffers a program and 512 mappings a process at most
+(pipeline_barrier). Linux has no limit for the first and 65530 for the second; minikern now has 32768 and 65530.

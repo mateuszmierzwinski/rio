@@ -195,6 +195,9 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   What misbehaves is tested with `tests/gpu/misbehave forever|wild` (`refs/linux-oracle/misbehave.txt`): the firmware ends an endless job after
   30 s; a killed program's spaces are unmapped so that its jobs end at once. **The age of a job says nothing**: it may wait behind others.
   Only when no job ends for 60 s is the GPU reset, and that loses everybody's jobs, whose programs are told VK_SUCCESS, as on Linux.
+- **A fixed limit shows as "out of memory" in somebody else's program** (2026-12-20). Khronos' tests failed at 4096 GPU buffers and at
+  512 mappings a process, with 8 GB free. Linux's limits are 65530 mappings and none for buffers; ours are 65530 and 32768. A process's
+  regions (`struct vma_set`) may live outside the process record: copy them with `vma_copy`, hand them over with `vma_move`, never `=`.
 - **A signal ends a sleep early, and `sched_wait_on` then says KERR_TIMEDOUT** like at the deadline (Go's runtime signals its
   threads all the time): who waits for a device looks at the clock and waits again. And **a thread killed in its sleep
   never comes back** unless it said `sched_hold(1)`: hold around whatever must not stay half done.

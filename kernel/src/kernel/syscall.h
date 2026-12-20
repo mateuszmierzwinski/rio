@@ -100,6 +100,7 @@ void syscall_allow_write_and_execute(bool on);
 #define SYS_RSEQ 293u
 #define SYS_PRLIMIT64 261u
 #define SYS_GETRANDOM 278u
+#define SYS_MEMFD_CREATE 279u
 #define SYS_RISCV_HWPROBE 258u
 
 /* A handler sees the frame and returns what goes in `a0`. Negative values

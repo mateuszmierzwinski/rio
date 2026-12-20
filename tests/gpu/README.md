@@ -93,3 +93,12 @@ by Bazel, unmodified, and never copied into this MIT tree.
 `misbehave/misbehave forever|wild|good`: a compute job that never ends, one whose buffer's memory is freed, and an
 honest one. Each then checks that an honest job on a new device works. Not part of the ladder, as `forever` takes
 half a minute and keeps other compute jobs waiting. What Linux does is in `refs/linux-oracle/misbehave.txt`.
+
+## On minikern (plan D)
+
+Boot with `minikern.pvr`. From the laptop, at home or over the VPN:
+
+| What | Command | Result of 2026-12-20 |
+|---|---|---|
+| T5 and T7 for an hour, with a dump and a power cycle should it hang | `tools/hil/gpu_soak.sh 60` | `refs/minikern/2026-12-20-ladder-soak.txt` |
+| Khronos' tests, the cases that Linux ran | `tools/linux/run_cts_minikern.sh .cache/b5/deqp` | `refs/minikern/2026-12-20-deqp.txt` |

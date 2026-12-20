@@ -1,0 +1,37 @@
+# 2026-12-20, plan D2 and D4.1: the ladder and an hour of T5 and T7 on minikern (kernel b4ad443dc16bc5f0, commit 31da2f6).
+# Checksums equal refs/linux-oracle/ladder/2026-12-18-ladder-rascaldust.json. The ioctl traces were compared on 2026-12-19 (gpu-jobs.txt).
+{"test":"T1","pass":true,"skipped":false,"checksum":"0000000036054182","ms":3335.308,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T2","pass":true,"skipped":false,"checksum":"83bdc73b0ede5e32","ms":204.477,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T3","pass":true,"skipped":false,"checksum":"8ce019fcad97fb25","ms":72.099,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T4","pass":true,"skipped":false,"checksum":"5f9454df3b19197f","ms":776.181,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T5","pass":true,"skipped":false,"checksum":"8071cffc0b3face9","ms":464.298,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T6","pass":true,"skipped":false,"checksum":"f54dcb2a82de0321","ms":473.399,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T7","pass":true,"skipped":false,"checksum":"32ff0065ebf2dbd6","ms":410.391,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+run_ladder: 7 passed, 0 failed, 0 skipped -> /tmp/ladder.json
+rc=0
+{"pass": true, "passed": 7, "failed": 0, "skipped": 0, "tests": [
+  {"test":"T1","pass":true,"skipped":false,"checksum":"0000000036054182","ms":3335.308,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""},
+  {"test":"T2","pass":true,"skipped":false,"checksum":"83bdc73b0ede5e32","ms":204.477,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""},
+  {"test":"T3","pass":true,"skipped":false,"checksum":"8ce019fcad97fb25","ms":72.099,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""},
+  {"test":"T4","pass":true,"skipped":false,"checksum":"5f9454df3b19197f","ms":776.181,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""},
+  {"test":"T5","pass":true,"skipped":false,"checksum":"8071cffc0b3face9","ms":464.298,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""},
+  {"test":"T6","pass":true,"skipped":false,"checksum":"f54dcb2a82de0321","ms":473.399,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""},
+  {"test":"T7","pass":true,"skipped":false,"checksum":"32ff0065ebf2dbd6","ms":410.391,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+]}
+
+== tools/hil/gpu_soak.sh 60
+06:54:52 gpu_soak: 60 minutes; before: # up=1 asleep=1 core=36.50.54.182 core_hz=0 lost=62450 sent=11277 interrupts=11919 missed=0 from_firmware=2 resets=0 sleeps=20 MemFree:         8050720 kB Areas:               316 kB 
+07:55:15 t5_triangle 22 1552 end t7_blur 17 85 end 
+07:55:20 gpu_soak: t5_triangle: 1550 runs, 0 not right
+07:55:23 gpu_soak: t7_blur: 83 runs, 0 not right
+07:55:33 gpu_soak: after: # up=1 asleep=1 core=36.50.54.182 core_hz=0 lost=1802386 sent=287660 interrupts=309240 missed=0 from_firmware=2 resets=0 sleeps=151 MemFree:         8061072 kB Areas:               316 kB 
+07:55:33 gpu_soak: PASS, see /home/mmierzwinski/ExtDrive/RIO/.cache/soak/20261220T065445Z
+T7, ms: median 416.8, 411.9 to 436.8. T5: median 473.7, 453.2 to 1423.4; it shares the GPU and the processors with T7.
+
+== again on the kernel of plan D5.2, dc85e79e2f09dacf
+10:48:45 gpu_soak: 60 minutes; before: # up=1 asleep=1 core=36.50.54.182 core_hz=0 lost=2546 sent=1752 interrupts=1782 missed=0 from_firmware=0 resets=0 sleeps=4 MemFree:         8065372 kB Areas:               316 kB 
+11:49:16 t5_triangle 29 1593 end t7_blur -1 86 end 
+11:49:20 gpu_soak: t5_triangle: 1591 runs, 0 not right
+11:49:23 gpu_soak: t7_blur: 84 runs, 0 not right
+11:49:33 gpu_soak: after: # up=1 asleep=1 core=36.50.54.182 core_hz=0 lost=1799332 sent=286282 interrupts=309663 missed=0 from_firmware=0 resets=0 sleeps=112 MemFree:         8064204 kB Areas:               316 kB 
+11:49:33 gpu_soak: PASS, see /home/mmierzwinski/ExtDrive/RIO/.cache/soak/20261220T104838Z

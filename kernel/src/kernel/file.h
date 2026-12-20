@@ -118,6 +118,9 @@ struct file_ops {
      * descriptor (`struct file.pos`); NULL leaves `lseek` refusing it with
      * `ESPIPE`, which is right for a stream. */
     uint64_t (*size)(struct file *f);
+    /* `ftruncate`, for an object without a path that can change its size. It
+     * is then a regular file to `fstat`. NULL: it cannot. */
+    int (*truncate)(struct file *f, uint64_t bytes);
     /* Called when a driver's device is opened, before the descriptor is
      * installed; an error refuses the open (`EBUSY` for a device one holder
      * at a time may have). NULL: every open is accepted. */

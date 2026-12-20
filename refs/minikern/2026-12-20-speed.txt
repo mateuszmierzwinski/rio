@@ -1,0 +1,118 @@
+# 2026-12-20, plan D3.1: the ladder's times, ms, on the same board. Linux: 7.3.9, and Mesa 26.3.2 built alike on both.
+# T7, the GPU's speed: 410.3 under minikern, 409.8 under Linux at 1500 MHz (410.2 at 750): 0.1 %.
+# The others are mostly the CPU's work: making pipelines, and loading Mesa.
+test   Linux 1500 MHz   Linux 750 MHz   minikern, 1000 MHz   the same, tests built as Linux's are (-O2)
+T1     971              1790            2908-3216            2911-3213
+T2     154              188             204                  175
+T3     51               65              72                   63
+T4     594              721             780                  687
+T5     330              407             465                  414
+T6     80-334           412             474                  425
+T7     409.8            410.2           410.3                410.4
+Why the rest is slower:
+1. The processor runs at 1000 MHz, as U-Boot leaves it; Linux sets 1500 (kernel/docs/ROADMAP.md, 8).
+2. The tests were built without -O2. tools/toolchain/package_userland.sh now builds them with it.
+3. The first mapping of a library reads the whole file (below), on every start: 274 ms for libstdc++, 149 for Mesa. At times a read
+   takes twice as long, which is why one run in three is up to 300 ms slower, wherever in the program that falls. A page cache is in
+   kernel/docs/ROADMAP.md, 2. The program's own time is always 460 ms for T5; the kernel's is 790 or 1090.
+
+== Linux
+scaling_governor:performance
+scaling_available_frequencies:375000 500000 750000 1500000 
+scaling_cur_freq:1500000
+/sys/kernel/debug/clk/pll0_out/clk_rate:1500000000
+/sys/kernel/debug/clk/cpu_core/clk_rate:1500000000
+== 1500000 kHz
+t1_instance "ms":971.002 wall=1091
+t1_instance "ms":969.730 wall=1089
+t1_instance "ms":971.255 wall=1090
+t2_buffer "ms":153.912 wall=272
+t2_buffer "ms":153.638 wall=272
+t2_buffer "ms":153.764 wall=271
+t3_transfer "ms":51.470 wall=170
+t3_transfer "ms":51.286 wall=170
+t3_transfer "ms":51.420 wall=170
+t4_compute "ms":593.551 wall=712
+t4_compute "ms":595.001 wall=713
+t4_compute "ms":594.304 wall=712
+t5_triangle "ms":329.858 wall=449
+t5_triangle "ms":329.771 wall=449
+t5_triangle "ms":330.276 wall=450
+t6_texture "ms":334.395 wall=454
+t6_texture "ms":80.238 wall=200
+t6_texture "ms":80.182 wall=200
+t7_blur "ms":409.738 wall=16955
+t7_blur "ms":409.816 wall=16954
+t7_blur "ms":409.632 wall=16956
+== 750000 kHz
+t1_instance "ms":1791.475 wall=2011
+t1_instance "ms":1785.657 wall=2005
+t1_instance "ms":1791.690 wall=2013
+t2_buffer "ms":187.833 wall=405
+t2_buffer "ms":187.884 wall=406
+t2_buffer "ms":188.092 wall=405
+t3_transfer "ms":64.696 wall=281
+t3_transfer "ms":64.621 wall=281
+t3_transfer "ms":64.399 wall=281
+t4_compute "ms":721.240 wall=939
+t4_compute "ms":720.328 wall=939
+t4_compute "ms":723.466 wall=941
+t5_triangle "ms":406.838 wall=626
+t5_triangle "ms":406.601 wall=625
+t5_triangle "ms":406.993 wall=627
+t6_texture "ms":412.197 wall=631
+t6_texture "ms":412.631 wall=631
+t6_texture "ms":412.052 wall=630
+t7_blur "ms":410.184 wall=20595
+t7_blur "ms":410.175 wall=20586
+t7_blur "ms":410.192 wall=20593
+== minikern, then with -O2 (after 38 minutes of Khronos' tests)
+== /usr/lib/rio/gpu
+t1_instance "ms":3214.777 wall=4s
+t1_instance "ms":2907.858 wall=5s
+t1_instance "ms":3216.463 wall=4s
+t2_buffer "ms":445.984 wall=1s
+t2_buffer "ms":203.583 wall=1s
+t2_buffer "ms":204.884 wall=2s
+t3_transfer "ms":71.007 wall=1s
+t3_transfer "ms":72.152 wall=1s
+t3_transfer "ms":71.535 wall=2s
+t4_compute "ms":780.195 wall=2s
+t4_compute "ms":780.033 wall=2s
+t4_compute "ms":1012.773 wall=2s
+t5_triangle "ms":713.399 wall=2s
+t5_triangle "ms":709.714 wall=2s
+t5_triangle "ms":708.354 wall=2s
+t6_texture "ms":723.698 wall=1s
+t6_texture "ms":723.756 wall=1s
+t6_texture "ms":723.470 wall=1s
+t7_blur "ms":410.333 wall=34s
+t7_blur "ms":410.331 wall=35s
+t7_blur "ms":410.275 wall=34s
+== /tmp/opt
+t1_instance "ms":2911.354 wall=4s
+t1_instance "ms":3209.340 wall=4s
+t1_instance "ms":3213.158 wall=4s
+t2_buffer "ms":175.308 wall=2s
+t2_buffer "ms":175.033 wall=1s
+t2_buffer "ms":316.848 wall=1s
+t3_transfer "ms":63.634 wall=1s
+t3_transfer "ms":63.418 wall=1s
+t3_transfer "ms":63.337 wall=2s
+t4_compute "ms":686.246 wall=2s
+t4_compute "ms":686.419 wall=2s
+t4_compute "ms":680.198 wall=2s
+t5_triangle "ms":490.851 wall=2s
+t5_triangle "ms":591.281 wall=2s
+t5_triangle "ms":561.799 wall=2s
+t6_texture "ms":616.874 wall=2s
+t6_texture "ms":667.486 wall=2s
+t6_texture "ms":672.646 wall=2s
+t7_blur "ms":410.307 wall=23s
+t7_blur "ms":410.402 wall=23s
+t7_blur "ms":410.395 wall=23s
+# up=1 asleep=0 core=36.50.54.182 core_hz=409599999 lost=776961 sent=127733 interrupts=131663 missed=0 from_firmware=391 resets=0 sleeps=125
+== opening and mapping, ms
+/usr/lib/libstdc++.so.6 (22 MB):              open 0.7  map 273-276, once 570
+/usr/lib/libvulkan_powervr_mesa.so (12 MB):   open 0.7  map 148-151, once 230
+/usr/lib/libz.so.1 (80 kB):                   open 0.4  map 0.7

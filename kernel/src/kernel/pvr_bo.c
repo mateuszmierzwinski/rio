@@ -33,9 +33,15 @@ struct pvr_bo *pvr_bo_find(const struct drm_client *c, uint32_t handle) {
     return handles_find(&c->buffers, handle);
 }
 
-static void drop(struct pvr_bo *bo) {
-    (void)area_delete(bo->area); /* mappings hold it on */
-    kfree(bo);
+void pvr_bo_get(struct pvr_bo *bo) {
+    bo->refs++;
+}
+
+void pvr_bo_put(struct pvr_bo *bo) {
+    if (--bo->refs == 0) {
+        (void)area_delete(bo->area); /* mappings hold it on */
+        kfree(bo);
+    }
 }
 
 static bool makes_sense(const struct pvr_create_bo *a) {
@@ -55,6 +61,7 @@ static int make(const struct pvr_create_bo *a, struct pvr_bo **out) {
         kfree(bo);
         return rc;
     }
+    bo->refs = 1;
     bo->flags = a->flags;
     *out = bo;
     return KERR_OK;
@@ -70,7 +77,7 @@ static int32_t create_bo(struct drm_client *c, void *data) {
     }
     handle = handles_add(&c->buffers, bo);
     if (handle == 0) {
-        drop(bo);
+        pvr_bo_put(bo);
         return KERR_NOSPC;
     }
     a->handle = handle;
@@ -95,7 +102,7 @@ static int32_t close_buffer(struct drm_client *c, void *data) {
     if (bo == NULL) {
         return KERR_INVAL;
     }
-    drop(bo);
+    pvr_bo_put(bo);
     return KERR_OK;
 }
 
@@ -108,7 +115,7 @@ struct area *pvr_bo_at(const struct drm_client *c, uint64_t offset) {
 
 static bool drop_one(uint32_t handle, void *obj, void *ctx) {
     (void)handles_remove(ctx, handle);
-    drop(obj);
+    pvr_bo_put(obj);
     return true;
 }
 

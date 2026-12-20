@@ -57,4 +57,4 @@ musl. That a name is in the table says it exists, not that it is right: the cont
 | `writev` | musl programs | yes (sys_io.c) |
 
 Not used by any of it, so not needed for the GPU work: `eventfd2`, `timerfd_*`, `memfd_create`, `epoll_*`, SysV IPC,
-PRIME descriptor passing.
+PRIME descriptor passing. (2026-12-20: Khronos' tests do use `memfd_create` and PRIME, and minikern has both since then.)

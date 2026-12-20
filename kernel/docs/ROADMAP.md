@@ -117,7 +117,9 @@ git, and the pitfalls are in `CLAUDE.md` §5.
 
 - **A mapped file is held whole, once per open** (2026-12-19, B3). `mmap` reads the file into the kernel's heap, up to
   64 MiB, and each faulted page is then a copy: five programs using `libstdc++.so` (22 MiB unstripped) hold it five times,
-  before their own pages. Good enough for the first Mesa runs with stripped libraries; LLVM will not fit. What it needs:
+  before their own pages. Good enough for the first Mesa runs with stripped libraries; LLVM will not fit. It is also what a
+  program's start costs (measured 2026-12-20): 274 ms for that library and 149 for Mesa's driver, each time, as nothing of it is
+  kept (`refs/minikern/2026-12-20-speed.txt`). What it needs:
   file pages read on demand and shared (a fault that may sleep on the disk, a page cache keyed by inode and offset).
 
 
@@ -605,6 +607,12 @@ does — a run-time corruption must not take the board down to read-only.** In o
   array of their own: counting who wants to run, on every return to user, read 512 entries a kilobyte apart. It is not
   the emulated clock: `rdtime` is 0.4 µs. Not yet looked at: the remote fence, `sched_arm_timer`'s firmware call, the
   lock's own records, the core's clock rate under the governor. Linux answers in well under 1 µs.
+- **The processor runs at 1.0 GHz, and the kernel says 1.5** (measured 2026-12-20) — PLL0 reads 24 MHz × 83⅓ ÷ 2 = 1000 MHz
+  (syscon `0x18`–`0x24`: `004dea80 00000053 55555555 00b02601`), which is how U-Boot leaves it. `cpufreq_jh7110.c` takes the
+  device tree's top point for what divider 1 gives, so every rate it prints is a half too high. Linux sets PLL0 to 1500 MHz
+  itself. Two steps: say the true rate (S: read PLL0 as `crg_pll2_hz` reads PLL2), which is safe; and run at 1.5 GHz, whose
+  operating point asks for 1.04 V: **the operator's decision**, as voltages are not to be touched here. It is why programs
+  that mostly compute are slower than under Linux (`refs/minikern/2026-12-20-speed.txt`).
 - **`munmap` of much memory in single pages is one long hold of the kernel lock** (seen 2026-12-19): 1.9 GiB, half of it
   present as 4 KiB pages, takes 8 s in QEMU, and every other hart waits. Not measured on the board. It could let the lock go
   between steps, as `areas.c` does. The `klock` lines' "us at 1 GHz" are about three times too large in QEMU, whose cycle

@@ -14,6 +14,8 @@
  */
 #include "core/vma.h"
 
+#include <stdlib.h>
+
 #include "core/errno.h"
 #include "ktest.h"
 
@@ -273,6 +275,162 @@ static void test_each_half_of_a_cut_file_region_holds_a_reference(void) {
     vma_set_split_hook(NULL);
 }
 
+/* ── many regions ───────────────────────────────────────────────────────── */
+
+static uint32_t blocks_out, blocks_made;
+static bool memory_gone;
+
+static void *take(uint32_t bytes) {
+    void *p = memory_gone ? NULL : calloc(1, bytes);
+    blocks_out += p != NULL;
+    blocks_made += p != NULL;
+    return p;
+}
+
+static void give(void *p) {
+    blocks_out--;
+    free(p);
+}
+
+/* Every second page, so that none merges; the order is not the address's. */
+static virt_t nth(uint32_t i, uint32_t of) {
+    return WINDOW_LO + (virt_t)((uint64_t)i * 7919u % of) * 2u * PAGE;
+}
+
+static bool all_there(const struct vma_set *s, uint32_t of) {
+    bool right = s->n == of;
+    for (uint32_t i = 0; right && i < of; i++) {
+        const struct vma *v = vma_find(s, nth(i, of));
+        right = v != NULL && v->start == nth(i, of) && vma_find(s, nth(i, of) + PAGE) == NULL &&
+                (i == 0 || s->v[i - 1].end <= s->v[i].start);
+    }
+    return right;
+}
+
+static void fill(uint32_t of) {
+    vma_clear(&set);
+    for (uint32_t i = 0; i < of; i++) {
+        KTEST_CHECK(vma_insert(&set, nth(i, of), nth(i, of) + PAGE, 3u, 0) == KERR_OK);
+    }
+}
+
+static void test_many_regions(void) {
+    const struct vma *kept;
+    vma_set_memory(take, give);
+    fill(VMA_FEW);
+    KTEST_CHECK(blocks_out == 0);
+    kept = vma_find(&set, nth(3, VMA_FEW));
+    fill(10000u);
+    KTEST_CHECK(all_there(&set, 10000u) && blocks_out == 5); /* 1024 to 16384 */
+    KTEST_CHECK(kept->end - kept->start == PAGE); /* stale, and still memory of the set */
+    KTEST_CHECK(vma_protect(&set, nth(5, 10000u), nth(5, 10000u) + PAGE, 1u) == KERR_OK);
+    KTEST_CHECK(vma_find(&set, nth(5, 10000u))->prot == 1u && set.n == 10000u);
+    KTEST_CHECK(vma_remove(&set, WINDOW_LO, WINDOW_HI, 0, 0) == KERR_OK && set.n == 0);
+    vma_clear(&set);
+    KTEST_CHECK(blocks_out == 0);
+}
+
+static void test_the_limit_is_linux_s(void) {
+    fill(VMA_MAX);
+    KTEST_CHECK(set.n == VMA_MAX);
+    KTEST_CHECK(vma_insert(&set, WINDOW_HI - PAGE, WINDOW_HI, 3u, 0) == KERR_NOMEM);
+    KTEST_CHECK(vma_remove(&set, WINDOW_LO, WINDOW_LO + PAGE, 0, 0) == KERR_OK);
+    KTEST_CHECK(vma_insert(&set, WINDOW_HI - PAGE, WINDOW_HI, 3u, 0) == KERR_OK);
+    vma_clear(&set);
+}
+
+/* A copy shares nothing with what it was made of, small or large. */
+static void test_copies_are_apart(void) {
+    static struct vma_set other;
+    const uint32_t sizes[] = {0, 5, VMA_FEW, 3000};
+    for (uint32_t i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {
+        fill(sizes[i]);
+        KTEST_CHECK(vma_copy(&other, &set) == KERR_OK);
+        vma_clear(&set);
+        KTEST_CHECK(all_there(&other, sizes[i]) && set.n == 0);
+        KTEST_CHECK(sizes[i] == 0 || (other.v == other.few) == (sizes[i] <= VMA_FEW));
+        vma_move(&set, &other);
+        KTEST_CHECK(all_there(&set, sizes[i]) && other.n == 0 && other.blocks == NULL);
+        KTEST_CHECK(vma_insert(&other, WINDOW_LO, WINDOW_LO + PAGE, 3u, 0) == KERR_OK && set.n == sizes[i]);
+    }
+    vma_clear(&set);
+    vma_clear(&other);
+    KTEST_CHECK(blocks_out == 0);
+}
+
+/* Any sequence of changes, against a plain table of pages: the same pages with
+ * the same rights, no two regions that could be one, in order. */
+#define MODEL_PAGES 96u
+
+static bool equals_model(const int *model) {
+    bool right = true;
+    for (uint32_t i = 0; i < MODEL_PAGES; i++) {
+        const struct vma *v = vma_find(&set, WINDOW_LO + i * PAGE);
+        right &= v == NULL ? model[i] < 0 : model[i] == (int)v->prot;
+    }
+    for (uint32_t i = 1; i < set.n; i++) {
+        const struct vma *a = &set.v[i - 1], *b = &set.v[i];
+        right &= a->end < b->start || (a->end == b->start && a->prot != b->prot);
+    }
+    return right;
+}
+
+static void test_any_order_of_changes(void) {
+    int model[MODEL_PAGES], wrong = 0;
+    uint32_t random = 1;
+    vma_clear(&set);
+    for (uint32_t i = 0; i < MODEL_PAGES; i++) {
+        model[i] = -1;
+    }
+    for (uint32_t step = 0; step < 200000u; step++) {
+        random = random * 1103515245u + 12345u;
+        uint32_t from = (random >> 8) % MODEL_PAGES, n = 1u + (random >> 16) % 8u, prot = (random >> 20) % 4u;
+        uint32_t to = from + n < MODEL_PAGES ? from + n : MODEL_PAGES;
+        virt_t at = WINDOW_LO + from * PAGE, end = WINDOW_LO + to * PAGE;
+        bool none = true, all = true;
+        for (uint32_t i = from; i < to; i++) {
+            none &= model[i] < 0;
+            all &= model[i] >= 0;
+        }
+        int rc, want, after = (int)prot;
+        switch ((random >> 24) % 3u) {
+        case 0:
+            rc = vma_insert(&set, at, end, prot, 0);
+            want = none ? KERR_OK : KERR_INVAL;
+            break;
+        case 1:
+            rc = vma_protect(&set, at, end, prot);
+            want = all ? KERR_OK : KERR_NOMEM;
+            break;
+        default:
+            rc = vma_remove(&set, at, end, 0, 0);
+            want = KERR_OK;
+            after = -1;
+        }
+        for (uint32_t i = from; want == KERR_OK && i < to; i++) {
+            model[i] = after;
+        }
+        wrong += rc != want || !equals_model(model);
+    }
+    KTEST_CHECK(wrong == 0);
+    vma_clear(&set);
+}
+
+static void test_without_memory_nothing_changes(void) {
+    static struct vma_set other;
+    fill(VMA_FEW);
+    memory_gone = true;
+    KTEST_CHECK(vma_insert(&set, WINDOW_HI - PAGE, WINDOW_HI, 3u, 0) == KERR_NOMEM);
+    KTEST_CHECK(all_there(&set, VMA_FEW));
+    memory_gone = false;
+    fill(VMA_FEW + 1u);
+    memory_gone = true;
+    KTEST_CHECK(vma_copy(&other, &set) == KERR_NOMEM && other.n == 0);
+    memory_gone = false;
+    vma_clear(&set);
+    KTEST_CHECK(blocks_out == 0);
+}
+
 int main(void) {
     KTEST_RUN(test_insert_and_find);
     KTEST_RUN(test_overlap_is_refused);
@@ -291,5 +449,10 @@ int main(void) {
     KTEST_RUN(test_a_range_is_free_only_if_all_of_it_is);
     KTEST_RUN(test_an_aligned_gap_is_found_or_refused);
     KTEST_RUN(test_each_half_of_a_cut_file_region_holds_a_reference);
+    KTEST_RUN(test_many_regions);
+    KTEST_RUN(test_the_limit_is_linux_s);
+    KTEST_RUN(test_copies_are_apart);
+    KTEST_RUN(test_without_memory_nothing_changes);
+    KTEST_RUN(test_any_order_of_changes);
     return ktest_failures();
 }

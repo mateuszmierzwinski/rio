@@ -499,6 +499,7 @@ void uspace_destroy(struct uproc *p) {
     klock_tag(KLOCK_TAG_STEP + 6u);
     pgtable_destroy(&p->pt);
     klock_tag(KLOCK_TAG_STEP + 7u);
+    vma_clear(&p->vmas);
     p->built = false;
 }
 
@@ -1663,7 +1664,7 @@ static void start_afresh(struct uproc *p) {
     p->built = false;
     p->shares_pt = false;
     drop_every_file(p);
-    p->vmas.n = 0;
+    vma_clear(&p->vmas);
     choose_layout(p);
 }
 
@@ -2183,7 +2184,7 @@ int uspace_exec(struct uproc *p, const struct exec_files *files, const char *pat
     if (had_own) {
         drop_every_file(p); /* what the old program had mapped; a borrower owns none */
     }
-    p->vmas = fresh->vmas;
+    vma_move(&p->vmas, &fresh->vmas);
     /* **The other two the field-by-field copy omitted.** The build path
      * writes eleven fields of the address space and this adopted nine, which
      * is the defect this whole block invites: a list of assignments has to
@@ -2562,6 +2563,7 @@ void uspace_release(struct uproc *p) {
         fd_release_table(p); /* one that never ran to exit (a failed fork) */
         pids[p - procs] = 0;
         kobject_unregister(&p->object);
+        vma_clear(&p->vmas);
         *p = (struct uproc){0};
     }
 }
@@ -4051,8 +4053,12 @@ int uspace_fork(struct uproc *child, struct uproc *parent) {
     if (rc != KERR_OK) {
         return rc;
     }
+    rc = vma_copy(&child->vmas, &parent->vmas);
+    if (rc != KERR_OK) {
+        pgtable_destroy(&child->pt);
+        return rc;
+    }
     child->shares_pt = false;
-    child->vmas = parent->vmas;
     child->entry = parent->entry;
     child->stack_top = parent->stack_top;
     child->brk = parent->brk;
@@ -4369,6 +4375,7 @@ static void hold_the_half(const struct vma *half) {
 
 void uspace_install_hooks(void) {
     vma_set_split_hook(hold_the_half);
+    vma_set_memory(kzalloc, kfree);
 }
 
 static void drop_the_file(void *ctx, const struct vma *v) {

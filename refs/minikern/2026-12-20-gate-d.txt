@@ -1,0 +1,12 @@
+# GATE-D, 2026-12-20: what each condition rests on. Board: VisionFive 2, kernel dc85e79e2f09dacf, Mesa 26.3.2 for musl.
+
+T1 to T7 match Linux        all seven checksums                                              2026-12-20-ladder-soak.txt
+                            and Khronos' tests: 16943 of 16943 cases as on Linux             2026-12-20-deqp.txt
+Within 10 %, or explained   T7 410.3 ms, Linux 409.8. The shorter tests are slower, by the   2026-12-20-speed.txt
+                            processor's clock (1.0 GHz, Linux 1.5) and by reading libraries
+                            whole at each start
+1-hour stability run clean  twice: 3308 runs, none wrong, no hang, no GPU reset              2026-12-20-ladder-soak.txt
+Go suite green              39 of 39 on this kernel
+
+Open: nothing has been drawn on a screen (track E); filling the GPU's free lists anew after a hang has not been needed by any
+test; the GPU is on only with minikern.pvr.

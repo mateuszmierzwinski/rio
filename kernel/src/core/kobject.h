@@ -12,7 +12,7 @@
  * (`kobject_stats().registry_full`): a name lost is a bug report, never a
  * silent no-op (kernel/CLAUDE.md §5, "a registration whose result is ignored").
  *
- * **Ids never repeat within a boot**: `generation << 13 | slot`, the slot's
+ * **Ids never repeat within a boot**: `generation << 16 | slot`, the slot's
  * generation moving on when it is freed, so a stale id finds nothing rather
  * than the slot's next tenant. Id 0 is never issued.
  *
@@ -31,9 +31,10 @@
 #define KOBJ_NAME_MAX 32u
 
 /* How many objects can be registered at once: the scheduler's 512 threads
- * and 64 processes, with room for the GPU driver's areas (firmware sections,
- * page tables, buffer objects). 8192 pointers is 64 KiB. */
-#define KOBJ_SLOT_BITS 13u
+ * and 64 processes, with room for the GPU driver's areas. Every GPU buffer is
+ * one: twice what a single program may have (kernel/drmdev.h), so that none
+ * can take the registry from the others. 768 KiB. */
+#define KOBJ_SLOT_BITS 16u
 #define KOBJ_SLOTS (1u << KOBJ_SLOT_BITS)
 
 enum kobject_type {

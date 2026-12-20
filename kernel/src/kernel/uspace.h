@@ -141,7 +141,7 @@
  *
  * **Two hundred and fifty-six** (2026-12-19): a program that starts a hundred
  * children at once is ordinary (libc-test's raise-race, `make -j`). With
- * VMA_MAX raised the same day a `struct uproc` is about 23 KB, so the two
+ * VMA_FEW raised the same day a `struct uproc` is about 23 KB, so the two
  * tables are 12 MB of the board's 8 GB. Finding a process by pid reads a
  * table of pids, not this one (`uspace_by_pid`). */
 #define PROC_MAX 256u

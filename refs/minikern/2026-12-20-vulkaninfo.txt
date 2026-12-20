@@ -1,0 +1,1019 @@
+# 2026-12-20, plan D1.1: vulkaninfo --summary on minikern (kernel b4ad443dc16bc5f0, commit 31da2f6), Mesa 26.3.2 built for musl.
+# Against refs/linux-oracle/vulkaninfo.txt one line differs, driverUUID: the build id of Mesa's library, so glibc's and musl's differ.
+# The whole output differs in that, in pipelineCacheUUID (made of it), and in the memory that each kernel says there is (6.00 GiB for
+# 5.82 in three lines).
+# Below: the summary, then the whole vulkaninfo.
+MESA: warning: ../src/imagination/vulkan/winsys/powervr/pvr_drm.c:344: FINISHME: Core count fetching is unimplemented. Setting 1 for now.
+WARNING: powervr is not a conformant Vulkan implementation, testing use only.
+==========
+VULKANINFO
+==========
+
+Vulkan Instance Version: 1.4.341
+
+
+Instance Extensions: count = 20
+-------------------------------
+VK_EXT_acquire_drm_display             : extension revision 1
+VK_EXT_debug_report                    : extension revision 10
+VK_EXT_debug_utils                     : extension revision 2
+VK_EXT_direct_mode_display             : extension revision 1
+VK_EXT_display_surface_counter         : extension revision 1
+VK_EXT_headless_surface                : extension revision 1
+VK_EXT_surface_maintenance1            : extension revision 1
+VK_EXT_swapchain_colorspace            : extension revision 5
+VK_KHR_device_group_creation           : extension revision 1
+VK_KHR_display                         : extension revision 23
+VK_KHR_external_fence_capabilities     : extension revision 1
+VK_KHR_external_memory_capabilities    : extension revision 1
+VK_KHR_external_semaphore_capabilities : extension revision 1
+VK_KHR_get_display_properties2         : extension revision 1
+VK_KHR_get_physical_device_properties2 : extension revision 2
+VK_KHR_get_surface_capabilities2       : extension revision 1
+VK_KHR_portability_enumeration         : extension revision 1
+VK_KHR_surface                         : extension revision 25
+VK_KHR_surface_maintenance1            : extension revision 1
+VK_LUNARG_direct_driver_loading        : extension revision 1
+
+Instance Layers:
+----------------
+
+Devices:
+========
+GPU0:
+	apiVersion         = 1.2.363
+	driverVersion      = 26.3.2
+	vendorID           = 0x1010
+	deviceID           = 0x36054182
+	deviceType         = PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
+	deviceName         = PowerVR B-Series BXE-4-32 MC1
+	driverID           = DRIVER_ID_IMAGINATION_OPEN_SOURCE_MESA
+	driverName         = Imagination open-source Mesa driver
+	driverInfo         = Mesa 26.3.2
+	conformanceVersion = 1.4.3.3
+	deviceUUID         = 24b1ada6-eb24-5172-55c6-fa2b276f833d
+	driverUUID         = 84fb84e1-93df-9aba-818d-52d655b4fae5
+rc=0
+
+==========
+VULKANINFO
+==========
+
+Vulkan Instance Version: 1.4.341
+
+
+Instance Extensions: count = 20
+===============================
+	VK_EXT_acquire_drm_display             : extension revision 1
+	VK_EXT_debug_report                    : extension revision 10
+	VK_EXT_debug_utils                     : extension revision 2
+	VK_EXT_direct_mode_display             : extension revision 1
+	VK_EXT_display_surface_counter         : extension revision 1
+	VK_EXT_headless_surface                : extension revision 1
+	VK_EXT_surface_maintenance1            : extension revision 1
+	VK_EXT_swapchain_colorspace            : extension revision 5
+	VK_KHR_device_group_creation           : extension revision 1
+	VK_KHR_display                         : extension revision 23
+	VK_KHR_external_fence_capabilities     : extension revision 1
+	VK_KHR_external_memory_capabilities    : extension revision 1
+	VK_KHR_external_semaphore_capabilities : extension revision 1
+	VK_KHR_get_display_properties2         : extension revision 1
+	VK_KHR_get_physical_device_properties2 : extension revision 2
+	VK_KHR_get_surface_capabilities2       : extension revision 1
+	VK_KHR_portability_enumeration         : extension revision 1
+	VK_KHR_surface                         : extension revision 25
+	VK_KHR_surface_maintenance1            : extension revision 1
+	VK_LUNARG_direct_driver_loading        : extension revision 1
+
+Layers:
+=======
+Device Properties and Extensions:
+=================================
+GPU0:
+VkPhysicalDeviceProperties:
+---------------------------
+	apiVersion        = 1.2.363 (4202859)
+	driverVersion     = 26.3.2 (109064194)
+	vendorID          = 0x1010
+	deviceID          = 0x36054182
+	deviceType        = PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
+	deviceName        = PowerVR B-Series BXE-4-32 MC1
+	pipelineCacheUUID = e6cc50b4-bd92-cacf-c5ac-9e965259457d
+
+VkPhysicalDeviceLimits:
+-----------------------
+	maxImageDimension1D                             = 4096
+	maxImageDimension2D                             = 4096
+	maxImageDimension3D                             = 2048
+	maxImageDimensionCube                           = 4096
+	maxImageArrayLayers                             = 2048
+	maxTexelBufferElements                          = 65536
+	maxUniformBufferRange                           = 16384
+	maxStorageBufferRange                           = 134217728
+	maxPushConstantsSize                            = 128
+	maxMemoryAllocationCount                        = 4096
+	maxSamplerAllocationCount                       = 4000
+	bufferImageGranularity                          = 0x00000001
+	sparseAddressSpaceSize                          = 0x00000000
+	maxBoundDescriptorSets                          = 4
+	maxPerStageDescriptorSamplers                   = 16
+	maxPerStageDescriptorUniformBuffers             = 13
+	maxPerStageDescriptorStorageBuffers             = 16
+	maxPerStageDescriptorSampledImages              = 16
+	maxPerStageDescriptorStorageImages              = 4
+	maxPerStageDescriptorInputAttachments           = 4
+	maxPerStageResources                            = 57
+	maxDescriptorSetSamplers                        = 48
+	maxDescriptorSetUniformBuffers                  = 36
+	maxDescriptorSetUniformBuffersDynamic           = 8
+	maxDescriptorSetStorageBuffers                  = 12
+	maxDescriptorSetStorageBuffersDynamic           = 4
+	maxDescriptorSetSampledImages                   = 48
+	maxDescriptorSetStorageImages                   = 12
+	maxDescriptorSetInputAttachments                = 4
+	maxVertexInputAttributes                        = 16
+	maxVertexInputBindings                          = 16
+	maxVertexInputAttributeOffset                   = 2047
+	maxVertexInputBindingStride                     = 2048
+	maxVertexOutputComponents                       = 64
+	maxTessellationGenerationLevel                  = 0
+	maxTessellationPatchSize                        = 0
+	maxTessellationControlPerVertexInputComponents  = 0
+	maxTessellationControlPerVertexOutputComponents = 0
+	maxTessellationControlPerPatchOutputComponents  = 0
+	maxTessellationControlTotalOutputComponents     = 0
+	maxTessellationEvaluationInputComponents        = 0
+	maxTessellationEvaluationOutputComponents       = 0
+	maxGeometryShaderInvocations                    = 0
+	maxGeometryInputComponents                      = 0
+	maxGeometryOutputComponents                     = 0
+	maxGeometryOutputVertices                       = 0
+	maxGeometryTotalOutputComponents                = 0
+	maxFragmentInputComponents                      = 64
+	maxFragmentOutputAttachments                    = 4
+	maxFragmentDualSrcAttachments                   = 0
+	maxFragmentCombinedOutputResources              = 4
+	maxComputeSharedMemorySize                      = 16384
+	maxComputeWorkGroupCount: count = 3
+		65535
+		65535
+		65535
+	maxComputeWorkGroupInvocations                  = 128
+	maxComputeWorkGroupSize: count = 3
+		128
+		128
+		64
+	subPixelPrecisionBits                           = 4
+	subTexelPrecisionBits                           = 8
+	mipmapPrecisionBits                             = 8
+	maxDrawIndexedIndexValue                        = 4294967295
+	maxDrawIndirectCount                            = 2147483648
+	maxSamplerLodBias                               = 16
+	maxSamplerAnisotropy                            = 16
+	maxViewports                                    = 1
+	maxViewportDimensions: count = 2
+		4096
+		4096
+	viewportBoundsRange: count = 2
+		-8192
+		8191
+	viewportSubPixelBits                            = 0
+	minMemoryMapAlignment                           = 4096
+	minTexelBufferOffsetAlignment                   = 0x00000010
+	minUniformBufferOffsetAlignment                 = 0x00000004
+	minStorageBufferOffsetAlignment                 = 0x00000004
+	minTexelOffset                                  = -8
+	maxTexelOffset                                  = 7
+	minTexelGatherOffset                            = -8
+	maxTexelGatherOffset                            = 7
+	minInterpolationOffset                          = -0.5
+	maxInterpolationOffset                          = 0.5
+	subPixelInterpolationOffsetBits                 = 4
+	maxFramebufferWidth                             = 4096
+	maxFramebufferHeight                            = 4096
+	maxFramebufferLayers                            = 256
+	framebufferColorSampleCounts: count = 2
+		SAMPLE_COUNT_1_BIT
+		SAMPLE_COUNT_4_BIT
+	framebufferDepthSampleCounts: count = 2
+		SAMPLE_COUNT_1_BIT
+		SAMPLE_COUNT_4_BIT
+	framebufferStencilSampleCounts: count = 2
+		SAMPLE_COUNT_1_BIT
+		SAMPLE_COUNT_4_BIT
+	framebufferNoAttachmentsSampleCounts: count = 2
+		SAMPLE_COUNT_1_BIT
+		SAMPLE_COUNT_4_BIT
+	maxColorAttachments                             = 4
+	sampledImageColorSampleCounts: count = 2
+		SAMPLE_COUNT_1_BIT
+		SAMPLE_COUNT_4_BIT
+	sampledImageIntegerSampleCounts: count = 2
+		SAMPLE_COUNT_1_BIT
+		SAMPLE_COUNT_4_BIT
+	sampledImageDepthSampleCounts: count = 2
+		SAMPLE_COUNT_1_BIT
+		SAMPLE_COUNT_4_BIT
+	sampledImageStencilSampleCounts: count = 2
+		SAMPLE_COUNT_1_BIT
+		SAMPLE_COUNT_4_BIT
+	storageImageSampleCounts: count = 1
+		SAMPLE_COUNT_1_BIT
+	maxSampleMaskWords                              = 1
+	timestampComputeAndGraphics                     = false
+	timestampPeriod                                 = 0
+	maxClipDistances                                = 8
+	maxCullDistances                                = 8
+	maxCombinedClipAndCullDistances                 = 8
+	discreteQueuePriorities                         = 2
+	pointSizeRange: count = 2
+		1
+		511
+	lineWidthRange: count = 2
+		0.0625
+		16
+	pointSizeGranularity                            = 0.0625
+	lineWidthGranularity                            = 0.0625
+	strictLines                                     = false
+	standardSampleLocations                         = true
+	optimalBufferCopyOffsetAlignment                = 0x00000004
+	optimalBufferCopyRowPitchAlignment              = 0x00000004
+	nonCoherentAtomSize                             = 0x00000001
+
+VkPhysicalDeviceSparseProperties:
+---------------------------------
+	residencyStandard2DBlockShape            = false
+	residencyStandard2DMultisampleBlockShape = false
+	residencyStandard3DBlockShape            = false
+	residencyAlignedMipSize                  = false
+	residencyNonResidentStrict               = false
+
+VkPhysicalDeviceCustomBorderColorPropertiesEXT:
+-----------------------------------------------
+	maxCustomBorderColorSamplers = 58
+
+VkPhysicalDeviceDrmPropertiesEXT:
+---------------------------------
+	hasPrimary   = true
+	hasRender    = true
+	primaryMajor = 226
+	primaryMinor = 0
+	renderMajor  = 226
+	renderMinor  = 128
+
+VkPhysicalDeviceExtendedDynamicState3PropertiesEXT:
+---------------------------------------------------
+	dynamicPrimitiveTopologyUnrestricted = false
+
+VkPhysicalDeviceInlineUniformBlockPropertiesEXT:
+------------------------------------------------
+	maxInlineUniformBlockSize                               = 256
+	maxPerStageDescriptorInlineUniformBlocks                = 4
+	maxPerStageDescriptorUpdateAfterBindInlineUniformBlocks = 4
+	maxDescriptorSetInlineUniformBlocks                     = 4
+	maxDescriptorSetUpdateAfterBindInlineUniformBlocks      = 4
+
+VkPhysicalDeviceLayeredApiPropertiesListKHR:
+--------------------------------------------
+	layeredApiCount = 0
+	pLayeredApis    = NULL
+
+VkPhysicalDeviceLineRasterizationPropertiesKHR:
+-----------------------------------------------
+	lineSubPixelPrecisionBits = 4
+
+VkPhysicalDeviceMaintenance4PropertiesKHR:
+------------------------------------------
+	maxBufferSize = 0x180000000
+
+VkPhysicalDeviceMaintenance5PropertiesKHR:
+------------------------------------------
+	earlyFragmentMultisampleCoverageAfterSampleCounting = true
+	earlyFragmentSampleMaskTestBeforeSampleCounting     = false
+	depthStencilSwizzleOneSupport                       = false
+	polygonModePointSize                                = false
+	nonStrictSinglePixelWideLinesUseParallelogram       = false
+	nonStrictWideLinesUseParallelogram                  = true
+
+VkPhysicalDeviceMaintenance7PropertiesKHR:
+------------------------------------------
+	robustFragmentShadingRateAttachmentAccess                 = false
+	separateDepthStencilAttachmentAccess                      = false
+	maxDescriptorSetTotalUniformBuffersDynamic                = 8
+	maxDescriptorSetTotalStorageBuffersDynamic                = 8
+	maxDescriptorSetTotalBuffersDynamic                       = 16
+	maxDescriptorSetUpdateAfterBindTotalUniformBuffersDynamic = 8
+	maxDescriptorSetUpdateAfterBindTotalStorageBuffersDynamic = 8
+	maxDescriptorSetUpdateAfterBindTotalBuffersDynamic        = 16
+
+VkPhysicalDeviceMapMemoryPlacedPropertiesEXT:
+---------------------------------------------
+	minPlacedMemoryMapAlignment = 0x00001000
+
+VkPhysicalDeviceProvokingVertexPropertiesEXT:
+---------------------------------------------
+	provokingVertexModePerPipeline                       = true
+	transformFeedbackPreservesTriangleFanProvokingVertex = false
+
+VkPhysicalDevicePushDescriptorPropertiesKHR:
+--------------------------------------------
+	maxPushDescriptors = 32
+
+VkPhysicalDeviceRobustness2PropertiesKHR:
+-----------------------------------------
+	robustStorageBufferAccessSizeAlignment = 0x00000004
+	robustUniformBufferAccessSizeAlignment = 0x00000004
+
+VkPhysicalDeviceShaderIntegerDotProductPropertiesKHR:
+-----------------------------------------------------
+	integerDotProduct8BitUnsignedAccelerated                                      = false
+	integerDotProduct8BitSignedAccelerated                                        = false
+	integerDotProduct8BitMixedSignednessAccelerated                               = false
+	integerDotProduct4x8BitPackedUnsignedAccelerated                              = false
+	integerDotProduct4x8BitPackedSignedAccelerated                                = false
+	integerDotProduct4x8BitPackedMixedSignednessAccelerated                       = false
+	integerDotProduct16BitUnsignedAccelerated                                     = false
+	integerDotProduct16BitSignedAccelerated                                       = false
+	integerDotProduct16BitMixedSignednessAccelerated                              = false
+	integerDotProduct32BitUnsignedAccelerated                                     = false
+	integerDotProduct32BitSignedAccelerated                                       = false
+	integerDotProduct32BitMixedSignednessAccelerated                              = false
+	integerDotProduct64BitUnsignedAccelerated                                     = false
+	integerDotProduct64BitSignedAccelerated                                       = false
+	integerDotProduct64BitMixedSignednessAccelerated                              = false
+	integerDotProductAccumulatingSaturating8BitUnsignedAccelerated                = false
+	integerDotProductAccumulatingSaturating8BitSignedAccelerated                  = false
+	integerDotProductAccumulatingSaturating8BitMixedSignednessAccelerated         = false
+	integerDotProductAccumulatingSaturating4x8BitPackedUnsignedAccelerated        = false
+	integerDotProductAccumulatingSaturating4x8BitPackedSignedAccelerated          = false
+	integerDotProductAccumulatingSaturating4x8BitPackedMixedSignednessAccelerated = false
+	integerDotProductAccumulatingSaturating16BitUnsignedAccelerated               = false
+	integerDotProductAccumulatingSaturating16BitSignedAccelerated                 = false
+	integerDotProductAccumulatingSaturating16BitMixedSignednessAccelerated        = false
+	integerDotProductAccumulatingSaturating32BitUnsignedAccelerated               = false
+	integerDotProductAccumulatingSaturating32BitSignedAccelerated                 = false
+	integerDotProductAccumulatingSaturating32BitMixedSignednessAccelerated        = false
+	integerDotProductAccumulatingSaturating64BitUnsignedAccelerated               = false
+	integerDotProductAccumulatingSaturating64BitSignedAccelerated                 = false
+	integerDotProductAccumulatingSaturating64BitMixedSignednessAccelerated        = false
+
+VkPhysicalDeviceSubgroupSizeControlPropertiesEXT:
+-------------------------------------------------
+	minSubgroupSize              = 32
+	maxSubgroupSize              = 32
+	maxComputeWorkgroupSubgroups = 4
+	requiredSubgroupSizeStages: count = 1
+		SHADER_STAGE_COMPUTE_BIT
+
+VkPhysicalDeviceTexelBufferAlignmentPropertiesEXT:
+--------------------------------------------------
+	storageTexelBufferOffsetAlignmentBytes       = 0x00000010
+	storageTexelBufferOffsetSingleTexelAlignment = true
+	uniformTexelBufferOffsetAlignmentBytes       = 0x00000010
+	uniformTexelBufferOffsetSingleTexelAlignment = false
+
+VkPhysicalDeviceTransformFeedbackPropertiesEXT:
+-----------------------------------------------
+	maxTransformFeedbackStreams                = 1
+	maxTransformFeedbackBuffers                = 4
+	maxTransformFeedbackBufferSize             = 0xffffffff
+	maxTransformFeedbackStreamDataSize         = 512
+	maxTransformFeedbackBufferDataSize         = 512
+	maxTransformFeedbackBufferDataStride       = 2048
+	transformFeedbackQueries                   = false
+	transformFeedbackStreamsLinesTriangles     = false
+	transformFeedbackRasterizationStreamSelect = false
+	transformFeedbackDraw                      = true
+
+VkPhysicalDeviceVertexAttributeDivisorPropertiesKHR:
+----------------------------------------------------
+	maxVertexAttribDivisor       = 4294967295
+	supportsNonZeroFirstInstance = true
+
+VkPhysicalDeviceVertexAttributeDivisorPropertiesEXT:
+----------------------------------------------------
+	maxVertexAttribDivisor = 4294967295
+
+VkPhysicalDeviceVulkan11Properties:
+-----------------------------------
+	deviceUUID                        = 24b1ada6-eb24-5172-55c6-fa2b276f833d
+	driverUUID                        = 84fb84e1-93df-9aba-818d-52d655b4fae5
+	deviceNodeMask                    = 0
+	deviceLUIDValid                   = false
+	subgroupSize                      = 32
+	subgroupSupportedStages: count = 1
+		SHADER_STAGE_COMPUTE_BIT
+	subgroupSupportedOperations: count = 9
+		SUBGROUP_FEATURE_BASIC_BIT
+		SUBGROUP_FEATURE_VOTE_BIT
+		SUBGROUP_FEATURE_ARITHMETIC_BIT
+		SUBGROUP_FEATURE_BALLOT_BIT
+		SUBGROUP_FEATURE_SHUFFLE_BIT
+		SUBGROUP_FEATURE_SHUFFLE_RELATIVE_BIT
+		SUBGROUP_FEATURE_CLUSTERED_BIT
+		SUBGROUP_FEATURE_ROTATE_BIT
+		SUBGROUP_FEATURE_ROTATE_CLUSTERED_BIT
+	subgroupQuadOperationsInAllStages = false
+	pointClippingBehavior             = POINT_CLIPPING_BEHAVIOR_USER_CLIP_PLANES_ONLY
+	maxMultiviewViewCount             = 6
+	maxMultiviewInstanceIndex         = 134217727
+	protectedNoFault                  = false
+	maxPerSetDescriptors              = 1024
+	maxMemoryAllocationSize           = 0x180000000
+
+VkPhysicalDeviceVulkan12Properties:
+-----------------------------------
+	driverID                                             = DRIVER_ID_IMAGINATION_OPEN_SOURCE_MESA
+	driverName                                           = Imagination open-source Mesa driver
+	driverInfo                                           = Mesa 26.3.2
+	conformanceVersion:
+		major    = 1
+		minor    = 4
+		subminor = 3
+		patch    = 3
+	denormBehaviorIndependence                           = SHADER_FLOAT_CONTROLS_INDEPENDENCE_32_BIT_ONLY
+	roundingModeIndependence                             = SHADER_FLOAT_CONTROLS_INDEPENDENCE_NONE
+	shaderSignedZeroInfNanPreserveFloat16                = true
+	shaderSignedZeroInfNanPreserveFloat32                = true
+	shaderSignedZeroInfNanPreserveFloat64                = true
+	shaderDenormPreserveFloat16                          = true
+	shaderDenormPreserveFloat32                          = false
+	shaderDenormPreserveFloat64                          = true
+	shaderDenormFlushToZeroFloat16                       = false
+	shaderDenormFlushToZeroFloat32                       = false
+	shaderDenormFlushToZeroFloat64                       = false
+	shaderRoundingModeRTEFloat16                         = true
+	shaderRoundingModeRTEFloat32                         = true
+	shaderRoundingModeRTEFloat64                         = true
+	shaderRoundingModeRTZFloat16                         = false
+	shaderRoundingModeRTZFloat32                         = false
+	shaderRoundingModeRTZFloat64                         = false
+	maxUpdateAfterBindDescriptorsInAllPools              = 0
+	shaderUniformBufferArrayNonUniformIndexingNative     = false
+	shaderSampledImageArrayNonUniformIndexingNative      = false
+	shaderStorageBufferArrayNonUniformIndexingNative     = false
+	shaderStorageImageArrayNonUniformIndexingNative      = false
+	shaderInputAttachmentArrayNonUniformIndexingNative   = false
+	robustBufferAccessUpdateAfterBind                    = false
+	quadDivergentImplicitLod                             = false
+	maxPerStageDescriptorUpdateAfterBindSamplers         = 0
+	maxPerStageDescriptorUpdateAfterBindUniformBuffers   = 0
+	maxPerStageDescriptorUpdateAfterBindStorageBuffers   = 0
+	maxPerStageDescriptorUpdateAfterBindSampledImages    = 0
+	maxPerStageDescriptorUpdateAfterBindStorageImages    = 0
+	maxPerStageDescriptorUpdateAfterBindInputAttachments = 0
+	maxPerStageUpdateAfterBindResources                  = 0
+	maxDescriptorSetUpdateAfterBindSamplers              = 0
+	maxDescriptorSetUpdateAfterBindUniformBuffers        = 0
+	maxDescriptorSetUpdateAfterBindUniformBuffersDynamic = 0
+	maxDescriptorSetUpdateAfterBindStorageBuffers        = 0
+	maxDescriptorSetUpdateAfterBindStorageBuffersDynamic = 0
+	maxDescriptorSetUpdateAfterBindSampledImages         = 0
+	maxDescriptorSetUpdateAfterBindStorageImages         = 0
+	maxDescriptorSetUpdateAfterBindInputAttachments      = 0
+	supportedDepthResolveModes: count = 1
+		RESOLVE_MODE_SAMPLE_ZERO_BIT
+	supportedStencilResolveModes: count = 1
+		RESOLVE_MODE_SAMPLE_ZERO_BIT
+	independentResolveNone                               = true
+	independentResolve                                   = true
+	filterMinmaxSingleComponentFormats                   = false
+	filterMinmaxImageComponentMapping                    = false
+	maxTimelineSemaphoreValueDifference                  = 18446744073709551615
+	framebufferIntegerColorSampleCounts: count = 2
+		SAMPLE_COUNT_1_BIT
+		SAMPLE_COUNT_4_BIT
+
+Device Extensions: count = 108
+	VK_EXT_border_color_swizzle                 : extension revision 1
+	VK_EXT_color_write_enable                   : extension revision 1
+	VK_EXT_custom_border_color                  : extension revision 12
+	VK_EXT_debug_marker                         : extension revision 4
+	VK_EXT_depth_clamp_zero_one                 : extension revision 1
+	VK_EXT_depth_clip_enable                    : extension revision 1
+	VK_EXT_device_memory_report                 : extension revision 2
+	VK_EXT_display_control                      : extension revision 1
+	VK_EXT_extended_dynamic_state               : extension revision 1
+	VK_EXT_extended_dynamic_state2              : extension revision 1
+	VK_EXT_extended_dynamic_state3              : extension revision 2
+	VK_EXT_external_memory_dma_buf              : extension revision 1
+	VK_EXT_global_priority                      : extension revision 2
+	VK_EXT_global_priority_query                : extension revision 1
+	VK_EXT_host_query_reset                     : extension revision 1
+	VK_EXT_image_2d_view_of_3d                  : extension revision 1
+	VK_EXT_image_drm_format_modifier            : extension revision 2
+	VK_EXT_image_sliced_view_of_3d              : extension revision 1
+	VK_EXT_index_type_uint8                     : extension revision 1
+	VK_EXT_inline_uniform_block                 : extension revision 1
+	VK_EXT_line_rasterization                   : extension revision 1
+	VK_EXT_map_memory_placed                    : extension revision 1
+	VK_EXT_non_seamless_cube_map                : extension revision 1
+	VK_EXT_physical_device_drm                  : extension revision 1
+	VK_EXT_primitive_topology_list_restart      : extension revision 1
+	VK_EXT_private_data                         : extension revision 1
+	VK_EXT_provoking_vertex                     : extension revision 1
+	VK_EXT_queue_family_foreign                 : extension revision 1
+	VK_EXT_robustness2                          : extension revision 1
+	VK_EXT_scalar_block_layout                  : extension revision 1
+	VK_EXT_separate_stencil_usage               : extension revision 1
+	VK_EXT_shader_demote_to_helper_invocation   : extension revision 1
+	VK_EXT_shader_replicated_composites         : extension revision 1
+	VK_EXT_shader_subgroup_ballot               : extension revision 1
+	VK_EXT_shader_subgroup_vote                 : extension revision 1
+	VK_EXT_subgroup_size_control                : extension revision 2
+	VK_EXT_texel_buffer_alignment               : extension revision 1
+	VK_EXT_tooling_info                         : extension revision 1
+	VK_EXT_transform_feedback                   : extension revision 1
+	VK_EXT_vertex_attribute_divisor             : extension revision 3
+	VK_EXT_zero_initialize_device_memory        : extension revision 1
+	VK_GOOGLE_display_timing                    : extension revision 1
+	VK_IMG_filter_linear_2d                     : extension revision 1
+	VK_KHR_bind_memory2                         : extension revision 1
+	VK_KHR_copy_commands2                       : extension revision 1
+	VK_KHR_create_renderpass2                   : extension revision 1
+	VK_KHR_dedicated_allocation                 : extension revision 3
+	VK_KHR_depth_stencil_resolve                : extension revision 1
+	VK_KHR_descriptor_update_template           : extension revision 1
+	VK_KHR_device_group                         : extension revision 4
+	VK_KHR_driver_properties                    : extension revision 1
+	VK_KHR_dynamic_rendering                    : extension revision 1
+	VK_KHR_external_fence                       : extension revision 1
+	VK_KHR_external_fence_fd                    : extension revision 1
+	VK_KHR_external_memory                      : extension revision 1
+	VK_KHR_external_memory_fd                   : extension revision 1
+	VK_KHR_external_semaphore                   : extension revision 1
+	VK_KHR_external_semaphore_fd                : extension revision 1
+	VK_KHR_format_feature_flags2                : extension revision 2
+	VK_KHR_get_memory_requirements2             : extension revision 1
+	VK_KHR_global_priority                      : extension revision 1
+	VK_KHR_image_format_list                    : extension revision 1
+	VK_KHR_imageless_framebuffer                : extension revision 1
+	VK_KHR_incremental_present                  : extension revision 2
+	VK_KHR_index_type_uint8                     : extension revision 1
+	VK_KHR_line_rasterization                   : extension revision 1
+	VK_KHR_maintenance1                         : extension revision 2
+	VK_KHR_maintenance2                         : extension revision 1
+	VK_KHR_maintenance3                         : extension revision 1
+	VK_KHR_maintenance4                         : extension revision 2
+	VK_KHR_maintenance5                         : extension revision 1
+	VK_KHR_maintenance7                         : extension revision 1
+	VK_KHR_map_memory2                          : extension revision 1
+	VK_KHR_multiview                            : extension revision 1
+	VK_KHR_pipeline_executable_properties       : extension revision 1
+	VK_KHR_present_id                           : extension revision 1
+	VK_KHR_present_id2                          : extension revision 1
+	VK_KHR_present_wait                         : extension revision 1
+	VK_KHR_present_wait2                        : extension revision 1
+	VK_KHR_push_descriptor                      : extension revision 2
+	VK_KHR_relaxed_block_layout                 : extension revision 1
+	VK_KHR_robustness2                          : extension revision 1
+	VK_KHR_sampler_mirror_clamp_to_edge         : extension revision 3
+	VK_KHR_sampler_ycbcr_conversion             : extension revision 14
+	VK_KHR_separate_depth_stencil_layouts       : extension revision 1
+	VK_KHR_shader_draw_parameters               : extension revision 1
+	VK_KHR_shader_expect_assume                 : extension revision 1
+	VK_KHR_shader_float_controls                : extension revision 4
+	VK_KHR_shader_float_controls2               : extension revision 1
+	VK_KHR_shader_fma                           : extension revision 1
+	VK_KHR_shader_integer_dot_product           : extension revision 1
+	VK_KHR_shader_non_semantic_info             : extension revision 1
+	VK_KHR_shader_relaxed_extended_instruction  : extension revision 1
+	VK_KHR_shader_subgroup_extended_types       : extension revision 1
+	VK_KHR_shader_subgroup_rotate               : extension revision 2
+	VK_KHR_shader_subgroup_uniform_control_flow : extension revision 1
+	VK_KHR_shader_terminate_invocation          : extension revision 1
+	VK_KHR_spirv_1_4                            : extension revision 1
+	VK_KHR_storage_buffer_storage_class         : extension revision 1
+	VK_KHR_swapchain                            : extension revision 70
+	VK_KHR_swapchain_maintenance1               : extension revision 1
+	VK_KHR_swapchain_mutable_format             : extension revision 1
+	VK_KHR_synchronization2                     : extension revision 1
+	VK_KHR_timeline_semaphore                   : extension revision 2
+	VK_KHR_unified_image_layouts                : extension revision 1
+	VK_KHR_uniform_buffer_standard_layout       : extension revision 1
+	VK_KHR_vertex_attribute_divisor             : extension revision 1
+	VK_KHR_workgroup_memory_explicit_layout     : extension revision 1
+
+VkQueueFamilyProperties:
+========================
+	queueProperties[0]:
+	-------------------
+		minImageTransferGranularity = (1,1,1)
+		queueCount                  = 2
+		queueFlags                  = QUEUE_GRAPHICS_BIT | QUEUE_COMPUTE_BIT | QUEUE_TRANSFER_BIT
+		timestampValidBits          = 0
+		present support             = false
+		VkQueueFamilyGlobalPriorityPropertiesKHR:
+		-----------------------------------------
+			priorityCount = 2
+			priorities: count = 2
+				QUEUE_GLOBAL_PRIORITY_LOW
+				QUEUE_GLOBAL_PRIORITY_MEDIUM
+
+
+VkPhysicalDeviceMemoryProperties:
+=================================
+memoryHeaps: count = 1
+	memoryHeaps[0]:
+		size   = 6442450944 (0x180000000) (6.00 GiB)
+		flags: count = 1
+			MEMORY_HEAP_DEVICE_LOCAL_BIT
+memoryTypes: count = 1
+	memoryTypes[0]:
+		heapIndex     = 0
+		propertyFlags = 0x0007: count = 3
+			MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+			MEMORY_PROPERTY_HOST_VISIBLE_BIT
+			MEMORY_PROPERTY_HOST_COHERENT_BIT
+		usable for:
+			IMAGE_TILING_OPTIMAL:
+				color images
+				FORMAT_D16_UNORM
+				FORMAT_X8_D24_UNORM_PACK32
+				FORMAT_D32_SFLOAT
+				FORMAT_S8_UINT
+				FORMAT_D24_UNORM_S8_UINT
+				FORMAT_D32_SFLOAT_S8_UINT
+				(non-sparse)
+			IMAGE_TILING_LINEAR:
+				color images
+				(non-sparse)
+
+VkPhysicalDeviceFeatures:
+=========================
+	robustBufferAccess                      = true
+	fullDrawIndexUint32                     = true
+	imageCubeArray                          = true
+	independentBlend                        = true
+	geometryShader                          = false
+	tessellationShader                      = false
+	sampleRateShading                       = true
+	dualSrcBlend                            = false
+	logicOp                                 = true
+	multiDrawIndirect                       = true
+	drawIndirectFirstInstance               = true
+	depthClamp                              = false
+	depthBiasClamp                          = true
+	fillModeNonSolid                        = false
+	depthBounds                             = false
+	wideLines                               = true
+	largePoints                             = true
+	alphaToOne                              = true
+	multiViewport                           = false
+	samplerAnisotropy                       = true
+	textureCompressionETC2                  = true
+	textureCompressionASTC_LDR              = false
+	textureCompressionBC                    = false
+	occlusionQueryPrecise                   = true
+	pipelineStatisticsQuery                 = false
+	vertexPipelineStoresAndAtomics          = false
+	fragmentStoresAndAtomics                = true
+	shaderTessellationAndGeometryPointSize  = false
+	shaderImageGatherExtended               = true
+	shaderStorageImageExtendedFormats       = true
+	shaderStorageImageMultisample           = false
+	shaderStorageImageReadWithoutFormat     = true
+	shaderStorageImageWriteWithoutFormat    = true
+	shaderUniformBufferArrayDynamicIndexing = true
+	shaderSampledImageArrayDynamicIndexing  = true
+	shaderStorageBufferArrayDynamicIndexing = true
+	shaderStorageImageArrayDynamicIndexing  = true
+	shaderClipDistance                      = true
+	shaderCullDistance                      = true
+	shaderFloat64                           = false
+	shaderInt64                             = false
+	shaderInt16                             = false
+	shaderResourceResidency                 = false
+	shaderResourceMinLod                    = false
+	sparseBinding                           = false
+	sparseResidencyBuffer                   = false
+	sparseResidencyImage2D                  = false
+	sparseResidencyImage3D                  = false
+	sparseResidency2Samples                 = false
+	sparseResidency4Samples                 = false
+	sparseResidency8Samples                 = false
+	sparseResidency16Samples                = false
+	sparseResidencyAliased                  = false
+	variableMultisampleRate                 = false
+	inheritedQueries                        = false
+
+VkPhysicalDeviceBorderColorSwizzleFeaturesEXT:
+----------------------------------------------
+	borderColorSwizzle          = true
+	borderColorSwizzleFromImage = true
+
+VkPhysicalDeviceColorWriteEnableFeaturesEXT:
+--------------------------------------------
+	colorWriteEnable = true
+
+VkPhysicalDeviceCustomBorderColorFeaturesEXT:
+---------------------------------------------
+	customBorderColors             = true
+	customBorderColorWithoutFormat = false
+
+VkPhysicalDeviceDepthClampZeroOneFeaturesEXT:
+---------------------------------------------
+	depthClampZeroOne = true
+
+VkPhysicalDeviceDepthClipEnableFeaturesEXT:
+-------------------------------------------
+	depthClipEnable = true
+
+VkPhysicalDeviceDeviceMemoryReportFeaturesEXT:
+----------------------------------------------
+	deviceMemoryReport = true
+
+VkPhysicalDeviceDynamicRenderingFeaturesKHR:
+--------------------------------------------
+	dynamicRendering = true
+
+VkPhysicalDeviceExtendedDynamicState2FeaturesEXT:
+-------------------------------------------------
+	extendedDynamicState2                   = true
+	extendedDynamicState2LogicOp            = false
+	extendedDynamicState2PatchControlPoints = false
+
+VkPhysicalDeviceExtendedDynamicState3FeaturesEXT:
+-------------------------------------------------
+	extendedDynamicState3TessellationDomainOrigin         = false
+	extendedDynamicState3DepthClampEnable                 = false
+	extendedDynamicState3PolygonMode                      = false
+	extendedDynamicState3RasterizationSamples             = true
+	extendedDynamicState3SampleMask                       = true
+	extendedDynamicState3AlphaToCoverageEnable            = true
+	extendedDynamicState3AlphaToOneEnable                 = true
+	extendedDynamicState3LogicOpEnable                    = false
+	extendedDynamicState3ColorBlendEnable                 = false
+	extendedDynamicState3ColorBlendEquation               = false
+	extendedDynamicState3ColorWriteMask                   = false
+	extendedDynamicState3RasterizationStream              = false
+	extendedDynamicState3ConservativeRasterizationMode    = false
+	extendedDynamicState3ExtraPrimitiveOverestimationSize = false
+	extendedDynamicState3DepthClipEnable                  = false
+	extendedDynamicState3SampleLocationsEnable            = false
+	extendedDynamicState3ColorBlendAdvanced               = false
+	extendedDynamicState3ProvokingVertexMode              = false
+	extendedDynamicState3LineRasterizationMode            = false
+	extendedDynamicState3LineStippleEnable                = false
+	extendedDynamicState3DepthClipNegativeOneToOne        = false
+	extendedDynamicState3ViewportWScalingEnable           = false
+	extendedDynamicState3ViewportSwizzle                  = false
+	extendedDynamicState3CoverageToColorEnable            = false
+	extendedDynamicState3CoverageToColorLocation          = false
+	extendedDynamicState3CoverageModulationMode           = false
+	extendedDynamicState3CoverageModulationTableEnable    = false
+	extendedDynamicState3CoverageModulationTable          = false
+	extendedDynamicState3CoverageReductionMode            = false
+	extendedDynamicState3RepresentativeFragmentTestEnable = false
+	extendedDynamicState3ShadingRateImageEnable           = false
+
+VkPhysicalDeviceExtendedDynamicStateFeaturesEXT:
+------------------------------------------------
+	extendedDynamicState = true
+
+VkPhysicalDeviceGlobalPriorityQueryFeaturesKHR:
+-----------------------------------------------
+	globalPriorityQuery = true
+
+VkPhysicalDeviceImage2DViewOf3DFeaturesEXT:
+-------------------------------------------
+	image2DViewOf3D   = true
+	sampler2DViewOf3D = true
+
+VkPhysicalDeviceImageSlicedViewOf3DFeaturesEXT:
+-----------------------------------------------
+	imageSlicedViewOf3D = true
+
+VkPhysicalDeviceIndexTypeUint8FeaturesKHR:
+------------------------------------------
+	indexTypeUint8 = true
+
+VkPhysicalDeviceInlineUniformBlockFeaturesEXT:
+----------------------------------------------
+	inlineUniformBlock                                 = true
+	descriptorBindingInlineUniformBlockUpdateAfterBind = true
+
+VkPhysicalDeviceLineRasterizationFeaturesKHR:
+---------------------------------------------
+	rectangularLines         = false
+	bresenhamLines           = true
+	smoothLines              = false
+	stippledRectangularLines = false
+	stippledBresenhamLines   = false
+	stippledSmoothLines      = false
+
+VkPhysicalDeviceMaintenance4FeaturesKHR:
+----------------------------------------
+	maintenance4 = true
+
+VkPhysicalDeviceMaintenance5FeaturesKHR:
+----------------------------------------
+	maintenance5 = true
+
+VkPhysicalDeviceMaintenance7FeaturesKHR:
+----------------------------------------
+	maintenance7 = true
+
+VkPhysicalDeviceMapMemoryPlacedFeaturesEXT:
+-------------------------------------------
+	memoryMapPlaced      = true
+	memoryMapRangePlaced = false
+	memoryUnmapReserve   = true
+
+VkPhysicalDeviceNonSeamlessCubeMapFeaturesEXT:
+----------------------------------------------
+	nonSeamlessCubeMap = true
+
+VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR:
+--------------------------------------------------------
+	pipelineExecutableInfo = true
+
+VkPhysicalDevicePresentId2FeaturesKHR:
+--------------------------------------
+	presentId2 = true
+
+VkPhysicalDevicePresentIdFeaturesKHR:
+-------------------------------------
+	presentId = true
+
+VkPhysicalDevicePresentWait2FeaturesKHR:
+----------------------------------------
+	presentWait2 = true
+
+VkPhysicalDevicePresentWaitFeaturesKHR:
+---------------------------------------
+	presentWait = true
+
+VkPhysicalDevicePrimitiveTopologyListRestartFeaturesEXT:
+--------------------------------------------------------
+	primitiveTopologyListRestart      = true
+	primitiveTopologyPatchListRestart = false
+
+VkPhysicalDevicePrivateDataFeaturesEXT:
+---------------------------------------
+	privateData = true
+
+VkPhysicalDeviceProvokingVertexFeaturesEXT:
+-------------------------------------------
+	provokingVertexLast                       = true
+	transformFeedbackPreservesProvokingVertex = false
+
+VkPhysicalDeviceRobustness2FeaturesKHR:
+---------------------------------------
+	robustBufferAccess2 = false
+	robustImageAccess2  = false
+	nullDescriptor      = true
+
+VkPhysicalDeviceShaderDemoteToHelperInvocationFeaturesEXT:
+----------------------------------------------------------
+	shaderDemoteToHelperInvocation = true
+
+VkPhysicalDeviceShaderExpectAssumeFeaturesKHR:
+----------------------------------------------
+	shaderExpectAssume = true
+
+VkPhysicalDeviceShaderFloatControls2FeaturesKHR:
+------------------------------------------------
+	shaderFloatControls2 = true
+
+VkPhysicalDeviceShaderFmaFeaturesKHR:
+-------------------------------------
+	shaderFmaFloat16 = false
+	shaderFmaFloat32 = true
+	shaderFmaFloat64 = false
+
+VkPhysicalDeviceShaderIntegerDotProductFeaturesKHR:
+---------------------------------------------------
+	shaderIntegerDotProduct = true
+
+VkPhysicalDeviceShaderRelaxedExtendedInstructionFeaturesKHR:
+------------------------------------------------------------
+	shaderRelaxedExtendedInstruction = true
+
+VkPhysicalDeviceShaderReplicatedCompositesFeaturesEXT:
+------------------------------------------------------
+	shaderReplicatedComposites = true
+
+VkPhysicalDeviceShaderSubgroupRotateFeaturesKHR:
+------------------------------------------------
+	shaderSubgroupRotate          = true
+	shaderSubgroupRotateClustered = true
+
+VkPhysicalDeviceShaderSubgroupUniformControlFlowFeaturesKHR:
+------------------------------------------------------------
+	shaderSubgroupUniformControlFlow = true
+
+VkPhysicalDeviceShaderTerminateInvocationFeaturesKHR:
+-----------------------------------------------------
+	shaderTerminateInvocation = true
+
+VkPhysicalDeviceSubgroupSizeControlFeaturesEXT:
+-----------------------------------------------
+	subgroupSizeControl  = true
+	computeFullSubgroups = true
+
+VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR:
+-------------------------------------------------
+	swapchainMaintenance1 = true
+
+VkPhysicalDeviceSynchronization2FeaturesKHR:
+--------------------------------------------
+	synchronization2 = true
+
+VkPhysicalDeviceTexelBufferAlignmentFeaturesEXT:
+------------------------------------------------
+	texelBufferAlignment = true
+
+VkPhysicalDeviceTransformFeedbackFeaturesEXT:
+---------------------------------------------
+	transformFeedback = true
+	geometryStreams   = false
+
+VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR:
+-----------------------------------------------
+	unifiedImageLayouts      = true
+	unifiedImageLayoutsVideo = false
+
+VkPhysicalDeviceVertexAttributeDivisorFeaturesKHR:
+--------------------------------------------------
+	vertexAttributeInstanceRateDivisor     = true
+	vertexAttributeInstanceRateZeroDivisor = true
+
+VkPhysicalDeviceVulkan11Features:
+---------------------------------
+	storageBuffer16BitAccess           = false
+	uniformAndStorageBuffer16BitAccess = false
+	storagePushConstant16              = false
+	storageInputOutput16               = false
+	multiview                          = true
+	multiviewGeometryShader            = false
+	multiviewTessellationShader        = false
+	variablePointersStorageBuffer      = false
+	variablePointers                   = false
+	protectedMemory                    = false
+	samplerYcbcrConversion             = true
+	shaderDrawParameters               = true
+
+VkPhysicalDeviceVulkan12Features:
+---------------------------------
+	samplerMirrorClampToEdge                           = true
+	drawIndirectCount                                  = false
+	storageBuffer8BitAccess                            = false
+	uniformAndStorageBuffer8BitAccess                  = false
+	storagePushConstant8                               = false
+	shaderBufferInt64Atomics                           = false
+	shaderSharedInt64Atomics                           = false
+	shaderFloat16                                      = false
+	shaderInt8                                         = false
+	descriptorIndexing                                 = false
+	shaderInputAttachmentArrayDynamicIndexing          = true
+	shaderUniformTexelBufferArrayDynamicIndexing       = true
+	shaderStorageTexelBufferArrayDynamicIndexing       = true
+	shaderUniformBufferArrayNonUniformIndexing         = false
+	shaderSampledImageArrayNonUniformIndexing          = false
+	shaderStorageBufferArrayNonUniformIndexing         = false
+	shaderStorageImageArrayNonUniformIndexing          = false
+	shaderInputAttachmentArrayNonUniformIndexing       = false
+	shaderUniformTexelBufferArrayNonUniformIndexing    = false
+	shaderStorageTexelBufferArrayNonUniformIndexing    = false
+	descriptorBindingUniformBufferUpdateAfterBind      = false
+	descriptorBindingSampledImageUpdateAfterBind       = false
+	descriptorBindingStorageImageUpdateAfterBind       = false
+	descriptorBindingStorageBufferUpdateAfterBind      = false
+	descriptorBindingUniformTexelBufferUpdateAfterBind = false
+	descriptorBindingStorageTexelBufferUpdateAfterBind = false
+	descriptorBindingUpdateUnusedWhilePending          = false
+	descriptorBindingPartiallyBound                    = false
+	descriptorBindingVariableDescriptorCount           = false
+	runtimeDescriptorArray                             = false
+	samplerFilterMinmax                                = false
+	scalarBlockLayout                                  = true
+	imagelessFramebuffer                               = true
+	uniformBufferStandardLayout                        = true
+	shaderSubgroupExtendedTypes                        = true
+	separateDepthStencilLayouts                        = true
+	hostQueryReset                                     = true
+	timelineSemaphore                                  = true
+	bufferDeviceAddress                                = false
+	bufferDeviceAddressCaptureReplay                   = false
+	bufferDeviceAddressMultiDevice                     = false
+	vulkanMemoryModel                                  = false
+	vulkanMemoryModelDeviceScope                       = false
+	vulkanMemoryModelAvailabilityVisibilityChains      = false
+	shaderOutputViewportIndex                          = false
+	shaderOutputLayer                                  = false
+	subgroupBroadcastDynamicId                         = true
+
+VkPhysicalDeviceWorkgroupMemoryExplicitLayoutFeaturesKHR:
+---------------------------------------------------------
+	workgroupMemoryExplicitLayout                  = true
+	workgroupMemoryExplicitLayoutScalarBlockLayout = true
+	workgroupMemoryExplicitLayout8BitAccess        = false
+	workgroupMemoryExplicitLayout16BitAccess       = false
+
+VkPhysicalDeviceZeroInitializeDeviceMemoryFeaturesEXT:
+------------------------------------------------------
+	zeroInitializeDeviceMemory = true
+
+
+rc=0

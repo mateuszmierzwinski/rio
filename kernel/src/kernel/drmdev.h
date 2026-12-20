@@ -6,9 +6,7 @@
  * and, with the driver, its buffers and contexts. There is one GPU, so one of
  * each node.
  *
- * Requests answer as Linux 7.3.9's do (refs/linux-oracle). Where this kernel
- * has less, it says so instead: passing buffers between processes (PRIME) is
- * not there, so its capability is 0, where Linux reports 3. */
+ * Requests answer as Linux 7.3.9's do (refs/linux-oracle). */
 #ifndef MINIKERN_KERNEL_DRMDEV_H
 #define MINIKERN_KERNEL_DRMDEV_H
 
@@ -17,7 +15,9 @@
 
 #include "core/handles.h"
 
-#define DRM_BUFFER_SLOT_BITS 12u  /* 4096 buffers a client */
+/* 32768 buffers a client. Linux has no limit; Mesa makes one for each small
+ * allocation, and one of Khronos' tests needs over 4096 at once. */
+#define DRM_BUFFER_SLOT_BITS 15u
 #define DRM_VM_SLOT_BITS 6u       /* 64 address spaces a client; Mesa makes one a device */
 #define DRM_CONTEXT_SLOT_BITS 8u  /* 256 contexts a client */
 #define DRM_FREELIST_SLOT_BITS 8u

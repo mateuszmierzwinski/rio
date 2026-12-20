@@ -47,14 +47,14 @@ mkdir -p "$root/usr/share/vulkan"
 cp -r "$staging/usr/share/vulkan/icd.d" "$root/usr/share/vulkan/"
 cp -r "$staging/usr/share/drirc.d" "$root/usr/share/"
 
-platform=--platforms=//platforms:riscv64_linux_musl
+platform=(-c opt --platforms=//platforms:riscv64_linux_musl) # optimised, as the oracle's are: times are compared
 ladder="t1_instance t2_buffer t3_transfer t4_compute t5_triangle t6_texture t7_blur"
 targets=(//tests/cxx:cxx_test //tests/cxx:libplugin.so //tests/gpu/harness:vk_selftest)
 for t in $ladder; do targets+=("//tests/gpu/ladder:$t"); done
-bazel build "$platform" "${targets[@]}" > /dev/null 2>&1 || { log "the tests do not build"; exit 1; }
+bazel build "${platform[@]}" "${targets[@]}" > /dev/null 2>&1 || { log "the tests do not build"; exit 1; }
 for t in "${targets[@]}"; do
     case "$t" in //tests/cxx*) dir=cxx ;; *) dir=gpu ;; esac
-    install -D -m 755 "$(bazel cquery "$platform" --output=files "$t" 2> /dev/null | head -1)" "$root/usr/lib/rio/$dir/${t##*:}"
+    install -D -m 755 "$(bazel cquery "${platform[@]}" --output=files "$t" 2> /dev/null | head -1)" "$root/usr/lib/rio/$dir/${t##*:}"
 done
 install -m 755 tests/gpu/run_ladder.sh "$root/usr/lib/rio/gpu/"
 

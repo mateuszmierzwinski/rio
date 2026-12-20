@@ -202,25 +202,25 @@ C8.6,sub,C8,"Job timeout, reset and recovery",Hung job recovers without reboot,C
 C9,task,C,Faults,,,,,,,,,
 C9.1,sub,C9,Decode and log GPU MMU faults; enter KDL on first fault in debug builds,Deliberate bad VA produces a decoded fault,C3.1 K3.2,claude,S,done,2026-12-19,2026-12-19,refs/minikern/2026-12-19-gpu-misbehave.txt,"2026-12-19: Process, job, page-table walk and the nearest mapping in the log; with minikern.pvrkdl the first fault enters KDL."
 C9.2,sub,C9,Surface firmware asserts with file/line from the assert buffer,Simulated assert decoded,C5.2,claude,S,done,2026-12-19,2026-12-19,refs/minikern/2026-12-19-fw-commands.txt,"2026-12-19: Text, file and line from the assert buffer; simulated, as nothing made the real firmware stop itself."
-GATE-C,gate,C,Kernel side of the GPU works,"A musl test does DEV_QUERY, creates and maps a BO and pings the firmware through the KCCB; Go suite green",C6.4 C7.3 C5.4 B3.4,both,,todo,,,,
+GATE-C,gate,C,Kernel side of the GPU works,"A musl test does DEV_QUERY, creates and maps a BO and pings the firmware through the KCCB; Go suite green",C6.4 C7.3 C5.4 B3.4,both,,done,,2026-12-20,refs/minikern/2026-12-19-gpu-spaces.txt refs/minikern/2026-12-19-dev-query.txt,"2026-12-20: (matt, panel) APPROVED refs/minikern/2026-12-19-gpu-spaces.txt @68f36101 | 2026-12-20: Approved by Matt in the panel and in conversation."
 D,track,,Mesa on minikern,,,,,,,,,
 D1,task,D,Device visible to Vulkan,,,,,,,,,
-D1.1,sub,D1,vulkaninfo on minikern,Output diff against A6.5 shows no meaningful differences,B5.8 B4.3 GATE-C,claude,S,todo,,,,
+D1.1,sub,D1,vulkaninfo on minikern,Output diff against A6.5 shows no meaningful differences,B5.8 B4.3 GATE-C,claude,S,done,2026-12-20,2026-12-20,refs/minikern/2026-12-20-vulkaninfo.txt,"2026-12-20: One line differs, driverUUID, which is the build id of Mesa's library."
 D2,task,D,Test ladder on minikern,,,,,,,,,
-D2.1,sub,D2,T1 on minikern,Matches Linux,D1.1,claude,S,todo,,,,On any mismatch diff the ioctl sequence (C6.5 vs A8.1) before changing anything
-D2.2,sub,D2,T2 on minikern,Matches Linux,D2.1 C7.2,claude,S,todo,,,,
-D2.3,sub,D2,T3 on minikern,Matches Linux,D2.2 C8.4,claude,M,todo,,,,
-D2.4,sub,D2,T4 on minikern,Matches Linux,D2.3,claude,M,todo,,,,
-D2.5,sub,D2,T5 on minikern,Checksum matches Linux,D2.4 C8.5,claude,M,todo,,,,
-D2.6,sub,D2,T6 on minikern,Checksum matches Linux,D2.5,claude,M,todo,,,,
-D2.7,sub,D2,T7 on minikern,Checksum matches Linux; time recorded,D2.4,claude,M,todo,,,,
+D2.1,sub,D2,T1 on minikern,Matches Linux,D1.1,claude,S,done,2026-12-20,2026-12-20,refs/minikern/2026-12-20-ladder-soak.txt,On any mismatch diff the ioctl sequence (C6.5 vs A8.1) before changing anything | 2026-12-20: Checksum equals Linux's.
+D2.2,sub,D2,T2 on minikern,Matches Linux,D2.1 C7.2,claude,S,done,2026-12-20,2026-12-20,refs/minikern/2026-12-20-ladder-soak.txt,2026-12-20: Checksum equals Linux's.
+D2.3,sub,D2,T3 on minikern,Matches Linux,D2.2 C8.4,claude,M,done,2026-12-20,2026-12-20,refs/minikern/2026-12-20-ladder-soak.txt,2026-12-20: Checksum equals Linux's.
+D2.4,sub,D2,T4 on minikern,Matches Linux,D2.3,claude,M,done,2026-12-20,2026-12-20,refs/minikern/2026-12-20-ladder-soak.txt,2026-12-20: Checksum equals Linux's.
+D2.5,sub,D2,T5 on minikern,Checksum matches Linux,D2.4 C8.5,claude,M,done,2026-12-20,2026-12-20,refs/minikern/2026-12-20-ladder-soak.txt,2026-12-20: Checksum equals Linux's.
+D2.6,sub,D2,T6 on minikern,Checksum matches Linux,D2.5,claude,M,done,2026-12-20,2026-12-20,refs/minikern/2026-12-20-ladder-soak.txt,2026-12-20: Checksum equals Linux's.
+D2.7,sub,D2,T7 on minikern,Checksum matches Linux; time recorded,D2.4,claude,M,done,2026-12-20,2026-12-20,refs/minikern/2026-12-20-ladder-soak.txt,2026-12-20: Checksum equals Linux's.
 D3,task,D,Performance,,,,,,,,,
-D3.1,sub,D3,Compare T7 time with Linux,"Within 10% or root cause documented (cache maintenance, IRQ latency)",D2.7,claude,M,todo,,,,
+D3.1,sub,D3,Compare T7 time with Linux,"Within 10% or root cause documented (cache maintenance, IRQ latency)",D2.7,claude,M,done,2026-12-20,2026-12-20,refs/minikern/2026-12-20-speed.txt,"2026-12-20: T7 410.3 ms, Linux 409.8. The shorter tests are slower: the processor runs at 1.0 GHz where Linux sets 1.5, and each start reads its libraries whole."
 D4,task,D,Stability,,,,,,,,,
-D4.1,sub,D4,1-hour loop of T5 and T7 with auto KDL dump and power-cycle on hang,Zero unexplained hangs,D2.5 D2.7 K3.10 C8.6,claude,M,todo,,,,
+D4.1,sub,D4,1-hour loop of T5 and T7 with auto KDL dump and power-cycle on hang,Zero unexplained hangs,D2.5 D2.7 K3.10 C8.6,claude,M,done,2026-12-20,2026-12-20,refs/minikern/2026-12-20-ladder-soak.txt; tools/hil/gpu_soak.sh,"2026-12-20: 60 minutes: T5 1550 times, T7 83 times, all right; no hang, no GPU reset, 135 sleeps, no memory lost. | 2026-12-20: Again for 60 minutes on D5.2's kernel: T5 1591 times, T7 84 times, all right."
 D5,task,D,dEQP-VK on minikern (optional),,,,,,,,,
 D5.1,sub,D5,Build deqp-vk against musl,Runs on minikern,A9.1 B5.7,claude,M,done,,2026-12-19,refs/minikern/2026-12-19-deqp-musl.txt; tools/linux/build_cts.sh,"Optional | 2026-12-19: Loads, lists its cases and starts Vulkan through the loader and Mesa, in QEMU. It ends at vkEnumeratePhysicalDevices: no GPU driver on minikern yet. Running tests is D5.2. Needed a program of 72 MiB to be allowed (limit now 256)."
-D5.2,sub,D5,Run the A9.2 subset,Pass list at least as good as Linux,D5.1 D2.5,claude,M,todo,,,,Optional
+D5.2,sub,D5,Run the A9.2 subset,Pass list at least as good as Linux,D5.1 D2.5,claude,M,done,2026-12-20,2026-12-20,refs/minikern/2026-12-20-deqp.txt,"Optional | 2026-12-20: All 16943 cases as on Linux. The first run had 15 worse; memfd_create, buffer sharing (PRIME) and higher limits for buffers and mappings made them pass."
 GATE-D,gate,D,Mesa runs natively on minikern,T1 to T7 match Linux; performance within 10% or explained; 1-hour stability run clean; Go suite green,D2.6 D2.7 D3.1 D4.1,both,,todo,,,,
 E,track,,Presentation (separate project),,,,,,,,,
 E1,task,E,Interim output,,,,,,,,,

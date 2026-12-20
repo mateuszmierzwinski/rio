@@ -108,6 +108,9 @@ static void describe_object(const struct file *f, struct file_stat *st) {
         st->mode = 0010600u;
     } else if (same(kind, "socket:")) {
         st->mode = 0140777u;
+    } else if (f->ops->truncate != NULL) {
+        st->mode = 0100777u; /* a memfd */
+        st->size = f->ops->size((struct file *)f);
     } else {
         st->mode = 0020620u; /* a character device: a stream nobody tries to seek */
     }

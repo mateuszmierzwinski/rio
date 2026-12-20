@@ -3,6 +3,7 @@
 #include "kernel/shmem.h"
 #include "kernel/syscall.h"
 #include "kernel/mem.h"
+#include "kernel/memfd.h"
 
 #include "core/pathres.h"
 #include "kernel/perm.h"
@@ -1465,11 +1466,15 @@ static int64_t sys_truncate(struct trapframe *tf) {
 
 static int64_t sys_ftruncate(struct trapframe *tf) {
     const char *path = fdobjects_path_of((int32_t)sysarg(tf, 0));
-    if (fd_use((int32_t)sysarg(tf, 0)) == NULL) {
+    struct file *f = fd_use((int32_t)sysarg(tf, 0));
+    if (f == NULL) {
         return KERR_BADF;
     }
-    if (path == NULL || (int64_t)sysarg(tf, 1) < 0) {
+    if ((path == NULL && f->ops->truncate == NULL) || (int64_t)sysarg(tf, 1) < 0) {
         return KERR_INVAL; /* not open for writing, or no length */
+    }
+    if (f->ops->truncate != NULL) {
+        return f->ops->truncate(f, sysarg(tf, 1));
     }
     return xfsmount_truncate_path(path, sysarg(tf, 1));
 }
@@ -1532,6 +1537,17 @@ static int64_t sys_getcwd(struct trapframe *tf) {
 
 static int64_t sys_eventfd2(struct trapframe *tf) {
     return fdobjects_open_eventfd(sysarg(tf, 0), (uint32_t)sysarg(tf, 1) & O_NONBLOCK);
+}
+
+/* memfd_create(name, flags). The name only has to make sense: it is nowhere
+ * shown. */
+static int64_t sys_memfd_create(struct trapframe *tf) {
+    char name[MEMFD_NAME_ROOM];
+    int rc = copy_in_string(sysarg(tf, 0), name, sizeof name);
+    if (rc != KERR_OK) {
+        return rc == KERR_NAMETOOLONG ? KERR_INVAL : rc;
+    }
+    return memfd_open((uint32_t)sysarg(tf, 1));
 }
 
 static int64_t sys_epoll_create1(struct trapframe *tf) {
@@ -2040,6 +2056,7 @@ static const struct syscall_entry table[] = {
     {73u, "ppoll", sys_ppoll},
     {72u, "pselect6", sys_pselect6},
     {SYS_EVENTFD2, "eventfd2", sys_eventfd2},
+    {SYS_MEMFD_CREATE, "memfd_create", sys_memfd_create},
     {SYS_OPENAT, "openat", sys_openat},
     {161u, "sethostname", sys_sethostname},
     {61u, "getdents64", sys_getdents64},

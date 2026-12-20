@@ -452,6 +452,119 @@ static void check_bo_mapping(void)
 	munmap((void *)b, 4 * PAGE);
 }
 
+/* ── sharing a buffer ───────────────────────────────────────────────────── */
+
+struct prime {
+	uint32_t handle, flags;
+	int32_t fd;
+};
+#define HANDLE_TO_FD _IOWR('d', 0x2d, struct prime)
+#define FD_TO_HANDLE _IOWR('d', 0x2e, struct prime)
+#define SYNC_BUFFER _IOW('b', 0, uint64_t)
+
+static long export_bo(uint32_t handle, uint32_t flags)
+{
+	struct prime p = {.handle = handle, .flags = flags, .fd = -1};
+	return ioctl(gpu, HANDLE_TO_FD, &p) == 0 ? p.fd : -errno;
+}
+
+static long import_bo(int device, int fd)
+{
+	struct prime p = {.fd = fd};
+	return ioctl(device, FD_TO_HANDLE, &p) == 0 ? (long)p.handle : -errno;
+}
+
+static long sync_bo(int fd, uint64_t flags)
+{
+	return result(ioctl(fd, SYNC_BUFFER, &flags));
+}
+
+static void check_prime_refusals(void)
+{
+	long h = make_bo(PAGE, CPU, 0), locked = make_bo(PAGE, PROTECT, 0);
+	int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+	printf("# sharing: what is refused\n");
+	check_rc("no-such-buffer", export_bo(12345, 0), -ENOENT);
+	check_rc("unknown-flag", export_bo((uint32_t)h, 1), -EINVAL);
+	check_rc("a-protected-one", export_bo((uint32_t)locked, O_RDWR), -EPERM);
+	check_rc("take-nothing", import_bo(gpu, -1), -EBADF);
+	check_rc("take-something-else", import_bo(gpu, null), -EINVAL);
+	close(null);
+	close_bo((uint32_t)h);
+	close_bo((uint32_t)locked);
+}
+
+static void check_prime_descriptor(void)
+{
+	long h = make_bo(3 * PAGE, CPU, 0), no_cpu = make_bo(PAGE, 0, 0);
+	int fd = (int)export_bo((uint32_t)h, O_RDWR | O_CLOEXEC), ro = (int)export_bo((uint32_t)h, 0);
+	int hidden = (int)export_bo((uint32_t)no_cpu, O_RDWR);
+	char byte = 0;
+	printf("# a shared buffer's descriptor\n");
+	check_that("is-given", fd >= 0, fd);
+	check_rc("closes-on-exec", fcntl(fd, F_GETFD), FD_CLOEXEC);
+	check_rc("or-not", fcntl(ro, F_GETFD), 0);
+	check_rc("its-size", result(lseek(fd, 0, SEEK_END)), 3 * PAGE);
+	check_rc("back-to-the-start", result(lseek(fd, 0, SEEK_SET)), 0);
+	check_rc("is-not-read", result(read(fd, &byte, 1)), -EINVAL);
+	check_rc("maps", map_error(fd, 3 * PAGE, MAP_SHARED, 0), 0);
+	check_rc("maps-no-more", map_error(fd, 4 * PAGE, MAP_SHARED, 0), -EINVAL);
+	check_rc("one-not-for-writing-maps-for-it", map_error(ro, PAGE, MAP_SHARED, 0), 0);
+	check_rc("without-cpu-access", map_error(hidden, PAGE, MAP_SHARED, 0), -EINVAL);
+	check_rc("sync-start", sync_bo(fd, 3), 0);
+	check_rc("sync-end", sync_bo(fd, 7), 0);
+	check_rc("sync-no-direction", sync_bo(fd, 0), -EINVAL);
+	check_rc("sync-unknown", sync_bo(fd, 9), -EINVAL);
+	check_rc("another-request", result(ioctl(fd, _IO('b', 99), 0)), -ENOTTY);
+	close(fd);
+	close(ro);
+	close(hidden);
+	close_bo((uint32_t)h);
+	close_bo((uint32_t)no_cpu);
+}
+
+/* The memory is one, whoever holds it by what name, until the last lets go. */
+static void check_prime_memory(void)
+{
+	long h = make_bo(2 * PAGE, CPU, 0), taken, again;
+	int fd = (int)export_bo((uint32_t)h, O_RDWR | O_CLOEXEC), other = open(RENDER, O_RDWR | O_CLOEXEC);
+	volatile uint32_t *mine = mmap(NULL, 2 * PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, gpu, offset_of(gpu, (uint32_t)h, 0));
+	volatile uint32_t *theirs;
+	printf("# shared memory\n");
+	check_rc("taking-ones-own-gives-its-handle", import_bo(gpu, fd) == h, 1);
+	taken = import_bo(other, fd);
+	again = import_bo(other, fd);
+	check_that("another-open-takes-it", taken > 0, taken);
+	check_rc("twice-is-the-same", taken == again, 1);
+	mine[5] = 55;
+	check_rc("the-first-closes", close_bo((uint32_t)h), 0);
+	munmap((void *)mine, 2 * PAGE);
+	close(fd);
+	theirs = mmap(NULL, 2 * PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, other, offset_of(other, (uint32_t)taken, 0));
+	check_that("still-there", theirs != MAP_FAILED && theirs[5] == 55, theirs == MAP_FAILED ? -errno : (long)theirs[5]);
+	munmap((void *)theirs, 2 * PAGE);
+	close(other);
+}
+
+/* More buffers than minikern once allowed, and a client that leaves them all. */
+static void check_many_bos(void)
+{
+	int keep = gpu, made = 0;
+	struct timespec a, b;
+	printf("# many buffers\n");
+	gpu = open(RENDER, O_RDWR | O_CLOEXEC);
+	for (int i = 0; i < 12000; i++) {
+		made += make_bo(PAGE, 0, 0) > 0;
+	}
+	check_rc("twelve-thousand", made, 12000);
+	clock_gettime(CLOCK_MONOTONIC, &a);
+	close(gpu);
+	clock_gettime(CLOCK_MONOTONIC, &b);
+	long ms = (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000;
+	check_that("all-gone-within-a-second", ms < 1000, ms);
+	gpu = keep;
+}
+
 static long free_kb(void)
 {
 	char line[128];
@@ -530,8 +643,12 @@ int main(void)
 	check_bo_refusals();
 	check_bo_flags();
 	check_bo_mapping();
+	check_prime_refusals();
+	check_prime_descriptor();
+	check_prime_memory();
 	record("0");
-	if (getenv("DRITRACE") == NULL) { // 2400 requests that a comparison does not need
+	if (getenv("DRITRACE") == NULL) { // 26400 requests that a comparison does not need
+		check_many_bos();
 		check_bo_leaks();
 	}
 	return check_result("dri");

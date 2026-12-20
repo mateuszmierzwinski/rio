@@ -465,6 +465,51 @@ static void check_malloc(void)
 	check_that("malloc-churn", bad == 0, bad);
 }
 
+/* Thousands of mappings that cannot be one, as a Vulkan program's buffers are
+ * (plan D5.2): they are all there, for a child as well, and can go one by one. */
+#define MANY 6000
+
+static int many_hold(char **at, int from)
+{
+	int right = 0;
+	for (int i = 0; i < MANY; i++) {
+		right += *(int *)at[i] == from + i;
+	}
+	return right;
+}
+
+static void check_many_mappings(void)
+{
+	static char *at[MANY];
+	int made = 0, status = -1;
+	printf("# many mappings\n");
+	for (int i = 0; i < MANY; i++) {
+		at[i] = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | (i % 2 ? MAP_PRIVATE : MAP_SHARED), -1, 0);
+		made += at[i] != MAP_FAILED;
+		if (at[i] == MAP_FAILED) {
+			break;
+		}
+		*(int *)at[i] = i;
+	}
+	check_rc("all-made", made, MANY);
+	if (made != MANY) {
+		return;
+	}
+	check_rc("all-hold-theirs", many_hold(at, 0), MANY);
+	pid_t child = fork();
+	if (child == 0) {
+		_exit(many_hold(at, 0) == MANY && munmap(at[MANY / 2], 4096) == 0 ? 0 : 1);
+	}
+	waitpid(child, &status, 0);
+	check_rc("a-child-has-them", status, 0);
+	check_rc("still-there", many_hold(at, 0), MANY);
+	made = 0;
+	for (int i = 0; i < MANY; i++) {
+		made += munmap(at[(i * 7919L) % MANY], 4096) == 0;
+	}
+	check_rc("all-unmapped", made, MANY);
+}
+
 int main(void)
 {
 	struct sigaction sa = {.sa_handler = on_fault};
@@ -486,5 +531,6 @@ int main(void)
 	check_fork();
 	check_fork_with_threads();
 	check_malloc();
+	check_many_mappings();
 	return check_result("memory");
 }

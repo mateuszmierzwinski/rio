@@ -50,7 +50,7 @@ struct area {
     uint32_t mapped;  /* user mappings of it */
     bool deleted;     /* its creator is done with it */
     void *kernel_map; /* where the kernel sees it, NULL until asked (K2.5) */
-    struct area *next;
+    struct area *next, **link; /* link: what points to this one */
     uint32_t frame[]; /* page numbers; 0: none yet */
 };
 

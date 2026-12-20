@@ -10,13 +10,102 @@ static bool aligned_range(virt_t start, virt_t end) {
     return start < end && (start % VMA_PAGE) == 0 && (end % VMA_PAGE) == 0;
 }
 
+/* ── room ───────────────────────────────────────────────────────────────── */
+
+struct vma_block {
+    struct vma_block *older;
+    struct vma v[];
+};
+
+static void *(*more_memory)(uint32_t bytes);
+static void (*give_back)(void *p);
+
+void vma_set_memory(void *(*alloc)(uint32_t bytes), void (*release)(void *p)) {
+    more_memory = alloc;
+    give_back = release;
+}
+
+static void copy_regions(struct vma *to, const struct vma *from, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) {
+        to[i] = from[i];
+    }
+}
+
+/* Whether the set can take `more` regions: made so, if memory allows. */
+static bool room_for(struct vma_set *s, uint32_t more) {
+    uint32_t room = s->room * 2u;
+    struct vma_block *b;
+    if (s->v == NULL) {
+        s->v = s->few;
+        s->room = room = VMA_FEW;
+    }
+    if (s->n + more <= s->room || s->n + more > VMA_MAX) {
+        return s->n + more <= VMA_MAX;
+    }
+    while (room < s->n + more) {
+        room *= 2u;
+    }
+    b = more_memory == NULL ? NULL : more_memory((uint32_t)(sizeof *b + room * sizeof b->v[0]));
+    if (b == NULL) {
+        return false;
+    }
+    copy_regions(b->v, s->v, s->n);
+    b->older = s->blocks;
+    s->blocks = b;
+    s->v = b->v;
+    s->room = room;
+    return true;
+}
+
+void vma_clear(struct vma_set *s) {
+    while (s->blocks != NULL) {
+        struct vma_block *older = s->blocks->older;
+        give_back(s->blocks);
+        s->blocks = older;
+    }
+    s->v = NULL;
+    s->n = 0;
+    s->room = 0;
+}
+
+int vma_copy(struct vma_set *to, const struct vma_set *from) {
+    vma_clear(to);
+    if (!room_for(to, from->n)) {
+        return KERR_NOMEM;
+    }
+    copy_regions(to->v, from->v, from->n);
+    to->n = from->n;
+    return KERR_OK;
+}
+
+void vma_move(struct vma_set *to, struct vma_set *from) {
+    vma_clear(to);
+    if (from->blocks == NULL) {
+        (void)vma_copy(to, from); /* it fits in `few` */
+    } else {
+        to->v = from->v;
+        to->n = from->n;
+        to->room = from->room;
+        to->blocks = from->blocks;
+        from->blocks = NULL;
+    }
+    vma_clear(from);
+}
+
+/* ── regions ────────────────────────────────────────────────────────────── */
+
 /* Index of the first region ending after addr (n when none). */
 static uint32_t first_after(const struct vma_set *s, virt_t addr) {
-    uint32_t i = 0;
-    while (i < s->n && s->v[i].end <= addr) {
-        i++;
+    uint32_t low = 0, high = s->n;
+    while (low < high) {
+        uint32_t middle = low + (high - low) / 2u;
+        if (s->v[middle].end <= addr) {
+            low = middle + 1u;
+        } else {
+            high = middle;
+        }
     }
-    return i;
+    return low;
 }
 
 const struct vma *vma_find(const struct vma_set *s, virt_t addr) {
@@ -50,9 +139,12 @@ static bool mergeable(const struct vma *a, const struct vma *b) {
            a->file == NULL && b->file == NULL;
 }
 
-/* Joins each region with an equal neighbour that touches it. */
-static void merge_all(struct vma_set *s) {
-    for (uint32_t i = 0; i + 1 < s->n;) {
+/* Joins equal neighbours that touch, for what changed in [start, end): from the
+ * region before it to the one after it. */
+static void merge_around(struct vma_set *s, virt_t start, virt_t end) {
+    uint32_t i = first_after(s, start);
+    i = i > 0 ? i - 1u : 0u;
+    while (i + 1 < s->n && s->v[i].end <= end) {
         if (mergeable(&s->v[i], &s->v[i + 1])) {
             s->v[i].end = s->v[i + 1].end;
             close_slot(s, i + 1);
@@ -68,13 +160,13 @@ int vma_insert_backed(struct vma_set *s, virt_t start, virt_t end, uint32_t prot
     if (!aligned_range(start, end) || (i < s->n && s->v[i].start < end)) {
         return KERR_INVAL;
     }
-    if (s->n == VMA_MAX) {
+    if (!room_for(s, 1u)) {
         return KERR_NOMEM;
     }
     open_slot(s, i);
     s->v[i] = (struct vma){
         .start = start, .end = end, .prot = prot, .flags = flags, .file = file, .offset = offset};
-    merge_all(s);
+    merge_around(s, start, end);
     return KERR_OK;
 }
 
@@ -134,7 +226,7 @@ int vma_remove(struct vma_set *s, virt_t start, virt_t end,
     if (!aligned_range(start, end)) {
         return KERR_INVAL;
     }
-    if (s->n + splits_needed(s, start, end) > VMA_MAX) {
+    if (!room_for(s, splits_needed(s, start, end))) {
         return KERR_NOMEM;
     }
     cut(s, start, end);
@@ -163,14 +255,14 @@ int vma_protect(struct vma_set *s, virt_t start, virt_t end, uint32_t prot) {
     if (!aligned_range(start, end)) {
         return KERR_INVAL;
     }
-    if (!fully_mapped(s, start, end) || s->n + splits_needed(s, start, end) > VMA_MAX) {
+    if (!fully_mapped(s, start, end) || !room_for(s, splits_needed(s, start, end))) {
         return KERR_NOMEM;
     }
     cut(s, start, end);
     for (uint32_t i = first_after(s, start); i < s->n && s->v[i].start < end; i++) {
         s->v[i].prot = prot;
     }
-    merge_all(s);
+    merge_around(s, start, end);
     return KERR_OK;
 }
 

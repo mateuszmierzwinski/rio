@@ -20,9 +20,13 @@
 #define PVR_BO_ALLOW_CPU_USERSPACE_ACCESS 4u
 
 struct pvr_bo {
+    uint32_t refs; /* handles of any client, and shared descriptors (kernel/pvr_prime.h) */
     struct area *area;
     uint64_t flags;
 };
+
+void pvr_bo_get(struct pvr_bo *bo);
+void pvr_bo_put(struct pvr_bo *bo);
 
 /* The request numbered nr, NULL when it is not one of these. */
 const struct drm_request *pvr_bo_request(uint32_t nr);

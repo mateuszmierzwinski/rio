@@ -100,20 +100,26 @@ static bool makes_sense(const struct area_request *w) {
 
 static void link_in(struct area *a) {
     a->next = all;
+    a->link = &all;
+    if (all != NULL) {
+        all->link = &a->next;
+    }
     all = a;
     stats.live++;
     stats.made++;
 }
 
-static void unlink_it(const struct area *a) {
-    struct area **at = &all;
-    while (*at != NULL && *at != a) {
-        at = &(*at)->next;
+/* In one step: a program may have ten thousand buffers, and goes all at once. */
+static void unlink_it(struct area *a) {
+    if (a->link == NULL) {
+        return; /* it never got that far */
     }
-    if (*at != NULL) {
-        *at = a->next;
-        stats.live--;
+    *a->link = a->next;
+    if (a->next != NULL) {
+        a->next->link = a->link;
     }
+    a->link = NULL;
+    stats.live--;
 }
 
 /* The record of one, with no frames yet; NULL without memory. */

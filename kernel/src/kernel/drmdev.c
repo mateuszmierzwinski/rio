@@ -12,6 +12,7 @@
 #include "kernel/pvr_bo.h"
 #include "kernel/pvr_ctx.h"
 #include "kernel/pvr_freelist.h"
+#include "kernel/pvr_prime.h"
 #include "kernel/pvr_query.h"
 #include "kernel/pvr_submit.h"
 #include "kernel/pvr_target.h"
@@ -70,6 +71,8 @@ struct drm_get_cap {
 };
 
 #define CAP_PRIME 0x05u
+#define PRIME_IMPORT 1u
+#define PRIME_EXPORT 2u
 #define CAP_TIMESTAMP_MONOTONIC 0x06u
 #define CAP_SYNCOBJ 0x13u
 #define CAP_SYNCOBJ_TIMELINE 0x14u
@@ -80,6 +83,7 @@ static int32_t get_cap(struct drm_client *c, void *data) {
     cap->value = 0;
     switch (cap->capability) {
     case CAP_PRIME:
+        cap->value = PRIME_IMPORT | PRIME_EXPORT;
         return KERR_OK;
     case CAP_TIMESTAMP_MONOTONIC:
     case CAP_SYNCOBJ:
@@ -119,6 +123,7 @@ static const struct drm_request *find_request(uint32_t nr) {
     }
     r = pvr_query_request(nr);
     r = r != NULL ? r : pvr_bo_request(nr);
+    r = r != NULL ? r : pvr_prime_request(nr);
     r = r != NULL ? r : pvr_vmctx_request(nr);
     r = r != NULL ? r : pvr_ctx_request(nr);
     r = r != NULL ? r : pvr_freelist_request(nr);

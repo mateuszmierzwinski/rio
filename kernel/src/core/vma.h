@@ -1,7 +1,7 @@
 /* vma — the regions of one user address space: what is mapped where, with
  * which rights. Pages themselves are faulted in lazily by the kernel; this
  * is the bookkeeping that decides whether a fault is legal, and where a new
- * mmap goes. Pure: a sorted fixed array, so it is host-tested.
+ * mmap goes. Pure: a sorted array, so it is host-tested.
  *
  * Ranges are half-open [start, end) and page aligned. Adjacent regions with
  * equal rights and flags are merged, which keeps Go's mmap/mprotect/munmap
@@ -14,9 +14,11 @@
 
 #include "core/types.h"
 
-/* A library takes three or four regions and a thread two: a dynamic C++
- * program with Mesa's libraries passes 128, which this was until 2026-12-19. */
-#define VMA_MAX 512u
+/* Regions a process may have, which is Linux's limit (`vm.max_map_count`): a
+ * Vulkan program maps each of its buffers by itself, and one of Khronos' tests
+ * has thousands. The first ones are in the set; more are in memory asked for. */
+#define VMA_MAX 65530u
+#define VMA_FEW 512u
 #define VMA_PAGE 4096u
 
 /* prot is Linux PROT_* (1 read, 2 write, 4 exec; 0 = reserved, no access). */
@@ -41,10 +43,30 @@ struct vma {
     uint64_t offset;
 };
 
+struct vma_block; /* a set's regions, once they are too many for `few` */
+
+/* **Never copied by assignment**: `v` points into the set itself. All zeroes is
+ * an empty one. */
 struct vma_set {
-    struct vma v[VMA_MAX];
+    struct vma *v; /* `few`, or the newest block */
     uint32_t n;
+    uint32_t room;
+    struct vma_block *blocks;
+    struct vma few[VMA_FEW];
 };
+
+/* Where more room comes from. Without it a set holds VMA_FEW. */
+void vma_set_memory(void *(*alloc)(uint32_t bytes), void (*release)(void *p));
+
+/* Empties a set and gives its memory back. What its regions hold (files) is
+ * the caller's to let go of before. */
+void vma_clear(struct vma_set *s);
+
+/* Makes `to` the same as `from`, whatever it was. KERR_NOMEM leaves it empty. */
+int vma_copy(struct vma_set *to, const struct vma_set *from);
+
+/* The same, and `from` is empty afterwards. It cannot fail. */
+void vma_move(struct vma_set *to, struct vma_set *from);
 
 /* The region holding `addr`, or NULL.
  *
@@ -61,7 +83,9 @@ struct vma_set {
  *
  * The pointer is into the set and is invalidated by any insert or remove,
  * which is why it is const and why callers read what they need out of it
- * and do not keep it. */
+ * and do not keep it. One kept too long reads another region or an old one,
+ * never memory that is no longer the set's: blocks outgrown stay until
+ * `vma_clear`. */
 const struct vma *vma_find(const struct vma_set *s, virt_t addr);
 
 /* Adds a region backed by a file: `file` is whatever the kernel wants to
