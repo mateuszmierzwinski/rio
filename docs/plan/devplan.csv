@@ -226,7 +226,7 @@ E,track,,Presentation (separate project),,,,,,,,,
 E1,task,E,Interim output,,,,,,,,,
 E1.1,sub,E1,"Render offscreen, then CPU-copy into the existing framebuffer (if HDMI fb exists) or dump PPM over NetFS",Rendered image visible on screen or retrievable over NetFS,GATE-D,claude,M,done,2026-12-20,2026-12-20,refs/minikern/2026-12-20-first-picture.txt; tests/gpu/show,"2026-12-20: Drawn at 1920x1080, copied into /dev/fb0 (HDMI option) and retrieved over NetFS; both the same pixels. No monitor is attached, so not seen on one."
 E2,task,E,Display path,,,,,,,,,
-E2.1,sub,E2,JH7110 display controller and HDMI driver,Separate plan exists,,claude,L,later,,,,
+E2.1,sub,E2,JH7110 display controller and HDMI driver,Separate plan exists,,claude,L,doing,2026-12-20,,,2026-12-20: Started on Matt's word in conversation: write the display plan for approval. | 2026-12-20: The plan is written: docs/gpu/display-plan.md. It waits for Matt's approval in the panel.
 E2.2,sub,E2,KMS and dma-buf scanout of GPU buffers,Direct scanout works,E2.1 GATE-D,claude,L,later,,,,
 E2.3,sub,E2,Vulkan compositor,Compositor runs,E2.2,claude,L,later,,,,
 E2.4,sub,E2,GL apps via Zink,A GL app runs,E2.3,claude,M,later,,,,
