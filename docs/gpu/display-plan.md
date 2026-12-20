@@ -107,3 +107,18 @@ Approving the plan accepts the proposed answers.
 2. **The display off unless `minikern.hdmi=` is given?** Proposed: yes, as today.
 3. **Only 1080p60 and 720p60 for now?** Proposed: yes. What monitor will it be? If it has another size, it needs its own PLL settings.
 4. **Is there a monitor you can plug in when you are home?** Only E2.10 waits for it.
+
+## 9. Matt's decisions (2026-12-20, given in conversation)
+
+Matt approved this plan in conversation on 2026-12-20. These answers were added after the approval and replace the proposals of §8 where they differ.
+
+1. **Pixel clock:** yes, from the HDMI transmitter's own PLL (§3).
+2. **The display is on by default.** `minikern.hdmi=off` turns it off. This replaces the proposal "off unless `minikern.hdmi=`" and the
+   rule in §4 that `card1` exists only with `minikern.hdmi=`. The kernel also watches the transmitter's hotplug signal:
+   - **plugging a monitor in** starts the display;
+   - **unplugging** freezes it: scanout stops and its clocks are gated, so they waste nothing, and the picture comes back on the next plug.
+   This is the new row E2.11.
+3. **Modes:** 1080p60 is the default, and 720p60 is kept as the second mode.
+4. **Monitor:** one is plugged in now, so EDID and the hotplug signal can be read from the board. E2.10 (seen by eye) still needs Matt.
+
+Since the display will be on at every boot, every kernel that changes it passes the Go gate on a normal boot, with no extra options.
