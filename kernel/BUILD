@@ -3410,7 +3410,7 @@ sh_test(
     name = "clang_tidy_test",
     size = "large",
     srcs = ["test/clang_tidy_test.sh"],
-    data = glob([
+    data = ["//third_party/c/powervr:analysis_headers"] + glob([
         "src/**/*.c",
         "src/**/*.h",
     ]),
@@ -3424,7 +3424,7 @@ sh_test(
     name = "clang_analyze_test",
     size = "large",
     srcs = ["test/clang_analyze_test.sh"],
-    data = glob([
+    data = ["//third_party/c/powervr:analysis_headers"] + glob([
         "src/**/*.c",
         "src/**/*.h",
     ]),
@@ -3438,7 +3438,7 @@ sh_test(
     name = "cppcheck_test",
     size = "large",
     srcs = ["test/cppcheck_test.sh"],
-    data = glob([
+    data = ["//third_party/c/powervr:analysis_headers"] + glob([
         "src/**/*.c",
         "src/**/*.h",
     ]),

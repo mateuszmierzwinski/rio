@@ -588,9 +588,11 @@ static void install_the_debugger(void) {
 
 static void bring_up_the_debugger(void) {
     install_the_debugger();
+#ifndef __clang_analyzer__ /* the analysers' "fixed address" is this test's whole point */
     if (cmdline_equals(boot_cmdline, "minikern.kdltest", "panic")) {
         *(volatile uint32_t *)0x7777777700000000ull = 1u; /* no address at all */
     }
+#endif
 }
 
 /* Takes the board's own UART over from the firmware's console.

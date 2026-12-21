@@ -170,6 +170,18 @@ void file_put(struct file *f) {
     file_discard(f);
 }
 
+void file_put_many(struct file *f, uint32_t n) {
+    if (f == NULL || n == 0u) {
+        return;
+    }
+    if (f->refs > n) {
+        f->refs -= n;
+        return;
+    }
+    f->refs = 1u; /* the last of them, or more than it had: released once */
+    file_put(f);
+}
+
 void file_discard(struct file *f) {
     if (f->path != NULL) {
         kfree(f->path);
@@ -255,9 +267,7 @@ static void give_back_the_lost(void) {
         uint32_t holds = f->lost_holds;
         lost = f->next_lost;
         f->lost_holds = 0;
-        for (; holds > 0; holds--) {
-            file_put(f);
-        }
+        file_put_many(f, holds);
     }
 }
 

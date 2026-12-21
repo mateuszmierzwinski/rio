@@ -43,7 +43,7 @@ enum crg_domain {
      * and ignores writes until that domain is on (`pmu_jh7110`). */
     CRG_VOUT = 2,
     CRG_STG = 3, /* PCIe, USB and the DMA controller */
-    CRG_DOMAINS,
+    CRG_DOMAINS = 4,
 };
 
 /* Clock indices this kernel uses, as the generator numbers them. */

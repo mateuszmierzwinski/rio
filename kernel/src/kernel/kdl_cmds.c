@@ -67,7 +67,7 @@ static void thread_record(const struct sched_thread_info *t) {
            "deadline_ms=%lld pc=0x%llx",
            (unsigned long long)t->tid, t->pid, t->name, t->state, t->hart, t->nice,
            (unsigned long long)(t->cpu_ns / 1000000u),
-           t->deadline_ns == 0 ? -1ll : (long long)(t->deadline_ns / 1000000u),
+           t->deadline_ns == 0 ? -1LL : (long long)(t->deadline_ns / 1000000u),
            (unsigned long long)(t->user != NULL ? t->user->sepc : 0));
 }
 
@@ -186,7 +186,7 @@ static int cmd_timers(int argc, char **argv, void *ctx) {
     (void)argv;
     (void)ctx;
     RECORD("clock now_us=%llu beats=%u beat_in_us=%lld", (unsigned long long)(now / 1000u),
-           timer_housekeeping_beats(), beat == 0 ? -1ll : (long long)(beat - now) / 1000);
+           timer_housekeeping_beats(), beat == 0 ? -1LL : (long long)(beat - now) / 1000);
     for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
         if (sched_describe_slot(i, &t) && t.deadline_ns != 0) {
             RECORD("sleeper tid=%llu name=\"%s\" in_us=%lld", (unsigned long long)t.tid, t.name,

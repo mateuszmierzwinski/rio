@@ -221,6 +221,7 @@ static int word_assert(const char *rest) {
 /* A command that there is not: the firmware passes over it without a word. */
 static int word_confuse(const char *rest) {
     const struct rogue_fwif_kccb_cmd cmd = {
+        /* NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange): no such command, on purpose */
         .cmd_type = (enum rogue_fwif_kccb_cmd_type)(99u | ROGUE_CMD_MAGIC_DWORD_SHIFTED)};
     (void)rest;
     return pvr_cmd_run(&pvr_gpu()->cmd, &cmd, NULL);

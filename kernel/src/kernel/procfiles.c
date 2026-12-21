@@ -274,7 +274,7 @@ static uint32_t cpuinfo_file(char *out, uint32_t room) {
 /* put_kb writes one /proc/meminfo line: the key left in 16 columns and the
  * value right in 8, then " kB", Linux's layout. */
 static void put_kb(struct text *t, const char *key, uint64_t pages) {
-    put(t, "%-16s%8llu kB\n", key, (unsigned long long)(pages * 4u));
+    put(t, "%-16s%8llu kB\n", key, (unsigned long long)pages * 4u);
 }
 
 /* `/proc/meminfo`: the lines programs read (MemTotal, MemFree,

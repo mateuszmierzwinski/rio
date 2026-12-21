@@ -57,8 +57,12 @@ command -v clang >/dev/null 2>&1 || { echo "clang is not installed" >&2; exit 1;
 # Analysed as what it is: freestanding RV64 with no libc. Analysing these
 # sources as host code produces findings about a program that was never built.
 resource="$(clang -print-resource-dir)"
+# The GPU's vendored headers (third_party/c/powervr, MIT, never edited):
+# system headers here, so their own style is not this gate's business.
+vendor="$proj/../third_party/c/powervr"
 cflags=(-Isrc --target=riscv64-unknown-elf -march=rv64gc -mabi=lp64d
         -ffreestanding -nostdinc -isystem "$resource/include"
+        -isystem "$vendor/compat" -isystem "$vendor/imagination"
         -Wall -Wextra)
 
 # Everything off, then the classes that find real defects here.

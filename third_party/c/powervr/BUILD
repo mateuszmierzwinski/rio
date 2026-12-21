@@ -24,6 +24,17 @@ cc_library(
     visibility = ["//kernel:__pkg__"],
 )
 
+# The headers alone, for the kernel's static analysis, which reads the
+# sources outside the build and must find what they include.
+filegroup(
+    name = "analysis_headers",
+    srcs = glob([
+        "compat/**/*.h",
+        "imagination/*.h",
+    ]),
+    visibility = ["//kernel:__pkg__"],
+)
+
 sh_test(
     name = "license_test",
     size = "small",

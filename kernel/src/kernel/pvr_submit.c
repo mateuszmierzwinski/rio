@@ -276,7 +276,11 @@ static int each_op(struct batch *b, const struct one *o, bool signals) {
 /* Who sorts into a picture waits for who sorted into it and who paints from
  * it; who paints, only for the first. Programs need not say so. */
 static int wait_for_the_target(struct pvr_job *j) {
-    int rc = j->target == NULL || j->target->sorted == NULL ? KERR_OK : pvr_sched_wait_for(j, j->target->sorted);
+    int rc;
+    if (j->target == NULL) {
+        return KERR_OK;
+    }
+    rc = j->target->sorted == NULL ? KERR_OK : pvr_sched_wait_for(j, j->target->sorted);
     if (rc == KERR_OK && j->type == PVR_JOB_GEOMETRY && j->target->painted != NULL) {
         rc = pvr_sched_wait_for(j, j->target->painted);
     }

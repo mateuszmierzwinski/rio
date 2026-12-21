@@ -231,6 +231,12 @@ struct file *file_new(const struct file_ops *ops, void *priv, uint32_t flags);
 struct file *file_get(struct file *f);
 void file_put(struct file *f);
 
+/* `n` references given back at once: the holds of threads that ended in
+ * their sleep (`file_lost`). The file is released once, when they were all
+ * it had — never released and then touched again, as a put per hold would
+ * be if a count ever ran short. */
+void file_put_many(struct file *f, uint32_t n);
+
 /* Frees a file whose object never came to be: its `release` is not called. */
 void file_discard(struct file *f);
 

@@ -71,6 +71,8 @@ cppcheck \
     --suppress=unmatchedSuppression \
     --error-exitcode=0 \
     -I src \
+    -I "$proj/../third_party/c/powervr/compat" \
+    -I "$proj/../third_party/c/powervr/imagination" \
     --quiet \
     src/core src/kernel src/drivers src/arch/riscv src/board/jh7110 src/lib \
     > "$report" 2>&1
