@@ -12,12 +12,19 @@
 #define ENGINE_SOURCES_MAX 16u
 #define ENGINE_PERIOD_MAX 8192u
 
+#define ENGINE_UNDERRUNS_KEPT 8u
+
 struct engine_stats {
     uint64_t periods;   /* written */
     uint64_t played;    /* the device's count */
     uint64_t underruns; /* periods the device played before they were written */
     uint64_t short_sources; /* pulls that came back short */
     float peak;         /* the loudest sample of the mix, after the chain */
+    /* With a clock (engine.clock): when the first underruns came (seconds
+     * into the run), the slowest a period took to fill, and the longest the
+     * device's wait took past a period (late wakes show here). */
+    double underrun_at[ENGINE_UNDERRUNS_KEPT];
+    double worst_fill, worst_wait;
 };
 
 struct engine {
@@ -26,6 +33,12 @@ struct engine {
     struct soundd_source *source[ENGINE_SOURCES_MAX];
     uint32_t sources;
     struct engine_stats stats;
+    /* Called once a period, after the device said one was played: the
+     * streams' slots are tended there. NULL: nothing. */
+    void (*between)(void *ctx);
+    void *between_ctx;
+    double (*clock)(void); /* seconds; NULL: the times above are not kept */
+    double started;
     float mix[2u * ENGINE_PERIOD_MAX], scratch[2u * ENGINE_PERIOD_MAX];
 };
 

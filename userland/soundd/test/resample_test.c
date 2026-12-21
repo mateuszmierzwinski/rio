@@ -132,6 +132,19 @@ static void test_96_to_48_keeps_ultrasound_out(void) {
     free(in), resampler_free(&r);
 }
 
+/* One design for every resampler of a ratio; a prepared ratio is ready. */
+static void test_designs_are_shared(void) {
+    struct resampler a, b, c;
+    CHECK(resampler_prepare(32000, 48000) == 0);
+    CHECK(resampler_init(&a, 32000, 48000, 2) == 0 && resampler_init(&b, 32000, 48000, 1) == 0);
+    CHECK(a.coeffs == b.coeffs && a.owned == NULL);
+    CHECK(resampler_init(&c, 22050, 48000, 2) == 0 && c.coeffs != a.coeffs);
+    resampler_free(&a), resampler_free(&b), resampler_free(&c);
+    CHECK(resampler_init(&a, 32000, 48000, 2) == 0 && a.coeffs != NULL); /* still kept after the frees */
+    resampler_free(&a);
+    CHECK(resampler_prepare(0, 48000) == -1);
+}
+
 int main(void) {
     RUN(test_bad_requests_are_refused);
     RUN(test_equal_rates_pass_through);
@@ -140,5 +153,6 @@ int main(void) {
     RUN(test_dc_passes_at_one);
     RUN(test_what_cannot_be_kept_is_not_aliased);
     RUN(test_96_to_48_keeps_ultrasound_out);
+    RUN(test_designs_are_shared);
     return check_failures != 0;
 }

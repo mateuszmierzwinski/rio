@@ -43,31 +43,58 @@ void engine_fill_period(struct engine *e) {
     e->stats.periods++;
 }
 
+static double clock_of(const struct engine *e) {
+    return e->clock != NULL ? e->clock() : 0.0;
+}
+
+static void note_underruns(struct engine *e, uint64_t n) {
+    for (uint64_t i = 0; i < n && e->stats.underruns + i < ENGINE_UNDERRUNS_KEPT; i++) {
+        e->stats.underrun_at[e->stats.underruns + i] = clock_of(e) - e->started;
+    }
+    e->stats.underruns += n;
+}
+
 /* Keeps the ring full ahead of what was played; a period played before it was
  * written was an underrun, and the count catches up past it. */
 static void keep_ahead(struct engine *e, uint64_t played) {
     e->stats.played = played;
     if (played > e->stats.periods) {
-        e->stats.underruns += played - e->stats.periods;
+        note_underruns(e, played - e->stats.periods);
         e->stats.periods = played;
     }
     while (e->stats.periods < played + e->device->periods) {
+        double from = clock_of(e), took;
         engine_fill_period(e);
+        took = clock_of(e) - from;
+        e->stats.worst_fill = took > e->stats.worst_fill ? took : e->stats.worst_fill;
     }
 }
 
+/* The device's wait, timed: anything much past a period is the engine woken late. */
+static int64_t timed_wait(struct engine *e) {
+    double from = clock_of(e), took;
+    int64_t played = e->device->wait(e->device->self);
+    took = clock_of(e) - from;
+    e->stats.worst_wait = took > e->stats.worst_wait ? took : e->stats.worst_wait;
+    return played;
+}
+
 int engine_run(struct engine *e, uint64_t periods) {
+    e->started = clock_of(e);
     keep_ahead(e, 0);
     if (e->device->start(e->device->self) != 0) {
         return -1;
     }
     while (periods == 0 || e->stats.played < periods) {
-        int64_t played = e->device->wait(e->device->self);
+        int64_t played = timed_wait(e);
         if (played < 0) {
             e->device->stop(e->device->self);
             return -1;
         }
         keep_ahead(e, (uint64_t)played);
+        if (e->between != NULL) {
+            e->between(e->between_ctx);
+        }
     }
     e->device->stop(e->device->self);
     return 0;

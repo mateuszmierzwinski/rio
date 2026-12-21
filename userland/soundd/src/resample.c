@@ -56,16 +56,50 @@ static uint32_t taps_for(uint32_t up, uint32_t down) {
     return factor >= RESAMPLE_TAPS_MAX / RESAMPLE_TAPS_BASE ? RESAMPLE_TAPS_MAX : (uint32_t)factor * RESAMPLE_TAPS_BASE;
 }
 
-static int design(struct resampler *r) {
-    double cutoff = (r->up < r->down ? (double)r->up / r->down : 1.0) * CUTOFF_MARGIN;
-    r->coeffs = malloc((size_t)r->up * r->taps * sizeof *r->coeffs);
+/* A new design for up/down with `taps` taps; NULL without memory. */
+static float *design(uint32_t up, uint32_t down, uint32_t taps) {
+    double cutoff = (up < down ? (double)up / down : 1.0) * CUTOFF_MARGIN;
+    float *c = malloc((size_t)up * taps * sizeof *c);
+    if (c == NULL) {
+        return NULL;
+    }
+    for (uint32_t p = 0; p < up; p++) {
+        design_phase(c + (size_t)p * taps, taps, p, up, cutoff);
+    }
+    return c;
+}
+
+static struct {
+    uint32_t up, down, taps;
+    float *coeffs;
+} designs[RESAMPLE_DESIGNS];
+
+/* The kept design for the ratio, made and kept now if there is room; NULL
+ * when the cache is full (or memory ran out). */
+static const float *cached(uint32_t up, uint32_t down, uint32_t taps) {
+    for (uint32_t i = 0; i < RESAMPLE_DESIGNS; i++) {
+        if (designs[i].coeffs != NULL && designs[i].up == up && designs[i].down == down && designs[i].taps == taps) {
+            return designs[i].coeffs;
+        }
+    }
+    for (uint32_t i = 0; i < RESAMPLE_DESIGNS; i++) {
+        if (designs[i].coeffs == NULL) {
+            designs[i].coeffs = design(up, down, taps);
+            designs[i].up = up, designs[i].down = down, designs[i].taps = taps;
+            return designs[i].coeffs;
+        }
+    }
+    return NULL;
+}
+
+/* The filter for r: the cache's, or one of its own when the cache is full. */
+static int take_design(struct resampler *r) {
+    r->coeffs = cached(r->up, r->down, r->taps);
     if (r->coeffs == NULL) {
-        return -1;
+        r->owned = design(r->up, r->down, r->taps);
+        r->coeffs = r->owned;
     }
-    for (uint32_t p = 0; p < r->up; p++) {
-        design_phase(r->coeffs + (size_t)p * r->taps, r->taps, p, r->up, cutoff);
-    }
-    return 0;
+    return r->coeffs != NULL ? 0 : -1;
 }
 
 int resampler_init(struct resampler *r, uint32_t in_rate, uint32_t out_rate, uint32_t channels) {
@@ -83,12 +117,19 @@ int resampler_init(struct resampler *r, uint32_t in_rate, uint32_t out_rate, uin
     if (r->up > RESAMPLE_UP_MAX) {
         return -1;
     }
-    return r->up == r->down ? 0 : design(r);
+    return r->up == r->down ? 0 : take_design(r);
+}
+
+int resampler_prepare(uint32_t in_rate, uint32_t out_rate) {
+    struct resampler r;
+    int rc = resampler_init(&r, in_rate, out_rate, 1);
+    resampler_free(&r);
+    return rc;
 }
 
 void resampler_free(struct resampler *r) {
-    free(r->coeffs);
-    r->coeffs = NULL;
+    free(r->owned);
+    r->owned = NULL, r->coeffs = NULL;
 }
 
 size_t resampler_out_max(const struct resampler *r, size_t in_frames) {

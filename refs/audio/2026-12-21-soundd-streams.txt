@@ -1,0 +1,30 @@
+soundd with programs' streams (plan E3.2), 2026-12-21: two programs at once through the board's jack.
+
+Setup: /etc/rio/areas.d/10-audio.conf on the board:
+  area core.servers.audio.playback size=1M rw=/sbin/soundd rw=/bin/streamplay
+loaded by areactl (members measured as installed); soundd -x (AudioLogic matrix_surround, then gain; 10 ms periods, a ring of 4);
+streamplay -r 44100 -f 330 (resampled by the server) and streamplay -r 48000 -f 550 -g 0.4, at once.
+
+First soak (resampler designed in a period): 4 underruns in 10 minutes; measured: 2 underruns at 1.16 s, the slowest fill 64 ms =
+the 44.1 kHz filter's design (10,240 taps) in the period a stream started. Designs now kept and shared, the common rates
+designed before the device starts (resample.h).
+
+The soak after (gate run during it, gate133, and after, gate134):
+  streamplay: 26460160 frames at 44100 Hz in 600.00 s (44101 a second)
+  streamplay: 28800000 frames at 48000 Hz in 600.00 s (48000 a second)
+  soundd: 63000 periods of 480 frames in 630.023 s (matrix_surround), 0 underruns, 62986 interrupts, peak 0.414
+  soundd: slowest fill 11.13 ms, longest wait 20.75 ms; underruns at
+
+Final binaries, kernel s25o (a policy write forgets the kernel's kept measurements: a member reinstalled in place kept its
+inode and size and was refused on its old hash until then):
+  areactl: 1 entries loaded, 0 refused
+  streamplay: 1323008 frames at 44100 Hz in 29.99 s (44119 a second)
+  streamplay: 1440256 frames at 48000 Hz in 30.01 s (47995 a second)
+  soundd: 3200 periods of 480 frames in 32.023 s (matrix_surround), 0 underruns, 3200 interrupts, peak 0.417
+  soundd: slowest fill 3.32 ms, longest wait 17.06 ms; underruns at
+  == reinstalled in place, reloaded
+  areactl: 1 entries loaded, 0 refused
+  streamplay: 240128 frames at 48000 Hz in 4.99 s (48124 a second)
+  soundd: 800 periods of 480 frames in 8.023 s (matrix_surround), 0 underruns, 796 interrupts, peak 0.249
+  soundd: slowest fill 2.93 ms, longest wait 20.52 ms; underruns at
+  goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted false)

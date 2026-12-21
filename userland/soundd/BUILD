@@ -24,6 +24,7 @@ cc_library(
         "src/source_tone.c",
         "src/stage.c",
         "src/stage_gain.c",
+        "src/stream_source.c",
     ],
     hdrs = [
         "src/engine.h",
@@ -34,6 +35,8 @@ cc_library(
         "src/source_tone.h",
         "src/stage.h",
         "src/stage_gain.h",
+        "src/stream_source.h",
+        "src/streams.h",
     ],
     copts = _COPTS,
     linkopts = ["-lm"],
@@ -70,6 +73,7 @@ cc_library(
     "mix_test",
     "resample_test",
     "stage_test",
+    "stream_source_test",
 ]]
 
 cc_test(
@@ -95,7 +99,29 @@ cc_binary(
         "src/device_pcm.c",
         "src/device_pcm.h",
         "src/soundd_main.c",
+        "src/streams_attach.c",
+        "src/streams_attach.h",
     ],
     copts = _COPTS,
     deps = [":stage_audiologic"],
+)
+
+# A program's side of the streams (the client library), and a tone through it.
+cc_library(
+    name = "stream_client",
+    srcs = ["src/stream_client.c"],
+    hdrs = [
+        "src/stream_client.h",
+        "src/streams.h",
+    ],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+)
+
+cc_binary(
+    name = "streamplay",
+    srcs = ["src/streamplay_main.c"],
+    copts = _COPTS,
+    linkopts = ["-lm"],
+    deps = [":stream_client"],
 )

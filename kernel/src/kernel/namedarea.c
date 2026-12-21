@@ -248,11 +248,22 @@ static int drop(const struct areapolicy_line *l) {
     return KERR_OK;
 }
 
+/* Every kept measurement forgotten: a policy written is the moment programs
+ * were (re)installed, and a file rewritten in place keeps its inode and may
+ * keep its size, which is all the cache can tell files apart by (found on the
+ * board, 2026-12-21: reinstalled members were refused on their old hashes). */
+static void forget_measurements(void) {
+    for (uint32_t i = 0; i < MEASURED_MAX; i++) {
+        measured[i].path[0] = '\0', measured[i].ino = 0, measured[i].size = 0;
+    }
+}
+
 int namedarea_apply(const char *text, uint32_t n) {
     static struct areapolicy_line line; /* 4 KiB: off the stack; under the kernel lock */
     if (areapolicy_parse(text, n, &line) != 0) {
         return KERR_INVAL;
     }
+    forget_measurements();
     return line.op == AREAPOLICY_DROP ? drop(&line) : load(&line);
 }
 

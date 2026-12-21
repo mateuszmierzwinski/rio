@@ -26,7 +26,8 @@ struct resampler {
     uint32_t taps;     /* a phase's */
     uint32_t phase;    /* the next output's place past the newest input, in 1/up */
     uint32_t newest;   /* where the newest input is in `history` */
-    float *coeffs;     /* up x taps, phase by phase */
+    const float *coeffs; /* up x taps, phase by phase: the cache's, or owned */
+    float *owned;        /* coeffs when not cached (freed with the resampler) */
     /* Each input twice, `taps` apart, so that the last taps always lie in a
      * row: [channel][2 x taps]. */
     float history[RESAMPLE_CHANNELS_MAX][2u * RESAMPLE_TAPS_MAX];
@@ -34,8 +35,21 @@ struct resampler {
 
 /* 0, or -1 for rates of 0 or past RESAMPLE_RATE_MAX, more channels than
  * RESAMPLE_CHANNELS_MAX, a ratio needing more than RESAMPLE_UP_MAX phases, or
- * no memory. */
+ * no memory.
+ *
+ * **A filter is designed once and kept**, for every resampler of the same
+ * ratio: the design (thousands of windowed-sinc taps) took 64 ms on the U74,
+ * six periods, and a stream starting at 44.1 kHz cost the jack two underruns
+ * (soundd, 2026-12-21). The cache holds RESAMPLE_DESIGNS designs; past that a
+ * resampler designs its own. Not thread-safe: soundd's engine is one thread. */
 int resampler_init(struct resampler *r, uint32_t in_rate, uint32_t out_rate, uint32_t channels);
+
+#define RESAMPLE_DESIGNS 8u
+
+/* Designs (and keeps) the filter for a ratio now: called before the device
+ * starts, for the rates programs use, so none is designed in a period. 0, or
+ * -1 as resampler_init. */
+int resampler_prepare(uint32_t in_rate, uint32_t out_rate);
 void resampler_free(struct resampler *r);
 
 /* The most frames `in_frames` input frames can make. */
