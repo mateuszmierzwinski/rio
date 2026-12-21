@@ -14,7 +14,6 @@
 #include "core/pmm.h"
 #include "core/xfs/xfs.h"
 #include "kernel/disk.h"
-#include "kernel/drmdev.h"
 #include "kernel/mem.h"
 #include "kernel/sched.h"
 #include "kernel/xfsmount.h"
@@ -429,12 +428,9 @@ static int write_the_image(phys_t firmware_end) {
 
 /* ── the steps ─────────────────────────────────────────────────────────── */
 
-/* The image file's blocks, and the refusals that need nothing frozen. */
+/* The image file's blocks, and the refusals that need nothing frozen. GPU
+ * clients no longer refuse (S1.9): `let_go_of_the_gpu` quiets the GPU under them. */
 static int prepare(const char *path) {
-    if (drmdev_clients() != 0u) {
-        last.why = "a program has the GPU open";
-        return KERR_BUSY;
-    }
     w.offsets_pages = (uint32_t)pages_for((uint64_t)FILE_MAX_PAGES * 8u);
     w.offsets = own_pages(w.offsets_pages);
     if (w.offsets == NULL) {
@@ -464,14 +460,25 @@ static int freeze_programs(void) {
     return KERR_OK;
 }
 
-/* The GPU off before the snapshot; a restored kernel finds it off and the
- * first program to open it switches it on, firmware and all. Its clients'
- * memory cannot be carried through a reboot yet, so one open refuses. */
+/* What the board says about hibernating now, before anything is touched. */
+static int ask_the_board(void) {
+    const char *why = NULL;
+    int rc = ports.may_hibernate != NULL ? ports.may_hibernate(&why) : KERR_OK;
+    if (rc != KERR_OK) {
+        kprintf("hibernate: refused: %s\n", why != NULL ? why : "the board says no");
+        last.why = why != NULL ? why : "refused by the board";
+    }
+    return rc;
+}
+
+/* The GPU quiet before the snapshot: off, or asleep under its clients, whose
+ * memory and the firmware's are in the image like the rest; a restored kernel
+ * wakes it with the next job (S1.9). Jobs that do not end refuse. */
 static int let_go_of_the_gpu(void) {
     int rc = ports.release_gpu != NULL ? ports.release_gpu() : KERR_OK;
     if (rc != KERR_OK) {
-        kprintf("hibernate: the GPU is in use (rc %d); not hibernating\n", rc);
-        last.why = "a program has the GPU open";
+        kprintf("hibernate: the GPU would not go quiet (rc %d); not hibernating\n", rc);
+        last.why = "the GPU's jobs would not end";
     }
     return rc;
 }
@@ -551,7 +558,8 @@ int hibernate(const char *path, enum hib_after after) {
     int rc;
     mmu_kernel_phys_range(&firmware_end, &kernel_bytes);
     last = (struct hib_outcome){.why = "started"};
-    rc = prepare(path);
+    rc = ask_the_board();
+    rc = rc != KERR_OK ? rc : prepare(path);
     rc = rc != KERR_OK ? rc : freeze_programs();
     rc = rc != KERR_OK ? rc : let_go_of_the_gpu();
     last.freeze_us = us_since(&mark);

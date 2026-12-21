@@ -31,8 +31,10 @@ int pvrdev_install(const struct fdt *fdt, bool debug);
  * the requests then say KERR_IO. */
 void pvrdev_wanted(void);
 
-/* The GPU off, for hibernation: KERR_OK when it is off or was never
- * installed, KERR_BUSY while a program has it open. */
+/* The GPU quiet for a hibernation (S1.9): switched off when nobody has it
+ * open; with clients, their jobs in flight are let end (5 s at most, else
+ * KERR_BUSY) and it is put to sleep, its firmware's memory kept, so that a
+ * restored kernel wakes it on the next job as after any sleep. */
 int pvrdev_release(void);
 
 #endif

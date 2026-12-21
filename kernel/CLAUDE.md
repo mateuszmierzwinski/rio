@@ -210,8 +210,9 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   image right after the root is mounted (`hibresume_try`) and clears its header before it hands over, so a failed restore is an
   ordinary next boot. `echo disk > /sys/power/state` hibernates a running system (`/sys/power/disk`: `test`, `shutdown`, `reboot`).
   A restored kernel restarts NVMe, the GMAC, the thermal sensor and the display, and sets up the PMIC's I2C bus by one read,
-  which the firmware's reboot relies on (S1.6). The GPU is switched off before the snapshot, and hibernation is refused
-  while a program has it open. **xHCI and SD have no restart.**
+  which the firmware's reboot relies on (S1.6). The GPU is switched off before the snapshot, or with clients put to sleep
+  once their jobs end (S1.9), and woken by the next job after the restore. **Only NVMe hibernates, and never while xHCI
+  runs or an SD card is mounted** (Matt, S1.6): neither is restarted (`may_hibernate_now`).
   **The image is compressed** (S2, format v2): each 1 MiB chunk goes through `core/lzblock` (the LZ4 block format, our own
   code; its decompressor reads untrusted input and is fuzzed), stored raw when that saves no page, its CRC over the
   uncompressed pages. On the board, 14.8% of raw size, the write about as long (CPU-bound on one hart), the restore 20%

@@ -1,0 +1,90 @@
+S1.9 (hibernating with GPU clients) and S1.6 option (b) (only NVMe, never with USB or SD in use) — 2026-12-21,
+VisionFive 2, kernel b1e49cef031c624c. Matt's panel answers of 07:55Z and 07:57Z; design docs/power/hibernate-plan.md §8.
+
+How:
+  - pvrdev_release (the hibernation's release_gpu port): no client, the GPU is stopped; with clients, their jobs in
+    flight get 5 s to end (programs are frozen, so none is added), then the GPU is put to sleep (firmware quiesced,
+    halted, powered off). The restored kernel does nothing special: the next job wakes it as after any sleep.
+  - prepare() no longer refuses when a DRM client exists (the first version's rule; a first board run, s19a, still
+    hit it and refused every round, which is how it was found).
+  - may_hibernate_now (the composition root's may_hibernate port), asked before anything is frozen: refused when the
+    root (and /hibernate) is not on NVMe, when xHCI runs, or when an mmcblk volume is mounted.
+
+Board run (power-cycled gate with minikern.pvr minikern.testdev; five rounds, each: the GPU ladder started in the
+background, 1..5 s later a hibernation with reboot, the restore, the ladder waited for and its verdict read; a ladder
+once more; then USB on and a hibernation asked; then the normal command line and a power-cycled gate):
+03:40:29 power-cycled gate, GPU on
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted true)
+0
+37
+42
+result: 0 state: restored 03:42:37 round 1: 7 tests passed; run_ladder: 7 passed, 0 failed, 0 skipped -> ladder-result.json
+"test":"T1","pass":true,"skipped":false,"checksum":"0000000036054182" "test":"T2","pass":true,"skipped":false,"checksum":"83bdc73b0ede5e32" "test":"T3","pass":true,"skipped":false,"checksum":"8ce019fcad97fb25" "test":"T4","pass":true,"skipped":false,"checksum":"5f9454df3b19197f" "test":"T5","pass":true,"skipped":false,"checksum":"8071cffc0b3face9" "test":"T6","pass":true,"skipped":false,"checksum":"f54dcb2a82de0321" "test":"T7","pass":true,"skipped":false,"checksum":"32ff0065ebf2dbd6" 
+[00:01:31.533] I pvr: clocks set: root 00000000 core 00000003 core_clk 80000000 sys 80000000 apb 80000000 rtc 8000000c axi 80000000
+[00:01:31.545] I pvr: core at 409599 kHz (PLL2 1228799 kHz / 3)
+[00:01:31.550] I pvr: the firmware runs, after 71 us
+0
+102
+107
+result: 0 state: restored 03:44:05 round 2: 7 tests passed; run_ladder: 7 passed, 0 failed, 0 skipped -> ladder-result.json
+"test":"T1","pass":true,"skipped":false,"checksum":"0000000036054182" "test":"T2","pass":true,"skipped":false,"checksum":"83bdc73b0ede5e32" "test":"T3","pass":true,"skipped":false,"checksum":"8ce019fcad97fb25" "test":"T4","pass":true,"skipped":false,"checksum":"5f9454df3b19197f" "test":"T5","pass":true,"skipped":false,"checksum":"8071cffc0b3face9" "test":"T6","pass":true,"skipped":false,"checksum":"f54dcb2a82de0321" "test":"T7","pass":true,"skipped":false,"checksum":"32ff0065ebf2dbd6" 
+[00:02:34.667] I pvr: clocks set: root 00000000 core 00000003 core_clk 80000000 sys 80000000 apb 80000000 rtc 8000000c axi 80000000
+[00:02:34.679] I pvr: core at 409599 kHz (PLL2 1228799 kHz / 3)
+[00:02:34.684] I pvr: the firmware runs, after 71 us
+0
+168
+172
+result: 0 state: restored 03:45:34 round 3: 7 tests passed; run_ladder: 7 passed, 0 failed, 0 skipped -> ladder-result.json
+"test":"T1","pass":true,"skipped":false,"checksum":"0000000036054182" "test":"T2","pass":true,"skipped":false,"checksum":"83bdc73b0ede5e32" "test":"T3","pass":true,"skipped":false,"checksum":"8ce019fcad97fb25" "test":"T4","pass":true,"skipped":false,"checksum":"5f9454df3b19197f" "test":"T5","pass":true,"skipped":false,"checksum":"8071cffc0b3face9" "test":"T6","pass":true,"skipped":false,"checksum":"f54dcb2a82de0321" "test":"T7","pass":true,"skipped":false,"checksum":"32ff0065ebf2dbd6" 
+[00:03:39.419] I pvr: clocks set: root 00000000 core 00000003 core_clk 80000000 sys 80000000 apb 80000000 rtc 8000000c axi 80000000
+[00:03:39.430] I pvr: core at 409599 kHz (PLL2 1228799 kHz / 3)
+[00:03:39.436] I pvr: the firmware runs, after 72 us
+0
+234
+239
+result: 0 state: restored 03:47:04 round 4: 7 tests passed; run_ladder: 7 passed, 0 failed, 0 skipped -> ladder-result.json
+"test":"T1","pass":true,"skipped":false,"checksum":"0000000036054182" "test":"T2","pass":true,"skipped":false,"checksum":"83bdc73b0ede5e32" "test":"T3","pass":true,"skipped":false,"checksum":"8ce019fcad97fb25" "test":"T4","pass":true,"skipped":false,"checksum":"5f9454df3b19197f" "test":"T5","pass":true,"skipped":false,"checksum":"8071cffc0b3face9" "test":"T6","pass":true,"skipped":false,"checksum":"f54dcb2a82de0321" "test":"T7","pass":true,"skipped":false,"checksum":"32ff0065ebf2dbd6" 
+[00:04:44.649] I pvr: clocks set: root 00000000 core 00000003 core_clk 80000000 sys 80000000 apb 80000000 rtc 8000000c axi 80000000
+[00:04:44.661] I pvr: core at 409599 kHz (PLL2 1228799 kHz / 3)
+[00:04:44.666] I pvr: the firmware runs, after 71 us
+1
+303
+308
+result: 0 state: restored 03:48:36 round 5: 7 tests passed; run_ladder: 7 passed, 0 failed, 0 skipped -> ladder-result.json
+"test":"T1","pass":true,"skipped":false,"checksum":"0000000036054182" "test":"T2","pass":true,"skipped":false,"checksum":"83bdc73b0ede5e32" "test":"T3","pass":true,"skipped":false,"checksum":"8ce019fcad97fb25" "test":"T4","pass":true,"skipped":false,"checksum":"5f9454df3b19197f" "test":"T5","pass":true,"skipped":false,"checksum":"8071cffc0b3face9" "test":"T6","pass":true,"skipped":false,"checksum":"f54dcb2a82de0321" "test":"T7","pass":true,"skipped":false,"checksum":"32ff0065ebf2dbd6" 
+[00:05:52.371] I pvr: clocks set: root 00000000 core 00000003 core_clk 80000000 sys 80000000 apb 80000000 rtc 8000000c axi 80000000
+[00:05:52.383] I pvr: core at 409599 kHz (PLL2 1228799 kHz / 3)
+[00:05:52.388] I pvr: the firmware runs, after 70 us
+03:48:43 the ladder once more
+{"test":"T1","pass":true,"skipped":false,"checksum":"0000000036054182","ms":3509.235,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T2","pass":true,"skipped":false,"checksum":"83bdc73b0ede5e32","ms":502.595,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T3","pass":true,"skipped":false,"checksum":"8ce019fcad97fb25","ms":74.603,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T4","pass":true,"skipped":false,"checksum":"5f9454df3b19197f","ms":807.818,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T5","pass":true,"skipped":false,"checksum":"8071cffc0b3face9","ms":482.121,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T6","pass":true,"skipped":false,"checksum":"f54dcb2a82de0321","ms":494.026,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T7","pass":true,"skipped":false,"checksum":"32ff0065ebf2dbd6","ms":410.334,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+run_ladder: 7 passed, 0 failed, 0 skipped -> ladder-result.json
+03:49:35 power cycle with USB
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted true)
+write rc 1
+sh: line 1: echo: write error: device or resource busy
+result: -16
+state: USB (xHCI) is in use
+[00:00:35.246] I hibernate: refused: USB (xHCI) is in use
+minikern.xfs_repair=check minikern.nodisklog minikern.hdmi=1280x720
+03:50:29 power-cycled gate, normal
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted true)
+03:51:14 S19-DONE
+
+Reading it: the "0" before each round's uptime is the ladder's finished tests at the moment of hibernating — every
+round hibernated during T1, with jobs in flight, which were let end before the GPU slept. Every round came back
+"restored" and the ladder finished 7/7 with Linux's checksums; "the firmware runs" is the GPU woken after the restore.
+USB in use: the write is refused, EBUSY, "USB (xHCI) is in use".
+Not shown on the board: the SD refusal (no card is mounted here: both volumes are on NVMe) and the not-NVMe refusal
+(the root is on NVMe). Both are the same check over the volume table the USB one sits beside.
+
+A first run of the earlier kernel (s19a) is kept in the record honestly: it refused every round with "a program has
+the GPU open" (the old prepare() check), and its ladders passed only because nothing was hibernated. A second run
+(s19b) restored rounds 1 to 3 but read the ladder after 45 s, before T7 ends; it was stopped and run again as above.
+
+Host tests 99/99; clang-tidy and the analyzer 0 findings; Binnacle rio.kernel gate OK, 16 open (the old BUILD lists).

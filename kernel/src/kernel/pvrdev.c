@@ -148,8 +148,29 @@ void pvrdev_wanted(void) {
     }
 }
 
+#define RELEASE_WAIT_NS 5000000000ull /* jobs in flight given 5 s to end before a hibernation */
+#define RELEASE_POLL_NS 10000000ull
+
+/* Waits, up to RELEASE_WAIT_NS, for the GPU to run no job: true when none. */
+static bool jobs_have_ended(void) {
+    uint64_t until = timer_ns() + RELEASE_WAIT_NS, stuck = 0;
+    while (pvr_sched_running(&stuck) != 0u) {
+        if (timer_ns() >= until) {
+            return false;
+        }
+        (void)sched_sleep_until(timer_ns() + RELEASE_POLL_NS);
+    }
+    return true;
+}
+
 int pvrdev_release(void) {
-    return installed ? pvr_gpu_stop() : KERR_OK;
+    if (!installed || pvr_gpu()->users == 0u) {
+        return installed ? pvr_gpu_stop() : KERR_OK;
+    }
+    if (!jobs_have_ended()) {
+        return KERR_BUSY;
+    }
+    return pvr_gpu()->up ? pvr_gpu_sleep() : KERR_OK;
 }
 
 static int word_off(const char *rest) {

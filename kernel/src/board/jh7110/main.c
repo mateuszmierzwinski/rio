@@ -2914,10 +2914,51 @@ static void restart_devices_after_a_restore(void) {
     kprintf("hibernate: display %s (rc %d)\n", rc == KERR_OK ? "restarted" : "not restarted", rc);
 }
 
+/* Whether `name` begins with `prefix`. */
+static bool named_like(const char *name, const char *prefix) {
+    uint32_t i = 0;
+    while (prefix[i] != '\0' && name[i] == prefix[i]) {
+        i++;
+    }
+    return prefix[i] == '\0';
+}
+
+/* Whether any volume on an SD card or the eMMC (mmcblk*) is mounted. */
+static bool a_card_is_mounted(void) {
+    for (uint32_t i = 0; i < disk_volume_count(); i++) {
+        const struct volinfo *v = disk_volume_info(i);
+        bool ro = false;
+        if (v != NULL && named_like(v->name, "mmcblk") && volumes_mount_point_of(i, &ro) != NULL) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Matt's rule for S1.6 (2026-12-21, option b): only NVMe hibernates — the
+ * image is on ROOT, which must be on the NVMe drive — and not while USB or
+ * an SD card is in use, which a restored kernel does not start again. */
+static int may_hibernate_now(const char **why) {
+    const struct volinfo *root = disk_volume_info(disk_root_volume());
+    if (root == NULL || !named_like(root->name, "nvme")) {
+        *why = "the root (and the image) is not on NVMe";
+        return KERR_NOTSUP;
+    }
+    if (xhci_running()) {
+        *why = "USB (xHCI) is in use";
+        return KERR_BUSY;
+    }
+    if (a_card_is_mounted()) {
+        *why = "an SD card is mounted";
+        return KERR_BUSY;
+    }
+    return KERR_OK;
+}
+
 static const struct hibernate_ports hibernation_ports = {
     quiet_for_the_snapshot, wake_after_the_snapshot, sbi_shutdown,   sbi_reboot,
     boot_hart_index,        restart_harts,           resumed_from_an_image,
-    restart_devices_after_a_restore, pvrdev_release};
+    restart_devices_after_a_restore, pvrdev_release,  may_hibernate_now};
 
 /* `minikern.hibtest=<s>`: at s seconds of uptime, a test hibernation to
  * `/hibernate` that writes the image and lets everything go again (S1.4) —

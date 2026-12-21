@@ -166,3 +166,18 @@ the rows say what proves each part.
    outside its buffers for any input, and it must produce exactly the chunk's size; anything else refuses the image as
    a bad chunk.
 5. **`minikern.hibraw`** writes raw chunks: the control for size and time.
+
+## 8. GPU clients (row S1.9; Matt's comment in the panel, 2026-12-21)
+
+Matt: "Restore GPU clients too. We need to hibernate when GPU is in use." That replaces §5 question 3's first
+version, which refused.
+
+- With programs frozen, the GPU's jobs in flight are given 5 s to end (none can be added: their programs are frozen),
+  then the GPU is put to sleep, as it is after 2 s without work: the firmware lets go, and the GPU is halted and
+  powered off. Jobs that do not end refuse the hibernation.
+- Everything the clients and the firmware own is ordinary memory (buffers, page tables, the firmware's memory), so it is
+  in the image. A reboot leaves the GPU as a sleep does: off. The restored kernel needs nothing special: the next job
+  wakes the GPU as after any sleep (power, clocks, the firmware run again from its memory), and if that fails the
+  driver's reset path takes over, as it does at run time.
+- With no client the GPU is switched off, as before.
+- Not covered: a job longer than 5 s at the moment of hibernating (refused), and a client mid-way through a GPU reset.

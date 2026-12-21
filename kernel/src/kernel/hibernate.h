@@ -1,8 +1,9 @@
 /* hibernate — memory and every program's state to a file, and the machine
  * off (plan S1.4, docs/power/hibernate-plan.md §2.2).
  *
- *   1. programs frozen (`sched_freeze_all`), refused when one will not stop
- *      or a program has the GPU open;
+ *   0. the board asked (`may_hibernate`): only NVMe, no USB or SD in use;
+ *   1. programs frozen (`sched_freeze_all`), refused when one will not stop;
+ *      the GPU then quiet: off, or asleep under its clients (S1.9);
  *   2. every volume synced: log checkpointed, unmount record written, so a
  *      boot that does not restore loses nothing;
  *   3. memory reserved for the copy: as many frames as are in use, in runs,
@@ -12,7 +13,8 @@
  *      (`hib_save_context`), then every used frame above the firmware copied
  *      in order — the frame table comes out ascending;
  *   5. the image written through the file's own blocks (`xfsmount_map_file`):
- *      frame table, CRC table, pages, then the header, then a flush;
+ *      the pages, chunk by chunk, compressed (S2), then the frame and chunk
+ *      tables, then the header, then a flush;
  *   6. what follows: in `HIB_AFTER_TEST`, everything let go and the machine
  *      goes on (the image stays, for `hibimg`); otherwise off, or a reboot.
  *
@@ -45,10 +47,14 @@ struct hibernate_ports {
     /* Later in a restored kernel, interrupts on, before programs thaw: every
      * device the reboot reset, started again over its own memory (S1.6). */
     void (*restart_devices)(void);
-    /* With programs frozen, before anything is written: the GPU off, for the
-     * next program to switch on again. KERR_BUSY while a program has it open,
-     * which refuses the hibernation (plan §5, question 3). */
+    /* With programs frozen, before anything is written: the GPU off, or
+     * asleep when programs have it open (S1.9); KERR_BUSY when its jobs do
+     * not end, which refuses the hibernation. */
     int (*release_gpu)(void);
+    /* Asked first, before anything is frozen: KERR_OK, or a refusal and why
+     * (Matt, S1.6: only NVMe hibernates; not while USB or an SD card is in
+     * use, which a restored kernel does not start again). */
+    int (*may_hibernate)(const char **why);
 };
 
 void hibernate_set_ports(const struct hibernate_ports *ports);
