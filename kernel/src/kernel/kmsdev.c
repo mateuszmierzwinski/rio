@@ -5,6 +5,7 @@
 #include "core/errno.h"
 #include "kernel/drmcore.h"
 #include "kernel/file.h"
+#include "kernel/kmsbuf.h"
 #include "kernel/mem.h"
 #include "kernel/procfs.h"
 #include "kernel/synthfs.h"
@@ -19,6 +20,7 @@
 struct kms_open {
     uint32_t id;
     struct kms_client caps;
+    struct kms_buffers buffers;
 };
 
 static void (*snapshot_port)(struct kms_card *out);
@@ -57,8 +59,9 @@ static int32_t set_client_cap(struct kms_open *o, void *data) {
 
 static int32_t resources(struct kms_open *o, void *data) {
     struct kms_card card = now();
-    (void)o;
-    return kms_get_resources(&card, data, &io);
+    uint32_t fbs[KMS_FBS_MAX];
+    uint32_t n = kmsbuf_fb_ids(&o->buffers, fbs);
+    return kms_get_resources(&card, fbs, n, data, &io);
 }
 
 static int32_t crtc(struct kms_open *o, void *data) {
@@ -103,6 +106,43 @@ static int32_t object_properties(struct kms_open *o, void *data) {
     return kms_obj_get_properties(&card, &o->caps, data, &io);
 }
 
+/* The buffers' requests, each on the client's buffers (kernel/kmsbuf.h). */
+static int32_t create_dumb(struct kms_open *o, void *data) {
+    return kmsbuf_create_dumb(&o->buffers, data);
+}
+
+static int32_t map_dumb(struct kms_open *o, void *data) {
+    return kmsbuf_map_dumb(&o->buffers, data);
+}
+
+static int32_t destroy_dumb(struct kms_open *o, void *data) {
+    return kmsbuf_destroy_dumb(&o->buffers, data);
+}
+
+static int32_t gem_close(struct kms_open *o, void *data) {
+    return kmsbuf_gem_close(&o->buffers, data);
+}
+
+static int32_t addfb(struct kms_open *o, void *data) {
+    return kmsbuf_addfb(&o->buffers, data);
+}
+
+static int32_t addfb2(struct kms_open *o, void *data) {
+    return kmsbuf_addfb2(&o->buffers, data);
+}
+
+static int32_t rmfb(struct kms_open *o, void *data) {
+    return kmsbuf_rmfb(&o->buffers, data);
+}
+
+static int32_t handle_to_fd(struct kms_open *o, void *data) {
+    return kmsbuf_handle_to_fd(&o->buffers, data);
+}
+
+static int32_t fd_to_handle(struct kms_open *o, void *data) {
+    return kmsbuf_fd_to_handle(&o->buffers, data);
+}
+
 struct kms_request {
     uint32_t code; /* Linux's number, size and direction */
     int32_t (*fn)(struct kms_open *o, void *data);
@@ -121,6 +161,15 @@ static const struct kms_request requests[] = {
     {KMS_IOWR(0xb5, 16), plane_resources},
     {KMS_IOWR(0xb6, 32), plane},
     {KMS_IOWR(0xb9, 32), object_properties},
+    {KMS_IOW(0x09, 8), gem_close},
+    {KMS_IOWR(0x2d, 12), handle_to_fd},
+    {KMS_IOWR(0x2e, 12), fd_to_handle},
+    {KMS_IOWR(0xae, sizeof(struct kmsfb_cmd)), addfb},
+    {KMS_IOWR(0xaf, 4), rmfb},
+    {KMS_IOWR(0xb2, sizeof(struct kmsfb_dumb)), create_dumb},
+    {KMS_IOWR(0xb3, 16), map_dumb},
+    {KMS_IOWR(0xb4, 4), destroy_dumb},
+    {KMS_IOWR(0xb8, sizeof(struct kmsfb_cmd2)), addfb2},
 };
 
 static const struct kms_request *find_request(uint32_t nr) {
@@ -151,13 +200,16 @@ static int32_t card_open(struct file *f) {
         return KERR_NOMEM;
     }
     o->id = drmcore_next_client_id();
+    kmsbuf_init(&o->buffers);
     f->priv = o;
     clients++;
     return KERR_OK;
 }
 
 static void card_release(struct file *f) {
-    kfree(f->priv);
+    struct kms_open *o = f->priv;
+    kmsbuf_drop_all(&o->buffers);
+    kfree(o);
     clients--;
 }
 
@@ -176,11 +228,19 @@ static uint32_t card_poll(struct file *f) {
     return 0;
 }
 
+/* `mmap` of a dumb buffer, at the offset MAP_DUMB gave. */
+static struct area *card_map_area(struct file *f, uint64_t offset, uint64_t *inside) {
+    const struct kms_open *o = f->priv;
+    *inside = 0;
+    return kmsbuf_area_at(&o->buffers, offset);
+}
+
 static const struct file_ops card_ops = {
     .open = card_open,
     .release = card_release,
     .ioctl = card_ioctl,
     .poll = card_poll,
+    .map_area = card_map_area,
 };
 
 /* ── /sys ───────────────────────────────────────────────────────────────── */

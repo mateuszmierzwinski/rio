@@ -134,6 +134,8 @@ struct gh_vk_options {
 	const char *application;   // VkApplicationInfo name; NULL = "rio-gpu-test"
 	const char *device_name;   // substring of deviceName to prefer; NULL = any
 	int need_graphics;         // 1: skip devices with no graphics queue
+	const char *const *device_extensions; // enabled on the device; NULL = none
+	uint32_t device_extension_count;
 };
 
 // gh_vk_options_from_env fills options from the environment: RIO_VK_DEVICE is

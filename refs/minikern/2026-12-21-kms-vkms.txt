@@ -1,7 +1,8 @@
 # kms_test (tests/userland/kms) on the Linux oracle, 2026-12-21: Linux 7.3.9 (Image 406e1248a9f9847d, CONFIG_DRM_VKMS=m),
-# Debian 13.8 on nvme0n1p3, vkms loaded with enable_cursor=0 enable_writeback=0 (one primary plane, as minikern's card1).
-# The reference for plan E2.7: tests/userland/kms/compare.sh holds minikern's /dev/dri/card1 against it.
-7.3.9
+# Debian 13.8 on nvme0n1p3, vkms loaded with enable_cursor=0 enable_writeback=0 (one primary plane, as minikern's card1),
+# powervr as card0 (GPU dtb). The reference for plans E2.7 and E2.8: tests/userland/kms/compare.sh holds minikern's
+# /dev/dri/card1 against it.
+INFO card /dev/dri/card1
 INFO cap DUMB_BUFFER: rc 0 value 1
 INFO cap VBLANK_HIGH_CRTC: rc 0 value 1
 INFO cap DUMB_PREFERRED_DEPTH: rc 0 value 0
@@ -17,18 +18,25 @@ INFO cap CRTC_IN_VBLANK_EVENT: rc 0 value 1
 INFO cap SYNCOBJ: rc 0 value 0
 INFO cap SYNCOBJ_TIMELINE: rc 0 value 0
 INFO cap ATOMIC_ASYNC_PAGE_FLIP: rc 0 value 0
+INFO card /dev/dri/card1
 SAME client cap STEREO_3D: rc 0
 SAME client cap STEREO_3D = 2: rc -22
+INFO card /dev/dri/card1
 SAME client cap UNIVERSAL_PLANES: rc 0
 SAME client cap UNIVERSAL_PLANES = 2: rc -22
+INFO card /dev/dri/card1
 SAME client cap ATOMIC: rc 0
 SAME client cap ATOMIC = 2: rc 0
+INFO card /dev/dri/card1
 SAME client cap ASPECT_RATIO: rc 0
 SAME client cap ASPECT_RATIO = 2: rc -22
+INFO card /dev/dri/card1
 SAME client cap WRITEBACK_CONNECTORS: rc -22
 SAME client cap WRITEBACK_CONNECTORS = 2: rc -22
+INFO card /dev/dri/card1
 SAME client cap CURSOR_PLANE_HOTSPOT: rc -95
 SAME client cap CURSOR_PLANE_HOTSPOT = 2: rc -95
+INFO card /dev/dri/card1
 SAME client cap unknown(7): rc -22
 SAME client cap unknown(7) = 2: rc -22
 SAME resources (counts only): rc 0 crtcs 1 encoders 1 connectors 1 fbs 0
@@ -56,6 +64,7 @@ SAME refuse connector modes, room enough, a bad address: -14
 SAME refuse connector of an encoder's id: -2
 SAME refuse blob 0: -2
 SAME refuse blob of a connector's id: -2
+INFO card /dev/dri/card1
 == as a plain client
 SAME resources (counts only): rc 0 crtcs 1 encoders 1 connectors 1 fbs 0
 INFO resources: width 10..8192 height 10..8192
@@ -82,6 +91,7 @@ PROP connector(plain) TILE: rc 0 blob immutable | value 0
 SAME refuse properties under the wrong type: -2
 SAME planes plain: rc 0 count 0
 SAME refuse plane of a crtc's id: -2
+INFO card /dev/dri/card1
 == as a universal client
 SAME resources (counts only): rc 0 crtcs 1 encoders 1 connectors 1 fbs 0
 INFO resources: width 10..8192 height 10..8192
@@ -121,6 +131,7 @@ PROP plane0(universal) COLOR_RANGE: rc 0 enum YCbCr limited range=0 YCbCr full r
 INFO plane0(universal) COLOR_RANGE value 1
 SAME refuse properties under the wrong type: -2
 SAME refuse plane of a crtc's id: -2
+INFO card /dev/dri/card1
 == as a atomic client
 SAME resources (counts only): rc 0 crtcs 1 encoders 1 connectors 1 fbs 0
 INFO resources: width 10..8192 height 10..8192
@@ -186,5 +197,51 @@ PROP plane0(atomic) COLOR_RANGE: rc 0 enum YCbCr limited range=0 YCbCr full rang
 INFO plane0(atomic) COLOR_RANGE value 1
 SAME refuse properties under the wrong type: -2
 SAME refuse plane of a crtc's id: -2
+INFO card /dev/dri/card1
+== dumb buffers and framebuffers
+SAME cap DUMB_BUFFER: 1
+SAME dumb 1280x720: rc 0 handle set pitch 5120 size>=pitch*height 1
+INFO dumb: size 3686400
+SAME refuse dumb of width 0: -22
+SAME refuse dumb of height 0: -22
+SAME refuse dumb of bpp 0: -22
+SAME refuse dumb of a huge bpp: -22
+SAME refuse dumb whose line overflows: -22
+SAME refuse dumb whose size overflows: -22
+SAME refuse dumb with flags 1: 0
+SAME map dumb: rc 0
+SAME mmap dumb: ok
+SAME dumb reads back what was written: bad 0
+SAME refuse map of a handle nobody has: -2
+SAME fb: rc 0 id set
+SAME old fb: rc 0 id set
+SAME the client's fbs: 2
+SAME refuse fb with an unknown flag: -22
+SAME refuse fb of width 0: -22
+SAME refuse fb of an unknown format: -22
+SAME refuse fb of handle 0: -22
+SAME refuse fb whose pitch is short: -22
+SAME refuse fb with a modifier and no flag: -22
+SAME refuse fb with a second plane XRGB8888 has not: -22
+SAME refuse fb whose picture passes 4 GiB: -34
+SAME refuse fb of a handle nobody has: -2
+SAME refuse fb past its buffer's end: -22
+SAME refuse old fb of depth 30: -22
+SAME rmfb: 0
+SAME refuse rmfb again: -2
+SAME refuse rmfb 0: -2
+SAME rmfb of the old fb: 0; the client's fbs now 0
+INFO card /dev/dri/card1
+SAME export: rc 0 size right 1 map ok first word right 1
+SAME import on the same open: rc 0 same handle 1
+SAME import on another open: rc 0 handle set
+SAME refuse import of a card's descriptor: -22
+SAME refuse import of a closed descriptor: -9
+SAME refuse export with an unknown flag: -22
+SAME refuse export of a handle nobody has: -2
+SAME destroy dumb: 0
+SAME refuse destroy it again: -22
+SAME refuse gem close of a handle nobody has: -22
+SAME the fb outlives its handle: fbs 1 rmfb 0
 kms_test: 0 unexpected refusal(s)
 exit 0

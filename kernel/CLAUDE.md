@@ -228,8 +228,11 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   does: `tests/userland/kms` is one binary for both, `compare.sh` judges, and the reference is
   `refs/minikern/2026-12-21-kms-vkms.txt` (vkms with `enable_cursor=0 enable_writeback=0`). What every DRM node has
   (the request envelope, version, client ids, registration) is `kernel/drmcore.h`; the GPU's `drmdev.c` keeps its own
-  clients and the render-node rule. Holding card1 open for writing makes a process `display`. Dumb buffers,
-  framebuffers and commits are E2.8 and E2.9.
+  clients and the render-node rule. Holding card1 open for writing makes a process `display`.
+  **Dumb buffers and framebuffers** (E2.8, `kernel/kmsbuf.h`, `core/kmsfb.h`): a dumb buffer is a GPU buffer object of
+  contiguous, uncached memory below 4 GiB, so PRIME shares it with renderD128 and the GPU draws into it
+  (`tests/gpu/display/dumb_gpu`, on both kernels). Framebuffers hold their buffer; ADDFB refuses memory the display
+  cannot read. Every refusal is Linux's, in Linux's order (kms_test's dumb section against vkms). Commits are E2.9.
 - **Pausing on unplug** (E2.13, `kernel/displaypause.h`): when the monitor goes, processes labelled `display` or `desktop` are
   paused with `sched_freeze_process`, the freezer with a reason of its own: hibernation's thaw leaves them paused. On plug
   they are resumed and sent SIGWINCH. Root can write `unplug` or `plug` to `/proc/display` to run the same path without the

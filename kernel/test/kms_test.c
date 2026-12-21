@@ -76,7 +76,9 @@ static void test_caps_and_unknown_caps(void) {
     struct cap c = {0x6, 9};
     KTEST_CHECK(kms_get_cap(&c) == KERR_OK && c.value == 1u);
     c = (struct cap){0x1, 9};
-    KTEST_CHECK(kms_get_cap(&c) == KERR_OK && c.value == 0u); /* no dumb buffers before E2.8 */
+    KTEST_CHECK(kms_get_cap(&c) == KERR_OK && c.value == 1u); /* dumb buffers (E2.8) */
+    c = (struct cap){0x5, 9};
+    KTEST_CHECK(kms_get_cap(&c) == KERR_OK && c.value == 3u); /* PRIME import and export */
     c = (struct cap){0xa, 9};
     KTEST_CHECK(kms_get_cap(&c) == KERR_INVAL);
     c = (struct cap){0x99, 9};
@@ -107,12 +109,12 @@ static void test_resources_count_fill_and_fault(void) {
     struct kms_card card = lit_card();
     struct card_res r = {0};
     uint32_t crtcs[4] = {0};
-    KTEST_CHECK(kms_get_resources(&card, &r, &io) == KERR_OK);
+    KTEST_CHECK(kms_get_resources(&card, NULL, 0, &r, &io) == KERR_OK);
     KTEST_CHECK(r.ncrtc == 1u && r.nencoder == 1u && r.nconnector == 1u && r.nfb == 0u);
     r = (struct card_res){.crtc = (uintptr_t)crtcs, .ncrtc = 3};
-    KTEST_CHECK(kms_get_resources(&card, &r, &io) == KERR_OK && crtcs[0] == KMS_ID_CRTC && r.ncrtc == 1u);
+    KTEST_CHECK(kms_get_resources(&card, NULL, 0, &r, &io) == KERR_OK && crtcs[0] == KMS_ID_CRTC && r.ncrtc == 1u);
     r = (struct card_res){.crtc = BAD_ADDRESS, .ncrtc = 3};
-    KTEST_CHECK(kms_get_resources(&card, &r, &io) == KERR_FAULT);
+    KTEST_CHECK(kms_get_resources(&card, NULL, 0, &r, &io) == KERR_FAULT);
 }
 
 /* The modes, all or none: too little room with a bad address copies nothing

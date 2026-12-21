@@ -94,10 +94,11 @@ _Static_assert(sizeof(struct obj_props) == 32, "drm_mode_obj_get_properties");
 static const uint32_t plane_formats[] = {FOURCC('X', 'R', '2', '4'), FOURCC('A', 'R', '2', '4')};
 #define FORMAT_COUNT 2u
 
-/* Sizes the transmitter has settings for (display_mode_cea). */
-#define MIN_WIDTH 1280u
+/* A framebuffer's size: up to the largest mode the transmitter has
+ * settings for (display_mode_cea); core/kmsfb.c checks the same. */
+#define MIN_WIDTH 1u
 #define MAX_WIDTH 1920u
-#define MIN_HEIGHT 720u
+#define MIN_HEIGHT 1u
 #define MAX_HEIGHT 1080u
 
 /* ── properties ────────────────────────────────────────────────────────── */
@@ -283,10 +284,11 @@ void kms_modeinfo_from(const struct display_timing *t, bool preferred, bool aspe
 #define CAP_DUMB_BUFFER 0x1u
 #define CAP_ATOMIC_ASYNC_PAGE_FLIP 0x15u
 
-/* What a display without dumb buffers yet answers (E2.8 adds them). */
 static const uint64_t cap_values[CAP_ATOMIC_ASYNC_PAGE_FLIP + 1u] = {
+    [0x1] = 1,  /* DUMB_BUFFER (E2.8) */
     [0x2] = 1,  /* VBLANK_HIGH_CRTC */
     [0x3] = 24, /* DUMB_PREFERRED_DEPTH */
+    [0x5] = 3,  /* PRIME: import and export */
     [0x6] = 1,  /* TIMESTAMP_MONOTONIC */
     [0x8] = 64, /* CURSOR_WIDTH: the default with no cursor plane */
     [0x9] = 64, /* CURSOR_HEIGHT */
@@ -348,17 +350,22 @@ int32_t kms_set_client_cap(struct kms_client *cl, const void *data) {
 
 /* ── resources and objects ─────────────────────────────────────────────── */
 
-int32_t kms_get_resources(const struct kms_card *card, void *data, const struct kms_io *io) {
+int32_t kms_get_resources(const struct kms_card *card, const uint32_t *fbs, uint32_t nfbs, void *data,
+                          const struct kms_io *io) {
     struct card_res *r = data;
     static const uint32_t crtc = KMS_ID_CRTC, encoder = KMS_ID_ENCODER, connector = KMS_ID_CONNECTOR;
-    int32_t rc = give_each(io, r->crtc_id_ptr, r->count_crtcs, 0, &crtc, 4);
+    int32_t rc = KERR_OK;
+    for (uint32_t i = 0; i < nfbs && rc == KERR_OK; i++) {
+        rc = give_each(io, r->fb_id_ptr, r->count_fbs, i, &fbs[i], 4);
+    }
+    rc = rc != KERR_OK ? rc : give_each(io, r->crtc_id_ptr, r->count_crtcs, 0, &crtc, 4);
     rc = rc != KERR_OK ? rc : give_each(io, r->encoder_id_ptr, r->count_encoders, 0, &encoder, 4);
     rc = rc != KERR_OK ? rc : give_each(io, r->connector_id_ptr, r->count_connectors, 0, &connector, 4);
     (void)card;
     if (rc != KERR_OK) {
         return rc;
     }
-    r->count_fbs = 0; /* the caller's own framebuffers: none yet (E2.8) */
+    r->count_fbs = nfbs; /* the caller's own framebuffers */
     r->count_crtcs = 1;
     r->count_encoders = 1;
     r->count_connectors = 1;

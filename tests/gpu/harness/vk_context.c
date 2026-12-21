@@ -169,8 +169,9 @@ static VkResult pick_device(struct gh_vk *ctx, const struct gh_vk_options *opts,
 }
 
 // create_device makes the logical device with one queue of the picked family,
-// no extensions and no features beyond the defaults.
-static VkResult create_device(struct gh_vk *ctx)
+// the extensions the options name (none by default) and no features beyond
+// the defaults.
+static VkResult create_device(struct gh_vk *ctx, const struct gh_vk_options *opts)
 {
 	const float priority = 1.0f;
 	VkDeviceQueueCreateInfo queue = {
@@ -183,6 +184,8 @@ static VkResult create_device(struct gh_vk *ctx)
 		.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
 		.queueCreateInfoCount = 1,
 		.pQueueCreateInfos = &queue,
+		.enabledExtensionCount = opts->device_extension_count,
+		.ppEnabledExtensionNames = opts->device_extensions,
 	};
 
 	return ctx->fn.vkCreateDevice(ctx->physical, &info, NULL, &ctx->device);
@@ -200,7 +203,7 @@ static VkResult open_steps(struct gh_vk *ctx, const struct gh_vk_options *opts,
 		r = load_instance_fns(ctx, err);
 	if (r == VK_SUCCESS)
 		r = pick_device(ctx, opts, err);
-	if (r == VK_SUCCESS && (r = create_device(ctx)) != VK_SUCCESS)
+	if (r == VK_SUCCESS && (r = create_device(ctx, opts)) != VK_SUCCESS)
 		say(err, "vkCreateDevice failed", gh_vk_result_name(r));
 	if (r == VK_SUCCESS)
 		r = load_device_fns(ctx, err);

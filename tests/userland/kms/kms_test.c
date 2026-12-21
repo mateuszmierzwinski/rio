@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #define MAX_IDS 64
@@ -79,6 +80,29 @@ struct obj_props {
 struct cap {
 	uint64_t capability, value;
 };
+struct create_dumb {
+	uint32_t height, width, bpp, flags, handle, pitch;
+	uint64_t size;
+};
+struct map_dumb {
+	uint32_t handle, pad;
+	uint64_t offset;
+};
+struct fb_cmd2 {
+	uint32_t fb_id, width, height, pixel_format, flags;
+	uint32_t handles[4], pitches[4], offsets[4];
+	uint64_t modifier[4];
+};
+struct fb_cmd {
+	uint32_t fb_id, width, height, pitch, bpp, depth, handle;
+};
+struct prime {
+	uint32_t handle, flags;
+	int32_t fd;
+};
+struct pair {
+	uint32_t a, b;
+};
 
 _Static_assert(sizeof(struct modeinfo) == 68, "drm_mode_modeinfo");
 _Static_assert(sizeof(struct card_res) == 64, "drm_mode_card_res");
@@ -91,6 +115,9 @@ _Static_assert(sizeof(struct get_blob) == 16, "drm_mode_get_blob");
 _Static_assert(sizeof(struct plane_res) == 16, "drm_mode_get_plane_res");
 _Static_assert(sizeof(struct get_plane) == 32, "drm_mode_get_plane");
 _Static_assert(sizeof(struct obj_props) == 32, "drm_mode_obj_get_properties");
+_Static_assert(sizeof(struct create_dumb) == 32, "drm_mode_create_dumb");
+_Static_assert(sizeof(struct fb_cmd2) == 104, "drm_mode_fb_cmd2");
+_Static_assert(sizeof(struct fb_cmd) == 28, "drm_mode_fb_cmd");
 
 #define GET_CAP _IOWR('d', 0x0c, struct cap)
 #define SET_CLIENT_CAP _IOW('d', 0x0d, struct cap)
@@ -103,6 +130,18 @@ _Static_assert(sizeof(struct obj_props) == 32, "drm_mode_obj_get_properties");
 #define GETPLANERESOURCES _IOWR('d', 0xb5, struct plane_res)
 #define GETPLANE _IOWR('d', 0xb6, struct get_plane)
 #define OBJ_GETPROPERTIES _IOWR('d', 0xb9, struct obj_props)
+#define GEM_CLOSE _IOW('d', 0x09, struct pair)
+#define PRIME_TO_FD _IOWR('d', 0x2d, struct prime)
+#define PRIME_TO_HANDLE _IOWR('d', 0x2e, struct prime)
+#define ADDFB _IOWR('d', 0xae, struct fb_cmd)
+#define RMFB _IOWR('d', 0xaf, uint32_t)
+#define CREATE_DUMB _IOWR('d', 0xb2, struct create_dumb)
+#define MAP_DUMB _IOWR('d', 0xb3, struct map_dumb)
+#define DESTROY_DUMB _IOWR('d', 0xb4, uint32_t)
+#define ADDFB2 _IOWR('d', 0xb8, struct fb_cmd2)
+#define XR24 0x34325258u
+#define W 1280u
+#define H 720u
 
 #define OBJ_CRTC 0xccccccccu
 #define OBJ_CONNECTOR 0xc0c0c0c0u
@@ -403,6 +442,185 @@ static void edid(int fd, uint32_t connector_id)
 	(void)connector_id;
 }
 
+/* ── dumb buffers and framebuffers (E2.8) ──────────────────────────────── */
+
+static uint32_t dumb(int fd, uint32_t w, uint32_t h, uint32_t bpp, uint32_t flags, int *rc)
+{
+	struct create_dumb d = {.height = h, .width = w, .bpp = bpp, .flags = flags};
+	*rc = call(fd, CREATE_DUMB, &d);
+	return d.handle;
+}
+
+static void dumb_refusals(int fd)
+{
+	int rc;
+	(void)dumb(fd, 0, H, 32, 0, &rc);
+	expect("dumb of width 0", rc, -EINVAL);
+	(void)dumb(fd, W, 0, 32, 0, &rc);
+	expect("dumb of height 0", rc, -EINVAL);
+	(void)dumb(fd, W, H, 0, 0, &rc);
+	expect("dumb of bpp 0", rc, -EINVAL);
+	(void)dumb(fd, W, H, 0xfffffffeu, 0, &rc);
+	expect("dumb of a huge bpp", rc, -EINVAL);
+	(void)dumb(fd, 0x80000000u, 2, 32, 0, &rc);
+	expect("dumb whose line overflows", rc, -EINVAL);
+	(void)dumb(fd, 0x10000u, 0x10000u, 32, 0, &rc);
+	expect("dumb whose size overflows", rc, -EINVAL);
+	(void)dumb(fd, W, H, 32, 1, &rc);
+	printf("SAME refuse dumb with flags 1: %d\n", rc);
+}
+
+/* Written through one mapping, read back through another. */
+static void dumb_mapping(int fd, uint32_t handle, uint64_t size)
+{
+	struct map_dumb m = {.handle = handle};
+	uint32_t *p;
+	int rc = call(fd, MAP_DUMB, &m);
+	printf("SAME map dumb: rc %d\n", rc);
+	p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, (off_t)m.offset);
+	printf("SAME mmap dumb: %s\n", p == MAP_FAILED ? "failed" : "ok");
+	if (p == MAP_FAILED) {
+		return;
+	}
+	for (uint32_t i = 0; i < W * H; i++) {
+		p[i] = i * 2654435761u;
+	}
+	munmap(p, size);
+	p = mmap(NULL, size, PROT_READ, MAP_SHARED, fd, (off_t)m.offset);
+	uint32_t bad = 0;
+	for (uint32_t i = 0; p != MAP_FAILED && i < W * H; i++) {
+		bad += p[i] != i * 2654435761u;
+	}
+	printf("SAME dumb reads back what was written: bad %u\n", p == MAP_FAILED ? W * H : bad);
+	if (p != MAP_FAILED) {
+		munmap(p, size);
+	}
+	m = (struct map_dumb){.handle = handle + 1000};
+	expect("map of a handle nobody has", call(fd, MAP_DUMB, &m), -ENOENT);
+}
+
+static struct fb_cmd2 fb_of(uint32_t handle, uint32_t pitch)
+{
+	return (struct fb_cmd2){.width = W, .height = H, .pixel_format = XR24, .handles = {handle}, .pitches = {pitch}};
+}
+
+static void fb_refusals(int fd, uint32_t handle, uint32_t pitch)
+{
+	struct fb_cmd2 r;
+	r = fb_of(handle, pitch), r.flags = 8;
+	expect("fb with an unknown flag", call(fd, ADDFB2, &r), -EINVAL);
+	r = fb_of(handle, pitch), r.width = 0;
+	expect("fb of width 0", call(fd, ADDFB2, &r), -EINVAL);
+	r = fb_of(handle, pitch), r.pixel_format = 0x44434241u;
+	expect("fb of an unknown format", call(fd, ADDFB2, &r), -EINVAL);
+	r = fb_of(0, pitch);
+	expect("fb of handle 0", call(fd, ADDFB2, &r), -EINVAL);
+	r = fb_of(handle, 4);
+	expect("fb whose pitch is short", call(fd, ADDFB2, &r), -EINVAL);
+	r = fb_of(handle, pitch), r.modifier[0] = 1;
+	expect("fb with a modifier and no flag", call(fd, ADDFB2, &r), -EINVAL);
+	r = fb_of(handle, pitch), r.flags = 2, r.handles[1] = handle;
+	expect("fb with a second plane XRGB8888 has not", call(fd, ADDFB2, &r), -EINVAL);
+	r = fb_of(handle, pitch), r.offsets[0] = 0xffffff00u;
+	expect("fb whose picture passes 4 GiB", call(fd, ADDFB2, &r), -ERANGE);
+	r = fb_of(handle + 1000, pitch);
+	expect("fb of a handle nobody has", call(fd, ADDFB2, &r), -ENOENT);
+	r = fb_of(handle, pitch), r.offsets[0] = 4096 * 16;
+	expect("fb past its buffer's end", call(fd, ADDFB2, &r), -EINVAL);
+	struct fb_cmd legacy = {.width = W, .height = H, .pitch = pitch, .bpp = 32, .depth = 30, .handle = handle};
+	printf("SAME refuse old fb of depth 30: %d\n", call(fd, ADDFB, &legacy));
+}
+
+static uint32_t count_fbs(int fd)
+{
+	struct card_res r = {0};
+	(void)call(fd, GETRESOURCES, &r);
+	return r.count_fbs;
+}
+
+static void framebuffers(int fd, uint32_t handle, uint32_t pitch)
+{
+	struct fb_cmd2 r = fb_of(handle, pitch);
+	struct fb_cmd legacy = {.width = W, .height = H, .pitch = pitch, .bpp = 32, .depth = 24, .handle = handle};
+	uint32_t id;
+	printf("SAME fb: rc %d id %s\n", call(fd, ADDFB2, &r), set(r.fb_id));
+	printf("SAME old fb: rc %d id %s\n", call(fd, ADDFB, &legacy), set(legacy.fb_id));
+	printf("SAME the client's fbs: %u\n", count_fbs(fd));
+	fb_refusals(fd, handle, pitch);
+	id = r.fb_id;
+	printf("SAME rmfb: %d\n", call(fd, RMFB, &id));
+	expect("rmfb again", call(fd, RMFB, &id), -ENOENT);
+	id = 0;
+	expect("rmfb 0", call(fd, RMFB, &id), -ENOENT);
+	id = legacy.fb_id;
+	printf("SAME rmfb of the old fb: %d; the client's fbs now %u\n", call(fd, RMFB, &id), count_fbs(fd));
+}
+
+/* PRIME: out as a descriptor, back as the same handle, read through it. */
+static void sharing(const char *path, int fd, uint32_t handle, uint64_t size)
+{
+	struct prime p = {.handle = handle, .flags = O_CLOEXEC | O_RDWR};
+	int other = open_card(path);
+	int rc = call(fd, PRIME_TO_FD, &p);
+	off_t end = rc == 0 ? lseek(p.fd, 0, SEEK_END) : -1;
+	uint32_t *q = rc == 0 ? mmap(NULL, size, PROT_READ, MAP_SHARED, p.fd, 0) : MAP_FAILED;
+	printf("SAME export: rc %d size right %d map %s first word right %d\n", rc, end == (off_t)size,
+	       q == MAP_FAILED ? "failed" : "ok", q != MAP_FAILED && q[1] == 2654435761u);
+	if (q != MAP_FAILED) {
+		munmap(q, size);
+	}
+	struct prime back = {.fd = p.fd};
+	rc = call(fd, PRIME_TO_HANDLE, &back);
+	printf("SAME import on the same open: rc %d same handle %d\n", rc, back.handle == handle);
+	back = (struct prime){.fd = p.fd};
+	rc = call(other, PRIME_TO_HANDLE, &back);
+	printf("SAME import on another open: rc %d handle %s\n", rc, set(back.handle));
+	back = (struct prime){.fd = fd};
+	expect("import of a card's descriptor", call(fd, PRIME_TO_HANDLE, &back), -EINVAL);
+	back = (struct prime){.fd = 9999};
+	expect("import of a closed descriptor", call(fd, PRIME_TO_HANDLE, &back), -EBADF);
+	p = (struct prime){.handle = handle, .flags = 0x40};
+	expect("export with an unknown flag", call(fd, PRIME_TO_FD, &p), -EINVAL);
+	p = (struct prime){.handle = handle + 1000};
+	expect("export of a handle nobody has", call(fd, PRIME_TO_FD, &p), -ENOENT);
+	close(other);
+}
+
+/* A framebuffer holds its buffer: the handle goes, the fb stays. */
+static void fb_outlives_handle(int fd)
+{
+	int rc;
+	uint32_t handle = dumb(fd, W, H, 32, 0, &rc), id;
+	struct fb_cmd2 r = fb_of(handle, W * 4);
+	struct pair close_it = {handle + 1000, 0};
+	(void)call(fd, ADDFB2, &r);
+	printf("SAME destroy dumb: %d\n", call(fd, DESTROY_DUMB, &handle));
+	expect("destroy it again", call(fd, DESTROY_DUMB, &handle), -EINVAL);
+	expect("gem close of a handle nobody has", call(fd, GEM_CLOSE, &close_it), -EINVAL);
+	id = r.fb_id;
+	printf("SAME the fb outlives its handle: fbs %u rmfb %d\n", count_fbs(fd), call(fd, RMFB, &id));
+}
+
+static void dumb_buffers(const char *path)
+{
+	int fd = open_card(path), rc;
+	struct create_dumb d = {.height = H, .width = W, .bpp = 32};
+	struct cap c = {0x1, 0};
+	printf("== dumb buffers and framebuffers\n");
+	(void)call(fd, GET_CAP, &c);
+	printf("SAME cap DUMB_BUFFER: %llu\n", (unsigned long long)c.value);
+	rc = call(fd, CREATE_DUMB, &d);
+	printf("SAME dumb %ux%u: rc %d handle %s pitch %u size>=pitch*height %d\n", W, H, rc, set(d.handle), d.pitch,
+	       d.size >= (uint64_t)d.pitch * H);
+	printf("INFO dumb: size %llu\n", (unsigned long long)d.size);
+	dumb_refusals(fd);
+	dumb_mapping(fd, d.handle, d.size);
+	framebuffers(fd, d.handle, d.pitch);
+	sharing(path, fd, d.handle, d.size);
+	fb_outlives_handle(fd);
+	close(fd);
+}
+
 /* Everything an object shows, as a client in one state sees it. */
 static void as_client(const char *path, const char *state, uint64_t universal, uint64_t atomic)
 {
@@ -448,6 +666,7 @@ int main(int argc, char **argv)
 	as_client(path, "plain", 0, 0);
 	as_client(path, "universal", 1, 0);
 	as_client(path, "atomic", 1, 1);
+	dumb_buffers(path);
 	printf("kms_test: %d unexpected refusal(s)\n", failures);
 	return failures == 0 ? 0 : 1;
 }

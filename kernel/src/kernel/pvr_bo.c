@@ -52,17 +52,16 @@ static bool makes_sense(const struct pvr_create_bo *a) {
 
 /* The area has no owner among the processes: a descriptor may outlive the one
  * that opened it, and the client gives its buffers up itself. */
-static int make(const struct pvr_create_bo *a, struct pvr_bo **out) {
-    const struct area_request want = {
-        .name = "gpu_buffer", .bytes = a->size, .lock = AREA_FULL_LOCK, .cache = AREA_UNCACHED};
+int pvr_bo_make(const char *name, uint64_t bytes, enum area_lock lock, uint64_t flags, struct pvr_bo **out) {
+    const struct area_request want = {.name = name, .bytes = bytes, .lock = lock, .cache = AREA_UNCACHED};
     struct pvr_bo *bo = kzalloc(sizeof *bo);
-    int rc = bo == NULL || a->size > AREA_MAX_BYTES ? KERR_NOMEM : area_create(&want, &bo->area);
+    int rc = bo == NULL || bytes > AREA_MAX_BYTES ? KERR_NOMEM : area_create(&want, &bo->area);
     if (rc != KERR_OK) {
         kfree(bo);
         return rc;
     }
     bo->refs = 1;
-    bo->flags = a->flags;
+    bo->flags = flags;
     *out = bo;
     return KERR_OK;
 }
@@ -71,7 +70,7 @@ static int32_t create_bo(struct drm_client *c, void *data) {
     struct pvr_create_bo *a = data;
     struct pvr_bo *bo = NULL;
     uint32_t handle;
-    int rc = makes_sense(a) ? make(a, &bo) : KERR_INVAL;
+    int rc = makes_sense(a) ? pvr_bo_make("gpu_buffer", a->size, AREA_FULL_LOCK, a->flags, &bo) : KERR_INVAL;
     if (rc != KERR_OK) {
         return rc;
     }

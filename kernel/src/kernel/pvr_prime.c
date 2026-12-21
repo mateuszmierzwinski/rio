@@ -97,6 +97,22 @@ static int install(struct pvr_bo *bo, uint32_t flags) {
     return fd;
 }
 
+int pvr_prime_export(struct pvr_bo *bo, uint32_t flags) {
+    if ((flags & ~(O_CLOEXEC | O_RDWR)) != 0) {
+        return KERR_INVAL;
+    }
+    return (bo->flags & PVR_BO_PM_FW_PROTECT) != 0 ? KERR_PERM : install(bo, flags);
+}
+
+struct pvr_bo *pvr_prime_buffer_of(int32_t fd, int32_t *why) {
+    const struct file *f = fd_use(fd);
+    if (f == NULL || f->ops != &shared_ops) {
+        *why = f == NULL ? KERR_BADF : KERR_INVAL;
+        return NULL;
+    }
+    return f->priv;
+}
+
 static int32_t handle_to_fd(struct drm_client *c, void *data) {
     struct drm_prime_handle *a = data;
     struct pvr_bo *bo = pvr_bo_find(c, a->handle);
@@ -107,7 +123,7 @@ static int32_t handle_to_fd(struct drm_client *c, void *data) {
     if (bo == NULL) {
         return KERR_NOENT;
     }
-    fd = (bo->flags & PVR_BO_PM_FW_PROTECT) != 0 ? KERR_PERM : install(bo, a->flags);
+    fd = pvr_prime_export(bo, a->flags);
     if (fd < 0) {
         return fd;
     }
@@ -116,7 +132,7 @@ static int32_t handle_to_fd(struct drm_client *c, void *data) {
 }
 
 struct search {
-    const struct pvr_bo *bo;
+    struct pvr_bo *bo;
     uint32_t handle;
 };
 
@@ -128,19 +144,18 @@ static bool is_it(uint32_t handle, void *obj, void *ctx) {
 
 static int32_t fd_to_handle(struct drm_client *c, void *data) {
     struct drm_prime_handle *a = data;
-    const struct file *f = fd_use(a->fd);
-    struct search s = {0};
-    if (f == NULL || f->ops != &shared_ops) {
-        return f == NULL ? KERR_BADF : KERR_INVAL;
+    int32_t why = KERR_OK;
+    struct search s = {.bo = pvr_prime_buffer_of(a->fd, &why)};
+    if (s.bo == NULL) {
+        return why;
     }
-    s.bo = f->priv;
     (void)handles_each(&c->buffers, is_it, &s);
     if (s.handle == 0) {
-        s.handle = handles_add(&c->buffers, f->priv);
+        s.handle = handles_add(&c->buffers, s.bo);
         if (s.handle == 0) {
             return KERR_NOSPC;
         }
-        pvr_bo_get(f->priv);
+        pvr_bo_get(s.bo);
     }
     a->handle = s.handle;
     return KERR_OK;

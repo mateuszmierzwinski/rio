@@ -28,6 +28,10 @@ struct pvr_bo {
 void pvr_bo_get(struct pvr_bo *bo);
 void pvr_bo_put(struct pvr_bo *bo);
 
+/* A new buffer of `bytes`, zeroed and past the caches, `lock` its kind of
+ * memory (AREA_CONTIGUOUS for what the display shows, E2.8), held once. */
+int pvr_bo_make(const char *name, uint64_t bytes, enum area_lock lock, uint64_t flags, struct pvr_bo **out);
+
 /* The request numbered nr, NULL when it is not one of these. */
 const struct drm_request *pvr_bo_request(uint32_t nr);
 

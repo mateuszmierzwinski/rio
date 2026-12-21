@@ -1,0 +1,151 @@
+E2.8 — dumb buffers, framebuffers, sharing with the GPU (2026-12-21).
+
+What was built:
+  - core/kmsfb.{c,h} (pure; //kernel:kmsfb_test, 6 cases, in //kernel:cve): a dumb buffer's geometry (refusals for
+    zero sizes, overflowing lines and sizes; pitch aligned to 64 bytes, whole pages; 32 MiB at most) and ADDFB2's
+    checks in Linux's order (flags, size against the card's limits, format, handle, pitch, ERANGE for a picture past
+    4 GiB of offset, modifiers and the planes past the format's, the plane's formats, the handle, the buffer's size);
+    ADDFB's bpp/depth pairs.
+  - kernel/kmsbuf.{c,h}: a dumb buffer is a GPU buffer object (pvr_bo_make, now taking the kind of memory) of
+    contiguous, uncached memory, refused when out of the display's reach (below 4 GiB); per-client handles and
+    framebuffers; MAP_DUMB and mmap through the card; DESTROY_DUMB and GEM_CLOSE; ADDFB, ADDFB2, RMFB (a framebuffer
+    holds its buffer; memory the display cannot read is refused); PRIME both ways through pvr_prime's descriptors,
+    so a dumb buffer goes to renderD128 as any GPU buffer.
+  - core/kms: DUMB_BUFFER 1 and PRIME 3; GETRESOURCES lists the caller's framebuffers; the size range 1..1920 x 1..1080.
+  - tests/gpu/display/dumb_gpu: a dumb buffer made on the display card, shared as a dma-buf, imported into Vulkan
+    (VK_EXT_external_memory_dma_buf), filled by the GPU in two halves, read back through the card's mapping, every
+    word checked, and the words past the fill checked untouched. The harness takes device extensions now.
+  - tests/userland/kms: a section for dumb buffers, mapping, framebuffers, PRIME and their refusals.
+
+Found on the way: dumb_gpu's first run failed VK_ERROR_INVALID_EXTERNAL_HANDLE. The kernel's trace showed Mesa
+importing the descriptor and closing it at once: the test asked for an allocation the size of the buffer's
+requirements, which Mesa pads past the dma-buf's size. The test now makes the VkBuffer smaller than the dma-buf.
+
+The GPU drawing into a dumb buffer — minikern (kernel a91b3c3f915ff6e5, card1 and renderD128):
+dumb_gpu: pass: 61440 words filled by the GPU, 4096 after them untouched, 0 wrong (PowerVR B-Series BXE-4-32 MC1)
+
+— and the Linux oracle (vkms card1, powervr card0 and renderD128, GPU dtb), the same binary built there with gcc:
+WARNING: powervr is not a conformant Vulkan implementation, testing use only.
+dumb_gpu: pass: 61440 words filled by the GPU, 4096 after them untouched, 0 wrong (PowerVR B-Series BXE-4-32 MC1)
+exit 0
+dumb_gpu: buffer allows types 0x1, the dma-buf 0x1, size 249856
+
+kms_test, vkms against minikern (tests/userland/kms/compare.sh):
+compare: 142 lines agree
+
+The board run (power-cycled gate with minikern.pvr minikern.testdev; kms_test; the GPU's nodes and ladder unchanged):
+a91b3c3f915ff6e5
+06:07:18 power-cycled gate, GPU on
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted true)
+06:08:07 kms_test
+kms_test: 0 unexpected refusal(s)
+exit 0
+== dumb buffers and framebuffers
+exit 1
+06:08:09 dri_test
+dri: all ok
+06:08:10 ladder
+run_ladder: 7 passed, 0 failed, 0 skipped -> ladder-result.json
+06:09:02 E28-DONE
+(the dumb_gpu line of that run is the first, failed one, before the test's fix; the pass above is the rerun.)
+
+Host tests 104/104; //kernel:cve 21/21; clang-tidy and the analyzer 0 findings; Binnacle rio.kernel gate OK, 16 open
+(the old BUILD lists); rio.tests.gpu gate OK, 0 open.
+
+== minikern's dumb section:
+== dumb buffers and framebuffers
+SAME cap DUMB_BUFFER: 1
+SAME dumb 1280x720: rc 0 handle set pitch 5120 size>=pitch*height 1
+INFO dumb: size 3686400
+SAME refuse dumb of width 0: -22
+SAME refuse dumb of height 0: -22
+SAME refuse dumb of bpp 0: -22
+SAME refuse dumb of a huge bpp: -22
+SAME refuse dumb whose line overflows: -22
+SAME refuse dumb whose size overflows: -22
+SAME refuse dumb with flags 1: 0
+SAME map dumb: rc 0
+SAME mmap dumb: ok
+SAME dumb reads back what was written: bad 0
+SAME refuse map of a handle nobody has: -2
+SAME fb: rc 0 id set
+SAME old fb: rc 0 id set
+SAME the client's fbs: 2
+SAME refuse fb with an unknown flag: -22
+SAME refuse fb of width 0: -22
+SAME refuse fb of an unknown format: -22
+SAME refuse fb of handle 0: -22
+SAME refuse fb whose pitch is short: -22
+SAME refuse fb with a modifier and no flag: -22
+SAME refuse fb with a second plane XRGB8888 has not: -22
+SAME refuse fb whose picture passes 4 GiB: -34
+SAME refuse fb of a handle nobody has: -2
+SAME refuse fb past its buffer's end: -22
+SAME refuse old fb of depth 30: -22
+SAME rmfb: 0
+SAME refuse rmfb again: -2
+SAME refuse rmfb 0: -2
+SAME rmfb of the old fb: 0; the client's fbs now 0
+INFO card /dev/dri/card1
+SAME export: rc 0 size right 1 map ok first word right 1
+SAME import on the same open: rc 0 same handle 1
+SAME import on another open: rc 0 handle set
+SAME refuse import of a card's descriptor: -22
+SAME refuse import of a closed descriptor: -9
+SAME refuse export with an unknown flag: -22
+SAME refuse export of a handle nobody has: -2
+SAME destroy dumb: 0
+SAME refuse destroy it again: -22
+SAME refuse gem close of a handle nobody has: -22
+SAME the fb outlives its handle: fbs 1 rmfb 0
+kms_test: 0 unexpected refusal(s)
+exit 0
+
+== vkms' dumb section:
+== dumb buffers and framebuffers
+SAME cap DUMB_BUFFER: 1
+SAME dumb 1280x720: rc 0 handle set pitch 5120 size>=pitch*height 1
+INFO dumb: size 3686400
+SAME refuse dumb of width 0: -22
+SAME refuse dumb of height 0: -22
+SAME refuse dumb of bpp 0: -22
+SAME refuse dumb of a huge bpp: -22
+SAME refuse dumb whose line overflows: -22
+SAME refuse dumb whose size overflows: -22
+SAME refuse dumb with flags 1: 0
+SAME map dumb: rc 0
+SAME mmap dumb: ok
+SAME dumb reads back what was written: bad 0
+SAME refuse map of a handle nobody has: -2
+SAME fb: rc 0 id set
+SAME old fb: rc 0 id set
+SAME the client's fbs: 2
+SAME refuse fb with an unknown flag: -22
+SAME refuse fb of width 0: -22
+SAME refuse fb of an unknown format: -22
+SAME refuse fb of handle 0: -22
+SAME refuse fb whose pitch is short: -22
+SAME refuse fb with a modifier and no flag: -22
+SAME refuse fb with a second plane XRGB8888 has not: -22
+SAME refuse fb whose picture passes 4 GiB: -34
+SAME refuse fb of a handle nobody has: -2
+SAME refuse fb past its buffer's end: -22
+SAME refuse old fb of depth 30: -22
+SAME rmfb: 0
+SAME refuse rmfb again: -2
+SAME refuse rmfb 0: -2
+SAME rmfb of the old fb: 0; the client's fbs now 0
+INFO card /dev/dri/card1
+SAME export: rc 0 size right 1 map ok first word right 1
+SAME import on the same open: rc 0 same handle 1
+SAME import on another open: rc 0 handle set
+SAME refuse import of a card's descriptor: -22
+SAME refuse import of a closed descriptor: -9
+SAME refuse export with an unknown flag: -22
+SAME refuse export of a handle nobody has: -2
+SAME destroy dumb: 0
+SAME refuse destroy it again: -22
+SAME refuse gem close of a handle nobody has: -22
+SAME the fb outlives its handle: fbs 1 rmfb 0
+kms_test: 0 unexpected refusal(s)
+exit 0

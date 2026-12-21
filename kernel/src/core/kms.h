@@ -68,7 +68,9 @@ void kms_modeinfo_from(const struct display_timing *t, bool preferred, bool aspe
  * kernel copies it back. Each returns 0 or a KERR_. */
 int32_t kms_get_cap(void *data);
 int32_t kms_set_client_cap(struct kms_client *cl, const void *data);
-int32_t kms_get_resources(const struct kms_card *card, void *data, const struct kms_io *io);
+/* `fbs`: the caller's own framebuffers' ids, as Linux lists them. */
+int32_t kms_get_resources(const struct kms_card *card, const uint32_t *fbs, uint32_t nfbs, void *data,
+                          const struct kms_io *io);
 int32_t kms_get_crtc(const struct kms_card *card, const struct kms_client *cl, void *data);
 int32_t kms_get_encoder(const struct kms_card *card, void *data);
 int32_t kms_get_connector(const struct kms_card *card, const struct kms_client *cl, void *data,

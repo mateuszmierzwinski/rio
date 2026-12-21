@@ -1815,6 +1815,7 @@ test_suite(
         ":hibimage_test",
         ":fuzz_lzblock_replay",
         ":kms_test",
+        ":kmsfb_test",
         ":lzblock_test",
         ":fuzz_xfs_replay",
         ":netlink_change_test",
@@ -2055,6 +2056,26 @@ cc_library(
     deps = [":core_boot"],
 )
 
+# Dumb buffers' geometry and framebuffers' checks (E2.8): Linux's refusals in
+# Linux's order. Pure and host-tested.
+cc_library(
+    name = "kmsfb",
+    srcs = ["src/core/kmsfb.c"],
+    hdrs = ["src/core/kmsfb.h"],
+    strip_include_prefix = "src",
+    deps = [":core_boot"],
+)
+
+cc_test(
+    name = "kmsfb_test",
+    size = "small",
+    srcs = ["test/kmsfb_test.c"],
+    deps = [
+        ":kmsfb",
+        ":ktest",
+    ],
+)
+
 # The display card's objects, properties and requests (E2.7): answered as
 # Linux's vkms answers them. Pure and host-tested.
 cc_library(
@@ -2228,6 +2249,7 @@ cc_library(
         "src/kernel/drm_syncobj.c",
         "src/kernel/drm_trace.c",
         "src/kernel/drmcore.c",
+        "src/kernel/kmsbuf.c",
         "src/kernel/kmsdev.c",
         "src/kernel/drmdev.c",
         "src/kernel/pvr_bo.c",
@@ -2296,6 +2318,7 @@ cc_library(
         "src/kernel/drm_syncobj.h",
         "src/kernel/drm_trace.h",
         "src/kernel/drmcore.h",
+        "src/kernel/kmsbuf.h",
         "src/kernel/kmsdev.h",
         "src/kernel/drmdev.h",
         "src/kernel/pvr_bo.h",
@@ -2346,6 +2369,7 @@ cc_library(
         ":ptyname",
         ":proclabels",
         ":kms",
+        ":kmsfb",
         ":lzblock",
         ":hibimage",
         ":futexop",
