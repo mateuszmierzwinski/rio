@@ -212,6 +212,8 @@ static struct {
     uint64_t irqs;       /* receive interrupts handled */
     uint64_t irq_frames; /* frames those interrupts delivered; the rest came by polling */
     uint64_t tx_behind;  /* sends that found the previous frame still the controller's */
+    const char *path;    /* the controller in use: what a restart wakes again */
+    bool rx_irq_on;      /* the receive interrupt was armed */
 } nic;
 
 static uint32_t rd(uint32_t off) {
@@ -628,6 +630,8 @@ static void take_address(const struct fdt *fdt, const char *path) {
         nic.mac[5] = (uint8_t)(high >> 8);
     }
     program_the_address();
+    kprintf("dwmac: %s, version %08x, address %02x:%02x:%02x:%02x:%02x:%02x\n", path,
+            rd(MAC_VERSION), nic.mac[0], nic.mac[1], nic.mac[2], nic.mac[3], nic.mac[4], nic.mac[5]);
 }
 
 void dwmac_address(uint8_t out[6]) {
@@ -683,26 +687,10 @@ static void rx_publish(uint32_t i) {
  * settings are not ours to inherit. The reset is self-clearing and is
  * waited for, because writing the ring addresses into a block that is still
  * resetting writes them nowhere. */
-static int rings_up(void) {
-    phys_t txd = 0, rxd = 0, txb = 0, rxb = 0;
-    int rc = mem_alloc_pages(1, 1, &txd);
-    rc = rc != KERR_OK ? rc : mem_alloc_pages(1, 1, &rxd);
-    rc = rc != KERR_OK ? rc : mem_alloc_pages((RING * BUFFER + 4095u) / 4096u, 1, &txb);
-    rc = rc != KERR_OK ? rc : mem_alloc_pages((RING * BUFFER + 4095u) / 4096u, 1, &rxb);
-    if (rc != KERR_OK) {
-        return rc;
-    }
-    /* **The allocator returns physical addresses and the device wants
-     * them; the kernel cannot use them as pointers.** Both facts were true
-     * before and invisible, because an identity-mapped kernel makes the two
-     * the same number. The physical values are kept to give to the
-     * hardware, and these are how this driver reaches the same memory. */
-    nic.txd_phys = txd;
-    nic.rxd_phys = rxd;
-    nic.txd = (volatile uint32_t *)mmu_phys_to_virt(txd);
-    nic.rxd = (volatile uint32_t *)mmu_phys_to_virt(rxd);
-    nic.txb = (uint8_t *)mmu_phys_to_virt(txb);
-    nic.rxb = (uint8_t *)mmu_phys_to_virt(rxb);
+/* The rings' descriptors cleared, the receive buffers given to the DMA, and
+ * the DMA told where they are and started: over memory `rings_up` took,
+ * once at the start and again at a restart. */
+static void program_rings(void) {
     for (uint32_t i = 0; i < RING * 4u; i++) {
         nic.txd[i] = 0;
         nic.rxd[i] = 0;
@@ -712,32 +700,39 @@ static int rings_up(void) {
     }
     nic.tx_next = 0;
     nic.rx_next = 0;
-    /* Store-and-forward both ways: the controller holds a whole frame
-     * before starting on it, which costs latency and removes the underrun
-     * a threshold mode has to be tuned to avoid. A kernel that polls is in
-     * no position to tune it. */
-    /* Enhanced addressing before the ring addresses are written, because
-     * it is what makes the high word of each of them mean anything. */
     wr(DMA_SYSBUS_MODE, rd(DMA_SYSBUS_MODE) | DMA_SYS_EAME | DMA_SYS_AAL | DMA_SYS_FB);
-    kprintf("dwmac: rings at %llx/%llx, buffers at %llx/%llx\n", (unsigned long long)txd,
-            (unsigned long long)rxd, (unsigned long long)txb, (unsigned long long)rxb);
     wr(MTL_TXQ0_OPMODE, MTL_TXQ_ENABLE | MTL_TXQ_STORE_FWD);
     wr(MTL_RXQ0_OPMODE, MTL_RXQ_STORE_FWD);
-    wr(DMA_CH0_TXLIST_HI, (uint32_t)((uint64_t)txd >> 32));
-    wr(DMA_CH0_TXLIST, (uint32_t)txd);
-    wr(DMA_CH0_RXLIST_HI, (uint32_t)((uint64_t)rxd >> 32));
-    wr(DMA_CH0_RXLIST, (uint32_t)rxd);
-    /* **The length registers hold one less than the ring**, which is the
-     * kind of off-by-one that costs an afternoon: the controller reads it
-     * as "the last valid index". */
+    wr(DMA_CH0_TXLIST_HI, (uint32_t)((uint64_t)nic.txd_phys >> 32));
+    wr(DMA_CH0_TXLIST, (uint32_t)nic.txd_phys);
+    wr(DMA_CH0_RXLIST_HI, (uint32_t)((uint64_t)nic.rxd_phys >> 32));
+    wr(DMA_CH0_RXLIST, (uint32_t)nic.rxd_phys);
     wr(DMA_CH0_TXRINGLEN, RING - 1u);
     wr(DMA_CH0_RXRINGLEN, RING - 1u);
     wr(DMA_CH0_RX_CTRL, (BUFFER << 1) | DMA_RX_START);
     wr(DMA_CH0_TX_CTRL, rd(DMA_CH0_TX_CTRL) | DMA_TX_START);
-    /* The receive tail points past the last descriptor the hardware may
-     * use; everything up to it is fair game. */
-    wr(DMA_CH0_RXTAIL, (uint32_t)(rxd + RING * 16u));
+    wr(DMA_CH0_RXTAIL, (uint32_t)(nic.rxd_phys + RING * 16u));
     wr(MAC_CONFIG, rd(MAC_CONFIG) | MAC_CONFIG_TE | MAC_CONFIG_RE);
+}
+
+static int rings_up(void) {
+    phys_t txd = 0, rxd = 0, txb = 0, rxb = 0;
+    int rc = mem_alloc_pages(1, 1, &txd);
+    rc = rc != KERR_OK ? rc : mem_alloc_pages(1, 1, &rxd);
+    rc = rc != KERR_OK ? rc : mem_alloc_pages((RING * BUFFER + 4095u) / 4096u, 1, &txb);
+    rc = rc != KERR_OK ? rc : mem_alloc_pages((RING * BUFFER + 4095u) / 4096u, 1, &rxb);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    nic.txd_phys = txd;
+    nic.rxd_phys = rxd;
+    nic.txd = (volatile uint32_t *)mmu_phys_to_virt(txd);
+    nic.rxd = (volatile uint32_t *)mmu_phys_to_virt(rxd);
+    nic.txb = (uint8_t *)mmu_phys_to_virt(txb);
+    nic.rxb = (uint8_t *)mmu_phys_to_virt(rxb);
+    kprintf("dwmac: rings at %llx/%llx, buffers at %llx/%llx\n", (unsigned long long)txd,
+            (unsigned long long)rxd, (unsigned long long)txb, (unsigned long long)rxb);
+    program_rings();
     return KERR_OK;
 }
 
@@ -828,6 +823,7 @@ void dwmac_enable_rx_interrupt(void) {
         return;
     }
     wr(DMA_CH0_INTR_ENA, DMA_INTR_RIE | DMA_INTR_NIE);
+    nic.rx_irq_on = true;
 }
 
 /* Takes every frame on the wire, for one question only.
@@ -1109,47 +1105,17 @@ static uint32_t interrupt_from_tree(const struct fdt *fdt, const char *path) {
     return 0;
 }
 
-static int open_controller(const struct fdt *fdt, const char *path) {
-    phys_t base = 0;
-    uint64_t size = 0;
-    int rc = fdt_device_reg(fdt, path, 0, &base, &size);
+/* Clocks and resets on, the controller answering, its DMA soft-reset: once
+ * at the start and again at a restart. */
+static int wake_the_controller(const struct fdt *fdt, const char *path) {
+    int rc = crg_enable_device(fdt, path);
     if (rc != KERR_OK) {
         return rc;
     }
-    {
-        void *at = mmu_map_device(base, size);
-        if (at == NULL) {
-            return KERR_NOMEM;
-        }
-        nic.regs = (volatile uint32_t *)at;
-        /* Taken here, where the node is in hand. `dwmmc.c` reads its own the
-         * same way; the number is the node's, never the driver's to know. */
-        nic.irq = interrupt_from_tree(fdt, path);
-    }
-    rc = crg_enable_device(fdt, path);
-    if (rc != KERR_OK) {
-        return rc;
-    }
-    /* The version register is read back as a cross-check that all of the
-     * above worked: a block that is mapped but unclocked reads zero here,
-     * and this driver would rather say so than configure a silent device. */
     if ((rd(MAC_VERSION) & 0xffu) == 0) {
         kprintf("dwmac: %s reads version 0 — mapped but not running\n", path);
         return KERR_IO;
     }
-    /* **The reset comes first, before anything is configured.**
-     *
-     * A DMA software reset on this controller resets the whole MAC, not
-     * just the DMA block — so doing it where it naturally belongs, with the
-     * rings, wipes every setting made before it. The first version
-     * configured the speed and duplex the PHY had negotiated and *then*
-     * reset the MAC, which left a gigabit link driven by a MAC back at its
-     * defaults. Nothing complains about that: the link stays up, frames go
-     * out at the wrong rate, and none arrive.
-     *
-     * The firmware has been using this controller for its own network, so
-     * its settings are not ours to inherit either. A reset is the only
-     * state this driver knows how to build on. */
     wr(DMA_BUS_MODE, rd(DMA_BUS_MODE) | DMA_BUS_MODE_SWR);
     for (uint32_t i = 0; i < 1000000u; i++) {
         if ((rd(DMA_BUS_MODE) & DMA_BUS_MODE_SWR) == 0) {
@@ -1160,6 +1126,81 @@ static int open_controller(const struct fdt *fdt, const char *path) {
     return KERR_TIMEDOUT;
 }
 
+static int open_controller(const struct fdt *fdt, const char *path) {
+    phys_t base = 0;
+    uint64_t size = 0;
+    void *at;
+    int rc = fdt_device_reg(fdt, path, 0, &base, &size);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    at = mmu_map_device(base, size);
+    if (at == NULL) {
+        return KERR_NOMEM;
+    }
+    nic.regs = (volatile uint32_t *)at;
+    nic.irq = interrupt_from_tree(fdt, path);
+    return wake_the_controller(fdt, path);
+}
+
+/* **Said out loud, because nothing in this tree maintains caches.** NVMe
+ * and virtio do DMA here without any flush or invalidate, which works
+ * because their masters are coherent. If this one is not, frames will
+ * arrive as stale bytes rather than not at all — so the tree's own answer
+ * is printed, and a corrupt frame has a first suspect instead of a mystery. */
+static void take_coherence(const struct fdt *fdt, const char *path) {
+    struct fdt_prop nc;
+    nic.noncoherent = fdt_get_prop(fdt, path, "dma-noncoherent", &nc) == KERR_OK;
+    kprintf("dwmac: the tree says this controller is %s\n",
+            nic.noncoherent ? "dma-noncoherent — caches are NOT maintained here" : "cache-coherent");
+}
+
+/* The PHY found, timed and reset, the link waited for, the MAC set to it:
+ * once at the start and again at a restart. Says what failed. */
+static int bring_up_the_link(const struct fdt *fdt, const char *path) {
+    if (find_phy() != KERR_OK) {
+        kprintf("dwmac: no PHY answered\n");
+        return KERR_NODEV;
+    }
+    phy_apply_tree_timing(fdt, path);
+    if (phy_reset() != KERR_OK) {
+        kprintf("dwmac: the PHY would not come out of reset\n");
+        return KERR_IO;
+    }
+    if (wait_for_link() != KERR_OK) {
+        kprintf("dwmac: no link on %s\n", path);
+        return KERR_TIMEDOUT;
+    }
+    configure_mac();
+    phy_apply_link_timing(fdt, path);
+    return KERR_OK;
+}
+
+int dwmac_restart(const struct fdt *fdt) {
+    int rc;
+    if (!nic.present || nic.path == NULL) {
+        return KERR_NODEV;
+    }
+    rc = wake_the_controller(fdt, nic.path);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    set_the_receive_filter();
+    program_the_address();
+    rc = bring_up_the_link(fdt, nic.path);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    program_rings();
+    if (nic.rx_irq_on) {
+        dwmac_enable_rx_interrupt();
+    }
+    return KERR_OK;
+}
+
+/* The first controller in the tree that has a link, brought up whole.
+ * Runs to 28 lines: each step's failure goes on to the next controller, and
+ * a callee would need a sentinel for that `continue` (Rule 11, Control flow). */
 int dwmac_init(const struct fdt *fdt, const struct netdev_port **port) {
     for (uint32_t i = 0; i < sizeof CONTROLLERS / sizeof CONTROLLERS[0]; i++) {
         struct fdt_prop exists;
@@ -1172,44 +1213,17 @@ int dwmac_init(const struct fdt *fdt, const struct netdev_port **port) {
             kprintf("dwmac: %s would not start (rc %d)\n", CONTROLLERS[i], rc);
             continue;
         }
-        kprintf("dwmac: %s, version %08x\n", CONTROLLERS[i], rd(MAC_VERSION));
         take_address(fdt, CONTROLLERS[i]);
-        kprintf("dwmac: address %02x:%02x:%02x:%02x:%02x:%02x\n", nic.mac[0], nic.mac[1],
-                nic.mac[2], nic.mac[3], nic.mac[4], nic.mac[5]);
-        if (find_phy() != KERR_OK) {
-            kprintf("dwmac: no PHY answered\n");
-            continue;
-        }
-        phy_apply_tree_timing(fdt, CONTROLLERS[i]);
-        if (phy_reset() != KERR_OK) {
-            kprintf("dwmac: the PHY would not come out of reset\n");
-            continue;
-        }
-        if (wait_for_link() != KERR_OK) {
-            kprintf("dwmac: no link on %s\n", CONTROLLERS[i]);
+        if (bring_up_the_link(fdt, CONTROLLERS[i]) != KERR_OK) {
             continue; /* the other controller may be the one with the cable */
         }
-        configure_mac();
-        phy_apply_link_timing(fdt, CONTROLLERS[i]);
-        {
-            struct fdt_prop nc;
-            nic.noncoherent = fdt_get_prop(fdt, CONTROLLERS[i], "dma-noncoherent", &nc) ==
-                              KERR_OK;
-        }
-        /* **Said out loud, because nothing in this tree maintains caches.**
-         * NVMe and virtio do DMA here without any flush or invalidate,
-         * which works because their masters are coherent. If this one is
-         * not, frames will arrive as stale bytes rather than not at all —
-         * so the tree's own answer is printed, and a corrupt frame has a
-         * first suspect instead of a mystery. */
-        kprintf("dwmac: the tree says this controller is %s\n",
-                nic.noncoherent ? "dma-noncoherent — caches are NOT maintained here"
-                                : "cache-coherent");
+        take_coherence(fdt, CONTROLLERS[i]);
         if (rings_up() != KERR_OK) {
             kprintf("dwmac: the rings would not come up\n");
             continue;
         }
         nic.present = true;
+        nic.path = CONTROLLERS[i];
         *port = &dwmac_port;
         kprintf("dwmac: link up at %u Mbit, %s duplex\n", nic.mbit,
                 nic.full_duplex ? "full" : "half");

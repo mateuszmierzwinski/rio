@@ -72,7 +72,7 @@ int temp_jh7110_init(struct temp_jh7110 *t, const struct fdt *fdt, const char *p
      * zero converts to a plausible -81 C rather than to an obvious failure —
      * which is exactly how an unclocked driver gets believed. */
     (void)crg_enable_device(fdt, path);
-    t->regs = mmu_map_device(base, size);
+    t->regs = t->regs != NULL ? t->regs : mmu_map_device(base, size); /* again after a restore */
     if (t->regs == NULL) {
         return KERR_NOMEM;
     }

@@ -1,0 +1,109 @@
+S1.6 — devices from nothing, after a restore (2026-12-21, VisionFive 2, kernel d1f592f18201c340 for the GPU runs,
+da531f04820e6fd2 for the 20 rounds; both built from the tree committed with this file, the GPU release added
+between them).
+
+What a restored kernel starts again, in restart_devices_after_a_restore (board main.c), each said with its rc:
+  NVMe     nvme_restart: controller enabled again with the admin queue, I/O queues recreated over their own memory
+  PMIC bus i2c@12050000 set up again by one read (register 0x11; nothing written)  — see "round 2" below
+  GMAC     dwmac_restart: reset, rings reprogrammed, PHY and link again
+  thermal  temp_jh7110_init again (mapping reused)
+  display  display_jh7110_restart: power domain and clocks, GPIO 15 (hot-plug) set as an input again, hot-plug, thaw
+  GPU      released before the snapshot (pvrdev_release → pvr_gpu_stop): a restored kernel finds it off and the
+           next program to open it starts it, firmware and all. Hibernation is refused while a program has it open
+           (plan §5 question 3).
+  UART     needs nothing: the console printed throughout every restore below.
+NOT covered (why the row stays open): xHCI and SD. Neither runs in a normal boot of this board — USB is the opt-in
+probe minikern.usb, and both volumes are on NVMe (nvme0n1p1 vfat /boot, nvme0n1p2 xfs /) — and neither has a
+restart. Matt to decide: restarts for both, or hibernation refused when either is in use, or done_when narrowed.
+
+Two defects found by the 20 rounds and fixed:
+  round 2, first: the second hibernation in one boot reused the first's run capacity (w.capacity not cleared with
+    w.nruns): the kernel faulted copying past the reservation (load page fault, stval ffffffd400000000), then a
+    KLOCK STUCK. Fixed in hibernate.c (capacity and pages cleared with the runs).
+  round 2, second: after one restore, a reboot hung in the firmware with "pmic_ops: cannot read pmic power
+    register": OpenSBI's reboot talks to the PMIC over i2c@12050000 and relies on the kernel having set that
+    controller up, which a restored kernel had not. Fixed by setting the bus up with one read (no PMIC write).
+
+20 rounds through /sys/power (echo reboot > /sys/power/disk; echo disk > /sys/power/state), a counter program
+running throughout. Each "after": uptime, counter, /proc/hibernate state, a disk write+sync+read of /root/hibround,
+the SoC temperature, the network (it is the ssh that answered), the display's state and monitor.
+(The disk check wrote "d$RANDOM", which the board's shell expands to "d": the write/sync/read worked every round,
+with constant content. The GPU run below writes changing content, the time, and reads it back.)
+
+test shutdown [reboot]
+disk
+1
+01:59:30 round 1: before [64 24 ] after [70 27 state: restored d temp_celsius: 47.333 state: up monitor: present ]
+01:59:59 round 2: before [72 28 ] after [78 31 state: restored d temp_celsius: 47.275 state: up monitor: present ]
+02:00:30 round 3: before [80 32 ] after [86 35 state: restored d temp_celsius: 47.391 state: up monitor: present ]
+02:01:00 round 4: before [88 37 ] after [94 40 state: restored d temp_celsius: 47.391 state: up monitor: present ]
+02:01:30 round 5: before [96 42 ] after [102 45 state: restored d temp_celsius: 47.449 state: up monitor: present ]
+02:02:01 round 6: before [104 47 ] after [110 50 state: restored d temp_celsius: 47.507 state: up monitor: present ]
+02:02:29 round 7: before [112 52 ] after [115 53 state: restored d temp_celsius: 47.333 state: up monitor: present ]
+02:02:57 round 8: before [118 55 ] after [121 56 state: restored d temp_celsius: 47.391 state: up monitor: present ]
+02:03:28 round 9: before [123 58 ] after [129 61 state: restored d temp_celsius: 47.565 state: up monitor: present ]
+02:03:58 round 10: before [131 63 ] after [137 66 state: restored d temp_celsius: 47.565 state: up monitor: present ]
+02:04:28 round 11: before [139 68 ] after [145 71 state: restored d temp_celsius: 47.623 state: up monitor: present ]
+02:04:57 round 12: before [147 73 ] after [151 75 state: restored d temp_celsius: 47.449 state: up monitor: present ]
+02:05:25 round 13: before [153 76 ] after [157 78 state: restored d temp_celsius: 47.449 state: up monitor: present ]
+02:05:55 round 14: before [159 79 ] after [165 82 state: restored d temp_celsius: 47.623 state: up monitor: present ]
+02:06:26 round 15: before [167 84 ] after [173 87 state: restored d temp_celsius: 47.681 state: up monitor: present ]
+02:06:56 round 16: before [175 89 ] after [181 92 state: restored d temp_celsius: 47.681 state: up monitor: present ]
+02:07:27 round 17: before [183 94 ] after [189 97 state: restored d temp_celsius: 47.681 state: up monitor: present ]
+02:07:57 round 18: before [191 99 ] after [197 102 state: restored d temp_celsius: 47.739 state: up monitor: present ]
+02:08:28 round 19: before [199 104 ] after [205 107 state: restored d temp_celsius: 47.739 state: up monitor: present ]
+02:08:58 round 20: before [207 109 ] after [213 112 state: restored d temp_celsius: 47.739 state: up monitor: present ]
+02:08:58 CYCLES-DONE
+=====
+02:10:31 gate after 20 restores
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted false)
+d1f592f18201c340
+02:10:58 power-cycled gate, GPU on the command line
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted true)
+02:11:44 boot screen
+state: up
+mode: 1280x720
+monitor: present
+02:11:45 ladder before
+{"test":"T1","pass":true,"skipped":false,"checksum":"0000000036054182","ms":3078.105,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T2","pass":true,"skipped":false,"checksum":"83bdc73b0ede5e32","ms":212.767,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T3","pass":true,"skipped":false,"checksum":"8ce019fcad97fb25","ms":72.273,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T4","pass":true,"skipped":false,"checksum":"5f9454df3b19197f","ms":1104.487,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T5","pass":true,"skipped":false,"checksum":"8071cffc0b3face9","ms":795.410,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T6","pass":true,"skipped":false,"checksum":"f54dcb2a82de0321","ms":807.447,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T7","pass":true,"skipped":false,"checksum":"32ff0065ebf2dbd6","ms":410.322,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+run_ladder: 7 passed, 0 failed, 0 skipped -> ladder-result.json
+02:12:36 hibernate while the ladder holds the GPU
+write rc 1
+sh: line 1: echo: write error: device or resource busy
+result: -16
+state: a program has the GPU open
+run_ladder: 7 passed, 0 failed, 0 skipped -> ladder-result.json
+02:13:39 hibernate with the GPU idle
+150
+154
+1797837219
+result: 0
+state: restored
+02:14:06 ladder after
+{"test":"T1","pass":true,"skipped":false,"checksum":"0000000036054182","ms":3204.157,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T2","pass":true,"skipped":false,"checksum":"83bdc73b0ede5e32","ms":212.640,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T3","pass":true,"skipped":false,"checksum":"8ce019fcad97fb25","ms":74.682,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T4","pass":true,"skipped":false,"checksum":"5f9454df3b19197f","ms":1096.455,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T5","pass":true,"skipped":false,"checksum":"8071cffc0b3face9","ms":787.844,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T6","pass":true,"skipped":false,"checksum":"f54dcb2a82de0321","ms":793.742,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+{"test":"T7","pass":true,"skipped":false,"checksum":"32ff0065ebf2dbd6","ms":410.334,"device":"PowerVR B-Series BXE-4-32 MC1","detail":""}
+run_ladder: 7 passed, 0 failed, 0 skipped -> ladder-result.json
+minikern.xfs_repair=check minikern.nodisklog minikern.hdmi=1280x720
+02:14:57 final power-cycled gate
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted true)
+02:15:44 GPUSEQ-DONE
+
+Reading the GPU run: gate after the 20 restores 39/39 (booted false); s16e deployed (prev kept as
+minikern.bin.prev-20261221-s16e); power-cycled gate with minikern.pvr minikern.testdev 39/39; ladder before 7/7
+with Linux's checksums; hibernating while a ladder held the GPU refused (EBUSY, "a program has the GPU open"), that
+ladder then finished 7/7 after the thaw; an idle hibernation restored (uptime 150 → 154, /root/hibgpu read back);
+ladder after the restore 7/7, the same checksums; cmdline put back; final power-cycled gate 39/39.
+
+Analysis: //kernel:clang_tidy_test and //kernel:clang_analyze_test pass (0 findings). Binnacle rio.kernel: gate OK,
+16 open issues, all the old unsorted BUILD lists. Host tests 96/96.

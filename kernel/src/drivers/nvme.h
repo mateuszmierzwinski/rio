@@ -50,6 +50,11 @@ int nvme_init(struct blockdev *out);
  * elsewhere: nothing must be left that could read stale ones. */
 void nvme_quiesce(void);
 
+/* The controller started again over the queues it already has: what a
+ * restored kernel does (hibernation), whose controller the boot before it
+ * reset and then disabled. The drive's geometry and identity are kept. */
+int nvme_restart(void);
+
 /* Moves completions from spinning to sleeping, once there is an interrupt
  * controller to deliver through. Safe to call when there is no NVMe device
  * and safe to skip entirely: the driver polls correctly either way, and must,

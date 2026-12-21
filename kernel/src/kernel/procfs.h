@@ -43,6 +43,18 @@ int procfs_add(const char *path, procfs_fn fn);
  * readlink answers KERR_ACCES, as Linux does. */
 int procfs_add_link(const char *path, procfs_fn fn);
 
+/* **A file programs may write**, as sysfs's `/sys/power/state`: `fn` is given
+ * what was written (copied in, at most PROCFS_WRITE_MAX bytes, a trailing
+ * newline kept) and answers how many bytes it took, or an error; it says who
+ * may (`uspace_euid`). The path must already be registered for reading.
+ * KERR_NOENT when it is not. */
+#define PROCFS_WRITE_MAX 64u
+typedef int32_t (*procfs_write_fn)(const char *text, uint32_t n);
+int procfs_add_writer(const char *path, procfs_write_fn fn);
+
+/* The writer of `path`, NULL for a read-only file. */
+procfs_write_fn procfs_writer(const char *path);
+
 /* `/proc/<pid>/fd/<n>`: the links whose names are numbers. fn writes what
  * descriptor n of process pid (0: the caller) is and returns its length, 0
  * when there is no such descriptor or the caller may not see it. */

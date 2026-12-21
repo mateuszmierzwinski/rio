@@ -58,9 +58,11 @@
 #include "kernel/freezetest.h"
 #include "kernel/hibernate.h"
 #include "kernel/hibresume.h"
+#include "kernel/syspower.h"
 #include "drivers/inno_hdmi.h"
 #include "kernel/drmdev.h"
 #include "kernel/fbdev.h"
+#include "core/bootlogo.h"
 #include "kernel/fdobjects.h"
 #include "lib/kfmt.h"
 #include "core/errno.h"
@@ -2541,9 +2543,35 @@ static struct {
 
 /* Every DISPLAY_REFRESH_NS, on a beat of its own: the hot-plug watcher,
  * then the flush. */
+/* The boot screen (E2.14): drawn into the frame when the display starts,
+ * its bar moved on every refresh beat until a program takes the display. */
+static struct {
+    bool on;
+    uint32_t frame;
+    struct bootlogo_frame f;
+} boot_screen;
+
+static void show_the_boot_screen(phys_t base, const struct fb_mode *fb) {
+    boot_screen.f = (struct bootlogo_frame){mmu_phys_to_virt(base), fb->width, fb->height,
+                                            fb->stride / 4u};
+    boot_screen.on = bootlogo_draw(&boot_screen.f, 0u);
+}
+
+static void move_the_boot_screen(void) {
+    if (!boot_screen.on) {
+        return;
+    }
+    if (fbdev_taken()) {
+        boot_screen.on = false; /* a program's from here */
+        return;
+    }
+    (void)bootlogo_draw_bar(&boot_screen.f, ++boot_screen.frame);
+}
+
 static void refresh_display_from_beat(void) {
     uint64_t offset = 0, bytes = 0;
     display_jh7110_watch_hotplug();
+    move_the_boot_screen();
     display_vsync_report();
     /* Only what programs marked, once one marks anything (fbdev). */
     if (!fbdev_take_dirty(&offset, &bytes)) {
@@ -2791,6 +2819,9 @@ static void start_hdmi(const struct fdt *fdt) {
     inno_hdmi_use_hdmi_mode(cmdline_equals(boot_cmdline, "minikern.hdmimode", "hdmi"));
     display_jh7110_pixel_clock_from_divider(
         cmdline_equals(boot_cmdline, "minikern.hdmiclk", "divider"));
+    if (!cmdline_has(boot_cmdline, "minikern.nologo")) {
+        show_the_boot_screen(base, &fb);
+    }
     if (display_jh7110_start(fdt, base, fb.width, fb.height, fb.stride) == KERR_OK) {
         keep_the_display_going(&fb);
     }
@@ -2845,9 +2876,47 @@ static void resumed_from_an_image(uint64_t snapshot_ns) {
             (unsigned long long)(snapshot_ns / 1000000u));
 }
 
+#define PMIC_BUS_PATH "/soc/i2c@12050000"
+#define PMIC_I2C_ADDRESS 0x36u
+#define PMIC_OUTPUT_ENABLE_REG 0x11u
+
+/* **The PMIC's bus set up again, by a read** — nothing is written to the
+ * PMIC. The firmware's reboot talks to the PMIC over this controller, and it
+ * relies on a kernel having set it up: a restored kernel that had not, asked
+ * to reboot, left the firmware saying "cannot read pmic power register" and
+ * the board hanging (S1.6, round 2). */
+static void say_the_pmic_bus_is_ready(const struct fdt *fdt) {
+    struct i2c_dw bus;
+    uint8_t enables = 0;
+    int rc = i2c_dw_init(&bus, fdt, PMIC_BUS_PATH);
+    rc = rc != KERR_OK ? rc : i2c_dw_read_u8(&bus, PMIC_I2C_ADDRESS, PMIC_OUTPUT_ENABLE_REG, &enables);
+    kprintf("hibernate: PMIC bus %s (rc %d, outputs %02x)\n", rc == KERR_OK ? "ready" : "NOT ready", rc,
+            enables);
+}
+
+/* What a restored kernel starts again, each said with its outcome: the
+ * disk, the network, the thermal sensor and the display, as they were. */
+static void restart_devices_after_a_restore(void) {
+    struct fdt fdt;
+    int rc = nvme_restart();
+    kprintf("hibernate: nvme %s (rc %d)\n", rc == KERR_OK ? "restarted" : "NOT restarted", rc);
+    if (fdt_open(&fdt, (const void *)(uintptr_t)restore_dtb, FDT_MAX_BYTES) != KERR_OK) {
+        kprintf("hibernate: no device tree to restart the rest from\n");
+        return;
+    }
+    say_the_pmic_bus_is_ready(&fdt);
+    rc = dwmac_restart(&fdt);
+    kprintf("hibernate: network %s (rc %d)\n", rc == KERR_OK ? "restarted" : "not restarted", rc);
+    rc = temp_jh7110_init(&soc_temp, &fdt, "/soc/temperature-sensor@120e0000");
+    kprintf("hibernate: thermal sensor %s (rc %d)\n", rc == KERR_OK ? "restarted" : "NOT restarted", rc);
+    rc = display_jh7110_restart(&fdt);
+    kprintf("hibernate: display %s (rc %d)\n", rc == KERR_OK ? "restarted" : "not restarted", rc);
+}
+
 static const struct hibernate_ports hibernation_ports = {
-    quiet_for_the_snapshot, wake_after_the_snapshot, sbi_shutdown, sbi_reboot,
-    boot_hart_index,        restart_harts,           resumed_from_an_image};
+    quiet_for_the_snapshot, wake_after_the_snapshot, sbi_shutdown,   sbi_reboot,
+    boot_hart_index,        restart_harts,           resumed_from_an_image,
+    restart_devices_after_a_restore, pvrdev_release};
 
 /* `minikern.hibtest=<s>`: at s seconds of uptime, a test hibernation to
  * `/hibernate` that writes the image and lets everything go again (S1.4) —
@@ -2867,6 +2936,7 @@ static void hibernate_test_thread(void *arg) {
 static void install_hibernation(void) {
     uint64_t at = cmdline_number(boot_cmdline, "minikern.hibtest", 0);
     hibernate_set_ports(&hibernation_ports);
+    syspower_install();
     if (procfs_add("/proc/hibernate", hibernate_file) != KERR_OK) {
         kprintf("hibernate: /proc/hibernate could not be registered\n");
     }

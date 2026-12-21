@@ -225,7 +225,11 @@ uint32_t dc8200_debug_counter(uint32_t select) {
 }
 
 int dc8200_init(phys_t base) {
-    void *at = mmu_map_device(base, DC_WINDOW_BYTES);
+    void *at;
+    if (regs != NULL) {
+        return KERR_OK; /* mapped once: a restart wakes it again (hibernation) */
+    }
+    at = mmu_map_device(base, DC_WINDOW_BYTES);
     if (at == NULL) {
         return KERR_NOMEM;
     }

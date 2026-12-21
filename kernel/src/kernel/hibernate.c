@@ -131,6 +131,8 @@ static void give_back_everything(void) {
     give_back(w.crcs, w.crcs_pages);
     give_back(w.exclude, w.exclude_pages);
     w.nruns = 0;
+    w.capacity = 0; /* with the runs: a second hibernation reserves its own (S1.6, round 2) */
+    w.pages = 0;
     w.offsets = NULL;
     w.frames = NULL;
     w.crcs = NULL;
@@ -400,6 +402,18 @@ static int freeze_programs(void) {
     return KERR_OK;
 }
 
+/* The GPU off before the snapshot; a restored kernel finds it off and the
+ * first program to open it switches it on, firmware and all. Its clients'
+ * memory cannot be carried through a reboot yet, so one open refuses. */
+static int let_go_of_the_gpu(void) {
+    int rc = ports.release_gpu != NULL ? ports.release_gpu() : KERR_OK;
+    if (rc != KERR_OK) {
+        kprintf("hibernate: the GPU is in use (rc %d); not hibernating\n", rc);
+        last.why = "a program has the GPU open";
+    }
+    return rc;
+}
+
 static uint64_t us_since(uint64_t *mark) {
     uint64_t now = timer_ns(), us = (now - *mark) / 1000u;
     *mark = now;
@@ -421,10 +435,13 @@ static int snapshot_alone(phys_t firmware_end) {
         restored = take_the_snapshot(firmware_end);
     }
     start_the_others();
+    if (restored != 0) {
+        return 1; /* the devices are not powered: restart_devices wakes them */
+    }
     if (ports.wake_devices != NULL) {
         ports.wake_devices();
     }
-    return restored != 0 ? 1 : rc;
+    return rc;
 }
 
 static int sync_snapshot_write(phys_t firmware_end, uint64_t *mark) {
@@ -456,6 +473,16 @@ static uint64_t move_to_the_boot_hart(void) {
     return was;
 }
 
+/* The snapshot came back in a restored kernel: its devices, reset by the
+ * reboot, are started again before the programs thaw. */
+static int carry_on_restored(void) {
+    last.why = "restored";
+    if (ports.restart_devices != NULL) {
+        ports.restart_devices();
+    }
+    return KERR_OK;
+}
+
 int hibernate(const char *path, enum hib_after after) {
     phys_t firmware_end = 0;
     uint64_t kernel_bytes = 0, mark = timer_ns(), affinity = move_to_the_boot_hart();
@@ -464,11 +491,11 @@ int hibernate(const char *path, enum hib_after after) {
     last = (struct hib_outcome){.why = "started"};
     rc = prepare(path);
     rc = rc != KERR_OK ? rc : freeze_programs();
+    rc = rc != KERR_OK ? rc : let_go_of_the_gpu();
     last.freeze_us = us_since(&mark);
     rc = rc != KERR_OK ? rc : sync_snapshot_write(firmware_end, &mark);
     if (rc == 1) {
-        last.why = "restored";
-        rc = KERR_OK;
+        rc = carry_on_restored();
     } else if (rc == KERR_OK && after != HIB_AFTER_TEST) {
         kprintf("hibernate: %llu pages written; %s\n", (unsigned long long)w.pages,
                 after == HIB_AFTER_REBOOT ? "rebooting" : "powering off");

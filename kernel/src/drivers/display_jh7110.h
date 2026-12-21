@@ -73,6 +73,11 @@ int display_jh7110_cycle_test(uint32_t cycles);
  * KERR_NODEV with nothing shown. */
 int display_jh7110_flip_test(phys_t copy, uint32_t flips, uint64_t start_ns);
 
+/* The display as it was, after a restore (hibernation): its domain, clocks
+ * and controller again, then shown if a monitor is there and frozen if not.
+ * KERR_NODEV when it was never started. */
+int display_jh7110_restart(const struct fdt *fdt);
+
 /* `/proc/display`: what the last start found — the mode, where the pixel
  * clock comes from, the refresh rate measured against the expected one, and
  * whether the plane underflows now. "state: off" when nothing started it. */

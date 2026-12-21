@@ -2152,6 +2152,7 @@ cc_library(
         "src/arch/riscv/switch.S",
         "src/kernel/hibernate.c",
         "src/kernel/hibresume.c",
+        "src/kernel/syspower.c",
         "src/arch/riscv/uspace_entry.S",
         "src/kernel/sched.c",
         "src/kernel/backtrace.c",
@@ -2217,6 +2218,7 @@ cc_library(
         "src/arch/riscv/sigframe.h",
         "src/kernel/hibernate.h",
         "src/kernel/hibresume.h",
+        "src/kernel/syspower.h",
         "src/kernel/backtrace.h",
         "src/kernel/chardev.h",
         "src/kernel/drm_syncobj.h",
@@ -2801,6 +2803,7 @@ cc_library(
     strip_include_prefix = "src",
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
+        ":bootlogo",
         ":kernel_areas",
         ":kernel_kdl",
         ":kernel_probe",

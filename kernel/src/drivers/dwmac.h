@@ -25,6 +25,12 @@ struct fdt;
  */
 int dwmac_init(const struct fdt *fdt, const struct netdev_port **port);
 
+/* The controller in use started again over its own rings: clocks, DMA
+ * reset, address and filter, the PHY and the link, the rings, the receive
+ * interrupt if it was armed. What a restored kernel does (hibernation),
+ * whose controller the reboot reset. KERR_NODEV when none was up. */
+int dwmac_restart(const struct fdt *fdt);
+
 /* Where received frames go. */
 void dwmac_set_sink(const struct frame_sink *sink);
 

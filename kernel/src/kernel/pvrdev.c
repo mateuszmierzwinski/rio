@@ -148,6 +148,10 @@ void pvrdev_wanted(void) {
     }
 }
 
+int pvrdev_release(void) {
+    return installed ? pvr_gpu_stop() : KERR_OK;
+}
+
 static int word_off(const char *rest) {
     (void)rest;
     return pvr_gpu_stop();

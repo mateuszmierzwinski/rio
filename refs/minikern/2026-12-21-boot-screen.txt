@@ -1,0 +1,17 @@
+E2.14 — the boot screen drawn by the kernel, read back on the board (2026-12-21, kernel d1f592f18201c340, 1280x720).
+
+The kernel draws kernel/src/core/bootlogo.c's screen into the framebuffer before the display starts
+(show_the_boot_screen, board main.c; minikern.nologo leaves it out) and moves the bar on every refresh beat
+(move_the_boot_screen) until fbdev_taken(): a program wrote pixels, or mapped the frame through a descriptor open
+for writing. Reading never takes it (vncd reads).
+
+1. /dev/fb0 read back over ssh (3,686,400 bytes) and compared, every 7th pixel, with bootlogo_render's 48 frames:
+   closest frames 14 and 34 (the bar at the same place going either way), 0 differing pixels; next 44.
+   The picture: refs/minikern/2026-12-21-boot-screen-board.png.
+2. Moving, then stopped by a program's write (md5 of the whole frame):
+     7e4b29df667956995a0f4e2b178fdb96   read
+     7723f34c75526a0d21de26f37545e302   read 1 s later: the bar moved
+     -- printf '\377\377\377\000' > /dev/fb0 --
+     faa73335fa761a52da1a4d26598fc62e   1 s later
+     faa73335fa761a52da1a4d26598fc62e   2 s after that: still — the program's from here
+3. The reads themselves (several, over many seconds) never stopped it.

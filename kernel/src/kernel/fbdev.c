@@ -54,6 +54,15 @@ static int32_t fb_pread(struct file *f, void *buf, uint32_t n, uint64_t off) {
                : KERR_FAULT;
 }
 
+/* A program has written pixels, or mapped the frame through a descriptor
+ * that may write: the display is its from then on (the boot screen stops,
+ * E2.14). A reader — `vncd` — never takes it. */
+static bool taken;
+
+bool fbdev_taken(void) {
+    return taken;
+}
+
 /* `pwrite`: pixels in, for a program that would rather not map. Past the
  * end is `ENOSPC`, as Linux answers a write beyond a framebuffer. */
 static int32_t fb_pwrite(struct file *f, const void *buf, uint32_t n, uint64_t off) {
@@ -64,6 +73,7 @@ static int32_t fb_pwrite(struct file *f, const void *buf, uint32_t n, uint64_t o
     if (take == 0) {
         return n == 0 ? 0 : KERR_NOSPC;
     }
+    taken = true;
     return uspace_copy_in(pixels() + off, (virt_t)(uintptr_t)buf, take) == KERR_OK
                ? (int32_t)take
                : KERR_FAULT;
@@ -91,7 +101,9 @@ static uint64_t fb_size(struct file *f) {
 
 /* The frame behind a page of the framebuffer, for `MAP_SHARED`. */
 static int32_t fb_map_page(struct file *f, uint64_t offset, phys_t *phys) {
-    (void)f;
+    if ((f->flags & O_ACCMODE) != O_RDONLY) {
+        taken = true;
+    }
     if ((offset & (PAGE_SIZE - 1u)) != 0) {
         return KERR_INVAL;
     }

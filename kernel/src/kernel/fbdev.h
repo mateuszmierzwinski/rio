@@ -34,6 +34,10 @@ int fbdev_install(const struct fb_mode *mode, const struct device_owner *owner);
  * taken. */
 bool fbdev_take_dirty(uint64_t *offset, uint64_t *bytes);
 
+/* Whether a program has taken the display: written pixels, or mapped the
+ * frame through a descriptor open for writing. Reading never takes it. */
+bool fbdev_taken(void);
+
 /* What shows the overlay area on a display (`MINIKERN_FBIO_OVERLAY`): the
  * board's display driver, set once it scans out. `show` gets the picture's
  * physical address — always inside the overlay area, checked by

@@ -41,6 +41,13 @@ struct hibernate_ports {
      * the landing: the trap vector, the clock (`snapshot_ns`), this hart's
      * timer and interrupt controller, put back. */
     void (*resumed)(uint64_t snapshot_ns);
+    /* Later in a restored kernel, interrupts on, before programs thaw: every
+     * device the reboot reset, started again over its own memory (S1.6). */
+    void (*restart_devices)(void);
+    /* With programs frozen, before anything is written: the GPU off, for the
+     * next program to switch on again. KERR_BUSY while a program has it open,
+     * which refuses the hibernation (plan §5, question 3). */
+    int (*release_gpu)(void);
 };
 
 void hibernate_set_ports(const struct hibernate_ports *ports);

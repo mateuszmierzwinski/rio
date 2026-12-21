@@ -547,6 +547,21 @@ int display_jh7110_cycle_test(uint32_t cycles) {
     return clean == cycles ? KERR_OK : KERR_IO;
 }
 
+int display_jh7110_restart(const struct fdt *fdt) {
+    int rc;
+    if (!display.up) {
+        return KERR_NODEV;
+    }
+    rc = power_and_clock(fdt, display.mode);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    display.frozen = true; /* powered and clocked, nothing shown: as a start leaves it */
+    (void)gpio_jh7110_set_input(0, PIN_HPD); /* a reboot left the pad as it found it */
+    hotplug_init(&display.monitor, monitor_on_the_line());
+    return display.monitor.present ? thaw() : freeze();
+}
+
 int display_jh7110_read_monitor(const struct fdt *fdt, struct edid_info *out) {
     uint8_t block[EDID_BLOCK_BYTES];
     int rc;

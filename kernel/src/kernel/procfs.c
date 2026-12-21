@@ -14,6 +14,7 @@ struct entry {
     const char *path;
     procfs_fn fn;
     bool link; /* a symbolic link whose target fn writes */
+    procfs_write_fn write; /* NULL: read-only */
 };
 
 static struct entry files[PROCFS_MAX_FILES];
@@ -45,7 +46,7 @@ static int add_entry(const char *path, procfs_fn fn, bool link) {
     if (count == PROCFS_MAX_FILES) {
         return KERR_NOSPC;
     }
-    files[count] = (struct entry){path, fn, link};
+    files[count] = (struct entry){path, fn, link, NULL};
     count++;
     return KERR_OK;
 }
@@ -56,6 +57,25 @@ int procfs_add(const char *path, procfs_fn fn) {
 
 int procfs_add_link(const char *path, procfs_fn fn) {
     return add_entry(path, fn, true);
+}
+
+int procfs_add_writer(const char *path, procfs_write_fn fn) {
+    for (uint32_t i = 0; i < count && fn != NULL; i++) {
+        if (same(files[i].path, path) && !files[i].link) {
+            files[i].write = fn;
+            return KERR_OK;
+        }
+    }
+    return fn == NULL ? KERR_INVAL : KERR_NOENT;
+}
+
+procfs_write_fn procfs_writer(const char *path) {
+    for (uint32_t i = 0; path != NULL && i < count; i++) {
+        if (same(files[i].path, path)) {
+            return files[i].write;
+        }
+    }
+    return NULL;
 }
 
 /* Whose `/proc/self` a generator is describing: 0 for the caller. */

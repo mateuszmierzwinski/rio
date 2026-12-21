@@ -346,6 +346,29 @@ static const struct file_ops comm_ops = {
     .write = comm_write,
 };
 
+/* A write to a writable procfs file (`procfs_add_writer`): copied in whole
+ * or refused, then given to the file's writer. */
+static int32_t proc_write(struct file *f, const void *buf, uint32_t n) {
+    char text[PROCFS_WRITE_MAX + 1u] = {0};
+    procfs_write_fn fn = procfs_writer(f->path != NULL ? f->path : "");
+    if (fn == NULL) {
+        return KERR_PERM;
+    }
+    if (n > PROCFS_WRITE_MAX) {
+        return KERR_INVAL;
+    }
+    if (uspace_copy_in(text, (virt_t)(uintptr_t)buf, n) != KERR_OK) {
+        return KERR_FAULT;
+    }
+    return fn(text, n);
+}
+
+static const struct file_ops proc_write_ops = {
+    .read = snapshot_read,
+    .release = snapshot_release,
+    .write = proc_write,
+};
+
 static const struct file_ops resolv_ops = {
     .read = snapshot_read,
     .release = snapshot_release,
@@ -1522,7 +1545,9 @@ int fdobjects_open_path_mode(const char *path, uint32_t flags, uint32_t mode) {
         return open_snapshot(&klog_ops, KLOG_SNAPSHOT_BYTES, path, fill_klog, flags);
     }
     if (procfs_has(path)) {
-        return open_snapshot(procfs_task(path).part == TASK_COMM ? &comm_ops : &procfile_ops,
+        return open_snapshot(procfs_task(path).part == TASK_COMM ? &comm_ops
+                             : procfs_writer(path) != NULL     ? &proc_write_ops
+                                                               : &procfile_ops,
                              PROCFS_MAX_BYTES, path, fill_proc, flags);
     }
     if (same_path(path, "/etc/resolv.conf")) {
@@ -2156,7 +2181,8 @@ const char *fdobjects_file_path(int32_t fd) {
 
 bool fdobjects_snapshot_len(int32_t fd, uint64_t *len, bool *writable_by_owner) {
     struct file *f = fd_use(fd);
-    if (f == NULL || (f->ops != &procfile_ops && f->ops != &comm_ops && f->ops != &resolv_ops)) {
+    if (f == NULL || (f->ops != &procfile_ops && f->ops != &comm_ops && f->ops != &resolv_ops &&
+                      f->ops != &proc_write_ops)) {
         return false;
     }
     *len = ((const struct snapshot *)f->priv)->len;

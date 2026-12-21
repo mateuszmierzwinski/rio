@@ -730,12 +730,11 @@ static void take_geometry(const uint8_t *ns_page) {
     nvme.dealloc_zeroes = (ns_page[IDENTIFY_DLFEAT] & 7u) == DLFEAT_READS_ZERO;
 }
 
-static int create_io_queues(void) {
+/* The I/O queue pair made known to the controller, over memory already
+ * built: what a start does once, and a restart (`nvme_restart`) again. */
+static int announce_io_queues(void) {
     struct nvme_command cmd = {0};
-    int rc = build_queue(&nvme.io, IO_QUEUE);
-    if (rc != KERR_OK) {
-        return rc;
-    }
+    int rc;
     /* The completion queue first: a submission queue names the completion
      * queue it reports into, so the order is not a preference. */
     cmd.opcode = ADMIN_CREATE_CQ;
@@ -757,6 +756,11 @@ static int create_io_queues(void) {
     cmd.cdw10 = (uint32_t)IO_QUEUE | ((QUEUE_ENTRIES - 1u) << 16);
     cmd.cdw11 = 1u | ((uint32_t)IO_QUEUE << 16); /* contiguous, reports into our CQ */
     return submit(&nvme.admin, &cmd, NULL);
+}
+
+static int create_io_queues(void) {
+    int rc = build_queue(&nvme.io, IO_QUEUE);
+    return rc != KERR_OK ? rc : announce_io_queues();
 }
 
 /* The list pages the controller reads during a transfer: a PRP list (more
@@ -851,6 +855,35 @@ static void say_deallocate(void) {
             nvme.dealloc_zeroes ? "as zeroes" : "undefined");
 }
 
+static int enable_with_the_admin_queue(void);
+
+/* A queue as new, over its own pages: empty rings, the first phase. */
+static void reset_queue(struct nvme_queue *q) {
+    for (uint32_t i = 0; i < 4096u; i++) {
+        ((volatile uint8_t *)q->sq)[i] = 0;
+        ((volatile uint8_t *)q->cq)[i] = 0;
+    }
+    q->sq_tail = 0;
+    q->cq_head = 0;
+    q->phase = true;
+}
+
+int nvme_restart(void) {
+    int rc;
+    if (nvme.regs == NULL || nvme.admin.sq == NULL || nvme.io.sq == NULL) {
+        return KERR_NODEV;
+    }
+    reset_queue(&nvme.admin);
+    reset_queue(&nvme.io);
+    write_reg(NVME_INTMS, 0xffffffffu);
+    write_reg(NVME_CC, 0);
+    rc = wait_ready(false);
+    rc = rc != KERR_OK ? rc : enable_with_the_admin_queue();
+    rc = rc != KERR_OK ? rc : announce_io_queues();
+    nvme.up = rc == KERR_OK;
+    return rc;
+}
+
 void nvme_quiesce(void) {
     if (!nvme.up) {
         return;
@@ -867,6 +900,15 @@ bool nvme_can_deallocate(void) {
 
 bool nvme_deallocated_reads_zero(void) {
     return nvme.dealloc_zeroes;
+}
+
+/* The admin queue's size and addresses given, and the controller enabled. */
+static int enable_with_the_admin_queue(void) {
+    write_reg(NVME_AQA, (QUEUE_ENTRIES - 1u) | ((QUEUE_ENTRIES - 1u) << 16));
+    write_reg64(NVME_ASQ, nvme.admin.sq_phys);
+    write_reg64(NVME_ACQ, nvme.admin.cq_phys);
+    write_reg(NVME_CC, CC_ENABLE | (6u << CC_IOSQES_SHIFT) | (4u << CC_IOCQES_SHIFT));
+    return wait_ready(true);
 }
 
 /* Brings the controller up: reset, admin queues, enable, identify. */
@@ -887,14 +929,7 @@ static int start_controller(void) {
     write_reg(NVME_CC, 0); /* disable before touching the admin queue addresses */
     rc = wait_ready(false);
     rc = rc != KERR_OK ? rc : build_queue(&nvme.admin, ADMIN_QUEUE);
-    if (rc != KERR_OK) {
-        return rc;
-    }
-    write_reg(NVME_AQA, (QUEUE_ENTRIES - 1u) | ((QUEUE_ENTRIES - 1u) << 16));
-    write_reg64(NVME_ASQ, nvme.admin.sq_phys);
-    write_reg64(NVME_ACQ, nvme.admin.cq_phys);
-    write_reg(NVME_CC, CC_ENABLE | (6u << CC_IOSQES_SHIFT) | (4u << CC_IOCQES_SHIFT));
-    return wait_ready(true);
+    return rc != KERR_OK ? rc : enable_with_the_admin_queue();
 }
 
 /* The buffer an identify command writes into.
