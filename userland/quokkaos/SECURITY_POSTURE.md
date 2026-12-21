@@ -6,6 +6,40 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-21 — 1.1.1797896176
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 2 high, 10 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 98 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-21T04:04:50-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The change: vncd's input (plan E4.4): `rfb.InputSink` and `NewInteractiveServer`, the key and pointer handlers, the
+`inputarea` adapter (displayd's input ring in a named area), `rfb.Interact` and `vncprobe -click/-drag/-type`.
+
+- **Fixed after the run, in the new code:**
+  - gosec G115 (2, high) in `vncprobe/script.go`: a typed rune converted to a keysym unchecked. `-type` now takes
+    printable ASCII only (its keysyms are the characters there), refuses the rest (`errType`, tested), and the
+    conversion after the check carries its reason.
+  - gosec G304 in `inputarea.go`: the area's path is its device, a constant or vncd's flag; `#nosec` with that reason.
+  - Already in before the run: `clamp16` for pointer coordinates (a test caught `wire16` wrapping -5 to 65531).
+- **Accepted, in the new code:** `inputarea`'s `unsafe` word access (G103 was not raised: annotated) for atomics on a
+  counter in memory shared with displayd, 4-aligned and in bounds.
+- **Security of the change itself:** input reaches displayd only from a logged-in viewer and only with `-input`; view
+  only stays the default (`NewServer`), as the rfb tests assert; the ring drops events rather than block a session.
+- **Older, unchanged:** gosec's other 10 medium and 1 low (`osfs`, `proc`, `xfscheck`, `init`, `qservice`), gitleaks'
+  test fixture. Race detector clean over 98 targets.
+
 ## 2026-12-21 — 1.1.1797892627
 
 | Check | Result |

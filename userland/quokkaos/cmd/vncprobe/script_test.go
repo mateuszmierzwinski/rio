@@ -28,6 +28,11 @@ func TestABadScriptIsRefused(t *testing.T) {
 			t.Errorf("%q %q: %v", c[0], c[1], err)
 		}
 	}
+	for _, typed := range []string{"tab\there", "é", "\x00"} {
+		if _, err := script("", "", typed); !errors.Is(err, errType) {
+			t.Errorf("%q typed: %v", typed, err)
+		}
+	}
 	if ev, err := script("", "", ""); err != nil || len(ev) != 0 {
 		t.Errorf("nothing asked: %v %v", ev, err)
 	}

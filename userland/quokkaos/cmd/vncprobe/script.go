@@ -7,8 +7,13 @@ import (
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/rfb"
 )
 
-// errScript is a -click or -drag that is not numbers.
-var errScript = errors.New("vncprobe: -click is x,y and -drag x0,y0,x1,y1")
+var (
+	// errScript is a -click or -drag that is not numbers.
+	errScript = errors.New("vncprobe: -click is x,y and -drag x0,y0,x1,y1")
+	// errType is -type text that is not printable ASCII (its keysyms are the
+	// characters themselves only there).
+	errType = errors.New("vncprobe: -type takes printable ASCII")
+)
 
 // dragSteps is how many moves a drag is made of: a desktop sees it move.
 const dragSteps = 12
@@ -32,7 +37,11 @@ func script(click, drag, typed string) ([]rfb.InputEvent, error) {
 		out = append(out, d...)
 	}
 	for _, r := range typed {
-		out = append(out, rfb.InputEvent{Key: true, Keysym: uint32(r), Down: true}, rfb.InputEvent{Key: true, Keysym: uint32(r)})
+		if r < 0x20 || r > 0x7e {
+			return nil, errType
+		}
+		k := uint32(r) // #nosec G115 -- printable ASCII just above
+		out = append(out, rfb.InputEvent{Key: true, Keysym: k, Down: true}, rfb.InputEvent{Key: true, Keysym: k})
 	}
 	return out, nil
 }

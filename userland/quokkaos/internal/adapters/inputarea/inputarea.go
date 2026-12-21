@@ -47,7 +47,7 @@ type ring struct {
 
 // Open maps the area at path (Device on the board).
 func Open(path string) (Sink, error) {
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	f, err := os.OpenFile(path, os.O_RDWR, 0) // #nosec G304 -- the input area's device, a constant or vncd's flag
 	if err != nil {
 		return nil, err
 	}
