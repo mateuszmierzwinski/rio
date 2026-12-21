@@ -38,6 +38,9 @@ SECTIONS {
     __text_end = .;
 
     .rodata : AT(KERNEL_PHYS + ADDR(.rodata) - KERNEL_VIRT) { *(.rodata .rodata.*) }
+    /* The end of what never changes: a hibernation image is bound to the
+     * kernel whose text and read-only data hash the same (hibernate.c). */
+    __rodata_end = .;
 
     . = ALIGN(4096);
     .data : AT(KERNEL_PHYS + ADDR(.data) - KERNEL_VIRT) { *(.data .data.*) *(.sdata .sdata.*) }

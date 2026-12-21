@@ -224,6 +224,22 @@ static void test_byte_access_spans_blocks(void) {
     KTEST_CHECK(ram.data[BS - 4u + sizeof buf] == 3);  /* just after: untouched */
 }
 
+/* Writing whole blocks reads none of them; a partial one still reads its
+ * block, and keeps the bytes the write did not cover. */
+static void test_a_whole_block_write_reads_nothing(void) {
+    uint8_t buf[BS * 2];
+    setup(false);
+    memset(buf, 0x5a, sizeof buf);
+    KTEST_CHECK(bcache_pwrite(&cache, BS * 4u, buf, sizeof buf) == KERR_OK);
+    KTEST_CHECK(ram.reads == 0);
+    KTEST_CHECK(bcache_flush(&cache) == KERR_OK);
+    KTEST_CHECK(ram.data[BS * 4u] == 0x5a && ram.data[BS * 6u - 1u] == 0x5a);
+    KTEST_CHECK(bcache_pwrite(&cache, BS * 7u + 10u, buf, 4u) == KERR_OK);
+    KTEST_CHECK(ram.reads == 1);
+    KTEST_CHECK(bcache_flush(&cache) == KERR_OK);
+    KTEST_CHECK(ram.data[BS * 7u + 9u] == 7 && ram.data[BS * 7u + 10u] == 0x5a && ram.data[BS * 7u + 14u] == 7);
+}
+
 static void test_byte_access_checks_the_end(void) {
     uint8_t buf[16];
     uint64_t bytes = (uint64_t)DEV_BLOCKS * BS;
@@ -459,6 +475,7 @@ int main(void) {
     KTEST_RUN(test_a_failed_write_is_reported);
     KTEST_RUN(test_byte_access_spans_blocks);
     KTEST_RUN(test_byte_access_checks_the_end);
+    KTEST_RUN(test_a_whole_block_write_reads_nothing);
     KTEST_RUN(test_a_read_only_device_refuses_writes);
     KTEST_RUN(test_invalidate_keeps_what_is_not_safe_to_drop);
     KTEST_RUN(test_discard_forgets_the_cached_copy);

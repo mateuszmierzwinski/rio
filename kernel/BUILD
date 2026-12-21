@@ -2147,7 +2147,9 @@ cc_library(
 cc_library(
     name = "kernel_uspace",
     srcs = [
+        "src/arch/riscv/hibctx.S",
         "src/arch/riscv/switch.S",
+        "src/kernel/hibernate.c",
         "src/arch/riscv/uspace_entry.S",
         "src/kernel/sched.c",
         "src/kernel/backtrace.c",
@@ -2208,7 +2210,9 @@ cc_library(
         "src/kernel/uspace.c",
     ],
     hdrs = [
+        "src/arch/riscv/hibctx.h",
         "src/arch/riscv/sigframe.h",
+        "src/kernel/hibernate.h",
         "src/kernel/backtrace.h",
         "src/kernel/chardev.h",
         "src/kernel/drm_syncobj.h",
@@ -2258,6 +2262,7 @@ cc_library(
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
         ":ptyname",
+        ":hibimage",
         ":futexop",
         ":sigperm",
         ":sigrules",

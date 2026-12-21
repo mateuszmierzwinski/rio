@@ -370,11 +370,15 @@ static bool byte_range_ok(const struct blockdev *d, uint64_t off, uint32_t n) {
 
 /* One block's worth of a byte range: copies in the given direction and
  * marks the buffer dirty when writing. */
+/* One block's part of a transfer. **A write of a whole block reads nothing
+ * first**: it was read only to be overwritten, which made every page of a
+ * swap file or a hibernation image two transfers (3 MB/s for a 4 GiB file,
+ * 2026-12-21). A partial write still reads, to keep the rest of the block. */
 static int transfer_one(struct bcache *c, uint64_t off, uint8_t *buf, uint32_t n, bool write) {
     uint32_t bs = c->dev->block_size;
     uint32_t at = (uint32_t)(off % bs);
     struct bbuf *b;
-    int rc = claim(c, off / bs, true, &b);
+    int rc = claim(c, off / bs, !(write && at == 0u && n == bs), &b);
     if (rc != KERR_OK) {
         return rc;
     }

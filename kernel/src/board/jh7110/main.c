@@ -56,6 +56,7 @@
 #include "drivers/display_vsync.h"
 #include "kernel/dmamem.h"
 #include "kernel/freezetest.h"
+#include "kernel/hibernate.h"
 #include "drivers/inno_hdmi.h"
 #include "kernel/drmdev.h"
 #include "kernel/fbdev.h"
@@ -2764,6 +2765,45 @@ static void start_hdmi(const struct fdt *fdt) {
 
 #define VIDEO_GID 39u /* the `video` group's id on Fedora; `minikern.videogid` overrides */
 
+/* What hibernating asks of the board: the vsync handler writes memory, so it
+ * is held through the snapshot; the machine goes off or reboots by SBI. */
+static void quiet_for_the_snapshot(void) {
+    display_vsync_hold(true);
+}
+
+static void wake_after_the_snapshot(void) {
+    display_vsync_hold(false);
+}
+
+static const struct hibernate_ports hibernation_ports = {
+    quiet_for_the_snapshot, wake_after_the_snapshot, sbi_shutdown, sbi_reboot};
+
+/* `minikern.hibtest=<s>`: at s seconds of uptime, a test hibernation to
+ * `/hibernate` that writes the image and lets everything go again (S1.4). */
+static void hibernate_test_thread(void *arg) {
+    uint64_t at = (uint64_t)(uintptr_t)arg * 1000000000ull;
+    int rc;
+    while (timer_ns() < at) {
+        (void)sched_sleep_until(at);
+    }
+    rc = hibernate("/hibernate", HIB_AFTER_TEST);
+    kprintf("hibernate: test %s (rc %d); /proc/hibernate says how\n",
+            rc == KERR_OK ? "image written" : "REFUSED", rc);
+}
+
+/* The ports, `/proc/hibernate`, and the test when the command line asks. */
+static void install_hibernation(void) {
+    uint64_t at = cmdline_number(boot_cmdline, "minikern.hibtest", 0);
+    hibernate_set_ports(&hibernation_ports);
+    if (procfs_add("/proc/hibernate", hibernate_file) != KERR_OK) {
+        kprintf("hibernate: /proc/hibernate could not be registered\n");
+    }
+    if (at != 0u &&
+        sched_start_kernel_thread("hibernate_test", hibernate_test_thread, (void *)(uintptr_t)at, 0) != KERR_OK) {
+        kprintf("hibernate: the test thread could not start\n");
+    }
+}
+
 #define FREEZETEST_BEAT_NS 100000000ull
 
 /* `/proc/freezer` always; with `minikern.freezetest=<n>`, the freezer cycled
@@ -2798,6 +2838,7 @@ static void bring_up_display(uint64_t dtb) {
         kprintf("display: /proc/display could not be registered\n");
     }
     start_the_freezer_test_if_asked();
+    install_hibernation();
     if (framebuffer_mode(tree ? &fdt : NULL, &mode) != KERR_OK) {
         return;
     }

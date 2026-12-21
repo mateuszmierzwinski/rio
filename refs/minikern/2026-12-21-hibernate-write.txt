@@ -1,0 +1,50 @@
+S1.4: hibernating — sync, quiet devices, snapshot, write (2026-12-21)
+
+Done when: hibimg reads the board's image and finds every page's CRC right.
+
+kernel/src/kernel/hibernate.c: programs frozen (S1.3); every volume flushed
+(log checkpoint, unmount record); memory reserved for the copy (an exclusion
+map, the frame and CRC tables, copies in 2 MiB runs, as many as frames in use
+plus 8,192); the vsync interrupt held; the snapshot on one hart with
+interrupts off: the context saved (arch/riscv/hibctx.S, setjmp-like), then
+every used frame from the kernel's load address up copied in order; the
+image written through /hibernate's own blocks: frame table, CRC table,
+pages, a flush, the header, a flush. The build id is SHA-256 of the kernel's
+text and read-only data (link.ld's new __rodata_end).
+
+/hibernate: made on ROOT with dd (mode 0600, root's). The plan's 4 GiB was not
+reached: dd through this kernel's XFS slowed to under 1 MB/s past 1 GB, and
+was stopped at 1,267,728,384 bytes (309,504 pages), which holds an image of
+today's use several times over. That XFS write slowness is a finding of its
+own, for later.
+
+On the way, a fix in core/bcache.c: a whole-block write no longer reads the
+block first (it did, for every page of swap and of an image). Host test
+test_a_whole_block_write_reads_nothing; all 96 kernel host tests pass, the
+XFS writer's xfs_repair test included.
+
+Board (kernel e8cffc5a38b6e543, minikern.hibtest=60, 1280x720):
+
+  /proc/hibernate: result 0, state written, pages 68358,
+    freeze_us 107111, sync_us 1454, snapshot_us 384267, write_us 4649903
+  hibimg /hibernate (built for riscv64 musl, run on the board):
+    version 1, 68358 pages in 268 chunks of 256, file 1267728384 bytes
+    RAM 0x40000000 + 8192 MiB, trampoline 0x4b000000, volume log 0x34000051f0,
+    snapshot at 60130 ms
+    all 268 chunks whole
+    frames 0x40200000 to 0xfe6ca000
+    exit=0
+  After it, on the same running system (programs thawed):
+    goregress: PASS — 39 passed, 0 failed (booted false)
+  Normal boots after (cmdline back to minikern.hdmi=1280x720):
+    05:03  goregress FAIL — 31 passed, 8 failed: eight ssh handshakes timed out
+           at 10 s, spread over the run; the other checks' median 2.08 s,
+           as on passing runs (1.81 to 1.90 s). Ping to the board and the
+           bridge just after: 0 % loss, 5 to 6 ms.
+    05:07  goregress PASS — 39 passed, 0 failed
+    05:09  goregress PASS — 39 passed, 0 failed
+  (One earlier attempt at 04:58 wrote no result: at_home's tunnel was refused
+  while the board's sshd was not up yet.)
+  Kernel host tests 96 of 96; //kernel:cve passes; clang-tidy and the analyser
+  0 findings after one fix (the build id's span is subtracted as integers;
+  the image is byte-identical); Binnacle gate OK.
