@@ -30,6 +30,7 @@
 #include <stdint.h>
 
 #include "core/fdt.h"
+#include "core/kms.h"
 #include "core/types.h"
 
 /* Powers and clocks the display side and reads the monitor's EDID, before
@@ -71,6 +72,9 @@ void display_jh7110_set_monitor_listener(void (*listener)(bool present));
  * counts; a pretended plug needs a monitor on the line. KERR_NODEV without a
  * display or, for a plug, a monitor. */
 int display_jh7110_pretend(bool present);
+
+/* What the display is now, for the display card's requests (core/kms.h). */
+void display_jh7110_kms_card(struct kms_card *out);
 
 /* `minikern.hdmicycle=<n>`: n freezes and thaws in a row with a monitor
  * showing, each proved (the gates closed and no vsync while frozen; the

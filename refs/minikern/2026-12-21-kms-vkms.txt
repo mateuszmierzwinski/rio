@@ -1,0 +1,190 @@
+# kms_test (tests/userland/kms) on the Linux oracle, 2026-12-21: Linux 7.3.9 (Image 406e1248a9f9847d, CONFIG_DRM_VKMS=m),
+# Debian 13.8 on nvme0n1p3, vkms loaded with enable_cursor=0 enable_writeback=0 (one primary plane, as minikern's card1).
+# The reference for plan E2.7: tests/userland/kms/compare.sh holds minikern's /dev/dri/card1 against it.
+7.3.9
+INFO cap DUMB_BUFFER: rc 0 value 1
+INFO cap VBLANK_HIGH_CRTC: rc 0 value 1
+INFO cap DUMB_PREFERRED_DEPTH: rc 0 value 0
+INFO cap DUMB_PREFER_SHADOW: rc 0 value 0
+INFO cap PRIME: rc 0 value 3
+INFO cap TIMESTAMP_MONOTONIC: rc 0 value 1
+INFO cap ASYNC_PAGE_FLIP: rc 0 value 0
+INFO cap CURSOR_WIDTH: rc 0 value 512
+INFO cap CURSOR_HEIGHT: rc 0 value 512
+INFO cap ADDFB2_MODIFIERS: rc 0 value 1
+INFO cap PAGE_FLIP_TARGET: rc 0 value 0
+INFO cap CRTC_IN_VBLANK_EVENT: rc 0 value 1
+INFO cap SYNCOBJ: rc 0 value 0
+INFO cap SYNCOBJ_TIMELINE: rc 0 value 0
+INFO cap ATOMIC_ASYNC_PAGE_FLIP: rc 0 value 0
+SAME client cap STEREO_3D: rc 0
+SAME client cap STEREO_3D = 2: rc -22
+SAME client cap UNIVERSAL_PLANES: rc 0
+SAME client cap UNIVERSAL_PLANES = 2: rc -22
+SAME client cap ATOMIC: rc 0
+SAME client cap ATOMIC = 2: rc 0
+SAME client cap ASPECT_RATIO: rc 0
+SAME client cap ASPECT_RATIO = 2: rc -22
+SAME client cap WRITEBACK_CONNECTORS: rc -22
+SAME client cap WRITEBACK_CONNECTORS = 2: rc -22
+SAME client cap CURSOR_PLANE_HOTSPOT: rc -95
+SAME client cap CURSOR_PLANE_HOTSPOT = 2: rc -95
+SAME client cap unknown(7): rc -22
+SAME client cap unknown(7) = 2: rc -22
+SAME resources (counts only): rc 0 crtcs 1 encoders 1 connectors 1 fbs 0
+INFO resources: width 10..8192 height 10..8192
+SAME resources (filled): rc 0 crtcs 1 encoders 1 connectors 1
+SAME refuse resources into a bad address: -14
+SAME refuse resources with no structure: -14
+SAME crtc: rc 0 fb set x 0 y 0 mode_valid 1 connectors 0
+INFO crtc: gamma_size 256
+SAME refuse crtc of an id nobody has: -2
+SAME refuse crtc 0: -2
+SAME encoder: rc 0 id matches 1 crtc set (the crtc 1) possible_crtcs 0x1 possible_clones 0x1
+INFO encoder: type 5 (crtc 40 is 40)
+SAME refuse encoder of a crtc's id: -2
+SAME connector (counts): rc 0 connection 1 encoders 1 modes>0 1 props>0 1
+INFO connector: type 15 type_id 1 mm 0x0 subpixel 0 encoder 41 (of 41)
+SAME connector (filled): rc 0 modes>0 1 first-preferred 1 encoders 1
+INFO connector mode 1024x768 1024x768@60 clock 65000 flags 0xa type 0x48
+INFO connector mode 4096x2160 4096x2160@60 clock 556744 flags 0x9 type 0x40
+INFO connector mode 4096x2160 4096x2160@60 clock 556188 flags 0x9 type 0x40
+INFO connector mode 2560x1600 2560x1600@60 clock 348500 flags 0x6 type 0x40
+INFO connector: 34 modes
+SAME refuse connector modes, too little room, a bad address (nothing copied): 0
+SAME refuse connector modes, room enough, a bad address: -14
+SAME refuse connector of an encoder's id: -2
+SAME refuse blob 0: -2
+SAME refuse blob of a connector's id: -2
+== as a plain client
+SAME resources (counts only): rc 0 crtcs 1 encoders 1 connectors 1 fbs 0
+INFO resources: width 10..8192 height 10..8192
+SAME resources (filled): rc 0 crtcs 1 encoders 1 connectors 1
+SAME refuse resources into a bad address: -14
+SAME refuse resources with no structure: -14
+SAME crtc(plain) properties: rc 0
+PROP crtc(plain) VRR_ENABLED: rc 0 range 0 1 | value 
+INFO crtc(plain) VRR_ENABLED value 0
+PROP crtc(plain) GAMMA_LUT: rc 0 blob | value 0
+PROP crtc(plain) GAMMA_LUT_SIZE: rc 0 range immutable 0 4294967295 | value 
+INFO crtc(plain) GAMMA_LUT_SIZE value 256
+PROP crtc(plain) BACKGROUND_COLOR: rc 0 range 0 -1 | value 
+INFO crtc(plain) BACKGROUND_COLOR value 18446462598732840960
+SAME refuse properties under the wrong type: -2
+SAME connector(plain) properties: rc 0
+PROP connector(plain) DPMS: rc 0 enum On=0 Standby=1 Suspend=2 Off=3 | value 
+INFO connector(plain) DPMS value 0
+PROP connector(plain) link-status: rc 0 enum Good=0 Bad=1 | value 
+INFO connector(plain) link-status value 0
+PROP connector(plain) non-desktop: rc 0 range immutable 0 1 | value 
+INFO connector(plain) non-desktop value 0
+PROP connector(plain) TILE: rc 0 blob immutable | value 0
+SAME refuse properties under the wrong type: -2
+SAME planes plain: rc 0 count 0
+SAME refuse plane of a crtc's id: -2
+== as a universal client
+SAME resources (counts only): rc 0 crtcs 1 encoders 1 connectors 1 fbs 0
+INFO resources: width 10..8192 height 10..8192
+SAME resources (filled): rc 0 crtcs 1 encoders 1 connectors 1
+SAME refuse resources into a bad address: -14
+SAME refuse resources with no structure: -14
+SAME crtc(universal) properties: rc 0
+PROP crtc(universal) VRR_ENABLED: rc 0 range 0 1 | value 
+INFO crtc(universal) VRR_ENABLED value 0
+PROP crtc(universal) GAMMA_LUT: rc 0 blob | value 0
+PROP crtc(universal) GAMMA_LUT_SIZE: rc 0 range immutable 0 4294967295 | value 
+INFO crtc(universal) GAMMA_LUT_SIZE value 256
+PROP crtc(universal) BACKGROUND_COLOR: rc 0 range 0 -1 | value 
+INFO crtc(universal) BACKGROUND_COLOR value 18446462598732840960
+SAME refuse properties under the wrong type: -2
+SAME connector(universal) properties: rc 0
+PROP connector(universal) DPMS: rc 0 enum On=0 Standby=1 Suspend=2 Off=3 | value 
+INFO connector(universal) DPMS value 0
+PROP connector(universal) link-status: rc 0 enum Good=0 Bad=1 | value 
+INFO connector(universal) link-status value 0
+PROP connector(universal) non-desktop: rc 0 range immutable 0 1 | value 
+INFO connector(universal) non-desktop value 0
+PROP connector(universal) TILE: rc 0 blob immutable | value 0
+SAME refuse properties under the wrong type: -2
+SAME planes universal: rc 0 count 1
+SAME plane universal 0: rc 0 crtc set (the crtc 1) fb set possible_crtcs 0x1 formats>0 1
+INFO plane 0 formats: AR24 AB24 BA24 RA24 XR24 XB24 RG24 BG24 XR48 XB48 AR48 AB48 RG16 BG16 NV12 NV16 NV24 NV21 NV61 NV42 YU12 YU16 YU24 YV12 YV16 YV24 P010 P012 P016 R1   R2   R4   R8  
+SAME plane0(universal) properties: rc 0
+PROP plane0(universal) type: rc 0 enum immutable Overlay=0 Primary=1 Cursor=2 | value 
+INFO plane0(universal) type value 1
+PROP plane0(universal) IN_FORMATS: rc 0 blob immutable | value set
+PROP plane0(universal) rotation: rc 0 bitmask rotate-0=0 rotate-90=1 rotate-180=2 rotate-270=3 reflect-x=4 reflect-y=5 | value 
+INFO plane0(universal) rotation value 1
+PROP plane0(universal) COLOR_ENCODING: rc 0 enum ITU-R BT.601 YCbCr=0 ITU-R BT.709 YCbCr=1 ITU-R BT.2020 YCbCr=2 | value 
+INFO plane0(universal) COLOR_ENCODING value 0
+PROP plane0(universal) COLOR_RANGE: rc 0 enum YCbCr limited range=0 YCbCr full range=1 | value 
+INFO plane0(universal) COLOR_RANGE value 1
+SAME refuse properties under the wrong type: -2
+SAME refuse plane of a crtc's id: -2
+== as a atomic client
+SAME resources (counts only): rc 0 crtcs 1 encoders 1 connectors 1 fbs 0
+INFO resources: width 10..8192 height 10..8192
+SAME resources (filled): rc 0 crtcs 1 encoders 1 connectors 1
+SAME refuse resources into a bad address: -14
+SAME refuse resources with no structure: -14
+SAME crtc(atomic) properties: rc 0
+PROP crtc(atomic) ACTIVE: rc 0 range atomic 0 1 | value 
+INFO crtc(atomic) ACTIVE value 1
+PROP crtc(atomic) MODE_ID: rc 0 blob atomic | value set
+PROP crtc(atomic) OUT_FENCE_PTR: rc 0 range atomic 0 -1 | value 
+INFO crtc(atomic) OUT_FENCE_PTR value 0
+PROP crtc(atomic) VRR_ENABLED: rc 0 range 0 1 | value 
+INFO crtc(atomic) VRR_ENABLED value 0
+PROP crtc(atomic) GAMMA_LUT: rc 0 blob | value 0
+PROP crtc(atomic) GAMMA_LUT_SIZE: rc 0 range immutable 0 4294967295 | value 
+INFO crtc(atomic) GAMMA_LUT_SIZE value 256
+PROP crtc(atomic) BACKGROUND_COLOR: rc 0 range 0 -1 | value 
+INFO crtc(atomic) BACKGROUND_COLOR value 18446462598732840960
+SAME refuse properties under the wrong type: -2
+SAME connector(atomic) properties: rc 0
+PROP connector(atomic) DPMS: rc 0 enum On=0 Standby=1 Suspend=2 Off=3 | value 
+INFO connector(atomic) DPMS value 0
+PROP connector(atomic) link-status: rc 0 enum Good=0 Bad=1 | value 
+INFO connector(atomic) link-status value 0
+PROP connector(atomic) non-desktop: rc 0 range immutable 0 1 | value 
+INFO connector(atomic) non-desktop value 0
+PROP connector(atomic) TILE: rc 0 blob immutable | value 0
+PROP connector(atomic) CRTC_ID: rc 0 object atomic | value set
+SAME refuse properties under the wrong type: -2
+SAME planes atomic: rc 0 count 1
+SAME plane atomic 0: rc 0 crtc set (the crtc 1) fb set possible_crtcs 0x1 formats>0 1
+INFO plane 0 formats: AR24 AB24 BA24 RA24 XR24 XB24 RG24 BG24 XR48 XB48 AR48 AB48 RG16 BG16 NV12 NV16 NV24 NV21 NV61 NV42 YU12 YU16 YU24 YV12 YV16 YV24 P010 P012 P016 R1   R2   R4   R8  
+SAME plane0(atomic) properties: rc 0
+PROP plane0(atomic) type: rc 0 enum immutable Overlay=0 Primary=1 Cursor=2 | value 
+INFO plane0(atomic) type value 1
+PROP plane0(atomic) FB_ID: rc 0 object atomic | value set
+PROP plane0(atomic) IN_FENCE_FD: rc 0 signed-range atomic -1 2147483647 | value set
+INFO plane0(atomic) IN_FENCE_FD value 18446744073709551615
+PROP plane0(atomic) CRTC_ID: rc 0 object atomic | value set
+PROP plane0(atomic) CRTC_X: rc 0 signed-range atomic -2147483648 2147483647 | value 0
+INFO plane0(atomic) CRTC_X value 0
+PROP plane0(atomic) CRTC_Y: rc 0 signed-range atomic -2147483648 2147483647 | value 0
+INFO plane0(atomic) CRTC_Y value 0
+PROP plane0(atomic) CRTC_W: rc 0 range atomic 0 2147483647 | value 
+INFO plane0(atomic) CRTC_W value 1024
+PROP plane0(atomic) CRTC_H: rc 0 range atomic 0 2147483647 | value 
+INFO plane0(atomic) CRTC_H value 768
+PROP plane0(atomic) SRC_X: rc 0 range atomic 0 4294967295 | value 
+INFO plane0(atomic) SRC_X value 0
+PROP plane0(atomic) SRC_Y: rc 0 range atomic 0 4294967295 | value 
+INFO plane0(atomic) SRC_Y value 0
+PROP plane0(atomic) SRC_W: rc 0 range atomic 0 4294967295 | value 
+INFO plane0(atomic) SRC_W value 67108864
+PROP plane0(atomic) SRC_H: rc 0 range atomic 0 4294967295 | value 
+INFO plane0(atomic) SRC_H value 50331648
+PROP plane0(atomic) IN_FORMATS: rc 0 blob immutable | value set
+PROP plane0(atomic) rotation: rc 0 bitmask rotate-0=0 rotate-90=1 rotate-180=2 rotate-270=3 reflect-x=4 reflect-y=5 | value 
+INFO plane0(atomic) rotation value 1
+PROP plane0(atomic) COLOR_ENCODING: rc 0 enum ITU-R BT.601 YCbCr=0 ITU-R BT.709 YCbCr=1 ITU-R BT.2020 YCbCr=2 | value 
+INFO plane0(atomic) COLOR_ENCODING value 0
+PROP plane0(atomic) COLOR_RANGE: rc 0 enum YCbCr limited range=0 YCbCr full range=1 | value 
+INFO plane0(atomic) COLOR_RANGE value 1
+SAME refuse properties under the wrong type: -2
+SAME refuse plane of a crtc's id: -2
+kms_test: 0 unexpected refusal(s)
+exit 0

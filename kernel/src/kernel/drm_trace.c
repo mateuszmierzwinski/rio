@@ -48,7 +48,7 @@ static void add_bytes(const uint8_t *p, uint32_t n) {
     add("\"");
 }
 
-void drm_trace_call(const struct drm_client *c, uint32_t code, void *before, uint32_t in,
+void drm_trace_call(uint32_t client_id, uint32_t code, void *before, uint32_t in,
                     const void *after, uint32_t out, int32_t rc) {
     char part[48];
     if (before == NULL) {
@@ -59,7 +59,7 @@ void drm_trace_call(const struct drm_client *c, uint32_t code, void *before, uin
         kfree(before);
         return;
     }
-    (void)kfmt_snprintf(part, sizeof part, "ioctl(%u, 0x%08x, ", c->id, code);
+    (void)kfmt_snprintf(part, sizeof part, "ioctl(%u, 0x%08x, ", client_id, code);
     add(part);
     add_bytes(before, in);
     if (out != 0) {

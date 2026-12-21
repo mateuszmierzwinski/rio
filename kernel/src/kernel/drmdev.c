@@ -5,6 +5,7 @@
 
 #include "core/errno.h"
 #include "kernel/chardev.h"
+#include "kernel/drmcore.h"
 #include "kernel/drm_syncobj.h"
 #include "kernel/drm_trace.h"
 #include "kernel/mem.h"
@@ -20,50 +21,14 @@
 #include "kernel/pvrdev.h"
 #include "kernel/uspace.h"
 
-#define DRM_MAJOR 226u
 #define DRM_RENDER_MINOR 128u
-#define DRM_DATA_MAX 256u /* the largest request of the driver is 136 bytes */
-
-#define IOC_NR(code) ((code)&0xffu)
-#define IOC_TYPE(code) ((code) >> 8 & 0xffu)
-#define IOC_SIZE(code) ((code) >> 16 & 0x3fffu)
-#define IOC_IN 0x40000000u
-#define IOC_OUT 0x80000000u
 
 /* ── the requests every device has ──────────────────────────────────────── */
 
-struct drm_version {
-    int32_t major, minor, patch;
-    uint32_t pad;
-    uint64_t name_len, name;
-    uint64_t date_len, date;
-    uint64_t desc_len, desc;
-};
-
-/* Gives the program as much of text as it has room for, and its length. */
-static int32_t give_text(uint64_t *len, uint64_t to, const char *text) {
-    uint32_t n = 0, give;
-    while (text[n] != '\0') {
-        n++;
-    }
-    give = *len < n ? (uint32_t)*len : n;
-    *len = n;
-    return give == 0 || to == 0 || uspace_copy_out(to, text, give) == KERR_OK ? KERR_OK : KERR_FAULT;
-}
-
 /* The names are the Linux driver's, which Mesa looks for. */
 static int32_t get_version(struct drm_client *c, void *data) {
-    struct drm_version *v = data;
-    int32_t rc;
     (void)c;
-    v->major = 1;
-    v->minor = 0;
-    v->patch = 0;
-    rc = give_text(&v->name_len, v->name, "powervr");
-    rc = rc != KERR_OK ? rc : give_text(&v->date_len, v->date, "0");
-    return rc != KERR_OK ? rc
-                         : give_text(&v->desc_len, v->desc,
-                                     "Imagination PowerVR (Series 6 and later) & IMG Graphics");
+    return drmcore_version(data, 1, "powervr", "0", "Imagination PowerVR (Series 6 and later) & IMG Graphics");
 }
 
 struct drm_get_cap {
@@ -117,7 +82,7 @@ static const struct drm_request requests[] = {
 static const struct drm_request *find_request(uint32_t nr) {
     const struct drm_request *r;
     for (uint32_t i = 0; i < sizeof requests / sizeof requests[0]; i++) {
-        if (IOC_NR(requests[i].code) == nr) {
+        if (DRM_IOC_NR(requests[i].code) == nr) {
             return &requests[i];
         }
     }
@@ -136,7 +101,6 @@ static const struct drm_request *find_request(uint32_t nr) {
 
 static uint32_t clients;
 static struct drm_client *first_client;
-static uint32_t next_id = 1;
 
 /* `f->priv` is which node it is until the client takes its place. */
 static int32_t drm_open(struct file *f) {
@@ -145,7 +109,7 @@ static int32_t drm_open(struct file *f) {
     if (c == NULL) {
         return KERR_NOMEM;
     }
-    c->id = next_id++;
+    c->id = drmcore_next_client_id();
     c->primary = *primary;
     (void)handles_init(&c->syncobjs, c->syncobj_slots, c->syncobj_generations, DRM_SYNCOBJ_SLOT_BITS);
     (void)handles_init(&c->buffers, c->buffer_slots, c->buffer_generations, DRM_BUFFER_SLOT_BITS);
@@ -185,39 +149,26 @@ static void drm_release(struct file *f) {
     kfree(f->priv);
 }
 
-/* The sizes may differ: a program older or newer than this kernel knows a
- * shorter or a longer structure. What it does not give is zero, and what it
- * has no room for is not returned. */
-static int32_t run_request(struct drm_client *c, const struct drm_request *r, uint32_t code,
-                           virt_t arg) {
-    uint64_t data[DRM_DATA_MAX / 8u] = {0};
-    uint32_t size = IOC_SIZE(code);
-    uint32_t in = (code & r->code & IOC_IN) != 0 ? size : 0;
-    uint32_t out = (code & r->code & IOC_OUT) != 0 ? size : 0;
-    void *before;
-    int32_t rc;
-    if (size > DRM_DATA_MAX) {
-        return KERR_INVAL;
-    }
-    if (in != 0 && uspace_copy_in(data, arg, in) != KERR_OK) {
-        return KERR_FAULT;
-    }
-    before = drm_trace_keep(data, in);
-    rc = !r->render && !c->primary ? KERR_ACCES : r->fn(c, data);
-    if (out != 0 && uspace_copy_out(arg, data, out) != KERR_OK) {
-        rc = KERR_FAULT;
-    }
-    drm_trace_call(c, code, before, in, data, out, rc);
-    return rc;
+/* A request and who asks, for drmcore_run. */
+struct asking {
+    struct drm_client *c;
+    const struct drm_request *r;
+};
+
+/* The GPU's own rule on top of drmcore's envelope: the render node may make
+ * only the requests marked for it. */
+static int32_t run_for_the_gpu(void *ctx, void *data) {
+    const struct asking *a = ctx;
+    return !a->r->render && !a->c->primary ? KERR_ACCES : a->r->fn(a->c, data);
 }
 
 static int32_t drm_ioctl(struct file *f, uint32_t code, virt_t arg) {
-    const struct drm_request *r;
-    if (IOC_TYPE(code) != (uint32_t)'d') {
+    struct asking a = {f->priv, NULL};
+    if (!drmcore_is_drm(code)) {
         return KERR_NOTTY;
     }
-    r = find_request(IOC_NR(code));
-    return r == NULL ? KERR_INVAL : run_request(f->priv, r, code, arg);
+    a.r = find_request(DRM_IOC_NR(code));
+    return a.r == NULL ? KERR_INVAL : drmcore_run(a.c->id, a.r->code, code, arg, run_for_the_gpu, &a);
 }
 
 /* Events (page flips, vblanks) are the display's, and this device has none:
@@ -297,12 +248,8 @@ static int install_sys_files(void) {
 }
 
 static int install_node(const char *path, const bool *primary, uint32_t minor) {
-    return chardev_register(&(struct chardev){.path = path,
-                                              .ops = &drm_ops,
-                                              .priv = (void *)(uintptr_t)primary,
-                                              .owner = {.mode = 0660u},
-                                              .major = DRM_MAJOR,
-                                              .minor = minor});
+    static const struct device_owner owner = {.mode = 0660u};
+    return drmcore_install_node(path, &drm_ops, (void *)(uintptr_t)primary, minor, &owner);
 }
 
 int drmdev_install(void) {

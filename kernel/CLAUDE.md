@@ -222,6 +222,14 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **Labels** (E2.12, `core/proclabels.h`, `kernel/labels.h`): `/proc/<pid>/labels` says `display`, `display-reader`, `listener`,
   `desktop`, read from what the process holds when asked. A process sets or clears its own `desktop` mark by writing to its
   own file; it can't write another's. `vncd` is `display-reader` + `listener`.
+- **The display card, `/dev/dri/card1`** (E2.7, `kernel/kmsdev.h`, `core/kms.h`): there whenever HDMI is configured, like
+  `/dev/fb0` (0660, `video`). It has one primary plane, one CRTC, one TMDS encoder and an HDMI connector, and the console
+  picture is a framebuffer object shown while the display is lit. Objects, properties and refusals answer as Linux's vkms
+  does: `tests/userland/kms` is one binary for both, `compare.sh` judges, and the reference is
+  `refs/minikern/2026-12-21-kms-vkms.txt` (vkms with `enable_cursor=0 enable_writeback=0`). What every DRM node has
+  (the request envelope, version, client ids, registration) is `kernel/drmcore.h`; the GPU's `drmdev.c` keeps its own
+  clients and the render-node rule. Holding card1 open for writing makes a process `display`. Dumb buffers,
+  framebuffers and commits are E2.8 and E2.9.
 - **Pausing on unplug** (E2.13, `kernel/displaypause.h`): when the monitor goes, processes labelled `display` or `desktop` are
   paused with `sched_freeze_process`, the freezer with a reason of its own: hibernation's thaw leaves them paused. On plug
   they are resumed and sent SIGWINCH. Root can write `unplug` or `plug` to `/proc/display` to run the same path without the

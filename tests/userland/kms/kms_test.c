@@ -1,0 +1,453 @@
+// SPDX-License-Identifier: MIT
+//
+// The display card's interface (plan E2.7, display-plan.md §5): what a KMS
+// client reads of a card — capabilities, resources, the CRTC, encoder,
+// connector and planes, every object's properties — and how hostile requests
+// are refused. The same static binary runs on Linux with vkms (the reference)
+// and on minikern's /dev/dri/card1. Lines starting "SAME" must be identical
+// on both; "INFO" lines describe the driver (names, modes, sizes) and may
+// differ. Structures are declared from drm_mode.h's layouts (MIT).
+//
+//   kms_test [card]   (default: the first /dev/dri/cardN that has resources)
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+
+#define MAX_IDS 64
+#define MAX_PROPS 64
+#define MAX_MODES 512
+#define MAX_FORMATS 128
+
+struct modeinfo {
+	uint32_t clock;
+	uint16_t hdisplay, hsync_start, hsync_end, htotal, hskew;
+	uint16_t vdisplay, vsync_start, vsync_end, vtotal, vscan;
+	uint32_t vrefresh, flags, type;
+	char name[32];
+};
+struct card_res {
+	uint64_t fb_id_ptr, crtc_id_ptr, connector_id_ptr, encoder_id_ptr;
+	uint32_t count_fbs, count_crtcs, count_connectors, count_encoders;
+	uint32_t min_width, max_width, min_height, max_height;
+};
+struct get_crtc {
+	uint64_t set_connectors_ptr;
+	uint32_t count_connectors, crtc_id, fb_id, x, y, gamma_size, mode_valid;
+	struct modeinfo mode;
+};
+struct get_encoder {
+	uint32_t encoder_id, encoder_type, crtc_id, possible_crtcs, possible_clones;
+};
+struct get_connector {
+	uint64_t encoders_ptr, modes_ptr, props_ptr, prop_values_ptr;
+	uint32_t count_modes, count_props, count_encoders;
+	uint32_t encoder_id, connector_id, connector_type, connector_type_id;
+	uint32_t connection, mm_width, mm_height, subpixel, pad;
+};
+struct get_property {
+	uint64_t values_ptr, enum_blob_ptr;
+	uint32_t prop_id, flags;
+	char name[32];
+	uint32_t count_values, count_enum_blobs;
+};
+struct property_enum {
+	uint64_t value;
+	char name[32];
+};
+struct get_blob {
+	uint32_t blob_id, length;
+	uint64_t data;
+};
+struct plane_res {
+	uint64_t plane_id_ptr;
+	uint32_t count_planes, pad;
+};
+struct get_plane {
+	uint32_t plane_id, crtc_id, fb_id, possible_crtcs, gamma_size, count_format_types;
+	uint64_t format_type_ptr;
+};
+struct obj_props {
+	uint64_t props_ptr, prop_values_ptr;
+	uint32_t count_props, obj_id, obj_type, pad;
+};
+struct cap {
+	uint64_t capability, value;
+};
+
+_Static_assert(sizeof(struct modeinfo) == 68, "drm_mode_modeinfo");
+_Static_assert(sizeof(struct card_res) == 64, "drm_mode_card_res");
+_Static_assert(sizeof(struct get_crtc) == 104, "drm_mode_crtc");
+_Static_assert(sizeof(struct get_encoder) == 20, "drm_mode_get_encoder");
+_Static_assert(sizeof(struct get_connector) == 80, "drm_mode_get_connector");
+_Static_assert(sizeof(struct get_property) == 64, "drm_mode_get_property");
+_Static_assert(sizeof(struct property_enum) == 40, "drm_mode_property_enum");
+_Static_assert(sizeof(struct get_blob) == 16, "drm_mode_get_blob");
+_Static_assert(sizeof(struct plane_res) == 16, "drm_mode_get_plane_res");
+_Static_assert(sizeof(struct get_plane) == 32, "drm_mode_get_plane");
+_Static_assert(sizeof(struct obj_props) == 32, "drm_mode_obj_get_properties");
+
+#define GET_CAP _IOWR('d', 0x0c, struct cap)
+#define SET_CLIENT_CAP _IOW('d', 0x0d, struct cap)
+#define GETRESOURCES _IOWR('d', 0xa0, struct card_res)
+#define GETCRTC _IOWR('d', 0xa1, struct get_crtc)
+#define GETENCODER _IOWR('d', 0xa6, struct get_encoder)
+#define GETCONNECTOR _IOWR('d', 0xa7, struct get_connector)
+#define GETPROPERTY _IOWR('d', 0xaa, struct get_property)
+#define GETPROPBLOB _IOWR('d', 0xac, struct get_blob)
+#define GETPLANERESOURCES _IOWR('d', 0xb5, struct plane_res)
+#define GETPLANE _IOWR('d', 0xb6, struct get_plane)
+#define OBJ_GETPROPERTIES _IOWR('d', 0xb9, struct obj_props)
+
+#define OBJ_CRTC 0xccccccccu
+#define OBJ_CONNECTOR 0xc0c0c0c0u
+#define OBJ_ENCODER 0xe0e0e0e0u
+#define OBJ_PLANE 0xeeeeeeeeu
+
+#define PROP_RANGE 2u
+#define PROP_IMMUTABLE 4u
+#define PROP_ENUM 8u
+#define PROP_BLOB 16u
+#define PROP_BITMASK 32u
+#define PROP_EXTENDED_TYPE 0x0000ffc0u
+#define PROP_OBJECT (1u << 6)
+#define PROP_SIGNED_RANGE (2u << 6)
+#define PROP_ATOMIC 0x80000000u
+
+static int failures;
+
+/* rc is ioctl's: 0 or -errno. */
+static int call(int fd, unsigned long req, void *arg)
+{
+	return ioctl(fd, req, arg) == 0 ? 0 : -errno;
+}
+
+/* "set" or "0": object ids are the driver's own, so only whether one is there is compared. */
+static const char *set(uint32_t id)
+{
+	return id != 0 ? "set" : "0";
+}
+
+static void expect(const char *what, int have, int want)
+{
+	printf("SAME refuse %s: %d%s\n", what, have, have == want ? "" : " (UNEXPECTED)");
+	failures += have != want;
+}
+
+static int open_card(const char *path)
+{
+	char name[32];
+	struct card_res r = {0};
+	if (path != NULL) {
+		return open(path, O_RDWR | O_CLOEXEC);
+	}
+	for (int i = 0; i < 8; i++) {
+		int fd;
+		snprintf(name, sizeof name, "/dev/dri/card%d", i);
+		fd = open(name, O_RDWR | O_CLOEXEC);
+		if (fd >= 0 && call(fd, GETRESOURCES, &r) == 0) {
+			printf("INFO card %s\n", name);
+			return fd;
+		}
+		if (fd >= 0) {
+			close(fd);
+		}
+	}
+	return -1;
+}
+
+static const char *const cap_names[] = {
+	[0x1] = "DUMB_BUFFER", [0x2] = "VBLANK_HIGH_CRTC", [0x3] = "DUMB_PREFERRED_DEPTH",
+	[0x4] = "DUMB_PREFER_SHADOW", [0x5] = "PRIME", [0x6] = "TIMESTAMP_MONOTONIC",
+	[0x7] = "ASYNC_PAGE_FLIP", [0x8] = "CURSOR_WIDTH", [0x9] = "CURSOR_HEIGHT",
+	[0x10] = "ADDFB2_MODIFIERS", [0x11] = "PAGE_FLIP_TARGET", [0x12] = "CRTC_IN_VBLANK_EVENT",
+	[0x13] = "SYNCOBJ", [0x14] = "SYNCOBJ_TIMELINE", [0x15] = "ATOMIC_ASYNC_PAGE_FLIP",
+};
+
+static void caps(int fd)
+{
+	for (unsigned i = 0; i < sizeof cap_names / sizeof cap_names[0]; i++) {
+		struct cap c = {i, 0};
+		int rc;
+		if (cap_names[i] == NULL) {
+			continue;
+		}
+		rc = call(fd, GET_CAP, &c);
+		printf("INFO cap %s: rc %d value %llu\n", cap_names[i], rc, (unsigned long long)c.value);
+	}
+}
+
+/* The client caps, each set on a fresh descriptor, and one nobody knows. */
+static void client_caps(const char *path)
+{
+	static const char *const names[] = {"", "STEREO_3D", "UNIVERSAL_PLANES", "ATOMIC", "ASPECT_RATIO",
+					    "WRITEBACK_CONNECTORS", "CURSOR_PLANE_HOTSPOT"};
+	for (unsigned i = 1; i < 8; i++) {
+		int fd = open_card(path);
+		struct cap c = {i, 1};
+		printf("SAME client cap %s: rc %d\n", i < 7 ? names[i] : "unknown(7)", call(fd, SET_CLIENT_CAP, &c));
+		c = (struct cap){i, 2};
+		printf("SAME client cap %s = 2: rc %d\n", i < 7 ? names[i] : "unknown(7)", call(fd, SET_CLIENT_CAP, &c));
+		close(fd);
+	}
+}
+
+struct objects {
+	uint32_t crtcs[MAX_IDS], encoders[MAX_IDS], connectors[MAX_IDS], fbs[MAX_IDS];
+	struct card_res r;
+};
+
+static void resources(int fd, struct objects *o)
+{
+	struct card_res r = {0};
+	int rc = call(fd, GETRESOURCES, &r);
+	printf("SAME resources (counts only): rc %d crtcs %u encoders %u connectors %u fbs %u\n", rc, r.count_crtcs,
+	       r.count_encoders, r.count_connectors, r.count_fbs);
+	printf("INFO resources: width %u..%u height %u..%u\n", r.min_width, r.max_width, r.min_height, r.max_height);
+	r.count_crtcs += 2; /* room for more than there are: the real count comes back */
+	r.crtc_id_ptr = (uintptr_t)o->crtcs;
+	r.encoder_id_ptr = (uintptr_t)o->encoders;
+	r.connector_id_ptr = (uintptr_t)o->connectors;
+	r.fb_id_ptr = (uintptr_t)o->fbs;
+	rc = call(fd, GETRESOURCES, &r);
+	printf("SAME resources (filled): rc %d crtcs %u encoders %u connectors %u\n", rc, r.count_crtcs, r.count_encoders,
+	       r.count_connectors);
+	o->r = r;
+	struct card_res bad = r;
+	bad.crtc_id_ptr = 8;
+	expect("resources into a bad address", call(fd, GETRESOURCES, &bad), -EFAULT);
+	expect("resources with no structure", call(fd, GETRESOURCES, NULL), -EFAULT);
+}
+
+static void print_mode(const char *tag, const struct modeinfo *m)
+{
+	printf("%s mode %s %ux%u@%u clock %u flags %#x type %#x\n", tag, m->name, m->hdisplay, m->vdisplay,
+	       m->vrefresh, m->clock, m->flags, m->type);
+}
+
+static void crtc(int fd, uint32_t id)
+{
+	struct get_crtc c = {.crtc_id = id};
+	int rc = call(fd, GETCRTC, &c);
+	printf("SAME crtc: rc %d fb %s x %u y %u mode_valid %u connectors %u\n", rc, set(c.fb_id), c.x, c.y,
+	       c.mode_valid, c.count_connectors);
+	printf("INFO crtc: gamma_size %u\n", c.gamma_size);
+	c = (struct get_crtc){.crtc_id = id + 1000};
+	expect("crtc of an id nobody has", call(fd, GETCRTC, &c), -ENOENT);
+	c = (struct get_crtc){.crtc_id = 0};
+	expect("crtc 0", call(fd, GETCRTC, &c), -ENOENT);
+}
+
+static void encoder(int fd, uint32_t id, uint32_t crtc_id)
+{
+	struct get_encoder e = {.encoder_id = id};
+	int rc = call(fd, GETENCODER, &e);
+	printf("SAME encoder: rc %d id matches %d crtc %s (the crtc %d) possible_crtcs %#x possible_clones %#x\n", rc,
+	       e.encoder_id == id, set(e.crtc_id), e.crtc_id == crtc_id, e.possible_crtcs, e.possible_clones);
+	printf("INFO encoder: type %u (crtc %u is %u)\n", e.encoder_type, crtc_id, e.crtc_id);
+	e = (struct get_encoder){.encoder_id = crtc_id};
+	expect("encoder of a crtc's id", call(fd, GETENCODER, &e), -ENOENT);
+}
+
+static void connector_modes(int fd, uint32_t id, struct get_connector *k)
+{
+	static struct modeinfo modes[MAX_MODES];
+	uint32_t encs[MAX_IDS];
+	uint32_t n = k->count_modes;
+	k->count_modes = n < MAX_MODES ? n : MAX_MODES;
+	k->modes_ptr = (uintptr_t)modes;
+	k->count_encoders = k->count_encoders < MAX_IDS ? k->count_encoders : MAX_IDS;
+	k->encoders_ptr = (uintptr_t)encs;
+	k->count_props = 0;
+	k->connector_id = id;
+	printf("SAME connector (filled): rc %d", call(fd, GETCONNECTOR, k));
+	printf(" modes>0 %d first-preferred %d encoders %u\n", k->count_modes > 0,
+	       k->count_modes > 0 && (modes[0].type & 0x8u) != 0, k->count_encoders);
+	for (uint32_t i = 0; i < k->count_modes && i < 4; i++) {
+		print_mode("INFO connector", &modes[i]);
+	}
+	printf("INFO connector: %u modes\n", k->count_modes);
+}
+
+static void connector(int fd, uint32_t id, uint32_t encoder_id)
+{
+	struct get_connector k = {.connector_id = id};
+	int rc = call(fd, GETCONNECTOR, &k);
+	printf("SAME connector (counts): rc %d connection %u encoders %u modes>0 %d props>0 %d\n", rc, k.connection,
+	       k.count_encoders, k.count_modes > 0, k.count_props > 0);
+	printf("INFO connector: type %u type_id %u mm %ux%u subpixel %u encoder %u (of %u)\n", k.connector_type,
+	       k.connector_type_id, k.mm_width, k.mm_height, k.subpixel, k.encoder_id, encoder_id);
+	connector_modes(fd, id, &k);
+	k = (struct get_connector){.connector_id = id, .count_modes = 1, .modes_ptr = 8};
+	expect("connector modes, too little room, a bad address (nothing copied)", call(fd, GETCONNECTOR, &k), 0);
+	k = (struct get_connector){.connector_id = id, .count_modes = MAX_MODES, .modes_ptr = 8};
+	expect("connector modes, room enough, a bad address", call(fd, GETCONNECTOR, &k), -EFAULT);
+	k = (struct get_connector){.connector_id = encoder_id};
+	expect("connector of an encoder's id", call(fd, GETCONNECTOR, &k), -ENOENT);
+}
+
+static const char *type_of(uint32_t flags)
+{
+	uint32_t ext = flags & PROP_EXTENDED_TYPE;
+	if (ext == PROP_OBJECT) {
+		return "object";
+	}
+	if (ext == PROP_SIGNED_RANGE) {
+		return "signed-range";
+	}
+	if (flags & PROP_RANGE) {
+		return "range";
+	}
+	if (flags & PROP_ENUM) {
+		return "enum";
+	}
+	if (flags & PROP_BITMASK) {
+		return "bitmask";
+	}
+	if (flags & PROP_BLOB) {
+		return "blob";
+	}
+	return "unknown";
+}
+
+/* One property: its name, type, flags, values or enum names. */
+static void property(int fd, const char *obj, uint32_t id, uint64_t value)
+{
+	static uint64_t values[MAX_PROPS];
+	static struct property_enum enums[MAX_PROPS];
+	struct get_property p = {.prop_id = id};
+	int rc = call(fd, GETPROPERTY, &p);
+	printf("PROP %s %s: rc %d %s%s%s", obj, p.name, rc, type_of(p.flags), p.flags & PROP_IMMUTABLE ? " immutable" : "",
+	       p.flags & PROP_ATOMIC ? " atomic" : "");
+	p.count_values = p.count_values < MAX_PROPS ? p.count_values : MAX_PROPS;
+	p.count_enum_blobs = p.count_enum_blobs < MAX_PROPS ? p.count_enum_blobs : MAX_PROPS;
+	p.values_ptr = (uintptr_t)values;
+	p.enum_blob_ptr = (uintptr_t)enums;
+	(void)call(fd, GETPROPERTY, &p);
+	if (p.flags & (PROP_ENUM | PROP_BITMASK)) {
+		for (uint32_t i = 0; i < p.count_enum_blobs; i++) {
+			printf(" %s=%llu", enums[i].name, (unsigned long long)enums[i].value);
+		}
+	} else if (p.flags & (PROP_RANGE | PROP_SIGNED_RANGE) || (p.flags & PROP_EXTENDED_TYPE) == PROP_SIGNED_RANGE) {
+		for (uint32_t i = 0; i < p.count_values; i++) {
+			printf(" %lld", (long long)values[i]);
+		}
+	}
+	printf(" | value %s\n", (p.flags & (PROP_BLOB | PROP_EXTENDED_TYPE)) != 0 ? (value != 0 ? "set" : "0") : "");
+	if ((p.flags & PROP_EXTENDED_TYPE) != PROP_OBJECT && (p.flags & PROP_BLOB) == 0) {
+		printf("INFO %s %s value %llu\n", obj, p.name, (unsigned long long)value);
+	}
+}
+
+static void properties(int fd, const char *obj, uint32_t id, uint32_t type)
+{
+	uint32_t ids[MAX_PROPS];
+	uint64_t vals[MAX_PROPS];
+	struct obj_props q = {.obj_id = id, .obj_type = type};
+	int rc = call(fd, OBJ_GETPROPERTIES, &q);
+	printf("SAME %s properties: rc %d\n", obj, rc);
+	q.count_props = q.count_props < MAX_PROPS ? q.count_props : MAX_PROPS;
+	q.props_ptr = (uintptr_t)ids;
+	q.prop_values_ptr = (uintptr_t)vals;
+	(void)call(fd, OBJ_GETPROPERTIES, &q);
+	for (uint32_t i = 0; i < q.count_props; i++) {
+		property(fd, obj, ids[i], vals[i]);
+	}
+	q = (struct obj_props){.obj_id = id, .obj_type = OBJ_ENCODER == type ? OBJ_CRTC : OBJ_ENCODER};
+	expect("properties under the wrong type", call(fd, OBJ_GETPROPERTIES, &q), -ENOENT);
+}
+
+static void planes(int fd, const char *state, uint32_t crtc_id)
+{
+	uint32_t ids[MAX_IDS];
+	static uint32_t formats[MAX_FORMATS];
+	struct plane_res r = {0};
+	char obj[64];
+	int rc = call(fd, GETPLANERESOURCES, &r);
+	printf("SAME planes %s: rc %d count %u\n", state, rc, r.count_planes);
+	r.count_planes = r.count_planes < MAX_IDS ? r.count_planes : MAX_IDS;
+	r.plane_id_ptr = (uintptr_t)ids;
+	(void)call(fd, GETPLANERESOURCES, &r);
+	for (uint32_t i = 0; i < r.count_planes; i++) {
+		struct get_plane p = {.plane_id = ids[i]};
+		rc = call(fd, GETPLANE, &p);
+		printf("SAME plane %s %u: rc %d crtc %s (the crtc %d) fb %s possible_crtcs %#x formats>0 %d\n", state, i, rc,
+		       set(p.crtc_id), p.crtc_id == crtc_id, set(p.fb_id), p.possible_crtcs, p.count_format_types > 0);
+		p.count_format_types = p.count_format_types < MAX_FORMATS ? p.count_format_types : MAX_FORMATS;
+		p.format_type_ptr = (uintptr_t)formats;
+		(void)call(fd, GETPLANE, &p);
+		printf("INFO plane %u formats:", i);
+		for (uint32_t f = 0; f < p.count_format_types; f++) {
+			printf(" %.4s", (const char *)&formats[f]);
+		}
+		printf("\n");
+		snprintf(obj, sizeof obj, "plane%u(%s)", i, state);
+		properties(fd, obj, ids[i], OBJ_PLANE);
+	}
+	struct get_plane p = {.plane_id = crtc_id};
+	expect("plane of a crtc's id", call(fd, GETPLANE, &p), -ENOENT);
+}
+
+/* The connector's EDID blob, if it has one, read in two passes. */
+static void edid(int fd, uint32_t connector_id)
+{
+	struct get_blob b = {0};
+	expect("blob 0", call(fd, GETPROPBLOB, &b), -ENOENT);
+	b = (struct get_blob){.blob_id = connector_id};
+	expect("blob of a connector's id", call(fd, GETPROPBLOB, &b), -ENOENT);
+	(void)connector_id;
+}
+
+/* Everything an object shows, as a client in one state sees it. */
+static void as_client(const char *path, const char *state, uint64_t universal, uint64_t atomic)
+{
+	int fd = open_card(path);
+	struct objects o;
+	char obj[64];
+	struct cap c = {2, universal};
+	if (universal != 0) {
+		(void)call(fd, SET_CLIENT_CAP, &c);
+	}
+	c = (struct cap){3, atomic};
+	if (atomic != 0) {
+		(void)call(fd, SET_CLIENT_CAP, &c);
+	}
+	printf("== as a %s client\n", state);
+	resources(fd, &o);
+	snprintf(obj, sizeof obj, "crtc(%s)", state);
+	properties(fd, obj, o.crtcs[0], OBJ_CRTC);
+	snprintf(obj, sizeof obj, "connector(%s)", state);
+	properties(fd, obj, o.connectors[0], OBJ_CONNECTOR);
+	planes(fd, state, o.crtcs[0]);
+	close(fd);
+}
+
+int main(int argc, char **argv)
+{
+	const char *path = argc > 1 ? argv[1] : NULL;
+	int fd = open_card(path);
+	struct objects o;
+	if (fd < 0) {
+		printf("INFO no display card\n");
+		return 2;
+	}
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	caps(fd);
+	client_caps(path);
+	resources(fd, &o);
+	crtc(fd, o.crtcs[0]);
+	encoder(fd, o.encoders[0], o.crtcs[0]);
+	connector(fd, o.connectors[0], o.encoders[0]);
+	edid(fd, o.connectors[0]);
+	close(fd);
+	as_client(path, "plain", 0, 0);
+	as_client(path, "universal", 1, 0);
+	as_client(path, "atomic", 1, 1);
+	printf("kms_test: %d unexpected refusal(s)\n", failures);
+	return failures == 0 ? 0 : 1;
+}

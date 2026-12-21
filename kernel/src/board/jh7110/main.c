@@ -62,6 +62,7 @@
 #include "drivers/inno_hdmi.h"
 #include "kernel/drmdev.h"
 #include "kernel/displaypause.h"
+#include "kernel/kmsdev.h"
 #include "kernel/fbdev.h"
 #include "core/bootlogo.h"
 #include "kernel/fdobjects.h"
@@ -2801,19 +2802,19 @@ static void keep_the_display_going(const struct fb_mode *fb) {
 /* `minikern.hdmi=<width>x<height>`: `/dev/fb0` on the board's HDMI output
  * (ROADMAP §10). The framebuffer must have the same size — given by
  * `minikern.vfb`, or made for the HDMI mode when that is absent. */
-static void start_hdmi(const struct fdt *fdt) {
+static bool start_hdmi(const struct fdt *fdt) {
     phys_t base = 0;
     struct fb_mode fb, want;
     size_t len = 0;
     const char *spec = hdmi_spec(&len);
     if (spec == NULL || hdmi_mode(fdt, spec, len, &want) != KERR_OK ||
         fbdev_memory(&base, &fb) != KERR_OK) {
-        return;
+        return false;
     }
     if (fb.width != want.width || fb.height != want.height) {
         kprintf("display: minikern.hdmi=%.*s refused: /dev/fb0 is %ux%u\n", (int)len, spec,
                 fb.width, fb.height);
-        return;
+        return false;
     }
     /* `minikern.hdmimode=hdmi`: HDMI mode and an AVI infoframe, for a TV
      * that wants them; DVI otherwise, which every monitor takes. */
@@ -2825,6 +2826,16 @@ static void start_hdmi(const struct fdt *fdt) {
     }
     if (display_jh7110_start(fdt, base, fb.width, fb.height, fb.stride) == KERR_OK) {
         keep_the_display_going(&fb);
+    }
+    return true; /* configured, whether or not a monitor shows it yet */
+}
+
+/* /dev/dri/card1, the display card (E2.7): there whenever HDMI is
+ * configured, with /dev/fb0's owner and mode. */
+static void install_the_display_card(const struct device_owner *video) {
+    int rc = kmsdev_install(display_jh7110_kms_card, video);
+    if (rc != KERR_OK) {
+        kprintf("display: /dev/dri/card1 could not be installed (rc %d)\n", rc);
     }
 }
 
@@ -3044,8 +3055,8 @@ static void bring_up_display(uint64_t dtb) {
         kprintf("fb: /dev/fb0 %ux%u could not be installed (rc %d)\n", mode.width, mode.height, rc);
         return;
     }
-    if (tree) {
-        start_hdmi(&fdt);
+    if (tree && start_hdmi(&fdt)) {
+        install_the_display_card(&video);
     }
 }
 

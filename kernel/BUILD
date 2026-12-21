@@ -1713,6 +1713,7 @@ cc_library(
         ":drivers_pmu",
         ":hotplug",
         ":kfmt",
+        ":kms",
         ":vsync_book",
     ],
 )
@@ -1813,6 +1814,7 @@ test_suite(
         ":fuzz_hibimage_replay",
         ":hibimage_test",
         ":fuzz_lzblock_replay",
+        ":kms_test",
         ":lzblock_test",
         ":fuzz_xfs_replay",
         ":netlink_change_test",
@@ -2053,6 +2055,29 @@ cc_library(
     deps = [":core_boot"],
 )
 
+# The display card's objects, properties and requests (E2.7): answered as
+# Linux's vkms answers them. Pure and host-tested.
+cc_library(
+    name = "kms",
+    srcs = ["src/core/kms.c"],
+    hdrs = ["src/core/kms.h"],
+    strip_include_prefix = "src",
+    deps = [
+        ":core_boot",
+        ":display_mode",
+    ],
+)
+
+cc_test(
+    name = "kms_test",
+    size = "small",
+    srcs = ["test/kms_test.c"],
+    deps = [
+        ":kms",
+        ":ktest",
+    ],
+)
+
 # The hibernation codec: the LZ4 block format, our own code (S2.1). Pure,
 # host-tested and fuzzed; its decompressor reads an untrusted image.
 cc_library(
@@ -2202,6 +2227,8 @@ cc_library(
         "src/kernel/chardev.c",
         "src/kernel/drm_syncobj.c",
         "src/kernel/drm_trace.c",
+        "src/kernel/drmcore.c",
+        "src/kernel/kmsdev.c",
         "src/kernel/drmdev.c",
         "src/kernel/pvr_bo.c",
         "src/kernel/pvr_ctx.c",
@@ -2268,6 +2295,8 @@ cc_library(
         "src/kernel/chardev.h",
         "src/kernel/drm_syncobj.h",
         "src/kernel/drm_trace.h",
+        "src/kernel/drmcore.h",
+        "src/kernel/kmsdev.h",
         "src/kernel/drmdev.h",
         "src/kernel/pvr_bo.h",
         "src/kernel/pvr_ctx.h",
@@ -2316,6 +2345,7 @@ cc_library(
     deps = [
         ":ptyname",
         ":proclabels",
+        ":kms",
         ":lzblock",
         ":hibimage",
         ":futexop",

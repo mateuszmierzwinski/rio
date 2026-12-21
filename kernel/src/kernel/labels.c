@@ -7,6 +7,7 @@
 #include "core/proclabels.h"
 #include "core/vma.h"
 #include "kernel/fbdev.h"
+#include "kernel/kmsdev.h"
 #include "kernel/file.h"
 #include "kernel/socket.h"
 #include "kernel/uspace.h"
@@ -16,7 +17,7 @@
 /* A display open: for writing unless the descriptor is read-only. */
 static void note_a_descriptor(struct file *f, struct proclabel_facts *facts) {
     const struct sock *s;
-    if (fbdev_owns(f)) {
+    if (fbdev_owns(f) || kmsdev_owns(f)) {
         facts->display_read = true;
         facts->display_written = facts->display_written || (f->flags & O_ACCMODE) != O_RDONLY;
         return;

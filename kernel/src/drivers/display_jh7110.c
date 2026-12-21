@@ -254,13 +254,27 @@ static void clock_report(void) {
     }
 }
 
+/* The monitor's EDID as last read, for the display card (E2.7). */
+static struct {
+    bool valid;
+    uint8_t block[EDID_BLOCK_BYTES];
+    struct edid_info info;
+} monitor_edid;
+
 /* Step 5's EDID: who the monitor says it is, and what it prefers. A
  * failure is reported, not fatal — a monitor without DDC still shows. */
 static void report_the_monitor(void) {
     uint8_t block[EDID_BLOCK_BYTES];
     struct edid_info e;
     int rc = inno_hdmi_read_edid(0, block);
-    if (rc != KERR_OK || display_edid_parse(block, &e) != KERR_OK) {
+    monitor_edid.valid = rc == KERR_OK && display_edid_parse(block, &e) == KERR_OK;
+    if (monitor_edid.valid) {
+        for (uint32_t i = 0; i < EDID_BLOCK_BYTES; i++) {
+            monitor_edid.block[i] = block[i];
+        }
+        monitor_edid.info = e;
+    }
+    if (!monitor_edid.valid) {
         kprintf("display: EDID %s (rc %d; first bytes %02x %02x %02x)\n",
                 rc == KERR_OK ? "is not valid" : "could not be read", rc, block[0], block[1],
                 block[2]);
@@ -728,4 +742,37 @@ uint32_t display_jh7110_status(char *out, uint32_t room) {
                       display.up && !display.frozen && dc8200_underflow() ? "yes" : "no");
     at += hotplug_status(out + at, room - at);
     return at + vsync_status(out + at, room - at);
+}
+
+/* The modes the transmitter has settings for, the monitor's preferred one
+ * first (without an EDID, the one showing). */
+static void list_the_modes(struct kms_card *out, const struct display_timing *first) {
+    static const uint16_t sizes[2][2] = {{1920u, 1080u}, {1280u, 720u}};
+    if (first != NULL) {
+        out->modes[out->nmodes++] = *first;
+    }
+    for (uint32_t i = 0; i < 2u; i++) {
+        const struct display_timing *t = display_mode_cea(sizes[i][0], sizes[i][1]);
+        if (t != NULL && t != first) {
+            out->modes[out->nmodes++] = *t;
+        }
+    }
+}
+
+void display_jh7110_kms_card(struct kms_card *out) {
+    const struct display_timing *preferred = monitor_edid.valid ? display_mode_for_monitor(&monitor_edid.info) : NULL;
+    *out = (struct kms_card){0};
+    out->connected = display.monitor.present;
+    out->lit = display.up && !display.frozen;
+    if (display.mode != NULL) {
+        out->current = *display.mode;
+        out->fb_width = display.mode->hactive;
+        out->fb_height = display.mode->vactive;
+        out->fb_pitch = display.stride;
+    }
+    list_the_modes(out, preferred != NULL ? preferred : display.mode);
+    out->has_edid = monitor_edid.valid;
+    for (uint32_t i = 0; out->has_edid && i < EDID_BLOCK_BYTES && i < KMS_EDID_BYTES; i++) {
+        out->edid[i] = monitor_edid.block[i];
+    }
 }

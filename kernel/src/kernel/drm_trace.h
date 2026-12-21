@@ -14,8 +14,6 @@
 
 #include <stdint.h>
 
-struct drm_client;
-
 /* Makes the node; nothing is recorded until it is asked for. */
 int drm_trace_install(void);
 
@@ -25,7 +23,7 @@ void *drm_trace_keep(const void *data, uint32_t bytes);
 
 /* Records one request, `in` bytes as they came and `out` as they went back,
  * and frees `before`. Nothing for a NULL one. */
-void drm_trace_call(const struct drm_client *c, uint32_t code, void *before, uint32_t in,
+void drm_trace_call(uint32_t client_id, uint32_t code, void *before, uint32_t in,
                     const void *after, uint32_t out, int32_t rc);
 
 #endif

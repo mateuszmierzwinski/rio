@@ -1,0 +1,230 @@
+#include "kernel/kmsdev.h"
+
+#include <stddef.h>
+
+#include "core/errno.h"
+#include "kernel/drmcore.h"
+#include "kernel/file.h"
+#include "kernel/mem.h"
+#include "kernel/procfs.h"
+#include "kernel/synthfs.h"
+#include "kernel/uspace.h"
+
+#define CARD1_MINOR 1u
+
+#define KMS_IOWR(nr, bytes) (0xc0000000u | (uint32_t)(bytes) << 16 | 0x6400u | (nr))
+#define KMS_IOW(nr, bytes) (0x40000000u | (uint32_t)(bytes) << 16 | 0x6400u | (nr))
+
+/* One open. */
+struct kms_open {
+    uint32_t id;
+    struct kms_client caps;
+};
+
+static void (*snapshot_port)(struct kms_card *out);
+static uint32_t clients;
+
+static int32_t copy_out(uint64_t to, const void *from, uint32_t bytes) {
+    return uspace_copy_out((virt_t)to, from, bytes) == KERR_OK ? KERR_OK : KERR_FAULT;
+}
+
+static const struct kms_io io = {copy_out};
+
+/* What the display is, now. */
+static struct kms_card now(void) {
+    struct kms_card card = {0};
+    if (snapshot_port != NULL) {
+        snapshot_port(&card);
+    }
+    return card;
+}
+
+/* ── the requests ──────────────────────────────────────────────────────── */
+
+static int32_t version(struct kms_open *o, void *data) {
+    (void)o;
+    return drmcore_version(data, 1, "dc8200", "0", "VeriSilicon DC8200 on the StarFive JH7110 (RIO)");
+}
+
+static int32_t get_cap(struct kms_open *o, void *data) {
+    (void)o;
+    return kms_get_cap(data);
+}
+
+static int32_t set_client_cap(struct kms_open *o, void *data) {
+    return kms_set_client_cap(&o->caps, data);
+}
+
+static int32_t resources(struct kms_open *o, void *data) {
+    struct kms_card card = now();
+    (void)o;
+    return kms_get_resources(&card, data, &io);
+}
+
+static int32_t crtc(struct kms_open *o, void *data) {
+    struct kms_card card = now();
+    return kms_get_crtc(&card, &o->caps, data);
+}
+
+static int32_t encoder(struct kms_open *o, void *data) {
+    struct kms_card card = now();
+    (void)o;
+    return kms_get_encoder(&card, data);
+}
+
+static int32_t connector(struct kms_open *o, void *data) {
+    struct kms_card card = now();
+    return kms_get_connector(&card, &o->caps, data, &io);
+}
+
+static int32_t property(struct kms_open *o, void *data) {
+    (void)o;
+    return kms_get_property(data, &io);
+}
+
+static int32_t blob(struct kms_open *o, void *data) {
+    struct kms_card card = now();
+    (void)o;
+    return kms_get_blob(&card, data, &io);
+}
+
+static int32_t plane_resources(struct kms_open *o, void *data) {
+    return kms_get_plane_resources(&o->caps, data, &io);
+}
+
+static int32_t plane(struct kms_open *o, void *data) {
+    struct kms_card card = now();
+    (void)o;
+    return kms_get_plane(&card, data, &io);
+}
+
+static int32_t object_properties(struct kms_open *o, void *data) {
+    struct kms_card card = now();
+    return kms_obj_get_properties(&card, &o->caps, data, &io);
+}
+
+struct kms_request {
+    uint32_t code; /* Linux's number, size and direction */
+    int32_t (*fn)(struct kms_open *o, void *data);
+};
+
+static const struct kms_request requests[] = {
+    {KMS_IOWR(0x00, sizeof(struct drm_version)), version},
+    {KMS_IOWR(0x0c, 16), get_cap},
+    {KMS_IOW(0x0d, 16), set_client_cap},
+    {KMS_IOWR(0xa0, 64), resources},
+    {KMS_IOWR(0xa1, 104), crtc},
+    {KMS_IOWR(0xa6, 20), encoder},
+    {KMS_IOWR(0xa7, 80), connector},
+    {KMS_IOWR(0xaa, 64), property},
+    {KMS_IOWR(0xac, 16), blob},
+    {KMS_IOWR(0xb5, 16), plane_resources},
+    {KMS_IOWR(0xb6, 32), plane},
+    {KMS_IOWR(0xb9, 32), object_properties},
+};
+
+static const struct kms_request *find_request(uint32_t nr) {
+    for (uint32_t i = 0; i < sizeof requests / sizeof requests[0]; i++) {
+        if (DRM_IOC_NR(requests[i].code) == nr) {
+            return &requests[i];
+        }
+    }
+    return NULL;
+}
+
+/* A request and who asks, for drmcore_run. */
+struct asking {
+    struct kms_open *o;
+    const struct kms_request *r;
+};
+
+static int32_t run(void *ctx, void *data) {
+    const struct asking *a = ctx;
+    return a->r->fn(a->o, data);
+}
+
+/* ── the node ──────────────────────────────────────────────────────────── */
+
+static int32_t card_open(struct file *f) {
+    struct kms_open *o = kzalloc(sizeof *o);
+    if (o == NULL) {
+        return KERR_NOMEM;
+    }
+    o->id = drmcore_next_client_id();
+    f->priv = o;
+    clients++;
+    return KERR_OK;
+}
+
+static void card_release(struct file *f) {
+    kfree(f->priv);
+    clients--;
+}
+
+static int32_t card_ioctl(struct file *f, uint32_t code, virt_t arg) {
+    struct asking a = {f->priv, NULL};
+    if (!drmcore_is_drm(code)) {
+        return KERR_NOTTY;
+    }
+    a.r = find_request(DRM_IOC_NR(code));
+    return a.r == NULL ? KERR_INVAL : drmcore_run(a.o->id, a.r->code, code, arg, run, &a);
+}
+
+/* Events (flips, vblanks) come with commits (E2.9): none yet, never readable. */
+static uint32_t card_poll(struct file *f) {
+    (void)f;
+    return 0;
+}
+
+static const struct file_ops card_ops = {
+    .open = card_open,
+    .release = card_release,
+    .ioctl = card_ioctl,
+    .poll = card_poll,
+};
+
+/* ── /sys ───────────────────────────────────────────────────────────────── */
+
+static uint32_t text_file(char *out, uint32_t room, const char *text) {
+    uint32_t n = 0;
+    for (; text[n] != '\0' && n < room; n++) {
+        out[n] = text[n];
+    }
+    return n;
+}
+
+/* What libdrm reads to find the device behind the node. */
+static uint32_t uevent_file(char *out, uint32_t room) {
+    return text_file(out, room,
+                     "DRIVER=dc8200\nOF_NAME=display-controller\nOF_FULLNAME=/soc/display-controller@29400000\n"
+                     "OF_COMPATIBLE_0=starfive,jh7110-dc8200\nOF_COMPATIBLE_N=1\n"
+                     "MODALIAS=of:Ndisplay-controllerT(null)Cstarfive,jh7110-dc8200\n");
+}
+
+static uint32_t subsystem_link(char *out, uint32_t room) {
+    return text_file(out, room, "../../../../bus/platform");
+}
+
+static uint32_t card_number(char *out, uint32_t room) {
+    return text_file(out, room, "226:1\n");
+}
+
+static int install_sys_files(void) {
+    int rc = procfs_add("/sys/dev/char/226:1/device/uevent", uevent_file);
+    rc = rc != KERR_OK ? rc : procfs_add_link("/sys/dev/char/226:1/device/subsystem", subsystem_link);
+    return rc != KERR_OK ? rc : procfs_add("/sys/dev/char/226:1/device/drm/card1/dev", card_number);
+}
+
+int kmsdev_install(void (*snapshot)(struct kms_card *out), const struct device_owner *owner) {
+    int rc = install_sys_files();
+    snapshot_port = snapshot;
+    return rc != KERR_OK ? rc : drmcore_install_node("/dev/dri/card1", &card_ops, NULL, CARD1_MINOR, owner);
+}
+
+uint32_t kmsdev_clients(void) {
+    return clients;
+}
+
+bool kmsdev_owns(const void *f) {
+    return f != NULL && ((const struct file *)f)->ops == &card_ops;
+}
