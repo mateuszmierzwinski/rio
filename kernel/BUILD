@@ -759,6 +759,25 @@ cc_library(
     strip_include_prefix = "src",
 )
 
+# The named shared areas' policy lines (plan X1.4), pure so that they can be
+# attacked on the host.
+cc_library(
+    name = "areapolicy",
+    srcs = ["src/core/areapolicy.c"],
+    hdrs = ["src/core/areapolicy.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "areapolicy_cve_test",
+    size = "small",
+    srcs = ["test/cve/areapolicy_cve_test.c"],
+    deps = [
+        ":areapolicy",
+        ":ktest",
+    ],
+)
+
 # What /dev/pcm0 accepts from a program (plan E3.1), pure so that it can be
 # attacked on the host.
 cc_library(
@@ -1850,6 +1869,7 @@ test_suite(
         ":fuzz_xfs_replay",
         ":netlink_change_test",
         ":partition_test",
+        ":areapolicy_cve_test",
         ":pcmcheck_cve_test",
         ":ptyname_cve_test",
         ":shebang_cve_test",
