@@ -1,0 +1,15 @@
+The desktop driven from a VNC viewer (plan E4.4), 2026-12-21, kernel s25o.
+
+Setup on the board: /sbin/displayd and /sbin/vncd (root's, 0755); /etc/rio/areas.d/20-display.conf:
+  area core.servers.display.input size=12K rw=/sbin/displayd rw=/sbin/vncd
+loaded by areactl (2 entries loaded, 0 refused); displayd -s 60 ("input from /dev/area/core.servers.display.input");
+vncd -input with a fresh password for the run (stopped after, its password files deleted, port 5900 closed).
+
+From the workstation, vncprobe as a viewer (rfb.Interact):
+  vncprobe -drag 850,125,560,330                          sent 15 input events: Meters' title bar dragged
+  vncprobe -click 300,250 -type "Hello from VNC" -save    sent 30 input events: Launcher raised, focused, typed into
+The picture it saved: refs/ui/2026-12-21-desktop-driven-through-vnc.png (Meters moved from (700,110) to (410,315), the
+Launcher on top with "Hello from VNC" at its foot, the panel's Launcher button lit).
+
+vncd's defaults stay: view only without -input (the rfb tests: a view-only server drops input; an interactive one
+passes a logged-in viewer's events only), its password and lockout unchanged. The Go gate 39/39 after (gate138).

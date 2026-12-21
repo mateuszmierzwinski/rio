@@ -1,6 +1,7 @@
 #include "demo.h"
 
 #include <math.h>
+#include <string.h>
 
 #include "chrome.h"
 #include "effects.h"
@@ -60,19 +61,24 @@ int demo_open(struct demo *d, struct scene *s, const struct canvas_font *font) {
         }
         d->accent[i] = accents[i];
         chrome_draw(scene_surface(s, d->id[i]), accents[i], s->radius, font, titles[i]);
+        d->typed[i][0] = '\0';
     }
     tiles(scene_surface(s, d->id[0]), d->accent[0]);
     player(scene_surface(s, d->id[2]), d->accent[2]);
+    d->font = font;
     d->top = DEMO_WINDOWS - 1u;
     d->home_x = places[0].x, d->home_y = places[0].y;
     return 0;
 }
 
-bool demo_step(struct demo *d, struct scene *s, double t) {
+bool demo_step(struct demo *d, struct scene *s, double t, bool autopilot) {
     struct canvas *m = scene_surface(s, d->id[1]);
-    scene_move(s, d->id[0], d->home_x + (int32_t)(160.0 * sin(t * 0.7)), d->home_y + (int32_t)(70.0 * sin(t * 1.4)));
     meters(m, t);
     scene_window_changed(s, d->id[1], meter_area(m));
+    if (!autopilot) {
+        return false;
+    }
+    scene_move(s, d->id[0], d->home_x + (int32_t)(160.0 * sin(t * 0.7)), d->home_y + (int32_t)(70.0 * sin(t * 1.4)));
     if (t - d->raised_at < RAISE_EVERY) {
         return false;
     }
@@ -82,10 +88,49 @@ bool demo_step(struct demo *d, struct scene *s, double t) {
     return true;
 }
 
-void demo_panel_state(const struct demo *d, struct panel_state *st) {
+void demo_panel_state(const struct demo *d, const struct scene *s, struct panel_state *st) {
+    uint32_t top = s->windows != 0 ? s->window[s->order[s->windows - 1u]].id : 0u;
     st->buttons = DEMO_WINDOWS;
+    st->active = DEMO_WINDOWS; /* none, unless a demo window is on top */
     for (uint32_t i = 0; i < DEMO_WINDOWS; i++) {
         st->button[i] = d->accent[i];
+        st->active = d->id[i] == top ? i : st->active;
     }
-    st->active = d->top;
+}
+
+#define KEY_BACKSPACE 0xff08u
+#define TYPED_PX 16.0f
+
+/* The strip at a window's foot where what was typed shows. */
+static struct canvas_rect typed_strip(const struct canvas *surface) {
+    struct canvas_rect c = chrome_content(surface);
+    return (struct canvas_rect){c.x + 12, c.y + c.h - 30, c.w - 24, 24};
+}
+
+static void show_typed(struct demo *d, struct scene *s, uint32_t i) {
+    struct canvas *surface = scene_surface(s, d->id[i]);
+    struct canvas_rect strip = typed_strip(surface);
+    canvas_fill(surface, strip, canvas_rgba(255, 255, 255, 64)); /* the veil under it */
+    canvas_round_rect(surface, strip, 8, canvas_rgba(255, 255, 255, 120));
+    if (d->font != NULL) {
+        canvas_text(surface, d->font, strip.x + 8, strip.y + 17, TYPED_PX, d->typed[i], 0xff182030u);
+    }
+    scene_window_changed(s, d->id[i], strip);
+}
+
+void demo_key(struct demo *d, struct scene *s, uint32_t focus, uint32_t keysym) {
+    for (uint32_t i = 0; i < DEMO_WINDOWS; i++) {
+        size_t n = strlen(d->typed[i]);
+        if (d->id[i] != focus) {
+            continue;
+        }
+        if (keysym >= 0x20u && keysym < 0x7fu && n < DEMO_TYPED_MAX) {
+            d->typed[i][n] = (char)keysym, d->typed[i][n + 1u] = '\0';
+        } else if (keysym == KEY_BACKSPACE && n > 0) {
+            d->typed[i][n - 1u] = '\0';
+        } else {
+            return;
+        }
+        show_typed(d, s, i);
+    }
 }

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -44,6 +46,12 @@ func (s fakeSecret) Password() ([]byte, error) {
 // started serves a 16x8 screen on a loopback port until the test ends.
 func started(t *testing.T, secret Secret, limits Limits) (*fakeScreen, string) {
 	t.Helper()
+	return startedWith(t, secret, limits, nil)
+}
+
+// startedWith is started with an input sink (nil: view-only).
+func startedWith(t *testing.T, secret Secret, limits Limits, input InputSink) (*fakeScreen, string) {
+	t.Helper()
 	screen := &fakeScreen{frame: frameOf(16, 8, 0)}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -53,7 +61,7 @@ func started(t *testing.T, secret Secret, limits Limits) (*fakeScreen, string) {
 	done := make(chan struct{})
 	go func() { // ends when the test's cleanup cancels ctx
 		defer close(done)
-		_ = NewServer(screen, secret, "board", limits).Serve(ctx, l)
+		_ = NewInteractiveServer(screen, secret, "board", limits, input).Serve(ctx, l)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	return screen, l.Addr().String()
@@ -228,5 +236,66 @@ func TestCaptureKeepsTheScreen(t *testing.T) {
 	}
 	if _, _, err := Capture(addr, []byte("wrong"), 2*time.Second); !errors.Is(err, ErrAuthFailed) {
 		t.Fatalf("a wrong password captured: %v", err)
+	}
+}
+
+// recordingSink keeps what a viewer did, for several sessions at once.
+type recordingSink struct {
+	mu   sync.Mutex
+	what []string
+}
+
+func (r *recordingSink) Pointer(x, y int, buttons uint8) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.what = append(r.what, fmt.Sprintf("pointer %d,%d %d", x, y, buttons))
+}
+
+func (r *recordingSink) Key(keysym uint32, down bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.what = append(r.what, fmt.Sprintf("key %#x %v", keysym, down))
+}
+
+func (r *recordingSink) seen() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.what...)
+}
+
+// A logged-in viewer's pointer and keys reach the sink, in order.
+func TestAnInteractiveServerPassesInputOn(t *testing.T) {
+	sink := &recordingSink{}
+	_, addr := startedWith(t, fakeSecret{password: "pw"}, testLimits(), sink)
+	c := dial(t, addr)
+	c.initialised("pw")
+	c.send(msgPointerEvent, 1, 0x01, 0x02, 0, 7)
+	c.send(msgKeyEvent, 1, 0, 0, 0, 0, 0, 'a')
+	c.send(msgKeyEvent, 0, 0, 0, 0, 0, 0xff, 0x08)
+	if got := c.request(false, Rect{W: 1, H: 1}, 32); len(got) != 1 { // a round trip: the events are in
+		t.Fatalf("update %+v", got)
+	}
+	want := []string{"pointer 258,7 1", "key 0x61 true", "key 0xff08 false"}
+	if got := sink.seen(); !reflect.DeepEqual(got, want) {
+		t.Errorf("sink saw %q", got)
+	}
+}
+
+// Interact drives an interactive server as a viewer would.
+func TestInteractDrivesTheServer(t *testing.T) {
+	sink := &recordingSink{}
+	_, addr := startedWith(t, fakeSecret{password: "pw"}, testLimits(), sink)
+	err := Interact(addr, []byte("pw"), 2*time.Second, []InputEvent{{X: 3, Y: 4, Buttons: 1}, {Key: true, Keysym: 'x', Down: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100 && len(sink.seen()) < 2; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := sink.seen(); !reflect.DeepEqual(got, []string{"pointer 3,4 1", "key 0x78 true"}) {
+		t.Errorf("saw %q", got)
+	}
+	if err := Interact(addr, []byte("wrong"), 2*time.Second, nil); !errors.Is(err, ErrAuthFailed) {
+		t.Errorf("a wrong password drove it: %v", err)
 	}
 }

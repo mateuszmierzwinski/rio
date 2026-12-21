@@ -200,3 +200,32 @@ func placeRect(f *Frame, r Rect, pix []byte) error {
 	}
 	return nil
 }
+
+// inputMessage is an event as RFB carries it: KeyEvent (4, down, padding,
+// keysym) or PointerEvent (5, buttons, x, y), coordinates clamped to 16 bits.
+func inputMessage(e InputEvent) []byte {
+	if e.Key {
+		b := []byte{msgKeyEvent, 0, 0, 0, 0, 0, 0, 0}
+		if e.Down {
+			b[1] = 1
+		}
+		binary.BigEndian.PutUint32(b[4:], e.Keysym)
+		return b
+	}
+	b := []byte{msgPointerEvent, e.Buttons, 0, 0, 0, 0}
+	binary.BigEndian.PutUint16(b[2:], clamp16(e.X))
+	binary.BigEndian.PutUint16(b[4:], clamp16(e.Y))
+	return b
+}
+
+// clamp16 is a coordinate within what RFB's 16 bits carry: below 0 is 0,
+// past 65535 is 65535 (a wrap would put the pointer elsewhere).
+func clamp16(v int) uint16 {
+	switch {
+	case v < 0:
+		return 0
+	case v > 0xffff:
+		return 0xffff
+	}
+	return uint16(v) // #nosec G115 -- within 0..65535 just above
+}

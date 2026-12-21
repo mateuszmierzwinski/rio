@@ -30,6 +30,9 @@ struct panel_state {
     const struct canvas_font *font; /* the time beside the dial; NULL: the dial alone */
 };
 
+/* Which button of the panel is at screen (x, y): its index, or -1. */
+int32_t desktop_panel_button_at(struct canvas_rect panel_at, const struct panel_state *st, int32_t x, int32_t y);
+
 /* The panel drawn into `panel` (panel_at's size): Mica glass from `blurred`,
  * the launcher, a button a window, the clock. */
 void desktop_panel(struct canvas *panel, const struct canvas *blurred, struct canvas_rect panel_at,

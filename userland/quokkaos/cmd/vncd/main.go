@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/adapters/fbdev"
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/adapters/inputarea"
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/adapters/passfile"
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/rfb"
 )
@@ -22,6 +23,7 @@ var (
 	device   = flag.String("fb", "/dev/fb0", "framebuffer device to serve")
 	passPath = flag.String("passfile", passfileDefault(), "file holding the VNC password, mode 0600")
 	name     = flag.String("name", "minikern", "desktop name the viewer shows")
+	input    = flag.Bool("input", false, "pass viewers' pointer and keys to displayd ("+inputarea.Device+"); view only without it")
 )
 
 // passfileDefault is $VNCD_PASSFILE when set — the board's command line
@@ -60,13 +62,28 @@ func main() {
 		log.Fatalf("vncd: %s: %v", *device, err)
 	}
 	defer func() { _ = fb.Close() }()
-	if err := serve(fb, secret); err != nil {
+	sink, closeSink := inputSink()
+	defer closeSink()
+	if err := serve(fb, secret, sink); err != nil {
 		log.Fatalf("vncd: %v", err)
 	}
 }
 
+// inputSink is displayd's input ring when -input asks for it (nil: view
+// only), and how to let go of it.
+func inputSink() (rfb.InputSink, func()) {
+	if !*input {
+		return nil, func() {}
+	}
+	s, err := inputarea.Open(inputarea.Device)
+	if err != nil {
+		log.Fatalf("vncd: %s: %v", inputarea.Device, err)
+	}
+	return s, func() { _ = s.Close() }
+}
+
 // serve listens and serves until SIGINT or SIGTERM.
-func serve(fb rfb.FrameSource, secret rfb.Secret) error {
+func serve(fb rfb.FrameSource, secret rfb.Secret, sink rfb.InputSink) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	l, err := net.Listen("tcp", *addr)
@@ -74,5 +91,5 @@ func serve(fb rfb.FrameSource, secret rfb.Secret) error {
 		return err
 	}
 	log.Printf("vncd: serving %s on %s", *device, l.Addr())
-	return rfb.NewServer(fb, secret, *name, rfb.DefaultLimits).Serve(ctx, l)
+	return rfb.NewInteractiveServer(fb, secret, *name, rfb.DefaultLimits, sink).Serve(ctx, l)
 }

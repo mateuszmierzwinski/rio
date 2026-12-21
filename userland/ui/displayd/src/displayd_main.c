@@ -13,6 +13,8 @@
 
 #include "cursor.h"
 #include "demo.h"
+#include "input.h"
+#include "wm.h"
 #include "desktop.h"
 #include "scene.h"
 #include "screen.h"
@@ -38,6 +40,9 @@ static struct {
     struct stats stats;
     struct canvas_font font;
     uint8_t *font_bytes; /* the font's file, kept: the font reads it as it draws */
+    struct input input;
+    bool has_input;      /* the input ring is there: the cursor is the pointer's */
+    struct wm wm;
 } d;
 
 #define DEFAULT_FONT "/usr/share/fonts/go/Go-Medium.ttf"
@@ -65,6 +70,37 @@ static bool load_font(const char *path) {
         fclose(f);
     }
     return n != 0 && canvas_font_load(&d.font, d.font_bytes, n) == 0;
+}
+
+static void update_panel(void);
+
+/* ── input: the pointer and keys from the ring ─────────────────────────────── */
+
+static uint32_t panel_button(void *ctx, int32_t x, int32_t y) {
+    int32_t i = desktop_panel_button_at(d.scene.panel_at, &d.panel_state, x, y);
+    (void)ctx;
+    return i >= 0 && (uint32_t)i < DEMO_WINDOWS ? d.demo.id[i] : 0u;
+}
+
+static void on_pointer(void *ctx, int32_t x, int32_t y, uint32_t buttons) {
+    (void)ctx;
+    wm_pointer(&d.wm, &d.scene, x, y, buttons);
+}
+
+static void on_key(void *ctx, uint32_t keysym, bool down) {
+    (void)ctx;
+    if (down) {
+        demo_key(&d.demo, &d.scene, d.wm.focus, keysym);
+    }
+}
+
+static void take_input(void) {
+    static const struct input_handler handler = {on_pointer, on_key, NULL};
+    uint32_t top = d.scene.windows != 0 ? d.scene.window[d.scene.order[d.scene.windows - 1u]].id : 0u;
+    (void)input_drain(&d.input, &handler);
+    if (d.scene.windows != 0 && d.scene.window[d.scene.order[d.scene.windows - 1u]].id != top) {
+        update_panel(); /* a window was raised: the panel's active button follows */
+    }
 }
 
 static void usage(void) {
@@ -117,7 +153,7 @@ static void update_panel(void) {
     struct tm tm;
     localtime_r(&t, &tm);
     d.panel_state.hour = tm.tm_hour, d.panel_state.minute = tm.tm_min;
-    demo_panel_state(&d.demo, &d.panel_state);
+    demo_panel_state(&d.demo, &d.scene, &d.panel_state);
     desktop_panel(&d.panel, &d.blurred, d.scene.panel_at, &d.panel_state);
     scene_damage_from(&d.scene, d.scene.panel_at, (int32_t)SCENE_WINDOWS_MAX); /* above every window */
 }
@@ -147,6 +183,9 @@ static int bring_up(const struct options *o) {
     d.scene.panel = &d.panel;
     update_panel();
     screen_cursor_picture(&d.screen, cursor_arrow());
+    d.wm = (struct wm){.panel_button_at = panel_button};
+    d.has_input = input_attach(&d.input);
+    fprintf(stderr, "displayd: %s\n", d.has_input ? "input from " INPUT_DEVICE : "no input: the demo moves the cursor");
     return 0;
 }
 
@@ -154,13 +193,20 @@ static int bring_up(const struct options *o) {
  * what changed is composed and shown. */
 static void frame(double t, int minute) {
     double from = now(), busy, mark;
-    if (demo_step(&d.demo, &d.scene, t) || minute != d.panel_state.minute) {
+    if (d.has_input) {
+        take_input();
+    }
+    if (demo_step(&d.demo, &d.scene, t, !d.has_input) || minute != d.panel_state.minute) {
         update_panel();
     }
     mark = now();
     d.stats.demo += mark - from;
-    screen_cursor_at(&d.screen, d.screen.fb.width / 2 + (int32_t)(300.0 * cos(t * 0.5)),
-                     d.screen.fb.height / 2 + (int32_t)(180.0 * sin(t * 0.9)));
+    if (d.has_input) {
+        screen_cursor_at(&d.screen, d.wm.x, d.wm.y);
+    } else {
+        screen_cursor_at(&d.screen, d.screen.fb.width / 2 + (int32_t)(300.0 * cos(t * 0.5)),
+                         d.screen.fb.height / 2 + (int32_t)(180.0 * sin(t * 0.9)));
+    }
     d.stats.cursor += now() - mark;
     d.stats.rects += scene_compose(&d.scene, show, &d.screen);
     busy = now() - from;

@@ -192,3 +192,40 @@ func readRect(conn net.Conn, rect Rect, n int, into *Frame) error {
 	}
 	return placeRect(into, rect, pix)
 }
+
+// InputEvent is one thing a scripted viewer does: a key (Key set) or the
+// pointer at (X, Y) with Buttons down.
+type InputEvent struct {
+	Key     bool
+	Keysym  uint32
+	Down    bool
+	X, Y    int
+	Buttons uint8
+}
+
+// Interact logs in to `addr` as a viewer and sends the events, a few
+// milliseconds apart: the instrument that drives the board's desktop from
+// afar (plan E4.4).
+func Interact(addr string, password []byte, within time.Duration, events []InputEvent) error {
+	conn, err := net.DialTimeout("tcp", addr, within)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetDeadline(time.Now().Add(within)); err != nil {
+		return err
+	}
+	if err := clientLogin(conn, password); err != nil {
+		return err
+	}
+	if _, err := clientInit(conn); err != nil {
+		return err
+	}
+	for _, e := range events {
+		if _, err := conn.Write(inputMessage(e)); err != nil {
+			return err
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	return nil
+}

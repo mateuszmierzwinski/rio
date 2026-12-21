@@ -16,13 +16,21 @@ type server struct {
 	locks  *lockout
 	slots  chan struct{} // one token per session being served
 	wg     sync.WaitGroup
+	input  InputSink // nil: view-only
 }
 
 // NewServer serves `source` to clients that know `secret`'s password.
 func NewServer(source FrameSource, secret Secret, name string, limits Limits) Server {
+	return NewInteractiveServer(source, secret, name, limits, nil)
+}
+
+// NewInteractiveServer is NewServer whose logged-in viewers' pointer and keys
+// reach `input` (plan E4.4); a nil input is view-only, as NewServer is. The
+// sink is shared by every session and must take calls from several at once.
+func NewInteractiveServer(source FrameSource, secret Secret, name string, limits Limits, input InputSink) Server {
 	return &server{source: source, secret: secret, name: name, limits: limits,
 		locks: newLockout(limits.FailuresAllowed, limits.LockoutFor, time.Now),
-		slots: make(chan struct{}, limits.MaxSessions)}
+		slots: make(chan struct{}, limits.MaxSessions), input: input}
 }
 
 // Serve accepts until the context ends, then closes the listener and

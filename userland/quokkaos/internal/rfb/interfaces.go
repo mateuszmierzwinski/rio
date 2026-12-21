@@ -23,6 +23,13 @@ type Secret interface {
 	Password() ([]byte, error)
 }
 
+// InputSink takes a viewer's pointer and keys (plan E4.4), after it has
+// logged in. A server without one is view-only, which is the default.
+type InputSink interface {
+	Pointer(x, y int, buttons uint8)
+	Key(keysym uint32, down bool)
+}
+
 // Server serves RFB clients on a listener until its context ends.
 type Server interface {
 	Serve(ctx context.Context, l net.Listener) error

@@ -246,3 +246,21 @@ func BenchmarkPlaceRect(b *testing.B) {
 		_ = placeRect(&f, Rect{W: 1280, H: 720}, pix)
 	}
 }
+
+func TestInputMessages(t *testing.T) {
+	if got := inputMessage(InputEvent{Key: true, Keysym: 0xff08, Down: true}); !reflect.DeepEqual(got, []byte{4, 1, 0, 0, 0, 0, 0xff, 0x08}) {
+		t.Errorf("key %v", got)
+	}
+	if got := inputMessage(InputEvent{X: 258, Y: 7, Buttons: 1}); !reflect.DeepEqual(got, []byte{5, 1, 1, 2, 0, 7}) {
+		t.Errorf("pointer %v", got)
+	}
+	if got := inputMessage(InputEvent{X: -5, Y: 70000}); got[2] != 0 || got[3] != 0 || got[4] != 0xff || got[5] != 0xff {
+		t.Errorf("clamped %v", got)
+	}
+}
+
+func BenchmarkInputMessage(b *testing.B) {
+	for b.Loop() {
+		inputMessage(InputEvent{X: 300, Y: 200, Buttons: 1})
+	}
+}

@@ -107,16 +107,31 @@ static void clock_dial(struct canvas *c, int32_t cx, int32_t cy, int32_t hour, i
     dot(c, (float)cx, (float)cy, 2, 0xff202838u);
 }
 
+/* Button i's box in the panel's own coordinates. */
+static struct canvas_rect button_box(int32_t width, int32_t height, uint32_t buttons, uint32_t i) {
+    return (struct canvas_rect){width / 2 - (int32_t)buttons * 26 + (int32_t)i * 52, height / 2 - 16, 44, 32};
+}
+
+int32_t desktop_panel_button_at(struct canvas_rect at, const struct panel_state *st, int32_t x, int32_t y) {
+    for (uint32_t i = 0; i < st->buttons && i < DESKTOP_PANEL_BUTTONS_MAX; i++) {
+        struct canvas_rect b = button_box(at.w, at.h, st->buttons, i);
+        if (x >= at.x + b.x && x < at.x + b.x + b.w && y >= at.y + b.y && y < at.y + b.y + b.h) {
+            return (int32_t)i;
+        }
+    }
+    return -1;
+}
+
 void desktop_panel(struct canvas *panel, const struct canvas *blurred, struct canvas_rect at,
                    const struct panel_state *st) {
-    int32_t mid = panel->height / 2, x = panel->width / 2 - (int32_t)st->buttons * 26;
+    int32_t mid = panel->height / 2;
     panel_glass(panel, blurred, at);
     canvas_round_rect(panel, (struct canvas_rect){12, mid - 15, 30, 30}, 15, canvas_rgba(255, 255, 255, 200));
     canvas_round_rect(panel, (struct canvas_rect){20, mid - 7, 14, 14}, 4, canvas_rgba(60, 90, 220, 255));
-    for (uint32_t i = 0; i < st->buttons && i < DESKTOP_PANEL_BUTTONS_MAX; i++, x += 52) {
-        canvas_round_rect(panel, (struct canvas_rect){x, mid - 16, 44, 32}, 10,
-                          canvas_rgba(255, 255, 255, i == st->active ? 170 : 70));
-        canvas_round_rect(panel, (struct canvas_rect){x + 14, mid - 7, 16, 14}, 4, st->button[i]);
+    for (uint32_t i = 0; i < st->buttons && i < DESKTOP_PANEL_BUTTONS_MAX; i++) {
+        struct canvas_rect b = button_box(panel->width, panel->height, st->buttons, i);
+        canvas_round_rect(panel, b, 10, canvas_rgba(255, 255, 255, i == st->active ? 170 : 70));
+        canvas_round_rect(panel, (struct canvas_rect){b.x + 14, mid - 7, 16, 14}, 4, st->button[i]);
     }
     clock_dial(panel, panel->width - 34, mid, st->hour, st->minute);
     if (st->font != NULL) {

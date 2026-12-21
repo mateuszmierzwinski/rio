@@ -21,6 +21,9 @@ var (
 	passPath = flag.String("passfile", "", "file holding the password, mode 0600 (required)")
 	wait     = flag.Duration("wait", 90*time.Second, "how long to keep trying to connect")
 	save     = flag.String("save", "", "also write the screen to this new PNG file (a screenshot through the server)")
+	drag     = flag.String("drag", "", "x0,y0,x1,y1: drag with the left button, before -save (an interactive server)")
+	click    = flag.String("click", "", "x,y: a left click, before -drag and -type")
+	typed    = flag.String("type", "", "text to type (ASCII), after -click and -drag")
 )
 
 func init() {
@@ -60,10 +63,27 @@ func probe() error {
 	}
 	fmt.Printf("vncprobe: wrong password refused; %dx%d %q, full update %d bytes\n",
 		res.Width, res.Height, res.Name, res.UpdateBytes)
+	if err := act(pw); err != nil {
+		return err
+	}
 	if *save == "" {
 		return nil
 	}
+	time.Sleep(300 * time.Millisecond) // the desktop draws what was done
 	return screenshot(pw, *save)
+}
+
+// act sends -click, -drag and -type, in that order, when given.
+func act(pw []byte) error {
+	events, err := script(*click, *drag, *typed)
+	if err != nil || len(events) == 0 {
+		return err
+	}
+	if err := rfb.Interact(*addr, pw, 10*time.Second, events); err != nil {
+		return err
+	}
+	fmt.Printf("vncprobe: sent %d input events\n", len(events))
+	return nil
 }
 
 // screenshot captures the screen again and writes it to path.

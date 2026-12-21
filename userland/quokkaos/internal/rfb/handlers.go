@@ -20,15 +20,44 @@ const (
 	updateRequestBytes = 9
 )
 
-// messageHandlers is the dispatch map, one handler per message type.
-// Input is read and dropped: this server is view-only.
+// messageHandlers is the dispatch map, one handler per message type. Key
+// and pointer events reach the session's InputSink, or are dropped when it
+// has none (view-only, the default).
 var messageHandlers = map[byte]messageHandler{
 	msgSetPixelFormat: setPixelFormatHandler{},
 	msgSetEncodings:   setEncodingsHandler{},
 	msgUpdateRequest:  updateRequestHandler{},
-	msgKeyEvent:       skipHandler{bytes: keyEventBytes},
-	msgPointerEvent:   skipHandler{bytes: pointerEventBytes},
+	msgKeyEvent:       keyEventHandler{},
+	msgPointerEvent:   pointerEventHandler{},
 	msgClientCutText:  cutTextHandler{},
+}
+
+// keyEventHandler reads KeyEvent (down-flag, 2 bytes padding, keysym).
+type keyEventHandler struct{}
+
+func (keyEventHandler) handle(_ context.Context, s *session) error {
+	b := make([]byte, keyEventBytes)
+	if _, err := io.ReadFull(s.r, b); err != nil {
+		return err
+	}
+	if s.input != nil {
+		s.input.Key(binary.BigEndian.Uint32(b[3:]), b[0] != 0)
+	}
+	return nil
+}
+
+// pointerEventHandler reads PointerEvent (button-mask, x, y).
+type pointerEventHandler struct{}
+
+func (pointerEventHandler) handle(_ context.Context, s *session) error {
+	b := make([]byte, pointerEventBytes)
+	if _, err := io.ReadFull(s.r, b); err != nil {
+		return err
+	}
+	if s.input != nil {
+		s.input.Pointer(int(binary.BigEndian.Uint16(b[1:])), int(binary.BigEndian.Uint16(b[3:])), b[0])
+	}
+	return nil
 }
 
 type setPixelFormatHandler struct{}
@@ -118,14 +147,6 @@ func (cutTextHandler) handle(_ context.Context, s *session) error {
 		return ErrTooLarge
 	}
 	return skip(s, int64(n))
-}
-
-// skipHandler reads and drops a fixed-size message (key and pointer
-// events: the server is view-only).
-type skipHandler struct{ bytes int64 }
-
-func (h skipHandler) handle(_ context.Context, s *session) error {
-	return skip(s, h.bytes)
 }
 
 func skip(s *session, n int64) error {

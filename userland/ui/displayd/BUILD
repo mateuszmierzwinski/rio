@@ -19,6 +19,7 @@ cc_library(
         "src/desktop.c",
         "src/rects.c",
         "src/scene.c",
+        "src/wm.c",
     ],
     hdrs = [
         "src/chrome.h",
@@ -26,6 +27,7 @@ cc_library(
         "src/desktop.h",
         "src/rects.h",
         "src/scene.h",
+        "src/wm.h",
     ],
     copts = _COPTS,
     strip_include_prefix = "src",
@@ -38,6 +40,9 @@ cc_binary(
         "src/cursor.c",
         "src/cursor.h",
         "src/displayd_main.c",
+        "src/input.c",
+        "src/input.h",
+        "src/input_ring.h",
         "src/screen.h",
         "src/screen_fb.c",
     ],
@@ -63,4 +68,5 @@ cc_library(
 ) for name in [
     "rects_test",
     "scene_test",
+    "wm_test",
 ]]

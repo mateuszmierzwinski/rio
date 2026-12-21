@@ -25,11 +25,13 @@ type session struct {
 	last     Frame
 	sent     bool
 	handlers map[byte]messageHandler
+	input    InputSink // nil: view-only
 }
 
 func newSession(conn net.Conn, srv *server) *session {
 	return &session{conn: conn, r: bufio.NewReader(conn), source: srv.source, secret: srv.secret,
-		locks: srv.locks, limits: srv.limits, name: srv.name, pf: nativeFormat, handlers: messageHandlers}
+		locks: srv.locks, limits: srv.limits, name: srv.name, pf: nativeFormat, handlers: messageHandlers,
+		input: srv.input}
 }
 
 // handshake runs the version exchange, authentication and initialisation
