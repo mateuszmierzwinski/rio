@@ -1,0 +1,24 @@
+displayd on the VisionFive 2 (plan E4.3), 2026-12-21. userland/ui/displayd, built by build_board.sh (musl, -O3
+-mcpu=sifive-u74), on /dev/fb0 at 1280 x 720, with its demo: three glass windows (one gliding on a figure-of-eight,
+one with live meters, one with a player's card), one raised every 4 s, the panel, the cursor on the overlay plane.
+
+The picture: refs/ui/2026-12-21-desktop-through-vncd.png, taken through vncd: vncprobe -save (new) received the full
+1280 x 720 update over RFB from a vncd started for the purpose with a fresh password (stopped after, its password files
+deleted). The windows' glass is Matt's lens: each tinted by what lies behind it.
+
+Frame times, as each measured change went in (one frame: demo, cursor, glass, composing, showing):
+- first:                           30.1 frames a second, 33.2 ms a frame
+- the cursor's overlay request printed a console line each time (about 7 ms at 115200 baud): kernel line kept, not
+  printed (s25m), and the request made only when the cursor moved:
+                                   40.8 a second, 24.4 ms (cursor 7.91 -> 0.08 ms)
+- damage carries its origin: a window's own change no longer remakes its own glass:
+                                   49.8 a second, 20.0 ms (glass 6.24 -> 3.84 ms)
+- nothing drawn where an opaque glass hides it:
+                                   53.8 a second, 18.5 ms (composing 15.15 -> 11.92 ms)
+displayd: a frame's time: demo 0.87 ms, cursor 0.10 ms, glass 3.80 ms, composing 11.93 ms, showing 1.78 ms; 240892 pixels composed
+
+What is left is the moving window: its lens slides, so its glass is made again every frame (3.8 ms), and about 240,000
+pixels a frame are blended on the CPU. The DC8200's planes and the GPU (E4.7) are where it goes from here.
+
+The Go gate: 39/39 with displayd running (gate127), and after each run (gate123, 125, 126); kernel s25m gated after
+its deploy (gate124).

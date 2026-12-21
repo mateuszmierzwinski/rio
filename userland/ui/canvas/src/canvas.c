@@ -1,5 +1,7 @@
 #include "canvas.h"
 
+#include <string.h>
+
 canvas_color canvas_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     return (uint32_t)a << 24 | canvas_div255((uint32_t)r * a) << 16 | canvas_div255((uint32_t)g * a) << 8 |
            canvas_div255((uint32_t)b * a);
@@ -87,10 +89,13 @@ static bool overlap(const struct canvas *dst, int32_t *x, int32_t *y, const stru
     return true;
 }
 
+/* A clear source pixel leaves dst as it is, and is skipped: a window's
+ * shadow and corners are mostly clear (measured on the board, 2026-12-21). */
 static void draw_row(uint32_t *d, const uint32_t *s, int32_t n, uint32_t opacity) {
     for (int32_t i = 0; i < n; i++) {
-        uint32_t p = opacity == 255u ? s[i] : scale_by(s[i], opacity);
-        d[i] = canvas_over(p, d[i]);
+        if (s[i] != 0) {
+            d[i] = canvas_over(opacity == 255u ? s[i] : scale_by(s[i], opacity), d[i]);
+        }
     }
 }
 
@@ -102,5 +107,15 @@ void canvas_draw(struct canvas *dst, int32_t x, int32_t y, const struct canvas *
     for (int32_t row = 0; row < from.h; row++) {
         draw_row(dst->px + (int64_t)(y + row) * dst->stride + x,
                  src->px + (int64_t)(from.y + row) * src->stride + from.x, from.w, opacity);
+    }
+}
+
+void canvas_copy(struct canvas *dst, int32_t x, int32_t y, const struct canvas *src, struct canvas_rect from) {
+    if (!overlap(dst, &x, &y, src, &from)) {
+        return;
+    }
+    for (int32_t row = 0; row < from.h; row++) {
+        memcpy(dst->px + (int64_t)(y + row) * dst->stride + x, src->px + (int64_t)(from.y + row) * src->stride + from.x,
+               (size_t)from.w * sizeof *dst->px);
     }
 }

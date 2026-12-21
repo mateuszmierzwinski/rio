@@ -1,0 +1,174 @@
+#include "scene.h"
+
+#include <stdlib.h>
+
+#include "check.h"
+#include "rects.h"
+
+#define W 320
+#define H 200
+#define PAPER 0xff406080u
+
+static uint32_t back_px[W * H], paper_px[W * H];
+static struct canvas back = {back_px, W, H, W}, paper = {paper_px, W, H, W};
+static struct scene s;
+static uint32_t shown;
+
+static void count(void *ctx, struct canvas_rect r) {
+    (void)ctx, (void)r;
+    shown++;
+}
+
+static void fresh(void) {
+    for (int i = 0; i < W * H; i++) {
+        paper_px[i] = PAPER;
+    }
+    scene_init(&s, back, &paper);
+}
+
+static uint32_t compose(void) {
+    shown = 0;
+    return scene_compose(&s, count, NULL);
+}
+
+/* An opaque window of one colour (its glass hidden under it). */
+static uint32_t opaque(struct canvas_rect at, uint32_t color) {
+    uint32_t id = scene_open(&s, at);
+    struct canvas *c = scene_surface(&s, id);
+    canvas_fill(c, (struct canvas_rect){0, 0, c->width, c->height}, color);
+    return id;
+}
+
+static void test_the_wallpaper_alone(void) {
+    fresh();
+    CHECK(compose() == 1 && shown == 1);
+    CHECK(canvas_get(&back, 0, 0) == PAPER && canvas_get(&back, W - 1, H - 1) == PAPER);
+    CHECK(compose() == 0); /* nothing changed: nothing done */
+}
+
+static void test_a_window_with_its_shadow(void) {
+    fresh();
+    opaque((struct canvas_rect){100, 50, 80, 60}, 0xffff0000u);
+    compose();
+    CHECK(canvas_get(&back, 140, 80) == 0xffff0000u);
+    CHECK(canvas_get(&back, 10, 10) == PAPER);
+    CHECK((canvas_get(&back, 140, 115) & 0xffu) < (PAPER & 0xffu)); /* below: darker */
+}
+
+static void test_moving_restores_what_was_under(void) {
+    uint32_t id;
+    fresh();
+    id = opaque((struct canvas_rect){20, 20, 60, 40}, 0xff00ff00u);
+    compose();
+    scene_move(&s, id, 200, 120);
+    compose();
+    CHECK(canvas_get(&back, 50, 40) == PAPER && canvas_get(&back, 230, 140) == 0xff00ff00u);
+    scene_move(&s, id, 200, 120);
+    CHECK(compose() == 0); /* a move to where it is changes nothing */
+}
+
+static void test_order_and_raising(void) {
+    uint32_t a, b;
+    fresh();
+    a = opaque((struct canvas_rect){50, 50, 100, 80}, 0xffff0000u);
+    b = opaque((struct canvas_rect){100, 80, 100, 80}, 0xff0000ffu);
+    compose();
+    CHECK(canvas_get(&back, 120, 100) == 0xff0000ffu);
+    scene_raise(&s, a);
+    compose();
+    CHECK(canvas_get(&back, 120, 100) == 0xffff0000u);
+    scene_close(&s, a);
+    compose();
+    CHECK(canvas_get(&back, 120, 100) == 0xff0000ffu && canvas_get(&back, 60, 60) == PAPER);
+    CHECK(scene_surface(&s, a) == NULL && scene_surface(&s, b) != NULL);
+    scene_raise(&s, a), scene_close(&s, a), scene_move(&s, a, 0, 0); /* closed: no effect */
+}
+
+/* A clear window shows frosted glass of what is below it: of the wallpaper,
+ * and over a red window, of red. */
+static void test_glass_lenses_what_is_below(void) {
+    uint32_t below, glassy;
+    fresh();
+    glassy = scene_open(&s, (struct canvas_rect){180, 40, 100, 60});
+    compose();
+    uint32_t over_paper = canvas_get(&back, 230, 70);
+    CHECK(over_paper != PAPER && (over_paper >> 24) == 0xffu);
+    below = opaque((struct canvas_rect){150, 20, 160, 120}, 0xffc00000u);
+    scene_raise(&s, glassy);
+    compose();
+    uint32_t over_red = canvas_get(&back, 230, 70);
+    CHECK((over_red >> 16 & 0xffu) > (over_red & 0xffu) + 40u); /* red shows through */
+    scene_close(&s, below);
+    compose();
+    CHECK(canvas_get(&back, 230, 70) == over_paper); /* and back again */
+}
+
+static void test_damage_is_merged_and_bounded(void) {
+    fresh();
+    compose();
+    scene_damage(&s, (struct canvas_rect){0, 0, 10, 10});
+    scene_damage(&s, (struct canvas_rect){5, 5, 10, 10});
+    CHECK(s.damaged == 1 && s.damage[0].w == 15);
+    for (int i = 0; i < 40; i++) {
+        scene_damage(&s, (struct canvas_rect){20 + i * 7, 100, 3, 3});
+    }
+    CHECK(s.damaged <= SCENE_DAMAGE_MAX);
+    scene_damage(&s, (struct canvas_rect){W + 5, 0, 10, 10}); /* off the screen: nothing */
+    CHECK(s.damaged <= SCENE_DAMAGE_MAX);
+    compose();
+    CHECK(s.damaged == 0);
+}
+
+static void test_bad_windows_are_refused(void) {
+    fresh();
+    CHECK(scene_open(&s, (struct canvas_rect){0, 0, 0, 10}) == 0);
+    CHECK(scene_open(&s, (struct canvas_rect){0, 0, 100000, 10}) == 0);
+    for (uint32_t i = 0; i < SCENE_WINDOWS_MAX; i++) {
+        CHECK(scene_open(&s, (struct canvas_rect){0, 0, 4, 4}) != 0);
+    }
+    CHECK(scene_open(&s, (struct canvas_rect){0, 0, 4, 4}) == 0);
+    CHECK(scene_surface(&s, 0) == NULL && scene_surface(&s, 999) == NULL);
+}
+
+/* A change inside a window damages that part of the screen only. */
+static void test_a_change_inside_a_window(void) {
+    uint32_t id;
+    fresh();
+    id = opaque((struct canvas_rect){100, 50, 80, 60}, 0xffff0000u);
+    compose();
+    scene_window_changed(&s, id, (struct canvas_rect){10, 10, 5, 5});
+    CHECK(s.damaged == 1 && s.damage[0].x == 110 && s.damage[0].w == 5);
+    scene_window_changed(&s, id, (struct canvas_rect){70, 50, 100, 100}); /* clipped to the window */
+    CHECK(rect_intersect(s.damage[s.damaged - 1], (struct canvas_rect){100, 50, 80, 60}).w > 0);
+}
+
+/* A window's own change leaves its glass and those below alone; a window
+ * above sees it. */
+static void test_glass_follows_only_what_is_below(void) {
+    uint32_t low, high;
+    fresh();
+    low = scene_open(&s, (struct canvas_rect){40, 40, 120, 80});
+    high = scene_open(&s, (struct canvas_rect){60, 60, 120, 80});
+    compose();
+    scene_window_changed(&s, high, (struct canvas_rect){0, 0, 120, 80});
+    CHECK(s.damaged == 1 && s.origin[0] == 1);
+    scene_window_changed(&s, low, (struct canvas_rect){50, 30, 20, 20});
+    CHECK(s.origin[0] == 0); /* merged: from the lower */
+    compose();
+    scene_damage_from(&s, (struct canvas_rect){0, 0, 10, 10}, (int32_t)SCENE_WINDOWS_MAX);
+    CHECK(s.origin[0] == (int32_t)SCENE_WINDOWS_MAX);
+    compose();
+}
+
+int main(void) {
+    RUN(test_the_wallpaper_alone);
+    RUN(test_a_window_with_its_shadow);
+    RUN(test_moving_restores_what_was_under);
+    RUN(test_order_and_raising);
+    RUN(test_glass_lenses_what_is_below);
+    RUN(test_damage_is_merged_and_bounded);
+    RUN(test_bad_windows_are_refused);
+    RUN(test_a_change_inside_a_window);
+    RUN(test_glass_follows_only_what_is_below);
+    return check_failures != 0;
+}

@@ -1,0 +1,18 @@
+/* chrome — a window's frame, drawn by the server into its surface (plan E4.3:
+ * server-side decorations, so every window looks alike and a hung program can
+ * still be moved). The title bar is left clear for the glass to show through,
+ * with a sheen; the content area is a light veil over the glass. */
+#ifndef DISPLAYD_CHROME_H
+#define DISPLAYD_CHROME_H
+
+#include "canvas.h"
+
+#define CHROME_TITLE_HEIGHT 36
+
+/* The frame into a surface of its window's size. */
+void chrome_draw(struct canvas *surface, canvas_color accent, int32_t radius);
+
+/* The content area of a surface: below the title bar, inside a margin. */
+struct canvas_rect chrome_content(const struct canvas *surface);
+
+#endif

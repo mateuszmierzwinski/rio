@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/adapters/passfile"
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/adapters/pngshot"
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/rfb"
 )
 
@@ -19,6 +20,7 @@ var (
 	addr     = flag.String("addr", "", "the server, host:port (required)")
 	passPath = flag.String("passfile", "", "file holding the password, mode 0600 (required)")
 	wait     = flag.Duration("wait", 90*time.Second, "how long to keep trying to connect")
+	save     = flag.String("save", "", "also write the screen to this new PNG file (a screenshot through the server)")
 )
 
 func init() {
@@ -58,6 +60,22 @@ func probe() error {
 	}
 	fmt.Printf("vncprobe: wrong password refused; %dx%d %q, full update %d bytes\n",
 		res.Width, res.Height, res.Name, res.UpdateBytes)
+	if *save == "" {
+		return nil
+	}
+	return screenshot(pw, *save)
+}
+
+// screenshot captures the screen again and writes it to path.
+func screenshot(pw []byte, path string) error {
+	_, f, err := rfb.Capture(*addr, pw, 10*time.Second)
+	if err != nil {
+		return err
+	}
+	if err := pngshot.Write(path, f.Width, f.Height, f.Stride, f.Pix); err != nil {
+		return err
+	}
+	fmt.Printf("vncprobe: the screen is in %s\n", path)
 	return nil
 }
 

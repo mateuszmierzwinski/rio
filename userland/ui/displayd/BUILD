@@ -1,0 +1,66 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+
+# displayd — RIO's display server (plan E4.3, docs/gpu/desktop-plan.md). Its
+# core (the scene) is tested on the host; the screen is /dev/fb0 on the board.
+
+_COPTS = [
+    "-std=gnu11",
+    "-O2",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+]
+
+cc_library(
+    name = "core",
+    srcs = [
+        "src/chrome.c",
+        "src/demo.c",
+        "src/desktop.c",
+        "src/rects.c",
+        "src/scene.c",
+    ],
+    hdrs = [
+        "src/chrome.h",
+        "src/demo.h",
+        "src/desktop.h",
+        "src/rects.h",
+        "src/scene.h",
+    ],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+    deps = ["//userland/ui/canvas"],
+)
+
+cc_binary(
+    name = "displayd",
+    srcs = [
+        "src/cursor.c",
+        "src/cursor.h",
+        "src/displayd_main.c",
+        "src/screen.h",
+        "src/screen_fb.c",
+    ],
+    copts = _COPTS,
+    deps = [":core"],
+)
+
+cc_library(
+    name = "check",
+    hdrs = ["test/check.h"],
+    strip_include_prefix = "test",
+)
+
+[cc_test(
+    name = name,
+    size = "small",
+    srcs = ["test/%s.c" % name],
+    copts = _COPTS,
+    deps = [
+        ":check",
+        ":core",
+    ],
+) for name in [
+    "rects_test",
+    "scene_test",
+]]

@@ -1,0 +1,349 @@
+#include "scene.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "rects.h"
+
+#define SHADOW_BLUR 16
+#define SHADOW_PAD (SHADOW_BLUR + 8)
+#define SHADOW_COLOR 0x50000000u /* black, a third opaque, premultiplied */
+
+void scene_init(struct scene *s, struct canvas back, const struct canvas *wallpaper) {
+    memset(s, 0, sizeof *s);
+    s->back = back;
+    s->wallpaper = wallpaper;
+    s->glass = (struct canvas_glass){.patch = 64, .blur = 20, .whiten = 60, .grey = 40};
+    s->radius = 12;
+    s->next_id = 1;
+    scene_damage(s, (struct canvas_rect){0, 0, back.width, back.height});
+}
+
+/* ── damage ───────────────────────────────────────────────────────────────── */
+
+void scene_damage_from(struct scene *s, struct canvas_rect r, int32_t origin) {
+    r = rect_intersect(r, (struct canvas_rect){0, 0, s->back.width, s->back.height});
+    if (rect_empty(r)) {
+        return;
+    }
+    for (uint32_t i = 0; i < s->damaged; i++) {
+        if (rect_overlaps(s->damage[i], r)) { /* merged: fewer, larger passes, from the lower layer */
+            struct canvas_rect merged = rect_union(s->damage[i], r);
+            int32_t lowest = s->origin[i] < origin ? s->origin[i] : origin;
+            s->damaged--;
+            s->damage[i] = s->damage[s->damaged], s->origin[i] = s->origin[s->damaged];
+            scene_damage_from(s, merged, lowest);
+            return;
+        }
+    }
+    if (s->damaged == SCENE_DAMAGE_MAX) {
+        uint32_t last = s->damaged - 1u;
+        s->damage[last] = rect_union(s->damage[last], r);
+        s->origin[last] = s->origin[last] < origin ? s->origin[last] : origin;
+        return;
+    }
+    s->damage[s->damaged] = r, s->origin[s->damaged] = origin;
+    s->damaged++;
+}
+
+void scene_damage(struct scene *s, struct canvas_rect r) {
+    scene_damage_from(s, r, -1);
+}
+
+/* What a window covers on the screen, its shadow included. */
+static struct canvas_rect footprint(const struct window *w) {
+    return rect_grow(w->at, w->shadow_pad);
+}
+
+/* ── windows ──────────────────────────────────────────────────────────────── */
+
+static struct window *find(struct scene *s, uint32_t id) {
+    for (uint32_t i = 0; i < SCENE_WINDOWS_MAX; i++) {
+        if (id != 0 && s->window[i].id == id) {
+            return &s->window[i];
+        }
+    }
+    return NULL;
+}
+
+static int32_t slot_of(const struct scene *s, const struct window *w) {
+    return (int32_t)(w - s->window);
+}
+
+static bool make_canvas(struct canvas *c, int32_t w, int32_t h) {
+    c->px = calloc((size_t)w * (size_t)h, sizeof *c->px);
+    c->width = w, c->height = h, c->stride = w;
+    return c->px != NULL;
+}
+
+static void free_window(struct window *w) {
+    free(w->surface.px);
+    free(w->glass.px);
+    free(w->shadow.px);
+    memset(w, 0, sizeof *w);
+}
+
+/* Its shadow, made now (once per size): the window's shape, blurred, kept. */
+static bool make_shadow(struct scene *s, struct window *w) {
+    w->shadow_pad = SHADOW_PAD;
+    if (!make_canvas(&w->shadow, w->at.w + 2 * SHADOW_PAD, w->at.h + 2 * SHADOW_PAD)) {
+        return false;
+    }
+    return canvas_shadow(&w->shadow, (struct canvas_rect){SHADOW_PAD, SHADOW_PAD + 6, w->at.w, w->at.h}, s->radius,
+                         SHADOW_BLUR, SHADOW_COLOR) == 0;
+}
+
+static struct window *free_slot(struct scene *s) {
+    for (uint32_t i = 0; i < SCENE_WINDOWS_MAX; i++) {
+        if (s->window[i].id == 0) {
+            return &s->window[i];
+        }
+    }
+    return NULL;
+}
+
+uint32_t scene_open(struct scene *s, struct canvas_rect at) {
+    struct window *w = rect_empty(at) || at.w > 8192 || at.h > 8192 ? NULL : free_slot(s);
+    if (w == NULL) {
+        return 0;
+    }
+    w->at = at;
+    if (!make_canvas(&w->surface, at.w, at.h) || !make_canvas(&w->glass, at.w, at.h) || !make_shadow(s, w)) {
+        free_window(w);
+        return 0;
+    }
+    w->id = s->next_id++;
+    w->glass_stale = true;
+    s->order[s->windows++] = (uint32_t)slot_of(s, w);
+    scene_damage_from(s, footprint(w), (int32_t)s->windows - 1);
+    return w->id;
+}
+
+struct canvas *scene_surface(struct scene *s, uint32_t id) {
+    struct window *w = find(s, id);
+    return w != NULL ? &w->surface : NULL;
+}
+
+/* Where window slot `slot` is in the order, or the count when it is not. */
+static uint32_t position_of(const struct scene *s, uint32_t slot);
+
+void scene_window_changed(struct scene *s, uint32_t id, struct canvas_rect inside) {
+    struct window *w = find(s, id);
+    if (w != NULL) {
+        inside = rect_intersect(inside, (struct canvas_rect){0, 0, w->at.w, w->at.h});
+        scene_damage_from(s, (struct canvas_rect){w->at.x + inside.x, w->at.y + inside.y, inside.w, inside.h},
+                          (int32_t)position_of(s, (uint32_t)slot_of(s, w)));
+    }
+}
+
+static uint32_t position_of(const struct scene *s, uint32_t slot) {
+    uint32_t i = 0;
+    while (i < s->windows && s->order[i] != slot) {
+        i++;
+    }
+    return i;
+}
+
+void scene_move(struct scene *s, uint32_t id, int32_t x, int32_t y) {
+    struct window *w = find(s, id);
+    int32_t layer;
+    if (w == NULL || (w->at.x == x && w->at.y == y)) {
+        return;
+    }
+    layer = (int32_t)position_of(s, (uint32_t)slot_of(s, w));
+    scene_damage_from(s, footprint(w), layer);
+    w->at.x = x, w->at.y = y;
+    w->glass_stale = true; /* the lens slides: what is under it is new */
+    scene_damage_from(s, footprint(w), layer);
+}
+
+void scene_raise(struct scene *s, uint32_t id) {
+    struct window *w = find(s, id);
+    uint32_t at;
+    if (w == NULL) {
+        return;
+    }
+    at = position_of(s, (uint32_t)slot_of(s, w));
+    if (at + 1u >= s->windows) {
+        return; /* not there, or on top already */
+    }
+    memmove(&s->order[at], &s->order[at + 1u], (s->windows - at - 1u) * sizeof s->order[0]);
+    s->order[s->windows - 1u] = (uint32_t)slot_of(s, w);
+    w->glass_stale = true; /* more is below it now */
+    scene_damage_from(s, footprint(w), (int32_t)at);
+}
+
+void scene_close(struct scene *s, uint32_t id) {
+    struct window *w = find(s, id);
+    uint32_t at;
+    if (w == NULL) {
+        return;
+    }
+    at = position_of(s, (uint32_t)slot_of(s, w));
+    if (at >= s->windows) {
+        return;
+    }
+    /* From one layer lower: the windows above move down a place, and the
+     * one that takes this place must still count it as below. */
+    scene_damage_from(s, footprint(w), (int32_t)at - 1);
+    memmove(&s->order[at], &s->order[at + 1u], (s->windows - at - 1u) * sizeof s->order[0]);
+    s->windows--;
+    free_window(w);
+}
+
+/* ── composition ──────────────────────────────────────────────────────────── */
+
+/* Where a composition lands: a canvas whose (0, 0) is the screen's (ox, oy). */
+struct target {
+    struct canvas *c;
+    int32_t ox, oy;
+};
+
+/* src, placed at (x, y) on the screen, drawn over the target where it lies
+ * inside `clip`. */
+static void draw_clipped(const struct target *t, struct canvas_rect clip, const struct canvas *src, int32_t x,
+                         int32_t y) {
+    struct canvas_rect part = rect_intersect(clip, (struct canvas_rect){x, y, src->width, src->height});
+    if (!rect_empty(part)) {
+        canvas_draw(t->c, part.x - t->ox, part.y - t->oy, src,
+                    (struct canvas_rect){part.x - x, part.y - y, part.w, part.h}, 255);
+    }
+}
+
+static void draw_window(const struct target *t, struct canvas_rect clip, const struct window *w) {
+    draw_clipped(t, clip, &w->shadow, w->at.x - w->shadow_pad, w->at.y - w->shadow_pad);
+    draw_clipped(t, clip, &w->glass, w->at.x, w->at.y);
+    draw_clipped(t, clip, &w->surface, w->at.x, w->at.y);
+}
+
+/* Where window w hides everything below it: its glass between the corner
+ * rows, when the glass is opaque there; empty otherwise. */
+static struct canvas_rect opaque_band(const struct scene *s, const struct window *w) {
+    if (!w->glass_opaque || w->glass_stale) {
+        return (struct canvas_rect){0, 0, 0, 0};
+    }
+    return (struct canvas_rect){w->at.x, w->at.y + s->radius, w->at.w, w->at.h - 2 * s->radius};
+}
+
+/* The topmost window below order index `upto` that hides part of `clip`, or
+ * -1 when none does. */
+static int32_t topmost_hiding(const struct scene *s, struct canvas_rect clip, uint32_t upto) {
+    for (uint32_t i = upto; i-- > 0;) {
+        if (rect_overlaps(opaque_band(s, &s->window[s->order[i]]), clip)) {
+            return (int32_t)i;
+        }
+    }
+    return -1;
+}
+
+static void draw_windows(const struct scene *s, const struct target *t, struct canvas_rect clip, uint32_t from,
+                         uint32_t upto) {
+    for (uint32_t i = from; i < upto; i++) {
+        const struct window *w = &s->window[s->order[i]];
+        if (rect_overlaps(footprint(w), clip)) {
+            draw_window(t, clip, w);
+        }
+    }
+}
+
+/* The wallpaper and the windows below order index `upto`, inside `clip`.
+ *
+ * **Nothing is drawn where it would be hidden** (measured: a moving window
+ * composed a third of its pixels three times over). The topmost window that
+ * hides part of clip has everything below it drawn only around what it hides;
+ * it and those above it are then drawn over all of clip. */
+static void compose_region(const struct scene *s, const struct target *t, struct canvas_rect clip, uint32_t upto) {
+    int32_t j = topmost_hiding(s, clip, upto);
+    struct canvas_rect paper, around[4];
+    if (j >= 0) {
+        uint32_t n = rect_subtract(clip, opaque_band(s, &s->window[s->order[j]]), around);
+        for (uint32_t i = 0; i < n; i++) {
+            compose_region(s, t, around[i], (uint32_t)j);
+        }
+        draw_windows(s, t, clip, (uint32_t)j, upto);
+        return;
+    }
+    paper = rect_intersect(clip, (struct canvas_rect){0, 0, s->wallpaper->width, s->wallpaper->height});
+    canvas_copy(t->c, paper.x - t->ox, paper.y - t->oy, s->wallpaper, paper); /* opaque: copied, not blended */
+    draw_windows(s, t, clip, 0, upto);
+}
+
+/* Whether r lies wholly on the screen: a patch cut there is all opaque. */
+static bool wholly_on_screen(const struct scene *s, struct canvas_rect r) {
+    struct canvas_rect on = rect_intersect(r, (struct canvas_rect){0, 0, s->wallpaper->width, s->wallpaper->height});
+    return !rect_empty(r) && on.w == r.w && on.h == r.h;
+}
+
+/* Window at order index k made glass again: its patch composed from what is
+ * below it only (at patch size: 64 x 64 at most here), made glass, scaled to
+ * the window and its corners rounded. Its whole rectangle is then damaged:
+ * the lens magnifies, so a change under the patch moves every pixel. */
+static void refresh_glass(struct scene *s, uint32_t k) {
+    static uint32_t patch_px[CANVAS_GLASS_PATCH_MAX * CANVAS_GLASS_PATCH_MAX];
+    struct window *w = &s->window[s->order[k]];
+    struct canvas_rect cut = canvas_glass_cut(w->at, &s->glass);
+    struct canvas patch = {patch_px, cut.w, cut.h, cut.w};
+    const struct target t = {&patch, cut.x, cut.y};
+    canvas_fill(&patch, (struct canvas_rect){0, 0, cut.w, cut.h}, 0);
+    compose_region(s, &t, cut, k);
+    (void)canvas_glass_finish(&patch, w->at, &s->glass);
+    canvas_scale(&w->glass, (struct canvas_rect){0, 0, w->at.w, w->at.h}, &patch,
+                 (struct canvas_rect){0, 0, cut.w, cut.h});
+    canvas_round_corners(&w->glass, s->radius);
+    w->glass_stale = false;
+    w->glass_opaque = wholly_on_screen(s, cut);
+    scene_damage_from(s, w->at, (int32_t)k);
+}
+
+/* Whether damage from below layer k lies over r. */
+static bool damage_below_touches(const struct scene *s, struct canvas_rect r, int32_t k) {
+    for (uint32_t i = 0; i < s->damaged; i++) {
+        if (s->origin[i] < k && rect_overlaps(s->damage[i], r)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Bottom up: a window whose patch lies under damage is made glass again,
+ * which damages it, which the windows above then see. */
+static void refresh_glasses(struct scene *s) {
+    for (uint32_t k = 0; k < s->windows; k++) {
+        struct window *w = &s->window[s->order[k]];
+        if (w->glass_stale || damage_below_touches(s, canvas_glass_cut(w->at, &s->glass), (int32_t)k)) {
+            refresh_glass(s, k);
+        }
+    }
+}
+
+static double clock_of(const struct scene *s) {
+    return s->clock != NULL ? s->clock() : 0.0;
+}
+
+/* One damaged rectangle composed, then shown; the time of each counted. */
+static void compose_one(struct scene *s, struct canvas_rect r, void (*show)(void *ctx, struct canvas_rect r),
+                        void *ctx) {
+    const struct target t = {&s->back, 0, 0};
+    double from = clock_of(s), mid;
+    compose_region(s, &t, r, s->windows);
+    if (s->panel != NULL) {
+        draw_clipped(&t, r, s->panel, s->panel_at.x, s->panel_at.y);
+    }
+    mid = clock_of(s);
+    show(ctx, r);
+    s->spent_compose += mid - from, s->spent_show += clock_of(s) - mid;
+    s->pixels += (uint64_t)r.w * (uint64_t)r.h;
+}
+
+uint32_t scene_compose(struct scene *s, void (*show)(void *ctx, struct canvas_rect r), void *ctx) {
+    double from = clock_of(s);
+    uint32_t n;
+    refresh_glasses(s);
+    s->spent_glass += clock_of(s) - from;
+    n = s->damaged;
+    for (uint32_t i = 0; i < n; i++) {
+        compose_one(s, s->damage[i], show, ctx);
+    }
+    s->damaged = 0;
+    return n;
+}

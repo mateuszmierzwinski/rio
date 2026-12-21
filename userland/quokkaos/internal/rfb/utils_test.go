@@ -2,6 +2,7 @@ package rfb
 
 import (
 	"encoding/binary"
+	"errors"
 	"math/bits"
 	"reflect"
 	"testing"
@@ -207,5 +208,41 @@ func BenchmarkPutPixel(b *testing.B) {
 	px := make([]byte, 4)
 	for b.Loop() {
 		putPixel(px, 0x123456, nativeFormat)
+	}
+}
+
+func TestPlaceRectPutsPixelsWhereTheyBelong(t *testing.T) {
+	f := frameOf(4, 3, 0)
+	pix := []byte{1, 2, 3, 4, 5, 6, 7, 8}
+	if err := placeRect(&f, Rect{X: 2, Y: 1, W: 2, H: 1}, pix); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Pix[(1*4+2)*4 : (1*4+4)*4]; !reflect.DeepEqual(got, pix) {
+		t.Errorf("placed %v", got)
+	}
+	if f.Pix[0] != 0 || f.Pix[len(f.Pix)-1] != 0 {
+		t.Error("wrote outside the rectangle")
+	}
+}
+
+// A server's rectangle past the screen, or short of bytes, is refused.
+func TestPlaceRectRefusesWhatReachesOutside(t *testing.T) {
+	f := frameOf(4, 3, 0)
+	for _, r := range []Rect{{X: 3, Y: 0, W: 2, H: 1}, {X: 0, Y: 2, W: 1, H: 2}, {X: -1, W: 1, H: 1}, {W: -1, H: 1},
+		{X: 65535, Y: 65535, W: 1, H: 1}} {
+		if err := placeRect(&f, r, make([]byte, 64)); !errors.Is(err, ErrTooLarge) {
+			t.Errorf("%+v placed: %v", r, err)
+		}
+	}
+	if err := placeRect(&f, Rect{W: 2, H: 2}, make([]byte, 15)); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("short bytes placed: %v", err)
+	}
+}
+
+func BenchmarkPlaceRect(b *testing.B) {
+	f := frameOf(1280, 720, 0)
+	pix := make([]byte, 1280*720*4)
+	for b.Loop() {
+		_ = placeRect(&f, Rect{W: 1280, H: 720}, pix)
 	}
 }

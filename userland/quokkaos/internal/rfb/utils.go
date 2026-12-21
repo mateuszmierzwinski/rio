@@ -182,3 +182,21 @@ func putPixel(dst []byte, v uint32, pf PixelFormat) {
 		binary.LittleEndian.PutUint32(dst, v)
 	}
 }
+
+// maxCaptureSide is the largest screen side Capture takes: past any display
+// this board drives, and a bound on what a server can make it allocate.
+const maxCaptureSide = 8192
+
+// placeRect copies a rectangle's pixels (four bytes each, w x h) into the
+// frame at its place. A rectangle reaching outside the frame, or with too
+// few bytes, is refused: a hostile server must not write past the screen.
+func placeRect(f *Frame, r Rect, pix []byte) error {
+	if r.X < 0 || r.Y < 0 || r.W < 0 || r.H < 0 || r.X+r.W > f.Width || r.Y+r.H > f.Height || len(pix) < r.W*r.H*4 {
+		return ErrTooLarge
+	}
+	for row := 0; row < r.H; row++ {
+		at := (r.Y+row)*f.Stride + r.X*4
+		copy(f.Pix[at:at+r.W*4], pix[row*r.W*4:(row+1)*r.W*4])
+	}
+	return nil
+}

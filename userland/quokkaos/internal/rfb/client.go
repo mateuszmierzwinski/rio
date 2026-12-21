@@ -32,23 +32,59 @@ func clientResponse(challenge, password []byte) []byte {
 // and one full update: the instrument for a server on the board. It
 // returns ErrAuthFailed when the server refuses the password.
 func Probe(addr string, password []byte, within time.Duration) (ProbeResult, error) {
+	res, _, err := fetch(addr, password, within, false)
+	return res, err
+}
+
+// Capture is Probe that keeps the update: the screen as the server sent it,
+// for a screenshot taken from afar (plan E4.3).
+func Capture(addr string, password []byte, within time.Duration) (ProbeResult, Frame, error) {
+	return fetch(addr, password, within, true)
+}
+
+// fetch logs in, reads ServerInit and one full update, into a Frame when
+// `keep` asks for one.
+func fetch(addr string, password []byte, within time.Duration, keep bool) (ProbeResult, Frame, error) {
 	conn, err := net.DialTimeout("tcp", addr, within)
 	if err != nil {
-		return ProbeResult{}, err
+		return ProbeResult{}, Frame{}, err
 	}
 	defer func() { _ = conn.Close() }()
 	if err := conn.SetDeadline(time.Now().Add(within)); err != nil {
-		return ProbeResult{}, err
+		return ProbeResult{}, Frame{}, err
 	}
 	if err := clientLogin(conn, password); err != nil {
-		return ProbeResult{}, err
+		return ProbeResult{}, Frame{}, err
 	}
 	res, err := clientInit(conn)
 	if err != nil {
-		return res, err
+		return res, Frame{}, err
 	}
-	res.UpdateBytes, err = clientFullUpdate(conn, res.Width, res.Height)
-	return res, err
+	f, err := screenFor(res, keep)
+	if err != nil {
+		return res, Frame{}, err
+	}
+	res.UpdateBytes, err = clientFullUpdate(conn, res.Width, res.Height, f)
+	return res, frameOrNone(f), err
+}
+
+// screenFor is the Frame an update is read into, or nil when not kept; a
+// screen larger than any this client takes is refused before allocating.
+func screenFor(res ProbeResult, keep bool) (*Frame, error) {
+	if !keep {
+		return nil, nil
+	}
+	if res.Width <= 0 || res.Height <= 0 || res.Width > maxCaptureSide || res.Height > maxCaptureSide {
+		return nil, ErrTooLarge
+	}
+	return &Frame{Width: res.Width, Height: res.Height, Stride: res.Width * 4, Pix: make([]byte, res.Width*res.Height*4)}, nil
+}
+
+func frameOrNone(f *Frame) Frame {
+	if f == nil {
+		return Frame{}
+	}
+	return *f
 }
 
 // clientLogin exchanges versions and authenticates.
@@ -109,8 +145,9 @@ func clientInit(conn net.Conn) (ProbeResult, error) {
 }
 
 // clientFullUpdate requests the whole screen and reads the update,
-// counting its pixel bytes (native format: four a pixel).
-func clientFullUpdate(conn net.Conn, w, h int) (int, error) {
+// counting its pixel bytes (native format: four a pixel), and placing them in
+// `into` when it is given.
+func clientFullUpdate(conn net.Conn, w, h int, into *Frame) (int, error) {
 	req := []byte{msgUpdateRequest, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 	binary.BigEndian.PutUint16(req[6:], wire16(w))
 	binary.BigEndian.PutUint16(req[8:], wire16(h))
@@ -127,11 +164,31 @@ func clientFullUpdate(conn net.Conn, w, h int) (int, error) {
 		if _, err := io.ReadFull(conn, r); err != nil {
 			return total, err
 		}
-		n := int(binary.BigEndian.Uint16(r[4:])) * int(binary.BigEndian.Uint16(r[6:])) * 4
-		if _, err := io.CopyN(io.Discard, conn, int64(n)); err != nil {
+		rect := rectOfHeader(r)
+		n := rect.W * rect.H * 4
+		if err := readRect(conn, rect, n, into); err != nil {
 			return total, err
 		}
 		total += n
 	}
 	return total, nil
+}
+
+// rectOfHeader is the rectangle of an update rectangle's 12-byte header.
+func rectOfHeader(r []byte) Rect {
+	return Rect{X: int(binary.BigEndian.Uint16(r)), Y: int(binary.BigEndian.Uint16(r[2:])),
+		W: int(binary.BigEndian.Uint16(r[4:])), H: int(binary.BigEndian.Uint16(r[6:]))}
+}
+
+// readRect reads a rectangle's n pixel bytes, into the frame when one is kept.
+func readRect(conn net.Conn, rect Rect, n int, into *Frame) error {
+	if into == nil {
+		_, err := io.CopyN(io.Discard, conn, int64(n))
+		return err
+	}
+	pix := make([]byte, n)
+	if _, err := io.ReadFull(conn, pix); err != nil {
+		return err
+	}
+	return placeRect(into, rect, pix)
 }

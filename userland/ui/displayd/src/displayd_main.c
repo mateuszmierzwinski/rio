@@ -1,0 +1,183 @@
+/* displayd — RIO's display server (plan E4.3). For now: the desktop on
+ * /dev/fb0 with its own demo windows, the cursor on the overlay plane moved
+ * by a script, and frame times measured.
+ *
+ *   displayd [-f /dev/fb0] [-s seconds] [-r rate] */
+#include <errno.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "cursor.h"
+#include "demo.h"
+#include "desktop.h"
+#include "scene.h"
+#include "screen.h"
+
+struct options {
+    const char *fb;
+    double seconds;
+    int rate;
+};
+
+struct stats {
+    uint64_t frames, rects, slow;
+    double busy_total, busy_max, demo, cursor;
+};
+
+/* Everything the server runs with, off the stack. */
+static struct {
+    struct screen screen;
+    struct canvas back, wallpaper, blurred, panel;
+    struct scene scene;
+    struct demo demo;
+    struct panel_state panel_state;
+    struct stats stats;
+} d;
+
+static void usage(void) {
+    fprintf(stderr, "usage: displayd [-f framebuffer] [-s seconds] [-r frames a second]\n"
+                    "  RIO's display server: the desktop and its demo windows on the framebuffer.\n"
+                    "  defaults: -f /dev/fb0 -s 0 (for ever) -r 60\n");
+}
+
+/* A number with nothing after it, or -1 (every option here is at least 0). */
+static double number(const char *text) {
+    char *end = NULL;
+    double v = strtod(text, &end);
+    return end != text && *end == '\0' && v >= 0.0 && v < 1e9 ? v : -1.0;
+}
+
+static int parse(int argc, char **argv, struct options *o) {
+    int c;
+    *o = (struct options){"/dev/fb0", 0.0, 60};
+    while ((c = getopt(argc, argv, "f:s:r:h")) != -1) {
+        switch (c) {
+        case 'f': o->fb = optarg; break;
+        case 's': o->seconds = number(optarg); break;
+        case 'r': o->rate = (int)number(optarg); break;
+        default: return -1;
+        }
+    }
+    return optind == argc && o->seconds >= 0.0 && o->rate > 0 && o->rate <= 240 ? 0 : -1;
+}
+
+static double now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+
+static void show(void *ctx, struct canvas_rect r) {
+    screen_show(ctx, &d.back, r);
+}
+
+static bool make_screen_canvas(struct canvas *c, int32_t w, int32_t h) {
+    c->px = calloc((size_t)w * (size_t)h, sizeof *c->px);
+    c->width = w, c->height = h, c->stride = w;
+    return c->px != NULL;
+}
+
+/* The panel redrawn: the clock's time now, the windows' buttons. */
+static void update_panel(void) {
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    d.panel_state.hour = tm.tm_hour, d.panel_state.minute = tm.tm_min;
+    demo_panel_state(&d.demo, &d.panel_state);
+    desktop_panel(&d.panel, &d.blurred, d.scene.panel_at, &d.panel_state);
+    scene_damage_from(&d.scene, d.scene.panel_at, (int32_t)SCENE_WINDOWS_MAX); /* above every window */
+}
+
+static int bring_up(const struct options *o) {
+    int32_t w, h;
+    if (screen_open(&d.screen, o->fb) != 0) {
+        fprintf(stderr, "displayd: %s: %s\n", o->fb, strerror(errno));
+        return -1;
+    }
+    w = d.screen.fb.width, h = d.screen.fb.height;
+    if (!make_screen_canvas(&d.back, w, h) || desktop_wallpaper(w, h, &d.wallpaper, &d.blurred) != 0) {
+        return -1;
+    }
+    scene_init(&d.scene, d.back, &d.wallpaper);
+    d.scene.clock = now;
+    d.scene.panel_at = desktop_panel_at(w, h);
+    if (!make_screen_canvas(&d.panel, d.scene.panel_at.w, d.scene.panel_at.h) || demo_open(&d.demo, &d.scene) != 0) {
+        return -1;
+    }
+    d.scene.panel = &d.panel;
+    update_panel();
+    screen_cursor_picture(&d.screen, cursor_arrow());
+    return 0;
+}
+
+/* One frame at time t: the demo moves, the cursor follows its script, and
+ * what changed is composed and shown. */
+static void frame(double t, int minute) {
+    double from = now(), busy, mark;
+    if (demo_step(&d.demo, &d.scene, t) || minute != d.panel_state.minute) {
+        update_panel();
+    }
+    mark = now();
+    d.stats.demo += mark - from;
+    screen_cursor_at(&d.screen, d.screen.fb.width / 2 + (int32_t)(300.0 * cos(t * 0.5)),
+                     d.screen.fb.height / 2 + (int32_t)(180.0 * sin(t * 0.9)));
+    d.stats.cursor += now() - mark;
+    d.stats.rects += scene_compose(&d.scene, show, &d.screen);
+    busy = now() - from;
+    d.stats.frames++, d.stats.busy_total += busy;
+    d.stats.busy_max = busy > d.stats.busy_max ? busy : d.stats.busy_max;
+}
+
+/* Sleeps until the frame's time on the monotonic clock; a frame already late
+ * is counted, not slept for. */
+static void wait_until(double when) {
+    struct timespec ts;
+    if (when <= now()) {
+        d.stats.slow++;
+        return;
+    }
+    ts.tv_sec = (time_t)when, ts.tv_nsec = (long)((when - (double)ts.tv_sec) * 1e9);
+    (void)clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
+}
+
+static void report(double took) {
+    printf("displayd: %llu frames in %.1f s (%.1f a second), %llu late; composing took %.2f ms a frame on average, "
+           "%.2f ms at most; %llu rectangles\n",
+           (unsigned long long)d.stats.frames, took, (double)d.stats.frames / took, (unsigned long long)d.stats.slow,
+           d.stats.busy_total * 1e3 / (double)(d.stats.frames ? d.stats.frames : 1), d.stats.busy_max * 1e3,
+           (unsigned long long)d.stats.rects);
+    printf("displayd: a frame's time: demo %.2f ms, cursor %.2f ms, glass %.2f ms, composing %.2f ms, showing %.2f ms; "
+           "%.0f pixels composed\n",
+           d.stats.demo * 1e3 / (double)d.stats.frames, d.stats.cursor * 1e3 / (double)d.stats.frames,
+           d.scene.spent_glass * 1e3 / (double)d.stats.frames, d.scene.spent_compose * 1e3 / (double)d.stats.frames,
+           d.scene.spent_show * 1e3 / (double)d.stats.frames, (double)d.scene.pixels / (double)d.stats.frames);
+}
+
+int main(int argc, char **argv) {
+    struct options o;
+    double start, next;
+    if (parse(argc, argv, &o) != 0) {
+        usage();
+        return 2;
+    }
+    if (bring_up(&o) != 0) {
+        fprintf(stderr, "displayd: the desktop did not come up\n");
+        return 1;
+    }
+    start = next = now();
+    while (o.seconds == 0.0 || now() - start < o.seconds) {
+        time_t t = time(NULL);
+        struct tm tm;
+        localtime_r(&t, &tm);
+        frame(now() - start, tm.tm_min);
+        next += 1.0 / o.rate;
+        wait_until(next);
+    }
+    report(now() - start);
+    screen_close(&d.screen);
+    return 0;
+}

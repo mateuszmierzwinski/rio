@@ -114,6 +114,24 @@ static void test_glass_patch(void) {
           patch.width == CANVAS_GLASS_PATCH_MAX);
 }
 
+static void test_round_corners(void) {
+    clear(0xffffffffu);
+    struct canvas sub = {pixels, 20, 10, W};
+    canvas_round_corners(&sub, 4);
+    CHECK(canvas_get(&c, 0, 0) == 0 && canvas_get(&c, 19, 9) == 0);
+    CHECK(canvas_get(&c, 10, 5) == 0xffffffffu && canvas_get(&c, 10, 0) == 0xffffffffu);
+    CHECK(canvas_get(&c, 20, 0) == 0xffffffffu); /* outside the canvas it was given */
+    uint32_t a = canvas_get(&c, 1, 1) >> 24;
+    CHECK(a > 0 && a < 255);
+}
+
+static void test_glass_cut_and_finish(void) {
+    const struct canvas_glass g = {.patch = 64, .blur = 20};
+    struct canvas_rect cut = canvas_glass_cut((struct canvas_rect){100, 50, 640, 320}, &g);
+    CHECK(cut.w == 64 && cut.h == 32 && cut.x == 100 + 288 && cut.y == 50 + 144);
+    CHECK(canvas_glass_cut((struct canvas_rect){0, 0, -1, 5}, &g).w == 0);
+}
+
 int main(void) {
     RUN(test_round_rect_corners);
     RUN(test_blur);
@@ -121,5 +139,7 @@ int main(void) {
     RUN(test_frost);
     RUN(test_shadow);
     RUN(test_glass_patch);
+    RUN(test_round_corners);
+    RUN(test_glass_cut_and_finish);
     return check_failures != 0;
 }

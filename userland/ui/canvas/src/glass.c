@@ -44,21 +44,34 @@ static void patch_size(struct canvas_rect window, int32_t long_side, int32_t *w,
     *w = *w < 1 ? 1 : *w, *h = *h < 1 ? 1 : *h;
 }
 
-int canvas_glass_patch(const struct canvas *below, struct canvas_rect window, const struct canvas_glass *g,
-                       struct canvas *patch) {
+struct canvas_rect canvas_glass_cut(struct canvas_rect window, const struct canvas_glass *g) {
     int32_t long_side = g->patch < 1 ? 1 : g->patch > CANVAS_GLASS_PATCH_MAX ? CANVAS_GLASS_PATCH_MAX : g->patch;
-    int32_t w, h, window_long = window.w > window.h ? window.w : window.h, radius;
+    int32_t w, h;
     if (window.w <= 0 || window.h <= 0) {
-        return -1;
+        return (struct canvas_rect){window.x, window.y, 0, 0};
     }
     patch_size(window, long_side, &w, &h);
-    patch->width = w, patch->height = h, patch->stride = w;
-    canvas_scale(patch, (struct canvas_rect){0, 0, w, h}, below,
-                 (struct canvas_rect){window.x + (window.w - w) / 2, window.y + (window.h - h) / 2, w, h});
-    radius = (int32_t)((int64_t)g->blur * long_side / window_long);
-    if (canvas_blur(patch, (struct canvas_rect){0, 0, w, h}, radius < 1 ? 1 : radius, 3) != 0) {
+    return (struct canvas_rect){window.x + (window.w - w) / 2, window.y + (window.h - h) / 2, w, h};
+}
+
+int canvas_glass_finish(struct canvas *patch, struct canvas_rect window, const struct canvas_glass *g) {
+    int32_t long_side = patch->width > patch->height ? patch->width : patch->height;
+    int32_t window_long = window.w > window.h ? window.w : window.h;
+    int32_t radius = window_long > 0 ? (int32_t)((int64_t)g->blur * long_side / window_long) : 1;
+    if (canvas_blur(patch, (struct canvas_rect){0, 0, patch->width, patch->height}, radius < 1 ? 1 : radius, 3) != 0) {
         return -1;
     }
-    canvas_frost(patch, (struct canvas_rect){0, 0, w, h}, g->whiten, g->grey);
+    canvas_frost(patch, (struct canvas_rect){0, 0, patch->width, patch->height}, g->whiten, g->grey);
     return 0;
+}
+
+int canvas_glass_patch(const struct canvas *below, struct canvas_rect window, const struct canvas_glass *g,
+                       struct canvas *patch) {
+    struct canvas_rect cut = canvas_glass_cut(window, g);
+    if (cut.w == 0) {
+        return -1;
+    }
+    patch->width = cut.w, patch->height = cut.h, patch->stride = cut.w;
+    canvas_scale(patch, (struct canvas_rect){0, 0, cut.w, cut.h}, below, cut);
+    return canvas_glass_finish(patch, window, g);
 }

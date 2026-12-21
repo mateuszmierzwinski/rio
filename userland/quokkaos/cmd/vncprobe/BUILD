@@ -8,6 +8,7 @@ go_library(
     visibility = ["//visibility:private"],
     deps = [
         "//userland/quokkaos/internal/adapters/passfile",
+        "//userland/quokkaos/internal/adapters/pngshot",
         "//userland/quokkaos/internal/rfb",
     ],
 )

@@ -3021,8 +3021,10 @@ static int show_program_overlay(phys_t image, const struct fb_overlay *o) {
     int rc = dc8200_overlay_show(&d);
     program_overlay.image = rc == KERR_OK ? image : 0u;
     program_overlay.bytes = rc == KERR_OK ? (uint64_t)o->stride * o->height : 0u;
-    kprintf("display: overlay from a program: %ux%u at %u,%u shown as %ux%u (rc %d)\n", o->width, o->height,
-            o->x, o->y, o->out_width, o->out_height, rc);
+    /* Kept, not printed: a cursor moves the overlay every frame, and a printed
+     * line costs about 7 ms of the console's 115200 baud (displayd, 2026-12-21). */
+    klog_kept("display: overlay from a program: %ux%u at %u,%u shown as %ux%u (rc %d)\n", o->width, o->height,
+              o->x, o->y, o->out_width, o->out_height, rc);
     if (rc == KERR_OK && cmdline_has(boot_cmdline, "minikern.overlaycheck") && fbdev_memory(&base, &screen) == KERR_OK) {
         (void)count_the_fetches("from a program", o->width, o->height, &screen);
     }
@@ -3033,7 +3035,7 @@ static void hide_program_overlay(void) {
     dc8200_overlay_hide();
     program_overlay.image = 0u;
     program_overlay.bytes = 0u;
-    kprintf("display: overlay from a program taken down\n");
+    klog_kept("display: overlay from a program taken down\n");
 }
 
 static const struct fbdev_overlay_port program_overlay_port = {show_program_overlay, hide_program_overlay};

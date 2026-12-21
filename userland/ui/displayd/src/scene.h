@@ -1,0 +1,85 @@
+/* scene — displayd's core (plan E4.3): the desktop's picture, its windows in
+ * z-order, what changed, and the composition of what changed.
+ *
+ * The picture is built bottom up into a back buffer, only where damaged: the
+ * wallpaper, each window's shadow, its glass, its surface, then the panel. A
+ * window's glass is Matt's lens (canvas_glass_patch): a patch cut from what is
+ * composed *below* that window, at patch size only, then scaled to the window
+ * and kept until what is below it changes. The scene knows nothing of
+ * /dev/fb0: it is handed a back buffer, and says which rectangles to show. */
+#ifndef DISPLAYD_SCENE_H
+#define DISPLAYD_SCENE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "canvas.h"
+#include "effects.h"
+
+#define SCENE_WINDOWS_MAX 32u
+#define SCENE_DAMAGE_MAX 16u
+
+struct window {
+    uint32_t id;           /* 0: the slot is free */
+    struct canvas_rect at; /* on the screen */
+    struct canvas surface; /* its pixels, premultiplied, drawn over its glass */
+    struct canvas glass;   /* the lens, at the window's size; kept until stale */
+    bool glass_stale;
+    bool glass_opaque;     /* cut wholly from the screen: opaque between its corner rows */
+    struct canvas shadow;  /* made once per size */
+    int32_t shadow_pad;
+};
+
+struct scene {
+    struct canvas back;          /* the composed picture */
+    const struct canvas *wallpaper;
+    const struct canvas *panel;  /* drawn on top, at panel_at; NULL: none */
+    struct canvas_rect panel_at;
+    struct canvas_glass glass;
+    int32_t radius;              /* windows' corners */
+    struct window window[SCENE_WINDOWS_MAX];
+    uint32_t order[SCENE_WINDOWS_MAX]; /* slots, bottom first */
+    uint32_t windows, next_id;
+    struct canvas_rect damage[SCENE_DAMAGE_MAX];
+    /* The lowest layer each damage came from: the order index of the window
+     * that changed, or -1 (the wallpaper, or not known). A window's glass is
+     * what is below it, so only damage from below makes it stale. */
+    int32_t origin[SCENE_DAMAGE_MAX];
+    uint32_t damaged;
+    /* Where the time goes, when a clock is given (seconds, summed): making glass
+     * again, composing, and showing. NULL: not measured. */
+    double (*clock)(void);
+    double spent_glass, spent_compose, spent_show;
+    uint64_t pixels; /* composed, summed */
+};
+
+/* An empty scene over `wallpaper` (as big as `back`), all of it damaged. */
+void scene_init(struct scene *s, struct canvas back, const struct canvas *wallpaper);
+
+/* A window on top, its surface `w` x `h` (zeroed: clear until drawn); its id,
+ * or 0 when the scene is full or memory ran out. */
+uint32_t scene_open(struct scene *s, struct canvas_rect at);
+
+/* The window's surface to draw into, or NULL for an id that is not open. Say
+ * what was drawn with scene_window_changed. */
+struct canvas *scene_surface(struct scene *s, uint32_t id);
+void scene_window_changed(struct scene *s, uint32_t id, struct canvas_rect inside);
+
+/* Moves a window (its size kept); raises one to the top; closes one. */
+void scene_move(struct scene *s, uint32_t id, int32_t x, int32_t y);
+void scene_raise(struct scene *s, uint32_t id);
+void scene_close(struct scene *s, uint32_t id);
+
+/* The screen rectangle as changed (merged into the damage list), from below
+ * every window: every glass over it is made again. */
+void scene_damage(struct scene *s, struct canvas_rect r);
+
+/* The same, from layer `origin` (an order index; -1 the wallpaper, the window
+ * count or more: above every window, as the panel is). */
+void scene_damage_from(struct scene *s, struct canvas_rect r, int32_t origin);
+
+/* Composes every damaged rectangle into `back`, then hands each to `show`
+ * and clears the damage. Returns how many there were. */
+uint32_t scene_compose(struct scene *s, void (*show)(void *ctx, struct canvas_rect r), void *ctx);
+
+#endif

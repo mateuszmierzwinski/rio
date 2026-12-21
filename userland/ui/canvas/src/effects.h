@@ -50,4 +50,17 @@ struct canvas_glass {
 int canvas_glass_patch(const struct canvas *below, struct canvas_rect window, const struct canvas_glass *g,
                        struct canvas *patch);
 
+/* The rectangle the patch is cut from: centred on the window, `g->patch` on its
+ * long side (clamped to 1..CANVAS_GLASS_PATCH_MAX), the short side in the
+ * window's proportion. w 0 for a window of no size. */
+struct canvas_rect canvas_glass_cut(struct canvas_rect window, const struct canvas_glass *g);
+
+/* A cut patch made glass: blurred by the window-size blur scaled down to the
+ * patch, then frosted. 0, or -1 without memory. */
+int canvas_glass_finish(struct canvas *patch, struct canvas_rect window, const struct canvas_glass *g);
+
+/* Corners outside a rounded rectangle of the canvas's own size cleared, the
+ * edge pixels kept in proportion (as canvas_round_rect's). */
+void canvas_round_corners(struct canvas *c, int32_t radius);
+
 #endif

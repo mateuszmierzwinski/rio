@@ -95,6 +95,16 @@ static void test_draw_clips_both_sides(void) {
     CHECK(canvas_get(&c, 5, 5) >> 24 == 128u);
 }
 
+static void test_copy_replaces(void) {
+    uint32_t spx[4] = {0x80000000u, 0, 0xff112233u, 0x01020304u};
+    struct canvas s = {spx, 2, 2, 2};
+    canvas_fill(&c, (struct canvas_rect){0, 0, W, H}, 0xffffffffu);
+    canvas_copy(&c, W - 1, H - 1, &s, (struct canvas_rect){0, 0, 2, 2});
+    CHECK(canvas_get(&c, W - 1, H - 1) == 0x80000000u && canvas_get(&c, W - 2, H - 1) == 0xffffffffu);
+    canvas_copy(&c, 0, 0, &s, (struct canvas_rect){0, 0, 2, 2});
+    CHECK(canvas_get(&c, 1, 0) == 0 && canvas_get(&c, 1, 1) == 0x01020304u);
+}
+
 int main(void) {
     RUN(test_premultiplied_colours);
     RUN(test_over_is_exact);
@@ -102,5 +112,6 @@ int main(void) {
     RUN(test_fill_stays_inside);
     RUN(test_fill_over_blends);
     RUN(test_draw_clips_both_sides);
+    RUN(test_copy_replaces);
     return check_failures != 0;
 }

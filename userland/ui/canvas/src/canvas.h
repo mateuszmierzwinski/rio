@@ -46,6 +46,11 @@ void canvas_fill_over(struct canvas *c, struct canvas_rect r, canvas_color color
 void canvas_draw(struct canvas *dst, int32_t x, int32_t y, const struct canvas *src, struct canvas_rect from,
                  uint8_t opacity);
 
+/* src's rectangle `from` copied to dst at (x, y), replacing what is there: for
+ * what is opaque (a wallpaper), where blending would only cost. Clipped as
+ * canvas_draw is. */
+void canvas_copy(struct canvas *dst, int32_t x, int32_t y, const struct canvas *src, struct canvas_rect from);
+
 /* One premultiplied pixel over another. */
 uint32_t canvas_over(uint32_t src, uint32_t dst);
 

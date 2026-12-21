@@ -43,6 +43,28 @@ static void round_row(struct canvas *c, struct canvas_rect r, struct canvas_rect
     }
 }
 
+/* Corner pixels kept in the share inside the arc, outside it cleared. */
+static void round_corner_row(struct canvas *c, struct canvas_rect r, int32_t radius, int32_t y) {
+    uint32_t *row = c->px + (int64_t)y * c->stride;
+    for (int32_t x = 0; x < c->width; x++) {
+        float cx, cy;
+        if (corner_of(r, radius, x, y, &cx, &cy)) {
+            row[x] = covered(row[x], corner_cover(x, y, cx, cy, (float)radius));
+        }
+    }
+}
+
+void canvas_round_corners(struct canvas *c, int32_t radius) {
+    struct canvas_rect r = {0, 0, c->width, c->height};
+    int32_t half = (c->width < c->height ? c->width : c->height) / 2;
+    radius = radius < 0 ? 0 : radius > half ? half : radius;
+    for (int32_t y = 0; y < c->height; y++) {
+        if (y < radius || y >= c->height - radius) {
+            round_corner_row(c, r, radius, y);
+        }
+    }
+}
+
 void canvas_round_rect(struct canvas *c, struct canvas_rect r, int32_t radius, canvas_color color) {
     struct canvas_rect clip = canvas_clip(c, r);
     int32_t half = (r.w < r.h ? r.w : r.h) / 2;

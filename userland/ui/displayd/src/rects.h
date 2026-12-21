@@ -1,0 +1,24 @@
+/* rects — rectangle arithmetic for displayd's damage (plan E4.3). Empty is w
+ * or h 0 or less; edges are half-open (x .. x + w). */
+#ifndef DISPLAYD_RECTS_H
+#define DISPLAYD_RECTS_H
+
+#include <stdbool.h>
+
+#include "canvas.h"
+
+bool rect_empty(struct canvas_rect r);
+struct canvas_rect rect_intersect(struct canvas_rect a, struct canvas_rect b);
+bool rect_overlaps(struct canvas_rect a, struct canvas_rect b);
+
+/* The smallest rectangle holding both; an empty one does not count. */
+struct canvas_rect rect_union(struct canvas_rect a, struct canvas_rect b);
+
+/* a with b taken out: up to four pieces into out (above, below, left,
+ * right of b); returns how many. */
+uint32_t rect_subtract(struct canvas_rect a, struct canvas_rect b, struct canvas_rect out[4]);
+
+/* r grown by n on every side. */
+struct canvas_rect rect_grow(struct canvas_rect r, int32_t n);
+
+#endif

@@ -217,3 +217,16 @@ func TestProbeSeesTheScreenAndARefusal(t *testing.T) {
 		t.Fatalf("probe %+v, %v", res, err)
 	}
 }
+
+// Capture brings the screen back as the server has it.
+func TestCaptureKeepsTheScreen(t *testing.T) {
+	screen, addr := started(t, fakeSecret{password: "pw"}, testLimits())
+	_ = screen
+	res, f, err := Capture(addr, []byte("pw"), 2*time.Second)
+	if err != nil || f.Width != 16 || f.Height != 8 || len(f.Pix) != 16*8*4 || res.UpdateBytes != len(f.Pix) {
+		t.Fatalf("capture %+v %dx%d, %v", res, f.Width, f.Height, err)
+	}
+	if _, _, err := Capture(addr, []byte("wrong"), 2*time.Second); !errors.Is(err, ErrAuthFailed) {
+		t.Fatalf("a wrong password captured: %v", err)
+	}
+}
