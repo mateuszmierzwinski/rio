@@ -122,3 +122,25 @@ Matt approved this plan in conversation on 2026-12-20. These answers were added 
 4. **Monitor:** one is plugged in now, so EDID and the hotplug signal can be read from the board. E2.10 (seen by eye) still needs Matt.
 
 Since the display will be on at every boot, every kernel that changes it passes the Go gate on a normal boot, with no extra options.
+
+## 10. Matt's decisions on unplugging (2026-12-20, given in conversation)
+
+What "freeze" means for programs, beyond the hardware freeze of §9:
+
+1. **On unplug, programs attached to the display are paused**, and no others. Attached means holding `/dev/fb0` or
+   the display device (`/dev/dri/card1`) open or mapped **for writing**, or carrying the `desktop` mark, which the
+   desktop sets and its children inherit. The boot logo counts the same: a display shown since boot freezes with it.
+2. **Processes carry labels by the access they have**, so the kernel can decide (row E2.12). They are read from what
+   a process holds at the moment of the decision, and are shown in `/proc/<pid>/labels`:
+   - `display`: the framebuffer or display device open or mapped for writing;
+   - `display-reader`: open or mapped for reading only;
+   - `listener`: a listening socket;
+   - `desktop`: the explicit mark.
+   Pausing takes `display` and `desktop`. **VNC is recognised and never paused**: `vncd` opens and maps `/dev/fb0` read
+   only, and listens, so it is `display-reader` and `listener`, and goes on serving the last picture.
+3. **On plug, they are resumed and asked to redraw**: SIGWINCH, and for DRM clients a hotplug event on `card1` once that
+   exists (E2.7 to E2.9). Their clocks are not rewound: timers that fell due while paused fire at once, as after a
+   stop and continue. Pausing is not a stop a parent can see: no SIGCHLD and no `wait` report, as with Linux's cgroup
+   freezer. It shares the freezer that hibernation needs (S1.3 of `docs/power/hibernate-plan.md`).
+4. **The kernel draws a boot logo** on the display as soon as it is up, before init, kept until a program writes the
+   display (row E2.14). It is a placeholder "RIO" mark made in code until Matt has artwork (the name is X2.2).
