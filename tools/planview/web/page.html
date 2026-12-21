@@ -19,6 +19,7 @@ h1{font-weight:100;font-size:34px;margin:2px 0 4px;color:var(--purple-dark)}
 .panel{background:#fff;border-left:5px solid var(--purple);box-shadow:0 2px 14px rgba(66,33,134,.10);padding:14px 18px;margin:16px 0;border-radius:var(--border-radius)}
 .panel.err{border-left-color:var(--red)}
 .panel.waiting{background:var(--purple-soft)}
+.panel.atboard{background:#eef6ee}
 .ask{white-space:pre-wrap;max-width:100ch}
 .rev{font-size:11px;white-space:nowrap;margin-left:6px}
 .issues ul{margin:0;padding-left:18px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}
@@ -138,6 +139,13 @@ footer{color:var(--grey);font-size:12px;padding:10px 0 40px}
 <section class="panel waiting">
  <div class="label">Waits for {{.Reviewer}}'s decision</div>
  <ul class="items">{{range .Waiting}}<li><a class="id" href="{{.Href}}">{{.Row}}</a> <a href="{{.Href}}">{{if .Doc}}{{.Doc}}{{else}}a question{{end}}</a> <span class="small">{{stateText .State}}</span>{{if .Ask}}<div class="small ask">{{.Ask}}</div>{{end}}</li>{{end}}</ul>
+</section>
+{{end}}
+{{if .AtBoard}}
+<section class="panel waiting atboard">
+ <div class="label">For when {{.Reviewer}} is back at the VisionFive 2</div>
+ <p class="small">Checks only a person next to the board can make. Work goes on meanwhile as though they pass; approve one when it does, send it back when it does not.</p>
+ <ul class="items">{{range .AtBoard}}<li><a class="id" href="{{.Href}}">{{.Row}}</a> <a href="{{.Href}}">{{if .Doc}}{{.Doc}}{{else}}a check{{end}}</a>{{if .Ask}}<div class="small ask">{{.Ask}}</div>{{end}}</li>{{end}}</ul>
 </section>
 {{end}}
 {{if or .Plan.Errors .Plan.Warnings}}

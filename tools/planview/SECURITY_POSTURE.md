@@ -6,6 +6,36 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-21 — 1.1.1797887951
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 12 medium, 0 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 3 finding(s), 1 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 5 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 0 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 67 open issue(s), 1 hotspot(s) to review, quality gate OK (analysis of 2026-12-19T18:42:23-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The change: a check by hand "at the board" (`-request ROW -at-board`, the log's `atboard` event), waiting in a panel
+section of its own (Matt, 2026-12-21). Binnacle was re-run after the change: 67 open, gate OK (the line above is the
+script's earlier reading).
+
+- **New code: no findings.** None of gosec's, semgrep's or Binnacle's lines fall on what the change added (`opensItem`,
+  `AtBoard`, the split `waiting`, the new section of `web/page.html`).
+- **gosec 12 medium, the same twelve as on 2026-12-19**, accepted then for the reasons given there (G120, G203, G705,
+  G304, G302, G204, G124). Its 4 low findings of then are gone (the unchecked writes fixed in that run).
+- **golangci-lint 5 → 0**: fixed in the run of 2026-12-19.
+- **Backlog, unchanged:** Binnacle's 67 in `web/app.js`, `plan.go`, `main.go` and the dashboard template (one on
+  `web/page.html` line 114, the row template, untouched here).
+
 ## 2026-12-19 — 1.1.1797698180
 
 | Check | Result |

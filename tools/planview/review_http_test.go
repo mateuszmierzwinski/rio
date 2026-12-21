@@ -20,14 +20,16 @@ const testPlan = `id,kind,parent,title,done_when,depends_on,owner,size,status,st
 K,track,,Kernel,,,,,,,,,
 K2,task,K,Areas,,,,,,,,,
 K2.1,sub,K2,"Design note",Approved,,both,S,doing,2026-12-19,,,
+K2.2,sub,K2,"Heard at the jack",Heard,,both,S,doing,2026-12-19,,,
 `
 
 // panel is a repository with a plan and one document, and the panel over it.
 type panel struct {
-	t    *testing.T
-	root string
-	h    http.Handler
-	csrf string
+	t       *testing.T
+	root    string
+	h       http.Handler
+	csrf    string
+	reviews *reviewHandler
 }
 
 const panelHost = "127.0.0.1:8088"
@@ -56,10 +58,10 @@ func newPanel(t *testing.T, change func(*config)) *panel {
 	}
 	mux := http.NewServeMux()
 	h.routes(mux)
-	if rc := runRequest(cfg, "claude", "K2.1", "docs/areas.md", "four decisions"); rc != 0 {
+	if rc := runRequest(cfg, "claude", "K2.1", "docs/areas.md", "four decisions", false); rc != 0 {
 		t.Fatalf("request: %d", rc)
 	}
-	return &panel{t, root, secure(onlyThisHost(cfg, auth(cfg.token, mux))), h.csrf}
+	return &panel{t, root, secure(onlyThisHost(cfg, auth(cfg.token, mux))), h.csrf, h}
 }
 
 func (p *panel) do(r *http.Request) *httptest.ResponseRecorder {
@@ -276,5 +278,29 @@ func TestOnlyTheReviewTakesAPost(t *testing.T) {
 		if w := p.post(path, url.Values{}, nil); w.Code != http.StatusMethodNotAllowed {
 			t.Errorf("POST %s: %d", path, w.Code)
 		}
+	}
+}
+
+// A check by hand at the board waits apart from the decisions, and leaves
+// them where they were.
+func TestACheckAtTheBoardIsListedApart(t *testing.T) {
+	p := newPanel(t, nil)
+	cfg := p.reviews.store.cfg
+	if rc := runRequest(cfg, "claude", "K2.2", "", "listen at the jack", true); rc != 0 {
+		t.Fatalf("request: %d", rc)
+	}
+	decide, atBoard, err := p.reviews.waiting()
+	if err != nil || len(decide) != 1 || decide[0].Row != "K2.1" || len(atBoard) != 1 || atBoard[0].Row != "K2.2" {
+		t.Fatalf("decide %+v, at the board %+v, %v", decide, atBoard, err)
+	}
+	if !strings.Contains(p.log(), ",K2.2,atboard,,") {
+		t.Errorf("log:\n%s", p.log())
+	}
+}
+
+func TestACheckAtTheBoardNeedsSomethingToCheck(t *testing.T) {
+	p := newPanel(t, nil)
+	if rc := runRequest(p.reviews.store.cfg, "claude", "K2.2", "", "  ", true); rc == 0 {
+		t.Error("an empty check was taken")
 	}
 }

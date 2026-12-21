@@ -208,3 +208,30 @@ func TestABrokenLogIsNotAnEmptyOne(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestACheckAtTheBoardWaitsAndIsDecidedLikeAnyOther(t *testing.T) {
+	_, s := newRepo()
+	must(t, s.AtBoard("claude", "K2.1", "", "listen at the jack"))
+	i := only(t, s)
+	if !i.AtBoard || !i.Waiting() || i.Ask != "listen at the jack" {
+		t.Fatalf("item = %+v", i)
+	}
+	must(t, s.Decide(approve(i)))
+	if i = only(t, s); i.State != StateApproved || i.Waiting() {
+		t.Fatalf("after the approval: %s", i.State)
+	}
+	must(t, s.Request("claude", "K2.1", "", "listen at the jack"))
+	if i = only(t, s); i.AtBoard || !i.Waiting() {
+		t.Errorf("asked again at the desk: %+v", i)
+	}
+}
+
+func TestACheckAtTheBoardWithNothingToCheckIsRefused(t *testing.T) {
+	_, s := newRepo()
+	if err := s.AtBoard("claude", "K2.1", "", " "); !errors.Is(err, ErrNothing) {
+		t.Errorf("err = %v", err)
+	}
+	if err := s.AtBoard("claude", "X9", "", "listen"); !errors.Is(err, ErrNoRow) {
+		t.Errorf("an unknown row: %v", err)
+	}
+}

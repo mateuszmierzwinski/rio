@@ -69,13 +69,17 @@ func newReview(cfg config) (review.Documents, review.Service) {
 // runRequest puts a document or a question before the reviewer from the
 // command line. There is no such way to decide: that is done on the page, by
 // a person.
-func runRequest(cfg config, by, row, doc, text string) int {
+func runRequest(cfg config, by, row, doc, text string, atBoard bool) int {
 	_, service := newReview(cfg)
-	if err := service.Request(by, row, doc, text); err != nil {
+	ask, where := service.Request, "waits for %s at %s\n"
+	if atBoard {
+		ask, where = service.AtBoard, "waits for %s, at the board, at %s\n"
+	}
+	if err := ask(by, row, doc, text); err != nil {
 		fmt.Fprintln(os.Stderr, "planview:", err)
 		return 1
 	}
-	fmt.Printf("%s: waits for %s at %s\n", row, cfg.reviewer, reviewHref(row, doc))
+	fmt.Printf("%s: "+where, row, cfg.reviewer, reviewHref(row, doc))
 	return 0
 }
 

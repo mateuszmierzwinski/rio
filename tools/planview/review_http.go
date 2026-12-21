@@ -102,19 +102,24 @@ func reviewHref(row, doc string) string {
 	return "review?" + q.Encode()
 }
 
-// waiting lists what the dashboard puts first.
-func (h *reviewHandler) waiting() ([]itemView, error) {
+// waiting lists what the dashboard puts first: what waits for a decision,
+// and apart from it what waits for a check by hand at the board.
+func (h *reviewHandler) waiting() (decide, atBoard []itemView, err error) {
 	items, err := h.service.Items()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []itemView
 	for _, i := range items {
-		if i.Waiting() {
-			out = append(out, itemView{i, reviewHref(i.Row, i.Doc)})
+		v := itemView{i, reviewHref(i.Row, i.Doc)}
+		switch {
+		case !i.Waiting():
+		case i.AtBoard:
+			atBoard = append(atBoard, v)
+		default:
+			decide = append(decide, v)
 		}
 	}
-	return out, nil
+	return decide, atBoard, nil
 }
 
 // ── pages ─────────────────────────────────────────────────────────────────

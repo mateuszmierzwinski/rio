@@ -75,9 +75,14 @@ func ParseLog(data []byte) ([]Entry, error) {
 	return entries, nil
 }
 
+// opensItem reports whether an event puts an item before the reviewer.
+func opensItem(e Event) bool {
+	return e == EventRequest || e == EventAtBoard
+}
+
 func knownEvent(e Event) bool {
 	switch e {
-	case EventRequest, EventAttach, EventApprove, EventChanges, EventComment:
+	case EventRequest, EventAtBoard, EventAttach, EventApprove, EventChanges, EventComment:
 		return true
 	}
 	return false

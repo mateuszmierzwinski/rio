@@ -36,8 +36,9 @@ func (s *service) Items() ([]Item, error) {
 			items[key] = &Item{Row: e.Row, Doc: e.Doc}
 		}
 		items[key].History = append(items[key].History, e)
-		if e.Event == EventRequest {
+		if opensItem(e.Event) {
 			items[key].Ask = e.Text
+			items[key].AtBoard = e.Event == EventAtBoard
 		}
 		order = append(slices.DeleteFunc(order, func(k subject) bool { return k == key }), key)
 	}
@@ -69,7 +70,7 @@ func (s *service) judge(i *Item) {
 func stateOf(i Item) State {
 	for _, e := range slices.Backward(i.History) {
 		switch e.Event {
-		case EventRequest:
+		case EventRequest, EventAtBoard:
 			return StateWaiting
 		case EventChanges:
 			return StateChanges
@@ -84,10 +85,19 @@ func stateOf(i Item) State {
 }
 
 func (s *service) Request(by, row, doc, text string) error {
+	return s.ask(EventRequest, by, row, doc, text)
+}
+
+func (s *service) AtBoard(by, row, doc, text string) error {
+	return s.ask(EventAtBoard, by, row, doc, text)
+}
+
+// ask opens an item: a document, a question, or both.
+func (s *service) ask(event Event, by, row, doc, text string) error {
 	if doc == "" && strings.TrimSpace(text) == "" {
 		return ErrNothing
 	}
-	return s.put(EventRequest, by, row, doc, text)
+	return s.put(event, by, row, doc, text)
 }
 
 func (s *service) Attach(by, row, doc, text string) error {

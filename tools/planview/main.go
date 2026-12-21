@@ -69,6 +69,7 @@ func main() {
 	request := flag.String("request", "", "put a document (-doc) or a question (-note) of this row before the reviewer, and exit")
 	doc := flag.String("doc", "", "with -request: the document, relative to the repository")
 	by := flag.String("by", "claude", "with -request: who asks")
+	atBoard := flag.Bool("at-board", false, "with -request: a check made by hand at the board, listed apart until the reviewer is back at it")
 	var upd Update
 	flag.StringVar(&upd.ID, "update", "", "edit row ID (with -status/-started/-finished/-evidence/-note) and exit")
 	flag.StringVar(&upd.Status, "status", "", "with -update: the new status")
@@ -81,7 +82,7 @@ func main() {
 	cfg.owners = strings.Split(owners, ",")
 
 	if *request != "" {
-		os.Exit(runRequest(cfg, *by, *request, *doc, upd.Note))
+		os.Exit(runRequest(cfg, *by, *request, *doc, upd.Note, *atBoard))
 	}
 	if *reviews {
 		os.Exit(runReviews(cfg))
@@ -194,6 +195,7 @@ type pageData struct {
 	Ready     []*Row
 	ReadyMore int
 	Waiting   []itemView
+	AtBoard   []itemView // waiting too, but for a check by hand at the board
 	Reviewer  string
 	Gates     []gateView
 	Commits   []commit
@@ -427,7 +429,7 @@ func serve(cfg config) error {
 			Owners:   cfg.owners, Statuses: Statuses, Reviewer: cfg.reviewer,
 			Version: pageVersion(p, reviews),
 		}
-		if d.Waiting, err = reviews.waiting(); err != nil {
+		if d.Waiting, d.AtBoard, err = reviews.waiting(); err != nil {
 			log.Printf("review log: %v", err)
 			d.ReviewError = err.Error()
 		}

@@ -105,3 +105,35 @@ func BenchmarkShort(b *testing.B) {
 		Short(sample.SHA)
 	}
 }
+
+func TestOpensItem(t *testing.T) {
+	for _, e := range []Event{EventRequest, EventAtBoard} {
+		if !opensItem(e) {
+			t.Errorf("%s does not open an item", e)
+		}
+	}
+	for _, e := range []Event{EventAttach, EventApprove, EventChanges, EventComment, "bogus", ""} {
+		if opensItem(e) {
+			t.Errorf("%q opens an item", e)
+		}
+	}
+}
+
+func TestAtBoardRoundTrips(t *testing.T) {
+	e := sample
+	e.Event = EventAtBoard
+	line, err := FormatEntry(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ParseLog([]byte(strings.Join(LogHeader, ",") + "\n" + string(line)))
+	if err != nil || len(got) != 1 || got[0].Event != EventAtBoard {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}
+
+func BenchmarkOpensItem(b *testing.B) {
+	for b.Loop() {
+		opensItem(EventAtBoard)
+	}
+}

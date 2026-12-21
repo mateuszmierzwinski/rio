@@ -49,6 +49,10 @@ type Service interface {
 	Items() ([]Item, error)
 	// Request puts a document, a question, or both before the reviewer.
 	Request(by, row, doc, text string) error
+	// AtBoard puts a check before the reviewer that can only be made by hand
+	// at the board (listening at a jack, unplugging a cable, looking at the
+	// screen): it waits in a section of its own until they are back at it.
+	AtBoard(by, row, doc, text string) error
 	// Attach ties a document that is in the repository to a row.
 	Attach(by, row, doc, text string) error
 	// Upload stores a file and attaches it.

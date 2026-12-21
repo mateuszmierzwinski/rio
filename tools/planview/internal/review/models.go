@@ -10,6 +10,7 @@ type Event string
 // The events of the log.
 const (
 	EventRequest Event = "request" // put before the reviewer
+	EventAtBoard Event = "atboard" // put before the reviewer, to be checked by hand at the board
 	EventAttach  Event = "attach"  // tied to the row, nothing asked
 	EventApprove Event = "approve"
 	EventChanges Event = "changes" // not like this: the comment says what
@@ -44,6 +45,7 @@ type Item struct {
 	Row     string
 	Doc     string
 	Ask     string // the last request's text
+	AtBoard bool   // the last request is a check made by hand at the board
 	State   State
 	SHA     string // of what a decision would be on now
 	Missing bool   // the document is no longer there
