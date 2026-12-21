@@ -3,9 +3,11 @@
 #include <stddef.h>
 
 #include "core/errno.h"
+#include "kernel/drm_syncobj.h"
 #include "kernel/drmcore.h"
 #include "kernel/file.h"
 #include "kernel/kmsbuf.h"
+#include "kernel/kmscommit.h"
 #include "kernel/mem.h"
 #include "kernel/procfs.h"
 #include "kernel/synthfs.h"
@@ -15,15 +17,16 @@
 
 #define KMS_IOWR(nr, bytes) (0xc0000000u | (uint32_t)(bytes) << 16 | 0x6400u | (nr))
 #define KMS_IOW(nr, bytes) (0x40000000u | (uint32_t)(bytes) << 16 | 0x6400u | (nr))
+#define KMS_IO(nr) (0x6400u | (nr))
 
 /* One open. */
 struct kms_open {
     uint32_t id;
     struct kms_client caps;
     struct kms_buffers buffers;
+    struct kms_commit_client commits;
 };
 
-static void (*snapshot_port)(struct kms_card *out);
 static uint32_t clients;
 
 static int32_t copy_out(uint64_t to, const void *from, uint32_t bytes) {
@@ -32,12 +35,10 @@ static int32_t copy_out(uint64_t to, const void *from, uint32_t bytes) {
 
 static const struct kms_io io = {copy_out};
 
-/* What the display is, now. */
+/* What the display is, now, as commits left it. */
 static struct kms_card now(void) {
     struct kms_card card = {0};
-    if (snapshot_port != NULL) {
-        snapshot_port(&card);
-    }
+    kmscommit_card(&card);
     return card;
 }
 
@@ -54,7 +55,9 @@ static int32_t get_cap(struct kms_open *o, void *data) {
 }
 
 static int32_t set_client_cap(struct kms_open *o, void *data) {
-    return kms_set_client_cap(&o->caps, data);
+    int32_t rc = kms_set_client_cap(&o->caps, data);
+    o->commits.atomic = o->caps.atomic;
+    return rc;
 }
 
 static int32_t resources(struct kms_open *o, void *data) {
@@ -85,10 +88,18 @@ static int32_t property(struct kms_open *o, void *data) {
     return kms_get_property(data, &io);
 }
 
+/* drm_mode_get_blob: a client's blob, or one of the card's. */
+struct get_blob {
+    uint32_t blob_id, length;
+    uint64_t data;
+};
+
 static int32_t blob(struct kms_open *o, void *data) {
+    struct get_blob *b = data;
     struct kms_card card = now();
+    int32_t rc = kmscommit_blob(b->blob_id, b->data, &b->length);
     (void)o;
-    return kms_get_blob(&card, data, &io);
+    return rc != KERR_NOENT ? rc : kms_get_blob(&card, data, &io);
 }
 
 static int32_t plane_resources(struct kms_open *o, void *data) {
@@ -132,7 +143,43 @@ static int32_t addfb2(struct kms_open *o, void *data) {
 }
 
 static int32_t rmfb(struct kms_open *o, void *data) {
-    return kmsbuf_rmfb(&o->buffers, data);
+    uint32_t id = *(const uint32_t *)data;
+    int32_t rc = kmsbuf_rmfb(&o->buffers, data);
+    if (rc == KERR_OK) {
+        kmscommit_fb_removed(id);
+    }
+    return rc;
+}
+
+/* Commits, master and blobs (kernel/kmscommit.h). */
+static int32_t atomic(struct kms_open *o, void *data) {
+    return kmscommit_atomic(&o->commits, data);
+}
+
+static int32_t page_flip(struct kms_open *o, void *data) {
+    return kmscommit_page_flip(&o->commits, data);
+}
+
+static int32_t setcrtc(struct kms_open *o, void *data) {
+    return kmscommit_setcrtc(&o->commits, data);
+}
+
+static int32_t set_master(struct kms_open *o, void *data) {
+    (void)data;
+    return kmscommit_set_master(&o->commits);
+}
+
+static int32_t drop_master(struct kms_open *o, void *data) {
+    (void)data;
+    return kmscommit_drop_master(&o->commits);
+}
+
+static int32_t create_blob(struct kms_open *o, void *data) {
+    return kmscommit_create_blob(&o->commits, data);
+}
+
+static int32_t destroy_blob(struct kms_open *o, void *data) {
+    return kmscommit_destroy_blob(&o->commits, data);
 }
 
 static int32_t handle_to_fd(struct kms_open *o, void *data) {
@@ -170,6 +217,13 @@ static const struct kms_request requests[] = {
     {KMS_IOWR(0xb3, 16), map_dumb},
     {KMS_IOWR(0xb4, 4), destroy_dumb},
     {KMS_IOWR(0xb8, sizeof(struct kmsfb_cmd2)), addfb2},
+    {KMS_IO(0x1e), set_master},
+    {KMS_IO(0x1f), drop_master},
+    {KMS_IOWR(0xa2, 104), setcrtc},
+    {KMS_IOWR(0xb0, 24), page_flip},
+    {KMS_IOWR(0xbc, 56), atomic},
+    {KMS_IOWR(0xbd, 16), create_blob},
+    {KMS_IOWR(0xbe, 4), destroy_blob},
 };
 
 static const struct kms_request *find_request(uint32_t nr) {
@@ -201,6 +255,7 @@ static int32_t card_open(struct file *f) {
     }
     o->id = drmcore_next_client_id();
     kmsbuf_init(&o->buffers);
+    kmscommit_open(&o->commits, f, &o->buffers);
     f->priv = o;
     clients++;
     return KERR_OK;
@@ -208,6 +263,12 @@ static int32_t card_open(struct file *f) {
 
 static void card_release(struct file *f) {
     struct kms_open *o = f->priv;
+    uint32_t fbs[KMS_FBS_MAX];
+    uint32_t n = kmsbuf_fb_ids(&o->buffers, fbs);
+    for (uint32_t i = 0; i < n; i++) {
+        kmscommit_fb_removed(fbs[i]); /* its pictures off the plane */
+    }
+    kmscommit_close(&o->commits);
     kmsbuf_drop_all(&o->buffers);
     kfree(o);
     clients--;
@@ -222,10 +283,15 @@ static int32_t card_ioctl(struct file *f, uint32_t code, virt_t arg) {
     return a.r == NULL ? KERR_INVAL : drmcore_run(a.o->id, a.r->code, code, arg, run, &a);
 }
 
-/* Events (flips, vblanks) come with commits (E2.9): none yet, never readable. */
+/* Events: readable while one waits. */
 static uint32_t card_poll(struct file *f) {
-    (void)f;
-    return 0;
+    const struct kms_open *o = f->priv;
+    return kmscommit_readable(&o->commits) ? EPOLLIN : 0u;
+}
+
+static int32_t card_read(struct file *f, void *buf, uint32_t n) {
+    struct kms_open *o = f->priv;
+    return kmscommit_read(&o->commits, buf, n, (f->flags & O_NONBLOCK) != 0u);
 }
 
 /* `mmap` of a dumb buffer, at the offset MAP_DUMB gave. */
@@ -240,6 +306,7 @@ static const struct file_ops card_ops = {
     .release = card_release,
     .ioctl = card_ioctl,
     .poll = card_poll,
+    .read = card_read,
     .map_area = card_map_area,
 };
 
@@ -275,9 +342,10 @@ static int install_sys_files(void) {
     return rc != KERR_OK ? rc : procfs_add("/sys/dev/char/226:1/device/drm/card1/dev", card_number);
 }
 
-int kmsdev_install(void (*snapshot)(struct kms_card *out), const struct device_owner *owner) {
+int kmsdev_install(const struct kms_display_ports *display, const struct device_owner *owner) {
     int rc = install_sys_files();
-    snapshot_port = snapshot;
+    drm_syncobj_install(); /* fences' memory: the commits' out fences need it with or without the GPU */
+    rc = rc != KERR_OK ? rc : kmscommit_install(display);
     return rc != KERR_OK ? rc : drmcore_install_node("/dev/dri/card1", &card_ops, NULL, CARD1_MINOR, owner);
 }
 

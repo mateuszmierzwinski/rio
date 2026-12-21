@@ -17,7 +17,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <poll.h>
 #include <sys/mman.h>
+#include <signal.h>
 #include <unistd.h>
 
 #define MAX_IDS 64
@@ -103,6 +105,23 @@ struct prime {
 struct pair {
 	uint32_t a, b;
 };
+struct atomic {
+	uint32_t flags, count_objs;
+	uint64_t objs_ptr, count_props_ptr, props_ptr, prop_values_ptr, reserved, user_data;
+};
+struct page_flip {
+	uint32_t crtc_id, fb_id, flags, reserved;
+	uint64_t user_data;
+};
+struct create_blob {
+	uint64_t data;
+	uint32_t length, blob_id;
+};
+struct vblank_event {
+	uint32_t type, length;
+	uint64_t user_data;
+	uint32_t tv_sec, tv_usec, sequence, crtc_id;
+};
 
 _Static_assert(sizeof(struct modeinfo) == 68, "drm_mode_modeinfo");
 _Static_assert(sizeof(struct card_res) == 64, "drm_mode_card_res");
@@ -118,6 +137,9 @@ _Static_assert(sizeof(struct obj_props) == 32, "drm_mode_obj_get_properties");
 _Static_assert(sizeof(struct create_dumb) == 32, "drm_mode_create_dumb");
 _Static_assert(sizeof(struct fb_cmd2) == 104, "drm_mode_fb_cmd2");
 _Static_assert(sizeof(struct fb_cmd) == 28, "drm_mode_fb_cmd");
+_Static_assert(sizeof(struct atomic) == 56, "drm_mode_atomic");
+_Static_assert(sizeof(struct page_flip) == 24, "drm_mode_crtc_page_flip");
+_Static_assert(sizeof(struct vblank_event) == 32, "drm_event_vblank");
 
 #define GET_CAP _IOWR('d', 0x0c, struct cap)
 #define SET_CLIENT_CAP _IOW('d', 0x0d, struct cap)
@@ -139,6 +161,17 @@ _Static_assert(sizeof(struct fb_cmd) == 28, "drm_mode_fb_cmd");
 #define MAP_DUMB _IOWR('d', 0xb3, struct map_dumb)
 #define DESTROY_DUMB _IOWR('d', 0xb4, uint32_t)
 #define ADDFB2 _IOWR('d', 0xb8, struct fb_cmd2)
+#define SET_MASTER _IO('d', 0x1e)
+#define DROP_MASTER _IO('d', 0x1f)
+#define SETCRTC _IOWR('d', 0xa2, struct get_crtc)
+#define PAGE_FLIP _IOWR('d', 0xb0, struct page_flip)
+#define ATOMIC _IOWR('d', 0xbc, struct atomic)
+#define CREATEPROPBLOB _IOWR('d', 0xbd, struct create_blob)
+#define DESTROYPROPBLOB _IOWR('d', 0xbe, uint32_t)
+#define A_EVENT 0x1u
+#define A_TEST_ONLY 0x100u
+#define A_NONBLOCK 0x200u
+#define A_ALLOW_MODESET 0x400u
 #define XR24 0x34325258u
 #define W 1280u
 #define H 720u
@@ -621,6 +654,254 @@ static void dumb_buffers(const char *path)
 	close(fd);
 }
 
+/* ── commits, events, master (E2.9) ────────────────────────────────────── */
+
+/* The id of the property `name` of an object, 0 for none. */
+static uint32_t prop_id(int fd, uint32_t obj, uint32_t type, const char *name)
+{
+	uint32_t ids[MAX_PROPS];
+	uint64_t vals[MAX_PROPS];
+	struct obj_props q = {(uintptr_t)ids, (uintptr_t)vals, MAX_PROPS, obj, type, 0};
+	if (call(fd, OBJ_GETPROPERTIES, &q) != 0)
+		return 0;
+	for (uint32_t i = 0; i < q.count_props && i < MAX_PROPS; i++) {
+		struct get_property p = {.prop_id = ids[i]};
+		if (call(fd, GETPROPERTY, &p) == 0 && strcmp(p.name, name) == 0)
+			return ids[i];
+	}
+	return 0;
+}
+
+/* What a commit needs to know of the card. */
+struct scene {
+	int fd;
+	uint32_t crtc, plane, connector, fb, w, h, handle, mode_blob;
+	uint32_t p_fb, p_crtc, p_src[4], p_dst[4], c_active, c_mode, c_out_fence, k_crtc;
+};
+
+/* One atomic request: up to 16 (object, property, value) triples, objects in a row. */
+struct request {
+	uint32_t objs[16], counts[16], props[16];
+	uint64_t values[16];
+	uint32_t nobjs, nprops;
+};
+
+static void add(struct request *r, uint32_t obj, uint32_t prop, uint64_t value)
+{
+	if (r->nobjs == 0 || r->objs[r->nobjs - 1] != obj) {
+		r->objs[r->nobjs] = obj;
+		r->counts[r->nobjs++] = 0;
+	}
+	r->counts[r->nobjs - 1]++;
+	r->props[r->nprops] = prop;
+	r->values[r->nprops++] = value;
+}
+
+static int commit(int fd, struct request *r, uint32_t flags, uint64_t user_data)
+{
+	struct atomic a = {flags, r->nobjs, (uintptr_t)r->objs, (uintptr_t)r->counts, (uintptr_t)r->props,
+			   (uintptr_t)r->values, 0, user_data};
+	return call(fd, ATOMIC, &a);
+}
+
+/* The plane showing `fb` on the whole mode. */
+static void show(struct request *r, const struct scene *s, uint32_t fb)
+{
+	uint64_t src[4] = {0, 0, (uint64_t)s->w << 16, (uint64_t)s->h << 16}, dst[4] = {0, 0, s->w, s->h};
+	add(r, s->plane, s->p_fb, fb);
+	add(r, s->plane, s->p_crtc, s->crtc);
+	for (int i = 0; i < 4; i++)
+		add(r, s->plane, s->p_src[i], src[i]);
+	for (int i = 0; i < 4; i++)
+		add(r, s->plane, s->p_dst[i], dst[i]);
+}
+
+/* Waits up to 500 ms for an event and reads it; its type, or -1. */
+static int one_event(int fd, struct vblank_event *e)
+{
+	struct pollfd p = {.fd = fd, .events = POLLIN};
+	if (poll(&p, 1, 500) != 1)
+		return -1;
+	return read(fd, e, sizeof *e) == (ssize_t)sizeof *e ? (int)e->type : -2;
+}
+
+static void find_props(struct scene *s)
+{
+	static const char *const src[4] = {"SRC_X", "SRC_Y", "SRC_W", "SRC_H"};
+	static const char *const dst[4] = {"CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H"};
+	s->p_fb = prop_id(s->fd, s->plane, OBJ_PLANE, "FB_ID");
+	s->p_crtc = prop_id(s->fd, s->plane, OBJ_PLANE, "CRTC_ID");
+	for (int i = 0; i < 4; i++) {
+		s->p_src[i] = prop_id(s->fd, s->plane, OBJ_PLANE, src[i]);
+		s->p_dst[i] = prop_id(s->fd, s->plane, OBJ_PLANE, dst[i]);
+	}
+	s->c_active = prop_id(s->fd, s->crtc, OBJ_CRTC, "ACTIVE");
+	s->c_mode = prop_id(s->fd, s->crtc, OBJ_CRTC, "MODE_ID");
+	s->c_out_fence = prop_id(s->fd, s->crtc, OBJ_CRTC, "OUT_FENCE_PTR");
+	s->k_crtc = prop_id(s->fd, s->connector, OBJ_CONNECTOR, "CRTC_ID");
+}
+
+/* An atomic master's view: objects, the mode showing, a framebuffer of it. */
+static int set_scene(const char *path, struct scene *s)
+{
+	struct cap c = {2, 1};
+	struct objects o;
+	uint32_t planes[4];
+	struct plane_res pr = {(uintptr_t)planes, 4, 0};
+	struct get_crtc gc = {0};
+	int rc;
+	s->fd = open_card(path);
+	(void)call(s->fd, SET_CLIENT_CAP, &c);
+	c = (struct cap){3, 1};
+	(void)call(s->fd, SET_CLIENT_CAP, &c);
+	resources(s->fd, &o);
+	(void)call(s->fd, GETPLANERESOURCES, &pr);
+	s->crtc = o.crtcs[0], s->connector = o.connectors[0], s->plane = planes[0];
+	gc.crtc_id = s->crtc;
+	(void)call(s->fd, GETCRTC, &gc);
+	s->w = gc.mode.hdisplay, s->h = gc.mode.vdisplay;
+	find_props(s);
+	struct create_dumb d = {.height = s->h, .width = s->w, .bpp = 32};
+	(void)call(s->fd, CREATE_DUMB, &d);
+	s->handle = d.handle;
+	struct fb_cmd2 r = {.width = s->w, .height = s->h, .pixel_format = XR24, .handles = {d.handle}, .pitches = {d.pitch}};
+	rc = call(s->fd, ADDFB2, &r);
+	s->fb = r.fb_id;
+	struct create_blob b = {(uintptr_t)&gc.mode, sizeof gc.mode, 0};
+	printf("SAME scene: mode valid %u fb rc %d mode blob rc %d\n", gc.mode_valid, rc, call(s->fd, CREATEPROPBLOB, &b));
+	s->mode_blob = b.blob_id;
+	return gc.mode_valid ? 0 : -1;
+}
+
+static void a_flip_with_an_event(struct scene *s)
+{
+	struct request r = {0};
+	struct vblank_event e = {0};
+	struct get_crtc gc = {.crtc_id = s->crtc};
+	show(&r, s, s->fb);
+	printf("SAME commit test-only: %d\n", commit(s->fd, &r, A_TEST_ONLY, 0));
+	printf("SAME commit with an event: %d\n", commit(s->fd, &r, A_EVENT | A_NONBLOCK, 0x1234));
+	int t = one_event(s->fd, &e);
+	printf("SAME the event: type %d length %u user_data %#llx crtc right %d\n", t, e.length,
+	       (unsigned long long)e.user_data, e.crtc_id == s->crtc);
+	(void)call(s->fd, GETCRTC, &gc);
+	printf("SAME the crtc shows our fb: %d mode_valid %u\n", gc.fb_id == s->fb, gc.mode_valid);
+}
+
+static void commit_refusals(struct scene *s)
+{
+	struct request r = {0};
+	show(&r, s, s->fb);
+	expect("commit with an unknown flag", commit(s->fd, &r, 0x8000, 0), -EINVAL);
+	expect("commit test-only with an event", commit(s->fd, &r, A_TEST_ONLY | A_EVENT, 0), -EINVAL);
+	r = (struct request){0}, add(&r, 99999, s->p_fb, s->fb);
+	expect("commit of an object nobody has", commit(s->fd, &r, A_TEST_ONLY, 0), -ENOENT);
+	r = (struct request){0}, add(&r, s->crtc, s->p_fb, s->fb);
+	expect("commit of a property the object has not", commit(s->fd, &r, A_TEST_ONLY, 0), -ENOENT);
+	r = (struct request){0}, show(&r, s, 999999);
+	printf("SAME refuse commit of an fb nobody has: %d\n", commit(s->fd, &r, A_TEST_ONLY, 0));
+	r = (struct request){0}, show(&r, s, s->fb), r.values[4] = (uint64_t)(s->w + 8) << 16;
+	printf("SAME refuse commit of a source past the fb: %d\n", commit(s->fd, &r, A_TEST_ONLY, 0));
+	r = (struct request){0}, show(&r, s, s->fb), r.values[8] = s->w / 2;
+	printf("SAME refuse commit of a plane short of the crtc: %d\n", commit(s->fd, &r, A_TEST_ONLY, 0));
+	r = (struct request){0}, add(&r, s->crtc, s->c_active, 0);
+	expect("commit turning off without modeset", commit(s->fd, &r, A_TEST_ONLY, 0), -EINVAL);
+	r = (struct request){0}, add(&r, s->crtc, s->c_active, 2);
+	expect("commit of ACTIVE 2", commit(s->fd, &r, A_TEST_ONLY | A_ALLOW_MODESET, 0), -EINVAL);
+	struct atomic a = {A_TEST_ONLY, 4, 8, 8, 8, 8, 0, 0};
+	expect("commit of lists at a bad address", call(s->fd, ATOMIC, &a), -EFAULT);
+}
+
+/* Off and on again, with a modeset, and the out fence of a commit. */
+static void off_on_and_a_fence(struct scene *s)
+{
+	struct request r = {0};
+	struct get_crtc gc = {.crtc_id = s->crtc};
+	int32_t fence = -1;
+	add(&r, s->crtc, s->c_active, 0);
+	printf("SAME commit off: %d", commit(s->fd, &r, A_ALLOW_MODESET, 0));
+	(void)call(s->fd, GETCRTC, &gc);
+	printf(" mode_valid %u\n", gc.mode_valid);
+	r = (struct request){0};
+	add(&r, s->crtc, s->c_active, 1);
+	add(&r, s->crtc, s->c_mode, s->mode_blob);
+	add(&r, s->crtc, s->c_out_fence, (uintptr_t)&fence);
+	add(&r, s->connector, s->k_crtc, s->crtc);
+	show(&r, s, s->fb);
+	printf("SAME commit on, with an out fence: %d fence %s", commit(s->fd, &r, A_ALLOW_MODESET, 0),
+	       fence >= 0 ? "given" : "none");
+	struct pollfd p = {.fd = fence, .events = POLLIN};
+	printf(" signals %d\n", fence >= 0 && poll(&p, 1, 500) == 1);
+	if (fence >= 0)
+		close(fence);
+}
+
+static void legacy_flip_and_setcrtc(struct scene *s)
+{
+	struct page_flip f = {.crtc_id = s->crtc, .fb_id = s->fb, .flags = 1, .user_data = 0x77};
+	struct vblank_event e = {0};
+	struct get_crtc gc = {.crtc_id = s->crtc, .fb_id = s->fb, .mode_valid = 1,
+			      .set_connectors_ptr = (uintptr_t)&s->connector, .count_connectors = 1};
+	struct get_crtc cur = {.crtc_id = s->crtc};
+	(void)call(s->fd, GETCRTC, &cur);
+	gc.mode = cur.mode;
+	printf("SAME page flip: %d", call(s->fd, PAGE_FLIP, &f));
+	int t = one_event(s->fd, &e);
+	printf(" event %d user_data %#llx\n", t, (unsigned long long)e.user_data);
+	f.crtc_id = 99999;
+	expect("page flip of a crtc nobody has", call(s->fd, PAGE_FLIP, &f), -ENOENT);
+	printf("SAME setcrtc: %d\n", call(s->fd, SETCRTC, &gc));
+}
+
+static void masters(const char *path, struct scene *s)
+{
+	int other = open_card(path);
+	struct request r = {0};
+	struct cap c = {3, 1};
+	(void)call(other, SET_CLIENT_CAP, &c);
+	show(&r, s, s->fb);
+	printf("SAME the second open commits: %d\n", commit(other, &r, A_TEST_ONLY, 0));
+	printf("SAME the second open sets master: %d\n", call(other, SET_MASTER, NULL));
+	printf("SAME the first drops master: %d; the second sets it: %d\n", call(s->fd, DROP_MASTER, NULL),
+	       call(other, SET_MASTER, NULL));
+	printf("SAME then the first commits: %d\n", commit(s->fd, &r, A_TEST_ONLY, 0));
+	printf("SAME the second drops it, the first takes it back: %d %d\n", call(other, DROP_MASTER, NULL),
+	       call(s->fd, SET_MASTER, NULL));
+	close(other);
+}
+
+/* Removing the fb on show, then everyone gone: the console comes back. */
+static void rmfb_and_the_console(const char *path, struct scene *s)
+{
+	struct get_crtc gc = {.crtc_id = s->crtc};
+	uint32_t id = s->fb;
+	printf("SAME rmfb of the fb on show: %d", call(s->fd, RMFB, &id));
+	(void)call(s->fd, GETCRTC, &gc);
+	printf(" then fb %s mode_valid %u\n", set(gc.fb_id), gc.mode_valid);
+	close(s->fd);
+	int fd = open_card(path);
+	gc = (struct get_crtc){.crtc_id = s->crtc};
+	(void)call(fd, GETCRTC, &gc);
+	printf("SAME after every client closed: fb %s mode_valid %u\n", set(gc.fb_id), gc.mode_valid);
+	close(fd);
+}
+
+static void commits(const char *path)
+{
+	struct scene s = {0};
+	printf("== commits, events, master\n");
+	if (set_scene(path, &s) != 0) {
+		printf("SAME no mode showing: no commits tested\n");
+		return;
+	}
+	a_flip_with_an_event(&s);
+	commit_refusals(&s);
+	off_on_and_a_fence(&s);
+	legacy_flip_and_setcrtc(&s);
+	masters(path, &s);
+	rmfb_and_the_console(path, &s);
+}
+
 /* Everything an object shows, as a client in one state sees it. */
 static void as_client(const char *path, const char *state, uint64_t universal, uint64_t atomic)
 {
@@ -645,8 +926,27 @@ static void as_client(const char *path, const char *state, uint64_t universal, u
 	close(fd);
 }
 
+/* `kms_test hold`: shows a framebuffer of its own (black) and
+ * sleeps, for a test that kills it and looks whether the console is back. */
+static int hold(void)
+{
+	struct scene s = {0};
+	struct request r = {0};
+	int rc;
+	if (set_scene(NULL, &s) != 0)
+		return 2;
+	show(&r, &s, s.fb);
+	rc = commit(s.fd, &r, 0, 0);
+	printf("holding the screen: commit %d\n", rc);
+	fflush(stdout);
+	for (;;)
+		pause();
+}
+
 int main(int argc, char **argv)
 {
+	if (argc > 1 && strcmp(argv[1], "hold") == 0)
+		return hold();
 	const char *path = argc > 1 ? argv[1] : NULL;
 	int fd = open_card(path);
 	struct objects o;
@@ -667,6 +967,7 @@ int main(int argc, char **argv)
 	as_client(path, "universal", 1, 0);
 	as_client(path, "atomic", 1, 1);
 	dumb_buffers(path);
+	commits(path);
 	printf("kms_test: %d unexpected refusal(s)\n", failures);
 	return failures == 0 ? 0 : 1;
 }

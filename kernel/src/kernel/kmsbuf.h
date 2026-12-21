@@ -11,6 +11,7 @@
 #ifndef MINIKERN_KERNEL_KMSBUF_H
 #define MINIKERN_KERNEL_KMSBUF_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "core/area.h"
@@ -53,8 +54,17 @@ int32_t kmsbuf_rmfb(struct kms_buffers *b, void *data);
 int32_t kmsbuf_handle_to_fd(struct kms_buffers *b, void *data);
 int32_t kmsbuf_fd_to_handle(struct kms_buffers *b, void *data);
 
+/* Whether the display can show this buffer's memory: one run, below 4 GiB. */
+bool kmsbuf_display_reaches(const struct pvr_bo *bo);
+
+/* Where a buffer the display reaches starts. */
+phys_t kmsbuf_phys(const struct pvr_bo *bo);
+
 /* For `mmap`: the area MAP_DUMB gave this offset for, NULL otherwise. */
 struct area *kmsbuf_area_at(const struct kms_buffers *b, uint64_t offset);
+
+/* The client's framebuffer `id`, or NULL. */
+const struct kms_fb *kmsbuf_fb(const struct kms_buffers *b, uint32_t id);
 
 /* The client's framebuffers' ids into `out` (KMS_FBS_MAX room); how many. */
 uint32_t kmsbuf_fb_ids(const struct kms_buffers *b, uint32_t *out);

@@ -13,12 +13,13 @@
 #include <stdint.h>
 
 #include "core/kms.h"
+#include "kernel/kmscommit.h"
 
 struct device_owner;
 
-/* Makes the node and its /sys files. `snapshot` fills what the display is
- * now (the composition root's: the display driver's). */
-int kmsdev_install(void (*snapshot)(struct kms_card *out), const struct device_owner *owner);
+/* Makes the node, its /sys files and the commits' flip watcher, over the
+ * display's ports (the composition root's: the display driver's). */
+int kmsdev_install(const struct kms_display_ports *display, const struct device_owner *owner);
 
 /* How many are open now. */
 uint32_t kmsdev_clients(void);

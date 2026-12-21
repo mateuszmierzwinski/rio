@@ -93,6 +93,9 @@ int dc8200_scanout(phys_t fb, uint32_t stride, const struct display_timing *t);
  * KERR_RANGE above 4 GiB. */
 int dc8200_flip(phys_t fb);
 
+/* The same, with the picture's stride, taken at the same vsync (E2.9). */
+int dc8200_flip_with_stride(phys_t fb, uint32_t stride);
+
 /* Whether the plane's commit bit still reads set: if the controller clears it
  * when it latches, a set bit at a vsync is a flip it did not take. */
 bool dc8200_commit_pending(void);

@@ -1057,6 +1057,12 @@ static void trace_handled_fault(const struct trapframe *tf, const char *how) {
  * gone, and treating "no mapping" as a user fault is how that was misread as
  * a program producing no output.
  */
+/* sstatus.SPP: the mode the trap came from, 1 for supervisor. A kernel that
+ * calls through a null pointer traps with a low pc, in user space's range,
+ * and only this bit tells it from a program's fault (E2.9 met one: the
+ * fences' ports unset without the GPU). */
+#define SSTATUS_SPP_BIT (1ull << 8)
+
 static bool pc_outside_user_space(virt_t pc) {
     const struct pgtable *kernel = mmu_kernel_table();
     phys_t phys = 0;
@@ -1175,11 +1181,12 @@ static bool on_user_trap(struct trapframe *tf) {
      * where this kernel still lives — the bottom-half identity map the
      * roadmap wants to leave. A user program cannot execute there, so a pc
      * inside it is the kernel's. */
-    bool pc_is_the_kernels = pc_outside_user_space(tf->sepc);
+    bool from_the_kernel = (tf->sstatus & SSTATUS_SPP_BIT) != 0u; /* the trap came from supervisor mode */
+    bool pc_is_the_kernels = pc_outside_user_space(tf->sepc) || from_the_kernel;
     if (pc_is_the_kernels) {
-        kprintf("\nuspace: **the kernel itself faulted** — pc %016llx is not user-executable "
-                "memory\n",
-                (unsigned long long)tf->sepc);
+        kprintf("\nuspace: **the kernel itself faulted** — pc %016llx %s\n", (unsigned long long)tf->sepc,
+                from_the_kernel ? "in supervisor mode (a call through a null or stale pointer, if the pc is low)"
+                                : "is not user-executable memory");
     }
     kprintf("\nuspace: fault in %s (pid %u tid %llu, sp %016llx): %s at sepc %016llx, "
             "stval %016llx\n",

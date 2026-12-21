@@ -232,7 +232,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   **Dumb buffers and framebuffers** (E2.8, `kernel/kmsbuf.h`, `core/kmsfb.h`): a dumb buffer is a GPU buffer object of
   contiguous, uncached memory below 4 GiB, so PRIME shares it with renderD128 and the GPU draws into it
   (`tests/gpu/display/dumb_gpu`, on both kernels). Framebuffers hold their buffer; ADDFB refuses memory the display
-  cannot read. Every refusal is Linux's, in Linux's order (kms_test's dumb section against vkms). Commits are E2.9.
+  cannot read. Every refusal is Linux's, in Linux's order (kms_test's dumb section against vkms).
+  **Commits, events, master** (E2.9, `kernel/kmscommit.h`, `core/kmsatomic.h`): the first open is master; atomic commits
+  (test-only, non-blocking, page-flip events, modesets), the older PAGE_FLIP and SETCRTC, mode blobs, out fences as sync
+  files (`kernel/syncfile.h`). The controller takes a picture at a vsync; the `kms_flip` thread sees it taken and sends
+  the event, signals the fence, lets the old picture go. The card runs one mode (a commit may not change it), the plane
+  neither scales nor moves. When the last client closes (a killed program included) the console is shown again.
+  `/proc/display` says what is shown. 173 lines of kms_test agree with vkms.
 - **Pausing on unplug** (E2.13, `kernel/displaypause.h`): when the monitor goes, processes labelled `display` or `desktop` are
   paused with `sched_freeze_process`, the freezer with a reason of its own: hibernation's thaw leaves them paused. On plug
   they are resumed and sent SIGWINCH. Root can write `unplug` or `plug` to `/proc/display` to run the same path without the
@@ -280,6 +286,11 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **Install ports early; composition-root order is design** — a late kernel lock drifted the ticket counters;
   clocks enabled after storage made SD "could not be clocked".
 - **Nothing large goes on a kernel stack** (`-Wframe-larger-than=1024`) — `noinline` on XFS helpers is load-bearing.
+
+- **A port installed by one subsystem is a dependency of every user of it** (2026-12-21, E2.9) — the fences' memory
+  ports were set only by the GPU's DRM code, so a display commit's out fence, on a boot without `minikern.pvr`,
+  called through a null pointer. The fault was then headed "fault in user code", because the pc (0) is in user
+  space's range: the origin is now also taken from `sstatus.SPP`.
 
 **Silent no-ops**
 - **A textual edit or regex that matches nothing — or too much — is silent** — `ticks++` vs `timer.ticks++`

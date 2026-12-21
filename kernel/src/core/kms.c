@@ -121,57 +121,49 @@ static const struct named_value dpms_names[] = {{0, "On"}, {1, "Standby"}, {2, "
 static const struct named_value link_names[] = {{0, "Good"}, {1, "Bad"}};
 static const struct named_value plane_type_names[] = {{0, "Overlay"}, {1, "Primary"}, {2, "Cursor"}};
 
-/* Every property, its id its index + 1. The order of each object's list
- * below is Linux's. */
-enum {
-    P_ACTIVE, P_MODE_ID, P_OUT_FENCE_PTR, P_VRR_ENABLED,
-    P_EDID, P_DPMS, P_LINK_STATUS, P_NON_DESKTOP, P_TILE, P_CRTC_ID,
-    P_TYPE, P_FB_ID, P_IN_FENCE_FD, P_CRTC_X, P_CRTC_Y, P_CRTC_W, P_CRTC_H,
-    P_SRC_X, P_SRC_Y, P_SRC_W, P_SRC_H, P_IN_FORMATS, P_COUNT
-};
 
 #define INT32_LOW (-2147483647LL - 1)
 #define INT32_HIGH 2147483647LL
 #define UINT32_HIGH 4294967295LL
 
-static const struct property properties[P_COUNT] = {
-    [P_ACTIVE] = {"ACTIVE", PROP_RANGE | PROP_ATOMIC, 0, 1, 0, NULL, 0},
-    [P_MODE_ID] = {"MODE_ID", PROP_BLOB | PROP_ATOMIC, 0, 0, 0, NULL, 0},
-    [P_OUT_FENCE_PTR] = {"OUT_FENCE_PTR", PROP_RANGE | PROP_ATOMIC, 0, -1, 0, NULL, 0},
-    [P_VRR_ENABLED] = {"VRR_ENABLED", PROP_RANGE, 0, 1, 0, NULL, 0},
-    [P_EDID] = {"EDID", PROP_BLOB | PROP_IMMUTABLE, 0, 0, 0, NULL, 0},
-    [P_DPMS] = {"DPMS", PROP_ENUM, 0, 0, 0, dpms_names, 4},
-    [P_LINK_STATUS] = {"link-status", PROP_ENUM, 0, 0, 0, link_names, 2},
-    [P_NON_DESKTOP] = {"non-desktop", PROP_RANGE | PROP_IMMUTABLE, 0, 1, 0, NULL, 0},
-    [P_TILE] = {"TILE", PROP_BLOB | PROP_IMMUTABLE, 0, 0, 0, NULL, 0},
-    [P_CRTC_ID] = {"CRTC_ID", PROP_OBJECT | PROP_ATOMIC, 0, 0, OBJ_CRTC, NULL, 0},
-    [P_TYPE] = {"type", PROP_ENUM | PROP_IMMUTABLE, 0, 0, 0, plane_type_names, 3},
-    [P_FB_ID] = {"FB_ID", PROP_OBJECT | PROP_ATOMIC, 0, 0, OBJ_FB, NULL, 0},
-    [P_IN_FENCE_FD] = {"IN_FENCE_FD", PROP_SIGNED_RANGE | PROP_ATOMIC, -1, INT32_HIGH, 0, NULL, 0},
-    [P_CRTC_X] = {"CRTC_X", PROP_SIGNED_RANGE | PROP_ATOMIC, INT32_LOW, INT32_HIGH, 0, NULL, 0},
-    [P_CRTC_Y] = {"CRTC_Y", PROP_SIGNED_RANGE | PROP_ATOMIC, INT32_LOW, INT32_HIGH, 0, NULL, 0},
-    [P_CRTC_W] = {"CRTC_W", PROP_RANGE | PROP_ATOMIC, 0, INT32_HIGH, 0, NULL, 0},
-    [P_CRTC_H] = {"CRTC_H", PROP_RANGE | PROP_ATOMIC, 0, INT32_HIGH, 0, NULL, 0},
-    [P_SRC_X] = {"SRC_X", PROP_RANGE | PROP_ATOMIC, 0, UINT32_HIGH, 0, NULL, 0},
-    [P_SRC_Y] = {"SRC_Y", PROP_RANGE | PROP_ATOMIC, 0, UINT32_HIGH, 0, NULL, 0},
-    [P_SRC_W] = {"SRC_W", PROP_RANGE | PROP_ATOMIC, 0, UINT32_HIGH, 0, NULL, 0},
-    [P_SRC_H] = {"SRC_H", PROP_RANGE | PROP_ATOMIC, 0, UINT32_HIGH, 0, NULL, 0},
-    [P_IN_FORMATS] = {"IN_FORMATS", PROP_BLOB | PROP_IMMUTABLE, 0, 0, 0, NULL, 0},
+static const struct property properties[KMS_P_COUNT] = {
+    [KMS_P_ACTIVE] = {"ACTIVE", PROP_RANGE | PROP_ATOMIC, 0, 1, 0, NULL, 0},
+    [KMS_P_MODE_ID] = {"MODE_ID", PROP_BLOB | PROP_ATOMIC, 0, 0, 0, NULL, 0},
+    [KMS_P_OUT_FENCE_PTR] = {"OUT_FENCE_PTR", PROP_RANGE | PROP_ATOMIC, 0, -1, 0, NULL, 0},
+    [KMS_P_VRR_ENABLED] = {"VRR_ENABLED", PROP_RANGE, 0, 1, 0, NULL, 0},
+    [KMS_P_EDID] = {"EDID", PROP_BLOB | PROP_IMMUTABLE, 0, 0, 0, NULL, 0},
+    [KMS_P_DPMS] = {"DPMS", PROP_ENUM, 0, 0, 0, dpms_names, 4},
+    [KMS_P_LINK_STATUS] = {"link-status", PROP_ENUM, 0, 0, 0, link_names, 2},
+    [KMS_P_NON_DESKTOP] = {"non-desktop", PROP_RANGE | PROP_IMMUTABLE, 0, 1, 0, NULL, 0},
+    [KMS_P_TILE] = {"TILE", PROP_BLOB | PROP_IMMUTABLE, 0, 0, 0, NULL, 0},
+    [KMS_P_CRTC_ID] = {"CRTC_ID", PROP_OBJECT | PROP_ATOMIC, 0, 0, OBJ_CRTC, NULL, 0},
+    [KMS_P_TYPE] = {"type", PROP_ENUM | PROP_IMMUTABLE, 0, 0, 0, plane_type_names, 3},
+    [KMS_P_FB_ID] = {"FB_ID", PROP_OBJECT | PROP_ATOMIC, 0, 0, OBJ_FB, NULL, 0},
+    [KMS_P_IN_FENCE_FD] = {"IN_FENCE_FD", PROP_SIGNED_RANGE | PROP_ATOMIC, -1, INT32_HIGH, 0, NULL, 0},
+    [KMS_P_CRTC_X] = {"CRTC_X", PROP_SIGNED_RANGE | PROP_ATOMIC, INT32_LOW, INT32_HIGH, 0, NULL, 0},
+    [KMS_P_CRTC_Y] = {"CRTC_Y", PROP_SIGNED_RANGE | PROP_ATOMIC, INT32_LOW, INT32_HIGH, 0, NULL, 0},
+    [KMS_P_CRTC_W] = {"CRTC_W", PROP_RANGE | PROP_ATOMIC, 0, INT32_HIGH, 0, NULL, 0},
+    [KMS_P_CRTC_H] = {"CRTC_H", PROP_RANGE | PROP_ATOMIC, 0, INT32_HIGH, 0, NULL, 0},
+    [KMS_P_SRC_X] = {"SRC_X", PROP_RANGE | PROP_ATOMIC, 0, UINT32_HIGH, 0, NULL, 0},
+    [KMS_P_SRC_Y] = {"SRC_Y", PROP_RANGE | PROP_ATOMIC, 0, UINT32_HIGH, 0, NULL, 0},
+    [KMS_P_SRC_W] = {"SRC_W", PROP_RANGE | PROP_ATOMIC, 0, UINT32_HIGH, 0, NULL, 0},
+    [KMS_P_SRC_H] = {"SRC_H", PROP_RANGE | PROP_ATOMIC, 0, UINT32_HIGH, 0, NULL, 0},
+    [KMS_P_IN_FORMATS] = {"IN_FORMATS", PROP_BLOB | PROP_IMMUTABLE, 0, 0, 0, NULL, 0},
 };
 
-static const uint8_t crtc_props[] = {P_ACTIVE, P_MODE_ID, P_OUT_FENCE_PTR, P_VRR_ENABLED};
-static const uint8_t connector_props[] = {P_EDID, P_DPMS, P_LINK_STATUS, P_NON_DESKTOP, P_TILE, P_CRTC_ID};
-static const uint8_t plane_props[] = {P_TYPE,   P_FB_ID,  P_IN_FENCE_FD, P_CRTC_ID, P_CRTC_X, P_CRTC_Y,
-                                      P_CRTC_W, P_CRTC_H, P_SRC_X,       P_SRC_Y,   P_SRC_W,  P_SRC_H,
-                                      P_IN_FORMATS};
+static const uint8_t crtc_props[] = {KMS_P_ACTIVE, KMS_P_MODE_ID, KMS_P_OUT_FENCE_PTR, KMS_P_VRR_ENABLED};
+static const uint8_t connector_props[] = {KMS_P_EDID, KMS_P_DPMS, KMS_P_LINK_STATUS, KMS_P_NON_DESKTOP, KMS_P_TILE, KMS_P_CRTC_ID};
+static const uint8_t plane_props[] = {KMS_P_TYPE,   KMS_P_FB_ID,  KMS_P_IN_FENCE_FD, KMS_P_CRTC_ID, KMS_P_CRTC_X, KMS_P_CRTC_Y,
+                                      KMS_P_CRTC_W, KMS_P_CRTC_H, KMS_P_SRC_X,       KMS_P_SRC_Y,   KMS_P_SRC_W,  KMS_P_SRC_H,
+                                      KMS_P_IN_FORMATS};
 
 /* An object's current value for property `p`. */
 static uint64_t crtc_value(const struct kms_card *card, uint32_t p) {
     switch (p) {
-    case P_ACTIVE:
+    case KMS_P_ACTIVE:
         return card->lit ? 1u : 0u;
-    case P_MODE_ID:
-        return card->lit ? KMS_ID_BLOB_MODE : 0u;
+    case KMS_P_MODE_ID:
+        return card->enabled ? KMS_ID_BLOB_MODE : 0u;
     default:
         return 0; /* OUT_FENCE_PTR, VRR_ENABLED */
     }
@@ -179,12 +171,12 @@ static uint64_t crtc_value(const struct kms_card *card, uint32_t p) {
 
 static uint64_t connector_value(const struct kms_card *card, uint32_t p) {
     switch (p) {
-    case P_EDID:
+    case KMS_P_EDID:
         return card->connected && card->has_edid ? KMS_ID_BLOB_EDID : 0u;
-    case P_DPMS:
+    case KMS_P_DPMS:
         return card->lit ? 0u : 3u; /* On, or Off */
-    case P_CRTC_ID:
-        return card->lit ? KMS_ID_CRTC : 0u;
+    case KMS_P_CRTC_ID:
+        return card->enabled ? KMS_ID_CRTC : 0u;
     default:
         return 0; /* link-status Good, non-desktop, TILE */
     }
@@ -193,13 +185,13 @@ static uint64_t connector_value(const struct kms_card *card, uint32_t p) {
 /* The plane's position and size: the picture on the whole mode while lit. */
 static uint64_t plane_geometry(const struct kms_card *card, uint32_t p) {
     switch (p) {
-    case P_CRTC_W:
+    case KMS_P_CRTC_W:
         return card->current.hactive;
-    case P_CRTC_H:
+    case KMS_P_CRTC_H:
         return card->current.vactive;
-    case P_SRC_W:
+    case KMS_P_SRC_W:
         return (uint64_t)card->fb_width << 16;
-    case P_SRC_H:
+    case KMS_P_SRC_H:
         return (uint64_t)card->fb_height << 16;
     default:
         return 0; /* CRTC_X, CRTC_Y, SRC_X, SRC_Y */
@@ -208,18 +200,18 @@ static uint64_t plane_geometry(const struct kms_card *card, uint32_t p) {
 
 static uint64_t plane_value(const struct kms_card *card, uint32_t p) {
     switch (p) {
-    case P_TYPE:
+    case KMS_P_TYPE:
         return 1; /* Primary */
-    case P_FB_ID:
-        return card->lit ? KMS_ID_CONSOLE_FB : 0u;
-    case P_IN_FENCE_FD:
+    case KMS_P_FB_ID:
+        return card->plane_fb;
+    case KMS_P_IN_FENCE_FD:
         return (uint64_t)-1;
-    case P_CRTC_ID:
-        return card->lit ? KMS_ID_CRTC : 0u;
-    case P_IN_FORMATS:
+    case KMS_P_CRTC_ID:
+        return card->plane_fb != 0u ? KMS_ID_CRTC : 0u;
+    case KMS_P_IN_FORMATS:
         return KMS_ID_BLOB_FORMATS;
     default:
-        return card->lit ? plane_geometry(card, p) : 0u;
+        return card->plane_fb != 0u ? plane_geometry(card, p) : 0u;
     }
 }
 
@@ -382,12 +374,12 @@ int32_t kms_get_crtc(const struct kms_card *card, const struct kms_client *cl, v
         return KERR_NOENT;
     }
     c->gamma_size = 0;
-    c->fb_id = card->lit ? KMS_ID_CONSOLE_FB : 0u;
+    c->fb_id = card->plane_fb;
     c->x = 0;
     c->y = 0;
-    c->mode_valid = card->lit ? 1u : 0u;
+    c->mode_valid = card->enabled ? 1u : 0u;
     c->mode = (struct kms_modeinfo){0};
-    if (card->lit) {
+    if (card->enabled) {
         kms_modeinfo_from(&card->current, false, cl->aspect, &c->mode);
     }
     return KERR_OK;
@@ -399,7 +391,7 @@ int32_t kms_get_encoder(const struct kms_card *card, void *data) {
         return KERR_NOENT;
     }
     e->encoder_type = ENCODER_TMDS;
-    e->crtc_id = card->lit ? KMS_ID_CRTC : 0u;
+    e->crtc_id = card->enabled ? KMS_ID_CRTC : 0u;
     e->possible_crtcs = 1;
     e->possible_clones = 1;
     return KERR_OK;
@@ -499,7 +491,7 @@ int32_t kms_get_connector(const struct kms_card *card, const struct kms_client *
     rc = rc != KERR_OK ? rc
                        : give_properties(card, cl, OBJ_CONNECTOR, k->props_ptr, k->prop_values_ptr,
                                          &k->count_props, io);
-    k->encoder_id = card->lit ? KMS_ID_ENCODER : 0u;
+    k->encoder_id = card->enabled ? KMS_ID_ENCODER : 0u;
     k->connector_type = CONNECTOR_HDMIA;
     k->connector_type_id = 1;
     k->connection = card->connected ? CONNECTED : DISCONNECTED;
@@ -537,7 +529,7 @@ int32_t kms_get_property(void *data, const struct kms_io *io) {
     struct get_property *g = data;
     const struct property *p;
     uint32_t c = 0;
-    if (g->prop_id == 0u || g->prop_id > P_COUNT) {
+    if (g->prop_id == 0u || g->prop_id > KMS_P_COUNT) {
         return KERR_NOENT;
     }
     p = &properties[g->prop_id - 1u];
@@ -577,7 +569,7 @@ static void formats_blob(uint8_t out[FORMATS_BLOB_BYTES]) {
  * that is no blob now. */
 static uint32_t blob_bytes(const struct kms_card *card, uint32_t id, uint8_t *buf) {
     struct kms_modeinfo m;
-    if (id == KMS_ID_BLOB_MODE && card->lit) {
+    if (id == KMS_ID_BLOB_MODE && card->enabled) {
         kms_modeinfo_from(&card->current, false, false, &m);
         for (uint32_t i = 0; i < sizeof m; i++) {
             buf[i] = ((const uint8_t *)&m)[i];
@@ -631,11 +623,33 @@ int32_t kms_get_plane(const struct kms_card *card, void *data, const struct kms_
     if (p->plane_id != KMS_ID_PLANE) {
         return KERR_NOENT;
     }
-    p->crtc_id = card->lit ? KMS_ID_CRTC : 0u;
-    p->fb_id = card->lit ? KMS_ID_CONSOLE_FB : 0u;
+    p->crtc_id = card->plane_fb != 0u ? KMS_ID_CRTC : 0u;
+    p->fb_id = card->plane_fb;
     p->possible_crtcs = 1;
     p->gamma_size = 0;
     rc = give_all(io, p->format_type_ptr, p->count_format_types, plane_formats, FORMAT_COUNT, 4);
     p->count_format_types = FORMAT_COUNT;
     return rc;
+}
+
+bool kms_object_has_property(uint32_t obj, uint32_t prop) {
+    uint32_t n = 0;
+    const uint8_t *list = list_of(obj, obj == KMS_ID_CRTC ? OBJ_CRTC : obj == KMS_ID_CONNECTOR ? OBJ_CONNECTOR : OBJ_PLANE, &n);
+    for (uint32_t i = 0; list != NULL && i < n; i++) {
+        if (list[i] + 1u == prop) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool kms_property_range(uint32_t prop, int64_t *min, int64_t *max, bool *is_signed) {
+    const struct property *p = prop == 0u || prop > KMS_P_COUNT ? NULL : &properties[prop - 1u];
+    if (p == NULL || ((p->flags & PROP_RANGE) == 0u && (p->flags & PROP_SIGNED_RANGE) != PROP_SIGNED_RANGE)) {
+        return false;
+    }
+    *min = p->min;
+    *max = p->max;
+    *is_signed = (p->flags & PROP_SIGNED_RANGE) == PROP_SIGNED_RANGE;
+    return true;
 }

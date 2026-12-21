@@ -25,8 +25,8 @@ static const struct display_timing p720 = {74250, 1280, 1390, 1430, 1650, 720, 7
 
 /* A lit display with a monitor and its EDID: the board today. */
 static struct kms_card lit_card(void) {
-    struct kms_card c = {.connected = true, .lit = true, .nmodes = 2, .fb_width = 1280, .fb_height = 720,
-                         .fb_pitch = 5120, .has_edid = true};
+    struct kms_card c = {.connected = true, .enabled = true, .lit = true, .plane_fb = KMS_ID_CONSOLE_FB,
+                         .nmodes = 2, .fb_width = 1280, .fb_height = 720, .fb_pitch = 5120, .has_edid = true};
     c.modes[0] = p720;
     c.modes[1] = p1080;
     c.current = p720;
@@ -144,6 +144,8 @@ static void test_no_monitor_no_modes(void) {
     struct get_connector k = {.connector_id = KMS_ID_CONNECTOR};
     card.connected = false;
     card.lit = false;
+    card.enabled = false;
+    card.plane_fb = 0;
     KTEST_CHECK(kms_get_connector(&card, &cl, &k, &io) == KERR_OK);
     KTEST_CHECK(k.nmodes == 0u && k.connection == 2u && k.encoder_id == 0u && k.mm_w == 0u);
 }
@@ -236,7 +238,7 @@ static void test_blobs(void) {
     }
     b = (typeof(b)){KMS_ID_BLOB_EDID, 128, BAD_ADDRESS};
     KTEST_CHECK(kms_get_blob(&card, &b, &io) == KERR_FAULT);
-    card.lit = false;
+    card.enabled = false;
     b = (typeof(b)){KMS_ID_BLOB_MODE, 0, 0};
     KTEST_CHECK(kms_get_blob(&card, &b, &io) == KERR_NOENT);
     b = (typeof(b)){0, 0, 0};

@@ -303,6 +303,10 @@ int dc8200_scanout(phys_t fb, uint32_t stride, const struct display_timing *t) {
 }
 
 int dc8200_flip(phys_t fb) {
+    return regs == NULL ? KERR_NODEV : dc8200_flip_with_stride(fb, get(FB_STRIDE));
+}
+
+int dc8200_flip_with_stride(phys_t fb, uint32_t stride) {
     if (regs == NULL) {
         return KERR_NODEV;
     }
@@ -311,6 +315,7 @@ int dc8200_flip(phys_t fb) {
     }
     put(FB_CONFIG_EX, get(FB_CONFIG_EX) & ~FB_EX_COMMIT);
     put(FB_ADDRESS, (uint32_t)fb);
+    put(FB_STRIDE, stride);
     put(FB_CONFIG_EX, get(FB_CONFIG_EX) | FB_EX_COMMIT);
     return KERR_OK;
 }

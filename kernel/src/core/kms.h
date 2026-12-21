@@ -35,11 +35,13 @@ struct kms_modeinfo {
 /* What the display is now: the kernel's snapshot, taken for each request. */
 struct kms_card {
     bool connected;
-    bool lit;                    /* showing the console's picture */
+    bool enabled;                /* the CRTC has a mode set */
+    bool lit;                    /* the CRTC is active */
+    uint32_t plane_fb;           /* the framebuffer on the plane, 0: none (the console's is KMS_ID_CONSOLE_FB) */
     uint32_t nmodes;             /* the preferred first */
     struct display_timing modes[KMS_MAX_MODES];
     struct display_timing current; /* when lit */
-    uint32_t fb_width, fb_height, fb_pitch;
+    uint32_t fb_width, fb_height, fb_pitch; /* plane_fb's */
     bool has_edid;
     uint8_t edid[KMS_EDID_BYTES];
 };
@@ -81,6 +83,24 @@ int32_t kms_get_plane_resources(const struct kms_client *cl, void *data, const s
 int32_t kms_get_plane(const struct kms_card *card, void *data, const struct kms_io *io);
 int32_t kms_obj_get_properties(const struct kms_card *card, const struct kms_client *cl, void *data,
                                const struct kms_io *io);
+
+/* Every property; its id is its value + 1. The order of each object's list
+ * is Linux's. */
+enum kms_prop {
+    KMS_P_ACTIVE, KMS_P_MODE_ID, KMS_P_OUT_FENCE_PTR, KMS_P_VRR_ENABLED,
+    KMS_P_EDID, KMS_P_DPMS, KMS_P_LINK_STATUS, KMS_P_NON_DESKTOP, KMS_P_TILE, KMS_P_CRTC_ID,
+    KMS_P_TYPE, KMS_P_FB_ID, KMS_P_IN_FENCE_FD, KMS_P_CRTC_X, KMS_P_CRTC_Y, KMS_P_CRTC_W, KMS_P_CRTC_H,
+    KMS_P_SRC_X, KMS_P_SRC_Y, KMS_P_SRC_W, KMS_P_SRC_H, KMS_P_IN_FORMATS, KMS_P_COUNT
+};
+
+/* Whether object `obj` (an id of KMS_ID_*) has property `prop` (an id). */
+bool kms_object_has_property(uint32_t obj, uint32_t prop);
+
+/* Property `prop`'s (an id) range, when it is a range or signed range:
+ * true, the bounds, and whether they are signed; false for any other kind.
+ * An unsigned range's bounds are the uint64_t ones (OUT_FENCE_PTR's -1 is
+ * 2^64 - 1). */
+bool kms_property_range(uint32_t prop, int64_t *min, int64_t *max, bool *is_signed);
 
 /* The object ids, for the kernel and tests. */
 enum {

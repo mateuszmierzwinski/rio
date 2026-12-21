@@ -53,19 +53,24 @@ void kmsbuf_drop_all(struct kms_buffers *b) {
 
 /* ── buffers ───────────────────────────────────────────────────────────── */
 
-/* Whether the display can show this memory: one run, below 4 GiB. */
-static bool display_reaches(const struct pvr_bo *bo) {
+bool kmsbuf_display_reaches(const struct pvr_bo *bo) {
     phys_t phys = 0;
     uint64_t run = 0;
     return bo->area->lock == AREA_CONTIGUOUS && area_phys(bo->area, 0, &phys, &run) == KERR_OK &&
            phys + (uint64_t)bo->area->pages * AREA_PAGE <= DISPLAY_REACH;
 }
 
+phys_t kmsbuf_phys(const struct pvr_bo *bo) {
+    phys_t phys = 0;
+    uint64_t run = 0;
+    return area_phys(bo->area, 0, &phys, &run) == KERR_OK ? phys : 0;
+}
+
 /* A dumb buffer the display can show; KERR_NOMEM when the memory it was
  * given is out of the display's reach. */
 static int32_t make_dumb(uint64_t size, struct pvr_bo **out) {
     int rc = pvr_bo_make("dumb_buffer", size, AREA_CONTIGUOUS, PVR_BO_ALLOW_CPU_USERSPACE_ACCESS, out);
-    if (rc == KERR_OK && !display_reaches(*out)) {
+    if (rc == KERR_OK && !kmsbuf_display_reaches(*out)) {
         pvr_bo_put(*out);
         rc = KERR_NOMEM;
     }
@@ -145,7 +150,7 @@ static int32_t add_framebuffer(struct kms_buffers *b, struct kmsfb_cmd2 *r) {
         return rc;
     }
     bo = handles_find(&b->handles, r->handles[0]);
-    if (!display_reaches(bo)) {
+    if (!kmsbuf_display_reaches(bo)) {
         return KERR_INVAL; /* memory the display cannot read: a GPU buffer, not a dumb one */
     }
     if (b->nfbs == KMS_FBS_MAX) {
@@ -180,6 +185,15 @@ int32_t kmsbuf_rmfb(struct kms_buffers *b, void *data) {
         }
     }
     return KERR_NOENT;
+}
+
+const struct kms_fb *kmsbuf_fb(const struct kms_buffers *b, uint32_t id) {
+    for (uint32_t i = 0; i < b->nfbs; i++) {
+        if (b->fbs[i].id == id) {
+            return &b->fbs[i];
+        }
+    }
+    return NULL;
 }
 
 uint32_t kmsbuf_fb_ids(const struct kms_buffers *b, uint32_t *out) {

@@ -73,6 +73,19 @@ void display_jh7110_set_monitor_listener(void (*listener)(bool present));
  * display or, for a plug, a monitor. */
 int display_jh7110_pretend(bool present);
 
+/* Shows the picture at `fb` (below 4 GiB, the mode's size) from the next
+ * vsync (E2.9). KERR_NODEV while the display is not up or frozen. */
+int display_jh7110_show(phys_t fb, uint32_t stride);
+
+/* The console's picture (/dev/fb0), to show it again. */
+void display_jh7110_console(phys_t *fb, uint32_t *stride);
+
+/* Whether the last picture shown waits for its vsync still. */
+bool display_jh7110_flip_pending(void);
+
+/* The vsyncs so far, and when the last one was (monotonic ns). */
+void display_jh7110_vsyncs(uint64_t *count, uint64_t *last_ns);
+
 /* What the display is now, for the display card's requests (core/kms.h). */
 void display_jh7110_kms_card(struct kms_card *out);
 

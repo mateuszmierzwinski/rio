@@ -1,0 +1,161 @@
+E2.9 — atomic commits, events, sync files, master (2026-12-21).
+
+What was built:
+  - core/kmsatomic.{c,h} (pure; //kernel:kmsatomic_test, in //kernel:cve): the card's state (plane, CRTC, connector),
+    a value set on a copy with Linux's refusals (ENOENT for objects and properties not there, EINVAL for values out of
+    range, immutable ones, DPMS through a commit, framebuffers not there, a mode other than the one the display runs),
+    and the copy checked whole (EINVAL for a modeset without ALLOW_MODESET, a CRTC on without a mode or connector, a
+    plane with a framebuffer and no CRTC, an event with the CRTC off; ENOSPC for a source past the framebuffer; ERANGE
+    for a plane that scales, moves or does not cover the CRTC).
+  - kernel/kmscommit.c, kernel/kmsblob.c: master (the first open; DROP/SET_MASTER; EACCES for others' commits), atomic
+    commits, the older PAGE_FLIP and SETCRTC, CREATE/DESTROYPROPBLOB, events read from the card and poll-readable, out
+    fences, in fences waited for; the picture to the controller (console, a client's framebuffer held while shown, or
+    a black frame when off or empty), taken at a vsync, and a kernel thread (kms_flip) that sees it taken and sends the
+    event, signals the fence, lets the old picture go; RMFB of the shown framebuffer takes it off the plane; the last
+    close shows the console again.
+  - kernel/syncfile.{c,h}: a fence as a descriptor (poll, SYNC_IOC_FILE_INFO).
+  - dc8200_flip_with_stride; display_jh7110_show/console/flip_pending/vsyncs; /proc/display's "showing" line.
+  - kms_test: a section for commits, events, fences, master, RMFB and the console coming back; `kms_test hold`.
+
+Found and fixed on the way:
+  - The first board run crashed kms_test (SIGSEGV) at the commit with an out fence. The fences' memory ports were set
+    only by the GPU's DRM code (drm_syncobj_install), and this boot had no minikern.pvr: the out fence called through a
+    null pointer. kmsdev_install now sets them too.
+  - The kernel reported that fault as "fault in user code", because its pc (0) is in user space's range, and ended the
+    process. The origin is now also read from sstatus.SPP: a trap from supervisor mode is the kernel's
+    (kernel/uspace.c). Only the report changes.
+
+The reference: kms_test on the Linux oracle (vkms enable_cursor=0 enable_writeback=0), refs/minikern/2026-12-21-kms-vkms.txt.
+That run was of the test before `hold` was added; the default run prints the same lines.
+
+The comparison (compare.sh, the reference against minikern f5561c34e3bd4a02's card1):
+compare: 173 lines agree
+
+The board run (power-cycled gate; kms_test; a program holding the screen killed; the gate):
+f5561c34e3bd4a02
+minikern.xfs_repair=check minikern.nodisklog minikern.hdmi=1280x720
+06:39:54 power-cycled gate
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted true)
+06:40:41 kms_test
+kms_test: 0 unexpected refusal(s)
+exit 0
+== commits, events, master
+SAME scene: mode valid 1 fb rc 0 mode blob rc 0
+SAME commit test-only: 0
+SAME commit with an event: 0
+SAME the event: type 2 length 32 user_data 0x1234 crtc right 1
+SAME the crtc shows our fb: 1 mode_valid 1
+SAME refuse commit with an unknown flag: -22
+SAME refuse commit test-only with an event: -22
+SAME refuse commit of an object nobody has: -2
+SAME refuse commit of a property the object has not: -2
+SAME refuse commit of an fb nobody has: -22
+SAME refuse commit of a source past the fb: -28
+SAME refuse commit of a plane short of the crtc: -34
+SAME refuse commit turning off without modeset: -22
+SAME refuse commit of ACTIVE 2: -22
+SAME refuse commit of lists at a bad address: -14
+SAME commit off: 0 mode_valid 1
+SAME commit on, with an out fence: 0 fence given signals 1
+SAME page flip: 0 event 2 user_data 0x77
+SAME refuse page flip of a crtc nobody has: -2
+SAME setcrtc: 0
+SAME the second open commits: -13
+SAME the second open sets master: -16
+SAME the first drops master: 0; the second sets it: 0
+SAME then the first commits: -13
+SAME the second drops it, the first takes it back: 0 0
+SAME rmfb of the fb on show: 0 then fb 0 mode_valid 1
+SAME after every client closed: fb set mode_valid 1
+kms_test: 0 unexpected refusal(s)
+exit 0
+06:40:41 killed while holding the screen
+showing: the console
+SAME scene: mode valid 1 fb rc 0 mode blob rc 0
+holding the screen: commit 0
+showing: a program's picture
+showing: the console
+state: up
+06:40:46 gate after
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted false)
+06:41:01 E29-DONE
+
+== minikern's commits section:
+== commits, events, master
+INFO card /dev/dri/card1
+SAME resources (counts only): rc 0 crtcs 1 encoders 1 connectors 1 fbs 0
+INFO resources: width 1..1920 height 1..1080
+SAME resources (filled): rc 0 crtcs 1 encoders 1 connectors 1
+SAME refuse resources into a bad address: -14
+SAME refuse resources with no structure: -14
+SAME scene: mode valid 1 fb rc 0 mode blob rc 0
+SAME commit test-only: 0
+SAME commit with an event: 0
+SAME the event: type 2 length 32 user_data 0x1234 crtc right 1
+SAME the crtc shows our fb: 1 mode_valid 1
+SAME refuse commit with an unknown flag: -22
+SAME refuse commit test-only with an event: -22
+SAME refuse commit of an object nobody has: -2
+SAME refuse commit of a property the object has not: -2
+SAME refuse commit of an fb nobody has: -22
+SAME refuse commit of a source past the fb: -28
+SAME refuse commit of a plane short of the crtc: -34
+SAME refuse commit turning off without modeset: -22
+SAME refuse commit of ACTIVE 2: -22
+SAME refuse commit of lists at a bad address: -14
+SAME commit off: 0 mode_valid 1
+SAME commit on, with an out fence: 0 fence given signals 1
+SAME page flip: 0 event 2 user_data 0x77
+SAME refuse page flip of a crtc nobody has: -2
+SAME setcrtc: 0
+INFO card /dev/dri/card1
+SAME the second open commits: -13
+SAME the second open sets master: -16
+SAME the first drops master: 0; the second sets it: 0
+SAME then the first commits: -13
+SAME the second drops it, the first takes it back: 0 0
+SAME rmfb of the fb on show: 0 then fb 0 mode_valid 1
+INFO card /dev/dri/card1
+SAME after every client closed: fb set mode_valid 1
+kms_test: 0 unexpected refusal(s)
+exit 0
+
+== vkms' commits section:
+== commits, events, master
+INFO card /dev/dri/card0
+SAME resources (counts only): rc 0 crtcs 1 encoders 1 connectors 1 fbs 0
+INFO resources: width 10..8192 height 10..8192
+SAME resources (filled): rc 0 crtcs 1 encoders 1 connectors 1
+SAME refuse resources into a bad address: -14
+SAME refuse resources with no structure: -14
+SAME scene: mode valid 1 fb rc 0 mode blob rc 0
+SAME commit test-only: 0
+SAME commit with an event: 0
+SAME the event: type 2 length 32 user_data 0x1234 crtc right 1
+SAME the crtc shows our fb: 1 mode_valid 1
+SAME refuse commit with an unknown flag: -22
+SAME refuse commit test-only with an event: -22
+SAME refuse commit of an object nobody has: -2
+SAME refuse commit of a property the object has not: -2
+SAME refuse commit of an fb nobody has: -22
+SAME refuse commit of a source past the fb: -28
+SAME refuse commit of a plane short of the crtc: -34
+SAME refuse commit turning off without modeset: -22
+SAME refuse commit of ACTIVE 2: -22
+SAME refuse commit of lists at a bad address: -14
+SAME commit off: 0 mode_valid 1
+SAME commit on, with an out fence: 0 fence given signals 1
+SAME page flip: 0 event 2 user_data 0x77
+SAME refuse page flip of a crtc nobody has: -2
+SAME setcrtc: 0
+INFO card /dev/dri/card0
+SAME the second open commits: -13
+SAME the second open sets master: -16
+SAME the first drops master: 0; the second sets it: 0
+SAME then the first commits: -13
+SAME the second drops it, the first takes it back: 0 0
+SAME rmfb of the fb on show: 0 then fb 0 mode_valid 1
+INFO card /dev/dri/card0
+SAME after every client closed: fb set mode_valid 1
+kms_test: 0 unexpected refusal(s)
+exit 0

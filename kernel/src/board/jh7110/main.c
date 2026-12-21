@@ -2833,7 +2833,10 @@ static bool start_hdmi(const struct fdt *fdt) {
 /* /dev/dri/card1, the display card (E2.7): there whenever HDMI is
  * configured, with /dev/fb0's owner and mode. */
 static void install_the_display_card(const struct device_owner *video) {
-    int rc = kmsdev_install(display_jh7110_kms_card, video);
+    static const struct kms_display_ports display = {display_jh7110_kms_card, display_jh7110_show,
+                                                     display_jh7110_console, display_jh7110_flip_pending,
+                                                     display_jh7110_vsyncs};
+    int rc = kmsdev_install(&display, video);
     if (rc != KERR_OK) {
         kprintf("display: /dev/dri/card1 could not be installed (rc %d)\n", rc);
     }

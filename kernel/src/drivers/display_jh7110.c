@@ -741,6 +741,10 @@ uint32_t display_jh7110_status(char *out, uint32_t room) {
     at += status_line(out + at, room - at, "underflow",
                       display.up && !display.frozen && dc8200_underflow() ? "yes" : "no");
     at += hotplug_status(out + at, room - at);
+    at += status_line(out + at, room - at, "showing",
+                      !display.up || display.frozen               ? "nothing"
+                      : dc8200_fb_address() == (uint32_t)display.fb ? "the console"
+                                                                    : "a program's picture");
     return at + vsync_status(out + at, room - at);
 }
 
@@ -764,6 +768,8 @@ void display_jh7110_kms_card(struct kms_card *out) {
     *out = (struct kms_card){0};
     out->connected = display.monitor.present;
     out->lit = display.up && !display.frozen;
+    out->enabled = out->lit;
+    out->plane_fb = out->lit ? KMS_ID_CONSOLE_FB : 0u;
     if (display.mode != NULL) {
         out->current = *display.mode;
         out->fb_width = display.mode->hactive;
@@ -775,4 +781,24 @@ void display_jh7110_kms_card(struct kms_card *out) {
     for (uint32_t i = 0; out->has_edid && i < EDID_BLOCK_BYTES && i < KMS_EDID_BYTES; i++) {
         out->edid[i] = monitor_edid.block[i];
     }
+}
+
+int display_jh7110_show(phys_t fb, uint32_t stride) {
+    return !display.up || display.frozen ? KERR_NODEV : dc8200_flip_with_stride(fb, stride);
+}
+
+void display_jh7110_console(phys_t *fb, uint32_t *stride) {
+    *fb = display.fb;
+    *stride = display.stride;
+}
+
+bool display_jh7110_flip_pending(void) {
+    return display.up && !display.frozen && dc8200_commit_pending();
+}
+
+void display_jh7110_vsyncs(uint64_t *count, uint64_t *last_ns) {
+    struct vsync_book b;
+    display_vsync_book(&b);
+    *count = b.vsyncs;
+    *last_ns = b.last_ns;
 }

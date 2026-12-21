@@ -1815,6 +1815,7 @@ test_suite(
         ":hibimage_test",
         ":fuzz_lzblock_replay",
         ":kms_test",
+        ":kmsatomic_test",
         ":kmsfb_test",
         ":lzblock_test",
         ":fuzz_xfs_replay",
@@ -2056,6 +2057,29 @@ cc_library(
     deps = [":core_boot"],
 )
 
+# The display card's state and an atomic commit's checks (E2.9): Linux's
+# refusals. Pure and host-tested.
+cc_library(
+    name = "kmsatomic",
+    srcs = ["src/core/kmsatomic.c"],
+    hdrs = ["src/core/kmsatomic.h"],
+    strip_include_prefix = "src",
+    deps = [
+        ":core_boot",
+        ":kms",
+    ],
+)
+
+cc_test(
+    name = "kmsatomic_test",
+    size = "small",
+    srcs = ["test/kmsatomic_test.c"],
+    deps = [
+        ":kmsatomic",
+        ":ktest",
+    ],
+)
+
 # Dumb buffers' geometry and framebuffers' checks (E2.8): Linux's refusals in
 # Linux's order. Pure and host-tested.
 cc_library(
@@ -2249,7 +2273,10 @@ cc_library(
         "src/kernel/drm_syncobj.c",
         "src/kernel/drm_trace.c",
         "src/kernel/drmcore.c",
+        "src/kernel/syncfile.c",
         "src/kernel/kmsbuf.c",
+        "src/kernel/kmsblob.c",
+        "src/kernel/kmscommit.c",
         "src/kernel/kmsdev.c",
         "src/kernel/drmdev.c",
         "src/kernel/pvr_bo.c",
@@ -2318,7 +2345,9 @@ cc_library(
         "src/kernel/drm_syncobj.h",
         "src/kernel/drm_trace.h",
         "src/kernel/drmcore.h",
+        "src/kernel/syncfile.h",
         "src/kernel/kmsbuf.h",
+        "src/kernel/kmscommit.h",
         "src/kernel/kmsdev.h",
         "src/kernel/drmdev.h",
         "src/kernel/pvr_bo.h",
@@ -2369,6 +2398,7 @@ cc_library(
         ":ptyname",
         ":proclabels",
         ":kms",
+        ":kmsatomic",
         ":kmsfb",
         ":lzblock",
         ":hibimage",
