@@ -1,0 +1,64 @@
+K4.1 — no kernel-lock hold over 5 ms in normal running (2026-12-21). Added on Matt's panel answer to E2.2 (10:35):
+"We need to introduce shorter holds of kernel lock. This is fine, we have time."
+
+Instruments (minikern.klocksites; `echo 0 >` either file starts it again):
+  /proc/klocksites  holds by site (the caller of klock_enter, as an address `nm` names) and by what they were for (the
+                    system call, else the first tag): count, total and longest.
+  /proc/klocklong   the last 16 holds over 5 ms, each with its tag trail and the microseconds into the hold each tag was set.
+  /proc/slowopens   paths that took over 0.5 ms to open, digits shown as N (always on).
+  /proc/syscalls, /proc/drmcalls, /proc/sleeps (always on).
+
+What held the lock long, and what was done (each found by the instruments above, measured before and after):
+  /proc/ps/by-pid/N/memory_bytes   26 ms a read, statsd reads it for every process: looked up every page of every region
+                                   from the root. Now the page table's leaves are walked (E2.2's commit, 005707b).
+  exit: the swap-slot scan         26 ms: the same page-by-page walk of regions. Now pgtable_for_each_swapped (host test).
+  exit: freeing the frames         14 ms for a big Go program: klock_let_others_in every 256 frames, only when a process
+                                   destroys itself at its exit (not yet reapable; wait4's reaping keeps one hold).
+  exec: loading the segments       33 ms: klock_let_others_in every 8 pages (the new table is private; reclaim takes only
+                                   from the faulting process; /proc only reads).
+  exec: the old image's tables     freed through the process's own exec scratch, not one static holder, so its free may
+                                   let others in too.
+  exec: reading the program        kzalloc of the whole image (6 ms) is kmalloc now (every byte is read into); the read
+                                   goes in 256 KiB pieces with a let-in between; the image is freed in 256-page pieces
+                                   (kheap_free_in_pieces, host test) — 11 ms in one free before.
+  exec: an aslr console line       ~5 ms each (87 us a character at 115200): said for the first 8 address spaces a boot.
+  the GPU's start                  61 ms: the power domain's 50 ms settle is a sleep now (pmu_jh7110_power_on_waiting,
+                                   through the driver's sleep_until port); the start lets others in between its steps (a
+                                   let_others_in port); its routine bring-up lines go to the kept log only (klog_kept:
+                                   ring, tail and disk copy, not the console); failures still go to the console.
+  NVMe waits                       the hold after a device wait says which system call it belongs to (irqwait).
+
+The final kernel (s25a) on the board, minikern.klocksites, holds over 5 ms (/proc/klocklong) in each window:
+== idle
+12:27:25 gate
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted false)
+== gate
+turning: done: 36002 pictures in 600.0 s, 60.00 a second, the slowest second 60
+== run
+flips_by_vsyncs: 0 36003 0 0
+watcher_late_us: avg 144 max 2392, over 5 ms 0
+12:37:38 power-cycled gate, normal cmdline
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted true)
+12:38:40 stress 30 min
+memory: all ok
+stress: 1920 runs ok, 0 failed
+13:08:43 gate after
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted false)
+13:09:00 K18-DONE
+
+Each window's list is empty: no hold over 5 ms in 10 min idle, in a Go gate, or in 10 min of turning (the GPU's start included).
+
+Then, on the normal cmdline:
+12:38:40 stress 30 min
+memory: all ok
+stress: 1920 runs ok, 0 failed
+13:08:43 gate after
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted false)
+13:09:00 K18-DONE
+
+The console's user faults during the stress are memory_test's own (a store to address 16, an illegal instruction),
+which it checks for.
+
+Before (s24d, the kernel E2.2 was finished on, 2 min idle / a gate / 1 min of turning): the longest holds were openat 61 ms
+(the GPU's start), mmap 34 ms, an NVMe call's remainder 33-48 ms (exec loading programs), exec 31 ms, exit_group and its
+siblings' wait 15-21 ms, and ~1,850 holds a minute over 5 ms in exec alone.

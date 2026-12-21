@@ -1,10 +1,12 @@
 /* pvr_fw — see pvr_fw.h. */
 #include "drivers/pvr/pvr_fw.h"
+#include "drivers/pvr/pvr_power.h"
 
 #include <stddef.h>
 
 #include "arch/riscv/timer.h"
 #include "core/console.h"
+#include "core/klog.h"
 #include "core/errno.h"
 #include "pvr_rogue_heap_config.h"
 #include "pvr_rogue_mips.h"
@@ -268,7 +270,9 @@ static int wait_until_it_runs(const struct pvr_fw *fw) {
         kprintf("pvr: the firmware did not start within 5 s\n");
         return KERR_TIMEDOUT;
     }
-    kprintf("pvr: the firmware runs, after %llu us\n", (unsigned long long)((now - from) / 1000u));
+    if (pvr_power_first()) {
+        klog_kept("pvr: the firmware runs, after %llu us\n", (unsigned long long)((now - from) / 1000u));
+    }
     return KERR_OK;
 }
 

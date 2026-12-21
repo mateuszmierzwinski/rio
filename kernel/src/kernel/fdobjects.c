@@ -510,7 +510,7 @@ static void diskfile_release(struct file *f) {
     bool remove = d->orphan;
     char path[DISKFILE_PATH_MAX];
     copy_path(d->path, path, sizeof path);
-    kfree_image(d->bytes);
+    kfree(d->bytes); /* not in pieces: a release may come from wait4's reaping, which lets nobody in */
     *d = (struct diskfile){0};
     if (remove && writers_of(path) == 0) {
         (void)xfsmount_unlink_path(path); /* the last close of a removed file */

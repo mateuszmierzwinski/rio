@@ -58,6 +58,7 @@ static void free_the_unwanted(void);
 static uint64_t freed_frames; /* defined with its reader, below */
 static void record_stack(struct uproc *p);
 static void drop_every_file(struct uproc *p);
+static bool is_exec_scratch(const struct uproc *p);
 static void published_addition(void);
 
 /* The generic Linux syscall numbers, which is the set RISC-V uses — and the
@@ -405,34 +406,51 @@ static void unshare_kernel_mappings(struct pgtable *pt) {
 /* Gives back every swap slot this address space still holds.
  *
  * A process that ends with pages out leaks them otherwise: the slots stay
- * taken and the file fills with pages whose owner is gone. The regions are
- * the only record of where to look, which is the same reason `fork` and
- * placement read them. */
+ * taken and the file fills with pages whose owner is gone. The table holds
+ * them, in entries with `V` clear: walking the regions page by page found
+ * them too, at 26 ms an exit for a Go program (plan K4). */
+static int release_this_slot(void *ctx, virt_t va, uint32_t slot) {
+    (void)ctx;
+    (void)va;
+    swap_release(slot);
+    return KERR_OK;
+}
+
 static void release_every_slot(struct uproc *p) {
-    uint32_t given = 0;
-    for (uint32_t i = 0; i < p->vmas.n; i++) {
-        for (virt_t va = p->vmas.v[i].start; va < p->vmas.v[i].end; va += PAGE_SIZE) {
-            uint32_t slot = 0;
-            if (pgtable_swapped_slot(&p->pt, va, &slot)) {
-                swap_release(slot);
-                given++;
-            }
-        }
-    }
-    (void)given;
+    (void)pgtable_for_each_swapped(&p->pt, USER_TOP, release_this_slot, NULL);
 }
 
 /* One user leaf given back: its whole span from the leaf's base, as
  * `drop_pages_counted` frees it. A frame with other holders (a `fork` share,
  * a device page's share) only loses this one. */
+/* Every `FREE_PAGES_A_HOLD` frames given back, the lock goes to whoever waits:
+ * a big program's frames took 14-16 ms in one hold (plan K4). The table is
+ * off every hart by then and its process can neither fault nor fork; `/proc`
+ * may walk it meanwhile, which reads the entries' sizes and never the frames,
+ * and the tables themselves go later, in one hold. */
+#define FREE_PAGES_A_HOLD 256u
+
+/* A teardown's count, and whether it may let others in: a process destroying
+ * itself at its exit (not yet reapable, as its thread is still on a hart), or
+ * an exec's old space in the process's own scratch (nobody else can name it).
+ * `wait4`'s reaping relies on nothing else running before it is done. */
+struct freeing {
+    uint64_t freed;
+    bool may_let_in;
+};
+
 static int free_this_leaf(void *ctx, virt_t va, phys_t pa, uint64_t prot, uint64_t size) {
-    uint64_t *freed = ctx;
+    struct freeing *f = ctx;
+    uint64_t *freed = &f->freed;
     uint64_t span = size < PAGE_SIZE ? PAGE_SIZE : size;
     (void)va;
     (void)prot;
     (void)mem_free_pages(pa & ~(phys_t)(span - 1u), (uint32_t)(span / PAGE_SIZE));
     if (((*freed + span / PAGE_SIZE) >> 16) != (*freed >> 16)) {
         klock_tag(KLOCK_TAG_STEP + 0x100000u + ((*freed + span / PAGE_SIZE) >> 16)); /* progress */
+    }
+    if (f->may_let_in && ((*freed + span / PAGE_SIZE) / FREE_PAGES_A_HOLD) != (*freed / FREE_PAGES_A_HOLD)) {
+        klock_let_others_in();
     }
     *freed += span / PAGE_SIZE;
     return KERR_OK;
@@ -451,9 +469,11 @@ static int free_this_leaf(void *ctx, virt_t va, phys_t pa, uint64_t prot, uint64
  * reaping a child while memory was exhausted, never completed (the holder sat
  * at this step's breadcrumb, 3 of 3 runs) and froze the board. */
 static void free_every_frame(struct uproc *p) {
-    uint64_t freed = 0, began = timer_ns(), took;
+    struct freeing f = {0, p == uspace_current() || is_exec_scratch(p)};
+    uint64_t began = timer_ns(), took;
     klock_tag(KLOCK_TAG_STEP + 8u); /* into the walk */
-    (void)pgtable_for_each_leaf(&p->pt, USER_TOP, free_this_leaf, &freed);
+    (void)pgtable_for_each_leaf(&p->pt, USER_TOP, free_this_leaf, &f);
+    uint64_t freed = f.freed;
     freed_frames += freed;
     took = (timer_ns() - began) / 1000000u;
     if (took > 100u) {
@@ -468,6 +488,31 @@ static uint32_t shared_destroys_refused;
 
 uint32_t uspace_shared_destroys_refused(void) {
     return shared_destroys_refused;
+}
+
+/* Steps 2-4 of a destroy: swap slots, files, and the table off every hart (and
+ * the kernel's half out of it). A step over 5 ms in all is said, with each
+ * one's share: that is how release_every_slot's 26 ms were found (plan K4). */
+static void let_go_of_what_it_holds(struct uproc *p) {
+    uint64_t t0 = timer_ns(), t1, t2, t3, t4; /* a step over 5 ms in all is said, with each one's share */
+    klock_tag(KLOCK_TAG_STEP + 2u);
+    release_every_slot(p);
+    t1 = timer_ns();
+    klock_tag(KLOCK_TAG_STEP + 3u);
+    drop_every_file(p);
+    t2 = timer_ns();
+    /* Off every hart first: `unshare_kernel_mappings` edits this table, and
+     * the exiting thread itself is still running on it. */
+    klock_tag(KLOCK_TAG_STEP + 4u);
+    sched_forget_address_space(p);
+    t3 = timer_ns();
+    unshare_kernel_mappings(&p->pt);
+    t4 = timer_ns();
+    if (t4 - t0 > 5000000u) {
+        kprintf("uspace: destroying pid %u held the lock long: slots %llu us, files %llu, forget %llu, unshare %llu\n", p->pid,
+                (unsigned long long)((t1 - t0) / 1000u), (unsigned long long)((t2 - t1) / 1000u),
+                (unsigned long long)((t3 - t2) / 1000u), (unsigned long long)((t4 - t3) / 1000u));
+    }
 }
 
 void uspace_destroy(struct uproc *p) {
@@ -485,15 +530,7 @@ void uspace_destroy(struct uproc *p) {
         p->built = false;
         return;
     }
-    klock_tag(KLOCK_TAG_STEP + 2u);
-    release_every_slot(p);
-    klock_tag(KLOCK_TAG_STEP + 3u);
-    drop_every_file(p);
-    /* Off every hart first: `unshare_kernel_mappings` edits this table, and
-     * the exiting thread itself is still running on it. */
-    klock_tag(KLOCK_TAG_STEP + 4u);
-    sched_forget_address_space(p);
-    unshare_kernel_mappings(&p->pt);
+    let_go_of_what_it_holds(p);
     klock_tag(KLOCK_TAG_STEP + 5u);
     free_every_frame(p);
     klock_tag(KLOCK_TAG_STEP + 6u);
@@ -1413,6 +1450,20 @@ static void fill_page_from_file(phys_t page, uint64_t va, const struct elf_load 
     copy_to_frames(page + (lo - va), image + l->offset + (lo - l->vaddr), hi - lo);
 }
 
+/* Every `LOAD_PAGES_A_HOLD` pages of a segment, the lock goes to whoever waits.
+ * A big Go program's segments are thousands of pages, copied in one hold of
+ * 33 ms, and every timed wake on the machine waited for it (plan K4). Between
+ * two pages the table is whole and the program cannot run yet; nobody else
+ * changes a process's table (reclaim takes only from the process that
+ * faults), and `/proc` only reads it. */
+#define LOAD_PAGES_A_HOLD 8u
+
+static void let_others_in_now_and_then(uint64_t start, uint64_t va) {
+    if (((va - start) / PAGE_SIZE) % LOAD_PAGES_A_HOLD == LOAD_PAGES_A_HOLD - 1u) {
+        klock_let_others_in();
+    }
+}
+
 static int load_segment(struct uproc *p, const struct elf_load *l, const uint8_t *image) {
     uint64_t start = l->vaddr & ~(PAGE_SIZE - 1u);
     uint64_t end = (l->vaddr + l->memsz + PAGE_SIZE - 1u) & ~(PAGE_SIZE - 1u);
@@ -1438,6 +1489,7 @@ static int load_segment(struct uproc *p, const struct elf_load *l, const uint8_t
         }
         fill_page_from_file(page, va, l, image);
         (void)want;
+        let_others_in_now_and_then(start, va);
     }
     return record_segment(p, start, end, l->prot);
 }
@@ -1799,16 +1851,22 @@ int uspace_build_elf_args(struct uproc *p, const struct exec_files *files, const
     struct elf_image img;
     virt_t base = 0;
     int rc;
+    klock_tag(KLOCK_TAG_STEP + 0x70u); /* exec's breadcrumbs: which step a long hold was in */
     start_afresh(p);
+    klock_tag(KLOCK_TAG_STEP + 0x71u);
     rc = load_files(p, files, &img, &base);
     if (rc != KERR_OK) {
         return rc;
     }
+    klock_tag(KLOCK_TAG_STEP + 0x72u);
     patch_entry_if_asked(p, p->entry);
     mmu_sync_code_everywhere();
+    klock_tag(KLOCK_TAG_STEP + 0x73u);
     rc = build_start_state(p, &img, base, path, v);
+    klock_tag(KLOCK_TAG_STEP + 0x74u);
     rc = rc != KERR_OK ? rc : map_signal_trampoline(p);
     rc = rc != KERR_OK ? rc : share_kernel_mappings(&p->pt);
+    klock_tag(KLOCK_TAG_STEP + 0x75u);
     if (rc != KERR_OK) {
         return rc;
     }
@@ -1821,7 +1879,7 @@ int uspace_build_elf_args(struct uproc *p, const struct exec_files *files, const
 }
 
 void kfree_image(void *image) {
-    kfree(image);
+    kfree_in_pieces(image, klock_let_others_in); /* exec's own buffer: nobody else holds it */
 }
 
 int uspace_fork_shared(struct uproc *child, struct uproc *parent) {
@@ -2114,24 +2172,20 @@ static struct uproc *scratch_for(const struct uproc *p) {
 /* Frees a set of page tables that belong to nobody, which is what the old
  * address space becomes once a new one has been adopted.
  *
- * The holder is static for the same reason the scratch is: a `struct uproc`
- * on a stack is two and a half kilobytes, which the frame guard refuses.
- *
- * **One is enough here, but not for the reason this used to give.** It said
- * "an `execve` is serialised by the kernel lock", which is the same false
- * claim the scratch above rested on — `execve` sleeps in
- * `sched_await_siblings`, so two of them do overlap. What makes a single
- * holder safe is narrower and worth stating exactly: this function writes
- * it and calls `uspace_destroy` immediately, and nothing in that path
- * sleeps or releases the lock, so no second execve can run between the
- * write and the use. That is a property of these three lines rather than of
- * `execve`, and a line added between them that could sleep would break it. */
-static struct uproc free_holder;
+ * The holder is the exec'ing process's own scratch, free once the new space
+ * is adopted: a `struct uproc` on a stack is two and a half kilobytes, which
+ * the frame guard refuses, and a process cannot exec twice at once. It was
+ * one static holder for everybody, safe only while nothing in the free let
+ * the lock go; a big image's free does now (`free_every_frame`, plan K4), and
+ * a second `execve` would then have written over the first one's holder. */
+static void free_tables(struct uproc *holder, struct pgtable *pt) {
+    *holder = (struct uproc){.built = true};
+    holder->pt = *pt;
+    uspace_destroy(holder);
+}
 
-static void free_tables(struct pgtable *pt) {
-    free_holder = (struct uproc){.built = true};
-    free_holder.pt = *pt;
-    uspace_destroy(&free_holder);
+static bool is_exec_scratch(const struct uproc *p) {
+    return p >= exec_scratch && p < exec_scratch + PROC_MAX;
 }
 
 int uspace_exec(struct uproc *p, const struct exec_files *files, const char *path,
@@ -2244,7 +2298,7 @@ int uspace_exec(struct uproc *p, const struct exec_files *files, const char *pat
      * so it does not matter whose space is loaded. */
     uspace_adopt_address_space(p);
     if (had_own) {
-        free_tables(&old);
+        free_tables(fresh, &old);
     }
     /* Whoever was waiting for this child to stop borrowing can go. */
     (void)sched_wake_on(p, SCHED_MAX_THREADS);
@@ -2501,21 +2555,30 @@ static uint64_t slide(uint32_t limit_pages) {
  * which is the only place the three are allowed to be chosen — a second
  * caller choosing them again would move the stack out from under a process
  * that had already been told where it is. */
+#define ASLR_LINES 8u
+static uint32_t aslr_lines;
+
 static void choose_layout(struct uproc *p) {
     p->stack_top = USER_STACK_TOP - slide(ASLR_STACK_PAGES);
     /* **Reported, because one process cannot test its own randomness.** A
      * program that printed its addresses and asserted they looked random
      * would be claiming something unfalsifiable from the inside; the claim
      * is that two runs differ, and only something outside a run can make
-     * it. One line per address space, which is a handful per boot. */
+     * it. The first `ASLR_LINES` address spaces of a boot: it was every one,
+     * "a handful per boot" until programs were started all day, and a line
+     * is ~5 ms of the kernel lock on the console (plan K4). The suite and
+     * KDL's test read the first ones. */
     /* **Derived from the stack it protects, not randomised separately.**
      * Two independent slides could put the trampoline inside the stack,
      * which is the collision this address has already had once. */
     p->trampoline = p->stack_top - (uint64_t)(USER_STACK_LIMIT_PAGES + 1u) * PAGE_SIZE;
     p->mmap_floor = USER_MMAP_BASE + slide(ASLR_MMAP_PAGES);
-    kprintf("aslr: stack %llx, mmap floor %llx, trampoline %llx%s\n",
-            (unsigned long long)p->stack_top, (unsigned long long)p->mmap_floor,
-            (unsigned long long)p->trampoline, aslr_on ? "" : " (randomisation off)");
+    if (aslr_lines < ASLR_LINES) {
+        aslr_lines++;
+        kprintf("aslr: stack %llx, mmap floor %llx, trampoline %llx%s\n",
+                (unsigned long long)p->stack_top, (unsigned long long)p->mmap_floor,
+                (unsigned long long)p->trampoline, aslr_on ? "" : " (randomisation off)");
+    }
 }
 
 /* An id for a new process. With none left the count starts again, so the

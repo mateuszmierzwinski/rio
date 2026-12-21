@@ -75,6 +75,33 @@ static void *alloc_pages(struct kheap *h, size_t n) {
     return hdr + 1;
 }
 
+int kheap_free_in_pieces(struct kheap *h, void *p, uint32_t piece_pages, void (*between)(void)) {
+    struct kheap_header *hdr;
+    uint32_t left;
+    if (p == NULL || piece_pages == 0u || between == NULL) {
+        return kheap_free(h, p);
+    }
+    hdr = (struct kheap_header *)p - 1;
+    if (((uintptr_t)p & 7u) != 0 || hdr->magic != KHEAP_MAGIC_LIVE) {
+        return KERR_INVAL;
+    }
+    if ((hdr->size & KHEAP_PAGES_FLAG) == 0u) {
+        return kheap_free(h, p);
+    }
+    left = hdr->size & ~KHEAP_PAGES_FLAG;
+    hdr->magic = KHEAP_MAGIC_FREE;
+    h->live_bytes -= left * PMM_PAGE_SIZE;
+    while (left != 0u) {
+        uint32_t n = left < piece_pages ? left : piece_pages;
+        left -= n;
+        h->pages.free(h->pages.self, (uint8_t *)hdr + (size_t)left * PMM_PAGE_SIZE, n);
+        if (left != 0u) {
+            between();
+        }
+    }
+    return KERR_OK;
+}
+
 void kheap_init(struct kheap *h, const struct page_port *pages) {
     *h = (struct kheap){.pages = *pages};
 }
@@ -95,10 +122,11 @@ void *kheap_zalloc(struct kheap *h, size_t n) {
 }
 
 int kheap_free(struct kheap *h, void *p) {
-    struct kheap_header *hdr = (struct kheap_header *)p - 1;
+    struct kheap_header *hdr;
     if (p == NULL) {
         return KERR_OK;
     }
+    hdr = (struct kheap_header *)p - 1; /* after the test: arithmetic on NULL is undefined */
     if (((uintptr_t)p & 7u) != 0 || hdr->magic != KHEAP_MAGIC_LIVE) {
         return KERR_INVAL;
     }

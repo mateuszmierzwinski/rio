@@ -135,6 +135,37 @@ static int walk_leaves(const struct pgtable *pt, const uint64_t *table, uint32_t
     return KERR_OK;
 }
 
+/* The swapped entries under `table`: only the last level holds them (a page
+ * goes out alone), and a table that is not there has none. */
+static int walk_swapped(const struct pgtable *pt, const uint64_t *table, uint32_t level, virt_t base,
+                        virt_t below, pgtable_swapped_fn fn, void *ctx) {
+    uint64_t span = 1ull << (12u + 9u * level);
+    for (uint32_t i = 0; i < PT_ENTRIES; i++) {
+        virt_t va = base + (virt_t)i * span;
+        int rc = KERR_OK;
+        if (va >= below) {
+            break;
+        }
+        if (level == 0u && (table[i] & PTE_V) == 0 && (table[i] & PTE_SWAPPED) != 0) {
+            rc = fn(ctx, va, (uint32_t)(table[i] >> PTE_SWAP_SHIFT));
+        } else if (level != 0u && pte_is_table(table[i])) {
+            const uint64_t *next = pt->mem.to_virt(pt->mem.self, pte_phys(table[i]));
+            rc = walk_swapped(pt, next, level - 1u, va, below, fn, ctx);
+        }
+        if (rc != KERR_OK) {
+            return rc;
+        }
+    }
+    return KERR_OK;
+}
+
+int pgtable_for_each_swapped(const struct pgtable *pt, virt_t below, pgtable_swapped_fn fn, void *ctx) {
+    if (pt == NULL || pt->root == NULL || fn == NULL) {
+        return KERR_INVAL;
+    }
+    return walk_swapped(pt, pt->root, PT_LEVELS - 1u, 0, below, fn, ctx);
+}
+
 int pgtable_for_each_leaf(const struct pgtable *pt, virt_t below, pgtable_leaf_fn fn, void *ctx) {
     if (pt == NULL || pt->root == NULL || fn == NULL) {
         return KERR_INVAL;

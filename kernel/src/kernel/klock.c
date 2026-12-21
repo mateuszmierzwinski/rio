@@ -98,11 +98,13 @@ static uint64_t worst_trail[TRAIL];
 static uint32_t worst_trail_len;
 
 static uint64_t first_tag[SMP_MAX_HARTS]; /* a hold's first tag: what it was taken for */
+static uint64_t trail_cycle[SMP_MAX_HARTS][TRAIL]; /* when each tag of the trail was set */
 
 static void add_to_trail(uint32_t me, uint64_t what) {
     if (trail_len[me] == 0u) {
         first_tag[me] = what;
     }
+    __asm__ volatile("rdcycle %0" : "=r"(trail_cycle[me][trail_len[me] % TRAIL]));
     trail[me][trail_len[me] % TRAIL] = what;
     trail_len[me]++;
 }
@@ -131,6 +133,24 @@ static void note_the_syscall(uint32_t me, uint64_t what) {
     } else if (what < 16u) {
         hold_syscall[me] = ~0ull; /* a trap that is not (yet) a syscall */
     }
+}
+
+void klock_let_others_in(void) {
+    uint64_t call;
+    if (!klock_held()) {
+        return;
+    }
+    call = klock_hold_syscall_now();
+    klock_exit(true);
+    (void)klock_enter(); /* the ticket lock: the harts that waited go first */
+    if (call != ~0ull) {
+        klock_tag(KLOCK_TAG_SYSCALL + call);
+    }
+}
+
+uint64_t klock_hold_syscall_now(void) {
+    uint32_t me = smp_hart_index();
+    return me < SMP_MAX_HARTS ? hold_syscall[me] : ~0ull;
 }
 
 uint64_t klock_worst_syscall(void) {
@@ -420,6 +440,34 @@ static void note_if_longest_since_mark(uint64_t took_cycles, uint32_t me) {
 static struct klock_site sites[SITES];
 static bool counting_sites; /* `minikern.klocksites`: a search on every release, so off by default */
 
+/* The last holds over `LONG_CYCLES` (5 ms at 1.5 GHz): `/proc/klocklong`. */
+#define LONG_HOLDS 16u
+#define LONG_CYCLES 7500000ull
+static struct klock_long longs[LONG_HOLDS];
+static uint32_t longs_next;
+
+static void keep_a_long_hold(uint32_t me, uint64_t cycles) {
+    struct klock_long *l = &longs[longs_next++ % LONG_HOLDS];
+    uint32_t n = trail_len[me] < TRAIL ? trail_len[me] : TRAIL;
+    uint32_t first = trail_len[me] - n;
+    l->caller = (uint64_t)(uintptr_t)taken_by[me];
+    l->syscall = hold_syscall[me];
+    l->cycles = cycles;
+    l->tags = n < KLOCK_LONG_TAGS ? n : KLOCK_LONG_TAGS;
+    for (uint32_t i = 0; i < l->tags; i++) {
+        l->tag[i] = trail[me][(first + i) % TRAIL];
+        l->at[i] = trail_cycle[me][(first + i) % TRAIL] - held_since[me];
+    }
+}
+
+bool klock_long_hold(uint32_t i, struct klock_long *out) {
+    if (i >= LONG_HOLDS || i >= longs_next) {
+        return false;
+    }
+    *out = longs[(longs_next - 1u - i) % LONG_HOLDS];
+    return true;
+}
+
 void klock_count_sites(bool on) {
     counting_sites = on;
 }
@@ -428,6 +476,7 @@ void klock_forget_sites(void) {
     for (uint32_t i = 0; i < SITES; i++) {
         sites[i] = (struct klock_site){0};
     }
+    longs_next = 0; /* and the long holds: a count starts again whole */
 }
 
 static void count_the_site(uint64_t caller, uint64_t tag, uint64_t cycles) {
@@ -452,6 +501,38 @@ bool klock_site(uint32_t i, struct klock_site *out) {
     return true;
 }
 
+/* The longest hold so far: its length, where it was taken, its tag, call and
+ * trail. */
+static void note_if_the_worst(uint32_t me, uint64_t took_cycles) {
+    if (took_cycles <= __atomic_load_n(&worst_held, __ATOMIC_RELAXED)) {
+        return;
+    }
+    __atomic_store_n(&worst_held, took_cycles, __ATOMIC_RELAXED);
+    __atomic_store_n(&worst_held_caller, (uint64_t)(uintptr_t)(me < SMP_MAX_HARTS ? taken_by[me] : 0),
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&worst_held_tag, me < SMP_MAX_HARTS ? tag_now[me] : 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&worst_held_syscall, me < SMP_MAX_HARTS ? hold_syscall[me] : ~0ull, __ATOMIC_RELAXED);
+    if (me < SMP_MAX_HARTS) {
+        keep_worst_trail(me);
+    }
+}
+
+/* What a hold that ends is counted in: the total, the worst, the longest
+ * since the mark, and (`minikern.klocksites`) its site and the long holds. */
+static void account_the_hold(uint32_t me, uint64_t took_cycles) {
+    __atomic_add_fetch(&held_cycles, took_cycles, __ATOMIC_RELAXED);
+    note_if_the_worst(me, took_cycles);
+    note_if_longest_since_mark(took_cycles, me);
+    if (!counting_sites || me >= SMP_MAX_HARTS) {
+        return;
+    }
+    if (took_cycles > LONG_CYCLES) {
+        keep_a_long_hold(me, took_cycles);
+    }
+    count_the_site((uint64_t)(uintptr_t)taken_by[me],
+                   hold_syscall[me] != ~0ull ? KLOCK_TAG_SYSCALL + hold_syscall[me] : first_tag[me], took_cycles);
+}
+
 void klock_exit(bool took) {
     if (!took) {
         return;
@@ -462,29 +543,7 @@ void klock_exit(bool took) {
         if (since != 0u) {
             uint64_t now;
             __asm__ volatile("rdcycle %0" : "=r"(now));
-            {
-                uint64_t took_cycles = now - since;
-                __atomic_add_fetch(&held_cycles, took_cycles, __ATOMIC_RELAXED);
-                if (took_cycles > __atomic_load_n(&worst_held, __ATOMIC_RELAXED)) {
-                    __atomic_store_n(&worst_held, took_cycles, __ATOMIC_RELAXED);
-                    __atomic_store_n(&worst_held_caller,
-                                     (uint64_t)(uintptr_t)(me < SMP_MAX_HARTS ? taken_by[me] : 0),
-                                     __ATOMIC_RELAXED);
-                    __atomic_store_n(&worst_held_tag,
-                                     me < SMP_MAX_HARTS ? tag_now[me] : 0u, __ATOMIC_RELAXED);
-                    __atomic_store_n(&worst_held_syscall,
-                                     me < SMP_MAX_HARTS ? hold_syscall[me] : ~0ull, __ATOMIC_RELAXED);
-                    if (me < SMP_MAX_HARTS) {
-                        keep_worst_trail(me);
-                    }
-                }
-                note_if_longest_since_mark(took_cycles, me);
-                if (counting_sites && me < SMP_MAX_HARTS) {
-                    count_the_site((uint64_t)(uintptr_t)taken_by[me],
-                                   hold_syscall[me] != ~0ull ? KLOCK_TAG_SYSCALL + hold_syscall[me] : first_tag[me],
-                                   took_cycles);
-                }
-            }
+            account_the_hold(me, now - since);
         }
     }
     __atomic_store_n(&owner_plus_one, 0u, __ATOMIC_RELEASE);

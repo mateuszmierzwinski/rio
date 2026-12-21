@@ -12,6 +12,7 @@
 #include "core/xfs/xfs_internal.h"
 #include "arch/riscv/timer.h"
 #include "kernel/disk.h"
+#include "kernel/klock.h"
 #include "kernel/mem.h"
 #include "kernel/fatmount.h"
 #include "core/vfs.h"
@@ -527,6 +528,11 @@ int xfsmount_map_file(const char *path, uint64_t *offsets, uint32_t max, uint32_
 }
 
 /* The whole of the file `ip` on `vol`, entered, into a new allocation. */
+/* A whole file is read this much at a time: the filesystem read one of 22 MB
+ * in a call, and copying out what each device read brought held the kernel
+ * lock 5 ms at a time (plan K4). */
+#define WHOLE_READ_PIECE (256u * 1024u)
+
 static int read_whole_in(struct xfs *vol, const struct xfs_inode *ip, uint32_t limit,
                          uint8_t **out, uint32_t *size) {
     uint8_t *buf;
@@ -534,20 +540,27 @@ static int read_whole_in(struct xfs *vol, const struct xfs_inode *ip, uint32_t l
     if (ip->size > limit) {
         return KERR_FBIG;
     }
-    buf = kzalloc(((uint32_t)ip->size) == 0 ? 1u : ((uint32_t)ip->size));
+    /* Not zeroed: every byte is read into before anyone sees it, and a read
+     * that stops short frees it. Zeroing a program's few megabytes was a
+     * 6 ms hold of the kernel lock at every `execve` (plan K4). */
+    buf = kmalloc(((uint32_t)ip->size) == 0 ? 1u : ((uint32_t)ip->size));
     if (buf == NULL) {
         return KERR_NOMEM;
     }
     /* In whatever pieces the filesystem gives: a read may stop at an extent
      * boundary, and a loop that assumes one call is enough works until the
-     * first file that is not contiguous. */
+     * first file that is not contiguous. Between pieces the lock goes to
+     * whoever waits: the buffer is this call's, and the volume's own lock
+     * keeps the file as it is. */
     while (at < ip->size) {
-        int rc = xfs_file_read(vol, ip, at, buf + at, (uint32_t)ip->size - at, &got);
+        uint32_t left = (uint32_t)ip->size - at;
+        int rc = xfs_file_read(vol, ip, at, buf + at, left < WHOLE_READ_PIECE ? left : WHOLE_READ_PIECE, &got);
         if (rc != KERR_OK || got == 0) {
             kfree(buf);
             return rc != KERR_OK ? rc : KERR_IO;
         }
         at += got;
+        klock_let_others_in();
     }
     *out = buf;
     *size = (uint32_t)ip->size;

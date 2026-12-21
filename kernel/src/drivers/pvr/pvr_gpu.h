@@ -56,6 +56,9 @@ struct pvr_ports {
     /* The GPU crashed: for the debugger, before it is started anew. NULL: go
      * on without. */
     void (*crashed)(const char *why);
+    /* Between the steps of a start: whoever waits for the kernel lock has it
+     * once (a start held it 60 ms; plan K4). NULL: nothing. */
+    void (*let_others_in)(void);
 };
 
 /* Each of these may sleep, gives KERR_BUSY while another is at it, and says

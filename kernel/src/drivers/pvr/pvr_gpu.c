@@ -5,6 +5,7 @@
 
 #include "arch/riscv/timer.h"
 #include "core/console.h"
+#include "core/klog.h"
 #include "core/errno.h"
 #include "drivers/pvr/pvr_fwtrace.h"
 #include "drivers/pvr/pvr_power.h"
@@ -35,10 +36,17 @@ struct pvr_gpu *pvr_gpu(void) {
 
 static int who_is_it(void) {
     gpu.bvnc = pvr_read64(ROGUE_CR_CORE_ID__PBVNC);
-    kprintf("pvr: core %u.%u.%u.%u%s\n", PVR_BVNC_PART(gpu.bvnc, 0), PVR_BVNC_PART(gpu.bvnc, 1),
-            PVR_BVNC_PART(gpu.bvnc, 2), PVR_BVNC_PART(gpu.bvnc, 3),
-            gpu.bvnc == THE_CORE ? "" : ", which this driver does not know");
-    return gpu.bvnc == THE_CORE ? KERR_OK : KERR_NODEV;
+    if (gpu.bvnc == THE_CORE && !pvr_power_first()) {
+        return KERR_OK;
+    }
+    if (gpu.bvnc != THE_CORE) {
+        kprintf("pvr: core %u.%u.%u.%u, which this driver does not know\n", PVR_BVNC_PART(gpu.bvnc, 0),
+                PVR_BVNC_PART(gpu.bvnc, 1), PVR_BVNC_PART(gpu.bvnc, 2), PVR_BVNC_PART(gpu.bvnc, 3));
+        return KERR_NODEV;
+    }
+    klog_kept("pvr: core %u.%u.%u.%u\n", PVR_BVNC_PART(gpu.bvnc, 0), PVR_BVNC_PART(gpu.bvnc, 1),
+              PVR_BVNC_PART(gpu.bvnc, 2), PVR_BVNC_PART(gpu.bvnc, 3));
+    return KERR_OK;
 }
 
 static void drop_the_firmware(void) {
@@ -65,10 +73,21 @@ static int load_the_firmware(void) {
         drop_the_firmware();
         return rc;
     }
-    kprintf("pvr: firmware %s: version %u.%u build %u, %u bytes\n", name,
+    if (!pvr_power_first()) {
+        return KERR_OK;
+    }
+    klog_kept("pvr: firmware %s: version %u.%u build %u, %u bytes\n", name,
             gpu.firmware.header->fw_version_major, gpu.firmware.header->fw_version_minor,
             gpu.firmware.header->fw_version_build, size);
     return KERR_OK;
+}
+
+/* Between a start's steps, whoever waits for the kernel lock has it once:
+ * `alone` keeps every user of the GPU out meanwhile. */
+static void between_steps(void) {
+    if (around.let_others_in != NULL) {
+        around.let_others_in();
+    }
 }
 
 static int make_the_firmware(void) {
@@ -81,6 +100,7 @@ static int make_the_firmware(void) {
     if (rc != KERR_OK) {
         return rc;
     }
+    between_steps();
     rc = pvr_fw_make(&gpu.fw, &m);
     if (rc != KERR_OK) {
         drop_the_firmware();
@@ -120,7 +140,7 @@ static int run(void) {
 }
 
 static int power_up_and_run(void) {
-    int rc = pvr_power_on(&tree);
+    int rc = pvr_power_on(&tree, around.sleep_until);
     return rc != KERR_OK ? rc : run();
 }
 
@@ -132,18 +152,27 @@ static void forget(void) {
 }
 
 static int start(void) {
-    int rc = pvr_power_on(&tree);
+    uint64_t t0 = timer_ns(), t1, t2, t3;
+    int rc = pvr_power_on(&tree, around.sleep_until);
     if (rc != KERR_OK) {
         return rc;
     }
+    t1 = timer_ns();
+    between_steps();
     rc = pvr_regs_map(GPU_BASE, GPU_BYTES);
     rc = rc != KERR_OK ? rc : who_is_it();
     rc = rc != KERR_OK ? rc : make_the_firmware();
+    t2 = timer_ns();
     if (rc != KERR_OK) {
         pvr_power_off();
         return rc;
     }
+    between_steps();
     rc = run();
+    t3 = timer_ns();
+    klog_kept("pvr: started in %llu us: power %llu (its 50 ms settle asleep), firmware %llu, run %llu\n",
+              (unsigned long long)((t3 - t0) / 1000u), (unsigned long long)((t1 - t0) / 1000u),
+              (unsigned long long)((t2 - t1) / 1000u), (unsigned long long)((t3 - t2) / 1000u));
     if (rc != KERR_OK) {
         forget();
         return rc;

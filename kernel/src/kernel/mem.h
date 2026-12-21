@@ -88,6 +88,13 @@ uint32_t mem_page_shares(phys_t phys);
 /* Kernel objects, from the heap over those frames. */
 void *kmalloc(uint32_t bytes);
 void *kzalloc(uint32_t bytes);
+
+/* kfree for a block nobody else can reach: a big one is given back
+ * KFREE_PIECE_PAGES at a time with `between` called between pieces, which may
+ * let the kernel lock go (a program's image was 11 ms of the lock in one free,
+ * plan K4). */
+#define KFREE_PIECE_PAGES 256u
+void kfree_in_pieces(void *p, void (*between)(void));
 void kfree(void *p);
 
 /* What is left, in whole pages, and what there was to begin with. For the

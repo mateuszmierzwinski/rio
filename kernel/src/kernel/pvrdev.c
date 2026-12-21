@@ -1,6 +1,8 @@
 /* pvrdev — see pvrdev.h. */
 #include "kernel/pvrdev.h"
 
+#include "kernel/klock.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -108,7 +110,8 @@ static struct pvr_ports ports = {.firmware = read_firmware,
                                  .cmd = {.wait = sched_wait_on, .wake = wake_all, .hold = sched_hold, .asked = asked},
                                  .irq = let_interrupts,
                                  .lost = pvr_sched_lost,
-                                 .settled = pvr_sched_look_again};
+                                 .settled = pvr_sched_look_again,
+                                 .let_others_in = klock_let_others_in};
 
 /* No job is done any more, for longer than the firmware itself lets one run:
  * it does not look after them. And without any, the GPU sleeps after a while. */

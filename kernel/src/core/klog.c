@@ -132,11 +132,14 @@ struct sink_ctx {
     enum klog_level level;
     char chunk[KLOG_CHUNK];
     uint32_t len;
+    bool kept_only; /* `klog_kept`: the ring, not the console */
 };
 
 static void out_flush(struct sink_ctx *c) {
     if (c->len > 0u) {
-        console_write(c->chunk, c->len);
+        if (!c->kept_only) {
+            console_write(c->chunk, c->len);
+        }
         c->len = 0;
     }
 }
@@ -202,6 +205,16 @@ void klog_vwrite(enum klog_level level, const char *fmt, va_list ap) {
     entries++;
     kfmt_vformat(klog_sink, &ctx, fmt, ap);
     out_flush(&ctx);
+}
+
+void klog_kept(const char *fmt, ...) {
+    struct sink_ctx ctx = {.level = KLOG_INFO, .len = 0, .kept_only = true};
+    va_list ap;
+    va_start(ap, fmt);
+    entries++;
+    kfmt_vformat(klog_sink, &ctx, fmt, ap);
+    out_flush(&ctx);
+    va_end(ap);
 }
 
 void klog(enum klog_level level, const char *fmt, ...) {

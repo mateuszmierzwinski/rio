@@ -1595,6 +1595,16 @@ cc_test(
 )
 
 cc_test(
+    name = "kheap_test",
+    size = "small",
+    srcs = ["test/kheap_test.c"],
+    deps = [
+        ":ktest",
+        ":memory",
+    ],
+)
+
+cc_test(
     name = "pgtable_test",
     size = "small",
     srcs = ["test/pgtable_test.c"],

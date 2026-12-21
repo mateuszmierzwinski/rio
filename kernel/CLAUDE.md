@@ -319,6 +319,15 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   10% of all time at idle, and the source of nearly every long hold. It walks the table's leaves now. `/proc/klocksites`
   and `/proc/slowopens` named it in two runs.
 
+- **A long loop under the kernel lock lets the others in — where its state is whole and nobody else can change it**
+  (2026-12-21, K4.1). `klock_let_others_in()` gives every waiting hart the lock once and takes it back as the same call.
+  It is used between the pages of an exec's load and of its reads and frees, and between the frames an exiting
+  process gives back. It is **not** used where a caller relies on one hold: `wait4`'s reaping (a second reaper could
+  destroy the same zombie), or anything through a shared holder. The holds over 5 ms are found with
+  `minikern.klocksites`: `/proc/klocksites` (by site and system call) and `/proc/klocklong` (each long hold's tags,
+  timed). A routine line on a path that holds the lock goes to `klog_kept` (the log, not the console: 87 us a
+  character at 115200 baud).
+
 **Silent no-ops**
 - **A textual edit or regex that matches nothing — or too much — is silent** — `ticks++` vs `timer.ticks++`
   left preemption uninstalled; stripping a `kprintf` deleted the call inside it — instrument beside, never around.

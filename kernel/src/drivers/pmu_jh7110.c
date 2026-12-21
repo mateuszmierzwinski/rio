@@ -1,8 +1,10 @@
 #include "drivers/pmu_jh7110.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #include "arch/riscv/mmu.h"
+#include "arch/riscv/timer.h"
 #include "core/errno.h"
 #include "drivers/mmio_poll.h"
 
@@ -55,7 +57,18 @@ uint32_t pmu_jh7110_domains_on(void) {
     return regs == NULL ? 0u : *reg(CURR_POWER_MODE);
 }
 
-int pmu_jh7110_power_on(uint32_t domain, uint32_t *why) {
+/* The settle: spun here, or waited by the caller's own means. Spun, it held
+ * the kernel lock 50 ms, which was a frame lost to every program on the
+ * display at each start of the GPU (plan K4). */
+static void settle(void (*wait_until)(uint64_t ns)) {
+    if (wait_until != NULL) {
+        wait_until(timer_ns() + SETTLE_NS);
+    } else {
+        mmio_spin_ns(SETTLE_NS);
+    }
+}
+
+static int power_on(uint32_t domain, uint32_t *why, void (*wait_until)(uint64_t ns)) {
     uint32_t last = 0;
     *why = 0;
     if (regs == NULL) {
@@ -72,6 +85,14 @@ int pmu_jh7110_power_on(uint32_t domain, uint32_t *why) {
         *why = *reg(INT_STATUS);
         return KERR_TIMEDOUT;
     }
-    mmio_spin_ns(SETTLE_NS);
+    settle(wait_until);
     return KERR_OK;
+}
+
+int pmu_jh7110_power_on(uint32_t domain, uint32_t *why) {
+    return power_on(domain, why, NULL);
+}
+
+int pmu_jh7110_power_on_waiting(uint32_t domain, uint32_t *why, void (*wait_until)(uint64_t ns)) {
+    return power_on(domain, why, wait_until);
 }

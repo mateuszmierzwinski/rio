@@ -35,4 +35,9 @@ uint32_t pmu_jh7110_domains_on(void);
  * interrupt status in `*why` for the log. */
 int pmu_jh7110_power_on(uint32_t domain, uint32_t *why);
 
+/* The same, the 50 ms the domain is given to settle waited by `wait_until`
+ * (an absolute time) instead of spun: a caller that may sleep, and keeps every
+ * other user of the domain out meanwhile (the GPU's start runs `alone`). */
+int pmu_jh7110_power_on_waiting(uint32_t domain, uint32_t *why, void (*wait_until)(uint64_t ns));
+
 #endif

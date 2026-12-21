@@ -234,6 +234,53 @@ static void test_a_swapped_page_is_remembered_but_not_mapped(void) {
     pgtable_destroy(&pt);
 }
 
+/* What the swapped walk reports: the slot of every page out, in address
+ * order, and nothing for mapped or absent pages; a walk bounded by `below`
+ * stops there; a visitor's error stops it. */
+struct seen_slots {
+    uint32_t n;
+    virt_t va[4];
+    uint32_t slot[4];
+};
+
+static int note_slot(void *ctx, virt_t va, uint32_t slot) {
+    struct seen_slots *s = ctx;
+    if (s->n == 4u) {
+        return KERR_RANGE;
+    }
+    s->va[s->n] = va;
+    s->slot[s->n++] = slot;
+    return KERR_OK;
+}
+
+static int refuse_slot(void *ctx, virt_t va, uint32_t slot) {
+    (void)ctx;
+    (void)va;
+    (void)slot;
+    return KERR_IO;
+}
+
+static void test_the_swapped_walk_finds_every_slot_and_nothing_else(void) {
+    struct pgtable pt = fresh();
+    struct seen_slots seen = {0};
+    const uint32_t flags = PT_PROT_RW | PT_PROT_USER;
+    KTEST_CHECK(pgtable_map(&pt, 0x4000u, 0x90000u, PAGE_SIZE, flags) == KERR_OK);
+    KTEST_CHECK(pgtable_map(&pt, 0x5000u, 0x91000u, PAGE_SIZE, flags) == KERR_OK);
+    KTEST_CHECK(pgtable_map(&pt, 0x40002000ull, 0x92000u, PAGE_SIZE, flags) == KERR_OK);
+    KTEST_CHECK(pgtable_set_swapped(&pt, 0x4000u, 11u) == KERR_OK);
+    KTEST_CHECK(pgtable_set_swapped(&pt, 0x40002000ull, 22u) == KERR_OK);
+    KTEST_CHECK(pgtable_for_each_swapped(&pt, 0x0000004000000000ull, note_slot, &seen) == KERR_OK);
+    KTEST_CHECK(seen.n == 2u);
+    KTEST_CHECK(seen.va[0] == 0x4000u && seen.slot[0] == 11u);
+    KTEST_CHECK(seen.va[1] == 0x40002000ull && seen.slot[1] == 22u);
+    seen.n = 0;
+    KTEST_CHECK(pgtable_for_each_swapped(&pt, 0x40000000ull, note_slot, &seen) == KERR_OK);
+    KTEST_CHECK(seen.n == 1u && seen.slot[0] == 11u);
+    KTEST_CHECK(pgtable_for_each_swapped(&pt, 0x0000004000000000ull, refuse_slot, NULL) == KERR_IO);
+    KTEST_CHECK(pgtable_for_each_swapped(&pt, 0x0000004000000000ull, NULL, NULL) == KERR_INVAL);
+    pgtable_destroy(&pt);
+}
+
 /* A megapage's window is free only while nothing at all is in it: a 4 KiB
  * page, the level-0 table it left behind after an unmap, or a megapage
  * already there each make it taken — the question THP asks before it
@@ -275,6 +322,7 @@ int main(void) {
     KTEST_RUN(test_empty_spans_stride_over_what_is_absent);
     KTEST_RUN(test_canonical_addresses);
     KTEST_RUN(test_a_swapped_page_is_remembered_but_not_mapped);
+    KTEST_RUN(test_the_swapped_walk_finds_every_slot_and_nothing_else);
     KTEST_RUN(test_maps_and_reads_back_a_page);
     KTEST_RUN(test_large_pages);
     KTEST_RUN(test_misaligned_large_mappings_are_refused);

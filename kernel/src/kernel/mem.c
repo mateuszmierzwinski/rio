@@ -363,6 +363,10 @@ void kfree(void *p) {
     (void)kheap_free(&heap, p);
 }
 
+void kfree_in_pieces(void *p, void (*between)(void)) {
+    (void)kheap_free_in_pieces(&heap, p, KFREE_PIECE_PAGES, between);
+}
+
 uint32_t mem_free_pages_count(void) {
     return frames.free;
 }

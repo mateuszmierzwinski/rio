@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 #include "core/console.h"
+#include "core/klog.h"
 #include "core/errno.h"
 #include "drivers/crg_jh7110.h"
 #include "drivers/mmio_poll.h"
@@ -32,20 +33,36 @@ static uint32_t clock_word(uint32_t id) {
     return crg_regs(CRG_SYS)[crg_clock_offset(id) / 4u];
 }
 
+static uint32_t power_ons;
+
+bool pvr_power_first(void) {
+    return power_ons <= 1u;
+}
+
 static void say_clocks(const char *when) {
-    kprintf("pvr: clocks %s: root %08x core %08x core_clk %08x sys %08x apb %08x rtc %08x axi %08x\n",
+    if (!pvr_power_first()) {
+        return;
+    }
+    klog_kept("pvr: clocks %s: root %08x core %08x core_clk %08x sys %08x apb %08x rtc %08x axi %08x\n",
             when, clock_word(CLK_GPU_ROOT), clock_word(CLK_GPU_CORE), clock_word(CLK_GPU_CORE_CLK),
             clock_word(CLK_GPU_SYS), clock_word(CLK_GPU_APB), clock_word(CLK_GPU_RTC),
             clock_word(CLK_GPU_AXI));
 }
 
-static int power_domain_on(const struct fdt *fdt) {
+static int power_domain_on(const struct fdt *fdt, void (*wait_until)(uint64_t ns)) {
     uint32_t why = 0, before;
     int rc = pmu_jh7110_init(fdt);
     before = pmu_jh7110_domains_on();
-    rc = rc != KERR_OK ? rc : pmu_jh7110_power_on(PMU_DOMAIN_GPUA, &why);
-    kprintf("pvr: power domain GPUA %s (rc %d, domains on %02x, before %02x, status %08x)\n",
-            rc == KERR_OK ? "on" : "did NOT come on", rc, pmu_jh7110_domains_on(), before, why);
+    rc = rc != KERR_OK ? rc : pmu_jh7110_power_on_waiting(PMU_DOMAIN_GPUA, &why, wait_until);
+    if (rc == KERR_OK && !pvr_power_first()) {
+        return rc;
+    }
+    if (rc != KERR_OK) {
+        kprintf("pvr: power domain GPUA did NOT come on (rc %d, domains on %02x, before %02x, status %08x)\n", rc,
+                pmu_jh7110_domains_on(), before, why);
+        return rc;
+    }
+    klog_kept("pvr: power domain GPUA on (domains on %02x, before %02x)\n", pmu_jh7110_domains_on(), before);
     return rc;
 }
 
@@ -77,8 +94,10 @@ static int out_of_reset(void) {
     return rc != KERR_OK ? rc : crg_release_reset(CRG_SYS, RST_GPU_DOMA);
 }
 
-int pvr_power_on(const struct fdt *fdt) {
-    int rc = crg_present(CRG_SYS) ? power_domain_on(fdt) : KERR_NODEV;
+int pvr_power_on(const struct fdt *fdt, void (*wait_until)(uint64_t ns)) {
+    int rc;
+    power_ons++;
+    rc = crg_present(CRG_SYS) ? power_domain_on(fdt, wait_until) : KERR_NODEV;
     if (rc != KERR_OK) {
         return rc;
     }
@@ -91,7 +110,10 @@ int pvr_power_on(const struct fdt *fdt) {
         pvr_power_off();
         return rc;
     }
-    kprintf("pvr: core at %llu kHz (PLL2 %llu kHz / %u)\n", (unsigned long long)(pvr_core_hz() / 1000u),
+    if (!pvr_power_first()) {
+        return KERR_OK;
+    }
+    klog_kept("pvr: core at %llu kHz (PLL2 %llu kHz / %u)\n", (unsigned long long)(pvr_core_hz() / 1000u),
             (unsigned long long)(crg_pll2_hz() / 1000u), CORE_DIVIDER);
     return KERR_OK;
 }

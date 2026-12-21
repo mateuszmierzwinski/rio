@@ -163,6 +163,14 @@ typedef int (*pgtable_leaf_fn)(void *ctx, virt_t va, phys_t pa, uint64_t prot, u
  * all, walks this rather than the regions. */
 int pgtable_for_each_leaf(const struct pgtable *pt, virt_t below, pgtable_leaf_fn fn, void *ctx);
 
+/* Visits every page out in swap below `below`, with its slot: the tables
+ * there are, never an empty range page by page (a Go program reserves far more
+ * than it touches; looking its regions up page by page held the kernel lock
+ * 26 ms at every exit, plan K4). A visitor that returns anything but `KERR_OK`
+ * stops the walk and that value is returned. */
+typedef int (*pgtable_swapped_fn)(void *ctx, virt_t va, uint32_t slot);
+int pgtable_for_each_swapped(const struct pgtable *pt, virt_t below, pgtable_swapped_fn fn, void *ctx);
+
 /* An empty address space. KERR_OK or KERR_NOMEM. */
 int pgtable_create(struct pgtable *pt, const struct pt_mem *mem);
 

@@ -38,4 +38,10 @@ void *kheap_zalloc(struct kheap *h, size_t n);
  * did not return, or one already freed. kheap_free(h, NULL) is KERR_OK. */
 int kheap_free(struct kheap *h, void *p);
 
+/* The same, a page-run block given back `piece_pages` at a time from its end,
+ * `between` called between two pieces: a caller that may let others at the
+ * kernel lock meanwhile frees a big block without one long hold (plan K4).
+ * A small block, or no `between`, is freed as kheap_free does. */
+int kheap_free_in_pieces(struct kheap *h, void *p, uint32_t piece_pages, void (*between)(void));
+
 #endif

@@ -84,6 +84,13 @@ void klog_time_source(uint64_t (*ns_since_boot)(void));
 void klog(enum klog_level level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 void klog_vwrite(enum klog_level level, const char *fmt, va_list ap);
 
+/* An info line kept in the log (the ring, the tail, the disk copy) and not
+ * written to the console: for a routine line on a path that holds the kernel
+ * lock, where a console line costs ~87 us a character at 115200 baud and six of
+ * them made the GPU's start a 25 ms hold (plan K4). What goes wrong is still
+ * said with `kprintf`/`klog`, on the console. */
+void klog_kept(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
 /* The whole kept log, oldest first, copied into `out`. Returns how many
  * bytes were written. Used to put the boot on disk once there is a disk. */
 uint32_t klog_all(char *out, uint32_t room);

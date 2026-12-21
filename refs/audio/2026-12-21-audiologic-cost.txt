@@ -1,0 +1,48 @@
+AudioLogic's six spatial algorithms on the VisionFive 2 (plan E3.3), 2026-12-21.
+
+What: audiologic::Processor (Matt's AudioLogic, $MONOREPO/src/c/audiologic, MIT), each SpatialAlgorithm with its
+default ProcessorConfig, 10 s of 48 kHz stereo (two partials, a moving pan and noise), 256-frame blocks, timed with
+CLOCK_MONOTONIC. Built with RIO's riscv64 musl g++ at -O3 -fno-math-errno -ftree-vectorize -mcpu=sifive-u74 (plus
+-ffast-math where AudioLogic's own BUILD uses its FIR flags), static. The host reference: the same sources with g++
+-march=native on the x86-64 laptop. The board: idle QuokkaOS on kernel s25a, run twice.
+
+On the board (U74, one core, 1.5 GHz; the two runs agree within 0.5%):
+echo_widener       318.32 ms per second of audio =  31.8% of one core  (configure 5.0 ms, latency 1024 frames)
+experimental       376.00 ms per second of audio =  37.6% of one core  (configure 2.4 ms, latency 1024 frames)
+deep_field        2107.90 ms per second of audio = 210.8% of one core  (configure 5.4 ms, latency 0 frames)
+matrix_surround     37.14 ms per second of audio =   3.7% of one core  (configure 0.5 ms, latency 0 frames)
+matrix_steer        92.20 ms per second of audio =   9.2% of one core  (configure 0.5 ms, latency 0 frames)
+spectralx         3913.90 ms per second of audio = 391.4% of one core  (configure 15.2 ms, latency 127 frames)
+echo_widener       316.38 ms per second of audio =  31.6% of one core  (configure 4.3 ms, latency 1024 frames)
+experimental       375.83 ms per second of audio =  37.6% of one core  (configure 2.4 ms, latency 1024 frames)
+deep_field        2105.88 ms per second of audio = 210.6% of one core  (configure 2.7 ms, latency 0 frames)
+matrix_surround     37.08 ms per second of audio =   3.7% of one core  (configure 0.5 ms, latency 0 frames)
+matrix_steer        91.53 ms per second of audio =   9.2% of one core  (configure 0.5 ms, latency 0 frames)
+spectralx         3913.33 ms per second of audio = 391.3% of one core  (configure 15.1 ms, latency 127 frames)
+temp_millidegrees: 49942
+temp_celsius: 49.942
+raw: 2260
+AL-DONE
+
+[exited with code 0]
+
+Thermal before and after: 50.0 and 49.9 C.
+
+On the host (x86-64 laptop, AVX, for comparison):
+echo_widener        15.13 ms per second of audio =   1.5% of one core  (configure 0.5 ms, latency 1024 frames)
+experimental        24.38 ms per second of audio =   2.4% of one core  (configure 0.2 ms, latency 1024 frames)
+deep_field          88.38 ms per second of audio =   8.8% of one core  (configure 0.2 ms, latency 0 frames)
+matrix_surround      2.65 ms per second of audio =   0.3% of one core  (configure 0.0 ms, latency 0 frames)
+matrix_steer         7.87 ms per second of audio =   0.8% of one core  (configure 0.0 ms, latency 0 frames)
+spectralx           69.50 ms per second of audio =   7.0% of one core  (configure 1.1 ms, latency 127 frames)
+
+Reading it: one stream's chain runs on one core. 100% is the whole core, so anything near or above it cannot run in
+real time, and anything over a few percent competes with the program making the sound.
+
+Proposal (Matt decides; E3.3):
+  keep, cheap:          matrix_surround (3.7%), matrix_steer (9.2%)
+  optional, off by default: echo_widener (31.7%), experimental (37.6%; adds 21 ms of latency)
+  drop from RIO's build:   deep_field (211%), spectralx (391%) — not real time on this chip; deep_field is AudioLogic's
+                           desktop default, so dropping it is a real loss, and only an algorithmic rework (not flags)
+                           would bring it under ~50%.
+The U74 is 13-52x slower than the laptop here, the FIR/FFT-heavy algorithms the most (no vector unit on the U74).

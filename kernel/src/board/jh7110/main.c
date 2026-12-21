@@ -3137,6 +3137,24 @@ static uint32_t klock_sites_file(char *out, uint32_t room) {
 }
 
 /* `echo 0 > /proc/klocksites` (root): the count starts again. */
+/* `/proc/klocklong`: the last holds over 5 ms, "caller syscall us: tag@us…",
+ * each tag with the microseconds into the hold it was set at. */
+static uint32_t klock_long_file(char *out, uint32_t room) {
+    struct klock_long l;
+    uint32_t at = 0, khz = cpufreq_jh7110_current_khz();
+    for (uint32_t i = 0; klock_long_hold(i, &l) && at < room; i++) {
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "%llx %lld %llu:", (unsigned long long)l.caller,
+                                      (long long)l.syscall,
+                                      (unsigned long long)(khz != 0u ? l.cycles * 1000u / khz : 0u));
+        for (uint64_t t = 0; t < l.tags && at < room; t++) {
+            at += (uint32_t)kfmt_snprintf(out + at, room - at, " %llx@%llu", (unsigned long long)l.tag[t],
+                                          (unsigned long long)(khz != 0u ? l.at[t] * 1000u / khz : 0u));
+        }
+        at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "\n") : 0u;
+    }
+    return at;
+}
+
 static int32_t klock_sites_reset(const char *text, uint32_t n) {
     if (uspace_euid() != 0u) {
         return KERR_ACCES;
@@ -3167,6 +3185,7 @@ static void bring_up_proc(void) {
     (void)procfs_add_writer("/proc/slowopens", slowopens_reset);
     (void)procfs_add("/proc/klocksites", klock_sites_file);
     (void)procfs_add_writer("/proc/klocksites", klock_sites_reset);
+    (void)procfs_add("/proc/klocklong", klock_long_file);
     klock_count_sites(cmdline_has(boot_cmdline, "minikern.klocksites"));
     (void)procfs_add("/proc/sleeps", sleeps_file);
     procfiles_install();

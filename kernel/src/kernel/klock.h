@@ -121,6 +121,18 @@ void klock_set_holder_detail(void (*fill)(uint32_t hart_index, uint64_t out[5]))
 /* This hart's tag, so a step can mark itself and put the caller's back. */
 uint64_t klock_tag_now(void);
 
+/* Lets every hart that waits for the lock have it once, then takes it back,
+ * still the same call's: for a long piece of work whose state is consistent
+ * at the point it is called, and that nobody else can change meanwhile. A
+ * hold over a few ms delays every timed wake, and with them the display's
+ * flips (plan K4). Nothing if this hart does not hold the lock. */
+void klock_let_others_in(void);
+
+/* The system call this hart's hold runs (~0: none): a path that lets the lock
+ * go and takes it again in the middle of a call says so again with
+ * `klock_tag(KLOCK_TAG_SYSCALL + it)`, so the second hold is the call's too. */
+uint64_t klock_hold_syscall_now(void);
+
 /* One place the lock is held from: the caller of `klock_enter`, what the hold
  * was for (the system call it ran, as KLOCK_TAG_SYSCALL + its number, else its
  * first tag), how many holds, their cycles and the longest. */
@@ -132,8 +144,21 @@ struct klock_site {
  * counted and `/proc/klocksites` is empty. */
 void klock_count_sites(bool on);
 
-/* Starts the count again (under the lock): `echo 0 > /proc/klocksites`. */
+/* Starts the count again, the long holds too (under the lock): `echo 0 >
+ * /proc/klocksites`. */
 void klock_forget_sites(void);
+
+/* A hold over 5 ms, with the tags it passed (oldest first). */
+#define KLOCK_LONG_TAGS 8u
+struct klock_long {
+    uint64_t caller, syscall, cycles, tags;
+    uint64_t tag[KLOCK_LONG_TAGS];
+    uint64_t at[KLOCK_LONG_TAGS]; /* cycles into the hold that each tag was set */
+};
+
+/* The i-th latest such hold (0: the latest); false past them. Kept with the
+ * sites, under `minikern.klocksites`. */
+bool klock_long_hold(uint32_t i, struct klock_long *out);
 
 /* The i-th site seen since boot; false past the last. */
 bool klock_site(uint32_t i, struct klock_site *out);

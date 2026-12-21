@@ -23,6 +23,7 @@
 
 #include "core/elf.h"
 #include "core/console.h"
+#include "kernel/klock.h"
 #include "kernel/mem.h"
 #include "kernel/perm.h"
 #include "arch/riscv/sbi.h"
@@ -184,6 +185,7 @@ void sys_proc_trace_exec(bool on) {
 
 /* One stage of an `execve`, timed, under `minikern.exectrace`. */
 static void exec_stage(const struct uproc *me, const char *stage) {
+    klock_tag(KLOCK_TAG_STEP + 0x60u + (uint64_t)(uint8_t)stage[0]); /* a long hold's trail names the stage */
     if (exec_tracing) {
         kprintf("exectrace: pid %u %s at %llu us\n", me->pid, stage,
                 (unsigned long long)(timer_ns() / 1000u));
@@ -285,9 +287,13 @@ static int read_files(char *path, struct exec_args *args, uint32_t *argc,
     uint8_t *image = NULL;
     int rc = syscall_program_path(path);
     *files = (struct exec_files){0};
+    klock_tag(KLOCK_TAG_STEP + 0x80u); /* exec's reading, for a long hold's trail */
     rc = rc != KERR_OK ? rc : perm_may_exec(path);
+    klock_tag(KLOCK_TAG_STEP + 0x81u);
     rc = rc != KERR_OK ? rc : xfsmount_read_file(path, WHOLE_FILE_MAX_BYTES, &image, &files->bytes);
+    klock_tag(KLOCK_TAG_STEP + 0x82u);
     rc = rc != KERR_OK ? rc : follow_scripts(path, args, argc, &image, &files->bytes);
+    klock_tag(KLOCK_TAG_STEP + 0x83u);
     if (rc != KERR_OK) {
         return rc;
     }

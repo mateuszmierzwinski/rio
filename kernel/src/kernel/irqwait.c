@@ -146,6 +146,7 @@ static bool slept_until(struct irqwait *w, uint64_t deadline) {
  * stay on so the handler can set the flag. */
 static void spin_unlocked_until(bool (*done)(const void *ctx), const void *ctx, uint64_t deadline) {
     bool held = klock_held();
+    uint64_t call = klock_hold_syscall_now();
     klock_exit(held);
     __asm__ volatile("csrsi sstatus, 2" : : : "memory");
     while (!done(ctx) && timer_ns() < deadline) {
@@ -154,6 +155,9 @@ static void spin_unlocked_until(bool (*done)(const void *ctx), const void *ctx, 
     __asm__ volatile("csrci sstatus, 2" : : : "memory");
     if (held) {
         (void)klock_enter();
+        if (call != ~0ull) {
+            klock_tag(KLOCK_TAG_SYSCALL + call); /* the hold after the wait is still the call's */
+        }
     }
 }
 
