@@ -1,0 +1,24 @@
+soundd's core on the VisionFive 2 (plan E3.2), 2026-12-21: userland/soundd/test/soundd_bench, built by
+userland/soundd/build_board.sh (musl, -O3 -mcpu=sifive-u74), on the board's idle QuokkaOS (kernel 13ad7066d1a1536b).
+10 s of stereo in 480-frame (10 ms) periods; per second of audio and as a share of one U74 core.
+
+First build:
+s16 in and out                        2.638 ms per second of audio =   0.26% of one core
+mix of two streams                    2.021 ms per second of audio =   0.20% of one core
+resample 44.1 -> 48 kHz (64 taps)    53.672 ms per second of audio =   5.37% of one core
+AudioLogic matrix_surround           36.643 ms per second of audio =   3.66% of one core
+AudioLogic matrix_steer              90.901 ms per second of audio =   9.09% of one core
+
+The resampler's dot product in four sums (one sum waited on each add):
+resample 44.1 -> 48 kHz (64 taps)    45.772 ms per second of audio =   4.58% of one core
+
+Reading it: 64 taps x 2 channels x 48,000 outputs is 6.1 million multiply-adds a second of audio, done in 45.8 ms:
+about 1.1 cycles each at 1.5 GHz, near what the U74 (no vector unit) does at all. A 44.1 kHz stream costs 4.6% of a
+core to resample; a 48 kHz stream nothing (it passes through). Halving the taps would halve it, at the price of the
+stopband (the tests ask -70 dB at 1 kHz and -60 dB for what must not alias). Kept at 64 for now.
+
+A device's whole period for two streams, one at 44.1 and one at 48 kHz, with matrix_surround on the device:
+0.26 + 0.20 + 4.58 + 3.66 = about 8.7% of one core. AudioLogic's matrix stages match their E3.3 cost
+(refs/audio/2026-12-21-audiologic-cost.txt): 3.7% and 9.2%.
+
+Host (x86-64): s16 0.04%, mix 0.00%, resample 0.76%, matrix_surround 0.42%.
