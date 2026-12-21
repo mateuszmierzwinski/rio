@@ -8,17 +8,18 @@
 #include "arch/riscv/mmu.h"
 #include "arch/riscv/sbi.h"
 #include "arch/riscv/smp.h"
+#include "arch/riscv/timer.h"
 #include "core/bcache.h"
 #include "core/console.h"
 #include "core/errno.h"
 #include "core/hibimage.h"
+#include "core/lzblock.h"
 #include "core/pmm.h"
 #include "core/xfs/xfs.h"
 #include "kernel/disk.h"
 #include "kernel/hibernate.h"
 #include "kernel/mem.h"
 #include "kernel/xfsmount.h"
-#include "lib/crc32c.h"
 
 #define PAGE HIB_PAGE_BYTES
 #define FILE_MAX_PAGES 1048576u
@@ -29,7 +30,9 @@ static struct {
     uint32_t file_pages;
     struct hib_header h;
     uint8_t *frames;    /* the frame table, as read */
-    uint8_t *crcs;
+    uint8_t *table;     /* the chunk table, as read */
+    uint8_t *packed;    /* a compressed chunk, as read */
+    uint8_t *bounce;    /* a chunk decompressed, before its pages go to safe frames */
     uint32_t *dest;     /* one bit a frame: a saved page goes there */
     uint64_t *pairs;    /* (read into, goes to), physical */
 } r;
@@ -93,13 +96,15 @@ static enum hib_verdict read_and_check(void) {
     if (v != HIB_OK) {
         return v;
     }
-    r.frames = read_region(r.h.frames_offset / PAGE, (r.h.crcs_offset - r.h.frames_offset) / PAGE);
-    r.crcs = read_region(r.h.crcs_offset / PAGE, (r.h.pages_offset - r.h.crcs_offset) / PAGE);
-    if (r.frames == NULL || r.crcs == NULL) {
+    r.frames = read_region(r.h.frames_offset / PAGE, (r.h.chunks_offset - r.h.frames_offset) / PAGE);
+    r.table = read_region(r.h.chunks_offset / PAGE, (r.h.pages_offset - r.h.chunks_offset) / PAGE);
+    r.packed = pages_of_memory(r.h.chunk_pages);
+    r.bounce = pages_of_memory(r.h.chunk_pages);
+    if (r.frames == NULL || r.table == NULL || r.packed == NULL || r.bounce == NULL) {
         return HIB_TRUNCATED;
     }
-    v = hib_frames_check(r.frames, r.h.crcs_offset - r.h.frames_offset, &r.h, &want);
-    return v != HIB_OK ? v : hib_crcs_check(r.crcs, r.h.pages_offset - r.h.crcs_offset, &r.h);
+    v = hib_frames_check(r.frames, r.h.chunks_offset - r.h.frames_offset, &r.h, &want);
+    return v != HIB_OK ? v : hib_chunks_check(r.table, r.h.pages_offset - r.h.chunks_offset, &r.h);
 }
 
 /* ── frames that are safe to use ───────────────────────────────────────── */
@@ -153,41 +158,79 @@ static phys_t safe_frames(uint64_t pages) {
 
 /* ── loading ───────────────────────────────────────────────────────────── */
 
-/* Chunk `c`: each page read into a safe frame, the pair recorded, the
- * chunk's CRC checked. */
-static enum hib_verdict load_chunk(uint32_t c) {
-    uint64_t first = (uint64_t)c * r.h.chunk_pages;
-    uint64_t end = first + r.h.chunk_pages < r.h.pages ? first + r.h.chunk_pages : r.h.pages;
-    uint32_t crc = CRC32C_SEED;
-    for (uint64_t i = first; i < end; i++) {
-        phys_t into = safe_frames(1u);
-        if (into == 0 || read_file_page(r.h.pages_offset / PAGE + i, mmu_phys_to_virt(into)) != KERR_OK) {
+static void copy_page_from(void *to, const void *from) {
+    uint64_t *t = to;
+    const uint64_t *f = from;
+    for (uint32_t q = 0; q < PAGE / 8u; q++) {
+        t[q] = f[q];
+    }
+}
+
+/* Chunk `c`'s pages, uncompressed, into `bounce`: read as they are, or
+ * read into `packed` and decompressed, which must give exactly the chunk.
+ * `k` is the chunk's first file page. */
+static enum hib_verdict read_chunk(const struct hib_chunk *e, uint64_t raw_pages, uint64_t k) {
+    uint8_t *into = e->stored_bytes != 0u ? r.packed : r.bounce;
+    for (uint64_t i = 0; i < e->stored_pages; i++) {
+        if (read_file_page(k + i, into + i * PAGE) != KERR_OK) {
             return HIB_TRUNCATED;
         }
-        crc = crc32c_update(crc, mmu_phys_to_virt(into), PAGE);
-        r.pairs[i * 2u] = into;
-        r.pairs[i * 2u + 1u] = hib_frame(r.frames, i);
     }
-    return ~crc == (uint32_t)(r.crcs[c * 4u] | r.crcs[c * 4u + 1u] << 8 | (uint32_t)r.crcs[c * 4u + 2u] << 16 |
-                              (uint32_t)r.crcs[c * 4u + 3u] << 24)
-               ? HIB_OK
-               : HIB_BAD_CHUNK;
+    if (e->stored_bytes != 0u && lzb_decompress(r.packed, e->stored_bytes, r.bounce, raw_pages * PAGE) != 0) {
+        return HIB_BAD_CHUNK;
+    }
+    return HIB_OK;
+}
+
+/* Chunk `c`, from file page `*k`: read, decompressed, its CRC checked, then
+ * each page copied into a safe frame and the pair recorded. */
+static enum hib_verdict load_chunk(uint32_t c, uint64_t *k) {
+    struct hib_chunk e;
+    uint64_t first = (uint64_t)c * r.h.chunk_pages, pages = hib_chunk_pages(&r.h, c);
+    enum hib_verdict v;
+    hib_chunk_get(r.table, c, &e);
+    v = read_chunk(&e, pages, *k);
+    v = v != HIB_OK ? v : hib_chunk_check(r.table, c, r.bounce, pages * PAGE);
+    for (uint64_t i = 0; v == HIB_OK && i < pages; i++) {
+        phys_t into = safe_frames(1u);
+        if (into == 0) {
+            return HIB_TRUNCATED;
+        }
+        copy_page_from(mmu_phys_to_virt(into), r.bounce + i * PAGE);
+        r.pairs[(first + i) * 2u] = into;
+        r.pairs[(first + i) * 2u + 1u] = hib_frame(r.frames, first + i);
+    }
+    *k += e.stored_pages;
+    return v;
 }
 
 static enum hib_verdict load_every_page(void) {
     phys_t pairs = 0;
+    uint64_t k = r.h.pages_offset / PAGE; /* the first chunk's file page */
     if (mark_destinations() != KERR_OK || (pairs = safe_frames((r.h.pages * 16u + PAGE - 1u) / PAGE)) == 0) {
         return HIB_TRUNCATED;
     }
     r.pairs = mmu_phys_to_virt(pairs);
     for (uint32_t c = 0; c < r.h.chunks; c++) {
-        enum hib_verdict v = load_chunk(c);
+        enum hib_verdict v = load_chunk(c, &k);
         if (v != HIB_OK) {
             kprintf("hibernate: chunk %u of %u: %s\n", c, r.h.chunks, hib_verdict_name(v));
             return v;
         }
     }
     return HIB_OK;
+}
+
+/* load_every_page, and how long it took from how many file pages: what
+ * compression saves or costs at a restore (S2.3). */
+static enum hib_verdict load_every_page_timed(void) {
+    uint64_t start = timer_ns();
+    enum hib_verdict v = load_every_page();
+    if (v == HIB_OK) {
+        kprintf("hibernate: %llu pages loaded from %llu file pages in %llu ms\n", (unsigned long long)r.h.pages,
+                (unsigned long long)r.h.stored_pages, (unsigned long long)((timer_ns() - start) / 1000000u));
+    }
+    return v;
 }
 
 /* ── the handoff ───────────────────────────────────────────────────────── */
@@ -277,7 +320,7 @@ void hibresume_try(const char *path, const struct hibresume_ports *ports) {
         return; /* no image file: nothing to say */
     }
     v = read_and_check();
-    v = v == HIB_OK ? load_every_page() : v;
+    v = v == HIB_OK ? load_every_page_timed() : v;
     if (v != HIB_OK) {
         if (v != HIB_NONE) {
             kprintf("hibernate: the image is not restored: %s; it is forgotten\n", hib_verdict_name(v));

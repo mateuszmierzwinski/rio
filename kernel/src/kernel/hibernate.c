@@ -18,6 +18,7 @@
 #include "kernel/mem.h"
 #include "kernel/sched.h"
 #include "kernel/xfsmount.h"
+#include "core/lzblock.h"
 #include "lib/crc32c.h"
 #include "lib/kfmt.h"
 #include "lib/sha256.h"
@@ -25,7 +26,7 @@
 extern const char __kernel_start[], __rodata_end[];
 
 #define PAGE HIB_PAGE_BYTES
-#define CHUNK_PAGES 256u         /* 1 MiB a chunk CRC */
+#define CHUNK_PAGES 256u         /* 1 MiB a chunk: a CRC, compressed on its own */
 #define FILE_MAX_PAGES 1048576u  /* a 4 GiB file: its block map is 8 MiB */
 #define SLACK_PAGES 8192u        /* what memory may grow by between counting and the snapshot */
 #define RUN_PAGES 512u           /* copies are reserved 2 MiB at a time, smaller when it must */
@@ -50,8 +51,10 @@ static struct {
     uint32_t file_pages;
     uint64_t *frames;      /* the frame table: each saved page's address */
     uint32_t frames_pages;
-    uint32_t *crcs;
-    uint32_t crcs_pages;
+    uint8_t *table;        /* the chunk table */
+    uint32_t table_pages;
+    uint64_t *gather;      /* a chunk's pages, together, to sum and compress */
+    uint8_t *packed;       /* a chunk compressed */
     uint32_t *exclude;     /* one bit a frame: this attempt's own memory */
     uint32_t exclude_pages;
     struct copy_run runs[MAX_RUNS];
@@ -67,6 +70,7 @@ static struct {
 struct hib_outcome {
     int result;
     uint64_t pages;
+    uint64_t stored;       /* file pages the chunks took */
     uint64_t freeze_us, sync_us, snapshot_us, write_us;
     const char *why;
 };
@@ -128,14 +132,18 @@ static void give_back_everything(void) {
     }
     give_back(w.offsets, w.offsets_pages);
     give_back(w.frames, w.frames_pages);
-    give_back(w.crcs, w.crcs_pages);
+    give_back(w.table, w.table_pages);
+    give_back(w.gather, CHUNK_PAGES);
+    give_back(w.packed, CHUNK_PAGES);
     give_back(w.exclude, w.exclude_pages);
     w.nruns = 0;
     w.capacity = 0; /* with the runs: a second hibernation reserves its own (S1.6, round 2) */
     w.pages = 0;
     w.offsets = NULL;
     w.frames = NULL;
-    w.crcs = NULL;
+    w.table = NULL;
+    w.gather = NULL;
+    w.packed = NULL;
     w.exclude = NULL;
 }
 
@@ -185,10 +193,12 @@ static int reserve_memory(phys_t firmware_end) {
     exclude_frames(mmu_virt_to_phys(w.exclude), w.exclude_pages);
     exclude_frames(mmu_virt_to_phys(w.offsets), w.offsets_pages);
     w.frames_pages = (uint32_t)pages_for(want * 8u);
-    w.crcs_pages = (uint32_t)pages_for((want / CHUNK_PAGES + 1u) * 4u);
+    w.table_pages = (uint32_t)pages_for((want / CHUNK_PAGES + 1u) * HIB_CHUNK_ENTRY_BYTES);
     w.frames = own_pages(w.frames_pages);
-    w.crcs = own_pages(w.crcs_pages);
-    if (w.frames == NULL || w.crcs == NULL) {
+    w.table = own_pages(w.table_pages);
+    w.gather = own_pages(CHUNK_PAGES);
+    w.packed = own_pages(CHUNK_PAGES);
+    if (w.frames == NULL || w.table == NULL || w.gather == NULL || w.packed == NULL) {
         return KERR_NOMEM;
     }
     return reserve_copies(want);
@@ -308,15 +318,65 @@ static int write_buffer(uint64_t k, const void *data, uint64_t pages) {
     return rc;
 }
 
-/* The chunks' CRCs, over the copies in order. */
-static void sum_the_chunks(void) {
-    for (uint32_t c = 0; c < w.header.chunks; c++) {
-        uint32_t crc = CRC32C_SEED;
-        for (uint64_t i = (uint64_t)c * CHUNK_PAGES; i < w.pages && i < (uint64_t)(c + 1u) * CHUNK_PAGES; i++) {
-            crc = crc32c_update(crc, mmu_phys_to_virt(copy_slot(i)), PAGE);
+/* `minikern.hibraw`: chunks stored raw, the control for size and time. */
+static bool store_raw;
+
+void hibernate_store_raw(bool raw) {
+    store_raw = raw;
+}
+
+static uint32_t lz_table[LZB_TABLE_ENTRIES]; /* the compressor's: 16 KiB, never on a stack */
+
+/* Chunk `c`'s copies, one after another in `gather`; returns their pages. */
+static uint64_t gather_chunk(uint32_t c) {
+    uint64_t pages = hib_chunk_pages(&w.header, c);
+    for (uint64_t i = 0; i < pages; i++) {
+        const uint64_t *from = mmu_phys_to_virt(copy_slot((uint64_t)c * CHUNK_PAGES + i));
+        for (uint32_t q = 0; q < PAGE / 8u; q++) {
+            w.gather[i * (PAGE / 8u) + q] = from[q];
         }
-        w.crcs[c] = ~crc;
     }
+    return pages;
+}
+
+/* The gathered chunk compressed, when that saves at least a page: its
+ * length, the rest of its last page zeroed. 0: store it raw. */
+static uint32_t pack_chunk(uint64_t pages) {
+    size_t got;
+    if (store_raw || pages < 2u) {
+        return 0u;
+    }
+    got = lzb_compress((const uint8_t *)w.gather, pages * PAGE, w.packed, (pages - 1u) * PAGE, lz_table);
+    for (size_t b = got; got != 0u && b % PAGE != 0u; b++) {
+        w.packed[b] = 0;
+    }
+    return (uint32_t)got;
+}
+
+/* Chunk `c` written at file page `*k`, raw or compressed, its entry made. */
+static int write_chunk(uint32_t c, uint64_t *k) {
+    uint64_t pages = gather_chunk(c);
+    struct hib_chunk e = {hib_chunk_crc(w.gather, pages * PAGE), pack_chunk(pages), (uint32_t)pages};
+    int rc;
+    if (e.stored_bytes != 0u) {
+        e.stored_pages = (uint32_t)pages_for(e.stored_bytes);
+    }
+    rc = write_buffer(*k, e.stored_bytes != 0u ? w.packed : (const uint8_t *)w.gather, e.stored_pages);
+    hib_chunk_put(w.table, c, &e);
+    *k += e.stored_pages;
+    return rc;
+}
+
+/* Every chunk, one after another from the pages' place; the header learns
+ * how many file pages they took. */
+static int write_the_chunks(void) {
+    uint64_t k = w.header.pages_offset / PAGE;
+    int rc = KERR_OK;
+    for (uint32_t c = 0; rc == KERR_OK && c < w.header.chunks; c++) {
+        rc = write_chunk(c, &k);
+    }
+    w.header.stored_pages = k - w.header.pages_offset / PAGE;
+    return rc;
 }
 
 /* The header's fields, once the layout and both tables are known. */
@@ -343,22 +403,24 @@ static int fill_the_header(phys_t firmware_end) {
     return KERR_OK;
 }
 
-/* Tables, pages, then the header — last, so a header on the disk always
- * describes pages that are there. */
+/* The pages (compressed chunk by chunk, which makes the chunk table), the
+ * tables, then the header — last, so a header on the disk always describes
+ * pages and tables that are there. */
 static int write_the_image(phys_t firmware_end) {
     static uint8_t header[HIB_HEADER_BYTES]; /* a page: too much for a kernel stack */
     int rc = fill_the_header(firmware_end);
     if (rc != KERR_OK) {
         return rc;
     }
-    sum_the_chunks();
+    rc = write_the_chunks();
     w.header.frames_crc = hib_chunk_crc(w.frames, w.pages * 8u);
-    w.header.crcs_crc = hib_chunk_crc(w.crcs, (uint64_t)w.header.chunks * 4u);
-    rc = write_buffer(w.header.frames_offset / PAGE, w.frames, (w.header.crcs_offset - w.header.frames_offset) / PAGE);
-    rc = rc != KERR_OK ? rc : write_buffer(w.header.crcs_offset / PAGE, w.crcs, (w.header.pages_offset - w.header.crcs_offset) / PAGE);
-    for (uint64_t i = 0; rc == KERR_OK && i < w.pages; i++) {
-        rc = write_file_page(w.header.pages_offset / PAGE + i, mmu_phys_to_virt(copy_slot(i)));
-    }
+    w.header.chunks_crc = hib_chunk_crc(w.table, (uint64_t)w.header.chunks * HIB_CHUNK_ENTRY_BYTES);
+    rc = rc != KERR_OK ? rc
+                       : write_buffer(w.header.frames_offset / PAGE, w.frames,
+                                      (w.header.chunks_offset - w.header.frames_offset) / PAGE);
+    rc = rc != KERR_OK ? rc
+                       : write_buffer(w.header.chunks_offset / PAGE, w.table,
+                                      (w.header.pages_offset - w.header.chunks_offset) / PAGE);
     rc = rc != KERR_OK ? rc : bcache_flush(disk_cache());
     hib_header_encode(&w.header, header);
     rc = rc != KERR_OK ? rc : write_file_page(0, header);
@@ -503,6 +565,7 @@ int hibernate(const char *path, enum hib_after after) {
     }
     last.result = rc;
     last.pages = w.pages;
+    last.stored = w.header.stored_pages;
     give_back_everything();
     sched_thaw_all();
     (void)sched_set_affinity(affinity);
@@ -511,9 +574,9 @@ int hibernate(const char *path, enum hib_after after) {
 
 uint32_t hibernate_file(char *out, uint32_t room) {
     size_t n = kfmt_snprintf(out, room,
-                             "result: %d\nstate: %s\npages: %llu\nfreeze_us: %llu\nsync_us: %llu\n"
+                             "result: %d\nstate: %s\npages: %llu\nstored: %llu\nfreeze_us: %llu\nsync_us: %llu\n"
                              "snapshot_us: %llu\nwrite_us: %llu\n",
-                             last.result, last.why, (unsigned long long)last.pages,
+                             last.result, last.why, (unsigned long long)last.pages, (unsigned long long)last.stored,
                              (unsigned long long)last.freeze_us, (unsigned long long)last.sync_us,
                              (unsigned long long)last.snapshot_us, (unsigned long long)last.write_us);
     return n < room ? (uint32_t)n : (room == 0u ? 0u : room - 1u);

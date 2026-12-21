@@ -141,3 +141,28 @@ Approving the plan accepts the proposed answers.
 | The trampoline overwrites itself or the frames it copies from | it uses a page the saved kernel left free, and frames the booting kernel took after its own image, both checked before the copy starts |
 | Too little free memory for the snapshot | hibernation is refused with the numbers; dropping clean cache comes first |
 | The writing is slow | NVMe reads at 337 MB/s here (its writes are not measured yet), so 4 GiB takes tens of seconds at most; measured in S1.4 |
+
+## 7. Compression (rows S2.1 to S2.3; Matt's request, 2026-12-21)
+
+Matt asked, in conversation, for the image to be compressed and decompressed on the fly. What follows is the design;
+the rows say what proves each part.
+
+1. **The codec is our own, in the LZ4 block format** (`core/lzblock.c`, pure). It is written from the published format
+   description, not from the reference library: that library is BSD-2-Clause, and this tree takes only MIT. LZ4's format
+   is chosen for speed. Memory pages are mostly zeroes, repeated words and pointers, so a fast LZ compresses them well,
+   and the U74 has no time to spend on entropy coding while the machine is frozen.
+2. **Each 1 MiB chunk is compressed on its own.** A chunk that does not shrink is stored raw. The CRC stays over the
+   uncompressed pages, so a restore checks exactly what it loads, as today.
+3. **Image format v2** replaces the CRC table with a chunk table:
+   - one 16-byte entry a chunk: the CRC, the stored length in bytes (0 = raw), the pages it occupies on disk, and a
+     reserved word that must be zero;
+   - chunks are stored one after another, each from a page boundary, so a chunk's place is the sum of those before it;
+   - the checks: every stored length fits the pages it claims, no compressed chunk claims more pages than raw, and the
+     total fits the file.
+   The file is never larger than a v1 image's. A v1 image is refused by version (and by build id before that).
+4. **Writing**: each chunk is compressed into a buffer reserved with the rest of the snapshot's memory, then written.
+   **Restoring**: each chunk is read, decompressed into the safe frames that hold it now, checked by CRC, and only then
+   copied into place by the trampoline. The decompressor is the parser of an untrusted file, so it never reads or writes
+   outside its buffers for any input, and it must produce exactly the chunk's size; anything else refuses the image as
+   a bad chunk.
+5. **`minikern.hibraw`** writes raw chunks: the control for size and time.

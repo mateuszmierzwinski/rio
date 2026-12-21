@@ -33,7 +33,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     want.volume_log = h.volume_log;
     if (hib_header_check(header, &want, &h) == HIB_OK) {
         (void)hib_frames_check(rest, rest_bytes, &h, &want);
-        (void)hib_crcs_check(rest, rest_bytes, &h);
+        (void)hib_chunks_check(rest, rest_bytes, &h);
     }
     free(rest);
     free(header);

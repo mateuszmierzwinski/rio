@@ -2937,6 +2937,7 @@ static void hibernate_test_thread(void *arg) {
 static void install_hibernation(void) {
     uint64_t at = cmdline_number(boot_cmdline, "minikern.hibtest", 0);
     hibernate_set_ports(&hibernation_ports);
+    hibernate_store_raw(cmdline_has(boot_cmdline, "minikern.hibraw"));
     syspower_install();
     if (procfs_add("/proc/hibernate", hibernate_file) != KERR_OK) {
         kprintf("hibernate: /proc/hibernate could not be registered\n");

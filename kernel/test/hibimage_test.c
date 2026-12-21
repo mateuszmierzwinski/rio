@@ -37,6 +37,7 @@ static struct hib_header good(uint64_t pages) {
     h.snapshot_hart = 3u;
     h.kernel_satp = 0x8000000000081234ull;
     (void)hib_layout(pages, 4u, &h, &file);
+    h.stored_pages = pages; /* every chunk raw */
     return h;
 }
 
@@ -87,7 +88,7 @@ static void test_another_kernel_memory_volume_or_log_is_refused(void) {
     want = board;
     want.volume_log++;
     KTEST_CHECK(check(&h, &want) == HIB_STALE);
-    h.version = 2u;
+    h.version = HIB_VERSION + 1u;
     KTEST_CHECK(check(&h, &board) == HIB_BAD_VERSION);
 }
 
@@ -116,6 +117,31 @@ static void test_a_file_too_short_is_truncated(void) {
     KTEST_CHECK(check(&h, &want) == HIB_TRUNCATED);
     want.file_bytes += HIB_PAGE_BYTES;
     KTEST_CHECK(check(&h, &want) == HIB_OK);
+}
+
+/* Compressed chunks take fewer pages: the file needs only those, and no
+ * header may claim more than raw or fewer than a page a chunk. */
+static void test_the_stored_size_decides_the_fit(void) {
+    struct hib_expect want = board;
+    struct hib_header h = good(10);
+    h.stored_pages = 4u;
+    want.file_bytes = h.pages_offset + 4u * HIB_PAGE_BYTES;
+    KTEST_CHECK(check(&h, &want) == HIB_OK);
+    want.file_bytes -= 1u;
+    KTEST_CHECK(check(&h, &want) == HIB_TRUNCATED);
+    want.file_bytes = h.pages_offset - 1u;
+    KTEST_CHECK(check(&h, &want) == HIB_TRUNCATED);
+    h.stored_pages = 11u;
+    KTEST_CHECK(check(&h, &board) == HIB_BAD_LAYOUT);
+    h.stored_pages = 2u; /* three chunks */
+    KTEST_CHECK(check(&h, &board) == HIB_BAD_LAYOUT);
+}
+
+/* A version 1 header, sound in every other way, is another version. */
+static void test_version_one_is_refused(void) {
+    struct hib_header h = good(10);
+    h.version = 1u;
+    KTEST_CHECK(check(&h, &board) == HIB_BAD_VERSION);
 }
 
 static void test_the_trampoline_page_must_be_usable(void) {
@@ -171,20 +197,58 @@ static void test_bad_frames_with_a_right_crc_are_refused(void) {
     free(t);
 }
 
-static void test_chunks_and_the_crc_table(void) {
-    struct hib_header h = good(10);
-    uint8_t pages[4 * HIB_PAGE_BYTES], crcs[12];
-    memset(pages, 0x3c, sizeof pages);
+/* A table for good(10): chunks of 4, 4 and 2 pages; the first raw, the
+ * second compressed into one page, the third raw. */
+static void make_table(struct hib_header *h, uint8_t table[48], const uint8_t *pages) {
+    const struct hib_chunk entries[3] = {
+        {hib_chunk_crc(pages, 4u * HIB_PAGE_BYTES), 0u, 4u},
+        {hib_chunk_crc(pages, 4u * HIB_PAGE_BYTES), 1000u, 1u},
+        {hib_chunk_crc(pages, 2u * HIB_PAGE_BYTES), 0u, 2u},
+    };
     for (uint32_t i = 0; i < 3u; i++) {
-        uint32_t c = hib_chunk_crc(pages, sizeof pages);
-        memcpy(crcs + i * 4u, &c, 4); /* little-endian host */
+        hib_chunk_put(table, i, &entries[i]);
     }
-    h.crcs_crc = hib_chunk_crc(crcs, 12u);
-    KTEST_CHECK(hib_crcs_check(crcs, 12u, &h) == HIB_OK);
-    KTEST_CHECK(hib_crcs_check(crcs, 8u, &h) == HIB_BAD_TABLE);
-    KTEST_CHECK(hib_chunk_check(crcs, 1u, pages, sizeof pages) == HIB_OK);
+    h->stored_pages = 7u;
+    h->chunks_crc = hib_chunk_crc(table, 48u);
+}
+
+static void test_the_chunk_table(void) {
+    struct hib_header h = good(10);
+    uint8_t pages[4 * HIB_PAGE_BYTES], table[48];
+    struct hib_chunk c;
+    memset(pages, 0x3c, sizeof pages);
+    make_table(&h, table, pages);
+    KTEST_CHECK(hib_chunks_check(table, 48u, &h) == HIB_OK);
+    KTEST_CHECK(hib_chunks_check(table, 47u, &h) == HIB_BAD_TABLE);
+    hib_chunk_get(table, 1u, &c);
+    KTEST_CHECK(c.stored_bytes == 1000u && c.stored_pages == 1u);
+    KTEST_CHECK(hib_chunk_pages(&h, 0u) == 4u && hib_chunk_pages(&h, 2u) == 2u && hib_chunk_pages(&h, 3u) == 0u);
+    KTEST_CHECK(hib_chunk_check(table, 1u, pages, sizeof pages) == HIB_OK);
     pages[100] ^= 1u;
-    KTEST_CHECK(hib_chunk_check(crcs, 1u, pages, sizeof pages) == HIB_BAD_CHUNK);
+    KTEST_CHECK(hib_chunk_check(table, 1u, pages, sizeof pages) == HIB_BAD_CHUNK);
+}
+
+/* Changes `field` of entry `i` (0 crc, 1 bytes, 2 pages, 3 reserved) and
+ * reseals the table, so only the entry's sense can refuse it. */
+static enum hib_verdict with_entry(uint32_t i, uint32_t field, uint32_t value, uint64_t stored) {
+    struct hib_header h = good(10);
+    uint8_t pages[4 * HIB_PAGE_BYTES] = {0}, table[48];
+    make_table(&h, table, pages);
+    memcpy(table + i * 16u + field * 4u, &value, 4); /* little-endian host */
+    h.stored_pages = stored;
+    h.chunks_crc = hib_chunk_crc(table, 48u);
+    return hib_chunks_check(table, 48u, &h);
+}
+
+static void test_entries_that_do_not_add_up_are_refused(void) {
+    KTEST_CHECK(with_entry(0u, 3u, 0u, 7u) == HIB_OK);          /* the control */
+    KTEST_CHECK(with_entry(0u, 3u, 1u, 7u) == HIB_BAD_TABLE);   /* reserved not 0 */
+    KTEST_CHECK(with_entry(0u, 2u, 3u, 6u) == HIB_BAD_TABLE);   /* raw, fewer pages than the chunk */
+    KTEST_CHECK(with_entry(1u, 2u, 4u, 10u) == HIB_BAD_TABLE);  /* compressed, as many pages as raw */
+    KTEST_CHECK(with_entry(1u, 2u, 0u, 6u) == HIB_BAD_TABLE);   /* compressed into nothing */
+    KTEST_CHECK(with_entry(1u, 1u, 4097u, 7u) == HIB_BAD_TABLE); /* more bytes than its page */
+    KTEST_CHECK(with_entry(1u, 2u, 2u, 8u) == HIB_BAD_TABLE);   /* 1000 bytes do not reach a second page */
+    KTEST_CHECK(with_entry(0u, 3u, 0u, 8u) == HIB_BAD_TABLE);   /* the sum is not the header's */
 }
 
 static void test_every_verdict_has_a_name(void) {
@@ -204,7 +268,10 @@ int main(void) {
     KTEST_RUN(test_the_trampoline_page_must_be_usable);
     KTEST_RUN(test_the_frame_table);
     KTEST_RUN(test_bad_frames_with_a_right_crc_are_refused);
-    KTEST_RUN(test_chunks_and_the_crc_table);
+    KTEST_RUN(test_the_stored_size_decides_the_fit);
+    KTEST_RUN(test_version_one_is_refused);
+    KTEST_RUN(test_the_chunk_table);
+    KTEST_RUN(test_entries_that_do_not_add_up_are_refused);
     KTEST_RUN(test_every_verdict_has_a_name);
     return ktest_failures();
 }

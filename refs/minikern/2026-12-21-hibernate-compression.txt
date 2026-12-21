@@ -1,0 +1,133 @@
+S2 — hibernation image compression (2026-12-21; Matt's request in conversation). Design: docs/power/hibernate-plan.md §7.
+
+S2.1, the codec (src/core/lzblock.c, the LZ4 block format, our own code from the format's description)
+  //kernel:lzblock_test, 11 cases: round trips of zeroes (4 KiB < 64 bytes, 1 MiB < 8 KiB), random (within the bound),
+  a page of kernel-like pointers (< half), every size 0..300, long literal runs and matches (counts past 15 and 270);
+  a block made by hand from the format description decodes; the wrong output size, every truncation, a zero offset,
+  an offset before the start, a match first, literal and match counts past the output: all refused; a full output
+  says 0 and writes nothing past its room.
+  Fuzzer fuzz_lzblock (decompress any bytes into an exact-size buffer; what decodes is compressed and decompressed
+  again and must match): 600 s, 12,157,014 runs, 0 findings. Seeds in testdata/fuzz/kernel/FuzzLzblock.
+  Not shown: that real LZ4 reads our blocks (no reference library on this host). Nothing needs it: only this kernel
+  reads its images.
+
+S2.2, image format v2 (src/core/hibimage.c)
+  A chunk table of 16-byte entries (CRC of the uncompressed pages, bytes stored or 0 for raw, file pages taken,
+  a reserved 0) replaces the CRC table; the header carries stored_pages; chunks are stored one after another.
+  //kernel:hibimage_test adds: the stored size decides the fit (a file just large enough passes, a byte less is
+  truncated; more stored pages than pages, or fewer than a page a chunk, is a bad layout); version 1 refused;
+  the chunk table and each way an entry can fail to add up (reserved, raw short, compressed not smaller, compressed
+  into nothing, bytes past its page, bytes not reaching its last page, a sum not the header's).
+  Fuzzer fuzz_hibimage with a v2 seed: 600 s, 4,830,879 runs, 0 findings. //kernel:cve 19/19.
+  hibimg reads v2 (decompressing each chunk).
+
+S2.3, on the fly (src/kernel/hibernate.c, src/kernel/hibresume.c)
+  Writing: each chunk gathered from the copies, summed, compressed when that saves a page, written; the pages first,
+  then the tables, the header last. Restoring: each chunk read, decompressed into a 1 MiB bounce buffer, its CRC
+  checked, its pages copied into safe frames. minikern.hibraw stores every chunk raw (the control).
+
+Board (VisionFive 2, 8 GiB, kernel 89882ce32085f21d), three test-mode hibernations then one restore each way:
+03:04:25 COMPRESSED
+result: 0 pages: 73459 stored: 10876 snapshot_us: 423739 write_us: 5349852 
+result: 0 pages: 73460 stored: 10885 snapshot_us: 423441 write_us: 5332563 
+result: 0 pages: 73460 stored: 10890 snapshot_us: 424803 write_us: 5342468 
+03:04:45 hibimg
+version 2, 73460 pages in 287 chunks of 256, stored in 10890 pages, file 1267728384 bytes
+RAM 0x40000000 + 8192 MiB, trampoline 0x4ae00000, volume log 0x3400012070, snapshot at 50217 ms
+all 287 chunks whole, 287 compressed; 10890 of 73460 pages stored (14%)
+frames 0x40200000 to 0xfe6ca000
+hibimg exit 0
+03:04:53 one restore
+64
+69
+state: restored
+[00:00:13.959] I hibernate: 74493 pages loaded from 10911 file pages in 3994 ms
+[00:00:13.966] I hibernate: restoring 74493 pages on hart 2
+[00:01:05.171] I hibernate: nvme restarted (rc 0)
+[00:01:06.678] I hibernate: network restarted (rc 0)
+[00:01:06.692] I hibernate: thermal sensor restarted (rc 0)
+[00:01:06.922] I hibernate: display restarted (rc 0)
+03:05:26 power cycle with hibraw
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted true)
+03:06:10 RAW
+result: 0 pages: 72484 stored: 72484 snapshot_us: 432959 write_us: 5142164 
+result: 0 pages: 73034 stored: 73034 snapshot_us: 435791 write_us: 5182110 
+result: 0 pages: 72488 stored: 72488 snapshot_us: 429196 write_us: 5144856 
+03:06:30 hibimg
+version 2, 72488 pages in 284 chunks of 256, stored in 72488 pages, file 1267728384 bytes
+RAM 0x40000000 + 8192 MiB, trampoline 0x4aa00000, volume log 0x3400012770, snapshot at 45970 ms
+all 284 chunks whole, 0 compressed; 72488 of 72488 pages stored (100%)
+frames 0x40200000 to 0xfe6ca000
+hibimg exit 0
+03:06:38 one restore
+61
+67
+state: restored
+[00:00:14.978] I hibernate: 73037 pages loaded from 73037 file pages in 5007 ms
+[00:00:14.984] I hibernate: restoring 73037 pages on hart 4
+[00:01:01.673] I hibernate: nvme restarted (rc 0)
+[00:01:03.198] I hibernate: network restarted (rc 0)
+[00:01:03.212] I hibernate: thermal sensor restarted (rc 0)
+[00:01:03.442] I hibernate: display restarted (rc 0)
+minikern.xfs_repair=check minikern.nodisklog minikern.hdmi=1280x720
+03:07:13 power-cycled gate, normal
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted true)
+03:08:02 20 rounds
+
+So: compressed, the image is 14.8% of raw (about 300 MB down to 44 MB); writing takes 5.33-5.35 s against 5.14-5.18 s
+raw (compressing on one hart costs what the disk saves); loading at a restore takes 3.99 s against 5.01 s.
+
+20 compressed rounds through /sys/power, then the Go gate:
+test shutdown [reboot]
+disk
+1
+03:09:02 round 1: before [67 25 ] after [73 28 state: restored d temp_celsius: 47.681 state: up monitor: present ]
+03:09:32 round 2: before [75 29 ] after [81 32 state: restored d temp_celsius: 47.623 state: up monitor: present ]
+03:10:01 round 3: before [83 34 ] after [87 36 state: restored d temp_celsius: 47.507 state: up monitor: present ]
+03:10:31 round 4: before [89 37 ] after [94 40 state: restored d temp_celsius: 47.623 state: up monitor: present ]
+03:11:02 round 5: before [96 42 ] after [103 45 state: restored d temp_celsius: 47.681 state: up monitor: present ]
+03:11:32 round 6: before [105 47 ] after [111 50 state: restored d temp_celsius: 47.739 state: up monitor: present ]
+03:12:01 round 7: before [113 52 ] after [117 54 state: restored d temp_celsius: 47.565 state: up monitor: present ]
+03:12:31 round 8: before [119 55 ] after [125 58 state: restored d temp_celsius: 47.797 state: up monitor: present ]
+03:13:02 round 9: before [127 60 ] after [133 63 state: restored d temp_celsius: 47.855 state: up monitor: present ]
+03:13:33 round 10: before [135 65 ] after [141 68 state: restored d temp_celsius: 47.913 state: up monitor: present ]
+03:14:03 round 11: before [143 70 ] after [149 73 state: restored d temp_celsius: 47.913 state: up monitor: present ]
+03:14:34 round 12: before [151 75 ] after [157 78 state: restored d temp_celsius: 47.913 state: up monitor: present ]
+03:15:04 round 13: before [159 80 ] after [165 83 state: restored d temp_celsius: 47.913 state: up monitor: present ]
+03:15:35 round 14: before [167 85 ] after [173 88 state: restored d temp_celsius: 47.971 state: up monitor: present ]
+03:16:05 round 15: before [175 90 ] after [181 93 state: restored d temp_celsius: 48.029 state: up monitor: present ]
+03:16:36 round 16: before [183 95 ] after [189 98 state: restored d temp_celsius: 48.087 state: up monitor: present ]
+03:17:07 round 17: before [191 100 ] after [197 103 state: restored d temp_celsius: 48.087 state: up monitor: present ]
+03:17:37 round 18: before [199 105 ] after [205 108 state: restored d temp_celsius: 48.144 state: up monitor: present ]
+03:18:08 round 19: before [207 110 ] after [213 113 state: restored d temp_celsius: 48.144 state: up monitor: present ]
+03:18:38 round 20: before [215 115 ] after [221 118 state: restored d temp_celsius: 48.144 state: up monitor: present ]
+03:18:38 CYCLES-DONE
+03:18:38 gate after
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted false)
+03:18:58 S23-DONE
+
+The kernel committed (13ccefa80aa1b6d0) differs from the one above only by a buffer's pointer type (clang-tidy's
+bugprone-casting-through-void), but its bytes differ, so it had its own, shorter run: power-cycled gate, a test-mode
+hibernation and hibimg, 5 restore rounds, the gate:
+13ccefa80aa1b6d0
+03:19:14 power-cycled gate
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted true)
+result: 0 pages: 74101 stored: 10968 write_us: 5368747 
+all 290 chunks whole, 290 compressed; 10968 of 74101 pages stored (14%)
+hibimg exit 0
+03:20:18 5 rounds
+test shutdown [reboot]
+disk
+1
+03:21:18 round 1: before [82 24 ] after [88 27 state: restored d temp_celsius: 48.434 state: up monitor: present ]
+03:21:48 round 2: before [90 28 ] after [95 31 state: restored d temp_celsius: 48.260 state: up monitor: present ]
+03:22:18 round 3: before [97 32 ] after [103 35 state: restored d temp_celsius: 48.260 state: up monitor: present ]
+03:22:49 round 4: before [105 36 ] after [111 39 state: restored d temp_celsius: 48.318 state: up monitor: present ]
+03:23:19 round 5: before [113 41 ] after [119 44 state: restored d temp_celsius: 48.318 state: up monitor: present ]
+03:23:19 CYCLES-DONE
+03:23:19 gate after
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted false)
+03:23:38 S23B-DONE
+
+Analysis (clang-tidy, clang analyzer) 0 findings; Binnacle rio.kernel gate OK, 16 open (the old BUILD lists).
+Backlog, not new: a restore refused partway does not give back the safe frames it had loaded (hibresume, since S1.5).

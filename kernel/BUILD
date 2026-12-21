@@ -1133,7 +1133,10 @@ cc_test(
 cc_binary(
     name = "hibimg",
     srcs = ["test/hibimg.c"],
-    deps = [":hibimage"],
+    deps = [
+        ":hibimage",
+        ":lzblock",
+    ],
 )
 
 # What the display's vsyncs say about frames and flips (E2.6): lost
@@ -1809,6 +1812,8 @@ test_suite(
         ":fuzz_fdt_replay",
         ":fuzz_hibimage_replay",
         ":hibimage_test",
+        ":fuzz_lzblock_replay",
+        ":lzblock_test",
         ":fuzz_xfs_replay",
         ":netlink_change_test",
         ":partition_test",
@@ -2046,6 +2051,25 @@ cc_library(
     hdrs = ["src/core/display_mode.h"],
     strip_include_prefix = "src",
     deps = [":core_boot"],
+)
+
+# The hibernation codec: the LZ4 block format, our own code (S2.1). Pure,
+# host-tested and fuzzed; its decompressor reads an untrusted image.
+cc_library(
+    name = "lzblock",
+    srcs = ["src/core/lzblock.c"],
+    hdrs = ["src/core/lzblock.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "lzblock_test",
+    size = "small",
+    srcs = ["test/lzblock_test.c"],
+    deps = [
+        ":ktest",
+        ":lzblock",
+    ],
 )
 
 # What a process is to the display, by the access it holds (E2.12,
@@ -2292,6 +2316,7 @@ cc_library(
     deps = [
         ":ptyname",
         ":proclabels",
+        ":lzblock",
         ":hibimage",
         ":futexop",
         ":sigperm",
@@ -3708,6 +3733,7 @@ FUZZ_HARNESSES = {
     "fuzz_elf": ("FuzzElf", [":exec"]),
     "fuzz_fdt": ("FuzzFdt", [":core_boot"]),
     "fuzz_hibimage": ("FuzzHibimage", [":hibimage"]),
+    "fuzz_lzblock": ("FuzzLzblock", [":lzblock"]),
     "fuzz_xfs": ("FuzzXfs", [
         ":crypto",
         ":storage",

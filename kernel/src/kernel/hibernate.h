@@ -21,6 +21,7 @@
 #ifndef MINIKERN_KERNEL_HIBERNATE_H
 #define MINIKERN_KERNEL_HIBERNATE_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 enum hib_after {
@@ -51,6 +52,10 @@ struct hibernate_ports {
 };
 
 void hibernate_set_ports(const struct hibernate_ports *ports);
+
+/* `minikern.hibraw`: every chunk stored raw (the control for compression's
+ * size and time); compressed by default (plan S2.3). */
+void hibernate_store_raw(bool raw);
 
 /* Hibernates to the file at `path`, which must be fully allocated. Runs in a
  * thread that may sleep. Answers KERR_OK when the image was written and the

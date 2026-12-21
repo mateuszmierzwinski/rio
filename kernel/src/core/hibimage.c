@@ -16,16 +16,17 @@
 #define AT_CHUNK_PAGES 96u
 #define AT_CHUNKS 100u
 #define AT_FRAMES 104u
-#define AT_CRCS 112u
+#define AT_CHUNK_TABLE 112u
 #define AT_PAGES_AT 120u
 #define AT_RESTORE 128u
 #define AT_SNAPSHOT 136u
 #define AT_COOKIE 144u
 #define AT_FRAMES_CRC 152u
-#define AT_CRCS_CRC 156u
+#define AT_CHUNKS_CRC 156u
 #define AT_HART 160u
 #define AT_SATP 168u
-#define AT_FIELDS_END 176u
+#define AT_STORED 176u
+#define AT_FIELDS_END 184u
 #define AT_HEADER_CRC (HIB_HEADER_BYTES - 4u)
 
 #define MAX_CHUNK_PAGES 65536u /* 256 MiB a chunk: its CRC is one 32-bit length */
@@ -107,15 +108,16 @@ static void encode_sizes(const struct hib_header *h, uint8_t *out) {
     set(out + AT_CHUNK_PAGES, 4, h->chunk_pages);
     set(out + AT_CHUNKS, 4, h->chunks);
     set(out + AT_FRAMES, 8, h->frames_offset);
-    set(out + AT_CRCS, 8, h->crcs_offset);
+    set(out + AT_CHUNK_TABLE, 8, h->chunks_offset);
     set(out + AT_PAGES_AT, 8, h->pages_offset);
     set(out + AT_RESTORE, 8, h->restore_frame);
     set(out + AT_SNAPSHOT, 8, h->snapshot_ns);
     set(out + AT_COOKIE, 8, h->resume_cookie);
     set(out + AT_FRAMES_CRC, 4, h->frames_crc);
-    set(out + AT_CRCS_CRC, 4, h->crcs_crc);
+    set(out + AT_CHUNKS_CRC, 4, h->chunks_crc);
     set(out + AT_HART, 8, h->snapshot_hart);
     set(out + AT_SATP, 8, h->kernel_satp);
+    set(out + AT_STORED, 8, h->stored_pages);
 }
 
 void hib_header_encode(const struct hib_header *h, uint8_t out[HIB_HEADER_BYTES]) {
@@ -141,15 +143,16 @@ void hib_header_decode(const uint8_t in[HIB_HEADER_BYTES], struct hib_header *ou
     out->chunk_pages = (uint32_t)get(in + AT_CHUNK_PAGES, 4);
     out->chunks = (uint32_t)get(in + AT_CHUNKS, 4);
     out->frames_offset = get(in + AT_FRAMES, 8);
-    out->crcs_offset = get(in + AT_CRCS, 8);
+    out->chunks_offset = get(in + AT_CHUNK_TABLE, 8);
     out->pages_offset = get(in + AT_PAGES_AT, 8);
     out->restore_frame = get(in + AT_RESTORE, 8);
     out->snapshot_ns = get(in + AT_SNAPSHOT, 8);
     out->resume_cookie = get(in + AT_COOKIE, 8);
     out->frames_crc = (uint32_t)get(in + AT_FRAMES_CRC, 4);
-    out->crcs_crc = (uint32_t)get(in + AT_CRCS_CRC, 4);
+    out->chunks_crc = (uint32_t)get(in + AT_CHUNKS_CRC, 4);
     out->snapshot_hart = get(in + AT_HART, 8);
     out->kernel_satp = get(in + AT_SATP, 8);
+    out->stored_pages = get(in + AT_STORED, 8);
 }
 
 /* ── layout ────────────────────────────────────────────────────────────── */
@@ -173,39 +176,43 @@ static bool whole_pages(uint64_t bytes, uint64_t *out) {
 }
 
 bool hib_layout(uint64_t pages, uint32_t chunk_pages, struct hib_header *h, uint64_t *file_bytes) {
-    uint64_t chunks, frames_bytes, crcs_bytes;
+    uint64_t chunks, frames_bytes, table_bytes;
     if (chunk_pages == 0u || chunk_pages > MAX_CHUNK_PAGES || pages == 0u) {
         return false;
     }
     chunks = pages / chunk_pages + (pages % chunk_pages != 0u ? 1u : 0u);
     if (chunks > UINT32_MAX || !mul_add(pages, 8u, 0u, &frames_bytes) ||
-        !whole_pages(frames_bytes, &frames_bytes) || !whole_pages(chunks * 4u, &crcs_bytes)) {
+        !whole_pages(frames_bytes, &frames_bytes) || !whole_pages(chunks * HIB_CHUNK_ENTRY_BYTES, &table_bytes)) {
         return false;
     }
     h->chunk_pages = chunk_pages;
     h->chunks = (uint32_t)chunks;
     h->frames_offset = HIB_HEADER_BYTES;
-    h->crcs_offset = HIB_HEADER_BYTES + frames_bytes;
-    if (h->crcs_offset < frames_bytes || h->crcs_offset > UINT64_MAX - crcs_bytes) {
+    h->chunks_offset = HIB_HEADER_BYTES + frames_bytes;
+    if (h->chunks_offset < frames_bytes || h->chunks_offset > UINT64_MAX - table_bytes) {
         return false;
     }
-    h->pages_offset = h->crcs_offset + crcs_bytes;
+    h->pages_offset = h->chunks_offset + table_bytes;
     return mul_add(pages, HIB_PAGE_BYTES, h->pages_offset, file_bytes);
 }
 
 /* Whether the header's sizes and offsets are the ones `hib_layout` gives
  * for its page count: nothing else is accepted, so no table can overlap
- * another or the pages. */
+ * another or the pages. The chunks may take fewer pages than raw, never
+ * more; what they take must be in the file. */
 static enum hib_verdict judge_layout(const struct hib_header *h, uint64_t file_bytes) {
     struct hib_header want = *h;
-    uint64_t need = 0;
+    uint64_t raw = 0;
     if (h->pages > h->ram_bytes / HIB_PAGE_BYTES ||
-        !hib_layout(h->pages, h->chunk_pages, &want, &need) || want.chunks != h->chunks ||
-        want.frames_offset != h->frames_offset || want.crcs_offset != h->crcs_offset ||
-        want.pages_offset != h->pages_offset) {
+        !hib_layout(h->pages, h->chunk_pages, &want, &raw) || want.chunks != h->chunks ||
+        want.frames_offset != h->frames_offset || want.chunks_offset != h->chunks_offset ||
+        want.pages_offset != h->pages_offset || h->stored_pages > h->pages || h->stored_pages < h->chunks) {
         return HIB_BAD_LAYOUT;
     }
-    return need > file_bytes ? HIB_TRUNCATED : HIB_OK;
+    if (file_bytes < h->pages_offset) {
+        return HIB_TRUNCATED;
+    }
+    return h->stored_pages > (file_bytes - h->pages_offset) / HIB_PAGE_BYTES ? HIB_TRUNCATED : HIB_OK;
 }
 
 /* ── checks ────────────────────────────────────────────────────────────── */
@@ -283,15 +290,65 @@ enum hib_verdict hib_frames_check(const uint8_t *table, uint64_t bytes, const st
     return HIB_OK;
 }
 
-enum hib_verdict hib_crcs_check(const uint8_t *table, uint64_t bytes, const struct hib_header *h) {
-    uint64_t need = (uint64_t)h->chunks * 4u;
-    return need <= bytes && crc_of(table, need) == h->crcs_crc ? HIB_OK : HIB_BAD_TABLE;
+void hib_chunk_get(const uint8_t *table, uint32_t i, struct hib_chunk *out) {
+    const uint8_t *e = table + (uint64_t)i * HIB_CHUNK_ENTRY_BYTES;
+    out->crc = (uint32_t)get(e, 4);
+    out->stored_bytes = (uint32_t)get(e + 4, 4);
+    out->stored_pages = (uint32_t)get(e + 8, 4);
+}
+
+void hib_chunk_put(uint8_t *table, uint32_t i, const struct hib_chunk *c) {
+    uint8_t *e = table + (uint64_t)i * HIB_CHUNK_ENTRY_BYTES;
+    set(e, 4, c->crc);
+    set(e + 4, 4, c->stored_bytes);
+    set(e + 8, 4, c->stored_pages);
+    set(e + 12, 4, 0u);
+}
+
+uint64_t hib_chunk_pages(const struct hib_header *h, uint32_t i) {
+    uint64_t first = (uint64_t)i * h->chunk_pages;
+    return first >= h->pages ? 0u : (h->pages - first < h->chunk_pages ? h->pages - first : h->chunk_pages);
+}
+
+/* One entry, as `hib_chunks_check` judges it. */
+static bool entry_is_sound(const uint8_t *table, uint32_t i, const struct hib_header *h) {
+    struct hib_chunk c;
+    uint64_t raw = hib_chunk_pages(h, i);
+    hib_chunk_get(table, i, &c);
+    if (get(table + (uint64_t)i * HIB_CHUNK_ENTRY_BYTES + 12u, 4) != 0u) {
+        return false;
+    }
+    if (c.stored_bytes == 0u) {
+        return c.stored_pages == raw;
+    }
+    return c.stored_pages != 0u && c.stored_pages < raw &&
+           c.stored_bytes > (uint64_t)(c.stored_pages - 1u) * HIB_PAGE_BYTES &&
+           c.stored_bytes <= (uint64_t)c.stored_pages * HIB_PAGE_BYTES;
+}
+
+enum hib_verdict hib_chunks_check(const uint8_t *table, uint64_t bytes, const struct hib_header *h) {
+    uint64_t need = (uint64_t)h->chunks * HIB_CHUNK_ENTRY_BYTES;
+    uint64_t total = 0;
+    if (need > bytes || crc_of(table, need) != h->chunks_crc) {
+        return HIB_BAD_TABLE;
+    }
+    for (uint32_t i = 0; i < h->chunks; i++) {
+        struct hib_chunk c;
+        if (!entry_is_sound(table, i, h)) {
+            return HIB_BAD_TABLE;
+        }
+        hib_chunk_get(table, i, &c);
+        total += c.stored_pages;
+    }
+    return total == h->stored_pages ? HIB_OK : HIB_BAD_TABLE;
 }
 
 uint32_t hib_chunk_crc(const void *pages, uint64_t bytes) {
     return crc_of(pages, bytes);
 }
 
-enum hib_verdict hib_chunk_check(const uint8_t *crcs, uint32_t i, const void *pages, uint64_t bytes) {
-    return crc_of(pages, bytes) == (uint32_t)get(crcs + (uint64_t)i * 4u, 4) ? HIB_OK : HIB_BAD_CHUNK;
+enum hib_verdict hib_chunk_check(const uint8_t *table, uint32_t i, const void *pages, uint64_t bytes) {
+    struct hib_chunk c;
+    hib_chunk_get(table, i, &c);
+    return crc_of(pages, bytes) == c.crc ? HIB_OK : HIB_BAD_CHUNK;
 }

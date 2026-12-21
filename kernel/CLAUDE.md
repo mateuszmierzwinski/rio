@@ -212,6 +212,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   A restored kernel restarts NVMe, the GMAC, the thermal sensor and the display, and sets up the PMIC's I2C bus by one read,
   which the firmware's reboot relies on (S1.6). The GPU is switched off before the snapshot, and hibernation is refused
   while a program has it open. **xHCI and SD have no restart.**
+  **The image is compressed** (S2, format v2): each 1 MiB chunk goes through `core/lzblock` (the LZ4 block format, our own
+  code; its decompressor reads untrusted input and is fuzzed), stored raw when that saves no page, its CRC over the
+  uncompressed pages. On the board, 14.8% of raw size, the write about as long (CPU-bound on one hart), the restore 20%
+  faster. `minikern.hibraw` is the control; `hibimg <file>` checks an image of either kind.
 - **Labels** (E2.12, `core/proclabels.h`, `kernel/labels.h`): `/proc/<pid>/labels` says `display`, `display-reader`, `listener`,
   `desktop`, read from what the process holds when asked. A process sets or clears its own `desktop` mark by writing to its
   own file; it can't write another's. `vncd` is `display-reader` + `listener`.
