@@ -10,10 +10,12 @@
 #include "arch/riscv/trap.h"
 #include "core/caps.h"
 #include "core/loadavg.h"
+#include "core/proclabels.h"
 #include "core/utsname.h"
 #include "core/vfs.h"
 #include "core/vma.h"
 #include "kernel/disk.h"
+#include "kernel/labels.h"
 #include "kernel/mem.h"
 #include "kernel/procfs.h"
 #include "kernel/procnet.h"
@@ -151,6 +153,14 @@ static uint32_t status_file(char *out, uint32_t room) {
     put(&t, "Gid:\t%u\t%u\t%u\t%u\n", p->gid, p->egid, p->sgid, p->egid);
     put(&t, "Threads:\t%u\n", sched_live_threads_of(p));
     return t.at;
+}
+
+/* `/proc/<pid>/labels`: what the process is to the display, by the access it
+ * holds at this moment, one label a line (E2.12). Written by the process
+ * itself, "desktop" or "-desktop" sets or clears its mark. */
+static uint32_t labels_file(char *out, uint32_t room) {
+    const struct uproc *p = subject();
+    return p != NULL ? proclabels_format(labels_of(p), out, room) : 0u;
 }
 
 static bool put_object(const struct kobject *o, void *to) {
@@ -635,6 +645,8 @@ void procfiles_install(void) {
     static const struct procfs_threads threads = {thread_name, thread_at};
     procfs_set_threads(&threads);
     (void)procfs_add("/proc/self/status", status_file);
+    (void)procfs_add("/proc/self/labels", labels_file);
+    (void)procfs_add_writer("/proc/self/labels", labels_mark_self);
     (void)procfs_add("/proc/uptime", uptime_file);
     (void)procfs_add("/proc/kobjects", kobjects_file);
     (void)procfs_add("/proc/loadavg", loadavg_file);

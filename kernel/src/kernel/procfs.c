@@ -78,6 +78,16 @@ procfs_write_fn procfs_writer(const char *path) {
     return NULL;
 }
 
+procfs_write_fn procfs_writer_for(const char *path, uint32_t caller) {
+    char self[PROCFS_PATH_MAX];
+    uint32_t pid = 0;
+    procfs_write_fn fn = procfs_writer(path);
+    if (fn == NULL && path != NULL && procfs_translate(path, self, &pid) && pid == caller && pid != 0u) {
+        fn = procfs_writer(self);
+    }
+    return fn;
+}
+
 /* Whose `/proc/self` a generator is describing: 0 for the caller. */
 static uint32_t subject;
 static uint32_t (*uid_of)(uint32_t pid);

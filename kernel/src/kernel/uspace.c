@@ -1858,6 +1858,7 @@ int uspace_fork_shared(struct uproc *child, struct uproc *parent) {
     child->suid = parent->suid;
     child->egid = parent->egid;
     child->sgid = parent->sgid;
+    child->desktop = parent->desktop;
     copy_name(child->name, parent->name);
     kobject_set_name(&child->object, child->name);
     copy_path(child->exe, parent->exe);
@@ -4083,6 +4084,7 @@ int uspace_fork(struct uproc *child, struct uproc *parent) {
     child->suid = parent->suid;
     child->egid = parent->egid;
     child->sgid = parent->sgid;
+    child->desktop = parent->desktop;
     copy_name(child->name, parent->name);
     kobject_set_name(&child->object, child->name);
     copy_path(child->exe, parent->exe);

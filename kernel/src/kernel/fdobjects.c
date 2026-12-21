@@ -346,11 +346,18 @@ static const struct file_ops comm_ops = {
     .write = comm_write,
 };
 
+/* The calling process's pid, 0 for a kernel thread: whose /proc/<pid> files
+ * it may write. */
+static uint32_t my_pid(void) {
+    const struct uproc *me = uspace_current();
+    return me != NULL ? me->pid : 0u;
+}
+
 /* A write to a writable procfs file (`procfs_add_writer`): copied in whole
  * or refused, then given to the file's writer. */
 static int32_t proc_write(struct file *f, const void *buf, uint32_t n) {
     char text[PROCFS_WRITE_MAX + 1u] = {0};
-    procfs_write_fn fn = procfs_writer(f->path != NULL ? f->path : "");
+    procfs_write_fn fn = procfs_writer_for(f->path != NULL ? f->path : "", my_pid());
     if (fn == NULL) {
         return KERR_PERM;
     }
@@ -1546,7 +1553,7 @@ int fdobjects_open_path_mode(const char *path, uint32_t flags, uint32_t mode) {
     }
     if (procfs_has(path)) {
         return open_snapshot(procfs_task(path).part == TASK_COMM ? &comm_ops
-                             : procfs_writer(path) != NULL     ? &proc_write_ops
+                             : procfs_writer_for(path, my_pid()) != NULL ? &proc_write_ops
                                                                : &procfile_ops,
                              PROCFS_MAX_BYTES, path, fill_proc, flags);
     }

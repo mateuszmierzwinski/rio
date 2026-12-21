@@ -2048,6 +2048,25 @@ cc_library(
     deps = [":core_boot"],
 )
 
+# What a process is to the display, by the access it holds (E2.12,
+# display-plan.md §10.2). Pure and host-tested.
+cc_library(
+    name = "proclabels",
+    srcs = ["src/core/proclabels.c"],
+    hdrs = ["src/core/proclabels.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "proclabels_test",
+    size = "small",
+    srcs = ["test/proclabels_test.c"],
+    deps = [
+        ":ktest",
+        ":proclabels",
+    ],
+)
+
 # Whether a monitor is there, from the hot-plug line's readings, a bounce
 # not counted (E2.11). Pure and host-tested.
 cc_library(
@@ -2174,6 +2193,7 @@ cc_library(
         "src/kernel/pvrdev.c",
         "src/kernel/fbdev.c",
         "src/kernel/fdobjects.c",
+        "src/kernel/labels.c",
         "src/kernel/memfd.c",
         "src/kernel/i2cdev.c",
         "src/kernel/freezetest.c",
@@ -2237,6 +2257,7 @@ cc_library(
         "src/kernel/pvr_vmctx.h",
         "src/kernel/pvrdev.h",
         "src/kernel/fbdev.h",
+        "src/kernel/labels.h",
         "src/kernel/i2cdev.h",
         "src/kernel/freezetest.h",
         "src/kernel/irqthread.h",
@@ -2268,6 +2289,7 @@ cc_library(
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
         ":ptyname",
+        ":proclabels",
         ":hibimage",
         ":futexop",
         ":sigperm",

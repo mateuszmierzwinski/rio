@@ -38,6 +38,10 @@ bool fbdev_take_dirty(uint64_t *offset, uint64_t *bytes);
  * frame through a descriptor open for writing. Reading never takes it. */
 bool fbdev_taken(void);
 
+/* Whether f is an open /dev/fb0: what makes a process `display` or
+ * `display-reader` (core/proclabels.h). */
+bool fbdev_owns(const void *f);
+
 /* What shows the overlay area on a display (`MINIKERN_FBIO_OVERLAY`): the
  * board's display driver, set once it scans out. `show` gets the picture's
  * physical address — always inside the overlay area, checked by

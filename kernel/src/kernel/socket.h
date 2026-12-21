@@ -102,6 +102,7 @@ struct sock {
     struct sock_addr remote;
     bool bound;
     bool connected;
+    bool listening;         /* listen() succeeded: the `listener` label */
     bool v6only;            /* IPV6_V6ONLY: an AF_INET6 socket refusing IPv4 */
     int error;              /* SO_ERROR: the last asynchronous failure */
     /* SO_RCVTIMEO and SO_SNDTIMEO, in milliseconds, 0 for "wait for ever".

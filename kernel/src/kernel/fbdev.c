@@ -326,3 +326,7 @@ int fbdev_memory(phys_t *base, struct fb_mode *mode) {
     *mode = fb.mode;
     return KERR_OK;
 }
+
+bool fbdev_owns(const void *f) {
+    return f != NULL && ((const struct file *)f)->ops == &fb_ops;
+}

@@ -407,7 +407,12 @@ static int64_t sys_connect(struct trapframe *tf) {
 static int64_t sys_listen(struct trapframe *tf) {
     int err;
     struct sock *s = sock_fd((int32_t)sysarg(tf, 0), &err);
-    return s == NULL ? err : s->ops->listen(s, (int)sysarg(tf, 1));
+    if (s == NULL) {
+        return err;
+    }
+    err = s->ops->listen(s, (int)sysarg(tf, 1));
+    s->listening = s->listening || err == KERR_OK;
+    return err;
 }
 
 /* accept4(fd, addr, addrlen, flags). */

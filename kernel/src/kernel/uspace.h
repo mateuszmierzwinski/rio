@@ -181,6 +181,10 @@ struct uproc {
     uint32_t egid;
     uint32_t suid; /* saved: what an unprivileged setresuid may return to */
     uint32_t sgid; /* saved gid, the same for setresgid */
+    /* The `desktop` mark (E2.12): set by writing "desktop" to
+     * /proc/self/labels, inherited at fork and kept across exec, so a
+     * desktop's programs are paused with it when the monitor goes. */
+    bool desktop;
     /* What it was started as: the program file's last component, cut to 15
      * bytes, as Linux keeps `comm`. Set at every load, kept across fork. */
     char name[UPROC_NAME_MAX];

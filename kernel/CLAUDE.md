@@ -208,7 +208,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **Hibernation** (plan S1): `/hibernate` on ROOT (made with `dd`, 0600). `minikern.hibtest=<s>` hibernates at that uptime and carries
   on, `+ minikern.hibreboot` reboots to be restored, `minikern.noresume` forgets an image; `/proc/hibernate` reports. The boot checks an
   image right after the root is mounted (`hibresume_try`) and clears its header before it hands over, so a failed restore is an
-  ordinary next boot. **The restored kernel does not yet restart its devices** (S1.6): no disk, network or thermal sensor.
+  ordinary next boot. `echo disk > /sys/power/state` hibernates a running system (`/sys/power/disk`: `test`, `shutdown`, `reboot`).
+  A restored kernel restarts NVMe, the GMAC, the thermal sensor and the display, and sets up the PMIC's I2C bus by one read,
+  which the firmware's reboot relies on (S1.6). The GPU is switched off before the snapshot, and hibernation is refused
+  while a program has it open. **xHCI and SD have no restart.**
+- **Labels** (E2.12, `core/proclabels.h`, `kernel/labels.h`): `/proc/<pid>/labels` says `display`, `display-reader`, `listener`,
+  `desktop`, read from what the process holds when asked. A process sets or clears its own `desktop` mark by writing to its
+  own file; it can't write another's. `vncd` is `display-reader` + `listener`.
 - **A fixed limit shows as "out of memory" in somebody else's program** (2026-12-20). Khronos' tests failed at 4096 GPU buffers and at
   512 mappings a process, with 8 GB free. Linux's limits are 65530 mappings and none for buffers; ours are 65530 and 32768. A process's
   regions (`struct vma_set`) may live outside the process record: copy them with `vma_copy`, hand them over with `vma_move`, never `=`.

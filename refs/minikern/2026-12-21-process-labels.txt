@@ -1,0 +1,67 @@
+E2.12 — process labels by access, /proc/<pid>/labels (2026-12-21, VisionFive 2, kernel 0cd1f324ad91f97d).
+
+What makes each label (display-plan.md §10.2), read from what the process holds at the moment it is asked:
+  display         /dev/fb0 open for writing, or mapped MAP_SHARED with PROT_WRITE
+  display-reader  /dev/fb0 open or mapped, with no write access
+  listener        a socket listen() accepted (struct sock.listening)
+  desktop         the mark: "desktop" written to /proc/self/labels ("-desktop" clears it); inherited at fork, kept at exec
+The pure part is core/proclabels.c (host test //kernel:proclabels_test: 8 cases, including that the labels read from
+access cannot be claimed and that the text never overruns). The kernel part is kernel/labels.c. A process writes only
+its own file: /proc/self/labels or /proc/<own pid>/labels (procfs_writer_for); another's is refused.
+card1 (E2.7) joins `display`/`display-reader` when it exists.
+
+Board, tests/userland/labels (static musl), then vncd (userland/quokkaos/cmd/vncd, run from /tmp on 127.0.0.1:5901
+with a throwaway password file, stopped and removed afterwards), then init:
+0cd1f324ad91f97d
+02:30:09 power-cycled gate
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted true)
+02:31:03 labels test
+at start: no labels ok (none)
+fb0 opens read-only ok 0
+read-only open: display-reader ok display-reader
+
+closed: no labels ok (none)
+fb0 opens read-write ok 0
+read-write open: display ok display
+
+closed again: no labels ok (none)
+mmap read-only ok 0
+mmap read-only, fd closed: display-reader ok display-reader
+
+unmapped: no labels ok (none)
+mmap read-write ok 0
+mmap read-write, fd closed: display ok display
+
+unmapped: no labels ok (none)
+mmap read-only of a read-write fd ok 0
+mmap read-only of a read-write fd, fd closed: display-reader ok display-reader
+
+unmapped: no labels ok (none)
+bind ok 0
+bound, not listening: no labels ok (none)
+listen ok 0
+listening: listener ok listener
+
+socket closed: no labels ok (none)
+claiming display is refused ok -22
+junk is refused ok -22
+desktop is taken ok 8
+marked: desktop ok desktop
+
+child: inherited, own pid writable, parent's refused ok 0
+the child's change is its own ok desktop
+
+-desktop is taken ok 8
+unmarked: no labels ok (none)
+another's labels by pid ok display-reader
+
+labels: all ok
+exit 0
+02:31:03 vncd
+vncd pid 654:
+display-reader
+listener
+2026/12/21 07:31:04 vncd: serving /dev/fb0 on 127.0.0.1:5901
+02:31:09 init and sshd
+1: listener 
+02:31:10 E212-DONE
