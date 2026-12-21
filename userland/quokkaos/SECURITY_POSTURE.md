@@ -6,6 +6,38 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-21 — 1.1.1797891815
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 94 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-21T04:04:50-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The change: `vncprobe -save` (plan E4.3), so the desktop can be seen through vncd from afar. `rfb.Capture` keeps the
+full update, and `placeRect` puts each rectangle into the Frame, **refusing one that reaches past the screen or is short
+of bytes**, so a hostile server cannot make the client write out of bounds (tested). The new `pngshot` adapter writes
+the PNG, never over an existing file.
+
+- **New code: no findings.** None of gosec's, semgrep's, golangci-lint's or Binnacle's lines fall in `internal/rfb` or
+  `internal/adapters/pngshot`. pngshot's one file creation carries its reasoned `#nosec` (a screenshot at the path the
+  user named).
+- **gosec 10 → 9 medium, 1 low**: the same rules in the same older files as the last entry (`osfs`, `proc`, `xfscheck`,
+  `init`, `qservice`), accepted there; one fewer, from work in between.
+- **gitleaks, 1 in the working tree**: `fssd/internal/proto/s3/harness_test.go:34`, a test fixture's made-up secret
+  (`aliceSecret`), the same one the last entry counted. Not a secret; backlog: an allow-list entry for test fixtures.
+- Binnacle 0 open, race detector clean over 94 targets.
+
 ## 2026-12-21 — 1.1.1797843698
 
 | Check | Result |
