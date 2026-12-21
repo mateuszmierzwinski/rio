@@ -8,6 +8,7 @@
 #include "arch/riscv/timer.h"
 #include "core/console.h"
 #include "core/errno.h"
+#include "core/klog.h"
 #include "drivers/crg_jh7110.h"
 
 /* The controller's own registers, then 0x100 bytes for each channel. */
@@ -41,14 +42,19 @@
 /* ── the ring: a channel of its own, a closed list of blocks into a device ── */
 #define RING_CHANNEL 1u /* the second; the copies keep the first */
 #define RING (0x100u + RING_CHANNEL * 0x100u)
+#define RING_SOURCE (RING + 0x00u) /* where it reads now: the ring's position */
 #define RING_LIST (RING + 0x28u)  /* where the first list item is */
+#define RING_SIGNAL_ENABLE (RING + 0x90u)
+#define COPY_SIGNAL_ENABLE (CHANNEL_1 + 0x90u)
+#define COMMON_SIGNAL_ENABLE 0x048u
+#define CONFIG_INTERRUPTS 2u
 #define RING_CONFIG (RING + 0x20u)
 #define RING_STATUS_ENABLE (RING + 0x80u)
 #define RING_STATUS (RING + 0x88u)
 #define RING_STATUS_CLEAR (RING + 0x98u)
 #define RING_ON (1u << RING_CHANNEL | 1u << (8u + RING_CHANNEL))
 #define RING_OFF (1u << (8u + RING_CHANNEL)) /* the write-enable alone: the bit cleared */
-#define RING_STOP_NS 5000000ull
+#define RING_STEP_NS 2000000ull
 
 #define STATUS_BLOCK_DONE (1u << 0)
 
@@ -57,6 +63,7 @@
  * "block done" said, and the item valid. Never "last": the list is closed. */
 #define RING_CONTROL (2ull << 8 | 2ull << 11 | CONTROL_TARGET_STAYS | 1ull << 58 | RING_ITEM_VALID)
 #define RING_ITEM_VALID (1ull << 63)
+#define RING_ITEM_LAST (1ull << 62)
 /* Config: list items on both sides (3, 3), memory to a device with the
  * controller pacing (1 at 34:32), the device's handshake in hardware (bit 36
  * clear) on its request line (16:11). */
@@ -82,8 +89,17 @@ struct ring_item {
 
 _Static_assert(sizeof(struct ring_item) == DMAC_RING_ITEM_BYTES, "a list item is 64 bytes");
 
-static struct dmac_ring ring; /* the one running; .periods 0 when none */
-static uint32_t next_to_finish;
+/* The ring running (.periods 0 when none), the period it was in when last
+ * served, whether it stopped on an error, and how many finished items were
+ * found invalid when made valid again (the controller's write-back, counted:
+ * nothing public says it clears the bit). All under the kernel lock: the
+ * interrupt that serves it is not lockless. */
+static struct dmac_ring ring;
+static uint64_t ring_control; /* RING_CONTROL, and "last" once winding down */
+static uint32_t ring_period;
+static bool ring_failed;
+static uint32_t found_cleared;
+static uint32_t interrupt_source;
 
 static void write32(uint32_t at, uint32_t value) {
     regs[at / 4u] = value;
@@ -115,6 +131,7 @@ int dmac_init(const struct fdt *fdt) {
     if (regs == NULL) {
         return KERR_NOMEM;
     }
+    interrupt_source = fdt_get_u32(fdt, path, "interrupts", 0);
     write32(CONFIG, CONFIG_ENABLE);
     kprintf("dmac: at %llx, id %x, %s\n", (unsigned long long)base, read32(ID),
             read32(CONFIG) == CONFIG_ENABLE ? "on" : "does not answer");
@@ -183,7 +200,7 @@ static void lay_out_the_list(const struct dmac_ring *r) {
             .target = r->device,
             .items = r->period_bytes / 4u - 1u,
             .next = r->items_at + (uint64_t)((n + 1u) % r->periods) * DMAC_RING_ITEM_BYTES,
-            .control = RING_CONTROL,
+            .control = ring_control,
         };
     }
 }
@@ -195,18 +212,30 @@ static bool ring_makes_sense(const struct dmac_ring *r) {
            r->device % 4u == 0 && r->request <= RING_REQUEST_MASK;
 }
 
+/* Only the ring's channel may raise the controller's interrupt: the copies
+ * are waited for, and the controller's own events are not served. */
+static void let_only_the_ring_interrupt(void) {
+    write64(COPY_SIGNAL_ENABLE, 0);
+    write64(COMMON_SIGNAL_ENABLE, 0);
+    write64(RING_SIGNAL_ENABLE, STATUS_BLOCK_DONE | STATUS_ERRORS);
+    write32(CONFIG, CONFIG_ENABLE | CONFIG_INTERRUPTS);
+}
+
 int dmac_ring_start(const struct dmac_ring *r) {
     if (regs == NULL) {
-        return KERR_NOENT;
+        return KERR_NODEV;
     }
     if (ring.periods != 0 || !ring_makes_sense(r)) {
         return ring.periods != 0 ? KERR_BUSY : KERR_INVAL;
     }
     ring = *r;
-    next_to_finish = 0;
+    ring_control = RING_CONTROL;
+    ring_period = 0;
+    ring_failed = false;
     lay_out_the_list(r);
     write64(RING_STATUS_CLEAR, UINT64_MAX);
     write64(RING_STATUS_ENABLE, STATUS_BLOCK_DONE | STATUS_ERRORS);
+    let_only_the_ring_interrupt();
     write64(RING_CONFIG, RING_CONFIG_LISTS | RING_CONFIG_TO_DEVICE |
                              (uint64_t)r->request << RING_REQUEST_SHIFT);
     write64(RING_LIST, r->items_at);
@@ -215,31 +244,72 @@ int dmac_ring_start(const struct dmac_ring *r) {
     return KERR_OK;
 }
 
-/* The controller clears an item's "valid" as it writes it back when its block
- * is done, and stops at an invalid one: so each finished item is made valid
- * again, which is what keeps a closed list going round. */
-static void make_valid_again(uint32_t n) {
-    volatile struct ring_item *items = ring.items;
-    items[n].control = RING_CONTROL;
+/* A 64-bit register read as two halves, the high one read again until it
+ * holds still: the low half may carry into it between the reads. */
+static uint64_t read64(uint32_t at) {
+    uint32_t high, low;
+    do {
+        high = read32(at + 4u);
+        low = read32(at);
+    } while (read32(at + 4u) != high);
+    return (uint64_t)high << 32 | low;
 }
 
-int dmac_ring_poll(uint32_t *periods_done) {
+uint32_t dmac_ring_offset(void) {
+    uint64_t bytes = (uint64_t)ring.periods * ring.period_bytes;
+    uint64_t at = ring.periods == 0 ? 0 : read64(RING_SOURCE);
+    if (at < ring.buffer_at || at > ring.buffer_at + bytes) {
+        return 0;
+    }
+    return (uint32_t)((at - ring.buffer_at) % bytes);
+}
+
+/* The controller clears an item's "valid" as it writes it back, and would
+ * stop at it the next time round: so a finished item is made valid again. */
+static void make_valid_again(uint32_t n) {
+    volatile struct ring_item *items = ring.items;
+    if ((items[n].control & RING_ITEM_VALID) == 0) {
+        found_cleared++;
+    }
+    items[n].control = ring_control;
+}
+
+/* The periods finished since the last look: from the one it was in to the one
+ * it is in now. A whole lap between two looks reads as none. */
+static uint32_t finish_up_to(uint32_t now) {
+    uint32_t done = 0;
+    while (ring_period != now) {
+        make_valid_again(ring_period);
+        ring_period = (ring_period + 1u) % ring.periods;
+        done++;
+    }
+    return done;
+}
+
+/* An error stops the channel; its interrupt is silenced so that the line,
+ * which stays up until the status is cleared, does not fire for ever. */
+static int stop_serving_on_error(uint32_t status) {
+    write64(RING_SIGNAL_ENABLE, 0);
+    write64(RING_STATUS_CLEAR, UINT64_MAX);
+    if (!ring_failed) {
+        kprintf("dmac: the ring stopped, status %x\n", status);
+    }
+    ring_failed = true;
+    return KERR_IO;
+}
+
+int dmac_ring_serve(uint32_t *periods_done) {
     uint32_t status;
     *periods_done = 0;
     if (ring.periods == 0) {
         return KERR_NOENT;
     }
     status = read32(RING_STATUS);
-    if ((status & STATUS_ERRORS) != 0) {
-        kprintf("dmac: the ring stopped, status %x\n", status);
-        return KERR_IO;
+    if (ring_failed || (status & STATUS_ERRORS) != 0) {
+        return stop_serving_on_error(status);
     }
-    if ((status & STATUS_BLOCK_DONE) != 0) {
-        write64(RING_STATUS_CLEAR, STATUS_BLOCK_DONE);
-        make_valid_again(next_to_finish);
-        next_to_finish = (next_to_finish + 1u) % ring.periods;
-        *periods_done = 1;
-    }
+    write64(RING_STATUS_CLEAR, STATUS_BLOCK_DONE);
+    *periods_done = finish_up_to(dmac_ring_offset() / ring.period_bytes);
     return KERR_OK;
 }
 
@@ -247,16 +317,53 @@ uint32_t dmac_ring_status(void) {
     return regs == NULL ? 0 : read32(RING_STATUS);
 }
 
-int dmac_ring_stop(void) {
-    const uint64_t until = timer_ns() + RING_STOP_NS;
+uint32_t dmac_ring_found_cleared(void) {
+    return found_cleared;
+}
+
+uint32_t dmac_interrupt(void) {
+    return interrupt_source;
+}
+
+void dmac_ring_wind_down(void) {
+    volatile struct ring_item *items = ring.items;
     if (ring.periods == 0) {
-        return KERR_NOENT;
+        return;
     }
+    ring_control = RING_CONTROL | RING_ITEM_LAST;
+    for (uint32_t n = 0; n < ring.periods; n++) {
+        items[n].control = ring_control;
+    }
+    __asm__ volatile("fence iorw, iorw" : : : "memory");
+}
+
+bool dmac_ring_running(void) {
+    return regs != NULL && ring.periods != 0 && (read32(CHANNEL_ENABLE) & (1u << RING_CHANNEL)) != 0;
+}
+
+/* Disabled, for a channel that did not end by itself; given 2 ms. */
+static bool disable_the_ring_channel(void) {
+    const uint64_t until = timer_ns() + RING_STEP_NS;
     write32(CHANNEL_ENABLE, RING_OFF);
     while ((read32(CHANNEL_ENABLE) & (1u << RING_CHANNEL)) != 0 && timer_ns() < until) {
     }
+    return (read32(CHANNEL_ENABLE) & (1u << RING_CHANNEL)) == 0;
+}
+
+int dmac_ring_stop(void) {
+    bool ended;
+    if (ring.periods == 0) {
+        return KERR_NOENT;
+    }
+    write64(RING_SIGNAL_ENABLE, 0);
+    ended = !dmac_ring_running();
+    if (!ended) {
+        ended = disable_the_ring_channel();
+        klog_kept("dmac: the ring had not ended by itself; disabling it %s\n", ended ? "did" : "did not");
+    }
+    write64(RING_STATUS_CLEAR, UINT64_MAX);
     ring.periods = 0;
-    if ((read32(CHANNEL_ENABLE) & (1u << RING_CHANNEL)) != 0) {
+    if (!ended) {
         kprintf("dmac: the ring's channel did not stop; not used again\n");
         regs = NULL;
         return KERR_TIMEDOUT;

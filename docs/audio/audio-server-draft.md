@@ -143,6 +143,25 @@ comes from StarFive's JH7110 technical reference manual, and the behaviour is ch
 display: what Linux writes, traced on the oracle (`aplay` on the board's Debian), against what ours writes.
 What a PWM-DAC sounds like (its bit depth and the noise of its filter) is a measurement to make, not to assume.
 
+## 10a. The kernel's part, built (E3.1, 2026-12-21)
+
+`/dev/pcm0` is the jack, as §3 has it: a ring, a position and a wake each period, and nothing else
+(`kernel/src/kernel/pcmdev.h`):
+
+- `PCM_SETUP` (rate, period frames, periods): 64–8192 frames a period, 2–16 periods, signed 16-bit stereo. The
+  jack takes 48 kHz divided by 1 to 512 (48, 24, 16, 12, 8 kHz…), not 44.1: the server resamples.
+- `mmap` offset 0 is the ring. The DMA controller's list is in memory of its own, never mapped (a program that could
+  write it could have the controller read or write any memory).
+- `read` of 8 bytes blocks until a period more was played and returns the count; `poll` says `EPOLLIN`. The wake is
+  the DMA controller's interrupt (73), one per period, measured: 500 interrupts for 500 periods.
+- `PCM_STATUS` gives the count, the position in the ring (the controller reads ahead in bursts of about 500 bytes, so
+  it is coarse) and the state.
+- One holder, root only. Stopping marks every list item the last and lets the channel end by itself (within two
+  periods); forcing a running channel off was not obeyed, and suspending it hung the board.
+
+`/usr/lib/rio/audio/pcmplay` plays a WAV file or a tone through it, and `pcmhostile` tries the device as an attacker
+would. Evidence: `refs/audio/2026-12-21-pwmdac-oracle.txt`.
+
 ## 11. An external DAC on the 40-pin header: the PCM5102A module (Matt, 2026-12-21)
 
 For anyone who wants better analogue output than the PWM-DAC: a PCM5102A I2S DAC module (Matt has HiLetgo's, a

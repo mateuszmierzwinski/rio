@@ -132,3 +132,23 @@ register facts (2026-12-21); nothing was copied from it, and Linux's driver was 
     `dmas`. Items 4 bytes, one per burst, block-done status polled.
   - 100 periods in 2 s = 48,000 frames a second, paced by the PWM-DAC itself; the list went round 25 times (each
     finished item is made valid again), and the channel stopped cleanly when asked.
+
+/dev/pcm0 (kernel 13ad7066d1a1536b, then the board's normal command line):
+  [00:00:10.107] I pwmdac: at 16 kHz CTRL reads 00004029 (Linux's: 00004029)
+  [00:00:10.113] I pwmdac: at 48 kHz CTRL reads 00004009 (Linux's: 00004009), the core clock's word 80000032
+  [00:00:14.194] I pwmdac: the ring ended by itself in 39646 us
+  [00:00:14.220] I pcm: /dev/pcm0, the jack, offered (rc 0, interrupt 73)
+  - The register state matches Linux's on the oracle: CTRL at both rates, the core clock enabled with divider 50
+    (12.288 MHz).
+  - Stopping: a running channel disabled was not always obeyed within 5 ms (once in nine plays the driver gave the
+    controller up); suspend, disable and abort never ended it and the board hung after (power cycle, gate 39/39). What
+    works: every list item marked "last" and the channel let end by itself, 40 ms at 20 ms periods. The DAC is stopped
+    only once the channel has (a stopped DAC under a running channel takes nothing and asks for more at once).
+  - pcmplay (tests/audio), ring of 4 x 10 ms: 9 plays at 48 and 16 kHz, each 0 underruns, 46,9xx-47,0xx frames a second
+    measured over the whole play including the start and the wind-down (48,000 by the DMA count); one interrupt per
+    period (500 for 500); 44.1 kHz refused; a second holder EBUSY.
+  - pcmhostile (tests/audio): 21 of 21 refusals held — a second open, calls out of order, a bad pointer, overflowing
+    and empty shapes, rates of 0 and 44.1 kHz, a mapping past the ring (refused, and a touch past it kills the
+    toucher), set-up again while the old ring is mapped (the old mapping stays memory of its own), a holder killed
+    while playing (the jack plays again after), and an unprivileged open (EACCES).
+  - Installed for listening: /usr/lib/rio/audio/pcmplay, arp48.wav (an A-major arpeggio, 4 s, a fifth up on the right).

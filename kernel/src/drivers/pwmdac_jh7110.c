@@ -2,6 +2,7 @@
 
 #include "arch/riscv/mmu.h"
 #include "core/errno.h"
+#include "core/pcmcheck.h"
 #include "drivers/crg_jh7110.h"
 #include "drivers/gpio_jh7110.h"
 
@@ -103,6 +104,15 @@ uint32_t pwmdac_jh7110_rate(uint32_t cnt_n) {
     return (uint32_t)(core_hz / ((uint64_t)COUNTS * ((cnt_n & CTRL_CNT_N_MASK) + 1u)));
 }
 
+bool pwmdac_jh7110_cnt_n_for(uint32_t rate, uint32_t *cnt_n) {
+    uint32_t times = 0;
+    if (!pcmcheck_divider_for(core_hz, COUNTS, rate, CTRL_CNT_N_MASK + 1u, &times)) {
+        return false;
+    }
+    *cnt_n = times - 1u;
+    return true;
+}
+
 int pwmdac_jh7110_start(uint32_t cnt_n) {
     if (regs == NULL) {
         return KERR_NODEV;
@@ -129,6 +139,15 @@ void pwmdac_jh7110_put(uint32_t pair) {
     if (regs != NULL) {
         regs[REG_WDATA / 4u] = pair;
     }
+}
+
+uint32_t pwmdac_jh7110_ctrl(void) {
+    return regs == NULL ? 0 : regs[REG_CTRL / 4u];
+}
+
+uint32_t pwmdac_jh7110_core_clock_word(void) {
+    volatile uint32_t *crg = crg_regs(CRG_SYS);
+    return crg == NULL ? 0 : crg[crg_clock_offset(CLK_PWMDAC_CORE) / 4u];
 }
 
 phys_t pwmdac_jh7110_fifo(void) {

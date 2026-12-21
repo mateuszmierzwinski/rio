@@ -27,6 +27,10 @@ int pwmdac_jh7110_init(const struct fdt *fdt, const char *path);
 /* The rate CNT_N gives (frames a second), from the core clock as set. */
 uint32_t pwmdac_jh7110_rate(uint32_t cnt_n);
 
+/* The CNT_N for a rate, when one gives it within 0.1%: false otherwise (the
+ * rates are the core clock's 48 kHz divided by 1 to 512). */
+bool pwmdac_jh7110_cnt_n_for(uint32_t rate, uint32_t *cnt_n);
+
 /* Starts at the rate CNT_N gives (0: 48 kHz), signed samples, centre-aligned. */
 int pwmdac_jh7110_start(uint32_t cnt_n);
 void pwmdac_jh7110_stop(void);
@@ -40,6 +44,11 @@ void pwmdac_jh7110_put(uint32_t pair);
  * request line from the node's `dmas` (0 when it names none). */
 phys_t pwmdac_jh7110_fifo(void);
 uint32_t pwmdac_jh7110_request(void);
+
+/* CTRL as it reads now, and the core clock's divider register: what is
+ * compared with Linux's on the oracle. 0 before init. */
+uint32_t pwmdac_jh7110_ctrl(void);
+uint32_t pwmdac_jh7110_core_clock_word(void);
 
 /* The core clock as set, in Hz; 0 before init. */
 uint64_t pwmdac_jh7110_core_hz(void);

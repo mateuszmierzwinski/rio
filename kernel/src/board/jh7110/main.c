@@ -55,6 +55,7 @@
 #include "drivers/display_jh7110.h"
 #include "drivers/display_vsync.h"
 #include "kernel/dmamem.h"
+#include "kernel/pcmdev.h"
 #include "kernel/freezetest.h"
 #include "kernel/hibernate.h"
 #include "kernel/hibresume.h"
@@ -1933,7 +1934,11 @@ static uint32_t pwmdac_pair(uint32_t i) {
  * one word in 20.8 us, far slower than these writes. */
 static uint32_t pwmdac_fifo_depth(void) {
     uint32_t n = 0;
+    (void)pwmdac_jh7110_start(2);
+    kprintf("pwmdac: at 16 kHz CTRL reads %08x (Linux's: 00004029)\n", pwmdac_jh7110_ctrl());
     (void)pwmdac_jh7110_start(0);
+    kprintf("pwmdac: at 48 kHz CTRL reads %08x (Linux's: 00004009), the core clock's word %08x\n",
+            pwmdac_jh7110_ctrl(), pwmdac_jh7110_core_clock_word());
     while (!pwmdac_jh7110_full() && n < PWMDAC_FIFO_MAX) {
         pwmdac_jh7110_put(pwmdac_pair(n));
         n++;
@@ -2012,11 +2017,33 @@ static void pwmdac_lay_out_the_ring(const struct dma_mem *m, struct dmac_ring *r
     dma_publish();
 }
 
+/* The ring ended as /dev/pcm0 ends it, with the time it took: marked the last
+ * everywhere, then waited for (100 ms at most, at boot), the DAC stopped only
+ * when the ring did. */
+static int pwmdac_wind_the_ring_down(void) {
+    const uint64_t from = timer_ns();
+    int rc;
+    dmac_ring_wind_down();
+    while (dmac_ring_running() && timer_ns() - from < 100000000ull) {
+    }
+    kprintf("pwmdac: the ring %s by itself in %llu us\n", dmac_ring_running() ? "had not ended" : "ended",
+            (unsigned long long)((timer_ns() - from) / 1000u));
+    rc = dmac_ring_stop();
+    if (rc == KERR_OK) {
+        pwmdac_jh7110_stop();
+    }
+    return rc;
+}
+
+#define PWMDAC_LOOKS 4u
+static uint32_t pwmdac_offsets[PWMDAC_LOOKS]; /* where it read, 1 ms apart, in the first lap */
+
 /* Two seconds of the ring into the jack, counting the periods the controller
- * says it finished: at 48 kHz that is 100. */
+ * says it finished (at 48 kHz, 100), and noting where it reads early on: the
+ * position the sound server will be given must move. */
 static int pwmdac_play_by_dma(const struct dmac_ring *r, uint32_t *periods) {
     uint64_t from;
-    uint32_t done = 0;
+    uint32_t done = 0, looked = 0;
     int rc = pwmdac_jh7110_start(0);
     rc = rc != KERR_OK ? rc : dmac_ring_start(r);
     *periods = 0;
@@ -2026,13 +2053,15 @@ static int pwmdac_play_by_dma(const struct dmac_ring *r, uint32_t *periods) {
     }
     from = timer_ns();
     while (rc == KERR_OK && timer_ns() - from < PWMDAC_TONE_NS) {
-        rc = dmac_ring_poll(&done);
+        rc = dmac_ring_serve(&done);
         *periods += done;
+        if (looked < PWMDAC_LOOKS && timer_ns() - from >= (looked + 1u) * 1000000ull) {
+            pwmdac_offsets[looked++] = dmac_ring_offset();
+        }
     }
-    if (dmac_ring_stop() != KERR_OK && rc == KERR_OK) {
+    if (pwmdac_wind_the_ring_down() != KERR_OK && rc == KERR_OK) {
         rc = KERR_TIMEDOUT;
     }
-    pwmdac_jh7110_stop();
     return rc;
 }
 
@@ -2056,6 +2085,9 @@ static void prove_the_pwmdac_by_dma(const struct fdt *fdt) {
     kprintf("pwmdac: by DMA on request %u, 2 s played %u periods of %u frames: %u frames a second "
             "(rc %d, status %x)\n", r.request, periods, PWMDAC_PERIOD_FRAMES,
             periods * PWMDAC_PERIOD_FRAMES / 2u, rc, dmac_ring_status());
+    kprintf("pwmdac: it read at %u, %u, %u, %u bytes 1 ms apart; %u finished items were found invalid\n",
+            pwmdac_offsets[0], pwmdac_offsets[1], pwmdac_offsets[2], pwmdac_offsets[3],
+            dmac_ring_found_cleared());
     if (rc != KERR_TIMEDOUT) {
         dma_free(&m);
     }
@@ -2080,6 +2112,78 @@ static void prove_the_pwmdac(const struct fdt *fdt) {
     kprintf("pwmdac: a 1 kHz tone for 2 s took %llu words: %llu a second, %u looks found it empty\n",
             (unsigned long long)words, (unsigned long long)(words / 2u), underruns);
     prove_the_pwmdac_by_dma(fdt);
+}
+
+/* ── the board's jack as /dev/pcm0: the PWM-DAC fed by a DMA ring ─────────── */
+
+static bool jack_takes_rate(void *self, uint32_t rate) {
+    uint32_t cnt_n;
+    (void)self;
+    return pwmdac_jh7110_cnt_n_for(rate, &cnt_n);
+}
+
+static int jack_start(void *self, uint32_t rate, const struct pcm_ring *r) {
+    const struct dmac_ring ring = {.items = r->items, .items_at = r->items_at,
+                                   .buffer_at = r->buffer_at, .periods = r->periods,
+                                   .period_bytes = r->period_bytes,
+                                   .device = pwmdac_jh7110_fifo(), .request = pwmdac_jh7110_request()};
+    uint32_t cnt_n = 0;
+    int rc = pwmdac_jh7110_cnt_n_for(rate, &cnt_n) ? pwmdac_jh7110_start(cnt_n) : KERR_INVAL;
+    (void)self;
+    rc = rc != KERR_OK ? rc : dmac_ring_start(&ring);
+    if (rc != KERR_OK) {
+        pwmdac_jh7110_stop();
+    }
+    return rc;
+}
+
+static int jack_serve(void *self, uint32_t *periods_done) {
+    (void)self;
+    return dmac_ring_serve(periods_done);
+}
+
+static uint32_t jack_offset(void *self) {
+    (void)self;
+    return dmac_ring_offset();
+}
+
+static void jack_wind_down(void *self) {
+    (void)self;
+    dmac_ring_wind_down();
+}
+
+static bool jack_still_playing(void *self) {
+    (void)self;
+    return dmac_ring_running();
+}
+
+/* The ring first, and the DAC **only when the ring did stop**: a DAC stopped
+ * under a running channel drops what it is given and asks for more at once,
+ * and the controller would race round the ring on the bus. */
+static int jack_stop(void *self) {
+    int rc;
+    (void)self;
+    rc = dmac_ring_stop();
+    if (rc == KERR_OK) {
+        pwmdac_jh7110_stop();
+    }
+    return rc;
+}
+
+/* The jack, offered as /dev/pcm0 for the sound server (plan E3.1). */
+static void offer_the_jack(uint64_t dtb) {
+    static struct pcm_port port = {.takes_rate = jack_takes_rate, .start = jack_start,
+                                   .serve = jack_serve, .offset = jack_offset,
+                                   .wind_down = jack_wind_down, .still_playing = jack_still_playing,
+                                   .stop = jack_stop};
+    struct fdt fdt;
+    int rc = fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES);
+    rc = rc != KERR_OK ? rc : pwmdac_jh7110_init(&fdt, PWMDAC_NODE);
+    rc = rc != KERR_OK ? rc : dmac_init(&fdt);
+    port.interrupt = dmac_interrupt();
+    rc = rc != KERR_OK ? rc : pcmdev_install(0, &port);
+    kprintf("pcm: /dev/pcm0, the jack, %s (rc %d, interrupt %u)\n", rc == KERR_OK ? "offered" : "NOT offered",
+            rc, port.interrupt);
 }
 
 /* The watchdog counter's rate, measured against the kernel's own clock over
@@ -6375,6 +6479,7 @@ static void kmain_after_devices(uint64_t hart, uint64_t dtb) {
             prove_the_pwmdac(&fdt);
         }
     }
+    offer_the_jack(dtb);
     if (cmdline_has(boot_cmdline, "minikern.buses")) {
         report_the_buses(dtb);
     }

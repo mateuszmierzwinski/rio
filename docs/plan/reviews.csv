@@ -34,3 +34,4 @@ Restore by default looks good.
 
 Linux interface for /sys/power works. This brings compatibility further."
 2026-12-21T16:35:08Z,E2.2,approve,refs/minikern/2026-12-21-scanout.txt,43ec7be8fbe0bfc17a3ef00ef0291ebb079677bc0f906b6006d0d29aed994889,matt,
+2026-12-21T19:28:41Z,E3.1,request,refs/audio/2026-12-21-pwmdac-oracle.txt,892742574436bacbedec354f5095c723ed2a60ffd579fe3bf18d46567a25d67f,claude,"Please listen at the jack: /usr/lib/rio/audio/pcmplay -tone 3 (1 kHz) and /usr/lib/rio/audio/pcmplay /usr/lib/rio/audio/arp48.wav (A-major arpeggio, right channel a fifth up). Measured all else; hearing it is the last of the done-when."

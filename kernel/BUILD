@@ -759,6 +759,25 @@ cc_library(
     strip_include_prefix = "src",
 )
 
+# What /dev/pcm0 accepts from a program (plan E3.1), pure so that it can be
+# attacked on the host.
+cc_library(
+    name = "pcmcheck",
+    srcs = ["src/core/pcmcheck.c"],
+    hdrs = ["src/core/pcmcheck.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "pcmcheck_cve_test",
+    size = "small",
+    srcs = ["test/cve/pcmcheck_cve_test.c"],
+    deps = [
+        ":ktest",
+        ":pcmcheck",
+    ],
+)
+
 cc_test(
     name = "ptyname_cve_test",
     size = "small",
@@ -1831,6 +1850,7 @@ test_suite(
         ":fuzz_xfs_replay",
         ":netlink_change_test",
         ":partition_test",
+        ":pcmcheck_cve_test",
         ":ptyname_cve_test",
         ":shebang_cve_test",
         ":tcp_hostile_test",
@@ -1934,6 +1954,7 @@ cc_library(
         ":arch_riscv",
         ":core_boot",
         ":drivers_gpio",
+        ":pcmcheck",
     ],
 )
 
@@ -2329,6 +2350,7 @@ cc_library(
         "src/kernel/kdl_cmds.c",
         "src/kernel/spidev.c",
         "src/kernel/pwmdev.c",
+        "src/kernel/pcmdev.c",
         "src/kernel/watchdog.c",
         "src/kernel/flock.c",
         "src/kernel/perm.c",
@@ -2401,6 +2423,7 @@ cc_library(
         "src/kernel/kdl_cmds.h",
         "src/kernel/spidev.h",
         "src/kernel/pwmdev.h",
+        "src/kernel/pcmdev.h",
         "src/kernel/watchdog.h",
         "src/kernel/fdobjects.h",
         "src/kernel/memfd.h",
@@ -2425,6 +2448,7 @@ cc_library(
     strip_include_prefix = "src",
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
+        ":pcmcheck",
         ":ptyname",
         ":proclabels",
         ":kms",

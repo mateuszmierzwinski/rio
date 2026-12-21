@@ -7,6 +7,7 @@
 #ifndef MINIKERN_DRIVERS_DMAC_JH7110_H
 #define MINIKERN_DRIVERS_DMAC_JH7110_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "core/fdt.h"
@@ -52,15 +53,39 @@ struct dmac_ring {
  * a ring that makes no sense. */
 int dmac_ring_start(const struct dmac_ring *r);
 
-/* Polled, more often than a period: 1 in *periods_done when a period has been
- * played since (and its item made valid again, so the ring goes on); KERR_IO
- * when the channel reported an error and stopped. */
-int dmac_ring_poll(uint32_t *periods_done);
+/* Serves it: in its interrupt, or polled, at least once a lap. *periods_done
+ * is how many periods were played since the last call (their items are made
+ * valid again, so the ring goes on). KERR_IO once the channel reported an
+ * error: it has stopped, and its interrupt is silenced. */
+int dmac_ring_serve(uint32_t *periods_done);
+
+/* Where in the buffer the controller reads now, in bytes. */
+uint32_t dmac_ring_offset(void);
 
 /* The ring channel's status bits, as they are: for a report. */
 uint32_t dmac_ring_status(void);
 
-/* Stops it, and waits until the channel says so. */
+/* Finished items found invalid when made valid again: whether the controller
+ * clears the bit as it writes an item back (nothing public says). */
+uint32_t dmac_ring_found_cleared(void);
+
+/* The controller's interrupt, from the tree; 0 before init. */
+uint32_t dmac_interrupt(void);
+
+/* How a ring is stopped (2026-12-21): disabling a running channel was not
+ * always obeyed within milliseconds, and suspending it hung the board. So each
+ * item is marked the last: the channel ends by itself at the end of the block
+ * it is in, or the next one, as a single transfer does. The device must keep
+ * taking data until then. */
+void dmac_ring_wind_down(void);
+
+/* Whether the ring's channel still runs. */
+bool dmac_ring_running(void);
+
+/* Forgets the ring once its channel ended; for one still running, disables it
+ * (given 2 ms). KERR_TIMEDOUT when it still runs: the controller may still
+ * read the buffer and write the list, so their memory must be kept, and it is
+ * not used again. */
 int dmac_ring_stop(void);
 
 #endif
