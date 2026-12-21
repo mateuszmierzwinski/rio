@@ -1108,6 +1108,32 @@ cc_test(
     ],
 )
 
+# The boot screen (E2.14): the RIO mark, a line of text and a bar whose
+# blocks run back and forth. Pure and host-tested; the renderer draws it on
+# the host so it can be looked at without the board.
+cc_library(
+    name = "bootlogo",
+    srcs = ["src/core/bootlogo.c"],
+    hdrs = ["src/core/bootlogo.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "bootlogo_test",
+    size = "small",
+    srcs = ["test/bootlogo_test.c"],
+    deps = [
+        ":bootlogo",
+        ":ktest",
+    ],
+)
+
+cc_binary(
+    name = "bootlogo_render",
+    srcs = ["test/bootlogo_render.c"],
+    deps = [":bootlogo"],
+)
+
 # The FAT driver judged by `fsck.fat -n` and read back with mtools, on
 # images `mkfs.vfat` made. Needs dosfstools and mtools on the host.
 cc_binary(
