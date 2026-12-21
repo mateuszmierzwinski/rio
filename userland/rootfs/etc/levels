@@ -3,3 +3,6 @@
 # default service starts and writes a 1970 date.
 timesyncd boot
 hostname boot
+# areas loads the named shared areas' policy (areactl, plan X1.4) before any
+# default service can map one.
+areas boot

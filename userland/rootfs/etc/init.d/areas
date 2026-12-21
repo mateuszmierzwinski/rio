@@ -7,6 +7,6 @@ depend() {
 
 start() {
 	ebegin "Loading the named shared areas"
-	/usr/sbin/areactl -dir /etc/rio/areas.d
+	areactl -dir /etc/rio/areas.d
 	eend $?
 }

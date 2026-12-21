@@ -216,11 +216,13 @@ func (b *board) Depend(script string) (openrc.Deps, error) {
 
 func TestTheBoardBootsOnScripts(t *testing.T) {
 	b := newBoard(t)
-	if got := strings.Join(b.services(), " "); got != "binnacle hostname qmcd sshd statsd timesyncd" {
+	// areas (plan X1.4) loads the named shared areas' policy (areactl) in boot,
+	// before any service that maps one.
+	if got := strings.Join(b.services(), " "); got != "areas binnacle hostname qmcd sshd statsd timesyncd" {
 		t.Fatalf("services %s", got)
 	}
 	boot, def := b.startOrder("boot"), b.startOrder("default")
-	if fmt.Sprint(boot) != "[[hostname timesyncd]]" || fmt.Sprint(def) != "[[binnacle qmcd sshd statsd]]" {
+	if fmt.Sprint(boot) != "[[areas hostname timesyncd]]" || fmt.Sprint(def) != "[[binnacle qmcd sshd statsd]]" {
 		t.Fatalf("start order: boot %v, default %v", boot, def)
 	}
 	for _, levels := range [][][]string{boot, def} {
@@ -274,8 +276,9 @@ func (b *board) checkCommands(t *testing.T) {
 		"timesyncd": "supervise-daemon timesyncd --start " + pid("timesyncd") + "--ready-file /run/timesyncd.ready --ready-timeout 40s --respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/timesyncd -ready-file /run/timesyncd.ready -boot-wait 20s -retry 5s",
 		"binnacle":  "supervise-daemon binnacle --start " + pid("binnacle") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /bin/binnacle -quiet -data /var/lib/binnacle -journal-mode delete -http-addr :8131 -grpc-addr :8132",
 		"hostname":  "hostname -F /etc/hostname",
+		"areactl":   "areactl -dir /etc/rio/areas.d",
 	}
-	if len(b.procs.runs) != 6 {
+	if len(b.procs.runs) != 7 {
 		t.Fatalf("%d programs ran", len(b.procs.runs))
 	}
 	for _, r := range b.procs.runs {
@@ -283,7 +286,7 @@ func (b *board) checkCommands(t *testing.T) {
 		if got := strings.Join(r.argv, " "); got != want[name] {
 			t.Errorf("%s\n got %s\nwant %s", name, got, want[name])
 		}
-		b.checkEnv(t, name, r.env)
+		b.checkEnv(t, scriptOf(name), r.env)
 	}
 }
 
@@ -309,6 +312,18 @@ func (b *board) checkEnv(t *testing.T, name string, env []string) {
 // serviceOf is the service a recorded program ran for: the name
 // supervise-daemon was given, or the program itself for a script that runs
 // one directly (hostname's start()).
+// programScripts names the script a one-shot program runs for, where the two
+// names differ (a supervised service's program is named by its script).
+var programScripts = map[string]string{"areactl": "areas"}
+
+// scriptOf is the script that ran a program.
+func scriptOf(program string) string {
+	if s, ok := programScripts[program]; ok {
+		return s
+	}
+	return program
+}
+
 func serviceOf(argv []string) string {
 	if filepath.Base(argv[0]) == "supervise-daemon" {
 		return argv[1]
