@@ -208,6 +208,10 @@ struct uproc {
      * that was loaded (a script's interpreter, a link's target). Set at
      * every load, kept across fork, as `name` is. */
     char exe[128];
+    /* **What was executed**, for named areas' members (plan X1.4): the
+     * executable's inode and size when it was loaded, both 0 when the file is
+     * not on an XFS volume. A file replaced since has another inode. */
+    uint64_t exe_ino, exe_size;
     /* **Resource limits, soft and hard.**
      *
      * Only the ones this kernel can actually enforce are kept: descriptors,

@@ -12,4 +12,7 @@
  * count of holders can tell apart. */
 int areafile_new(struct area *a, struct file **out);
 
+/* The area a file is a mapping of, or NULL when it is no areafile. */
+struct area *areafile_of(const struct file *f);
+
 #endif

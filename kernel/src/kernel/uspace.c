@@ -1927,6 +1927,7 @@ int uspace_fork_shared(struct uproc *child, struct uproc *parent) {
     copy_name(child->name, parent->name);
     kobject_set_name(&child->object, child->name);
     copy_path(child->exe, parent->exe);
+    child->exe_ino = parent->exe_ino, child->exe_size = parent->exe_size;
     /* Capabilities and the syscall filter both cross `fork` unchanged: a
      * child that lost its parent's confinement would be an escape, and one
      * that lost its capabilities could not do the work it was forked for. */
@@ -4171,6 +4172,7 @@ int uspace_fork(struct uproc *child, struct uproc *parent) {
     copy_name(child->name, parent->name);
     kobject_set_name(&child->object, child->name);
     copy_path(child->exe, parent->exe);
+    child->exe_ino = parent->exe_ino, child->exe_size = parent->exe_size;
     /* Capabilities and the syscall filter both cross `fork` unchanged: a
      * child that lost its parent's confinement would be an escape, and one
      * that lost its capabilities could not do the work it was forked for. */

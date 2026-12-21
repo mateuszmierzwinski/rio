@@ -55,6 +55,7 @@
 #include "drivers/display_jh7110.h"
 #include "drivers/display_vsync.h"
 #include "kernel/dmamem.h"
+#include "kernel/namedarea.h"
 #include "kernel/pcmdev.h"
 #include "kernel/freezetest.h"
 #include "kernel/hibernate.h"
@@ -6482,6 +6483,7 @@ static void kmain_after_devices(uint64_t hart, uint64_t dtb) {
         }
     }
     offer_the_jack(dtb);
+    kprintf("areas: /dev/area-policy and /proc/areas rc %d\n", namedarea_install());
     if (cmdline_has(boot_cmdline, "minikern.buses")) {
         report_the_buses(dtb);
     }

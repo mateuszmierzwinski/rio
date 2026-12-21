@@ -2371,6 +2371,7 @@ cc_library(
         "src/kernel/spidev.c",
         "src/kernel/pwmdev.c",
         "src/kernel/pcmdev.c",
+        "src/kernel/namedarea.c",
         "src/kernel/watchdog.c",
         "src/kernel/flock.c",
         "src/kernel/perm.c",
@@ -2444,6 +2445,7 @@ cc_library(
         "src/kernel/spidev.h",
         "src/kernel/pwmdev.h",
         "src/kernel/pcmdev.h",
+        "src/kernel/namedarea.h",
         "src/kernel/watchdog.h",
         "src/kernel/fdobjects.h",
         "src/kernel/memfd.h",
@@ -2468,6 +2470,7 @@ cc_library(
     strip_include_prefix = "src",
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
+        ":areapolicy",
         ":pcmcheck",
         ":ptyname",
         ":proclabels",

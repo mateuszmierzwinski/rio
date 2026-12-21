@@ -327,6 +327,13 @@ bool sched_futex_wait(virt_t addr, uint64_t deadline_ns);
  * futexes, as on Linux. */
 bool sched_futex_wait_user(virt_t addr, uint64_t deadline_ns, uint32_t bits);
 
+/* The same on an explicit key: (space, key) rather than the caller's address
+ * space and address. For a shared futex in an area every process maps at
+ * its own address (plan X1.4): space is the area, key its offset (+4, as no
+ * futex lives at 0). space must not be 0 (the kernel's) or a page-table root. */
+bool sched_futex_wait_keyed(uint64_t space, virt_t key, uint64_t deadline_ns, uint32_t bits);
+uint32_t sched_futex_wake_keyed(uint64_t space, virt_t key, uint32_t count, uint32_t bits);
+
 /* The key a thread waiting for descriptor readiness is blocked on.
  *
  * It must be wakeable, because a runtime **interrupts its own poller**: it

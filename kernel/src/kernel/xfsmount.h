@@ -132,6 +132,11 @@ int xfsmount_read_path_at(const char *path, uint64_t off, void *buf, uint32_t le
  * first-block read never exercises. */
 int xfsmount_hash_file(const char *path, uint8_t digest[32], uint64_t *size);
 
+/* What a file on an XFS volume is: its inode, size, owner and mode (plan
+ * X1.4: a named area's member is known by what it executed). KERR_NOTSUP for
+ * a file on another kind of mount, which has no inode to name it by. */
+int xfsmount_identity(const char *path, uint64_t *ino, uint64_t *size, uint32_t *uid, uint32_t *mode);
+
 /* How the last mount's lookups were answered: through the directory's hash
  * index, or by walking every entry. Reported rather than asserted — a zero
  * in the first is the difference between an index that works and one that

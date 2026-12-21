@@ -41,3 +41,7 @@ int areafile_new(struct area *a, struct file **out) {
     a->mapped++;
     return KERR_OK;
 }
+
+struct area *areafile_of(const struct file *f) {
+    return f != NULL && f->ops == &area_ops ? f->priv : NULL;
+}

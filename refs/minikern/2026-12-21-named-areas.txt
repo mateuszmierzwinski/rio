@@ -1,0 +1,19 @@
+Named shared areas on the board (plan X1.4), 2026-12-21, kernel s25n (ccbf41bac4e7f00b).
+
+tests/areas/run_on_board.sh:
+  (every check ok on the second run; the first run's one FAIL was the test mapping 64 KiB of a 4 KiB area, which the kernel rightly refused)
+
+areactl loading /etc/rio/areas.d-style entries, members measured as installed:
+  areactl: 2 entries loaded, 1 refused
+  areactl rc 1
+  areactl: 10-test.conf:4: write /dev/area-policy: invalid argument
+  test.loaded 65536 bytes, 2 attaches, 0 mapped: rw=/usr/lib/rio/test/areas/areatest (measured) ro=/usr/lib/rio/test/areas/areareader (measured)
+  test.devonly 4096 bytes, 0 attaches, 0 mapped: rw=/usr/lib/rio/test/areas/areatest (by path)
+  ok    a read-write member attaches
+  ok    and maps the area read-write
+  ok    and writes into it
+  ok    a read-only member attaches and maps
+  ok    and sees what the writer wrote
+  cleaned
+  goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted false)
+  P16-DONE

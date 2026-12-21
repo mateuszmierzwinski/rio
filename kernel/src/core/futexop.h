@@ -35,6 +35,10 @@ struct futex_request {
     bool realtime; /* ... on the wall clock rather than the monotonic one */
     bool compare;  /* a requeue checks the word first */
     uint32_t bits; /* which waiters a wake reaches; a wait's own bits */
+    /* Without FUTEX_PRIVATE: a word other processes may wait on too. It
+     * changes the key only where the word lies in a shared area's mapping
+     * (plan X1.4); everywhere else every futex is its address space's. */
+    bool shared;
 };
 
 /* Decodes op, with bits the sixth argument (used by the bitset commands

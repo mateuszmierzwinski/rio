@@ -134,3 +134,24 @@ create one).
 4. **The kernel owns a named area** from the loading of its entry until the entry is dropped and the last mapping goes,
    so a server's restart keeps its programs' memory?
 5. **Shared futexes keyed by (area, offset)** for futexes without the private flag in such mappings?
+
+## 11. As built (2026-12-21)
+
+Matt approved §10 in the panel without comment; it was built as written, with these differences, each for a reason:
+
+| Part | Where | As built |
+|---|---|---|
+| The policy's grammar | `kernel/src/core/areapolicy.{c,h}` | as §4, pure C; `kernel/test/cve/areapolicy_cve_test.c` in `//kernel:cve` |
+| The table, the devices | `kernel/src/kernel/namedarea.{c,h}` | up to 16 names; `/dev/area/<name>` (0666: the policy decides, not the bits); a device stays once made, so a dropped name answers ENOENT until loaded again |
+| **The policy's way in** | `/dev/area-policy` (0600, root) | **not `/proc/areas/policy`**: a `/proc` write is copied into 64 bytes on the kernel stack, and a line may be kilobytes. A device takes a line a write, up to 8 KiB, on the heap. `/proc/areas` lists the names, as designed |
+| Who a program is | `namedarea.c`, `sys_proc.c`, `xfsmount_identity` | its executable's path, **and its inode and size as at `exec`** (the inode's change time is not parsed: the inode struct's frame budget forbids it), **and the file owned by root and writable by root alone**, so only root, trusted by design, could change it in place; measured members' SHA-256 taken at the first attach and cached per inode and size. A file not on an XFS volume has no inode here, so its program is never a member |
+| Read-only members | `namedarea.c` | open O_RDONLY only; the mapping code already refuses a writable mapping of a read-only descriptor |
+| Shared futexes | `sys_thread.c`, `sched.c`, `futexop.c`, `areafile_of` | a futex without FUTEX_PRIVATE on a word in an area's mapping is keyed by (the area, its offset + 4). Wait and wake; a requeue keeps the address-space key |
+| Hashing | `xfsmount_hash_file` | lets others have the kernel lock between its 64 KiB pieces (K4): a 10 MB program is 160 pieces, not one hold |
+| `areactl`, the service | `userland/quokkaos/cmd/areactl`, `internal/areas`, `internal/adapters/areafiles`, `userland/rootfs/etc/init.d/areas` | `.conf` members are written plainly and measured as installed; `!bypath` keeps one by path |
+
+**On the board** (`tests/areas/run_on_board.sh`, kernel s25n): a read-write member attaches, maps and writes; a read-only
+member, a different program at its own address, reads it; it is refused writing and a writable mapping; a non-member, a
+group-writable copy of a member and a member whose hash is wrong are refused; a shared futex in the area wakes the other
+program (1 woken); a mapping past the end and an executable one are refused; a non-root process cannot open the policy;
+a malformed line is EINVAL; a name dropped while mapped leaves the mapping as memory and refuses new opens.

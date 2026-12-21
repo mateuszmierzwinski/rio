@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+description="named shared areas: the kernel's policy from /etc/rio/areas.d, members measured (areactl, plan X1.4)"
+
+depend() {
+	before soundd displayd
+}
+
+start() {
+	ebegin "Loading the named shared areas"
+	/usr/sbin/areactl -dir /etc/rio/areas.d
+	eend $?
+}

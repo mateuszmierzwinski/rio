@@ -10,7 +10,7 @@
 
 /* One per piece of hardware with a node: the framebuffer, the watchdog, up
  * to seven I2C buses, SPI and PWM, the GPU's two, and room. */
-#define CHARDEVS_MAX 32u
+#define CHARDEVS_MAX 64u /* the drivers' and up to 16 named areas (X1.4) */
 
 static struct chardev devices[CHARDEVS_MAX];
 static struct kobject names[CHARDEVS_MAX];

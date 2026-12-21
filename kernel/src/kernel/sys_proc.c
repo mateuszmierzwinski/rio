@@ -166,6 +166,16 @@ struct exec_args {
 
 static int64_t do_execve(struct trapframe *tf, struct exec_args *args);
 
+/* The executable's inode and size, for named areas' members (X1.4); none
+ * for a file on another kind of mount. Taken just after the load, as close to
+ * it as the path allows. */
+static void note_what_was_executed(struct uproc *me) {
+    uint32_t uid = 0, mode = 0;
+    if (xfsmount_identity(me->exe, &me->exe_ino, &me->exe_size, &uid, &mode) != KERR_OK) {
+        me->exe_ino = 0, me->exe_size = 0;
+    }
+}
+
 static int64_t sys_execve(struct trapframe *tf) {
     struct exec_args *args = kzalloc(sizeof *args);
     int64_t rc;
@@ -381,6 +391,7 @@ static int64_t do_execve(struct trapframe *tf, struct exec_args *args) {
         }
         return rc;
     }
+    note_what_was_executed(me);
     (void)sched_take_clear_tid(); /* it named the old program's memory */
     sched_become_first_thread();
     me->membarriers = 0;

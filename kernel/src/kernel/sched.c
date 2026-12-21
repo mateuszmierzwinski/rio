@@ -2410,6 +2410,14 @@ uint32_t sched_futex_wake_user(virt_t addr, uint32_t count, uint32_t bits) {
     return futex_wake_in(space_of(running_thread()), addr, count, bits);
 }
 
+bool sched_futex_wait_keyed(uint64_t space, virt_t key, uint64_t deadline_ns, uint32_t bits) {
+    return futex_wait_in(space, key, deadline_ns, bits);
+}
+
+uint32_t sched_futex_wake_keyed(uint64_t space, virt_t key, uint32_t count, uint32_t bits) {
+    return futex_wake_in(space, key, count, bits);
+}
+
 uint32_t sched_futex_move_user(virt_t from, virt_t to, uint32_t count) {
     uint64_t space = space_of(running_thread());
     uint32_t moved = 0;

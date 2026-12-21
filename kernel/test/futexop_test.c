@@ -16,12 +16,15 @@ static void waits_differ_in_how_they_read_the_timeout(void) {
     KTEST_CHECK(futex_decode(0u | FUTEX_FLAG_REALTIME, 0, &r) == KERR_OK && !r.absolute);
 }
 
+/* The private flag changes the command nothing; it is kept as `shared`
+ * (absent), which only a futex in a shared area's mapping uses (X1.4). */
 static void the_private_flag_changes_nothing(void) {
     for (uint32_t cmd = 0; cmd <= 10u; cmd++) {
         struct futex_request a, b;
         int plain = futex_decode(cmd, 7, &a);
         KTEST_CHECK(futex_decode(cmd | FUTEX_FLAG_PRIVATE, 7, &b) == plain);
         KTEST_CHECK(plain != KERR_OK || (a.kind == b.kind && a.bits == b.bits && a.compare == b.compare));
+        KTEST_CHECK(plain != KERR_OK || (a.shared && !b.shared));
     }
 }
 

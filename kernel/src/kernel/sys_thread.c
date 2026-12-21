@@ -21,6 +21,7 @@
 #include "arch/riscv/timer.h"
 #include "core/errno.h"
 #include "core/futexop.h"
+#include "kernel/areafile.h"
 #include "kernel/sched.h"
 #include "kernel/signal.h"
 #include "kernel/syscall.h"
@@ -137,6 +138,36 @@ static int wait_deadline(virt_t timeout, const struct futex_request *r, uint64_t
     return KERR_OK;
 }
 
+/* **A shared futex in an area** (plan X1.4): a word without FUTEX_PRIVATE,
+ * in a mapping of an area, is keyed by (the area, its offset in it), so every
+ * process that maps the area finds the same futex at whatever address it
+ * mapped it. False, and the ordinary key, for anything else. */
+static bool area_key(const struct futex_request *r, virt_t addr, uint64_t *space, virt_t *key) {
+    struct uproc *p = uspace_current();
+    const struct vma *v = p != NULL && r->shared ? vma_find(&p->vmas, addr) : NULL;
+    struct area *a = v != NULL ? areafile_of(v->file) : NULL;
+    if (a == NULL) {
+        return false;
+    }
+    *space = (uint64_t)(uintptr_t)a; /* a kernel address: never 0, never a page-table root */
+    *key = v->offset + (addr - v->start) + 4u; /* no futex lives at key 0 */
+    return true;
+}
+
+static bool wait_on(const struct futex_request *r, virt_t addr, uint64_t deadline) {
+    uint64_t space;
+    virt_t key;
+    return area_key(r, addr, &space, &key) ? sched_futex_wait_keyed(space, key, deadline, r->bits)
+                                           : sched_futex_wait_user(addr, deadline, r->bits);
+}
+
+static uint32_t wake_on(const struct futex_request *r, virt_t addr, uint32_t count) {
+    uint64_t space;
+    virt_t key;
+    return area_key(r, addr, &space, &key) ? sched_futex_wake_keyed(space, key, count, r->bits)
+                                           : sched_futex_wake_user(addr, count, r->bits);
+}
+
 /* futex_wait sleeps while the word holds `expected`: KERR_AGAIN when it
  * does not (the wake already happened), KERR_TIMEDOUT at the deadline, and
  * KERR_INTR when a signal ended the sleep. */
@@ -155,7 +186,7 @@ static int64_t futex_wait(struct trapframe *tf, const struct futex_request *r) {
     if (deadline != 0 && timer_ns() >= deadline) {
         return KERR_TIMEDOUT;
     }
-    if (sched_futex_wait_user(addr, deadline, r->bits)) {
+    if (wait_on(r, addr, deadline)) {
         return 0;
     }
     return deadline != 0 && timer_ns() >= deadline ? KERR_TIMEDOUT : KERR_INTR;
@@ -202,7 +233,7 @@ static int64_t sys_futex(struct trapframe *tf) {
     case FUTEX_DO_WAIT:
         return futex_wait(tf, &r);
     case FUTEX_DO_WAKE:
-        return sched_futex_wake_user(sysarg(tf, 0), (uint32_t)sysarg(tf, 2), r.bits);
+        return wake_on(&r, sysarg(tf, 0), (uint32_t)sysarg(tf, 2));
     default:
         return futex_requeue(tf, &r);
     }

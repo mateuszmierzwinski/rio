@@ -183,6 +183,7 @@ static int hash_every_chunk(struct xfs *vol, const struct xfs_inode *ip, uint8_t
         }
         sha256_update(state, buf, got);
         at += got;
+        klock_let_others_in(); /* a 10 MB program is 160 chunks: not one hold (K4) */
     }
     return KERR_OK;
 }
@@ -394,6 +395,22 @@ int xfsmount_show_file(const char *path) {
     struct xfs *vol = enter_path(path, &within, SHARED);
     int rc = vol == NULL ? KERR_NODEV : show_file_in(vol, path, within);
     leave_volume(vol);
+    return rc;
+}
+
+int xfsmount_identity(const char *path, uint64_t *ino, uint64_t *size, uint32_t *uid, uint32_t *mode) {
+    const char *in = NULL;
+    struct xfs *vol = NULL;
+    struct xfs_inode ip;
+    int rc;
+    if (vfs_resolve(path, &in) != NULL) {
+        return KERR_NOTSUP;
+    }
+    rc = enter_and_look_up(path, SHARED, &vol, &ip);
+    if (rc == KERR_OK) {
+        *ino = ip.ino, *size = ip.size, *uid = ip.uid, *mode = ip.mode;
+        leave_volume(vol);
+    }
     return rc;
 }
 
