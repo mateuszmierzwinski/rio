@@ -53,6 +53,14 @@ Status: **plan**, 2026-12-21, from Matt's decisions of the same day. It builds o
    we would.
 3. The screen today is 1280×720 (`minikern.hdmi=1280x720`). Is the target monitor 1080p?
 
+## 4a. As decided (Matt approved this plan in the panel, 2026-12-21, with no comment)
+
+- **Decorations: drawn by the server**, as proposed (displayd's `chrome`).
+- **The screen stays 1280×720** until Matt names another monitor.
+- **The font: the Go fonts (BSD-3-Clause), rasterised by `stb_truetype` (its MIT option).** The approval left the
+  licence question open, so the most permissive of the proposed choices is taken: a code-style licence like RIO's own.
+  An OFL typeface (Inter, Noto) can replace it on Matt's word, with nothing else changing.
+
 ## 5. Verification
 
 - `canvas`: host tests compare against reference images computed in the test (exact for fills and blends, bounded
