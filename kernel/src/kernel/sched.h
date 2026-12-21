@@ -652,6 +652,27 @@ uint64_t sched_thread_of(const struct uproc *p, uint32_t index);
  * a process" can be told from "there was nothing to stop". */
 uint32_t sched_stop_process(uint32_t pid);
 
+/* **The freezer** (plan S1.3): every program's thread is asked to pause at
+ * its next return to user mode, where it holds nothing — invisibly to its
+ * parent (no SIGCHLD, no `wait` report), and neither SIGCONT nor a wake ends
+ * the pause; SIGKILL does. Hibernation freezes everything before syncing;
+ * the display will pause its own programs when unplugged (E2.13).
+ *
+ *   sched_freeze_all       asks; returns at once
+ *   sched_first_unfrozen   a thread asked that is not yet frozen enough
+ *                          (paused, stopped, or asleep holding nothing), 0
+ *                          when none: poll it, with a deadline
+ *   sched_thaw_all         lets them all go; a SIGSTOP that came while one
+ *                          was frozen stops it now
+ *   sched_freeze_if_asked  from the return to user mode (`on_user_return`)
+ *
+ * Kernel threads are never frozen. */
+void sched_freeze_all(void);
+void sched_thaw_all(void);
+uint64_t sched_first_unfrozen(void);
+void sched_freeze_if_asked(void);
+void sched_freezer_counts(uint64_t *freezes, uint64_t *thaws);
+
 /* Raises a signal on a process — meaning on the thread of it that will
  * notice first. This kernel has no process-wide pending set, so "the
  * process" is approximated by its first live thread: right for the signals

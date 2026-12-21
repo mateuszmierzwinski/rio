@@ -55,6 +55,7 @@
 #include "drivers/display_jh7110.h"
 #include "drivers/display_vsync.h"
 #include "kernel/dmamem.h"
+#include "kernel/freezetest.h"
 #include "drivers/inno_hdmi.h"
 #include "kernel/drmdev.h"
 #include "kernel/fbdev.h"
@@ -2763,6 +2764,25 @@ static void start_hdmi(const struct fdt *fdt) {
 
 #define VIDEO_GID 39u /* the `video` group's id on Fedora; `minikern.videogid` overrides */
 
+#define FREEZETEST_BEAT_NS 100000000ull
+
+/* `/proc/freezer` always; with `minikern.freezetest=<n>`, the freezer cycled
+ * n times from `minikern.freezetestat=<s>` seconds of uptime (S1.3), on a
+ * beat of its own that a boot without the option never pays for. */
+static void start_the_freezer_test_if_asked(void) {
+    uint32_t cycles = (uint32_t)cmdline_number(boot_cmdline, "minikern.freezetest", 0);
+    if (procfs_add("/proc/freezer", freezetest_file) != KERR_OK) {
+        kprintf("freezer: /proc/freezer could not be registered\n");
+    }
+    if (cycles == 0u) {
+        return;
+    }
+    freezetest_arm(cycles, cmdline_number(boot_cmdline, "minikern.freezetestat", 60) * 1000000000ull);
+    if (timer_add_housekeeping_every(freezetest_beat, FREEZETEST_BEAT_NS) != KERR_OK) {
+        kprintf("freezer: no beat for the test\n");
+    }
+}
+
 /* The display stack: the framebuffer, then — when asked — HDMI.
  *
  * `/dev/fb0` is root's and the `video` group's, 0660, as on Linux: any
@@ -2777,6 +2797,7 @@ static void bring_up_display(uint64_t dtb) {
     if (procfs_add("/proc/display", display_jh7110_status) != KERR_OK) {
         kprintf("display: /proc/display could not be registered\n");
     }
+    start_the_freezer_test_if_asked();
     if (framebuffer_mode(tree ? &fdt : NULL, &mode) != KERR_OK) {
         return;
     }

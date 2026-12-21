@@ -78,7 +78,14 @@ enum thread_state {
      * stopped when the sleep expires. Keeping it a separate state is what
      * makes both of those true without a flag that every wake path has to
      * remember to check. */
-    THREAD_STOPPED
+    THREAD_STOPPED,
+    /* **Frozen by the freezer** (`sched_freeze_all`, plan S1.3): paused
+     * where it holds nothing, on its way back to user mode, invisibly to
+     * its parent. Neither SIGCONT nor any wake ends it; only a thaw, or
+     * SIGKILL. A state for the same reason as STOPPED, and a different one
+     * so that a thaw never continues a stopped thread nor a SIGCONT thaws a
+     * frozen one. */
+    THREAD_FROZEN
 };
 
 /* A thread.
@@ -114,6 +121,11 @@ struct thread {
      * `RWLOCK STUCK … readers 1` on the root volume, a board no file
      * operation could reach. */
     uint32_t holds;
+    /* The freezer asks it to pause at its next return to user mode
+     * (`sched_freeze_all`); `stop_after_thaw` keeps a SIGSTOP that came
+     * while it was frozen, for the thaw to honour. */
+    bool freeze;
+    bool stop_after_thaw;
     /* The files its call acts on, each held once (`sched_use_file`). */
     struct file *uses[FD_USE_MAX];
     /* When and by whom this thread was made: evidence for K18's refusal
@@ -553,6 +565,39 @@ static int claim_slot(uint32_t *claimed, phys_t *stack) {
     return KERR_OK;
 }
 
+/* What a new program thread takes from the thread that made it. */
+static void inherit_from_the_creator(struct thread *t) {
+    /* A new thread **inherits its creator's signal mask**, as the ABI
+     * requires, and nothing else: not its pending signals, and not its
+     * alternate stack, which is the creator's own memory and would be shared
+     * if it were copied. A runtime sets a stack per thread for exactly that
+     * reason. */
+    {
+        const struct thread_signals *parent = sched_current_signals();
+        t->signals.blocked = parent != NULL ? parent->blocked : 0u;
+    }
+    /* **The nice value is inherited, as the ABI requires**, and the virtual
+     * clock is placed rather than started at zero: a new thread with a clock
+     * of zero is maximally behind every existing one and would take the
+     * processor until it caught up — which is how a runtime that creates
+     * threads in a burst would stall the threads already working. */
+    {
+        const struct thread *creator = running_thread();
+        t->nice = creator != NULL ? creator->nice : 0;
+        t->weight = fair_weight_of_nice(t->nice);
+        t->vruntime = fair_wake_vruntime(0, min_vruntime(),
+                                                    SCHED_WAKE_CREDIT_NS);
+        t->harts = creator != NULL ? creator->harts : ~0ull;
+        t->rt_priority = creator != NULL ? creator->rt_priority : 0u;
+        t->rt_round_robin = creator != NULL && creator->rt_round_robin;
+    }
+}
+
+/* A freeze is on (`sched_freeze_all` to `sched_thaw_all`): a program's
+ * thread made meanwhile is asked to freeze from its first return to user
+ * mode, or it would run on while the freeze counted as complete. */
+static bool freezer_on;
+
 static int spawn(struct uproc *proc, const struct trapframe *frame, uint64_t sp, bool is_child,
                  uint64_t *tid) {
     uint32_t slot = 0;
@@ -566,32 +611,10 @@ static int spawn(struct uproc *proc, const struct trapframe *frame, uint64_t sp,
                                     .owns_stack = true,
                                     .last_hart = SMP_MAX_HARTS,
                                     .proc = proc,
+                                    .freeze = freezer_on,
                                     .spawned_ns = timer_ns(),
                                     .spawned_by = sched_current_tid()};
-    /* A new thread **inherits its creator's signal mask**, as the ABI
-     * requires, and nothing else: not its pending signals, and not its
-     * alternate stack, which is the creator's own memory and would be shared
-     * if it were copied. A runtime sets a stack per thread for exactly that
-     * reason. */
-    {
-        const struct thread_signals *parent = sched_current_signals();
-        threads[slot].signals.blocked = parent != NULL ? parent->blocked : 0u;
-    }
-    /* **The nice value is inherited, as the ABI requires**, and the virtual
-     * clock is placed rather than started at zero: a new thread with a clock
-     * of zero is maximally behind every existing one and would take the
-     * processor until it caught up — which is how a runtime that creates
-     * threads in a burst would stall the threads already working. */
-    {
-        const struct thread *creator = running_thread();
-        threads[slot].nice = creator != NULL ? creator->nice : 0;
-        threads[slot].weight = fair_weight_of_nice(threads[slot].nice);
-        threads[slot].vruntime = fair_wake_vruntime(0, min_vruntime(),
-                                                    SCHED_WAKE_CREDIT_NS);
-        threads[slot].harts = creator != NULL ? creator->harts : ~0ull;
-        threads[slot].rt_priority = creator != NULL ? creator->rt_priority : 0u;
-        threads[slot].rt_round_robin = creator != NULL && creator->rt_round_robin;
-    }
+    inherit_from_the_creator(&threads[slot]);
     states[slot] = THREAD_RUNNABLE;
     register_thread(&threads[slot]);
     prepare_stack(&threads[slot], frame, sp, is_child);
@@ -1600,6 +1623,11 @@ uint32_t sched_stop_process(uint32_t pid) {
             states[i] == THREAD_STOPPED) {
             continue;
         }
+        if (states[i] == THREAD_FROZEN) {
+            threads[i].stop_after_thaw = true; /* it is not running: kept for the thaw */
+            moved++;
+            continue;
+        }
         if (states[i] == THREAD_RUNNING) {
             /* On a hart now: marked **and interrupted**, so it stops on its
              * way out of a trap that happens because of this rather than
@@ -1659,7 +1687,8 @@ bool sched_raise_on_process(uint32_t pid, uint32_t signo, struct sig_origin from
     signal_raise_shared(threads[i].proc, signo, from);
     /* A thread that is blocked or stopped has to be made runnable or the
      * signal waits for an event that a stopped process will not see. */
-    if (states[i] == THREAD_BLOCKED || states[i] == THREAD_STOPPED) {
+    if (states[i] == THREAD_BLOCKED || states[i] == THREAD_STOPPED ||
+        (states[i] == THREAD_FROZEN && signo == SIGKILL)) {
         place_on_runqueue(i);
         poke_idle_harts();
     }
@@ -1692,8 +1721,19 @@ bool sched_raise_on_thread(uint64_t tid, uint32_t signo, struct sig_origin from)
 uint32_t sched_continue_process(uint32_t pid) {
     uint32_t moved = 0;
     for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
-        if (states[i] != THREAD_STOPPED || threads[i].proc == NULL ||
-            uspace_pid_of(threads[i].proc) != pid) {
+        if (threads[i].proc == NULL || uspace_pid_of(threads[i].proc) != pid) {
+            continue;
+        }
+        if (states[i] == THREAD_FROZEN) {
+            threads[i].stop_after_thaw = false; /* continued: the thaw lets it run */
+            continue;
+        }
+        if (states[i] != THREAD_STOPPED) {
+            continue;
+        }
+        if (threads[i].freeze) {
+            states[i] = THREAD_FROZEN; /* continued, but frozen until the thaw */
+            moved++;
             continue;
         }
         /* Placed rather than given its old virtual clock: it has been
@@ -3297,4 +3337,85 @@ void sched_shutdown(void) {
         threads[i] = (struct thread){0};
         states[i] = THREAD_FREE;
     }
+}
+
+/* ── the freezer (plan S1.3) ────────────────────────────────────────────── */
+
+static uint64_t freezes;
+static uint64_t thaws;
+
+/* Whether slot `i` is a program's thread that is alive. */
+static bool a_programs_live_thread(uint32_t i) {
+    return states[i] != THREAD_FREE && states[i] != THREAD_DYING && !is_kernel_thread(i) &&
+           threads[i].proc != NULL;
+}
+
+void sched_freeze_all(void) {
+    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
+        if (!a_programs_live_thread(i)) {
+            continue;
+        }
+        threads[i].freeze = true;
+        if (states[i] == THREAD_RUNNING) {
+            make_it_leave(i); /* to its next return to user mode, where it pauses */
+        }
+    }
+    freezes++;
+    freezer_on = true;
+    poke_idle_harts();
+}
+
+/* A thread let go: runnable again, or stopped if a SIGSTOP came meanwhile. */
+static void let_go(uint32_t i) {
+    threads[i].freeze = false;
+    if (states[i] != THREAD_FROZEN) {
+        return;
+    }
+    if (threads[i].stop_after_thaw) {
+        threads[i].stop_after_thaw = false;
+        states[i] = THREAD_STOPPED;
+        return;
+    }
+    place_on_runqueue(i);
+}
+
+void sched_thaw_all(void) {
+    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
+        if (a_programs_live_thread(i)) {
+            let_go(i);
+        }
+    }
+    thaws++;
+    freezer_on = false;
+    poke_idle_harts();
+}
+
+/* Frozen enough: paused by the freezer or a stop, or asleep in a wait that
+ * holds nothing — it will pause on its way out when woken. */
+static bool frozen_enough(uint32_t i) {
+    return threads[i].holds == 0 &&
+           (states[i] == THREAD_FROZEN || states[i] == THREAD_STOPPED || states[i] == THREAD_BLOCKED);
+}
+
+uint64_t sched_first_unfrozen(void) {
+    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
+        if (a_programs_live_thread(i) && threads[i].freeze && !frozen_enough(i)) {
+            return threads[i].tid;
+        }
+    }
+    return 0u;
+}
+
+void sched_freeze_if_asked(void) {
+    struct thread *t = running_thread();
+    if (t == NULL || !t->freeze || t->holds != 0) {
+        return;
+    }
+    states[slot_of(t)] = THREAD_FROZEN;
+    yield_to_scheduler(); /* back here after the thaw, on whichever hart */
+}
+
+void sched_freezer_counts(uint64_t *freezes_out, uint64_t *thaws_out) {
+    *freezes_out = freezes;
+    *thaws_out = thaws;
 }

@@ -584,6 +584,9 @@ static void on_user_return(struct trapframe *tf) {
     if (ended_by_a_signal()) {
         return;
     }
+    /* Paused here by the freezer, holding nothing: after a fatal signal was
+     * looked for, so SIGKILL ends a frozen program (`sched_freeze_all`). */
+    sched_freeze_if_asked();
     /* A frame delivery could not write ends the process now, not at the
      * next trap: the thread's stack is unusable, and with dynamic ticks the
      * next trap may be seconds away. */

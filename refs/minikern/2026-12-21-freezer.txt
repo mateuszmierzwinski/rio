@@ -1,0 +1,26 @@
+S1.3: the freezer (2026-12-21)
+
+Done when: 1,000 freeze and thaw cycles under the Go gate's load, nothing
+lost or stuck.
+
+kernel/src/kernel/sched.c, "the freezer": sched_freeze_all asks every
+program's thread to pause; a thread pauses itself in on_user_return
+(uspace.c), after the fatal-signal check, where it holds nothing, in the new
+state THREAD_FROZEN. sched_first_unfrozen names a thread not yet frozen
+enough (paused, stopped, or asleep in a wait holding nothing); sched_thaw_all
+lets them go. Invisible to parents: no SIGCHLD, no wait report. SIGCONT does
+not thaw; a thaw does not continue a stopped thread (a SIGSTOP that came while
+frozen is kept for the thaw); SIGKILL ends a frozen program. A thread made
+while a freeze is on is asked from its start. Kernel threads are never frozen.
+
+The test (minikern.freezetest=1000 minikern.freezetestat=40, at 1280x720):
+one cycle every 200 ms from 40 s of uptime; the Go gate run on that boot.
+
+  goregress: PASS — 39 passed, 0 failed (booted true)       during cycles ~1 to 590
+  signal_test exit=0 51 ok, 0 fail                           during cycles 593 to 707
+  closing_test exit=0 25 ok, 0 fail
+  freezer: test: 1000 of 1000 cycles complete, 0 stuck; the slowest freeze took 320632 us
+  /proc/freezer: freezes 1000, thaws 1000, frozen_now no
+
+After it, a normal boot: the Go gate again (see the commit).
+Normal boot after (minikern.hdmi=1280x720 only): goregress PASS 39 of 39. Kernel host tests 96 of 96, clang-tidy and the analyser 0 findings, Binnacle gate OK.
