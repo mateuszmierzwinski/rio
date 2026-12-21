@@ -1,0 +1,97 @@
+E2.2 — Mesa's VK_KHR_display on the display card, the GPU's pictures shown with no copy (2026-12-21).
+Kernel b989ed3981c7f3e6 (s23v) on the VisionFive 2, Mesa 26.3.2 (PowerVR), the board's display at 1280x720 (its
+cmdline.txt, Matt's choice), monitor Acer HA220Q. Not met: 60 pictures a second. Measured 55.1. Why, below.
+
+What was built:
+  - tests/gpu/display/turning (and shaders/turning.vert): T5's triangle turning on the display through Mesa's
+    VK_KHR_display — the display and its modes from the driver, a display-plane surface, a FIFO swapchain, the angle
+    in a uniform buffer per image, each command buffer recorded once. It tries the display's modes in order and takes
+    the first one a swapchain accepts (card1 runs one mode; Mesa's test commit refuses the others, the answer Vulkan's
+    CTS expects). -rerecord records every picture again (what a program that changes what it draws costs);
+    -offscreen draws the same pictures into images of its own (for the Linux oracle, whose vkms is no display Mesa's
+    PowerVR driver takes: it wants a platform-bus device). The harness takes instance extensions.
+  - No copy: the swapchain's images are card1's dumb buffers (3 CREATE_DUMB on card1 in a run), and each picture is one
+    GPU submit (SUBMIT_JOBS 1.00 a picture, as offscreen: no blit) and one atomic commit of its framebuffer. /proc/kms
+    says "a framebuffer 1280x720" while it runs, /proc/display "a program's picture"; the console comes back after.
+  - Kernel: removals fenced only on harts that have the table loaded (sched_harts_with_space, mmu_flush_tlb_on;
+    minikern.tlbeveryone is the old way); the flip watcher looks just after each vsync (and again in 250 us while the
+    controller's commit bit is not yet clear) instead of every millisecond; card1's flips are judged by the vsync's
+    book too (/proc/display flips_taken/flips_late); instruments: /proc/kms flip-chain timing (kernel/kmstiming),
+    /proc/drmcalls, /proc/syscalls, /proc/sleeps, /proc/klocksites (minikern.klocksites).
+
+The run (10 minutes, after a power-cycled gate 39/39):
+09:04:01 turning 600 s
+vsyncs: 2358
+vsyncs_lost: 0
+flips: 0
+flips_taken: 0
+flips_late: 0
+WARNING: powervr is not a conformant Vulkan implementation, testing use only.
+turning: display "" 1920x1080
+turning: mode 1920x1080 at 60000 mHz
+turning: surface format 44 colour space 0
+turning: surface format 50 colour space 0
+turning: the display does not take this mode
+turning: mode 1280x720 at 60000 mHz
+turning: surface format 44 colour space 0
+turning: surface format 50 colour space 0
+turning: swapchain of 3 images, format 44
+turning: done: 33083 pictures in 600.0 s, 55.14 a second, the slowest second 49
+turning: a picture's ms: fence 0.11, acquire 14.31, record and submit 1.66, present 1.98
+turning: a picture's CPU ms: user 0.13, system 3.41
+commits: 33084
+flips: 33084
+events: 33082
+master: no
+showing: the console 1280x720 pitch 5120
+flips_by_vsyncs: 0 30551 2531 2
+flip_seen_us: avg 960 max 16663
+event_read_us: avg 769 max 29782
+flip_to_commit_us: avg 1097 max 33633
+commit_ms_after_vsync: 29055 1265 1002 502 450 371 49 299 91
+in_fences: 0, avg wait 0 us
+watcher_late_us: avg 2082 max 29536, over 5 ms 3238
+showing: the console
+vsyncs: 38478
+vsyncs_lost: 0
+flips: 33084
+flips_taken: 33084
+flips_late: 0
+turning: done: 3733 pictures in 10.0 s, 373.25 a second, the slowest second 306
+turning: a picture's ms: fence 0.11, acquire 0.04, record and submit 2.44, present 0.04
+turning: a picture's CPU ms: user 0.08, system 1.54
+09:14:15 stress 30 min
+
+Reading it:
+  - The controller took every flip at the vsync after its commit: flips_taken 33084, flips_late 0 (judged in the
+    vsync interrupt). No vsync was lost.
+  - The kernel *saw* 2,533 flips (7.7%) a vsync late (flips_by_vsyncs: 30551 on time, 2531 at 2, 2 at 3), and each of
+    those is a frame the program lost: Mesa commits the next picture when it reads the previous flip's event.
+  - Why the kernel saw them late: the watcher's timed wake-ups came late — on average 2.1 ms, 3,238 of them more than
+    5 ms, up to 29.5 ms (watcher_late_us). /proc/sleeps on another run split a sleep's lateness into the tick's part
+    (1.4 ms on average under this load) and the run queue's (0.2 ms): the tick that ends a sleep runs under the kernel
+    lock, and waits for it.
+  - Why the lock: /proc/klocksites, 30 s at idle (no program drawing): a system call's remainder after a device wait
+    held it 11 ms six times (once every 5 s), system calls 3.56 s in all (12% of the time, worst 31 ms). Any hold over
+    ~5 ms after a vsync costs a frame. Tried and measured: a lockless "followup" from the vsync's handler to wake the
+    watcher; it ran as late as the lock let it (avg 1.2 ms, 346 of 3,700 over 5 ms) and changed nothing: removed.
+  - The program is not the limit when it records once: 3.8 ms of CPU a picture (1.7 record and submit, 2.0 present),
+    and it waits 14 ms a picture in acquire.
+
+The cost of what a program does each frame (the reason -rerecord exists):
+  - With command buffers recorded again every picture (as T5 did), Mesa makes and frees a 4 KiB and a 128 KiB GPU
+    buffer each picture: create (149 us each), GPU map (114) and unmap (115), close, CPU mmap/munmap. Offscreen that was
+    4.51 ms a picture on minikern and 2.07 on Linux (same Mesa, same GPU; Linux built with glibc).
+  - 43 firmware interrupts a picture were the TLB fences of those unmaps, to every hart: fenced only where the table is
+    loaded now, 4.51 -> 4.11 ms. Stress on that kernel (s23e): 1,872 runs of the thread and memory tests, 0 failed;
+    libc-test the same 124 of 131 as B2.9; gate 39/39 before and after.
+  - Recording once: offscreen 2.44 ms a picture (373 a second), 1.54 ms of it system time.
+
+What 60 needs: shorter holds of the kernel lock (no hold over a few ms), which is kernel-wide work outside this row;
+asked of Matt in the panel. The rest of E2.2's bar is met: Mesa's VK_KHR_display, T5's triangle turning, 10 minutes,
+no copy.
+
+The final kernel's checks (s23v, the one above): memory_test all ok; 30 min of the thread and memory stress
+(pthread, futex, C++, libc-test's thread tests and raise-race, memory_test): 1,440 runs, 0 failed; gate 39/39 before
+(power-cycled) and after; no panic, KLOCK STUCK or fault on the console. Host: 102 tests, CVE 22, static analysis 0
+findings; Binnacle kernel OK (the 16 old BUILD findings), tests/gpu OK (0).

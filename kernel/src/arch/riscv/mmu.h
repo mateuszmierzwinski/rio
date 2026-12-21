@@ -122,6 +122,12 @@ uint32_t mmu_table_pages_used(void);
  */
 void mmu_flush_tlb_everywhere(void);
 
+/* Discards cached translations on this hart and on the harts `hart_mask`
+ * names (bit n: hart id n), after a table only they have loaded lost a
+ * mapping. A hart that has not loaded the table holds none of its
+ * translations: every load is `csrw satp` + `sfence.vma`. */
+void mmu_flush_tlb_on(uint64_t hart_mask);
+
 /* Makes instructions just written visible to every hart's fetch: `fence.i`
  * here and, through the firmware, on the others. A thread may be running, or
  * run next, on any of them. */

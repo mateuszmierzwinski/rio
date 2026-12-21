@@ -50,8 +50,9 @@ static VkResult load_global(struct gh_vk *ctx, FILE *err)
 
 // create_instance makes a Vulkan 1.1 instance with no layers or extensions:
 // headless by construction, since no surface extension is enabled.
-static VkResult create_instance(struct gh_vk *ctx, const char *application)
+static VkResult create_instance(struct gh_vk *ctx, const struct gh_vk_options *opts)
 {
+	const char *application = opts->application;
 	VkApplicationInfo app = {
 		.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
 		.pApplicationName = application ? application : "rio-gpu-test",
@@ -63,6 +64,8 @@ static VkResult create_instance(struct gh_vk *ctx, const char *application)
 	VkInstanceCreateInfo info = {
 		.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
 		.pApplicationInfo = &app,
+		.enabledExtensionCount = opts->instance_extension_count,
+		.ppEnabledExtensionNames = opts->instance_extensions,
 	};
 
 	return ctx->fn.vkCreateInstance(&info, NULL, &ctx->instance);
@@ -197,7 +200,7 @@ static VkResult open_steps(struct gh_vk *ctx, const struct gh_vk_options *opts,
 {
 	VkResult r = load_global(ctx, err);
 
-	if (r == VK_SUCCESS && (r = create_instance(ctx, opts->application)) != VK_SUCCESS)
+	if (r == VK_SUCCESS && (r = create_instance(ctx, opts)) != VK_SUCCESS)
 		say(err, "vkCreateInstance failed", gh_vk_result_name(r));
 	if (r == VK_SUCCESS)
 		r = load_instance_fns(ctx, err);

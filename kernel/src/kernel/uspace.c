@@ -47,7 +47,7 @@ static void reclaim_if_short(struct uproc *p);
 static uint32_t fault_trace;
 static int drop_pages(struct uproc *p, virt_t at, uint64_t bytes);
 static int drop_pages_counted(struct uproc *p, virt_t at, uint64_t bytes, uint64_t *dropped);
-static void published_removal(void);
+static void published_removal(const struct uproc *p);
 /* The signal a fault raises, and its `si_code`. */
 struct fault_signal {
     uint32_t signo;
@@ -3483,7 +3483,7 @@ static int back_one_megapage(struct uproc *p, virt_t base, uint32_t prot) {
     return KERR_OK;
 }
 
-static void published_removal(void);
+static void published_removal(const struct uproc *p);
 
 /* Megapages split into 4 KiB pages, and transparent ones made. */
 static uint64_t split_megapages;
@@ -3524,7 +3524,7 @@ static int split_huge(struct uproc *p, virt_t va) {
     }
     phys &= ~(phys_t)(MEGAPAGE_SIZE - 1u);
     (void)pgtable_unmap(&p->pt, base);
-    published_removal();
+    published_removal(p);
     for (uint32_t i = 0; rc == KERR_OK && i < MEGAPAGE_PAGES; i++) {
         rc = pgtable_map(&p->pt, base + i * PAGE_SIZE, phys + i * PAGE_SIZE, PAGE_SIZE, flags);
     }
@@ -3532,7 +3532,7 @@ static int split_huge(struct uproc *p, virt_t va) {
         for (uint32_t i = 0; i < MEGAPAGE_PAGES; i++) {
             (void)pgtable_unmap(&p->pt, base + i * PAGE_SIZE);
         }
-        published_removal();
+        published_removal(p);
         (void)pgtable_map(&p->pt, base, phys, MEGAPAGE_SIZE, flags);
         return rc;
     }
@@ -3822,7 +3822,7 @@ static void record_fixed_regions(struct uproc *p) {
 
 /* ── fork ──────────────────────────────────────────────────────────────── */
 
-static void published_removal(void);
+static void published_removal(const struct uproc *p);
 
 /* One page of a parent's address space, given to a child **copy-on-write**.
  *
@@ -4140,7 +4140,7 @@ int uspace_fork(struct uproc *child, struct uproc *parent) {
         return rc;
     }
     child->built = true;
-    published_removal();
+    published_removal(parent);
     return fd_copy_table(child, parent);
 }
 
@@ -4228,11 +4228,29 @@ static virt_t place_mapping(struct uproc *p, virt_t at, uint64_t pages, virt_t a
  *
  * The difference is not a micro-optimisation. A garbage collector maps
  * constantly and unmaps rarely, and broadcasting on every map turned a 1.6x
- * parallel speedup into 0.6x — slower than running on one hart. */
-static void published_removal(void) {
+ * parallel speedup into 0.6x — slower than running on one hart.
+ *
+ * **"Every hart" is every hart that has p's table loaded** (2026-12-21, E2.2).
+ * A hart that has not loaded it holds none of its translations: loading a
+ * table is `csrw satp` + `sfence.vma`, and which table each hart has is kept
+ * with the load, under the kernel lock that this runs under too. Fencing all
+ * of them cost a program that maps and unmaps buffers each frame (Mesa) 43
+ * firmware interrupts a frame, on harts that were idle or ran others.
+ * `minikern.tlbeveryone` is the control. */
+static bool fence_removals_everywhere;
+
+void uspace_fence_removals_everywhere(bool on) {
+    fence_removals_everywhere = on;
+}
+
+static void published_removal(const struct uproc *p) {
     uint64_t caller = klock_tag_now();
     klock_tag(KLOCK_TAG_STEP + 0x99u); /* inside the remote fence: a `KLOCK STUCK` holder here waits on the firmware */
-    mmu_flush_tlb_everywhere();
+    if (fence_removals_everywhere) {
+        mmu_flush_tlb_everywhere();
+    } else {
+        mmu_flush_tlb_on(sched_harts_with_space(p));
+    }
     klock_tag(caller);
 }
 
@@ -4529,7 +4547,7 @@ static int drop_pages_counted(struct uproc *p, virt_t at, uint64_t bytes, uint64
          * belongs to something else. That is also why the flush is inside
          * the loop and there is no second one after it: every removal is
          * already published before its frame is reusable. */
-        published_removal();
+        published_removal(p);
         freed_frames += span / PAGE_SIZE;
         *dropped += span / PAGE_SIZE;
         mem_free_pages(phys, (uint32_t)(span / PAGE_SIZE));
@@ -4694,7 +4712,7 @@ static bool page_out_one(struct uproc *p, virt_t va) {
      * the old translation would write into a frame that now belongs to
      * something else. The same rule as `munmap`'s, and the reason the order
      * is write, record, publish, free. */
-    published_removal();
+    published_removal(p);
     mem_free_pages(phys, 1);
     pages_out_to_swap++;
     return true;
@@ -4815,7 +4833,7 @@ uint32_t uspace_reclaim_pages(struct uproc *p, uint32_t want) {
      * machine. One fence per sweep rather than one per page: the cost is
      * paid once for the information the whole sweep gathered. */
     if (cleared_any) {
-        published_removal();
+        published_removal(p);
     }
     sweeps_empty += done == 0 ? 1u : 0u;
     return done;
@@ -4976,7 +4994,7 @@ static int move_mapping(struct uproc *p, virt_t at, uint64_t old_bytes, uint64_t
         return rc;
     }
     (void)vma_remove(&p->vmas, at, at + old_bytes, drop_the_file, NULL);
-    published_removal(); /* the old addresses no longer translate anywhere */
+    published_removal(p); /* the old addresses no longer translate anywhere */
     *out = base;
     return KERR_OK;
 }
@@ -5185,7 +5203,7 @@ int uspace_protect(struct uproc *p, virt_t at, uint64_t bytes, uint32_t prot) {
     rc = rc != KERR_OK ? rc : protect_pages(p, at, end, prot);
     /* `mprotect` both adds and takes away, and which one it did is not
      * tracked here — so it takes the safe side. */
-    published_removal();
+    published_removal(p);
     if ((prot & PROT_EXEC) != 0) {
         mmu_sync_code_everywhere(); /* it may have been written as data until now */
     }

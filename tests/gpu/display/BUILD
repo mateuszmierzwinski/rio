@@ -14,3 +14,22 @@ cc_binary(
     ],
     deps = ["//tests/gpu/harness"],
 )
+
+# E2.2: T5's triangle turning on the display through VK_KHR_display.
+cc_binary(
+    name = "turning",
+    srcs = [
+        "//tests/gpu/shaders:triangle_frag",
+        "//tests/gpu/shaders:turning_vert",
+        "turning.c",
+    ],
+    copts = [
+        "-std=gnu11",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-Wno-unused-parameter",
+    ],
+    linkopts = ["-lm"],
+    deps = ["//tests/gpu/harness"],
+)

@@ -93,6 +93,10 @@ void kmscommit_fb_removed(uint32_t id);
 int32_t kmscommit_read(struct kms_commit_client *c, void *buf, uint32_t n, bool nonblock);
 bool kmscommit_readable(const struct kms_commit_client *c);
 
+/* `/proc/kms`: commits, flips taken, events sent, whether a master is
+ * there, and what the controller shows. */
+uint32_t kmscommit_status(char *out, uint32_t room);
+
 /* The display now, as commits left it (GET requests). */
 void kmscommit_card(struct kms_card *out);
 

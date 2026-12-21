@@ -7,6 +7,7 @@
 #include "kernel/chardev.h"
 #include "kernel/drmcore.h"
 #include "kernel/drm_syncobj.h"
+#include "kernel/drm_calls.h"
 #include "kernel/drm_trace.h"
 #include "kernel/mem.h"
 #include "kernel/procfs.h"
@@ -257,6 +258,7 @@ int drmdev_install(void) {
     int rc = install_sys_files();
     drm_syncobj_install();
     rc = rc != KERR_OK ? rc : drm_trace_install();
+    rc = rc != KERR_OK ? rc : drm_calls_install();
     rc = rc != KERR_OK ? rc : install_node("/dev/dri/card0", &primary, 0);
     return rc != KERR_OK ? rc : install_node("/dev/dri/renderD128", &render, DRM_RENDER_MINOR);
 }

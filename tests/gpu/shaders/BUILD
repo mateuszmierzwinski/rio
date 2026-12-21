@@ -54,3 +54,10 @@ spirv_header(
     src = "forever.comp",
     stage = "comp",
 )
+
+# E2.2: T5's triangle turned by a push constant, for the display.
+spirv_header(
+    name = "turning_vert",
+    src = "turning.vert",
+    stage = "vert",
+)

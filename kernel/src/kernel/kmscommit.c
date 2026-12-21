@@ -11,8 +11,13 @@
 #include "kernel/sched.h"
 #include "kernel/syncfile.h"
 #include "kernel/uspace.h"
+#include "kernel/kmstiming.h"
+#include "lib/kfmt.h"
 
-#define FLIP_LOOK_NS 1000000ull       /* the watcher looks every 1 ms while a flip waits */
+#define FLIP_LOOK_NS 1000000ull       /* the watcher looks every 1 ms when it knows no vsync's time */
+#define FLIP_AFTER_VSYNC_NS 150000ull /* and else this long after each vsync: its handler has run */
+#define FLIP_OVERDUE_LOOK_NS 250000ull /* or soon, when a vsync is due and not yet counted */
+#define NS_PER_KHZ_PERIOD 1000000ull  /* a pixel at 1 kHz lasts 10^6 ns */
 #define BLOCKING_WAIT_NS 200000000ull /* a blocking commit waits up to 0.2 s for its vsync */
 #define IN_FENCE_WAIT_NS 1000000000ull
 #define MAX_OBJS 64u
@@ -45,6 +50,8 @@ static struct {
     uint64_t user_data;
     struct sync_fence *fence;
     struct pvr_bo *release;
+    /* for /proc/kms */
+    uint64_t commits, flips, events;
 } kc;
 
 /* ── the state ─────────────────────────────────────────────────────────── */
@@ -134,6 +141,8 @@ static void queue_event(struct kms_commit_client *c, uint64_t sequence, uint64_t
     if (c->count == KMS_EVENTS_MAX) {
         return; /* a client that never reads loses events, as Linux's does past its space */
     }
+    kc.events++;
+    kmstiming_event_queued();
     e = &c->events[(c->head + c->count++) % KMS_EVENTS_MAX];
     *e = (struct kms_event){EVENT_FLIP_COMPLETE, sizeof *e, kc.user_data, (uint32_t)(ns / 1000000000u),
                             (uint32_t)(ns % 1000000000u / 1000u), (uint32_t)sequence, KMS_ID_CRTC};
@@ -141,10 +150,17 @@ static void queue_event(struct kms_commit_client *c, uint64_t sequence, uint64_t
     (void)sched_wake_on(c, 8u);
 }
 
+/* Counts the vsyncs a taken flip waited (1 is on time) and how long after
+ * its vsync the watcher saw it. */
+static void time_the_flip(uint64_t vsyncs, uint64_t last_ns) {
+    kmstiming_flip_taken(vsyncs - kc.since_vsync, last_ns != 0u ? timer_ns() - last_ns : 0u);
+}
+
 /* The flip was taken: its event, its fence, the old picture let go. */
 static void complete(void) {
     uint64_t vsyncs = 0, last_ns = 0;
     kc.d.vsyncs(&vsyncs, &last_ns);
+    time_the_flip(vsyncs, last_ns);
     if (kc.event_to != NULL) {
         queue_event(kc.event_to, vsyncs, last_ns != 0u ? last_ns : timer_ns());
     }
@@ -160,6 +176,7 @@ static void complete(void) {
     kc.fence = NULL;
     kc.release = NULL;
     kc.pending = false;
+    kc.flips++;
     (void)sched_wake_on(&kc.pending, 64u);
 }
 
@@ -171,8 +188,39 @@ static bool taken(void) {
     return (!kc.d.flip_pending() && vsyncs > kc.since_vsync) || !driver_card().lit;
 }
 
+/* When to look again for a flip: just after the next vsync, which is when the
+ * controller takes one (the vsync's handler runs without the kernel lock and
+ * cannot wake a thread). Polled every millisecond, a flip was seen up to a
+ * frame late, and the program, which commits its next picture when it reads
+ * the event, missed that vsync (E2.2). Without a vsync to go by, 1 ms. */
+static uint64_t next_look(void) {
+    struct kms_card card = driver_card();
+    uint64_t vsyncs = 0, last_ns = 0, now = timer_ns(), period;
+    const struct display_timing *t = &card.current;
+    kc.d.vsyncs(&vsyncs, &last_ns);
+    if (t->pixel_khz == 0u || last_ns == 0u || last_ns > now) {
+        return now + FLIP_LOOK_NS;
+    }
+    period = (uint64_t)t->htotal * t->vtotal * NS_PER_KHZ_PERIOD / t->pixel_khz;
+    if (period == 0u) {
+        return now + FLIP_LOOK_NS;
+    }
+    if (now - last_ns >= period || vsyncs > kc.since_vsync) {
+        /* a vsync is due and not yet counted; or it came, and the controller
+         * has not cleared its commit bit yet: it does so a little after */
+        return now + FLIP_OVERDUE_LOOK_NS;
+    }
+    return last_ns + ((now - last_ns) / period + 1u) * period + FLIP_AFTER_VSYNC_NS;
+}
+
+/* The watcher's sleep, and how late it woke. */
+static void sleep_to(uint64_t deadline) {
+    (void)sched_sleep_until(deadline);
+    kmstiming_watcher_woke(timer_ns() > deadline ? timer_ns() - deadline : 0u);
+}
+
 /* The watcher: a kernel thread that sleeps until a flip waits, then looks
- * every millisecond until the controller took it. Ends never. */
+ * after each vsync until the controller took it. Ends never. */
 static void flip_watcher(void *arg) {
     (void)arg;
     for (;;) {
@@ -182,7 +230,7 @@ static void flip_watcher(void *arg) {
         if (taken()) {
             complete();
         } else {
-            (void)sched_sleep_until(timer_ns() + FLIP_LOOK_NS);
+            sleep_to(next_look());
         }
     }
 }
@@ -213,6 +261,15 @@ struct commit_extras {
 
 /* The new state on the screen: its picture given to the controller, held,
  * the old one let go once the controller took the new. */
+/* Where in the frame a commit came (after the last vsync), and how long
+ * after the last flip's end: a program that commits when it reads the flip's
+ * event must do so within the frame, or the next vsync passes without one. */
+static void time_the_commit(void) {
+    uint64_t vsyncs = 0, last_ns = 0, now = timer_ns();
+    kc.d.vsyncs(&vsyncs, &last_ns);
+    kmstiming_commit(last_ns != 0u && now >= last_ns ? now - last_ns : UINT64_MAX);
+}
+
 static int32_t apply(struct kms_commit_client *c, const struct kms_state *now, const struct kms_card *card,
                      const struct commit_extras *x) {
     struct picture next;
@@ -226,6 +283,8 @@ static int32_t apply(struct kms_commit_client *c, const struct kms_state *now, c
     kc.release = kc.shown.bo != NULL && kc.shown.bo != kc.black ? kc.shown.bo : NULL;
     kc.shown = next;
     kc.state = *now;
+    kc.commits++;
+    time_the_commit();
     kc.event_to = x->event_to;
     kc.user_data = x->user_data;
     kc.fence = x->fence;
@@ -394,9 +453,11 @@ static int32_t wait_in_fence(int64_t fd) {
     if (f == NULL) {
         return why;
     }
+    uint64_t from = timer_ns();
     while (!sync_fence_signalled(f) && timer_ns() < until) {
         (void)sched_sleep_until(timer_ns() + FLIP_LOOK_NS);
     }
+    kmstiming_in_fence(timer_ns() - from);
     why = sync_fence_signalled(f) ? KERR_OK : KERR_BUSY;
     sync_fence_put(f);
     return why;
@@ -586,6 +647,7 @@ int32_t kmscommit_read(struct kms_commit_client *c, void *buf, uint32_t n, bool 
             return KERR_INTR;
         }
     }
+    kmstiming_event_read();
     while (c->count != 0u && n - given >= sizeof(struct kms_event)) {
         if (uspace_copy_out((virt_t)(uintptr_t)buf + given, &c->events[c->head], sizeof(struct kms_event)) !=
             KERR_OK) {
@@ -596,4 +658,18 @@ int32_t kmscommit_read(struct kms_commit_client *c, void *buf, uint32_t n, bool 
         given += sizeof(struct kms_event);
     }
     return given != 0u ? (int32_t)given : KERR_INVAL; /* no room for even one */
+}
+
+uint32_t kmscommit_status(char *out, uint32_t room) {
+    const char *showing = kc.shown.fb == KMS_ID_CONSOLE_FB ? "the console"
+                          : kc.shown.fb == 0u             ? "black"
+                                                          : "a framebuffer";
+    size_t n = kfmt_snprintf(out, room,
+                             "commits: %llu\nflips: %llu\nevents: %llu\nmaster: %s\nshowing: %s %ux%u pitch %u\n",
+                             (unsigned long long)kc.commits, (unsigned long long)kc.flips,
+                             (unsigned long long)kc.events, kc.master != NULL ? "yes" : "no",
+                             kc.have_state ? showing : "the console", kc.shown.width, kc.shown.height,
+                             kc.shown.pitch);
+    n = n < room ? n : room;
+    return (uint32_t)n + kmstiming_status(out + n, room - (uint32_t)n);
 }

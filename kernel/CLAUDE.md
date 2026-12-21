@@ -25,7 +25,7 @@ disagree, the datasheet and a measurement decide. Successor to `arm_minikern` (3
 | P1 Memory/processes | **Done; kernel now runs only in the top half** (linked at `0xffffffc000200000`). Frames, heap, scheduler, futexes, demand paging, `mremap` by moving frames, `MAP_HUGETLB` 2 MiB pages, file-backed mappings. Step C done: a process's table carries only the kernel's top half (`minikern.lowmap` is the control). |
 | P2 Syscalls | **Done to the goal.** ELF64, signals (nil deref = recoverable Go panic), stock gc `linux/riscv64` binaries unchanged; `#!` scripts run as their interpreter (`core/shebang.c`); `envp` passed (until 2026-12-15 every program got `HOME=/ PATH=/`); pseudo-terminals (`kernel/pty.c`); `fork` with COW (`give_every_mapped_page` on by default, `minikern.noforkleaves` is the control), pgrp/sessions, ctty, users, rlimits. |
 | P3 SMP | **Done, measured on silicon.** Harts from the tree via SBI HSM, one kernel lock, per-hart state; Go 3.6x on 8 units on four U74s. |
-| P8 Preemption | **Dynamic ticks, on by default.** One-shot deadlines, pokes, ownerless housekeeping beat; 3 timer IRQs vs 1,504 for 15 s busy. Record: `docs/PREEMPTION_MODEL.md`, `docs/BENCHMARKS.md`. Not built: lazy FP, targeted shootdown. |
+| P8 Preemption | **Dynamic ticks, on by default.** One-shot deadlines, pokes, ownerless housekeeping beat; 3 timer IRQs vs 1,504 for 15 s busy. Record: `docs/PREEMPTION_MODEL.md`, `docs/BENCHMARKS.md`. Not built: lazy FP. A removed mapping is fenced only on the harts that have the table loaded (2026-12-21; `minikern.tlbeveryone` is the control). |
 | P4 Storage | **Done on the board.** virtio-blk, NVMe, SD (SDHCI for QEMU, DesignWare `dwmmc.c` for the board, shared `sdcard.c`); GPT/MBR; XFS v4+v5 read/write, quotas, realtime, external log; label automount (`ROOT` at `/`, others `/volumes/<label>`); dirty log → checked, mounted read-only. |
 | P7 Sockets | **Done for UDP/TCP.** Real `epoll`, checked user copies; Go's `net` works unchanged. |
 | P5 Network | **Done** over virtio-net and the board's GMAC (DHCP lease + DNS answer on silicon); IPv4/TCP stack carried over from ARM. |
@@ -239,6 +239,15 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   the event, signals the fence, lets the old picture go. The card runs one mode (a commit may not change it), the plane
   neither scales nor moves. When the last client closes (a killed program included) the console is shown again.
   `/proc/display` says what is shown. 173 lines of kms_test agree with vkms.
+  **Mesa on the display** (E2.2, `tests/gpu/display/turning`): `VK_KHR_display` finds card1, its swapchain images are
+  card1's dumb buffers, and each present is an atomic flip of one of them (no copy). A mode the card does not run is
+  refused at swapchain creation, as Vulkan's CTS expects (the card runs one mode). `/proc/kms` times the flip chain
+  (vsyncs a flip waited, the watcher's lateness, event read and commit gaps, where in the frame commits come);
+  `/proc/display`'s `flips_taken`/`flips_late` are the controller's own answer. Every flip is taken at the next vsync;
+  ~9% are *seen* a vsync late, because the watcher's timed wake waits for the kernel lock (pitfalls, "A timed sleep").
+  Instruments for this kind of question: `/proc/drmcalls` (each DRM request's count, average, worst), `/proc/syscalls`
+  (each call's count, total, worst, sleeps included), `/proc/sleeps` (a timed sleep's lateness: the tick's part and the
+  run queue's), `/proc/klocksites` with `minikern.klocksites` (lock holds by site and first tag, `nm` names the caller).
 - **Pausing on unplug** (E2.13, `kernel/displaypause.h`): when the monitor goes, processes labelled `display` or `desktop` are
   paused with `sched_freeze_process`, the freezer with a reason of its own: hibernation's thaw leaves them paused. On plug
   they are resumed and sent SIGWINCH. Root can write `unplug` or `plug` to `/proc/display` to run the same path without the
@@ -291,6 +300,18 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   ports were set only by the GPU's DRM code, so a display commit's out fence, on a boot without `minikern.pvr`,
   called through a null pointer. The fault was then headed "fault in user code", because the pc (0) is in user
   space's range: the origin is now also taken from `sstatus.SPP`.
+
+- **A TLB fence for every hart is a fence for harts that hold none of the table's translations** (2026-12-21, E2.2) —
+  each removal was fenced on all four harts through the firmware, which waits for each: Mesa maps and unmaps buffers
+  every frame, and that was 43 firmware interrupts a frame, on harts idle or running others. A hart that has not
+  loaded the table holds nothing of it (a load is `csrw satp` + `sfence.vma`, recorded under the lock), so the fence
+  goes to `sched_harts_with_space`. 1,872 stress runs (raise-race, memory_test, libc-test's thread tests) clean.
+- **A timed sleep wakes as late as the longest hold of the kernel lock** (2026-12-21, E2.2) — the tick that ends a
+  sleep runs its scan under the lock, and at idle the lock is held 5 to 30 ms at a time now and then (a system call's
+  remainder after a device wait, 11 ms; others up to 31 ms; `/proc/klocksites`). The display card's flip watcher saw
+  ~9% of flips a vsync late for it, though the controller took every one on time, and the program lost those frames
+  (54 a second at 60 Hz). A lockless interrupt's work that needs the lock waits the same way (tried, measured, removed).
+  What fixes it is shorter holds, not a cleverer waker.
 
 **Silent no-ops**
 - **A textual edit or regex that matches nothing — or too much — is silent** — `ticks++` vs `timer.ticks++`

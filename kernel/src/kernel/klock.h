@@ -110,6 +110,7 @@ void klock_set_debugger(bool (*asked)(void), void (*stuck)(void));
  * otherwise wait as long as the lock is held — up to 44 ms on the board, and
  * a vsync every 16.7 ms (E2.6). */
 void klock_set_waiting_hook(void (*hook)(void));
+
 /* Who can say more about a holder than its tag: the scheduler, which fills
  * `out` with the holder hart's thread id, the address that thread resumed
  * into, its state, what it last waited on, and its process: pid in the low
@@ -119,6 +120,19 @@ void klock_set_waiting_hook(void (*hook)(void));
 void klock_set_holder_detail(void (*fill)(uint32_t hart_index, uint64_t out[5]));
 /* This hart's tag, so a step can mark itself and put the caller's back. */
 uint64_t klock_tag_now(void);
+
+/* One place the lock is held from: the caller of `klock_enter`, the hold's
+ * first tag (what it was taken for), how many holds and their cycles. */
+struct klock_site {
+    uint64_t caller, tag, count, cycles, max_cycles;
+};
+
+/* Counts holds by site from now on (`minikern.klocksites`); off, nothing is
+ * counted and `/proc/klocksites` is empty. */
+void klock_count_sites(bool on);
+
+/* The i-th site seen since boot; false past the last. */
+bool klock_site(uint32_t i, struct klock_site *out);
 uint64_t klock_worst_tag(void);
 /* The syscall number the longest hold belonged to, ~0 for a trap that was not
  * one (see `note_the_syscall`). */

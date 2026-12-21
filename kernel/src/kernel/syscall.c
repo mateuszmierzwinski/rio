@@ -36,6 +36,7 @@
 #include "arch/riscv/mmu.h"
 #include "arch/riscv/sigframe.h"
 #include "arch/riscv/timer.h"
+#include "lib/kfmt.h"
 #include "kernel/uspace.h"
 #include "kernel/volumes.h"
 
@@ -2275,10 +2276,38 @@ static bool run_call(struct trapframe *tf) {
     return true;
 }
 
+/* Time in each call, entry to return: on the CPU with the lock, and asleep
+ * for those that wait (`epoll_pwait`, `futex`, `nanosleep`). */
+static struct {
+    uint64_t ns, max_ns;
+} time_by_nr[SYSCALL_COUNTED];
+
+static void time_the_call(uint64_t nr, uint64_t ns) {
+    nr = nr < SYSCALL_COUNTED ? nr : 0u;
+    time_by_nr[nr].ns += ns;
+    time_by_nr[nr].max_ns = ns > time_by_nr[nr].max_ns ? ns : time_by_nr[nr].max_ns;
+}
+
 bool syscall_dispatch(struct trapframe *tf) {
+    uint64_t nr = tf->x[17], from = timer_ns();
     bool mine = run_call(tf);
     fd_done();
+    time_the_call(nr, timer_ns() - from);
     return mine;
+}
+
+uint32_t syscall_times_file(char *out, uint32_t room) {
+    uint32_t at = (uint32_t)kfmt_snprintf(out, room, "# call count total_us max_us\n");
+    for (uint32_t nr = 0; nr < SYSCALL_COUNTED && at < room; nr++) {
+        if (calls_by_nr[nr] == 0u) {
+            continue;
+        }
+        size_t n = kfmt_snprintf(out + at, room - at, "%s %llu %llu %llu\n", name_of(nr),
+                                 (unsigned long long)calls_by_nr[nr], (unsigned long long)(time_by_nr[nr].ns / 1000u),
+                                 (unsigned long long)(time_by_nr[nr].max_ns / 1000u));
+        at += n < room - at ? (uint32_t)n : room - at;
+    }
+    return at;
 }
 
 uint64_t syscall_count(void) {

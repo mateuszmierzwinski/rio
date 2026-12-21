@@ -784,7 +784,11 @@ void display_jh7110_kms_card(struct kms_card *out) {
 }
 
 int display_jh7110_show(phys_t fb, uint32_t stride) {
-    return !display.up || display.frozen ? KERR_NODEV : dc8200_flip_with_stride(fb, stride);
+    int rc = !display.up || display.frozen ? KERR_NODEV : dc8200_flip_with_stride(fb, stride);
+    if (rc == KERR_OK) {
+        display_vsync_note_flip();
+    }
+    return rc;
 }
 
 void display_jh7110_console(phys_t *fb, uint32_t *stride) {

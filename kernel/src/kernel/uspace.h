@@ -716,6 +716,11 @@ uint64_t uspace_stale_faults(void);
  * a machine rather than to be believed. */
 void uspace_broadcast_additions(bool on);
 
+/* `minikern.tlbeveryone`: a removed or narrowed mapping is fenced on every
+ * hart, as before 2026-12-21, instead of on the harts that have the table
+ * loaded. The control for the targeted fence. */
+void uspace_fence_removals_everywhere(bool on);
+
 /* One extra variable in the environment every process starts with, on top of
  * `HOME` and `PATH`.
  *

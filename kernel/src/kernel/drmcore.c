@@ -1,7 +1,9 @@
 #include "kernel/drmcore.h"
 
+#include "arch/riscv/timer.h"
 #include "core/errno.h"
 #include "kernel/chardev.h"
+#include "kernel/drm_calls.h"
 #include "kernel/drm_trace.h"
 #include "kernel/synthfs.h"
 #include "kernel/uspace.h"
@@ -28,7 +30,9 @@ int32_t drmcore_run(uint32_t client_id, uint32_t known, uint32_t code, virt_t ar
         return KERR_FAULT;
     }
     before = drm_trace_keep(data, in);
+    uint64_t from = timer_ns();
     rc = fn(ctx, data);
+    drm_calls_count(DRM_IOC_NR(code), timer_ns() - from);
     if (out != 0 && uspace_copy_out(arg, data, out) != KERR_OK) {
         rc = KERR_FAULT;
     }

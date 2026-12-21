@@ -156,6 +156,10 @@ void sched_forget_address_space(const struct uproc *p);
  * loading a table forgets the one before. Under the kernel lock. */
 bool sched_space_is_elsewhere(const struct uproc *p);
 
+/* The other harts that have p's page table loaded now, as a mask of hart ids
+ * for `mmu_flush_tlb_on`; `vfork`'s sharers count. Under the kernel lock. */
+uint64_t sched_harts_with_space(const struct uproc *p);
+
 /* How many harts are inside the scheduling loop. The boot hart waits for
  * this to reach zero before freeing anything a hart might still be standing
  * on. */
@@ -360,6 +364,11 @@ uint32_t sched_wake_on(const void *chan, uint32_t max);
  * would otherwise spin on the clock. False when there is no thread or no
  * deadline. */
 bool sched_sleep_until(uint64_t deadline_ns);
+
+/* `sched_sleep_until`'s sleeps woken by the tick: how many, then the sum and
+ * worst (ns) of the tick's lateness past the deadline, then of the time from
+ * that wake to running again. */
+void sched_sleep_lateness(uint64_t out[5]);
 
 /* How many sleeps there were, and how late the kernel woke them — the
  * average and the worst, in microseconds. The tick is the floor: a sleep

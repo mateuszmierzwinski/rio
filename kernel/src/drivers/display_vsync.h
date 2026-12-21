@@ -32,6 +32,13 @@ void display_vsync_hold(bool hold);
 /* The counts so far. */
 void display_vsync_book(struct vsync_book *out);
 
+/* A flip was just written (a program's, through the display card): the next
+ * vsync judges it — taken if the controller cleared the commit by then, late
+ * if not (`flips_taken`, `flips_late` in /proc/display). Called after the
+ * write; a vsync between the two judges the flip one frame later. */
+void display_vsync_note_flip(void);
+
+
 /* `minikern.hdmiflip=<n>`: n flips, one a vsync, between the frame at `fb`
  * and `copy`, a picture of the same size (the same picture, so a watcher sees
  * nothing), judged by the book; the plane goes back to `fb` at the end. The

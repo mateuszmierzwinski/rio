@@ -97,7 +97,12 @@ static uint32_t trail_len[SMP_MAX_HARTS];
 static uint64_t worst_trail[TRAIL];
 static uint32_t worst_trail_len;
 
+static uint64_t first_tag[SMP_MAX_HARTS]; /* a hold's first tag: what it was taken for */
+
 static void add_to_trail(uint32_t me, uint64_t what) {
+    if (trail_len[me] == 0u) {
+        first_tag[me] = what;
+    }
     trail[me][trail_len[me] % TRAIL] = what;
     trail_len[me]++;
 }
@@ -334,6 +339,7 @@ bool klock_enter(void) {
             __asm__ volatile("rdcycle %0" : "=r"(held_since[me]));
             taken_by[me] = __builtin_return_address(0);
             trail_len[me] = 0; /* a new hold starts its own trail */
+            first_tag[me] = 0;
         }
         owner_index = me;
     }
@@ -404,6 +410,41 @@ static void note_if_longest_since_mark(uint64_t took_cycles, uint32_t me) {
     __atomic_store_n(&mark_tag, tag_now[me], __ATOMIC_RELAXED);
 }
 
+/* Holds by where the lock was taken and the hold's first tag (the trap cause
+ * or the call it was taken for; 0: none was set): how
+ * often and for how long (`/proc/klocksites`). Written by the holder before
+ * it lets go, so under the lock. A site past the table is counted in the
+ * last slot, whose caller then reads 0. */
+#define SITES 96u
+static struct klock_site sites[SITES];
+static bool counting_sites; /* `minikern.klocksites`: a search on every release, so off by default */
+
+void klock_count_sites(bool on) {
+    counting_sites = on;
+}
+
+static void count_the_site(uint64_t caller, uint64_t tag, uint64_t cycles) {
+    uint32_t i = 0;
+    while (i < SITES - 1u && sites[i].count != 0u && (sites[i].caller != caller || sites[i].tag != tag)) {
+        i++;
+    }
+    if (sites[i].count == 0u) {
+        sites[i].caller = i < SITES - 1u ? caller : 0u;
+        sites[i].tag = i < SITES - 1u ? tag : 0u;
+    }
+    sites[i].count++;
+    sites[i].cycles += cycles;
+    sites[i].max_cycles = cycles > sites[i].max_cycles ? cycles : sites[i].max_cycles;
+}
+
+bool klock_site(uint32_t i, struct klock_site *out) {
+    if (i >= SITES || sites[i].count == 0u) {
+        return false;
+    }
+    *out = sites[i];
+    return true;
+}
+
 void klock_exit(bool took) {
     if (!took) {
         return;
@@ -431,6 +472,9 @@ void klock_exit(bool took) {
                     }
                 }
                 note_if_longest_since_mark(took_cycles, me);
+                if (counting_sites && me < SMP_MAX_HARTS) {
+                    count_the_site((uint64_t)(uintptr_t)taken_by[me], first_tag[me], took_cycles);
+                }
             }
         }
     }

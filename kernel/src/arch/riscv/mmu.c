@@ -366,6 +366,13 @@ void mmu_flush_tlb_everywhere(void) {
     }
 }
 
+void mmu_flush_tlb_on(uint64_t hart_mask) {
+    __asm__ volatile("sfence.vma zero, zero" : : : "memory");
+    if (hart_mask != 0u && sbi_has_rfence()) {
+        (void)sbi_remote_sfence_vma(hart_mask, 0, 0, (uint64_t)-1);
+    }
+}
+
 void mmu_sync_code_everywhere(void) {
     __asm__ volatile("fence rw, rw\n\tfence.i" : : : "memory");
     if (sbi_has_rfence()) {

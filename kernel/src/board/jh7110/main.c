@@ -2375,6 +2375,19 @@ static uint32_t put_worst_trail(char *out, uint32_t room) {
     return at < room ? at + (uint32_t)kfmt_snprintf(out + at, room - at, "\n") : at;
 }
 
+/* `/proc/sleeps`: how late `sched_sleep_until`'s sleepers woke, in two parts. */
+static uint32_t sleeps_file(char *out, uint32_t room) {
+    uint64_t l[5];
+    sched_sleep_lateness(l);
+    uint64_t n = l[0] != 0u ? l[0] : 1u;
+    return (uint32_t)kfmt_snprintf(out, room,
+                                   "woken_by_the_tick: %llu\ntick_late_us: avg %llu max %llu\n"
+                                   "then_to_run_us: avg %llu max %llu\n",
+                                   (unsigned long long)l[0], (unsigned long long)(l[1] / n / 1000u),
+                                   (unsigned long long)(l[2] / 1000u), (unsigned long long)(l[3] / n / 1000u),
+                                   (unsigned long long)(l[4] / 1000u));
+}
+
 static uint32_t klock_file(char *out, uint32_t room) {
     uint64_t acquires, waited, wait_cycles, worst_wait, held, worst_held;
     uint32_t at;
@@ -3107,8 +3120,27 @@ static void start_the_governor(const struct fdt *fdt) {
 /* `/proc`, `/sys` and `/dev`, on every machine. It was the tail of the
  * temperature sensor's bring-up, so a board whose sensor did not bind (and
  * the emulator, which has none) ran its programs with no /proc at all. */
+/* `/proc/klocksites`: "caller tag holds held_us max_us", one line a site (a
+ * caller is an address: `nm` of the image's ELF twin names it). */
+static uint32_t klock_sites_file(char *out, uint32_t room) {
+    struct klock_site s;
+    uint32_t at = 0, khz = cpufreq_jh7110_current_khz();
+    for (uint32_t i = 0; klock_site(i, &s) && at < room; i++) {
+        size_t n = kfmt_snprintf(out + at, room - at, "%llx %llx %llu %llu %llu\n", (unsigned long long)s.caller,
+                                 (unsigned long long)s.tag, (unsigned long long)s.count,
+                                 (unsigned long long)(khz != 0u ? s.cycles * 1000u / khz : 0u),
+                                 (unsigned long long)(khz != 0u ? s.max_cycles * 1000u / khz : 0u));
+        at += n < room - at ? (uint32_t)n : room - at;
+    }
+    return at;
+}
+
 static void bring_up_proc(void) {
     (void)procfs_add("/proc/klock", klock_file);
+    (void)procfs_add("/proc/syscalls", syscall_times_file);
+    (void)procfs_add("/proc/klocksites", klock_sites_file);
+    klock_count_sites(cmdline_has(boot_cmdline, "minikern.klocksites"));
+    (void)procfs_add("/proc/sleeps", sleeps_file);
     procfiles_install();
     /* `minikern.cpuwhy`: where the processors' time goes, every 10 s. */
     if (cmdline_has(boot_cmdline, "minikern.cpuwhy")) {
@@ -5471,6 +5503,7 @@ static void run_user_programs(void) {
     syscall_trace_errors(cmdline_has(boot_cmdline, "minikern.errors"));
     signal_set_delivery(!cmdline_has(boot_cmdline, "minikern.nosignals"));
     uspace_broadcast_additions(cmdline_has(boot_cmdline, "minikern.tlbsafe"));
+    uspace_fence_removals_everywhere(cmdline_has(boot_cmdline, "minikern.tlbeveryone"));
     {
         size_t envlen = 0;
         const char *env = cmdline_value(boot_cmdline, "minikern.env", &envlen);

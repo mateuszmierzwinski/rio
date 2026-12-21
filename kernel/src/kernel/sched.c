@@ -109,6 +109,7 @@ struct thread {
     virt_t clear_tid;
     const void *wait_chan;  /* a kernel object being waited on; see sched.h */
     uint64_t futex_deadline;
+    uint64_t deadline_woke_ns; /* when the tick found its deadline passed; 0: not woken by it */
     bool woken;
     /* Ended by another thread's `exit_group` (`sched_end_siblings`): it must
      * leave, never block or be resumed — **unless it holds something** (see
@@ -2152,6 +2153,18 @@ bool sched_space_is_elsewhere(const struct uproc *p) {
     return false;
 }
 
+uint64_t sched_harts_with_space(const struct uproc *p) {
+    uint64_t mask = 0;
+    for (uint32_t i = 0; i < SMP_MAX_HARTS; i++) {
+        const struct uproc *there = harts[i].loaded;
+        if (i != smp_hart_index() && there != NULL && there->pt.root_phys == p->pt.root_phys &&
+            smp_hart(i) != NULL && smp_hart(i)->id < 64u) {
+            mask |= 1ull << smp_hart(i)->id;
+        }
+    }
+    return mask;
+}
+
 void sched_forget_address_space(const struct uproc *p) {
     struct hartstate *h = me();
     if (h->loaded == p) {
@@ -2561,6 +2574,32 @@ static bool futex_wait_in(uint64_t space, virt_t addr, uint64_t deadline_ns, uin
  * thread switches** for a program that ran for 56 milliseconds — correct,
  * and almost all of it the scheduler talking to itself. A sleeping thread
  * costs one switch. */
+/* A sleep's lateness in two parts: the tick finding the deadline passed
+ * (the timer's part), and the woken thread getting a hart (the run queue's). */
+static struct {
+    uint64_t count, timer_ns_sum, timer_ns_max, run_ns_sum, run_ns_max;
+} lateness;
+
+static void split_the_lateness(const struct thread *t, uint64_t deadline_ns) {
+    uint64_t woke = t->deadline_woke_ns, now = timer_ns();
+    if (woke == 0u || woke < deadline_ns || now < woke) {
+        return; /* not woken by the tick */
+    }
+    lateness.count++;
+    lateness.timer_ns_sum += woke - deadline_ns;
+    lateness.timer_ns_max = woke - deadline_ns > lateness.timer_ns_max ? woke - deadline_ns : lateness.timer_ns_max;
+    lateness.run_ns_sum += now - woke;
+    lateness.run_ns_max = now - woke > lateness.run_ns_max ? now - woke : lateness.run_ns_max;
+}
+
+void sched_sleep_lateness(uint64_t out[5]) {
+    out[0] = lateness.count;
+    out[1] = lateness.timer_ns_sum;
+    out[2] = lateness.timer_ns_max;
+    out[3] = lateness.run_ns_sum;
+    out[4] = lateness.run_ns_max;
+}
+
 bool sched_sleep_until(uint64_t deadline_ns) {
     struct thread *t = running_thread();
     uint64_t late;
@@ -2572,6 +2611,7 @@ bool sched_sleep_until(uint64_t deadline_ns) {
     t->futex_deadline = deadline_ns;
     note_deadline(t, deadline_ns);
     t->woken = false;
+    t->deadline_woke_ns = 0;
     states[slot_of(t)] = THREAD_BLOCKED;
     /* Ask for an interrupt at the deadline rather than waiting for the next
      * tick. Without this a 20-microsecond sleep costs up to 10 milliseconds,
@@ -2584,6 +2624,7 @@ bool sched_sleep_until(uint64_t deadline_ns) {
      * to sleep. The tick is 10 ms, so a few milliseconds late is the floor;
      * anything much larger is this kernel's fault and not the program's. */
     late = timer_ns() > deadline_ns ? timer_ns() - deadline_ns : 0u;
+    split_the_lateness(t, deadline_ns);
     sleeps++;
     late_total += late;
     worst_late = late > worst_late ? late : worst_late;
@@ -3349,6 +3390,7 @@ void sched_tick(void) {
             place_on_runqueue(i);
             threads[i].woken = false;
             threads[i].futex_addr = 0;
+            threads[i].deadline_woke_ns = now;
             deadline_wakes++;
             expired = true;
         }

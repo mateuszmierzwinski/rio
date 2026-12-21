@@ -258,6 +258,11 @@ uint64_t syscall_unimplemented(void);
 uint64_t syscall_calls_of(uint64_t nr);
 const char *syscall_name(uint64_t nr);
 
+/* `/proc/syscalls`: for every call made since boot, a line "name count
+ * total_us max_us" — time from entry to return, sleeps included (4 KiB is
+ * all a /proc file holds, hence the short form). */
+uint32_t syscall_times_file(char *out, uint32_t room);
+
 /* Argument accessors. The generic convention: the number in `a7`, arguments
  * in `a0`..`a5`, the result in `a0`. Named so a handler reads as the
  * syscall it implements rather than as register arithmetic. */

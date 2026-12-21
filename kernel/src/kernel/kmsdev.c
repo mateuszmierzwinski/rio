@@ -346,6 +346,7 @@ int kmsdev_install(const struct kms_display_ports *display, const struct device_
     int rc = install_sys_files();
     drm_syncobj_install(); /* fences' memory: the commits' out fences need it with or without the GPU */
     rc = rc != KERR_OK ? rc : kmscommit_install(display);
+    rc = rc != KERR_OK ? rc : procfs_add("/proc/kms", kmscommit_status);
     return rc != KERR_OK ? rc : drmcore_install_node("/dev/dri/card1", &card_ops, NULL, CARD1_MINOR, owner);
 }
 

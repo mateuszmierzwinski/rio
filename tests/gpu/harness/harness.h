@@ -136,6 +136,8 @@ struct gh_vk_options {
 	int need_graphics;         // 1: skip devices with no graphics queue
 	const char *const *device_extensions; // enabled on the device; NULL = none
 	uint32_t device_extension_count;
+	const char *const *instance_extensions; // enabled on the instance; NULL = none
+	uint32_t instance_extension_count;
 };
 
 // gh_vk_options_from_env fills options from the environment: RIO_VK_DEVICE is

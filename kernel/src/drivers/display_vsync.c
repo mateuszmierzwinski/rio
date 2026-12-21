@@ -111,6 +111,11 @@ void display_vsync_hold(bool hold) {
     plic_route_everywhere(DC8200_VSYNC_SOURCE, true);
 }
 
+void display_vsync_note_flip(void) {
+    __atomic_add_fetch(&book.flips, 1u, __ATOMIC_RELAXED);
+    __atomic_store_n(&book.flip_waiting, true, __ATOMIC_RELEASE); /* the handler judges it */
+}
+
 void display_vsync_book(struct vsync_book *out) {
     *out = book;
 }
