@@ -26,14 +26,27 @@ static void rim(struct canvas *s) {
     canvas_fill_over(s, (struct canvas_rect){s->width - 1, 1, 1, s->height - 2}, light);
 }
 
-void chrome_draw(struct canvas *surface, canvas_color accent, int32_t radius) {
+#define TITLE_PX 15.0f
+
+/* The title, centred, in the dark ink glass needs to be read on. */
+static void title_text(struct canvas *s, const struct canvas_font *font, const char *title) {
+    int32_t w = canvas_text_width(font, TITLE_PX, title);
+    canvas_text(s, font, (s->width - w) / 2, CHROME_TITLE_HEIGHT / 2 + 5, TITLE_PX, title, 0xe0182030u);
+}
+
+void chrome_draw(struct canvas *surface, canvas_color accent, int32_t radius, const struct canvas_font *font,
+                 const char *title) {
     struct canvas_rect content = chrome_content(surface);
     canvas_fill(surface, (struct canvas_rect){0, 0, surface->width, surface->height}, 0);
     canvas_fill_over(surface, (struct canvas_rect){0, 0, surface->width, CHROME_TITLE_HEIGHT},
                      canvas_rgba(255, 255, 255, 36));
     canvas_round_rect(surface, content, 10, canvas_rgba(255, 255, 255, 64));
-    canvas_round_rect(surface, (struct canvas_rect){surface->width / 2 - 40, CHROME_TITLE_HEIGHT / 2 - 3, 80, 6}, 3,
-                      accent);
+    if (font != NULL && title != NULL) {
+        title_text(surface, font, title);
+    } else {
+        canvas_round_rect(surface, (struct canvas_rect){surface->width / 2 - 40, CHROME_TITLE_HEIGHT / 2 - 3, 80, 6},
+                          3, accent);
+    }
     buttons(surface);
     rim(surface);
     canvas_round_corners(surface, radius);

@@ -18,8 +18,9 @@ struct demo {
     int32_t home_x, home_y; /* the gliding window's centre of motion */
 };
 
-/* 0, or -1 when a window could not be opened. */
-int demo_open(struct demo *d, struct scene *s);
+/* 0, or -1 when a window could not be opened. The font titles the windows
+ * (NULL: untitled). */
+int demo_open(struct demo *d, struct scene *s, const struct canvas_font *font);
 
 /* The scene at time t (seconds): motion, meters, raising. True when the order
  * of the windows changed (the panel's buttons follow). */

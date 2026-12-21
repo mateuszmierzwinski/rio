@@ -6,6 +6,6 @@ root=$(cd "$here/../../.." && pwd)
 out=${1:-$here/out}
 mkdir -p "$out"
 "$root/.cache/toolchains/riscv64-linux-musl/bin/riscv64-linux-musl-gcc" -static -std=gnu11 -O3 -mcpu=sifive-u74 \
-    -Wall -Wextra -Werror -I"$here/src" -I"$root/userland/ui/canvas/src" -o "$out/displayd" \
+    -Wall -Wextra -Werror -I"$here/src" -I"$root/third_party/c/stb" -I"$root/userland/ui/canvas/src" -o "$out/displayd" \
     "$here"/src/*.c "$root"/userland/ui/canvas/src/*.c -lm
 echo "$out/displayd"

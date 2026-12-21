@@ -21,14 +21,17 @@ cc_library(
         "src/glass.c",
         "src/scale.c",
         "src/shapes.c",
+        "src/text.c",
     ],
     hdrs = [
         "src/canvas.h",
         "src/effects.h",
+        "src/text.h",
     ],
     copts = _COPTS,
     linkopts = ["-lm"],
     strip_include_prefix = "src",
+    deps = ["//third_party/c/stb:stb_truetype"],
 )
 
 cc_library(
@@ -50,6 +53,18 @@ cc_library(
     "canvas_test",
     "effects_test",
 ]]
+
+cc_test(
+    name = "text_test",
+    size = "small",
+    srcs = ["test/text_test.c"],
+    copts = _COPTS,
+    data = ["//third_party/fonts/go:fonts"],
+    deps = [
+        ":canvas",
+        ":check",
+    ],
+)
 
 cc_binary(
     name = "canvas_bench",

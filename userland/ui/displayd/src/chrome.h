@@ -6,11 +6,14 @@
 #define DISPLAYD_CHROME_H
 
 #include "canvas.h"
+#include "text.h"
 
 #define CHROME_TITLE_HEIGHT 36
 
-/* The frame into a surface of its window's size. */
-void chrome_draw(struct canvas *surface, canvas_color accent, int32_t radius);
+/* The frame into a surface of its window's size, with its title centred in the
+ * title bar (font NULL: the accent's bar instead, as before there was text). */
+void chrome_draw(struct canvas *surface, canvas_color accent, int32_t radius, const struct canvas_font *font,
+                 const char *title);
 
 /* The content area of a surface: below the title bar, inside a margin. */
 struct canvas_rect chrome_content(const struct canvas *surface);

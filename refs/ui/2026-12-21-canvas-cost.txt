@@ -35,3 +35,9 @@ Reading it:
 - What should move off the CPU later (E4.7): the shadows' and glass's scaled draws onto planes or the GPU.
 
 Host (x86-64): fill 137 us, fill_over 733 us, window draw 250 us, round rect 242 us.
+
+Text (canvas/src/text.c, stb_truetype under MIT, the Go fonts under BSD-3-Clause, installed on the board in
+/usr/share/fonts/go): window titles and the panel's time drawn by displayd, refs/ui/2026-12-21-desktop-with-text.png.
+displayd's frame rate is unchanged by it (titles are drawn once into the surfaces, the time once a minute): 54.1 frames a
+second, composing 11.8 ms. The font state was first kept in a byte array, unaligned for the pointers it holds (a
+misaligned access on the U74 is slow at best); clang-tidy's cast warning found it, and it is allocated now.

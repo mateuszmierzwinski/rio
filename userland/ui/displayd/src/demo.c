@@ -50,15 +50,16 @@ static void meters(struct canvas *s, double t) {
     }
 }
 
-int demo_open(struct demo *d, struct scene *s) {
+int demo_open(struct demo *d, struct scene *s, const struct canvas_font *font) {
     static const canvas_color accents[DEMO_WINDOWS] = {0xff5b7cfau, 0xff3cc8a0u, 0xfff0789cu};
+    static const char *const titles[DEMO_WINDOWS] = {"Launcher", "Meters", "Now Playing"};
     for (uint32_t i = 0; i < DEMO_WINDOWS; i++) {
         d->id[i] = scene_open(s, places[i]);
         if (d->id[i] == 0) {
             return -1;
         }
         d->accent[i] = accents[i];
-        chrome_draw(scene_surface(s, d->id[i]), accents[i], s->radius);
+        chrome_draw(scene_surface(s, d->id[i]), accents[i], s->radius, font, titles[i]);
     }
     tiles(scene_surface(s, d->id[0]), d->accent[0]);
     player(scene_surface(s, d->id[2]), d->accent[2]);

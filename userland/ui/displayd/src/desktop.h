@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "canvas.h"
+#include "text.h"
 
 #define DESKTOP_PANEL_HEIGHT 48
 #define DESKTOP_PANEL_MARGIN 10
@@ -26,6 +27,7 @@ struct panel_state {
     uint32_t buttons;
     uint32_t active;   /* which button is the top window's */
     int32_t hour, minute;
+    const struct canvas_font *font; /* the time beside the dial; NULL: the dial alone */
 };
 
 /* The panel drawn into `panel` (panel_at's size): Mica glass from `blurred`,

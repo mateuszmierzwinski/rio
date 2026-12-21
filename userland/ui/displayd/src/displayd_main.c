@@ -18,7 +18,7 @@
 #include "screen.h"
 
 struct options {
-    const char *fb;
+    const char *fb, *font;
     double seconds;
     int rate;
 };
@@ -36,12 +36,41 @@ static struct {
     struct demo demo;
     struct panel_state panel_state;
     struct stats stats;
+    struct canvas_font font;
+    uint8_t *font_bytes; /* the font's file, kept: the font reads it as it draws */
 } d;
 
+#define DEFAULT_FONT "/usr/share/fonts/go/Go-Medium.ttf"
+#define FONT_BYTES_MAX (4u << 20)
+
+/* The system's font, read whole (stb_truetype reads it as it draws): true when
+ * it is there and a font. Without one the desktop draws no text. */
+/* The file's bytes, read whole into d.font_bytes: its length, or 0. */
+static size_t read_font_file(FILE *f) {
+    long n = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    if (n <= 0 || (unsigned long)n > FONT_BYTES_MAX || fseek(f, 0, SEEK_SET) != 0) {
+        return 0;
+    }
+    d.font_bytes = malloc((size_t)n);
+    if (d.font_bytes == NULL || fread(d.font_bytes, 1, (size_t)n, f) != (size_t)n) {
+        return 0;
+    }
+    return (size_t)n;
+}
+
+static bool load_font(const char *path) {
+    FILE *f = fopen(path, "rb");
+    size_t n = f != NULL ? read_font_file(f) : 0;
+    if (f != NULL) {
+        fclose(f);
+    }
+    return n != 0 && canvas_font_load(&d.font, d.font_bytes, n) == 0;
+}
+
 static void usage(void) {
-    fprintf(stderr, "usage: displayd [-f framebuffer] [-s seconds] [-r frames a second]\n"
+    fprintf(stderr, "usage: displayd [-f framebuffer] [-s seconds] [-r frames a second] [-t font.ttf]\n"
                     "  RIO's display server: the desktop and its demo windows on the framebuffer.\n"
-                    "  defaults: -f /dev/fb0 -s 0 (for ever) -r 60\n");
+                    "  defaults: -f /dev/fb0 -s 0 (for ever) -r 60 -t " DEFAULT_FONT "\n");
 }
 
 /* A number with nothing after it, or -1 (every option here is at least 0). */
@@ -53,10 +82,11 @@ static double number(const char *text) {
 
 static int parse(int argc, char **argv, struct options *o) {
     int c;
-    *o = (struct options){"/dev/fb0", 0.0, 60};
-    while ((c = getopt(argc, argv, "f:s:r:h")) != -1) {
+    *o = (struct options){"/dev/fb0", DEFAULT_FONT, 0.0, 60};
+    while ((c = getopt(argc, argv, "f:s:r:t:h")) != -1) {
         switch (c) {
         case 'f': o->fb = optarg; break;
+        case 't': o->font = optarg; break;
         case 's': o->seconds = number(optarg); break;
         case 'r': o->rate = (int)number(optarg); break;
         default: return -1;
@@ -105,7 +135,13 @@ static int bring_up(const struct options *o) {
     scene_init(&d.scene, d.back, &d.wallpaper);
     d.scene.clock = now;
     d.scene.panel_at = desktop_panel_at(w, h);
-    if (!make_screen_canvas(&d.panel, d.scene.panel_at.w, d.scene.panel_at.h) || demo_open(&d.demo, &d.scene) != 0) {
+    if (load_font(o->font)) {
+        d.panel_state.font = &d.font;
+    } else {
+        fprintf(stderr, "displayd: no font at %s: no text\n", o->font);
+    }
+    if (!make_screen_canvas(&d.panel, d.scene.panel_at.w, d.scene.panel_at.h) ||
+        demo_open(&d.demo, &d.scene, d.panel_state.font) != 0) {
         return -1;
     }
     d.scene.panel = &d.panel;

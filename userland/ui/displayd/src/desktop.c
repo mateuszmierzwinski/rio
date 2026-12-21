@@ -1,6 +1,7 @@
 #include "desktop.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 #include "effects.h"
@@ -118,4 +119,10 @@ void desktop_panel(struct canvas *panel, const struct canvas *blurred, struct ca
         canvas_round_rect(panel, (struct canvas_rect){x + 14, mid - 7, 16, 14}, 4, st->button[i]);
     }
     clock_dial(panel, panel->width - 34, mid, st->hour, st->minute);
+    if (st->font != NULL) {
+        char time[8];
+        snprintf(time, sizeof time, "%02d:%02d", (int)(st->hour % 24), (int)(st->minute % 60));
+        canvas_text(panel, st->font, panel->width - 60 - canvas_text_width(st->font, 18.0f, time), mid + 6, 18.0f, time,
+                    0xf0182030u);
+    }
 }
