@@ -1,0 +1,59 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+
+# canvas — the CPU raster of RIO's desktop (plan E4.2). Host tests here; the
+# board's numbers from canvas_bench built by build_board.sh.
+
+package(default_visibility = ["//visibility:public"])
+
+_COPTS = [
+    "-std=gnu11",
+    "-O2",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+]
+
+cc_library(
+    name = "canvas",
+    srcs = [
+        "src/blur.c",
+        "src/canvas.c",
+        "src/glass.c",
+        "src/scale.c",
+        "src/shapes.c",
+    ],
+    hdrs = [
+        "src/canvas.h",
+        "src/effects.h",
+    ],
+    copts = _COPTS,
+    linkopts = ["-lm"],
+    strip_include_prefix = "src",
+)
+
+cc_library(
+    name = "check",
+    hdrs = ["test/check.h"],
+    strip_include_prefix = "test",
+)
+
+[cc_test(
+    name = name,
+    size = "small",
+    srcs = ["test/%s.c" % name],
+    copts = _COPTS,
+    deps = [
+        ":canvas",
+        ":check",
+    ],
+) for name in [
+    "canvas_test",
+    "effects_test",
+]]
+
+cc_binary(
+    name = "canvas_bench",
+    srcs = ["test/canvas_bench.c"],
+    copts = _COPTS,
+    deps = [":canvas"],
+)

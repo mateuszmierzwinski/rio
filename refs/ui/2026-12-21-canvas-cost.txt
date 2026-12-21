@@ -1,0 +1,37 @@
+canvas on the VisionFive 2 (plan E4.2), 2026-12-21: userland/ui/canvas/test/canvas_bench, built by build_board.sh
+(musl, -O3 -mcpu=sifive-u74), idle QuokkaOS. A 1280 x 720 screen, a 600 x 400 window; the share of a 16.7 ms frame.
+
+First build:
+fill the screen                             3166.6 us  ( 19.0% of a 60 Hz frame)
+fill_over the screen (alpha 50%)           14942.8 us  ( 89.7% of a 60 Hz frame)
+draw a 600x400 window (alpha 78%)           4951.1 us  ( 29.7% of a 60 Hz frame)
+round rect 600x400, r 12                    4146.6 us  ( 24.9% of a 60 Hz frame)
+shadow 600x400, blur 16                   492411.8 us  (2954.4% of a 60 Hz frame)
+glass patch for a 600x400 window            1556.4 us  (  9.3% of a 60 Hz frame)
+scale the patch to 600x400                 24737.3 us  (148.4% of a 60 Hz frame)
+frost 600x400                              19113.1 us  (114.7% of a 60 Hz frame)
+blur the screen, r 8, 3 passes            572937.4 us  (3437.6% of a 60 Hz frame)
+
+After: the blur's divides by a reciprocal; the shadow made at a quarter of its size and scaled up; scaling by
+stepping (no divide a pixel), two channels a multiply, and separable (a source row scaled across once); frosting by
+shifts:
+fill the screen                             3265.0 us  ( 19.6% of a 60 Hz frame)
+fill_over the screen (alpha 50%)           15096.2 us  ( 90.6% of a 60 Hz frame)
+draw a 600x400 window (alpha 78%)           4876.9 us  ( 29.3% of a 60 Hz frame)
+round rect 600x400, r 12                    4139.1 us  ( 24.8% of a 60 Hz frame)
+shadow 600x400, blur 16                    17033.4 us  (102.2% of a 60 Hz frame)
+glass patch for a 600x400 window             879.4 us  (  5.3% of a 60 Hz frame)
+scale the patch to 600x400                  4372.6 us  ( 26.2% of a 60 Hz frame)
+frost 600x400                               7601.9 us  ( 45.6% of a 60 Hz frame)
+blur the screen, r 8, 3 passes            381229.9 us  (2287.3% of a 60 Hz frame)
+
+Reading it:
+- Memory is the floor: filling the screen writes 3.7 MB in 3.2 ms (about 1.1 GB/s from one core). Anything that
+  touches a whole window costs milliseconds, so displayd composes damaged rectangles only.
+- Matt's lens glass is as cheap as predicted where it matters: the patch (cut, blur, frost) is 0.9 ms; scaling it to
+  the window is the cost (4.4 ms), paid only when the patch changes, and kept in the window's backing until then.
+- A window's shadow (17 ms) is made once per size and kept.
+- A full-screen blur is out of reach on the CPU (0.38 s): the wallpaper is blurred once, for Mica glass, never live.
+- What should move off the CPU later (E4.7): the shadows' and glass's scaled draws onto planes or the GPU.
+
+Host (x86-64): fill 137 us, fill_over 733 us, window draw 250 us, round rect 242 us.
