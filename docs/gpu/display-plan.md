@@ -144,3 +144,6 @@ What "freeze" means for programs, beyond the hardware freeze of §9:
    freezer. It shares the freezer that hibernation needs (S1.3 of `docs/power/hibernate-plan.md`).
 4. **The kernel draws a boot logo** on the display as soon as it is up, before init, kept until a program writes the
    display (row E2.14). It is a placeholder "RIO" mark made in code until Matt has artwork (the name is X2.2).
+5. **Under the logo, a progress bar whose block runs back and forth** (Matt, the same day), a tribute to the boot screens
+   of Windows 2000 and its successors, drawn in our own shapes and colours. The kernel moves it on the display's
+   refresh beat, flushing only the bar's lines, and stops it when the logo goes.
