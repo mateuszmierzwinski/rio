@@ -1,0 +1,99 @@
+S1.7 — /sys/power, the hibernate command, power-off and the relay: the full test (2026-12-21, VisionFive 2,
+kernel b1e49cef031c624c, /sbin/hibernate c3d4ad050475ecfd).
+
+The command: userland/quokkaos/cmd/hibernate. Root only; syncs, sets /sys/power/disk when -mode is given
+(shutdown, reboot, test), writes "disk" to /sys/power/state, and on its return (restored, or test mode, or refused)
+prints /proc/hibernate's result and state. Host tests: order (sync, mode, state), no mode keeps the kernel's, root
+only, an unknown mode touches nothing, a refusal is reported with the kernel's reason, a mode the kernel refuses
+stops before the state; a benchmark for the report's parsing.
+
+Each round: `nohup /sbin/hibernate -mode shutdown > /root/hib.out &` over ssh; the board writes the image and powers
+off (its ssh goes, the console says "N pages written; powering off"); the relay cuts the power for 10 s and gives it
+back; the board boots, finds the image and restores; then: uptime and a counter program both carried on, the
+command's own report from before the power cut ("result: 0, state: restored"), a write of the time to
+/root/hibround with sync, read back, the SoC temperature, and the display (up, monitor present).
+
+Matt's data: sha256 of every regular file under /bin /etc /lib /root /sbin /usr /var on ROOT and /boot on BOOT
+(184 files), leaving out /hibernate and what each boot or this test writes (/root/hibround, /boot/xfsrepair.log,
+/boot/cmdline.txt, /var/log, /boot/minikern.bin*, /sbin/hibernate). Taken twice before (identical), once after,
+compared on the workstation (the board has no cmp or diff). The Linux partition (nvme0n1p3) is never mounted by
+minikern, so it was not hashed: nothing in this kernel can write it.
+
+First run (kept as it happened): the install, a power-cycled gate 39/39, the hashes, `hibernate -mode bogus`
+refused; round 1 restored, but the relay was off for only 3 s, which does not always restart this board (the gate
+uses 10 s, for this reason), and the script's relay helper overwrote its loop variable. It was stopped after round 2's
+image was written, fixed, and run again from that image:
+03:57:27 install /sbin/hibernate
+-rwxr-xr-x 1 root root 1573024 Dec 21 08:57 /sbin/hibernate
+03:57:31 power-cycled gate
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted true)
+03:58:18 sums, twice
+184
+184
+sh: line 1: cmp: command not found
+hibernate: unknown mode: want shutdown, reboot or test
+bogus mode exit 1
+1
+04:07:15 round OK 4 RAIL HIGH: before [234 25 ] off [[00:04:01.601] I hibernate: 84428 pages written; powering off] relay [OK 4 RAIL LOW] after [240 28 result: 0, state: restored 1797843704 temp_celsius: 40.607 state: up monitor: present ]
+
+Second run (20 rounds):
+04:08:03 bringing the board back from the first run's second image
+OK 4 RAIL LOW
+247
+31
+result: 0, state: restored
+04:09:33 round 1: before [248 32 ] off [[00:04:15.356] I hibernate: 84646 pages written; powering off] relay [OK 4 RAIL LOW] after [253 35 result: 0, state: restored 1797843717 temp_celsius: 40.839 state: up monitor: present ]
+04:10:33 round 2: before [255 36 ] off [[00:04:22.991] I hibernate: 83683 pages written; powering off] relay [OK 4 RAIL LOW] after [261 39 result: 0, state: restored 1797843725 temp_celsius: 40.897 state: up monitor: present ]
+04:11:34 round 3: before [263 41 ] off [[00:04:30.803] I hibernate: 84854 pages written; powering off] relay [OK 4 RAIL LOW] after [270 44 result: 0, state: restored 1797843733 temp_celsius: 40.955 state: up monitor: present ]
+04:12:33 round 4: before [272 46 ] off [[00:04:39.312] I hibernate: 84373 pages written; powering off] relay [OK 4 RAIL LOW] after [277 49 result: 0, state: restored 1797843741 temp_celsius: 40.723 state: up monitor: present ]
+04:13:33 round 5: before [279 50 ] off [[00:04:47.032] I hibernate: 84479 pages written; powering off] relay [OK 4 RAIL LOW] after [285 53 result: 0, state: restored 1797843749 temp_celsius: 40.607 state: up monitor: present ]
+04:14:32 round 6: before [287 55 ] off [[00:04:54.578] I hibernate: 84529 pages written; powering off] relay [OK 4 RAIL LOW] after [292 57 result: 0, state: restored 1797843756 temp_celsius: 40.549 state: up monitor: present ]
+04:15:32 round 7: before [294 59 ] off [[00:05:02.265] I hibernate: 83244 pages written; powering off] relay [OK 4 RAIL LOW] after [300 62 result: 0, state: restored 1797843764 temp_celsius: 40.433 state: up monitor: present ]
+04:16:32 round 8: before [302 63 ] off [[00:05:09.826] I hibernate: 84334 pages written; powering off] relay [OK 4 RAIL LOW] after [309 67 result: 0, state: restored 1797843773 temp_celsius: 40.375 state: up monitor: present ]
+04:17:31 round 9: before [311 69 ] off [[00:05:18.412] I hibernate: 84369 pages written; powering off] relay [OK 4 RAIL LOW] after [316 71 result: 0, state: restored 1797843780 temp_celsius: 40.201 state: up monitor: present ]
+04:18:30 round 10: before [318 73 ] off [[00:05:25.577] I hibernate: 84370 pages written; powering off] relay [OK 4 RAIL LOW] after [324 76 result: 0, state: restored 1797843787 temp_celsius: 40.027 state: up monitor: present ]
+04:19:30 round 11: before [326 77 ] off [[00:05:33.061] I hibernate: 85381 pages written; powering off] relay [OK 4 RAIL LOW] after [331 79 result: 0, state: restored 1797843795 temp_celsius: 39.969 state: up monitor: present ]
+04:20:29 round 12: before [333 81 ] off [[00:05:40.541] I hibernate: 84429 pages written; powering off] relay [OK 4 RAIL LOW] after [338 83 result: 0, state: restored 1797843802 temp_celsius: 39.911 state: up monitor: present ]
+04:21:29 round 13: before [340 85 ] off [[00:05:47.721] I hibernate: 84994 pages written; powering off] relay [OK 4 RAIL LOW] after [346 88 result: 0, state: restored 1797843809 temp_celsius: 39.737 state: up monitor: present ]
+04:22:28 round 14: before [348 89 ] off [[00:05:55.079] I hibernate: 84992 pages written; powering off] relay [OK 4 RAIL LOW] after [353 91 result: 0, state: restored 1797843817 temp_celsius: 39.737 state: up monitor: present ]
+04:23:27 round 15: before [355 93 ] off [[00:06:02.610] I hibernate: 84481 pages written; powering off] relay [OK 4 RAIL LOW] after [360 95 result: 0, state: restored 1797843824 temp_celsius: 39.679 state: up monitor: present ]
+04:24:27 round 16: before [362 97 ] off [[00:06:10.335] I hibernate: 83843 pages written; powering off] relay [OK 4 RAIL LOW] after [368 100 result: 0, state: restored 1797843832 temp_celsius: 39.679 state: up monitor: present ]
+04:25:26 round 17: before [370 101 ] off [[00:06:18.237] I hibernate: 84402 pages written; powering off] relay [OK 4 RAIL LOW] after [376 104 result: 0, state: restored 1797843840 temp_celsius: 39.505 state: up monitor: present ]
+04:26:25 round 18: before [378 106 ] off [[00:06:25.389] I hibernate: 84448 pages written; powering off] relay [OK 4 RAIL LOW] after [384 109 result: 0, state: restored 1797843847 temp_celsius: 39.447 state: up monitor: present ]
+04:27:24 round 19: before [386 110 ] off [[00:06:33.097] I hibernate: 83871 pages written; powering off] relay [OK 4 RAIL LOW] after [391 113 result: 0, state: restored 1797843855 temp_celsius: 39.389 state: up monitor: present ]
+04:28:24 round 20: before [393 114 ] off [[00:06:40.916] I hibernate: 84974 pages written; powering off] relay [OK 4 RAIL LOW] after [399 117 result: 0, state: restored 1797843863 temp_celsius: 39.331 state: up monitor: present ]
+04:28:24 sums after
+186
+sh: line 1: cmp: command not found
+sh: line 1: diff: command not found
+-rw------- 1 root root 1267728384 Dec 21 04:11 /hibernate
+04:30:10 gate after
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted false)
+04:30:29 S17-DONE
+
+The hashes, compared on the workstation:
+baseline taken twice: identical (184 files)
+before vs after (diff):
+131a132
+> 9d4ef995c017d6ac696ddf7b280a7d1b96a6f424bb803011248511a5044c7206  /root/hib.out
+134a136
+> 438bf87bcde18486541520e03bc6cf7956b1be2c359a43caf67d75e2a32252e2  /root/sums-before.txt
+All 184 files are the same; the only additions are the two the test wrote itself.
+(The "cmp/diff: command not found" lines in the run are the board lacking them.)
+
+QuokkaOS gates: tests pass; security posture entry of 2026-12-21 triaged (one gosec G304 in the new code, annotated:
+a fixed kernel path); Binnacle rio.userland.quokkaos gate OK, 0 open.
+
+The hashing script (run on the board with QuokkaOS's sh):
+# treesum.sh <out>: sha256 of every regular file under the data directories of ROOT and BOOT,
+# leaving out /hibernate (the image), /tmp, /proc, /sys, /dev, /run, /volumes, and what each boot or this test writes.
+out=$1
+for top in /bin /etc /lib /root /sbin /usr /var /boot; do ls -R "$top"; done | while read -r l; do
+  case "$l" in
+    *:) d=${l%:} ;;
+    "") ;;
+    *) p="$d/$l"; [ -f "$p" ] && echo "$p" ;;
+  esac
+done | grep -v -E '^/root/hibround$|^/boot/xfsrepair.log$|^/boot/cmdline.txt$|^/var/log/|^/boot/minikern.bin|^/sbin/hibernate' > /tmp/treesum.files
+while read -r p; do sha256sum "$p"; done < /tmp/treesum.files > "$out"
+wc -l < "$out"

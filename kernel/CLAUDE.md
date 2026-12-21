@@ -208,7 +208,9 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **Hibernation** (plan S1): `/hibernate` on ROOT (made with `dd`, 0600). `minikern.hibtest=<s>` hibernates at that uptime and carries
   on, `+ minikern.hibreboot` reboots to be restored, `minikern.noresume` forgets an image; `/proc/hibernate` reports. The boot checks an
   image right after the root is mounted (`hibresume_try`) and clears its header before it hands over, so a failed restore is an
-  ordinary next boot. `echo disk > /sys/power/state` hibernates a running system (`/sys/power/disk`: `test`, `shutdown`, `reboot`).
+  ordinary next boot. `echo disk > /sys/power/state` hibernates a running system (`/sys/power/disk`: `test`, `shutdown`, `reboot`),
+  and so does QuokkaOS's `hibernate [-mode …]` (`/sbin/hibernate`). After `shutdown` the board is off; the relay must keep
+  the power off 10 s for it to start again (3 s does not always do it), and the boot restores.
   A restored kernel restarts NVMe, the GMAC, the thermal sensor and the display, and sets up the PMIC's I2C bus by one read,
   which the firmware's reboot relies on (S1.6). The GPU is switched off before the snapshot, or with clients put to sleep
   once their jobs end (S1.9), and woken by the next job after the restore. **Only NVMe hibernates, and never while xHCI

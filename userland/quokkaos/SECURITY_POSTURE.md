@@ -6,6 +6,38 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-21 — 1.1.1797843698
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 10 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 93 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-20T02:03:10-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+What this run measured: the new `cmd/hibernate` (plan S1.7), a root-only command that syncs and hibernates through
+`/sys/power`.
+
+- **Fixed:** gosec G304 (medium) in `cmd/hibernate/hibernate.go:71`, `os.OpenFile(path)` in `WriteFile`. The path is
+  always one of the command's three fixed kernel paths (`/sys/power/state`, `/sys/power/disk`, `/proc/hibernate`), never
+  input. It is annotated, as `ReadFile` beside it already was. This is the one medium more than the entry before (9 to 10);
+  after the annotation the new code adds none.
+- **Accepted, unchanged from before:** the other 9 gosec mediums and 1 low, and gitleaks' one finding in the working tree
+  (`generic-api-key` in `fssd/internal/proto/s3/harness_test.go:34`, a test fixture's fake key). This change did not
+  touch them; they are counted as before.
+- Binnacle: the line above is the analysis of 2026-12-20, read before this change was scanned. Scanned afterwards
+  (`gen_coverage.sh`, then `gen_binnacle.sh userland/quokkaos`): quality gate OK, 0 open issues.
+- golint, go vet, govulncheck (0 called), semgrep, golangci-lint: 0. Race detector: 93 targets, no race.
+
 ## 2026-12-20 — 1.1.1797750097
 
 | Check | Result |
