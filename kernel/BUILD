@@ -1108,6 +1108,34 @@ cc_test(
     ],
 )
 
+# The hibernation image's format and every check a boot makes before it
+# believes one (S1.2). Pure, host-tested and fuzzed: an image is untrusted.
+cc_library(
+    name = "hibimage",
+    srcs = ["src/core/hibimage.c"],
+    hdrs = ["src/core/hibimage.h"],
+    strip_include_prefix = "src",
+    deps = [":crypto"],
+)
+
+cc_test(
+    name = "hibimage_test",
+    size = "small",
+    srcs = ["test/hibimage_test.c"],
+    deps = [
+        ":hibimage",
+        ":ktest",
+    ],
+)
+
+# Reads a hibernation image and says what is in it, checking every table and
+# chunk: for the tests and for anyone looking (S1.2).
+cc_binary(
+    name = "hibimg",
+    srcs = ["test/hibimg.c"],
+    deps = [":hibimage"],
+)
+
 # What the display's vsyncs say about frames and flips (E2.6): lost
 # vsyncs, flips taken or late. Pure and host-tested.
 cc_library(
@@ -1779,6 +1807,8 @@ test_suite(
         ":fuzz_edid_replay",
         ":fuzz_elf_replay",
         ":fuzz_fdt_replay",
+        ":fuzz_hibimage_replay",
+        ":hibimage_test",
         ":fuzz_xfs_replay",
         ":netlink_change_test",
         ":partition_test",
@@ -3639,6 +3669,7 @@ FUZZ_HARNESSES = {
     "fuzz_edid": ("FuzzEdid", [":display_mode"]),
     "fuzz_elf": ("FuzzElf", [":exec"]),
     "fuzz_fdt": ("FuzzFdt", [":core_boot"]),
+    "fuzz_hibimage": ("FuzzHibimage", [":hibimage"]),
     "fuzz_xfs": ("FuzzXfs", [
         ":crypto",
         ":storage",

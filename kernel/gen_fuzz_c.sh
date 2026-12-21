@@ -20,7 +20,7 @@ set -euo pipefail
 
 harness="${1:-}"
 seconds="${2:-120}"
-declare -A corpus_of=([fuzz_bootopts]=FuzzBootopts [fuzz_edid]=FuzzEdid [fuzz_elf]=FuzzElf [fuzz_fdt]=FuzzFdt [fuzz_xfs]=FuzzXfs)
+declare -A corpus_of=([fuzz_bootopts]=FuzzBootopts [fuzz_edid]=FuzzEdid [fuzz_elf]=FuzzElf [fuzz_fdt]=FuzzFdt [fuzz_hibimage]=FuzzHibimage [fuzz_xfs]=FuzzXfs)
 if [[ -z "$harness" || -z "${corpus_of[$harness]:-}" ]]; then
     echo "usage: $0 {${!corpus_of[*]}} [seconds]" >&2
     exit 1

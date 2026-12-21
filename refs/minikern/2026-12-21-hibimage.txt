@@ -1,0 +1,36 @@
+S1.2: the hibernation image's format and its checks (2026-12-21)
+
+Done when: every check of hibernate-plan.md §2.3 refuses its hostile image;
+the fuzzer runs 10 minutes clean.
+
+kernel/src/core/hibimage.[ch], pure: a 4 KiB header written last (magic
+"RIO-HIB1", version, the kernel's build id, the root volume's UUID and log
+position, RAM, the layout, the trampoline page, the clock at the snapshot,
+CRC-32C of both tables, its own CRC-32C last), a frame table, a CRC table,
+then the pages. Every field is read byte by byte, every size with overflow
+checked, and only the layout hib_layout computes is accepted.
+
+Host test //kernel:hibimage_test, one verdict each:
+  no image (zero magic)        HIB_NONE         garbage           HIB_BAD_MAGIC
+  one byte changed             HIB_BAD_CRC      version 2         HIB_BAD_VERSION
+  another kernel build         HIB_OTHER_BUILD  other RAM         HIB_OTHER_MEMORY
+  another root volume          HIB_OTHER_VOLUME volume written    HIB_STALE
+  pages over the CRC table, wrong chunk count, chunk size 0, sizes that
+  overflow, no pages           HIB_BAD_LAYOUT   file too short    HIB_TRUNCATED
+  trampoline over firmware, past RAM, not a page            HIB_BAD_RESTORE
+  frame table short or changed                               HIB_BAD_TABLE
+  a duplicate frame, frame 0 (firmware), a frame equal to the trampoline's
+  page, each with a right CRC                                HIB_BAD_FRAMES
+  a page changed                                             HIB_BAD_CHUNK
+
+Fuzzer: gen_fuzz_c.sh fuzz_hibimage 600 -> "Done 4926366 runs in 601
+second(s)", "0 finding(s)". Its replay (with a whole two-page image and an
+empty header as seeds) is part of //kernel:cve, 17 of 17 passing.
+
+//kernel:hibimg reads an image and checks every part: on a whole two-page
+image "all 1 chunks whole" (exit 0); with one byte of a page changed
+"chunk 0: pages: a chunk of pages that fails its CRC" (exit 1). The plan named
+it tools/hibimg; it is a C host tool in the kernel's tree instead, because it
+uses the kernel's own checking code rather than a second copy of it.
+
+Binnacle gate OK (no new issue).

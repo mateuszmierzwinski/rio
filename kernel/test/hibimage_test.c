@@ -1,0 +1,207 @@
+/* The hibernation image's checks (S1.2): a good image passes, and each
+ * hostile one is refused with its own verdict. */
+#include "core/hibimage.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "ktest.h"
+
+#define AT_TEST_PAGES 88u /* the header's page count, a byte to change */
+#define RAM_BASE 0x40000000ull
+#define RAM_BYTES (8ull << 30)
+#define FIRMWARE_END 0x40200000ull
+
+static const struct hib_expect board = {
+    .build_id = {1, 2, 3},
+    .volume_uuid = {9, 8, 7},
+    .volume_log = 0x1234,
+    .ram_base = RAM_BASE,
+    .ram_bytes = RAM_BYTES,
+    .firmware_end = FIRMWARE_END,
+    .file_bytes = 4ull << 30,
+};
+
+/* A header for `pages` pages in chunks of 4, as a hibernating kernel on the
+ * board would write it. */
+static struct hib_header good(uint64_t pages) {
+    struct hib_header h = {.version = HIB_VERSION};
+    uint64_t file = 0;
+    memcpy(h.build_id, board.build_id, HIB_BUILD_ID_BYTES);
+    memcpy(h.volume_uuid, board.volume_uuid, HIB_UUID_BYTES);
+    h.volume_log = board.volume_log;
+    h.ram_base = RAM_BASE;
+    h.ram_bytes = RAM_BYTES;
+    h.pages = pages;
+    h.restore_frame = FIRMWARE_END + 0x1000u;
+    (void)hib_layout(pages, 4u, &h, &file);
+    return h;
+}
+
+static enum hib_verdict check(const struct hib_header *h, const struct hib_expect *want) {
+    uint8_t page[HIB_HEADER_BYTES];
+    struct hib_header out;
+    hib_header_encode(h, page);
+    return hib_header_check(page, want, &out);
+}
+
+static void test_a_good_header_passes_and_reads_back(void) {
+    struct hib_header h = good(10), out;
+    uint8_t page[HIB_HEADER_BYTES];
+    hib_header_encode(&h, page);
+    KTEST_CHECK(hib_header_check(page, &board, &out) == HIB_OK);
+    KTEST_CHECK(out.pages == 10u && out.chunks == 3u && out.restore_frame == h.restore_frame);
+    KTEST_CHECK(out.frames_offset == HIB_HEADER_BYTES && out.pages_offset % HIB_PAGE_BYTES == 0u);
+}
+
+static void test_no_image_and_garbage_are_told_apart(void) {
+    uint8_t page[HIB_HEADER_BYTES] = {0};
+    struct hib_header out;
+    KTEST_CHECK(hib_header_check(page, &board, &out) == HIB_NONE);
+    memset(page, 0x5a, sizeof page);
+    KTEST_CHECK(hib_header_check(page, &board, &out) == HIB_BAD_MAGIC);
+}
+
+static void test_a_changed_byte_fails_the_crc(void) {
+    struct hib_header h = good(10), out;
+    uint8_t page[HIB_HEADER_BYTES];
+    hib_header_encode(&h, page);
+    page[AT_TEST_PAGES]++;
+    KTEST_CHECK(hib_header_check(page, &board, &out) == HIB_BAD_CRC);
+}
+
+static void test_another_kernel_memory_volume_or_log_is_refused(void) {
+    struct hib_expect want = board;
+    struct hib_header h = good(10);
+    want.build_id[0]++;
+    KTEST_CHECK(check(&h, &want) == HIB_OTHER_BUILD);
+    want = board;
+    want.ram_bytes = 4ull << 30;
+    KTEST_CHECK(check(&h, &want) == HIB_OTHER_MEMORY);
+    want = board;
+    want.volume_uuid[0]++;
+    KTEST_CHECK(check(&h, &want) == HIB_OTHER_VOLUME);
+    want = board;
+    want.volume_log++;
+    KTEST_CHECK(check(&h, &want) == HIB_STALE);
+    h.version = 2u;
+    KTEST_CHECK(check(&h, &board) == HIB_BAD_VERSION);
+}
+
+static void test_a_layout_not_the_canonical_one_is_refused(void) {
+    struct hib_header h = good(10);
+    h.pages_offset -= HIB_PAGE_BYTES; /* the pages over the CRC table */
+    KTEST_CHECK(check(&h, &board) == HIB_BAD_LAYOUT);
+    h = good(10);
+    h.chunks = 2u;
+    KTEST_CHECK(check(&h, &board) == HIB_BAD_LAYOUT);
+    h = good(10);
+    h.chunk_pages = 0u;
+    KTEST_CHECK(check(&h, &board) == HIB_BAD_LAYOUT);
+    h = good(10);
+    h.pages = UINT64_MAX / 2u; /* sizes that overflow */
+    KTEST_CHECK(check(&h, &board) == HIB_BAD_LAYOUT);
+    h = good(10);
+    h.pages = 0u;
+    KTEST_CHECK(check(&h, &board) == HIB_BAD_LAYOUT);
+}
+
+static void test_a_file_too_short_is_truncated(void) {
+    struct hib_expect want = board;
+    struct hib_header h = good(10);
+    want.file_bytes = h.pages_offset + 9u * HIB_PAGE_BYTES;
+    KTEST_CHECK(check(&h, &want) == HIB_TRUNCATED);
+    want.file_bytes += HIB_PAGE_BYTES;
+    KTEST_CHECK(check(&h, &want) == HIB_OK);
+}
+
+static void test_the_trampoline_page_must_be_usable(void) {
+    struct hib_header h = good(10);
+    h.restore_frame = RAM_BASE; /* the firmware's */
+    KTEST_CHECK(check(&h, &board) == HIB_BAD_RESTORE);
+    h.restore_frame = RAM_BASE + RAM_BYTES; /* past the end */
+    KTEST_CHECK(check(&h, &board) == HIB_BAD_RESTORE);
+    h.restore_frame = FIRMWARE_END + 0x800u; /* not a page */
+    KTEST_CHECK(check(&h, &board) == HIB_BAD_RESTORE);
+}
+
+/* A frame table of `n` ascending frames above the firmware, its CRC set. */
+static uint8_t *frames(struct hib_header *h, uint64_t n) {
+    uint8_t *t = calloc(n, 8);
+    for (uint64_t i = 0; i < n; i++) {
+        uint64_t f = FIRMWARE_END + 0x10000u + i * HIB_PAGE_BYTES;
+        for (int b = 0; b < 8; b++) {
+            t[i * 8u + (uint64_t)b] = (uint8_t)(f >> (8 * b));
+        }
+    }
+    h->frames_crc = hib_chunk_crc(t, n * 8u);
+    return t;
+}
+
+static void test_the_frame_table(void) {
+    struct hib_header h = good(4);
+    uint8_t *t = frames(&h, 4);
+    KTEST_CHECK(hib_frames_check(t, 32u, &h, &board) == HIB_OK);
+    KTEST_CHECK(hib_frame(t, 1) == FIRMWARE_END + 0x11000u);
+    KTEST_CHECK(hib_frames_check(t, 24u, &h, &board) == HIB_BAD_TABLE); /* short */
+    t[8] ^= 0x10; /* out of order now, CRC no longer matches */
+    KTEST_CHECK(hib_frames_check(t, 32u, &h, &board) == HIB_BAD_TABLE);
+    free(t);
+}
+
+static void test_bad_frames_with_a_right_crc_are_refused(void) {
+    struct hib_header h = good(4);
+    uint8_t *t = frames(&h, 4);
+    memcpy(t + 8, t, 8); /* a duplicate: not ascending */
+    h.frames_crc = hib_chunk_crc(t, 32u);
+    KTEST_CHECK(hib_frames_check(t, 32u, &h, &board) == HIB_BAD_FRAMES);
+    free(t);
+    t = frames(&h, 4);
+    memset(t, 0, 8); /* frame 0: the firmware's */
+    h.frames_crc = hib_chunk_crc(t, 32u);
+    KTEST_CHECK(hib_frames_check(t, 32u, &h, &board) == HIB_BAD_FRAMES);
+    free(t);
+    h = good(4);
+    t = frames(&h, 4);
+    h.restore_frame = hib_frame(t, 2); /* over a page being restored */
+    KTEST_CHECK(hib_frames_check(t, 32u, &h, &board) == HIB_BAD_FRAMES);
+    free(t);
+}
+
+static void test_chunks_and_the_crc_table(void) {
+    struct hib_header h = good(10);
+    uint8_t pages[4 * HIB_PAGE_BYTES], crcs[12];
+    memset(pages, 0x3c, sizeof pages);
+    for (uint32_t i = 0; i < 3u; i++) {
+        uint32_t c = hib_chunk_crc(pages, sizeof pages);
+        memcpy(crcs + i * 4u, &c, 4); /* little-endian host */
+    }
+    h.crcs_crc = hib_chunk_crc(crcs, 12u);
+    KTEST_CHECK(hib_crcs_check(crcs, 12u, &h) == HIB_OK);
+    KTEST_CHECK(hib_crcs_check(crcs, 8u, &h) == HIB_BAD_TABLE);
+    KTEST_CHECK(hib_chunk_check(crcs, 1u, pages, sizeof pages) == HIB_OK);
+    pages[100] ^= 1u;
+    KTEST_CHECK(hib_chunk_check(crcs, 1u, pages, sizeof pages) == HIB_BAD_CHUNK);
+}
+
+static void test_every_verdict_has_a_name(void) {
+    for (int v = HIB_OK; v <= HIB_BAD_CHUNK; v++) {
+        KTEST_CHECK(strcmp(hib_verdict_name((enum hib_verdict)v), "an unknown verdict") != 0);
+    }
+    KTEST_CHECK(strcmp(hib_verdict_name((enum hib_verdict)99), "an unknown verdict") == 0);
+}
+
+int main(void) {
+    KTEST_RUN(test_a_good_header_passes_and_reads_back);
+    KTEST_RUN(test_no_image_and_garbage_are_told_apart);
+    KTEST_RUN(test_a_changed_byte_fails_the_crc);
+    KTEST_RUN(test_another_kernel_memory_volume_or_log_is_refused);
+    KTEST_RUN(test_a_layout_not_the_canonical_one_is_refused);
+    KTEST_RUN(test_a_file_too_short_is_truncated);
+    KTEST_RUN(test_the_trampoline_page_must_be_usable);
+    KTEST_RUN(test_the_frame_table);
+    KTEST_RUN(test_bad_frames_with_a_right_crc_are_refused);
+    KTEST_RUN(test_chunks_and_the_crc_table);
+    KTEST_RUN(test_every_verdict_has_a_name);
+    return ktest_failures();
+}
