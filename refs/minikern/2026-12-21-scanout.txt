@@ -1,6 +1,10 @@
 E2.2 — Mesa's VK_KHR_display on the display card, the GPU's pictures shown with no copy (2026-12-21).
 Kernel b989ed3981c7f3e6 (s23v) on the VisionFive 2, Mesa 26.3.2 (PowerVR), the board's display at 1280x720 (its
-cmdline.txt, Matt's choice), monitor Acer HA220Q. Not met: 60 pictures a second. Measured 55.1. Why, below.
+cmdline.txt, Matt's choice), monitor Acer HA220Q.
+
+RESULT (kernel 70bfd77490e61192, s24d): 36,003 pictures in 600 s, 60.00 a second, the slowest second 60; every flip
+taken at its vsync and seen in time but one. What got it from 55.1 to 60 is at the end ("The long hold"). The first
+half of this file is the record of the 55.1 kernel (s23v), kept as it was measured.
 
 What was built:
   - tests/gpu/display/turning (and shaders/turning.vert): T5's triangle turning on the display through Mesa's
@@ -95,3 +99,59 @@ The final kernel's checks (s23v, the one above): memory_test all ok; 30 min of t
 (pthread, futex, C++, libc-test's thread tests and raise-race, memory_test): 1,440 runs, 0 failed; gate 39/39 before
 (power-cycled) and after; no panic, KLOCK STUCK or fault on the console. Host: 102 tests, CVE 22, static analysis 0
 findings; Binnacle kernel OK (the 16 old BUILD findings), tests/gpu OK (0).
+
+The long hold (Matt, panel, 10:35: "We need to introduce shorter holds of kernel lock."):
+  - /proc/klocksites keyed by system call (and resettable): at idle, 60 s, openat held the lock 5.9 s (10% of all
+    time), 3,214 opens at 1.8 ms on average, worst 18 ms (61 ms while drawing).
+  - /proc/slowopens named the file: /proc/ps/by-pid/N/memory_bytes, 330 opens in 60 s, 26 ms each — statsd reads it for
+    every process every few seconds. uspace_resident_bytes looked up every page of every region from the root, and a
+    Go program's regions are mostly reserved and untouched. It walks the page table's leaves now
+    (pgtable_for_each_leaf), and counts the loader's text and data too, which the regions do not list.
+  - After it: the lock held 3.0 s a minute at idle (9.1 before); openat 314 us worst at idle. Left, recorded as
+    backlog: an mmap held it 34 ms once while drawing, and a system call's remainder after a device wait 33 ms (six a
+    minute). Neither cost a frame in the run below.
+
+The run on that kernel (normal cmdline; power-cycled gate 39/39; then 30 min of the stress, 1,836 runs, 0 failed;
+memory_test all ok; gate 39/39 after; no panic or fault on the console. Host: 102 tests, CVE 22, analysis 0, Binnacle
+kernel OK with its 16 old findings):
+10:01:21 turning 600 s
+vsyncs: 1968
+vsyncs_lost: 0
+flips: 0
+flips_taken: 0
+flips_late: 0
+WARNING: powervr is not a conformant Vulkan implementation, testing use only.
+turning: display "" 1920x1080
+turning: mode 1920x1080 at 60000 mHz
+turning: surface format 44 colour space 0
+turning: surface format 50 colour space 0
+turning: the display does not take this mode
+turning: mode 1280x720 at 60000 mHz
+turning: surface format 44 colour space 0
+turning: surface format 50 colour space 0
+turning: swapchain of 3 images, format 44
+turning: done: 36003 pictures in 600.0 s, 60.00 a second, the slowest second 60
+turning: a picture's ms: fence 0.05, acquire 13.70, record and submit 1.15, present 1.73
+turning: a picture's CPU ms: user 0.14, system 2.38
+commits: 36004
+flips: 36004
+events: 36002
+master: no
+showing: the console 1280x720 pitch 5120
+flips_by_vsyncs: 0 36003 1 0
+flip_seen_us: avg 297 max 5316
+event_read_us: avg 807 max 4085
+flip_to_commit_us: avg 973 max 7063
+commit_ms_after_vsync: 34668 1317 17 1 0 1 0 0 0
+in_fences: 0, avg wait 0 us
+watcher_late_us: avg 145 max 21827, over 5 ms 1
+showing: the console
+vsyncs: 38073
+vsyncs_lost: 0
+flips: 36004
+flips_taken: 36004
+flips_late: 0
+turning: done: 4374 pictures in 10.0 s, 437.31 a second, the slowest second 434
+turning: a picture's ms: fence 0.06, acquire 0.02, record and submit 2.16, present 0.02
+turning: a picture's CPU ms: user 0.08, system 1.10
+10:11:34 stress 30 min

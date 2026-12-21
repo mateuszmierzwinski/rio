@@ -243,11 +243,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   card1's dumb buffers, and each present is an atomic flip of one of them (no copy). A mode the card does not run is
   refused at swapchain creation, as Vulkan's CTS expects (the card runs one mode). `/proc/kms` times the flip chain
   (vsyncs a flip waited, the watcher's lateness, event read and commit gaps, where in the frame commits come);
-  `/proc/display`'s `flips_taken`/`flips_late` are the controller's own answer. Every flip is taken at the next vsync;
-  ~9% are *seen* a vsync late, because the watcher's timed wake waits for the kernel lock (pitfalls, "A timed sleep").
+  `/proc/display`'s `flips_taken`/`flips_late` are the controller's own answer. Every flip is taken at the next vsync,
+  and 60 pictures a second need the watcher to see it within the frame — which it does once nothing holds the kernel
+  lock for milliseconds (pitfalls, "A timed sleep").
   Instruments for this kind of question: `/proc/drmcalls` (each DRM request's count, average, worst), `/proc/syscalls`
   (each call's count, total, worst, sleeps included), `/proc/sleeps` (a timed sleep's lateness: the tick's part and the
-  run queue's), `/proc/klocksites` with `minikern.klocksites` (lock holds by site and first tag, `nm` names the caller).
+  run queue's), `/proc/klocksites` with `minikern.klocksites` (lock holds by site and system call, longest included;
+  `nm` names the caller; `echo 0 >` starts it again), `/proc/slowopens` (paths that took over 0.5 ms to open).
 - **Pausing on unplug** (E2.13, `kernel/displaypause.h`): when the monitor goes, processes labelled `display` or `desktop` are
   paused with `sched_freeze_process`, the freezer with a reason of its own: hibernation's thaw leaves them paused. On plug
   they are resumed and sent SIGWINCH. Root can write `unplug` or `plug` to `/proc/display` to run the same path without the
@@ -307,11 +309,15 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   loaded the table holds nothing of it (a load is `csrw satp` + `sfence.vma`, recorded under the lock), so the fence
   goes to `sched_harts_with_space`. 1,872 stress runs (raise-race, memory_test, libc-test's thread tests) clean.
 - **A timed sleep wakes as late as the longest hold of the kernel lock** (2026-12-21, E2.2) — the tick that ends a
-  sleep runs its scan under the lock, and at idle the lock is held 5 to 30 ms at a time now and then (a system call's
-  remainder after a device wait, 11 ms; others up to 31 ms; `/proc/klocksites`). The display card's flip watcher saw
-  ~9% of flips a vsync late for it, though the controller took every one on time, and the program lost those frames
-  (54 a second at 60 Hz). A lockless interrupt's work that needs the lock waits the same way (tried, measured, removed).
-  What fixes it is shorter holds, not a cleverer waker.
+  sleep runs its scan under the lock. The display card's flip watcher saw ~8% of flips a vsync late, though the
+  controller took every one on time, and the program lost those frames (55 a second at 60 Hz). A lockless interrupt's
+  work that needs the lock waits the same way (tried, measured, removed). What fixed it was shorter holds, not a
+  cleverer waker: 60.0 once the next item was found.
+- **A `/proc` file costs what its generator does, under the lock, each time a daemon reads it** (2026-12-21, E2.2) —
+  `/proc/ps/by-pid/N/memory_bytes` looked up every page of every region from the root; a Go program's regions are mostly
+  reserved and untouched, so one read held the lock 26 ms, and statsd reads it for every process every few seconds:
+  10% of all time at idle, and the source of nearly every long hold. It walks the table's leaves now. `/proc/klocksites`
+  and `/proc/slowopens` named it in two runs.
 
 **Silent no-ops**
 - **A textual edit or regex that matches nothing — or too much — is silent** — `ticks++` vs `timer.ticks++`

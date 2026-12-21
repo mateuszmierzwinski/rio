@@ -344,7 +344,7 @@ uint32_t uspace_pid_at(uint32_t index);
  * `processes`). */
 uint32_t uspace_processes_created(void);
 
-/* The bytes of p's regions that are backed by a frame now (resident), and
+/* The bytes p's page tables map now (resident: the regions' pages and the loader's), and
  * how many descriptors it has open: for `/proc/ps`. */
 uint64_t uspace_resident_bytes(const struct uproc *p);
 

@@ -96,6 +96,7 @@
 #include "kernel/swap.h"
 #include "kernel/tty.h"
 #include "kernel/signal.h"
+#include "kernel/slowopen.h"
 #include "kernel/syscall.h"
 #include "kernel/uspace.h"
 #include "kernel/probe.h"
@@ -3135,10 +3136,37 @@ static uint32_t klock_sites_file(char *out, uint32_t room) {
     return at;
 }
 
+/* `echo 0 > /proc/klocksites` (root): the count starts again. */
+static int32_t klock_sites_reset(const char *text, uint32_t n) {
+    if (uspace_euid() != 0u) {
+        return KERR_ACCES;
+    }
+    if (n == 0u || text[0] != '0') {
+        return KERR_INVAL;
+    }
+    klock_forget_sites();
+    return (int32_t)n;
+}
+
+/* `echo 0 > /proc/slowopens` (root): the record starts again. */
+static int32_t slowopens_reset(const char *text, uint32_t n) {
+    if (uspace_euid() != 0u) {
+        return KERR_ACCES;
+    }
+    if (n == 0u || text[0] != '0') {
+        return KERR_INVAL;
+    }
+    slowopen_forget();
+    return (int32_t)n;
+}
+
 static void bring_up_proc(void) {
     (void)procfs_add("/proc/klock", klock_file);
     (void)procfs_add("/proc/syscalls", syscall_times_file);
+    (void)procfs_add("/proc/slowopens", slowopen_file);
+    (void)procfs_add_writer("/proc/slowopens", slowopens_reset);
     (void)procfs_add("/proc/klocksites", klock_sites_file);
+    (void)procfs_add_writer("/proc/klocksites", klock_sites_reset);
     klock_count_sites(cmdline_has(boot_cmdline, "minikern.klocksites"));
     (void)procfs_add("/proc/sleeps", sleeps_file);
     procfiles_install();

@@ -36,6 +36,7 @@
 #include "arch/riscv/mmu.h"
 #include "arch/riscv/sigframe.h"
 #include "arch/riscv/timer.h"
+#include "kernel/slowopen.h"
 #include "lib/kfmt.h"
 #include "kernel/uspace.h"
 #include "kernel/volumes.h"
@@ -816,8 +817,10 @@ static int64_t sys_openat(struct trapframe *tf) {
     uint32_t keep = (flags & O_PATH) != 0 ? O_CLOEXEC
                                           : O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC | O_APPEND |
                                                 O_NONBLOCK | O_CLOEXEC;
+    uint64_t from = timer_ns();
     int rc = path_to_open(tf, flags, path);
     rc = rc != KERR_OK ? rc : fdobjects_open_path_mode(path, flags & keep, (uint32_t)sysarg(tf, 3));
+    slowopen_note(path, timer_ns() - from);
     if (rc >= 0) {
         struct file *f = fd_get(rc);
         file_set_path(f, path);

@@ -121,8 +121,9 @@ void klock_set_holder_detail(void (*fill)(uint32_t hart_index, uint64_t out[5]))
 /* This hart's tag, so a step can mark itself and put the caller's back. */
 uint64_t klock_tag_now(void);
 
-/* One place the lock is held from: the caller of `klock_enter`, the hold's
- * first tag (what it was taken for), how many holds and their cycles. */
+/* One place the lock is held from: the caller of `klock_enter`, what the hold
+ * was for (the system call it ran, as KLOCK_TAG_SYSCALL + its number, else its
+ * first tag), how many holds, their cycles and the longest. */
 struct klock_site {
     uint64_t caller, tag, count, cycles, max_cycles;
 };
@@ -130,6 +131,9 @@ struct klock_site {
 /* Counts holds by site from now on (`minikern.klocksites`); off, nothing is
  * counted and `/proc/klocksites` is empty. */
 void klock_count_sites(bool on);
+
+/* Starts the count again (under the lock): `echo 0 > /proc/klocksites`. */
+void klock_forget_sites(void);
 
 /* The i-th site seen since boot; false past the last. */
 bool klock_site(uint32_t i, struct klock_site *out);

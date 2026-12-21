@@ -340,6 +340,7 @@ bool klock_enter(void) {
             taken_by[me] = __builtin_return_address(0);
             trail_len[me] = 0; /* a new hold starts its own trail */
             first_tag[me] = 0;
+            hold_syscall[me] = ~0ull; /* until the hold says which call it is */
         }
         owner_index = me;
     }
@@ -423,6 +424,12 @@ void klock_count_sites(bool on) {
     counting_sites = on;
 }
 
+void klock_forget_sites(void) {
+    for (uint32_t i = 0; i < SITES; i++) {
+        sites[i] = (struct klock_site){0};
+    }
+}
+
 static void count_the_site(uint64_t caller, uint64_t tag, uint64_t cycles) {
     uint32_t i = 0;
     while (i < SITES - 1u && sites[i].count != 0u && (sites[i].caller != caller || sites[i].tag != tag)) {
@@ -473,7 +480,9 @@ void klock_exit(bool took) {
                 }
                 note_if_longest_since_mark(took_cycles, me);
                 if (counting_sites && me < SMP_MAX_HARTS) {
-                    count_the_site((uint64_t)(uintptr_t)taken_by[me], first_tag[me], took_cycles);
+                    count_the_site((uint64_t)(uintptr_t)taken_by[me],
+                                   hold_syscall[me] != ~0ull ? KLOCK_TAG_SYSCALL + hold_syscall[me] : first_tag[me],
+                                   took_cycles);
                 }
             }
         }

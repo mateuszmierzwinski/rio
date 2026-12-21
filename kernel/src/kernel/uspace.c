@@ -2666,19 +2666,24 @@ uint64_t uspace_user_ns(const struct uproc *p) {
     return p != NULL ? __atomic_load_n(&p->user_ns, __ATOMIC_RELAXED) : 0u;
 }
 
+static int add_this_leaf(void *ctx, virt_t va, phys_t pa, uint64_t prot, uint64_t size) {
+    uint64_t *bytes = ctx;
+    (void)va;
+    (void)pa;
+    (void)prot;
+    *bytes += size < PAGE_SIZE ? PAGE_SIZE : size;
+    return KERR_OK;
+}
+
+/* What the tables map, leaf by leaf: empty subtrees are passed over whole.
+ * It looked up every page of every region from the root, and a Go program's
+ * regions are mostly reserved and untouched: 26 ms a process, under the
+ * kernel lock, each time statsd read /proc/ps/by-pid/N/memory_bytes (E2.2).
+ * It counts the loader's text and data too, which the regions do not list. */
 uint64_t uspace_resident_bytes(const struct uproc *p) {
     uint64_t bytes = 0;
-    for (uint32_t i = 0; p != NULL && p->built && i < p->vmas.n; i++) {
-        for (virt_t va = p->vmas.v[i].start; va < p->vmas.v[i].end;) {
-            phys_t page = 0;
-            uint64_t prot = 0, size = 0;
-            if (pgtable_lookup(&p->pt, va, &page, &prot, &size) && size != 0) {
-                bytes += size;
-                va = (va & ~(size - 1u)) + size;
-            } else {
-                va += PAGE_SIZE;
-            }
-        }
+    if (p != NULL && p->built) {
+        (void)pgtable_for_each_leaf(&p->pt, USER_TOP, add_this_leaf, &bytes);
     }
     return bytes;
 }

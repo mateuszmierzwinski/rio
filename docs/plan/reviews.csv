@@ -25,3 +25,11 @@ time,row,event,doc,sha256,by,text
 2026-12-21T07:56:46Z,S1.1,approve,docs/power/hibernate-plan.md,f0416d7c85d8a033abc1a2d67cc5d2375d8b14cebbd6898edd3c92bfd2ba5770,matt,"2 - image holds all of memory, secrets included."
 2026-12-21T07:57:59Z,S1.1,comment,docs/power/hibernate-plan.md,f0416d7c85d8a033abc1a2d67cc5d2375d8b14cebbd6898edd3c92bfd2ba5770,matt,Restore GPU clients too. We need to hibernate when GPU is in use.
 2026-12-21T14:45:11Z,E2.2,request,refs/minikern/2026-12-21-scanout.txt,ff48a0144e3e75ae43fac935da8999daf2d3c9e4afcaddbf3a6cb3ed9b25ea2a,claude,"E2.2 reaches 55 pictures/s, not 60: every flip is taken on time, but the kernel lock's long holds (5-31 ms) make the flip watcher late for ~8%. Shorter lock holds is kernel-wide work. Accept E2.2 at 55/s and add a row for lock latency, or keep E2.2 open until that is done?"
+2026-12-21T15:35:59Z,E2.2,approve,refs/minikern/2026-12-21-scanout.txt,ff48a0144e3e75ae43fac935da8999daf2d3c9e4afcaddbf3a6cb3ed9b25ea2a,matt,"We need to introduce shorter holds of kernel lock. This is fine, we have time."
+2026-12-21T15:39:48Z,S1.1,approve,docs/power/hibernate-plan.md,5455d68d69583ada58cf49571aa3ce3c53996557035939e959a4d147261fc522,matt,"Full memory dump - 8GB. We're not cheaping here - image holds all memory, secrets included.
+
+We have GPU hibernation (pause) and wakeup functionality with redraw. We should use it. No need to postpone.
+
+Restore by default looks good.
+
+Linux interface for /sys/power works. This brings compatibility further."
