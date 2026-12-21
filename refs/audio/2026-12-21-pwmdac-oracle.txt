@@ -92,3 +92,16 @@ Reading it:
   - STATE reads 2 while playing (by the TRM's names, FIFO empty): the DMA keeps the FIFO fed just in time. To confirm
     on our own driver, as the TRM's bit names are terse.
   - Linux's ALSA period was 1024 frames with buffers of 8192-22528 frames: far longer than RIO's target (§6).
+
+The DMA controller (starfive,jh7110-axi-dma, a DesignWare AXI DMAC at 0x16050000, 4 channels, interrupt 73), read the
+same way while aplay played 48 kHz:
+  0x00 00c0ffee (id), 0x08 3130322a (component version), 0x10 00000003 (enabled, interrupts on), 0x18 00000000 (no
+  channel enabled at that moment), 0x40-0x4c all ones, 0x50 00000004.
+  Reading the channel registers (from 0x16050100) **hung the whole bus**: the oracle stopped answering and needed a power
+  cycle (the relay, through the gate's -boot; the gate passed 39/39 after). Most likely Linux had the controller's core
+  clock off between transfers (runtime PM), and a channel register read without it never completes. Lesson: on a
+  running Linux, only registers of a block known to be clocked are read, never a sweep.
+  So the channel layout (multi-block linked lists, the hardware handshake fields, the request number's place) cannot be
+  learned this way. StarFive's public TRM pages do not document it, the vendor databook is not public, and Linux's driver
+  is GPL-2.0 only. Asked Matt whether Zephyr's driver for the same controller (Apache-2.0) may be read for register facts
+  only; the alternative is probing on our own kernel, reading only what we clocked ourselves.
