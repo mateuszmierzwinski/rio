@@ -1,0 +1,94 @@
+The JH7110 PWM-DAC as Linux 7.3.9 drives it, observed on the oracle (plan E3.1), 2026-12-21.
+
+How: Debian on the board's p3, Linux's own drivers (built-in, card "StarFive-PWMDAC-Sound-Card"), alsa-utils installed on
+the oracle for aplay. A 1 kHz 16-bit stereo tone played with `aplay -D hw:0,0` at 16000, 44100 and 48000 Hz; 1.5 s in,
+the PWM-DAC's four registers read through /dev/mem (a small reader, peek.c) and the clocks from
+/sys/kernel/debug/clk/clk_summary. Nothing of Linux's GPL driver was read or copied: only the hardware's state.
+
+Register names and fields: StarFive's public TRM page (doc-en.rvspace.org/JH7110/TRM/JH7110_TRM/register_info_pwmdac.html):
+  0x0 PWMDAC_WDATA  write data into the FIFO
+  0x4 PWMDAC_CTRL   [0] enable, [1] SHIFT_KEEP 0=8-bit 1=10-bit, [3:2] duty-cycle alignment 00 left 01 right 10 centre,
+                    [12:4] CNT_N, [13] DATA_CHANGE (swap L/R), [14] DATA_MODE 0 unsigned 1 MSB inverted (signed data),
+                    [17:15] DATA_SHIFT (left shift 0-7)
+  0x8 PWMDAC_STATE  [0] FIFO full, [1] FIFO empty
+
+The raw output:
+== idle regs
+100b0000: 00000000
+100b0004: 00000000
+100b0008: 00000000
+100b000c: 00000000
+== 16000 playing
+100b0000: f40bf40b
+100b0004: 00004029
+100b0008: 00000002
+100b000c: 00000000
+          pwmdac_core                1       1        0        12287999    0          0     50000      Y            100b0000.pwmdac                 core                     
+                      pwmdac_apb     1       1        0        51199999    0          0     50000      Y                        pwmdac@100b0000                 no_connection_id         
+                                                                                                                                100b0000.pwmdac                 apb                      
+access: RW_INTERLEAVED
+format: S16_LE
+subformat: STD
+channels: 2
+rate: 16000 (16000/1)
+period_size: 1024
+buffer_size: 8192
+Playing WAVE 't16000.wav' : Signed 16 bit Little Endian, Rate 16000 Hz, Stereo
+== 44100 playing
+100b0000: e36de36d
+100b0004: 00004009
+100b0008: 00000002
+100b000c: 00000000
+          pwmdac_core                1       1        0        11170909    0          0     50000      Y            100b0000.pwmdac                 core                     
+                      pwmdac_apb     1       1        0        51199999    0          0     50000      Y                        pwmdac@100b0000                 no_connection_id         
+                                                                                                                                100b0000.pwmdac                 apb                      
+access: RW_INTERLEAVED
+format: S16_LE
+subformat: STD
+channels: 2
+rate: 44100 (44100/1)
+period_size: 1024
+buffer_size: 22528
+Playing WAVE 't44100.wav' : Signed 16 bit Little Endian, Rate 44100 Hz, Stereo
+== 48000 playing
+100b0000: fbecfbec
+100b0004: 00004009
+100b0008: 00000002
+100b000c: 00000000
+          pwmdac_core                1       1        0        12287999    0          0     50000      Y            100b0000.pwmdac                 core                     
+                      pwmdac_apb     1       1        0        51199999    0          0     50000      Y                        pwmdac@100b0000                 no_connection_id         
+                                                                                                                                100b0000.pwmdac                 apb                      
+access: RW_INTERLEAVED
+format: S16_LE
+subformat: STD
+channels: 2
+rate: 48000 (48000/1)
+period_size: 1024
+buffer_size: 23552
+Playing WAVE 't48000.wav' : Signed 16 bit Little Endian, Rate 48000 Hz, Stereo
+== clk tree
+
+The clock tree (part):
+ rtc_osc                             0       0        0        32768       0          0     50000      Y   dev
+ osc                                 7       7        0        24000000    0          0     50000      Y   dev
+    pll2_out                         3       3        0        1228799999  0          0     50000      Y      
+       audio_root                    0       0        0        614399999   0          0     50000      Y      
+          pwmdac_core                0       0        0        12287999    0          0     50000      N      
+                   apb0              2       2        0        51199999    0          0     50000      Y      
+                      pwmdac_apb     0       0        0        51199999    0          0     50000      N      
+                                                                                                              
+
+Reading it:
+  - CTRL is 0x4009 at 44.1 and 48 kHz, 0x4029 at 16 kHz: enable, SHIFT_KEEP 0 (8-bit), duty 10 (centre), DATA_MODE 1
+    (signed samples), DATA_SHIFT 0, and CNT_N 0 or 2.
+  - The core clock is set per rate: 12.288 MHz for 16 and 48 kHz, 11.171 MHz for 44.1 kHz (audio_root 614.4 MHz,
+    PLL2 / 2, divided by 50 and 55). So the sample rate = core / (256 x (CNT_N + 1)): 12.288 MHz / 256 = 48 kHz,
+    / 768 = 16 kHz. 44.1 kHz comes out at 11.171 MHz / 256 = 43.6 kHz, 1% low: the nearest the divider gives.
+  - 8-bit resolution: 256 PWM counts a sample. 10-bit (SHIFT_KEEP 1) would be 1024 counts, so at most 12 kHz from this
+    clock. The board's own jack is in effect an 8-bit DAC at 48 kHz: fine for system sounds and speech; music wants the
+    PCM5102A (E3.5) or USB (E3.6).
+  - WDATA holds one 32-bit word = a stereo pair of 16-bit samples (e.g. 0xf40bf40b, the same sample on both sides of a
+    mono tone); the hardware takes what it needs of each.
+  - STATE reads 2 while playing (by the TRM's names, FIFO empty): the DMA keeps the FIFO fed just in time. To confirm
+    on our own driver, as the TRM's bit names are terse.
+  - Linux's ALSA period was 1024 frames with buffers of 8192-22528 frames: far longer than RIO's target (§6).

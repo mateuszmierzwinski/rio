@@ -181,3 +181,7 @@ connecting the DAC.
 - Enabled by the board's configuration, for example `minikern.i2sdac=pcm5102:bck=38,lrck=63,din=44` in
   `/boot/cmdline.txt`. The pins are named there, not compiled in, so a different wiring is one line.
 - To the sound server it is one more output device: line level (about 2 V rms), stereo, playback only.
+
+**Observed on the oracle (2026-12-21, `refs/audio/2026-12-21-pwmdac-oracle.txt`):** rate = core clock / (256 × (CNT_N + 1)),
+8-bit PWM resolution at 48 kHz (10-bit would cap it at 12 kHz). The board's jack is in effect an 8-bit DAC: fine for
+system sounds and speech, and the reason the PCM5102A (§11) or USB is the way to music.
