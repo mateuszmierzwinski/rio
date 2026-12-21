@@ -3,6 +3,7 @@
 #include <stddef.h>
 
 #include "arch/riscv/mmu.h"
+#include "arch/riscv/smp.h"
 #include "core/console.h"
 #include "core/errno.h"
 
@@ -18,10 +19,15 @@
 #define IRQ_M_EXTERNAL 11u
 #define IRQ_S_EXTERNAL_NUM 9u
 
+/* Hart ids whose supervisor contexts are kept, for routing to every hart. */
+#define PLIC_HARTS 8u
+#define NO_CONTEXT PLIC_MAX_SOURCES
+
 static struct {
     volatile uint32_t *regs;
     phys_t base;
     uint32_t context;
+    uint32_t hart_context[PLIC_HARTS]; /* NO_CONTEXT: no supervisor context */
     bool up;
 } plic;
 
@@ -81,6 +87,26 @@ static int find_context(const struct fdt *fdt, const char *path, uint64_t hart, 
     return found == PLIC_MAX_SOURCES ? KERR_NOENT : KERR_OK;
 }
 
+/* Every hart's supervisor context, for routing a source to all of them. */
+static void find_every_context(const struct fdt *fdt, const char *path) {
+    for (uint64_t h = 0; h < PLIC_HARTS; h++) {
+        if (find_context(fdt, path, h, &plic.hart_context[h]) != KERR_OK) {
+            plic.hart_context[h] = NO_CONTEXT; /* the S7, or no such hart */
+        }
+    }
+}
+
+/* **The mapping says where the registers are**; the physical base is kept
+ * only for what has to name it to somebody else. */
+static int map_the_registers(phys_t base, uint64_t size) {
+    void *at = mmu_map_device(base, size < PLIC_SPAN ? PLIC_SPAN : size);
+    if (at == NULL) {
+        return KERR_NOMEM;
+    }
+    plic.regs = (volatile uint32_t *)at;
+    return KERR_OK;
+}
+
 int plic_init(const struct fdt *fdt, uint64_t hart) {
     char path[64];
     phys_t base = 0;
@@ -98,17 +124,13 @@ int plic_init(const struct fdt *fdt, uint64_t hart) {
     if (rc != KERR_OK) {
         return rc;
     }
-    {
-        /* **The mapping says where the registers are**; the physical base is
-         * kept only for what has to name it to somebody else. */
-        void *at = mmu_map_device(base, size < PLIC_SPAN ? PLIC_SPAN : size);
-        if (at == NULL) {
-            return KERR_NOMEM;
-        }
-        plic.regs = (volatile uint32_t *)at;
+    rc = map_the_registers(base, size);
+    if (rc != KERR_OK) {
+        return rc;
     }
     plic.base = base;
     plic.context = ctx;
+    find_every_context(fdt, path);
     /* A threshold of zero lets everything through that has a priority above
      * it, which is every source this kernel enables. */
     write_reg(PLIC_THRESHOLD(ctx), 0);
@@ -161,13 +183,21 @@ void plic_disable(uint32_t irq) {
     }
 }
 
+/* The context of the hart this runs on: a source routed everywhere is
+ * claimed and completed in the context of the hart that took it. The boot
+ * hart's when the hart is not known. */
+static uint32_t this_harts_context(void) {
+    uint64_t h = smp_this_hart();
+    return h < PLIC_HARTS && plic.hart_context[h] != NO_CONTEXT ? plic.hart_context[h] : plic.context;
+}
+
 uint32_t plic_claim(void) {
-    return plic.up ? read_reg(PLIC_CLAIM(plic.context)) : 0;
+    return plic.up ? read_reg(PLIC_CLAIM(this_harts_context())) : 0;
 }
 
 void plic_complete(uint32_t irq) {
     if (plic.up) {
-        write_reg(PLIC_CLAIM(plic.context), irq);
+        write_reg(PLIC_CLAIM(this_harts_context()), irq);
     }
 }
 
@@ -181,4 +211,31 @@ uint32_t plic_context(void) {
 
 bool plic_ready(void) {
     return plic.up;
+}
+
+void plic_this_hart_takes_externals(uint64_t hart) {
+    if (!plic.up || hart >= PLIC_HARTS || plic.hart_context[hart] == NO_CONTEXT) {
+        return;
+    }
+    write_reg(PLIC_THRESHOLD(plic.hart_context[hart]), 0);
+    __asm__ volatile("csrs sie, %0" : : "r"(1ull << 9) : "memory");
+}
+
+void plic_route_everywhere(uint32_t irq, bool on) {
+    if (!plic.up || irq >= PLIC_MAX_SOURCES) {
+        return;
+    }
+    write_reg(PLIC_PRIORITY(irq), 1);
+    for (uint32_t h = 0; h < PLIC_HARTS; h++) {
+        uint32_t ctx = plic.hart_context[h], off;
+        if (ctx == NO_CONTEXT) {
+            continue;
+        }
+        off = PLIC_ENABLE(ctx) + (irq / 32u) * 4u;
+        write_reg(off, on ? read_reg(off) | (1u << (irq % 32u)) : read_reg(off) & ~(1u << (irq % 32u)));
+    }
+}
+
+bool plic_this_hart_takes_routed_only(void) {
+    return plic.up && this_harts_context() != plic.context;
 }

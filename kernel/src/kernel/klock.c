@@ -167,6 +167,11 @@ void klock_set_raw_putc(void (*putc)(char)) {
 
 static bool (*debugger_asked)(void);
 static void (*debugger_stuck)(void);
+static void (*while_waiting)(void);
+
+void klock_set_waiting_hook(void (*hook)(void)) {
+    while_waiting = hook;
+}
 
 void klock_set_debugger(bool (*asked)(void), void (*stuck)(void)) {
     debugger_stuck = stuck;
@@ -295,6 +300,9 @@ static void spin_lock_reporting(uint64_t *waited_cycles) {
         }
         if (said && debugger_stuck != NULL) {
             debugger_stuck();
+        }
+        if (while_waiting != NULL) {
+            while_waiting();
         }
     }
     __asm__ volatile("rdcycle %0" : "=r"(ended));

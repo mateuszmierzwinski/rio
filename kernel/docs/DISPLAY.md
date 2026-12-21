@@ -25,6 +25,7 @@ What the board settled among the conflicting or unverified items below (`drivers
 | Full-frame Flush64 (§5) | ~2.0 ms for 8.3 MB |
 | Hot-plug, EDID | monitor attached 2026-12-20: GPIO 15 high, EDID "ACR 0581 HA220Q", prefers 1080p60; GPIO 15 reads with the VOUT clocks gated |
 | Picture | not yet seen by a person |
+| Vsync interrupt, commit bit (§4.2, "Mainline cross-check") | PLIC 95 raises once a frame; **the plane's commit bit (0x1CC0 bit 12) is cleared by the controller when it latches** a new address: 10,000 flips, none found still pending at the next vsync (2026-12-20, E2.6) |
 
 ---
 

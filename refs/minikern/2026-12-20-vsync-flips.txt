@@ -1,0 +1,33 @@
+E2.6: the vsync interrupt, and changing the picture at a vsync (2026-12-20)
+
+Done when: 10,000 flips, each in one vsync, none late or lost.
+
+The test (`minikern.hdmiflip=<n>`, `minikern.hdmiflipat=<s>`): the vsync
+interrupt (DC8200, PLIC 95) flips the primary plane between /dev/fb0 and a
+copy of it at every vsync, one flip a frame. A flip writes the address with
+the plane's commit bit clear and then sets it; the controller clears that bit
+when it latches the new address, so a bit still set at the next vsync is a
+flip it did not take (late). A gap between vsyncs of more than 1.5 periods is
+counted as lost frames. Board at 1280x720 (the Wi-Fi bridge, E2.11), Acer
+HA220Q attached.
+
+The result, from the boot onwards, the busiest part included:
+
+  display: flip test: 10000 flips, 10000 taken, 0 late, 0 vsyncs lost;
+           gaps 16649 to 16688 us
+  display: vsyncs served by hart index 0..4: 0 2136 2150 1754 3968
+  /proc/display: vsyncs 12936, vsyncs_lost 0, flips_taken 10000, flips_late 0
+
+How it got there. Every trap took the one kernel lock first, and the PLIC gave
+each source to the boot hart only. /proc/klock: 773,037 of 858,095
+acquisitions contended, the worst hold 44.7 ms (execve). The same one-minute
+test (3,600 flips from 60 s of uptime), after each change:
+
+  the handler under the lock, boot hart only          290 lost, gaps to 61 ms
+  + the handler runs without the lock (`lockless`)    239 lost, gaps to 34 ms
+  + the source routed to every hart                   164 lost, gaps to 32 ms
+  + a hart waiting for the lock serves it meanwhile     0 lost, gaps 16662-16670 us
+
+The controller clears the plane's commit bit when it takes a flip: no flip was
+ever found late, and DISPLAY.md's open point ("whether the hardware clears bit
+12 itself is unmeasured") is settled.

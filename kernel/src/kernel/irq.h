@@ -25,6 +25,12 @@ struct irq_handler {
     void (*handle)(void *self);
     void *self;
     const char *name; /* "nvme0_irq": what the registry, and KDL, call it */
+    /* Runs **without the kernel lock**, as soon as the trap claims it (E2.6):
+     * for a deadline that a lock held for tens of milliseconds would miss, as
+     * the display's vsync does. Such a handler may touch only its device and
+     * state nothing else writes while it can run, must not call anything that
+     * takes or assumes the lock, kprintf included, and must not sleep. */
+    bool lockless;
 };
 
 /* Installs a handler and enables the source at the controller. KERR_INVAL
@@ -32,6 +38,9 @@ struct irq_handler {
  * silently replacing one is how two drivers come to share an interrupt and
  * each believe it is theirs. */
 int irq_register(uint32_t source, const struct irq_handler *h);
+
+/* Whether the source's handler runs without the kernel lock. */
+bool irq_is_lockless(uint32_t source);
 
 /* Runs the handler for a claimed source. Called from the trap path, which
  * completes the interrupt afterwards. An unclaimed source is counted and

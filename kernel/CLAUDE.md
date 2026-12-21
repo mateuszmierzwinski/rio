@@ -469,6 +469,12 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **The deadlock detector cannot see deadline-blocked threads** — `sched_overdue_wakes` reports a wake 1 s late.
 
 **Devices**
+- **An interrupt with a deadline must not wait for the kernel lock** (2026-12-20, E2.6). Every trap took the one lock
+  first, and the PLIC sent each source to the boot hart only: a vsync waited behind holds of up to 44 ms (773,037 of
+  858,095 acquisitions contended) and 290 of 3,600 frames went unseen. It took three changes, each measured: a
+  handler marked `lockless` runs as soon as the trap claims it (239 lost); such a source is routed to every hart
+  (`plic_route_everywhere`, 164 lost); and a hart spinning for the lock serves it from the wait
+  (`klock_set_waiting_hook`, on harts whose context holds routed sources only): 0 lost, gaps 16,662 to 16,670 us.
 - **A register named "current position" may not report one** — the DC8200's scan location read 0 with the
   controller running; a 1 ms watch called a working scanout dead. Count an event the hardware raises (vsync)
   over a window longer than its period (16.7 ms), and print registers when it does not come.

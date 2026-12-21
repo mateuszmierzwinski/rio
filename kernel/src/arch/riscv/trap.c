@@ -132,7 +132,23 @@ uint64_t trap_software_interrupts(void) {
     return software_interrupts;
 }
 
-static bool handle_interrupt(uint64_t code) {
+/* An external interrupt claimed before the lock was taken
+ * (`claim_an_external`), served under it. */
+static void serve_external(uint32_t irq) {
+    if (irq == 0) {
+        return;
+    }
+    /* Which source, in the lock's record: "an external interrupt" held the
+     * lock 8 ms and named no device. Bits 32+ of the tag. */
+    if (lock_tag != NULL) {
+        lock_tag(((uint64_t)1u << 63) | IRQ_S_EXTERNAL | ((uint64_t)irq << 32));
+    }
+    irq_dispatch(irq);
+    plic_complete(irq);
+    irq_completed(irq);
+}
+
+static bool handle_interrupt(uint64_t code, uint32_t claimed) {
     /* **Every interrupt feeds the entropy pool.**
      *
      * `entropy_add_timing` had no callers at all, so the pool stayed zero,
@@ -158,23 +174,9 @@ static bool handle_interrupt(uint64_t code) {
     case IRQ_S_TIMER:
         timer_on_tick();
         return true;
-    case IRQ_S_EXTERNAL: {
-        /* Claim and complete are one register, so a handler cannot end the
-         * interrupt without also being ready for the next — which the GIC
-         * on the architecture this came from allowed you to get wrong. */
-        uint32_t irq = plic_claim();
-        if (irq != 0) {
-            /* Which source, in the lock's record: "an external interrupt"
-             * held the lock 8 ms and named no device. Bits 32+ of the tag. */
-            if (lock_tag != NULL) {
-                lock_tag(((uint64_t)1u << 63) | IRQ_S_EXTERNAL | ((uint64_t)irq << 32));
-            }
-            irq_dispatch(irq);
-            plic_complete(irq);
-            irq_completed(irq);
-        }
+    case IRQ_S_EXTERNAL:
+        serve_external(claimed);
         return true;
-    }
     case IRQ_S_SOFTWARE:
         software_interrupts++;
         /* Clearing it is the whole handler. A hart is poked because the
@@ -397,9 +399,36 @@ static void note_trap(const struct trapframe *tf, bool after_lock) {
     count_cause(tf->scause);
 }
 
-void trap_handle(struct trapframe *tf) {
-    note_leaving_user(tf);
-    note_trap(tf, false);
+/* An external interrupt is claimed before the kernel lock is asked for, so
+ * a source whose handler needs no lock is served at once (E2.6: a vsync
+ * waited up to 61 ms behind the lock, and frames were lost). Claim and
+ * complete are one register, so a handler cannot end the interrupt without
+ * also being ready for the next — which the GIC on the architecture this
+ * came from allowed you to get wrong. Answers the claimed source, 0 for
+ * none; `served` says whether the trap is over. */
+static uint32_t claim_an_external(const struct trapframe *tf, bool *served) {
+    uint32_t irq;
+    *served = false;
+    if ((tf->scause & SCAUSE_INTERRUPT) == 0 ||
+        (tf->scause & ~SCAUSE_INTERRUPT) != IRQ_S_EXTERNAL) {
+        return 0u;
+    }
+    irq = plic_claim();
+    if (irq == 0u) {
+        *served = true; /* another hart claimed it first: nothing to do, no lock */
+        return 0u;
+    }
+    if (irq_is_lockless(irq)) {
+        irq_dispatch(irq);
+        plic_complete(irq);
+        irq_completed(irq);
+        *served = true;
+    }
+    return irq;
+}
+
+/* Everything but a lockless interrupt: under the kernel lock. */
+static void handle_with_the_lock(struct trapframe *tf, uint32_t claimed) {
     bool took = lock_enter != NULL && lock_enter();
     note_trap(tf, true);
     /* The cause, so that the longest hold can be attributed to a kind of trap
@@ -412,7 +441,7 @@ void trap_handle(struct trapframe *tf) {
     most_inside = now > most_inside ? now : most_inside;
     check_the_entry_agrees(tf);
     if ((tf->scause & SCAUSE_INTERRUPT) != 0 &&
-        handle_interrupt(tf->scause & ~SCAUSE_INTERRUPT)) {
+        handle_interrupt(tf->scause & ~SCAUSE_INTERRUPT, claimed)) {
         on_the_way_back(tf);
     } else if (expected_handler != NULL && expected_handler(tf)) {
         on_the_way_back(tf);
@@ -426,6 +455,42 @@ void trap_handle(struct trapframe *tf) {
     if (lock_exit != NULL) {
         lock_exit(took);
     }
+}
+
+/* Routed sources that turned out to need the lock: completed unserved. */
+static uint64_t misrouted;
+
+void trap_serve_lockless_while_waiting(void) {
+    uint64_t pending;
+    uint32_t irq;
+    __asm__ volatile("csrr %0, sip" : "=r"(pending));
+    if ((pending & (1ull << 9)) == 0 || !plic_this_hart_takes_routed_only()) {
+        return;
+    }
+    irq = plic_claim();
+    if (irq == 0u) {
+        return;
+    }
+    if (irq_is_lockless(irq)) {
+        irq_dispatch(irq);
+    } else {
+        __atomic_add_fetch(&misrouted, 1u, __ATOMIC_RELAXED);
+    }
+    plic_complete(irq);
+    irq_completed(irq);
+}
+
+void trap_handle(struct trapframe *tf) {
+    bool served;
+    uint32_t claimed;
+    note_leaving_user(tf);
+    note_trap(tf, false);
+    claimed = claim_an_external(tf, &served);
+    if (served) {
+        note_returning_to_user(tf);
+        return;
+    }
+    handle_with_the_lock(tf, claimed);
 }
 
 void trap_enable_interrupts(void) {

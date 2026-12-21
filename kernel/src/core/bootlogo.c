@@ -2,16 +2,16 @@
 
 #include <stddef.h>
 
+#include "core/bootlogo_art.h"
+
 /* ── layout: every length in 1/1080 of the frame's height ─────────────── */
 
 #define DESIGN_HEIGHT 1080
 #define SUB 4 /* samples a pixel, each way: 16 for an edge's coverage */
 
-#define MARK_TOP 352      /* the letters' top */
-#define CAP 176           /* their height */
-#define STROKE 30         /* their stroke */
-#define LETTER_GAP 38     /* between letters */
-#define CAPTION_TOP 584   /* "QUOKKAOS ON MINIKERN" */
+#define MARK_TOP 300      /* the logo's top */
+#define ART_HEIGHT 263    /* its height: bootlogo_art_1080's */
+#define CAPTION_TOP 600   /* "QUOKKAOS ON MINIKERN" */
 #define STATUS_TOP 676    /* "STARTING UP" */
 #define DOT 3             /* one font pixel */
 #define BAR_TOP 724
@@ -26,7 +26,7 @@
 
 /* The layout of one frame, in its own pixels. */
 struct layout {
-    int32_t cap, stroke, gap, mark_left, mark_top, mark_width;
+    int32_t mark_top, art_height;
     int32_t caption_top, status_top, dot;
     int32_t bar_left, bar_top, bar_width, bar_height, border, radius, pad, block, block_gap;
 };
@@ -35,20 +35,10 @@ static int32_t scaled(uint32_t height, int32_t v) {
     return (int32_t)((int64_t)v * height / DESIGN_HEIGHT);
 }
 
-/* The width of "RIO" at cap height `cap` and stroke `stroke`: R, I and a
- * round O, with two gaps. */
-static int32_t mark_width(const struct layout *l) {
-    return l->cap * 72 / 100 + l->gap + l->stroke + l->gap + l->cap;
-}
-
 static void lay_out(const struct bootlogo_frame *f, struct layout *l) {
     uint32_t h = f->height;
-    l->cap = scaled(h, CAP);
-    l->stroke = scaled(h, STROKE);
-    l->gap = scaled(h, LETTER_GAP);
     l->mark_top = scaled(h, MARK_TOP);
-    l->mark_width = mark_width(l);
-    l->mark_left = ((int32_t)f->width - l->mark_width) / 2;
+    l->art_height = scaled(h, ART_HEIGHT);
     l->caption_top = scaled(h, CAPTION_TOP);
     l->status_top = scaled(h, STATUS_TOP);
     l->dot = scaled(h, DOT) < 1 ? 1 : scaled(h, DOT);
@@ -67,16 +57,16 @@ static void lay_out(const struct bootlogo_frame *f, struct layout *l) {
 
 #define RGB(r, g, b) (((uint32_t)(r) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(b))
 
-#define SKY_TOP RGB(0x02, 0x04, 0x0a)
-#define SKY_BOTTOM RGB(0x0b, 0x16, 0x2c)
-#define MARK_FROM RGB(0x2e, 0xc4, 0xb6)  /* teal, at the R */
-#define MARK_TO RGB(0x3a, 0x86, 0xff)    /* blue, at the O */
-#define CAPTION RGB(0x7a, 0x86, 0x9c)
-#define STATUS RGB(0xc4, 0xcc, 0xd8)
-#define TRACK_EDGE RGB(0x5a, 0x66, 0x7e)
-#define TRACK_FILL RGB(0x05, 0x09, 0x14)
-#define BLOCK_TOP RGB(0x7c, 0xb2, 0xff)
-#define BLOCK_BOTTOM RGB(0x1c, 0x5a, 0xd6)
+/* White, as the artwork's own ground; the text is the navy of its "OS", the
+ * blocks the teal and blue of its waves. */
+#define SKY_TOP RGB(0xff, 0xff, 0xff)
+#define SKY_BOTTOM RGB(0xff, 0xff, 0xff)
+#define CAPTION RGB(0x6b, 0x77, 0x8c)
+#define STATUS RGB(0x10, 0x1e, 0x3e)
+#define TRACK_EDGE RGB(0xb4, 0xc0, 0xce)
+#define TRACK_FILL RGB(0xf2, 0xf5, 0xf8)
+#define BLOCK_TOP RGB(0x2b, 0xb3, 0xa3)
+#define BLOCK_BOTTOM RGB(0x16, 0x5f, 0xa8)
 
 /* `a` to `b` by `num`/`den`, each channel. */
 static uint32_t mix(uint32_t a, uint32_t b, int32_t num, int32_t den) {
@@ -102,114 +92,55 @@ static void put(const struct bootlogo_frame *f, int32_t x, int32_t y, uint32_t c
     }
 }
 
-/* ── shapes, tested at sample points in 1/SUB pixel ───────────────────── */
+/* ── the logo: Matt's artwork, as runs (core/bootlogo_art.h) ───────────── */
 
-/* A shape: whether sample (sx, sy) — in 1/SUB pixel, frame coordinates —
- * is inside it. Rectangles, rings and a slanted bar make the letters. */
-struct shape {
-    int32_t kind;
-    int32_t x0, y0, x1, y1; /* rect and slant: the box; ring: centre, radii */
-    int32_t a, b;           /* slant: left edge's x at the top and at the bottom */
-};
+#define ART_MAX_WIDTH 1024u
 
-enum { RECT, RING, HALF_RING, SLANT };
-
-static bool in_rect(const struct shape *s, int32_t sx, int32_t sy) {
-    return sx >= s->x0 && sx < s->x1 && sy >= s->y0 && sy < s->y1;
+/* The packed logo for a frame `height` lines tall: the one made for 720
+ * lines up to that, the one for 1080 above; other sizes are scaled from it. */
+static const struct bootlogo_art *art_for(uint32_t height) {
+    return height <= 720u ? &bootlogo_art_720 : &bootlogo_art_1080;
 }
 
-/* A ring centred at (x0, y0) between radii y1 (inner) and x1 (outer); the
- * half ring keeps only the right side, the bowl of an R. */
-static bool in_ring(const struct shape *s, int32_t sx, int32_t sy) {
-    int64_t dx = sx - s->x0, dy = sy - s->y0, d = dx * dx + dy * dy;
-    bool ring = d < (int64_t)s->x1 * s->x1 && d >= (int64_t)s->y1 * s->y1;
-    return s->kind == HALF_RING ? ring && dx >= 0 : ring;
-}
-
-/* A bar leaning right: rows y0 to y1, its left edge moving from a to b,
- * x1 wide. */
-static bool in_slant(const struct shape *s, int32_t sx, int32_t sy) {
-    int32_t left;
-    if (sy < s->y0 || sy >= s->y1) {
-        return false;
-    }
-    left = s->a + (int32_t)((int64_t)(s->b - s->a) * (sy - s->y0) / (s->y1 - s->y0));
-    return sx >= left && sx < left + s->x1;
-}
-
-static bool inside(const struct shape *s, int32_t sx, int32_t sy) {
-    switch (s->kind) {
-    case RECT:
-        return in_rect(s, sx, sy);
-    case SLANT:
-        return in_slant(s, sx, sy);
-    default:
-        return in_ring(s, sx, sy);
+/* Unpacks line `y` of `art` into colour indices, from the run at `*at`,
+ * which it moves past the line. */
+static void unpack_line(const struct bootlogo_art *art, uint32_t *at, uint8_t *line) {
+    uint32_t x = 0;
+    while (x < art->width && *at + 1u < art->run_bytes) {
+        uint32_t run = art->runs[*at];
+        uint8_t idx = art->runs[*at + 1u];
+        for (uint32_t i = 0; i < run && x < art->width; i++) {
+            line[x++] = idx;
+        }
+        *at += 2u;
     }
 }
 
-/* ── the mark ──────────────────────────────────────────────────────────── */
-
-#define MARK_SHAPES 8u
-
-static struct shape rect(int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
-    return (struct shape){RECT, x0 * SUB, y0 * SUB, x1 * SUB, y1 * SUB, 0, 0};
-}
-
-/* The R: a stem, a top and a middle bar, a bowl joining them, and a leg.
- * `x` and `y` are its top left; `w` is its width. */
-static uint32_t letter_r(const struct layout *l, int32_t x, int32_t y, struct shape *out) {
-    int32_t s = l->stroke, w = l->cap * 72 / 100, bowl = l->cap * 56 / 100;
-    int32_t r = bowl / 2, cx = x + w - r;
-    out[0] = rect(x, y, x + s, y + l->cap);
-    out[1] = rect(x, y, cx, y + s);
-    out[2] = rect(x, y + bowl - s, cx, y + bowl);
-    out[3] = (struct shape){HALF_RING, cx * SUB, (y + r) * SUB, r * SUB, (r - s) * SUB, 0, 0};
-    out[4] = (struct shape){SLANT, 0, (y + bowl - s) * SUB, s * 115 / 100 * SUB, (y + l->cap) * SUB,
-                            (cx - s * 70 / 100) * SUB, (x + w - s * 115 / 100) * SUB};
-    return 5u;
-}
-
-/* "RIO": the R, a stem for the I, a ring for the O. */
-static uint32_t mark_shapes(const struct layout *l, struct shape out[MARK_SHAPES]) {
-    int32_t x = l->mark_left, y = l->mark_top, half = l->cap / 2;
-    uint32_t n = letter_r(l, x, y, out);
-    x += l->cap * 72 / 100 + l->gap;
-    out[n++] = rect(x, y, x + l->stroke, y + l->cap);
-    x += l->stroke + l->gap;
-    out[n++] = (struct shape){RING, (x + half) * SUB, (y + half) * SUB, half * SUB,
-                              (half - l->stroke) * SUB, 0, 0};
-    return n;
-}
-
-/* How many of a pixel's SUB × SUB samples fall in any of the shapes. */
-static int32_t coverage(const struct shape *s, uint32_t n, int32_t x, int32_t y) {
-    int32_t hits = 0;
-    for (int32_t j = 0; j < SUB; j++) {
-        for (int32_t i = 0; i < SUB; i++) {
-            for (uint32_t k = 0; k < n; k++) {
-                if (inside(&s[k], x * SUB + i, y * SUB + j)) {
-                    hits++;
-                    break;
-                }
-            }
+/* The logo, `w` × `h` at (left, top): each line of the frame takes the art's
+ * nearest line, each pixel its nearest pixel (the identity when the sizes
+ * agree, which is the case at 1080 and 720 lines). */
+static void draw_art(const struct bootlogo_frame *f, const struct bootlogo_art *art, int32_t left,
+                     int32_t top, uint32_t w, uint32_t h) {
+    static uint8_t line[ART_MAX_WIDTH]; /* only the boot draws: never two at once */
+    uint32_t at = 0, unpacked = 0;
+    for (uint32_t y = 0; y < h; y++) {
+        uint32_t src_y = (uint32_t)((uint64_t)y * art->height / h);
+        while (unpacked <= src_y) {
+            unpack_line(art, &at, line);
+            unpacked++;
+        }
+        for (uint32_t x = 0; x < w; x++) {
+            uint8_t idx = line[(uint64_t)x * art->width / w];
+            put(f, left + (int32_t)x, top + (int32_t)y, idx < art->colours ? art->palette[idx] : SKY_TOP);
         }
     }
-    return hits;
 }
 
-/* The mark, teal to blue from left to right, its edges blended into the sky. */
 static void draw_mark(const struct bootlogo_frame *f, const struct layout *l) {
-    struct shape s[MARK_SHAPES];
-    uint32_t n = mark_shapes(l, s);
-    for (int32_t y = l->mark_top; y < l->mark_top + l->cap; y++) {
-        for (int32_t x = l->mark_left; x < l->mark_left + l->mark_width; x++) {
-            int32_t c = coverage(s, n, x, y);
-            uint32_t ink = mix(MARK_FROM, MARK_TO, x - l->mark_left, l->mark_width);
-            if (c != 0) {
-                put(f, x, y, mix(sky(f, (uint32_t)y), ink, c, SUB * SUB));
-            }
-        }
+    const struct bootlogo_art *art = art_for(f->height);
+    uint32_t h = (uint32_t)l->art_height, w = (uint32_t)((uint64_t)art->width * h / art->height);
+    if (art->width <= ART_MAX_WIDTH && w > 0u) {
+        draw_art(f, art, ((int32_t)f->width - (int32_t)w) / 2, l->mark_top, w, h);
     }
 }
 

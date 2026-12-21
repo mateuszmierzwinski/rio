@@ -79,6 +79,13 @@ void trap_set_panic_hook(void (*hook)(const struct trapframe *tf));
  * assembly calls it; not meant for anyone else. */
 void trap_handle(struct trapframe *tf);
 
+/* For a hart waiting for the kernel lock with interrupts off: serves an
+ * external interrupt pending in its own context, when that context carries
+ * only sources routed everywhere, which are lockless by construction
+ * (`plic_route_everywhere`). Not on the boot hart, whose context also holds
+ * sources that need the lock. */
+void trap_serve_lockless_while_waiting(void);
+
 /* Lets interrupts reach the kernel at all (`sstatus.SIE`). Separate from
  * enabling any particular source, so the kernel decides when it is ready to
  * be interrupted rather than discovering it was not. */

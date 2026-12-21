@@ -18,3 +18,5 @@ time,row,event,doc,sha256,by,text
 2026-12-20T18:44:36Z,E2.1,request,docs/gpu/display-plan.md,0ee3bb4c10af8bd60bb5be85ffb535ac087445bbcbb9854eceb6bfe0847e0120,claude,"Approve the display plan? It fixes the pixel clock first (3.4 % fast today), then adds a display device that Mesa finds, and shows the GPU's pictures without a copy. Approval accepts the proposed answers of section 8 and adds the rows E2.5 to E2.10."
 2026-12-21T02:26:04Z,E2.1,approve,docs/gpu/display-plan.md,47d6c5ec92548952a85b2b6df4cc605fc5c9ee601c659368911eac35d42b8430,matt,
 2026-12-21T02:26:28Z,S1.1,request,docs/power/hibernate-plan.md,4a0d4f2ac0b97a21a5fa9b7e53fe0d947e1ea0149bec8b1d5c92b5fa6c2489a5,claude,"Approve the hibernation plan? memory and programs to /hibernate on command, restored at the next boot; no suspend-to-RAM, no PMIC writes. Approval accepts the proposed answers of section 5 and adds rows S1.2 to S1.8."
+2026-12-21T02:51:14Z,S1.1,approve,docs/power/hibernate-plan.md,4a0d4f2ac0b97a21a5fa9b7e53fe0d947e1ea0149bec8b1d5c92b5fa6c2489a5,matt,
+2026-12-21T02:52:41Z,E2.1,approve,docs/gpu/display-plan.md,fff3d2f6e8cb83536e173cee175645e3edb4f1bb94b62d16798311bade2362ec,matt,

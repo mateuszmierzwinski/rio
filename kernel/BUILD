@@ -1108,14 +1108,46 @@ cc_test(
     ],
 )
 
+# What the display's vsyncs say about frames and flips (E2.6): lost
+# vsyncs, flips taken or late. Pure and host-tested.
+cc_library(
+    name = "vsync_book",
+    srcs = ["src/core/vsync_book.c"],
+    hdrs = ["src/core/vsync_book.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "vsync_book_test",
+    size = "small",
+    srcs = ["test/vsync_book_test.c"],
+    deps = [
+        ":ktest",
+        ":vsync_book",
+    ],
+)
+
 # The boot screen (E2.14): the RIO mark, a line of text and a bar whose
 # blocks run back and forth. Pure and host-tested; the renderer draws it on
 # the host so it can be looked at without the board.
 cc_library(
     name = "bootlogo",
-    srcs = ["src/core/bootlogo.c"],
-    hdrs = ["src/core/bootlogo.h"],
+    srcs = [
+        "src/core/bootlogo.c",
+        "src/core/bootlogo_art.c",
+    ],
+    hdrs = [
+        "src/core/bootlogo.h",
+        "src/core/bootlogo_art.h",
+    ],
     strip_include_prefix = "src",
+)
+
+# Packs the logo artwork into the runs bootlogo_art.c holds; run by
+# kernel/scripts/make_bootlogo_art.sh, never by the build.
+cc_binary(
+    name = "bootlogo_pack",
+    srcs = ["test/bootlogo_pack.c"],
 )
 
 cc_test(
@@ -1629,11 +1661,13 @@ cc_library(
     srcs = [
         "src/drivers/dc8200.c",
         "src/drivers/display_jh7110.c",
+        "src/drivers/display_vsync.c",
         "src/drivers/inno_hdmi.c",
     ],
     hdrs = [
         "src/drivers/dc8200.h",
         "src/drivers/display_jh7110.h",
+        "src/drivers/display_vsync.h",
         "src/drivers/inno_hdmi.h",
     ],
     strip_include_prefix = "src",
@@ -1648,6 +1682,7 @@ cc_library(
         ":drivers_pmu",
         ":hotplug",
         ":kfmt",
+        ":vsync_book",
     ],
 )
 

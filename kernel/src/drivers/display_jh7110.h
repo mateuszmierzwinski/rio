@@ -68,6 +68,11 @@ void display_jh7110_watch_hotplug(void);
  * mode's rate and no underflow after). KERR_IO when any was not clean. */
 int display_jh7110_cycle_test(uint32_t cycles);
 
+/* `minikern.hdmiflip=<n>`: n flips, one a vsync, between the frame and
+ * `copy`, judged by the vsync interrupt (`display_vsync_flip_test`).
+ * KERR_NODEV with nothing shown. */
+int display_jh7110_flip_test(phys_t copy, uint32_t flips, uint64_t start_ns);
+
 /* `/proc/display`: what the last start found — the mode, where the pixel
  * clock comes from, the refresh rate measured against the expected one, and
  * whether the plane underflows now. "state: off" when nothing started it. */

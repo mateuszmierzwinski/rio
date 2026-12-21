@@ -11,6 +11,7 @@
 #include "drivers/ccache_jh7110.h"
 #include "drivers/crg_jh7110.h"
 #include "drivers/dc8200.h"
+#include "drivers/display_vsync.h"
 #include "drivers/gpio_jh7110.h"
 #include "drivers/i2c_dw.h"
 #include "drivers/inno_hdmi.h"
@@ -454,6 +455,7 @@ static bool a_vsync_comes(void) {
  * then the pixel clocks, then the transmitter. Proved by the gates reading
  * closed and no vsync coming. */
 static int freeze(void) {
+    display_vsync_hold(true);
     dc8200_stop();
     mmio_spin_ns(ONE_FRAME_NS);
     for (uint32_t i = 0; i < PIXEL_CLOCKS; i++) {
@@ -471,6 +473,9 @@ static int thaw(void) {
     rc = rc != KERR_OK ? rc : enable_clocks(CRG_VOUT, pixel_clocks + 1, PIXEL_CLOCKS - 1u);
     rc = rc != KERR_OK ? rc : show_on_the_monitor(RATE_PERIODS_ON_THAW);
     display.frozen = rc != KERR_OK;
+    if (!display.frozen) {
+        display_vsync_hold(false);
+    }
     return rc;
 }
 
@@ -580,7 +585,9 @@ int display_jh7110_start(const struct fdt *fdt, phys_t fb, uint32_t width, uint3
     status.result = rc;
     display.up = rc == KERR_OK;
     if (display.up) {
-        kprintf("display: HDMI is up — whether a picture shows needs someone at the monitor\n");
+        kprintf("display: HDMI is up, vsync interrupt %s — whether a picture shows needs someone "
+                "at the monitor\n",
+                display_vsync_start(t) == KERR_OK ? "armed" : "NOT armed");
     }
     return rc;
 }
@@ -626,6 +633,28 @@ static uint32_t status_number(char *out, uint32_t room, const char *name, uint32
     return status_line(out, room, name, text);
 }
 
+int display_jh7110_flip_test(phys_t copy, uint32_t flips, uint64_t start_ns) {
+    if (!display.up || display.frozen) {
+        return KERR_NODEV;
+    }
+    return display_vsync_flip_test(display.fb, copy, flips, start_ns);
+}
+
+/* The vsync half of `/proc/display`: frames and flips since the last count
+ * was started (the boot, or a flip test). */
+static uint32_t vsync_status(char *out, uint32_t room) {
+    struct vsync_book b;
+    uint32_t at;
+    display_vsync_book(&b);
+    at = status_number(out, room, "vsyncs", (uint32_t)b.vsyncs);
+    at += status_number(out + at, room - at, "vsyncs_lost", (uint32_t)b.lost);
+    at += status_number(out + at, room - at, "flips", (uint32_t)b.flips);
+    at += status_number(out + at, room - at, "flips_taken", (uint32_t)b.taken);
+    at += status_number(out + at, room - at, "flips_late", (uint32_t)b.late);
+    at += status_number(out + at, room - at, "vsync_gap_min_us", (uint32_t)(b.shortest_ns / 1000u));
+    return at + status_number(out + at, room - at, "vsync_gap_max_us", (uint32_t)(b.longest_ns / 1000u));
+}
+
 /* The hot-plug half of `/proc/display`. */
 static uint32_t hotplug_status(char *out, uint32_t room) {
     uint32_t at = status_line(out, room, "monitor", display.monitor.present ? "present" : "absent");
@@ -651,5 +680,6 @@ uint32_t display_jh7110_status(char *out, uint32_t room) {
     at += status_number(out + at, room - at, "expected_mhz", status.expected_mhz);
     at += status_line(out + at, room - at, "underflow",
                       display.up && !display.frozen && dc8200_underflow() ? "yes" : "no");
-    return at + hotplug_status(out + at, room - at);
+    at += hotplug_status(out + at, room - at);
+    return at + vsync_status(out + at, room - at);
 }

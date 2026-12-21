@@ -53,6 +53,8 @@
 #include "drivers/ccache_jh7110.h"
 #include "drivers/dc8200.h"
 #include "drivers/display_jh7110.h"
+#include "drivers/display_vsync.h"
+#include "kernel/dmamem.h"
 #include "drivers/inno_hdmi.h"
 #include "kernel/drmdev.h"
 #include "kernel/fbdev.h"
@@ -1292,6 +1294,7 @@ void smp_secondary_main(uint64_t hart) {
     fp_enable();
     trap_init_cpu();
     timer_init_cpu();
+    plic_this_hart_takes_externals(hart);
     smp_secondary_arrived(hart);
     __atomic_add_fetch(&harts_arrived, 1u, __ATOMIC_SEQ_CST);
     secondary_hart_loop();
@@ -2506,6 +2509,7 @@ static struct {
 static void refresh_display_from_beat(void) {
     uint64_t offset = 0, bytes = 0;
     display_jh7110_watch_hotplug();
+    display_vsync_report();
     /* Only what programs marked, once one marks anything (fbdev). */
     if (!fbdev_take_dirty(&offset, &bytes)) {
         display_jh7110_refresh();
@@ -2681,6 +2685,33 @@ static void hide_program_overlay(void) {
 
 static const struct fbdev_overlay_port program_overlay_port = {show_program_overlay, hide_program_overlay};
 
+/* `minikern.hdmiflip=<n>`: a copy of the frame, past the caches as the
+ * controller reads it, for the display to flip to and back n times, from
+ * `minikern.hdmiflipat=<s>` seconds of uptime (at once without it). Kept
+ * after the test: it is 8 MiB at most and only a test boot makes it. */
+static void start_the_flip_test(const struct fb_mode *fb, uint32_t flips) {
+    static struct dma_mem copy;
+    struct dma_request want = {.name = "display_flip_test", .one_run = true};
+    phys_t base = 0;
+    struct fb_mode mode;
+    int rc = fbdev_memory(&base, &mode);
+    want.bytes = (uint64_t)fb->stride * fb->height;
+    rc = rc != KERR_OK || copy.area != NULL ? rc : dma_alloc(&want, &copy);
+    if (rc == KERR_OK) {
+        const uint64_t *from = mmu_phys_to_virt(base);
+        uint64_t *to = copy.cpu;
+        for (uint64_t i = 0; i < want.bytes / sizeof *to; i++) {
+            to[i] = from[i];
+        }
+        dma_publish();
+        rc = display_jh7110_flip_test(dma_address(&copy, 0), flips,
+                                      cmdline_number(boot_cmdline, "minikern.hdmiflipat", 0) *
+                                          1000000000ull);
+    }
+    kprintf("display: flip test of %u flips %s (rc %d)\n", flips,
+            rc == KERR_OK ? "started" : "NOT started", rc);
+}
+
 /* Once HDMI is started: the beat that flushes the frame and watches the
  * hot-plug line, the overlay port, and what the command line asks to try. */
 static void keep_the_display_going(const struct fb_mode *fb) {
@@ -2693,6 +2724,9 @@ static void keep_the_display_going(const struct fb_mode *fb) {
     }
     if (cmdline_has(boot_cmdline, "minikern.hdmioverlay")) {
         try_the_overlay(fb);
+    }
+    if (cmdline_has(boot_cmdline, "minikern.hdmiflip")) {
+        start_the_flip_test(fb, (uint32_t)cmdline_number(boot_cmdline, "minikern.hdmiflip", 600));
     }
     if (cmdline_has(boot_cmdline, "minikern.hdmicycle")) {
         (void)display_jh7110_cycle_test(
@@ -5608,6 +5642,7 @@ static void kmain_high(uint64_t hart, uint64_t dtb) {
     struct bootinfo info = {0};
     console_attach(&con);
     trap_set_lock(klock_enter, klock_exit);
+    klock_set_waiting_hook(trap_serve_lockless_while_waiting);
     /* The tag port, beside the lock itself: a port installed late is a port
      * that was not installed, and this file has paid for that twice. */
     trap_set_lock_tag(klock_tag);
@@ -5733,6 +5768,7 @@ void kmain(uint64_t hart, uint64_t dtb) {
      * ticket that had been served. A port that is installed late is a port
      * that was not installed. */
     trap_set_lock(klock_enter, klock_exit);
+    klock_set_waiting_hook(trap_serve_lockless_while_waiting);
     struct bootinfo info = {0};
     struct console_port con = jh7110_sbi_console();
     console_attach(&con);

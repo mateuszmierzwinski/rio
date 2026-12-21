@@ -105,6 +105,11 @@ void klock_set_raw_putc(void (*putc)(char));
  * that has waited KLOCK_STUCK_NS. `asked` says whether the hart stood still
  * for the debugger: so did the holder then, and that time is no wait. */
 void klock_set_debugger(bool (*asked)(void), void (*stuck)(void));
+/* What a hart may do while it waits, again and again: serve the interrupts
+ * that need no lock (`trap_serve_lockless_while_waiting`), which would
+ * otherwise wait as long as the lock is held — up to 44 ms on the board, and
+ * a vsync every 16.7 ms (E2.6). */
+void klock_set_waiting_hook(void (*hook)(void));
 /* Who can say more about a holder than its tag: the scheduler, which fills
  * `out` with the holder hart's thread id, the address that thread resumed
  * into, its state, what it last waited on, and its process: pid in the low

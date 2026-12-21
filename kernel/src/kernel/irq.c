@@ -29,6 +29,10 @@ int irq_register(uint32_t source, const struct irq_handler *h) {
     return KERR_OK;
 }
 
+bool irq_is_lockless(uint32_t source) {
+    return source < IRQ_MAX_SOURCES && handlers[source].handle != NULL && handlers[source].lockless;
+}
+
 void irq_dispatch(uint32_t source) {
     if (source >= IRQ_MAX_SOURCES || handlers[source].handle == NULL) {
         spurious++;
@@ -43,7 +47,7 @@ void irq_dispatch(uint32_t source) {
         }
         return;
     }
-    dispatched++;
+    __atomic_add_fetch(&dispatched, 1u, __ATOMIC_RELAXED); /* lockless handlers count too */
     taken[source]++;
     handlers[source].handle(handlers[source].self);
 }

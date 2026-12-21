@@ -5,7 +5,7 @@
 
 #include "ktest.h"
 
-#define MARK 0x00ffffffu /* a colour the screen never uses */
+#define MARK 0xdeadbeefu /* never written: the screen leaves the top byte 0 */
 
 static struct bootlogo_frame frame_of(uint32_t w, uint32_t h, uint32_t stride) {
     struct bootlogo_frame f = {calloc((size_t)stride * h, 4), w, h, stride};

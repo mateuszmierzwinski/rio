@@ -298,6 +298,34 @@ int dc8200_scanout(phys_t fb, uint32_t stride, const struct display_timing *t) {
     return KERR_OK;
 }
 
+int dc8200_flip(phys_t fb) {
+    if (regs == NULL) {
+        return KERR_NODEV;
+    }
+    if ((fb >> 32) != 0) {
+        return KERR_RANGE;
+    }
+    put(FB_CONFIG_EX, get(FB_CONFIG_EX) & ~FB_EX_COMMIT);
+    put(FB_ADDRESS, (uint32_t)fb);
+    put(FB_CONFIG_EX, get(FB_CONFIG_EX) | FB_EX_COMMIT);
+    return KERR_OK;
+}
+
+bool dc8200_commit_pending(void) {
+    return regs != NULL && (get(FB_CONFIG_EX) & FB_EX_COMMIT) != 0;
+}
+
+uint32_t dc8200_fb_address(void) {
+    return regs == NULL ? 0u : get(FB_ADDRESS);
+}
+
+void dc8200_vsync_interrupt(bool on) {
+    if (regs != NULL) {
+        put(IRQ_EN, on ? get(IRQ_EN) | IRQ_DISPLAY0_VSYNC : get(IRQ_EN) & ~IRQ_DISPLAY0_VSYNC);
+        (void)get(IRQ_ACK); /* reading acknowledges: what came before is forgotten */
+    }
+}
+
 void dc8200_stop(void) {
     if (regs == NULL) {
         return;

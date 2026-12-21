@@ -87,6 +87,24 @@ uint32_t dc8200_debug_counter(uint32_t select);
  * below 4 GiB: KERR_RANGE otherwise. */
 int dc8200_scanout(phys_t fb, uint32_t stride, const struct display_timing *t);
 
+/* Shows the picture at `fb` from the next vsync: the address written with the
+ * plane's commit bit clear, then the bit set, so the controller takes it whole
+ * at the frame's end (StarFive's order). Same stride and size as the scanout.
+ * KERR_RANGE above 4 GiB. */
+int dc8200_flip(phys_t fb);
+
+/* Whether the plane's commit bit still reads set: if the controller clears it
+ * when it latches, a set bit at a vsync is a flip it did not take. */
+bool dc8200_commit_pending(void);
+
+/* The address the plane was last given. */
+uint32_t dc8200_fb_address(void);
+
+/* Display 0's vsync interrupt on or off (PLIC 95), pending ones forgotten.
+ * While on, the interrupt's handler owns the acknowledge register, so nothing
+ * else may poll `dc8200_vsync_seen`. */
+void dc8200_vsync_interrupt(bool on);
+
 /* Stops display 0: its plane off and its panel stopped, so the controller
  * fetches nothing and raises no vsync. `dc8200_scanout` starts it again,
  * programming everything anew. Call before the pixel clock is gated. */

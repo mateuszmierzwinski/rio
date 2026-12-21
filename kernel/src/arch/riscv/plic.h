@@ -38,6 +38,21 @@ int plic_init(const struct fdt *fdt, uint64_t hart);
 /* Lets source `irq` through to this hart, at the lowest priority that is
  * still above the threshold. */
 void plic_enable(uint32_t irq);
+
+/* A secondary hart opens its own supervisor context (threshold 0) and takes
+ * external interrupts, so a source routed everywhere can reach it. Nothing
+ * for a hart the tree gives no such context. */
+void plic_this_hart_takes_externals(uint64_t hart);
+
+/* Enables (or disables) `irq` in every hart's supervisor context, so the
+ * first hart free to take it claims it: for a lockless handler (E2.6), which
+ * must not wait for the one hart that may be in the kernel with interrupts
+ * off. Called with the kernel lock held, as plic_enable is. */
+void plic_route_everywhere(uint32_t irq, bool on);
+
+/* Whether this hart's context holds only routed sources: every hart but the
+ * one `plic_init` was given, whose context also holds the rest. */
+bool plic_this_hart_takes_routed_only(void);
 void plic_disable(uint32_t irq);
 
 /* Whether `irq` is pending at its gateway — set when the source asserts,
