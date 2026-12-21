@@ -35,6 +35,12 @@ struct hibernate_ports {
     void (*wake_devices)(void);  /* after, when the machine goes on */
     void (*power_off)(void);
     void (*reboot)(void);
+    uint32_t (*boot_hart_index)(void); /* where the snapshot is taken: others park */
+    void (*restart_harts)(uint64_t indices); /* parked harts, started as at boot */
+    /* First thing in a restored kernel, with interrupts off and `stvec` still
+     * the landing: the trap vector, the clock (`snapshot_ns`), this hart's
+     * timer and interrupt controller, put back. */
+    void (*resumed)(uint64_t snapshot_ns);
 };
 
 void hibernate_set_ports(const struct hibernate_ports *ports);

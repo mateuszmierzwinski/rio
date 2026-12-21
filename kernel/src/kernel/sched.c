@@ -2169,6 +2169,60 @@ void sched_forget_address_space(const struct uproc *p) {
  * sequence whose middle cannot be named honestly — "run_the_thread" would
  * hide that control leaves and comes back on the same line (Rule 11,
  * Naming). */
+/* ── parking the other harts (hibernation, S1.4 and S1.5) ─────────────── */
+
+/* While one hart takes a snapshot, every other one stops in the firmware,
+ * outside any thread and holding no ticket of the lock: a restored kernel
+ * then has no hart halfway through anything, and starts them all afresh. */
+static bool parking;
+static uint32_t parking_keeper = SMP_MAX_HARTS;
+static uint64_t parked_harts; /* by index */
+
+/* At the top of the scheduling loop, where this hart runs no thread: stops
+ * here when asked, letting go of the lock first. Never returns then. */
+static void park_if_asked(struct hartstate *h, bool took) {
+    uint32_t i = smp_hart_index();
+    if (!__atomic_load_n(&parking, __ATOMIC_ACQUIRE) || i == parking_keeper || !took) {
+        return;
+    }
+    unload_before_idling(h);
+    h->idle = false;
+    __atomic_or_fetch(&parked_harts, 1ull << i, __ATOMIC_ACQ_REL);
+    klock_exit(true);
+    for (;;) {
+        (void)sbi_hart_stop();
+    }
+}
+
+void sched_park_other_harts(void) {
+    parking_keeper = smp_hart_index();
+    __atomic_store_n(&parking, true, __ATOMIC_RELEASE);
+    for (uint32_t i = 0; i < SMP_MAX_HARTS; i++) {
+        if (i != parking_keeper && harts[i].joined) {
+            harts[i].preempt_pending = true;
+            poke_one_hart(i);
+        }
+    }
+}
+
+uint32_t sched_harts_not_parked(void) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < SMP_MAX_HARTS; i++) {
+        bool parked = (__atomic_load_n(&parked_harts, __ATOMIC_ACQUIRE) >> i & 1u) != 0u;
+        n += i != parking_keeper && harts[i].joined && !parked ? 1u : 0u;
+    }
+    return n;
+}
+
+uint64_t sched_stop_parking(void) {
+    __atomic_store_n(&parking, false, __ATOMIC_RELEASE);
+    return __atomic_load_n(&parked_harts, __ATOMIC_ACQUIRE);
+}
+
+void sched_hart_unparked(void) {
+    __atomic_and_fetch(&parked_harts, ~(1ull << smp_hart_index()), __ATOMIC_ACQ_REL);
+}
+
 void sched_run(void) {
     struct hartstate *h;
     bool took = klock_enter();
@@ -2181,6 +2235,7 @@ void sched_run(void) {
         timer_take_over();
     }
     while (!process_over) {
+        park_if_asked(h, took);
         uint32_t t = claim_runnable();
         if (t == SCHED_NO_THREAD) {
             /* Arm this hart for the earliest deadline anything is waiting

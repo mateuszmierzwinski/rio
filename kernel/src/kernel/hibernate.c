@@ -5,6 +5,7 @@
 
 #include "arch/riscv/hibctx.h"
 #include "arch/riscv/mmu.h"
+#include "arch/riscv/smp.h"
 #include "arch/riscv/timer.h"
 #include "core/bcache.h"
 #include "core/console.h"
@@ -31,6 +32,8 @@ extern const char __kernel_start[], __rodata_end[];
 #define MAX_RUNS 16384u
 #define FREEZE_LIMIT_NS 10000000000ull
 #define FREEZE_POLL_NS 10000000ull
+#define PARK_LIMIT_NS 2000000000ull
+#define PARK_POLL_NS 1000000ull
 
 /* A run of frames reserved for the copies. */
 struct copy_run {
@@ -237,6 +240,31 @@ static void copy_used_frames(phys_t firmware_end) {
     w.pages = n;
 }
 
+/* Every other hart stopped in the firmware, or a refusal; those that did
+ * stop are started again on a refusal. */
+static int park_the_others(void) {
+    uint64_t until = timer_ns() + PARK_LIMIT_NS;
+    sched_park_other_harts();
+    while (sched_harts_not_parked() != 0u && timer_ns() < until) {
+        (void)sched_sleep_until(timer_ns() + PARK_POLL_NS);
+    }
+    if (sched_harts_not_parked() == 0u) {
+        return KERR_OK;
+    }
+    if (ports.restart_harts != NULL) {
+        ports.restart_harts(sched_stop_parking());
+    }
+    last.why = "a hart would not park";
+    return KERR_BUSY;
+}
+
+static void start_the_others(void) {
+    uint64_t parked = sched_stop_parking();
+    if (ports.restart_harts != NULL && parked != 0u) {
+        ports.restart_harts(parked);
+    }
+}
+
 /* Answers 1 when this returns a second time, in a restored kernel. Nothing
  * after the save may change this frame but `restored`: a restore comes back
  * into it as it was then (hibctx.h). */
@@ -245,9 +273,13 @@ static long take_the_snapshot(phys_t firmware_end) {
     long restored;
     w.overflow = false;
     w.header.snapshot_ns = timer_ns();
+    w.header.snapshot_hart = smp_this_hart();
+    __asm__ volatile("csrr %0, satp" : "=r"(w.header.kernel_satp));
     restored = hib_save_context(&w.ctx);
     if (restored == 0) {
         copy_used_frames(firmware_end);
+    } else if (ports.resumed != NULL) {
+        ports.resumed(w.header.snapshot_ns); /* before interrupts: stvec is the landing */
     }
     hib_interrupts_back(were_on);
     return restored;
@@ -375,6 +407,26 @@ static uint64_t us_since(uint64_t *mark) {
 }
 
 /* Steps 2 to 5, timed. Answers 1 for a restored kernel. */
+/* Devices quiet, the other harts parked, the snapshot, and everything going
+ * again: answers 1 in a restored kernel, else KERR_OK or why not. Both ways
+ * out of the snapshot start the others and wake the devices. */
+static int snapshot_alone(phys_t firmware_end) {
+    int rc;
+    long restored = 0;
+    if (ports.quiet_devices != NULL) {
+        ports.quiet_devices();
+    }
+    rc = park_the_others();
+    if (rc == KERR_OK) {
+        restored = take_the_snapshot(firmware_end);
+    }
+    start_the_others();
+    if (ports.wake_devices != NULL) {
+        ports.wake_devices();
+    }
+    return restored != 0 ? 1 : rc;
+}
+
 static int sync_snapshot_write(phys_t firmware_end, uint64_t *mark) {
     int rc = xfsmount_flush();
     last.sync_us = us_since(mark);
@@ -383,15 +435,10 @@ static int sync_snapshot_write(phys_t firmware_end, uint64_t *mark) {
         last.why = rc == KERR_NOMEM ? "not enough free memory for the copy" : "the volumes would not sync";
         return rc;
     }
-    if (ports.quiet_devices != NULL) {
-        ports.quiet_devices();
-    }
-    if (take_the_snapshot(firmware_end) != 0) {
-        return 1;
-    }
+    rc = snapshot_alone(firmware_end);
     last.snapshot_us = us_since(mark);
-    if (ports.wake_devices != NULL) {
-        ports.wake_devices();
+    if (rc != KERR_OK) {
+        return rc; /* 1: restored */
     }
     rc = w.overflow ? KERR_NOSPC : write_the_image(firmware_end);
     last.write_us = us_since(mark);
@@ -399,9 +446,19 @@ static int sync_snapshot_write(phys_t firmware_end, uint64_t *mark) {
     return rc;
 }
 
+/* The snapshot is taken on the boot hart, so the harts that park are always
+ * secondaries, started again the way they were at boot. */
+static uint64_t move_to_the_boot_hart(void) {
+    uint64_t was = sched_affinity();
+    if (ports.boot_hart_index != NULL) {
+        (void)sched_set_affinity(1ull << ports.boot_hart_index());
+    }
+    return was;
+}
+
 int hibernate(const char *path, enum hib_after after) {
     phys_t firmware_end = 0;
-    uint64_t kernel_bytes = 0, mark = timer_ns();
+    uint64_t kernel_bytes = 0, mark = timer_ns(), affinity = move_to_the_boot_hart();
     int rc;
     mmu_kernel_phys_range(&firmware_end, &kernel_bytes);
     last = (struct hib_outcome){.why = "started"};
@@ -421,6 +478,7 @@ int hibernate(const char *path, enum hib_after after) {
     last.pages = w.pages;
     give_back_everything();
     sched_thaw_all();
+    (void)sched_set_affinity(affinity);
     return rc;
 }
 

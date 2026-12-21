@@ -39,6 +39,11 @@ struct irq_handler {
  * each believe it is theirs. */
 int irq_register(uint32_t source, const struct irq_handler *h);
 
+/* Every source with a handler enabled again at the controller (a restored
+ * kernel's, whose controller a reboot reset); lockless ones are routed by
+ * their owners. */
+void irq_enable_registered(void);
+
 /* Whether the source's handler runs without the kernel lock. */
 bool irq_is_lockless(uint32_t source);
 

@@ -1,0 +1,137 @@
+Ie bus probed.
+starfive_7110_pcie pcie@9c0000000: Starfive PCIe bus probed.
+In:    serial@10000000
+Out:   serial@10000000
+Err:   serial@10000000
+Net:   eth0: ethernet@16030000, eth1: ethernet@16040000
+starting USB...
+Bus xhci_pci: Register 5000420 NbrPorts 5
+Starting the controller
+USB XHCI 1.00
+scanning bus xhci_pci for devices... 2 USB Device(s) found
+       scanning usb for storage devices... 0 Storage Device(s) found
+Working FDT set to ff704a20
+Card did not respond to voltage select! : -110
+Card did not respond to voltage select! : -110
+7[r[999;999H[6n8Card did not respond to voltage select! : -110
+Card did not respond to voltage select! : -110
+Cannot persist EFI variables without system partition
+[?25l[2J[1;1H[1;1H[2K[2;3H*** U-Boot Boot Menu ***[0K[3;1H[2K[8;1H[2K[9;3HPress UP/DOWN to move, ENTER to select, ESC to quit[0K[10;1H[2K[4;7H[7mminikern from SD[0m[5;7Hnvme 0[6;7HExit[8;3HHit any key to stop autoboot: 2 [8;3HHit any key to stop autoboot: 1 [8;1H[2K[?25h[2J[1;1H1168281 bytes read in 5 ms (222.8 MiB/s)
+Moving Image from 0x82000000 to 0x40200000, end=0x41f89000
+## Flattened Device Tree blob at ff704a20
+   Booting using the fdt blob at 0xff704a20
+Working FDT set to ff704a20
+   Loading Device Tree to 00000000fe6c0000, end 00000000fe6d041f ... OK
+Working FDT set to fe6c0000
+
+Starting kernel ...
+
+
+[00:00:00.000] I minikern 1.1 (RISC-V 64, rv64gc), hart 2
+[00:00:00.000] I sbi: timer yes, hart-state yes, reset yes, debug-console yes, remote-fence yes
+[00:00:00.000] I boot: device tree at 00000000fe6c0000, 45056 bytes
+[00:00:00.000] I mem: 8192 MiB at 0000000040000000
+[00:00:00.000] I cmdline: "console=sbi minikern.disk=nvme minikern.init=1"
+[00:00:00.000] I mmu: sv39 on, 7 table pages, kernel text read-execute
+[00:00:00.000] I mmu: direct map at fffffff400000000 (randomised: firmware seed and timer)
+[00:00:00.000] I mmu: the kernel runs at ffffffc000200c24, its own half
+[00:00:00.000] I boot: device tree at fffffff4be6c0000, 45056 bytes
+[00:00:00.000] I mem: 8192 MiB at 0000000040000000
+[00:00:00.000] I cmdline: "console=sbi minikern.disk=nvme minikern.init=1"
+[00:00:00.000] I uart: registers 4 bytes apart, 4-byte accesses
+[00:00:00.000] I uart: /soc/serial@10000000 at 0000000010000000, taken over from sbi
+[00:00:00.000] I areas: 64 MiB at 42200000 for contiguous areas
+[00:00:00.000] I mem: 2072172 of 2097152 pages free (8094 MiB of 8192 MiB)
+[00:00:00.000] I plic: at 000000000c000000, hart 2 uses context 4
+[00:00:08.572] I timer: 4000000 Hz counter, 100 ticks a second
+[00:00:08.579] I crg: sys at 0000000013020000, aon at 0000000017000000
+[00:00:08.586] I pci: /soc/pcie@940000000 at 0000000940000000
+[00:00:08.592] I pci: /soc/pcie@9c0000000 at 00000009c0000000
+[00:00:08.598] I pci: 00:00.0  1556:1111  class 060400
+[00:00:08.603] I pci: 01:00.0  1106:3483  class 0c0330
+[00:00:08.608] I pci: 00:00.0  1556:1111  class 060400
+[00:00:08.612] I pci: 01:00.0  126f:2263  class 010802
+[00:00:08.617] I pci: 01:00.0 keeping its BAR0 at 0000000038000000, 16 KiB
+[00:00:08.624] I nvme: PCIe link gen2 x1 (the drive can do gen3 x4), payload 128 B, read request 512 B
+[00:00:08.633] I nvme: bar0 0000000038000000, cap 00100030f00103ff
+[00:00:08.640] I nvme: at most 256 KiB a command (MDTS 6)
+[00:00:08.648] I nvme: volatile write cache present: a flush sends Flush
+[00:00:08.654] I nvme: deallocate supported, a deallocated block reads back undefined
+[00:00:08.662] I disk: the root is volume 1 on nvme, labelled ROOT
+[00:00:08.669] I pci: 00:00.0  1556:1111  class 060400
+[00:00:08.674] I pci: 01:00.0  1106:3483  class 0c0330
+[00:00:08.679] I pci: 00:00.0  1556:1111  class 060400
+[00:00:08.683] I pci: 01:00.0  126f:2263  class 010802
+[00:00:08.731] I mmc: /soc/mmc@16010000: no card (rc -95, ocr 00000000 after 0 polls)
+[00:00:08.780] I mmc: /soc/mmc@16020000: no card (rc -95, ocr 00000000 after 0 polls)
+[00:00:08.788] I virtio: 0 transport slots, 0 occupied, none of type 2
+[00:00:08.795] I pci: ecam at 00000009c0000000, 4 functions
+[00:00:08.801] I disk: nvme TS128GMTE110S, 16777216 sectors of 4096 bytes (65536 MiB)
+[00:00:08.808] I uart: program output queued, transmit interrupt 32, 16-byte FIFO
+[00:00:08.824] I xfs: not an XFS filesystem (magic eb58906d)
+[00:00:09.361] I volumes: FAT32 "BOOT" mounted at /boot
+[00:00:09.366] I cmdline.txt: minikern.xfs_repair=check: taken
+[00:00:09.371] I cmdline.txt: minikern.nodisklog: taken
+[00:00:09.376] I cmdline.txt: minikern.hdmi=1280x720: taken
+[00:00:09.381] I cmdline: now "console=sbi minikern.disk=nvme minikern.init=1 minikern.xfs_repair=check minikern.nodisklog minikern.hdmi=1280x720"
+[00:00:09.403] I xfs: not an XFS filesystem (magic 00000000)
+[00:00:09.408] I volumes: candidate 2 is not a filesystem this kernel mounts (rc -22)
+[00:00:09.425] I xfs: v5, 16777216 blocks of 4096 bytes, 4 groups, 512-byte inodes, root 128, label "ROOT"
+[00:00:09.435] I xfs: boot repair: the root: checking, writing nothing (minikern.xfs_repair=check)
+[00:00:09.558] I xfs: inode 67270891 is version 3 and calls itself 162027
+[00:00:09.564] I xfs: inode 67270892 is version 3 and calls itself 162028
+[00:00:09.570] I xfs: inode 67270893 is version 3 and calls itself 162029
+[00:00:09.577] I xfs: inode 67270894 is version 3 and calls itself 162030
+[00:00:09.583] I xfs: inode 67270895 is version 3 and calls itself 162031
+[00:00:09.590] I xfs: inode 67270896 is version 3 and calls itself 162032
+[00:00:09.596] I xfs: inode 67270897 is version 3 and calls itself 162033
+[00:00:09.603] I xfs: inode 67270898 is version 3 and calls itself 162034
+[00:00:09.609] I xfs: inode 67270899 is version 3 and calls itself 162035
+[00:00:09.616] I xfs: inode 67270900 is version 3 and calls itself 162036
+[00:00:09.622] I xfs: inode 67270901 is version 3 and calls itself 162037
+[00:00:09.629] I xfs: inode 67270902 is version 3 and calls itself 162038
+[00:00:09.635] I xfs: inode 67270903 is version 3 and calls itself 162039
+[00:00:09.642] I xfs: inode 67270904 is version 3 and calls itself 162040
+[00:00:09.648] I xfs: inode 67270905 is version 3 and calls itself 162041
+[00:00:09.655] I xfs: inode 67270906 is version 3 and calls itself 162042
+[00:00:09.661] I xfs: inode 67270907 is version 3 and calls itself 162043
+[00:00:09.668] I xfs: inode 67270908 is version 3 and calls itself 162044
+[00:00:09.674] I xfs: inode 67270909 is version 3 and calls itself 162045
+[00:00:09.681] I xfs: inode 67270910 is version 3 and calls itself 162046
+[00:00:09.687] I xfs: inode 67270911 is version 3 and calls itself 162047
+[00:00:09.698] I xfs: repair (check only): 27 chunks, 293 inodes checked; 0 bad, 21 free reset, 0 files recovered (0 blocks kept), 0 extents (0 blocks) freed, 0 dirs salvaged (0 entries), 0 entries removed, 0 orphans linked, 0 link counts, 0 '..' fixed: rc -117
+[00:00:09.721] I xfs: boot repair: the root: the check found 21 thing(s) to repair; minikern.xfs_repair=1 repairs them
+[00:00:09.731] I volumes: "ROOT" at / (the root filesystem's own mount)
+[00:00:09.738] I xfs:   ./
+[00:00:09.740] I xfs:   ../
+[00:00:09.743] I xfs:   bin/
+[00:00:09.745] I xfs:   sbin/
+[00:00:09.748] I xfs:   dev/
+[00:00:09.751] I xfs:   proc/
+[00:00:09.753] I xfs:   tmp/
+[00:00:09.756] I xfs:   root/
+[00:00:09.759] I xfs:   run/
+[00:00:09.761] I xfs:   etc/
+[00:00:09.764] I xfs:   var/
+[00:00:09.766] I xfs:   volumes/
+[00:00:09.769] I xfs:   lost+found/
+[00:00:09.772] I xfs:   usr/
+[00:00:09.775] I xfs:   lib/
+[00:00:09.778] I xfs:   hibernate
+[00:00:09.781] I xfs: mounted read-write, 16 entries in /
+[00:00:09.786] I volumes: 2 mounted
+[00:00:09.789] I volumes:   /boot -> BOOT
+[00:00:09.793] I volumes:   / -> ROOT
+[00:00:15.104] I hibernate: restoring 83403 pages on hart 2
+[00:01:40.148] I hibernate: **restored**; the clock goes on from 100148 ms
+[00:01:40.157] I hibernate: test done (rc 0); /proc/hibernate says how
+hibcount 54
+[00:01:40.362] I governor: 375000 kHz (critical temperature at 95000 mC, 100% load)
+hibcount 55
+hibcount 56
+hibcount 57
+hibcount 58
+hibcount 59
+hibcount 60
+hibcount 61
+hibcount 62

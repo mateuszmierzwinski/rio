@@ -29,6 +29,14 @@ int irq_register(uint32_t source, const struct irq_handler *h) {
     return KERR_OK;
 }
 
+void irq_enable_registered(void) {
+    for (uint32_t i = 1; i < IRQ_MAX_SOURCES; i++) {
+        if (handlers[i].handle != NULL && !handlers[i].lockless) {
+            plic_enable(i);
+        }
+    }
+}
+
 bool irq_is_lockless(uint32_t source) {
     return source < IRQ_MAX_SOURCES && handlers[source].handle != NULL && handlers[source].lockless;
 }

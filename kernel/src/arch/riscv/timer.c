@@ -29,10 +29,21 @@ void timer_take_over(void) {
     timer.handed_over = true;
 }
 
+/* What a restored kernel adds to the counter (`timer_continue_from`): the
+ * counter starts again from 0 at every boot, and the saved kernel's every
+ * deadline and timestamp was counted from its own boot. 0 otherwise. */
+static uint64_t counter_offset;
+
 uint64_t timer_now(void) {
     uint64_t t;
     __asm__ volatile("rdtime %0" : "=r"(t));
-    return t;
+    return t + counter_offset;
+}
+
+/* A deadline as the comparator takes it: the raw counter, without the
+ * offset; one that is already due fires at once. */
+static uint64_t raw_counter(uint64_t at) {
+    return at > counter_offset ? at - counter_offset : 1u;
 }
 
 /* Each hart's own next deadline and its own tick count.
@@ -89,7 +100,7 @@ static void arm_comparator(uint32_t me) {
     if (per_hart[me].extra_wake != 0 && per_hart[me].extra_wake < at) {
         at = per_hart[me].extra_wake;
     }
-    sbi_set_timer(at);
+    sbi_set_timer(raw_counter(at));
 }
 
 void timer_wake_at(uint64_t ns) {
@@ -209,7 +220,7 @@ static void set_hart_timer(uint32_t me, uint64_t at) {
         __asm__ volatile("csrc sie, %0" : : "r"(SIE_STIMER) : "memory");
         return;
     }
-    sbi_set_timer(at);
+    sbi_set_timer(raw_counter(at));
     __asm__ volatile("csrs sie, %0" : : "r"(SIE_STIMER) : "memory");
 }
 
@@ -534,4 +545,10 @@ uint64_t timer_frequency(void) {
 
 bool timer_ready(void) {
     return timer.up;
+}
+
+void timer_continue_from(uint64_t ns) {
+    uint64_t raw, want = counter_of_ns(ns);
+    __asm__ volatile("rdtime %0" : "=r"(raw));
+    counter_offset = want > raw ? want - raw : 0u;
 }

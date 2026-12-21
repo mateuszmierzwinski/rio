@@ -1,0 +1,57 @@
+S1.5: restoring at boot (2026-12-21)
+
+Done when: a counting Go program carries on after reboot mode; a stale image
+is refused.
+
+How (kernel/hibresume.c, arch/riscv/hibtramp.S): right after the root volume
+is mounted, before anything writes it, the image at /hibernate is held
+against this kernel's build id, the RAM, the volume's UUID and log position;
+its tables are checked; every page is read into a frame that is free and that
+no saved page goes to, each chunk's CRC checked. The trampoline and a plan go
+into two more such frames, the header is cleared on the disk, NVMe is
+disabled, and the saved hart (recorded in the header; the snapshot is taken
+on the boot hart, every other hart parked in the firmware) is started at the
+trampoline through SBI HSM — through a relay hart when it is the booting
+one. With translation off it copies every page home, loads the saved
+context, sets the saved satp with stvec at hib_resume_landing, and the
+saved kernel returns from hib_save_context a second time. It puts back its
+trap vector, the clock (timer_continue_from: the counter starts at 0 every
+boot), its timer and interrupt-controller enables, starts the parked harts
+and thaws its programs.
+
+Board, kernel 249028a8f4853020, minikern.hdmi=off minikern.hibtest=100
+minikern.hibreboot; a QuokkaOS (Go) shell loop printing "hibcount N" to
+/dev/console every second, started over ssh:
+
+  hibcount 0 … 53
+  [00:01:46.250] I hibernate: 83403 pages written; rebooting
+  U-Boot 2025.04 …
+  [00:00:15.104] I hibernate: restoring 83403 pages on hart 2
+  [00:01:40.148] I hibernate: **restored**; the clock goes on from 100148 ms
+  [00:01:40.157] I hibernate: test done (rc 0); /proc/hibernate says how
+  hibcount 54
+  hibcount 55 … 65 (and on)
+
+Not yet (S1.6): the restored kernel has no disk (NVMe left disabled), no
+network, and no thermal sensor (the governor read garbage as critical and
+held 375 MHz, so the loop went slowly). A relay power cycle after it was an
+ordinary boot (the header had been cleared): Go gate 39 of 39.
+
+Found on the way, not caused by this work: the boot's XFS check reports 21
+inodes in group 1 whose cores carry their group-relative number ("inode
+67270891 ... calls itself 162027", 67270891 - 162027 = 2^26); the same 21
+are in the UART log of 2026-12-20 20:xx, before any hibernation code. The
+check writes nothing (minikern.xfs_repair=check). For Matt.
+
+The refusals, on the board:
+  stale: a test-mode image (69,858 pages), then /root/hib-stale-marker written
+  and synced, then a reboot:
+    [00:00:09.970] I hibernate: the image is not restored: the volume was
+                   written since; it is forgotten
+  another build: a test-mode image by kernel 249028a8 (70,884 pages), then
+  kernel 6f4a720fa1072e29 installed and booted:
+    [00:00:09.957] I hibernate: the image is not restored: written by another
+                   kernel; it is forgotten
+  Each boot then went on as an ordinary one: Go gate 39 of 39 (after the stale
+  refusal, booted false; after the other-build refusal, see the commit).
+  Kernel 6f4a720fa1072e29 (this commit), relay power cycle: Go gate 39 of 39. Host tests (hibimage, bcache, cve) pass; clang-tidy and the analyser 0 findings; Binnacle gate OK.

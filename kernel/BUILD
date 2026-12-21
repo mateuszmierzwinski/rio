@@ -2148,8 +2148,10 @@ cc_library(
     name = "kernel_uspace",
     srcs = [
         "src/arch/riscv/hibctx.S",
+        "src/arch/riscv/hibtramp.S",
         "src/arch/riscv/switch.S",
         "src/kernel/hibernate.c",
+        "src/kernel/hibresume.c",
         "src/arch/riscv/uspace_entry.S",
         "src/kernel/sched.c",
         "src/kernel/backtrace.c",
@@ -2211,8 +2213,10 @@ cc_library(
     ],
     hdrs = [
         "src/arch/riscv/hibctx.h",
+        "src/arch/riscv/hibtramp.h",
         "src/arch/riscv/sigframe.h",
         "src/kernel/hibernate.h",
+        "src/kernel/hibresume.h",
         "src/kernel/backtrace.h",
         "src/kernel/chardev.h",
         "src/kernel/drm_syncobj.h",

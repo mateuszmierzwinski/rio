@@ -44,6 +44,12 @@
  * ever. */
 int nvme_init(struct blockdev *out);
 
+/* The controller disabled and its interrupts masked: it fetches no queue and
+ * writes no memory until started again. What a booting kernel does before it
+ * hands the machine to a restored one (hibernation), whose queues are
+ * elsewhere: nothing must be left that could read stale ones. */
+void nvme_quiesce(void);
+
 /* Moves completions from spinning to sleeping, once there is an interrupt
  * controller to deliver through. Safe to call when there is no NVMe device
  * and safe to skip entirely: the driver polls correctly either way, and must,

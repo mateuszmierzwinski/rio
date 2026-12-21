@@ -34,6 +34,8 @@ static struct hib_header good(uint64_t pages) {
     h.ram_bytes = RAM_BYTES;
     h.pages = pages;
     h.restore_frame = FIRMWARE_END + 0x1000u;
+    h.snapshot_hart = 3u;
+    h.kernel_satp = 0x8000000000081234ull;
     (void)hib_layout(pages, 4u, &h, &file);
     return h;
 }
@@ -52,6 +54,7 @@ static void test_a_good_header_passes_and_reads_back(void) {
     KTEST_CHECK(hib_header_check(page, &board, &out) == HIB_OK);
     KTEST_CHECK(out.pages == 10u && out.chunks == 3u && out.restore_frame == h.restore_frame);
     KTEST_CHECK(out.frames_offset == HIB_HEADER_BYTES && out.pages_offset % HIB_PAGE_BYTES == 0u);
+    KTEST_CHECK(out.snapshot_hart == 3u && out.kernel_satp == 0x8000000000081234ull);
 }
 
 static void test_no_image_and_garbage_are_told_apart(void) {

@@ -205,6 +205,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   nothing (`THREAD_FROZEN`); `sched_first_unfrozen` says who is not there yet, `sched_thaw_all` lets go. Invisible to parents;
   SIGCONT does not thaw and a thaw does not continue a stopped thread; SIGKILL ends a frozen program. Hibernation and the
   display's unplug pause (E2.13) use it. `minikern.freezetest=<n>` cycles it, `/proc/freezer` counts.
+- **Hibernation** (plan S1): `/hibernate` on ROOT (made with `dd`, 0600). `minikern.hibtest=<s>` hibernates at that uptime and carries
+  on, `+ minikern.hibreboot` reboots to be restored, `minikern.noresume` forgets an image; `/proc/hibernate` reports. The boot checks an
+  image right after the root is mounted (`hibresume_try`) and clears its header before it hands over, so a failed restore is an
+  ordinary next boot. **The restored kernel does not yet restart its devices** (S1.6): no disk, network or thermal sensor.
 - **A fixed limit shows as "out of memory" in somebody else's program** (2026-12-20). Khronos' tests failed at 4096 GPU buffers and at
   512 mappings a process, with 8 GB free. Linux's limits are 65530 mappings and none for buffers; ours are 65530 and 32768. A process's
   regions (`struct vma_set`) may live outside the process record: copy them with `vma_copy`, hand them over with `vma_move`, never `=`.

@@ -41,6 +41,11 @@ void timer_rearm(void);
  * (at 4 MHz, 2^64 ticks is 146 thousand years). */
 uint64_t timer_now(void);
 
+/* For a restored kernel (hibernation): the clock goes on from `ns`, what it
+ * read at the snapshot, rather than from this boot's 0. Every hart's
+ * comparator follows; the time asleep is not counted. */
+void timer_continue_from(uint64_t ns);
+
 /* Nanoseconds since boot, from the counter and the frequency. */
 uint64_t timer_ns(void);
 

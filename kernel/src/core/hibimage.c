@@ -23,7 +23,9 @@
 #define AT_COOKIE 144u
 #define AT_FRAMES_CRC 152u
 #define AT_CRCS_CRC 156u
-#define AT_FIELDS_END 160u
+#define AT_HART 160u
+#define AT_SATP 168u
+#define AT_FIELDS_END 176u
 #define AT_HEADER_CRC (HIB_HEADER_BYTES - 4u)
 
 #define MAX_CHUNK_PAGES 65536u /* 256 MiB a chunk: its CRC is one 32-bit length */
@@ -112,6 +114,8 @@ static void encode_sizes(const struct hib_header *h, uint8_t *out) {
     set(out + AT_COOKIE, 8, h->resume_cookie);
     set(out + AT_FRAMES_CRC, 4, h->frames_crc);
     set(out + AT_CRCS_CRC, 4, h->crcs_crc);
+    set(out + AT_HART, 8, h->snapshot_hart);
+    set(out + AT_SATP, 8, h->kernel_satp);
 }
 
 void hib_header_encode(const struct hib_header *h, uint8_t out[HIB_HEADER_BYTES]) {
@@ -144,6 +148,8 @@ void hib_header_decode(const uint8_t in[HIB_HEADER_BYTES], struct hib_header *ou
     out->resume_cookie = get(in + AT_COOKIE, 8);
     out->frames_crc = (uint32_t)get(in + AT_FRAMES_CRC, 4);
     out->crcs_crc = (uint32_t)get(in + AT_CRCS_CRC, 4);
+    out->snapshot_hart = get(in + AT_HART, 8);
+    out->kernel_satp = get(in + AT_SATP, 8);
 }
 
 /* ── layout ────────────────────────────────────────────────────────────── */

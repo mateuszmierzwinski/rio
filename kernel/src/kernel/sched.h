@@ -667,6 +667,18 @@ uint32_t sched_stop_process(uint32_t pid);
  *   sched_freeze_if_asked  from the return to user mode (`on_user_return`)
  *
  * Kernel threads are never frozen. */
+/* **Parking the other harts** (hibernation): `sched_park_other_harts` asks
+ * every hart but this one to stop in the firmware (SBI HSM) at the top of its
+ * scheduling loop, where it runs no thread, holding nothing;
+ * `sched_harts_not_parked` counts those not there yet — poll it, with a
+ * deadline. `sched_stop_parking` ends the request and answers which hart
+ * indices are stopped, for the board to start again; a hart started again
+ * calls `sched_hart_unparked`. */
+void sched_park_other_harts(void);
+uint32_t sched_harts_not_parked(void);
+uint64_t sched_stop_parking(void);
+void sched_hart_unparked(void);
+
 void sched_freeze_all(void);
 void sched_thaw_all(void);
 uint64_t sched_first_unfrozen(void);

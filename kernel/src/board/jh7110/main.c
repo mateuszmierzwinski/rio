@@ -57,6 +57,7 @@
 #include "kernel/dmamem.h"
 #include "kernel/freezetest.h"
 #include "kernel/hibernate.h"
+#include "kernel/hibresume.h"
 #include "drivers/inno_hdmi.h"
 #include "kernel/drmdev.h"
 #include "kernel/fbdev.h"
@@ -317,6 +318,37 @@ static bool find_a_loaded_range(const char *key, phys_t *at, uint64_t *bytes) {
         return false;
     }
     return true;
+}
+
+static uint64_t restore_dtb; /* the tree, for the relay hart */
+
+/* Another hart than `not`, from the tree, to relay a restore; UINT64_MAX
+ * when there is none. */
+static uint64_t relay_hart(uint64_t not) {
+    struct fdt fdt;
+    if (fdt_open(&fdt, (const void *)(uintptr_t)restore_dtb, FDT_MAX_BYTES) != KERR_OK ||
+        smp_enumerate(&fdt, not) != KERR_OK) {
+        return UINT64_MAX;
+    }
+    for (uint32_t i = 0; i < smp_hart_count(); i++) {
+        if (smp_hart(i)->startable && smp_hart(i)->has_sv39) {
+            return smp_hart(i)->id;
+        }
+    }
+    return UINT64_MAX;
+}
+
+/* A hibernation image on the root volume restored, before anything writes
+ * the volume (S1.5): returns only when there is none, or it was refused.
+ * `minikern.noresume` forgets it instead. */
+static void restore_a_hibernated_kernel(uint64_t dtb) {
+    static const struct hibresume_ports ports = {nvme_quiesce, relay_hart};
+    restore_dtb = dtb;
+    if (cmdline_has(boot_cmdline, "minikern.noresume")) {
+        hibresume_forget("/hibernate");
+        return;
+    }
+    hibresume_try("/hibernate", &ports);
 }
 
 static void bring_up_memory(const struct bootinfo *info) {
@@ -1297,6 +1329,7 @@ void smp_secondary_main(uint64_t hart) {
     trap_init_cpu();
     timer_init_cpu();
     plic_this_hart_takes_externals(hart);
+    sched_hart_unparked();
     smp_secondary_arrived(hart);
     __atomic_add_fetch(&harts_arrived, 1u, __ATOMIC_SEQ_CST);
     secondary_hart_loop();
@@ -2775,20 +2808,59 @@ static void wake_after_the_snapshot(void) {
     display_vsync_hold(false);
 }
 
+static uint64_t booted_on; /* the boot hart's id */
+
+static uint32_t boot_hart_index(void) {
+    for (uint32_t i = 0; i < smp_hart_count(); i++) {
+        if (smp_hart(i)->id == booted_on) {
+            return i;
+        }
+    }
+    return 0u;
+}
+
+/* Parked harts, started again through the path they took at boot. */
+static void restart_harts(uint64_t indices) {
+    uint64_t satp;
+    __asm__ volatile("csrr %0, satp" : "=r"(satp));
+    for (uint32_t i = 0; i < smp_hart_count(); i++) {
+        if ((indices >> i & 1u) != 0u &&
+            sbi_hart_start(smp_hart(i)->id, mmu_virt_to_phys((const void *)_secondary_start), satp) != 0) {
+            kprintf("hibernate: hart %llu would not start again\n", (unsigned long long)smp_hart(i)->id);
+        }
+    }
+}
+
+/* First thing in a restored kernel (hibernate.h): this hart as it was set up
+ * at boot, the clock going on from the snapshot, the interrupt controller's
+ * enables, which the reboot reset, given back. */
+static void resumed_from_an_image(uint64_t snapshot_ns) {
+    trap_init_cpu();
+    fp_enable();
+    timer_continue_from(snapshot_ns);
+    timer_init_cpu();
+    plic_this_hart_takes_externals(smp_this_hart());
+    irq_enable_registered();
+    kprintf("hibernate: **restored**; the clock goes on from %llu ms\n",
+            (unsigned long long)(snapshot_ns / 1000000u));
+}
+
 static const struct hibernate_ports hibernation_ports = {
-    quiet_for_the_snapshot, wake_after_the_snapshot, sbi_shutdown, sbi_reboot};
+    quiet_for_the_snapshot, wake_after_the_snapshot, sbi_shutdown, sbi_reboot,
+    boot_hart_index,        restart_harts,           resumed_from_an_image};
 
 /* `minikern.hibtest=<s>`: at s seconds of uptime, a test hibernation to
- * `/hibernate` that writes the image and lets everything go again (S1.4). */
+ * `/hibernate` that writes the image and lets everything go again (S1.4) —
+ * or, with `minikern.hibreboot`, reboots to be restored (S1.5). */
 static void hibernate_test_thread(void *arg) {
     uint64_t at = (uint64_t)(uintptr_t)arg * 1000000000ull;
     int rc;
     while (timer_ns() < at) {
         (void)sched_sleep_until(at);
     }
-    rc = hibernate("/hibernate", HIB_AFTER_TEST);
+    rc = hibernate("/hibernate", cmdline_has(boot_cmdline, "minikern.hibreboot") ? HIB_AFTER_REBOOT : HIB_AFTER_TEST);
     kprintf("hibernate: test %s (rc %d); /proc/hibernate says how\n",
-            rc == KERR_OK ? "image written" : "REFUSED", rc);
+            rc == KERR_OK ? "done" : "REFUSED", rc);
 }
 
 /* The ports, `/proc/hibernate`, and the test when the command line asks. */
@@ -5771,6 +5843,7 @@ static void kmain_high(uint64_t hart, uint64_t dtb) {
      * failure this tree has recorded seven times. */
     xfsmount_set_umask_source(uspace_current_umask);
     bring_up_filesystem();
+    restore_a_hibernated_kernel(dtb);
     if (cmdline_has(boot_cmdline, "minikern.autotrim")) {
         run_autotrim();
     }
@@ -5896,6 +5969,7 @@ static void offer_the_gpu(uint64_t dtb) {
 }
 
 static void kmain_after_devices(uint64_t hart, uint64_t dtb) {
+    booted_on = hart;
     bring_up_other_harts(dtb, hart);
     start_the_watchdog(dtb);
     offer_the_i2c_buses(dtb);

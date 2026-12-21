@@ -48,6 +48,8 @@ struct hib_header {
     uint64_t restore_frame;   /* the trampoline's page: free in the saved kernel */
     uint64_t snapshot_ns;     /* the saved kernel's clock at the snapshot */
     uint64_t resume_cookie;   /* the saved kernel's, opaque here */
+    uint64_t snapshot_hart;   /* the hart that saved its context: the one to restore on */
+    uint64_t kernel_satp;     /* the saved kernel's page-table root, as `satp` takes it */
     uint32_t frames_crc;      /* of the frame table */
     uint32_t crcs_crc;        /* of the CRC table */
 };

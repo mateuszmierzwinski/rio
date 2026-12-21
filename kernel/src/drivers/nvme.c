@@ -851,6 +851,16 @@ static void say_deallocate(void) {
             nvme.dealloc_zeroes ? "as zeroes" : "undefined");
 }
 
+void nvme_quiesce(void) {
+    if (!nvme.up) {
+        return;
+    }
+    write_reg(NVME_INTMS, 0xffffffffu);
+    write_reg(NVME_CC, 0);
+    (void)wait_ready(false);
+    nvme.up = false;
+}
+
 bool nvme_can_deallocate(void) {
     return nvme.up && nvme.can_deallocate;
 }
