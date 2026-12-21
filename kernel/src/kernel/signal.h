@@ -64,6 +64,7 @@
 #define SIGTERM 15
 #define SIGCHLD 17
 #define SIGURG 23
+#define SIGWINCH 28 /* the display came back: redraw (E2.13) */
 
 /* `sa_handler`'s two reserved values. */
 #define SIG_DFL 0ull

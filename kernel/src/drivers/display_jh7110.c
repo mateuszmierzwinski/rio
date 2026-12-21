@@ -492,6 +492,20 @@ static int wait_for_a_monitor(void) {
 
 /* A monitor came: shown again, or counted as a failed thaw (frozen again,
  * and the next plug tries anew). */
+/* Who is told a monitor came or went, after the hardware followed: the
+ * composition root's (the programs on the display pause and resume, E2.13). */
+static void (*monitor_listener)(bool present);
+
+void display_jh7110_set_monitor_listener(void (*listener)(bool present)) {
+    monitor_listener = listener;
+}
+
+static void tell_the_listener(bool present) {
+    if (monitor_listener != NULL) {
+        monitor_listener(present);
+    }
+}
+
 static void on_plug(void) {
     display.plugs++;
     kprintf("display: a monitor was plugged in\n");
@@ -499,6 +513,7 @@ static void on_plug(void) {
         display.failed_thaws++;
         (void)freeze();
     }
+    tell_the_listener(true); /* resumed even when the picture failed: paused for ever is worse */
 }
 
 static void on_unplug(void) {
@@ -506,6 +521,22 @@ static void on_unplug(void) {
     display.unplugs++;
     kprintf("display: the monitor was unplugged; frozen, pixel clocks %s\n",
             rc == KERR_OK ? "gated" : "NOT all gated");
+    tell_the_listener(false);
+}
+
+int display_jh7110_pretend(bool present) {
+    if (!display.up) {
+        return KERR_NODEV;
+    }
+    if (present == !display.frozen) {
+        return KERR_OK; /* already so */
+    }
+    if (present && !monitor_on_the_line()) {
+        return KERR_NODEV; /* no monitor to show on */
+    }
+    kprintf("display: pretending the monitor was %s\n", present ? "plugged in" : "unplugged");
+    (present ? on_plug : on_unplug)();
+    return KERR_OK;
 }
 
 void display_jh7110_watch_hotplug(void) {

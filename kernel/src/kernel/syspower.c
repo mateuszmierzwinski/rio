@@ -28,22 +28,6 @@ struct power_request {
 
 static struct power_request request;
 
-/* Whether `text` (n bytes, a trailing newline or spaces allowed) is `word`. */
-static bool says(const char *text, uint32_t n, const char *word) {
-    uint32_t i = 0;
-    while (word[i] != '\0' && i < n && text[i] == word[i]) {
-        i++;
-    }
-    if (word[i] != '\0') {
-        return false;
-    }
-    for (; i < n; i++) {
-        if (text[i] != '\n' && text[i] != ' ' && text[i] != '\0') {
-            return false;
-        }
-    }
-    return true;
-}
 
 static uint32_t state_file(char *out, uint32_t room) {
     size_t n = kfmt_snprintf(out, room, "disk\n");
@@ -68,7 +52,7 @@ static int32_t disk_write(const char *text, uint32_t n) {
         return KERR_PERM;
     }
     for (uint32_t i = 0; i < MODES; i++) {
-        if (says(text, n, mode_names[i])) {
+        if (procfs_written_word(text, n, mode_names[i])) {
             chosen = i;
             return (int32_t)n;
         }
@@ -88,7 +72,7 @@ static int32_t state_write(const char *text, uint32_t n) {
     if (uspace_euid() != 0u) {
         return KERR_PERM;
     }
-    if (!says(text, n, "disk")) {
+    if (!procfs_written_word(text, n, "disk")) {
         return KERR_INVAL;
     }
     if (request.busy) {

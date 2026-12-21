@@ -215,6 +215,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **Labels** (E2.12, `core/proclabels.h`, `kernel/labels.h`): `/proc/<pid>/labels` says `display`, `display-reader`, `listener`,
   `desktop`, read from what the process holds when asked. A process sets or clears its own `desktop` mark by writing to its
   own file; it can't write another's. `vncd` is `display-reader` + `listener`.
+- **Pausing on unplug** (E2.13, `kernel/displaypause.h`): when the monitor goes, processes labelled `display` or `desktop` are
+  paused with `sched_freeze_process`, the freezer with a reason of its own: hibernation's thaw leaves them paused. On plug
+  they are resumed and sent SIGWINCH. Root can write `unplug` or `plug` to `/proc/display` to run the same path without the
+  cable; `/proc/displaypause` shows the state. `tests/userland/displaypause` (run with `hibernate` to hibernate while away).
 - **A fixed limit shows as "out of memory" in somebody else's program** (2026-12-20). Khronos' tests failed at 4096 GPU buffers and at
   512 mappings a process, with 8 GB free. Linux's limits are 65530 mappings and none for buffers; ours are 65530 and 32768. A process's
   regions (`struct vma_set`) may live outside the process record: copy them with `vma_copy`, hand them over with `vma_move`, never `=`.

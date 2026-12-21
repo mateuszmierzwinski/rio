@@ -63,6 +63,15 @@ void display_jh7110_refresh_range(uint64_t offset, uint64_t bytes);
  * programs draw. A change is taken after HOTPLUG_STREAK readings agree. */
 void display_jh7110_watch_hotplug(void);
 
+/* Told after each monitor change the hardware has followed, real or pretended. */
+void display_jh7110_set_monitor_listener(void (*listener)(bool present));
+
+/* For tests: does what an unplug (present false) or a plug does, without the
+ * cable. The hot-plug line is not believed changed, so a real change still
+ * counts; a pretended plug needs a monitor on the line. KERR_NODEV without a
+ * display or, for a plug, a monitor. */
+int display_jh7110_pretend(bool present);
+
 /* `minikern.hdmicycle=<n>`: n freezes and thaws in a row with a monitor
  * showing, each proved (the gates closed and no vsync while frozen; the
  * mode's rate and no underflow after). KERR_IO when any was not clean. */

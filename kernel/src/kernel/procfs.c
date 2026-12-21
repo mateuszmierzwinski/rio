@@ -88,6 +88,22 @@ procfs_write_fn procfs_writer_for(const char *path, uint32_t caller) {
     return fn;
 }
 
+bool procfs_written_word(const char *text, uint32_t n, const char *word) {
+    uint32_t i = 0;
+    while (word[i] != '\0' && i < n && text[i] == word[i]) {
+        i++;
+    }
+    if (word[i] != '\0') {
+        return false;
+    }
+    for (; i < n; i++) {
+        if (text[i] != '\n' && text[i] != ' ' && text[i] != '\0') {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Whose `/proc/self` a generator is describing: 0 for the caller. */
 static uint32_t subject;
 static uint32_t (*uid_of)(uint32_t pid);

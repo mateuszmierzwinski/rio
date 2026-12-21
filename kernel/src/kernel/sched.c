@@ -121,10 +121,12 @@ struct thread {
      * `RWLOCK STUCK … readers 1` on the root volume, a board no file
      * operation could reach. */
     uint32_t holds;
-    /* The freezer asks it to pause at its next return to user mode
-     * (`sched_freeze_all`); `stop_after_thaw` keeps a SIGSTOP that came
-     * while it was frozen, for the thaw to honour. */
-    bool freeze;
+    /* Why the freezer asks it to pause at its next return to user mode:
+     * FREEZE_ALL (`sched_freeze_all`, hibernation) and FREEZE_ONE
+     * (`sched_freeze_process`, the display's unplug), each let go by its
+     * own thaw; it runs again when none is left. `stop_after_thaw` keeps a
+     * SIGSTOP that came while it was frozen, for the thaw to honour. */
+    uint8_t freeze;
     bool stop_after_thaw;
     /* The files its call acts on, each held once (`sched_use_file`). */
     struct file *uses[FD_USE_MAX];
@@ -565,6 +567,9 @@ static int claim_slot(uint32_t *claimed, phys_t *stack) {
     return KERR_OK;
 }
 
+#define FREEZE_ALL 1u /* sched_freeze_all */
+#define FREEZE_ONE 2u /* sched_freeze_process */
+
 /* What a new program thread takes from the thread that made it. */
 static void inherit_from_the_creator(struct thread *t) {
     /* A new thread **inherits its creator's signal mask**, as the ABI
@@ -590,6 +595,9 @@ static void inherit_from_the_creator(struct thread *t) {
         t->harts = creator != NULL ? creator->harts : ~0ull;
         t->rt_priority = creator != NULL ? creator->rt_priority : 0u;
         t->rt_round_robin = creator != NULL && creator->rt_round_robin;
+        /* A thread made by a paused process's thread pauses with it; a
+         * forked child, another pid, would never be let go by its parent's thaw. */
+        t->freeze |= creator != NULL && creator->proc == t->proc ? (uint8_t)(creator->freeze & FREEZE_ONE) : 0u;
     }
 }
 
@@ -611,7 +619,7 @@ static int spawn(struct uproc *proc, const struct trapframe *frame, uint64_t sp,
                                     .owns_stack = true,
                                     .last_hart = SMP_MAX_HARTS,
                                     .proc = proc,
-                                    .freeze = freezer_on,
+                                    .freeze = freezer_on ? FREEZE_ALL : 0u,
                                     .spawned_ns = timer_ns(),
                                     .spawned_by = sched_current_tid()};
     inherit_from_the_creator(&threads[slot]);
@@ -3410,7 +3418,7 @@ void sched_freeze_all(void) {
         if (!a_programs_live_thread(i)) {
             continue;
         }
-        threads[i].freeze = true;
+        threads[i].freeze |= FREEZE_ALL;
         if (states[i] == THREAD_RUNNING) {
             make_it_leave(i); /* to its next return to user mode, where it pauses */
         }
@@ -3420,10 +3428,11 @@ void sched_freeze_all(void) {
     poke_idle_harts();
 }
 
-/* A thread let go: runnable again, or stopped if a SIGSTOP came meanwhile. */
-static void let_go(uint32_t i) {
-    threads[i].freeze = false;
-    if (states[i] != THREAD_FROZEN) {
+/* A thread let go of one reason: runnable again when none is left, or
+ * stopped if a SIGSTOP came meanwhile. */
+static void let_go(uint32_t i, uint8_t reason) {
+    threads[i].freeze &= (uint8_t)~reason;
+    if (threads[i].freeze != 0u || states[i] != THREAD_FROZEN) {
         return;
     }
     if (threads[i].stop_after_thaw) {
@@ -3437,7 +3446,7 @@ static void let_go(uint32_t i) {
 void sched_thaw_all(void) {
     for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
         if (a_programs_live_thread(i)) {
-            let_go(i);
+            let_go(i, FREEZE_ALL);
         }
     }
     thaws++;
@@ -3450,6 +3459,39 @@ void sched_thaw_all(void) {
 static bool frozen_enough(uint32_t i) {
     return threads[i].holds == 0 &&
            (states[i] == THREAD_FROZEN || states[i] == THREAD_STOPPED || states[i] == THREAD_BLOCKED);
+}
+
+/* Whether slot i is a live thread of process pid. */
+static bool a_thread_of(uint32_t i, uint32_t pid) {
+    return a_programs_live_thread(i) && uspace_pid_of(threads[i].proc) == pid;
+}
+
+uint32_t sched_freeze_process(uint32_t pid) {
+    uint32_t asked = 0;
+    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
+        if (!a_thread_of(i, pid)) {
+            continue;
+        }
+        threads[i].freeze |= FREEZE_ONE;
+        if (states[i] == THREAD_RUNNING) {
+            make_it_leave(i);
+        }
+        asked++;
+    }
+    poke_idle_harts();
+    return asked;
+}
+
+uint32_t sched_thaw_process(uint32_t pid) {
+    uint32_t let = 0;
+    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
+        if (a_thread_of(i, pid) && (threads[i].freeze & FREEZE_ONE) != 0u) {
+            let_go(i, FREEZE_ONE);
+            let++;
+        }
+    }
+    poke_idle_harts();
+    return let;
 }
 
 uint64_t sched_first_unfrozen(void) {

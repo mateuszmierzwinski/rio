@@ -1,0 +1,195 @@
+E2.13 — the programs on the display pause while the monitor is away (2026-12-21, VisionFive 2, kernel f26a111787bf54ce,
+1280x720, the Acer HA220Q plugged in).
+
+How (display-plan.md §10.1, §10.3):
+  - The display driver tells a listener after the hardware followed a monitor change (display_jh7110_set_monitor_listener);
+    the composition root makes it kernel/displaypause.c.
+  - Unplug: every live process whose labels (E2.12) at that moment include display or desktop is paused with
+    sched_freeze_process: the freezer's pause, with a reason of its own (FREEZE_ONE). sched_thaw_all (hibernation) clears
+    only FREEZE_ALL, so it does not let them go; a thread such a process makes pauses too.
+  - Plug: each is let go (sched_thaw_process) and sent SIGWINCH. Clocks are not rewound.
+  - /proc/displaypause: paused yes/no, the pids, pause and resume counts.
+  - The cycle test: root writes "unplug" or "plug" to /proc/display (display_jh7110_pretend), which runs the same
+    on_unplug/on_plug path as the hot-plug line, the hardware freeze and thaw included. A pretended plug needs a monitor
+    on the line. A real cable is still E2.11's open check (Matt).
+  - The DRM hotplug event waits for card1 (E2.7).
+
+tests/userland/displaypause: four children tick into pipes every 10 ms. drawer (fb0 open read-write: display), reader
+(fb0 read-only and a listening socket, as vncd: display-reader + listener), plain, desktop (the mark). Five cycles, each:
+unplug; /proc/displaypause lists drawer and desktop and not the others; over 1 s drawer and desktop write nothing and
+reader and plain go on; waitpid(WNOHANG|WUNTRACED|WCONTINUED) reports nothing for any; plug; within 0.3 s all tick,
+drawer and desktop wrote exactly one 'W' (SIGWINCH) and the others none. Then: no SIGCHLD over the run; "unplugged"
+refused EINVAL.
+
+Board run (power-cycled gate first, the labels test again, then the pause test twice):
+f26a111787bf54ce
+02:42:15 power-cycled gate
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted true)
+02:43:03 labels test
+labels: all ok
+02:43:03 displaypause test
+unplug ok 6
+drawer listed as paused: yes ok 662
+reader listed as paused: no ok 663
+plain listed as paused: no ok 664
+desktop listed as paused: yes ok 665
+drawer silent while away ok 0
+reader ticking while away ok 97
+plain ticking while away ok 97
+desktop silent while away ok 0
+no wait report while paused ok 0
+no wait report while paused ok 0
+no wait report while paused ok 0
+no wait report while paused ok 0
+plug ok 5
+drawer ticks again ok 29
+drawer told to redraw once ok 1
+reader ticks again ok 31
+reader told to redraw never ok 0
+plain ticks again ok 31
+plain told to redraw never ok 0
+desktop ticks again ok 29
+desktop told to redraw once ok 1
+unplug ok 6
+drawer listed as paused: yes ok 662
+reader listed as paused: no ok 663
+plain listed as paused: no ok 664
+desktop listed as paused: yes ok 665
+drawer silent while away ok 0
+reader ticking while away ok 83
+plain ticking while away ok 83
+desktop silent while away ok 0
+no wait report while paused ok 0
+no wait report while paused ok 0
+no wait report while paused ok 0
+no wait report while paused ok 0
+plug ok 5
+drawer ticks again ok 29
+drawer told to redraw once ok 1
+reader ticks again ok 30
+reader told to redraw never ok 0
+plain ticks again ok 30
+plain told to redraw never ok 0
+desktop ticks again ok 29
+desktop told to redraw once ok 1
+unplug ok 6
+drawer listed as paused: yes ok 662
+reader listed as paused: no ok 663
+plain listed as paused: no ok 664
+desktop listed as paused: yes ok 665
+drawer silent while away ok 0
+reader ticking while away ok 77
+plain ticking while away ok 77
+desktop silent while away ok 0
+no wait report while paused ok 0
+no wait report while paused ok 0
+no wait report while paused ok 0
+no wait report while paused ok 0
+plug ok 5
+drawer ticks again ok 29
+drawer told to redraw once ok 1
+reader ticks again ok 30
+reader told to redraw never ok 0
+plain ticks again ok 30
+plain told to redraw never ok 0
+desktop ticks again ok 29
+desktop told to redraw once ok 1
+unplug ok 6
+drawer listed as paused: yes ok 662
+reader listed as paused: no ok 663
+plain listed as paused: no ok 664
+desktop listed as paused: yes ok 665
+drawer silent while away ok 0
+reader ticking while away ok 78
+plain ticking while away ok 78
+desktop silent while away ok 0
+no wait report while paused ok 0
+no wait report while paused ok 0
+no wait report while paused ok 0
+no wait report while paused ok 0
+plug ok 5
+drawer ticks again ok 29
+drawer told to redraw once ok 1
+reader ticks again ok 30
+reader told to redraw never ok 0
+plain ticks again ok 30
+plain told to redraw never ok 0
+desktop ticks again ok 29
+desktop told to redraw once ok 1
+unplug ok 6
+drawer listed as paused: yes ok 662
+reader listed as paused: no ok 663
+plain listed as paused: no ok 664
+desktop listed as paused: yes ok 665
+drawer silent while away ok 0
+reader ticking while away ok 89
+plain ticking while away ok 89
+desktop silent while away ok 0
+no wait report while paused ok 0
+no wait report while paused ok 0
+no wait report while paused ok 0
+no wait report while paused ok 0
+plug ok 5
+drawer ticks again ok 19
+drawer told to redraw once ok 1
+reader ticks again ok 19
+reader told to redraw never ok 0
+plain ticks again ok 19
+plain told to redraw never ok 0
+desktop ticks again ok 18
+desktop told to redraw once ok 1
+a word that is neither is refused ok -22
+no SIGCHLD from any pause ok 0
+displaypause: all ok
+exit 0
+02:43:12 displaypause test with a hibernation while away
+displaypause: all ok
+exit 0
+paused: no
+pauses: 10
+resumes: 10
+pids:
+state: up
+monitor: present
+02:43:30 kernel lines
+[00:01:00.186] I display: monitor ACR 0581 "HA220Q", prefers 1920x1080 at 148500 kHz
+[00:01:00.243] I display: HDMI 1280x720, PLLs locked, TMDS on
+[00:01:00.316] I display: 59.999 Hz over 3 frames (60.000 expected, exact), pixels from the transmitter's PLL, underflow no 
+[00:01:00.328] I display: 2 program(s) resumed and told to redraw
+[00:01:00.639] I display: pretending the monitor was unplugged
+[00:01:00.714] I display: the monitor was unplugged; frozen, pixel clocks gated
+[00:01:00.721] I display: 2 program(s) on the display paused
+[00:01:01.833] I display: pretending the monitor was plugged in
+[00:01:01.838] I display: a monitor was plugged in
+[00:01:01.843] I display: transmitter sees hot-plug high
+[00:01:01.860] I display: monitor ACR 0581 "HA220Q", prefers 1920x1080 at 148500 kHz
+[00:01:01.917] I display: HDMI 1280x720, PLLs locked, TMDS on
+[00:01:01.990] I display: 60.000 Hz over 3 frames (60.000 expected, exact), pixels from the transmitter's PLL, underflow no 
+[00:01:02.002] I display: 2 program(s) resumed and told to redraw
+02:43:36 gate after
+goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted false)
+02:43:51 E213-DONE
+
+The second run's 'ok' lines were filtered in that run; it was run again with its output kept:
+
+With "hibernate": during the first cycle, a hibernation in test mode (image written, the system goes on) while away:
+result: 0
+state: written
+pages: 85028
+exit 0
+unplug ok 6
+hibernation mode test ok 4
+hibernate ok 4
+hibernation mode back to shutdown ok 8
+after hibernating: drawer still silent ok 0
+after hibernating: reader ticking ok 50
+after hibernating: plain ticking ok 51
+after hibernating: desktop still silent ok 0
+plug ok 5
+unplug ok 6
+plug ok 5
+unplug ok 6
+displaypause: all ok
+result: 0
+state: written
+pages: 74922

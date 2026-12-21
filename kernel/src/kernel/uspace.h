@@ -509,6 +509,9 @@ uint32_t uspace_signal_group(uint32_t pgid, uint32_t signo);
 uint32_t uspace_for_each_in_group(uint32_t pgid, void (*fn)(struct uproc *p, uint32_t arg),
                                   uint32_t arg);
 
+/* Every live process (not a zombie), the same way. */
+uint32_t uspace_for_each_live(void (*fn)(struct uproc *p, uint32_t arg), uint32_t arg);
+
 /* Frees an image read for an `execve`. A thin name over the heap so
  * `sys_proc.c` need not know which allocator it came from. */
 void kfree_image(void *image);

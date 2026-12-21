@@ -685,6 +685,14 @@ uint64_t sched_first_unfrozen(void);
 void sched_freeze_if_asked(void);
 void sched_freezer_counts(uint64_t *freezes, uint64_t *thaws);
 
+/* One process's threads paused the same way, for a reason of their own
+ * (E2.13, the display's unplug): `sched_thaw_all` does not let them go and
+ * `sched_thaw_process` lets go of nothing else. Invisible to the parent as
+ * above. A thread the process makes meanwhile pauses too. Each returns
+ * how many threads it asked or let go. */
+uint32_t sched_freeze_process(uint32_t pid);
+uint32_t sched_thaw_process(uint32_t pid);
+
 /* Raises a signal on a process — meaning on the thread of it that will
  * notice first. This kernel has no process-wide pending set, so "the
  * process" is approximated by its first live thread: right for the signals

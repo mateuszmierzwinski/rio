@@ -2015,20 +2015,28 @@ uint32_t uspace_signal_group(uint32_t pgid, uint32_t signo) {
     return uspace_for_each_in_group(pgid, raise_one, signo);
 }
 
-uint32_t uspace_for_each_in_group(uint32_t pgid, void (*fn)(struct uproc *p, uint32_t arg),
-                                  uint32_t arg) {
+/* Every live process, or only group pgid's when pgid is not 0: the walk
+ * both facades below share. */
+static uint32_t for_each_live_in(uint32_t pgid, void (*fn)(struct uproc *p, uint32_t arg), uint32_t arg) {
     uint32_t n = 0;
-    if (fn == NULL || pgid == 0) {
-        return 0;
-    }
-    for (uint32_t i = 0; i < PROC_MAX; i++) {
-        if (procs[i].used && !procs[i].zombie && procs[i].pgid == pgid) {
+    for (uint32_t i = 0; fn != NULL && i < PROC_MAX; i++) {
+        if (procs[i].used && !procs[i].zombie && (pgid == 0 || procs[i].pgid == pgid)) {
             fn(&procs[i], arg);
             n++;
         }
     }
     return n;
 }
+
+uint32_t uspace_for_each_in_group(uint32_t pgid, void (*fn)(struct uproc *p, uint32_t arg),
+                                  uint32_t arg) {
+    return pgid == 0 ? 0u : for_each_live_in(pgid, fn, arg);
+}
+
+uint32_t uspace_for_each_live(void (*fn)(struct uproc *p, uint32_t arg), uint32_t arg) {
+    return for_each_live_in(0, fn, arg);
+}
+
 
 uint32_t uspace_count_children(uint32_t parent_pid) {
     uint32_t n = 0;

@@ -61,6 +61,7 @@
 #include "kernel/syspower.h"
 #include "drivers/inno_hdmi.h"
 #include "kernel/drmdev.h"
+#include "kernel/displaypause.h"
 #include "kernel/fbdev.h"
 #include "core/bootlogo.h"
 #include "kernel/fdobjects.h"
@@ -2965,6 +2966,20 @@ static void start_the_freezer_test_if_asked(void) {
     }
 }
 
+/* `/proc/display`, which root may write "unplug" or "plug" to (a test of what
+ * a cable does), `/proc/displaypause`, and the programs on the display paused
+ * while the monitor is away (E2.13). */
+static void install_the_display_files(void) {
+    bool ok = procfs_add("/proc/display", display_jh7110_status) == KERR_OK;
+    ok = ok && procfs_add_writer("/proc/display", displaypause_write) == KERR_OK;
+    ok = ok && procfs_add("/proc/displaypause", displaypause_status) == KERR_OK;
+    if (!ok) {
+        kprintf("display: /proc/display or /proc/displaypause could not be registered\n");
+    }
+    displaypause_set_pretend(display_jh7110_pretend);
+    display_jh7110_set_monitor_listener(displaypause_monitor);
+}
+
 /* The display stack: the framebuffer, then — when asked — HDMI.
  *
  * `/dev/fb0` is root's and the `video` group's, 0660, as on Linux: any
@@ -2976,9 +2991,7 @@ static void bring_up_display(uint64_t dtb) {
         0660u, 0u, (uint32_t)cmdline_number(boot_cmdline, "minikern.videogid", VIDEO_GID)};
     int rc;
     bool tree = fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) == KERR_OK;
-    if (procfs_add("/proc/display", display_jh7110_status) != KERR_OK) {
-        kprintf("display: /proc/display could not be registered\n");
-    }
+    install_the_display_files();
     start_the_freezer_test_if_asked();
     install_hibernation();
     if (framebuffer_mode(tree ? &fdt : NULL, &mode) != KERR_OK) {

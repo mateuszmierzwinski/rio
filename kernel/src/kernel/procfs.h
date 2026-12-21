@@ -60,6 +60,10 @@ procfs_write_fn procfs_writer(const char *path);
  * Nobody writes another process's file. */
 procfs_write_fn procfs_writer_for(const char *path, uint32_t caller);
 
+/* For writers: whether `text` (n bytes, a trailing newline or spaces
+ * allowed) is `word`. */
+bool procfs_written_word(const char *text, uint32_t n, const char *word);
+
 /* `/proc/<pid>/fd/<n>`: the links whose names are numbers. fn writes what
  * descriptor n of process pid (0: the caller) is and returns its length, 0
  * when there is no such descriptor or the caller may not see it. */
