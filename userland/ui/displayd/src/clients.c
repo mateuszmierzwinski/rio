@@ -1,0 +1,240 @@
+#include "clients.h"
+
+#include <string.h>
+
+#include "chrome.h"
+
+#define CASCADE 32
+#define FIRST_X 160
+#define FIRST_Y 80
+#define CLOSE_BUTTON_X 14 /* chrome.c: the first of the three buttons */
+#define BUTTON_SIDE 12
+
+void clients_init(struct clients *c, struct window_control *control, uint32_t *const surfaces[WINDOW_SLOTS],
+                  struct scene *scene, const struct canvas_font *font, struct clients_ports ports) {
+    memset(c, 0, sizeof *c);
+    c->control = control, c->scene = scene, c->font = font, c->ports = ports;
+    for (uint32_t i = 0; i < WINDOW_SLOTS; i++) {
+        c->client[i].surface = surfaces[i];
+    }
+}
+
+/* ── events to a program ──────────────────────────────────────────────────── */
+
+/* One event into connection i's ring, dropped when the program has not kept
+ * up: displayd never waits for a program. */
+static void send_event(struct clients *c, uint32_t i, struct window_event e) {
+    struct window_slot *s = &c->control->slot[i];
+    uint32_t written = atomic_load_explicit(&s->events_written, memory_order_relaxed);
+    if (written - atomic_load_explicit(&s->events_read, memory_order_acquire) >= WINDOW_RING) {
+        return;
+    }
+    s->event[written % WINDOW_RING] = e;
+    atomic_store_explicit(&s->events_written, written + 1u, memory_order_release);
+    atomic_fetch_add(&s->event_wake, 1u);
+    if (c->ports.wake != NULL) {
+        c->ports.wake(&s->event_wake);
+    }
+}
+
+/* ── the requests, checked ────────────────────────────────────────────────── */
+
+static struct client_window *window_of(struct client *cl, uint32_t handle) {
+    for (uint32_t k = 0; k < CLIENT_WINDOWS_MAX; k++) {
+        if (handle != 0 && cl->win[k].handle == handle) {
+            return &cl->win[k];
+        }
+    }
+    return NULL;
+}
+
+/* Whether a create's pixels lie wholly inside the program's surface area. */
+static bool fits(const struct window_request *r) {
+    uint64_t end = (uint64_t)r->offset + ((uint64_t)r->stride * (uint64_t)(r->h - 1) + (uint64_t)r->w) * 4u;
+    return r->w > 0 && r->h > 0 && r->w <= WINDOW_SIDE_MAX && r->h <= WINDOW_SIDE_MAX &&
+           r->stride >= (uint32_t)r->w && r->stride <= WINDOW_SIDE_MAX && r->offset % 4u == 0 &&
+           end <= WINDOW_SURFACE_BYTES;
+}
+
+static void copy_title(char *to, const char *from) {
+    memcpy(to, from, WINDOW_TITLE_MAX - 1u);
+    to[WINDOW_TITLE_MAX - 1u] = '\0'; /* a program's string: cut at its room */
+}
+
+static void draw_frame(struct clients *c, const struct client_window *w) {
+    struct canvas *frame = scene_frame(c->scene, w->scene_id);
+    if (frame != NULL) {
+        chrome_frame(frame, c->scene->radius, c->font, w->title);
+        scene_window_changed(c->scene, w->scene_id, (struct canvas_rect){0, 0, frame->width, CHROME_TITLE_HEIGHT});
+    }
+}
+
+/* Where the next window goes: cascading down from the top left. */
+static struct canvas_rect place_for(struct clients *c, int32_t w, int32_t h) {
+    int32_t step = (int32_t)(c->placed++ % 8u) * CASCADE;
+    return (struct canvas_rect){FIRST_X + step, FIRST_Y + step, w, h};
+}
+
+/* A free window entry of the connection, or NULL. */
+static struct client_window *free_window_of(struct client *cl) {
+    for (uint32_t k = 0; k < CLIENT_WINDOWS_MAX; k++) {
+        if (cl->win[k].handle == 0) {
+            return &cl->win[k];
+        }
+    }
+    return NULL;
+}
+
+static bool create(struct clients *c, uint32_t i, const struct window_request *r) {
+    struct client *cl = &c->client[i];
+    struct client_window *slot = free_window_of(cl);
+    struct canvas surface;
+    if (slot == NULL || r->handle == 0 || window_of(cl, r->handle) != NULL || cl->surface == NULL || !fits(r)) {
+        return false;
+    }
+    surface = (struct canvas){cl->surface + r->offset / 4u, r->w, r->h, (int32_t)r->stride};
+    slot->scene_id = scene_open_on(c->scene, place_for(c, r->w, r->h), surface, true);
+    if (slot->scene_id == 0) {
+        return false;
+    }
+    slot->handle = r->handle;
+    copy_title(slot->title, r->title);
+    draw_frame(c, slot);
+    return true;
+}
+
+static void close_window(struct clients *c, struct client_window *w) {
+    scene_close(c->scene, w->scene_id);
+    memset(w, 0, sizeof *w);
+}
+
+static void damage(struct clients *c, struct client_window *w, const struct window_request *r) {
+    scene_window_changed(c->scene, w->scene_id, (struct canvas_rect){r->x, r->y, r->w, r->h});
+}
+
+/* A resize: the same checks as a create, on the program's own window. */
+static bool resize(struct clients *c, uint32_t i, struct client_window *w, const struct window_request *r) {
+    struct client *cl = &c->client[i];
+    struct canvas surface;
+    if (cl->surface == NULL || !fits(r)) {
+        return false;
+    }
+    surface = (struct canvas){cl->surface + r->offset / 4u, r->w, r->h, (int32_t)r->stride};
+    if (scene_resize(c->scene, w->scene_id, surface) != 0) {
+        return false;
+    }
+    draw_frame(c, w);
+    return true;
+}
+
+/* One request, already copied out of the program's memory. */
+static void handle(struct clients *c, uint32_t i, const struct window_request *r) {
+    struct client_window *w = window_of(&c->client[i], r->handle);
+    if (r->kind == REQ_CREATE) {
+        bool ok = create(c, i, r);
+        send_event(c, i, (struct window_event){.kind = EV_CREATED, .handle = r->handle, .ok = ok});
+    } else if (w != NULL && r->kind == REQ_DAMAGE) {
+        damage(c, w, r);
+    } else if (w != NULL && r->kind == REQ_TITLE) {
+        copy_title(w->title, r->title);
+        draw_frame(c, w);
+    } else if (w != NULL && r->kind == REQ_CLOSE) {
+        close_window(c, w);
+    } else if (r->kind == REQ_RESIZE) {
+        bool ok = w != NULL && resize(c, i, w, r);
+        send_event(c, i, (struct window_event){.kind = EV_RESIZED, .handle = r->handle, .ok = ok});
+    }
+}
+
+static void read_requests(struct clients *c, uint32_t i) {
+    struct window_slot *s = &c->control->slot[i];
+    uint32_t written = atomic_load_explicit(&s->requests_written, memory_order_acquire);
+    uint32_t read = atomic_load_explicit(&s->requests_read, memory_order_relaxed);
+    if (written - read > WINDOW_RING) {
+        read = written - WINDOW_RING; /* a program that ran ahead loses its oldest */
+    }
+    for (; read != written; read++) {
+        struct window_request r = s->request[read % WINDOW_RING]; /* copied once: the program's memory */
+        handle(c, i, &r);
+    }
+    atomic_store_explicit(&s->requests_read, written, memory_order_release);
+}
+
+/* A program gone: its windows closed and its connection freed for another. */
+static void reap(struct clients *c, uint32_t i) {
+    struct window_slot *s = &c->control->slot[i];
+    for (uint32_t k = 0; k < CLIENT_WINDOWS_MAX; k++) {
+        if (c->client[i].win[k].handle != 0) {
+            close_window(c, &c->client[i].win[k]);
+        }
+    }
+    memset(s->request, 0, sizeof s->request);
+    atomic_store(&s->requests_read, 0u), atomic_store(&s->requests_written, 0u);
+    atomic_store(&s->events_read, 0u), atomic_store(&s->events_written, 0u);
+    atomic_store_explicit(&s->state, SLOT_FREE, memory_order_release);
+}
+
+void clients_poll(struct clients *c) {
+    if (c->control == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; i < WINDOW_SLOTS; i++) {
+        struct window_slot *s = &c->control->slot[i];
+        if (atomic_load_explicit(&s->state, memory_order_acquire) != SLOT_TAKEN) {
+            continue;
+        }
+        if (!c->ports.alive(s->pid)) {
+            reap(c, i);
+            continue;
+        }
+        read_requests(c, i);
+    }
+}
+
+/* ── input ────────────────────────────────────────────────────────────────── */
+
+bool clients_owner(const struct clients *c, uint32_t id, uint32_t *slot, uint32_t *handle) {
+    for (uint32_t i = 0; c->control != NULL && id != 0 && i < WINDOW_SLOTS; i++) {
+        for (uint32_t k = 0; k < CLIENT_WINDOWS_MAX; k++) {
+            if (c->client[i].win[k].handle != 0 && c->client[i].win[k].scene_id == id) {
+                *slot = i, *handle = c->client[i].win[k].handle;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool on_close_button(int32_t x, int32_t y) {
+    return x >= CLOSE_BUTTON_X && x < CLOSE_BUTTON_X + BUTTON_SIDE && y >= CHROME_TITLE_HEIGHT / 2 - BUTTON_SIDE / 2 &&
+           y < CHROME_TITLE_HEIGHT / 2 + BUTTON_SIDE / 2;
+}
+
+bool clients_on_close(const struct clients *c, uint32_t id, int32_t x, int32_t y) {
+    uint32_t i, handle;
+    struct canvas_rect at;
+    return clients_owner(c, id, &i, &handle) && scene_place(c->scene, id, &at) == 0 &&
+           on_close_button(x - at.x, y - at.y);
+}
+
+void clients_pointer(struct clients *c, uint32_t id, int32_t x, int32_t y, uint32_t buttons) {
+    uint32_t i, handle;
+    struct canvas_rect at;
+    if (!clients_owner(c, id, &i, &handle) || scene_place(c->scene, id, &at) != 0) {
+        return;
+    }
+    x -= at.x, y -= at.y;
+    if ((buttons & 1u) != 0 && on_close_button(x, y)) {
+        send_event(c, i, (struct window_event){.kind = EV_CLOSE, .handle = handle});
+    } else if (y >= CHROME_TITLE_HEIGHT) {
+        send_event(c, i, (struct window_event){.kind = EV_POINTER, .handle = handle, .x = x, .y = y,
+                                              .buttons = buttons});
+    }
+}
+
+void clients_key(struct clients *c, uint32_t id, uint32_t keysym, bool down) {
+    uint32_t i, handle;
+    if (clients_owner(c, id, &i, &handle)) {
+        send_event(c, i, (struct window_event){.kind = EV_KEY, .handle = handle, .keysym = keysym, .down = down});
+    }
+}

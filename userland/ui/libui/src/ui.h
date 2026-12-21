@@ -1,0 +1,57 @@
+/* ui — libui, a program's side of RIO's windows (plan E4.6, X2.1: our own
+ * small C toolkit). Connect, open windows, draw into them with canvas, say
+ * what changed, take events. The program must be a member of the window
+ * areas' policy entries (plan X1.4).
+ *
+ * A window's canvas is the whole window; the server draws the title bar and
+ * the frame over its top CHROME_TITLE (36) rows, so a program draws its
+ * content from `content_top` down. */
+#ifndef RIO_UI_H
+#define RIO_UI_H
+
+#include <stdint.h>
+
+#include "canvas.h"
+#include "window_proto.h"
+
+#define UI_CONTENT_TOP 36
+
+struct ui {
+    struct window_control *control;
+    struct window_slot *slot;
+    uint32_t *surface; /* the connection's surface area, as pixels */
+    uint32_t index;        /* which connection */
+    uint32_t next_offset;  /* where the next window's pixels go in the surface area */
+    uint32_t next_handle;
+};
+
+struct ui_window {
+    uint32_t handle;
+    struct canvas canvas; /* the window's pixels, in the shared surface area */
+};
+
+/* 0, or -1 with errno: ENOENT no server (or not running), EACCES not a member,
+ * EBUSY every connection taken. */
+int ui_connect(struct ui *u);
+
+/* A window w x h titled `title`; waits up to a second for the server to say
+ * it was made. 0, or -1 with errno: ENOSPC no room left in the surface area,
+ * EINVAL refused by the server, ETIMEDOUT no answer. */
+int ui_window_open(struct ui *u, struct ui_window *w, int32_t width, int32_t height, const char *title);
+
+/* The window made width x height, its pixels moved to fresh room in the
+ * surface area (the program draws it again after). 0, or -1 with errno as
+ * ui_window_open. */
+int ui_window_resize(struct ui *u, struct ui_window *w, int32_t width, int32_t height);
+
+/* These pixels of the window changed. */
+void ui_damage(struct ui *u, const struct ui_window *w, struct canvas_rect r);
+
+/* The next event, waiting up to timeout_ms: 1 with *ev, 0 none came, -1 the
+ * server is gone. */
+int ui_next_event(struct ui *u, struct window_event *ev, int timeout_ms);
+
+void ui_window_close(struct ui *u, struct ui_window *w);
+void ui_disconnect(struct ui *u);
+
+#endif

@@ -1,0 +1,29 @@
+Programs' windows on the desktop (plan E4.6), 2026-12-21, kernel s25o.
+
+The window protocol (userland/ui/protocol/window_proto.h) in named areas (X1.4), from
+/etc/rio/areas.d/30-windows.conf on the board:
+  area core.servers.display.windows size=64K rw=/sbin/displayd rw=/bin/uidemo
+  area core.servers.display.surface.N size=8M rw=/sbin/displayd rw=/bin/uidemo      (N = 0..3)
+uidemo (userland/ui/libui) is a separate program: it connects (a compare-and-swap on a free connection), opens a
+window whose pixels are in its surface area, draws it with canvas, and reads events; displayd composes from those
+pixels directly and draws the frame (title bar, buttons, rim) as a layer of its own over them.
+
+Driven from the workstation through vncd -input (vncprobe):
+  -click 300,200 -type "it types+"  the program's window focused; the pointer (140, 120) and "it types" shown by
+                                     the program; '+' made it resize its window to 560 x 320 (REQ_RESIZE):
+                                     refs/ui/2026-12-21-program-window-1.png
+  uidemo -H (a hung program: it never reads an event again) opened a second window; its title bar dragged across
+  the screen by displayd regardless, the meters still moving: refs/ui/2026-12-21-program-window-2.png
+  the hung program killed: its window gone at the next frame:     refs/ui/2026-12-21-program-window-3.png
+  -click on the first window's close button: EV_CLOSE to the program, which printed "uidemo: closed" and ended:
+                                                                  refs/ui/2026-12-21-program-window-4.png
+The Go gate 39/39 after each run (gate139 and the two after).
+
+First run: every program's mmap of the control area was refused (EINVAL): the request record is 96 bytes, not the 80
+its comment said, so the layout is 33,088 bytes and a 32 KiB area was too small; the kernel was right. The size is now
+WINDOW_CONTROL_BYTES (64 KiB) with static asserts on the layout, and the policy entry says 64K.
+
+Host tests: clients_test (a create past the program's own surface, a stride narrower than its width, no size, an
+unaligned offset, no handle, a handle used twice, a 16 MiB window, a title with no end, counters a million ahead, a
+dead program's windows reaped, events in the window's own coordinates, a program that does not read losing events
+rather than displayd waiting, resizes), wm_test, scene_test. clang-tidy clean; Binnacle 0 for displayd and libui.

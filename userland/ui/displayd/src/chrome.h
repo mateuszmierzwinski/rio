@@ -15,6 +15,11 @@
 void chrome_draw(struct canvas *surface, canvas_color accent, int32_t radius, const struct canvas_font *font,
                  const char *title);
 
+/* The server's frame for a program's window, into its frame layer: the title
+ * bar's sheen, the title and the buttons, and the rim; clear everywhere else,
+ * so the program's pixels show. */
+void chrome_frame(struct canvas *frame, int32_t radius, const struct canvas_font *font, const char *title);
+
 /* The content area of a surface: below the title bar, inside a margin. */
 struct canvas_rect chrome_content(const struct canvas *surface);
 

@@ -51,3 +51,15 @@ void chrome_draw(struct canvas *surface, canvas_color accent, int32_t radius, co
     rim(surface);
     canvas_round_corners(surface, radius);
 }
+
+void chrome_frame(struct canvas *frame, int32_t radius, const struct canvas_font *font, const char *title) {
+    canvas_fill(frame, (struct canvas_rect){0, 0, frame->width, frame->height}, 0);
+    canvas_fill_over(frame, (struct canvas_rect){0, 0, frame->width, CHROME_TITLE_HEIGHT},
+                     canvas_rgba(255, 255, 255, 36));
+    if (font != NULL && title != NULL) {
+        title_text(frame, font, title);
+    }
+    buttons(frame);
+    rim(frame);
+    canvas_round_corners(frame, radius);
+}

@@ -15,6 +15,7 @@ cc_library(
     name = "core",
     srcs = [
         "src/chrome.c",
+        "src/clients.c",
         "src/demo.c",
         "src/desktop.c",
         "src/rects.c",
@@ -23,6 +24,7 @@ cc_library(
     ],
     hdrs = [
         "src/chrome.h",
+        "src/clients.h",
         "src/demo.h",
         "src/desktop.h",
         "src/rects.h",
@@ -31,12 +33,17 @@ cc_library(
     ],
     copts = _COPTS,
     strip_include_prefix = "src",
-    deps = ["//userland/ui/canvas"],
+    deps = [
+        "//userland/ui/canvas",
+        "//userland/ui/protocol",
+    ],
 )
 
 cc_binary(
     name = "displayd",
     srcs = [
+        "src/client_areas.c",
+        "src/client_areas.h",
         "src/cursor.c",
         "src/cursor.h",
         "src/displayd_main.c",
@@ -68,5 +75,6 @@ cc_library(
 ) for name in [
     "rects_test",
     "scene_test",
+    "clients_test",
     "wm_test",
 ]]

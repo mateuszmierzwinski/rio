@@ -1,0 +1,93 @@
+/* window_proto — programs' windows on displayd (plan E4.6), in named shared
+ * areas (plan X1.4). Shared by displayd and libui: change both together.
+ *
+ *   core.servers.display.windows     the control area: WINDOW_SLOTS connections
+ *   core.servers.display.surface.<n> connection n's pixels: WINDOW_SURFACE_BYTES
+ *
+ * A program claims a free connection with a compare-and-swap on its state,
+ * then puts requests in `request` (create a window, it changed, retitle,
+ * close) and reads events from `event` (pointer, key, close asked). Each side
+ * bumps a futex word when it writes; displayd never waits on a program.
+ *
+ * A window's pixels live in the connection's surface area at an offset the
+ * program chooses: premultiplied ARGB, `stride` pixels a row, the window's
+ * size. displayd composes from them directly. **Everything a program writes
+ * is checked by displayd before it is used**: a window must lie inside the
+ * program's own surface area, sizes are bounded, strings are cut at their
+ * room, counters may not run further apart than their ring. A program that
+ * lies gets its request refused, and only ever affects its own windows. */
+#ifndef RIO_WINDOW_PROTO_H
+#define RIO_WINDOW_PROTO_H
+
+#include <stdatomic.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define WINDOW_CONTROL_NAME "core.servers.display.windows"
+#define WINDOW_CONTROL_DEVICE "/dev/area/" WINDOW_CONTROL_NAME
+#define WINDOW_SURFACE_PREFIX "/dev/area/core.servers.display.surface."
+#define WINDOW_MAGIC 0x574f4952u /* "RIOW" */
+#define WINDOW_VERSION 1u
+#define WINDOW_SLOTS 4u
+#define WINDOW_SURFACE_BYTES (8u << 20)
+#define WINDOW_RING 64u
+#define WINDOW_TITLE_MAX 48u
+#define WINDOW_SIDE_MAX 2048
+
+enum window_slot_state { SLOT_FREE = 0, SLOT_TAKEN = 1 };
+
+enum window_request_kind {
+    REQ_CREATE = 1,  /* handle, w, h, offset, stride, title: a new window */
+    REQ_DAMAGE = 2,  /* handle, x, y, w, h: these pixels changed */
+    REQ_TITLE = 3,   /* handle, title */
+    REQ_CLOSE = 4,   /* handle */
+    REQ_RESIZE = 5,  /* handle, w, h, offset, stride: the window's new size and pixels */
+};
+
+enum window_event_kind {
+    EV_POINTER = 1,  /* handle, x, y (in the window), buttons */
+    EV_KEY = 2,      /* handle, keysym, down */
+    EV_CLOSE = 3,    /* handle: its close button was pressed */
+    EV_CREATED = 4,  /* handle, ok: what became of a create */
+    EV_RESIZED = 5,  /* handle, ok: what became of a resize */
+};
+
+struct window_request { /* 96 bytes */
+    uint32_t kind, handle;
+    int32_t x, y, w, h;
+    uint32_t offset, stride;
+    char title[WINDOW_TITLE_MAX];
+    uint32_t reserved[4];
+};
+
+struct window_event { /* 32 bytes */
+    uint32_t kind, handle;
+    int32_t x, y;
+    uint32_t buttons, keysym, down, ok;
+};
+
+struct window_slot {
+    _Atomic uint32_t state;
+    uint32_t pid;
+    _Atomic uint32_t requests_written, requests_read, request_wake;
+    _Atomic uint32_t events_written, events_read, event_wake;
+    uint32_t reserved[8];
+    struct window_request request[WINDOW_RING];
+    struct window_event event[WINDOW_RING];
+};
+
+struct window_control {
+    uint32_t magic, version;
+    _Atomic uint32_t server; /* displayd's pid while it serves, 0 otherwise */
+    uint32_t reserved[13];
+    struct window_slot slot[WINDOW_SLOTS];
+};
+
+/* The control area's size, as its policy entry must give it (size=64K): the
+ * layout above rounded up, with room to grow. Both sides map exactly this. */
+#define WINDOW_CONTROL_BYTES ((size_t)64 * 1024u)
+_Static_assert(sizeof(struct window_request) == 96u, "the request's layout");
+_Static_assert(sizeof(struct window_event) == 32u, "the event's layout");
+_Static_assert(sizeof(struct window_control) <= WINDOW_CONTROL_BYTES, "the control area holds the layout");
+
+#endif

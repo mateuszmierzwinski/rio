@@ -77,9 +77,12 @@ static bool make_canvas(struct canvas *c, int32_t w, int32_t h) {
 }
 
 static void free_window(struct window *w) {
-    free(w->surface.px);
+    if (!w->external) {
+        free(w->surface.px);
+    }
     free(w->glass.px);
     free(w->shadow.px);
+    free(w->frame.px);
     memset(w, 0, sizeof *w);
 }
 
@@ -102,13 +105,11 @@ static struct window *free_slot(struct scene *s) {
     return NULL;
 }
 
-uint32_t scene_open(struct scene *s, struct canvas_rect at) {
-    struct window *w = rect_empty(at) || at.w > 8192 || at.h > 8192 ? NULL : free_slot(s);
-    if (w == NULL) {
-        return 0;
-    }
-    w->at = at;
-    if (!make_canvas(&w->surface, at.w, at.h) || !make_canvas(&w->glass, at.w, at.h) || !make_shadow(s, w)) {
+/* The window's own memory made (glass, shadow, frame when asked), and it put on
+ * top: its id, or 0 with everything let go. */
+static uint32_t place(struct scene *s, struct window *w, bool framed) {
+    if (!make_canvas(&w->glass, w->at.w, w->at.h) || !make_shadow(s, w) ||
+        (framed && !make_canvas(&w->frame, w->at.w, w->at.h))) {
         free_window(w);
         return 0;
     }
@@ -119,13 +120,85 @@ uint32_t scene_open(struct scene *s, struct canvas_rect at) {
     return w->id;
 }
 
+static bool size_ok(struct canvas_rect at) {
+    return !rect_empty(at) && at.w <= 8192 && at.h <= 8192;
+}
+
+uint32_t scene_open(struct scene *s, struct canvas_rect at) {
+    struct window *w = size_ok(at) ? free_slot(s) : NULL;
+    if (w == NULL) {
+        return 0;
+    }
+    w->at = at;
+    if (!make_canvas(&w->surface, at.w, at.h)) {
+        free_window(w);
+        return 0;
+    }
+    return place(s, w, false);
+}
+
+uint32_t scene_open_on(struct scene *s, struct canvas_rect at, struct canvas surface, bool framed) {
+    struct window *w = size_ok(at) && surface.width == at.w && surface.height == at.h ? free_slot(s) : NULL;
+    if (w == NULL) {
+        return 0;
+    }
+    w->at = at, w->surface = surface, w->external = true;
+    return place(s, w, framed);
+}
+
+static uint32_t position_of(const struct scene *s, uint32_t slot);
+
+/* The window's own memory for size (w, h), made into `into`: glass, shadow and
+ * a frame when it had one. False with nothing made. */
+static bool remake(struct scene *s, const struct window *w, int32_t width, int32_t height, struct window *into) {
+    *into = *w;
+    into->at.w = width, into->at.h = height;
+    into->glass = into->shadow = into->frame = (struct canvas){0};
+    if (make_canvas(&into->glass, width, height) && make_shadow(s, into) &&
+        (w->frame.px == NULL || make_canvas(&into->frame, width, height))) {
+        return true;
+    }
+    free(into->glass.px), free(into->shadow.px), free(into->frame.px);
+    return false;
+}
+
+int scene_resize(struct scene *s, uint32_t id, struct canvas surface) {
+    struct window *w = find(s, id);
+    struct window fresh;
+    if (w == NULL || !w->external || !size_ok((struct canvas_rect){0, 0, surface.width, surface.height}) ||
+        !remake(s, w, surface.width, surface.height, &fresh)) {
+        return -1;
+    }
+    scene_damage_from(s, footprint(w), (int32_t)position_of(s, (uint32_t)slot_of(s, w)) - 1);
+    free(w->glass.px), free(w->shadow.px), free(w->frame.px);
+    *w = fresh;
+    w->surface = surface;
+    w->glass_stale = true;
+    scene_damage_from(s, footprint(w), (int32_t)position_of(s, (uint32_t)slot_of(s, w)));
+    return 0;
+}
+
+int scene_place(const struct scene *s, uint32_t id, struct canvas_rect *at) {
+    for (uint32_t i = 0; i < SCENE_WINDOWS_MAX; i++) {
+        if (id != 0 && s->window[i].id == id) {
+            *at = s->window[i].at;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+struct canvas *scene_frame(struct scene *s, uint32_t id) {
+    struct window *w = find(s, id);
+    return w != NULL && w->frame.px != NULL ? &w->frame : NULL;
+}
+
 struct canvas *scene_surface(struct scene *s, uint32_t id) {
     struct window *w = find(s, id);
     return w != NULL ? &w->surface : NULL;
 }
 
 /* Where window slot `slot` is in the order, or the count when it is not. */
-static uint32_t position_of(const struct scene *s, uint32_t slot);
 
 void scene_window_changed(struct scene *s, uint32_t id, struct canvas_rect inside) {
     struct window *w = find(s, id);
@@ -214,6 +287,9 @@ static void draw_window(const struct target *t, struct canvas_rect clip, const s
     draw_clipped(t, clip, &w->shadow, w->at.x - w->shadow_pad, w->at.y - w->shadow_pad);
     draw_clipped(t, clip, &w->glass, w->at.x, w->at.y);
     draw_clipped(t, clip, &w->surface, w->at.x, w->at.y);
+    if (w->frame.px != NULL) {
+        draw_clipped(t, clip, &w->frame, w->at.x, w->at.y);
+    }
 }
 
 /* Where window w hides everything below it: its glass between the corner

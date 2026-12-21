@@ -28,6 +28,8 @@ struct window {
     bool glass_opaque;     /* cut wholly from the screen: opaque between its corner rows */
     struct canvas shadow;  /* made once per size */
     int32_t shadow_pad;
+    bool external;         /* the surface is a program's memory: never freed here */
+    struct canvas frame;   /* the server's decorations over the surface; px NULL: none */
 };
 
 struct scene {
@@ -59,6 +61,23 @@ void scene_init(struct scene *s, struct canvas back, const struct canvas *wallpa
 /* A window on top, its surface `w` x `h` (zeroed: clear until drawn); its id,
  * or 0 when the scene is full or memory ran out. */
 uint32_t scene_open(struct scene *s, struct canvas_rect at);
+
+/* A window on top whose pixels are a program's (plan E4.6): `surface` is used
+ * where it is and never freed by the scene; with `framed`, a frame layer the
+ * server draws its decorations into (scene_frame) is put over it. Its id, or
+ * 0 as scene_open. */
+uint32_t scene_open_on(struct scene *s, struct canvas_rect at, struct canvas surface, bool framed);
+
+/* A program's window given a new size and its pixels at `surface` (that size):
+ * its glass, shadow and frame made again. 0, or -1 for an id that is not
+ * open, not a program's, or no memory (the window is then as it was). */
+int scene_resize(struct scene *s, uint32_t id, struct canvas surface);
+
+/* Where window `id` is on the screen: 0 and *at, or -1 for one not open. */
+int scene_place(const struct scene *s, uint32_t id, struct canvas_rect *at);
+
+/* A window's frame layer, or NULL when it has none. */
+struct canvas *scene_frame(struct scene *s, uint32_t id);
 
 /* The window's surface to draw into, or NULL for an id that is not open. Say
  * what was drawn with scene_window_changed. */

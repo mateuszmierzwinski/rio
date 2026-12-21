@@ -4,6 +4,10 @@
  *
  *   displayd [-f /dev/fb0] [-s seconds] [-r rate] */
 #include <errno.h>
+#include <sys/syscall.h>
+#include <linux/futex.h>
+#include <limits.h>
+#include <signal.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +16,8 @@
 #include <unistd.h>
 
 #include "cursor.h"
+#include "client_areas.h"
+#include "clients.h"
 #include "demo.h"
 #include "input.h"
 #include "wm.h"
@@ -43,6 +49,8 @@ static struct {
     struct input input;
     bool has_input;      /* the input ring is there: the cursor is the pointer's */
     struct wm wm;
+    struct client_areas areas;
+    struct clients clients; /* programs' windows; control NULL: none */
 } d;
 
 #define DEFAULT_FONT "/usr/share/fonts/go/Go-Medium.ttf"
@@ -82,16 +90,49 @@ static uint32_t panel_button(void *ctx, int32_t x, int32_t y) {
     return i >= 0 && (uint32_t)i < DEMO_WINDOWS ? d.demo.id[i] : 0u;
 }
 
+/* A press on a program window's close button is the program's (it decides
+ * whether to close); anything else goes to the window manager first (raise,
+ * focus, drag), then to the program whose window is under the pointer,
+ * unless a drag has it. */
 static void on_pointer(void *ctx, int32_t x, int32_t y, uint32_t buttons) {
+    uint32_t under = wm_window_at(&d.scene, x, y);
     (void)ctx;
+    if ((buttons & 1u) != 0 && (d.wm.buttons & 1u) == 0 && clients_on_close(&d.clients, under, x, y)) {
+        clients_pointer(&d.clients, under, x, y, buttons);
+        d.wm.buttons = buttons; /* held: the release must not start anything */
+        return;
+    }
     wm_pointer(&d.wm, &d.scene, x, y, buttons);
+    if (d.wm.dragging == 0) {
+        clients_pointer(&d.clients, wm_window_at(&d.scene, d.wm.x, d.wm.y), d.wm.x, d.wm.y, buttons);
+    }
 }
 
+/* Keys go to the focused window: a program's, or the demo's. */
 static void on_key(void *ctx, uint32_t keysym, bool down) {
+    uint32_t slot, handle;
     (void)ctx;
-    if (down) {
+    if (clients_owner(&d.clients, d.wm.focus, &slot, &handle)) {
+        clients_key(&d.clients, d.wm.focus, keysym, down);
+    } else if (down) {
         demo_key(&d.demo, &d.scene, d.wm.focus, keysym);
     }
+}
+
+static bool alive(uint32_t pid) {
+    return pid != 0 && (kill((pid_t)pid, 0) == 0 || errno == EPERM);
+}
+
+static void shared_wake(_Atomic uint32_t *word) {
+    (void)syscall(SYS_futex, word, FUTEX_WAKE, INT_MAX, NULL, NULL, 0); /* not private: another program waits */
+}
+
+/* Programs' windows, when the policy gives displayd the window areas. */
+static void serve_programs(void) {
+    const struct clients_ports ports = {.alive = alive, .wake = shared_wake};
+    bool on = client_areas_map(&d.areas);
+    clients_init(&d.clients, on ? d.areas.control : NULL, d.areas.surface, &d.scene, d.panel_state.font, ports);
+    fprintf(stderr, "displayd: %s\n", on ? "programs' windows from " WINDOW_CONTROL_DEVICE : "no programs' windows");
 }
 
 static void take_input(void) {
@@ -185,6 +226,7 @@ static int bring_up(const struct options *o) {
     screen_cursor_picture(&d.screen, cursor_arrow());
     d.wm = (struct wm){.panel_button_at = panel_button};
     d.has_input = input_attach(&d.input);
+    serve_programs();
     fprintf(stderr, "displayd: %s\n", d.has_input ? "input from " INPUT_DEVICE : "no input: the demo moves the cursor");
     return 0;
 }
@@ -196,6 +238,7 @@ static void frame(double t, int minute) {
     if (d.has_input) {
         take_input();
     }
+    clients_poll(&d.clients);
     if (demo_step(&d.demo, &d.scene, t, !d.has_input) || minute != d.panel_state.minute) {
         update_panel();
     }
@@ -260,6 +303,7 @@ int main(int argc, char **argv) {
         wait_until(next);
     }
     report(now() - start);
+    client_areas_unmap(&d.areas);
     screen_close(&d.screen);
     return 0;
 }

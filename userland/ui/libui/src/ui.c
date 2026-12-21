@@ -1,0 +1,180 @@
+#include "ui.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/futex.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+
+#define PAGE 4096u
+#define CREATE_WAIT_MS 1000
+
+static void *map(const char *path, size_t bytes) {
+    int fd = open(path, O_RDWR | O_CLOEXEC);
+    void *p = fd >= 0 ? mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+    int saved = errno;
+    if (fd >= 0) {
+        close(fd);
+    }
+    errno = saved;
+    return p == MAP_FAILED ? NULL : p;
+}
+
+static size_t control_bytes(void) {
+    return WINDOW_CONTROL_BYTES; /* the policy entry's size (window_proto.h) */
+}
+
+/* The first free connection, taken with a compare-and-swap. */
+static int claim(struct ui *u) {
+    for (uint32_t i = 0; i < WINDOW_SLOTS; i++) {
+        uint32_t free_state = SLOT_FREE;
+        if (atomic_compare_exchange_strong(&u->control->slot[i].state, &free_state, SLOT_TAKEN)) {
+            u->index = i, u->slot = &u->control->slot[i];
+            u->slot->pid = (uint32_t)getpid();
+            return 0;
+        }
+    }
+    errno = EBUSY;
+    return -1;
+}
+
+static int surface_of(struct ui *u) {
+    char path[96];
+    snprintf(path, sizeof path, "%s%u", WINDOW_SURFACE_PREFIX, u->index);
+    u->surface = map(path, WINDOW_SURFACE_BYTES);
+    return u->surface != NULL ? 0 : -1;
+}
+
+int ui_connect(struct ui *u) {
+    memset(u, 0, sizeof *u);
+    u->control = map(WINDOW_CONTROL_DEVICE, control_bytes());
+    if (u->control == NULL) {
+        return -1;
+    }
+    if (u->control->magic != WINDOW_MAGIC || u->control->version != WINDOW_VERSION ||
+        atomic_load(&u->control->server) == 0) {
+        errno = ENOENT;
+    } else if (claim(u) == 0 && surface_of(u) == 0) {
+        u->next_handle = 1;
+        return 0;
+    }
+    int saved = errno;
+    ui_disconnect(u);
+    errno = saved;
+    return -1;
+}
+
+/* One request into the ring, waiting a little while it is full. */
+static int put(struct ui *u, const struct window_request *r) {
+    struct timespec ms = {0, 1000000L};
+    for (int tries = 0; tries < 200; tries++) {
+        uint32_t written = atomic_load_explicit(&u->slot->requests_written, memory_order_relaxed);
+        if (written - atomic_load_explicit(&u->slot->requests_read, memory_order_acquire) < WINDOW_RING) {
+            u->slot->request[written % WINDOW_RING] = *r;
+            atomic_store_explicit(&u->slot->requests_written, written + 1u, memory_order_release);
+            atomic_fetch_add(&u->slot->request_wake, 1u);
+            return 0;
+        }
+        nanosleep(&ms, NULL);
+    }
+    errno = ETIMEDOUT;
+    return -1;
+}
+
+static void sleep_on(struct ui *u, uint32_t seen, int ms) {
+    struct timespec t = {ms / 1000, (long)(ms % 1000) * 1000000L};
+    (void)syscall(SYS_futex, &u->slot->event_wake, FUTEX_WAIT, seen, &t, NULL, 0); /* not private: shared */
+}
+
+int ui_next_event(struct ui *u, struct window_event *ev, int timeout_ms) {
+    uint32_t seen = atomic_load(&u->slot->event_wake);
+    uint32_t read = atomic_load_explicit(&u->slot->events_read, memory_order_relaxed);
+    if (atomic_load(&u->control->server) == 0) {
+        return -1;
+    }
+    if (atomic_load_explicit(&u->slot->events_written, memory_order_acquire) == read) {
+        sleep_on(u, seen, timeout_ms);
+        if (atomic_load_explicit(&u->slot->events_written, memory_order_acquire) == read) {
+            return 0;
+        }
+    }
+    *ev = u->slot->event[read % WINDOW_RING];
+    atomic_store_explicit(&u->slot->events_read, read + 1u, memory_order_release);
+    return 1;
+}
+
+/* Waits for the server's word (EV_CREATED or EV_RESIZED) on a handle,
+ * keeping no other event. */
+static int answered(struct ui *u, uint32_t kind, uint32_t handle) {
+    struct window_event ev;
+    for (int waited = 0; waited < CREATE_WAIT_MS; waited += 20) {
+        int got = ui_next_event(u, &ev, 20);
+        if (got < 0) {
+            return -1;
+        }
+        if (got == 1 && ev.kind == kind && ev.handle == handle) {
+            errno = ev.ok ? 0 : EINVAL;
+            return ev.ok ? 0 : -1;
+        }
+    }
+    errno = ETIMEDOUT;
+    return -1;
+}
+
+int ui_window_open(struct ui *u, struct ui_window *w, int32_t width, int32_t height, const char *title) {
+    uint64_t bytes = (uint64_t)width * (uint64_t)height * 4u;
+    struct window_request r = {.kind = REQ_CREATE, .handle = u->next_handle++, .w = width, .h = height,
+                               .offset = u->next_offset, .stride = (uint32_t)width};
+    if (width <= 0 || height <= 0 || u->next_offset + bytes > WINDOW_SURFACE_BYTES) {
+        errno = ENOSPC;
+        return -1;
+    }
+    snprintf(r.title, sizeof r.title, "%s", title);
+    w->handle = r.handle;
+    w->canvas = (struct canvas){u->surface + r.offset / 4u, width, height, width};
+    memset(w->canvas.px, 0, (size_t)bytes);
+    u->next_offset += (uint32_t)((bytes + PAGE - 1u) / PAGE * PAGE);
+    return put(u, &r) == 0 ? answered(u, EV_CREATED, r.handle) : -1;
+}
+
+int ui_window_resize(struct ui *u, struct ui_window *w, int32_t width, int32_t height) {
+    uint64_t bytes = (uint64_t)width * (uint64_t)height * 4u;
+    struct window_request r = {.kind = REQ_RESIZE, .handle = w->handle, .w = width, .h = height,
+                               .offset = u->next_offset, .stride = (uint32_t)width};
+    if (width <= 0 || height <= 0 || u->next_offset + bytes > WINDOW_SURFACE_BYTES) {
+        errno = ENOSPC;
+        return -1;
+    }
+    w->canvas = (struct canvas){u->surface + r.offset / 4u, width, height, width};
+    memset(w->canvas.px, 0, (size_t)bytes);
+    u->next_offset += (uint32_t)((bytes + PAGE - 1u) / PAGE * PAGE);
+    return put(u, &r) == 0 ? answered(u, EV_RESIZED, w->handle) : -1;
+}
+
+void ui_damage(struct ui *u, const struct ui_window *w, struct canvas_rect r) {
+    const struct window_request q = {.kind = REQ_DAMAGE, .handle = w->handle, .x = r.x, .y = r.y, .w = r.w, .h = r.h};
+    (void)put(u, &q);
+}
+
+void ui_window_close(struct ui *u, struct ui_window *w) {
+    const struct window_request q = {.kind = REQ_CLOSE, .handle = w->handle};
+    (void)put(u, &q);
+    w->handle = 0;
+}
+
+void ui_disconnect(struct ui *u) {
+    if (u->slot != NULL) {
+        u->slot->pid = 0; /* displayd takes a connection with no living program back */
+    }
+    if (u->surface != NULL) {
+        munmap(u->surface, WINDOW_SURFACE_BYTES);
+    }
+    if (u->control != NULL) {
+        munmap(u->control, control_bytes());
+    }
+    memset(u, 0, sizeof *u);
+}

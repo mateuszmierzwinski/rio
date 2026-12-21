@@ -1,0 +1,68 @@
+/* clients — programs' windows on the desktop (plan E4.6): displayd's side of
+ * the window protocol (userland/ui/protocol/window_proto.h). Each frame the
+ * connections' requests are read, each checked before it is used, and the
+ * windows made, changed or closed in the scene; pointer and key events go to
+ * the program whose window has them; a dead program's windows are closed. */
+#ifndef DISPLAYD_CLIENTS_H
+#define DISPLAYD_CLIENTS_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "scene.h"
+#include "text.h"
+#include "window_proto.h"
+
+#define CLIENT_WINDOWS_MAX 8u
+
+struct client_window {
+    uint32_t handle;   /* the program's name for it; 0: unused */
+    uint32_t scene_id;
+    char title[WINDOW_TITLE_MAX];
+};
+
+struct client {
+    uint32_t *surface; /* the connection's surface area, mapped, as pixels; NULL: none */
+    uint32_t pid;
+    struct client_window win[CLIENT_WINDOWS_MAX];
+};
+
+/* What `clients` needs from around it: ports, so the core stays testable. */
+struct clients_ports {
+    bool (*alive)(uint32_t pid);
+    void (*wake)(_Atomic uint32_t *word); /* a shared futex wake; NULL: none */
+};
+
+struct clients {
+    struct window_control *control; /* NULL: no programs' windows */
+    struct client client[WINDOW_SLOTS];
+    struct scene *scene;
+    const struct canvas_font *font;
+    struct clients_ports ports;
+    uint32_t placed; /* windows placed so far: where the next cascades to */
+};
+
+/* Ready to serve programs: the control area and each connection's surface
+ * mapped by the caller and given here (the scene's windows point into them). */
+void clients_init(struct clients *c, struct window_control *control, uint32_t *const surfaces[WINDOW_SLOTS],
+                  struct scene *scene, const struct canvas_font *font, struct clients_ports ports);
+
+/* Every connection's new requests handled, dead programs' windows closed. */
+void clients_poll(struct clients *c);
+
+/* Whether scene window `id` is a program's: true with its connection and handle. */
+bool clients_owner(const struct clients *c, uint32_t id, uint32_t *slot, uint32_t *handle);
+
+/* The pointer at screen (x, y) with these buttons, over scene window `id`:
+ * the program's content gets an EV_POINTER (in its window's coordinates), a
+ * press on the close button an EV_CLOSE. Nothing for a window not a program's. */
+void clients_pointer(struct clients *c, uint32_t id, int32_t x, int32_t y, uint32_t buttons);
+
+/* Whether screen (x, y) is on the close button of program window `id`. */
+bool clients_on_close(const struct clients *c, uint32_t id, int32_t x, int32_t y);
+
+/* A key for the program whose window `id` is (the focus). */
+void clients_key(struct clients *c, uint32_t id, uint32_t keysym, bool down);
+
+#endif
