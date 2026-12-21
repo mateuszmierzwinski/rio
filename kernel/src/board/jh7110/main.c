@@ -107,6 +107,8 @@
 #include "drivers/xhci.h"
 #include "drivers/wdt_jh7110.h"
 #include "drivers/pwm_jh7110.h"
+#include "drivers/dmac_jh7110.h"
+#include "drivers/pwmdac_jh7110.h"
 #include "drivers/i2c_dw.h"
 #include "drivers/spi_pl022.h"
 #include "drivers/dwmac_probe.h"
@@ -1910,6 +1912,174 @@ static void prove_the_pwm(const struct fdt *fdt) {
     second = pwm_jh7110_counter(&pwm, 0);
     prove_a_counter_moves("pwm", first, second);
     (void)pwm_jh7110_stop(&pwm, 0);
+}
+
+/* ── the board's jack: the PWM-DAC (plan E3.1) ───────────────────────────── */
+
+#define PWMDAC_NODE "/soc/pwmdac@100b0000"
+#define PWMDAC_FIFO_MAX 4096u /* far past any FIFO: a full flag that never comes is said */
+#define PWMDAC_TONE_NS 2000000000ull
+
+/* One cycle of 1 kHz at 48 kHz, amplitude 8000 of 32767 (about -12 dBFS). */
+static const int16_t pwmdac_sine[48] = {0, 1044, 2071, 3061, 4000, 4870, 5657, 6347, 6928, 7391, 7727, 7932, 8000, 7932, 7727, 7391, 6928, 6347, 5657, 4870, 4000, 3061, 2071, 1044, 0, -1044, -2071, -3061, -4000, -4870, -5657, -6347, -6928, -7391, -7727, -7932, -8000, -7932, -7727, -7391, -6928, -6347, -5657, -4870, -4000, -3061, -2071, -1044};
+
+static uint32_t pwmdac_pair(uint32_t i) {
+    uint16_t s = (uint16_t)pwmdac_sine[i % 48u];
+    return (uint32_t)s | (uint32_t)s << 16;
+}
+
+/* How many words the FIFO takes from empty before it says full, just after a
+ * start: stopped, it takes none (writes are dropped), and running it drains
+ * one word in 20.8 us, far slower than these writes. */
+static uint32_t pwmdac_fifo_depth(void) {
+    uint32_t n = 0;
+    (void)pwmdac_jh7110_start(0);
+    while (!pwmdac_jh7110_full() && n < PWMDAC_FIFO_MAX) {
+        pwmdac_jh7110_put(pwmdac_pair(n));
+        n++;
+    }
+    pwmdac_jh7110_stop();
+    return n;
+}
+
+/* A 1 kHz tone for two seconds at 48 kHz, fed by the CPU whenever the FIFO has
+ * room: the words it took in that time are the rate it really runs at. */
+static uint64_t pwmdac_play_the_tone(uint32_t *underruns) {
+    uint64_t words = 0, from = timer_ns();
+    *underruns = 0;
+    (void)pwmdac_jh7110_start(0);
+    while (timer_ns() - from < PWMDAC_TONE_NS) {
+        if (pwmdac_jh7110_empty()) {
+            (*underruns)++;
+        }
+        while (!pwmdac_jh7110_full()) {
+            pwmdac_jh7110_put(pwmdac_pair((uint32_t)words++));
+        }
+    }
+    pwmdac_jh7110_stop();
+    return words;
+}
+
+/* The DMA part's memory: the list at the start, the probe's two 64-byte
+ * pieces, then the ring of four 20 ms periods (twenty whole cycles each, so
+ * the tone joins up). */
+#define PWMDAC_PERIODS 4u
+#define PWMDAC_PERIOD_FRAMES 960u
+#define PWMDAC_PROBE_FROM 1024u
+#define PWMDAC_PROBE_TO 2048u
+#define PWMDAC_RING_AT 4096u
+#define PWMDAC_PROBE_WORDS 8u
+
+/* The controller's "target stays" bit, proved on memory before a device is
+ * pointed at: eight words copied into one place leave the last of them in the
+ * first word and the other seven untouched. */
+static bool pwmdac_target_stays(const struct dma_mem *m) {
+    uint64_t *from = (uint64_t *)((uint8_t *)m->cpu + PWMDAC_PROBE_FROM);
+    volatile uint64_t *to = (uint64_t *)((uint8_t *)m->cpu + PWMDAC_PROBE_TO);
+    bool rest_untouched = true;
+    for (uint32_t i = 0; i < PWMDAC_PROBE_WORDS; i++) {
+        from[i] = 0x5a5a000000000001ull + i;
+        to[i] = 0;
+    }
+    dma_publish();
+    if (dmac_copy_into_one_place(dma_address(m, PWMDAC_PROBE_TO), dma_address(m, PWMDAC_PROBE_FROM),
+                                 PWMDAC_PROBE_WORDS * 8u) != KERR_OK) {
+        return false;
+    }
+    for (uint32_t i = 1; i < PWMDAC_PROBE_WORDS; i++) {
+        rest_untouched = rest_untouched && to[i] == 0;
+    }
+    kprintf("pwmdac: the copy into one place left %llx there%s\n", (unsigned long long)to[0],
+            rest_untouched ? " and nothing past it" : ", **and wrote past it**");
+    return rest_untouched && to[0] == from[PWMDAC_PROBE_WORDS - 1u];
+}
+
+/* The tone into the ring, and the ring described for the controller. */
+static void pwmdac_lay_out_the_ring(const struct dma_mem *m, struct dmac_ring *r) {
+    uint32_t *pairs = (uint32_t *)((uint8_t *)m->cpu + PWMDAC_RING_AT);
+    for (uint32_t i = 0; i < PWMDAC_PERIODS * PWMDAC_PERIOD_FRAMES; i++) {
+        pairs[i] = pwmdac_pair(i);
+    }
+    *r = (struct dmac_ring){
+        .items = m->cpu,
+        .items_at = dma_address(m, 0),
+        .buffer_at = dma_address(m, PWMDAC_RING_AT),
+        .periods = PWMDAC_PERIODS,
+        .period_bytes = PWMDAC_PERIOD_FRAMES * 4u,
+        .device = pwmdac_jh7110_fifo(),
+        .request = pwmdac_jh7110_request(),
+    };
+    dma_publish();
+}
+
+/* Two seconds of the ring into the jack, counting the periods the controller
+ * says it finished: at 48 kHz that is 100. */
+static int pwmdac_play_by_dma(const struct dmac_ring *r, uint32_t *periods) {
+    uint64_t from;
+    uint32_t done = 0;
+    int rc = pwmdac_jh7110_start(0);
+    rc = rc != KERR_OK ? rc : dmac_ring_start(r);
+    *periods = 0;
+    if (rc != KERR_OK) {
+        pwmdac_jh7110_stop();
+        return rc;
+    }
+    from = timer_ns();
+    while (rc == KERR_OK && timer_ns() - from < PWMDAC_TONE_NS) {
+        rc = dmac_ring_poll(&done);
+        *periods += done;
+    }
+    if (dmac_ring_stop() != KERR_OK && rc == KERR_OK) {
+        rc = KERR_TIMEDOUT;
+    }
+    pwmdac_jh7110_stop();
+    return rc;
+}
+
+/* The jack fed by the DMA controller, as it will be in use: the probe first,
+ * and only when it holds is the ring pointed at the FIFO. */
+static void prove_the_pwmdac_by_dma(const struct fdt *fdt) {
+    struct dma_mem m = {0};
+    const struct dma_request want = {.name = "pwmdac_test", .bytes = PWMDAC_RING_AT +
+        PWMDAC_PERIODS * PWMDAC_PERIOD_FRAMES * 4u, .one_run = true, .snoops = true};
+    struct dmac_ring r;
+    uint32_t periods = 0;
+    int rc = dmac_init(fdt);
+    rc = rc != KERR_OK ? rc : dma_alloc(&want, &m);
+    if (rc != KERR_OK || !pwmdac_target_stays(&m)) {
+        kprintf("pwmdac: no DMA test (rc %d)\n", rc);
+        dma_free(&m);
+        return;
+    }
+    pwmdac_lay_out_the_ring(&m, &r);
+    rc = pwmdac_play_by_dma(&r, &periods);
+    kprintf("pwmdac: by DMA on request %u, 2 s played %u periods of %u frames: %u frames a second "
+            "(rc %d, status %x)\n", r.request, periods, PWMDAC_PERIOD_FRAMES,
+            periods * PWMDAC_PERIOD_FRAMES / 2u, rc, dmac_ring_status());
+    if (rc != KERR_TIMEDOUT) {
+        dma_free(&m);
+    }
+}
+
+/* `minikern.pwmdactest`: the jack's driver end to end — clocks, pins, the
+ * FIFO's depth, a tone fed by the CPU whose measured rate must be 48 kHz, then
+ * the same by DMA. Whether it is heard is for a person at the board. */
+static void prove_the_pwmdac(const struct fdt *fdt) {
+    uint32_t depth, underruns;
+    uint64_t words;
+    int rc = pwmdac_jh7110_init(fdt, PWMDAC_NODE);
+    if (rc != KERR_OK) {
+        kprintf("pwmdac: %s did not come up (rc %d)\n", PWMDAC_NODE, rc);
+        return;
+    }
+    depth = pwmdac_fifo_depth();
+    words = pwmdac_play_the_tone(&underruns);
+    kprintf("pwmdac: core %llu Hz, %u frames a second by its divider; FIFO %u words%s\n",
+            (unsigned long long)pwmdac_jh7110_core_hz(), pwmdac_jh7110_rate(0), depth,
+            depth >= PWMDAC_FIFO_MAX ? " (**never said full**)" : "");
+    kprintf("pwmdac: a 1 kHz tone for 2 s took %llu words: %llu a second, %u looks found it empty\n",
+            (unsigned long long)words, (unsigned long long)(words / 2u), underruns);
+    prove_the_pwmdac_by_dma(fdt);
 }
 
 /* The watchdog counter's rate, measured against the kernel's own clock over
@@ -6199,6 +6369,12 @@ static void kmain_after_devices(uint64_t hart, uint64_t dtb) {
     /* **After the harts are up**, because half of what it measures is about
      * them: how many are schedulable, and what an interrupt between two of
      * them costs. */
+    if (cmdline_has(boot_cmdline, "minikern.pwmdactest")) {
+        struct fdt fdt;
+        if (fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) == KERR_OK) {
+            prove_the_pwmdac(&fdt);
+        }
+    }
     if (cmdline_has(boot_cmdline, "minikern.buses")) {
         report_the_buses(dtb);
     }

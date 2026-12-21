@@ -105,3 +105,30 @@ same way while aplay played 48 kHz:
   learned this way. StarFive's public TRM pages do not document it, the vendor databook is not public, and Linux's driver
   is GPL-2.0 only. Asked Matt whether Zephyr's driver for the same controller (Apache-2.0) may be read for register facts
   only; the alternative is probing on our own kernel, reading only what we clocked ourselves.
+
+Our own driver (kernel/src/drivers/pwmdac_jh7110.{c,h}), `minikern.pwmdactest`, on the board (kernel 1cb7b72913824e36):
+  [00:00:12.115] I pwmdac: core 12287999 Hz, 47999 frames a second by its divider; FIFO 17 words
+  [00:00:12.123] I pwmdac: a 1 kHz tone for 2 s took 96016 words: 48008 a second, 1 looks found it empty
+  - Clocks and reset from the tree, the core clock at audio_root / 50 = 12.288 MHz (computed from the root as found),
+    GPIO 33/34 given GPOUT_SYS_PWMDAC_LEFT/RIGHT (28, 29), CTRL as Linux sets it.
+  - The FIFO drains at 48,008 words a second, measured: the rate is what the divider says.
+  - The FIFO holds about 16 stereo pairs (17 written from empty just after a start; 96,016 - 96,000 = 16): a third
+    of a millisecond. The CPU cannot be its feeder in real use; DMA (request 22) is.
+  - **The TRM's STATE bit names are swapped**: bit 0 is "empty" (reads 1 idle), bit 1 "full" (what Linux's DMA keeps
+    it at, 0x2). With the TRM's names, our first run wrote nothing.
+  - Stopped (CTRL enable 0), the FIFO drops writes.
+  - The "1 look found it empty" is the start, before the first fill.
+  - Whether the tone is heard from the jack is for a person at the board (E3.1's done-when).
+
+By DMA (kernel 83597b885bf8f260, `minikern.pwmdactest`). Matt allowed reading Zephyr's Apache-2.0 dma_dw_axi.c for
+register facts (2026-12-21); nothing was copied from it, and Linux's driver was not read:
+  [00:00:12.121] I pwmdac: the copy into one place left 5a5a000000000008 there and nothing past it
+  [00:00:14.132] I pwmdac: by DMA on request 22, 2 s played 100 periods of 960 frames: 48000 frames a second (rc 0, status 0)
+  - Zephyr gives no address-increment bits. CTL bit 6 (DINC, 1 = no change) was proved on memory first: eight words
+    copied "into one place" left the last word in the first slot and nothing past it. Only then was a ring pointed at
+    the FIFO.
+  - The ring: a closed list of 64-byte items (Zephyr's layout), CFG multiblock type 3 (list) on both sides, TT_FC 1
+    (memory to device, the controller pacing), hardware handshake (bit 36 clear), DST_PER (16:11) = 22 from the tree's
+    `dmas`. Items 4 bytes, one per burst, block-done status polled.
+  - 100 periods in 2 s = 48,000 frames a second, paced by the PWM-DAC itself; the list went round 25 times (each
+    finished item is made valid again), and the channel stopped cleanly when asked.

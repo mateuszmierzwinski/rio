@@ -1923,6 +1923,20 @@ cc_library(
     ],
 )
 
+# The board's 3.5 mm jack: the JH7110's PWM-DAC (plan E3.1).
+cc_library(
+    name = "drivers_pwmdac",
+    srcs = ["src/drivers/pwmdac_jh7110.c"],
+    hdrs = ["src/drivers/pwmdac_jh7110.h"],
+    strip_include_prefix = "src",
+    target_compatible_with = ["//kernel/platforms:riscv64"],
+    deps = [
+        ":arch_riscv",
+        ":core_boot",
+        ":drivers_gpio",
+    ],
+)
+
 cc_library(
     name = "drivers_temp",
     srcs = ["src/drivers/temp_jh7110.c"],
@@ -2964,6 +2978,8 @@ cc_library(
         ":drivers_display",
         ":drivers_i2c",
         ":drivers_pwm",
+        ":drivers_pwmdac",
+        ":drivers_dmac",
         ":drivers_temp",
         ":kernel_procfs",
         ":drivers_usb",
