@@ -1,0 +1,46 @@
+/* engine — one device's timeline (plan E3.2, the draft's §3): each period, the
+ * sources are pulled and mixed, the device's chain runs, and the period is
+ * written into the device's ring ahead of what it plays. */
+#ifndef SOUNDD_ENGINE_H
+#define SOUNDD_ENGINE_H
+
+#include <stdint.h>
+
+#include "ports.h"
+#include "stage.h"
+
+#define ENGINE_SOURCES_MAX 16u
+#define ENGINE_PERIOD_MAX 8192u
+
+struct engine_stats {
+    uint64_t periods;   /* written */
+    uint64_t played;    /* the device's count */
+    uint64_t underruns; /* periods the device played before they were written */
+    uint64_t short_sources; /* pulls that came back short */
+    float peak;         /* the loudest sample of the mix, after the chain */
+};
+
+struct engine {
+    struct soundd_device *device;
+    struct chain *chain;
+    struct soundd_source *source[ENGINE_SOURCES_MAX];
+    uint32_t sources;
+    struct engine_stats stats;
+    float mix[2u * ENGINE_PERIOD_MAX], scratch[2u * ENGINE_PERIOD_MAX];
+};
+
+/* -1 for a device whose period is past ENGINE_PERIOD_MAX or not stereo-sized,
+ * or a chain that does not take the device's rate. */
+int engine_init(struct engine *e, struct soundd_device *device, struct chain *chain);
+
+/* -1 when ENGINE_SOURCES_MAX are there already. */
+int engine_add_source(struct engine *e, struct soundd_source *s);
+
+/* Writes the next period: mix, chain, s16, into the device's ring. */
+void engine_fill_period(struct engine *e);
+
+/* Fills the ring, starts the device, and keeps it fed for `periods` periods
+ * (0: until the device fails). -1 when it failed. */
+int engine_run(struct engine *e, uint64_t periods);
+
+#endif

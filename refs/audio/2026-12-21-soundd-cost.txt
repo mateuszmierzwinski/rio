@@ -22,3 +22,13 @@ A device's whole period for two streams, one at 44.1 and one at 48 kHz, with mat
 (refs/audio/2026-12-21-audiologic-cost.txt): 3.7% and 9.2%.
 
 Host (x86-64): s16 0.04%, mix 0.00%, resample 0.76%, matrix_surround 0.42%.
+
+The engine on the jack (soundd, userland/soundd/src/engine.c over /dev/pcm0; its own 440 Hz tone, right a fifth up,
+through AudioLogic matrix_surround and the gain stage), at normal priority (no real-time class yet, X1.1):
+soundd: 2000 periods of 480 frames in 20.023 s (matrix_surround), 0 underruns, 2000 interrupts, peak 0.386
+soundd: 60000 periods of 480 frames in 600.023 s (matrix_surround), 0 underruns, 59972 interrupts, peak 0.386
+soundd: 12000 periods of 240 frames in 60.012 s (matrix_surround), 0 underruns, 12000 interrupts, peak 0.386
+- The 10-minute soak at 10 ms periods, with the Go gate run on the board during it (39/39 PASS), had no underrun; nor
+  had a minute at 5 ms. The gate passed again after (39/39).
+- 59,972 interrupts for 60,000 periods: a few periods were counted at a read rather than an interrupt (the count is
+  the hardware position's, so none is lost).

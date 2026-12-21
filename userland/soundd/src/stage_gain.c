@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define GAIN_DB_MIN -96.0f
+#define GAIN_DB_MIN (-96.0f)
 #define GAIN_DB_MAX 12.0f
 
 struct gain {

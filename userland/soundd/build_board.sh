@@ -9,6 +9,7 @@ tc=$root/.cache/toolchains/riscv64-linux-musl/bin/riscv64-linux-musl
 mkdir -p "$out/obj"
 cflags="-O3 -mcpu=sifive-u74 -fno-math-errno -ftree-vectorize -I$here/src -I$root"
 for f in "$here"/src/*.c; do
+    [ "$(basename "$f")" = soundd_main.c ] && continue
     "$tc-gcc" -std=gnu11 -Wall -Wextra -Werror $cflags -c "$f" -o "$out/obj/$(basename "$f" .c).o"
 done
 for f in "$root"/third_party/c/audiologic/core/dsp/*.cc; do
@@ -21,6 +22,11 @@ for f in "$root"/third_party/c/audiologic/core/dsp/*.cc; do
     "$tc-g++" -std=c++20 -Wno-unused-parameter $cflags $fast -c "$f" -o "$out/obj/al_$(basename "$f" .cc).o"
 done
 "$tc-g++" -std=c++20 -Wall -Wextra $cflags -c "$here/src/stage_audiologic.cc" -o "$out/obj/stage_audiologic.o"
-"$tc-gcc" -std=gnu11 -Wall -Wextra -Werror $cflags -c "$here/test/soundd_bench.c" -o "$out/obj/soundd_bench.o"
-"$tc-g++" -static -o "$out/soundd_bench" "$out"/obj/*.o -lm
-echo "$out/soundd_bench"
+# Every source but the two programs' mains is shared; each program links its own.
+for prog in soundd_main:src soundd_bench:test; do
+    name=${prog%%:*}
+    "$tc-gcc" -std=gnu11 -Wall -Wextra -Werror $cflags -c "$here/${prog##*:}/$name.c" -o "$out/$name.o"
+done
+"$tc-g++" -static -o "$out/soundd" "$out/soundd_main.o" "$out"/obj/*.o -lm
+"$tc-g++" -static -o "$out/soundd_bench" "$out/soundd_bench.o" "$out"/obj/*.o -lm
+echo "$out/soundd $out/soundd_bench"

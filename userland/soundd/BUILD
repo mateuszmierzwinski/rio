@@ -17,16 +17,21 @@ _COPTS = [
 cc_library(
     name = "core",
     srcs = [
+        "src/engine.c",
         "src/frames.c",
         "src/mix.c",
         "src/resample.c",
+        "src/source_tone.c",
         "src/stage.c",
         "src/stage_gain.c",
     ],
     hdrs = [
+        "src/engine.h",
         "src/frames.h",
         "src/mix.h",
+        "src/ports.h",
         "src/resample.h",
+        "src/source_tone.h",
         "src/stage.h",
         "src/stage_gain.h",
     ],
@@ -60,6 +65,7 @@ cc_library(
     copts = _COPTS,
     deps = [":check", ":core"],
 ) for name in [
+    "engine_test",
     "frames_test",
     "mix_test",
     "resample_test",
@@ -78,6 +84,18 @@ cc_test(
 cc_binary(
     name = "soundd_bench",
     srcs = ["test/soundd_bench.c"],
+    copts = _COPTS,
+    deps = [":stage_audiologic"],
+)
+
+# The server: /dev/pcm0 driven by the engine (only the board has the device).
+cc_binary(
+    name = "soundd",
+    srcs = [
+        "src/device_pcm.c",
+        "src/device_pcm.h",
+        "src/soundd_main.c",
+    ],
     copts = _COPTS,
     deps = [":stage_audiologic"],
 )
