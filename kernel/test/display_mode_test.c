@@ -200,7 +200,36 @@ static void test_the_overlay_pattern_has_four_opaque_quadrants(void) {
     KTEST_CHECK(p[0] == 0xffff0000u && p[3] == 0xff00ff00u && p[12] == 0xff0000ffu && p[15] == 0xffffffffu);
 }
 
+static void test_the_modes_refresh_at_60_hz(void) {
+    struct display_timing none = {0};
+    KTEST_CHECK(display_mode_refresh_mhz(display_mode_cea(1920, 1080)) == 60000u);
+    KTEST_CHECK(display_mode_refresh_mhz(display_mode_cea(1280, 720)) == 60000u);
+    KTEST_CHECK(display_mode_refresh_mhz(&none) == 0u);
+}
+
+/* What the board showed before E2.5: PLL2 at 1228.8 MHz over 8 is 153.6 MHz,
+ * 62.06 Hz at 1080p, which the tolerance must refuse and "running" accept. */
+static void test_a_measured_rate(void) {
+    uint32_t fast = display_measured_mhz(60u, 966763000ull);
+    KTEST_CHECK(display_measured_mhz(60u, 1000000000ull) == 60000u);
+    KTEST_CHECK(fast >= 62060u && fast <= 62070u);
+    KTEST_CHECK(!display_rate_within(fast, 60000u, 100u));
+    KTEST_CHECK(display_rate_within(fast, 60000u, 3000u));
+    KTEST_CHECK(display_rate_within(59901u, 60000u, 100u));
+    KTEST_CHECK(!display_rate_within(59899u, 60000u, 100u));
+}
+
+static void test_a_rate_from_nothing_is_zero(void) {
+    KTEST_CHECK(display_measured_mhz(60u, 0u) == 0u);
+    KTEST_CHECK(display_measured_mhz(0u, 1000u) == 0u);
+    KTEST_CHECK(display_measured_mhz(DISPLAY_MAX_TIMED_PERIODS + 1u, 1000u) == 0u);
+    KTEST_CHECK(display_measured_mhz(DISPLAY_MAX_TIMED_PERIODS, 1u) == UINT32_MAX);
+}
+
 int main(void) {
+    KTEST_RUN(test_the_modes_refresh_at_60_hz);
+    KTEST_RUN(test_a_measured_rate);
+    KTEST_RUN(test_a_rate_from_nothing_is_zero);
     KTEST_RUN(test_a_monitor_gets_its_preferred_cea_mode);
     KTEST_RUN(test_a_mode_without_settings_gets_no_guess);
     KTEST_RUN(test_the_cursor_arrow_is_outlined_and_transparent_around);

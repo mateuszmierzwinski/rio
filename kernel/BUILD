@@ -869,6 +869,16 @@ cc_test(
 )
 
 cc_test(
+    name = "hotplug_test",
+    size = "small",
+    srcs = ["test/hotplug_test.c"],
+    deps = [
+        ":hotplug",
+        ":ktest",
+    ],
+)
+
+cc_test(
     name = "fbinfo_test",
     size = "small",
     srcs = ["test/fbinfo_test.c"],
@@ -1610,6 +1620,8 @@ cc_library(
         ":drivers_gpio",
         ":drivers_i2c",
         ":drivers_pmu",
+        ":hotplug",
+        ":kfmt",
     ],
 )
 
@@ -1943,6 +1955,15 @@ cc_library(
     hdrs = ["src/core/display_mode.h"],
     strip_include_prefix = "src",
     deps = [":core_boot"],
+)
+
+# Whether a monitor is there, from the hot-plug line's readings, a bounce
+# not counted (E2.11). Pure and host-tested.
+cc_library(
+    name = "hotplug",
+    srcs = ["src/core/hotplug.c"],
+    hdrs = ["src/core/hotplug.h"],
+    strip_include_prefix = "src",
 )
 
 # A framebuffer's geometry and the fbdev structs that describe it (§10).

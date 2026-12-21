@@ -33,6 +33,15 @@ bool inno_hdmi_hotplug(void);
  * PLL table; KERR_TIMEDOUT naming which PLL did not lock. */
 int inno_hdmi_set_mode(const struct display_timing *t, const char **why);
 
+/* Undoes `inno_hdmi_set_mode`: the picture blacked, the TMDS drivers off,
+ * the transmitter powered down and both PLLs' power-down bits set. Their
+ * clock is the controller's pixel clock, so stop the controller first.
+ * `inno_hdmi_set_mode` starts it all again. */
+void inno_hdmi_power_down(void);
+
+/* Whether both PLLs say they are locked. */
+bool inno_hdmi_plls_locked(void);
+
 /* Frames the next mode in **HDMI** mode with an AVI infoframe for its VIC,
  * rather than in DVI mode. Some TVs want it; every monitor takes DVI, which
  * is why DVI stays the default (`minikern.hdmimode=hdmi` asks for this). */

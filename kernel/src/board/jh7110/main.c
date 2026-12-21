@@ -2447,6 +2447,25 @@ static int hdmi_mode(const struct fdt *fdt, const char *spec, size_t len, struct
     return fbinfo_parse_mode(spec, len, out);
 }
 
+/* The display is on by default (Matt, 2026-12-20, display-plan.md §9).
+ * `minikern.hdmi=off` turns it off; `minikern.vfb=` alone is a framebuffer
+ * with no display, as it always was. */
+static const char hdmi_default[] = "1920x1080";
+
+/* `minikern.hdmi`'s value, the default when it is absent and no
+ * `minikern.vfb` is given, or NULL for `off`. */
+static const char *hdmi_spec(size_t *len) {
+    const char *spec = cmdline_value(boot_cmdline, "minikern.hdmi", len);
+    if (spec == NULL && cmdline_value(boot_cmdline, "minikern.vfb", len) == NULL) {
+        *len = sizeof hdmi_default - 1u;
+        return hdmi_default;
+    }
+    if (spec != NULL && *len == 3u && spec[0] == 'o' && spec[1] == 'f' && spec[2] == 'f') {
+        return NULL;
+    }
+    return spec;
+}
+
 static int framebuffer_mode(const struct fdt *fdt, struct fb_mode *mode) {
     size_t len = 0;
     const char *spec = cmdline_value(boot_cmdline, "minikern.vfb", &len);
@@ -2454,7 +2473,7 @@ static int framebuffer_mode(const struct fdt *fdt, struct fb_mode *mode) {
     bool hdmi = false;
     int rc;
     if (spec == NULL) {
-        spec = cmdline_value(boot_cmdline, "minikern.hdmi", &len);
+        spec = hdmi_spec(&len);
         option = "minikern.hdmi";
         hdmi = true;
     }
@@ -2480,9 +2499,11 @@ static struct {
  * shows it, so what programs draw reaches the display controller. */
 #define DISPLAY_REFRESH_NS 100000000ull
 
-/* Every DISPLAY_REFRESH_NS, on a beat of its own. */
+/* Every DISPLAY_REFRESH_NS, on a beat of its own: the hot-plug watcher,
+ * then the flush. */
 static void refresh_display_from_beat(void) {
     uint64_t offset = 0, bytes = 0;
+    display_jh7110_watch_hotplug();
     /* Only what programs marked, once one marks anything (fbdev). */
     if (!fbdev_take_dirty(&offset, &bytes)) {
         display_jh7110_refresh();
@@ -2658,6 +2679,25 @@ static void hide_program_overlay(void) {
 
 static const struct fbdev_overlay_port program_overlay_port = {show_program_overlay, hide_program_overlay};
 
+/* Once HDMI is started: the beat that flushes the frame and watches the
+ * hot-plug line, the overlay port, and what the command line asks to try. */
+static void keep_the_display_going(const struct fb_mode *fb) {
+    if (timer_add_housekeeping_every(refresh_display_from_beat, DISPLAY_REFRESH_NS) != KERR_OK) {
+        kprintf("display: no beat for the refresh and the hot-plug watcher\n");
+    }
+    fbdev_set_overlay_port(&program_overlay_port);
+    if (cmdline_has(boot_cmdline, "minikern.hdmicursor")) {
+        show_the_cursor(fb->width / 2u, fb->height / 2u);
+    }
+    if (cmdline_has(boot_cmdline, "minikern.hdmioverlay")) {
+        try_the_overlay(fb);
+    }
+    if (cmdline_has(boot_cmdline, "minikern.hdmicycle")) {
+        (void)display_jh7110_cycle_test(
+            (uint32_t)cmdline_number(boot_cmdline, "minikern.hdmicycle", 10));
+    }
+}
+
 /* `minikern.hdmi=<width>x<height>`: `/dev/fb0` on the board's HDMI output
  * (ROADMAP §10). The framebuffer must have the same size — given by
  * `minikern.vfb`, or made for the HDMI mode when that is absent. */
@@ -2665,7 +2705,7 @@ static void start_hdmi(const struct fdt *fdt) {
     phys_t base = 0;
     struct fb_mode fb, want;
     size_t len = 0;
-    const char *spec = cmdline_value(boot_cmdline, "minikern.hdmi", &len);
+    const char *spec = hdmi_spec(&len);
     if (spec == NULL || hdmi_mode(fdt, spec, len, &want) != KERR_OK ||
         fbdev_memory(&base, &fb) != KERR_OK) {
         return;
@@ -2678,15 +2718,10 @@ static void start_hdmi(const struct fdt *fdt) {
     /* `minikern.hdmimode=hdmi`: HDMI mode and an AVI infoframe, for a TV
      * that wants them; DVI otherwise, which every monitor takes. */
     inno_hdmi_use_hdmi_mode(cmdline_equals(boot_cmdline, "minikern.hdmimode", "hdmi"));
+    display_jh7110_pixel_clock_from_divider(
+        cmdline_equals(boot_cmdline, "minikern.hdmiclk", "divider"));
     if (display_jh7110_start(fdt, base, fb.width, fb.height, fb.stride) == KERR_OK) {
-        (void)timer_add_housekeeping_every(refresh_display_from_beat, DISPLAY_REFRESH_NS);
-        fbdev_set_overlay_port(&program_overlay_port);
-        if (cmdline_has(boot_cmdline, "minikern.hdmicursor")) {
-            show_the_cursor(fb.width / 2u, fb.height / 2u);
-        }
-        if (cmdline_has(boot_cmdline, "minikern.hdmioverlay")) {
-            try_the_overlay(&fb);
-        }
+        keep_the_display_going(&fb);
     }
 }
 
@@ -2703,6 +2738,9 @@ static void bring_up_display(uint64_t dtb) {
         0660u, 0u, (uint32_t)cmdline_number(boot_cmdline, "minikern.videogid", VIDEO_GID)};
     int rc;
     bool tree = fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) == KERR_OK;
+    if (procfs_add("/proc/display", display_jh7110_status) != KERR_OK) {
+        kprintf("display: /proc/display could not be registered\n");
+    }
     if (framebuffer_mode(tree ? &fdt : NULL, &mode) != KERR_OK) {
         return;
     }

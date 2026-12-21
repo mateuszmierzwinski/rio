@@ -1,0 +1,70 @@
+E2.5 and E2.11: the pixel clock from the HDMI PLL; the display on by default,
+frozen without a monitor (2026-12-20)
+
+Kernel c2dfeb6d9fc3a415 (this commit's tree, with the analysis fixes of the
+next). Monitor plugged in by Matt: Acer HA220Q (EDID "ACR 0581"), prefers
+1920x1080 at 148.5 MHz. Rates are 30 vsyncs timed by the 4 MHz timer at boot,
+3 after a thaw; /proc/display shows the last.
+
+E2.5, done when 60.0 +- 0.1 vsyncs/s at both modes, no underflow:
+
+  boot options                   pixel clock             rate        underflow
+  (none: 1080p by default)       the transmitter's PLL   59.999 Hz   no
+  minikern.hdmi=1280x720         the transmitter's PLL   60.000 Hz   no
+  minikern.hdmiclk=divider       PLL2's divider          62.060 Hz   no   (control: as before E2.5)
+
+  62.060 = 60 x 1228.8 / 1188, PLL2's real rate over the one the divider was
+  written for: the predicted 3.4 %.
+
+E2.11, Claude's part (plugging and unplugging is Matt's):
+
+  - no option: the display is on, 1920x1080, /dev/fb0 present
+  - minikern.hdmi=off: /proc/display "state: off", no /dev/fb0
+  - minikern.hdmicycle=20: "cycle test: 20 of 20 freeze-and-thaw cycles
+    clean". Each freeze proved by voutcrg's pix0, pix1 and LCD gates reading
+    closed and no vsync for 50 ms; each thaw by the transmitter's PLLs
+    locking again and the rate (11 x 60.000, 9 x 59.999 Hz, from the
+    transmitter's PLL), no underflow. About 230 ms a cycle.
+  - the hot-plug line is read through GPIO 15 with the clocks gated; the
+    watcher (3 readings in a row, 0.3 s) runs on the display's refresh beat.
+    A real unplug and plug: not yet, it needs a person at the board.
+
+Found on the way: 1080p disturbs the Wi-Fi bridge next to the board.
+
+  From 18:50, when the display first came up with the monitor attached, the
+  bridge (192.168.86.29, which carries the board's Ethernet and UART) answered
+  pings in about a second, and the Go gate failed on SSH handshakes while the
+  board itself was idle (load 0.03, 1.7 kB in and 2.8 kB out in 10 s). Boots
+  one after another, 60 pings at 0.5 s to the bridge from the workstation:
+
+  20:42  1080p, display on    35 of 60, 568 ms average
+  20:49  minikern.hdmi=off    60 of 60, 6.6 ms
+  20:55  1080p, display on    36 of 60, 778 ms
+  21:01  minikern.hdmi=off    60 of 60, 7.1 ms
+  21:07  1280x720, on         60 of 60, 8.4 ms
+
+  So the 1.485 Gbit/s TMDS of 1080p (or the cable carrying it) reaches the
+  2.4 GHz band; 720p's half rate does not. Not a kernel fault, and nothing
+  the kernel can fix: it is for Matt to decide (cable, ferrite, distance, or
+  the default mode).
+
+Boot lines, minikern.hdmicycle=20 (UART through the bridge):
+  [00:00:10.157] I display: hot-plug line (GPIO 15) high: a monitor is connected
+  [00:00:10.165] I display: PMIC 0x11 = ff: HDMI 1.8 V rail on, 0.9 V rail on
+  [00:00:10.222] I display: VOUT power domain on (domains on 13, status 00000000)
+  [00:00:10.229] I display: DC8200 revision 5720 (powered and clocked), model 8200, customer 30e
+  [00:00:10.237] I display: transmitter sees hot-plug high
+  [00:00:10.254] I display: monitor ACR 0581 "HA220Q", prefers 1920x1080 at 148500 kHz
+  [00:00:10.312] I display: HDMI 1920x1080, PLLs locked, TMDS on
+  [00:00:10.836] I display: 60.000 Hz over 30 frames (60.000 expected, exact), pixels from the transmitter's PLL, underflow no — scanning out
+  [00:00:10.848] I display: HDMI is up — whether a picture shows needs someone at the monitor
+  [00:00:10.926] I display: transmitter sees hot-plug high
+  [00:00:10.943] I display: monitor ACR 0581 "HA220Q", prefers 1920x1080 at 148500 kHz
+  [00:00:11.001] I display: HDMI 1920x1080, PLLs locked, TMDS on
+  [00:00:11.075] I display: 60.000 Hz over 3 frames (60.000 expected, exact), pixels from the transmitter's PLL, underflow no — scanning out
+  [00:00:11.157] I display: transmitter sees hot-plug high
+  [00:00:11.174] I display: monitor ACR 0581 "HA220Q", prefers 1920x1080 at 148500 kHz
+  [00:00:11.231] I display: HDMI 1920x1080, PLLs locked, TMDS on
+  [00:00:11.305] I display: 59.999 Hz over 3 frames (60.000 expected, exact), pixels from the transmitter's PLL, underflow no — scanning out
+  ... (more cycles alike)
+  [00:00:15.467] I display: cycle test: 20 of 20 freeze-and-thaw cycles clean

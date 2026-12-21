@@ -1,6 +1,7 @@
 #include "core/display_mode.h"
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "core/errno.h"
 
@@ -261,4 +262,26 @@ void display_overlay_pattern(uint32_t *out, uint32_t side) {
             out[y * side + x] = colours[(y >= side / 2u ? 2u : 0u) + (x >= side / 2u ? 1u : 0u)];
         }
     }
+}
+
+#define MHZ_PER_KHZ_SQUARED 1000000ull /* kHz → Hz, then Hz → mHz */
+#define MHZ_PER_PERIOD_NS 1000000000000ull /* one period a nanosecond, in mHz */
+
+uint32_t display_mode_refresh_mhz(const struct display_timing *t) {
+    uint64_t pixels = (uint64_t)t->htotal * t->vtotal;
+    return pixels == 0u ? 0u : (uint32_t)((uint64_t)t->pixel_khz * MHZ_PER_KHZ_SQUARED / pixels);
+}
+
+uint32_t display_measured_mhz(uint32_t periods, uint64_t ns) {
+    uint64_t mhz;
+    if (ns == 0u || periods > DISPLAY_MAX_TIMED_PERIODS) {
+        return 0u;
+    }
+    mhz = (uint64_t)periods * MHZ_PER_PERIOD_NS / ns;
+    return mhz > UINT32_MAX ? UINT32_MAX : (uint32_t)mhz;
+}
+
+bool display_rate_within(uint32_t measured, uint32_t want, uint32_t tolerance_mhz) {
+    uint32_t off = measured > want ? measured - want : want - measured;
+    return off <= tolerance_mhz;
 }

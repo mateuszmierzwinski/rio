@@ -13,16 +13,20 @@
  *   4. the system clocks feeding VOUT and the VOUT clock generator's own,
  *      their resets released — the display controller then reads its
  *      revision, 0x5720, instead of 0;
- *   5. the transmitter's PLLs locked, and the monitor's EDID read;
- *   6. the framebuffer flushed from the L2 and scanned out — the scan
- *      position moves and the plane does not underflow.
+ *   5. the transmitter's PLLs locked, and the monitor's EDID read; the
+ *      controller's pixel clock then taken from the transmitter's PLL;
+ *   6. the framebuffer flushed from the L2 and scanned out — 30 frames
+ *      timed by the controller's vsync, at the mode's rate, and the plane
+ *      does not underflow.
  *
  * What only a person can confirm — a picture on the monitor — is reported
- * as such.
+ * as such. Without a monitor the display is started frozen, and the
+ * hot-plug watcher shows the picture when one is plugged in (E2.11).
  */
 #ifndef MINIKERN_DRIVERS_DISPLAY_JH7110_H
 #define MINIKERN_DRIVERS_DISPLAY_JH7110_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "core/fdt.h"
@@ -40,6 +44,10 @@ int display_jh7110_read_monitor(const struct fdt *fdt, struct edid_info *out);
 int display_jh7110_start(const struct fdt *fdt, phys_t fb, uint32_t width, uint32_t height,
                          uint32_t stride);
 
+/* `minikern.hdmiclk=divider`: the controller's pixel clock stays PLL2's
+ * divider instead of the transmitter's PLL. Call before the start. */
+void display_jh7110_pixel_clock_from_divider(bool on);
+
 /* Writes the framebuffer back from the L2 so the controller sees what was
  * drawn. Called from the housekeeping beat while HDMI is up. */
 void display_jh7110_refresh(void);
@@ -47,6 +55,23 @@ void display_jh7110_refresh(void);
 /* The same for `bytes` of the frame from `offset`: what changed, when a
  * program says so (`MINIKERN_FBIO_DIRTY`). */
 void display_jh7110_refresh_range(uint64_t offset, uint64_t bytes);
+
+/* The hot-plug watcher, on the display's refresh beat: a monitor plugged in
+ * thaws the display (the transmitter's PLLs, the pixel clock, the picture);
+ * one unplugged freezes it — the controller stopped, its pixel clocks gated
+ * and the transmitter powered down — and the framebuffer keeps what
+ * programs draw. A change is taken after HOTPLUG_STREAK readings agree. */
+void display_jh7110_watch_hotplug(void);
+
+/* `minikern.hdmicycle=<n>`: n freezes and thaws in a row with a monitor
+ * showing, each proved (the gates closed and no vsync while frozen; the
+ * mode's rate and no underflow after). KERR_IO when any was not clean. */
+int display_jh7110_cycle_test(uint32_t cycles);
+
+/* `/proc/display`: what the last start found — the mode, where the pixel
+ * clock comes from, the refresh rate measured against the expected one, and
+ * whether the plane underflows now. "state: off" when nothing started it. */
+uint32_t display_jh7110_status(char *out, uint32_t room);
 
 /* How many refreshes ran, and the last one's cost in microseconds. */
 void display_jh7110_refresh_stats(uint64_t *count, uint64_t *last_us);

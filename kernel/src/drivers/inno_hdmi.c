@@ -30,6 +30,8 @@
 #define HDMI_STATUS 0xc8u
 #define COLORBAR 0xc9u
 #define PHY_SYNC 0xceu
+#define PHY_PRE_PLL 0x1a0u
+#define PHY_POST_PLL 0x1aau
 #define PHY_PRE_PLL_LOCK 0x1a9u
 #define PHY_POST_PLL_LOCK 0x1afu
 #define PHY_BANDGAP 0x1b0u
@@ -76,7 +78,11 @@ static void put(uint32_t n, uint8_t value) {
 }
 
 int inno_hdmi_init(phys_t base) {
-    void *at = mmu_map_device(base, HDMI_WINDOW_BYTES * 4u);
+    void *at;
+    if (regs != NULL) {
+        return KERR_OK; /* mapped once: every plug-in starts it again */
+    }
+    at = mmu_map_device(base, HDMI_WINDOW_BYTES * 4u);
     if (at == NULL) {
         return KERR_NOMEM;
     }
@@ -224,6 +230,27 @@ int inno_hdmi_set_mode(const struct display_timing *t, const char **why) {
     put(PHY_SYNC, 0x00u);
     put(PHY_SYNC, 0x01u);
     return KERR_OK;
+}
+
+/* The pre-PLL's and the post-PLL's power-down bits (docs/DISPLAY.md §3.1). */
+#define PRE_PLL_DOWN 0x01u
+#define POST_PLL_DOWN 0x01u
+#define TMDS_NO_LANES 0x00u
+#define AV_MUTED_AND_BLACK 0x03u /* 0x05: audio muted (bit 1), video black (bit 0) */
+
+void inno_hdmi_power_down(void) {
+    if (regs == NULL) {
+        return;
+    }
+    put(AV_MUTE, AV_MUTED_AND_BLACK);
+    put(PHY_TMDS_DRIVERS, TMDS_NO_LANES);
+    put(SYS_CTRL, SYS_POWER_OFF);
+    put(PHY_POST_PLL, (uint8_t)(*reg(PHY_POST_PLL) | POST_PLL_DOWN));
+    put(PHY_PRE_PLL, (uint8_t)(*reg(PHY_PRE_PLL) | PRE_PLL_DOWN));
+}
+
+bool inno_hdmi_plls_locked(void) {
+    return regs != NULL && (*reg(PHY_PRE_PLL_LOCK) & 1u) != 0 && (*reg(PHY_POST_PLL_LOCK) & 1u) != 0;
 }
 
 /* Starts a read of 128 bytes at `word` of `segment` into the FIFO and waits

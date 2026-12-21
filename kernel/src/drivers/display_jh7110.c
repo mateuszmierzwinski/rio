@@ -7,6 +7,7 @@
 #include "core/console.h"
 #include "core/display_mode.h"
 #include "core/errno.h"
+#include "core/hotplug.h"
 #include "drivers/ccache_jh7110.h"
 #include "drivers/crg_jh7110.h"
 #include "drivers/dc8200.h"
@@ -15,6 +16,7 @@
 #include "drivers/inno_hdmi.h"
 #include "drivers/mmio_poll.h"
 #include "drivers/pmu_jh7110.h"
+#include "lib/kfmt.h"
 
 /* Fixed addresses: the tree this firmware passes has no display nodes
  * (docs/DISPLAY.md §0.2), so these are the TRM's memory map. */
@@ -46,11 +48,15 @@
 #define VOUTRST_DC8200_CORE 2u
 #define VOUTRST_HDMI_TX 9u
 
-/* The pixel clock: PLL2 (1188 MHz, set by the firmware) divided down —
- * 8 gives 148.5 MHz, 16 gives 74.25 (§2.4). Mux 0 = this divider, not the
- * transmitter's PHY clock. */
+/* The pixel clock (§2.4). Mux 0 is a divider of PLL2, written for 1188 MHz:
+ * 8 for 148.5 MHz, 16 for 74.25. PLL2 runs at 1228.8 MHz on this board, so
+ * that clock is 3.4 % fast (62 frames a second). Mux 1 is the transmitter's
+ * own PLL, exact from the 24 MHz crystal, as StarFive's Linux uses: it runs
+ * only once the transmitter's PLLs are locked. The divider stays the clock
+ * until then, so the controller's registers answer, and is the fallback. */
 #define PLL2_KHZ 1188000u
 #define PIX0_FROM_DIVIDER 0u
+#define PIX0_FROM_TRANSMITTER 1u
 
 /* The HDMI pins (sys GPIO, §1.7): DDC clock and data are the
  * transmitter's own I²C master, hot-plug an input. */
@@ -72,35 +78,79 @@
 #define PMIC_ALDO3_1V8 (1u << 2)
 #define PMIC_ALDO5_0V9 (1u << 4)
 
-/* The scanout, once it runs. Written by the bring-up before the refresh
- * hook is registered, and by that hook only after. */
+/* The scanout, once it is started. Written by the bring-up before the
+ * refresh hook is registered, and by that hook only after (it also runs the
+ * hot-plug watcher, so freezing and thawing happen there).
+ *
+ * `up`: powered and clocked, with a framebuffer to show. `frozen`: shown
+ * nowhere — no monitor, so the controller is stopped, its pixel clocks are
+ * gated and the transmitter is powered down. */
 struct scanout {
     bool up;
+    bool frozen;
     phys_t fb;
     uint64_t bytes;
+    uint32_t stride;
+    const struct display_timing *mode;
     uint64_t refreshes;
     uint64_t last_refresh_us;
+    struct hotplug monitor;
+    uint32_t plugs;
+    uint32_t unplugs;
+    uint32_t failed_thaws;
 };
+
+/* What the last start found, for `/proc/display`: written only by the
+ * start, before anything can read it. */
+struct display_status {
+    bool tried;
+    bool fell_back;
+    uint32_t width;
+    uint32_t height;
+    uint32_t refresh_mhz;
+    uint32_t expected_mhz;
+    int result;
+};
+
+static struct display_status status;
 
 static struct scanout display;
 
-/* Step 1: what the board says before anything is touched. */
-static void report_the_starting_state(const struct fdt *fdt) {
+/* `minikern.hdmiclk=divider`: keep PLL2's divider as the pixel clock (the
+ * control for E2.5). Set before the display starts, read only by it. */
+static bool pixel_clock_from_divider;
+
+void display_jh7110_pixel_clock_from_divider(bool on) {
+    pixel_clock_from_divider = on;
+}
+
+/* Whether the hot-plug line is high: a monitor pulls it up. The pad reads
+ * with the display's clocks gated, so a frozen display can watch it. */
+static bool monitor_on_the_line(void) {
+    bool hpd = false;
+    (void)gpio_jh7110_read(0, PIN_HPD, &hpd);
+    return hpd;
+}
+
+/* Step 1: what the board says before anything is touched. Answers whether
+ * a monitor is there. */
+static bool report_the_starting_state(const struct fdt *fdt) {
     struct i2c_dw bus;
     uint8_t enables = 0;
-    bool hpd = false;
+    bool hpd;
     (void)gpio_jh7110_set_input(0, PIN_HPD);
-    (void)gpio_jh7110_read(0, PIN_HPD, &hpd);
+    hpd = monitor_on_the_line();
     kprintf("display: hot-plug line (GPIO %u) %s\n", PIN_HPD,
             hpd ? "high: a monitor is connected" : "low: no monitor seen");
     if (i2c_dw_init(&bus, fdt, PMIC_BUS) != KERR_OK ||
         i2c_dw_read_u8(&bus, PMIC_ADDR, PMIC_OUTPUT_ENABLE, &enables) != KERR_OK) {
         kprintf("display: PMIC output enables could not be read\n");
-        return;
+        return hpd;
     }
     kprintf("display: PMIC 0x11 = %02x: HDMI 1.8 V rail %s, 0.9 V rail %s\n", enables,
             (enables & PMIC_ALDO3_1V8) != 0 ? "on" : "OFF",
             (enables & PMIC_ALDO5_0V9) != 0 ? "on" : "OFF");
+    return hpd;
 }
 
 /* Step 2: DDC clock and data driven by the transmitter's master and read
@@ -222,10 +272,10 @@ static void report_the_monitor(void) {
 /* Step 5. */
 static int start_the_transmitter(const struct display_timing *t) {
     const char *why = "";
-    int rc = inno_hdmi_init(HDMI_BASE);
+    int rc;
     kprintf("display: transmitter sees hot-plug %s\n", inno_hdmi_hotplug() ? "high" : "low");
     report_the_monitor();
-    rc = rc != KERR_OK ? rc : inno_hdmi_set_mode(t, &why);
+    rc = inno_hdmi_set_mode(t, &why);
     kprintf("display: HDMI %ux%u, PLLs %s%s\n", t->hactive, t->vactive,
             rc == KERR_OK ? "locked, TMDS on" : "NOT locked: ", why);
     if (rc == KERR_OK && inno_hdmi_in_hdmi_mode()) {
@@ -236,17 +286,40 @@ static int start_the_transmitter(const struct display_timing *t) {
     return rc;
 }
 
-/* Frames counted over FRAME_COUNT_NS by the vsync flag: ~30 at 60 Hz. */
-#define FRAME_COUNT_NS 500000000ull
+/* Frame periods timed for the rate (half a second at 60 Hz, as the boot
+ * always waited; the timer resolves it to a few parts per million), and how
+ * long to wait for them. */
+#define RATE_PERIODS 30u
+/* After a monitor is plugged in: 50 ms, held by the refresh beat. */
+#define RATE_PERIODS_ON_THAW 3u
+#define RATE_TIMEOUT_NS 1000000000ull
+/* "Running": within 5 % of the mode's rate. "Exact": E2.5's ± 0.1 Hz. */
+#define RATE_RUNNING_PERMILLE 50u
+#define RATE_EXACT_MHZ 100u
 
-static uint32_t count_frames(void) {
-    uint32_t frames = 0;
-    uint64_t until = timer_ns() + FRAME_COUNT_NS;
+/* The refresh rate in millihertz, from the controller's own vsync flag:
+ * `periods` timed between the first vsync and the last, to the timer's
+ * 0.25 µs. 0 when the vsyncs stop coming. */
+static uint32_t measure_the_refresh_mhz(uint32_t periods) {
+    uint64_t deadline = timer_ns() + RATE_TIMEOUT_NS;
+    uint64_t first = 0, last = 0;
+    uint32_t seen = 0;
     dc8200_arm_vsync();
-    while (timer_ns() < until) {
-        frames += dc8200_vsync_seen() ? 1u : 0u;
+    while (seen <= periods && timer_ns() < deadline) {
+        if (dc8200_vsync_seen()) {
+            last = timer_ns();
+            first = seen == 0u ? last : first;
+            seen++;
+        }
     }
-    return frames;
+    return seen > periods ? display_measured_mhz(periods, last - first) : 0u;
+}
+
+/* Which clock the controller's pixels come from, as voutcrg says. */
+static const char *pixel_clock_name(void) {
+    volatile uint32_t *v = crg_regs(CRG_VOUT);
+    uint32_t mux = v == NULL ? 0u : (v[VOUTCLK_DC8200_PIX0] & CRG_CLOCK_MUX_MASK) >> 24;
+    return mux == PIX0_FROM_TRANSMITTER ? "the transmitter's PLL" : "PLL2's divider";
 }
 
 /* Step 6's evidence: **frames pass at the mode's rate**, counted by the
@@ -254,12 +327,18 @@ static uint32_t count_frames(void) {
  * register reads 0 on this revision whether it runs or not, so it proves
  * nothing — measured 2026-10-31.) A controller that stands still logs its
  * registers. */
-static int check_the_scanout_runs(const struct display_timing *t) {
-    uint32_t frames = count_frames();
-    uint32_t want = (uint32_t)((uint64_t)t->pixel_khz * 1000u / ((uint32_t)t->htotal * t->vtotal) / 2u);
-    bool running = frames + 2u >= want && frames <= want + 2u;
-    kprintf("display: %u frames in 0.5 s (%u expected), underflow %s — %s\n", frames, want,
-            dc8200_underflow() ? "YES" : "no", running ? "scanning out" : "NOT at the mode's rate");
+static int check_the_scanout_runs(const struct display_timing *t, uint32_t periods) {
+    uint32_t want = display_mode_refresh_mhz(t);
+    uint32_t got = measure_the_refresh_mhz(periods);
+    status.refresh_mhz = got;
+    status.expected_mhz = want;
+    bool running = display_rate_within(got, want, want / 1000u * RATE_RUNNING_PERMILLE);
+    kprintf("display: %u.%03u Hz over %u frames (%u.%03u expected, %s), pixels from %s, "
+            "underflow %s — %s\n",
+            got / 1000u, got % 1000u, periods, want / 1000u, want % 1000u,
+            display_rate_within(got, want, RATE_EXACT_MHZ) ? "exact" : "NOT exact",
+            pixel_clock_name(), dc8200_underflow() ? "YES" : "no",
+            running ? "scanning out" : "NOT at the mode's rate");
     if (!running) {
         clock_report();
         dc8200_report();
@@ -267,9 +346,44 @@ static int check_the_scanout_runs(const struct display_timing *t) {
     return running ? KERR_OK : KERR_IO;
 }
 
+/* Gates pix0 while its mux moves to `mux`, so the switch cannot glitch. */
+static int switch_the_pixel_clock(uint32_t mux) {
+    int rc = crg_disable_clock(CRG_VOUT, VOUTCLK_DC8200_PIX0);
+    rc = rc != KERR_OK ? rc : crg_select_parent(CRG_VOUT, VOUTCLK_DC8200_PIX0, mux);
+    return rc != KERR_OK ? rc : crg_enable_clock(CRG_VOUT, VOUTCLK_DC8200_PIX0);
+}
+
+/* Step 5b, after the transmitter's PLLs lock: its pixel clock to the
+ * controller, unless `minikern.hdmiclk=divider` keeps the divider. */
+static int take_the_transmitters_pixel_clock(void) {
+    int rc;
+    if (pixel_clock_from_divider) {
+        kprintf("display: pixel clock kept on PLL2's divider (minikern.hdmiclk=divider)\n");
+        return KERR_OK;
+    }
+    rc = switch_the_pixel_clock(PIX0_FROM_TRANSMITTER);
+    if (rc != KERR_OK) {
+        kprintf("display: the pixel clock could not be moved to the transmitter (rc %d)\n", rc);
+    }
+    return rc;
+}
+
+/* Step 6's fallback: a scanout that does not run on the transmitter's
+ * clock is tried once more on the divider, as before E2.5, and says so. */
+static int check_or_fall_back_to_the_divider(const struct display_timing *t, uint32_t periods) {
+    int rc = check_the_scanout_runs(t, periods);
+    if (rc == KERR_OK || pixel_clock_from_divider) {
+        return rc;
+    }
+    kprintf("display: no scanout on the transmitter's clock; falling back to PLL2's divider\n");
+    status.fell_back = true;
+    rc = switch_the_pixel_clock(PIX0_FROM_DIVIDER);
+    return rc != KERR_OK ? rc : check_the_scanout_runs(t, periods);
+}
+
 /* Step 6. */
 static int start_the_scanout(phys_t fb, uint64_t bytes, uint32_t stride,
-                             const struct display_timing *t) {
+                             const struct display_timing *t, uint32_t periods) {
     int rc = ccache_flush_range(fb, bytes);
     if (rc != KERR_OK) {
         kprintf("display: the L2 cannot be flushed (rc %d); the picture may be stale\n", rc);
@@ -280,7 +394,7 @@ static int start_the_scanout(phys_t fb, uint64_t bytes, uint32_t stride,
                 rc == KERR_RANGE ? ": the framebuffer is above 4 GiB" : "");
         return rc;
     }
-    return check_the_scanout_runs(t);
+    return check_or_fall_back_to_the_divider(t, periods);
 }
 
 /* Steps 2 to 4, which only power and clock: no mode in them. */
@@ -294,6 +408,138 @@ static int power_and_clock(const struct fdt *fdt, const struct display_timing *t
     rc = rc != KERR_OK ? rc : clock_the_system_side();
     rc = rc != KERR_OK ? rc : clock_the_display_side(t->pixel_khz);
     return rc != KERR_OK ? rc : check_the_controller_answers();
+}
+
+/* The clocks that run at the pixel rate: gated while frozen. */
+static const uint32_t pixel_clocks[] = {VOUTCLK_DC8200_PIX0, VOUTCLK_DC8200_PIX1,
+                                        VOUTCLK_TOP_LCD};
+#define PIXEL_CLOCKS (sizeof pixel_clocks / sizeof pixel_clocks[0])
+#define ONE_FRAME_NS 20000000ull /* a 60 Hz frame and some: the last fetch ends */
+#define NO_VSYNC_WINDOW_NS 50000000ull
+
+/* Steps 5 and 6 on the transmitter already mapped: its PLLs, the pixel
+ * clock from them, and the picture, timed over `periods` frames. */
+static int show_on_the_monitor(uint32_t periods) {
+    int rc = start_the_transmitter(display.mode);
+    rc = rc != KERR_OK ? rc : take_the_transmitters_pixel_clock();
+    return rc != KERR_OK ? rc
+                         : start_the_scanout(display.fb, display.bytes, display.stride,
+                                             display.mode, periods);
+}
+
+/* Whether every pixel clock's gate reads closed. */
+static bool pixel_clocks_gated(void) {
+    volatile uint32_t *v = crg_regs(CRG_VOUT);
+    for (uint32_t i = 0; v != NULL && i < PIXEL_CLOCKS; i++) {
+        if ((v[pixel_clocks[i]] & (1u << 31)) != 0) {
+            return false;
+        }
+    }
+    return v != NULL;
+}
+
+/* Whether a vsync comes within NO_VSYNC_WINDOW_NS: none may, frozen. */
+static bool a_vsync_comes(void) {
+    uint64_t until = timer_ns() + NO_VSYNC_WINDOW_NS;
+    dc8200_arm_vsync();
+    while (timer_ns() < until) {
+        if (dc8200_vsync_seen()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Stops showing: the controller first (its clock is the transmitter's),
+ * then the pixel clocks, then the transmitter. Proved by the gates reading
+ * closed and no vsync coming. */
+static int freeze(void) {
+    dc8200_stop();
+    mmio_spin_ns(ONE_FRAME_NS);
+    for (uint32_t i = 0; i < PIXEL_CLOCKS; i++) {
+        (void)crg_disable_clock(CRG_VOUT, pixel_clocks[i]);
+    }
+    inno_hdmi_power_down();
+    display.frozen = true;
+    return pixel_clocks_gated() && !a_vsync_comes() ? KERR_OK : KERR_IO;
+}
+
+/* Shows again: the pixel clocks on the divider, as the start leaves them,
+ * then the transmitter, its clock and the picture. */
+static int thaw(void) {
+    int rc = switch_the_pixel_clock(PIX0_FROM_DIVIDER);
+    rc = rc != KERR_OK ? rc : enable_clocks(CRG_VOUT, pixel_clocks + 1, PIXEL_CLOCKS - 1u);
+    rc = rc != KERR_OK ? rc : show_on_the_monitor(RATE_PERIODS_ON_THAW);
+    display.frozen = rc != KERR_OK;
+    return rc;
+}
+
+/* A boot without a monitor: powered and clocked, then frozen until one is
+ * plugged in. */
+static int wait_for_a_monitor(void) {
+    int rc = freeze();
+    display.up = true;
+    status.result = rc;
+    kprintf("display: no monitor; frozen, pixel clocks %s, until one is plugged in\n",
+            rc == KERR_OK ? "gated" : "NOT all gated");
+    return KERR_OK;
+}
+
+/* A monitor came: shown again, or counted as a failed thaw (frozen again,
+ * and the next plug tries anew). */
+static void on_plug(void) {
+    display.plugs++;
+    kprintf("display: a monitor was plugged in\n");
+    if (thaw() != KERR_OK) {
+        display.failed_thaws++;
+        (void)freeze();
+    }
+}
+
+static void on_unplug(void) {
+    int rc = freeze();
+    display.unplugs++;
+    kprintf("display: the monitor was unplugged; frozen, pixel clocks %s\n",
+            rc == KERR_OK ? "gated" : "NOT all gated");
+}
+
+void display_jh7110_watch_hotplug(void) {
+    enum hotplug_change change;
+    if (!display.up) {
+        return;
+    }
+    change = hotplug_step(&display.monitor, monitor_on_the_line());
+    if (change == HOTPLUG_PLUGGED) {
+        on_plug();
+    } else if (change == HOTPLUG_UNPLUGGED) {
+        on_unplug();
+    }
+}
+
+/* One freeze and thaw, each proved. */
+static bool one_cycle(void) {
+    if (freeze() != KERR_OK) {
+        kprintf("display: cycle: the freeze did not hold (gates %s)\n",
+                pixel_clocks_gated() ? "closed" : "open");
+        return false;
+    }
+    return thaw() == KERR_OK && !dc8200_underflow();
+}
+
+#define CYCLE_TEST_MAX 1000u /* ~0.2 s each: a typo must not hold the boot for hours */
+
+int display_jh7110_cycle_test(uint32_t cycles) {
+    uint32_t clean = 0;
+    cycles = cycles > CYCLE_TEST_MAX ? CYCLE_TEST_MAX : cycles;
+    if (!display.up || display.frozen) {
+        kprintf("display: cycle test needs a monitor showing the picture\n");
+        return KERR_NODEV;
+    }
+    for (uint32_t i = 0; i < cycles; i++) {
+        clean += one_cycle() ? 1u : 0u;
+    }
+    kprintf("display: cycle test: %u of %u freeze-and-thaw cycles clean\n", clean, cycles);
+    return clean == cycles ? KERR_OK : KERR_IO;
 }
 
 int display_jh7110_read_monitor(const struct fdt *fdt, struct edid_info *out) {
@@ -321,13 +567,19 @@ int display_jh7110_start(const struct fdt *fdt, phys_t fb, uint32_t width, uint3
         kprintf("display: %ux%u is not a mode the transmitter has settings for\n", width, height);
         return KERR_NOTSUP;
     }
-    report_the_starting_state(fdt);
+    status = (struct display_status){.tried = true, .width = width, .height = height};
+    display = (struct scanout){.fb = fb, .bytes = bytes, .stride = stride, .mode = t};
+    hotplug_init(&display.monitor, report_the_starting_state(fdt));
     (void)ccache_init(fdt);
     rc = power_and_clock(fdt, t);
-    rc = rc != KERR_OK ? rc : start_the_transmitter(t);
-    rc = rc != KERR_OK ? rc : start_the_scanout(fb, bytes, stride, t);
-    if (rc == KERR_OK) {
-        display = (struct scanout){.up = true, .fb = fb, .bytes = bytes};
+    rc = rc != KERR_OK ? rc : inno_hdmi_init(HDMI_BASE);
+    if (rc == KERR_OK && !display.monitor.present) {
+        return wait_for_a_monitor();
+    }
+    rc = rc != KERR_OK ? rc : show_on_the_monitor(RATE_PERIODS);
+    status.result = rc;
+    display.up = rc == KERR_OK;
+    if (display.up) {
         kprintf("display: HDMI is up — whether a picture shows needs someone at the monitor\n");
     }
     return rc;
@@ -336,7 +588,7 @@ int display_jh7110_start(const struct fdt *fdt, phys_t fb, uint32_t width, uint3
 void display_jh7110_refresh_range(uint64_t offset, uint64_t bytes) {
     static bool said;
     uint64_t from;
-    if (!display.up || offset >= display.bytes || bytes == 0) {
+    if (!display.up || display.frozen || offset >= display.bytes || bytes == 0) {
         return;
     }
     bytes = bytes > display.bytes - offset ? display.bytes - offset : bytes;
@@ -359,4 +611,45 @@ void display_jh7110_refresh(void) {
 void display_jh7110_refresh_stats(uint64_t *count, uint64_t *last_us) {
     *count = display.refreshes;
     *last_us = display.last_refresh_us;
+}
+
+/* One line of `/proc/display`, kept inside `room`: kfmt_snprintf answers
+ * the length the whole line would have had. */
+static uint32_t status_line(char *out, uint32_t room, const char *name, const char *value) {
+    size_t n = room == 0u ? 0u : kfmt_snprintf(out, room, "%s: %s\n", name, value);
+    return n < room ? (uint32_t)n : (room == 0u ? 0u : room - 1u);
+}
+
+static uint32_t status_number(char *out, uint32_t room, const char *name, uint32_t value) {
+    char text[12];
+    (void)kfmt_snprintf(text, sizeof text, "%u", value);
+    return status_line(out, room, name, text);
+}
+
+/* The hot-plug half of `/proc/display`. */
+static uint32_t hotplug_status(char *out, uint32_t room) {
+    uint32_t at = status_line(out, room, "monitor", display.monitor.present ? "present" : "absent");
+    at += status_line(out + at, room - at, "pixel_clocks", pixel_clocks_gated() ? "gated" : "running");
+    at += status_number(out + at, room - at, "plugs", display.plugs);
+    at += status_number(out + at, room - at, "unplugs", display.unplugs);
+    return at + status_number(out + at, room - at, "failed_thaws", display.failed_thaws);
+}
+
+uint32_t display_jh7110_status(char *out, uint32_t room) {
+    char mode[24];
+    uint32_t at;
+    (void)kfmt_snprintf(mode, sizeof mode, "%ux%u", status.width, status.height);
+    at = status_line(out, room, "state",
+                     display.frozen ? "frozen" : display.up ? "up" : status.tried ? "failed" : "off");
+    if (!status.tried) {
+        return at;
+    }
+    at += status_line(out + at, room - at, "mode", mode);
+    at += status_line(out + at, room - at, "pixel_clock", pixel_clock_name());
+    at += status_line(out + at, room - at, "fell_back_to_divider", status.fell_back ? "yes" : "no");
+    at += status_number(out + at, room - at, "refresh_mhz", status.refresh_mhz);
+    at += status_number(out + at, room - at, "expected_mhz", status.expected_mhz);
+    at += status_line(out + at, room - at, "underflow",
+                      display.up && !display.frozen && dc8200_underflow() ? "yes" : "no");
+    return at + hotplug_status(out + at, room - at);
 }

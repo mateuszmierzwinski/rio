@@ -38,6 +38,22 @@ struct display_timing {
  * known for this SoC are listed. */
 const struct display_timing *display_mode_cea(uint32_t width, uint32_t height);
 
+/* ── refresh rates, in millihertz (60000 = 60 Hz) ──────────────────────── */
+
+/* The rate a mode refreshes at: the pixel clock over the pixels a frame
+ * takes, blanking included (CEA 1080p60: 148.5 MHz / (2200 × 1125) = 60000).
+ * 0 for a mode with no pixels. */
+uint32_t display_mode_refresh_mhz(const struct display_timing *t);
+
+/* A measured rate: `periods` frame periods timed at `ns` nanoseconds. 0 when
+ * nothing was timed, or for more than DISPLAY_MAX_TIMED_PERIODS (4.6 hours
+ * at 60 Hz), past which the arithmetic would not fit in 64 bits. */
+#define DISPLAY_MAX_TIMED_PERIODS 1000000u
+uint32_t display_measured_mhz(uint32_t periods, uint64_t ns);
+
+/* Whether `measured` is `want` within `tolerance_mhz`, either side. */
+bool display_rate_within(uint32_t measured, uint32_t want, uint32_t tolerance_mhz);
+
 /* The DC8200's display timing words for a mode: `DISP_HSIZE`/`DISP_VSIZE`
  * (active | total << 16), `DISP_HSYNC`/`DISP_VSYNC` (start | end << 15,
  * bit 30 enable, bit 31 negative polarity), and a plane's size (width |

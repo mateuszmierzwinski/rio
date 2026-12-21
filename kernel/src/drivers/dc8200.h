@@ -87,6 +87,11 @@ uint32_t dc8200_debug_counter(uint32_t select);
  * below 4 GiB: KERR_RANGE otherwise. */
 int dc8200_scanout(phys_t fb, uint32_t stride, const struct display_timing *t);
 
+/* Stops display 0: its plane off and its panel stopped, so the controller
+ * fetches nothing and raises no vsync. `dc8200_scanout` starts it again,
+ * programming everything anew. Call before the pixel clock is gated. */
+void dc8200_stop(void);
+
 /* The registers that decide whether display 0 runs, for the log when it
  * does not: plane config and its extension, the panel's config, start and
  * commit, the output format, and the top block's interrupt status. */

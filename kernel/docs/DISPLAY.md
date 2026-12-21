@@ -18,12 +18,13 @@ What the board settled among the conflicting or unverified items below (`drivers
 | PMU / voutcrg in the firmware's tree | present (`starfive,jh7110-pmu`, `starfive,jh7110-voutcrg`); DC and HDMI are not |
 | DC8200 after clocks/resets (§2.3) | revision `0x5720` |
 | HDMI PLL tables (§3.2) | pre- and post-PLL lock at 1080p and 720p |
-| Pixel clock (§2.4, open question 2) | the voutcrg divider of PLL2, mux 0, is enough: frames at 60 Hz |
+| Pixel clock (§2.4, open question 2) | the voutcrg divider of PLL2, mux 0, runs, but at **62.060 Hz**: PLL2 is 1228.8 MHz, not 1188. Mux 1, the transmitter's PLL, gives **59.999–60.000 Hz** at 1080p and 720p (2026-12-20, E2.5), and is what the kernel uses |
 | Commit convention (§4.4, open question 4) | StarFive's (`PANEL_CONFIG_EX` 1 while programming, 0 to apply) runs |
 | `DP_CONFIG` (open question 3) | `0x0a` runs |
 | `DISP_CURRENT_LOCATION` 0x1450 (§4.3, §6.7) | **reads 0 while running** — useless as evidence; vsync (`IRQ_EN`/`IRQ_ACK` bit 0) is |
 | Full-frame Flush64 (§5) | ~2.0 ms for 8.3 MB |
-| Hot-plug, EDID, picture | not measured — no monitor attached |
+| Hot-plug, EDID | monitor attached 2026-12-20: GPIO 15 high, EDID "ACR 0581 HA220Q", prefers 1080p60; GPIO 15 reads with the VOUT clocks gated |
+| Picture | not yet seen by a person |
 
 ---
 

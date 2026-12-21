@@ -298,6 +298,17 @@ int dc8200_scanout(phys_t fb, uint32_t stride, const struct display_timing *t) {
     return KERR_OK;
 }
 
+void dc8200_stop(void) {
+    if (regs == NULL) {
+        return;
+    }
+    put(PANEL_CONFIG_EX, PANEL_COMMIT_PENDING);
+    put(FB_CONFIG_EX, FB_EX_COMMIT); /* the plane off, committed */
+    put(PANEL_CONFIG, 0u);
+    put(PANEL_CONFIG_EX, 0u);
+    put(PANEL_START, 0u);
+}
+
 bool dc8200_underflow(void) {
     return regs != NULL && (get(FB_CONFIG) & FB_UNDERFLOW) != 0;
 }
