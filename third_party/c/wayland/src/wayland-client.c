@@ -45,6 +45,7 @@
 #include "wayland-os.h"
 #include "wayland-client.h"
 #include "wayland-private.h"
+#include "rio-transport.h"
 #include "timespec-util.h"
 
 /** \cond */
@@ -1320,6 +1321,30 @@ wl_display_connect_to_fd(int fd)
 	return NULL;
 }
 
+/* RIO: a connection through the display server's named port
+ * (rio-transport.h): the name given if it is a port's, else the default
+ * one. NULL with errno; ENOENT or ENXIO when there is no such port, which
+ * sends the caller on to a socket. */
+static struct wl_display *
+connect_to_port(const char *name)
+{
+	struct wl_display *display;
+	int fds[2];
+
+	if (name == NULL || name[0] == '/' || strchr(name, '.') == NULL)
+		name = RIO_TRANSPORT_DISPLAY_PORT; /* "wayland-0" and paths are sockets' names */
+	if (rio_transport_connect(name, fds) != 0)
+		return NULL;
+	display = wl_display_connect_to_fd(fds[0]);
+	if (display == NULL) {
+		close(fds[0]);
+		close(fds[1]);
+		return NULL;
+	}
+	wl_connection_set_out_fd(display->connection, fds[1]);
+	return display;
+}
+
 /** Connect to a Wayland display
  *
  * \param name Name of the Wayland display to connect to
@@ -1370,6 +1395,10 @@ wl_display_connect(const char *name)
 			fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
 		unsetenv("WAYLAND_SOCKET");
 	} else {
+		struct wl_display *display = connect_to_port(name);
+		if (display != NULL || errno == EACCES || errno == EPROTO ||
+		    errno == ETIMEDOUT)
+			return display; /* the port is there: its answer stands */
 		fd = connect_to_socket(name);
 		if (fd < 0)
 			return NULL;

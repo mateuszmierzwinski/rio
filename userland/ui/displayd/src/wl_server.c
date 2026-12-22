@@ -2,12 +2,18 @@
  * clients, polling, and the surfaces' frame callbacks. */
 #include "wl_server.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <unistd.h>
 #include <wayland-server.h>
 
+#include "rio-transport.h"
+#include "rio-wayland-server.h"
+
 #define KEYMAP_MAX (1u << 20)
+#define ACCEPTS_A_WAKE 16 /* clients taken a wake at most: a flood of hellos cannot starve the frame */
 
 uint32_t wls_now_ms(void) {
     struct timespec t;
@@ -36,7 +42,7 @@ static bool read_keymap(struct wls *w, const char *path) {
 }
 
 int wls_init(struct wls *w, struct scene *scene, const struct canvas_font *font, const char *keymap_path) {
-    *w = (struct wls){.scene = scene, .font = font};
+    *w = (struct wls){.scene = scene, .font = font, .listener = -1};
     wl_list_init(&w->surfaces);
     wl_list_init(&w->pointers);
     wl_list_init(&w->keyboards);
@@ -52,7 +58,47 @@ int wls_init(struct wls *w, struct scene *scene, const struct canvas_font *font,
     return 0;
 }
 
+/* Each waiting hello on the listener made a client (the event loop's call):
+ * one thrown away for being malformed, or refused, does not stop the rest. */
+static int accept_clients(int fd, uint32_t mask, void *data) {
+    struct wls *w = data;
+    int fds[2];
+    (void)mask;
+    for (int i = 0; i < ACCEPTS_A_WAKE; i++) {
+        if (rio_transport_accept(fd, fds) != 0) {
+            if (errno == EAGAIN) {
+                break;
+            }
+            continue;
+        }
+        if (wl_client_create_rio(w->display, fds[0], fds[1]) == NULL) {
+            close(fds[0]);
+            close(fds[1]);
+        }
+    }
+    return 0;
+}
+
+int wls_listen(struct wls *w, const char *port) {
+    w->listener = rio_transport_listen(port);
+    if (w->listener < 0) {
+        return -1;
+    }
+    w->listening = wl_event_loop_add_fd(wl_display_get_event_loop(w->display), w->listener, WL_EVENT_READABLE,
+                                        accept_clients, w);
+    if (w->listening == NULL) {
+        close(w->listener);
+        w->listener = -1;
+        return -1;
+    }
+    return 0;
+}
+
 void wls_destroy(struct wls *w) {
+    if (w->listening != NULL) {
+        wl_event_source_remove(w->listening);
+        close(w->listener);
+    }
     if (w->display != NULL) {
         wl_display_destroy_clients(w->display);
         wl_display_destroy(w->display);

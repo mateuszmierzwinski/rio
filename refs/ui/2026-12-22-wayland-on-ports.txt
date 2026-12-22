@@ -1,0 +1,41 @@
+Wayland on the board through kernel ports (plan E4.8, on X1.3), 2026-12-22, kernel s25t (23985b90b86ec77b).
+
+displayd (2026-12-22 build) listens on /dev/port/core.servers.display.wayland; the policy line
+(/etc/rio/areas.d/40-wayland.conf; userland/rootfs/etc/rio/areas.d/00-core.conf):
+  port core.servers.display.wayland owner=/sbin/displayd send=/usr/bin/simple-shm
+loaded by areactl ("8 entries loaded, 0 refused").
+
+displayd's log:
+  displayd: a Wayland server
+  displayd: Wayland clients through /dev/port/core.servers.display.wayland
+
+weston 16.0.2's simple-shm, unmodified, built for the board against RIO's libwayland-client
+(third_party/c/weston_clients/build_board.sh), installed as /usr/bin/simple-shm:
+  - connects (the hello and welcome: "1 sent, 1 received" on the named port), its two private
+    ports carrying the conversation ("private: 2 ports" while it runs), draws and animates:
+    refs/ui/2026-12-22-wayland-on-ports-board.png (its window in a BeOS tab, "simple-shm /
+    Wayland" in the taskbar);
+  - after it and displayd are stopped: "private: 0 ports; all queues: 0 bytes";
+  - the same binary copied to /tmp/stranger-shm (not in the policy) is refused: no display
+    (simple-shm asserts on it, exit 134).
+
+What it needed from the kernel, found on the way:
+  - memfd seals: simple-shm makes its buffer with MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL and seals
+    its size (it fell back to XDG_RUNTIME_DIR without them: "No such file or directory");
+  - fallocate: musl's posix_fallocate sizes the buffer ("Function not implemented" without it).
+tests/userland/memfd (seals and posix_fallocate cases added, each first run on Linux 7.3 as the
+reference: "memfd: all ok"): on the board "memfd: all ok", the write seal refused (EINVAL) by
+design. minikern.hostile with the two fallocate cases (offset and length that wrap, a negative
+offset), in QEMU on the workstation: "uspace: hostile exited with 0 after 16 syscalls".
+
+Unchanged: tests/ports 63 ok, 0 FAIL. Go gates: 158 and 160 (booted) 39/39, 159, 161, 162 39/39.
+
+Input, through vncd -input and displayd's key path (vncprobe -click 330,250 -key Escape; -key is
+new: Escape, Return, BackSpace, Tab):
+  before: running
+  vncprobe: sent 4 input events
+  after: 0                       (simple-shm's exit status)
+  simple-shm exiting             (its own line on Escape)
+  private: 0 ports; all queues: 0 bytes
+Go gate 163: 39/39. E4.8's done_when holds on the board: an unmodified Wayland test client (shm
+buffers, xdg_shell) shows a window and takes input.

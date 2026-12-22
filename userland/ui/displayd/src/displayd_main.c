@@ -25,6 +25,7 @@
 #include "desktop.h"
 #include "scene.h"
 #include "screen.h"
+#include "rio-transport.h"
 #include "wl_server.h"
 
 struct options {
@@ -328,6 +329,11 @@ static void bring_up_serving(const struct options *o) {
     serve_programs();
     d.has_wayland = wls_init(&d.wayland, &d.scene, d.panel_state.font, o->keymap) == 0;
     fprintf(stderr, "displayd: %s\n", d.has_wayland ? "a Wayland server" : "no Wayland server");
+    if (d.has_wayland) {
+        bool listening = wls_listen(&d.wayland, RIO_TRANSPORT_DISPLAY_PORT) == 0;
+        fprintf(stderr, "displayd: Wayland clients %s /dev/port/" RIO_TRANSPORT_DISPLAY_PORT "\n",
+                listening ? "through" : "not through");
+    }
     fprintf(stderr, "displayd: %s\n", d.has_input ? "input from " INPUT_DEVICE : "no input: the demo moves the cursor");
 }
 

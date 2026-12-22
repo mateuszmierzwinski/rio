@@ -183,6 +183,12 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   members are checked as named areas' are (`kernel/membership.h`). `PORT_SEND`/`PORT_RECEIVE` ioctls; 128 messages or
   2 MiB a queue, 64 KiB and 28 handles a message, 32 MiB for all. **Receive rights never travel**: a port's receiving
   descriptor sent as a handle arrives as one that only sends. `/proc/ports`; the board test is `tests/ports/`.
+  Wayland on the board goes through them (libwayland's `rio-port.c`, the port `core.servers.display.wayland`).
+- **memfd seals and `fallocate`** (2026-12-22, for Wayland clients): `MFD_ALLOW_SEALING`, `MFD_NOEXEC_SEAL`,
+  F_ADD_SEALS/F_GET_SEALS with SEAL, SHRINK, GROW, EXEC kept as Linux keeps them; **F_SEAL_WRITE and
+  F_SEAL_FUTURE_WRITE are EINVAL** until writable shared mappings are counted. `fallocate` mode 0 grows an object
+  with a size of its own (seals honoured); other modes and disk files are EOPNOTSUPP. `tests/userland/memfd` checks
+  both, Linux the reference.
 - **The GPU's nodes** (`minikern.pvr`, off until a driver stands behind them): `kernel/drmdev.h`, `drm_syncobj.h`,
   `pvr_bo.h` (buffers: uncached areas). `echo 1 >
   /dev/rio-drmtrace` records every request in the form of the oracle's strace, and `tools/linux/ioctl_diff.py <a> <b>` compares the two.

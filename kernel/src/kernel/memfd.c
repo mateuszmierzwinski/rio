@@ -13,9 +13,17 @@
 #define PAGE_BYTES 4096u
 #define MAX_BYTES (1ull << 30) /* as kernel/shmem.c: its table is one allocation */
 #define MFD_CLOEXEC 1u
+#define MFD_ALLOW_SEALING 2u
+#define MFD_NOEXEC_SEAL 8u
 #define MFD_EXEC 0x10u /* it may be executed: nothing here runs a file without a path */
+#define F_SEAL_SEAL 1u
+#define F_SEAL_SHRINK 2u
+#define F_SEAL_GROW 4u
+#define F_SEAL_EXEC 0x20u
+#define SEALS_KEPT (F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_EXEC)
 
 struct memfd {
+    uint32_t seals;
     uint64_t size;
     uint32_t room;  /* pages that the table has a place for */
     phys_t *frame;  /* 0: never touched, and reads as zeroes */
@@ -63,9 +71,15 @@ static void cut(struct memfd *m, uint64_t bytes) {
     }
 }
 
+/* Whether the seals let the file go from its size to `bytes`. */
+static bool size_may_become(const struct memfd *m, uint64_t bytes) {
+    return !((bytes < m->size && (m->seals & F_SEAL_SHRINK) != 0) ||
+             (bytes > m->size && (m->seals & F_SEAL_GROW) != 0));
+}
+
 static int memfd_truncate(struct file *f, uint64_t bytes) {
     struct memfd *m = f->priv;
-    int rc = bytes > MAX_BYTES ? KERR_FBIG : grow_table(m, pages_of(bytes));
+    int rc = bytes > MAX_BYTES ? KERR_FBIG : !size_may_become(m, bytes) ? KERR_PERM : grow_table(m, pages_of(bytes));
     if (rc != KERR_OK) {
         return rc;
     }
@@ -183,14 +197,27 @@ static const struct file_ops memfd_ops = {
     .truncate = memfd_truncate,
 };
 
+/* The seals a file is born with: none to add more to unless sealing is
+ * allowed, and F_SEAL_EXEC for MFD_NOEXEC_SEAL (which allows sealing). */
+static uint32_t seals_at_birth(uint32_t flags) {
+    if ((flags & MFD_NOEXEC_SEAL) != 0) {
+        return F_SEAL_EXEC;
+    }
+    return (flags & MFD_ALLOW_SEALING) != 0 ? 0u : F_SEAL_SEAL;
+}
+
 int memfd_open(uint32_t flags) {
     struct memfd *m;
     struct file *f;
     int fd;
-    if ((flags & ~(MFD_CLOEXEC | MFD_EXEC)) != 0) {
+    if ((flags & ~(MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL | MFD_EXEC)) != 0 ||
+        (flags & (MFD_NOEXEC_SEAL | MFD_EXEC)) == (MFD_NOEXEC_SEAL | MFD_EXEC)) {
         return KERR_INVAL;
     }
     m = kzalloc(sizeof *m);
+    if (m != NULL) {
+        m->seals = seals_at_birth(flags);
+    }
     f = m == NULL ? NULL : file_new(&memfd_ops, m, O_RDWR);
     if (f == NULL) {
         kfree(m);
@@ -201,4 +228,25 @@ int memfd_open(uint32_t flags) {
         fd_set_cloexec(fd, true);
     }
     return fd;
+}
+
+static struct memfd *memfd_of(const struct file *f) {
+    return f != NULL && f->ops == &memfd_ops ? f->priv : NULL;
+}
+
+int memfd_add_seals(struct file *f, uint64_t seals) {
+    struct memfd *m = memfd_of(f);
+    if (m == NULL || (seals & ~(uint64_t)SEALS_KEPT) != 0) {
+        return KERR_INVAL;
+    }
+    if ((m->seals & F_SEAL_SEAL) != 0) {
+        return KERR_PERM;
+    }
+    m->seals |= (uint32_t)seals;
+    return KERR_OK;
+}
+
+int memfd_get_seals(const struct file *f) {
+    const struct memfd *m = memfd_of(f);
+    return m == NULL ? KERR_INVAL : (int)m->seals;
 }

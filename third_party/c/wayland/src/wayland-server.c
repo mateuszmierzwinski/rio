@@ -581,8 +581,11 @@ bind_display(struct wl_client *client, struct wl_display *display);
  *
  * \memberof wl_display
  */
-WL_EXPORT struct wl_client *
-wl_client_create(struct wl_display *display, int fd)
+/* RIO: wl_client_create's body, for both ways in: with the socket's
+ * credentials, or (a port's client, which has none) without them and with
+ * its messages going out on a descriptor of their own. */
+static struct wl_client *
+client_create(struct wl_display *display, int fd, int out_fd)
 {
 	struct wl_client *client;
 
@@ -599,14 +602,20 @@ wl_client_create(struct wl_display *display, int fd)
 	if (!client->source)
 		goto err_client;
 
-	if (wl_os_socket_peercred(fd, &client->uid, &client->gid,
-				  &client->pid) != 0)
+	if (out_fd < 0 && wl_os_socket_peercred(fd, &client->uid, &client->gid,
+						&client->pid) != 0)
 		goto err_source;
+	if (out_fd >= 0) {
+		/* a port: no peer credentials; nobody's, rather than root's */
+		client->uid = (uid_t)-1, client->gid = (gid_t)-1, client->pid = 0;
+	}
 
 	client->connection = wl_connection_create(fd, display->max_buffer_size);
 
 	if (client->connection == NULL)
 		goto err_source;
+	if (out_fd >= 0)
+		wl_connection_set_out_fd(client->connection, out_fd);
 
 	wl_map_init(&client->objects, WL_MAP_SERVER_SIDE);
 
@@ -632,6 +641,22 @@ err_source:
 err_client:
 	free(client);
 	return NULL;
+}
+
+WL_EXPORT struct wl_client *
+wl_client_create(struct wl_display *display, int fd)
+{
+	return client_create(display, fd, -1);
+}
+
+/* RIO: a client connected through ports (rio-transport.h): its messages come
+ * in on in_fd and go out on out_fd, both of which the client now owns. Its
+ * credentials are nobody's: a port has no peer to ask, and who may connect
+ * at all is the named port's policy. NULL as wl_client_create. */
+WL_EXPORT struct wl_client *
+wl_client_create_rio(struct wl_display *display, int in_fd, int out_fd)
+{
+	return client_create(display, in_fd, out_fd);
 }
 
 /** Return Unix credentials for the client

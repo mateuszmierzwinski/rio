@@ -155,7 +155,11 @@ static void send_keymap(struct wls *w, struct wl_resource *k) {
         }
         return;
     }
-    (void)fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL);
+    /* Its size first, then its bytes: minikern keeps size seals and refuses
+     * the write seal (kernel/src/kernel/memfd.h), Linux keeps both. */
+    (void)fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW);
+    (void)fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE);
+    (void)fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL);
     wl_keyboard_send_keymap(k, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, (uint32_t)w->keymap_size);
     close(fd);
 }

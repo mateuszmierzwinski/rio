@@ -1483,6 +1483,37 @@ static int64_t sys_ftruncate(struct trapframe *tf) {
     return xfsmount_truncate_path(path, sysarg(tf, 1));
 }
 
+#define FALLOC_MAX ((uint64_t)1 << 62) /* past any size an object here may have: keeps offset + len from wrapping */
+
+/* fallocate(fd, mode, offset, len), Linux's contract for mode 0 on an object
+ * that can be sized (memfd, shared memory): when offset + len lies past its
+ * end, it grows to there, as ftruncate would (its seals honoured: EPERM). Its
+ * pages come at their first use, as all here do; a later write cannot fail
+ * for space that was promised, as nothing was. Any other mode, and objects
+ * without a size of their own (a file on disk, a pipe), are EOPNOTSUPP:
+ * refused rather than pretended, which is what Linux answers where a
+ * filesystem cannot do it. musl's posix_fallocate (weston's buffers, GTK's)
+ * passes that on. */
+static int64_t sys_fallocate(struct trapframe *tf) {
+    struct file *f = fd_use((int32_t)sysarg(tf, 0));
+    int64_t offset = (int64_t)sysarg(tf, 2), len = (int64_t)sysarg(tf, 3);
+    uint64_t end;
+    if (f == NULL || (f->flags & O_ACCMODE) == O_RDONLY) {
+        return KERR_BADF;
+    }
+    if (offset < 0 || len <= 0) {
+        return KERR_INVAL;
+    }
+    if ((uint32_t)sysarg(tf, 1) != 0 || f->ops->truncate == NULL || f->ops->size == NULL) {
+        return KERR_NOTSUP;
+    }
+    end = (uint64_t)offset + (uint64_t)len;
+    if ((uint64_t)offset >= FALLOC_MAX || (uint64_t)len >= FALLOC_MAX) {
+        return KERR_FBIG;
+    }
+    return end > f->ops->size(f) ? f->ops->truncate(f, end) : KERR_OK;
+}
+
 /* chdir(path) and getcwd(buf, size).
  *
  * `chdir` checks that the path is there and is a directory **before**
@@ -2080,6 +2111,7 @@ static const struct syscall_entry table[] = {
     {49u, "chdir", sys_chdir},
     {17u, "getcwd", sys_getcwd},
     {46u, "ftruncate", sys_ftruncate},
+    {47u, "fallocate", sys_fallocate},
     {166u, "umask", sys_umask},
     {82u, "fsync", sys_fsync},
     {83u, "fdatasync", sys_fsync},

@@ -12,4 +12,6 @@ Kept, byte for byte: `clients/simple-shm.c`, `shared/os-compatibility.{c,h}`, `i
 
 It is E4.8's "unmodified Wayland test client": an xdg toplevel drawn from wl_shm buffers (frame callbacks pace
 it), a keyboard that quits on Escape. It links RIO's port of libwayland-client unchanged; the host test
-(`//userland/ui/displayd:wl_clients_test`) runs it against displayd's Wayland server.
+(`//userland/ui/displayd:wl_clients_test`) runs it against displayd's Wayland server, and `build_board.sh` builds it
+for the board, where it connects through the kernel's ports (installed as `/usr/bin/simple-shm`, the sender the
+port's policy names).

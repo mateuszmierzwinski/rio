@@ -13,14 +13,20 @@ var (
 	// errType is -type text that is not printable ASCII (its keysyms are the
 	// characters themselves only there).
 	errType = errors.New("vncprobe: -type takes printable ASCII")
+	// errKey is a -key name not in namedKeys.
+	errKey = errors.New("vncprobe: -key is Escape, Return, BackSpace or Tab")
 )
+
+// namedKeys are the keys -key presses, by name: their X keysyms.
+var namedKeys = map[string]uint32{"Escape": 0xff1b, "Return": 0xff0d, "BackSpace": 0xff08, "Tab": 0xff09}
 
 // dragSteps is how many moves a drag is made of: a desktop sees it move.
 const dragSteps = 12
 
 // script turns the flags into a viewer's events: the click, the drag (press,
-// moves, release), then each character typed (pressed and released).
-func script(click, drag, typed string) ([]rfb.InputEvent, error) {
+// moves, release), each character typed, then the named key (each pressed
+// and released).
+func script(click, drag, typed, key string) ([]rfb.InputEvent, error) {
 	var out []rfb.InputEvent
 	if click != "" {
 		var x, y int
@@ -36,14 +42,44 @@ func script(click, drag, typed string) ([]rfb.InputEvent, error) {
 		}
 		out = append(out, d...)
 	}
+	t, err := typedEvents(typed)
+	if err != nil {
+		return nil, err
+	}
+	k, err := keyEvents(key)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(out, t...), k...), nil
+}
+
+// press is a key pressed and released.
+func press(keysym uint32) []rfb.InputEvent {
+	return []rfb.InputEvent{{Key: true, Keysym: keysym, Down: true}, {Key: true, Keysym: keysym}}
+}
+
+// typedEvents is each character of printable ASCII text pressed and released.
+func typedEvents(typed string) ([]rfb.InputEvent, error) {
+	var out []rfb.InputEvent
 	for _, r := range typed {
 		if r < 0x20 || r > 0x7e {
 			return nil, errType
 		}
-		k := uint32(r) // #nosec G115 -- printable ASCII just above
-		out = append(out, rfb.InputEvent{Key: true, Keysym: k, Down: true}, rfb.InputEvent{Key: true, Keysym: k})
+		out = append(out, press(uint32(r))...) // #nosec G115 -- printable ASCII just above
 	}
 	return out, nil
+}
+
+// keyEvents is the named key pressed and released ("": none).
+func keyEvents(key string) ([]rfb.InputEvent, error) {
+	if key == "" {
+		return nil, nil
+	}
+	sym, ok := namedKeys[key]
+	if !ok {
+		return nil, errKey
+	}
+	return press(sym), nil
 }
 
 func dragOf(drag string) ([]rfb.InputEvent, error) {

@@ -610,6 +610,20 @@ user_hostile_start:
     li      a7, 161
     ecall
     bgez    a0, 81f
+    li      a0, 1                /* fallocate whose offset and length wrap */
+    li      a1, 0                /* past 2^64 together (2026-12-22): the */
+    li      a2, 0x7fffffffffffffff /* sum must never reach a page count */
+    li      a3, 0x7fffffffffffffff
+    li      a7, 47               /* fallocate */
+    ecall
+    bgez    a0, 81f
+    li      a0, 1                /* and a negative one */
+    li      a1, 0
+    li      a2, -4096
+    li      a3, 4096
+    li      a7, 47
+    ecall
+    bgez    a0, 81f
     j       8f
 81: ori     s1, s1, 128
 8:

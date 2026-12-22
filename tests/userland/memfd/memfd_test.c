@@ -16,6 +16,17 @@
 
 #define PAGE 4096L
 
+/* Linux 6.3's, which the C library may not name yet. */
+#ifndef MFD_NOEXEC_SEAL
+#define MFD_NOEXEC_SEAL 0x0008U
+#endif
+#ifndef MFD_EXEC
+#define MFD_EXEC 0x0010U
+#endif
+#ifndef F_SEAL_EXEC
+#define F_SEAL_EXEC 0x0020
+#endif
+
 static long result(long rc)
 {
 	return rc == -1 ? -errno : rc;
@@ -153,6 +164,54 @@ static void check_leaks(void)
 	check_that("memory", before - free_kb() < 40 * 8192 / 10, before - free_kb());
 }
 
+/* Seals (Wayland clients seal their buffers' size): the same on both, but for
+ * the write seal, which minikern refuses (EINVAL) and Linux keeps. */
+static void check_seals(void)
+{
+	int fd = memfd_create("sealed", MFD_ALLOW_SEALING), plain = memfd_create("plain", 0);
+	int noexec = memfd_create("noexec", MFD_NOEXEC_SEAL), write_seal;
+
+	check_rc("plain-is-sealed-shut", fcntl(plain, F_GET_SEALS), F_SEAL_SEAL);
+	check_rc("plain-takes-none", fcntl(plain, F_ADD_SEALS, F_SEAL_SHRINK), -EPERM);
+	check_rc("sealing-starts-empty", fcntl(fd, F_GET_SEALS), 0);
+	check_rc("grows-unsealed", result(ftruncate(fd, 2 * PAGE)), 0);
+	check_rc("seal-size", fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW), 0);
+	check_rc("no-shrink", result(ftruncate(fd, PAGE)), -EPERM);
+	check_rc("no-grow", result(ftruncate(fd, 3 * PAGE)), -EPERM);
+	check_rc("no-write-past-the-end", result(pwrite(fd, "x", 1, 2 * PAGE)), -EPERM);
+	check_rc("writes-inside", result(pwrite(fd, "x", 1, PAGE)), 1);
+	check_rc("same-size-is-fine", result(ftruncate(fd, 2 * PAGE)), 0);
+	check_rc("unknown-seal", fcntl(fd, F_ADD_SEALS, 0x4000), -EINVAL);
+	write_seal = fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE);
+	check_that("write-seal-kept-or-refused", write_seal == 0 ? result(pwrite(fd, "y", 1, 0)) == -EPERM
+								 : errno == EINVAL, write_seal);
+	check_rc("seal-the-seals", fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL), 0);
+	check_rc("then-no-more", fcntl(fd, F_ADD_SEALS, F_SEAL_EXEC), -EPERM);
+	check_rc("not-a-memfd", fcntl(0, F_GET_SEALS), -EINVAL);
+	check_that("noexec-seal", (fcntl(noexec, F_GET_SEALS) & F_SEAL_EXEC) != 0, fcntl(noexec, F_GET_SEALS));
+	check_rc("noexec-and-exec", memfd_create("x", MFD_NOEXEC_SEAL | MFD_EXEC), -EINVAL);
+	close(fd), close(plain), close(noexec);
+}
+
+/* posix_fallocate: Wayland clients make their buffers with it. It grows the
+ * file, leaves a larger one alone, and honours the grow seal. */
+static void check_fallocate(void)
+{
+	int fd = memfd_create("fallocate", MFD_ALLOW_SEALING);
+	struct stat st;
+
+	check_rc("fallocate-grows", posix_fallocate(fd, 0, 3 * PAGE), 0);
+	check_rc("to-there", fstat(fd, &st) == 0 ? st.st_size : -errno, 3 * PAGE);
+	check_rc("inside-changes-nothing", posix_fallocate(fd, PAGE, 10), 0);
+	check_rc("still-there", fstat(fd, &st) == 0 ? st.st_size : -errno, 3 * PAGE);
+	check_rc("wraps", posix_fallocate(fd, 0x7fffffffffffff00LL, 0x1000), EFBIG);
+	check_rc("zero-length", posix_fallocate(fd, 0, 0), EINVAL);
+	fcntl(fd, F_ADD_SEALS, F_SEAL_GROW);
+	check_rc("not-past-the-grow-seal", posix_fallocate(fd, 0, 4 * PAGE), EPERM);
+	check_rc("but-inside-it", posix_fallocate(fd, 0, 2 * PAGE), 0);
+	close(fd);
+}
+
 int main(void)
 {
 	check_start();
@@ -160,6 +219,8 @@ int main(void)
 	check_bytes();
 	check_size();
 	check_mapping();
+	check_seals();
+	check_fallocate();
 	check_leaks();
 	return check_result("memfd");
 }

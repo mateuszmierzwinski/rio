@@ -6,7 +6,7 @@ import (
 )
 
 func TestAScriptOfClickDragAndTyping(t *testing.T) {
-	ev, err := script("5,6", "10,20,130,260", "hi")
+	ev, err := script("5,6", "10,20,130,260", "hi", "")
 	if err != nil || len(ev) != 2+2+dragSteps+1+4 {
 		t.Fatalf("%d events, %v", len(ev), err)
 	}
@@ -24,16 +24,34 @@ func TestAScriptOfClickDragAndTyping(t *testing.T) {
 
 func TestABadScriptIsRefused(t *testing.T) {
 	for _, c := range [][2]string{{"x", ""}, {"", "1,2,3"}} {
-		if _, err := script(c[0], c[1], ""); !errors.Is(err, errScript) {
+		if _, err := script(c[0], c[1], "", ""); !errors.Is(err, errScript) {
 			t.Errorf("%q %q: %v", c[0], c[1], err)
 		}
 	}
 	for _, typed := range []string{"tab\there", "é", "\x00"} {
-		if _, err := script("", "", typed); !errors.Is(err, errType) {
+		if _, err := script("", "", typed, ""); !errors.Is(err, errType) {
 			t.Errorf("%q typed: %v", typed, err)
 		}
 	}
-	if ev, err := script("", "", ""); err != nil || len(ev) != 0 {
+	if ev, err := script("", "", "", ""); err != nil || len(ev) != 0 {
 		t.Errorf("nothing asked: %v %v", ev, err)
+	}
+}
+
+func TestANamedKeyIsPressedLast(t *testing.T) {
+	ev, err := script("", "", "a", "Escape")
+	if err != nil || len(ev) != 4 || ev[2].Keysym != 0xff1b || !ev[2].Down || ev[3].Down || ev[3].Keysym != 0xff1b {
+		t.Fatalf("%+v %v", ev, err)
+	}
+	for _, k := range []string{"escape", "F1", "Escape ", "\x00"} {
+		if _, err := script("", "", "", k); !errors.Is(err, errKey) {
+			t.Errorf("%q: %v", k, err)
+		}
+	}
+}
+
+func BenchmarkKeyEvents(b *testing.B) {
+	for b.Loop() {
+		_, _ = keyEvents("Escape")
 	}
 }

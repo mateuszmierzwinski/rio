@@ -10,6 +10,7 @@
 #include "kernel/fdobjects.h"
 #include "kernel/file.h"
 #include "kernel/flock.h"
+#include "kernel/memfd.h"
 #include "kernel/sched.h"
 #include "kernel/syscall.h"
 #include "kernel/uspace.h"
@@ -334,6 +335,10 @@ static int64_t sys_fcntl(struct trapframe *tf) {
     case F_SETFL:
         f->flags = (f->flags & ~STATUS_FLAGS) | ((uint32_t)arg & STATUS_FLAGS);
         return 0;
+    case F_ADD_SEALS:
+        return memfd_add_seals(f, arg);
+    case F_GET_SEALS:
+        return memfd_get_seals(f);
     default:
         /* Record locks (kernel/flock.c); anything else is unknown. */
         return flock_handles(sysarg(tf, 1)) ? flock_fcntl(fd, (uint32_t)sysarg(tf, 1), arg)

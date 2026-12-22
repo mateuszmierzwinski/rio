@@ -41,6 +41,23 @@ sockets for this; it has kernel ports (X1.3), which carry **whole messages** of 
 Upstream's unused ring helpers (`ring_buffer_put_iov`, `ring_buffer_tail`, `ring_buffer_is_max_size_reached`)
 went with the code that used them.
 
+### On the board: kernel ports (2026-12-22)
+
+- `src/rio-port.{h,c}` (new, MIT, RIO's): minikern's `PORT_SEND`/`PORT_RECEIVE` (kernel `ports.h`), and the
+  handshake: a client sends its own private port on the named port `core.servers.display.wayland` (`HELLO`); the
+  server answers on it with a private port of its own for that client (`WELCOME`). A port sent as a handle arrives
+  as a send-only descriptor, so neither side can read the other's.
+- `rio_transport_send`/`_receive` try the port first and fall back to the socket where the kernel answers ENOTTY,
+  so one library serves the board and the host tests. `rio_transport_connect`, `_listen` and `_accept` are the
+  handshake; `accept` receives into room for the largest message the kernel allows (64 KiB, 28 handles), so no
+  hello can be too big to take and block those after it, and a malformed one is thrown away whole.
+- `wayland-client.c`: `wl_display_connect` (with no `WAYLAND_SOCKET`) tries the display server's named port first
+  (`connect_to_port`), then a socket as upstream does. A port that answers, refusing included, is the answer.
+- `wayland-server.c`: `wl_client_create`'s body is `client_create`, shared with the new `wl_client_create_rio`
+  (`src/rio-wayland-server.h`): a port's client, whose messages go out on a descriptor of their own and which has
+  no socket to ask for credentials (they read as nobody's; who may connect is the named port's policy).
+- `build_board.sh`: either side's objects for the board, which displayd's and simple-shm's board builds link.
+
 ## Generated
 
 `generated/` holds the scanner's output for both protocols (client and server headers, private code), made by
@@ -52,3 +69,6 @@ build runs a generator.
 `test/transport_test.c` (RIO's): upstream's client and server on a pair, 41 `wl_shm` pools passed as memfds (40 of
 them queued at once, more than one message carries) whose pixels arrive intact, and a 36 KB burst past the server's
 4 KB ring. Clean under ASan (leaks included), UBSan and TSan.
+
+On the board (kernel s25t, refs/ui/2026-12-22-wayland-on-ports.txt): weston's unmodified simple-shm connects to
+displayd through the named port, draws and animates; a copy of it the policy does not name is refused.

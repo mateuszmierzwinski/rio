@@ -46,12 +46,19 @@ struct wls {
     size_t keymap_size;
     struct wls_surface *pointer_focus, *keyboard_focus;
     uint32_t buttons, mods, placed;
+    int listener;                       /* the named port clients connect through; -1: none */
+    struct wl_event_source *listening;
 };
 
 /* Ready to serve: the globals made, the keymap read from `keymap_path`
  * (NULL or unreadable: no keyboard is offered). 0, or -1. */
 int wls_init(struct wls *w, struct scene *scene, const struct canvas_font *font, const char *keymap_path);
 void wls_destroy(struct wls *w);
+
+/* Clients taken from named port `port` (rio-transport.h), as they come.
+ * 0, or -1 when this program cannot receive on it (no such port, not its
+ * owner): Wayland then comes only through wls_add_client. */
+int wls_listen(struct wls *w, const char *port);
 
 /* A client on transport descriptor `fd` (rio-transport.h), which the
  * server now owns. 0, or -1. */

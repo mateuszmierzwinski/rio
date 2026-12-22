@@ -24,6 +24,7 @@ var (
 	drag     = flag.String("drag", "", "x0,y0,x1,y1: drag with the left button, before -save (an interactive server)")
 	click    = flag.String("click", "", "x,y: a left click, before -drag and -type")
 	typed    = flag.String("type", "", "text to type (ASCII), after -click and -drag")
+	key      = flag.String("key", "", "a key to press last: Escape, Return, BackSpace or Tab")
 )
 
 func init() {
@@ -73,9 +74,9 @@ func probe() error {
 	return screenshot(pw, *save)
 }
 
-// act sends -click, -drag and -type, in that order, when given.
+// act sends -click, -drag, -type and -key, in that order, when given.
 func act(pw []byte) error {
-	events, err := script(*click, *drag, *typed)
+	events, err := script(*click, *drag, *typed, *key)
 	if err != nil || len(events) == 0 {
 		return err
 	}
