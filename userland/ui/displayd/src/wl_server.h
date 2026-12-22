@@ -1,0 +1,97 @@
+/* wl_server — displayd serving Wayland clients (plan E4.8), through RIO's port
+ * of libwayland (third_party/c/wayland): wl_compositor, wl_shm, xdg_wm_base,
+ * wl_seat and wl_output. A client's toplevel is a window in the scene like a
+ * program's (framed by the server, so it can always be moved and closed); on
+ * each commit the damaged part of its buffer is copied into the window's
+ * surface below the title bar and the buffer is released at once, so a client
+ * may reuse it straight away. Frame callbacks are answered at the next poll,
+ * one frame later. Pointer and keys go to the client whose window has them,
+ * keys as evdev codes under the keymap it was sent (data/us.xkb). */
+#ifndef DISPLAYD_WL_SERVER_H
+#define DISPLAYD_WL_SERVER_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <wayland-server-core.h>
+
+#include "scene.h"
+#include "text.h"
+
+#define WLS_TITLE_MAX 64u
+
+/* A client's surface; a window in the scene once it is a toplevel with a
+ * buffer. Lives as long as its wl_surface. */
+struct wls_surface {
+    struct wls *server;
+    struct wl_resource *resource, *xdg_surface, *toplevel;
+    struct wl_resource *pending_buffer; /* attached, not yet committed; NULL if it went */
+    struct wl_listener buffer_gone;     /* the pending buffer destroyed before the commit */
+    bool attached, configured;
+    struct canvas_rect pending_damage;  /* in buffer pixels; w 0: none */
+    struct wl_list frames, pending_frames; /* wl_callback resources, by their links */
+    uint32_t scene_id;                 /* 0: not on the screen */
+    struct canvas content;              /* title bar rows, then the buffer's pixels */
+    char title[WLS_TITLE_MAX];
+};
+
+struct wls {
+    struct wl_display *display;
+    struct scene *scene;
+    const struct canvas_font *font;
+    struct wl_list surfaces, pointers, keyboards; /* resources, by their links */
+    char *keymap;
+    size_t keymap_size;
+    struct wls_surface *pointer_focus, *keyboard_focus;
+    uint32_t buttons, mods, placed;
+};
+
+/* Ready to serve: the globals made, the keymap read from `keymap_path`
+ * (NULL or unreadable: no keyboard is offered). 0, or -1. */
+int wls_init(struct wls *w, struct scene *scene, const struct canvas_font *font, const char *keymap_path);
+void wls_destroy(struct wls *w);
+
+/* A client on transport descriptor `fd` (rio-transport.h), which the
+ * server now owns. 0, or -1. */
+int wls_add_client(struct wls *w, int fd);
+
+/* Requests handled, frame callbacks of the last frame answered, events sent. */
+void wls_poll(struct wls *w);
+
+/* Whether scene window `id` is a Wayland client's. */
+bool wls_owner(const struct wls *w, uint32_t id);
+
+/* Whether screen (x, y) is on the close button of client window `id`; with
+ * a press, the client is asked to close it. */
+bool wls_close_pressed(struct wls *w, uint32_t id, int32_t x, int32_t y);
+
+/* The pointer at screen (x, y) with VNC's buttons (1 left, 2 middle, 4
+ * right), over scene window `under`: enter, leave, motion and buttons for the
+ * client whose content it is over. */
+void wls_pointer(struct wls *w, uint32_t under, int32_t x, int32_t y, uint32_t buttons);
+
+/* Keyboard focus on scene window `focus` (another's or 0: none of ours). */
+void wls_focus(struct wls *w, uint32_t focus);
+
+/* An X keysym pressed or released, for the focused client. */
+void wls_key(struct wls *w, uint32_t keysym, bool down);
+
+/* ── between the server's parts (wl_server.c, wl_surface.c, wl_shell.c, wl_seat.c) ── */
+
+struct wls_surface *wls_surface_of_window(const struct wls *w, uint32_t id);
+void wls_surface_commit(struct wls_surface *s);
+void wls_surface_unmap(struct wls_surface *s);
+void wls_surface_titled(struct wls_surface *s);
+uint32_t wls_now_ms(void);
+int wls_compositor_init(struct wls *w);
+void wls_shell_first_commit(struct wls_surface *s);
+void wls_shell_close(struct wls_surface *s);
+int wls_shell_init(struct wls *w);
+int wls_seat_init(struct wls *w);
+void wls_seat_forget(struct wls *w, struct wls_surface *s);
+
+/* The evdev code of a keysym on the US keymap; 0 for one it does not have. */
+uint32_t wls_evdev_of_keysym(uint32_t keysym);
+
+#endif

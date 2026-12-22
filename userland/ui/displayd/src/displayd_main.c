@@ -24,9 +24,10 @@
 #include "desktop.h"
 #include "scene.h"
 #include "screen.h"
+#include "wl_server.h"
 
 struct options {
-    const char *fb, *font;
+    const char *fb, *font, *keymap;
     double seconds;
     int rate;
     bool no_planes; /* -P: the cursor on the overlay, nothing lifted: to compare against */
@@ -53,9 +54,12 @@ static struct {
     struct client_areas areas;
     struct clients clients; /* programs' windows; control NULL: none */
     uint32_t lifted;        /* the window on the overlay plane while dragged; 0: none */
+    struct wls wayland;     /* Wayland clients' windows (plan E4.8) */
+    bool has_wayland;
 } d;
 
 #define DEFAULT_FONT "/usr/share/fonts/go/Go-Medium.ttf"
+#define DEFAULT_KEYMAP "/usr/share/rio/xkb/us.xkb"
 #define FONT_BYTES_MAX (4u << 20)
 
 /* The system's font, read whole (stb_truetype reads it as it draws): true when
@@ -96,17 +100,32 @@ static uint32_t panel_button(void *ctx, int32_t x, int32_t y) {
  * whether to close); anything else goes to the window manager first (raise,
  * focus, drag), then to the program whose window is under the pointer,
  * unless a drag has it. */
+/* A fresh press on a program's or a Wayland client's close button: theirs to
+ * act on (they decide whether to close), and nothing else's. */
+static bool close_pressed(uint32_t under, int32_t x, int32_t y, uint32_t buttons) {
+    bool fresh = (buttons & 1u) != 0 && (d.wm.buttons & 1u) == 0;
+    if (fresh && clients_on_close(&d.clients, under, x, y)) {
+        clients_pointer(&d.clients, under, x, y, buttons);
+        return true;
+    }
+    return fresh && d.has_wayland && wls_close_pressed(&d.wayland, under, x, y);
+}
+
 static void on_pointer(void *ctx, int32_t x, int32_t y, uint32_t buttons) {
     uint32_t under = wm_window_at(&d.scene, x, y);
     (void)ctx;
-    if ((buttons & 1u) != 0 && (d.wm.buttons & 1u) == 0 && clients_on_close(&d.clients, under, x, y)) {
-        clients_pointer(&d.clients, under, x, y, buttons);
+    if (close_pressed(under, x, y, buttons)) {
         d.wm.buttons = buttons; /* held: the release must not start anything */
         return;
     }
     wm_pointer(&d.wm, &d.scene, x, y, buttons);
+    under = wm_window_at(&d.scene, d.wm.x, d.wm.y);
     if (d.wm.dragging == 0) {
-        clients_pointer(&d.clients, wm_window_at(&d.scene, d.wm.x, d.wm.y), d.wm.x, d.wm.y, buttons);
+        clients_pointer(&d.clients, under, d.wm.x, d.wm.y, buttons);
+    }
+    if (d.has_wayland) {
+        wls_pointer(&d.wayland, d.wm.dragging == 0 ? under : 0u, d.wm.x, d.wm.y, d.wm.dragging == 0 ? buttons : 0u);
+        wls_focus(&d.wayland, d.wm.focus);
     }
 }
 
@@ -116,6 +135,8 @@ static void on_key(void *ctx, uint32_t keysym, bool down) {
     (void)ctx;
     if (clients_owner(&d.clients, d.wm.focus, &slot, &handle)) {
         clients_key(&d.clients, d.wm.focus, keysym, down);
+    } else if (d.has_wayland && wls_owner(&d.wayland, d.wm.focus)) {
+        wls_key(&d.wayland, keysym, down);
     } else if (down) {
         demo_key(&d.demo, &d.scene, d.wm.focus, keysym);
     }
@@ -185,9 +206,9 @@ static void follow_the_drag(void) {
 }
 
 static void usage(void) {
-    fprintf(stderr, "usage: displayd [-f framebuffer] [-s seconds] [-r frames a second] [-t font.ttf]\n"
-                    "  RIO's display server: the desktop and its demo windows on the framebuffer.\n"
-                    "  defaults: -f /dev/fb0 -s 0 (for ever) -r 60 -t " DEFAULT_FONT "\n");
+    fprintf(stderr, "usage: displayd [-f framebuffer] [-s seconds] [-r frames a second] [-t font.ttf] [-k keymap.xkb]\n"
+                    "  RIO's display server: the desktop, programs' windows and Wayland clients' on the framebuffer.\n"
+                    "  defaults: -f /dev/fb0 -s 0 (for ever) -r 60 -t " DEFAULT_FONT " -k " DEFAULT_KEYMAP "\n");
 }
 
 /* A number with nothing after it, or -1 (every option here is at least 0). */
@@ -199,11 +220,12 @@ static double number(const char *text) {
 
 static int parse(int argc, char **argv, struct options *o) {
     int c;
-    *o = (struct options){"/dev/fb0", DEFAULT_FONT, 0.0, 60, false};
-    while ((c = getopt(argc, argv, "f:s:r:t:Ph")) != -1) {
+    *o = (struct options){"/dev/fb0", DEFAULT_FONT, DEFAULT_KEYMAP, 0.0, 60, false};
+    while ((c = getopt(argc, argv, "f:s:r:t:k:Ph")) != -1) {
         switch (c) {
         case 'f': o->fb = optarg; break;
         case 't': o->font = optarg; break;
+        case 'k': o->keymap = optarg; break;
         case 'P': o->no_planes = true; break;
         case 's': o->seconds = number(optarg); break;
         case 'r': o->rate = (int)number(optarg); break;
@@ -240,7 +262,9 @@ static void update_panel(void) {
     scene_damage_from(&d.scene, d.scene.panel_at, (int32_t)SCENE_WINDOWS_MAX); /* above every window */
 }
 
-static int bring_up(const struct options *o) {
+/* The screen, the scene over its wallpaper, the font, the panel and the demo
+ * windows. 0, or -1. */
+static int bring_up_desktop(const struct options *o) {
     int32_t w, h;
     if (screen_open(&d.screen, o->fb) != 0) {
         fprintf(stderr, "displayd: %s: %s\n", o->fb, strerror(errno));
@@ -264,35 +288,73 @@ static int bring_up(const struct options *o) {
     }
     d.scene.panel = &d.panel;
     update_panel();
+    return 0;
+}
+
+/* The cursor, the input ring, programs' windows and the Wayland server, each
+ * where there is one: none of them is needed for the desktop to come up. */
+static void bring_up_serving(const struct options *o) {
     d.screen.no_cursor_plane = o->no_planes;
     screen_cursor_picture(&d.screen, cursor_arrow());
     fprintf(stderr, "displayd: the cursor on %s\n", d.screen.cursor_plane ? "the display's cursor plane" : "the overlay plane");
     d.wm = (struct wm){.panel_button_at = panel_button};
     d.has_input = input_attach(&d.input);
     serve_programs();
+    d.has_wayland = wls_init(&d.wayland, &d.scene, d.panel_state.font, o->keymap) == 0;
+    fprintf(stderr, "displayd: %s\n", d.has_wayland ? "a Wayland server" : "no Wayland server");
     fprintf(stderr, "displayd: %s\n", d.has_input ? "input from " INPUT_DEVICE : "no input: the demo moves the cursor");
+}
+
+static int bring_up(const struct options *o) {
+    if (bring_up_desktop(o) != 0) {
+        return -1;
+    }
+    bring_up_serving(o);
     return 0;
 }
 
-/* One frame at time t: the demo moves, the cursor follows its script, and
- * what changed is composed and shown. */
-static void frame(double t, int minute) {
-    double from = now(), busy, mark;
+/* What came in since the last frame: input, programs' requests, Wayland
+ * clients' requests; the demo stepped and the panel kept up. */
+static void take_what_came(double t, int minute) {
     if (d.has_input) {
         take_input();
     }
     clients_poll(&d.clients);
+    if (d.has_wayland) {
+        wls_poll(&d.wayland);
+    }
     if (demo_step(&d.demo, &d.scene, t, !d.has_input) || minute != d.panel_state.minute) {
         update_panel();
     }
-    mark = now();
-    d.stats.demo += mark - from;
+}
+
+/* The cursor where the pointer is, or where the demo's script has it. */
+static void place_cursor(double t) {
     if (d.has_input) {
         screen_cursor_at(&d.screen, d.wm.x, d.wm.y);
     } else {
         screen_cursor_at(&d.screen, d.screen.fb.width / 2 + (int32_t)(300.0 * cos(t * 0.5)),
                          d.screen.fb.height / 2 + (int32_t)(180.0 * sin(t * 0.9)));
     }
+}
+
+static void count_frame(double busy) {
+    if (d.wm.dragging != 0) {
+        d.stats.drag_frames++, d.stats.drag_busy += busy;
+        d.stats.lifted_frames += d.lifted != 0, d.stats.lifted_busy += d.lifted != 0 ? busy : 0.0;
+    }
+    d.stats.frames++, d.stats.busy_total += busy;
+    d.stats.busy_max = busy > d.stats.busy_max ? busy : d.stats.busy_max;
+}
+
+/* One frame at time t: what came in taken, the cursor placed, what changed
+ * composed and shown. */
+static void frame(double t, int minute) {
+    double from = now(), mark;
+    take_what_came(t, minute);
+    mark = now();
+    d.stats.demo += mark - from;
+    place_cursor(t);
     d.stats.cursor += now() - mark;
     d.stats.rects += scene_compose(&d.scene, show, &d.screen);
     if (d.lifted == 0) {
@@ -301,13 +363,7 @@ static void frame(double t, int minute) {
     if (d.has_input) {
         follow_the_drag();
     }
-    busy = now() - from;
-    if (d.wm.dragging != 0) {
-        d.stats.drag_frames++, d.stats.drag_busy += busy;
-        d.stats.lifted_frames += d.lifted != 0, d.stats.lifted_busy += d.lifted != 0 ? busy : 0.0;
-    }
-    d.stats.frames++, d.stats.busy_total += busy;
-    d.stats.busy_max = busy > d.stats.busy_max ? busy : d.stats.busy_max;
+    count_frame(now() - from);
 }
 
 /* Sleeps until the frame's time on the monotonic clock; a frame already late
@@ -360,6 +416,9 @@ int main(int argc, char **argv) {
         wait_until(next);
     }
     report(now() - start);
+    if (d.has_wayland) {
+        wls_destroy(&d.wayland);
+    }
     client_areas_unmap(&d.areas);
     screen_close(&d.screen);
     return 0;

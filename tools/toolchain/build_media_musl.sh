@@ -1,5 +1,5 @@
 #!/bin/sh
-# build_media_musl.sh — the media stack, cross-built against musl (plans E3.4, E4.9).
+# build_media_musl.sh — the media and desktop stack, cross-built against musl (plans E3.4, E4.8, E4.9).
 #
 #   tools/toolchain/build_media_musl.sh            # every stage not yet built
 #
@@ -16,7 +16,7 @@
 #   freetype 2.15.0  Werner Lemberg     E306 7470 7856 409F F194 8010 BE6C 3AAC 63AD 8E3F
 #   libass 0.17.5    Oneric             5EE6 3F2A 71BF 132C FE35 67E1 DFFE 615F 2824 C720
 #   FFmpeg 9.1       FFmpeg release key FCF9 86EA 15E6 E293 A564 4F10 B432 2F04 D676 58D8
-# fribidi, harfbuzz, fast_float, libplacebo and mpv publish no signatures: their
+# fribidi, harfbuzz, fast_float, libplacebo, mpv and libffi publish no signatures: their
 # release archives from GitHub over HTTPS, pinned.
 set -eu
 
@@ -32,6 +32,7 @@ ffmpeg-9.1.tar.xz 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde24
 fast_float-9.0.1.tar.gz d17f29096a4a05562eff5f9480deac1173ba860c39c44e46e974de7536a5ae8c https://github.com/fastfloat/fast_float/archive/refs/tags/v9.0.1.tar.gz
 libplacebo-7.387.0.tar.gz f9e62d3774a9c4cfd198ec3abaa88294aaade2e31c04d5ab02bcf4abc98b1df5 https://github.com/haasn/libplacebo/archive/refs/tags/v7.387.0.tar.gz
 mpv-0.42.0.tar.gz bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz
+libffi-3.8.3.tar.gz ec4eced49619165c5a18a66b00a0a501250e74eb1b0e7b6547c8beabf95a98e2 https://github.com/libffi/libffi/releases/download/v3.8.3/libffi-3.8.3.tar.gz
 PINS
 }
 
@@ -109,6 +110,15 @@ build_mpv() {
 		-Dzlib=enabled -Diconv=enabled -Dgl=disabled -Dmanpage-build=disabled -Dhtml-build=disabled -Dpdf-build=disabled
 }
 
+# libffi (MIT): libwayland calls its handlers through it (E4.8), glib too (E4.9).
+build_libffi() {
+	unpack libffi-3.8.3.tar.gz libffi
+	./configure --host=$host --prefix=/usr --enable-shared --enable-static --disable-docs \
+		--disable-multi-os-directory CC="$host-gcc" CFLAGS="-O2" > configure.log 2>&1 || { tail -20 configure.log; fail "libffi configure"; }
+	make -j "$jobs" > build.log 2>&1 || { tail -20 build.log; fail "libffi build"; }
+	make install DESTDIR="$staging" >/dev/null
+}
+
 # check_media verifies the player is RISC-V, linked against musl's loader, and
 # that every library it needs is in the staging tree or the toolchain.
 check_media() {
@@ -124,6 +134,6 @@ check_media() {
 fetch_and_check
 mkdir -p "$work" "$staging"
 run_stages "pulse:$(pulse_version)" freetype:2.15.0 fribidi:1.0.18 harfbuzz:15.2.0 libass:0.17.5 ffmpeg:9.1 \
-	fastfloat:9.0.1 libplacebo:7.387.0 mpv:0.42.0
+	fastfloat:9.0.1 libplacebo:7.387.0 mpv:0.42.0 libffi:3.8.3
 check_media
 log "staging: $staging"

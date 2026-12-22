@@ -1,0 +1,234 @@
+/* wl_shell — xdg_wm_base and its surfaces (plan E4.8): a toplevel is
+ * configured at its first commit (any size it likes: the server frames it),
+ * shown once it has acknowledged that and committed a buffer, titled by
+ * set_title. Popups are not offered yet (GTK's menus, E4.9): one is dismissed
+ * as soon as it is made. */
+#include <string.h>
+#include <wayland-server.h>
+
+#include "wl_server.h"
+#include "xdg-shell-server-protocol.h"
+
+#define WM_BASE_VERSION 3
+
+static void destroy_request(struct wl_client *c, struct wl_resource *r) {
+    (void)c;
+    wl_resource_destroy(r);
+}
+
+/* ── xdg_toplevel ──────────────────────────────────────────────────────── */
+
+static void set_title(struct wl_client *c, struct wl_resource *r, const char *title) {
+    struct wls_surface *s = wl_resource_get_user_data(r);
+    (void)c;
+    if (s == NULL) {
+        return; /* its surface is gone */
+    }
+    strncpy(s->title, title, WLS_TITLE_MAX - 1u);
+    s->title[WLS_TITLE_MAX - 1u] = '\0';
+    wls_surface_titled(s);
+}
+
+static void ignore_string(struct wl_client *c, struct wl_resource *r, const char *v) { (void)c, (void)r, (void)v; }
+
+static void ignore_resource(struct wl_client *c, struct wl_resource *r, struct wl_resource *v) {
+    (void)c, (void)r, (void)v;
+}
+
+static void ignore_menu(struct wl_client *c, struct wl_resource *r, struct wl_resource *seat, uint32_t serial,
+                        int32_t x, int32_t y) {
+    (void)c, (void)r, (void)seat, (void)serial, (void)x, (void)y;
+}
+
+/* The server's title bar moves windows: a client's own move is not needed. */
+static void ignore_move(struct wl_client *c, struct wl_resource *r, struct wl_resource *seat, uint32_t serial) {
+    (void)c, (void)r, (void)seat, (void)serial;
+}
+
+static void ignore_resize(struct wl_client *c, struct wl_resource *r, struct wl_resource *seat, uint32_t serial,
+                          uint32_t edges) {
+    (void)c, (void)r, (void)seat, (void)serial, (void)edges;
+}
+
+static void ignore_size(struct wl_client *c, struct wl_resource *r, int32_t w, int32_t h) {
+    (void)c, (void)r, (void)w, (void)h;
+}
+
+static void ignore_state(struct wl_client *c, struct wl_resource *r) { (void)c, (void)r; }
+
+static const struct xdg_toplevel_interface toplevel_impl = {
+    .destroy = destroy_request, .set_parent = ignore_resource, .set_title = set_title,
+    .set_app_id = ignore_string, .show_window_menu = ignore_menu, .move = ignore_move, .resize = ignore_resize,
+    .set_max_size = ignore_size, .set_min_size = ignore_size, .set_maximized = ignore_state,
+    .unset_maximized = ignore_state, .set_fullscreen = ignore_resource, .unset_fullscreen = ignore_state,
+    .set_minimized = ignore_state,
+};
+
+/* The toplevel gone: its window leaves the screen; the surface may be given
+ * another role later. */
+static void toplevel_gone(struct wl_resource *r) {
+    struct wls_surface *s = wl_resource_get_user_data(r);
+    if (s == NULL) {
+        return;
+    }
+    wls_surface_unmap(s);
+    s->toplevel = NULL, s->configured = false;
+}
+
+/* ── xdg_surface ───────────────────────────────────────────────────────── */
+
+static void get_toplevel(struct wl_client *c, struct wl_resource *r, uint32_t id) {
+    struct wls_surface *s = wl_resource_get_user_data(r);
+    struct wl_resource *t;
+    if (s == NULL) {
+        wl_resource_post_error(r, XDG_WM_BASE_ERROR_DEFUNCT_SURFACES, "the surface is gone");
+        return;
+    }
+    if (s->toplevel != NULL) {
+        wl_resource_post_error(r, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED, "the surface has a role already");
+        return;
+    }
+    t = wl_resource_create(c, &xdg_toplevel_interface, wl_resource_get_version(r), id);
+    if (t == NULL) {
+        wl_client_post_no_memory(c);
+        return;
+    }
+    wl_resource_set_implementation(t, &toplevel_impl, s, toplevel_gone);
+    s->toplevel = t;
+}
+
+static void popup_destroy(struct wl_client *c, struct wl_resource *r) { destroy_request(c, r); }
+
+static void popup_grab(struct wl_client *c, struct wl_resource *r, struct wl_resource *seat, uint32_t serial) {
+    (void)c, (void)r, (void)seat, (void)serial;
+}
+
+static void popup_reposition(struct wl_client *c, struct wl_resource *r, struct wl_resource *pos, uint32_t token) {
+    (void)c, (void)r, (void)pos, (void)token;
+}
+
+static const struct xdg_popup_interface popup_impl = {
+    .destroy = popup_destroy, .grab = popup_grab, .reposition = popup_reposition,
+};
+
+/* Popups are not offered yet: made, and dismissed at once. */
+static void get_popup(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *parent,
+                      struct wl_resource *positioner) {
+    struct wl_resource *p = wl_resource_create(c, &xdg_popup_interface, wl_resource_get_version(r), id);
+    (void)parent, (void)positioner;
+    if (p == NULL) {
+        wl_client_post_no_memory(c);
+        return;
+    }
+    wl_resource_set_implementation(p, &popup_impl, NULL, NULL);
+    xdg_popup_send_popup_done(p);
+}
+
+static void set_window_geometry(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w,
+                                int32_t h) {
+    (void)c, (void)r, (void)x, (void)y, (void)w, (void)h;
+}
+
+static void ack_configure(struct wl_client *c, struct wl_resource *r, uint32_t serial) {
+    (void)c, (void)r, (void)serial;
+}
+
+static const struct xdg_surface_interface xdg_surface_impl = {
+    .destroy = destroy_request, .get_toplevel = get_toplevel, .get_popup = get_popup,
+    .set_window_geometry = set_window_geometry, .ack_configure = ack_configure,
+};
+
+static void xdg_surface_gone(struct wl_resource *r) {
+    struct wls_surface *s = wl_resource_get_user_data(r);
+    if (s != NULL) {
+        s->xdg_surface = NULL;
+    }
+}
+
+/* ── xdg_positioner (kept for popups' sake; nothing reads it yet) ───────── */
+
+static void pos_size(struct wl_client *c, struct wl_resource *r, int32_t w, int32_t h) { ignore_size(c, r, w, h); }
+
+static void pos_rect(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {
+    (void)c, (void)r, (void)x, (void)y, (void)w, (void)h;
+}
+
+static void pos_uint(struct wl_client *c, struct wl_resource *r, uint32_t v) { (void)c, (void)r, (void)v; }
+
+static void pos_configure(struct wl_client *c, struct wl_resource *r, uint32_t serial) {
+    pos_uint(c, r, serial);
+}
+
+static const struct xdg_positioner_interface positioner_impl = {
+    .destroy = destroy_request, .set_size = pos_size, .set_anchor_rect = pos_rect, .set_anchor = pos_uint,
+    .set_gravity = pos_uint, .set_constraint_adjustment = pos_uint, .set_offset = ignore_size,
+    .set_reactive = ignore_state, .set_parent_size = pos_size, .set_parent_configure = pos_configure,
+};
+
+/* ── xdg_wm_base ───────────────────────────────────────────────────────── */
+
+static void create_positioner(struct wl_client *c, struct wl_resource *r, uint32_t id) {
+    struct wl_resource *p = wl_resource_create(c, &xdg_positioner_interface, wl_resource_get_version(r), id);
+    if (p == NULL) {
+        wl_client_post_no_memory(c);
+        return;
+    }
+    wl_resource_set_implementation(p, &positioner_impl, NULL, NULL);
+}
+
+static void get_xdg_surface(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *surface) {
+    struct wls_surface *s = wl_resource_get_user_data(surface);
+    struct wl_resource *x;
+    if (s->xdg_surface != NULL) {
+        wl_resource_post_error(r, XDG_WM_BASE_ERROR_ROLE, "the surface has an xdg_surface already");
+        return;
+    }
+    x = wl_resource_create(c, &xdg_surface_interface, wl_resource_get_version(r), id);
+    if (x == NULL) {
+        wl_client_post_no_memory(c);
+        return;
+    }
+    wl_resource_set_implementation(x, &xdg_surface_impl, s, xdg_surface_gone);
+    s->xdg_surface = x;
+}
+
+static void pong(struct wl_client *c, struct wl_resource *r, uint32_t serial) { pos_uint(c, r, serial); }
+
+static const struct xdg_wm_base_interface wm_base_impl = {
+    .destroy = destroy_request, .create_positioner = create_positioner, .get_xdg_surface = get_xdg_surface,
+    .pong = pong,
+};
+
+static void bind_wm_base(struct wl_client *c, void *data, uint32_t version, uint32_t id) {
+    struct wl_resource *r = wl_resource_create(c, &xdg_wm_base_interface, (int)version, id);
+    if (r == NULL) {
+        wl_client_post_no_memory(c);
+        return;
+    }
+    wl_resource_set_implementation(r, &wm_base_impl, data, NULL);
+}
+
+/* A toplevel's first commit (before it has a buffer): told it may be any
+ * size, inactive, then the surface's configure with a serial to ack. */
+void wls_shell_first_commit(struct wls_surface *s) {
+    struct wl_array states;
+    if (s->toplevel == NULL || s->xdg_surface == NULL || s->configured) {
+        return;
+    }
+    wl_array_init(&states);
+    xdg_toplevel_send_configure(s->toplevel, 0, 0, &states);
+    wl_array_release(&states);
+    xdg_surface_send_configure(s->xdg_surface, wl_display_next_serial(s->server->display));
+    s->configured = true;
+}
+
+/* The client asked, by the server's close button, to close its toplevel. */
+void wls_shell_close(struct wls_surface *s) {
+    if (s->toplevel != NULL) {
+        xdg_toplevel_send_close(s->toplevel);
+    }
+}
+
+int wls_shell_init(struct wls *w) {
+    return wl_global_create(w->display, &xdg_wm_base_interface, WM_BASE_VERSION, w, bind_wm_base) != NULL ? 0 : -1;
+}

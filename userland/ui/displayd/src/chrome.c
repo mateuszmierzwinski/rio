@@ -63,3 +63,19 @@ void chrome_frame(struct canvas *frame, int32_t radius, const struct canvas_font
     rim(frame);
     canvas_round_corners(frame, radius);
 }
+
+#define CLOSE_BUTTON_X 14 /* the first of the three buttons chrome_frame draws */
+#define BUTTON_SIDE 12
+
+bool chrome_on_close(int32_t x, int32_t y) {
+    return x >= CLOSE_BUTTON_X && x < CLOSE_BUTTON_X + BUTTON_SIDE && y >= CHROME_TITLE_HEIGHT / 2 - BUTTON_SIDE / 2 &&
+           y < CHROME_TITLE_HEIGHT / 2 + BUTTON_SIDE / 2;
+}
+
+void chrome_refresh(struct scene *s, uint32_t id, const struct canvas_font *font, const char *title) {
+    struct canvas *frame = scene_frame(s, id);
+    if (frame != NULL) {
+        chrome_frame(frame, s->radius, font, title);
+        scene_window_changed(s, id, (struct canvas_rect){0, 0, frame->width, CHROME_TITLE_HEIGHT});
+    }
+}

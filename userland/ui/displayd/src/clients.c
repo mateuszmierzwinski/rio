@@ -7,8 +7,6 @@
 #define CASCADE 32
 #define FIRST_X 160
 #define FIRST_Y 80
-#define CLOSE_BUTTON_X 14 /* chrome.c: the first of the three buttons */
-#define BUTTON_SIDE 12
 
 void clients_init(struct clients *c, struct window_control *control, uint32_t *const surfaces[WINDOW_SLOTS],
                   struct scene *scene, const struct canvas_font *font, struct clients_ports ports) {
@@ -62,11 +60,7 @@ static void copy_title(char *to, const char *from) {
 }
 
 static void draw_frame(struct clients *c, const struct client_window *w) {
-    struct canvas *frame = scene_frame(c->scene, w->scene_id);
-    if (frame != NULL) {
-        chrome_frame(frame, c->scene->radius, c->font, w->title);
-        scene_window_changed(c->scene, w->scene_id, (struct canvas_rect){0, 0, frame->width, CHROME_TITLE_HEIGHT});
-    }
+    chrome_refresh(c->scene, w->scene_id, c->font, w->title);
 }
 
 /* Where the next window goes: cascading down from the top left. */
@@ -205,16 +199,11 @@ bool clients_owner(const struct clients *c, uint32_t id, uint32_t *slot, uint32_
     return false;
 }
 
-static bool on_close_button(int32_t x, int32_t y) {
-    return x >= CLOSE_BUTTON_X && x < CLOSE_BUTTON_X + BUTTON_SIDE && y >= CHROME_TITLE_HEIGHT / 2 - BUTTON_SIDE / 2 &&
-           y < CHROME_TITLE_HEIGHT / 2 + BUTTON_SIDE / 2;
-}
-
 bool clients_on_close(const struct clients *c, uint32_t id, int32_t x, int32_t y) {
     uint32_t i, handle;
     struct canvas_rect at;
     return clients_owner(c, id, &i, &handle) && scene_place(c->scene, id, &at) == 0 &&
-           on_close_button(x - at.x, y - at.y);
+           chrome_on_close(x - at.x, y - at.y);
 }
 
 void clients_pointer(struct clients *c, uint32_t id, int32_t x, int32_t y, uint32_t buttons) {
@@ -224,7 +213,7 @@ void clients_pointer(struct clients *c, uint32_t id, int32_t x, int32_t y, uint3
         return;
     }
     x -= at.x, y -= at.y;
-    if ((buttons & 1u) != 0 && on_close_button(x, y)) {
+    if ((buttons & 1u) != 0 && chrome_on_close(x, y)) {
         send_event(c, i, (struct window_event){.kind = EV_CLOSE, .handle = handle});
     } else if (y >= CHROME_TITLE_HEIGHT) {
         send_event(c, i, (struct window_event){.kind = EV_POINTER, .handle = handle, .x = x, .y = y,

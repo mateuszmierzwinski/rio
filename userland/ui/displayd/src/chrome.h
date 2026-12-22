@@ -5,7 +5,11 @@
 #ifndef DISPLAYD_CHROME_H
 #define DISPLAYD_CHROME_H
 
+#include <stdbool.h>
+#include <stdint.h>
+
 #include "canvas.h"
+#include "scene.h"
 #include "text.h"
 
 #define CHROME_TITLE_HEIGHT 36
@@ -19,6 +23,14 @@ void chrome_draw(struct canvas *surface, canvas_color accent, int32_t radius, co
  * bar's sheen, the title and the buttons, and the rim; clear everywhere else,
  * so the program's pixels show. */
 void chrome_frame(struct canvas *frame, int32_t radius, const struct canvas_font *font, const char *title);
+
+/* A framed window's frame layer drawn again (its title changed, or its size),
+ * and the scene told: nothing for a window with no frame layer. */
+void chrome_refresh(struct scene *s, uint32_t id, const struct canvas_font *font, const char *title);
+
+/* Whether (x, y), in a framed window's own coordinates, is on its close
+ * button (the first of the title bar's three). */
+bool chrome_on_close(int32_t x, int32_t y);
 
 /* The content area of a surface: below the title bar, inside a margin. */
 struct canvas_rect chrome_content(const struct canvas *surface);

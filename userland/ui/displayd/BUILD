@@ -54,7 +54,45 @@ cc_binary(
         "src/screen_fb.c",
     ],
     copts = _COPTS,
-    deps = [":core"],
+    deps = [
+        ":core",
+        ":wayland",
+    ],
+)
+
+# The Wayland side (plan E4.8), on RIO's port of libwayland.
+cc_library(
+    name = "wayland",
+    srcs = [
+        "src/wl_keys.c",
+        "src/wl_seat.c",
+        "src/wl_server.c",
+        "src/wl_shell.c",
+        "src/wl_surface.c",
+    ],
+    hdrs = ["src/wl_server.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+    deps = [
+        "//third_party/c/wayland:server",
+        "//third_party/c/wayland:xdg_shell",
+        ":core",
+    ],
+)
+
+cc_test(
+    name = "wl_server_test",
+    size = "small",
+    srcs = ["test/wl_server_test.c"],
+    copts = _COPTS,
+    data = ["data/us.xkb"],
+    linkopts = ["-lpthread"],
+    linkstatic = True,
+    deps = [
+        "//third_party/c/wayland:client",
+        ":check",
+        ":wayland",
+    ],
 )
 
 cc_library(

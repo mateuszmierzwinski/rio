@@ -1,0 +1,28 @@
+displayd serves Wayland clients (plan E4.8), 2026-12-22, kernel s25p.
+
+userland/ui/displayd/src/wl_*.c on RIO's port of libwayland (third_party/c/wayland): wl_compositor (v5) with
+surfaces and regions, wl_shm (upstream's), xdg_wm_base (v3: toplevels; popups dismissed at once until GTK's menus,
+E4.9), wl_seat (v7: pointer, keyboard; a touch object that never speaks), wl_output (the screen). A toplevel is a
+framed scene window like a program's: each commit copies the damaged part of its shm buffer under the title bar and
+releases the buffer at once; frame callbacks are answered one frame later. Pointer events go to the client whose
+content is under it (a held press stays with its surface; the title bar is the server's), keys arrive as X keysyms
+and leave as evdev codes with Shift/Control/Alt state, under data/us.xkb (the US keymap resolved from
+xkeyboard-config 2.47, sent as a sealed memfd). The close button asks the client (xdg_toplevel.close).
+
+Host, //userland/ui/displayd:wl_server_test: a client thread on upstream's client library over a transport pair
+binds the globals, maps a 200x100 ARGB toplevel; the scene's window is 200x136 (title bar) holding 0xff336699; the
+frame callback is answered; the keymap arrives (format XKB_V1, starts "xkb_keymap", NUL-terminated); the pointer
+enters at (20, 30) in surface coordinates, moves, presses BTN_LEFT; 'a' arrives as KEY_A (30); a press on the title
+bar goes to nobody; the close button sends close; the client gone, no window is left. Clean under ASan (leaks
+included), UBSan and TSan. A client's objects destroyed in any order (its wl_surface before its role objects)
+was a use-after-free, fixed: role objects are detached from a dying surface.
+
+Board: displayd with the Wayland side (static, libffi 3.8.3 from tools/toolchain/build_media_musl.sh):
+  displayd: programs' windows from /dev/area/core.servers.display.windows
+  displayd: a Wayland server
+  displayd: 300 frames in 5.0 s (60.0 a second), 5 late; composing took 4.65 ms a frame on average
+Go gates 145 and 146 (after each deploy, with a power cycle): 39 passed, 0 failed.
+
+Left for E4.8's done-when: clients on the board need descriptors passed between programs (X1.3's ports, waiting for
+Matt's approval of docs/kernel/ports.md); then an unmodified Wayland client (weston's simple-shm, and an input
+client) shows a window and takes input.
