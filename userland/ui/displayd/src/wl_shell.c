@@ -6,6 +6,7 @@
 #include <string.h>
 #include <wayland-server.h>
 
+#include "chrome.h"
 #include "wl_server.h"
 #include "xdg-shell-server-protocol.h"
 
@@ -56,11 +57,27 @@ static void ignore_size(struct wl_client *c, struct wl_resource *r, int32_t w, i
 
 static void ignore_state(struct wl_client *c, struct wl_resource *r) { (void)c, (void)r; }
 
+static void set_maximized(struct wl_client *c, struct wl_resource *r) {
+    struct wls_surface *s = wl_resource_get_user_data(r);
+    (void)c;
+    if (s != NULL) {
+        wls_shell_zoom(s, true);
+    }
+}
+
+static void unset_maximized(struct wl_client *c, struct wl_resource *r) {
+    struct wls_surface *s = wl_resource_get_user_data(r);
+    (void)c;
+    if (s != NULL) {
+        wls_shell_zoom(s, false);
+    }
+}
+
 static const struct xdg_toplevel_interface toplevel_impl = {
     .destroy = destroy_request, .set_parent = ignore_resource, .set_title = set_title,
     .set_app_id = ignore_string, .show_window_menu = ignore_menu, .move = ignore_move, .resize = ignore_resize,
-    .set_max_size = ignore_size, .set_min_size = ignore_size, .set_maximized = ignore_state,
-    .unset_maximized = ignore_state, .set_fullscreen = ignore_resource, .unset_fullscreen = ignore_state,
+    .set_max_size = ignore_size, .set_min_size = ignore_size, .set_maximized = set_maximized,
+    .unset_maximized = unset_maximized, .set_fullscreen = ignore_resource, .unset_fullscreen = ignore_state,
     .set_minimized = ignore_state,
 };
 
@@ -220,6 +237,51 @@ void wls_shell_first_commit(struct wls_surface *s) {
     wl_array_release(&states);
     xdg_surface_send_configure(s->xdg_surface, wl_display_next_serial(s->server->display));
     s->configured = true;
+}
+
+#define ZOOM_MARGIN 16
+#define ZOOM_LEFT 140 /* right of the desktop's icons */
+
+/* The free part of the screen a zoomed window fills: right of the desktop's
+ * icons, left of the panel, inside a margin. */
+static struct canvas_rect zoom_area(const struct scene *sc) {
+    int32_t right = sc->panel != NULL ? sc->panel_at.x - ZOOM_MARGIN : sc->back.width - ZOOM_MARGIN;
+    return (struct canvas_rect){ZOOM_LEFT, ZOOM_MARGIN, right - ZOOM_LEFT, sc->back.height - 2 * ZOOM_MARGIN};
+}
+
+/* The toplevel told its size (below the tab) and whether it is maximized,
+ * with a surface configure for it to ack. */
+static void configure_toplevel(struct wls_surface *s, int32_t width, int32_t height, bool maximized) {
+    struct wl_array states;
+    wl_array_init(&states);
+    if (maximized) {
+        uint32_t *state = wl_array_add(&states, sizeof *state);
+        if (state != NULL) {
+            *state = XDG_TOPLEVEL_STATE_MAXIMIZED;
+        }
+    }
+    xdg_toplevel_send_configure(s->toplevel, width, height, &states);
+    wl_array_release(&states);
+    xdg_surface_send_configure(s->xdg_surface, wl_display_next_serial(s->server->display));
+}
+
+/* Zoomed to the free part of the screen, or back to its size and place. The
+ * client draws at the size asked; the window takes it at its next commit. */
+void wls_shell_zoom(struct wls_surface *s, bool zoom) {
+    struct canvas_rect at, area = zoom_area(s->server->scene);
+    if (s->toplevel == NULL || s->xdg_surface == NULL || s->zoomed == zoom ||
+        scene_place(s->server->scene, s->scene_id, &at) != 0) {
+        return;
+    }
+    s->zoomed = zoom;
+    if (zoom) {
+        s->before = at;
+        scene_move(s->server->scene, s->scene_id, area.x, area.y);
+        configure_toplevel(s, area.w, area.h - CHROME_TITLE_HEIGHT, true);
+    } else {
+        scene_move(s->server->scene, s->scene_id, s->before.x, s->before.y);
+        configure_toplevel(s, s->before.w, s->before.h - CHROME_TITLE_HEIGHT, false);
+    }
 }
 
 /* The client asked, by the server's close button, to close its toplevel. */

@@ -37,7 +37,7 @@ static struct canvas_rect place_for(struct wls *w, int32_t width, int32_t height
 
 void wls_surface_titled(struct wls_surface *s) {
     if (s->scene_id != 0) {
-        chrome_refresh(s->server->scene, s->scene_id, s->server->font, s->title);
+        chrome_refresh(s->server->scene, s->scene_id, s->server->font, s->title, s->toplevel != NULL);
     }
 }
 

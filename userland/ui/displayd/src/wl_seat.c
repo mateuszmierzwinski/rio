@@ -142,6 +142,23 @@ bool wls_close_pressed(struct wls *w, uint32_t id, int32_t x, int32_t y) {
     return true;
 }
 
+bool wls_zoom_pressed(struct wls *w, uint32_t id, int32_t x, int32_t y) {
+    struct wls_surface *s = wls_surface_of_window(w, id);
+    const struct window *win = NULL;
+    struct canvas_rect at;
+    if (s == NULL || s->toplevel == NULL || scene_place(w->scene, id, &at) != 0) {
+        return false;
+    }
+    for (uint32_t i = 0; i < SCENE_WINDOWS_MAX && win == NULL; i++) {
+        win = w->scene->window[i].id == id ? &w->scene->window[i] : NULL;
+    }
+    if (win == NULL || !chrome_on_zoom(&win->tab, x - at.x, y - at.y)) {
+        return false;
+    }
+    wls_shell_zoom(s, !s->zoomed);
+    return true;
+}
+
 /* ── the keyboard ──────────────────────────────────────────────────────── */
 
 static const struct wl_keyboard_interface keyboard_impl = {.release = release};

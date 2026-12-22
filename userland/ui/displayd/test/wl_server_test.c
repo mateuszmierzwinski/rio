@@ -30,7 +30,8 @@ static struct scene scene;
 static struct canvas back, wallpaper;
 static int client_fd;
 static atomic_bool stop, drawn, configured, closed, keymap_ok;
-static atomic_int sources_cancelled;
+static atomic_int sources_cancelled, last_w, last_h;
+static atomic_bool last_maximized;
 static atomic_int entered, motions, presses, keys_down, last_key, enter_x, enter_y, frames_done;
 
 /* ── the client ─────────────────────────────────────────────────────────── */
@@ -62,7 +63,13 @@ static void on_surface_configure(void *d, struct xdg_surface *x, uint32_t serial
 static const struct xdg_surface_listener xdg_surface_l = {on_surface_configure};
 
 static void on_top_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *s) {
-    (void)d, (void)t, (void)w, (void)h, (void)s;
+    const uint32_t *state;
+    bool maximized = false;
+    (void)d, (void)t;
+    wl_array_for_each(state, s) {
+        maximized = maximized || *state == XDG_TOPLEVEL_STATE_MAXIMIZED;
+    }
+    last_w = w, last_h = h, last_maximized = maximized;
 }
 static void on_top_close(void *d, struct xdg_toplevel *t) { (void)d, (void)t, closed = true; }
 static const struct xdg_toplevel_listener top_l = {.configure = on_top_configure, .close = on_top_close};
@@ -260,6 +267,34 @@ static void test_a_window_is_drawn(void) {
     CHECK(sources_cancelled == 2 && server.selection != NULL); /* the replaced one and the drag's */
 }
 
+static const struct window *window_of(uint32_t id) {
+    for (uint32_t i = 0; i < SCENE_WINDOWS_MAX; i++)
+        if (scene.window[i].id == id) return &scene.window[i];
+    return NULL;
+}
+
+/* The zoom box (a Wayland toplevel's): pressed, the window is asked to fill
+ * the free part of the screen, maximized, and moved to its corner; pressed
+ * again, its own size and place come back. The close box is not it. */
+static void test_the_zoom_box(void) {
+    uint32_t id = the_window();
+    const struct window *win = window_of(id);
+    struct canvas_rect at, zoomed;
+    int32_t zx, zy = CHROME_TITLE_HEIGHT / 2;
+    scene_place(&scene, id, &at);
+    zx = win->tab.width - CHROME_ZOOM_ROOM + 2 + 5;
+    CHECK(!wls_zoom_pressed(&server, id, at.x + 15, at.y + zy));
+    CHECK(wls_zoom_pressed(&server, id, at.x + zx, at.y + zy));
+    serve_a_while();
+    scene_place(&scene, id, &zoomed);
+    CHECK(last_maximized && last_w == W - 16 - 140 && last_h == H - 32 - CHROME_TITLE_HEIGHT);
+    CHECK(zoomed.x == 140 && zoomed.y == 16);
+    CHECK(wls_zoom_pressed(&server, id, zoomed.x + zx, zoomed.y + zy));
+    serve_a_while();
+    scene_place(&scene, id, &zoomed);
+    CHECK(!last_maximized && last_w == WIN_W && last_h == WIN_H && zoomed.x == at.x && zoomed.y == at.y);
+}
+
 static void test_pointer_and_keys(void) {
     struct canvas_rect at;
     uint32_t id = the_window();
@@ -301,6 +336,7 @@ int main(int argc, char **argv) {
     client_fd = pair[1];
     pthread_create(&thread, NULL, client, NULL);
     RUN(test_a_window_is_drawn);
+    RUN(test_the_zoom_box);
     RUN(test_pointer_and_keys);
     RUN(test_a_gone_client_leaves_no_window);
     wls_destroy(&server);

@@ -60,7 +60,7 @@ static void copy_title(char *to, const char *from) {
 }
 
 static void draw_frame(struct clients *c, const struct client_window *w) {
-    chrome_refresh(c->scene, w->scene_id, c->font, w->title);
+    chrome_refresh(c->scene, w->scene_id, c->font, w->title, false); /* a program's own size: no zoom */
 }
 
 /* Where the next window goes: cascading down from the top left. */

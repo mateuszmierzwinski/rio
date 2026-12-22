@@ -35,6 +35,8 @@ struct wls_surface {
     uint32_t scene_id;                 /* 0: not on the screen */
     struct canvas content;              /* title bar rows, then the buffer's pixels */
     char title[WLS_TITLE_MAX];
+    bool zoomed;                        /* maximized: `before` is where it was */
+    struct canvas_rect before;
 };
 
 struct wls {
@@ -85,6 +87,10 @@ bool wls_close_pressed(struct wls *w, uint32_t id, int32_t x, int32_t y);
  * client whose content it is over. */
 void wls_pointer(struct wls *w, uint32_t under, int32_t x, int32_t y, uint32_t buttons);
 
+/* Whether screen (x, y) is on the zoom box of client window `id`; with a
+ * press, the window is zoomed to the free part of the screen, or back. */
+bool wls_zoom_pressed(struct wls *w, uint32_t id, int32_t x, int32_t y);
+
 /* Keyboard focus on scene window `focus` (another's or 0: none of ours). */
 void wls_focus(struct wls *w, uint32_t focus);
 
@@ -101,6 +107,7 @@ uint32_t wls_now_ms(void);
 int wls_compositor_init(struct wls *w);
 void wls_shell_first_commit(struct wls_surface *s);
 void wls_shell_close(struct wls_surface *s);
+void wls_shell_zoom(struct wls_surface *s, bool zoom);
 int wls_shell_init(struct wls *w);
 int wls_seat_init(struct wls *w);
 int wls_data_init(struct wls *w);

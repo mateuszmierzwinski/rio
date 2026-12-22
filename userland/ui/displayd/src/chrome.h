@@ -18,6 +18,7 @@
 #define CHROME_TITLE_HEIGHT 36 /* the tab's height: a window's body starts below it */
 #define CHROME_TAB_FLARE 18
 #define CHROME_TAB_CORNER 10
+#define CHROME_ZOOM_ROOM 30 /* what a zoom box adds to a tab's width */
 
 /* The tab of a window `window_width` wide titled `title`: wide enough for the
  * close box, the icon and the title, never wider than the window allows. */
@@ -29,8 +30,13 @@ void chrome_dress(struct scene *s, uint32_t id, enum icon icon, const struct can
 
 /* A program's window: its frame layer drawn again (the tab over a clear body,
  * so the program's pixels show) and the scene told its shape; nothing for a
- * window with no frame layer. */
-void chrome_refresh(struct scene *s, uint32_t id, const struct canvas_font *font, const char *title);
+ * window with no frame layer. `zoomable`: a zoom box at the tab's right end,
+ * for a window the server can resize (a Wayland toplevel). */
+void chrome_refresh(struct scene *s, uint32_t id, const struct canvas_font *font, const char *title, bool zoomable);
+
+/* Whether (x, y), in a window's own coordinates, is on the zoom box of a tab
+ * like `t`. */
+bool chrome_on_zoom(const struct canvas_tab *t, int32_t x, int32_t y);
 
 /* Whether (x, y), in a framed window's own coordinates, is on its close box,
  * at the tab's left. */

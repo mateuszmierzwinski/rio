@@ -111,7 +111,7 @@ static bool close_pressed(uint32_t under, int32_t x, int32_t y, uint32_t buttons
         clients_pointer(&d.clients, under, x, y, buttons);
         return true;
     }
-    return fresh && d.has_wayland && wls_close_pressed(&d.wayland, under, x, y);
+    return fresh && d.has_wayland && (wls_close_pressed(&d.wayland, under, x, y) || wls_zoom_pressed(&d.wayland, under, x, y));
 }
 
 static void on_pointer(void *ctx, int32_t x, int32_t y, uint32_t buttons) {
