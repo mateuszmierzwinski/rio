@@ -781,6 +781,35 @@ cc_test(
     ],
 )
 
+# USB HID boot-protocol reports (plan E4.5): pure, so that what a device sends
+# can be attacked on the host.
+cc_library(
+    name = "hidboot",
+    srcs = ["src/core/hidboot.c"],
+    hdrs = ["src/core/hidboot.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "hidboot_test",
+    size = "small",
+    srcs = ["test/hidboot_test.c"],
+    deps = [
+        ":hidboot",
+        ":ktest",
+    ],
+)
+
+cc_test(
+    name = "hidboot_cve_test",
+    size = "small",
+    srcs = ["test/cve/hidboot_cve_test.c"],
+    deps = [
+        ":hidboot",
+        ":ktest",
+    ],
+)
+
 # A port's queue of messages (plan X1.3, docs/kernel/ports.md): pure, so that
 # its limits and its handles' references can be attacked on the host.
 cc_library(
@@ -1903,6 +1932,7 @@ test_suite(
         ":netlink_change_test",
         ":partition_test",
         ":areapolicy_cve_test",
+        ":hidboot_cve_test",
         ":pcmcheck_cve_test",
         ":portq_cve_test",
         ":ptyname_cve_test",
