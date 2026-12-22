@@ -47,6 +47,8 @@ struct wls {
     struct wls_surface *pointer_focus, *keyboard_focus;
     uint32_t buttons, mods, placed;
     int listener;                       /* the named port clients connect through; -1: none */
+    struct wl_resource *selection;      /* the data source holding the selection; NULL: none */
+    struct wl_listener selection_gone;
     struct wl_event_source *listening;
 };
 
@@ -101,6 +103,7 @@ void wls_shell_first_commit(struct wls_surface *s);
 void wls_shell_close(struct wls_surface *s);
 int wls_shell_init(struct wls *w);
 int wls_seat_init(struct wls *w);
+int wls_data_init(struct wls *w);
 void wls_seat_forget(struct wls *w, struct wls_surface *s);
 
 /* The evdev code of a keysym on the US keymap; 0 for one it does not have. */

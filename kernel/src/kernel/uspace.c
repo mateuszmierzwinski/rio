@@ -4538,7 +4538,9 @@ int uspace_map(struct uproc *p, const struct uspace_mapping *m, virt_t *out) {
     }
     clear_the_range(p, m->fixed, base, pages);
     rc = record_the_mapping(p, base, pages, m->prot,
-                            (m->huge ? VMA_HUGE : 0u) | (m->shared ? VMA_SHARED : 0u), m->file,
+                            (m->huge ? VMA_HUGE : 0u) | (m->shared ? VMA_SHARED : 0u) |
+                                (m->no_write ? VMA_NOWRITE : 0u),
+                            m->file,
                             m->offset);
     if (rc != KERR_OK) {
         return rc;
@@ -5014,12 +5016,45 @@ static int move_frames(struct uproc *p, virt_t from, virt_t to, uint64_t pages) 
  * the whole operation is a record change — demand paging means the new
  * pages cost nothing until they are touched, which is what makes growing in
  * place the cheap case rather than merely the convenient one. */
+/* What a remapped range is: its rights, and for a shared mapping of a file
+ * (a memfd, an area, a device's frames) the file, where in it the range
+ * begins, and the region's flags. Anonymous: file NULL. */
+struct remap_backing {
+    uint32_t prot, flags;
+    struct file *file;
+    uint64_t offset;
+};
+
+/* [start, end) recorded as `b` describes, `skip` bytes into it: a file's
+ * region takes a reference of its own, given back if the record is refused. */
+static int record_like(struct uproc *p, virt_t start, virt_t end, const struct remap_backing *b, uint64_t skip) {
+    int rc;
+    if (b->file == NULL) {
+        return vma_insert(&p->vmas, start, end, b->prot, 0);
+    }
+    (void)file_get(b->file);
+    rc = vma_insert_backed(&p->vmas, start, end, b->prot, b->flags, b->file, b->offset + skip);
+    if (rc != KERR_OK) {
+        file_put(b->file);
+    }
+    return rc;
+}
+
+/* Whether a file's mapping may reach `bytes` from where it begins: the file
+ * answers for its last page, as `mmap` asks of a device's frames. */
+static bool file_reaches(const struct remap_backing *b, uint64_t bytes) {
+    phys_t last = 0;
+    return b->file == NULL ||
+           (b->file->ops->map_page != NULL &&
+            b->file->ops->map_page(b->file, b->offset + bytes - PAGE_SIZE, &last) == KERR_OK);
+}
+
 static int grow_in_place(struct uproc *p, virt_t at, uint64_t old_bytes, uint64_t new_bytes,
-                         uint32_t prot) {
+                         const struct remap_backing *b) {
     if (new_bytes > p->stack_top - at) {
         return KERR_NOMEM;
     }
-    return vma_insert(&p->vmas, at + old_bytes, at + new_bytes, prot, 0);
+    return record_like(p, at + old_bytes, at + new_bytes, b, old_bytes);
 }
 
 /* Moves a mapping somewhere it fits.
@@ -5030,7 +5065,7 @@ static int grow_in_place(struct uproc *p, virt_t at, uint64_t old_bytes, uint64_
  * A caller-chosen destination that overlaps the source is refused by the
  * insert itself, which is `EINVAL` and the right answer. */
 static int move_mapping(struct uproc *p, virt_t at, uint64_t old_bytes, uint64_t new_bytes,
-                        uint32_t prot, virt_t to, virt_t *out) {
+                        const struct remap_backing *b, virt_t to, virt_t *out) {
     virt_t base = to != 0 ? to : place_mapping(p, 0, new_bytes / PAGE_SIZE, 0u);
     int rc;
     if (base == 0) {
@@ -5043,7 +5078,7 @@ static int move_mapping(struct uproc *p, virt_t at, uint64_t old_bytes, uint64_t
     if (base < p->mmap_floor || base >= p->stack_top || new_bytes > p->stack_top - base) {
         return KERR_INVAL;
     }
-    rc = vma_insert(&p->vmas, base, base + new_bytes, prot, 0);
+    rc = record_like(p, base, base + new_bytes, b, 0);
     if (rc != KERR_OK) {
         return rc;
     }
@@ -5069,11 +5104,26 @@ static int move_mapping(struct uproc *p, virt_t at, uint64_t old_bytes, uint64_t
     return KERR_OK;
 }
 
+/* The region's backing, read out of it (the next insert or remove invalidates
+ * the pointer): KERR_INVAL for what is not resized here. A huge region would
+ * have to split or extend a 2 MiB page; a private mapping of a file would have
+ * to decide what its new part reads, and `mremap` is not told. A shared one's
+ * new part is simply more of the same file. */
+static int backing_of(const struct vma *region, virt_t at, struct remap_backing *b) {
+    if ((region->flags & VMA_HUGE) != 0 || (region->file != NULL && (region->flags & VMA_SHARED) == 0)) {
+        return KERR_INVAL;
+    }
+    b->prot = region->prot, b->flags = region->flags;
+    b->file = region->file;
+    b->offset = region->file != NULL ? region->offset + (at - region->start) : 0;
+    return KERR_OK;
+}
+
 int uspace_remap(struct uproc *p, virt_t at, uint64_t old_bytes, uint64_t new_bytes, bool may_move,
                  virt_t to, virt_t *out) {
     uint64_t old_pages = 0, new_pages = 0;
     const struct vma *region;
-    uint32_t prot;
+    struct remap_backing b;
     if (p == NULL || out == NULL || (at & (PAGE_SIZE - 1u)) != 0 || (to & (PAGE_SIZE - 1u)) != 0) {
         return KERR_INVAL;
     }
@@ -5086,15 +5136,9 @@ int uspace_remap(struct uproc *p, virt_t at, uint64_t old_bytes, uint64_t new_by
     if (region == NULL) {
         return KERR_FAULT;
     }
-    if ((region->flags & VMA_HUGE) != 0 || region->file != NULL) {
-        /* Resizing a huge region would have to split or extend a 2 MiB
-         * page and moving it would have to re-point one; a file-backed
-         * region cannot be resized without deciding what the new part
-         * reads from, and `mremap` is not told. Refused rather than half
-         * done. */
+    if (backing_of(region, at, &b) != KERR_OK || !file_reaches(&b, new_bytes)) {
         return KERR_INVAL;
     }
-    prot = region->prot; /* read now: the next insert or remove invalidates it */
     *out = at;
     if (new_bytes < old_bytes) {
         return uspace_unmap(p, at + new_bytes, old_bytes - new_bytes);
@@ -5102,14 +5146,14 @@ int uspace_remap(struct uproc *p, virt_t at, uint64_t old_bytes, uint64_t new_by
     if (to == 0 && new_bytes == old_bytes) {
         return KERR_OK;
     }
-    if (to == 0 && grow_in_place(p, at, old_bytes, new_bytes, prot) == KERR_OK) {
+    if (to == 0 && grow_in_place(p, at, old_bytes, new_bytes, &b) == KERR_OK) {
         published_addition();
         return KERR_OK;
     }
     if (!may_move) {
         return KERR_NOMEM;
     }
-    return move_mapping(p, at, old_bytes, new_bytes, prot, to, out);
+    return move_mapping(p, at, old_bytes, new_bytes, &b, to, out);
 }
 
 /* Whether `va` lies in a `MAP_SHARED` device region. */
@@ -5197,16 +5241,18 @@ static int protect_megapages(struct uproc *p, virt_t at, virt_t end, uint32_t pr
 }
 
 /* Whether `mprotect` would make writable a shared region of a device opened
- * read-only — Linux's `EACCES`: the descriptor's mode bounds every mapping
- * made from it, for as long as the mapping lives. */
+ * read-only, or a read-only file's shared view (VMA_NOWRITE) — Linux's
+ * `EACCES`: the descriptor's mode bounds every mapping made from it, for as
+ * long as the mapping lives. */
 static bool write_beyond_the_open(struct uproc *p, virt_t at, virt_t end, uint32_t prot) {
     if ((prot & PROT_WRITE) == 0) {
         return false;
     }
     for (uint32_t i = 0; i < p->vmas.n; i++) {
         const struct vma *r = &p->vmas.v[i];
-        if (r->end > at && r->start < end && (r->flags & VMA_SHARED) != 0 &&
-            (((struct file *)r->file)->flags & O_ACCMODE) == O_RDONLY) {
+        if (r->end > at && r->start < end &&
+            ((r->flags & VMA_NOWRITE) != 0 ||
+             ((r->flags & VMA_SHARED) != 0 && (((struct file *)r->file)->flags & O_ACCMODE) == O_RDONLY))) {
             return true;
         }
     }

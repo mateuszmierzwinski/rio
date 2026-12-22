@@ -14,6 +14,7 @@
  *   areatest dropmapped <name> a mapping outlives its name being dropped
  *
  * Each check prints "ok" or "FAIL" and the program exits non-zero on a FAIL. */
+#define _GNU_SOURCE /* mremap */
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/futex.h>
@@ -128,6 +129,12 @@ static void past_the_end(const char *name) {
     int fd = attach(name, O_RDWR);
     void *p = fd >= 0 ? mmap(NULL, SIZE + 4096u, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
     say(fd >= 0 && p == MAP_FAILED, "a mapping past the area's end is refused");
+    p = fd >= 0 ? mmap(NULL, SIZE, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+    say(p != MAP_FAILED && mremap(p, SIZE, SIZE + 4096u, MREMAP_MAYMOVE) == MAP_FAILED,
+        "nor can a mapping of it be grown past the end by mremap");
+    if (p != MAP_FAILED) {
+        munmap(p, SIZE);
+    }
     p = fd >= 0 ? mmap(NULL, 4096, PROT_READ | PROT_EXEC, MAP_SHARED, fd, 0) : MAP_FAILED;
     say(p == MAP_FAILED, "an executable mapping is refused");
 }

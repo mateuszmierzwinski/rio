@@ -132,6 +132,32 @@ static void check_mapping(void)
 	munmap(b, PAGE);
 }
 
+/* mremap of a shared mapping, as libwayland's server grows a client's shm
+ * pool: the file grown first, then its mapping, which keeps what it held and
+ * writes through to the file at its new size. */
+static void check_remap(void)
+{
+	int fd = memfd_create("remapped", 0);
+	char *a, *b, byte = 0;
+
+	ftruncate(fd, PAGE);
+	a = map(fd, PAGE, 0);
+	a[7] = 'r';
+	ftruncate(fd, 3 * PAGE);
+	b = mremap(a, PAGE, 3 * PAGE, MREMAP_MAYMOVE);
+	check_that("remap-grows", b != MAP_FAILED, b == MAP_FAILED ? -errno : 0);
+	if (b == MAP_FAILED) {
+		return;
+	}
+	check_rc("keeps-what-it-held", b[7], 'r');
+	b[2 * PAGE + 3] = 'g';
+	check_rc("writes-through-at-the-new-size", pread(fd, &byte, 1, 2 * PAGE + 3) == 1 && byte == 'g', 1);
+	b = mremap(b, 3 * PAGE, PAGE, 0);
+	check_rc("shrinks-in-place", b != MAP_FAILED && b[7] == 'r', 1);
+	munmap(b, PAGE);
+	close(fd);
+}
+
 static long free_kb(void)
 {
 	char line[128];
@@ -221,6 +247,7 @@ int main(void)
 	check_mapping();
 	check_seals();
 	check_fallocate();
+	check_remap();
 	check_leaks();
 	return check_result("memfd");
 }

@@ -189,6 +189,11 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   F_SEAL_FUTURE_WRITE are EINVAL** until writable shared mappings are counted. `fallocate` mode 0 grows an object
   with a size of its own (seals honoured); other modes and disk files are EOPNOTSUPP. `tests/userland/memfd` checks
   both, Linux the reference.
+- **mremap of shared file mappings and read-only shared views** (2026-12-22, for GTK): `mremap` grows or moves a
+  `MAP_SHARED` mapping of a memfd, an area or a device (the new part is more of the same file, bounded by what the
+  file answers for); private file mappings are still refused. `MAP_SHARED` of a disk file opened read-only with no
+  `PROT_WRITE` is served as a private view marked `VMA_NOWRITE` (`mprotect(PROT_WRITE)` is EACCES, as Linux); a
+  writable shared mapping of a disk file is still ENODEV (no page cache to share).
 - **The GPU's nodes** (`minikern.pvr`, off until a driver stands behind them): `kernel/drmdev.h`, `drm_syncobj.h`,
   `pvr_bo.h` (buffers: uncached areas). `echo 1 >
   /dev/rio-drmtrace` records every request in the form of the oracle's strace, and `tools/linux/ioctl_diff.py <a> <b>` compares the two.

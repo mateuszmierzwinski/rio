@@ -69,6 +69,7 @@ cc_binary(
 cc_library(
     name = "wayland",
     srcs = [
+        "src/wl_data.c",
         "src/wl_keys.c",
         "src/wl_seat.c",
         "src/wl_server.c",

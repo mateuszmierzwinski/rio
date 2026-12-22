@@ -602,6 +602,7 @@ struct uspace_mapping {
     bool populate;  /* MAP_POPULATE: back the pages now, not on first touch */
     bool huge;      /* MAP_HUGETLB: 2 MiB pages, one table entry each */
     bool shared;    /* MAP_SHARED of a device: its own frames, in every mapper */
+    bool no_write;  /* MAP_SHARED of a disk file opened read-only, read privately: never writable */
     /* What a file-backed mapping reads from. The mapping takes its own
      * reference, so closing the descriptor afterwards does not take the
      * bytes out from under it — which is what `mmap` of a file promises. */

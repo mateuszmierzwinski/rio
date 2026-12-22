@@ -30,6 +30,7 @@ static struct scene scene;
 static struct canvas back, wallpaper;
 static int client_fd;
 static atomic_bool stop, drawn, configured, closed, keymap_ok;
+static atomic_int sources_cancelled;
 static atomic_int entered, motions, presses, keys_down, last_key, enter_x, enter_y, frames_done;
 
 /* ── the client ─────────────────────────────────────────────────────────── */
@@ -38,6 +39,7 @@ static struct wl_compositor *compositor;
 static struct wl_shm *shm;
 static struct xdg_wm_base *wm_base;
 static struct wl_seat *seat;
+static struct wl_data_device_manager *data_manager;
 
 static void on_global(void *d, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t v) {
     (void)d, (void)v;
@@ -45,6 +47,8 @@ static void on_global(void *d, struct wl_registry *reg, uint32_t name, const cha
     if (strcmp(iface, "wl_shm") == 0) shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
     if (strcmp(iface, "xdg_wm_base") == 0) wm_base = wl_registry_bind(reg, name, &xdg_wm_base_interface, 1);
     if (strcmp(iface, "wl_seat") == 0) seat = wl_registry_bind(reg, name, &wl_seat_interface, 5);
+    if (strcmp(iface, "wl_data_device_manager") == 0)
+        data_manager = wl_registry_bind(reg, name, &wl_data_device_manager_interface, 3);
 }
 
 static void on_global_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d, (void)r, (void)n; }
@@ -126,6 +130,35 @@ static struct wl_buffer *make_buffer(void) {
     return b;
 }
 
+static void on_source_target(void *d, struct wl_data_source *s, const char *m) { (void)d, (void)s, (void)m; }
+static void on_source_send(void *d, struct wl_data_source *s, const char *m, int32_t fd) {
+    (void)d, (void)s, (void)m;
+    close(fd);
+}
+static void on_source_cancelled(void *d, struct wl_data_source *s) {
+    (void)d, (void)s;
+    sources_cancelled++;
+}
+static const struct wl_data_source_listener source_l = {.target = on_source_target, .send = on_source_send,
+                                                        .cancelled = on_source_cancelled};
+
+/* The data device (GTK 3 waits for it before making its seat): a selection
+ * set and then replaced, which cancels the first source, and a drag, which
+ * is cancelled at once. */
+static void use_the_data_device(struct wl_display *dpy, struct wl_surface *origin, struct wl_data_source *src[3],
+                                struct wl_data_device **dev) {
+    *dev = wl_data_device_manager_get_data_device(data_manager, seat);
+    for (int i = 0; i < 3; i++) {
+        src[i] = wl_data_device_manager_create_data_source(data_manager);
+        wl_data_source_add_listener(src[i], &source_l, NULL);
+        wl_data_source_offer(src[i], "text/plain;charset=utf-8");
+    }
+    wl_data_device_set_selection(*dev, src[0], 1);
+    wl_data_device_set_selection(*dev, src[1], 2);
+    wl_data_device_start_drag(*dev, src[2], origin, NULL, 3);
+    wl_display_roundtrip(dpy);
+}
+
 /* Everything the client made, let go before it disconnects. */
 struct client_objects {
     struct wl_registry *registry;
@@ -135,9 +168,16 @@ struct client_objects {
     struct xdg_surface *xs;
     struct xdg_toplevel *top;
     struct wl_buffer *buffer;
+    struct wl_data_source *source[3];
+    struct wl_data_device *data_device;
 };
 
 static void let_go(struct client_objects *o) {
+    for (int i = 0; i < 3; i++) {
+        wl_data_source_destroy(o->source[i]);
+    }
+    wl_data_device_release(o->data_device);
+    wl_data_device_manager_destroy(data_manager);
     wl_buffer_destroy(o->buffer);
     xdg_toplevel_destroy(o->top);
     xdg_surface_destroy(o->xs);
@@ -178,6 +218,7 @@ static void *client(void *unused) {
     wl_callback_add_listener(wl_surface_frame(surface), &frame_l, NULL);
     wl_surface_commit(surface);
     wl_display_roundtrip(dpy);
+    use_the_data_device(dpy, surface, o.source, &o.data_device);
     drawn = true;
     while (!stop && wl_display_dispatch(dpy) >= 0) {}
     let_go(&o);
@@ -216,6 +257,7 @@ static void test_a_window_is_drawn(void) {
     CHECK(at.w == WIN_W && at.h == WIN_H + CHROME_TITLE_HEIGHT);
     CHECK(scene_surface(&scene, id)->px[(CHROME_TITLE_HEIGHT + 10) * WIN_W + 10] == 0xff336699u);
     CHECK(frames_done == 1 && keymap_ok);
+    CHECK(sources_cancelled == 2 && server.selection != NULL); /* the replaced one and the drag's */
 }
 
 static void test_pointer_and_keys(void) {

@@ -10,6 +10,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
@@ -367,6 +368,30 @@ static void clear_away(void)
 	unlinkat(dir, "sub", AT_REMOVEDIR);
 }
 
+/* A file mapped MAP_SHARED and read-only, as xkbcommon maps its rules and
+ * fontconfig its caches: the file's bytes, and never writable when the
+ * descriptor was opened read-only (EACCES, as Linux). */
+static void check_shared_read_only_map(void)
+{
+	int fd;
+	char *p;
+
+	put_file("mapped", "keyboard rules");
+	fd = openat(dir, "mapped", O_RDONLY);
+	p = mmap(NULL, 14, PROT_READ, MAP_SHARED, fd, 0);
+	check_that("maps-shared-read-only", p != MAP_FAILED, p == MAP_FAILED ? -errno : 0);
+	if (p == MAP_FAILED) {
+		close(fd);
+		return;
+	}
+	check_rc("reads-the-file", memcmp(p, "keyboard rules", 14), 0);
+	check_rc("never-writable", mprotect(p, 14, PROT_READ | PROT_WRITE), -EACCES);
+	check_rc("still-readable", mprotect(p, 14, PROT_READ), 0);
+	munmap(p, 14);
+	close(fd);
+	unlinkat(dir, "mapped", 0);
+}
+
 int main(void)
 {
 	check_start();
@@ -384,6 +409,7 @@ int main(void)
 	check_cwd();
 	check_descriptors();
 	check_umask();
+	check_shared_read_only_map();
 	clear_away();
 	close(dir);
 	check_rc("leaves-nothing-behind", rmdir(DIR_PATH), 0);

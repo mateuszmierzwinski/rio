@@ -379,6 +379,17 @@ static int shared_backing(struct uspace_mapping *m, int32_t fd, uint64_t offset)
     return a != NULL ? area_backing(m, a, span, inside) : frames_backing(m, f, offset, span);
 }
 
+/* Whether a `MAP_SHARED` request of a file with no frames of its own (one on
+ * disk) can be served as a private mapping that no one can tell apart: it asks
+ * for no write, and its descriptor was opened read-only, so nothing can ever
+ * write through it (VMA_NOWRITE keeps `mprotect` from changing that).
+ * xkbcommon and fontconfig map their files so. A shared mapping that could be
+ * written stays refused (ENODEV): there is no page cache to share. */
+static bool read_only_view(const struct uspace_mapping *m, int32_t fd) {
+    const struct file *f = fd_get(fd);
+    return f != NULL && (m->prot & MAP_PROT_WRITE) == 0 && (f->flags & O_ACCMODE) == O_RDONLY;
+}
+
 /* Says once why a request was refused — the reason `EINVAL` cannot carry. */
 static void refuse_mapping_once(const struct refused_map_flag *no) {
     if ((complained_flags & no->bit) == 0) {
@@ -403,7 +414,10 @@ static int backing_for(struct uspace_mapping *m, uint64_t flags, int32_t fd, uin
         return shmem_new(m->bytes, &m->file);
     }
     rc = shared_backing(m, fd, offset);
-    if (rc == KERR_NODEV) {
+    if (rc == KERR_NODEV && read_only_view(m, fd)) {
+        rc = file_backing(m, fd, offset); /* the read-only file's bytes, read privately: nothing can tell */
+        m->no_write = rc == KERR_OK;
+    } else if (rc == KERR_NODEV) {
         refuse_mapping_once(&shared_unmappable);
     }
     return rc;

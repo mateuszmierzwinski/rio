@@ -1,0 +1,38 @@
+GTK 3 on the board, on RIO's Wayland (plan E4.9), 2026-12-22, kernel s25v (e30e58aa0bf8731d).
+
+Built by tools/toolchain/build_gtk_musl.sh into the B5 staging tree, new stages:
+  wlscanner 1.26.0   upstream's wayland-scanner for the host (the cross build's and GTK's)
+  wayland 1.26.0-rio upstream with RIO's transport on ports overlaid (third_party/c/wayland):
+                     libwayland-client, -cursor, -egl, pkg-config files
+  wlprotocols 1.50, eglheaders 26.3.2 (Khronos headers only), epoxy 1.5.10-egl,
+  xkbconfig 2.47 (keyboard data; signature good), gtk3 3.24.52 (GNOME's sha256sum;
+  LGPL-2.1+, a shared library, Wayland backend only, built from fetched sources).
+On the board: the 23 libraries the board lacked into /usr/lib (none replaced),
+gtk3-demo and gtk3-widget-factory in /usr/bin (named senders of the Wayland port),
+GSettings schemas compiled, /etc/fonts/fonts.conf, /usr/share/X11/xkb.
+
+What it took on the way (each found on the board by WAYLAND_DEBUG, fixed, tested):
+  - mremap of a shared file mapping (libwayland-server grows a client's pool: "failed
+    mremap"): kernel uspace_remap, the new part more of the same file, bounded by what the
+    file answers for (areatest: an area's mapping cannot be grown past its end);
+  - wl_data_device_manager in displayd (GDK makes no seat without one): sources, devices,
+    the selection held and the replaced one cancelled, drags cancelled; no cross-client
+    paste yet (wl_server_test; clean under ASan, UBSan, TSan);
+  - xkeyboard-config data (GDK's default keymap);
+  - MAP_SHARED of a file opened read-only (xkbcommon maps its rules so: "No such device"):
+    served as a private view never to be made writable (VMA_NOWRITE; mprotect EACCES, as
+    Linux). tests/userland/files agrees with Linux 7.3.
+
+Seen through vncd at 1280x720:
+  refs/ui/2026-12-22-gtk3-widget-factory-board.png  every widget drawn, in a BeOS tab
+  refs/ui/2026-12-22-gtk3-checkbutton-before-after.png  a click toggles a checkbutton
+  refs/ui/2026-12-22-gtk3-typed.png                 typed "rio" into the editable entry
+  refs/ui/2026-12-22-gtk3-demo-board.png            gtk3-demo, "Change Display" chosen in its
+                                                     list: selected, its page shown, the
+                                                     window retitled (and the taskbar with it)
+Kernel tests on s25v: files all ok, memfd all ok, areas 24 ok, ports 63 ok.
+Go gates: 168 (booted) and 169-173, 39/39 each.
+
+Not yet: gtk3-demo draws its own header bar inside the server's tab (GTK 3's header-bar
+programs always decorate themselves); no icon theme (GTK's built-in icons only; one SVG
+asset needs a pixbuf loader that is not built); no clipboard between programs.

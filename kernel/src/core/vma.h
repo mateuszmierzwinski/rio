@@ -27,6 +27,11 @@
 /* `MAP_SHARED` of a device: the pages are the device's own frames, the same
  * ones in every process that maps it — never copied, never swapped. */
 #define VMA_SHARED 4u
+/* Never to be made writable: a `MAP_SHARED` view of a file on disk opened
+ * read-only, served as the private mapping it cannot tell apart from (nothing
+ * can write through it), and refused `mprotect(PROT_WRITE)` as Linux refuses
+ * it for the shared mapping it stands for. */
+#define VMA_NOWRITE 8u
 
 struct vma {
     virt_t start;
