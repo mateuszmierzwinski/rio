@@ -95,6 +95,26 @@ cc_test(
     ],
 )
 
+cc_test(
+    name = "wl_clients_test",
+    size = "small",
+    srcs = ["test/wl_clients_test.c"],
+    args = [
+        "$(rootpath //third_party/c/weston_clients:simple-shm)",
+        "$(rootpath data/us.xkb)",
+    ],
+    copts = _COPTS,
+    data = [
+        "data/us.xkb",
+        "//third_party/c/weston_clients:simple-shm",
+    ],
+    linkstatic = True,
+    deps = [
+        ":check",
+        ":wayland",
+    ],
+)
+
 cc_library(
     name = "check",
     hdrs = ["test/check.h"],

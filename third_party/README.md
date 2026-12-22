@@ -22,6 +22,7 @@ not run over this monorepo).
 | `c/owl` | OWL, an open Apple Wireless Direct Link (AWDL) daemon — GlassDrop's root half | GPL-3.0-or-later; radiotap ISC | a separate program, never linked; patched (link down, plain-monitor fallback), see its `PROVENANCE.md` |
 | `c/musl` | musl 1.2.5, a static C library — minikern's user space (`musl_binary`) | MIT | riscv64 + generic arch only, unpatched; built by `BUILD`/`musl.bzl` the way its Makefile builds it |
 | `c/wayland` | libwayland 1.26.0 and xdg-shell (wayland-protocols 1.50): the client and server libraries Wayland programs and displayd use | MIT | transport changed to RIO's whole messages (ports on the board); protocol code generated and committed; see its `PROVENANCE.md` |
+| `c/weston_clients` | weston 16.0.2's `simple-shm`, the unmodified Wayland test client | MIT | four files, byte for byte; see its `PROVENANCE.md` |
 | `c/compiler_rt_builtins` | compiler-rt 21.1.8, the binary128 `long double` routines musl needs on riscv64 | Apache-2.0 WITH LLVM-exception | 17 files + their headers (`clang -MM`), unpatched |
 
 ## Adding a vendored dependency

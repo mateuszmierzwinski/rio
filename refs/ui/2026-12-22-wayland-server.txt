@@ -26,3 +26,13 @@ Go gates 145 and 146 (after each deploy, with a power cycle): 39 passed, 0 faile
 Left for E4.8's done-when: clients on the board need descriptors passed between programs (X1.3's ports, waiting for
 Matt's approval of docs/kernel/ports.md); then an unmodified Wayland client (weston's simple-shm, and an input
 client) shows a window and takes input.
+
+An unmodified Wayland client, on the host (//userland/ui/displayd:wl_clients_test): weston 16.0.2's simple-shm
+(third_party/c/weston_clients, four files byte for byte, signature checked), linked against RIO's port of
+libwayland-client, started as a server starts a client (its end of a transport pair in WAYLAND_SOCKET):
+  its window is 256x256 (292 with the title bar), every pixel of it drawn (XRGB8888: opaque);
+  the animated ring keeps changing (frame callbacks answered);
+  Escape, sent through displayd's key path (keysym 0xff1b to evdev KEY_ESC under the served keymap), quits it:
+  "simple-shm exiting", exit status 0, and its window is gone.
+Passes under ASan and UBSan as well (simple-shm's own leak of its keyboard proxy is upstream's; leak detection is
+off in that child only).
