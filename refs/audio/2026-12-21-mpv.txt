@@ -1,0 +1,25 @@
+mpv through RIO's libpulse (plan E3.4), 2026-12-21, kernel s25p.
+
+tools/toolchain/build_media_musl.sh cross-builds, into the B5 staging tree, RIO's libpulse (libpulse.so.0 exporting
+PulseAudio's 209 names under its version node PULSE_0 and nothing else; libpulse-simple.so.0) and the media stack:
+freetype 2.15.0, fribidi 1.0.18, harfbuzz 15.2.0, libass 0.17.5, FFmpeg 9.1 (LGPL: configure says "License: LGPL
+version 2.1 or later", checked by the script), fast_float 9.0.1, libplacebo 7.387.0 (no GPU api) and mpv 0.42.0
+(-Dgpl=false, audio through PulseAudio's API). Sources pinned by sha256; freetype, libass and FFmpeg signatures
+checked (Werner Lemberg; Oneric; FFmpeg's release key). The helpers shared with build_userland_musl.sh moved to
+musl_cross_common.sh (that script re-run: every stage found built, its checks pass).
+
+On the board (/usr/bin/mpv, its libraries in /usr/lib, a member of core.servers.audio.playback's policy):
+  mpv v0.42.0 ... libplacebo version: v7.387.0, FFmpeg version: 9.1
+  [ao/pulse] requested format: 44100 Hz, stereo channels, s32
+  [ao/pulse] Library version: 17.0.0 / Proto: 35 / Server proto: 35
+  [ao/pulse] result: stereo / device buffer: 4410 samples / using soft-buffer of 8820 samples
+  a 12 s FLAC (two sines, 44.1 kHz): played in 13 s wall time, drained, exit 0
+  soundd: 1700 periods of 480 frames in 17.023 s (matrix_surround), 0 underruns, 1696 interrupts, peak 0.069
+  a 12 s Opus (48 kHz) at --volume=50 (PulseAudio's cubic scale, 0.125 of the level):
+  [cplayer] Exiting... (End of file)
+  soundd: 1600 periods of 480 frames in 16.024 s (matrix_surround), 0 underruns, peak 0.003
+The test files are synthesized sines (FFmpeg's sine source, amplitude 1/8, scaled 0.3): /usr/lib/rio/audio/
+chord.flac and tone.opus. Go gate 144 (after the deploy, with a power cycle): 39 passed, 0 failed.
+
+Hearing it is for the at-board list (E3.1's jack check covers the output path).
+Left for E3.4's done-when: librespot (Rust; a toolchain install is asked of Matt in the panel).

@@ -35,6 +35,11 @@ cc_library(
 # The shared library programs load as libpulse.so.0 (cubeb dlopens it).
 cc_binary(
     name = "libpulse.so.0",
+    additional_linker_inputs = ["libpulse.map"],
+    linkopts = [
+        "-Wl,--version-script=$(location libpulse.map)",
+        "-Wl,-soname,libpulse.so.0",
+    ],
     linkshared = True,
     deps = [":pulse"],
 )

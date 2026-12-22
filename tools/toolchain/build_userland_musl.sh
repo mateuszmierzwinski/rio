@@ -22,19 +22,7 @@
 #   zstd 1.6.0    — Zstandard release   4EF4 AC63 455F C9F4 545D 9B7D EF8F E995 28B5 2FFD
 set -eu
 
-root=$(cd "$(dirname "$0")/../.." && pwd)
-tc="$root/.cache/toolchains/riscv64-linux-musl"
-base="$root/.cache/b5"
-src="$base/src"
-work="$base/build"
-hosttools="$base/hosttools"
-staging="$base/staging"
-host=riscv64-linux-musl
-jobs=$(nproc)
-
-log() { echo "build_userland_musl: $*"; }
-fail() { log "$*"; exit 1; }
-
+me=build_userland_musl
 # pins: one "file sha256 url" per line.
 pins() {
 	cat <<'PINS'
@@ -49,26 +37,8 @@ mesa-26.3.2.tar.xz a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b1
 PINS
 }
 
-# fetch_and_check downloads what is missing and refuses a wrong hash.
-fetch_and_check() {
-	mkdir -p "$src"
-	pins | while read -r file sum url; do
-		[ -f "$src/$file" ] || curl -sfL -o "$src/$file" "$url" || fail "cannot fetch $url"
-		got=$(sha256sum "$src/$file" | cut -d' ' -f1)
-		[ "$got" = "$sum" ] || fail "$file: sha256 $got, pinned $sum"
-	done
-}
-
-# unpack extracts one tarball into a fresh directory under $work and enters it.
-unpack() {
-	rm -rf "${work:?}/$2"
-	mkdir -p "$work/$2"
-	tar -C "$work/$2" --strip-components=1 -xf "$src/$1"
-	cd "$work/$2"
-}
-
-have() { grep -qx "stage $1 $2" "$staging/.stages" 2>/dev/null; }
-done_stage() { echo "stage $1 $2" >> "$staging/.stages"; }
+# shellcheck source=tools/toolchain/musl_cross_common.sh
+. "$(dirname "$0")/musl_cross_common.sh"
 
 build_zlib() {
 	unpack zlib-1.4.tar.xz zlib
@@ -128,24 +98,6 @@ set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 CROSS
-}
-
-# meson_cross configures, builds and installs the meson project in the
-# current directory against the staging tree.
-meson_cross() {
-	PKG_CONFIG_SYSROOT_DIR="$staging" meson setup build --cross-file "$base/cross/meson-riscv64-musl.ini" \
-		--prefix=/usr --libdir=lib --buildtype=release "$@" >/dev/null
-	ninja -C build -j "$jobs" >/dev/null
-	DESTDIR="$staging" ninja -C build install >/dev/null
-}
-
-# cmake_cross configures, builds and installs the CMake project in the
-# current directory against the staging tree.
-cmake_cross() {
-	cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE="$base/cross/riscv64-musl.cmake" \
-		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib "$@" >/dev/null
-	ninja -C build -j "$jobs" >/dev/null
-	DESTDIR="$staging" ninja -C build install >/dev/null
 }
 
 build_libdrm() {
@@ -228,24 +180,9 @@ check_libs() {
 	log "libvulkan_powervr_mesa.so needs: $needs"
 }
 
-[ -x "$tc/bin/$host-gcc" ] || fail "no toolchain at $tc: run tools/toolchain/build_musl_cross.sh"
-venv=${RIO_B5_TOOLS:-$HOME/.cache/rio-b5-tools}
-[ -x "$venv/bin/meson" ] || fail "no meson in $venv: run tools/toolchain/setup_b5_host.sh"
-PATH="$tc/bin:$venv/bin:$PATH"
-export PATH
 fetch_and_check
 mkdir -p "$work" "$staging"
 write_cross_files
-for stage in zlib:1.4 expat:2.11.0 zstd:1.6.0 libdrm:2.4.134 vulkan:1.4.341 vulkantools:1.4.341 mesahost:26.3.2 mesa:26.3.2; do
-	name=${stage%%:*}
-	version=${stage#*:}
-	if have "$name" "$version"; then
-		log "$name $version already built"
-		continue
-	fi
-	log "$name $version"
-	"build_$name"
-	done_stage "$name" "$version"
-done
+run_stages zlib:1.4 expat:2.11.0 zstd:1.6.0 libdrm:2.4.134 vulkan:1.4.341 vulkantools:1.4.341 mesahost:26.3.2 mesa:26.3.2
 check_libs
 log "staging: $staging"

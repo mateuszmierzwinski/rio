@@ -37,12 +37,22 @@ static const char *const names[] = {
     "pa_simple_new", "pa_simple_write", "pa_simple_drain", "pa_simple_free", "pa_simple_get_latency",
 };
 
+/* Internal names a program might well define itself: none may leave the library. */
+static const char *const hidden[] = {"notify", "loop_init", "loop_iterate", "stream_open", "stream_write",
+                                     "operation_new", "context_fail", "convert_frames", "rio_pulse_device"};
+
 int main(int argc, char **argv) {
     void *lib = dlopen(argc > 1 ? argv[1] : "userland/soundd/pulse/libpulse.so.0", RTLD_LAZY);
     CHECK(lib != NULL);
     for (size_t i = 0; lib != NULL && i < sizeof names / sizeof names[0]; i++) {
         if (dlsym(lib, names[i]) == NULL) {
             fprintf(stderr, "missing: %s\n", names[i]);
+            check_failures++;
+        }
+    }
+    for (size_t i = 0; lib != NULL && i < sizeof hidden / sizeof hidden[0]; i++) {
+        if (dlsym(lib, hidden[i]) != NULL) {
+            fprintf(stderr, "exported: %s\n", hidden[i]);
             check_failures++;
         }
     }

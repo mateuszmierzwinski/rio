@@ -1,0 +1,9 @@
+/* What libpulse.so.0 exports (plan E3.4): PulseAudio's API and nothing else,
+ * under its version node, so programs built against PulseAudio bind to it;
+ * every internal name stays inside, where no program's symbol can interpose. */
+PULSE_0 {
+    global:
+        pa_*;
+    local:
+        *;
+};
