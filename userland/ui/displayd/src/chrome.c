@@ -1,81 +1,97 @@
 #include "chrome.h"
 
-#include "effects.h"
-
 #define MARGIN 10
+#define CLOSE_X 12
+#define CLOSE_SIDE 14
+#define ICON_X 34
+#define ICON_SIDE 18
+#define TITLE_X 60
+#define TITLE_PAD 16
+#define TITLE_PX 16.0f
+#define INK 0xff1d2633u
 
 struct canvas_rect chrome_content(const struct canvas *surface) {
-    return (struct canvas_rect){MARGIN, CHROME_TITLE_HEIGHT, surface->width - 2 * MARGIN,
-                                surface->height - CHROME_TITLE_HEIGHT - MARGIN};
+    return (struct canvas_rect){MARGIN, CHROME_TITLE_HEIGHT + 6, surface->width - 2 * MARGIN,
+                                surface->height - CHROME_TITLE_HEIGHT - 6 - MARGIN};
 }
 
-/* The three buttons at the title bar's left: close, minimise, zoom. */
-static void buttons(struct canvas *s) {
-    static const canvas_color color[3] = {0xffe5534bu, 0xffe5b53bu, 0xff4bbf5bu};
-    for (int32_t i = 0; i < 3; i++) {
-        canvas_round_rect(s, (struct canvas_rect){14 + i * 20, CHROME_TITLE_HEIGHT / 2 - 6, 12, 12}, 6, color[i]);
-    }
+struct canvas_tab chrome_tab(const struct canvas_font *font, const char *title, int32_t window_width) {
+    int32_t w = TITLE_X + TITLE_PAD + (font != NULL && title != NULL ? canvas_text_width(font, TITLE_PX, title) : 80);
+    int32_t most = window_width - CHROME_TAB_FLARE;
+    return (struct canvas_tab){.width = w < most ? w : most, .height = CHROME_TITLE_HEIGHT, .flare = CHROME_TAB_FLARE,
+                               .corner = CHROME_TAB_CORNER};
 }
-
-/* A one-pixel light line round the edge: glass catches light on its rim. */
-static void rim(struct canvas *s) {
-    const canvas_color light = canvas_rgba(255, 255, 255, 90);
-    canvas_fill_over(s, (struct canvas_rect){0, 0, s->width, 1}, light);
-    canvas_fill_over(s, (struct canvas_rect){0, s->height - 1, s->width, 1}, light);
-    canvas_fill_over(s, (struct canvas_rect){0, 1, 1, s->height - 2}, light);
-    canvas_fill_over(s, (struct canvas_rect){s->width - 1, 1, 1, s->height - 2}, light);
-}
-
-#define TITLE_PX 15.0f
-
-/* The title, centred, in the dark ink glass needs to be read on. */
-static void title_text(struct canvas *s, const struct canvas_font *font, const char *title) {
-    int32_t w = canvas_text_width(font, TITLE_PX, title);
-    canvas_text(s, font, (s->width - w) / 2, CHROME_TITLE_HEIGHT / 2 + 5, TITLE_PX, title, 0xe0182030u);
-}
-
-void chrome_draw(struct canvas *surface, canvas_color accent, int32_t radius, const struct canvas_font *font,
-                 const char *title) {
-    struct canvas_rect content = chrome_content(surface);
-    canvas_fill(surface, (struct canvas_rect){0, 0, surface->width, surface->height}, 0);
-    canvas_fill_over(surface, (struct canvas_rect){0, 0, surface->width, CHROME_TITLE_HEIGHT},
-                     canvas_rgba(255, 255, 255, 36));
-    canvas_round_rect(surface, content, 10, canvas_rgba(255, 255, 255, 64));
-    if (font != NULL && title != NULL) {
-        title_text(surface, font, title);
-    } else {
-        canvas_round_rect(surface, (struct canvas_rect){surface->width / 2 - 40, CHROME_TITLE_HEIGHT / 2 - 3, 80, 6},
-                          3, accent);
-    }
-    buttons(surface);
-    rim(surface);
-    canvas_round_corners(surface, radius);
-}
-
-void chrome_frame(struct canvas *frame, int32_t radius, const struct canvas_font *font, const char *title) {
-    canvas_fill(frame, (struct canvas_rect){0, 0, frame->width, frame->height}, 0);
-    canvas_fill_over(frame, (struct canvas_rect){0, 0, frame->width, CHROME_TITLE_HEIGHT},
-                     canvas_rgba(255, 255, 255, 36));
-    if (font != NULL && title != NULL) {
-        title_text(frame, font, title);
-    }
-    buttons(frame);
-    rim(frame);
-    canvas_round_corners(frame, radius);
-}
-
-#define CLOSE_BUTTON_X 14 /* the first of the three buttons chrome_frame draws */
-#define BUTTON_SIDE 12
 
 bool chrome_on_close(int32_t x, int32_t y) {
-    return x >= CLOSE_BUTTON_X && x < CLOSE_BUTTON_X + BUTTON_SIDE && y >= CHROME_TITLE_HEIGHT / 2 - BUTTON_SIDE / 2 &&
-           y < CHROME_TITLE_HEIGHT / 2 + BUTTON_SIDE / 2;
+    int32_t top = (CHROME_TITLE_HEIGHT - CLOSE_SIDE) / 2;
+    return x >= CLOSE_X && x < CLOSE_X + CLOSE_SIDE && y >= top && y < top + CLOSE_SIDE;
+}
+
+/* BeOS's close box: a small square, lit from above. */
+static void close_box(struct canvas *c) {
+    int32_t top = (CHROME_TITLE_HEIGHT - CLOSE_SIDE) / 2;
+    canvas_round_rect(c, (struct canvas_rect){CLOSE_X, top, CLOSE_SIDE, CLOSE_SIDE}, 3, 0xff98a2adu);
+    canvas_round_rect(c, (struct canvas_rect){CLOSE_X + 1, top + 1, CLOSE_SIDE - 2, CLOSE_SIDE - 2}, 2, 0xfff4f6f8u);
+    canvas_round_rect(c, (struct canvas_rect){CLOSE_X + 1, top + CLOSE_SIDE / 2, CLOSE_SIDE - 2, CLOSE_SIDE / 2 - 1},
+                      2, 0xffdde2e7u);
+}
+
+/* What the tab holds: the close box, the icon, the title (cut to the tab). */
+static void tab_contents(struct canvas *c, const struct canvas_tab *t, enum icon icon,
+                         const struct canvas_font *font, const char *title) {
+    struct canvas clipped = *c;
+    close_box(c);
+    icon_draw(c, icon, ICON_X, (CHROME_TITLE_HEIGHT - ICON_SIDE) / 2, ICON_SIDE);
+    clipped.width = t->width < c->width ? t->width : c->width; /* a long title stops at the tab's end */
+    if (font != NULL && title != NULL) {
+        canvas_text(&clipped, font, TITLE_X, CHROME_TITLE_HEIGHT / 2 + 6, TITLE_PX, title, INK);
+    }
+}
+
+/* The light on the tab's top edge. Its frosting, and the body's, is the
+ * scene's veil over the glass: one surface, as in the concept, the same under
+ * the server's windows and programs'. */
+static void tab_glass(struct canvas *c, const struct canvas_tab *t) {
+    canvas_fill_over(c, (struct canvas_rect){0, 0, t->width + t->flare, 1}, canvas_rgba(255, 255, 255, 220));
+}
+
+/* A hairline round the body's sides and foot, so light glass reads against light glass. */
+static void body_edge(struct canvas *c, int32_t top) {
+    const canvas_color edge = canvas_rgba(120, 135, 150, 70);
+    canvas_fill_over(c, (struct canvas_rect){0, 0, 1, c->height}, edge); /* the tab's left side too */
+    canvas_fill_over(c, (struct canvas_rect){c->width - 1, top, 1, c->height - top}, edge);
+    canvas_fill_over(c, (struct canvas_rect){0, c->height - 1, c->width, 1}, edge);
+}
+
+static void draw(struct canvas *c, const struct canvas_tab *t, int32_t radius, enum icon icon,
+                 const struct canvas_font *font, const char *title) {
+    canvas_fill(c, (struct canvas_rect){0, 0, c->width, c->height}, 0);
+    tab_glass(c, t);
+    body_edge(c, t->height);
+    tab_contents(c, t, icon, font, title);
+    canvas_tab_shape(c, t, radius);
+}
+
+void chrome_dress(struct scene *s, uint32_t id, enum icon icon, const struct canvas_font *font, const char *title) {
+    struct canvas *surface = scene_surface(s, id);
+    struct canvas_tab t;
+    if (surface == NULL) {
+        return;
+    }
+    t = chrome_tab(font, title, surface->width);
+    draw(surface, &t, s->radius, icon, font, title);
+    scene_set_tab(s, id, t);
+    scene_window_changed(s, id, (struct canvas_rect){0, 0, surface->width, surface->height});
 }
 
 void chrome_refresh(struct scene *s, uint32_t id, const struct canvas_font *font, const char *title) {
     struct canvas *frame = scene_frame(s, id);
-    if (frame != NULL) {
-        chrome_frame(frame, s->radius, font, title);
-        scene_window_changed(s, id, (struct canvas_rect){0, 0, frame->width, CHROME_TITLE_HEIGHT});
+    struct canvas_tab t;
+    if (frame == NULL) {
+        return;
     }
+    t = chrome_tab(font, title, frame->width);
+    draw(frame, &t, s->radius, ICON_APP, font, title);
+    scene_set_tab(s, id, t);
+    scene_window_changed(s, id, (struct canvas_rect){0, 0, frame->width, frame->height});
 }

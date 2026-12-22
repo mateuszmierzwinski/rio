@@ -19,6 +19,7 @@
 #include "client_areas.h"
 #include "clients.h"
 #include "demo.h"
+#include "sysmeter.h"
 #include "input.h"
 #include "wm.h"
 #include "desktop.h"
@@ -45,6 +46,8 @@ static struct {
     struct scene scene;
     struct demo demo;
     struct panel_state panel_state;
+    struct sysmeter meters;
+    double sampled_at;
     struct stats stats;
     struct canvas_font font;
     uint8_t *font_bytes; /* the font's file, kept: the font reads it as it draws */
@@ -58,7 +61,7 @@ static struct {
     bool has_wayland;
 } d;
 
-#define DEFAULT_FONT "/usr/share/fonts/go/Go-Medium.ttf"
+#define DEFAULT_FONT "/usr/share/fonts/inter/Inter-Medium.ttf"
 #define DEFAULT_KEYMAP "/usr/share/rio/xkb/us.xkb"
 #define FONT_BYTES_MAX (4u << 20)
 
@@ -91,9 +94,8 @@ static void update_panel(void);
 /* ── input: the pointer and keys from the ring ─────────────────────────────── */
 
 static uint32_t panel_button(void *ctx, int32_t x, int32_t y) {
-    int32_t i = desktop_panel_button_at(d.scene.panel_at, &d.panel_state, x, y);
     (void)ctx;
-    return i >= 0 && (uint32_t)i < DEMO_WINDOWS ? d.demo.id[i] : 0u;
+    return desktop_panel_window_at(d.scene.panel_at, &d.panel_state, x, y);
 }
 
 /* A press on a program window's close button is the program's (it decides
@@ -251,13 +253,33 @@ static bool make_screen_canvas(struct canvas *c, int32_t w, int32_t h) {
     return c->px != NULL;
 }
 
-/* The panel redrawn: the clock's time now, the windows' buttons. */
+/* The taskbar: the demo's windows, programs', Wayland clients', the topmost lit. */
+static void tasks_now(void) {
+    uint32_t top = d.scene.windows != 0 ? d.scene.window[d.scene.order[d.scene.windows - 1u]].id : 0u;
+    d.panel_state.tasks = 0, d.panel_state.active = PANEL_TASKS_MAX;
+    demo_tasks(&d.demo, &d.scene, &d.panel_state);
+    clients_tasks(&d.clients, &d.panel_state, top);
+    if (d.has_wayland) {
+        wls_tasks(&d.wayland, &d.panel_state, top);
+    }
+}
+
+/* The date as the panel writes it: "Thu Dec 17, 2026". */
+static void date_of(const struct tm *tm, char *out, size_t room) {
+    char day[8], month[8];
+    strftime(day, sizeof day, "%a", tm);
+    strftime(month, sizeof month, "%b", tm);
+    snprintf(out, room, "%s %s %d, %d", day, month, tm->tm_mday, tm->tm_year + 1900);
+}
+
+/* The panel redrawn: the time and date now, the meters, the taskbar. */
 static void update_panel(void) {
     time_t t = time(NULL);
     struct tm tm;
     localtime_r(&t, &tm);
     d.panel_state.hour = tm.tm_hour, d.panel_state.minute = tm.tm_min;
-    demo_panel_state(&d.demo, &d.scene, &d.panel_state);
+    date_of(&tm, d.panel_state.date, sizeof d.panel_state.date);
+    tasks_now();
     desktop_panel(&d.panel, &d.blurred, d.scene.panel_at, &d.panel_state);
     scene_damage_from(&d.scene, d.scene.panel_at, (int32_t)SCENE_WINDOWS_MAX); /* above every window */
 }
@@ -276,9 +298,11 @@ static int bring_up_desktop(const struct options *o) {
     }
     scene_init(&d.scene, d.back, &d.wallpaper);
     d.scene.clock = now;
+    d.scene.veil = DESKTOP_WINDOW_VEIL;
     d.scene.panel_at = desktop_panel_at(w, h);
     if (load_font(o->font)) {
         d.panel_state.font = &d.font;
+        desktop_icons(&d.wallpaper, &d.font);
     } else {
         fprintf(stderr, "displayd: no font at %s: no text\n", o->font);
     }
@@ -287,6 +311,8 @@ static int bring_up_desktop(const struct options *o) {
         return -1;
     }
     d.scene.panel = &d.panel;
+    sysmeter_init(&d.meters, &d.panel_state);
+    sysmeter_sample(&d.meters, &d.panel_state, now());
     update_panel();
     return 0;
 }
@@ -323,7 +349,12 @@ static void take_what_came(double t, int minute) {
     if (d.has_wayland) {
         wls_poll(&d.wayland);
     }
-    if (demo_step(&d.demo, &d.scene, t, !d.has_input) || minute != d.panel_state.minute) {
+    bool changed = demo_step(&d.demo, &d.scene, t, !d.has_input) || minute != d.panel_state.minute;
+    if (t - d.sampled_at >= 1.0) {
+        sysmeter_sample(&d.meters, &d.panel_state, t);
+        d.sampled_at = t, changed = true; /* the meters moved */
+    }
+    if (changed) {
         update_panel();
     }
 }

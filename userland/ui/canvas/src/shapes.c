@@ -78,6 +78,119 @@ void canvas_round_rect(struct canvas *c, struct canvas_rect r, int32_t radius, c
     }
 }
 
+/* Which side of the edge (ax, ay) -> (bx, by) the point is on, scaled. */
+static float side(float ax, float ay, float bx, float by, float px, float py) {
+    return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+}
+
+/* How many of the pixel's 16 samples lie inside the triangle. */
+static uint32_t triangle_samples(const float t[6], int32_t x, int32_t y, float wind) {
+    uint32_t n = 0;
+    for (int32_t i = 0; i < 16; i++) {
+        float px = (float)x + 0.125f + 0.25f * (float)(i % 4), py = (float)y + 0.125f + 0.25f * (float)(i / 4);
+        bool in = wind * side(t[0], t[1], t[2], t[3], px, py) >= 0.0f &&
+                  wind * side(t[2], t[3], t[4], t[5], px, py) >= 0.0f &&
+                  wind * side(t[4], t[5], t[0], t[1], px, py) >= 0.0f;
+        n += in ? 1u : 0u;
+    }
+    return n;
+}
+
+static int32_t floor_of(float a, float b, float c) {
+    return (int32_t)floorf(fminf(a, fminf(b, c)));
+}
+
+static int32_t ceil_of(float a, float b, float c) {
+    return (int32_t)ceilf(fmaxf(a, fmaxf(b, c)));
+}
+
+void canvas_triangle(struct canvas *c, const float t[6], canvas_color color) {
+    float wind = side(t[0], t[1], t[2], t[3], t[4], t[5]) < 0.0f ? -1.0f : 1.0f;
+    int32_t x0 = floor_of(t[0], t[2], t[4]), y0 = floor_of(t[1], t[3], t[5]);
+    struct canvas_rect box = canvas_clip(c, (struct canvas_rect){x0, y0, ceil_of(t[0], t[2], t[4]) - x0,
+                                                                ceil_of(t[1], t[3], t[5]) - y0});
+    for (int32_t y = box.y; y < box.y + box.h; y++) {
+        uint32_t *row = c->px + (int64_t)y * c->stride;
+        for (int32_t x = box.x; x < box.x + box.w; x++) {
+            uint32_t n = triangle_samples(t, x, y, wind);
+            if (n != 0) {
+                row[x] = canvas_over(n == 16u ? color : covered(color, n * 255u / 16u), row[x]);
+            }
+        }
+    }
+}
+
+/* The corner's radius, cut to what the tab can hold. */
+static float corner_of_tab(const struct canvas_tab *t) {
+    float r = (float)(t->corner < 0 ? 0 : t->corner);
+    r = r > (float)t->width ? (float)t->width : r;
+    return r > (float)t->height ? (float)t->height : r;
+}
+
+float canvas_tab_edge(const struct canvas_tab *t, float y) {
+    float r = corner_of_tab(t), u, dy;
+    if (y < r) { /* the corner's arc, centred at (width - r, r) */
+        dy = r - (y < 0.0f ? 0.0f : y);
+        return (float)t->width - r + sqrtf(fmaxf(r * r - dy * dy, 0.0f));
+    }
+    u = (float)t->height > r ? (y - r) / ((float)t->height - r) : 1.0f;
+    u = u > 1.0f ? 1.0f : u;
+    return (float)t->width + (float)t->flare * u * u * (3.0f - 2.0f * u); /* smoothstep: level at both ends */
+}
+
+bool canvas_tab_contains(const struct canvas_tab *t, int32_t width, int32_t height, int32_t x, int32_t y) {
+    if (x < 0 || y < 0 || x >= width || y >= height) {
+        return false;
+    }
+    return y >= t->height || (float)x + 0.5f < canvas_tab_edge(t, (float)y + 0.5f);
+}
+
+#define SUBROWS 4
+
+/* Row y of the tab: each pixel kept in the share of it left of the edge,
+ * averaged over SUBROWS heights within the row. */
+static void cut_tab_row(struct canvas *c, const struct canvas_tab *t, int32_t y) {
+    uint32_t *row = c->px + (int64_t)y * c->stride;
+    float edge[SUBROWS], least = 1e9f;
+    for (int32_t k = 0; k < SUBROWS; k++) {
+        edge[k] = canvas_tab_edge(t, (float)y + ((float)k + 0.5f) / (float)SUBROWS);
+        least = fminf(least, edge[k]);
+    }
+    for (int32_t x = least < 0.0f ? 0 : (int32_t)least; x < c->width; x++) {
+        float share = 0.0f;
+        for (int32_t k = 0; k < SUBROWS; k++) {
+            share += fminf(fmaxf(edge[k] - (float)x, 0.0f), 1.0f);
+        }
+        row[x] = covered(row[x], (uint32_t)(share / (float)SUBROWS * 255.0f + 0.5f));
+    }
+}
+
+/* One corner arc, centred at (cx, cy), cutting the square [x0, x0 + r) x
+ * [y0, y0 + r): what lies outside the arc there is cleared in proportion. */
+static void cut_corner(struct canvas *c, int32_t x0, int32_t y0, int32_t r, float cx, float cy) {
+    struct canvas_rect sq = canvas_clip(c, (struct canvas_rect){x0, y0, r, r});
+    for (int32_t y = sq.y; y < sq.y + sq.h; y++) {
+        uint32_t *row = c->px + (int64_t)y * c->stride;
+        for (int32_t x = sq.x; x < sq.x + sq.w; x++) {
+            row[x] = covered(row[x], corner_cover(x, y, cx, cy, (float)r));
+        }
+    }
+}
+
+void canvas_tab_shape(struct canvas *c, const struct canvas_tab *t, int32_t radius) {
+    int32_t r = radius < 0 ? 0 : radius;
+    r = r > t->width / 2 ? t->width / 2 : r;
+    for (int32_t y = 0; y < t->height && y < c->height; y++) {
+        cut_tab_row(c, t, y);
+    }
+    cut_corner(c, 0, 0, r, (float)r, (float)r); /* the tab's top left */
+    cut_corner(c, c->width - radius, t->height, radius, (float)(c->width - radius),
+               (float)(t->height + radius));    /* the body's top right */
+    cut_corner(c, 0, c->height - radius, radius, (float)radius, (float)(c->height - radius));
+    cut_corner(c, c->width - radius, c->height - radius, radius, (float)(c->width - radius),
+               (float)(c->height - radius));
+}
+
 #define SHADOW_SHRINK 4
 
 /* The shadow's shape blurred, at 1/SHADOW_SHRINK of its size, in `small`. */
@@ -92,6 +205,44 @@ static int small_shadow(struct canvas *small, struct canvas_rect r, int32_t radi
     canvas_round_rect(small, (struct canvas_rect){pad, pad, (r.w + q - 1) / q, (r.h + q - 1) / q}, radius / q, color);
     blur = (blur / 2 + q / 2) / q; /* the full-size box radius (blur / 2), at the small size */
     return canvas_blur(small, (struct canvas_rect){0, 0, small->width, small->height}, blur < 1 ? 1 : blur, 3);
+}
+
+/* The window's shape at 1/SHADOW_SHRINK, in `color`, blurred, into `small`
+ * (made here, its pad round it). */
+static int small_tab_shadow(struct canvas *small, int32_t w, int32_t h, const struct canvas_tab *t, int32_t radius,
+                            int32_t blur, canvas_color color) {
+    int32_t pad = blur / SHADOW_SHRINK + 1, q = SHADOW_SHRINK;
+    struct canvas_tab st = {t->width / q, t->height / q, t->flare / q, t->corner / q};
+    struct canvas shape;
+    small->width = (w + q - 1) / q + 2 * pad, small->height = (h + q - 1) / q + 2 * pad;
+    small->stride = small->width;
+    small->px = calloc((size_t)small->width * (size_t)small->height, sizeof *small->px);
+    if (small->px == NULL) {
+        return -1;
+    }
+    shape = (struct canvas){small->px + pad * small->stride + pad, (w + q - 1) / q, (h + q - 1) / q, small->stride};
+    canvas_fill(&shape, (struct canvas_rect){0, 0, shape.width, shape.height}, color);
+    canvas_tab_shape(&shape, &st, radius / q);
+    blur = (blur / 2 + q / 2) / q;
+    return canvas_blur(small, (struct canvas_rect){0, 0, small->width, small->height}, blur < 1 ? 1 : blur, 3);
+}
+
+int canvas_tab_shadow(struct canvas *c, int32_t x, int32_t y, int32_t w, int32_t h, const struct canvas_tab *t,
+                      int32_t radius, int32_t blur, canvas_color color) {
+    struct canvas small = {0};
+    int32_t pad = blur / SHADOW_SHRINK + 1;
+    int rc;
+    if (w <= 0 || h <= 0 || w > (1 << 14) || h > (1 << 14)) {
+        return w <= 0 || h <= 0 ? 0 : -1;
+    }
+    rc = small_tab_shadow(&small, w, h, t, radius, blur < 0 ? 0 : blur, color);
+    if (small.px != NULL) {
+        canvas_scale_over(c, (struct canvas_rect){x - pad * SHADOW_SHRINK, y - pad * SHADOW_SHRINK,
+                                                  small.width * SHADOW_SHRINK, small.height * SHADOW_SHRINK},
+                          &small, (struct canvas_rect){0, 0, small.width, small.height});
+    }
+    free(small.px);
+    return rc;
 }
 
 int canvas_shadow(struct canvas *c, struct canvas_rect r, int32_t radius, int32_t blur, canvas_color color) {

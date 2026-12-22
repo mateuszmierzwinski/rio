@@ -32,6 +32,46 @@ void canvas_frost(struct canvas *c, struct canvas_rect r, uint8_t whiten, uint8_
  * quarter of the size and scaled up (the lens's trick). 0, or -1 without memory. */
 int canvas_shadow(struct canvas *c, struct canvas_rect r, int32_t radius, int32_t blur, canvas_color color);
 
+/* A filled triangle over the canvas, its edges anti-aliased by 4 x 4 samples
+ * a pixel. The corners may come in either winding. */
+void canvas_triangle(struct canvas *c, const float xy[6], canvas_color color);
+
+/* ── a BeOS window's shape: a tab above a body ───────────────────────────────
+ * The tab holds the title at the window's top left; its right edge flares out
+ * in an S down to the body's top, as a folder's tab does. Everything right of
+ * that edge in the tab's rows is not the window: clear, and not the window's
+ * to click. */
+struct canvas_tab {
+    int32_t width;  /* the tab at its top */
+    int32_t height; /* the tab's rows; the body starts below */
+    int32_t flare;  /* how much wider the tab is where it meets the body */
+    int32_t corner; /* the radius of its top-right corner, which runs into the flare */
+};
+
+/* Where the tab's right edge is at height y (0 at the top), in pixels from
+ * the window's left: one curve, the top-right corner's arc (which reaches
+ * `width` at y = corner) running on into an S that leaves `width` level and
+ * meets the body level at `width + flare`. */
+float canvas_tab_edge(const struct canvas_tab *t, float y);
+
+/* Whether pixel (x, y) of a window `width` x `height` is the window's: in the
+ * body, or in the tab left of its edge (at the pixel's centre). The tab's top
+ * left and the body's corners are not cut here: a click a pixel off a rounded
+ * corner still lands. */
+bool canvas_tab_contains(const struct canvas_tab *t, int32_t width, int32_t height, int32_t x, int32_t y);
+
+/* c (the window's size) cut to its shape: the tab's rows cleared right of the
+ * edge, anti-aliased by four sub-rows a row (so the edge's nearly level
+ * stretches do not step); the tab's top left and the body's other three
+ * corners rounded by `radius`; the body's top left meets the tab and stays
+ * square. */
+void canvas_tab_shape(struct canvas *c, const struct canvas_tab *t, int32_t radius);
+
+/* The soft shadow of a tabbed window of size w x h placed at (x, y): as
+ * canvas_shadow, but of the window's shape, so nothing darkens beside the tab. */
+int canvas_tab_shadow(struct canvas *c, int32_t x, int32_t y, int32_t w, int32_t h, const struct canvas_tab *t,
+                      int32_t radius, int32_t blur, canvas_color color);
+
 /* ── the lens glass ───────────────────────────────────────────────────────── */
 
 struct canvas_glass {

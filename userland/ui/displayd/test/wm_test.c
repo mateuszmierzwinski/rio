@@ -78,11 +78,28 @@ static void test_the_pointer_stays_on_the_screen(void) {
     CHECK(w.x == 0 && w.y == H - 1);
 }
 
+/* With a tab, the space right of it above the body is not the window's: a
+ * press there reaches the window below, and a press on the tab drags. */
+static void test_a_tab_lets_clicks_through_beside_it(void) {
+    uint32_t a, b;
+    struct wm w = fresh(&a, &b); /* b (100, 80) over a (50, 50) */
+    scene_set_tab(&s, b, (struct canvas_tab){.width = 40, .height = CHROME_TITLE_HEIGHT, .flare = 10});
+    CHECK(wm_window_at(&s, 105, 95) == b);         /* on b's tab */
+    CHECK(wm_window_at(&s, 165, 95) == a);         /* right of it: a, which is below */
+    CHECK(wm_window_at(&s, 165, 80 + CHROME_TITLE_HEIGHT + 5) == b); /* b's body */
+    wm_pointer(&w, &s, 105, 95, 1);
+    CHECK(top() == b && w.dragging == b);          /* a press on the tab drags */
+    wm_pointer(&w, &s, 105, 95, 0);
+    wm_pointer(&w, &s, 165, 95, 1);                /* beside the tab, in a's body */
+    CHECK(top() == a && w.focus == a && w.dragging == 0);
+}
+
 int main(void) {
     RUN(test_the_window_under_the_pointer);
     RUN(test_a_click_raises_and_focuses);
     RUN(test_a_title_bar_drags);
     RUN(test_a_panel_button_raises_its_window);
     RUN(test_the_pointer_stays_on_the_screen);
+    RUN(test_a_tab_lets_clicks_through_beside_it);
     return check_failures != 0;
 }

@@ -5,14 +5,10 @@
 
 #define LEFT 1u
 
-static bool inside(struct canvas_rect r, int32_t x, int32_t y) {
-    return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
-}
-
 uint32_t wm_window_at(const struct scene *s, int32_t x, int32_t y) {
     for (uint32_t i = s->windows; i-- > 0;) {
         const struct window *w = &s->window[s->order[i]];
-        if (inside(w->at, x, y)) {
+        if (scene_window_contains(w, x, y)) {
             return w->id;
         }
     }
@@ -43,7 +39,7 @@ static void press(struct wm *w, struct scene *s) {
     }
     scene_raise(s, id);
     w->focus = id;
-    if (w->y - win->at.y < CHROME_TITLE_HEIGHT && inside(win->at, w->x, w->y)) {
+    if (w->y - win->at.y < CHROME_TITLE_HEIGHT && scene_window_contains(win, w->x, w->y)) {
         w->dragging = id, w->grab_x = w->x - win->at.x, w->grab_y = w->y - win->at.y;
     }
 }

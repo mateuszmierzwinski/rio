@@ -18,8 +18,10 @@ cc_library(
         "src/clients.c",
         "src/demo.c",
         "src/desktop.c",
+        "src/icons.c",
         "src/rects.c",
         "src/scene.c",
+        "src/sysmeter.c",
         "src/wm.c",
     ],
     hdrs = [
@@ -27,11 +29,14 @@ cc_library(
         "src/clients.h",
         "src/demo.h",
         "src/desktop.h",
+        "src/icons.h",
         "src/rects.h",
         "src/scene.h",
+        "src/sysmeter.h",
         "src/wm.h",
     ],
     copts = _COPTS,
+    linkopts = ["-lm"],
     strip_include_prefix = "src",
     deps = [
         "//userland/ui/canvas",
@@ -135,4 +140,6 @@ cc_library(
     "scene_test",
     "clients_test",
     "wm_test",
+    "sysmeter_test",
+    "desktop_test",
 ]]

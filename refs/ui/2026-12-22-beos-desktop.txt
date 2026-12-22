@@ -1,0 +1,29 @@
+The desktop rebuilt to concept/desktop_concept_art.jpeg (plan E4.3, reopened 2026-12-22 on Matt's word:
+the first build was a macOS clone and cannot be used).
+
+What changed:
+- Windows: BeOS tabs (close box at the left, the program's icon, the title), the tab's edge one curve
+  from its rounded top-right corner into an S-flare down to the body; tab and body one light frosted
+  surface (the scene's veil over the glass, the same under programs' windows); the shadow of the
+  window's shape; clicks right of a tab fall through to the window below (wm_test).
+- The panel: on the right, BeOS's Deskbar in spirit: the time and date, wired network and sound,
+  meters read from /proc (CPU, RAM, Net, Temp), a Menu button, and a taskbar listing displayd's
+  windows, programs' (window protocol) and Wayland clients', the topmost lit.
+- The desktop: ROOT, BOOT, Disks, Home and Trash down the left; a frosty wallpaper.
+- Icons drawn from shapes (icons.c); Inter 4.1 (SIL OFL 1.1) for text (third_party/fonts/inter).
+- Demo windows as in the concept: Files, Media (a moving waveform), Terminal, Preferences.
+
+Seen on the board (kernel s25r, 1280x720, through vncd):
+  refs/ui/2026-12-22-beos-desktop-board-720p.png: displayd's four windows, uidemo's window (a
+  separate program) light-bodied and in the taskbar.
+Rendered on the workstation from the same scene code at 1920x1080:
+  refs/ui/2026-12-22-beos-desktop-render-1080p.png.
+Go gate with displayd running and after: 39/39 (gates 155, 156).
+
+Not at 1080p on the board: switching /boot/cmdline.txt to minikern.hdmi=1920x1080 failed the reboot
+gate twice (24 and 11 failures, ssh timeouts). Measured: with 1080p scanout running, ping to the board
+lost 20-43% with 1-6 s round trips; with the display frozen (echo unplug > /proc/display) 0% loss at
+~5 ms; back up, the loss returned. That is E2.11's known effect of 1080p HDMI on the Wi-Fi bridge,
+for which Matt decided on 2026-12-20 to keep the board at 720p until he tests 1080p at home. The
+cmdline was restored (reboot gate 154: 39/39, ping 0% at ~4 ms). The desktop lays itself out for
+either size.

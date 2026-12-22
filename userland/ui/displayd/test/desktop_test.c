@@ -1,0 +1,96 @@
+/* The desktop (desktop.h, icons.h): the panel's place and rows, the icons. */
+#include "desktop.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "check.h"
+#include "icons.h"
+
+static void test_the_panel_stands_on_the_right(void) {
+    struct canvas_rect big = desktop_panel_at(1920, 1080), small = desktop_panel_at(1280, 720);
+    CHECK(big.w == 300 && big.x + big.w == 1920 - 24 && big.y == 24 && big.h == 1080 - 48);
+    CHECK(small.w == 230 && small.x + small.w < 1280 && small.h > 600);
+}
+
+static void test_a_row_names_its_window(void) {
+    struct panel_state st;
+    struct canvas_rect at = desktop_panel_at(1920, 1080);
+    memset(&st, 0, sizeof st);
+    st.tasks = 2;
+    st.task[0] = (struct panel_task){.window = 7, .icon = ICON_MEDIA, .name = "Media"};
+    st.task[1] = (struct panel_task){.window = 9, .icon = ICON_TERMINAL, .name = "Terminal"};
+    CHECK(desktop_panel_window_at(at, &st, at.x + 50, at.y + 340) == 7);
+    CHECK(desktop_panel_window_at(at, &st, at.x + 50, at.y + 400) == 9);
+    CHECK(desktop_panel_window_at(at, &st, at.x + 50, at.y + 460) == 0); /* below the last row */
+    CHECK(desktop_panel_window_at(at, &st, at.x + 50, at.y + 100) == 0); /* the clock */
+    CHECK(desktop_panel_window_at(at, &st, at.x - 5, at.y + 340) == 0);  /* off the panel */
+}
+
+static uint32_t px[64 * 64];
+
+/* Every icon draws inside its square and nowhere else; none draws nothing. */
+static void test_icons_stay_in_their_square(void) {
+    struct canvas c = {px, 64, 64, 64};
+    for (int i = ICON_FOLDER; i < ICON_COUNT; i++) {
+        uint32_t inside = 0, outside = 0;
+        memset(px, 0, sizeof px);
+        icon_draw(&c, (enum icon)i, 16, 16, 32);
+        for (int32_t y = 0; y < 64; y++) {
+            for (int32_t x = 0; x < 64; x++) {
+                bool in = x >= 15 && x < 49 && y >= 15 && y < 49; /* a pixel of anti-aliasing allowed */
+                inside += in && px[y * 64 + x] != 0 ? 1u : 0u;
+                outside += !in && px[y * 64 + x] != 0 ? 1u : 0u;
+            }
+        }
+        CHECK(inside > 100u && outside == 0u);
+    }
+    memset(px, 0, sizeof px);
+    icon_draw(&c, ICON_NONE, 0, 0, 64);
+    icon_draw(&c, ICON_COUNT, 0, 0, 64);
+    icon_draw(&c, ICON_FOLDER, 0, 0, 0);
+    CHECK(px[32 * 64 + 32] == 0);
+}
+
+/* The panel drawn without a font: the active row is lighter than the others. */
+static void test_the_panel_draws(void) {
+    struct canvas_rect at = desktop_panel_at(1920, 1080);
+    struct canvas blurred = {calloc(1920u * 1080u, 4), 1920, 1080, 1920};
+    struct canvas panel = {calloc((size_t)at.w * (size_t)at.h, 4), at.w, at.h, at.w};
+    struct panel_state st;
+    memset(&st, 0, sizeof st);
+    for (int i = 0; i < 1920 * 1080; i++) {
+        blurred.px[i] = 0xff8090a0u;
+    }
+    st.tasks = 2, st.active = 1;
+    st.task[0] = (struct panel_task){.window = 1, .icon = ICON_NONE, .name = "a"};
+    st.task[1] = (struct panel_task){.window = 2, .icon = ICON_NONE, .name = "b"};
+    desktop_panel(&panel, &blurred, at, &st);
+    CHECK((panel.px[0] >> 24) == 0 && (panel.px[at.h / 2 * at.w + at.w / 2] >> 24) == 0xffu); /* rounded corner */
+    CHECK((panel.px[(330 + 56 + 20) * at.w + 150] & 0xffu) > (panel.px[(330 + 20) * at.w + 150] & 0xffu));
+    free(blurred.px), free(panel.px);
+}
+
+static void test_tasks_are_added_and_the_top_one_lit(void) {
+    struct panel_state st;
+    memset(&st, 0, sizeof st);
+    st.active = PANEL_TASKS_MAX;
+    panel_add_task(&st, 3, ICON_APP, "a", NULL, PANEL_MARK_DOT, 5);
+    panel_add_task(&st, 5, ICON_APP, "b", "note", PANEL_MARK_NONE, 5);
+    CHECK(st.tasks == 2 && st.active == 1 && st.task[1].window == 5 && st.task[1].note != NULL);
+    for (int i = 0; i < 20; i++) {
+        panel_add_task(&st, 100u + (uint32_t)i, ICON_APP, "x", NULL, 0, 0);
+    }
+    CHECK(st.tasks == PANEL_TASKS_MAX && st.active == 1); /* full: no more, the lit one kept */
+    panel_add_task(&st, 0, ICON_APP, "none", NULL, 0, 0);
+    CHECK(st.tasks == PANEL_TASKS_MAX);
+}
+
+int main(void) {
+    RUN(test_the_panel_stands_on_the_right);
+    RUN(test_a_row_names_its_window);
+    RUN(test_icons_stay_in_their_square);
+    RUN(test_the_panel_draws);
+    RUN(test_tasks_are_added_and_the_top_one_lit);
+    return check_failures != 0;
+}

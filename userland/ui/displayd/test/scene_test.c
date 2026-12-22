@@ -177,6 +177,25 @@ static void test_a_hidden_window(void) {
     CHECK(canvas_get(&back, 170, 120) == 0xff00ff00u && canvas_get(&back, 70, 70) == PAPER);
 }
 
+/* A tabbed window: the veil lightens its glass, the tab's shape is cut out of
+ * it (the wallpaper shows right of the tab), and its shadow follows the tab. */
+static void test_a_tabbed_window_is_veiled_and_shaped(void) {
+    uint32_t id, clear;
+    fresh();
+    clear = scene_open(&s, (struct canvas_rect){40, 40, 200, 120}); /* a surface left clear: glass alone */
+    compose();
+    uint32_t plain = canvas_get(&back, 140, 120);
+    s.veil = 0xb9b9b9b9u;
+    scene_set_tab(&s, clear, (struct canvas_tab){.width = 60, .height = 24, .flare = 10, .corner = 6});
+    compose();
+    CHECK((canvas_get(&back, 140, 120) & 0xffu) > (plain & 0xffu) + 40u); /* the body: veiled, lighter */
+    CHECK((canvas_get(&back, 70, 50) & 0xffu) > (plain & 0xffu) + 40u);   /* the tab: the same */
+    CHECK(canvas_get(&back, 200, 45) == PAPER);                            /* right of the tab: the wallpaper */
+    id = opaque((struct canvas_rect){10, 170, 20, 20}, 0xff00ff00u);       /* the scene still works around it */
+    compose();
+    CHECK(canvas_get(&back, 20, 180) == 0xff00ff00u && id != 0);
+}
+
 int main(void) {
     RUN(test_the_wallpaper_alone);
     RUN(test_a_window_with_its_shadow);
@@ -188,5 +207,6 @@ int main(void) {
     RUN(test_a_change_inside_a_window);
     RUN(test_glass_follows_only_what_is_below);
     RUN(test_a_hidden_window);
+    RUN(test_a_tabbed_window_is_veiled_and_shaped);
     return check_failures != 0;
 }

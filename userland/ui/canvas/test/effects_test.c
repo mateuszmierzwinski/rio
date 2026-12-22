@@ -132,6 +132,86 @@ static void test_glass_cut_and_finish(void) {
     CHECK(canvas_glass_cut((struct canvas_rect){0, 0, -1, 5}, &g).w == 0);
 }
 
+/* A window 60 x 40 with a tab 24 wide, 12 high, flaring 8 to the body. */
+static void test_tab_shape(void) {
+    const struct canvas_tab t = {.width = 24, .height = 12, .flare = 8, .corner = 4};
+    struct canvas sub = {pixels, 60, 40, W};
+    clear(0xffffffffu);
+    canvas_tab_shape(&sub, &t, 4);
+    CHECK(canvas_tab_edge(&t, 0.0f) == 20.0f && canvas_tab_edge(&t, 4.0f) == 24.0f); /* the corner's arc */
+    CHECK(canvas_tab_edge(&t, 12.0f) == 32.0f);
+    CHECK(canvas_tab_edge(&t, 8.0f) > 27.0f && canvas_tab_edge(&t, 8.0f) < 29.0f); /* halfway down the S, half out */
+    CHECK(canvas_get(&c, 10, 6) == 0xffffffffu);                    /* inside the tab */
+    CHECK(canvas_get(&c, 23, 0) == 0);                              /* past its rounded top right */
+    CHECK(canvas_get(&c, 45, 6) == 0 && canvas_get(&c, 59, 0) == 0); /* right of it: not the window */
+    CHECK(canvas_get(&c, 45, 25) == 0xffffffffu && canvas_get(&c, 2, 25) == 0xffffffffu); /* the body */
+    CHECK(canvas_get(&c, 0, 0) == 0 && canvas_get(&c, 59, 39) == 0 && canvas_get(&c, 0, 39) == 0); /* corners */
+    CHECK(canvas_get(&c, 59, 12) == 0);            /* the body's top right is rounded */
+    CHECK(canvas_get(&c, 0, 12) == 0xffffffffu);   /* its top left meets the tab: square */
+    CHECK(canvas_get(&c, 60, 20) == 0xffffffffu);  /* outside the canvas it was given */
+    uint32_t a = canvas_get(&c, 28, 8) >> 24;      /* on the edge: in part */
+    CHECK(a > 0 && a < 255);
+}
+
+static void test_tab_contains_agrees_with_the_shape(void) {
+    const struct canvas_tab t = {.width = 24, .height = 12, .flare = 8, .corner = 5};
+    struct canvas sub = {pixels, 60, 40, W};
+    int disagree = 0;
+    clear(0xffffffffu);
+    canvas_tab_shape(&sub, &t, 0);
+    for (int32_t y = 0; y < 40; y++) {
+        for (int32_t x = 0; x < 60; x++) {
+            bool kept = (canvas_get(&c, x, y) >> 24) >= 128u;
+            disagree += kept != canvas_tab_contains(&t, 60, 40, x, y) ? 1 : 0;
+        }
+    }
+    CHECK(disagree == 0);
+    CHECK(!canvas_tab_contains(&t, 60, 40, -1, 30) && !canvas_tab_contains(&t, 60, 40, 60, 30) &&
+          !canvas_tab_contains(&t, 60, 40, 10, 40));
+    const struct canvas_tab none = {.width = 60, .height = 0, .flare = 0}; /* no tab: the whole rectangle */
+    CHECK(canvas_tab_contains(&none, 60, 40, 59, 0) && canvas_tab_edge(&none, 5.0f) == 60.0f);
+}
+
+/* The edge is one curve: no step where the corner's arc hands over to the S,
+ * and it never turns back on itself (the spike a first version had). */
+static void test_tab_edge_is_smooth(void) {
+    const struct canvas_tab t = {.width = 120, .height = 36, .flare = 18, .corner = 10};
+    float last = canvas_tab_edge(&t, 0.0f);
+    int backwards = 0, jumps = 0;
+    for (int i = 1; i <= 3600; i++) {
+        float e = canvas_tab_edge(&t, (float)i * 0.01f);
+        backwards += e < last - 1e-4f ? 1 : 0;
+        jumps += e - last > 0.5f ? 1 : 0;
+        last = e;
+    }
+    CHECK(backwards == 0 && jumps == 0 && last == 138.0f);
+}
+
+/* A tab's shadow lies under the window's shape: right of the tab, above the
+ * body, it is no darker than the open wallpaper the same distance away. */
+static void test_tab_shadow_follows_the_shape(void) {
+    const struct canvas_tab t = {.width = 16, .height = 12, .flare = 4, .corner = 3};
+    clear(0);
+    CHECK(canvas_tab_shadow(&c, 0, 0, 60, 40, &t, 4, 8, 0xff000000u) == 0);
+    CHECK((canvas_get(&c, 30, 20) >> 24) > (canvas_get(&c, 45, 2) >> 24));      /* under the body vs beside the tab */
+    CHECK((canvas_get(&c, 8, 6) >> 24) > (canvas_get(&c, 45, 2) >> 24) + 40u);  /* under the tab vs beside it */
+}
+
+static void test_triangle(void) {
+    const float cw[6] = {4.0f, 4.0f, 40.0f, 4.0f, 4.0f, 40.0f}, ccw[6] = {4.0f, 4.0f, 4.0f, 40.0f, 40.0f, 4.0f};
+    clear(0);
+    canvas_triangle(&c, cw, 0xff0000ffu);
+    CHECK(canvas_get(&c, 10, 10) == 0xff0000ffu && canvas_get(&c, 35, 35) == 0 && canvas_get(&c, 3, 3) == 0);
+    uint32_t a = canvas_get(&c, 22, 21) >> 24; /* on the long edge */
+    CHECK(a > 0 && a < 255);
+    clear(0);
+    canvas_triangle(&c, ccw, 0xff0000ffu); /* the other winding: the same triangle */
+    CHECK(canvas_get(&c, 10, 10) == 0xff0000ffu && canvas_get(&c, 35, 35) == 0);
+    const float off[6] = {-100.0f, -100.0f, 1000.0f, -100.0f, -100.0f, 1000.0f};
+    canvas_triangle(&c, off, 0xff00ff00u); /* past every edge: clipped */
+    CHECK(canvas_get(&c, 0, 0) == 0xff00ff00u && canvas_get(&c, W - 1, H - 1) == 0xff00ff00u);
+}
+
 int main(void) {
     RUN(test_round_rect_corners);
     RUN(test_blur);
@@ -141,5 +221,10 @@ int main(void) {
     RUN(test_glass_patch);
     RUN(test_round_corners);
     RUN(test_glass_cut_and_finish);
+    RUN(test_tab_shape);
+    RUN(test_triangle);
+    RUN(test_tab_edge_is_smooth);
+    RUN(test_tab_shadow_follows_the_shape);
+    RUN(test_tab_contains_agrees_with_the_shape);
     return check_failures != 0;
 }

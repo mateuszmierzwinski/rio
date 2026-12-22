@@ -31,6 +31,10 @@ struct window {
     bool external;         /* the surface is a program's memory: never freed here */
     bool hidden;           /* on a plane of its own while dragged (E4.7): not composed */
     struct canvas frame;   /* the server's decorations over the surface; px NULL: none */
+    /* Its BeOS tab (height 0: a plain rounded rectangle): the glass is cut to
+     * the tab and the body, a program's pixels show in the body only, and
+     * clicks right of the tab fall through to what is below. */
+    struct canvas_tab tab;
 };
 
 struct scene {
@@ -40,6 +44,9 @@ struct scene {
     struct canvas_rect panel_at;
     struct canvas_glass glass;
     int32_t radius;              /* windows' corners */
+    /* Laid over the glass of every tabbed window, so a light window is light
+     * wherever its program's pixels are clear (0: none). Premultiplied. */
+    canvas_color veil;
     struct window window[SCENE_WINDOWS_MAX];
     uint32_t order[SCENE_WINDOWS_MAX]; /* slots, bottom first */
     uint32_t windows, next_id;
@@ -81,6 +88,13 @@ void scene_hide(struct scene *s, uint32_t id, bool hidden);
 
 /* Where window `id` is on the screen: 0 and *at, or -1 for one not open. */
 int scene_place(const struct scene *s, uint32_t id, struct canvas_rect *at);
+
+/* Window `id` given a tab (height 0: none): its glass and shadow made again
+ * to that shape. Nothing for an id that is not open. */
+void scene_set_tab(struct scene *s, uint32_t id, struct canvas_tab tab);
+
+/* Whether screen (x, y) is window w's: inside its rectangle and its shape. */
+bool scene_window_contains(const struct window *w, int32_t x, int32_t y);
 
 /* A window's frame layer, or NULL when it has none. */
 struct canvas *scene_frame(struct scene *s, uint32_t id);

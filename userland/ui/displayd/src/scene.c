@@ -86,14 +86,30 @@ static void free_window(struct window *w) {
     memset(w, 0, sizeof *w);
 }
 
-/* Its shadow, made now (once per size): the window's shape, blurred, kept. */
+/* The shadow drawn into its canvas, of the window's shape: a rounded
+ * rectangle, or the tab and the body. */
+static bool draw_shadow(const struct scene *s, struct window *w) {
+    canvas_fill(&w->shadow, (struct canvas_rect){0, 0, w->shadow.width, w->shadow.height}, 0);
+    if (w->tab.height == 0) {
+        return canvas_shadow(&w->shadow, (struct canvas_rect){SHADOW_PAD, SHADOW_PAD + 6, w->at.w, w->at.h}, s->radius,
+                             SHADOW_BLUR, SHADOW_COLOR) == 0;
+    }
+    return canvas_tab_shadow(&w->shadow, SHADOW_PAD, SHADOW_PAD + 6, w->at.w, w->at.h, &w->tab, s->radius,
+                             SHADOW_BLUR, SHADOW_COLOR) == 0;
+}
+
+/* Its shadow, made now (once per size and shape), kept. */
 static bool make_shadow(struct scene *s, struct window *w) {
     w->shadow_pad = SHADOW_PAD;
-    if (!make_canvas(&w->shadow, w->at.w + 2 * SHADOW_PAD, w->at.h + 2 * SHADOW_PAD)) {
-        return false;
+    return make_canvas(&w->shadow, w->at.w + 2 * SHADOW_PAD, w->at.h + 2 * SHADOW_PAD) && draw_shadow(s, w);
+}
+
+bool scene_window_contains(const struct window *w, int32_t x, int32_t y) {
+    int32_t wx = x - w->at.x, wy = y - w->at.y;
+    if (w->tab.height == 0) {
+        return wx >= 0 && wy >= 0 && wx < w->at.w && wy < w->at.h;
     }
-    return canvas_shadow(&w->shadow, (struct canvas_rect){SHADOW_PAD, SHADOW_PAD + 6, w->at.w, w->at.h}, s->radius,
-                         SHADOW_BLUR, SHADOW_COLOR) == 0;
+    return canvas_tab_contains(&w->tab, w->at.w, w->at.h, wx, wy);
 }
 
 static struct window *free_slot(struct scene *s) {
@@ -176,6 +192,18 @@ int scene_resize(struct scene *s, uint32_t id, struct canvas surface) {
     w->glass_stale = true;
     scene_damage_from(s, footprint(w), (int32_t)position_of(s, (uint32_t)slot_of(s, w)));
     return 0;
+}
+
+void scene_set_tab(struct scene *s, uint32_t id, struct canvas_tab tab) {
+    struct window *w = find(s, id);
+    if (w == NULL || (w->tab.width == tab.width && w->tab.height == tab.height && w->tab.flare == tab.flare &&
+                      w->tab.corner == tab.corner)) {
+        return;
+    }
+    w->tab = tab;
+    (void)draw_shadow(s, w); /* the canvas is the window's size, whatever its shape */
+    w->glass_stale = true;
+    scene_damage_from(s, footprint(w), (int32_t)position_of(s, (uint32_t)slot_of(s, w)) - 1);
 }
 
 void scene_hide(struct scene *s, uint32_t id, bool hidden) {
@@ -297,10 +325,20 @@ static void draw_clipped(const struct target *t, struct canvas_rect clip, const 
     }
 }
 
+/* Where a window's surface may show: a program's (whose pixels the server did
+ * not shape) only in the body below its tab; the server's own, everywhere. */
+static struct canvas_rect surface_clip(const struct window *w, struct canvas_rect clip) {
+    if (!w->external || w->tab.height == 0) {
+        return clip;
+    }
+    return rect_intersect(clip, (struct canvas_rect){w->at.x, w->at.y + w->tab.height, w->at.w,
+                                                     w->at.h - w->tab.height});
+}
+
 static void draw_window(const struct target *t, struct canvas_rect clip, const struct window *w) {
     draw_clipped(t, clip, &w->shadow, w->at.x - w->shadow_pad, w->at.y - w->shadow_pad);
     draw_clipped(t, clip, &w->glass, w->at.x, w->at.y);
-    draw_clipped(t, clip, &w->surface, w->at.x, w->at.y);
+    draw_clipped(t, surface_clip(w, clip), &w->surface, w->at.x, w->at.y);
     if (w->frame.px != NULL) {
         draw_clipped(t, clip, &w->frame, w->at.x, w->at.y);
     }
@@ -312,7 +350,8 @@ static struct canvas_rect opaque_band(const struct scene *s, const struct window
     if (!w->glass_opaque || w->glass_stale || w->hidden) {
         return (struct canvas_rect){0, 0, 0, 0};
     }
-    return (struct canvas_rect){w->at.x, w->at.y + s->radius, w->at.w, w->at.h - 2 * s->radius};
+    return (struct canvas_rect){w->at.x, w->at.y + w->tab.height + s->radius, w->at.w,
+                                w->at.h - w->tab.height - 2 * s->radius};
 }
 
 /* The topmost window below order index `upto` that hides part of `clip`, or
@@ -379,7 +418,12 @@ static void refresh_glass(struct scene *s, uint32_t k) {
     (void)canvas_glass_finish(&patch, w->at, &s->glass);
     canvas_scale(&w->glass, (struct canvas_rect){0, 0, w->at.w, w->at.h}, &patch,
                  (struct canvas_rect){0, 0, cut.w, cut.h});
-    canvas_round_corners(&w->glass, s->radius);
+    if (w->tab.height > 0) {
+        canvas_fill_over(&w->glass, (struct canvas_rect){0, 0, w->at.w, w->at.h}, s->veil);
+        canvas_tab_shape(&w->glass, &w->tab, s->radius);
+    } else {
+        canvas_round_corners(&w->glass, s->radius);
+    }
     w->glass_stale = false;
     w->glass_opaque = wholly_on_screen(s, cut);
     scene_damage_from(s, w->at, (int32_t)k);

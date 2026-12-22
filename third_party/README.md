@@ -23,6 +23,8 @@ not run over this monorepo).
 | `c/musl` | musl 1.2.5, a static C library — minikern's user space (`musl_binary`) | MIT | riscv64 + generic arch only, unpatched; built by `BUILD`/`musl.bzl` the way its Makefile builds it |
 | `c/wayland` | libwayland 1.26.0 and xdg-shell (wayland-protocols 1.50): the client and server libraries Wayland programs and displayd use | MIT | transport changed to RIO's whole messages (ports on the board); protocol code generated and committed; see its `PROVENANCE.md` |
 | `c/weston_clients` | weston 16.0.2's `simple-shm`, the unmodified Wayland test client | MIT | four files, byte for byte; see its `PROVENANCE.md` |
+| `fonts/go` | The Go fonts — the desktop's text until 2026-12-22, Go Mono for code | BSD-3-Clause | unchanged, from `golang.org/x/image`; see its `README.md` |
+| `fonts/inter` | Inter 4.1 (Regular, Medium, SemiBold) — the desktop's text | SIL OFL 1.1 | unchanged, from the v4.1 release; see its `README.md` |
 | `c/compiler_rt_builtins` | compiler-rt 21.1.8, the binary128 `long double` routines musl needs on riscv64 | Apache-2.0 WITH LLVM-exception | 17 files + their headers (`clang -MM`), unpatched |
 
 ## Adding a vendored dependency

@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "desktop.h"
 #include "scene.h"
 #include "text.h"
 #include "window_proto.h"
@@ -50,6 +51,10 @@ void clients_init(struct clients *c, struct window_control *control, uint32_t *c
 
 /* Every connection's new requests handled, dead programs' windows closed. */
 void clients_poll(struct clients *c);
+
+/* A taskbar row for each program's window, by its title; `top` is the
+ * topmost window, whose row is lit. */
+void clients_tasks(const struct clients *c, struct panel_state *st, uint32_t top);
 
 /* Whether scene window `id` is a program's: true with its connection and handle. */
 bool clients_owner(const struct clients *c, uint32_t id, uint32_t *slot, uint32_t *handle);

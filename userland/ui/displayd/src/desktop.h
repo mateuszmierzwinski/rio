@@ -1,40 +1,75 @@
-/* desktop — the wallpaper and the panel (plan E4.3).
+/* desktop — the wallpaper, the desktop's icons and the panel (plan E4.3), as
+ * concept/desktop_concept_art.jpeg draws them: a frosty wallpaper; the drives,
+ * home and trash down the left; and on the right a tall panel of light glass,
+ * BeOS's Deskbar in spirit: the time and date, the state of the machine, a
+ * Menu button and a taskbar listing the running programs.
  *
- * The wallpaper is made at an eighth of the screen's size (a gradient and
- * soft colour fields), blurred there and scaled up: smooth, and made in
- * milliseconds. A second, much blurrier copy is what Mica glass samples (the
- * panel's). No text yet: the panel's clock is a dial until a font is chosen. */
+ * The wallpaper is made at an eighth of the screen's size (a gradient and soft
+ * fields), blurred there and scaled up, then dusted with frost at full size. A
+ * second, much blurrier copy is what the panel's glass samples. */
 #ifndef DISPLAYD_DESKTOP_H
 #define DISPLAYD_DESKTOP_H
 
 #include <stdint.h>
 
 #include "canvas.h"
+#include "icons.h"
 #include "text.h"
 
-#define DESKTOP_PANEL_HEIGHT 48
-#define DESKTOP_PANEL_MARGIN 10
-#define DESKTOP_PANEL_BUTTONS_MAX 16u
+#define PANEL_TASKS_MAX 12u
+#define DESKTOP_WINDOW_VEIL 0xb9b9b9b9u /* windows' frosting: white at 185, premultiplied */
+#define PANEL_METERS 4u
+#define PANEL_METER_BARS 8u
+
+enum panel_mark { PANEL_MARK_NONE, PANEL_MARK_DOT, PANEL_MARK_PAUSE };
+
+/* One row of the taskbar: a running program's window. The strings are the
+ * caller's and must outlive the drawing. */
+struct panel_task {
+    uint32_t window;
+    enum icon icon;
+    const char *name;
+    const char *note; /* what it shows, under the name; NULL: nothing */
+    uint8_t mark;     /* enum panel_mark, at the row's end */
+};
+
+/* One of the machine's meters: a short history, newest last, 0..100. */
+struct panel_meter {
+    const char *label;
+    uint8_t bar[PANEL_METER_BARS];
+};
+
+struct panel_state {
+    struct panel_task task[PANEL_TASKS_MAX];
+    uint32_t tasks;
+    uint32_t active; /* the topmost window's row; PANEL_TASKS_MAX: none */
+    struct panel_meter meter[PANEL_METERS];
+    int32_t hour, minute;
+    char date[32]; /* "Thu Dec 17, 2026" */
+    const struct canvas_font *font; /* NULL: no words */
+};
+
+/* A row added to the taskbar for window `window` (nothing when it is full);
+ * it is the lit row when the window is `top`, the topmost one. */
+void panel_add_task(struct panel_state *st, uint32_t window, enum icon icon, const char *name, const char *note,
+                    uint8_t mark, uint32_t top);
 
 /* Both canvases screen-sized, made here (free their px). 0, or -1 without memory. */
 int desktop_wallpaper(int32_t width, int32_t height, struct canvas *wallpaper, struct canvas *blurred);
 
-/* Where the panel goes on a screen of that size. */
+/* The desktop's icons and their names drawn onto the wallpaper, down its
+ * left side (font NULL: the icons alone). */
+void desktop_icons(struct canvas *wallpaper, const struct canvas_font *font);
+
+/* Where the panel goes on a screen of that size: the right edge, full height
+ * but for a margin. */
 struct canvas_rect desktop_panel_at(int32_t width, int32_t height);
 
-struct panel_state {
-    canvas_color button[DESKTOP_PANEL_BUTTONS_MAX]; /* the windows' accents, bottom first */
-    uint32_t buttons;
-    uint32_t active;   /* which button is the top window's */
-    int32_t hour, minute;
-    const struct canvas_font *font; /* the time beside the dial; NULL: the dial alone */
-};
+/* The window of the taskbar row at screen (x, y), or 0 when none is there. */
+uint32_t desktop_panel_window_at(struct canvas_rect panel_at, const struct panel_state *st, int32_t x, int32_t y);
 
-/* Which button of the panel is at screen (x, y): its index, or -1. */
-int32_t desktop_panel_button_at(struct canvas_rect panel_at, const struct panel_state *st, int32_t x, int32_t y);
-
-/* The panel drawn into `panel` (panel_at's size): Mica glass from `blurred`,
- * the launcher, a button a window, the clock. */
+/* The panel drawn into `panel` (panel_at's size): glass from `blurred`, then
+ * everything panel_state says. */
 void desktop_panel(struct canvas *panel, const struct canvas *blurred, struct canvas_rect panel_at,
                    const struct panel_state *st);
 

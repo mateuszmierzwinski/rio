@@ -16,6 +16,7 @@
 
 #include <wayland-server-core.h>
 
+#include "desktop.h"
 #include "scene.h"
 #include "text.h"
 
@@ -58,6 +59,10 @@ int wls_add_client(struct wls *w, int fd);
 
 /* Requests handled, frame callbacks of the last frame answered, events sent. */
 void wls_poll(struct wls *w);
+
+/* A taskbar row for each Wayland client's window on the screen, by its
+ * title; `top` is the topmost window, whose row is lit. */
+void wls_tasks(const struct wls *w, struct panel_state *st, uint32_t top);
 
 /* Whether scene window `id` is a Wayland client's. */
 bool wls_owner(const struct wls *w, uint32_t id);

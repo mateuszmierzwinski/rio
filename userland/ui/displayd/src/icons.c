@@ -1,0 +1,172 @@
+#include "icons.h"
+
+#include <math.h>
+#include <stddef.h>
+
+#include "effects.h"
+
+/* Where an icon is drawn: its canvas, its corner and the size of one unit of
+ * its 32 x 32 grid. */
+struct pen {
+    struct canvas *c;
+    float x, y, u;
+};
+
+/* A rounded box on the grid. */
+static void box(const struct pen *p, float x, float y, float w, float h, float r, canvas_color color) {
+    canvas_round_rect(p->c,
+                      (struct canvas_rect){(int32_t)lroundf(p->x + x * p->u), (int32_t)lroundf(p->y + y * p->u),
+                                           (int32_t)lroundf(w * p->u), (int32_t)lroundf(h * p->u)},
+                      (int32_t)lroundf(r * p->u), color);
+}
+
+static void dot(const struct pen *p, float cx, float cy, float r, canvas_color color) {
+    box(p, cx - r, cy - r, 2.0f * r, 2.0f * r, r, color);
+}
+
+static void tri(const struct pen *p, float x0, float y0, float x1, float y1, float x2, float y2, canvas_color color) {
+    const float t[6] = {p->x + x0 * p->u, p->y + y0 * p->u, p->x + x1 * p->u,
+                        p->y + y1 * p->u, p->x + x2 * p->u, p->y + y2 * p->u};
+    canvas_triangle(p->c, t, color);
+}
+
+/* ── the pictures ─────────────────────────────────────────────────────────── */
+
+static void folder_in(const struct pen *p, canvas_color back, canvas_color front) {
+    box(p, 2, 6, 12, 6, 2, back);
+    box(p, 2, 8, 28, 20, 3, back);
+    box(p, 2, 11, 28, 17, 3, front);
+    box(p, 3, 11, 26, 1, 0.5f, 0x60606060u /* white, premultiplied */);
+}
+
+static void folder(const struct pen *p) {
+    folder_in(p, 0xff3d93d6u, 0xff66b8f0u);
+}
+
+static void drive(const struct pen *p) {
+    box(p, 3, 9, 26, 17, 4, 0xff9aa3aeu);
+    box(p, 3, 9, 26, 10, 4, 0xffd9dee5u);
+    box(p, 6, 21, 12, 1.5f, 0.7f, 0xff6c7580u);
+    dot(p, 25, 22, 1.4f, 0xff4cd964u);
+}
+
+static void disks(const struct pen *p) {
+    box(p, 5, 6, 22, 10, 3, 0xffc4cad2u);
+    drive(p);
+}
+
+static void home(const struct pen *p) {
+    folder(p);
+    tri(p, 16, 12, 9, 19, 23, 19, 0xffffffffu);
+    box(p, 11, 18, 10, 7, 1, 0xffffffffu);
+    box(p, 14.5f, 20.5f, 3, 4.5f, 0.5f, 0xff3d93d6u);
+}
+
+static void trash(const struct pen *p) {
+    box(p, 7, 6, 18, 3, 1.5f, 0xff8e979fu);
+    box(p, 13, 4, 6, 3, 1.5f, 0xff8e979fu);
+    box(p, 8, 10, 16, 19, 3, 0xffd0d6dcu);
+    for (int i = 0; i < 3; i++) {
+        box(p, 11.0f + 4.0f * (float)i, 13, 1.6f, 13, 0.8f, 0xff9aa3aeu);
+    }
+}
+
+static void tracker(const struct pen *p) {
+    folder(p);
+    dot(p, 21, 19, 5.5f, 0xff2a5f8fu);
+    dot(p, 21, 19, 3.8f, 0xffe8f3fcu);
+    tri(p, 24, 23, 29, 28, 27, 29.5f, 0xff2a5f8fu);
+    tri(p, 24, 23, 25.5f, 21.5f, 29, 28, 0xff2a5f8fu);
+}
+
+static void media(const struct pen *p) {
+    box(p, 3, 3, 26, 26, 6, 0xffe8473fu);
+    tri(p, 12, 9, 12, 23, 23, 16, 0xffffffffu);
+}
+
+static void terminal(const struct pen *p) {
+    box(p, 3, 4, 26, 24, 5, 0xff262b33u);
+    tri(p, 8, 10, 8, 13, 13, 13.5f, 0xffe6edf3u);
+    tri(p, 8, 17, 8, 14, 13, 13.5f, 0xffe6edf3u);
+    box(p, 15, 19, 8, 2, 1, 0xffe6edf3u);
+}
+
+/* A cog: eight teeth round a wheel, a hole in its middle. */
+static void preferences(const struct pen *p) {
+    for (int i = 0; i < 8; i++) {
+        float a = (float)i * 0.785398f, ca = cosf(a), sa = sinf(a);
+        float ox = 16.0f + 13.5f * ca, oy = 16.0f + 13.5f * sa, sx = -sa * 2.6f, sy = ca * 2.6f;
+        tri(p, 16 + sx, 16 + sy, ox + sx, oy + sy, ox - sx, oy - sy, 0xff7d8792u);
+        tri(p, 16 + sx, 16 + sy, ox - sx, oy - sy, 16 - sx, 16 - sy, 0xff7d8792u);
+    }
+    dot(p, 16, 16, 10.5f, 0xff7d8792u);
+    dot(p, 16, 16, 7, 0xffaeb6bfu);
+    dot(p, 16, 16, 3.5f, 0xffeef1f4u);
+}
+
+static void browser(const struct pen *p) {
+    dot(p, 16, 16, 13, 0xff2f86e6u);
+    dot(p, 11, 12, 5, 0xff4fc26bu);
+    dot(p, 21, 21, 4.5f, 0xff4fc26bu);
+    dot(p, 22, 9, 3, 0xfff5c842u);
+    box(p, 4, 15.3f, 24, 1.4f, 0.7f, 0x70707070u);
+}
+
+static void mail(const struct pen *p) {
+    box(p, 3, 8, 26, 17, 2.5f, 0xffc9d0d8u);
+    box(p, 4, 9, 24, 15, 2, 0xfff7f9fbu);
+    tri(p, 4, 9.5f, 28, 9.5f, 16, 18.5f, 0xffc9d0d8u);
+    tri(p, 6, 9.5f, 26, 9.5f, 16, 16.8f, 0xfff7f9fbu);
+}
+
+static void text(const struct pen *p) {
+    box(p, 6, 3, 20, 26, 2, 0xffc5ccd4u);
+    box(p, 7, 4, 18, 24, 1.5f, 0xfffdfdfeu);
+    for (int i = 0; i < 6; i++) {
+        box(p, 10, 8.0f + 3.0f * (float)i, i == 5 ? 7.0f : 12.0f, 1.3f, 0.6f, 0xff9aa6b2u);
+    }
+    tri(p, 21, 21, 25, 21, 21, 26, 0xff3d93d6u);
+}
+
+static void monitor(const struct pen *p) {
+    static const float line[] = {5, 18, 10, 18, 12.5f, 12, 15.5f, 23, 18.5f, 9, 21.5f, 18, 27, 18};
+    box(p, 3, 4, 26, 24, 5, 0xff1f2a30u);
+    for (int i = 0; i + 3 < (int)(sizeof line / sizeof line[0]); i += 2) {
+        float x0 = line[i], y0 = line[i + 1], x1 = line[i + 2], y1 = line[i + 3];
+        tri(p, x0, y0 - 0.8f, x1, y1 - 0.8f, x1, y1 + 0.8f, 0xff38d98au);
+        tri(p, x0, y0 - 0.8f, x1, y1 + 0.8f, x0, y0 + 0.8f, 0xff38d98au);
+    }
+}
+
+static void calendar(const struct pen *p) {
+    box(p, 4, 5, 24, 23, 3, 0xffe1e5eau);
+    box(p, 5, 6, 22, 21, 2.5f, 0xffffffffu);
+    box(p, 4, 5, 24, 7, 3, 0xffe5534bu);
+    for (int i = 0; i < 9; i++) {
+        box(p, 8.0f + 6.0f * (float)(i % 3), 15.0f + 4.0f * (float)(i / 3), 3, 2, 0.6f,
+            i == 4 ? 0xffe5534bu : 0xffb6bec7u);
+    }
+}
+
+static void app(const struct pen *p) {
+    box(p, 4, 4, 24, 24, 6, 0xff8a7cf0u);
+    box(p, 10, 10, 12, 12, 3, 0xd0d0d0d0u);
+}
+
+typedef void (*icon_painter)(const struct pen *p);
+
+/* Indexed by enum icon (ICON_NONE draws nothing). */
+static const icon_painter painters[ICON_COUNT] = {
+    [ICON_FOLDER] = folder,     [ICON_DRIVE] = drive,       [ICON_DISKS] = disks,
+    [ICON_HOME] = home,         [ICON_TRASH] = trash,       [ICON_TRACKER] = tracker,
+    [ICON_MEDIA] = media,       [ICON_TERMINAL] = terminal, [ICON_PREFERENCES] = preferences,
+    [ICON_BROWSER] = browser,   [ICON_MAIL] = mail,         [ICON_TEXT] = text,
+    [ICON_MONITOR] = monitor,   [ICON_CALENDAR] = calendar, [ICON_APP] = app,
+};
+
+void icon_draw(struct canvas *c, enum icon which, int32_t x, int32_t y, int32_t size) {
+    const struct pen p = {c, (float)x, (float)y, (float)size / 32.0f};
+    if ((unsigned)which < ICON_COUNT && painters[which] != NULL && size > 0) {
+        painters[which](&p);
+    }
+}

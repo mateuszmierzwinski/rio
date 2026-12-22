@@ -227,3 +227,14 @@ void clients_key(struct clients *c, uint32_t id, uint32_t keysym, bool down) {
         send_event(c, i, (struct window_event){.kind = EV_KEY, .handle = handle, .keysym = keysym, .down = down});
     }
 }
+
+void clients_tasks(const struct clients *c, struct panel_state *st, uint32_t top) {
+    for (uint32_t i = 0; i < WINDOW_SLOTS; i++) {
+        for (uint32_t k = 0; k < CLIENT_WINDOWS_MAX; k++) {
+            const struct client_window *w = &c->client[i].win[k];
+            if (w->handle != 0 && w->scene_id != 0) {
+                panel_add_task(st, w->scene_id, ICON_APP, w->title, "a program", PANEL_MARK_DOT, top);
+            }
+        }
+    }
+}
