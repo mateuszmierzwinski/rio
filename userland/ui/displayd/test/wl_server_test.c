@@ -31,7 +31,9 @@ static struct canvas back, wallpaper;
 static int client_fd;
 static atomic_bool stop, drawn, configured, closed, keymap_ok;
 static atomic_int sources_cancelled, last_w, last_h;
-static atomic_bool last_maximized;
+static atomic_bool last_maximized, offered_text;
+static atomic_int paste_fd = -1, selections_seen;
+static struct wl_data_offer *current_offer; /* the client's to destroy, as the selection moves on */
 static atomic_int entered, motions, presses, keys_down, last_key, enter_x, enter_y, frames_done;
 
 /* ── the client ─────────────────────────────────────────────────────────── */
@@ -140,6 +142,7 @@ static struct wl_buffer *make_buffer(void) {
 static void on_source_target(void *d, struct wl_data_source *s, const char *m) { (void)d, (void)s, (void)m; }
 static void on_source_send(void *d, struct wl_data_source *s, const char *m, int32_t fd) {
     (void)d, (void)s, (void)m;
+    (void)!write(fd, "paste", 5); /* what the selection holds, into the reader's pipe */
     close(fd);
 }
 static void on_source_cancelled(void *d, struct wl_data_source *s) {
@@ -149,12 +152,56 @@ static void on_source_cancelled(void *d, struct wl_data_source *s) {
 static const struct wl_data_source_listener source_l = {.target = on_source_target, .send = on_source_send,
                                                         .cancelled = on_source_cancelled};
 
+static void on_offer_offer(void *d, struct wl_data_offer *o, const char *mime) {
+    (void)d, (void)o;
+    offered_text = offered_text || strcmp(mime, "text/plain;charset=utf-8") == 0;
+}
+static void on_offer_actions(void *d, struct wl_data_offer *o, uint32_t a) { (void)d, (void)o, (void)a; }
+static const struct wl_data_offer_listener offer_l = {.offer = on_offer_offer, .source_actions = on_offer_actions,
+                                                      .action = on_offer_actions};
+
+static void on_dev_offer(void *d, struct wl_data_device *dev, struct wl_data_offer *o) {
+    (void)d, (void)dev;
+    wl_data_offer_add_listener(o, &offer_l, NULL);
+}
+static void on_dev_enter(void *d, struct wl_data_device *dev, uint32_t s, struct wl_surface *sf, wl_fixed_t x,
+                         wl_fixed_t y, struct wl_data_offer *o) {
+    (void)d, (void)dev, (void)s, (void)sf, (void)x, (void)y, (void)o;
+}
+static void on_dev_leave(void *d, struct wl_data_device *dev) { (void)d, (void)dev; }
+static void on_dev_motion(void *d, struct wl_data_device *dev, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
+    (void)d, (void)dev, (void)t, (void)x, (void)y;
+}
+static void on_dev_drop(void *d, struct wl_data_device *dev) { (void)d, (void)dev; }
+
+/* The selection offered (as the window gained focus): read as text, through
+ * a pipe the source writes into. */
+static void on_dev_selection(void *d, struct wl_data_device *dev, struct wl_data_offer *o) {
+    int pipefd[2];
+    (void)d, (void)dev;
+    selections_seen++;
+    if (current_offer != NULL && current_offer != o) {
+        wl_data_offer_destroy(current_offer);
+    }
+    current_offer = o;
+    if (o == NULL || !offered_text || paste_fd >= 0 || pipe(pipefd) != 0) {
+        return;
+    }
+    wl_data_offer_receive(o, "text/plain;charset=utf-8", pipefd[1]);
+    close(pipefd[1]);
+    paste_fd = pipefd[0];
+}
+static const struct wl_data_device_listener device_l = {.data_offer = on_dev_offer, .enter = on_dev_enter,
+                                                        .leave = on_dev_leave, .motion = on_dev_motion,
+                                                        .drop = on_dev_drop, .selection = on_dev_selection};
+
 /* The data device (GTK 3 waits for it before making its seat): a selection
  * set and then replaced, which cancels the first source, and a drag, which
  * is cancelled at once. */
 static void use_the_data_device(struct wl_display *dpy, struct wl_surface *origin, struct wl_data_source *src[3],
                                 struct wl_data_device **dev) {
     *dev = wl_data_device_manager_get_data_device(data_manager, seat);
+    wl_data_device_add_listener(*dev, &device_l, NULL);
     for (int i = 0; i < 3; i++) {
         src[i] = wl_data_device_manager_create_data_source(data_manager);
         wl_data_source_add_listener(src[i], &source_l, NULL);
@@ -182,6 +229,9 @@ struct client_objects {
 static void let_go(struct client_objects *o) {
     for (int i = 0; i < 3; i++) {
         wl_data_source_destroy(o->source[i]);
+    }
+    if (current_offer != NULL) {
+        wl_data_offer_destroy(current_offer);
     }
     wl_data_device_release(o->data_device);
     wl_data_device_manager_destroy(data_manager);
@@ -308,6 +358,13 @@ static void test_pointer_and_keys(void) {
     serve_a_while();
     CHECK(entered == 1 && enter_x == 20 && enter_y == 30 && motions >= 2 && presses == 1);
     CHECK(keys_down == 1 && last_key == 30); /* KEY_A */
+    CHECK(selections_seen >= 1 && offered_text && paste_fd >= 0); /* offered as the window gained focus */
+    if (paste_fd >= 0) {
+        char got[8] = {0};
+        serve_a_while();
+        CHECK(read(paste_fd, got, sizeof got - 1) == 5 && strcmp(got, "paste") == 0); /* through the source */
+        close(paste_fd);
+    }
     CHECK(!wls_close_pressed(&server, id, at.x + 100, at.y + 18));
     CHECK(wls_close_pressed(&server, id, at.x + 20, at.y + CHROME_TITLE_HEIGHT / 2));
     serve_until(&closed);

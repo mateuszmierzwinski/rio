@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/rfb"
 )
@@ -13,8 +14,8 @@ var (
 	// errType is -type text that is not printable ASCII (its keysyms are the
 	// characters themselves only there).
 	errType = errors.New("vncprobe: -type takes printable ASCII")
-	// errKey is a -key name not in namedKeys.
-	errKey = errors.New("vncprobe: -key is Escape, Return, BackSpace or Tab")
+	// errKey is a -key that is not a named key or Control+<letter>.
+	errKey = errors.New("vncprobe: -key is Escape, Return, BackSpace, Tab or Control+<a-z>")
 )
 
 // namedKeys are the keys -key presses, by name: their X keysyms.
@@ -70,10 +71,25 @@ func typedEvents(typed string) ([]rfb.InputEvent, error) {
 	return out, nil
 }
 
-// keyEvents is the named key pressed and released ("": none).
+// controlPrefix chords a letter with the left Control key.
+const controlPrefix = "Control+"
+
+// controlL is Control_L's keysym.
+const controlL = 0xffe3
+
+// keyEvents is the named key pressed and released, or a Control chord:
+// Control down, the letter pressed and released, Control up ("": none).
 func keyEvents(key string) ([]rfb.InputEvent, error) {
 	if key == "" {
 		return nil, nil
+	}
+	if letter, ok := strings.CutPrefix(key, controlPrefix); ok {
+		if len(letter) != 1 || letter[0] < 'a' || letter[0] > 'z' {
+			return nil, errKey
+		}
+		chord := []rfb.InputEvent{{Key: true, Keysym: controlL, Down: true}}
+		chord = append(chord, press(uint32(letter[0]))...)
+		return append(chord, rfb.InputEvent{Key: true, Keysym: controlL}), nil
 	}
 	sym, ok := namedKeys[key]
 	if !ok {

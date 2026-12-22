@@ -51,6 +51,8 @@ struct wls {
     int listener;                       /* the named port clients connect through; -1: none */
     struct wl_resource *selection;      /* the data source holding the selection; NULL: none */
     struct wl_listener selection_gone;
+    uint32_t selection_serial;          /* moves at each change: an older offer is stale */
+    struct wl_list data_devices;        /* wl_data_device resources, by their links */
     struct wl_event_source *listening;
 };
 
@@ -111,6 +113,8 @@ void wls_shell_zoom(struct wls_surface *s, bool zoom);
 int wls_shell_init(struct wls *w);
 int wls_seat_init(struct wls *w);
 int wls_data_init(struct wls *w);
+/* The selection offered to `client`'s data devices (as it gains focus). */
+void wls_data_offer_to(struct wls *w, struct wl_client *client);
 void wls_seat_forget(struct wls *w, struct wls_surface *s);
 
 /* The evdev code of a keysym on the US keymap; 0 for one it does not have. */

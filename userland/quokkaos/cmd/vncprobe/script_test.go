@@ -43,7 +43,12 @@ func TestANamedKeyIsPressedLast(t *testing.T) {
 	if err != nil || len(ev) != 4 || ev[2].Keysym != 0xff1b || !ev[2].Down || ev[3].Down || ev[3].Keysym != 0xff1b {
 		t.Fatalf("%+v %v", ev, err)
 	}
-	for _, k := range []string{"escape", "F1", "Escape ", "\x00"} {
+	ev, err = script("", "", "", "Control+c")
+	if err != nil || len(ev) != 4 || ev[0].Keysym != 0xffe3 || !ev[0].Down || ev[1].Keysym != 'c' || ev[3].Down ||
+		ev[3].Keysym != 0xffe3 {
+		t.Fatalf("chord %+v %v", ev, err)
+	}
+	for _, k := range []string{"escape", "F1", "Escape ", "\x00", "Control+", "Control+C", "Control+ab", "Control+1"} {
 		if _, err := script("", "", "", k); !errors.Is(err, errKey) {
 			t.Errorf("%q: %v", k, err)
 		}

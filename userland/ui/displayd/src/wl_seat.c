@@ -213,6 +213,7 @@ void wls_focus(struct wls *w, uint32_t focus) {
     }
     w->keyboard_focus = s;
     if (s != NULL) {
+        wls_data_offer_to(w, wl_resource_get_client(s->resource)); /* the protocol: just before the focus */
         keyboards_focus(w, s, true);
     }
 }
