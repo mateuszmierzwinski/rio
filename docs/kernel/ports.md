@@ -10,7 +10,7 @@ X1.3 now, as BeOS-style **ports carrying handles**: not sockets, not a special c
 
 ## 2. The model
 
-A **port** is a kernel queue of messages. A message is up to 64 KiB of bytes and up to 8 **handles**: open
+A **port** is a kernel queue of messages. A message is up to 64 KiB of bytes and up to 28 **handles**: open
 descriptors of the sender's, which the receiver gets as descriptors of its own. A handle is a capability: it cannot be
 forged, only given; giving one is the only way another program gets it.
 
@@ -36,7 +36,8 @@ its first message. From then each side writes to the other's port. Nothing else 
 ## 4. Limits and failure
 
 - A port's queue holds 64 messages or 1 MiB, whichever comes first; SEND on a full queue blocks (or `EAGAIN`).
-- 64 KiB a message, 8 handles a message; a handle must be one of the sender's open descriptors (`EBADF`
+- 64 KiB a message, 28 handles a message (Wayland's own most in one send, `MAX_FDS_OUT`, so its library sends
+  what it would have sent in one `sendmsg` as one message); a handle must be one of the sender's open descriptors (`EBADF`
   otherwise). A port's own descriptor may be sent (that is the reply mechanism); a named port's receive end may not.
 - When the receiving end closes, the queue's messages are thrown away and their handles let go; a later SEND gets
   `EPIPE`. When the last sender closes, RECEIVE gets 0 (end) once the queue is empty.
@@ -47,7 +48,7 @@ its first message. From then each side writes to the other's port. Nothing else 
 
 From the attacker's side, each a refusal: a non-member opening a named port; a member opening the receive end; a
 handle number that is not the sender's (`EBADF`), or one closed between SEND and RECEIVE (the kernel holds it: the
-receiver still gets the file); a message past 64 KiB or 8 handles; a queue flooded (blocks or `EAGAIN`, never kernel
+receiver still gets the file); a message past 64 KiB or 28 handles; a queue flooded (blocks or `EAGAIN`, never kernel
 memory without bound); handle counts and lengths that do not match the buffers (`EINVAL`, never a read past them); a
 port descriptor passed through a chain back to its owner (allowed, and harmless); receive-end descriptors in a
 message (`EINVAL`). The class: SCM_RIGHTS bugs (descriptor reference leaks, use-after-free in garbage collection of
@@ -55,6 +56,16 @@ in-flight descriptors, Linux's long list), Mach port right confusion, binder han
 
 **In-flight cycles**: a port holding a message whose handle is that same port's receive end could never be freed
 (SCM_RIGHTS's garbage-collector problem). It is refused at SEND rather than collected later.
+
+## 5a. How Wayland uses it (E4.8, added 2026-12-21 before review)
+
+libwayland is MIT and is ported, not rewritten (its files keep their copyright lines): only its transport changes.
+`wl_connection_flush` sends what `sendmsg` would have sent (bytes and up to 28 descriptors) as one message;
+`wl_connection_read` takes one. A client connects by sending, on the named port
+`core.servers.display.wayland`, a message holding its private port; the server answers on it with a message
+holding a private port of its own for that client to send to. Each side's receive descriptor is what its loop polls
+(`wl_display_get_fd`, the server's event loop). Until the kernel has ports, the host tests run the same transport
+over a `SOCK_SEQPACKET` socket pair, which keeps message boundaries and carries descriptors the same way.
 
 ## 6. Verification
 
@@ -67,5 +78,5 @@ in-flight descriptors, Linux's long list), Mach port right confusion, binder han
 
 1. **Ports in the same policy as named areas** (`port <name> owner=<program> send=<program> ...`), loaded by `areactl`?
 2. **Devices and ioctls** (`/dev/port/<name>`, `/dev/port-new`), no new system calls until X1.5?
-3. **The limits**: 64 messages or 1 MiB a queue, 64 KiB and 8 handles a message?
+3. **The limits**: 64 messages or 1 MiB a queue, 64 KiB and 28 handles a message?
 4. **In-flight cycles refused at SEND** rather than collected?
