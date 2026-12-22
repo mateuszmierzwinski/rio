@@ -33,7 +33,22 @@
 </section>
 
 <aside>
-{{with .Open}}
+{{if and .Unattached .Open}}{{with .Open}}
+ <div class="panel decide open">
+  <div class="label">Your comment</div>
+  {{if $.Writable}}{{if not .Missing}}
+  <form method="post" action="review-attach">
+   <input type="hidden" name="csrf" value="{{$.CSRF}}">
+   <input type="hidden" name="row" value="{{.Row}}">
+   <input type="hidden" name="doc" value="{{.Doc}}">
+   <label for="first-comment">Comment</label>
+   <textarea id="first-comment" name="text" rows="6" maxlength="4000" required>{{$.Draft}}</textarea>
+   <div class="buttons"><button>Comment</button></div>
+  </form>
+  <p class="small">Not on this row yet: commenting attaches it to {{.Row}} with your comment, as {{$.Reviewer}}. Decisions on it come after.</p>
+  {{end}}{{else}}<p class="small">This panel is read-only.</p>{{end}}
+ </div>
+{{end}}{{else}}{{with .Open}}
  <div class="panel decide{{if .Waiting}} open{{end}}">
   <div class="label">Your decision</div>
   <p><span class="state s-{{.State}}">{{stateText .State}}</span></p>
@@ -58,7 +73,7 @@
   <div class="label">History</div>
   <ul class="items">{{range .History}}<li><b>{{eventText .Event}}</b> <span class="small">{{when .Time}} · {{.By}} · <span class="mono">{{short .SHA}}</span></span>{{if .Text}}<p class="text">{{.Text}}</p>{{end}}</li>{{end}}</ul>
  </div>
-{{end}}
+{{end}}{{end}}
  {{if .Items}}<div class="panel">
   <div class="label">On this row</div>
   <ul class="items">{{range .Items}}<li><a href="{{.Href}}">{{if .Doc}}{{.Doc}}{{else}}the question{{end}}</a> <span class="state s-{{.State}}">{{stateText .State}}</span></li>{{end}}</ul>

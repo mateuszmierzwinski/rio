@@ -38,6 +38,12 @@ svg.bar{display:block;width:100%;margin:8px 0}
 .gate-mini.s-done{color:var(--purple)}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin:16px 0;align-items:start}
 .cols .panel{margin:0}
+.shotgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:8px}
+.shot{margin:0}
+.shot img{width:100%;height:auto;border:1px solid var(--line);border-radius:6px;display:block}
+.shot.newest{grid-column:1/-1}
+.shot.newest img{max-width:1280px}
+.shot figcaption{margin-top:4px;word-break:break-all}
 ul.items{list-style:none;padding:0;margin:0}
 ul.items li{padding:5px 0;border-bottom:1px solid var(--line)}
 ul.items li:last-child{border-bottom:0}
@@ -146,6 +152,18 @@ footer{color:var(--grey);font-size:12px;padding:10px 0 40px}
  <div class="label">For when {{.Reviewer}} is back at the VisionFive 2</div>
  <p class="small">Checks only a person next to the board can make. Work goes on meanwhile as though they pass; approve one when it does, send it back when it does not.</p>
  <ul class="items">{{range .AtBoard}}<li><a class="id" href="{{.Href}}">{{.Row}}</a> <a href="{{.Href}}">{{if .Doc}}{{.Doc}}{{else}}a check{{end}}</a>{{if .Ask}}<div class="small ask">{{.Ask}}</div>{{end}}</li>{{end}}</ul>
+</section>
+{{end}}
+{{if .Shots}}
+<section class="panel shots">
+ <div class="label">The desktop, newest screenshots</div>
+ <p class="small">Taken on the board (or rendered) as the work goes. Open one to comment on it: the comment goes to its row, and Claude reads it with the reviews.</p>
+ <div class="shotgrid">{{range $i, $s := .Shots}}
+  <figure class="shot{{if eq $i 0}} newest{{end}}">
+   <a href="{{$s.Href}}"><img src="doc?path={{$s.Path}}" alt="{{$s.Name}}" loading="lazy"></a>
+   <figcaption><a href="{{$s.Href}}">{{$s.Name}}</a><br><span class="small">{{$s.Taken}} · <a class="id" href="#r-{{$s.Row}}">{{$s.Row}}</a> · <a href="{{$s.Href}}">comment</a></span></figcaption>
+  </figure>{{end}}
+ </div>
 </section>
 {{end}}
 {{if or .Plan.Errors .Plan.Warnings}}

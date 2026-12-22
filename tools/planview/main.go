@@ -46,6 +46,11 @@ type config struct {
 	ready   int
 	// reviewer is whose decisions the page records; "" makes it read-only.
 	reviewer string
+	// shotsDir holds the desktop's screenshots, under refs/; shotsRow is the row a
+	// picture no row names is commented on; shotsCount how many are shown.
+	shotsDir   string
+	shotsRow   string
+	shotsCount int
 }
 
 func main() {
@@ -65,6 +70,9 @@ func main() {
 	flag.BoolVar(&check, "check", false, "validate the CSV (path as argument or -csv) and exit")
 	flag.BoolVar(&strict, "strict", false, "with -check, also fail on warnings")
 	flag.StringVar(&cfg.reviewer, "reviewer", "matt", "whose decisions the review page records; empty makes the page read-only")
+	flag.StringVar(&cfg.shotsDir, "shots", "refs/ui", "directory of the desktop's screenshots, under refs/; empty shows none")
+	flag.StringVar(&cfg.shotsRow, "shots-row", "E4.3", "row a screenshot no row's evidence names is commented on")
+	flag.IntVar(&cfg.shotsCount, "shots-count", 8, "how many of the newest screenshots the dashboard shows")
 	reviews := flag.Bool("reviews", false, "print what waits for the reviewer and what was decided, and exit")
 	request := flag.String("request", "", "put a document (-doc) or a question (-note) of this row before the reviewer, and exit")
 	doc := flag.String("doc", "", "with -request: the document, relative to the repository")
@@ -204,6 +212,7 @@ type pageData struct {
 	ReviewError string
 	Owners      []string
 	Statuses    []string
+	Shots       []shotView // the desktop's newest screenshots, newest first
 }
 
 var funcs = template.FuncMap{
@@ -387,7 +396,7 @@ func serve(cfg config) error {
 			http.Error(w, "plan unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		writeJSON(w, map[string]any{"version": pageVersion(p, reviews), "modified": mod.Format(time.RFC3339)})
+		writeJSON(w, map[string]any{"version": pageVersion(p, reviews, screenshots(cfg, p)), "modified": mod.Format(time.RFC3339)})
 	})
 	mux.HandleFunc("/api/plan", func(w http.ResponseWriter, r *http.Request) {
 		p, mod, err := st.get()
@@ -427,8 +436,9 @@ func serve(cfg config) error {
 			Doing:    p.Filter(func(r *Row) bool { return r.Status == "doing" }),
 			Blocked:  p.Filter(func(r *Row) bool { return r.Status == "blocked" }),
 			Owners:   cfg.owners, Statuses: Statuses, Reviewer: cfg.reviewer,
-			Version: pageVersion(p, reviews),
+			Shots: screenshots(cfg, p),
 		}
+		d.Version = pageVersion(p, reviews, d.Shots)
 		if d.Waiting, d.AtBoard, err = reviews.waiting(); err != nil {
 			log.Printf("review log: %v", err)
 			d.ReviewError = err.Error()
@@ -479,7 +489,7 @@ func serve(cfg config) error {
 }
 
 // pageVersion changes when the plan does, or a review: the open dashboard then reloads.
-func pageVersion(p *Plan, h *reviewHandler) string {
+func pageVersion(p *Plan, h *reviewHandler, shots []shotView) string {
 	entries, err := h.service.Items()
 	if err != nil {
 		return p.Version + "-unreadable"
@@ -491,7 +501,7 @@ func pageVersion(p *Plan, h *reviewHandler) string {
 			n += 1 << 20 // a document edited after its approval waits again, without an entry
 		}
 	}
-	return fmt.Sprintf("%s-%x", p.Version, n)
+	return fmt.Sprintf("%s-%x-%s", p.Version, n, shotsSignature(shots)) // a picture added or replaced reloads the page
 }
 
 func isLoopback(host string) bool {

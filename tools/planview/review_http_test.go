@@ -304,3 +304,28 @@ func TestACheckAtTheBoardNeedsSomethingToCheck(t *testing.T) {
 		t.Error("an empty check was taken")
 	}
 }
+
+// A screenshot from the dashboard that the row does not have yet: shown, not
+// another of the row's documents, and a comment attaches it with the comment.
+func TestCommentOnAScreenshotTheRowDoesNotHave(t *testing.T) {
+	p := newPanel(t, nil)
+	shot := filepath.Join(p.root, "refs", "ui", "desk.png")
+	_ = os.MkdirAll(filepath.Dir(shot), 0o755)
+	if err := os.WriteFile(shot, []byte("\x89PNG"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	page := p.get("/review?row=K2.1&doc=refs/ui/desk.png").Body.String()
+	if !strings.Contains(page, `<img src="doc?path=refs%2Fui%2Fdesk.png"`) || strings.Contains(page, "Four <b>") ||
+		!strings.Contains(page, `action="review-attach"`) || strings.Contains(page, `value="approve"`) {
+		t.Fatalf("the picture is not what is shown, or the form is the wrong one:\n%s", page)
+	}
+	w := p.post("/review-attach", url.Values{"csrf": {p.csrf}, "row": {"K2.1"}, "doc": {"refs/ui/desk.png"},
+		"text": {"the tab's corner is too round"}}, nil)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("comment: %d %s", w.Code, w.Body)
+	}
+	page = p.get("/review?row=K2.1&doc=refs/ui/desk.png").Body.String()
+	if !strings.Contains(page, "the tab&#39;s corner is too round") || !strings.Contains(page, `value="approve"`) {
+		t.Errorf("after the comment, the picture's history and decision are not there:\n%s", page)
+	}
+}

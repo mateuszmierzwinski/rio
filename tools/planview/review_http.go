@@ -45,6 +45,10 @@ type reviewPage struct {
 	Writable  bool
 	Message   string
 	Draft     string // a comment whose decision was refused
+	// Unattached: the document asked for is not on the row yet (a screenshot
+	// from the dashboard). It is shown, and a comment attaches it with the
+	// comment; deciding on it waits until then.
+	Unattached bool
 }
 
 // itemView is an item and the link that opens it.
@@ -152,7 +156,7 @@ func (h *reviewHandler) render(w http.ResponseWriter, rowID, doc string, no refu
 			p.Items = append(p.Items, itemView{i, reviewHref(i.Row, i.Doc)})
 		}
 	}
-	p.Open = openItem(p.Items, doc)
+	p.Open, p.Unattached = openOrUnattached(p.Items, rowID, doc)
 	h.fillDocument(&p)
 	if p.Documents, err = h.docs.List(); err != nil {
 		log.Printf("documents: %v", err)
@@ -170,6 +174,17 @@ func (h *reviewHandler) render(w http.ResponseWriter, rowID, doc string, no refu
 }
 
 // openItem is the item asked for, or the first that waits, or the newest.
+// openOrUnattached is the item the page opens; when a document was asked for
+// that the row does not have, that document, not yet attached, rather than
+// another of the row's.
+func openOrUnattached(items []itemView, row, doc string) (*itemView, bool) {
+	open := openItem(items, doc)
+	if doc == "" || (open != nil && open.Doc == doc) {
+		return open, false
+	}
+	return &itemView{Item: review.Item{Row: row, Doc: doc}, Href: reviewHref(row, doc)}, true
+}
+
 func openItem(items []itemView, doc string) *itemView {
 	i := slices.IndexFunc(items, func(i itemView) bool { return doc != "" && i.Doc == doc })
 	if i < 0 {

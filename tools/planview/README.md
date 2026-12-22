@@ -30,6 +30,16 @@ To authenticate, open `http://host:8088/?token=change-me` once. That sets a cook
   - Filters: text search, status, owner, ready only. While a filter is active, matching branches open automatically.
 - The page reloads itself within about 15 s of the CSV changing. It re-reads the file on every request, so it never needs a restart.
 
+## The desktop's screenshots
+
+Under the reviews, the dashboard shows the newest pictures in `refs/ui/` (`-shots`, `-shots-count`): the newest one large, the
+rest smaller, newest first, so the desktop's progress can be followed in the browser. A new picture reloads an open page.
+
+- Each picture opens the review page of the row whose evidence or notes name it, else of `-shots-row` (E4.3, the desktop).
+- A picture the row does not have yet is shown there with a comment box: commenting attaches it to the row with the comment
+  (the same `review-attach` action, with its checks). After that it is decided on like any document.
+- Only plain files under `refs/` are listed, by picture extension, and never through a symbolic link.
+
 ## Reviews
 
 What waits for the reviewer is at the top of the dashboard. Every row has a **review / attach** link, where the reviewer
@@ -78,6 +88,9 @@ Apart from those forms only GET and HEAD are allowed. Responses carry a strict C
 | `-title` | `Development plan` | Page title |
 | `-git` | `true` | Show recent commits touching the CSV |
 | `-owners` | `claude,matt,both` | Allowed `owner` values |
+| `-shots` | `refs/ui` | Directory of the desktop's screenshots, under `refs/`; empty shows none |
+| `-shots-row` | `E4.3` | Row a screenshot is commented on when no row's evidence names it |
+| `-shots-count` | `8` | How many of the newest screenshots the dashboard shows |
 | `-ready-limit` | `25` | Max items in the dashboard's Ready list |
 | `-reviewer` | `matt` | Whose decisions the review page records; empty makes it read-only |
 | `-request`, `-doc`, `-note`, `-by` | | Put a document or a question before the reviewer, and exit |

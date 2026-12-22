@@ -14,6 +14,7 @@ go_library(
         "plan.go",
         "review.go",
         "review_http.go",
+        "shots.go",
         "update.go",
     ],
     embedsrcs = [
@@ -26,6 +27,7 @@ go_library(
     visibility = ["//visibility:private"],
     deps = [
         "//tools/planview/internal/adapters/files",
+        "//tools/planview/internal/adapters/shots",
         "//tools/planview/internal/markdown",
         "//tools/planview/internal/review",
     ],
@@ -42,6 +44,7 @@ go_test(
     srcs = [
         "plan_test.go",
         "review_http_test.go",
+        "shots_test.go",
         "update_test.go",
     ],
     data = ["//docs/plan:devplan.csv"],
