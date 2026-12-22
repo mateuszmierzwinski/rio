@@ -73,7 +73,9 @@ func main() {
 // only), and how to let go of it.
 func inputSink() (rfb.InputSink, func()) {
 	if !*input {
-		return nil, func() {}
+		return nil, func() {
+			// view only: there is no ring to let go of
+		}
 	}
 	s, err := inputarea.Open(inputarea.Device)
 	if err != nil {

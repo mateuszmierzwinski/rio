@@ -1,6 +1,7 @@
 # Ports carrying handles (plan X1.3)
 
-Status: **design note for Matt's approval**, 2026-12-21. Needed first by Wayland (E4.8): a program hands the server
+Status: **approved by Matt 2026-12-22** (panel, with the limits of §4 raised as below); implemented 2026-12-22
+(`kernel/src/kernel/ports.h`, `kernel/src/core/portq.h`), tested on the board (`tests/ports/`). Needed first by Wayland (E4.8): a program hands the server
 a memfd holding its pixels (`wl_shm.create_pool`), and the server hands the program the keyboard map, both as file
 descriptors. Then by libpulse (E3.4) and anything else that must hand a file to another program.
 
@@ -35,7 +36,8 @@ its first message. From then each side writes to the other's port. Nothing else 
 
 ## 4. Limits and failure
 
-- A port's queue holds 64 messages or 1 MiB, whichever comes first; SEND on a full queue blocks (or `EAGAIN`).
+- A port's queue holds 128 messages or 2 MiB, whichever comes first (Matt, 2026-12-22); SEND on a full queue blocks
+  (or `EAGAIN`). All ports together hold at most 32 MiB, so that many ports cannot add up to the kernel's memory.
 - 64 KiB a message, 28 handles a message (Wayland's own most in one send, `MAX_FDS_OUT`, so its library sends
   what it would have sent in one `sendmsg` as one message); a handle must be one of the sender's open descriptors (`EBADF`
   otherwise). A port's own descriptor may be sent (that is the reply mechanism); a named port's receive end may not.
@@ -43,6 +45,14 @@ its first message. From then each side writes to the other's port. Nothing else 
   `EPIPE`. When the last sender closes, RECEIVE gets 0 (end) once the queue is empty.
 - A receiver that does not want handles (RECEIVE with room for none) gets `EMSGSIZE` and the message stays: a handle is
   never silently dropped, because dropping it leaks nothing but loses a file the sender meant to give.
+
+## 4a. Receive rights never travel (settled in the implementation, 2026-12-22)
+
+§2's "a `dup` of it given as a handle lets the other side send" is taken literally: a private port's receiving
+descriptor, sent as a handle, arrives as a new descriptor that can **only send** to that port (RECEIVE on it is
+`EBADF`). A named port's receiving descriptor is refused as a handle (`EINVAL`). So a receive end is never in a
+queue, which is how decision 4 holds: no message can carry a port's own receiver, and every queue is freed when its
+receiver closes. RECEIVE returns 1 for a message and 0 for the end.
 
 ## 5. Security (to be the CVE tests)
 
@@ -78,5 +88,6 @@ over a `SOCK_SEQPACKET` socket pair, which keeps message boundaries and carries 
 
 1. **Ports in the same policy as named areas** (`port <name> owner=<program> send=<program> ...`), loaded by `areactl`?
 2. **Devices and ioctls** (`/dev/port/<name>`, `/dev/port-new`), no new system calls until X1.5?
-3. **The limits**: 64 messages or 1 MiB a queue, 64 KiB and 28 handles a message?
+3. **The limits**: 64 messages or 1 MiB a queue, 64 KiB and 28 handles a message? (Matt: 128 messages and 2 MiB a
+   queue; 64 KiB and 28 handles a message.)
 4. **In-flight cycles refused at SEND** rather than collected?

@@ -99,6 +99,32 @@ static void test_control_bytes_are_refused(void) {
     KTEST_CHECK(areapolicy_parse(NULL, 5, &line) == -1 && parse("") == -1 && parse("\n") == -1);
 }
 
+/* Ports (plan X1.3): the roles are the port's own, an owner is required, and an
+ * area's roles or a size on a port line (or a port's roles on an area line)
+ * refuse it, so that a line cannot be read as the other kind. */
+static void test_port_lines(void) {
+    static const char *const bad[] = {
+        "port a send=/x", "port a", "port a size=1M owner=/x", "port a rw=/x owner=/y", "port a ro=/x",
+        "area a size=1M owner=/x", "area a size=1M send=/x", "port a owner=relative", "port a owner=/x/../y",
+        "port a owner=/x@sha256:00", "port A owner=/x", "port a owner=", "port a owners=/x", "port a sender=/x",
+        "port a owner=/x send=/a send=/b send=/c send=/d send=/e send=/f send=/g send=/h send=/i send=/j send=/k "
+        "send=/l send=/m send=/n send=/o send=/p", /* 17 members */
+    };
+    KTEST_CHECK(parse("port core.servers.display.wayland owner=/sbin/displayd send=/bin/simple-shm@sha256:" HASH
+                      "\n") == 0);
+    KTEST_CHECK(line.op == AREAPOLICY_PORT && line.size == 0u && line.members == 2u &&
+                strcmp(line.name, "core.servers.display.wayland") == 0);
+    KTEST_CHECK(line.member[0].owns && !line.member[0].writes && !line.member[0].measured &&
+                strcmp(line.member[0].path, "/sbin/displayd") == 0);
+    KTEST_CHECK(!line.member[1].owns && line.member[1].writes && line.member[1].measured &&
+                line.member[1].sha256[0] == 0x01 && strcmp(line.member[1].path, "/bin/simple-shm") == 0);
+    KTEST_CHECK(parse("port a owner=/x") == 0 && line.members == 1u && line.member[0].owns);
+    KTEST_CHECK(parse("area a size=4K rw=/x") == 0 && !line.member[0].owns);
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        KTEST_CHECK(parse(bad[i]) == -1);
+    }
+}
+
 int main(void) {
     KTEST_RUN(test_the_lines_the_design_writes);
     KTEST_RUN(test_hostile_names_are_refused);
@@ -106,5 +132,6 @@ int main(void) {
     KTEST_RUN(test_hostile_members_are_refused);
     KTEST_RUN(test_too_much_is_refused);
     KTEST_RUN(test_control_bytes_are_refused);
+    KTEST_RUN(test_port_lines);
     return ktest_failures();
 }

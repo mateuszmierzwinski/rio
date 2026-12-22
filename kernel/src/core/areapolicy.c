@@ -131,13 +131,31 @@ static bool path_ok(const char *p, size_t len) {
     return true;
 }
 
-static bool parse_member(struct word w, struct areapolicy_member *m) {
-    size_t path_len;
-    if (!starts(w, "rw=", 3u) && !starts(w, "ro=", 3u)) {
+/* The role a member word starts with, for an area or for a port: the length
+ * of its "xx=" prefix, or 0 when it is none of that line's roles. */
+static size_t member_role(struct word w, bool port, struct areapolicy_member *m) {
+    m->owns = false;
+    if (!port && (starts(w, "rw=", 3u) || starts(w, "ro=", 3u))) {
+        m->writes = w.at[1] == 'w';
+        return 3u;
+    }
+    if (port && starts(w, "send=", 5u)) {
+        m->writes = true;
+        return 5u;
+    }
+    if (port && starts(w, "owner=", 6u)) {
+        m->writes = false, m->owns = true;
+        return 6u;
+    }
+    return 0;
+}
+
+static bool parse_member(struct word w, bool port, struct areapolicy_member *m) {
+    size_t prefix = member_role(w, port, m), path_len;
+    if (prefix == 0) {
         return false;
     }
-    m->writes = w.at[1] == 'w';
-    path_len = w.len - 3u;
+    path_len = w.len - prefix;
     m->measured = path_len > HASH_TAG_LEN + HASH_HEX &&
                   starts((struct word){w.at + w.len - HASH_HEX - HASH_TAG_LEN, HASH_TAG_LEN}, HASH_TAG, HASH_TAG_LEN);
     if (m->measured) {
@@ -146,14 +164,28 @@ static bool parse_member(struct word w, struct areapolicy_member *m) {
             return false;
         }
     }
-    if (!path_ok(w.at + 3, path_len)) {
+    if (!path_ok(w.at + prefix, path_len)) {
         return false;
     }
     for (size_t i = 0; i < path_len; i++) {
-        m->path[i] = w.at[3u + i];
+        m->path[i] = w.at[prefix + i];
     }
     m->path[path_len] = '\0';
     return true;
+}
+
+/* words[first..n) as the line's members; -1 when any is not one. */
+static int parse_members(const struct word *words, uint32_t first, uint32_t n, bool port, struct areapolicy_line *out) {
+    if (n <= first || n - first > AREAPOLICY_MEMBERS_MAX) {
+        return -1;
+    }
+    out->members = n - first;
+    for (uint32_t i = 0; i < out->members; i++) {
+        if (!parse_member(words[first + i], port, &out->member[i])) {
+            return -1;
+        }
+    }
+    return 0;
 }
 
 static bool take_name(struct word w, struct areapolicy_line *out) {
@@ -168,17 +200,24 @@ static bool take_name(struct word w, struct areapolicy_line *out) {
 }
 
 static int parse_area(const struct word *words, uint32_t n, struct areapolicy_line *out) {
-    if (n < 4u || n > 3u + AREAPOLICY_MEMBERS_MAX || !parse_size(words[2], &out->size)) {
+    if (n < 3u || !parse_size(words[2], &out->size)) {
         return -1;
     }
     out->op = AREAPOLICY_AREA;
-    out->members = n - 3u;
-    for (uint32_t i = 0; i < out->members; i++) {
-        if (!parse_member(words[3u + i], &out->member[i])) {
-            return -1;
-        }
+    return parse_members(words, 3u, n, false, out);
+}
+
+/* A port: its members, of which at least one owner. */
+static int parse_port(const struct word *words, uint32_t n, struct areapolicy_line *out) {
+    bool owned = false;
+    out->op = AREAPOLICY_PORT, out->size = 0;
+    if (parse_members(words, 2u, n, true, out) != 0) {
+        return -1;
     }
-    return 0;
+    for (uint32_t i = 0; i < out->members; i++) {
+        owned = owned || out->member[i].owns;
+    }
+    return owned ? 0 : -1;
 }
 
 int areapolicy_parse(const char *text, size_t len, struct areapolicy_line *out) {
@@ -196,6 +235,9 @@ int areapolicy_parse(const char *text, size_t len, struct areapolicy_line *out) 
     if (same(words[0], "drop")) {
         out->op = AREAPOLICY_DROP, out->members = 0, out->size = 0;
         return n == 2 ? 0 : -1;
+    }
+    if (same(words[0], "port")) {
+        return parse_port(words, n, out);
     }
     return same(words[0], "area") ? parse_area(words, n, out) : -1;
 }

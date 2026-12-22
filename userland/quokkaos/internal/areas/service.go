@@ -72,7 +72,7 @@ func (l *loader) measureMember(word string) (string, error) {
 		return "", ErrMember
 	}
 	if byPath {
-		return word[:3] + path, nil
+		return memberRole(word) + path, nil
 	}
 	if hashed {
 		return word, nil

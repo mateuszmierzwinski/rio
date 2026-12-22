@@ -48,6 +48,7 @@
 #define KERR_OVERFLOW (-75)  /* a value too large for its type */
 #define KERR_PROTO   (-71)  /* a peer broke its own protocol */
 #define KERR_XDEV    (-18)  /* EXDEV: a link across two filesystems */
+#define KERR_MSGSIZE (-90)  /* a message too long for its buffer, or past its limit */
 #define KERR_NOTSUP  (-95)  /* EOPNOTSUPP: understood, and refused */
 #define KERR_TIME (-62)  /* a timer ran out: DRM's waits, where others say ETIMEDOUT */
 #define KERR_TIMEDOUT (-110)

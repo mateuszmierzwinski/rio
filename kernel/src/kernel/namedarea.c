@@ -9,17 +9,17 @@
 #include "kernel/chardev.h"
 #include "kernel/file.h"
 #include "kernel/mem.h"
+#include "kernel/membership.h"
+#include "kernel/ports.h"
 #include "kernel/procfs.h"
 #include "kernel/uspace.h"
-#include "kernel/xfsmount.h"
 #include "lib/kfmt.h"
+#include "lib/ktext.h"
 
 #define DEVICE_PREFIX "/dev/area/"
 #define MAJOR 240u      /* Linux's "local/experimental", as /dev/rio-test's */
 #define MINOR_POLICY 32u
 #define MINOR_FIRST 64u
-#define GROUP_OTHER_WRITE 0022u
-#define MEASURED_MAX 16u
 
 /* One named area. Its device node stays once made (devices are never taken
  * away), so a dropped name refuses opens until it is loaded again. Everything
@@ -34,36 +34,11 @@ struct named {
     bool has_device;
 };
 
-/* A file's hash, kept per inode and size: hashing a program is milliseconds a
- * megabyte, and it is asked at every attach. */
-struct measured {
-    char path[AREAPOLICY_PATH_MAX + 1u];
-    uint64_t ino, size;
-    uint8_t sha256[32];
-};
-
 static struct named table[NAMEDAREA_MAX];
-static struct measured measured[MEASURED_MAX];
-static uint32_t measured_next;
-
-static bool same_text(const char *a, const char *b) {
-    while (*a != '\0' && *a == *b) {
-        a++, b++;
-    }
-    return *a == *b;
-}
-
-static void copy_text(char *to, const char *from, size_t room) {
-    size_t i = 0;
-    for (; i + 1u < room && from[i] != '\0'; i++) {
-        to[i] = from[i];
-    }
-    to[i] = '\0';
-}
 
 static struct named *find(const char *name) {
     for (uint32_t i = 0; i < NAMEDAREA_MAX; i++) {
-        if (table[i].name[0] != '\0' && same_text(table[i].name, name)) {
+        if (table[i].name[0] != '\0' && ktext_same(table[i].name, name)) {
             return &table[i];
         }
     }
@@ -81,58 +56,10 @@ static struct named *free_slot(void) {
 
 /* ── who may attach ───────────────────────────────────────────────────────── */
 
-/* The hash of the file at `path` as it is (inode and size), from the cache or
- * taken now. */
-static int hash_of(const char *path, uint64_t ino, uint64_t size, uint8_t out[32]) {
-    struct measured *m;
-    uint64_t hashed_size = 0;
-    for (uint32_t i = 0; i < MEASURED_MAX; i++) {
-        if (measured[i].ino == ino && measured[i].size == size && same_text(measured[i].path, path)) {
-            for (uint32_t k = 0; k < 32u; k++) {
-                out[k] = measured[i].sha256[k];
-            }
-            return KERR_OK;
-        }
-    }
-    m = &measured[measured_next++ % MEASURED_MAX];
-    int rc = xfsmount_hash_file(path, m->sha256, &hashed_size);
-    if (rc != KERR_OK || hashed_size != size) {
-        m->path[0] = '\0', m->ino = 0;
-        return rc != KERR_OK ? rc : KERR_ACCES;
-    }
-    copy_text(m->path, path, sizeof m->path), m->ino = ino, m->size = size;
-    return hash_of(path, ino, size, out);
-}
-
-static bool same_hash(const uint8_t a[32], const uint8_t b[32]) {
-    uint8_t diff = 0;
-    for (uint32_t i = 0; i < 32u; i++) {
-        diff |= (uint8_t)(a[i] ^ b[i]);
-    }
-    return diff == 0;
-}
-
-/* Whether the running process is the program member m names: its executable,
- * unchanged since it started, root's and writable by root alone, and, for a
- * measured member, with the hash the policy names. */
-static bool is_member(const struct uproc *p, const struct areapolicy_member *m) {
-    uint64_t ino = 0, size = 0;
-    uint32_t uid = 1, mode = GROUP_OTHER_WRITE;
-    uint8_t hash[32];
-    if (!same_text(p->exe, m->path) || p->exe_ino == 0 ||
-        xfsmount_identity(m->path, &ino, &size, &uid, &mode) != KERR_OK) {
-        return false;
-    }
-    if (ino != p->exe_ino || size != p->exe_size || uid != 0 || (mode & GROUP_OTHER_WRITE) != 0) {
-        return false;
-    }
-    return !m->measured || (hash_of(m->path, ino, size, hash) == KERR_OK && same_hash(hash, m->sha256));
-}
-
 /* The member entry the caller is, wanting to write or not; NULL when none. */
 static const struct areapolicy_member *member_for(const struct named *n, const struct uproc *p, bool writes) {
     for (uint32_t i = 0; i < n->members; i++) {
-        if ((!writes || n->member[i].writes) && is_member(p, &n->member[i])) {
+        if ((!writes || n->member[i].writes) && membership_holds(p, &n->member[i])) {
             return &n->member[i];
         }
     }
@@ -229,7 +156,7 @@ static int load(const struct areapolicy_line *l) {
         (void)area_delete(n->area);
         n->area = NULL;
     }
-    copy_text(n->name, l->name, sizeof n->name);
+    ktext_copy(n->name, l->name, sizeof n->name);
     rc = n->area == NULL ? make_area(n, bytes) : KERR_OK;
     rc = rc != KERR_OK ? rc : give_device(n, (uint32_t)(n - table));
     if (rc == KERR_OK) {
@@ -248,14 +175,11 @@ static int drop(const struct areapolicy_line *l) {
     return KERR_OK;
 }
 
-/* Every kept measurement forgotten: a policy written is the moment programs
- * were (re)installed, and a file rewritten in place keeps its inode and may
- * keep its size, which is all the cache can tell files apart by (found on the
- * board, 2026-12-21: reinstalled members were refused on their old hashes). */
-static void forget_measurements(void) {
-    for (uint32_t i = 0; i < MEASURED_MAX; i++) {
-        measured[i].path[0] = '\0', measured[i].ino = 0, measured[i].size = 0;
-    }
+/* `drop <name>` drops the area and the port of that name: KERR_NOENT only
+ * when there is neither. */
+static int drop_both(const struct areapolicy_line *l) {
+    int area = drop(l), port = ports_drop(l->name);
+    return area == KERR_OK || port == KERR_OK ? KERR_OK : KERR_NOENT;
 }
 
 int namedarea_apply(const char *text, uint32_t n) {
@@ -263,8 +187,15 @@ int namedarea_apply(const char *text, uint32_t n) {
     if (areapolicy_parse(text, n, &line) != 0) {
         return KERR_INVAL;
     }
-    forget_measurements();
-    return line.op == AREAPOLICY_DROP ? drop(&line) : load(&line);
+    membership_forget();
+    switch (line.op) {
+    case AREAPOLICY_PORT:
+        return ports_load(&line);
+    case AREAPOLICY_DROP:
+        return drop_both(&line);
+    default:
+        return load(&line);
+    }
 }
 
 /* A line a write, root only (the node is 0600 root's, and asked again). */

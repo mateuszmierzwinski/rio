@@ -67,6 +67,16 @@ func TestAHashGivenIsKeptAndDropsPass(t *testing.T) {
 }
 
 // A bad line is reported with where it was, and the others still load.
+func TestPortMembersAreMeasuredToo(t *testing.T) {
+	sum := sha256.Sum256([]byte("/sbin/displayd"))
+	p := &fakePolicy{}
+	r, err := NewLoader(lines("port core.servers.display.wayland owner=/sbin/displayd send=/bin/x!bypath"), fakeHasher{"/sbin/displayd": sum}, p).Load()
+	want := "port core.servers.display.wayland owner=/sbin/displayd@sha256:" + hexOf(sum) + " send=/bin/x"
+	if err != nil || r.Loaded != 1 || p.written[0] != want {
+		t.Fatalf("%+v %v %q", r, err, p.written)
+	}
+}
+
 func TestABadLineDoesNotStopTheRest(t *testing.T) {
 	p := &fakePolicy{refuse: "refused"}
 	r, err := NewLoader(lines("area a size=4K rw=/missing", "rubbish here", "area b size=4K rw=relative",

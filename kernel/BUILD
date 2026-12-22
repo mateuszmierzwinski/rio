@@ -608,7 +608,10 @@ cc_test(
 cc_library(
     name = "kfmt",
     srcs = ["src/lib/kfmt.c"],
-    hdrs = ["src/lib/kfmt.h"],
+    hdrs = [
+        "src/lib/kfmt.h",
+        "src/lib/ktext.h",
+    ],
     strip_include_prefix = "src",
 )
 
@@ -775,6 +778,36 @@ cc_test(
     deps = [
         ":areapolicy",
         ":ktest",
+    ],
+)
+
+# A port's queue of messages (plan X1.3, docs/kernel/ports.md): pure, so that
+# its limits and its handles' references can be attacked on the host.
+cc_library(
+    name = "portq",
+    srcs = ["src/core/portq.c"],
+    hdrs = ["src/core/portq.h"],
+    strip_include_prefix = "src",
+    deps = [":core_boot"],
+)
+
+cc_test(
+    name = "portq_test",
+    size = "small",
+    srcs = ["test/portq_test.c"],
+    deps = [
+        ":ktest",
+        ":portq",
+    ],
+)
+
+cc_test(
+    name = "portq_cve_test",
+    size = "small",
+    srcs = ["test/cve/portq_cve_test.c"],
+    deps = [
+        ":ktest",
+        ":portq",
     ],
 )
 
@@ -1871,6 +1904,7 @@ test_suite(
         ":partition_test",
         ":areapolicy_cve_test",
         ":pcmcheck_cve_test",
+        ":portq_cve_test",
         ":ptyname_cve_test",
         ":shebang_cve_test",
         ":tcp_hostile_test",
@@ -2372,6 +2406,8 @@ cc_library(
         "src/kernel/pwmdev.c",
         "src/kernel/pcmdev.c",
         "src/kernel/namedarea.c",
+        "src/kernel/membership.c",
+        "src/kernel/ports.c",
         "src/kernel/watchdog.c",
         "src/kernel/flock.c",
         "src/kernel/perm.c",
@@ -2446,6 +2482,8 @@ cc_library(
         "src/kernel/pwmdev.h",
         "src/kernel/pcmdev.h",
         "src/kernel/namedarea.h",
+        "src/kernel/membership.h",
+        "src/kernel/ports.h",
         "src/kernel/watchdog.h",
         "src/kernel/fdobjects.h",
         "src/kernel/memfd.h",
@@ -2472,6 +2510,7 @@ cc_library(
     deps = [
         ":areapolicy",
         ":pcmcheck",
+        ":portq",
         ":ptyname",
         ":proclabels",
         ":kms",

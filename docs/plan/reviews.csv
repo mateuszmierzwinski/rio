@@ -49,3 +49,19 @@ Linux interface for /sys/power works. This brings compatibility further."
 2026-12-22T01:14:11Z,E4.1,request,docs/gpu/desktop-plan.md,de2e5dc1ca28a0dcad2664193eb159cb84936be662a4e8ba19709c9dbd058cc6,claude,"Only section 4a was added since your approval: how its three open questions were settled (server-side decorations; 1280x720 kept; the Go fonts, BSD-3, through stb_truetype, since the font licence was left open). Approve if those stand; say if you want an OFL font instead."
 2026-12-22T01:23:11Z,E3.4,request,,44f0bad4946b8fc21ec1ec1b7973ea249d1a8d56fcc3193e01a0c9daa2ae38e8,claude,"librespot (E3.4's done-when) is Rust: may I install a user-local Rust toolchain (rustup into ~/.rustup and ~/.cargo, no root, about 1.5 GB) with the riscv64gc-unknown-linux-musl target, to cross-build librespot against our libpulse-simple? Approve for yes; send back for no (then librespot waits and mpv alone shows the library)."
 2026-12-22T01:35:32Z,X1.3,request,docs/kernel/ports.md,b4b033fd84565f4b2d16dfccb5eceb06423d114ebcd0b62625bfcb755395e92b,claude,"Amended before your review: 28 handles a message, not 8 (Wayland sends up to 28 descriptors at once), and section 5a, how Wayland uses ports (libwayland is MIT and is ported with only its transport changed). The four decisions in section 7 are as before. Meanwhile I port libwayland and displayd's Wayland side over a host-only stand-in transport."
+2026-12-22T05:33:36Z,X1.3,approve,docs/kernel/ports.md,b4b033fd84565f4b2d16dfccb5eceb06423d114ebcd0b62625bfcb755395e92b,matt,"1. Yes.
+2. Yes.
+3. I would let 128 messages and 2 mb a queue. 64KiB and 28 handles a message.
+4. In-flight cycles refused at SEND."
+2026-12-22T05:34:05Z,E3.4,approve,,44f0bad4946b8fc21ec1ec1b7973ea249d1a8d56fcc3193e01a0c9daa2ae38e8,matt,
+2026-12-22T05:34:25Z,E3.4,approve,,44f0bad4946b8fc21ec1ec1b7973ea249d1a8d56fcc3193e01a0c9daa2ae38e8,matt,"Yes, we need rust support either way. Just port it."
+2026-12-22T05:37:43Z,E4.1,approve,docs/gpu/desktop-plan.md,de2e5dc1ca28a0dcad2664193eb159cb84936be662a4e8ba19709c9dbd058cc6,matt,"1. Fonts - just approach Linux has. Use open licenses.
+2. Decorations: perfect. xdg-decoration provided. By default native apps use our native libraries without wayland, GTK etc.
+3. Target monitor is 1080p."
+2026-12-22T05:40:40Z,X1.4,approve,docs/kernel/shared-areas.md,98bdb0896edfacccc2bd97541f297938b950d78349b12def79f5d3fb88cb8c6d,matt,"1. Yes, good enough. 
+2. Yes.
+3. Yes.
+4. Yes.
+5. Yes."
+2026-12-22T06:09:30Z,X1.3,approve,docs/kernel/ports.md,21aa69e05d605229cfedbd685422eb0ea303223ece08fdca7f5b17ee4059ec12,matt,
+2026-12-22T06:36:19Z,X1.3,request,docs/kernel/ports.md,21aa69e05d605229cfedbd685422eb0ea303223ece08fdca7f5b17ee4059ec12,claude,"Edited after your approval: (1) your limits, 128 messages and 2 MiB a queue, plus a 32 MiB cap over all ports so many ports cannot add up to the kernel's memory; (2) new §4a: a port's receiving descriptor sent as a handle arrives as one that can only send (a named port's is refused), which is how 'in-flight cycles refused at SEND' holds, and RECEIVE returns 1 for a message, 0 at the end. Implemented and tested on the board (refs/minikern/2026-12-22-ports.txt). Approve if these stand."

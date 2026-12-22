@@ -26,7 +26,10 @@ mapfile -t tests < <(cd "$root" && bazel "${startup[@]}" query \
     'tests(//kernel/...) except attr(tags, manual, //kernel/...)' 2>/dev/null)
 (cd "$root" && bazel "${startup[@]}" coverage --combined_report=lcov "${tests[@]}")
 report="$(cd "$root" && bazel "${startup[@]}" info output_path)/_coverage/_coverage_report.dat"
+# Bazel's report is read-only, and a copy keeps that: replaced, never written over.
+rm -f "$out"
 cp "$report" "$out"
+chmod 644 "$out"
 echo "wrote $out"
 # Lines found (LF) and hit (LH) per file, summed per directory under src/.
 awk -F: '

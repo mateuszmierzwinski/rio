@@ -178,6 +178,11 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **Areas** (`core/area.h`, `kernel/areas.h`, `docs/kernel/areas.md`): the memory drivers share with programs and devices.
   `minikern.contig=<MiB>` is the pool for contiguous ones (64; 0 for none), `/proc/meminfo` and KDL's `areas` show them,
   and a driver gives programs its areas by `file_ops.map_area`. `tests/userland/areas` needs `minikern.testdev`.
+- **Ports** (X1.3, `kernel/ports.h`, `core/portq.h`, `docs/kernel/ports.md`): message queues that carry descriptors.
+  `/dev/port-new` gives a private port; `port <name> owner=… send=…` in the areas policy gives `/dev/port/<name>`, whose
+  members are checked as named areas' are (`kernel/membership.h`). `PORT_SEND`/`PORT_RECEIVE` ioctls; 128 messages or
+  2 MiB a queue, 64 KiB and 28 handles a message, 32 MiB for all. **Receive rights never travel**: a port's receiving
+  descriptor sent as a handle arrives as one that only sends. `/proc/ports`; the board test is `tests/ports/`.
 - **The GPU's nodes** (`minikern.pvr`, off until a driver stands behind them): `kernel/drmdev.h`, `drm_syncobj.h`,
   `pvr_bo.h` (buffers: uncached areas). `echo 1 >
   /dev/rio-drmtrace` records every request in the form of the oracle's strace, and `tools/linux/ioctl_diff.py <a> <b>` compares the two.
