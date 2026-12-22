@@ -32,4 +32,4 @@ scp -q "${opts[@]}" "${files[@]}" "$host:$dir/"
 printf -v quoted '%q ' "${args[@]}" "$@"
 # shellcheck disable=SC2029  # expanded here on purpose: quoted above
 ssh "${opts[@]}" "$host" \
-    "cd $dir && MINIKERN_EXTRA=$(printf %q "${MINIKERN_EXTRA:-}") TEST_TMPDIR=$dir bash ./$(basename "$script") $quoted"
+    "cd $dir && MINIKERN_EXTRA=$(printf %q "${MINIKERN_EXTRA:-}") HID_THROUGH_HUB=$(printf %q "${HID_THROUGH_HUB:-}") TEST_TMPDIR=$dir bash ./$(basename "$script") $quoted"

@@ -5,6 +5,7 @@
 #include "core/console.h"
 #include "core/errno.h"
 #include "core/usbdesc.h"
+#include "core/usbhub.h"
 #include "drivers/pci.h"
 #include "kernel/mem.h"
 
@@ -807,6 +808,12 @@ struct enumerated {
     uint8_t *buffer;
     phys_t buffer_phys;
     struct xhci_device info;
+    uint32_t root_port; /* the root hub's port it is reached through */
+    uint32_t route;     /* the route string: 0 on a root port */
+    uint32_t tt_slot;   /* the hub whose transaction translator reaches it; 0: none */
+    uint32_t tt_port;
+    uint32_t hub_ports; /* a hub's, once configured */
+    bool hub_ready;     /* a hub configured, told to the controller, its ports powered */
 };
 
 static struct {
@@ -815,14 +822,16 @@ static struct {
     bool done;
 } usb;
 
-/* The slot context and endpoint 0's in the input context: route string zero
- * (a root-hub port), the speed, one context entry, the port; endpoint 0 a
- * control endpoint with three retries and its ring. */
-static void write_address_contexts(struct enumerated *dev, uint32_t port) {
+/* The slot context and endpoint 0's in the input context: the route string,
+ * the speed, one context entry, the root port, and the hub whose transaction
+ * translator reaches it (none on a root port); endpoint 0 a control endpoint
+ * with three retries and its ring. */
+static void write_address_contexts(struct enumerated *dev) {
     void *ic = dev->input_context;
     *context_word(ic, 0, 1) = 0x3u; /* add the slot and ep0 */
-    *context_word(ic, 1, 0) = (dev->speed << 20) | (1u << 27);
-    *context_word(ic, 1, 1) = port << 16;
+    *context_word(ic, 1, 0) = (dev->route & 0xfffffu) | (dev->speed << 20) | (1u << 27);
+    *context_word(ic, 1, 1) = dev->root_port << 16;
+    *context_word(ic, 1, 2) = dev->tt_slot | (dev->tt_port << 8);
     *context_word(ic, 2, 1) = (3u << 1) | (4u << 3) | (max_packet_for(dev->speed) << 16);
     *context_word(ic, 2, 2) = (uint32_t)(dev->ep0.phys) | 1u;
     *context_word(ic, 2, 3) = (uint32_t)(dev->ep0.phys >> 32);
@@ -830,8 +839,9 @@ static void write_address_contexts(struct enumerated *dev, uint32_t port) {
     dev->context_entries = 1u;
 }
 
-/* Asks for a slot, builds its contexts and addresses the device. */
-static int address_the_device(uint32_t port, uint32_t speed, struct enumerated *dev) {
+/* Asks for a slot, builds its contexts and addresses the device, whose
+ * place (root port, route, speed, translator) is already set. */
+static int address_the_device(struct enumerated *dev) {
     struct trb event;
     phys_t device_context_phys = 0;
     void *device_context;
@@ -840,7 +850,6 @@ static int address_the_device(uint32_t port, uint32_t speed, struct enumerated *
         return rc;
     }
     dev->slot = (event.control >> 24) & 0xffu;
-    dev->speed = speed;
     if (dev->slot == 0 || dev->slot > xhci.slots) {
         return KERR_IO;
     }
@@ -852,7 +861,7 @@ static int address_the_device(uint32_t port, uint32_t speed, struct enumerated *
     /* The controller finds a slot's context through this array, so it is
      * what makes the slot exist as far as the hardware is concerned. */
     xhci.dcbaa[dev->slot] = device_context_phys;
-    write_address_contexts(dev, port);
+    write_address_contexts(dev);
     __asm__ volatile("fence w, w" : : : "memory");
     return do_command(dev->input_context_phys,
                       TRB_SET_TYPE(TRB_ADDRESS_DEVICE) | TRB_SLOT(dev->slot), &event);
@@ -936,9 +945,10 @@ static int read_device_descriptor(struct enumerated *dev) {
     return control(dev, &whole, dev->buffer_phys);
 }
 
-static void remember_the_descriptor(struct enumerated *dev, uint32_t port) {
+static void remember_the_descriptor(struct enumerated *dev) {
     const uint8_t *d = dev->buffer;
-    dev->info.port = port;
+    dev->info.port = dev->root_port;
+    dev->info.route = dev->route;
     dev->info.slot = dev->slot;
     dev->info.speed = dev->speed;
     dev->info.vendor = (uint16_t)(d[8] | (d[9] << 8));
@@ -947,24 +957,195 @@ static void remember_the_descriptor(struct enumerated *dev, uint32_t port) {
     dev->info.max_packet0 = d[7];
 }
 
-/* Addresses what is on root port n and reads its device descriptor.
- * KERR_NOENT when nothing is there or the port did not enable. */
-static int enumerate_port(uint32_t n, struct enumerated *dev) {
-    uint32_t sc = rd32(xhci.op, OP_PORTSC(n));
+/* Addresses a device whose place is set and reads its device descriptor. */
+static int enumerate_device(struct enumerated *dev) {
     int rc;
-    if ((sc & PORTSC_CCS) == 0 || (sc & PORTSC_PED) == 0) {
-        return KERR_NOENT; /* nothing attached, or it did not enable */
-    }
     dev->buffer = dma_page(&dev->buffer_phys);
     if (dev->buffer == NULL) {
         return KERR_NOMEM;
     }
-    rc = address_the_device(n, (sc >> 10) & 0xfu, dev);
+    rc = address_the_device(dev);
     rc = rc != KERR_OK ? rc : read_device_descriptor(dev);
     if (rc == KERR_OK) {
-        remember_the_descriptor(dev, n);
+        remember_the_descriptor(dev);
     }
     return rc;
+}
+
+/* What is on root port n. KERR_NOENT when nothing is there or the port did
+ * not enable. */
+static int enumerate_port(uint32_t n, struct enumerated *dev) {
+    uint32_t sc = rd32(xhci.op, OP_PORTSC(n));
+    if ((sc & PORTSC_CCS) == 0 || (sc & PORTSC_PED) == 0) {
+        return KERR_NOENT; /* nothing attached, or it did not enable */
+    }
+    *dev = (struct enumerated){.root_port = n, .speed = (sc >> 10) & 0xfu};
+    return enumerate_device(dev);
+}
+
+/* ── devices behind a hub on a root port ───────────────────────────────── */
+
+#define USB_CLASS_HUB 0x09u
+#define USB_CLEAR_FEATURE 1u
+#define USB_SET_FEATURE 3u
+#define HUB_RESET_TIMEOUT_NS 500000000ull /* a port reset is 10-20 ms; this bounds a hub that never says */
+#define HUB_STATUS_POLL_NS 10000000ull
+#define HUB_RESET_RECOVERY_NS 10000000ull /* TRSTRCY: 10 ms before the device is spoken to */
+#define HUB_DEBOUNCE_MS 100u              /* a connection settles before it is believed */
+
+static void spin_ns(uint64_t ns) {
+    uint64_t until = timer_ns() + ns;
+    while (timer_ns() < until) {
+    }
+}
+
+static int hub_port_feature(struct enumerated *hub, uint8_t request, uint16_t feature, uint32_t port) {
+    const struct xhci_setup s = {0x23u, request, feature, (uint16_t)port, 0};
+    return control(hub, &s, 0);
+}
+
+/* wPortStatus and wPortChange of one of the hub's ports. */
+static int hub_port_status(struct enumerated *hub, uint32_t port, uint32_t *status, uint32_t *change) {
+    const struct xhci_setup get = {0xa3u, 0u, 0, (uint16_t)port, 4u};
+    int rc = control(hub, &get, hub->buffer_phys);
+    *status = rc == KERR_OK ? (uint32_t)(hub->buffer[0] | (hub->buffer[1] << 8)) : 0u;
+    *change = rc == KERR_OK ? (uint32_t)(hub->buffer[2] | (hub->buffer[3] << 8)) : 0u;
+    return rc;
+}
+
+/* Picks the first configuration: what a hub needs before its class requests
+ * mean anything. */
+static int configure_first(struct enumerated *hub) {
+    static const struct xhci_setup config_descriptor = {0x80u, 6u, 0x0200u, 0, 9u};
+    struct xhci_setup set = {0x00u, 9u, 0, 0, 0};
+    int rc = control(hub, &config_descriptor, hub->buffer_phys);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    set.value = hub->buffer[5]; /* bConfigurationValue */
+    return control(hub, &set, 0);
+}
+
+/* The slot is a hub's (Configure Endpoint, the slot context alone): its port
+ * count, and at high speed its translator's think time, which the controller
+ * needs to schedule split transactions to what is behind it. */
+static int tell_the_controller_it_is_a_hub(struct enumerated *hub, const struct usbhub_descriptor *d) {
+    struct trb event;
+    void *ic = hub->input_context;
+    *context_word(ic, 0, 0) = 0;
+    *context_word(ic, 0, 1) = 1u; /* the slot context only */
+    *context_word(ic, 1, 0) |= 1u << 26;
+    *context_word(ic, 1, 1) = (*context_word(ic, 1, 1) & 0x00ffffffu) | ((uint32_t)d->ports << 24);
+    if (hub->speed == 3u) {
+        *context_word(ic, 1, 2) = (*context_word(ic, 1, 2) & ~(3u << 16)) | ((uint32_t)d->think_time << 16);
+    }
+    __asm__ volatile("fence w, w" : : : "memory");
+    return do_command(hub->input_context_phys,
+                      TRB_SET_TYPE(TRB_CONFIGURE_ENDPOINT) | TRB_SLOT(hub->slot), &event);
+}
+
+/* Powers every port, then waits the hub's own power-on time and the debounce. */
+static int power_the_ports(struct enumerated *hub, uint32_t ports, uint32_t power_good_ms) {
+    for (uint32_t p = 1; p <= ports; p++) {
+        int rc = hub_port_feature(hub, USB_SET_FEATURE, USBHUB_FEATURE_PORT_POWER, p);
+        if (rc != KERR_OK) {
+            return rc;
+        }
+    }
+    spin_ns(((uint64_t)power_good_ms + HUB_DEBOUNCE_MS) * 1000000u);
+    return KERR_OK;
+}
+
+/* A hub on a root port, made ready: configured, its descriptor read, told to
+ * the controller, its ports powered. */
+static int configure_the_hub(struct enumerated *hub, struct usbhub_descriptor *d) {
+    static const struct xhci_setup hub_descriptor = {0xa0u, 6u, 0x2900u, 0, 32u};
+    int rc = configure_first(hub);
+    rc = rc != KERR_OK ? rc : control(hub, &hub_descriptor, hub->buffer_phys);
+    if (rc != KERR_OK || !usbhub_parse(hub->buffer, 32u, d)) {
+        return rc != KERR_OK ? rc : KERR_IO;
+    }
+    if (tell_the_controller_it_is_a_hub(hub, d) != KERR_OK) {
+        kprintf("xhci: the controller was not told slot %u is a hub; going on\n", hub->slot);
+    }
+    rc = power_the_ports(hub, d->ports, d->power_on_ms);
+    hub->hub_ports = d->ports;
+    hub->hub_ready = rc == KERR_OK;
+    return rc;
+}
+
+/* Resets a connected port and waits for its reset to end; `status` is the
+ * port's status after it (enabled, and the speed). */
+static int reset_hub_port(struct enumerated *hub, uint32_t port, uint32_t *status) {
+    uint32_t change = 0;
+    uint64_t until = timer_ns() + HUB_RESET_TIMEOUT_NS;
+    int rc = hub_port_feature(hub, USB_SET_FEATURE, USBHUB_FEATURE_PORT_RESET, port);
+    while (rc == KERR_OK && (change & USBHUB_CHANGE_RESET) == 0u && timer_ns() < until) {
+        spin_ns(HUB_STATUS_POLL_NS);
+        rc = hub_port_status(hub, port, status, &change);
+    }
+    if (rc != KERR_OK || (change & USBHUB_CHANGE_RESET) == 0u) {
+        return rc != KERR_OK ? rc : KERR_TIMEDOUT;
+    }
+    (void)hub_port_feature(hub, USB_CLEAR_FEATURE, USBHUB_FEATURE_C_PORT_RESET, port);
+    (void)hub_port_feature(hub, USB_CLEAR_FEATURE, USBHUB_FEATURE_C_PORT_CONNECTION, port);
+    spin_ns(HUB_RESET_RECOVERY_NS);
+    return KERR_OK;
+}
+
+/* The place of what answered on the hub's port: its route, speed, and the
+ * hub's translator when it is slower than a high-speed hub. */
+static void place_behind(const struct enumerated *hub, uint32_t port, uint32_t status, struct enumerated *dev) {
+    *dev = (struct enumerated){.root_port = hub->root_port, .speed = usbhub_speed(status)};
+    (void)usbhub_route(hub->route, 0u, port, &dev->route); /* the hub is on a root port: tier 0 */
+    if (usbhub_needs_tt(hub->speed, dev->speed)) {
+        dev->tt_slot = hub->slot;
+        dev->tt_port = port;
+    }
+}
+
+static void enumerate_hub_port(struct enumerated *hub, uint32_t port) {
+    struct enumerated *dev = &usb.dev[usb.count];
+    uint32_t status = 0, change = 0;
+    int rc = hub_port_status(hub, port, &status, &change);
+    if (rc != KERR_OK || (status & USBHUB_STATUS_CONNECTION) == 0u) {
+        return;
+    }
+    rc = reset_hub_port(hub, port, &status);
+    if (rc != KERR_OK || (status & USBHUB_STATUS_ENABLE) == 0u) {
+        kprintf("xhci: hub port %u did not enable (rc %d, status %04x)\n", port, rc, status);
+        return;
+    }
+    place_behind(hub, port, status, dev);
+    rc = enumerate_device(dev);
+    if (rc != KERR_OK) {
+        kprintf("xhci: hub port %u would not enumerate (rc %d)\n", port, rc);
+        *dev = (struct enumerated){0};
+        return;
+    }
+    kprintf("xhci: hub on port %u, its port %u: %04x:%04x, speed %u, route %05x%s\n", hub->root_port,
+            port, dev->info.vendor, dev->info.product, dev->speed, dev->route,
+            dev->tt_slot != 0u ? ", through the hub's transaction translator" : "");
+    usb.count++;
+}
+
+/* Every hub among the first `roots` devices (those on root ports), and what
+ * is on its ports. A hub behind a hub is enumerated but not looked into. */
+static void enumerate_behind_hubs(uint32_t roots) {
+    for (uint32_t i = 0; i < roots; i++) {
+        struct enumerated *hub = &usb.dev[i];
+        struct usbhub_descriptor d;
+        if (hub->info.device_class != USB_CLASS_HUB) {
+            continue;
+        }
+        if (configure_the_hub(hub, &d) != KERR_OK) {
+            kprintf("xhci: the hub on port %u would not be configured\n", hub->root_port);
+            continue;
+        }
+        for (uint32_t p = 1; p <= d.ports && usb.count < XHCI_DEVICES; p++) {
+            enumerate_hub_port(hub, p);
+        }
+    }
 }
 
 uint32_t xhci_enumerate_all(void) {
@@ -984,6 +1165,7 @@ uint32_t xhci_enumerate_all(void) {
             *dev = (struct enumerated){0};
         }
     }
+    enumerate_behind_hubs(usb.count);
     return usb.count;
 }
 
@@ -1207,62 +1389,18 @@ void xhci_poll_counts(uint64_t *halts, uint64_t *port_events, uint64_t *strays) 
     *strays = pipes.strays;
 }
 
-/* ── a hub on a root port ──────────────────────────────────────────────── */
-
-#define USB_CLASS_HUB 0x09u
-#define HUB_PORT_POWER 8u /* the port feature selector */
-
-/* Picks the first configuration: what a hub (or anything) needs before its
- * class requests mean anything. */
-static int configure_first(struct enumerated *hub) {
-    static const struct xhci_setup config_descriptor = {0x80u, 6u, 0x0200u, 0, 9u};
-    struct xhci_setup set = {0x00u, 9u, 0, 0, 0};
-    int rc = control(hub, &config_descriptor, hub->buffer_phys);
-    if (rc != KERR_OK) {
-        return rc;
-    }
-    set.value = hub->buffer[5]; /* bConfigurationValue */
-    return control(hub, &set, 0);
-}
-
-/* Powers every port, then waits the hub's own power-on time (its descriptor
- * says it in 2 ms units) and the 100 ms a connection takes to debounce. */
-static int power_the_ports(struct enumerated *hub, uint32_t ports, uint32_t power_good_ms) {
-    for (uint32_t p = 1; p <= ports; p++) {
-        struct xhci_setup on = {0x23u, 3u, HUB_PORT_POWER, (uint16_t)p, 0};
-        int rc = control(hub, &on, 0);
-        if (rc != KERR_OK) {
-            return rc;
-        }
-    }
-    {
-        uint64_t until = timer_ns() + ((uint64_t)power_good_ms + 100u) * 1000000u;
-        while (timer_ns() < until) {
-        }
-    }
-    return KERR_OK;
-}
+/* ── what a hub on a root port has ─────────────────────────────────────── */
 
 int xhci_hub_ports(uint32_t *status, uint32_t max) {
-    static const struct xhci_setup hub_descriptor = {0xa0u, 6u, 0x2900u, 0, 9u};
     struct enumerated *hub = &usb.dev[0];
-    uint32_t ports;
-    int rc;
-    if (usb.count == 0 || pipes.polling) {
-        return usb.count == 0 ? KERR_NODEV : KERR_BUSY;
+    uint32_t change = 0;
+    int rc = KERR_OK;
+    if (usb.count == 0 || pipes.polling || !hub->hub_ready) {
+        return usb.count == 0 || !hub->hub_ready ? KERR_NODEV : KERR_BUSY;
     }
-    rc = configure_first(hub);
-    rc = rc != KERR_OK ? rc : control(hub, &hub_descriptor, hub->buffer_phys);
-    if (rc != KERR_OK) {
-        return rc;
+    for (uint32_t p = 1; rc == KERR_OK && p <= hub->hub_ports && p <= max; p++) {
+        rc = hub_port_status(hub, p, &status[p - 1u], &change);
+        status[p - 1u] |= change << 16;
     }
-    ports = hub->buffer[2];
-    rc = power_the_ports(hub, ports, 2u * hub->buffer[5]);
-    for (uint32_t p = 1; rc == KERR_OK && p <= ports && p <= max; p++) {
-        struct xhci_setup get = {0xa3u, 0u, 0, (uint16_t)p, 4u};
-        rc = control(hub, &get, hub->buffer_phys);
-        status[p - 1u] = hub->buffer[0] | (hub->buffer[1] << 8) | (hub->buffer[2] << 16) |
-                         ((uint32_t)hub->buffer[3] << 24);
-    }
-    return rc != KERR_OK ? rc : (int)ports;
+    return rc != KERR_OK ? rc : (int)hub->hub_ports;
 }

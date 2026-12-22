@@ -20,9 +20,9 @@
  * EPOLLIN). With `minikern.hidlog` and no holder, the thread prints each
  * record instead: what the QEMU test and a first look at the board read.
  *
- * Not yet: devices behind a hub (the board's VL805 has one: a keyboard there
- * needs the hub's ports, a route string and a transaction translator),
- * hot-plug, and an endpoint stopped by an error is left stopped. */
+ * Devices behind a hub on a root port are reached too (drivers/xhci.h): the
+ * board's keyboard sits behind the VL805's hub. Not yet: hot-plug, and an
+ * endpoint stopped by an error is left stopped. */
 #ifndef MINIKERN_KERNEL_HIDDEV_H
 #define MINIKERN_KERNEL_HIDDEV_H
 

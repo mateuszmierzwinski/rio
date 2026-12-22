@@ -98,3 +98,21 @@ mem: the kernel heap took 892 pages and gave back 12
 sched: 535 sleeps, woken 580 us late on average, 1518 us at worst
 sched: 0 missed pokes, 0 lost deadlines
 PASS
+
+
+Behind a hub (added the same day): core/usbhub.{h,c} (hub descriptor, routes,
+speeds, when a transaction translator is needed; usbhub_test, usbhub_cve_test)
+and drivers/xhci.c enumerating what is behind each hub on a root port.
+QEMU, HID_THROUGH_HUB=1 (usb-hub on a root port, keyboard on its port 1, mouse on 3):
+xhci: hub on port 5, its port 1: 0627:0001, speed 1, route 00001
+xhci: hub on port 5, its port 3: 0627:0001, speed 1, route 00003
+usb: port 5 slot 1 speed 1: 0409:55aa, class 09, ep0 packet 8
+usbhid: device 1 interface 0: a boot keyboard, endpoint 81, 8 bytes every 10
+usbhid: device 2 interface 0: a boot mouse, endpoint 81, 4 bytes every 10
+usbhid: /dev/hid rc 0
+hid: all ok
+PASS
+
+Board, kernel s25x, one boot with minikern.usb: the VL805 hub (2109:3431, high
+speed) configured and accepted as a hub by Configure Endpoint (no refusal line),
+4 ports empty, no HID; then the original cmdline and Go gate 177: 39/39.

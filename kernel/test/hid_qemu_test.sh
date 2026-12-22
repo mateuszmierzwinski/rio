@@ -6,6 +6,11 @@
 #
 #   hid_qemu_test.sh <image> <hid_test> [prog_qemu_test.sh]
 #
+# HID_THROUGH_HUB=1 puts both behind a usb-hub on a root port instead: the
+# hub's configuration, its ports powered and reset, route strings. QEMU's hub
+# is full speed, so a transaction translator (a slow device behind a
+# high-speed hub, as on the board) is not exercised.
+#
 # What it proves: enumeration of every root port, the configuration
 # descriptor's walk, Configure Endpoint, SET_CONFIGURATION, the boot protocol,
 # interrupt transfers kept in flight, the usbhid thread's polling, and
@@ -38,7 +43,11 @@ driver="$(mktemp)"
 trap 'rm -f "$driver"' EXIT
 printf '#!/usr/bin/env bash\nHID_DRIVE=1 exec bash %q "$@"\n' "$here/$(basename "$0")" > "$driver"
 chmod +x "$driver"
+devices="-device usb-kbd,bus=usbx.0 -device usb-mouse,bus=usbx.0"
+if [ "${HID_THROUGH_HUB:-}" = 1 ]; then
+    devices="-device usb-hub,bus=usbx.0,port=1 -device usb-kbd,bus=usbx.0,port=1.1 -device usb-mouse,bus=usbx.0,port=1.3"
+fi
 QEMU_DRIVER="$driver" \
-QEMU_EXTRA="-device qemu-xhci,id=usbx -device usb-kbd,bus=usbx.0 -device usb-mouse,bus=usbx.0" \
+QEMU_EXTRA="-device qemu-xhci,id=usbx $devices" \
 MINIKERN_EXTRA="minikern.usb ${MINIKERN_EXTRA:-}" \
     bash "$prog_test" "$image" "$program" 120

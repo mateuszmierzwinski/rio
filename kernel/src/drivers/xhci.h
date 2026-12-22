@@ -53,7 +53,8 @@ void xhci_trace_ports(bool on);
 
 /* What enumerating a device found. */
 struct xhci_device {
-    uint32_t port;
+    uint32_t port;  /* the root port it is reached through */
+    uint32_t route; /* the route string: 0 on a root port, the hub's port behind one */
     uint32_t slot;
     uint32_t speed;
     uint16_t vendor;
@@ -70,7 +71,10 @@ struct xhci_device {
  * descriptor: a slot, its contexts, an Address Device command and control
  * transfers (at full speed, endpoint 0's packet size told to the controller
  * first). Once a boot: a second call returns the first's count. Devices are
- * numbered from 0 in port order. Devices behind a hub are not reached. */
+ * numbered from 0: root ports in order, then what is behind each hub on a
+ * root port (configured, ports powered and reset one by one; a low- or
+ * full-speed device behind a high-speed hub through its transaction
+ * translator). A hub behind a hub is not looked into. */
 uint32_t xhci_enumerate_all(void);
 
 /* What enumerating device `device` found; KERR_NOENT past the count. */
@@ -121,7 +125,8 @@ uint32_t xhci_poll(xhci_report_fn fn, void *ctx);
  * not handled yet) and events that matched no transfer of ours. */
 void xhci_poll_counts(uint64_t *halts, uint64_t *port_events, uint64_t *strays);
 
-/* When the first device is a hub (and before polling starts): configures it, powers its ports, and fills
+/* When the first device is a hub that enumeration made ready (and before
+ * polling starts): fills
  * `status` with each port's wPortStatus | wPortChange << 16 (bit 0
  * connected, 1 enabled, 9 low speed, 10 high speed). Returns the number of
  * ports, or a negative error. */

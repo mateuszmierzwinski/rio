@@ -188,9 +188,11 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   root port's device is enumerated, boot keyboards and mice get their interrupt IN endpoints and the boot protocol, and
   the `usbhid` thread polls the event ring every 8 ms (no xHCI interrupt yet). `/dev/hid` (root, 0600, one holder)
   gives 32-byte records displayd reads; `minikern.hidlog` prints them while nobody holds it. Once polling starts,
-  `xhci_control` is refused (its wait would eat the endpoints' events). Not yet: devices behind a hub (the board's
-  VL805 has one), hot-plug. QEMU proves it end to end: `test/on_workstation.sh test/hid_qemu_test.sh <image> <hid_test>
-  test/prog_qemu_test.sh` (`refs/minikern/2026-12-22-usb-hid-qemu.txt`). USB stays off by default: hibernation
+  `xhci_control` is refused (its wait would eat the endpoints' events). Devices behind a hub on a root port are
+  reached (`core/usbhub.h`: route strings, the hub told to the controller, a slow device behind a high-speed hub through
+  its transaction translator — the board's case, proven only there). Not yet: hot-plug, hubs behind hubs. QEMU proves
+  it end to end, on root ports and (`HID_THROUGH_HUB=1`) behind a usb-hub: `test/on_workstation.sh
+  test/hid_qemu_test.sh <image> <hid_test> test/prog_qemu_test.sh` (`refs/minikern/2026-12-22-usb-hid-qemu.txt`). USB stays off by default: hibernation
   refuses while xHCI runs (S1.6).
 - **memfd seals and `fallocate`** (2026-12-22, for Wayland clients): `MFD_ALLOW_SEALING`, `MFD_NOEXEC_SEAL`,
   F_ADD_SEALS/F_GET_SEALS with SEAL, SHRINK, GROW, EXEC kept as Linux keeps them; **F_SEAL_WRITE and

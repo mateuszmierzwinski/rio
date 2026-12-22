@@ -829,6 +829,35 @@ cc_test(
     ],
 )
 
+# A USB 2.0 hub's descriptor, port status and routes (plan E4.5): pure,
+# because the hub's words are a device's.
+cc_library(
+    name = "usbhub",
+    srcs = ["src/core/usbhub.c"],
+    hdrs = ["src/core/usbhub.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "usbhub_test",
+    size = "small",
+    srcs = ["test/usbhub_test.c"],
+    deps = [
+        ":ktest",
+        ":usbhub",
+    ],
+)
+
+cc_test(
+    name = "usbhub_cve_test",
+    size = "small",
+    srcs = ["test/cve/usbhub_cve_test.c"],
+    deps = [
+        ":ktest",
+        ":usbhub",
+    ],
+)
+
 # A USB configuration descriptor, read for its boot HID interfaces (plan
 # E4.5): pure, because every byte of it is the device's.
 cc_library(
@@ -1991,6 +2020,7 @@ test_suite(
         ":shebang_cve_test",
         ":tcp_hostile_test",
         ":usbdesc_cve_test",
+        ":usbhub_cve_test",
         ":xfs_test",
     ],
 )
@@ -2050,6 +2080,7 @@ cc_library(
         ":drivers_pci",
         ":kernel_mem",
         ":usbdesc",
+        ":usbhub",
     ],
 )
 
