@@ -62,12 +62,66 @@ struct xhci_device {
     uint8_t max_packet0;
 };
 
-/* Addresses the first enabled device and reads its device descriptor: a
- * slot, its contexts, an Address Device command and one control transfer.
- * KERR_NOENT when no port has an enabled device. */
+/* Devices on root ports kept, and interrupt endpoints. */
+#define XHCI_DEVICES 8u
+#define XHCI_PIPES 16u
+
+/* Addresses every enabled device on a root port and reads its device
+ * descriptor: a slot, its contexts, an Address Device command and control
+ * transfers (at full speed, endpoint 0's packet size told to the controller
+ * first). Once a boot: a second call returns the first's count. Devices are
+ * numbered from 0 in port order. Devices behind a hub are not reached. */
+uint32_t xhci_enumerate_all(void);
+
+/* What enumerating device `device` found; KERR_NOENT past the count. */
+int xhci_device_info(uint32_t device, struct xhci_device *out);
+
+/* xhci_enumerate_all, then the first device's description. KERR_NOENT when
+ * no port has an enabled device. */
 int xhci_enumerate_first_port(struct xhci_device *out);
 
-/* When the first device is a hub: configures it, powers its ports, and fills
+/* A control request's setup packet. */
+struct xhci_setup {
+    uint8_t type; /* bmRequestType: direction (bit 7: in), kind, recipient */
+    uint8_t request;
+    uint16_t value;
+    uint16_t index;
+    uint16_t length;
+};
+
+/* One control transfer to device `device`; `data` is the kernel's (length
+ * bytes, at most a page), copied to the device for an OUT request and from it
+ * for an IN one. A STALL resets endpoint 0 so later requests still go.
+ * KERR_BUSY once polling has started: a transfer's wait would take the
+ * interrupt endpoints' events. */
+int xhci_control(uint32_t device, const struct xhci_setup *setup, void *data);
+
+/* Configures an interrupt IN endpoint of device `device` (Configure Endpoint)
+ * and gives it a ring: its handle (0 and up), or an error. Nothing moves until
+ * xhci_poll_start. `b_interval` is the endpoint descriptor's. KERR_INVAL for
+ * an OUT or impossible endpoint or a packet over 256 bytes. */
+int xhci_interrupt_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t b_interval);
+
+/* Puts transfers on every open interrupt endpoint and rings their doorbells.
+ * From here on the event ring is xhci_poll's alone, so control transfers are
+ * refused. KERR_NOENT when no endpoint was open (polling starts anyway). */
+int xhci_poll_start(void);
+
+/* What a completed interrupt transfer brought: `pipe` is the handle
+ * xhci_interrupt_open gave. `data` is valid for the call only. */
+typedef void (*xhci_report_fn)(void *ctx, uint32_t pipe, const uint8_t *data, uint32_t length);
+
+/* Takes the events that are waiting, without waiting for any: each
+ * completed interrupt transfer is handed to `fn` and queued again. An
+ * endpoint that reports an error is stopped (said once and counted). How
+ * many reports were handed on. Bounded per call. Under the kernel lock. */
+uint32_t xhci_poll(xhci_report_fn fn, void *ctx);
+
+/* Endpoints stopped by an error, port-change events seen (plugs and unplugs,
+ * not handled yet) and events that matched no transfer of ours. */
+void xhci_poll_counts(uint64_t *halts, uint64_t *port_events, uint64_t *strays);
+
+/* When the first device is a hub (and before polling starts): configures it, powers its ports, and fills
  * `status` with each port's wPortStatus | wPortChange << 16 (bit 0
  * connected, 1 enabled, 9 low speed, 10 high speed). Returns the number of
  * ports, or a negative error. */

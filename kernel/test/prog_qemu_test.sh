@@ -12,6 +12,11 @@
 # adds files to the root: a dynamic program's loader and libraries. A path
 # ending in / is a directory, and its file a tar to unpack there.
 #
+# QEMU_EXTRA adds emulator arguments (devices: hid_qemu_test.sh's USB keyboard
+# and mouse). QEMU_DRIVER names a script run beside the emulator as
+# `<script> <monitor port> <console log>`: it drives the machine through the
+# monitor while the program runs (hid_qemu_test.sh types through it).
+#
 # The emulator is for finding and bisecting; the board stays the gate.
 set -euo pipefail
 
@@ -57,11 +62,21 @@ mkfs.xfs -q -f -m crc=1,finobt=1,reflink=0,rmapbt=0,bigtime=0,inobtcount=0 \
     fail "mkfs.xfs refused to make the image"
 
 status=0
+monitor=()
+if [ -n "${QEMU_DRIVER:-}" ]; then
+    port=$((40000 + RANDOM % 20000))
+    monitor=(-monitor "tcp:127.0.0.1:$port,server,nowait")
+    : > "$log"
+    "$QEMU_DRIVER" "$port" "$log" &
+fi
+# shellcheck disable=SC2086  # QEMU_EXTRA is words on purpose
 timeout "$limit" qemu-system-riscv64 -M virt -smp 4 -accel tcg,thread=multi -m 2G -nographic \
     -bios default -kernel "$image" \
     -drive "file=$tmp/fs.img,if=none,format=raw,id=nvm0" -device nvme,serial=mkprog,drive=nvm0 \
+    ${QEMU_EXTRA:-} "${monitor[@]}" \
     -append "console=sbi minikern.halt=poweroff minikern.init=1 ${MINIKERN_EXTRA:-}" \
     > "$log" 2>&1 < /dev/null || status=$?
+wait
 tr -d '\r' < "$log" | sed -E 's/^\[[0-9:.]+\] [A-Z] //' > "$log.clean" && mv "$log.clean" "$log"
 cat "$log"
 

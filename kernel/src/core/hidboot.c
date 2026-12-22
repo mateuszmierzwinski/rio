@@ -62,9 +62,13 @@ static uint32_t key_events(const uint8_t *from, const uint8_t *against, bool dow
 
 uint32_t hidboot_keyboard_report(struct hidboot_keyboard *st, const uint8_t *report, uint32_t len,
                                  struct hidboot_key_event *out) {
-    const uint8_t *keys = report + 2;
+    const uint8_t *keys;
     uint32_t n;
-    if (report == NULL || len != HIDBOOT_KEYBOARD_BYTES || is_rollover(keys)) {
+    if (report == NULL || len != HIDBOOT_KEYBOARD_BYTES) {
+        return 0;
+    }
+    keys = report + 2; /* after the test: arithmetic on NULL is undefined */
+    if (is_rollover(keys)) {
         return 0;
     }
     n = modifier_events(st->mods, report[0], out, 0);

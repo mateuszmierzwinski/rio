@@ -60,6 +60,7 @@
 #include "kernel/pcmdev.h"
 #include "kernel/freezetest.h"
 #include "kernel/hibernate.h"
+#include "kernel/hiddev.h"
 #include "kernel/hibresume.h"
 #include "kernel/syspower.h"
 #include "drivers/inno_hdmi.h"
@@ -2482,6 +2483,19 @@ static void report_the_hub_ports(void) {
     }
 }
 
+/* Boot keyboards and mice on the root ports, as /dev/hid (E4.5): root's
+ * alone, 0600, as displayd is root's. `minikern.hidlog` prints each record
+ * while nobody holds the device. */
+static void start_the_keyboards_and_mice(void) {
+    const struct device_owner root_only = {0600u, 0u, 0u};
+    int rc = hiddev_install(&root_only, cmdline_has(boot_cmdline, "minikern.hidlog"));
+    if (rc == KERR_NOENT) {
+        kprintf("usbhid: no boot keyboard or mouse\n");
+        return;
+    }
+    kprintf("usbhid: %s rc %d\n", HIDDEV_PATH, rc);
+}
+
 /* USB: the VL805 the PCIe work has been enumerating and ignoring.
  *
  * Reported in stages because each is provable on its own — the controller's
@@ -2533,6 +2547,7 @@ static void bring_up_usb(void) {
             kprintf("usb: no device could be enumerated (rc %d)\n", rc);
         }
     }
+    start_the_keyboards_and_mice();
 }
 
 /* ── the SoC's temperature, through /proc ──────────────────────────────── */

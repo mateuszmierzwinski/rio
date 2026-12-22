@@ -52,16 +52,40 @@ cc_binary(
         "src/cursor.c",
         "src/cursor.h",
         "src/displayd_main.c",
+        "src/hid_dev.c",
         "src/input.c",
-        "src/input.h",
-        "src/input_ring.h",
         "src/screen.h",
         "src/screen_fb.c",
     ],
     copts = _COPTS,
     deps = [
         ":core",
+        ":hid",
         ":wayland",
+    ],
+)
+
+# /dev/hid's records into the input handlers (plan E4.5): pure, host-tested.
+cc_library(
+    name = "hid",
+    srcs = ["src/hid.c"],
+    hdrs = [
+        "src/hid.h",
+        "src/input.h",
+        "src/input_ring.h",
+    ],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "hid_test",
+    size = "small",
+    srcs = ["test/hid_test.c"],
+    copts = _COPTS,
+    deps = [
+        ":check",
+        ":hid",
     ],
 )
 

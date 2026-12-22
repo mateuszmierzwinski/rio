@@ -4,6 +4,7 @@
 #include "arch/riscv/timer.h"
 #include "core/console.h"
 #include "core/errno.h"
+#include "core/usbdesc.h"
 #include "drivers/pci.h"
 #include "kernel/mem.h"
 
@@ -93,6 +94,10 @@
 #define TRB_LINK 6u
 #define TRB_ENABLE_SLOT 9u
 #define TRB_ADDRESS_DEVICE 11u
+#define TRB_CONFIGURE_ENDPOINT 12u
+#define TRB_EVALUATE_CONTEXT 13u
+#define TRB_RESET_ENDPOINT 14u
+#define TRB_SET_TR_DEQUEUE 16u
 #define TRB_EVENT_TRANSFER 32u
 #define TRB_EVENT_COMMAND 33u
 #define TRB_EVENT_PORT 34u
@@ -103,8 +108,11 @@
 #define TRB_IOC (1u << 5)   /* interrupt on completion: without it, no event */
 #define TRB_IDT (1u << 6)   /* immediate data: the setup bytes are in the TRB */
 #define TRB_SLOT(id) ((uint32_t)(id) << 24)
+#define TRB_ENDPOINT(dci) ((uint32_t)(dci) << 16)
 #define COMPLETION_CODE(status) (((status) >> 24) & 0xffu)
 #define COMPLETION_SUCCESS 1u
+#define COMPLETION_STALL 6u
+#define COMPLETION_SHORT_PACKET 13u
 
 /* How long a command or transfer may take before the driver gives up. The
  * specification's own limit for a command is 5 seconds; a control transfer
@@ -552,13 +560,15 @@ static bool reset_one_port_once(uint32_t n) {
  * is the driver's job. Leaving it stale means the controller eventually sees
  * a ring it cannot write to, and it stops reporting — so a port that would
  * have come up on the second attempt never reports that it did. */
+/* Whether the controller has written the next event entry this lap. */
+static bool event_waiting(void) {
+    volatile struct trb *e = &xhci.event_ring[xhci.event_index];
+    return ((e->control & TRB_CYCLE) != 0) == xhci.event_cycle;
+}
+
 static void drain_events(void) {
     struct trb ignored;
-    for (uint32_t i = 0; i < 32u; i++) {
-        volatile struct trb *e = &xhci.event_ring[xhci.event_index];
-        if (((e->control & TRB_CYCLE) != 0) != xhci.event_cycle) {
-            return; /* nothing more this lap */
-        }
+    for (uint32_t i = 0; i < 32u && event_waiting(); i++) {
         if (next_event(&ignored) != KERR_OK) {
             return;
         }
@@ -721,7 +731,7 @@ static int do_command(uint64_t parameter, uint32_t control, struct trb *event) {
     return KERR_OK;
 }
 
-/* ── enumerating one device ────────────────────────────────────────────── */
+/* ── enumerating devices ───────────────────────────────────────────────── */
 
 /* Where a field lives in a context, given that contexts are 32 or 64 bytes.
  * Every access goes through this rather than through a struct, because a
@@ -745,15 +755,80 @@ static uint32_t max_packet_for(uint32_t speed) {
     }
 }
 
+/* A transfer ring: endpoint 0's and each interrupt endpoint's. */
+struct xring {
+    struct trb *trbs;
+    phys_t phys;
+    uint32_t index;
+    bool cycle;
+};
+
+static int xring_make(struct xring *r) {
+    r->trbs = dma_page(&r->phys);
+    r->index = 0;
+    r->cycle = true;
+    return r->trbs == NULL ? KERR_NOMEM : KERR_OK;
+}
+
+/* Where the next TRB goes, as the controller addresses it: a dequeue pointer
+ * set there skips whatever was queued before. */
+static phys_t xring_next(const struct xring *r) {
+    return r->phys + r->index * sizeof(struct trb);
+}
+
+/* Puts one TRB on a ring, wrapping through a Link TRB at the end (the ring
+ * would otherwise run off its page after ~85 control transfers). The cycle
+ * bit goes last: the controller may act the moment it sees it. */
+static void xring_put(struct xring *r, uint64_t parameter, uint32_t status, uint32_t control) {
+    if (r->index == RING_ENTRIES - 1u) {
+        r->trbs[r->index].parameter = r->phys;
+        r->trbs[r->index].status = 0;
+        r->trbs[r->index].control =
+            TRB_SET_TYPE(TRB_LINK) | (1u << 1) | (r->cycle ? TRB_CYCLE : 0u);
+        r->index = 0;
+        r->cycle = !r->cycle;
+    }
+    r->trbs[r->index].parameter = parameter;
+    r->trbs[r->index].status = status;
+    __asm__ volatile("fence w, w" : : : "memory");
+    r->trbs[r->index].control = control | (r->cycle ? TRB_CYCLE : 0u);
+    r->index++;
+}
+
+/* A device on a root port, addressed: its slot, contexts, endpoint 0's ring
+ * and a page for what its control transfers carry. */
 struct enumerated {
     uint32_t slot;
+    uint32_t speed;
+    uint32_t context_entries; /* the slot context's: the highest endpoint index in use */
     void *input_context;
     phys_t input_context_phys;
-    struct trb *ep0_ring;
-    phys_t ep0_ring_phys;
-    uint32_t ep0_index;
-    bool ep0_cycle;
+    struct xring ep0;
+    uint8_t *buffer;
+    phys_t buffer_phys;
+    struct xhci_device info;
 };
+
+static struct {
+    struct enumerated dev[XHCI_DEVICES];
+    uint32_t count;
+    bool done;
+} usb;
+
+/* The slot context and endpoint 0's in the input context: route string zero
+ * (a root-hub port), the speed, one context entry, the port; endpoint 0 a
+ * control endpoint with three retries and its ring. */
+static void write_address_contexts(struct enumerated *dev, uint32_t port) {
+    void *ic = dev->input_context;
+    *context_word(ic, 0, 1) = 0x3u; /* add the slot and ep0 */
+    *context_word(ic, 1, 0) = (dev->speed << 20) | (1u << 27);
+    *context_word(ic, 1, 1) = port << 16;
+    *context_word(ic, 2, 1) = (3u << 1) | (4u << 3) | (max_packet_for(dev->speed) << 16);
+    *context_word(ic, 2, 2) = (uint32_t)(dev->ep0.phys) | 1u;
+    *context_word(ic, 2, 3) = (uint32_t)(dev->ep0.phys >> 32);
+    *context_word(ic, 2, 4) = 8u; /* average TRB length */
+    dev->context_entries = 1u;
+}
 
 /* Asks for a slot, builds its contexts and addresses the device. */
 static int address_the_device(uint32_t port, uint32_t speed, struct enumerated *dev) {
@@ -765,65 +840,36 @@ static int address_the_device(uint32_t port, uint32_t speed, struct enumerated *
         return rc;
     }
     dev->slot = (event.control >> 24) & 0xffu;
+    dev->speed = speed;
     if (dev->slot == 0 || dev->slot > xhci.slots) {
         return KERR_IO;
     }
     device_context = dma_page(&device_context_phys);
     dev->input_context = dma_page(&dev->input_context_phys);
-    dev->ep0_ring = dma_page(&dev->ep0_ring_phys);
-    if (device_context == NULL || dev->input_context == NULL || dev->ep0_ring == NULL) {
+    if (device_context == NULL || dev->input_context == NULL || xring_make(&dev->ep0) != KERR_OK) {
         return KERR_NOMEM;
     }
     /* The controller finds a slot's context through this array, so it is
      * what makes the slot exist as far as the hardware is concerned. */
     xhci.dcbaa[dev->slot] = device_context_phys;
-    /* The input context: an control block, then the slot context, then
-     * endpoint 0's. Index 0 is the control block, 1 the slot, 2 endpoint 0. */
-    *context_word(dev->input_context, 0, 1) = 0x3u; /* add the slot and ep0 */
-    /* Route string zero (a root-hub port), the speed, and one context
-     * entry — the count is the *highest* endpoint index in use, and a zero
-     * here means the controller reads no endpoint at all. */
-    *context_word(dev->input_context, 1, 0) = (speed << 20) | (1u << 27);
-    *context_word(dev->input_context, 1, 1) = port << 16;
-    /* Endpoint 0: a control endpoint, three retries, and its ring. */
-    *context_word(dev->input_context, 2, 1) =
-        (3u << 1) | (4u << 3) | (max_packet_for(speed) << 16);
-    *context_word(dev->input_context, 2, 2) = (uint32_t)(dev->ep0_ring_phys) | 1u;
-    *context_word(dev->input_context, 2, 3) = (uint32_t)(dev->ep0_ring_phys >> 32);
-    *context_word(dev->input_context, 2, 4) = 8u; /* average TRB length */
-    dev->ep0_cycle = true;
-    dev->ep0_index = 0;
+    write_address_contexts(dev, port);
     __asm__ volatile("fence w, w" : : : "memory");
     return do_command(dev->input_context_phys,
                       TRB_SET_TYPE(TRB_ADDRESS_DEVICE) | TRB_SLOT(dev->slot), &event);
 }
 
-/* One control-transfer request: the setup packet's fields. */
-struct control_request {
-    uint8_t type; /* bmRequestType: direction, kind, recipient */
-    uint8_t request;
-    uint16_t value;
-    uint16_t index;
-    uint16_t length;
-};
-
-/* Puts one TRB on endpoint 0's ring, wrapping through a Link TRB at the end
- * (the ring would otherwise run off its page after ~85 transfers). */
-static void ep0_put(struct enumerated *dev, uint64_t parameter, uint32_t status,
-                    uint32_t control) {
-    struct trb *ring = dev->ep0_ring;
-    if (dev->ep0_index == RING_ENTRIES - 1u) {
-        ring[dev->ep0_index].parameter = dev->ep0_ring_phys;
-        ring[dev->ep0_index].status = 0;
-        ring[dev->ep0_index].control =
-            TRB_SET_TYPE(TRB_LINK) | (1u << 1) | (dev->ep0_cycle ? TRB_CYCLE : 0u);
-        dev->ep0_index = 0;
-        dev->ep0_cycle = !dev->ep0_cycle;
+/* Endpoint 0 halted on a STALL (a request the device does not do): reset it
+ * and move its dequeue pointer past what was queued, or every later control
+ * transfer to the device fails behind it. */
+static void recover_ep0(struct enumerated *dev) {
+    struct trb event;
+    if (do_command(0, TRB_SET_TYPE(TRB_RESET_ENDPOINT) | TRB_SLOT(dev->slot) | TRB_ENDPOINT(1u),
+                   &event) != KERR_OK) {
+        return;
     }
-    ring[dev->ep0_index].parameter = parameter;
-    ring[dev->ep0_index].status = status;
-    ring[dev->ep0_index].control = control | (dev->ep0_cycle ? TRB_CYCLE : 0u);
-    dev->ep0_index++;
+    (void)do_command(xring_next(&dev->ep0) | (dev->ep0.cycle ? 1u : 0u),
+                     TRB_SET_TYPE(TRB_SET_TR_DEQUEUE) | TRB_SLOT(dev->slot) | TRB_ENDPOINT(1u),
+                     &event);
 }
 
 /* One control transfer: setup, an optional data stage, and the status
@@ -831,19 +877,18 @@ static void ep0_put(struct enumerated *dev, uint64_t parameter, uint32_t status,
  * stage leaves the endpoint halted for everything after it. The data stage's
  * direction is the request type's top bit; the status stage goes the other
  * way, or in when there is no data. */
-static int control(struct enumerated *dev, const struct control_request *r, phys_t buffer_phys) {
+static int control(struct enumerated *dev, const struct xhci_setup *r, phys_t buffer_phys) {
     struct trb event;
     bool in = (r->type & 0x80u) != 0;
     uint32_t trt = r->length == 0 ? 0u : (in ? 3u : 2u);
     uint64_t setup = (uint64_t)r->type | ((uint64_t)r->request << 8) |
                      ((uint64_t)r->value << 16) | ((uint64_t)r->index << 32) |
                      ((uint64_t)r->length << 48);
-    ep0_put(dev, setup, 8u, TRB_SET_TYPE(TRB_SETUP) | TRB_IDT | (trt << 16));
+    xring_put(&dev->ep0, setup, 8u, TRB_SET_TYPE(TRB_SETUP) | TRB_IDT | (trt << 16));
     if (r->length != 0) {
-        ep0_put(dev, buffer_phys, r->length, TRB_SET_TYPE(TRB_DATA) | (in ? (1u << 16) : 0u));
+        xring_put(&dev->ep0, buffer_phys, r->length, TRB_SET_TYPE(TRB_DATA) | (in ? (1u << 16) : 0u));
     }
-    ep0_put(dev, 0, 0, TRB_SET_TYPE(TRB_STATUS) | TRB_IOC | (in && r->length != 0 ? 0u : (1u << 16)));
-    __asm__ volatile("fence w, w" : : : "memory");
+    xring_put(&dev->ep0, 0, 0, TRB_SET_TYPE(TRB_STATUS) | TRB_IOC | (in && r->length != 0 ? 0u : (1u << 16)));
     /* Endpoint 0's doorbell is 1: 0 belongs to the command ring. */
     ring_doorbell(dev->slot, 1u);
     if (await_event(TRB_EVENT_TRANSFER, &event) != KERR_OK) {
@@ -852,61 +897,314 @@ static int control(struct enumerated *dev, const struct control_request *r, phys
     if (COMPLETION_CODE(event.status) != COMPLETION_SUCCESS) {
         kprintf("xhci: control request %02x/%02x failed, completion code %u\n", r->type,
                 r->request, COMPLETION_CODE(event.status));
+        if (COMPLETION_CODE(event.status) == COMPLETION_STALL) {
+            recover_ep0(dev);
+        }
         return KERR_IO;
     }
     return KERR_OK;
 }
 
-/* The device the first enumeration found, kept for what comes after the
- * descriptor (a hub's ports), with a DMA page for its transfers. */
-static struct enumerated first;
-static uint8_t *first_buffer;
-static phys_t first_buffer_phys;
+/* Endpoint 0's largest packet, told to the controller (Evaluate Context): a
+ * full-speed device's may be 8, 16 or 32 rather than the 64 assumed. */
+static int set_ep0_max_packet(struct enumerated *dev, uint32_t packet) {
+    struct trb event;
+    void *ic = dev->input_context;
+    *context_word(ic, 0, 0) = 0;
+    *context_word(ic, 0, 1) = 1u << 1; /* endpoint 0's context only */
+    *context_word(ic, 2, 1) = (*context_word(ic, 2, 1) & 0xffffu) | (packet << 16);
+    __asm__ volatile("fence w, w" : : : "memory");
+    return do_command(dev->input_context_phys,
+                      TRB_SET_TYPE(TRB_EVALUATE_CONTEXT) | TRB_SLOT(dev->slot), &event);
+}
+
+/* The device descriptor, into the device's page. At full speed the first 8
+ * bytes come first: they fit any packet size, and say the real one. */
+static int read_device_descriptor(struct enumerated *dev) {
+    static const struct xhci_setup first8 = {0x80u, 6u, 0x0100u, 0, 8u};
+    static const struct xhci_setup whole = {0x80u, 6u, 0x0100u, 0, 18u};
+    if (dev->speed == 1u) {
+        int rc = control(dev, &first8, dev->buffer_phys);
+        uint8_t packet = dev->buffer[7];
+        if (rc == KERR_OK && (packet == 8u || packet == 16u || packet == 32u)) {
+            rc = set_ep0_max_packet(dev, packet);
+        }
+        if (rc != KERR_OK) {
+            return rc;
+        }
+    }
+    return control(dev, &whole, dev->buffer_phys);
+}
+
+static void remember_the_descriptor(struct enumerated *dev, uint32_t port) {
+    const uint8_t *d = dev->buffer;
+    dev->info.port = port;
+    dev->info.slot = dev->slot;
+    dev->info.speed = dev->speed;
+    dev->info.vendor = (uint16_t)(d[8] | (d[9] << 8));
+    dev->info.product = (uint16_t)(d[10] | (d[11] << 8));
+    dev->info.device_class = d[4];
+    dev->info.max_packet0 = d[7];
+}
+
+/* Addresses what is on root port n and reads its device descriptor.
+ * KERR_NOENT when nothing is there or the port did not enable. */
+static int enumerate_port(uint32_t n, struct enumerated *dev) {
+    uint32_t sc = rd32(xhci.op, OP_PORTSC(n));
+    int rc;
+    if ((sc & PORTSC_CCS) == 0 || (sc & PORTSC_PED) == 0) {
+        return KERR_NOENT; /* nothing attached, or it did not enable */
+    }
+    dev->buffer = dma_page(&dev->buffer_phys);
+    if (dev->buffer == NULL) {
+        return KERR_NOMEM;
+    }
+    rc = address_the_device(n, (sc >> 10) & 0xfu, dev);
+    rc = rc != KERR_OK ? rc : read_device_descriptor(dev);
+    if (rc == KERR_OK) {
+        remember_the_descriptor(dev, n);
+    }
+    return rc;
+}
+
+uint32_t xhci_enumerate_all(void) {
+    if (!xhci.running || usb.done) {
+        return usb.count;
+    }
+    usb.done = true;
+    for (uint32_t n = 1; n <= xhci.ports && usb.count < XHCI_DEVICES; n++) {
+        struct enumerated *dev = &usb.dev[usb.count];
+        int rc = enumerate_port(n, dev);
+        if (rc == KERR_OK) {
+            usb.count++;
+        } else if (rc != KERR_NOENT) {
+            /* Its slot and pages stay taken: a boot-time loss, bounded by the
+             * port count. */
+            kprintf("xhci: port %u would not enumerate (rc %d)\n", n, rc);
+            *dev = (struct enumerated){0};
+        }
+    }
+    return usb.count;
+}
+
+int xhci_device_info(uint32_t device, struct xhci_device *out) {
+    if (device >= usb.count) {
+        return KERR_NOENT;
+    }
+    *out = usb.dev[device].info;
+    return KERR_OK;
+}
 
 int xhci_enumerate_first_port(struct xhci_device *out) {
-    struct enumerated dev = {0};
-    phys_t buffer_phys = 0;
-    uint8_t *buffer;
-    int rc;
     if (!xhci.running) {
         return KERR_NODEV;
     }
-    for (uint32_t n = 1; n <= xhci.ports; n++) {
-        uint32_t sc = rd32(xhci.op, OP_PORTSC(n));
-        uint32_t speed = (sc >> 10) & 0xfu;
-        if ((sc & PORTSC_CCS) == 0 || (sc & PORTSC_PED) == 0) {
-            continue; /* nothing attached, or it did not enable */
-        }
-        buffer = dma_page(&buffer_phys);
-        if (buffer == NULL) {
-            return KERR_NOMEM;
-        }
-        rc = address_the_device(n, speed, &dev);
-        if (rc != KERR_OK) {
-            kprintf("xhci: port %u would not address (rc %d)\n", n, rc);
-            continue;
-        }
-        /* The device descriptor: request 6, descriptor type 1, 18 bytes. */
-        {
-            static const struct control_request device_descriptor = {0x80u, 6u, 0x0100u, 0, 18u};
-            rc = control(&dev, &device_descriptor, buffer_phys);
-        }
-        if (rc != KERR_OK) {
-            continue;
-        }
-        out->port = n;
-        out->slot = dev.slot;
-        out->speed = speed;
-        out->vendor = (uint16_t)(buffer[8] | (buffer[9] << 8));
-        out->product = (uint16_t)(buffer[10] | (buffer[11] << 8));
-        out->device_class = buffer[4];
-        out->max_packet0 = buffer[7];
-        first = dev;
-        first_buffer = buffer;
-        first_buffer_phys = buffer_phys;
-        return KERR_OK;
+    (void)xhci_enumerate_all();
+    return xhci_device_info(0, out);
+}
+
+/* ── interrupt IN endpoints ────────────────────────────────────────────── */
+
+/* Transfers kept in flight on each endpoint, and the room for each one's
+ * data: a report comes while the driver handles the last, and a boot
+ * keyboard's or mouse's packet is 8 bytes or less. */
+#define PIPE_TRANSFERS 4u
+#define PIPE_BUFFER 256u
+#define POLL_EVENTS_MAX 64u /* events taken by one poll: bounds the time under the lock */
+
+struct pipe {
+    struct enumerated *dev;
+    struct xring ring;
+    uint8_t *data;
+    phys_t data_phys;
+    uint32_t dci;
+    uint32_t length;
+    bool halted;
+};
+
+static struct {
+    struct pipe p[XHCI_PIPES];
+    uint32_t count;
+    bool polling;
+    uint64_t halts, port_events, strays;
+} pipes;
+
+int xhci_control(uint32_t device, const struct xhci_setup *setup, void *data) {
+    struct enumerated *dev;
+    int rc;
+    if (device >= usb.count) {
+        return KERR_NOENT;
     }
-    return KERR_NOENT;
+    if (pipes.polling || setup->length > 4096u) {
+        return pipes.polling ? KERR_BUSY : KERR_INVAL;
+    }
+    dev = &usb.dev[device];
+    if ((setup->type & 0x80u) == 0 && setup->length != 0) {
+        for (uint32_t i = 0; i < setup->length; i++) {
+            dev->buffer[i] = ((const uint8_t *)data)[i];
+        }
+    }
+    rc = control(dev, setup, dev->buffer_phys);
+    if (rc == KERR_OK && (setup->type & 0x80u) != 0) {
+        for (uint32_t i = 0; i < setup->length; i++) {
+            ((uint8_t *)data)[i] = dev->buffer[i];
+        }
+    }
+    return rc;
+}
+
+/* The endpoint's context: an interrupt IN endpoint (type 7) with three
+ * retries, its packet, its period, its ring, and the payload per period. */
+static void write_interrupt_context(struct enumerated *dev, const struct pipe *p, uint8_t interval) {
+    void *ic = dev->input_context;
+    uint32_t at = p->dci + 1u; /* index 0 is the control block, 1 the slot */
+    for (uint32_t w = 0; w < xhci.context_bytes / 4u; w++) {
+        *context_word(ic, at, w) = 0;
+    }
+    *context_word(ic, at, 0) = (uint32_t)interval << 16;
+    *context_word(ic, at, 1) = (3u << 1) | (7u << 3) | (p->length << 16);
+    *context_word(ic, at, 2) = (uint32_t)p->ring.phys | 1u;
+    *context_word(ic, at, 3) = (uint32_t)(p->ring.phys >> 32);
+    *context_word(ic, at, 4) = p->length | (p->length << 16);
+}
+
+/* Configure Endpoint: adds the endpoint, and raises the slot's context
+ * entries to cover it (a controller reads no endpoint past that count). */
+static int configure_interrupt_endpoint(struct enumerated *dev, const struct pipe *p, uint8_t interval) {
+    struct trb event;
+    void *ic = dev->input_context;
+    dev->context_entries = p->dci > dev->context_entries ? p->dci : dev->context_entries;
+    *context_word(ic, 0, 0) = 0;
+    *context_word(ic, 0, 1) = 1u | (1u << p->dci);
+    *context_word(ic, 1, 0) = (*context_word(ic, 1, 0) & ~(0x1fu << 27)) | (dev->context_entries << 27);
+    write_interrupt_context(dev, p, interval);
+    __asm__ volatile("fence w, w" : : : "memory");
+    return do_command(dev->input_context_phys,
+                      TRB_SET_TYPE(TRB_CONFIGURE_ENDPOINT) | TRB_SLOT(dev->slot), &event);
+}
+
+static int interrupt_args_ok(uint32_t device, uint8_t endpoint, uint16_t max_packet) {
+    if (device >= usb.count) {
+        return KERR_NOENT;
+    }
+    if (pipes.polling || pipes.count == XHCI_PIPES) {
+        return pipes.polling ? KERR_BUSY : KERR_NOMEM;
+    }
+    if ((endpoint & 0x80u) == 0 || usbdesc_dci(endpoint) == 0 || max_packet == 0 ||
+        max_packet > PIPE_BUFFER) {
+        return KERR_INVAL;
+    }
+    return KERR_OK;
+}
+
+int xhci_interrupt_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t b_interval) {
+    struct pipe *p = &pipes.p[pipes.count];
+    int rc = interrupt_args_ok(device, endpoint, max_packet);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    *p = (struct pipe){.dev = &usb.dev[device], .dci = usbdesc_dci(endpoint), .length = max_packet};
+    p->data = dma_page(&p->data_phys);
+    if (p->data == NULL || xring_make(&p->ring) != KERR_OK) {
+        return KERR_NOMEM;
+    }
+    rc = configure_interrupt_endpoint(p->dev, p, usbdesc_xhci_interval(p->dev->speed, b_interval));
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    return (int)pipes.count++;
+}
+
+/* One transfer for the buffer at `buffer`: IOC alone, so each TRB makes
+ * exactly one event, short or not, and the transfers in flight stay
+ * PIPE_TRANSFERS. */
+static void pipe_queue(struct pipe *p, phys_t buffer) {
+    xring_put(&p->ring, buffer, p->length, TRB_SET_TYPE(TRB_NORMAL) | TRB_IOC);
+}
+
+int xhci_poll_start(void) {
+    if (pipes.polling) {
+        return KERR_BUSY;
+    }
+    drain_events();
+    for (uint32_t i = 0; i < pipes.count; i++) {
+        for (uint32_t t = 0; t < PIPE_TRANSFERS; t++) {
+            pipe_queue(&pipes.p[i], pipes.p[i].data_phys + t * PIPE_BUFFER);
+        }
+        ring_doorbell(pipes.p[i].dev->slot, pipes.p[i].dci);
+    }
+    pipes.polling = true;
+    return pipes.count == 0 ? KERR_NOENT : KERR_OK;
+}
+
+static struct pipe *pipe_of(uint32_t slot, uint32_t dci) {
+    for (uint32_t i = 0; i < pipes.count; i++) {
+        if (pipes.p[i].dev->slot == slot && pipes.p[i].dci == dci) {
+            return &pipes.p[i];
+        }
+    }
+    return NULL;
+}
+
+/* The buffer the completed TRB carried, from the TRB itself; false when the
+ * event names a TRB outside the ring or a buffer outside the pipe's page
+ * (a controller's word is checked like any other input). */
+static bool buffer_of(const struct pipe *p, uint64_t trb_phys, phys_t *buffer) {
+    uint64_t off = trb_phys - p->ring.phys, in_data;
+    if (trb_phys < p->ring.phys || off >= RING_ENTRIES * sizeof(struct trb) ||
+        off % sizeof(struct trb) != 0) {
+        return false;
+    }
+    *buffer = p->ring.trbs[off / sizeof(struct trb)].parameter;
+    in_data = *buffer - p->data_phys;
+    return *buffer >= p->data_phys && in_data < PIPE_TRANSFERS * PIPE_BUFFER &&
+           in_data % PIPE_BUFFER == 0;
+}
+
+/* A transfer event for an interrupt endpoint: the report handed on and the
+ * buffer queued again. An error halts the endpoint (the controller already
+ * has); it is said once and counted, and the endpoint is left alone. */
+static uint32_t take_transfer(const struct trb *e, xhci_report_fn fn, void *ctx) {
+    struct pipe *p = pipe_of(e->control >> 24, (e->control >> 16) & 0x1fu);
+    uint32_t code = COMPLETION_CODE(e->status), remaining = e->status & 0xffffffu;
+    phys_t buffer = 0;
+    if (p == NULL || p->halted || !buffer_of(p, e->parameter, &buffer)) {
+        pipes.strays++;
+        return 0;
+    }
+    if (code != COMPLETION_SUCCESS && code != COMPLETION_SHORT_PACKET) {
+        p->halted = true;
+        pipes.halts++;
+        kprintf("xhci: slot %u endpoint %u stopped, completion code %u\n", p->dev->slot, p->dci, code);
+        return 0;
+    }
+    fn(ctx, (uint32_t)(p - pipes.p), p->data + (buffer - p->data_phys),
+       remaining < p->length ? p->length - remaining : 0u);
+    pipe_queue(p, buffer);
+    ring_doorbell(p->dev->slot, p->dci);
+    return 1;
+}
+
+uint32_t xhci_poll(xhci_report_fn fn, void *ctx) {
+    struct trb e;
+    uint32_t reports = 0;
+    for (uint32_t i = 0; pipes.polling && i < POLL_EVENTS_MAX && event_waiting(); i++) {
+        if (next_event(&e) != KERR_OK) {
+            break;
+        }
+        if (TRB_TYPE(e.control) == TRB_EVENT_TRANSFER) {
+            reports += take_transfer(&e, fn, ctx);
+        } else if (TRB_TYPE(e.control) == TRB_EVENT_PORT) {
+            pipes.port_events++; /* a plug or unplug: hot-plug is not handled yet */
+        }
+    }
+    return reports;
+}
+
+void xhci_poll_counts(uint64_t *halts, uint64_t *port_events, uint64_t *strays) {
+    *halts = pipes.halts;
+    *port_events = pipes.port_events;
+    *strays = pipes.strays;
 }
 
 /* ── a hub on a root port ──────────────────────────────────────────────── */
@@ -916,23 +1214,23 @@ int xhci_enumerate_first_port(struct xhci_device *out) {
 
 /* Picks the first configuration: what a hub (or anything) needs before its
  * class requests mean anything. */
-static int configure_first(void) {
-    static const struct control_request config_descriptor = {0x80u, 6u, 0x0200u, 0, 9u};
-    struct control_request set = {0x00u, 9u, 0, 0, 0};
-    int rc = control(&first, &config_descriptor, first_buffer_phys);
+static int configure_first(struct enumerated *hub) {
+    static const struct xhci_setup config_descriptor = {0x80u, 6u, 0x0200u, 0, 9u};
+    struct xhci_setup set = {0x00u, 9u, 0, 0, 0};
+    int rc = control(hub, &config_descriptor, hub->buffer_phys);
     if (rc != KERR_OK) {
         return rc;
     }
-    set.value = first_buffer[5]; /* bConfigurationValue */
-    return control(&first, &set, 0);
+    set.value = hub->buffer[5]; /* bConfigurationValue */
+    return control(hub, &set, 0);
 }
 
 /* Powers every port, then waits the hub's own power-on time (its descriptor
  * says it in 2 ms units) and the 100 ms a connection takes to debounce. */
-static int power_the_ports(uint32_t ports, uint32_t power_good_ms) {
+static int power_the_ports(struct enumerated *hub, uint32_t ports, uint32_t power_good_ms) {
     for (uint32_t p = 1; p <= ports; p++) {
-        struct control_request on = {0x23u, 3u, HUB_PORT_POWER, (uint16_t)p, 0};
-        int rc = control(&first, &on, 0);
+        struct xhci_setup on = {0x23u, 3u, HUB_PORT_POWER, (uint16_t)p, 0};
+        int rc = control(hub, &on, 0);
         if (rc != KERR_OK) {
             return rc;
         }
@@ -946,24 +1244,25 @@ static int power_the_ports(uint32_t ports, uint32_t power_good_ms) {
 }
 
 int xhci_hub_ports(uint32_t *status, uint32_t max) {
-    static const struct control_request hub_descriptor = {0xa0u, 6u, 0x2900u, 0, 9u};
+    static const struct xhci_setup hub_descriptor = {0xa0u, 6u, 0x2900u, 0, 9u};
+    struct enumerated *hub = &usb.dev[0];
     uint32_t ports;
     int rc;
-    if (first.slot == 0) {
-        return KERR_NODEV;
+    if (usb.count == 0 || pipes.polling) {
+        return usb.count == 0 ? KERR_NODEV : KERR_BUSY;
     }
-    rc = configure_first();
-    rc = rc != KERR_OK ? rc : control(&first, &hub_descriptor, first_buffer_phys);
+    rc = configure_first(hub);
+    rc = rc != KERR_OK ? rc : control(hub, &hub_descriptor, hub->buffer_phys);
     if (rc != KERR_OK) {
         return rc;
     }
-    ports = first_buffer[2];
-    rc = power_the_ports(ports, 2u * first_buffer[5]);
+    ports = hub->buffer[2];
+    rc = power_the_ports(hub, ports, 2u * hub->buffer[5]);
     for (uint32_t p = 1; rc == KERR_OK && p <= ports && p <= max; p++) {
-        struct control_request get = {0xa3u, 0u, 0, (uint16_t)p, 4u};
-        rc = control(&first, &get, first_buffer_phys);
-        status[p - 1u] = first_buffer[0] | (first_buffer[1] << 8) | (first_buffer[2] << 16) |
-                         ((uint32_t)first_buffer[3] << 24);
+        struct xhci_setup get = {0xa3u, 0u, 0, (uint16_t)p, 4u};
+        rc = control(hub, &get, hub->buffer_phys);
+        status[p - 1u] = hub->buffer[0] | (hub->buffer[1] << 8) | (hub->buffer[2] << 16) |
+                         ((uint32_t)hub->buffer[3] << 24);
     }
     return rc != KERR_OK ? rc : (int)ports;
 }

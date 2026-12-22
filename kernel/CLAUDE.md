@@ -184,6 +184,14 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   2 MiB a queue, 64 KiB and 28 handles a message, 32 MiB for all. **Receive rights never travel**: a port's receiving
   descriptor sent as a handle arrives as one that only sends. `/proc/ports`; the board test is `tests/ports/`.
   Wayland on the board goes through them (libwayland's `rio-port.c`, the port `core.servers.display.wayland`).
+- **USB keyboards and mice** (E4.5, `kernel/hiddev.h`, `core/usbdesc.h`, `core/hidinput.h`): with `minikern.usb`, every
+  root port's device is enumerated, boot keyboards and mice get their interrupt IN endpoints and the boot protocol, and
+  the `usbhid` thread polls the event ring every 8 ms (no xHCI interrupt yet). `/dev/hid` (root, 0600, one holder)
+  gives 32-byte records displayd reads; `minikern.hidlog` prints them while nobody holds it. Once polling starts,
+  `xhci_control` is refused (its wait would eat the endpoints' events). Not yet: devices behind a hub (the board's
+  VL805 has one), hot-plug. QEMU proves it end to end: `test/on_workstation.sh test/hid_qemu_test.sh <image> <hid_test>
+  test/prog_qemu_test.sh` (`refs/minikern/2026-12-22-usb-hid-qemu.txt`). USB stays off by default: hibernation
+  refuses while xHCI runs (S1.6).
 - **memfd seals and `fallocate`** (2026-12-22, for Wayland clients): `MFD_ALLOW_SEALING`, `MFD_NOEXEC_SEAL`,
   F_ADD_SEALS/F_GET_SEALS with SEAL, SHRINK, GROW, EXEC kept as Linux keeps them; **F_SEAL_WRITE and
   F_SEAL_FUTURE_WRITE are EINVAL** until writable shared mappings are counted. `fallocate` mode 0 grows an object
@@ -604,6 +612,9 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **A controller's response layout is the controller's** — SDHCI drops the CSD CRC byte; shared math gave 465 blocks.
 - **SD multi-block:** `CMD18`+`CMD12` (stop even after error), four commands set `DATA_EXPECTED`, `DATA_OVER` is per transfer.
 - **A conservative clock is a cost** — 25 MHz is every card's default; 5.0 → 8.2 MB/s. Measure with `minikern.diskbench`.
+- **A count kept per search is a count reset per search** (2026-12-22) — `select_bridge` set the window's
+  handed-out count to 0 each time a search chose the bridge, so the second device found was given the first one's BAR:
+  in QEMU (no BARs from firmware) xHCI's reset went to the NVMe controller and `/init` timed out. Kept per bridge now.
 - **PCIe: an emulator answers every bus, a root complex does not** — no completer hangs; sweep only buses bridges
   name, slot 0 behind a bridge; keep firmware BARs.
 - **NVMe data pointers must be page-aligned; `kzalloc` is not** — QEMU accepted mid-page pointers.

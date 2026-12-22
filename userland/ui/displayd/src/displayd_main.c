@@ -20,6 +20,7 @@
 #include "clients.h"
 #include "demo.h"
 #include "sysmeter.h"
+#include "hid.h"
 #include "input.h"
 #include "wm.h"
 #include "desktop.h"
@@ -53,7 +54,9 @@ static struct {
     struct canvas_font font;
     uint8_t *font_bytes; /* the font's file, kept: the font reads it as it draws */
     struct input input;
-    bool has_input;      /* the input ring is there: the cursor is the pointer's */
+    bool has_input;      /* the input ring or /dev/hid is there: the cursor is the pointer's */
+    int hid_fd;          /* /dev/hid: a USB keyboard and mouse (E4.5); -1: none */
+    struct hid_pointer hid;
     struct wm wm;
     struct client_areas areas;
     struct clients clients; /* programs' windows; control NULL: none */
@@ -161,10 +164,22 @@ static void serve_programs(void) {
     fprintf(stderr, "displayd: %s\n", on ? "programs' windows from " WINDOW_CONTROL_DEVICE : "no programs' windows");
 }
 
+/* The USB keyboard's and mouse's records: the pointer moves from where the
+ * window manager has it, so the ring's and theirs are one pointer. */
+static void take_hid(const struct input_handler *handler) {
+    if (d.hid_fd < 0) {
+        return;
+    }
+    d.hid.x = d.wm.x, d.hid.y = d.wm.y;
+    d.hid.width = (int32_t)d.screen.fb.width, d.hid.height = (int32_t)d.screen.fb.height;
+    (void)hid_drain(d.hid_fd, &d.hid, handler);
+}
+
 static void take_input(void) {
     static const struct input_handler handler = {on_pointer, on_key, NULL};
     uint32_t top = d.scene.windows != 0 ? d.scene.window[d.scene.order[d.scene.windows - 1u]].id : 0u;
     (void)input_drain(&d.input, &handler);
+    take_hid(&handler);
     if (d.scene.windows != 0 && d.scene.window[d.scene.order[d.scene.windows - 1u]].id != top) {
         update_panel(); /* a window was raised: the panel's active button follows */
     }
@@ -326,6 +341,9 @@ static void bring_up_serving(const struct options *o) {
     fprintf(stderr, "displayd: the cursor on %s\n", d.screen.cursor_plane ? "the display's cursor plane" : "the overlay plane");
     d.wm = (struct wm){.panel_button_at = panel_button};
     d.has_input = input_attach(&d.input);
+    d.hid_fd = hid_open();
+    fprintf(stderr, "displayd: %s\n", d.hid_fd >= 0 ? "a keyboard and mouse from " HID_DEVICE : "no " HID_DEVICE);
+    d.has_input = d.has_input || d.hid_fd >= 0;
     serve_programs();
     d.has_wayland = wls_init(&d.wayland, &d.scene, d.panel_state.font, o->keymap) == 0;
     fprintf(stderr, "displayd: %s\n", d.has_wayland ? "a Wayland server" : "no Wayland server");
@@ -334,7 +352,7 @@ static void bring_up_serving(const struct options *o) {
         fprintf(stderr, "displayd: Wayland clients %s /dev/port/" RIO_TRANSPORT_DISPLAY_PORT "\n",
                 listening ? "through" : "not through");
     }
-    fprintf(stderr, "displayd: %s\n", d.has_input ? "input from " INPUT_DEVICE : "no input: the demo moves the cursor");
+    fprintf(stderr, "displayd: %s\n", d.has_input ? "input from " INPUT_DEVICE " or " HID_DEVICE : "no input: the demo moves the cursor");
 }
 
 static int bring_up(const struct options *o) {

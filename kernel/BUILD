@@ -810,6 +810,58 @@ cc_test(
     ],
 )
 
+# Boot reports as /dev/hid's records (plan E4.5): pure, with a bounded queue.
+cc_library(
+    name = "hidinput",
+    srcs = ["src/core/hidinput.c"],
+    hdrs = ["src/core/hidinput.h"],
+    strip_include_prefix = "src",
+    deps = [":hidboot"],
+)
+
+cc_test(
+    name = "hidinput_test",
+    size = "small",
+    srcs = ["test/hidinput_test.c"],
+    deps = [
+        ":hidinput",
+        ":ktest",
+    ],
+)
+
+# A USB configuration descriptor, read for its boot HID interfaces (plan
+# E4.5): pure, because every byte of it is the device's.
+cc_library(
+    name = "usbdesc",
+    srcs = ["src/core/usbdesc.c"],
+    hdrs = ["src/core/usbdesc.h"],
+    strip_include_prefix = "src",
+    deps = [":core_boot"],
+)
+
+cc_test(
+    name = "usbdesc_test",
+    size = "small",
+    srcs = ["test/usbdesc_test.c"],
+    deps = [
+        ":core_boot",
+        ":ktest",
+        ":usbdesc",
+    ],
+)
+
+cc_test(
+    name = "usbdesc_cve_test",
+    size = "small",
+    srcs = ["test/cve/usbdesc_cve_test.c"],
+    deps = [
+        ":core_boot",
+        ":hidinput",
+        ":ktest",
+        ":usbdesc",
+    ],
+)
+
 # A port's queue of messages (plan X1.3, docs/kernel/ports.md): pure, so that
 # its limits and its handles' references can be attacked on the host.
 cc_library(
@@ -1938,6 +1990,7 @@ test_suite(
         ":ptyname_cve_test",
         ":shebang_cve_test",
         ":tcp_hostile_test",
+        ":usbdesc_cve_test",
         ":xfs_test",
     ],
 )
@@ -1996,6 +2049,27 @@ cc_library(
         ":core_boot",
         ":drivers_pci",
         ":kernel_mem",
+        ":usbdesc",
+    ],
+)
+
+# USB keyboards and mice in the boot protocol, as /dev/hid (plan E4.5).
+cc_library(
+    name = "kernel_hiddev",
+    srcs = ["src/kernel/hiddev.c"],
+    hdrs = ["src/kernel/hiddev.h"],
+    strip_include_prefix = "src",
+    target_compatible_with = ["//kernel/platforms:riscv64"],
+    deps = [
+        ":arch_riscv",
+        ":console",
+        ":core_boot",
+        ":drivers_usb",
+        ":hidinput",
+        ":kernel_mem",
+        ":kernel_procfs",
+        ":kernel_uspace",
+        ":usbdesc",
     ],
 )
 
@@ -3099,6 +3173,7 @@ cc_library(
         ":drivers_temp",
         ":kernel_procfs",
         ":drivers_usb",
+        ":kernel_hiddev",
         ":drivers_spi",
         ":drivers_wdt",
         ":drivers_gpio",

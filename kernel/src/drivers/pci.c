@@ -391,8 +391,14 @@ static struct host_bridge {
     uint64_t ecam_size;
     phys_t mem_base;
     uint64_t mem_size;
+    /* How much of the window BARs were given, kept with the bridge: a search
+     * selects bridges again, and starting its count from 0 gave the second
+     * device found the first one's addresses — in QEMU, whose firmware places
+     * no BAR, xHCI's reset then went to the NVMe controller (2026-12-22). */
+    uint64_t mem_used;
 } bridges[4];
 static uint32_t bridge_count;
+static uint32_t bridge_selected;
 
 /* Points the config-space accessors at one of the bridges found. */
 static bool select_bridge(uint32_t i) {
@@ -408,7 +414,8 @@ static bool select_bridge(uint32_t i) {
     pci.ecam_size = bridges[i].ecam_size;
     pci.mem_base = bridges[i].mem_base;
     pci.mem_size = bridges[i].mem_size;
-    pci.mem_used = 0;
+    pci.mem_used = bridges[i].mem_used;
+    bridge_selected = i;
     pci.up = true;
     return true;
 }
@@ -518,6 +525,9 @@ static int assign_bar0(struct pci_device *d) {
         pci_config_write32(d, PCI_BAR0 + 4u, (uint32_t)(at >> 32));
     }
     pci.mem_used = at + size - pci.mem_base;
+    if (bridge_selected < bridge_count) {
+        bridges[bridge_selected].mem_used = pci.mem_used;
+    }
     d->bar0 = at;
     d->bar0_size = size;
     d->bar0_virt = mmu_map_device(at, size);

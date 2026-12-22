@@ -1,0 +1,100 @@
+E4.5 — USB keyboards and mice in the boot protocol, end to end in QEMU (2026-12-22)
+
+What was built (the part provable away from the board):
+- kernel/src/core/usbdesc.{h,c}: a configuration descriptor walked for its boot
+  HID interfaces (keyboard, mouse) and their interrupt IN endpoints; total
+  (bLength 0/1, lengths past the end, a lying wTotalLength). xHCI Interval and
+  device-context index rules.
+- kernel/src/core/hidinput.{h,c}: boot reports as /dev/hid's 32-byte records; a
+  release carries the keysym its press did; a bounded queue that keeps the newest.
+- kernel/src/drivers/xhci.c: every root port enumerated (full speed: endpoint 0's
+  packet size from the first 8 bytes, Evaluate Context), a public control
+  transfer (a STALL resets endpoint 0: Reset Endpoint + Set TR Dequeue), interrupt
+  IN endpoints (Configure Endpoint, 4 transfers in flight, IOC only), a
+  non-blocking poll of the event ring.
+- kernel/src/kernel/hiddev.{h,c}: SET_CONFIGURATION, SET_PROTOCOL boot, SET_IDLE
+  0 for keyboards; the usbhid thread polls every 8 ms; /dev/hid (one holder,
+  whole records, EAGAIN, EPOLLIN); minikern.hidlog prints records when nobody holds it.
+- userland/ui/displayd: src/hid.{h,c} (pure: relative motion held on the screen,
+  wheel as RFB buttons 3/4), src/hid_dev.c (reads /dev/hid each frame).
+
+Found on the way (a bug from before): kernel/src/drivers/pci.c reset each
+bridge's BAR window count at every search, so in QEMU (whose firmware places no
+BAR) xHCI was given NVMe's window and its reset reached the NVMe controller:
+with minikern.usb, /init could not be read (rc -110). The committed kernel
+(76f2103) fails the same test the same way; the fix keeps the count with the
+bridge. The board's firmware places BARs ("keeping its BAR0"), so it never met it.
+
+Host: usbdesc_test, hidinput_test, usbdesc_cve_test (every truncation, lying
+lengths, unusable endpoints, 200,000 random descriptors, 100,000 random reports),
+displayd hid_test.
+
+QEMU (workstation, qemu 10.1.5): kernel/test/hid_qemu_test.sh — qemu-xhci with
+usb-kbd and usb-mouse, tests/userland/hid's hid_test as /init from NVMe, the
+monitor typing "a", shift-b, Return, moving 10,-5, clicking and turning the wheel:
+  bash kernel/test/on_workstation.sh kernel/test/hid_qemu_test.sh \
+    bazel-bin/kernel/minikern.elf bazel-bin/tests/userland/hid/hid_test kernel/test/prog_qemu_test.sh
+
+Console of the passing run (timestamps stripped):
+cmdline: "console=sbi minikern.halt=poweroff minikern.init=1 minikern.usb "
+cmdline: "console=sbi minikern.halt=poweroff minikern.init=1 minikern.usb "
+irq: 0 dispatched, 0 unclaimed; waits 0 woken, 0 timed out
+xhci: ports 5..8 speak USB 2 (U)
+xhci: ports 1..4 speak USB 3 (U)
+xhci: 0 scratchpad pages asked for
+usb: xhci 1.0, 8 ports, 64 device slots
+usb: the controller is running
+xhci: port 5: connected, enabled, speed 3, link U0, portsc 00000e03
+xhci: port 6: connected, enabled, speed 3, link U0, portsc 00000e03
+usb: 2 port(s) with something attached, contexts 32 bytes
+usb: port 5 slot 1 speed 3: 0627:0001, class 00, ep0 packet 64
+usb: a device descriptor was read over a control transfer
+usbhid: device 0 interface 0: a boot keyboard, endpoint 81, 8 bytes every 7
+usbhid: device 1 interface 0: a boot mouse, endpoint 81, 4 bytes every 7
+usbhid: /dev/hid rc 0
+init: cannot read /sbin/init (rc -2)
+init: trying /init, where older cards keep it
+init: /init is 45376 bytes
+open ok 3
+second holder ok -16
+too small for a record ok -22
+nothing yet ok -11
+hid_test: ready
+whole records ok 32
+record kind 2 keysym 0061 down 1 dx 0 dy 0 buttons 0 wheel 0 device 0
+whole records ok 32
+record kind 2 keysym 0061 down 0 dx 0 dy 0 buttons 0 wheel 0 device 0
+whole records ok 32
+record kind 2 keysym ffe1 down 1 dx 0 dy 0 buttons 0 wheel 0 device 0
+whole records ok 32
+record kind 2 keysym 0042 down 1 dx 0 dy 0 buttons 0 wheel 0 device 0
+whole records ok 32
+record kind 2 keysym 0042 down 0 dx 0 dy 0 buttons 0 wheel 0 device 0
+whole records ok 32
+record kind 2 keysym ffe1 down 0 dx 0 dy 0 buttons 0 wheel 0 device 0
+whole records ok 32
+record kind 2 keysym ff0d down 1 dx 0 dy 0 buttons 0 wheel 0 device 0
+whole records ok 32
+record kind 2 keysym ff0d down 0 dx 0 dy 0 buttons 0 wheel 0 device 0
+whole records ok 32
+record kind 1 keysym 0000 down 0 dx 10 dy -5 buttons 0 wheel 0 device 1
+whole records ok 32
+record kind 1 keysym 0000 down 0 dx 0 dy 0 buttons 1 wheel 0 device 1
+whole records ok 32
+record kind 1 keysym 0000 down 0 dx 0 dy 0 buttons 0 wheel 0 device 1
+whole records ok 32
+record kind 1 keysym 0000 down 0 dx 0 dy 0 buttons 0 wheel 1 device 1
+keys in order ok 6
+B let go as B ok 0
+shift let go ok 0
+moved right 10 ok 10
+moved up 5 ok -5
+left clicked and let go ok 1
+wheel ok 0
+open again after close ok 3
+hid: all ok
+init: /init exited with 0 after 85 syscalls (0 stale-translation faults)
+mem: the kernel heap took 892 pages and gave back 12
+sched: 535 sleeps, woken 580 us late on average, 1518 us at worst
+sched: 0 missed pokes, 0 lost deadlines
+PASS
