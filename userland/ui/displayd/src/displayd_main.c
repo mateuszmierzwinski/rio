@@ -135,6 +135,13 @@ static void on_pointer(void *ctx, int32_t x, int32_t y, uint32_t buttons) {
     }
 }
 
+/* A Wayland program asks to move its window (a title bar it draws itself):
+ * the window manager's drag, as from a tab. */
+static bool begin_move(void *ctx, uint32_t window) {
+    (void)ctx;
+    return wm_begin_drag(&d.wm, &d.scene, window);
+}
+
 /* Keys go to the focused window: a program's, or the demo's. */
 static void on_key(void *ctx, uint32_t keysym, bool down) {
     uint32_t slot, handle;
@@ -346,6 +353,7 @@ static void bring_up_serving(const struct options *o) {
     d.has_input = d.has_input || d.hid_fd >= 0;
     serve_programs();
     d.has_wayland = wls_init(&d.wayland, &d.scene, d.panel_state.font, o->keymap) == 0;
+    d.wayland.begin_move = begin_move, d.wayland.move_ctx = NULL;
     fprintf(stderr, "displayd: %s\n", d.has_wayland ? "a Wayland server" : "no Wayland server");
     if (d.has_wayland) {
         bool listening = wls_listen(&d.wayland, RIO_TRANSPORT_DISPLAY_PORT) == 0;

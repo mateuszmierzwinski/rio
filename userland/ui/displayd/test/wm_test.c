@@ -94,6 +94,25 @@ static void test_a_tab_lets_clicks_through_beside_it(void) {
     CHECK(top() == a && w.focus == a && w.dragging == 0);
 }
 
+/* A bare window's top is the program's own title bar: a press there is the
+ * program's, and its move request starts the drag only while the left
+ * button is held over it. */
+static void test_a_bare_window_moves_when_its_program_asks(void) {
+    uint32_t a, b;
+    struct wm w = fresh(&a, &b);
+    scene_set_bare(&s, b);
+    CHECK(!wm_begin_drag(&w, &s, b)); /* no button held */
+    wm_pointer(&w, &s, 110, 85, 1u);  /* b's top rows */
+    CHECK(w.dragging == 0 && w.focus == b);
+    CHECK(!wm_begin_drag(&w, &s, a)); /* a is not under the pointer */
+    CHECK(wm_begin_drag(&w, &s, b) && w.dragging == b);
+    CHECK(!wm_begin_drag(&w, &s, b)); /* one drag at a time */
+    wm_pointer(&w, &s, 130, 95, 1u);
+    CHECK(s.window[s.order[s.windows - 1u]].at.x == 120 && s.window[s.order[s.windows - 1u]].at.y == 90);
+    wm_pointer(&w, &s, 130, 95, 0u);
+    CHECK(w.dragging == 0);
+}
+
 int main(void) {
     RUN(test_the_window_under_the_pointer);
     RUN(test_a_click_raises_and_focuses);
@@ -101,5 +120,6 @@ int main(void) {
     RUN(test_a_panel_button_raises_its_window);
     RUN(test_the_pointer_stays_on_the_screen);
     RUN(test_a_tab_lets_clicks_through_beside_it);
+    RUN(test_a_bare_window_moves_when_its_program_asks);
     return check_failures != 0;
 }

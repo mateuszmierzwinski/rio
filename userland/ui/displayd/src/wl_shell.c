@@ -41,9 +41,14 @@ static void ignore_menu(struct wl_client *c, struct wl_resource *r, struct wl_re
     (void)c, (void)r, (void)seat, (void)serial, (void)x, (void)y;
 }
 
-/* The server's title bar moves windows: a client's own move is not needed. */
-static void ignore_move(struct wl_client *c, struct wl_resource *r, struct wl_resource *seat, uint32_t serial) {
-    (void)c, (void)r, (void)seat, (void)serial;
+/* The program asks to be moved: a title bar it draws itself was pressed. The
+ * server's drag starts, if the window manager agrees (wm_begin_drag). */
+static void move(struct wl_client *c, struct wl_resource *r, struct wl_resource *seat, uint32_t serial) {
+    struct wls_surface *s = wl_resource_get_user_data(r);
+    (void)c, (void)seat, (void)serial;
+    if (s != NULL) {
+        wls_shell_move(s);
+    }
 }
 
 static void ignore_resize(struct wl_client *c, struct wl_resource *r, struct wl_resource *seat, uint32_t serial,
@@ -75,7 +80,7 @@ static void unset_maximized(struct wl_client *c, struct wl_resource *r) {
 
 static const struct xdg_toplevel_interface toplevel_impl = {
     .destroy = destroy_request, .set_parent = ignore_resource, .set_title = set_title,
-    .set_app_id = ignore_string, .show_window_menu = ignore_menu, .move = ignore_move, .resize = ignore_resize,
+    .set_app_id = ignore_string, .show_window_menu = ignore_menu, .move = move, .resize = ignore_resize,
     .set_max_size = ignore_size, .set_min_size = ignore_size, .set_maximized = set_maximized,
     .unset_maximized = unset_maximized, .set_fullscreen = ignore_resource, .unset_fullscreen = ignore_state,
     .set_minimized = ignore_state,
@@ -277,10 +282,31 @@ void wls_shell_zoom(struct wls_surface *s, bool zoom) {
     if (zoom) {
         s->before = at;
         scene_move(s->server->scene, s->scene_id, area.x, area.y);
-        configure_toplevel(s, area.w, area.h - CHROME_TITLE_HEIGHT, true);
+        configure_toplevel(s, area.w, area.h - wls_title_rows(s), true);
     } else {
         scene_move(s->server->scene, s->scene_id, s->before.x, s->before.y);
-        configure_toplevel(s, s->before.w, s->before.h - CHROME_TITLE_HEIGHT, false);
+        configure_toplevel(s, s->before.w, s->before.h - wls_title_rows(s), false);
+    }
+}
+
+/* Told again how it is, after something it does not see changed (its
+ * decoration mode): any size it likes, or the zoomed area while zoomed. */
+void wls_shell_reconfigure(struct wls_surface *s) {
+    struct canvas_rect area = zoom_area(s->server->scene);
+    if (s->toplevel == NULL || s->xdg_surface == NULL || !s->configured) {
+        return; /* its first commit configures it */
+    }
+    if (s->zoomed) {
+        configure_toplevel(s, area.w, area.h - wls_title_rows(s), true);
+    } else {
+        configure_toplevel(s, 0, 0, false);
+    }
+}
+
+void wls_shell_move(struct wls_surface *s) {
+    struct wls *w = s->server;
+    if (s->scene_id != 0 && w->begin_move != NULL) {
+        (void)w->begin_move(w->move_ctx, s->scene_id);
     }
 }
 

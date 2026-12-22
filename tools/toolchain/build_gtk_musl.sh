@@ -170,6 +170,9 @@ build_xkbcommon() {
 # transport inside. Their hash names the stage: a change to them rebuilds it.
 wayland_rio="connection.c wayland-client.c wayland-private.h wayland-server.c rio-port.c rio-port.h rio-transport.c rio-transport.h"
 wayland_rio_hash=$(cd "$root/third_party/c/wayland/src" && cat $wayland_rio | sha256sum | cut -c1-12)
+# GTK 3 with RIO's patches (patches/gtk3/3.24.52, LGPL as GTK): a changed
+# patch is a new stage, so GTK is built again.
+gtk_patches_hash=$(cat "$root"/patches/gtk3/3.24.52/*.patch | sha256sum | cut -c1-12)
 
 # A host wayland-scanner of the same version, for the cross build and GTK's
 # protocol code (upstream's own scanner, against the host tools' expat).
@@ -208,6 +211,9 @@ build_xkbconfig() {
 # accessibility bus, no introspection.
 build_gtk3() {
 	unpack gtk-3.24.52.tar.xz gtk3
+	for p in "$root"/patches/gtk3/3.24.52/*.patch; do
+		patch -p1 --forward --quiet < "$p" || fail "gtk3: $(basename "$p") did not apply"
+	done
 	meson_gtk -Dx11_backend=false -Dwayland_backend=true -Dbroadway_backend=false -Dwin32_backend=false \
 		-Dquartz_backend=false -Dprint_backends=file -Dcolord=no -Dintrospection=false -Ddemos=true \
 		-Dexamples=false -Dtests=false -Dinstalled_tests=false -Dgtk_doc=false -Dman=false -Dtracker3=false \
@@ -222,7 +228,7 @@ write_native_file
 PATH="$hosttools/bin:$PATH" # the host wayland-scanner, once built, for GTK's protocol code
 run_stages pcre2:10.50 glib:2.90.3 pixman:0.46.4 libpng:1.6.59 fontconfig:2.18.4 cairo:1.18.6 pango:1.58.3 \
 	gdkpixbuf:2.44.8 atk:2.38.0 eglheaders:26.3.2 epoxy:1.5.10-egl xkbcommon:1.13.3 wlscanner:1.26.0 "wayland:1.26.0-rio-$wayland_rio_hash" \
-	wlprotocols:1.50 xkbconfig:2.47 gtk3:3.24.52
+	wlprotocols:1.50 xkbconfig:2.47 "gtk3:3.24.52-rio-$gtk_patches_hash"
 for lib in libglib-2.0 libgobject-2.0 libgio-2.0 libpixman-1 libpng16 libfontconfig libcairo libpango-1.0 \
 	libpangocairo-1.0 libgdk_pixbuf-2.0 libatk-1.0 libepoxy libxkbcommon libwayland-client libwayland-cursor \
 	libwayland-egl libgdk-3 libgtk-3; do

@@ -35,9 +35,22 @@ static struct canvas_rect place_for(struct wls *w, int32_t width, int32_t height
     return (struct canvas_rect){FIRST_X + step, FIRST_Y + step, width, height};
 }
 
+int32_t wls_title_rows(const struct wls_surface *s) {
+    return s->undecorated ? 0 : CHROME_TITLE_HEIGHT;
+}
+
 void wls_surface_titled(struct wls_surface *s) {
-    if (s->scene_id != 0) {
+    if (s->scene_id != 0 && !s->undecorated) {
         chrome_refresh(s->server->scene, s->scene_id, s->server->font, s->title, s->toplevel != NULL);
+    }
+}
+
+/* Its decoration mode changed: a window already on the screen is taken off,
+ * and its next commit (the configure the change sends asks for one) puts it
+ * back with or without its tab. */
+void wls_surface_decoration_changed(struct wls_surface *s) {
+    if (s->scene_id != 0) {
+        wls_surface_unmap(s);
     }
 }
 
@@ -54,7 +67,7 @@ void wls_surface_unmap(struct wls_surface *s) {
  * or resized, in the scene. False when it could not be. */
 static bool fit_window(struct wls_surface *s, int32_t width, int32_t height) {
     struct canvas fresh;
-    int32_t h = height + CHROME_TITLE_HEIGHT;
+    int32_t h = height + wls_title_rows(s);
     if (s->scene_id != 0 && s->content.width == width && s->content.height == h) {
         return true;
     }
@@ -63,6 +76,9 @@ static bool fit_window(struct wls_surface *s, int32_t width, int32_t height) {
     }
     if (s->scene_id == 0) {
         s->scene_id = scene_open_on(s->server->scene, place_for(s->server, width, h), fresh, true);
+        if (s->undecorated) {
+            scene_set_bare(s->server->scene, s->scene_id);
+        }
     } else if (scene_resize(s->server->scene, s->scene_id, fresh) != 0) {
         content_free(&fresh);
         return false;
@@ -78,7 +94,7 @@ static bool fit_window(struct wls_surface *s, int32_t width, int32_t height) {
 static void copy_rows(struct wls_surface *s, const uint8_t *px, int32_t stride, bool opaque, struct canvas_rect r) {
     for (int32_t y = r.y; y < r.y + r.h; y++) {
         const uint32_t *from = (const uint32_t *)(px + (size_t)y * (size_t)stride) + r.x;
-        uint32_t *to = s->content.px + (size_t)(y + CHROME_TITLE_HEIGHT) * (size_t)s->content.stride + r.x;
+        uint32_t *to = s->content.px + (size_t)(y + wls_title_rows(s)) * (size_t)s->content.stride + r.x;
         for (int32_t x = 0; x < r.w; x++) {
             to[x] = opaque ? from[x] | 0xff000000u : from[x];
         }
@@ -111,7 +127,7 @@ static void show_buffer(struct wls_surface *s, struct wl_resource *buffer) {
     wl_shm_buffer_end_access(shm);
     wl_buffer_send_release(buffer);
     scene_window_changed(s->server->scene, s->scene_id,
-                         (struct canvas_rect){r.x, r.y + CHROME_TITLE_HEIGHT, r.w, r.h});
+                         (struct canvas_rect){r.x, r.y + wls_title_rows(s), r.w, r.h});
 }
 
 void wls_surface_commit(struct wls_surface *s) {
@@ -210,6 +226,9 @@ static void drop_callbacks(struct wl_list *list) {
 /* Role objects outliving their surface (a client's objects go in any order
  * when it disconnects) are told it is gone: their handlers then do nothing. */
 static void detach_roles(struct wls_surface *s) {
+    if (s->decoration != NULL) {
+        wl_resource_set_user_data(s->decoration, NULL);
+    }
     if (s->toplevel != NULL) {
         wl_resource_set_user_data(s->toplevel, NULL);
     }

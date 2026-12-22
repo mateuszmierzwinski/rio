@@ -196,6 +196,29 @@ static void test_a_tabbed_window_is_veiled_and_shaped(void) {
     CHECK(canvas_get(&back, 20, 180) == 0xff00ff00u && id != 0);
 }
 
+/* A bare window (a program drawing its own title bar and shadow): no glass,
+ * no shadow, no tab; where its pixels are clear the wallpaper shows as it
+ * is, and it stays bare through a resize. */
+static void test_a_bare_window_is_only_its_pixels(void) {
+    static uint32_t px[80 * 60], bigger[100 * 70];
+    struct canvas mine = {px, 80, 60, 80};
+    uint32_t id;
+    fresh();
+    for (int i = 0; i < 80 * 60; i++) {
+        px[i] = i < 80 * 10 ? 0u : 0xff00ff00u; /* ten clear rows: a program's shadow margin */
+    }
+    id = scene_open_on(&s, (struct canvas_rect){100, 50, 80, 60}, mine, true);
+    scene_set_bare(&s, id);
+    scene_set_tab(&s, id, (struct canvas_tab){60, 20, 8, 6});
+    compose();
+    CHECK(canvas_get(&back, 140, 52) == PAPER);       /* clear: no glass, no veil */
+    CHECK(canvas_get(&back, 140, 80) == 0xff00ff00u); /* its own pixels */
+    CHECK(canvas_get(&back, 140, 115) == PAPER);      /* below it: no shadow */
+    CHECK(s.window[s.order[0]].tab.height == 0 && s.window[s.order[0]].glass.px == NULL);
+    CHECK(scene_resize(&s, id, (struct canvas){bigger, 100, 70, 100}) == 0 && s.window[s.order[0]].bare &&
+          s.window[s.order[0]].shadow.px == NULL);
+}
+
 int main(void) {
     RUN(test_the_wallpaper_alone);
     RUN(test_a_window_with_its_shadow);
@@ -208,5 +231,6 @@ int main(void) {
     RUN(test_glass_follows_only_what_is_below);
     RUN(test_a_hidden_window);
     RUN(test_a_tabbed_window_is_veiled_and_shaped);
+    RUN(test_a_bare_window_is_only_its_pixels);
     return check_failures != 0;
 }

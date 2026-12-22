@@ -95,7 +95,7 @@ static bool surface_point(const struct wls *w, const struct wls_surface *s, int3
     if (scene_place(w->scene, s->scene_id, &at) != 0) {
         return false;
     }
-    *sx = x - at.x, *sy = y - at.y - CHROME_TITLE_HEIGHT;
+    *sx = x - at.x, *sy = y - at.y - wls_title_rows(s);
     return true;
 }
 
@@ -135,7 +135,7 @@ void wls_pointer(struct wls *w, uint32_t under, int32_t x, int32_t y, uint32_t b
 bool wls_close_pressed(struct wls *w, uint32_t id, int32_t x, int32_t y) {
     struct wls_surface *s = wls_surface_of_window(w, id);
     struct canvas_rect at;
-    if (s == NULL || scene_place(w->scene, id, &at) != 0 || !chrome_on_close(x - at.x, y - at.y)) {
+    if (s == NULL || s->undecorated || scene_place(w->scene, id, &at) != 0 || !chrome_on_close(x - at.x, y - at.y)) {
         return false;
     }
     wls_shell_close(s);
@@ -146,7 +146,7 @@ bool wls_zoom_pressed(struct wls *w, uint32_t id, int32_t x, int32_t y) {
     struct wls_surface *s = wls_surface_of_window(w, id);
     const struct window *win = NULL;
     struct canvas_rect at;
-    if (s == NULL || s->toplevel == NULL || scene_place(w->scene, id, &at) != 0) {
+    if (s == NULL || s->toplevel == NULL || s->undecorated || scene_place(w->scene, id, &at) != 0) {
         return false;
     }
     for (uint32_t i = 0; i < SCENE_WINDOWS_MAX && win == NULL; i++) {

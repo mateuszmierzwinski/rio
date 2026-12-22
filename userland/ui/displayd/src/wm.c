@@ -39,7 +39,7 @@ static void press(struct wm *w, struct scene *s) {
     }
     scene_raise(s, id);
     w->focus = id;
-    if (w->y - win->at.y < CHROME_TITLE_HEIGHT && scene_window_contains(win, w->x, w->y)) {
+    if (!win->bare && w->y - win->at.y < CHROME_TITLE_HEIGHT && scene_window_contains(win, w->x, w->y)) {
         w->dragging = id, w->grab_x = w->x - win->at.x, w->grab_y = w->y - win->at.y;
     }
 }
@@ -56,4 +56,13 @@ void wm_pointer(struct wm *w, struct scene *s, int32_t x, int32_t y, uint32_t bu
     } else if (w->dragging != 0) {
         scene_move(s, w->dragging, w->x - w->grab_x, w->y - w->grab_y);
     }
+}
+
+bool wm_begin_drag(struct wm *w, const struct scene *s, uint32_t id) {
+    const struct window *win = window_of(s, id);
+    if (win == NULL || (w->buttons & LEFT) == 0u || w->dragging != 0 || wm_window_at(s, w->x, w->y) != id) {
+        return false;
+    }
+    w->dragging = id, w->grab_x = w->x - win->at.x, w->grab_y = w->y - win->at.y;
+    return true;
 }

@@ -52,7 +52,7 @@ int wls_init(struct wls *w, struct scene *scene, const struct canvas_font *font,
     }
     (void)read_keymap(w, keymap_path);
     if (wl_display_init_shm(w->display) != 0 || wls_compositor_init(w) != 0 || wls_shell_init(w) != 0 ||
-        wls_seat_init(w) != 0 || wls_data_init(w) != 0) {
+        wls_seat_init(w) != 0 || wls_data_init(w) != 0 || wls_decoration_init(w) != 0) {
         return -1;
     }
     return 0;

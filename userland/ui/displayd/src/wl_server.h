@@ -37,6 +37,10 @@ struct wls_surface {
     char title[WLS_TITLE_MAX];
     bool zoomed;                        /* maximized: `before` is where it was */
     struct canvas_rect before;
+    /* It draws its own title bar (xdg-decoration's client_side): a bare
+     * window, no tab, no title rows above its pixels. */
+    bool undecorated;
+    struct wl_resource *decoration;     /* its zxdg_toplevel_decoration_v1; NULL: none */
 };
 
 struct wls {
@@ -54,7 +58,15 @@ struct wls {
     uint32_t selection_serial;          /* moves at each change: an older offer is stale */
     struct wl_list data_devices;        /* wl_data_device resources, by their links */
     struct wl_event_source *listening;
+    /* Starts the server's drag of window `window` when its program asks to be
+     * moved (a title bar it draws itself); NULL: such a request is ignored. */
+    bool (*begin_move)(void *ctx, uint32_t window);
+    void *move_ctx;
 };
+
+/* The rows above a surface's pixels in its window: the tab's, or none for one
+ * that draws its own title bar. */
+int32_t wls_title_rows(const struct wls_surface *s);
 
 /* Ready to serve: the globals made, the keymap read from `keymap_path`
  * (NULL or unreadable: no keyboard is offered). 0, or -1. */
@@ -110,7 +122,11 @@ int wls_compositor_init(struct wls *w);
 void wls_shell_first_commit(struct wls_surface *s);
 void wls_shell_close(struct wls_surface *s);
 void wls_shell_zoom(struct wls_surface *s, bool zoom);
+void wls_shell_reconfigure(struct wls_surface *s);
+void wls_shell_move(struct wls_surface *s);
 int wls_shell_init(struct wls *w);
+void wls_surface_decoration_changed(struct wls_surface *s);
+int wls_decoration_init(struct wls *w);
 int wls_seat_init(struct wls *w);
 int wls_data_init(struct wls *w);
 /* The selection offered to `client`'s data devices (as it gains focus). */

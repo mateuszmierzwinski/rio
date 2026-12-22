@@ -1,0 +1,135 @@
+From: RIO
+Subject: [PATCH] gdk/wayland: announce decorations through xdg-decoration
+
+GTK 3 tells a compositor whether a window draws its own title bar only
+through KDE's org_kde_kwin_server_decoration, and without it draws its own
+on every window. RIO's displayd offers xdg-decoration (wayland-protocols,
+MIT) instead, so this teaches GDK to use it:
+
+- bind zxdg_decoration_manager_v1 (version 1) when the compositor offers it;
+- with it, prefer server-side decorations (a plain window then gets the
+  compositor's title bar and draws none of its own);
+- ask for the toplevel's decoration before its first commit, as the
+  protocol requires, in the mode GTK chose: client-side for a window with
+  its own title bar (a GtkHeaderBar set as titlebar), server-side otherwise;
+- tell a later change of mind through it, and destroy it before its
+  toplevel.
+
+Matt's decision of 2026-12-22 (plan E4.3): a program that draws its own
+title bar keeps it, and displayd then draws no tab.
+
+License: this patch changes GTK and is under GTK's licence, LGPL-2.1-or-later.
+
+diff -ruN a/gdk/wayland/gdkdisplay-wayland.c b/gdk/wayland/gdkdisplay-wayland.c
+--- a/gdk/wayland/gdkdisplay-wayland.c	2026-03-22 22:24:49.000000000 -0400
++++ b/gdk/wayland/gdkdisplay-wayland.c	2026-12-22 13:37:15.457730431 -0500
+@@ -386,6 +386,10 @@
+   GdkWaylandDisplay *display_wayland = GDK_WAYLAND_DISPLAY (display);
+   if (display_wayland->server_decoration_manager)
+     return display_wayland->server_decoration_mode == ORG_KDE_KWIN_SERVER_DECORATION_MANAGER_MODE_SERVER;
++  /* RIO: a compositor offering xdg-decoration draws title bars itself; a
++   * window that keeps its own (a header bar) says so through it. */
++  if (display_wayland->xdg_decoration_manager)
++    return TRUE;
+   return FALSE;
+ }
+ 
+@@ -531,6 +535,12 @@
+                                                            &server_decoration_listener,
+                                                            display_wayland);
+     }
++  else if (strcmp (interface, "zxdg_decoration_manager_v1") == 0)
++    {
++      display_wayland->xdg_decoration_manager =
++        wl_registry_bind (display_wayland->wl_registry, id,
++                          &zxdg_decoration_manager_v1_interface, 1);
++    }
+   else if (strcmp(interface, "zxdg_output_manager_v1") == 0)
+     {
+       display_wayland->xdg_output_manager_version = MIN (version, 3);
+diff -ruN a/gdk/wayland/gdkdisplay-wayland.h b/gdk/wayland/gdkdisplay-wayland.h
+--- a/gdk/wayland/gdkdisplay-wayland.h	2026-03-22 22:24:49.000000000 -0400
++++ b/gdk/wayland/gdkdisplay-wayland.h	2026-12-22 13:37:15.457074507 -0500
+@@ -35,6 +35,7 @@
+ #include <gdk/wayland/xdg-foreign-unstable-v2-client-protocol.h>
+ #include <gdk/wayland/keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h>
+ #include <gdk/wayland/server-decoration-client-protocol.h>
++#include <gdk/wayland/xdg-decoration-unstable-v1-client-protocol.h>
+ #include <gdk/wayland/xdg-output-unstable-v1-client-protocol.h>
+ #include <gdk/wayland/primary-selection-unstable-v1-client-protocol.h>
+ #ifdef HAVE_XDG_ACTIVATION
+@@ -104,6 +105,7 @@
+   struct zxdg_importer_v2 *xdg_importer_v2;
+   struct zwp_keyboard_shortcuts_inhibit_manager_v1 *keyboard_shortcuts_inhibit;
+   struct org_kde_kwin_server_decoration_manager *server_decoration_manager;
++  struct zxdg_decoration_manager_v1 *xdg_decoration_manager;
+   struct zxdg_output_manager_v1 *xdg_output_manager;
+   uint32_t xdg_output_version;
+ #ifdef HAVE_XDG_ACTIVATION
+diff -ruN a/gdk/wayland/gdkwindow-wayland.c b/gdk/wayland/gdkwindow-wayland.c
+--- a/gdk/wayland/gdkwindow-wayland.c	2026-03-22 22:24:49.000000000 -0400
++++ b/gdk/wayland/gdkwindow-wayland.c	2026-12-22 13:37:15.463680864 -0500
+@@ -136,6 +136,7 @@
+     struct zxdg_exported_v1 *xdg_exported_v1;
+     struct zxdg_exported_v2 *xdg_exported_v2;
+     struct org_kde_kwin_server_decoration *server_decoration;
++    struct zxdg_toplevel_decoration_v1 *xdg_toplevel_decoration;
+   } display_server;
+ 
+   EGLSurface egl_surface;
+@@ -2038,6 +2039,19 @@
+   xdg_toplevel_add_listener (impl->display_server.xdg_toplevel,
+                              &xdg_toplevel_listener,
+                              window);
++
++  /* RIO: the decoration is asked for before the toplevel's first commit, as
++   * xdg-decoration requires, in the mode GTK has chosen for the window. */
++  if (display_wayland->xdg_decoration_manager)
++    {
++      impl->display_server.xdg_toplevel_decoration =
++        zxdg_decoration_manager_v1_get_toplevel_decoration (display_wayland->xdg_decoration_manager,
++                                                            impl->display_server.xdg_toplevel);
++      zxdg_toplevel_decoration_v1_set_mode (impl->display_server.xdg_toplevel_decoration,
++                                            impl->using_csd ?
++                                            ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE :
++                                            ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
++    }
+ }
+ 
+ static void
+@@ -2469,6 +2483,13 @@
+   GdkWaylandDisplay *display_wayland = GDK_WAYLAND_DISPLAY (gdk_window_get_display (window));
+   GdkWindowImplWayland *impl = GDK_WINDOW_IMPL_WAYLAND (window->impl);
+ 
++  /* RIO: a change of mind after the toplevel exists, through xdg-decoration. */
++  if (impl->display_server.xdg_toplevel_decoration)
++    zxdg_toplevel_decoration_v1_set_mode (impl->display_server.xdg_toplevel_decoration,
++                                          impl->using_csd ?
++                                          ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE :
++                                          ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
++
+   if (!display_wayland->server_decoration_manager)
+     return;
+   if (!impl->display_server.server_decoration)
+@@ -3470,6 +3491,10 @@
+ 
+       if (impl->display_server.xdg_toplevel)
+         {
++          /* RIO: the decoration goes first, or the toplevel's destruction
++           * orphans it (a protocol error). */
++          g_clear_pointer (&impl->display_server.xdg_toplevel_decoration,
++                           zxdg_toplevel_decoration_v1_destroy);
+           xdg_toplevel_destroy (impl->display_server.xdg_toplevel);
+           impl->display_server.xdg_toplevel = NULL;
+         }
+diff -ruN a/gdk/wayland/meson.build b/gdk/wayland/meson.build
+--- a/gdk/wayland/meson.build	2026-03-22 22:24:49.000000000 -0400
++++ b/gdk/wayland/meson.build	2026-12-22 13:37:15.456894288 -0500
+@@ -57,6 +57,7 @@
+   ['tablet', 'unstable', 'v2', ],
+   ['keyboard-shortcuts-inhibit', 'unstable', 'v1', ],
+   ['server-decoration', 'private' ],
++  ['xdg-decoration', 'unstable', 'v1', ],
+   ['xdg-output', 'unstable', 'v1', ],
+   ['primary-selection', 'unstable', 'v1', ],
+   ['cursor-shape-v1', 'private', ],

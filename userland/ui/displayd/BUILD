@@ -94,6 +94,7 @@ cc_library(
     name = "wayland",
     srcs = [
         "src/wl_data.c",
+        "src/wl_decoration.c",
         "src/wl_keys.c",
         "src/wl_seat.c",
         "src/wl_server.c",
@@ -105,6 +106,7 @@ cc_library(
     strip_include_prefix = "src",
     deps = [
         "//third_party/c/wayland:server",
+        "//third_party/c/wayland:xdg_decoration",
         "//third_party/c/wayland:xdg_shell",
         ":core",
     ],
@@ -120,6 +122,22 @@ cc_test(
     linkstatic = True,
     deps = [
         "//third_party/c/wayland:client",
+        ":check",
+        ":wayland",
+    ],
+)
+
+cc_test(
+    name = "wl_decoration_test",
+    size = "small",
+    srcs = ["test/wl_decoration_test.c"],
+    copts = _COPTS,
+    data = ["data/us.xkb"],
+    linkopts = ["-lpthread"],
+    linkstatic = True,
+    deps = [
+        "//third_party/c/wayland:client",
+        "//third_party/c/wayland:xdg_decoration",
         ":check",
         ":wayland",
     ],

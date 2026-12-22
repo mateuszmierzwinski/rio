@@ -170,6 +170,9 @@ static bool remake(struct scene *s, const struct window *w, int32_t width, int32
     *into = *w;
     into->at.w = width, into->at.h = height;
     into->glass = into->shadow = into->frame = (struct canvas){0};
+    if (w->bare) {
+        return true; /* nothing of its own to make */
+    }
     if (make_canvas(&into->glass, width, height) && make_shadow(s, into) &&
         (w->frame.px == NULL || make_canvas(&into->frame, width, height))) {
         return true;
@@ -196,7 +199,7 @@ int scene_resize(struct scene *s, uint32_t id, struct canvas surface) {
 
 void scene_set_tab(struct scene *s, uint32_t id, struct canvas_tab tab) {
     struct window *w = find(s, id);
-    if (w == NULL || (w->tab.width == tab.width && w->tab.height == tab.height && w->tab.flare == tab.flare &&
+    if (w == NULL || w->bare || (w->tab.width == tab.width && w->tab.height == tab.height && w->tab.flare == tab.flare &&
                       w->tab.corner == tab.corner)) {
         return;
     }
@@ -204,6 +207,18 @@ void scene_set_tab(struct scene *s, uint32_t id, struct canvas_tab tab) {
     (void)draw_shadow(s, w); /* the canvas is the window's size, whatever its shape */
     w->glass_stale = true;
     scene_damage_from(s, footprint(w), (int32_t)position_of(s, (uint32_t)slot_of(s, w)) - 1);
+}
+
+void scene_set_bare(struct scene *s, uint32_t id) {
+    struct window *w = find(s, id);
+    if (w == NULL || w->bare) {
+        return;
+    }
+    scene_damage_from(s, footprint(w), (int32_t)position_of(s, (uint32_t)slot_of(s, w)) - 1);
+    free(w->glass.px), free(w->shadow.px), free(w->frame.px);
+    w->glass = w->shadow = w->frame = (struct canvas){0};
+    w->shadow_pad = 0, w->tab = (struct canvas_tab){0};
+    w->glass_stale = false, w->glass_opaque = false, w->bare = true;
 }
 
 void scene_hide(struct scene *s, uint32_t id, bool hidden) {
@@ -444,8 +459,8 @@ static bool damage_below_touches(const struct scene *s, struct canvas_rect r, in
 static void refresh_glasses(struct scene *s) {
     for (uint32_t k = 0; k < s->windows; k++) {
         struct window *w = &s->window[s->order[k]];
-        if (w->hidden) {
-            continue; /* made again when it comes back */
+        if (w->hidden || w->bare) {
+            continue; /* made again when it comes back; a bare window has none */
         }
         if (w->glass_stale || damage_below_touches(s, canvas_glass_cut(w->at, &s->glass), (int32_t)k)) {
             refresh_glass(s, k);

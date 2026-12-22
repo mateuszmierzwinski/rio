@@ -6,11 +6,23 @@ copy of the signed source on every build.
 
 **Licence.** These patches change the third-party code they apply to and are under that code's licence:
 - for Linux, GPL-2.0;
-- inside `drivers/gpu/drm/imagination`, GPL-2.0-only OR MIT, per file.
+- inside `drivers/gpu/drm/imagination`, GPL-2.0-only OR MIT, per file;
+- for GTK (`gtk3/`), LGPL-2.1-or-later (its section below).
 
-They build the **Linux oracle** only. Nothing in them is copied into minikern (MIT) unless the file it
+The Linux patches build the **Linux oracle** only. Nothing in them is copied into minikern (MIT) unless the file it
 comes from offers MIT, and then it keeps its copyright line (`docs/gpu/GPU_BRINGUP_TASKS.md` §1, ground
 rule 2).
+
+## gtk3/3.24.52
+
+Applied by `tools/toolchain/build_gtk_musl.sh` (the `gtk3` stage) to a fresh copy of GTK's release tarball, in
+name order; the stage's name carries a hash of these files, so a changed patch builds GTK again. **Licence:
+LGPL-2.1-or-later, as GTK.** They change the GTK libraries the board's programs load (shared objects, so the
+LGPL's terms on replacing the library hold); nothing in them is copied into RIO's own MIT code.
+
+| Patch | Author | What | Plan |
+|---|---|---|---|
+| 0001 gdk/wayland: announce decorations through xdg-decoration | RIO | GDK binds `zxdg_decoration_manager_v1` (MIT, wayland-protocols), prefers server-side decorations when it is there, asks for each toplevel's decoration before its first commit in the mode GTK chose (client-side for a header-bar window), and destroys it before its toplevel. displayd then draws no tab on a window that draws its own title bar, and GTK draws none on one that does not (Matt's decision, 2026-12-22) | E4.3, E4.9 |
 
 ## linux/7.3.9
 

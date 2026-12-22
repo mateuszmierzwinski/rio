@@ -17,8 +17,9 @@ gcc -O2 -Wno-deprecated-declarations -I"$here/src" -I"$expat/include" -o "$scann
     "$here/src/scanner.c" "$here/src/wayland-util.c" "$expat/lib/libexpat.a"
 mkdir -p "$here/generated"
 # The core protocol's interfaces are libwayland's public ABI (upstream builds
-# them as public code); xdg-shell's are each program's own (private code).
-for proto in wayland:public-code xdg-shell:private-code; do
+# them as public code); xdg-shell's and xdg-decoration's are each program's
+# own (private code).
+for proto in wayland:public-code xdg-shell:private-code xdg-decoration-unstable-v1:private-code; do
     xml=$here/protocol/${proto%%:*}.xml
     "$scanner" -s client-header "$xml" "$here/generated/${proto%%:*}-client-protocol.h"
     "$scanner" -s server-header "$xml" "$here/generated/${proto%%:*}-server-protocol.h"

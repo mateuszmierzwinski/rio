@@ -1,0 +1,42 @@
+GTK windows draw their own title bar, displayd no tab (plan E4.3/E4.9), 2026-12-22.
+
+Matt's comment on refs/ui/2026-12-22-gtk3-demo-board.png (panel, E4.3): "We have
+duplicated title bar with closing buttons. Is there a way to avoid this?"
+His choice (in conversation, the same day): GTK draws its own; displayd draws no tab
+for a window that draws its own title bar.
+
+How:
+- displayd offers xdg-decoration (wayland-protocols, MIT; vendored in
+  third_party/c/wayland/protocol, code by Wayland's scanner): client_side makes the
+  window bare (scene: no glass, no shadow, no tab; its pixels from the window's top);
+  server_side, no mode, or a program that never asks keeps the tab.
+- A bare window's top is the program's: a press there is not a server drag; the
+  program's xdg_toplevel.move starts the window manager's drag, only while the left
+  button is held over that window (wm_begin_drag).
+- GTK 3 knows only KDE's protocol (LGPL definition, not used): RIO's patch
+  patches/gtk3/3.24.52/0001 (LGPL as GTK) makes GDK bind xdg-decoration, prefer the
+  server's title bar for plain windows, and say client_side for header-bar windows,
+  before the toplevel's first commit.
+
+Host: wl_decoration_test (a client drawing its own title bar is bare, its pixels at
+the top, no close or zoom box, its move request starts the drag; one that never asks
+keeps its tab; asking twice and mode 7 refused with the protocol's errors), scene_test
+(a bare window is only its pixels, stays bare through a resize), wm_test (no drag from
+a bare window's top; wm_begin_drag only with the button held over it). Clean under
+ASan+UBSan and TSan.
+
+Board (kernel s25x): patched libgdk-3/libgtk-3 and displayd installed (.prev-20261222-deco
+kept). gtk3-demo's WAYLAND_DEBUG shows it binding zxdg_decoration_manager_v1 and
+set_mode(1) on its toplevel; the server answers configure(1).
+  2026-12-22-gtk3-own-title-bars-board.png   gtk3-widget-factory and gtk3-demo, each
+                                            with only GTK's own header bar
+  2026-12-22-gtk3-header-drag-before/after   gtk3-demo dragged by its header bar through
+                                            vncd (a displayd build with two log lines
+                                            added, otherwise the same): GTK's move came
+                                            ~75 ms into the drag (its threshold) and
+                                            the window followed the rest of it.
+Go gate 178: 39/39. Binnacle: displayd and the Wayland library 0 issues, gates OK.
+
+Not yet: resizing from the window's edges (no window can be resized by edge yet);
+GTK's transparent shadow margin is part of the window for clicks (window geometry not
+used yet).

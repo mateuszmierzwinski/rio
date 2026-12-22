@@ -35,6 +35,9 @@ struct window {
      * the tab and the body, a program's pixels show in the body only, and
      * clicks right of the tab fall through to what is below. */
     struct canvas_tab tab;
+    /* The program draws its own title bar and shadow (a GTK window with its
+     * header bar): no glass, no shadow, no tab, its pixels as they are. */
+    bool bare;
 };
 
 struct scene {
@@ -92,6 +95,10 @@ int scene_place(const struct scene *s, uint32_t id, struct canvas_rect *at);
 /* Window `id` given a tab (height 0: none): its glass and shadow made again
  * to that shape. Nothing for an id that is not open. */
 void scene_set_tab(struct scene *s, uint32_t id, struct canvas_tab tab);
+
+/* The window becomes bare (see struct window): its glass and shadow let go,
+ * its tab gone; it stays so through resizes. */
+void scene_set_bare(struct scene *s, uint32_t id);
 
 /* Whether screen (x, y) is window w's: inside its rectangle and its shape. */
 bool scene_window_contains(const struct window *w, int32_t x, int32_t y);

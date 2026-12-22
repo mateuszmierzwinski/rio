@@ -56,6 +56,7 @@ cc_library(
     ],
     hdrs = [
         "generated/wayland-client-protocol.h",
+        "generated/xdg-decoration-unstable-v1-client-protocol.h",
         "generated/xdg-shell-client-protocol.h",
         "src/wayland-client.h",
         "src/wayland-client-core.h",
@@ -80,6 +81,7 @@ cc_library(
     ],
     hdrs = [
         "generated/wayland-server-protocol.h",
+        "generated/xdg-decoration-unstable-v1-server-protocol.h",
         "generated/xdg-shell-server-protocol.h",
         "src/rio-wayland-server.h",
         "src/wayland-server.h",
@@ -100,6 +102,19 @@ cc_library(
     srcs = ["generated/xdg-shell-protocol.c"],
     copts = _COPTS,
     deps = [":wire"],
+)
+
+# xdg-decoration (wayland-protocols, MIT): whether a toplevel draws its own
+# title bar (displayd draws no tab for one that does; plan E4.3, Matt's
+# decision of 2026-12-22). Its interfaces name xdg_toplevel's.
+cc_library(
+    name = "xdg_decoration",
+    srcs = ["generated/xdg-decoration-unstable-v1-protocol.c"],
+    copts = _COPTS,
+    deps = [
+        ":wire",
+        ":xdg_shell",
+    ],
 )
 
 cc_test(

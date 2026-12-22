@@ -28,4 +28,10 @@ uint32_t wm_window_at(const struct scene *s, int32_t x, int32_t y);
 /* The pointer at (x, y) (clamped to the screen) with these buttons down. */
 void wm_pointer(struct wm *w, struct scene *s, int32_t x, int32_t y, uint32_t buttons);
 
+/* A program asks to move its window `id` (a title bar it draws itself): the
+ * drag starts as a press on a tab would, from where the pointer is. Only
+ * while the left button is held over that window, and no other drag runs:
+ * a program cannot take the pointer on its own. Whether it started. */
+bool wm_begin_drag(struct wm *w, const struct scene *s, uint32_t id);
+
 #endif
