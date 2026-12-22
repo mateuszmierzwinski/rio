@@ -1,0 +1,14 @@
+A loopback recording of what soundd plays (asked by Matt, 2026-12-22), kernel s25p.
+
+soundd -w file.wav (src/device_tap.c): a device wrapping /dev/pcm0 that copies each complete period (the mix after
+the chain, s16 stereo 48 kHz) into memory, at most 60 s, and writes the WAV at stop. The first version wrote the
+file from the real-time path: 66 underruns, one fill of 292 ms (a filesystem write stalling). In memory: none.
+
+Recorded on the board, 22 s:
+  mpv (FLAC chord through libpulse) from ~2 s; pulseasync (330 Hz through libpulse) from ~4 s, corked ~7-8 s;
+  streamplay 550 Hz from ~10 s for 5 s.
+  soundd: 2200 periods of 480 frames in 22.023 s (matrix_surround), 0 underruns, peak 0.371
+  soundd: 1057920 frames recorded into /tmp/loop.wav
+  RMS per second (dBFS): -inf -inf -29.9 -29.8 -16.4 -15.0 -15.0 -20.0 -16.4 -15.0 -14.8 -17.3 -24.3 -24.3 -25.7
+  -28.9 then silence.
+Sent to Matt for listening (FLAC and WAV). Go gate 147 green after the deploy.

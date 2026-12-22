@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "device_pcm.h"
+#include "device_tap.h"
 #include "engine.h"
 #include "resample.h"
 #include "source_tone.h"
@@ -20,6 +21,7 @@
 
 struct options {
     const char *device, *algorithm;
+    const char *record; /* -w: what is played, also into this WAV file; NULL: not */
     double seconds, hz;
     uint32_t period_frames, periods;
     bool streams; /* programs' streams (-x), and no tone */
@@ -28,7 +30,7 @@ struct options {
 static struct engine engine; /* 128 KiB of buffers: not on the stack */
 
 static void usage(void) {
-    fprintf(stderr, "usage: soundd [-d device] [-s seconds] [-a algorithm|none] [-f hz] [-p period frames] [-n periods] [-x]\n"
+    fprintf(stderr, "usage: soundd [-d device] [-s seconds] [-a algorithm|none] [-f hz] [-p period frames] [-n periods] [-x] [-w file.wav]\n"
                     "  RIO's sound server: programs' streams (-x, from " STREAMS_DEVICE "), or a test tone,\n"
                     "  through the device's chain.\n"
                     "  defaults: -d /dev/pcm0 -s 10 -a matrix_surround -f 440 -p 480 -n 4\n");
@@ -43,8 +45,9 @@ static double positive(const char *text) {
 
 static int parse(int argc, char **argv, struct options *o) {
     int c;
-    *o = (struct options){"/dev/pcm0", "matrix_surround", 10.0, 440.0, 480u, 4u, false};
-    while ((c = getopt(argc, argv, "d:s:a:f:p:n:xh")) != -1) {
+    *o = (struct options){.device = "/dev/pcm0", .algorithm = "matrix_surround", .seconds = 10.0, .hz = 440.0,
+                          .period_frames = 480u, .periods = 4u};
+    while ((c = getopt(argc, argv, "d:s:a:f:p:n:xw:h")) != -1) {
         switch (c) {
         case 'd': o->device = optarg; break;
         case 's': o->seconds = positive(optarg); break;
@@ -53,6 +56,7 @@ static int parse(int argc, char **argv, struct options *o) {
         case 'p': o->period_frames = (uint32_t)positive(optarg); break;
         case 'n': o->periods = (uint32_t)positive(optarg); break;
         case 'x': o->streams = true; break;
+        case 'w': o->record = optarg; break;
         default: return -1;
         }
     }
@@ -101,6 +105,7 @@ static void prepare_common_rates(void) {
 struct server {
     struct pcm pcm;
     struct soundd_device device;
+    struct device_tap tap; /* -w */
     struct chain chain;
     struct tone tone;
     struct soundd_source source;
@@ -115,8 +120,13 @@ static int bring_up(const struct options *o, struct server *sv) {
         fprintf(stderr, "soundd: %s: %s\n", o->device, strerror(errno));
         return -1;
     }
+    if (o->record != NULL && device_tap_open(&sv->tap, &sv->device, o->record) != 0) {
+        fprintf(stderr, "soundd: %s: %s\n", o->record, strerror(errno));
+        return -1;
+    }
     source_tone_init(&sv->tone, &sv->source, o->hz, 48000, 0.25f);
-    if (build_chain(&sv->chain, o->algorithm) != 0 || engine_init(&engine, &sv->device, &sv->chain) != 0 ||
+    if (build_chain(&sv->chain, o->algorithm) != 0 ||
+        engine_init(&engine, o->record != NULL ? &sv->tap.outer : &sv->device, &sv->chain) != 0 ||
         (!o->streams && engine_add_source(&engine, &sv->source) != 0)) {
         fprintf(stderr, "soundd: the device's chain did not come up\n");
         return -1;
@@ -149,6 +159,10 @@ int main(int argc, char **argv) {
     report(&o, &server.pcm, seconds_now() - from);
     if (o.streams) {
         streams_stop(&server.streams);
+    }
+    if (o.record != NULL) {
+        device_tap_close(&server.tap);
+        printf("soundd: %llu frames recorded into %s\n", (unsigned long long)server.tap.frames, o.record);
     }
     chain_destroy(&server.chain);
     device_pcm_close(&server.pcm);

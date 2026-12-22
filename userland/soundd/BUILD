@@ -98,6 +98,8 @@ cc_binary(
     srcs = [
         "src/device_pcm.c",
         "src/device_pcm.h",
+        "src/device_tap.c",
+        "src/device_tap.h",
         "src/soundd_main.c",
         "src/streams_attach.c",
         "src/streams_attach.h",
