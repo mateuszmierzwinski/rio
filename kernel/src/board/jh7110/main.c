@@ -3041,6 +3041,28 @@ static void hide_program_overlay(void) {
 
 static const struct fbdev_overlay_port program_overlay_port = {show_program_overlay, hide_program_overlay};
 
+/* A program's cursor (MINIKERN_FBIO_CURSOR_*): its picture into the kernel's
+ * cursor image (below 4 GiB, as the controller needs), cleaned out of the
+ * cache, and shown where the cursor last was. */
+static uint32_t program_cursor_x, program_cursor_y;
+
+static int program_cursor_image(const uint32_t *argb) {
+    phys_t at = mmu_virt_to_phys(cursor_image);
+    for (uint32_t i = 0; i < CURSOR_PIXELS; i++) {
+        cursor_image[i] = argb[i];
+    }
+    (void)ccache_flush_range(at, sizeof cursor_image);
+    return dc8200_cursor_show(at, program_cursor_x, program_cursor_y);
+}
+
+static int program_cursor_move(uint32_t x, uint32_t y) {
+    program_cursor_x = x, program_cursor_y = y;
+    return dc8200_cursor_move(x, y);
+}
+
+static const struct fbdev_cursor_port program_cursor_port = {program_cursor_image, program_cursor_move,
+                                                             dc8200_cursor_hide};
+
 /* `minikern.hdmiflip=<n>`: a copy of the frame, past the caches as the
  * controller reads it, for the display to flip to and back n times, from
  * `minikern.hdmiflipat=<s>` seconds of uptime (at once without it). Kept
@@ -3075,6 +3097,7 @@ static void keep_the_display_going(const struct fb_mode *fb) {
         kprintf("display: no beat for the refresh and the hot-plug watcher\n");
     }
     fbdev_set_overlay_port(&program_overlay_port);
+    fbdev_set_cursor_port(&program_cursor_port);
     if (cmdline_has(boot_cmdline, "minikern.hdmicursor")) {
         show_the_cursor(fb->width / 2u, fb->height / 2u);
     }

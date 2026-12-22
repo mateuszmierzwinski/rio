@@ -178,6 +178,15 @@ int scene_resize(struct scene *s, uint32_t id, struct canvas surface) {
     return 0;
 }
 
+void scene_hide(struct scene *s, uint32_t id, bool hidden) {
+    struct window *w = find(s, id);
+    if (w == NULL || w->hidden == hidden) {
+        return;
+    }
+    w->hidden = hidden;
+    scene_damage_from(s, footprint(w), (int32_t)position_of(s, (uint32_t)slot_of(s, w)) - 1);
+}
+
 int scene_place(const struct scene *s, uint32_t id, struct canvas_rect *at) {
     for (uint32_t i = 0; i < SCENE_WINDOWS_MAX; i++) {
         if (id != 0 && s->window[i].id == id) {
@@ -224,6 +233,11 @@ void scene_move(struct scene *s, uint32_t id, int32_t x, int32_t y) {
         return;
     }
     layer = (int32_t)position_of(s, (uint32_t)slot_of(s, w));
+    if (w->hidden) {
+        w->at.x = x, w->at.y = y; /* on its own plane: nothing composed moves */
+        w->glass_stale = true;
+        return;
+    }
     scene_damage_from(s, footprint(w), layer);
     w->at.x = x, w->at.y = y;
     w->glass_stale = true; /* the lens slides: what is under it is new */
@@ -295,7 +309,7 @@ static void draw_window(const struct target *t, struct canvas_rect clip, const s
 /* Where window w hides everything below it: its glass between the corner
  * rows, when the glass is opaque there; empty otherwise. */
 static struct canvas_rect opaque_band(const struct scene *s, const struct window *w) {
-    if (!w->glass_opaque || w->glass_stale) {
+    if (!w->glass_opaque || w->glass_stale || w->hidden) {
         return (struct canvas_rect){0, 0, 0, 0};
     }
     return (struct canvas_rect){w->at.x, w->at.y + s->radius, w->at.w, w->at.h - 2 * s->radius};
@@ -316,7 +330,7 @@ static void draw_windows(const struct scene *s, const struct target *t, struct c
                          uint32_t upto) {
     for (uint32_t i = from; i < upto; i++) {
         const struct window *w = &s->window[s->order[i]];
-        if (rect_overlaps(footprint(w), clip)) {
+        if (!w->hidden && rect_overlaps(footprint(w), clip)) {
             draw_window(t, clip, w);
         }
     }
@@ -386,6 +400,9 @@ static bool damage_below_touches(const struct scene *s, struct canvas_rect r, in
 static void refresh_glasses(struct scene *s) {
     for (uint32_t k = 0; k < s->windows; k++) {
         struct window *w = &s->window[s->order[k]];
+        if (w->hidden) {
+            continue; /* made again when it comes back */
+        }
         if (w->glass_stale || damage_below_touches(s, canvas_glass_cut(w->at, &s->glass), (int32_t)k)) {
             refresh_glass(s, k);
         }

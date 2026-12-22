@@ -53,6 +53,15 @@ struct fbdev_overlay_port {
 };
 void fbdev_set_overlay_port(const struct fbdev_overlay_port *port);
 
+/* What shows the hardware cursor (MINIKERN_FBIO_CURSOR_*): the board's. A
+ * picture is given as kernel memory, copied in already. */
+struct fbdev_cursor_port {
+    int (*image)(const uint32_t *argb); /* FB_CURSOR_SIDE squared pixels */
+    int (*move)(uint32_t x, uint32_t y);
+    void (*hide)(void);
+};
+void fbdev_set_cursor_port(const struct fbdev_cursor_port *port);
+
 /* Where the pixels are and their shape, for a display driver to scan out.
  * KERR_NODEV when no framebuffer was installed. */
 int fbdev_memory(phys_t *base, struct fb_mode *mode);

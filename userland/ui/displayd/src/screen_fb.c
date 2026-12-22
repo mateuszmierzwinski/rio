@@ -13,6 +13,14 @@
 #define MINIKERN_FBIO_OVERLAY 0x40204641u
 #define FB_OVERLAY_BYTES ((size_t)4 * 1024u * 1024u)
 #define FB_OVERLAY_MMAP_OFFSET 0x40000000u
+#define FB_OVERLAY_ALIGN 128u
+#define MINIKERN_FBIO_CURSOR_IMAGE 0x50004642u
+#define MINIKERN_FBIO_CURSOR_MOVE 0x400c4643u
+
+struct fb_cursor_move {
+    int32_t x, y;
+    uint32_t visible;
+};
 
 struct fb_dirty {
     uint32_t x, y, width, height;
@@ -50,7 +58,9 @@ static void map_overlay(struct screen *s) {
 }
 
 int screen_open(struct screen *s, const char *path) {
+    bool no_cursor_plane = s->no_cursor_plane;
     memset(s, 0, sizeof *s);
+    s->no_cursor_plane = no_cursor_plane;
     s->fd = open(path, O_RDWR | O_CLOEXEC);
     if (s->fd < 0 || map_frame(s) != 0) {
         int saved = errno;
@@ -91,9 +101,20 @@ void screen_show(struct screen *s, const struct canvas *back, struct canvas_rect
 }
 
 void screen_cursor_picture(struct screen *s, const uint32_t *picture) {
-    if (s->overlay != NULL) {
+    s->cursor_plane = !s->no_cursor_plane && ioctl(s->fd, MINIKERN_FBIO_CURSOR_IMAGE, picture) == 0;
+    if (!s->cursor_plane && s->overlay != NULL) {
         memcpy(s->overlay, picture, (size_t)SCREEN_CURSOR_SIDE * SCREEN_CURSOR_SIDE * 4u);
     }
+}
+
+/* On the cursor plane: three register writes in the kernel, nothing drawn. */
+static void cursor_plane_at(struct screen *s, int32_t x, int32_t y) {
+    struct fb_cursor_move m = {x, y, 1};
+    if (s->cursor_shown && x == s->cursor_x && y == s->cursor_y) {
+        return;
+    }
+    s->cursor_shown = ioctl(s->fd, MINIKERN_FBIO_CURSOR_MOVE, &m) == 0;
+    s->cursor_x = x, s->cursor_y = y;
 }
 
 /* The plane must lie wholly on the screen, so near an edge the picture stops
@@ -101,6 +122,10 @@ void screen_cursor_picture(struct screen *s, const uint32_t *picture) {
 void screen_cursor_at(struct screen *s, int32_t x, int32_t y) {
     struct fb_overlay o = {0, SCREEN_CURSOR_SIDE * 4u, SCREEN_CURSOR_SIDE, SCREEN_CURSOR_SIDE, 0, 0,
                            SCREEN_CURSOR_SIDE, SCREEN_CURSOR_SIDE};
+    if (s->cursor_plane) {
+        cursor_plane_at(s, x, y);
+        return;
+    }
     if (s->overlay == NULL) {
         return;
     }
@@ -112,4 +137,42 @@ void screen_cursor_at(struct screen *s, int32_t x, int32_t y) {
     o.x = (uint32_t)x, o.y = (uint32_t)y;
     s->cursor_x = x, s->cursor_y = y;
     s->cursor_shown = ioctl(s->fd, MINIKERN_FBIO_OVERLAY, &o) == 0;
+}
+
+/* ── a window on the overlay plane (plan E4.7) ─────────────────────────────── */
+
+static bool show_overlay_at(struct screen *s, int32_t x, int32_t y) {
+    struct fb_overlay o = {0, s->overlay_stride, s->overlay_w, s->overlay_h, (uint32_t)x, (uint32_t)y,
+                           s->overlay_w, s->overlay_h};
+    if (x < 0 || y < 0 || x + (int32_t)s->overlay_w > s->fb.width || y + (int32_t)s->overlay_h > s->fb.height) {
+        return false; /* the plane must lie wholly on the screen */
+    }
+    return ioctl(s->fd, MINIKERN_FBIO_OVERLAY, &o) == 0;
+}
+
+bool screen_lift(struct screen *s, const struct canvas *from, struct canvas_rect r, int32_t x, int32_t y) {
+    uint32_t stride = ((uint32_t)r.w * 4u + FB_OVERLAY_ALIGN - 1u) / FB_OVERLAY_ALIGN * FB_OVERLAY_ALIGN;
+    if (s->overlay == NULL || !s->cursor_plane || r.w <= 0 || r.h <= 0 ||
+        (size_t)stride * (size_t)r.h > FB_OVERLAY_BYTES) {
+        return false;
+    }
+    for (int32_t row = 0; row < r.h; row++) {
+        memcpy((uint8_t *)s->overlay + (size_t)row * stride,
+               from->px + (size_t)(r.y + row) * (size_t)from->stride + (size_t)r.x, (size_t)r.w * 4u);
+    }
+    s->overlay_w = (uint32_t)r.w, s->overlay_h = (uint32_t)r.h, s->overlay_stride = stride;
+    s->overlay_shown = show_overlay_at(s, x, y);
+    return s->overlay_shown;
+}
+
+bool screen_lift_move(struct screen *s, int32_t x, int32_t y) {
+    return s->overlay_shown && show_overlay_at(s, x, y);
+}
+
+void screen_lift_drop(struct screen *s) {
+    struct fb_overlay none = {0};
+    if (s->overlay_shown) {
+        (void)ioctl(s->fd, MINIKERN_FBIO_OVERLAY, &none);
+        s->overlay_shown = false;
+    }
 }

@@ -29,6 +29,7 @@ struct window {
     struct canvas shadow;  /* made once per size */
     int32_t shadow_pad;
     bool external;         /* the surface is a program's memory: never freed here */
+    bool hidden;           /* on a plane of its own while dragged (E4.7): not composed */
     struct canvas frame;   /* the server's decorations over the surface; px NULL: none */
 };
 
@@ -72,6 +73,11 @@ uint32_t scene_open_on(struct scene *s, struct canvas_rect at, struct canvas sur
  * its glass, shadow and frame made again. 0, or -1 for an id that is not
  * open, not a program's, or no memory (the window is then as it was). */
 int scene_resize(struct scene *s, uint32_t id, struct canvas surface);
+
+/* A window taken out of the composition (shown on a plane of its own
+ * meanwhile) or put back: what it covered is damaged either way. Moving a
+ * hidden window damages nothing. */
+void scene_hide(struct scene *s, uint32_t id, bool hidden);
 
 /* Where window `id` is on the screen: 0 and *at, or -1 for one not open. */
 int scene_place(const struct scene *s, uint32_t id, struct canvas_rect *at);

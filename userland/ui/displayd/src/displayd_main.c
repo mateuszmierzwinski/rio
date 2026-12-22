@@ -29,11 +29,12 @@ struct options {
     const char *fb, *font;
     double seconds;
     int rate;
+    bool no_planes; /* -P: the cursor on the overlay, nothing lifted: to compare against */
 };
 
 struct stats {
-    uint64_t frames, rects, slow;
-    double busy_total, busy_max, demo, cursor;
+    uint64_t frames, rects, slow, drag_frames, lifted_frames;
+    double busy_total, busy_max, demo, cursor, drag_busy, lifted_busy;
 };
 
 /* Everything the server runs with, off the stack. */
@@ -51,6 +52,7 @@ static struct {
     struct wm wm;
     struct client_areas areas;
     struct clients clients; /* programs' windows; control NULL: none */
+    uint32_t lifted;        /* the window on the overlay plane while dragged; 0: none */
 } d;
 
 #define DEFAULT_FONT "/usr/share/fonts/go/Go-Medium.ttf"
@@ -144,6 +146,44 @@ static void take_input(void) {
     }
 }
 
+/* ── a dragged window on the overlay plane (plan E4.7) ─────────────────────── */
+
+/* The dragged window, as composed on the screen now, lifted onto the overlay
+ * plane and taken out of the composition: from here its moves are the
+ * plane's position, and nothing is drawn. */
+static void lift(uint32_t id) {
+    struct canvas_rect at;
+    if (scene_place(&d.scene, id, &at) != 0 || !screen_lift(&d.screen, &d.back, canvas_clip(&d.back, at), at.x, at.y)) {
+        return;
+    }
+    scene_hide(&d.scene, id, true);
+    d.lifted = id;
+}
+
+/* Back into the composition where it now is; the plane is taken down after
+ * that frame is shown, so the window is never missing from the screen. */
+static void drop(void) {
+    scene_hide(&d.scene, d.lifted, false);
+    d.lifted = 0;
+}
+
+/* Moves the plane to where the dragged window now is, and says whether the
+ * window must come back into the composition instead: its drag ended, it is
+ * gone, or the plane cannot follow it (off the screen's edge). */
+static bool lift_ends(void) {
+    struct canvas_rect at;
+    return d.wm.dragging != d.lifted || scene_place(&d.scene, d.lifted, &at) != 0 ||
+           !screen_lift_move(&d.screen, at.x, at.y);
+}
+
+static void follow_the_drag(void) {
+    if (d.lifted != 0 && lift_ends()) {
+        drop();
+    } else if (d.lifted == 0 && d.wm.dragging != 0) {
+        lift(d.wm.dragging);
+    }
+}
+
 static void usage(void) {
     fprintf(stderr, "usage: displayd [-f framebuffer] [-s seconds] [-r frames a second] [-t font.ttf]\n"
                     "  RIO's display server: the desktop and its demo windows on the framebuffer.\n"
@@ -159,11 +199,12 @@ static double number(const char *text) {
 
 static int parse(int argc, char **argv, struct options *o) {
     int c;
-    *o = (struct options){"/dev/fb0", DEFAULT_FONT, 0.0, 60};
-    while ((c = getopt(argc, argv, "f:s:r:t:h")) != -1) {
+    *o = (struct options){"/dev/fb0", DEFAULT_FONT, 0.0, 60, false};
+    while ((c = getopt(argc, argv, "f:s:r:t:Ph")) != -1) {
         switch (c) {
         case 'f': o->fb = optarg; break;
         case 't': o->font = optarg; break;
+        case 'P': o->no_planes = true; break;
         case 's': o->seconds = number(optarg); break;
         case 'r': o->rate = (int)number(optarg); break;
         default: return -1;
@@ -223,7 +264,9 @@ static int bring_up(const struct options *o) {
     }
     d.scene.panel = &d.panel;
     update_panel();
+    d.screen.no_cursor_plane = o->no_planes;
     screen_cursor_picture(&d.screen, cursor_arrow());
+    fprintf(stderr, "displayd: the cursor on %s\n", d.screen.cursor_plane ? "the display's cursor plane" : "the overlay plane");
     d.wm = (struct wm){.panel_button_at = panel_button};
     d.has_input = input_attach(&d.input);
     serve_programs();
@@ -252,7 +295,17 @@ static void frame(double t, int minute) {
     }
     d.stats.cursor += now() - mark;
     d.stats.rects += scene_compose(&d.scene, show, &d.screen);
+    if (d.lifted == 0) {
+        screen_lift_drop(&d.screen); /* a dropped window is composed by now */
+    }
+    if (d.has_input) {
+        follow_the_drag();
+    }
     busy = now() - from;
+    if (d.wm.dragging != 0) {
+        d.stats.drag_frames++, d.stats.drag_busy += busy;
+        d.stats.lifted_frames += d.lifted != 0, d.stats.lifted_busy += d.lifted != 0 ? busy : 0.0;
+    }
     d.stats.frames++, d.stats.busy_total += busy;
     d.stats.busy_max = busy > d.stats.busy_max ? busy : d.stats.busy_max;
 }
@@ -275,6 +328,10 @@ static void report(double took) {
            (unsigned long long)d.stats.frames, took, (double)d.stats.frames / took, (unsigned long long)d.stats.slow,
            d.stats.busy_total * 1e3 / (double)(d.stats.frames ? d.stats.frames : 1), d.stats.busy_max * 1e3,
            (unsigned long long)d.stats.rects);
+    printf("displayd: dragging: %llu frames, %.2f ms a frame; on the overlay plane: %llu frames, %.2f ms a frame\n",
+           (unsigned long long)d.stats.drag_frames, d.stats.drag_busy * 1e3 / (double)(d.stats.drag_frames ? d.stats.drag_frames : 1),
+           (unsigned long long)d.stats.lifted_frames,
+           d.stats.lifted_busy * 1e3 / (double)(d.stats.lifted_frames ? d.stats.lifted_frames : 1));
     printf("displayd: a frame's time: demo %.2f ms, cursor %.2f ms, glass %.2f ms, composing %.2f ms, showing %.2f ms; "
            "%.0f pixels composed\n",
            d.stats.demo * 1e3 / (double)d.stats.frames, d.stats.cursor * 1e3 / (double)d.stats.frames,

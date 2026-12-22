@@ -40,6 +40,12 @@ uint32_t dc8200_customer(void);
  * planes this driver uses. */
 int dc8200_cursor_show(phys_t image, uint32_t x, uint32_t y);
 
+/* The cursor moved (its image as last shown), or taken away (format 0, which
+ * the controller reads as no cursor). Register writes only: a pointer moves it
+ * every frame (plan E4.7). */
+int dc8200_cursor_move(uint32_t x, uint32_t y);
+void dc8200_cursor_hide(void);
+
 /* The cursor registers as the controller holds them. */
 void dc8200_cursor_read(uint32_t *config, uint32_t *address, uint32_t *location);
 

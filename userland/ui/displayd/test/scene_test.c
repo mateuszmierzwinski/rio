@@ -160,6 +160,23 @@ static void test_glass_follows_only_what_is_below(void) {
     compose();
 }
 
+/* A hidden window is not composed, and its moves damage nothing; shown again
+ * it is composed where it now is. */
+static void test_a_hidden_window(void) {
+    uint32_t id;
+    fresh();
+    id = opaque((struct canvas_rect){50, 50, 60, 40}, 0xff00ff00u);
+    compose();
+    scene_hide(&s, id, true);
+    compose();
+    CHECK(canvas_get(&back, 70, 70) == PAPER);
+    scene_move(&s, id, 150, 100);
+    CHECK(s.damaged == 0);
+    scene_hide(&s, id, false);
+    compose();
+    CHECK(canvas_get(&back, 170, 120) == 0xff00ff00u && canvas_get(&back, 70, 70) == PAPER);
+}
+
 int main(void) {
     RUN(test_the_wallpaper_alone);
     RUN(test_a_window_with_its_shadow);
@@ -170,5 +187,6 @@ int main(void) {
     RUN(test_bad_windows_are_refused);
     RUN(test_a_change_inside_a_window);
     RUN(test_glass_follows_only_what_is_below);
+    RUN(test_a_hidden_window);
     return check_failures != 0;
 }

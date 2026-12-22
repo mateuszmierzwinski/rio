@@ -1,0 +1,33 @@
+The DC8200's planes in displayd (plan E4.7), 2026-12-21, kernel s25p.
+
+Kernel: fbdev gives programs the display's hardware cursor plane: MINIKERN_FBIO_CURSOR_IMAGE (a 32x32 ARGB picture,
+copied into the kernel's cursor image below 4 GiB and cleaned from the cache) and MINIKERN_FBIO_CURSOR_MOVE (its
+position, or none); the descriptor that set the picture owns it, and the cursor goes when that descriptor closes.
+dc8200_cursor_move and dc8200_cursor_hide are register writes only, nothing printed.
+
+displayd: the cursor on that plane; the overlay plane, freed, carries a window while it is dragged: lifted as it is
+composed on the screen (the plane is opaque, so its rounded corners carry the background they were drawn over), taken
+out of the composition, moved by the plane's position each frame, and composed back where it was dropped. A drag that
+would put the plane past the screen's edge falls back to composing.
+
+The same drags, through vncd from the workstation (vncprobe -drag, six of them), 14 s each way:
+  == planes
+  displayd: the cursor on the display's cursor plane
+  displayd: programs' windows from /dev/area/core.servers.display.windows
+  displayd: input from /dev/area/core.servers.display.input
+  displayd: 840 frames in 14.0 s (60.0 a second), 7 late; composing took 5.23 ms a frame on average, 76.25 ms at most; 841 rectangles
+  displayd: dragging: 24 frames, 4.39 ms a frame; on the overlay plane: 24 frames, 4.39 ms a frame
+  displayd: a frame's time: demo 0.81 ms, cursor 0.03 ms, glass 0.07 ms, composing 3.64 ms, showing 0.60 ms; 66593 pixels composed
+  == no-planes
+  displayd: the cursor on the overlay plane
+  displayd: programs' windows from /dev/area/core.servers.display.windows
+  displayd: input from /dev/area/core.servers.display.input
+  displayd: 840 frames in 14.0 s (60.0 a second), 6 late; composing took 5.12 ms a frame on average, 65.96 ms at most; 841 rectangles
+  displayd: dragging: 12 frames, 13.64 ms a frame; on the overlay plane: 0 frames, 0.00 ms a frame
+  displayd: a frame's time: demo 0.80 ms, cursor 0.03 ms, glass 0.09 ms, composing 3.58 ms, showing 0.55 ms; 67427 pixels composed
+  goregress: PASS — 39 passed, 0 failed (board 192.168.86.20, booted false)
+
+Reading it: dragging a window cost 13.6 ms a frame composed on the CPU, 4.4 ms on the overlay plane (the frames that
+lift and drop it, and the meters, are most of what is left); the cursor costs 0.03 ms a frame on its plane. 60 frames
+a second both ways in this run (with input, the demo moves nothing by itself). The planes do not show in vncd's
+pictures (it reads the primary plane's memory), so how they look waits in the panel's at-board section.

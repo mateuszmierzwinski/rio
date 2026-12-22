@@ -87,6 +87,24 @@ int dc8200_cursor_show(phys_t image, uint32_t x, uint32_t y) {
     return KERR_OK;
 }
 
+int dc8200_cursor_move(uint32_t x, uint32_t y) {
+    if (regs == NULL) {
+        return KERR_NODEV;
+    }
+    if (x > CURSOR_POSITION_MAX || y > CURSOR_POSITION_MAX) {
+        return KERR_RANGE;
+    }
+    put(CURSOR_LOCATION, x | (y << 16));
+    put(CURSOR_CONFIG, CURSOR_ARGB8888 | CURSOR_SIZE_32 | CURSOR_COMMIT);
+    return KERR_OK;
+}
+
+void dc8200_cursor_hide(void) {
+    if (regs != NULL) {
+        put(CURSOR_CONFIG, CURSOR_COMMIT); /* format 0: no cursor */
+    }
+}
+
 void dc8200_cursor_read(uint32_t *config, uint32_t *address, uint32_t *location) {
     *config = regs != NULL ? get(CURSOR_CONFIG) : 0u;
     *address = regs != NULL ? get(CURSOR_ADDRESS) : 0u;

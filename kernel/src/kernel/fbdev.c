@@ -236,6 +236,57 @@ static int32_t set_overlay(struct file *f, virt_t arg) {
     return rc;
 }
 
+/* Who shows the cursor, and which descriptor set it: when that one closes the
+ * cursor goes, as the overlay does. */
+static struct {
+    const struct fbdev_cursor_port *port;
+    struct file *owner;
+} cursor;
+
+void fbdev_set_cursor_port(const struct fbdev_cursor_port *port) {
+    cursor.port = port;
+}
+
+static void hide_cursor(void) {
+    if (cursor.owner != NULL) {
+        cursor.port->hide();
+        cursor.owner = NULL;
+    }
+}
+
+/* A picture, copied in through a heap buffer (4 KiB: not the stack's). */
+static int32_t set_cursor_image(struct file *f, virt_t arg) {
+    uint32_t *picture;
+    int rc;
+    if (cursor.port == NULL) {
+        return KERR_NODEV;
+    }
+    picture = kmalloc(FB_CURSOR_SIDE * FB_CURSOR_SIDE * 4u);
+    if (picture == NULL) {
+        return KERR_NOMEM;
+    }
+    rc = uspace_copy_in(picture, arg, FB_CURSOR_SIDE * FB_CURSOR_SIDE * 4u) != KERR_OK ? KERR_FAULT
+                                                                                        : cursor.port->image(picture);
+    kfree(picture);
+    cursor.owner = rc == KERR_OK ? f : cursor.owner;
+    return rc;
+}
+
+static int32_t move_cursor(struct file *f, virt_t arg) {
+    struct fb_cursor_move m;
+    if (uspace_copy_in(&m, arg, sizeof m) != KERR_OK) {
+        return KERR_FAULT;
+    }
+    if (cursor.port == NULL || cursor.owner != f) {
+        return cursor.port == NULL ? KERR_NODEV : KERR_PERM; /* the one that set its picture moves it */
+    }
+    if (m.visible == 0u) {
+        cursor.port->hide();
+        return KERR_OK;
+    }
+    return cursor.port->move(m.x < 0 ? 0u : (uint32_t)m.x, m.y < 0 ? 0u : (uint32_t)m.y);
+}
+
 /* A descriptor that marked goes: when it was the last, whole frames are
  * flushed again — a later program that draws without marking must not be
  * left unflushed because an earlier one marked. */
@@ -245,6 +296,9 @@ static void fb_release(struct file *f) {
     }
     if (overlay.owner == f) {
         hide_overlay();
+    }
+    if (cursor.owner == f) {
+        hide_cursor();
     }
 }
 
@@ -264,6 +318,10 @@ static int32_t fb_ioctl(struct file *f, uint32_t request, virt_t arg) {
         return mark_dirty(f, arg);
     case MINIKERN_FBIO_OVERLAY:
         return set_overlay(f, arg);
+    case MINIKERN_FBIO_CURSOR_IMAGE:
+        return set_cursor_image(f, arg);
+    case MINIKERN_FBIO_CURSOR_MOVE:
+        return move_cursor(f, arg);
     default:
         return KERR_NOTTY;
     }

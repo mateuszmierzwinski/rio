@@ -115,6 +115,19 @@ _Static_assert(offsetof(struct fb_fix_screeninfo, mmio_start) == 56, "mmio_start
  * input, and a typo must not size an allocation. */
 int fbinfo_parse_mode(const char *text, size_t len, struct fb_mode *out);
 
+/* minikern's own: the display's hardware cursor (plan E4.7). IMAGE is
+ * `_IOW('F', 0x42, 4096 bytes)`: a 32x32 ARGB8888 picture, its tip at its top
+ * left; MOVE is `_IOW('F', 0x43, struct fb_cursor_move)`. The cursor plane is
+ * the controller's own: moving it draws nothing. */
+#define MINIKERN_FBIO_CURSOR_IMAGE 0x50004642u
+#define MINIKERN_FBIO_CURSOR_MOVE 0x400c4643u
+#define FB_CURSOR_SIDE 32u
+
+struct fb_cursor_move {
+    int32_t x, y;     /* the tip; off the top or left is clamped to the edge */
+    uint32_t visible; /* 0 takes the cursor away */
+};
+
 /* A changed rectangle, as `MINIKERN_FBIO_DIRTY` carries it. */
 struct fb_dirty {
     uint32_t x, y, width, height;
