@@ -1,0 +1,19 @@
+RIO's libpulse, the simple API (plan E3.4), 2026-12-21, kernel s25p.
+
+userland/soundd/pulse: PulseAudio's documented interface written for RIO (clean room, MIT; Matt's decision of
+2026-12-21): pulse/simple.h, sample.h, def.h, channelmap.h, error.h with the public ABI's numbers and layouts, so a
+program built against PulseAudio's headers links unchanged. pa_simple_* onto soundd's streams (a slot of
+core.servers.audio.playback): every PCM format PulseAudio names converted to signed 16-bit (A-law and mu-law by
+G.711's expansion), the first two channels of more, a frame split across writes carried to the next. Recording is
+PA_ERR_NOTSUPPORTED (the board has no capture path).
+
+On the board: /bin/pulseplay (test/pulseplay.c, written as a Linux program writes: float32 stereo at 44.1 kHz in
+1001-byte writes that end mid-frame) a member of the audio area's policy, through soundd -x (matrix_surround) with
+streamplay at the same time:
+  pulseplay: latency 174875 us before the drain
+  pulseplay: 8.0 s played through libpulse-simple
+  streamplay: 384000 frames at 48000 Hz in 7.98 s (48107 a second)
+  soundd: 1400 periods of 480 frames in 14.023 s (matrix_surround), 0 underruns, 1396 interrupts, peak 0.433
+
+Left for E3.4's done-when: the async core API (pa_mainloop, pa_context, pa_stream: mpv's and Firefox's way), and mpv
+and librespot built for the board and playing through it.
