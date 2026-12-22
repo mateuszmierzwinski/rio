@@ -1,0 +1,71 @@
+# Ports carrying handles (plan X1.3)
+
+Status: **design note for Matt's approval**, 2026-12-21. Needed first by Wayland (E4.8): a program hands the server
+a memfd holding its pixels (`wl_shm.create_pool`), and the server hands the program the keyboard map, both as file
+descriptors. Then by libpulse (E3.4) and anything else that must hand a file to another program.
+
+## 1. What Matt decided (2026-12-21)
+
+X1.3 now, as BeOS-style **ports carrying handles**: not sockets, not a special case for Wayland.
+
+## 2. The model
+
+A **port** is a kernel queue of messages. A message is up to 64 KiB of bytes and up to 8 **handles**: open
+descriptors of the sender's, which the receiver gets as descriptors of its own. A handle is a capability: it cannot be
+forged, only given; giving one is the only way another program gets it.
+
+| Kind | Made by | Reached by |
+|---|---|---|
+| **Named port** | the policy (as named areas: `/etc/rio/areas.d`, the same `areactl`): `port core.servers.display.wayland owner=/sbin/displayd send=/bin/...` | the owner opens it to receive; members open it to send; the kernel checks who they are exactly as for named areas (path, inode and size as at `exec`, root-owned and root-writable only, SHA-256 when measured) |
+| **Private port** | any program: `open("/dev/port-new")` gives a port only it holds | whoever it hands that port's descriptor to, as a handle in a message: that is how a reply comes back |
+
+So a connection is: the client opens the named port, makes a private port for replies, and sends it as a handle in
+its first message. From then each side writes to the other's port. Nothing else is needed to be a server.
+
+## 3. The interface (no new system calls: X1.5 is later)
+
+- `/dev/port/<name>`: `open` O_WRONLY to send (a member), O_RDONLY to receive (the owner, one holder at a time).
+- `/dev/port-new`: `open` O_RDWR gives a private port; the descriptor receives, and a `dup` of it given as a handle
+  lets the other side send.
+- `ioctl(PORT_SEND, struct port_message *)` and `ioctl(PORT_RECEIVE, struct port_message *)`: a code, a byte buffer
+  and its length, a handle array and its count. RECEIVE blocks (or `EAGAIN` with O_NONBLOCK); `poll` says `EPOLLIN`
+  when a message waits, `EPOLLOUT` while the queue has room.
+- A message's handles are taken at SEND (the kernel holds a reference to each file) and installed at RECEIVE as new
+  descriptors in the receiver (close-on-exec), returned in its handle array.
+
+## 4. Limits and failure
+
+- A port's queue holds 64 messages or 1 MiB, whichever comes first; SEND on a full queue blocks (or `EAGAIN`).
+- 64 KiB a message, 8 handles a message; a handle must be one of the sender's open descriptors (`EBADF`
+  otherwise). A port's own descriptor may be sent (that is the reply mechanism); a named port's receive end may not.
+- When the receiving end closes, the queue's messages are thrown away and their handles let go; a later SEND gets
+  `EPIPE`. When the last sender closes, RECEIVE gets 0 (end) once the queue is empty.
+- A receiver that does not want handles (RECEIVE with room for none) gets `EMSGSIZE` and the message stays: a handle is
+  never silently dropped, because dropping it leaks nothing but loses a file the sender meant to give.
+
+## 5. Security (to be the CVE tests)
+
+From the attacker's side, each a refusal: a non-member opening a named port; a member opening the receive end; a
+handle number that is not the sender's (`EBADF`), or one closed between SEND and RECEIVE (the kernel holds it: the
+receiver still gets the file); a message past 64 KiB or 8 handles; a queue flooded (blocks or `EAGAIN`, never kernel
+memory without bound); handle counts and lengths that do not match the buffers (`EINVAL`, never a read past them); a
+port descriptor passed through a chain back to its owner (allowed, and harmless); receive-end descriptors in a
+message (`EINVAL`). The class: SCM_RIGHTS bugs (descriptor reference leaks, use-after-free in garbage collection of
+in-flight descriptors, Linux's long list), Mach port right confusion, binder handle forgery.
+
+**In-flight cycles**: a port holding a message whose handle is that same port's receive end could never be freed
+(SCM_RIGHTS's garbage-collector problem). It is refused at SEND rather than collected later.
+
+## 6. Verification
+
+1. Host tests for the pure parts (message and handle-array checks, queue accounting).
+2. The board: a server and a client on a named port, a private reply port handed over, a memfd handed over and mapped by
+   the receiver (the Wayland case), every refusal of §5, the Go gate green.
+3. Then E4.8 builds libwayland's connection on it.
+
+## 7. Decisions for Matt
+
+1. **Ports in the same policy as named areas** (`port <name> owner=<program> send=<program> ...`), loaded by `areactl`?
+2. **Devices and ioctls** (`/dev/port/<name>`, `/dev/port-new`), no new system calls until X1.5?
+3. **The limits**: 64 messages or 1 MiB a queue, 64 KiB and 8 handles a message?
+4. **In-flight cycles refused at SEND** rather than collected?
