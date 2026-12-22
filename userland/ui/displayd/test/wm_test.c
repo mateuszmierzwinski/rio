@@ -19,6 +19,7 @@ static struct wm fresh(uint32_t *a, uint32_t *b) {
     for (int i = 0; i < W * H; i++) {
         paper_px[i] = 0xff000000u;
     }
+    scene_close_all(&s);
     scene_init(&s, (struct canvas){back_px, W, H, W}, &(struct canvas){paper_px, W, H, W});
     *a = scene_open(&s, (struct canvas_rect){50, 50, 120, 100});
     *b = scene_open(&s, (struct canvas_rect){100, 80, 120, 100});
@@ -121,5 +122,6 @@ int main(void) {
     RUN(test_the_pointer_stays_on_the_screen);
     RUN(test_a_tab_lets_clicks_through_beside_it);
     RUN(test_a_bare_window_moves_when_its_program_asks);
+    scene_close_all(&s);
     return check_failures != 0;
 }

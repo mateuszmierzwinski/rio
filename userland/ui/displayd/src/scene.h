@@ -38,6 +38,10 @@ struct window {
     /* The program draws its own title bar and shadow (a GTK window with its
      * header bar): no glass, no shadow, no tab, its pixels as they are. */
     bool bare;
+    /* A bare window's own part (its program's window geometry, inside its
+     * transparent shadow margin): only there does it take the pointer, so a
+     * click on the margin reaches what is below. Empty: all of it. */
+    struct canvas_rect inner;
 };
 
 struct scene {
@@ -100,6 +104,10 @@ void scene_set_tab(struct scene *s, uint32_t id, struct canvas_tab tab);
  * its tab gone; it stays so through resizes. */
 void scene_set_bare(struct scene *s, uint32_t id);
 
+/* A bare window's own part, in its own coordinates (see struct window);
+ * clipped to the window. Ignored for a window that is not bare. */
+void scene_set_inner(struct scene *s, uint32_t id, struct canvas_rect inner);
+
 /* Whether screen (x, y) is window w's: inside its rectangle and its shape. */
 bool scene_window_contains(const struct window *w, int32_t x, int32_t y);
 
@@ -115,6 +123,10 @@ void scene_window_changed(struct scene *s, uint32_t id, struct canvas_rect insid
 void scene_move(struct scene *s, uint32_t id, int32_t x, int32_t y);
 void scene_raise(struct scene *s, uint32_t id);
 void scene_close(struct scene *s, uint32_t id);
+
+/* Every window closed and its memory given back (a scene let go, or made
+ * anew). */
+void scene_close_all(struct scene *s);
 
 /* The screen rectangle as changed (merged into the damage list), from below
  * every window: every glass over it is made again. */

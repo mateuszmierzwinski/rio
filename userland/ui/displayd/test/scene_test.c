@@ -23,6 +23,7 @@ static void fresh(void) {
     for (int i = 0; i < W * H; i++) {
         paper_px[i] = PAPER;
     }
+    scene_close_all(&s);
     scene_init(&s, back, &paper);
 }
 
@@ -215,6 +216,10 @@ static void test_a_bare_window_is_only_its_pixels(void) {
     CHECK(canvas_get(&back, 140, 80) == 0xff00ff00u); /* its own pixels */
     CHECK(canvas_get(&back, 140, 115) == PAPER);      /* below it: no shadow */
     CHECK(s.window[s.order[0]].tab.height == 0 && s.window[s.order[0]].glass.px == NULL);
+    CHECK(scene_window_contains(&s.window[s.order[0]], 101, 51)); /* no inner part yet: all of it */
+    scene_set_inner(&s, id, (struct canvas_rect){0, 10, 80, 50});
+    CHECK(!scene_window_contains(&s.window[s.order[0]], 140, 52)); /* the clear rows let clicks through */
+    CHECK(scene_window_contains(&s.window[s.order[0]], 140, 60));
     CHECK(scene_resize(&s, id, (struct canvas){bigger, 100, 70, 100}) == 0 && s.window[s.order[0]].bare &&
           s.window[s.order[0]].shadow.px == NULL);
 }
@@ -232,5 +237,6 @@ int main(void) {
     RUN(test_a_hidden_window);
     RUN(test_a_tabbed_window_is_veiled_and_shaped);
     RUN(test_a_bare_window_is_only_its_pixels);
+    scene_close_all(&s);
     return check_failures != 0;
 }

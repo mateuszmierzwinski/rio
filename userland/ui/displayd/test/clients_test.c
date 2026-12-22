@@ -25,6 +25,7 @@ static void fresh(void) {
     for (int i = 0; i < W * H; i++) {
         paper_px[i] = 0xff000000u;
     }
+    scene_close_all(&s);
     scene_init(&s, (struct canvas){back_px, W, H, W}, &(struct canvas){paper_px, W, H, W});
     memset(control, 0, sizeof *control);
     control->slot[0].state = SLOT_TAKEN, control->slot[0].pid = 42;
@@ -166,5 +167,6 @@ int main(void) {
     RUN(test_input_reaches_the_window);
     RUN(test_a_window_is_resized);
     free(control), free(surface0);
+    scene_close_all(&s);
     return check_failures != 0;
 }

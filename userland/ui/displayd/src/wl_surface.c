@@ -130,6 +130,18 @@ static void show_buffer(struct wls_surface *s, struct wl_resource *buffer) {
                          (struct canvas_rect){r.x, r.y + wls_title_rows(s), r.w, r.h});
 }
 
+/* The window geometry set since the last commit, taken; a bare window then
+ * takes the pointer only there. */
+static void take_geometry(struct wls_surface *s) {
+    if (s->pending_geometry.w > 0) {
+        s->geometry = s->pending_geometry;
+        s->pending_geometry = (struct canvas_rect){0};
+    }
+    if (s->undecorated && s->scene_id != 0 && s->geometry.w > 0) {
+        scene_set_inner(s->server->scene, s->scene_id, s->geometry);
+    }
+}
+
 void wls_surface_commit(struct wls_surface *s) {
     wls_shell_first_commit(s);
     if (s->attached && s->pending_buffer == NULL) { /* a NULL attach, or the buffer went */
@@ -139,6 +151,7 @@ void wls_surface_commit(struct wls_surface *s) {
     } else if (s->attached) {
         wl_buffer_send_release(s->pending_buffer); /* no role yet: nothing to show it in */
     }
+    take_geometry(s);
     wl_list_insert_list(&s->frames, &s->pending_frames);
     wl_list_init(&s->pending_frames);
     if (s->pending_buffer != NULL) {

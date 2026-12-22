@@ -106,6 +106,9 @@ static bool make_shadow(struct scene *s, struct window *w) {
 
 bool scene_window_contains(const struct window *w, int32_t x, int32_t y) {
     int32_t wx = x - w->at.x, wy = y - w->at.y;
+    if (w->bare && !rect_empty(w->inner)) {
+        return wx >= w->inner.x && wy >= w->inner.y && wx < w->inner.x + w->inner.w && wy < w->inner.y + w->inner.h;
+    }
     if (w->tab.height == 0) {
         return wx >= 0 && wy >= 0 && wx < w->at.w && wy < w->at.h;
     }
@@ -221,6 +224,13 @@ void scene_set_bare(struct scene *s, uint32_t id) {
     w->glass_stale = false, w->glass_opaque = false, w->bare = true;
 }
 
+void scene_set_inner(struct scene *s, uint32_t id, struct canvas_rect inner) {
+    struct window *w = find(s, id);
+    if (w != NULL && w->bare) {
+        w->inner = rect_intersect(inner, (struct canvas_rect){0, 0, w->at.w, w->at.h});
+    }
+}
+
 void scene_hide(struct scene *s, uint32_t id, bool hidden) {
     struct window *w = find(s, id);
     if (w == NULL || w->hidden == hidden) {
@@ -319,6 +329,12 @@ void scene_close(struct scene *s, uint32_t id) {
     memmove(&s->order[at], &s->order[at + 1u], (s->windows - at - 1u) * sizeof s->order[0]);
     s->windows--;
     free_window(w);
+}
+
+void scene_close_all(struct scene *s) {
+    while (s->windows != 0) {
+        scene_close(s, s->window[s->order[s->windows - 1u]].id);
+    }
 }
 
 /* ── composition ──────────────────────────────────────────────────────────── */

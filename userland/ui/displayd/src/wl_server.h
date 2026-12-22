@@ -41,6 +41,9 @@ struct wls_surface {
      * window, no tab, no title rows above its pixels. */
     bool undecorated;
     struct wl_resource *decoration;     /* its zxdg_toplevel_decoration_v1; NULL: none */
+    /* Its window geometry (xdg_surface.set_window_geometry), in surface
+     * pixels: set, then taken at the next commit; w 0: none given. */
+    struct canvas_rect pending_geometry, geometry;
 };
 
 struct wls {

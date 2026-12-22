@@ -34,7 +34,8 @@
 #define TOP_COLOUR 0xffcc2222u /* the program's own title bar */
 #define BODY_COLOUR 0xff2244ccu
 
-enum scenario { OWN_TITLE, NEVER_ASKS, TWICE, BAD_MODE };
+enum scenario { OWN_TITLE, NEVER_ASKS, TWICE, BAD_MODE, BAD_GEOMETRY };
+#define MARGIN 10 /* the client's transparent shadow margin, outside its window geometry */
 
 /* One client: what it does, and what it was told. */
 struct run {
@@ -131,7 +132,7 @@ static struct wl_buffer *make_buffer(struct wl_shm *shm) {
 /* The decoration asked for as the scenario says; the refused ones end here. */
 static void ask_for_decoration(struct wl_display *dpy, struct run *r) {
     struct zxdg_toplevel_decoration_v1 *dec;
-    if (r->what == NEVER_ASKS) {
+    if (r->what == NEVER_ASKS || r->what == BAD_GEOMETRY) {
         return;
     }
     dec = r->decoration[0] = zxdg_decoration_manager_v1_get_toplevel_decoration(r->decorations, r->top);
@@ -164,8 +165,17 @@ static void let_go(struct run *r) {
     wl_registry_destroy(r->registry);
 }
 
-/* The window drawn (unless the decoration was refused). */
+/* The window drawn (unless the decoration was refused), its window geometry
+ * inside a shadow margin as GTK's is; BAD_GEOMETRY gives a size of zero. */
 static void draw(struct wl_display *dpy, struct run *r) {
+    if (r->what == BAD_GEOMETRY) {
+        xdg_surface_set_window_geometry(r->xdg_surface, 0, 0, 0, WIN_H);
+        if (wl_display_roundtrip(dpy) < 0) {
+            r->error_code = wl_display_get_protocol_error(dpy, NULL, NULL) + 1u;
+        }
+        return;
+    }
+    xdg_surface_set_window_geometry(r->xdg_surface, MARGIN, MARGIN, WIN_W - 2 * MARGIN, WIN_H - 2 * MARGIN);
     wl_surface_commit(r->surface);
     while (!r->configured && wl_display_dispatch(dpy) >= 0) {}
     r->buffer = make_buffer(r->shm);
@@ -255,7 +265,10 @@ static void test_a_window_that_draws_its_own_title_bar(void) {
     CHECK(win->surface.px[5 * WIN_W + 5] == TOP_COLOUR); /* its own title bar at the window's top */
     CHECK(!wls_close_pressed(&server, win->id, win->at.x + 20, win->at.y + 5));
     CHECK(!wls_zoom_pressed(&server, win->id, win->at.x + WIN_W - 10, win->at.y + 5));
-    wls_pointer(&server, win->id, win->at.x + 30, win->at.y + 5, 1u);
+    CHECK(!scene_window_contains(win, win->at.x + 3, win->at.y + 3)); /* the margin lets the pointer through */
+    CHECK(scene_window_contains(win, win->at.x + MARGIN, win->at.y + MARGIN));
+    CHECK(!scene_window_contains(win, win->at.x + WIN_W - MARGIN, win->at.y + 20));
+    wls_pointer(&server, win->id, win->at.x + 30, win->at.y + MARGIN + 3, 1u);
     serve_until(&move_seen);
     CHECK(moved_window == win->id);
     finish(&r, thread);
@@ -272,14 +285,17 @@ static void test_a_window_that_never_asks_keeps_its_tab(void) {
 }
 
 static void test_refusals(void) {
-    static struct run twice, bad;
-    pthread_t a, b;
+    static struct run twice, bad, empty;
+    pthread_t a, b, c;
     start(&twice, &a, TWICE);
     finish(&twice, a);
     CHECK(twice.error_code == ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ALREADY_CONSTRUCTED + 1u);
     start(&bad, &b, BAD_MODE);
     finish(&bad, b);
     CHECK(bad.error_code == ZXDG_TOPLEVEL_DECORATION_V1_ERROR_INVALID_MODE + 1u);
+    start(&empty, &c, BAD_GEOMETRY);
+    finish(&empty, c);
+    CHECK(empty.error_code == XDG_SURFACE_ERROR_INVALID_SIZE + 1u);
 }
 
 int main(int argc, char **argv) {

@@ -146,9 +146,19 @@ static void get_popup(struct wl_client *c, struct wl_resource *r, uint32_t id, s
     xdg_popup_send_popup_done(p);
 }
 
+/* Where in the surface the window itself is (inside a drawn shadow): taken
+ * at the next commit. A size of zero or less is the protocol's error. */
 static void set_window_geometry(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w,
                                 int32_t h) {
-    (void)c, (void)r, (void)x, (void)y, (void)w, (void)h;
+    struct wls_surface *s = wl_resource_get_user_data(r);
+    (void)c;
+    if (w <= 0 || h <= 0) {
+        wl_resource_post_error(r, XDG_SURFACE_ERROR_INVALID_SIZE, "window geometry of %dx%d", w, h);
+        return;
+    }
+    if (s != NULL) {
+        s->pending_geometry = (struct canvas_rect){x, y, w, h};
+    }
 }
 
 static void ack_configure(struct wl_client *c, struct wl_resource *r, uint32_t serial) {

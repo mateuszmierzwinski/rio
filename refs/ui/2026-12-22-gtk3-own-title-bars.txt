@@ -37,6 +37,13 @@ set_mode(1) on its toplevel; the server answers configure(1).
                                             the window followed the rest of it.
 Go gate 178: 39/39. Binnacle: displayd and the Wayland library 0 issues, gates OK.
 
-Not yet: resizing from the window's edges (no window can be resized by edge yet);
-GTK's transparent shadow margin is part of the window for clicks (window geometry not
-used yet).
+Window geometry (added after, the same day): xdg_surface.set_window_geometry is kept
+and taken at commit (a size of 0 is the protocol's invalid_size); a bare window takes
+the pointer only inside it, so a click on GTK's transparent shadow margin reaches what
+is below (scene_set_inner; scene_test, wl_decoration_test).
+  2026-12-22-gtk3-margin-click-before/after  a click at (215,115), in gtk3-demo's margin,
+                                            raised the Files window behind it.
+Go gate 179: 39/39; Binnacle displayd 0 issues. The older displayd tests no longer leak
+under ASan (scene_close_all).
+
+Not yet: resizing from the window's edges (no window can be resized by edge yet).
