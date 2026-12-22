@@ -98,6 +98,43 @@ static void test_slots_are_tended(void) {
     CHECK(atomic_load(&s->state) == STREAM_FREE);
 }
 
+/* Paused: silence, nothing taken; resumed: it plays from where it was. */
+static void test_a_paused_stream_keeps_its_frames(void) {
+    struct stream_slot *s = playing(48000, 1, 1000, 16384);
+    atomic_store(&s->paused, 1u);
+    CHECK(src.source.pull(src.source.self, out, 480) == 480 && out[0] == 0.0f && atomic_load(&s->read) == 0u);
+    atomic_store(&s->paused, 0u);
+    CHECK(src.source.pull(src.source.self, out, 480) == 480 && fabsf(out[0] - 0.5f) < 1e-4f);
+}
+
+/* A flush drops what is queued and what was carried; frames written after it play. */
+static void test_a_flush_drops_what_is_queued(void) {
+    struct stream_slot *s = playing(48000, 1, 1000, 16384);
+    CHECK(src.source.pull(src.source.self, out, 480) == 480 && src.carried > 0u);
+    atomic_fetch_add(&s->flushes, 1u);
+    CHECK(src.source.pull(src.source.self, out, 480) == 0); /* nothing left to play */
+    CHECK(atomic_load(&s->read) == 1000u && src.carried == 0u);
+    for (uint32_t i = 1000; i < 1600; i++) {
+        s->ring[2 * i] = s->ring[2 * i + 1] = 8192;
+    }
+    atomic_store(&s->written, 1600u);
+    CHECK(src.source.pull(src.source.self, out, 480) == 480 && fabsf(out[0] - 0.25f) < 1e-4f);
+}
+
+/* A flush left unhonoured by a closed stream does not eat the next program's frames. */
+static void test_a_freed_slot_forgets_old_flushes(void) {
+    struct stream_slot *s = playing(48000, 1, 0, 0);
+    atomic_fetch_add(&s->flushes, 3u);
+    atomic_store(&s->state, STREAM_CLOSED);
+    stream_source_tend(&src, living);
+    CHECK(atomic_load(&s->state) == STREAM_FREE && src.flushes_seen == 3u);
+    for (uint32_t i = 0; i < 600; i++) {
+        s->ring[2 * i] = s->ring[2 * i + 1] = 16384;
+    }
+    atomic_store(&s->written, 600u), atomic_store(&s->read, 0u), atomic_store(&s->state, STREAM_PLAYING);
+    CHECK(src.source.pull(src.source.self, out, 480) == 480 && fabsf(out[0] - 0.5f) < 1e-4f);
+}
+
 int main(void) {
     area = calloc(1, sizeof *area);
     stream_source_init(&src, area, 0, 48000, count_wake);
@@ -106,6 +143,9 @@ int main(void) {
     RUN(test_a_lying_slot_plays_silence);
     RUN(test_a_free_slot_is_silent_and_untouched);
     RUN(test_slots_are_tended);
+    RUN(test_a_paused_stream_keeps_its_frames);
+    RUN(test_a_flush_drops_what_is_queued);
+    RUN(test_a_freed_slot_forgets_old_flushes);
     stream_source_free(&src);
     free(area);
     return check_failures != 0;

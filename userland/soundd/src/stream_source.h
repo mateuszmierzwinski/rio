@@ -22,6 +22,7 @@ struct stream_source {
     float in[2u * STREAM_CHUNK];
     float carry[2u * STREAM_CARRY];
     uint32_t carried;
+    uint32_t flushes_seen; /* the slot's flush count last honoured */
     uint64_t refused; /* pulls a slot's numbers did not make sense for */
     struct soundd_source source;
     /* Wakes a program waiting on a futex word in the area (a shared futex

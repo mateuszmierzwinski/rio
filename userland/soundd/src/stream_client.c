@@ -38,6 +38,17 @@ static int attach(struct stream_client *c, const char *device) {
     return 0;
 }
 
+int stream_server_present(const char *device, uint32_t *rate, uint32_t *period_frames) {
+    struct stream_client c = {.fd = -1};
+    int r = attach(&c, device), saved = errno;
+    if (r == 0) {
+        *rate = c.area->rate, *period_frames = c.area->period_frames;
+    }
+    stream_close(&c);
+    errno = saved;
+    return r;
+}
+
 /* The first free slot, taken with a compare-and-swap so two programs never
  * take the same one. */
 static struct stream_slot *claim(struct streams_area *a) {
@@ -71,12 +82,12 @@ int stream_open(struct stream_client *c, const char *device, uint32_t rate, uint
     c->channels = channels;
     atomic_store(&c->slot->written, 0u);
     atomic_store(&c->slot->read, 0u);
+    atomic_store(&c->slot->paused, 0u);
     atomic_store_explicit(&c->slot->state, STREAM_PLAYING, memory_order_release);
     return 0;
 }
 
-/* Up to n frames into the ring where it has room; how many. */
-static uint32_t put(struct stream_client *c, const int16_t *frames, uint32_t n) {
+uint32_t stream_write_some(struct stream_client *c, const int16_t *frames, uint32_t n) {
     uint32_t written = atomic_load_explicit(&c->slot->written, memory_order_relaxed);
     uint32_t room = STREAMS_RING_FRAMES - (written - atomic_load_explicit(&c->slot->read, memory_order_acquire));
     uint32_t take = n < room ? n : room;
@@ -92,7 +103,7 @@ static uint32_t put(struct stream_client *c, const int16_t *frames, uint32_t n) 
 int stream_write(struct stream_client *c, const int16_t *frames, uint32_t n) {
     uint32_t idle = 0;
     while (n > 0) {
-        uint32_t seen = atomic_load(&c->slot->space_wake), done = put(c, frames, n);
+        uint32_t seen = atomic_load(&c->slot->space_wake), done = stream_write_some(c, frames, n);
         frames += (size_t)done * c->channels, n -= done;
         if (done == 0) {
             if (atomic_load(&c->area->server) == 0 && ++idle > 10u) {
@@ -102,6 +113,19 @@ int stream_write(struct stream_client *c, const int16_t *frames, uint32_t n) {
         }
     }
     return 0;
+}
+
+uint32_t stream_queued(const struct stream_client *c) {
+    return atomic_load_explicit(&c->slot->written, memory_order_acquire) -
+           atomic_load_explicit(&c->slot->read, memory_order_acquire);
+}
+
+void stream_pause(struct stream_client *c, int paused) {
+    atomic_store_explicit(&c->slot->paused, paused != 0 ? 1u : 0u, memory_order_release);
+}
+
+void stream_flush(struct stream_client *c) {
+    atomic_fetch_add_explicit(&c->slot->flushes, 1u, memory_order_acq_rel);
 }
 
 void stream_drain(struct stream_client *c, double seconds) {

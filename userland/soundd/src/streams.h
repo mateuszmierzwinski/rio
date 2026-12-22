@@ -39,7 +39,9 @@ struct stream_slot {
     float gain;        /* 0..1 */
     _Atomic uint32_t written, read; /* frames, counting on past 2^32 */
     _Atomic uint32_t data_wake, space_wake; /* futex words */
-    uint32_t reserved[7];
+    _Atomic uint32_t paused;  /* nonzero: soundd plays silence and takes nothing (libpulse's cork) */
+    _Atomic uint32_t flushes; /* bumped by the program: soundd drops what is queued (libpulse's flush) */
+    uint32_t reserved[5];
     int16_t ring[STREAMS_RING_FRAMES * 2u];
 };
 

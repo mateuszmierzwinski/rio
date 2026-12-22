@@ -10,6 +10,7 @@
 #include <pulse/simple.h>
 
 #include "convert.h"
+#include "internal.h"
 #include "stream_client.h"
 
 #define CHUNK_FRAMES 1024u
@@ -28,12 +29,6 @@ static void set_error(int *error, int code) {
     if (error != NULL) {
         *error = code;
     }
-}
-
-/* soundd's answer to an open, as PulseAudio's codes. */
-static int error_of_errno(int e) {
-    return e == EACCES ? PA_ERR_ACCESS : e == EBUSY ? PA_ERR_BUSY : e == EINVAL ? PA_ERR_NOTSUPPORTED
-                                                                                : PA_ERR_CONNECTIONREFUSED;
 }
 
 pa_simple *pa_simple_new(const char *server, const char *name, pa_stream_direction_t dir, const char *dev,
@@ -55,8 +50,8 @@ pa_simple *pa_simple_new(const char *server, const char *name, pa_stream_directi
         return NULL;
     }
     s->spec = *ss, s->frame = pa_frame_size(ss), s->out_channels = ss->channels >= 2 ? 2u : 1u;
-    if (stream_open(&s->stream, STREAMS_DEVICE, ss->rate, s->out_channels, 1.0f) != 0) {
-        set_error(error, error_of_errno(errno));
+    if (stream_open(&s->stream, rio_pulse_device(), ss->rate, s->out_channels, 1.0f) != 0) {
+        set_error(error, pulse_error_of_errno(errno));
         free(s);
         return NULL;
     }

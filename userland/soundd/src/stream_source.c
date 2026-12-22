@@ -80,6 +80,29 @@ static size_t silence(float *out, size_t frames) {
     return frames;
 }
 
+/* A flush the program asked for since the last period: what is queued, and
+ * what this side carries, dropped (soundd owns `read`, so only it moves it).
+ * True while the program has the stream paused. */
+static bool paused_or_flushed(struct stream_source *s, struct stream_slot *slot) {
+    uint32_t flushes = atomic_load_explicit(&slot->flushes, memory_order_acquire), read = 0;
+    if (flushes != s->flushes_seen) {
+        uint32_t avail = available(slot, &read);
+        s->flushes_seen = flushes, s->carried = 0;
+        atomic_store_explicit(&slot->read, read + avail, memory_order_release);
+    }
+    return atomic_load_explicit(&slot->paused, memory_order_acquire) != 0;
+}
+
+/* Whether the slot's frames play this period: its numbers make sense (a
+ * refusal counted when not), and the program has not paused it. */
+static bool plays_now(struct stream_source *s, struct stream_slot *slot) {
+    if (!ready_for(s, slot->rate, slot->channels)) {
+        s->refused++;
+        return false;
+    }
+    return !paused_or_flushed(s, slot);
+}
+
 static size_t stream_pull(void *self, float *out, size_t frames) {
     struct stream_source *s = self;
     struct stream_slot *slot = &s->area->slot[s->slot];
@@ -87,8 +110,7 @@ static size_t stream_pull(void *self, float *out, size_t frames) {
     if (state != STREAM_PLAYING && state != STREAM_CLOSED) {
         return silence(out, frames);
     }
-    if (!ready_for(s, slot->rate, slot->channels)) {
-        s->refused++;
+    if (!plays_now(s, slot)) {
         return silence(out, frames);
     }
     s->source.gain = sane_gain(slot->gain);
@@ -126,6 +148,7 @@ void stream_source_tend(struct stream_source *s, bool (*alive)(uint32_t pid)) {
     if ((state == STREAM_PLAYING || state == STREAM_CLAIMED) && !alive(slot->pid)) {
         atomic_store_explicit(&slot->state, STREAM_CLOSED, memory_order_release);
     } else if (state == STREAM_CLOSED && drained) {
+        s->flushes_seen = atomic_load_explicit(&slot->flushes, memory_order_acquire); /* the next program starts even */
         atomic_store_explicit(&slot->state, STREAM_FREE, memory_order_release);
     }
 }

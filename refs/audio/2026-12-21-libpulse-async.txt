@@ -1,0 +1,38 @@
+RIO's libpulse, the asynchronous API (plan E3.4), 2026-12-21, kernel s25p.
+
+userland/soundd/pulse: the threaded and plain mainloops (io, time and defer events behind PulseAudio's
+pa_mainloop_api table; the threaded one's recursive lock, wait, signal and accept), the context (connecting checks
+soundd's streams area is there and may be opened: no socket), operations (finished by the loop, never inside the
+call), streams (write callback, write, begin/cancel write, writable size, cork, flush, drain, trigger, latency, time,
+timing info, buffer attributes, sample-rate update for VARIABLE_RATE), introspection (one sink, rio.jack, at the
+device rate; no source; this context's streams as sink inputs whose volume is soundd's slot gain), volume (cubic,
+as PulseAudio's software volume), channel maps, property lists, format infos, rtclock and timeval, xmalloc. Every
+name Firefox's cubeb dlopens libpulse.so.0 for (66) and every one mpv's ao_pulse calls is there (dlopen_test).
+
+The ABI: every constant (145) and every structure's size and field offsets (53) equal PulseAudio 17's headers on
+LP64, checked by building one program against both (abi_test holds the figures as static assertions). Interface
+facts only: no PulseAudio code or text is in the library.
+
+soundd's side (userland/soundd): two words of a slot's reserve became `paused` (cork: silence, nothing taken) and
+`flushes` (flush: soundd drops what is queued, it alone moving `read`); a freed slot forgets old flushes. Host tests
+for both (stream_source_test).
+
+Host: async_test drives a fake soundd (an area in a file) the way cubeb and mpv do: plays and is timed, cork stops
+time and requests, flush empties, drain finishes, underflow is reported, sink/source/server info, volume to the
+slot's gain (0.125 linear), mute, every refusal (bad spec, record, unknown device, mid-frame write, ABSOLUTE seek,
+past maxlength, disconnect twice), the plain mainloop with a monotonic timer and api_once, soundd going away (the
+stream fails CONNECTIONTERMINATED) and no soundd (the context fails CONNECTIONREFUSED). Clean under ASan, UBSan and
+TSan.
+
+Board (/bin/pulseasync, written as mpv's output: float32 stereo 44.1 kHz, write callback, automatic timing, 6 s
+with a second corked midway, then drained), with /bin/pulseplay (the simple API) at the same time:
+  pulseasync: playing   time   2.993 s, latency 241.0 ms, 45 requests
+  pulseasync: corked    time   2.993 s, latency 241.0 ms, 45 requests
+  pulseasync: uncorked  time   5.994 s, latency 217.8 ms, 88 requests
+  pulseasync: drained   time   6.192 s, latency  20.0 ms, 88 requests
+  pulseasync: 1 underflows (the drain's own one expected)
+  soundd: 1300 periods of 480 frames in 13.023 s (matrix_surround), 0 underruns, 1296 interrupts, peak 0.525
+Go gates 142 and 143 (each after a deploy, with a power cycle): 39 passed, 0 failed.
+
+Left for E3.4's done-when: mpv and librespot built for the board and playing through it (both need their own
+ports: mpv's stack of libraries, and librespot a Rust toolchain for riscv64 musl).
