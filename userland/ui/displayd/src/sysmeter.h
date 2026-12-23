@@ -27,6 +27,10 @@ bool sysmeter_parse_memory(const char *meminfo, uint32_t *percent);
 /* Bytes received and sent by every interface but lo. */
 bool sysmeter_parse_network(const char *netdev, uint64_t *bytes);
 
+/* Whether a sound server holds the playback area: minikern's /proc/areas
+ * line for it says how many have it mapped. False when the line is missing. */
+bool sysmeter_parse_sound(const char *areas, bool *serving);
+
 /* temp_millidegrees, from minikern's /proc/thermal. */
 bool sysmeter_parse_temperature(const char *thermal, int32_t *millidegrees);
 

@@ -1,7 +1,11 @@
 #include "sysmeter.h"
 
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
 #include <inttypes.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -133,6 +137,57 @@ static void sample_net(struct sysmeter *m, struct panel_state *st, const char *t
     m->net_bytes = bytes, m->net_at = now;
 }
 
+#define SOUND_AREA "core.servers.audio.playback "
+
+bool sysmeter_parse_sound(const char *areas, bool *serving) {
+    const char *line = strstr(areas, SOUND_AREA), *end, *mapped;
+    unsigned n = 0;
+    if (line == NULL || (line != areas && line[-1] != '\n')) {
+        return false;
+    }
+    end = strchr(line, '\n');
+    mapped = strstr(line, " mapped");
+    if (mapped == NULL || (end != NULL && mapped > end)) {
+        return false;
+    }
+    while (mapped > line && mapped[-1] >= '0' && mapped[-1] <= '9') {
+        mapped--;
+    }
+    if (sscanf(mapped, "%u mapped", &n) != 1) {
+        return false;
+    }
+    *serving = n > 0;
+    return true;
+}
+
+/* The first interface that is up, not the loopback, with an IPv4 address:
+ * "eth0  192.168.86.20" into st, or that there is none. */
+static void sample_address(struct panel_state *st) {
+    struct ifaddrs *all = NULL;
+    char ip[INET_ADDRSTRLEN];
+    st->net_up = false;
+    snprintf(st->net_text, sizeof st->net_text, "Network: no address");
+    if (getifaddrs(&all) != 0) {
+        return;
+    }
+    for (const struct ifaddrs *a = all; a != NULL && !st->net_up; a = a->ifa_next) {
+        if (a->ifa_addr != NULL && a->ifa_addr->sa_family == AF_INET && (a->ifa_flags & IFF_UP) != 0 &&
+            (a->ifa_flags & IFF_LOOPBACK) == 0 &&
+            inet_ntop(AF_INET, &((const struct sockaddr_in *)(const void *)a->ifa_addr)->sin_addr, ip, sizeof ip) != NULL) {
+            snprintf(st->net_text, sizeof st->net_text, "%.15s  %s", a->ifa_name, ip);
+            st->net_up = true;
+        }
+    }
+    freeifaddrs(all);
+}
+
+/* Whether a sound server is running, and the words for it. */
+static void sample_sound(struct panel_state *st, const char *areas) {
+    bool serving = false;
+    st->sound_on = sysmeter_parse_sound(areas, &serving) && serving;
+    snprintf(st->sound_text, sizeof st->sound_text, "%s", st->sound_on ? "Sound: on" : "Sound: no sound server running");
+}
+
 void sysmeter_sample(struct sysmeter *m, struct panel_state *st, double now) {
     static char text[8192];
     uint32_t percent;
@@ -149,5 +204,7 @@ void sysmeter_sample(struct sysmeter *m, struct panel_state *st, double now) {
     if (read_file("/proc/thermal", text, sizeof text) && sysmeter_parse_temperature(text, &milli)) {
         push(&st->meter[METER_TEMP], (uint32_t)(milli <= TEMP_LOW ? 0 : (milli - TEMP_LOW) * 100 / (TEMP_HIGH - TEMP_LOW)));
     }
+    sample_address(st);
+    sample_sound(st, read_file("/proc/areas", text, sizeof text) ? text : "");
     m->primed = true;
 }

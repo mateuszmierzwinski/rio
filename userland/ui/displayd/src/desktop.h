@@ -21,6 +21,7 @@
 #define DESKTOP_WINDOW_VEIL 0xb9b9b9b9u /* windows' frosting: white at 185, premultiplied */
 #define PANEL_METERS 4u
 #define PANEL_METER_BARS 8u
+#define PANEL_STATUS_TEXT 48u
 
 enum panel_mark { PANEL_MARK_NONE, PANEL_MARK_DOT, PANEL_MARK_PAUSE };
 
@@ -48,6 +49,8 @@ struct panel_state {
     int32_t hour, minute;
     bool clock12; /* "10:42 PM" rather than "22:42" */
     char date[32]; /* "Thu Dec 17, 2026" */
+    bool net_up, sound_on;    /* the status icons at the foot: dimmed when not */
+    char net_text[PANEL_STATUS_TEXT], sound_text[PANEL_STATUS_TEXT]; /* what their tips say */
     const struct canvas_font *font; /* NULL: no words */
 };
 
@@ -76,6 +79,22 @@ bool desktop_on_menu_button(int32_t x, int32_t y);
 /* Where the panel goes on a screen of that size: the right edge, full height
  * but for a margin. */
 struct canvas_rect desktop_panel_at(int32_t width, int32_t height);
+
+/* The panel's status icons, left to right. */
+enum panel_status { PANEL_STATUS_NONE = -1, PANEL_STATUS_NETWORK, PANEL_STATUS_SOUND };
+
+/* Which status icon screen (x, y) is on. */
+enum panel_status desktop_panel_status_at(struct canvas_rect panel_at, int32_t x, int32_t y);
+
+/* A status icon's tip: where its window goes (left of the panel, level with
+ * the icons, so the panel never covers it; inside the screen's width) for
+ * words `text_width` pixels wide, and its picture. */
+struct canvas_rect desktop_tip_place(struct canvas_rect panel_at, enum panel_status which, int32_t text_width,
+                                     int32_t screen_width);
+void desktop_tip_draw(struct canvas *surface, const struct canvas_font *font, const char *text);
+
+/* How wide the tip's words are in its letters (0 without a font). */
+int32_t desktop_tip_text_width(const struct canvas_font *font, const char *text);
 
 /* The window whose taskbar row's close mark (the row's right end) is at
  * screen (x, y), or 0: a way to close a window whatever its title bar does. */

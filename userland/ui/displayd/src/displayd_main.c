@@ -84,6 +84,9 @@ static struct {
     bool super, super_used; /* a Windows key is held; another key was pressed with it */
     bool leaving;           /* the farewell is on the screen (farewell) */
     uint32_t leaving_step;  /* the farewell bar's step last drawn */
+    uint32_t tip;           /* a status icon's tip, open; 0: none */
+    enum panel_status tip_over; /* the status icon the pointer is on */
+    double tip_since;       /* since when */
     uint32_t windows_seen;  /* how many windows the taskbar was last drawn for */
     uint32_t keys_top;      /* the topmost window when keys_follow_the_top last looked */
     double icon_at;         /* when: a second press within DOUBLE_CLICK_S starts it */
@@ -493,6 +496,44 @@ static bool windows_changed(void) {
     return changed;
 }
 
+/* ── the status icons' tips ─────────────────────────────────────────────────── */
+
+#define TIP_REST_S 0.4 /* how long the pointer rests on an icon before its tip shows */
+
+static void close_tip(void) {
+    if (d.tip != 0) {
+        scene_close(&d.scene, d.tip);
+        d.tip = 0;
+    }
+}
+
+/* Which status icon the pointer is on now, and since when: a change takes
+ * the tip down. */
+static void note_hover(void) {
+    enum panel_status over = panel_reachable(d.wm.x, d.wm.y)
+                                 ? desktop_panel_status_at(d.scene.panel_at, d.wm.x, d.wm.y) : PANEL_STATUS_NONE;
+    if (over != d.tip_over) {
+        d.tip_over = over, d.tip_since = now();
+        close_tip();
+    }
+}
+
+/* The tip of the icon the pointer has rested on: what the panel last
+ * sampled for it (the address; whether a sound server runs). */
+static void show_tip_when_rested(void) {
+    const char *text = d.tip_over == PANEL_STATUS_NETWORK ? d.panel_state.net_text : d.panel_state.sound_text;
+    struct canvas_rect at;
+    if (d.tip != 0 || d.tip_over == PANEL_STATUS_NONE || now() - d.tip_since < TIP_REST_S) {
+        return;
+    }
+    at = desktop_tip_place(d.scene.panel_at, d.tip_over, desktop_tip_text_width(d.panel_state.font, text), d.back.width);
+    d.tip = scene_open(&d.scene, at);
+    if (d.tip != 0) {
+        desktop_tip_draw(scene_surface(&d.scene, d.tip), d.panel_state.font, text);
+        scene_window_changed(&d.scene, d.tip, (struct canvas_rect){0, 0, at.w, at.h});
+    }
+}
+
 /* Keys follow the top: a window that just opened takes them without a click,
  * and when the one that had them closes, the next one down does. The Menu
  * takes none. */
@@ -502,7 +543,7 @@ static void keys_follow_the_top(void) {
         return;
     }
     d.keys_top = top;
-    if (top != d.menu || top == 0) {
+    if ((top != d.menu && top != d.tip) || top == 0) {
         d.wm.focus = top;
         if (d.has_wayland) {
             wls_focus(&d.wayland, top);
@@ -752,7 +793,7 @@ static int bring_up_desktop(const struct options *o) {
     } else {
         fprintf(stderr, "displayd: no font at %s: no text\n", o->font);
     }
-    d.has_demo = o->demo, d.icon = -1;
+    d.has_demo = o->demo, d.icon = -1, d.tip_over = PANEL_STATUS_NONE;
     if (!make_screen_canvas(&d.panel, d.scene.panel_at.w, d.scene.panel_at.h) ||
         (d.has_demo && demo_open(&d.demo, &d.scene, d.panel_state.font) != 0)) {
         return -1;
@@ -836,6 +877,8 @@ static void take_what_came(double t, int minute) {
     if (d.has_wayland) {
         wls_poll(&d.wayland);
     }
+    note_hover();
+    show_tip_when_rested();
     keys_follow_the_top();
     bool changed = windows_changed() || (d.has_demo && demo_step(&d.demo, &d.scene, t, !d.has_input)) || minute != d.panel_state.minute;
     if (t - d.sampled_at >= 1.0) {

@@ -242,19 +242,52 @@ static void clock_and_date(struct canvas *c, const struct panel_state *st) {
     say(c, st->font, (c->width - say_width(st->font, 14.0f, st->date)) / 2, 72, 14.0f, st->date, GREY);
 }
 
+#define STATUS_INK 0xff3a4552u
+#define STATUS_DIM 0xffa9b3bdu /* an icon whose thing is not there */
+#define STATUS_FOOT 22         /* the icons' top, from the panel's foot */
+#define STATUS_SOUND_X 22      /* the sound icon, from the network icon */
+#define TIP_PX 13.0f
+#define TIP_PAD 9
+
 /* Wired network (a plug's two prongs on a body) and sound (a speaker and a
- * wave), small, at the panel's foot: what the board has. */
-static void status_icons(struct canvas *c, int32_t y) {
-    const canvas_color ink = 0xff3a4552u;
+ * wave), small, at the panel's foot: what the board has, each dimmed when it
+ * is not there (no address; no sound server). */
+static void status_icons(struct canvas *c, const struct panel_state *st, int32_t y) {
+    const canvas_color net = st->net_up ? STATUS_INK : STATUS_DIM, sound = st->sound_on ? STATUS_INK : STATUS_DIM;
     const float cone[6] = {(float)PAD + 25, (float)y + 5, (float)PAD + 30, (float)y, (float)PAD + 30, (float)y + 10};
-    canvas_round_rect(c, (struct canvas_rect){PAD, y + 2, 9, 6}, 2, ink);
-    canvas_fill(c, (struct canvas_rect){PAD + 2, y, 1, 3}, ink);
-    canvas_fill(c, (struct canvas_rect){PAD + 6, y, 1, 3}, ink);
-    canvas_fill(c, (struct canvas_rect){PAD + 4, y + 8, 1, 3}, ink);
-    canvas_fill(c, (struct canvas_rect){PAD + 22, y + 3, 4, 4}, ink);
-    canvas_triangle(c, cone, ink);
-    canvas_fill(c, (struct canvas_rect){PAD + 32, y + 3, 1, 4}, ink);
-    canvas_fill(c, (struct canvas_rect){PAD + 34, y + 1, 1, 8}, ink);
+    canvas_round_rect(c, (struct canvas_rect){PAD, y + 2, 9, 6}, 2, net);
+    canvas_fill(c, (struct canvas_rect){PAD + 2, y, 1, 3}, net);
+    canvas_fill(c, (struct canvas_rect){PAD + 6, y, 1, 3}, net);
+    canvas_fill(c, (struct canvas_rect){PAD + 4, y + 8, 1, 3}, net);
+    canvas_fill(c, (struct canvas_rect){PAD + STATUS_SOUND_X, y + 3, 4, 4}, sound);
+    canvas_triangle(c, cone, sound);
+    canvas_fill(c, (struct canvas_rect){PAD + 32, y + 3, 1, 4}, sound);
+    canvas_fill(c, (struct canvas_rect){PAD + 34, y + 1, 1, 8}, sound);
+}
+
+enum panel_status desktop_panel_status_at(struct canvas_rect at, int32_t x, int32_t y) {
+    int32_t px = x - at.x - PAD, py = y - (at.y + at.h - STATUS_FOOT);
+    if (py < -6 || py >= 17 || px < -5 || px >= STATUS_SOUND_X + 18) {
+        return PANEL_STATUS_NONE;
+    }
+    return px < STATUS_SOUND_X - 4 ? PANEL_STATUS_NETWORK : PANEL_STATUS_SOUND;
+}
+
+int32_t desktop_tip_text_width(const struct canvas_font *font, const char *text) {
+    return say_width(font, TIP_PX, text);
+}
+
+struct canvas_rect desktop_tip_place(struct canvas_rect at, enum panel_status which, int32_t text_width,
+                                     int32_t screen_width) {
+    int32_t w = text_width + 2 * TIP_PAD, h = 28, x = at.x - w - 8;
+    (void)which; /* both icons' tips stand in one place: beside the panel's foot */
+    x = x + w > screen_width - 6 ? screen_width - 6 - w : x;
+    return (struct canvas_rect){x < 6 ? 6 : x, at.y + at.h - STATUS_FOOT - 9, w, h};
+}
+
+void desktop_tip_draw(struct canvas *surface, const struct canvas_font *font, const char *text) {
+    canvas_fill(surface, (struct canvas_rect){0, 0, surface->width, surface->height}, canvas_rgba(255, 255, 255, 225));
+    say(surface, font, TIP_PAD, 19, TIP_PX, text, INK);
 }
 
 /* One meter: its bars and its name under them, `room` wide with a clear gap
@@ -307,5 +340,5 @@ void desktop_panel(struct canvas *panel, const struct canvas *blurred, struct ca
     for (uint32_t i = 0; i < st->tasks && i < PANEL_TASKS_MAX; i++) {
         task_row(panel, st, i);
     }
-    status_icons(panel, panel->height - 22);
+    status_icons(panel, st, panel->height - STATUS_FOOT);
 }

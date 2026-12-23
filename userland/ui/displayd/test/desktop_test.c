@@ -97,7 +97,23 @@ static void test_a_windows_icon_comes_from_its_title(void) {
     CHECK(launch_icon_for("terminal") == ICON_APP); /* the name as the Menu writes it */
 }
 
+/* The status icons at the panel's foot, and where their tips go. */
+static void test_status_icons_and_tips(void) {
+    struct canvas_rect at = desktop_panel_at(1280, 720), tip;
+    int32_t y = at.y + at.h - 16;
+    CHECK(desktop_panel_status_at(at, at.x + 16, y) == PANEL_STATUS_NETWORK);
+    CHECK(desktop_panel_status_at(at, at.x + 40, y) == PANEL_STATUS_SOUND);
+    CHECK(desktop_panel_status_at(at, at.x + 90, y) == PANEL_STATUS_NONE);
+    CHECK(desktop_panel_status_at(at, at.x + 16, y - 60) == PANEL_STATUS_NONE);
+    tip = desktop_tip_place(at, PANEL_STATUS_SOUND, 400, 1280); /* wider than the room to the screen's edge */
+    CHECK(tip.x + tip.w <= at.x && tip.y >= at.y && tip.y + tip.h <= at.y + at.h && tip.w == 418);
+    tip = desktop_tip_place(at, PANEL_STATUS_NETWORK, 5000, 1280);
+    CHECK(tip.x == 6); /* wider than the screen: from its left */
+    CHECK(desktop_tip_text_width(NULL, "words") == 0);
+}
+
 int main(void) {
+    RUN(test_status_icons_and_tips);
     RUN(test_a_windows_icon_comes_from_its_title);
     RUN(test_the_panel_stands_on_the_right);
     RUN(test_a_row_names_its_window);

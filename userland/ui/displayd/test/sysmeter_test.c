@@ -43,6 +43,20 @@ static void test_temperature(void) {
     CHECK(!sysmeter_parse_temperature("temp_millidegrees: 999999\n", &m)); /* not a reading */
 }
 
+static void test_sound(void) {
+    bool on = false;
+    const char *two = "core.servers.audio.playback 1048576 bytes, 3 attaches, 1 mapped: rw=/sbin/soundd (measured)\n"
+                      "core.servers.display.input 12288 bytes, 28 attaches, 2 mapped: rw=/sbin/displayd\n";
+    CHECK(sysmeter_parse_sound(two, &on) && on);
+    CHECK(sysmeter_parse_sound("core.servers.audio.playback 1048576 bytes, 0 attaches, 0 mapped: rw=/sbin/soundd\n", &on) && !on);
+    CHECK(sysmeter_parse_sound("x 1 bytes, 1 attaches, 1 mapped:\ncore.servers.audio.playback 9 bytes, 12 attaches, 12 mapped", &on) && on);
+    on = true;
+    CHECK(!sysmeter_parse_sound("core.servers.display.input 12288 bytes, 28 attaches, 2 mapped\n", &on)); /* no such area */
+    CHECK(!sysmeter_parse_sound("", &on) && !sysmeter_parse_sound("core.servers.audio.playback \nother 1 mapped\n", &on));
+    CHECK(!sysmeter_parse_sound("not.core.servers.audio.playback 1 bytes, 1 mapped\n", &on)); /* inside another name */
+    CHECK(!sysmeter_parse_sound("core.servers.audio.playback x mapped\n", &on));
+}
+
 /* On the host the files are Linux's: a sample labels the meters and fills RAM. */
 static void test_a_sample(void) {
     struct sysmeter m;
@@ -62,6 +76,7 @@ int main(void) {
     RUN(test_memory);
     RUN(test_network);
     RUN(test_temperature);
+    RUN(test_sound);
     RUN(test_a_sample);
     return check_failures != 0;
 }
