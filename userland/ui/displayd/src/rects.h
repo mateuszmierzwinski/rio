@@ -21,4 +21,9 @@ uint32_t rect_subtract(struct canvas_rect a, struct canvas_rect b, struct canvas
 /* r grown by n on every side. */
 struct canvas_rect rect_grow(struct canvas_rect r, int32_t n);
 
+/* r moved, as little as it takes, to lie inside `area`: into *moved, and
+ * true. False, with *moved untouched, when r is wider or higher than the
+ * area and no move can do it. */
+bool rect_moved_inside(struct canvas_rect r, struct canvas_rect area, struct canvas_rect *moved);
+
 #endif

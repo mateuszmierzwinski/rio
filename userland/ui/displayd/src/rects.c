@@ -58,3 +58,16 @@ uint32_t rect_subtract(struct canvas_rect a, struct canvas_rect b, struct canvas
     }
     return n;
 }
+
+/* v moved to lie in [low, high - size]: the nearer end when it is outside. */
+static int32_t slid(int32_t v, int32_t size, int32_t low, int32_t high) {
+    return v < low ? low : (v + size > high ? high - size : v);
+}
+
+bool rect_moved_inside(struct canvas_rect r, struct canvas_rect area, struct canvas_rect *moved) {
+    if (r.w > area.w || r.h > area.h) {
+        return false;
+    }
+    *moved = (struct canvas_rect){slid(r.x, r.w, area.x, area.x + area.w), slid(r.y, r.h, area.y, area.y + area.h), r.w, r.h};
+    return true;
+}

@@ -37,7 +37,21 @@ static void test_subtraction(void) {
           same(out[0], (struct canvas_rect){0, 0, 10, 5}));
 }
 
+/* A rectangle moved inside an area: as little as it takes; one that fits
+ * nowhere is refused and left alone. */
+static void test_moved_inside(void) {
+    struct canvas_rect area = {10, 20, 300, 200}, m = {-1, -1, -1, -1};
+    CHECK(rect_moved_inside((struct canvas_rect){50, 60, 100, 80}, area, &m) && m.x == 50 && m.y == 60); /* already in */
+    CHECK(rect_moved_inside((struct canvas_rect){250, 190, 100, 80}, area, &m) && m.x == 210 && m.y == 140);
+    CHECK(rect_moved_inside((struct canvas_rect){-40, 0, 100, 80}, area, &m) && m.x == 10 && m.y == 20 && m.w == 100);
+    CHECK(rect_moved_inside((struct canvas_rect){5000, -5000, 300, 200}, area, &m) && m.x == 10 && m.y == 20); /* exactly its size */
+    m = (struct canvas_rect){-1, -1, -1, -1};
+    CHECK(!rect_moved_inside((struct canvas_rect){50, 60, 301, 80}, area, &m) && m.x == -1);
+    CHECK(!rect_moved_inside((struct canvas_rect){50, 60, 100, 201}, area, &m) && m.w == -1);
+}
+
 int main(void) {
+    RUN(test_moved_inside);
     RUN(test_intersections);
     RUN(test_unions_and_growth);
     RUN(test_subtraction);

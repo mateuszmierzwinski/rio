@@ -7,6 +7,7 @@
 #include <wayland-server.h>
 
 #include "chrome.h"
+#include "rects.h"
 #include "wl_server.h"
 #include "xdg-shell-server-protocol.h"
 
@@ -300,16 +301,14 @@ void wls_shell_zoom(struct wls_surface *s, bool zoom) {
  * close button off the edge): one too large for the free part of the screen
  * is zoomed to it, one that only hangs out of it is moved in. */
 void wls_shell_keep_on_screen(struct wls_surface *s) {
-    struct canvas_rect at, area = zoom_area(s->server->scene);
+    struct canvas_rect at, inside, area = zoom_area(s->server->scene);
     if (s->toplevel == NULL || scene_place(s->server->scene, s->scene_id, &at) != 0) {
         return;
     }
-    if (at.w > area.w || at.h > area.h) {
+    if (!rect_moved_inside(at, area, &inside)) {
         wls_shell_zoom(s, true);
-    } else if (at.x + at.w > area.x + area.w || at.y + at.h > area.y + area.h) {
-        int32_t x = at.x + at.w > area.x + area.w ? area.x + area.w - at.w : at.x;
-        int32_t y = at.y + at.h > area.y + area.h ? area.y + area.h - at.h : at.y;
-        scene_move(s->server->scene, s->scene_id, x, y);
+    } else if (inside.x != at.x || inside.y != at.y) {
+        scene_move(s->server->scene, s->scene_id, inside.x, inside.y);
     }
 }
 
