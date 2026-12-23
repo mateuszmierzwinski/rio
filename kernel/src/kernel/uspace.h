@@ -698,6 +698,10 @@ int uspace_poke_user_words(struct uproc *p, uint64_t at, const uint32_t *words, 
 
 uint32_t uspace_current_umask(void);
 
+/* How many programs a successful exec has loaded since the boot: the boot
+ * screen's measure of how far the start of the system is. Only grows. */
+uint64_t uspace_programs_started(void);
+
 /* Sets the running process's umask, for the board self-test — which runs in
  * the kernel and has no syscall layer to go through. */
 void uspace_set_umask_for_test(uint32_t mask);

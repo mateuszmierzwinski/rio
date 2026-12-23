@@ -4,6 +4,7 @@
  * four painted demo windows the desktop was first measured with.
  *
  *   displayd [-f /dev/fb0] [-s seconds] [-r rate] [-d] */
+#define _GNU_SOURCE /* POSIX_SPAWN_SETSID */
 #include <errno.h>
 #include <sys/syscall.h>
 #include <linux/futex.h>
@@ -15,6 +16,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <spawn.h>
 #include <unistd.h>
 
 #include "cursor.h"
@@ -27,6 +29,7 @@
 #include "launch.h"
 #include "wm.h"
 #include "desktop.h"
+#include "core/bootlogo.h"
 #include "desktop_settings.h"
 #include "scene.h"
 #include "screen.h"
@@ -77,6 +80,9 @@ static struct {
     uint32_t menu;          /* the open Menu's window; 0: closed */
     int32_t icon;           /* the desktop icon pressed last; -1: none */
     bool alt;               /* an Alt key is held */
+    bool leaving;           /* the farewell is on the screen (farewell) */
+    uint32_t leaving_step;  /* the farewell bar's step last drawn */
+    uint32_t windows_seen;  /* how many windows the taskbar was last drawn for */
     uint32_t keys_top;      /* the topmost window when keys_follow_the_top last looked */
     double icon_at;         /* when: a second press within DOUBLE_CLICK_S starts it */
     time_t settings_changed; /* the settings file's time when it was last read */
@@ -116,14 +122,26 @@ static bool load_font(const char *path) {
 #define KEY_ALT_L 0xffe9u /* X keysyms, as the input ring carries them */
 #define KEY_ALT_R 0xffeau
 #define KEY_F4 0xffc1u
+#define KEY_TAB 0xff09u
+#define KEY_SUPER_L 0xffebu /* the Windows keys */
+#define KEY_SUPER_R 0xffecu
+
+extern char **environ;
 
 static void update_panel(void);
+static void close_menu(void);
 
 /* ── input: the pointer and keys from the ring ─────────────────────────────── */
 
+/* Whether a press at screen (x, y) can be the panel's: it is above the
+ * windows, or no window covers it there. */
+static bool panel_reachable(int32_t x, int32_t y) {
+    return !d.scene.panel_under || wm_window_at(&d.scene, x, y) == 0;
+}
+
 static uint32_t panel_button(void *ctx, int32_t x, int32_t y) {
     (void)ctx;
-    return desktop_panel_window_at(d.scene.panel_at, &d.panel_state, x, y);
+    return panel_reachable(x, y) ? desktop_panel_window_at(d.scene.panel_at, &d.panel_state, x, y) : 0;
 }
 
 /* Window `id` asked to close, whoever owns it: its program or its Wayland
@@ -132,12 +150,37 @@ static bool ask_close(uint32_t id) {
     return id != 0 && (clients_ask_close(&d.clients, id) || (d.has_wayland && wls_ask_close(&d.wayland, id)));
 }
 
-/* Alt held (either one), and whether this key with it is the desktop's own:
- * Alt+F4 asks the focused window to close. True when the key is spent. */
+/* Alt+Tab: the window at the bottom of the pile comes to the top, so that
+ * pressing it again and again goes round them all. The open Menu is no
+ * window to go to: it is closed first. Keys follow (keys_follow_the_top). */
+static void next_window(void) {
+    close_menu();
+    if (d.scene.windows > 1) {
+        scene_raise(&d.scene, d.scene.window[d.scene.order[0]].id);
+        update_panel();
+    }
+}
+
+/* Alt held (either one), and whether this key is the desktop's own: Alt+F4
+ * asks the focused window to close, Alt+Tab goes to the next window, a
+ * Windows key puts the panel over the windows or back under them. True when
+ * the key is spent. */
 static bool desktop_key(uint32_t keysym, bool down) {
     if (keysym == KEY_ALT_L || keysym == KEY_ALT_R) {
         d.alt = down;
         return false; /* programs see Alt too */
+    }
+    if (keysym == KEY_SUPER_L || keysym == KEY_SUPER_R) {
+        if (down) { /* the Windows key: the panel over every window, and back under them */
+            scene_set_panel_under(&d.scene, !d.scene.panel_under);
+        }
+        return true;
+    }
+    if (d.alt && keysym == KEY_TAB) {
+        if (down) {
+            next_window();
+        }
+        return true;
     }
     if (d.alt && keysym == KEY_F4) {
         if (down) {
@@ -156,7 +199,7 @@ static bool desktop_key(uint32_t keysym, bool down) {
  * act on (they decide whether to close), and nothing else's. */
 static bool close_pressed(uint32_t under, int32_t x, int32_t y, uint32_t buttons) {
     bool fresh = (buttons & 1u) != 0 && (d.wm.buttons & 1u) == 0;
-    if (fresh && ask_close(desktop_panel_close_at(d.scene.panel_at, &d.panel_state, x, y))) {
+    if (fresh && panel_reachable(x, y) && ask_close(desktop_panel_close_at(d.scene.panel_at, &d.panel_state, x, y))) {
         return true;
     }
     if (fresh && clients_on_close(&d.clients, under, x, y)) {
@@ -174,18 +217,18 @@ static bool close_pressed(uint32_t under, int32_t x, int32_t y, uint32_t buttons
 static double now(void);
 
 /* The program started and forgotten: its own session, displayd's environment
- * with a runtime directory. SIGCHLD is ignored, so nothing is left to reap. */
+ * (which has a runtime directory). SIGCHLD is ignored, so nothing is left to
+ * reap. Spawned, not forked: a fork copies every page displayd has mapped,
+ * and the desktop stood still for a second at each start (Matt, 2026-12-23). */
 static void start(const struct launch_entry *e) {
-    if (e->argv[0] == NULL) {
+    posix_spawnattr_t attr;
+    pid_t pid;
+    if (e->argv[0] == NULL || posix_spawnattr_init(&attr) != 0) {
         return;
     }
-    if (fork() == 0) {
-        (void)setsid();
-        (void)setenv("XDG_RUNTIME_DIR", RUNTIME_DIR, 0);
-        (void)setenv("HOME", "/root", 0);
-        execv(e->argv[0], (char *const *)e->argv);
-        _exit(127);
-    }
+    (void)posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
+    (void)posix_spawn(&pid, e->argv[0], NULL, &attr, (char *const *)e->argv, environ);
+    (void)posix_spawnattr_destroy(&attr);
 }
 
 static void close_menu(void) {
@@ -337,6 +380,15 @@ static uint32_t top_window(void) {
     return d.scene.windows != 0 ? d.scene.window[d.scene.order[d.scene.windows - 1u]].id : 0u;
 }
 
+/* Whether a window opened or closed since this last looked: the taskbar is
+ * drawn again at once, not at its next second (a closed window's plate
+ * stayed, and looked as if it wanted a second press on its close mark). */
+static bool windows_changed(void) {
+    bool changed = d.scene.windows != d.windows_seen;
+    d.windows_seen = d.scene.windows;
+    return changed;
+}
+
 /* Keys follow the top: a window that just opened takes them without a click,
  * and when the one that had them closes, the next one down does. The Menu
  * takes none. */
@@ -450,6 +502,96 @@ static bool make_screen_canvas(struct canvas *c, int32_t w, int32_t h) {
     return c->px != NULL;
 }
 
+/* ── leaving: "Restarting", "Shutting down" (Matt, 2026-12-23) ─────────────── */
+
+/* What the leaving file asks for, as it is now. */
+static enum desktop_leaving leaving_now(void) {
+    char text[DESKTOP_LEAVING_BYTES];
+    FILE *f = fopen(DESKTOP_LEAVING_PATH, "r");
+    size_t n = f != NULL ? fread(text, 1, sizeof text, f) : 0;
+    if (f != NULL) {
+        fclose(f);
+    }
+    return desktop_leaving_parse(text, n);
+}
+
+/* The boot screen's frame over the back canvas, and its rows [first,
+ * first + count) made opaque (the boot screen writes XRGB) and shown. */
+static void show_leaving_rows(uint32_t first, uint32_t count) {
+    for (uint32_t y = first; y < first + count; y++) {
+        for (int32_t x = 0; x < d.back.width; x++) {
+            d.back.px[(int32_t)y * d.back.stride + x] |= 0xff000000u;
+        }
+    }
+    screen_show(&d.screen, &d.back, (struct canvas_rect){0, (int32_t)first, d.back.width, (int32_t)count});
+}
+
+/* The whole screen given to the boot screen again, saying the words: the
+ * logo, the line and the bar (kernel/src/core/bootlogo.h), so the machine
+ * leaves as it came. No window, no panel after this (d.leaving). */
+static void farewell(void) {
+    enum desktop_leaving why = d.leaving ? DESKTOP_STAYING : leaving_now();
+    enum bootlogo_status says = why == DESKTOP_RESTARTING ? BOOTLOGO_RESTARTING : BOOTLOGO_SHUTTING_DOWN;
+    const struct bootlogo_frame f = {d.back.px, (uint32_t)d.back.width, (uint32_t)d.back.height, (uint32_t)d.back.stride};
+    if (why != DESKTOP_STAYING && bootlogo_draw_saying(&f, 0, says)) {
+        show_leaving_rows(0, f.height);
+        d.leaving = true;
+    }
+}
+
+/* The farewell's bar moved on: its blocks run back and forth, ten steps a
+ * second, as at boot. */
+static void farewell_step(double t) {
+    const struct bootlogo_frame f = {d.back.px, (uint32_t)d.back.width, (uint32_t)d.back.height, (uint32_t)d.back.stride};
+    uint32_t step = (uint32_t)(t * 10.0);
+    if (step != d.leaving_step) {
+        struct bootlogo_rows rows = bootlogo_draw_bar(&f, step);
+        show_leaving_rows(rows.first, rows.count);
+        d.leaving_step = step;
+    }
+}
+
+/* ── arriving: the boot screen fades into the desktop (Matt, 2026-12-23) ───── */
+
+#define FADE_STEPS 14u
+#define FADE_STEP_NS 30000000L /* 0.42 s for the whole fade */
+#define FADE_WAIT_NS 250000000L /* the boot screen fills its bar within a beat (0.1 s) of the screen being opened: let it show */
+
+/* A composition that is shown by nobody: it lands in the back canvas. */
+static void keep(void *ctx, struct canvas_rect r) {
+    (void)ctx, (void)r;
+}
+
+/* `n` pixels of `from` and `to` mixed into `out`: `share` of 256 is `to`'s. */
+static void mix_pixels(uint32_t *out, const uint32_t *from, const uint32_t *to, size_t n, uint32_t share) {
+    for (size_t i = 0; i < n; i++) {
+        uint32_t rb = ((from[i] & 0x00ff00ffu) * (256u - share) + (to[i] & 0x00ff00ffu) * share) >> 8;
+        uint32_t g = ((from[i] & 0x0000ff00u) * (256u - share) + (to[i] & 0x0000ff00u) * share) >> 8;
+        out[i] = 0xff000000u | (rb & 0x00ff00ffu) | (g & 0x0000ff00u);
+    }
+}
+
+/* What the screen shows now (the boot screen, at a start) fades into the
+ * desktop's first picture, after a moment in which the boot screen shows
+ * its bar full. Without memory for it the desktop just appears. */
+static void fade_in(void) {
+    size_t n = (size_t)d.back.stride * (size_t)d.back.height;
+    uint32_t *from = malloc(n * 4u), *mixed = malloc(n * 4u);
+    struct canvas shown = {mixed, d.back.width, d.back.height, d.back.stride};
+    const struct timespec step = {0, FADE_STEP_NS};
+    if (from != NULL && mixed != NULL && d.screen.fb.stride == d.back.stride && d.screen.fb.height == d.back.height) {
+        (void)nanosleep(&(struct timespec){0, FADE_WAIT_NS}, NULL);
+        memcpy(from, d.screen.fb.px, n * 4u);
+        (void)scene_compose(&d.scene, keep, NULL);
+        for (uint32_t k = 1; k <= FADE_STEPS; k++) {
+            mix_pixels(mixed, from, d.back.px, n, k * 256u / FADE_STEPS);
+            screen_show(&d.screen, &shown, (struct canvas_rect){0, 0, d.back.width, d.back.height});
+            (void)nanosleep(&step, NULL);
+        }
+    }
+    free(from), free(mixed);
+}
+
 /* The taskbar: the demo's windows, programs', Wayland clients', the topmost lit. */
 static void tasks_now(void) {
     uint32_t top = top_window();
@@ -480,7 +622,7 @@ static void update_panel(void) {
     date_of(&tm, d.panel_state.date, sizeof d.panel_state.date);
     tasks_now();
     desktop_panel(&d.panel, &d.blurred, d.scene.panel_at, &d.panel_state);
-    scene_damage_from(&d.scene, d.scene.panel_at, (int32_t)SCENE_WINDOWS_MAX); /* above every window */
+    scene_damage_from(&d.scene, d.scene.panel_at, d.scene.panel_under ? -1 : (int32_t)SCENE_WINDOWS_MAX);
 }
 
 /* The screen, the scene over its wallpaper, the font, the panel and the demo
@@ -511,9 +653,13 @@ static int bring_up_desktop(const struct options *o) {
         (d.has_demo && demo_open(&d.demo, &d.scene, d.panel_state.font) != 0)) {
         return -1;
     }
+    (void)unlink(DESKTOP_LEAVING_PATH); /* a stale one, from the boot before */
     (void)signal(SIGCHLD, SIG_IGN); /* started programs are not waited for */
     (void)mkdir(RUNTIME_DIR, 0700);
+    (void)setenv("XDG_RUNTIME_DIR", RUNTIME_DIR, 0); /* what started programs inherit */
+    (void)setenv("HOME", "/root", 0);
     d.scene.panel = &d.panel;
+    d.scene.panel_under = true; /* windows may cover it; the Windows key brings it up (Matt, 2026-12-23) */
     sysmeter_init(&d.meters, &d.panel_state);
     sysmeter_sample(&d.meters, &d.panel_state, now());
     update_panel();
@@ -587,8 +733,9 @@ static void take_what_came(double t, int minute) {
         wls_poll(&d.wayland);
     }
     keys_follow_the_top();
-    bool changed = (d.has_demo && demo_step(&d.demo, &d.scene, t, !d.has_input)) || minute != d.panel_state.minute;
+    bool changed = windows_changed() || (d.has_demo && demo_step(&d.demo, &d.scene, t, !d.has_input)) || minute != d.panel_state.minute;
     if (t - d.sampled_at >= 1.0) {
+        farewell();
         take_settings();
         sysmeter_sample(&d.meters, &d.panel_state, t);
         d.sampled_at = t, changed = true; /* the meters moved */
@@ -622,6 +769,10 @@ static void count_frame(double busy) {
 static void frame(double t, int minute) {
     double from = now(), mark;
     take_what_came(t, minute);
+    if (d.leaving) {
+        farewell_step(t); /* nothing else is composed over it */
+        return;
+    }
     mark = now();
     d.stats.demo += mark - from;
     place_cursor(t);
@@ -676,6 +827,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "displayd: the desktop did not come up\n");
         return 1;
     }
+    fade_in();
     start = next = now();
     while (o.seconds == 0.0 || now() - start < o.seconds) {
         time_t t = time(NULL);

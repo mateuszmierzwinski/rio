@@ -1347,12 +1347,33 @@ cc_library(
     srcs = [
         "src/core/bootlogo.c",
         "src/core/bootlogo_art.c",
+        "src/core/bootlogo_words.c",
     ],
     hdrs = [
         "src/core/bootlogo.h",
         "src/core/bootlogo_art.h",
     ],
     strip_include_prefix = "src",
+    # displayd draws the same screen when the machine leaves.
+    visibility = ["//userland/ui/displayd:__pkg__"],
+)
+
+# How far the boot is, for the boot screen's bar: pure, host-tested.
+cc_library(
+    name = "bootprogress",
+    srcs = ["src/core/bootprogress.c"],
+    hdrs = ["src/core/bootprogress.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "bootprogress_test",
+    size = "small",
+    srcs = ["test/bootprogress_test.c"],
+    deps = [
+        ":bootprogress",
+        ":ktest",
+    ],
 )
 
 # Packs the logo artwork into the runs bootlogo_art.c holds; run by
@@ -3188,6 +3209,7 @@ cc_library(
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
         ":bootlogo",
+        ":bootprogress",
         ":kernel_areas",
         ":kernel_kdl",
         ":kernel_probe",

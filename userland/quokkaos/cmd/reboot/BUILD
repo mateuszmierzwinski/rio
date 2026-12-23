@@ -4,6 +4,7 @@ load("@io_bazel_rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 go_library(
     name = "reboot_lib",
     srcs = [
+        "farewell.go",
         "interfaces.go",
         "main.go",
         "restart.go",
@@ -37,6 +38,9 @@ go_binary(
 
 go_test(
     name = "reboot_test",
-    srcs = ["restart_test.go"],
+    srcs = [
+        "farewell_test.go",
+        "restart_test.go",
+    ],
     embed = [":reboot_lib"],
 )

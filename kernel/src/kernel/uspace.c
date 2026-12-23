@@ -2189,6 +2189,14 @@ static bool is_exec_scratch(const struct uproc *p) {
     return p >= exec_scratch && p < exec_scratch + PROC_MAX;
 }
 
+/* Programs loaded by a successful exec since the boot, under the kernel
+ * lock like the exec itself. */
+static uint64_t programs_started;
+
+uint64_t uspace_programs_started(void) {
+    return programs_started;
+}
+
 int uspace_exec(struct uproc *p, const struct exec_files *files, const char *path,
                 const struct exec_vectors *v) {
     struct pgtable old = p->pt;
@@ -2222,6 +2230,7 @@ int uspace_exec(struct uproc *p, const struct exec_files *files, const char *pat
     if (rc != KERR_OK) {
         return rc;
     }
+    programs_started++;
     /* Now the swap. The descriptors stay, minus close-on-exec; the signal
      * handlers go, because they pointed into code that no longer exists;
      * the thread's own signal mask stays, which is what the ABI says. */

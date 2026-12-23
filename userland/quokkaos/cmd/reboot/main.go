@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"time"
 )
 
 var poweroff = flag.Bool("poweroff", false, "power off instead of restarting")
@@ -24,7 +25,7 @@ func main() {
 	if *poweroff {
 		action = "poweroff"
 	}
-	if err := newRestarter(linuxKernel{}).Do(action); err != nil {
+	if err := newRestarter(linuxKernel{}, newScreenFarewell(leavingPath, displayPidPath, farewellPause, time.Sleep)).Do(action); err != nil {
 		fmt.Fprintf(os.Stderr, "reboot: %v\n", err)
 		os.Exit(1)
 	}

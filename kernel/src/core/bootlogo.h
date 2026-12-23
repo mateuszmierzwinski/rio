@@ -1,14 +1,16 @@
-/* bootlogo — the boot screen: the RIO mark, one line of text, and a bar whose
- * blocks run back and forth (plan E2.14).
+/* bootlogo — the boot screen: the RIO mark, one line of text, and a thin
+ * round-ended bar that fills with the boot's progress, or in which a pill
+ * runs back and forth when there is none to tell (plan E2.14).
  *
- * Matt's wish, 2026-12-20: a tribute to the boot screen of Windows 2000, drawn
- * in our own shapes and colours. Pure, so it is host-tested and so the picture
- * a host renders is the one the board shows: it draws into an XRGB8888 frame
- * the caller owns, and allocates nothing.
+ * Matt's wish, 2026-12-20, was a tribute to the boot screen of Windows 2000;
+ * since 2026-12-23 it is the desktop's own look: a soft gradient ground, the
+ * logo printed on it, a modern bar. Pure, so it is host-tested and so the
+ * picture a host renders is the one the board shows: it draws into an
+ * XRGB8888 frame the caller owns, and allocates nothing.
  *
  * Everything is laid out from the frame's height, so 1080p and 720p are the
- * same picture at two sizes. The letters are geometry — rectangles, rings and
- * a slanted stroke — sampled 4×4 per pixel for smooth edges, in integers only.
+ * same picture at two sizes. The letters are geometry, and the bar's edges
+ * are sampled 4×4 per pixel for smooth edges, in integers only.
  */
 #ifndef MINIKERN_CORE_BOOTLOGO_H
 #define MINIKERN_CORE_BOOTLOGO_H
@@ -43,6 +45,23 @@ struct bootlogo_rows {
  * for a frame smaller than BOOTLOGO_MIN_WIDTH × BOOTLOGO_MIN_HEIGHT or with
  * a stride shorter than its width. */
 bool bootlogo_draw(const struct bootlogo_frame *f, uint32_t frame);
+
+/* The line under the bar: what the machine is doing. Set in Inter, as
+ * pictures the kernel carries (bootlogo_words.c): it has no font. */
+enum bootlogo_status { BOOTLOGO_STARTING, BOOTLOGO_RESTARTING, BOOTLOGO_SHUTTING_DOWN, BOOTLOGO_STATUSES };
+
+/* The same screen with another status than "Starting up"; one that is none
+ * leaves the line empty. The desktop says "Restarting" and "Shutting down"
+ * with it, so the machine leaves as it came (Matt, 2026-12-23). */
+bool bootlogo_draw_saying(const struct bootlogo_frame *f, uint32_t frame, enum bootlogo_status status);
+
+/* All of the bar: bootlogo_draw_progress's `permille` when everything is done. */
+#define BOOTLOGO_DONE 1000u
+
+/* Redraws only the bar, filled from its left end to `permille` of its width
+ * (more than BOOTLOGO_DONE is BOOTLOGO_DONE): the boot's real progress, not
+ * a pill going back and forth. Says which lines changed, as below. */
+struct bootlogo_rows bootlogo_draw_progress(const struct bootlogo_frame *f, uint32_t permille);
 
 /* Redraws only the bar, at animation step `frame` (any number: it repeats
  * every 2 × BOOTLOGO_SWEEP_FRAMES), and says which lines changed. Zero lines

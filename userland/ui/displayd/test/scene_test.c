@@ -247,7 +247,34 @@ static void test_a_programs_surface_is_rounded_at_the_foot(void) {
     scene_close(&s, id);
 }
 
+/* The panel under the windows (they cover it) or above them all. */
+static void test_the_panel_under_or_over_the_windows(void) {
+    static uint32_t panel_px[40 * 60], win_px[80 * 50];
+    struct canvas panel = {panel_px, 40, 60, 40};
+    fresh();
+    for (int i = 0; i < 40 * 60; i++) {
+        panel_px[i] = 0xff00ff00u;
+    }
+    for (int i = 0; i < 80 * 50; i++) {
+        win_px[i] = 0xffff0000u;
+    }
+    s.panel = &panel, s.panel_at = (struct canvas_rect){260, 20, 40, 60};
+    uint32_t id = scene_open_on(&s, (struct canvas_rect){230, 30, 80, 50}, (struct canvas){win_px, 80, 50, 80}, true);
+    scene_set_bare(&s, id);
+    scene_set_panel_under(&s, true);
+    compose();
+    CHECK(back_px[50 * W + 280] == 0xffff0000u); /* the window, over the panel */
+    CHECK(back_px[25 * W + 280] == 0xff00ff00u); /* the panel where no window is */
+    scene_set_panel_under(&s, false);
+    compose();
+    CHECK(back_px[50 * W + 280] == 0xff00ff00u); /* the panel, over the window */
+    CHECK(back_px[50 * W + 240] == 0xffff0000u);
+    scene_close(&s, id);
+    s.panel = NULL;
+}
+
 int main(void) {
+    RUN(test_the_panel_under_or_over_the_windows);
     RUN(test_a_programs_surface_is_rounded_at_the_foot);
     RUN(test_the_wallpaper_alone);
     RUN(test_a_window_with_its_shadow);

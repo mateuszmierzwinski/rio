@@ -184,6 +184,14 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   2 MiB a queue, 64 KiB and 28 handles a message, 32 MiB for all. **Receive rights never travel**: a port's receiving
   descriptor sent as a handle arrives as one that only sends. `/proc/ports`; the board test is `tests/ports/`.
   Wayland on the board goes through them (libwayland's `rio-port.c`, the port `core.servers.display.wayland`).
+- **The boot screen** (E2.14, `core/bootlogo.h`, `core/bootprogress.h`; redrawn 2026-12-23): a gradient ground, the
+  logo printed on it (multiplied: its white is the ground), a thin bar and one status line under it. The bar is the
+  boot's real progress from the moment the display is lit: the network, then each program a successful exec loads
+  (`uspace_programs_started`), a share of what is left each, and full at the moment a program opens `/dev/fb0`
+  (displayd waits a beat, then fades from that picture). The words are pictures of Inter Medium
+  (`scripts/make_bootlogo_words.sh` writes `bootlogo_words.c`; the kernel has no font). displayd draws the same
+  screen saying "Restarting" or "Shutting down" when `/sbin/reboot` writes `/run/rio-leaving`; a shutdown through
+  init does not show it yet. `bazel run //kernel:bootlogo_render -- 1280 720 <frame> out.ppm` shows it on the host.
 - **USB keyboards and mice** (E4.5, `kernel/hiddev.h`, `core/usbdesc.h`, `core/hidinput.h`): with `minikern.usb`, every
   root port's device is enumerated, boot keyboards and mice get their interrupt IN endpoints and the boot protocol, and
   the `usbhid` thread polls the event ring every 8 ms (no xHCI interrupt yet). `/dev/hid` (root, 0600, one holder)

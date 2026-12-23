@@ -81,3 +81,18 @@ func TestADoubleClickAndTheWheel(t *testing.T) {
 		}
 	}
 }
+
+func TestAnAltChordAndTheSuperKey(t *testing.T) {
+	ev, err := script(request{key: "Alt+F4"})
+	if err != nil || len(ev) != 4 || ev[0].Keysym != altL || !ev[0].Down || ev[1].Keysym != 0xffc1 || ev[3].Down {
+		t.Fatalf("%+v %v", ev, err)
+	}
+	if ev, err = script(request{key: "Super"}); err != nil || len(ev) != 2 || ev[0].Keysym != 0xffeb {
+		t.Fatalf("%+v %v", ev, err)
+	}
+	for _, bad := range []string{"Alt+", "Alt+x", "Alt+Control+c"} {
+		if _, err := script(request{key: bad}); !errors.Is(err, errKey) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}

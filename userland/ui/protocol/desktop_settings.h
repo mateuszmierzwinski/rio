@@ -34,4 +34,18 @@ struct desktop_settings desktop_settings_parse(const char *text, size_t n);
 /* The file's text for s, into out (room DESKTOP_SETTINGS_BYTES): its length. */
 size_t desktop_settings_format(const struct desktop_settings *s, char *out);
 
+/* The file whoever restarts or powers off the machine writes first (the
+ * reboot tool: userland/quokkaos/cmd/reboot/farewell.go), its first word the
+ * action. displayd, which looks every second, then shows the words and
+ * nothing else. It lives on the disk: displayd removes a stale one when it
+ * starts. */
+#define DESKTOP_LEAVING_PATH "/run/rio-leaving"
+#define DESKTOP_LEAVING_BYTES 16u
+
+/* What that file's n bytes ask the screen to say: restarting for
+ * "restart", shutting down for "poweroff", and staying for anything else
+ * (nothing is shown on a file nobody meant). */
+enum desktop_leaving { DESKTOP_STAYING, DESKTOP_RESTARTING, DESKTOP_SHUTTING_DOWN };
+enum desktop_leaving desktop_leaving_parse(const char *text, size_t n);
+
 #endif

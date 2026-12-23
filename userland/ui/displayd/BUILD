@@ -60,6 +60,7 @@ cc_binary(
     ],
     copts = _COPTS,
     deps = [
+        "//kernel:bootlogo",
         ":core",
         ":hid",
         ":wayland",

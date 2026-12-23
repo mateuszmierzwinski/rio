@@ -19,19 +19,21 @@ var actions = map[string]int{
 // written first, because the kernel's reboot call itself writes nothing.
 type restarter struct {
 	k kernel
+	d desktop
 }
 
 // newRestarter returns a restarter over the given kernel calls.
-func newRestarter(k kernel) *restarter {
-	return &restarter{k: k}
+func newRestarter(k kernel, d desktop) *restarter {
+	return &restarter{k: k, d: d}
 }
 
-// Do syncs, then asks for the action. It returns only if the kernel refused.
+// Do tells the desktop, syncs, then asks for the action. It returns only if the kernel refused.
 func (r *restarter) Do(action string) error {
 	cmd, ok := actions[action]
 	if !ok {
 		return errUnknownAction
 	}
+	r.d.Farewell(action)
 	r.k.Sync()
 	return r.k.Reboot(cmd)
 }

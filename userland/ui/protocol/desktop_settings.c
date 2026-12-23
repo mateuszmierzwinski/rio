@@ -51,3 +51,16 @@ size_t desktop_settings_format(const struct desktop_settings *s, char *out) {
     int n = snprintf(out, DESKTOP_SETTINGS_BYTES, "clock=%d\nveil=%d\n", s->clock12 ? 12 : 24, (int)s->veil);
     return n > 0 ? (size_t)n : 0;
 }
+
+/* Whether text[0..n) is exactly `word`, alone or followed by a newline. */
+static bool is_word(const char *text, size_t n, const char *word) {
+    size_t len = strlen(word);
+    return n >= len && memcmp(text, word, len) == 0 && (n == len || text[len] == '\n');
+}
+
+enum desktop_leaving desktop_leaving_parse(const char *text, size_t n) {
+    if (is_word(text, n, "restart")) {
+        return DESKTOP_RESTARTING;
+    }
+    return is_word(text, n, "poweroff") ? DESKTOP_SHUTTING_DOWN : DESKTOP_STAYING;
+}

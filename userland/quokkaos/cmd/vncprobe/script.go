@@ -15,11 +15,12 @@ var (
 	// characters themselves only there).
 	errType = errors.New("vncprobe: -type takes printable ASCII")
 	// errKey is a -key that is not a named key or Control+<letter>.
-	errKey = errors.New("vncprobe: -key is Escape, Return, BackSpace, Tab or Control+<a-z>")
+	errKey = errors.New("vncprobe: -key is Escape, Return, BackSpace, Tab, F4, Super, Control+<a-z> or Alt+<one of those names>")
 )
 
 // namedKeys are the keys -key presses, by name: their X keysyms.
-var namedKeys = map[string]uint32{"Escape": 0xff1b, "Return": 0xff0d, "BackSpace": 0xff08, "Tab": 0xff09}
+var namedKeys = map[string]uint32{"Escape": 0xff1b, "Return": 0xff0d, "BackSpace": 0xff08, "Tab": 0xff09,
+	"F4": 0xffc1, "Super": 0xffeb}
 
 // dragSteps is how many moves a drag is made of: a desktop sees it move.
 const dragSteps = 12
@@ -130,8 +131,14 @@ const controlPrefix = "Control+"
 // controlL is Control_L's keysym.
 const controlL = 0xffe3
 
-// keyEvents is the named key pressed and released, or a Control chord:
-// Control down, the letter pressed and released, Control up ("": none).
+// altPrefix chords a named key with the left Alt key ("Alt+F4").
+const altPrefix = "Alt+"
+
+// altL is Alt_L's keysym.
+const altL = 0xffe9
+
+// keyEvents is the named key pressed and released, or a chord: Control or
+// Alt down, the key pressed and released, the modifier up ("": none).
 func keyEvents(key string) ([]rfb.InputEvent, error) {
 	if key == "" {
 		return nil, nil
@@ -144,11 +151,16 @@ func keyEvents(key string) ([]rfb.InputEvent, error) {
 		chord = append(chord, press(uint32(letter[0]))...)
 		return append(chord, rfb.InputEvent{Key: true, Keysym: controlL}), nil
 	}
-	sym, ok := namedKeys[key]
+	name, withAlt := strings.CutPrefix(key, altPrefix)
+	sym, ok := namedKeys[name]
 	if !ok {
 		return nil, errKey
 	}
-	return press(sym), nil
+	if !withAlt {
+		return press(sym), nil
+	}
+	chord := append([]rfb.InputEvent{{Key: true, Keysym: altL, Down: true}}, press(sym)...)
+	return append(chord, rfb.InputEvent{Key: true, Keysym: altL}), nil
 }
 
 // dragOf is a drag with the left button from one point to another ("": none).

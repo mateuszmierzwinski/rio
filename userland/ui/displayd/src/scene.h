@@ -49,6 +49,7 @@ struct scene {
     const struct canvas *wallpaper;
     const struct canvas *panel;  /* drawn on top, at panel_at; NULL: none */
     struct canvas_rect panel_at;
+    bool panel_under;            /* the panel lies on the wallpaper, under every window (scene_set_panel_under) */
     struct canvas_glass glass;
     int32_t radius;              /* windows' corners */
     /* Laid over the glass of every tabbed window, so a light window is light
@@ -139,6 +140,11 @@ void scene_damage(struct scene *s, struct canvas_rect r);
 /* The same, from layer `origin` (an order index; -1 the wallpaper, the window
  * count or more: above every window, as the panel is). */
 void scene_damage_from(struct scene *s, struct canvas_rect r, int32_t origin);
+
+/* Where the panel lies: under every window, on the wallpaper (windows may
+ * cover it, and their glass frosts it), or above them all. Its place is
+ * damaged, so the change shows at the next compose. */
+void scene_set_panel_under(struct scene *s, bool under);
 
 /* Composes every damaged rectangle into `back`, then hands each to `show`
  * and clears the damage. Returns how many there were. */

@@ -34,6 +34,12 @@ int main(void) {
     CHECK(s.veil == 235);
     s = parse("\xff\xfe junk\nclock=12\n");
     CHECK(s.clock12);
+    CHECK(desktop_leaving_parse("restart\n", 8) == DESKTOP_RESTARTING);
+    CHECK(desktop_leaving_parse("poweroff", 8) == DESKTOP_SHUTTING_DOWN);
+    CHECK(desktop_leaving_parse("restartx", 8) == DESKTOP_STAYING && desktop_leaving_parse("restar", 6) == DESKTOP_STAYING);
+    CHECK(desktop_leaving_parse("", 0) == DESKTOP_STAYING && desktop_leaving_parse("halt\n", 5) == DESKTOP_STAYING);
+    CHECK(desktop_leaving_parse("poweroff\njunk", 13) == DESKTOP_SHUTTING_DOWN);
+    CHECK(desktop_leaving_parse("\xffpoweroff", 9) == DESKTOP_STAYING);
     srand(7);
     for (int round = 0; round < 20000; round++) {
         char junk[300];

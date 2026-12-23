@@ -69,6 +69,7 @@
 #include "kernel/kmsdev.h"
 #include "kernel/fbdev.h"
 #include "core/bootlogo.h"
+#include "core/bootprogress.h"
 #include "kernel/fdobjects.h"
 #include "lib/kfmt.h"
 #include "core/errno.h"
@@ -2851,10 +2852,12 @@ static struct {
 /* Every DISPLAY_REFRESH_NS, on a beat of its own: the hot-plug watcher,
  * then the flush. */
 /* The boot screen (E2.14): drawn into the frame when the display starts,
- * its bar moved on every refresh beat until a program takes the display. */
+ * its bar filled on every refresh beat with how far the boot is
+ * (core/bootprogress.h) until a program takes the display. */
 static struct {
     bool on;
-    uint32_t frame;
+    uint64_t programs; /* uspace_programs_started when the bar last looked */
+    struct bootprogress progress;
     struct bootlogo_frame f;
 } boot_screen;
 
@@ -2862,17 +2865,35 @@ static void show_the_boot_screen(phys_t base, const struct fb_mode *fb) {
     boot_screen.f = (struct bootlogo_frame){mmu_phys_to_virt(base), fb->width, fb->height,
                                             fb->stride / 4u};
     boot_screen.on = bootlogo_draw(&boot_screen.f, 0u);
+    boot_screen.programs = uspace_programs_started();
+    bootprogress_reach(&boot_screen.progress, BOOTPROGRESS_SCREEN_ON);
 }
 
+/* The boot got as far as `permille` (core/bootprogress.h's marks). */
+static void boot_screen_reached(uint32_t permille) {
+    bootprogress_reach(&boot_screen.progress, permille);
+}
+
+#define BOOT_SCREEN_PROGRAMS_A_BEAT 64u /* a bound on one beat's catching up */
+
 static void move_the_boot_screen(void) {
+    uint64_t started = uspace_programs_started();
     if (!boot_screen.on) {
         return;
     }
     if (fbdev_taken()) {
-        boot_screen.on = false; /* a program's from here */
+        /* A program's from here. The boot screen's last act is a full bar:
+         * the desktop fades in from this picture, and services that still
+         * load must not leave it looking unfinished (Matt, 2026-12-23). */
+        (void)bootlogo_draw_progress(&boot_screen.f, BOOTLOGO_DONE);
+        boot_screen.on = false;
         return;
     }
-    (void)bootlogo_draw_bar(&boot_screen.f, ++boot_screen.frame);
+    for (uint32_t i = 0; i < BOOT_SCREEN_PROGRAMS_A_BEAT && boot_screen.programs < started; i++) {
+        bootprogress_program_started(&boot_screen.progress);
+        boot_screen.programs++;
+    }
+    (void)bootlogo_draw_progress(&boot_screen.f, bootprogress_step(&boot_screen.progress));
 }
 
 static void refresh_display_from_beat(void) {
@@ -6563,6 +6584,7 @@ static void kmain_after_devices(uint64_t hart, uint64_t dtb) {
         }
     }
     bring_up_network(dtb);
+    boot_screen_reached(BOOTPROGRESS_NETWORK_UP);
     mount_netfs_if_asked();
     wait_for_ticks();
     run_user_programs();

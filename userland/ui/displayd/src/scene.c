@@ -475,6 +475,9 @@ static void compose_region(const struct scene *s, const struct target *t, struct
     }
     paper = rect_intersect(clip, (struct canvas_rect){0, 0, s->wallpaper->width, s->wallpaper->height});
     canvas_copy(t->c, paper.x - t->ox, paper.y - t->oy, s->wallpaper, paper); /* opaque: copied, not blended */
+    if (s->panel != NULL && s->panel_under) {
+        draw_clipped(t, clip, s->panel, s->panel_at.x, s->panel_at.y);
+    }
     draw_windows(s, t, clip, 0, upto);
 }
 
@@ -544,13 +547,18 @@ static void compose_one(struct scene *s, struct canvas_rect r, void (*show)(void
     const struct target t = {&s->back, 0, 0};
     double from = clock_of(s), mid;
     compose_region(s, &t, r, s->windows);
-    if (s->panel != NULL) {
+    if (s->panel != NULL && !s->panel_under) {
         draw_clipped(&t, r, s->panel, s->panel_at.x, s->panel_at.y);
     }
     mid = clock_of(s);
     show(ctx, r);
     s->spent_compose += mid - from, s->spent_show += clock_of(s) - mid;
     s->pixels += (uint64_t)r.w * (uint64_t)r.h;
+}
+
+void scene_set_panel_under(struct scene *s, bool under) {
+    s->panel_under = under;
+    scene_damage(s, s->panel_at);
 }
 
 uint32_t scene_compose(struct scene *s, void (*show)(void *ctx, struct canvas_rect r), void *ctx) {

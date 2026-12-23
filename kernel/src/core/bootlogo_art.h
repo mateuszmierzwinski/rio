@@ -24,4 +24,11 @@ struct bootlogo_art {
 extern const struct bootlogo_art bootlogo_art_1080;
 extern const struct bootlogo_art bootlogo_art_720;
 
+/* The status lines, set in Inter Medium (kernel/scripts/make_bootlogo_words.sh
+ * writes bootlogo_words.c): navy on white, for the two modes. */
+extern const struct bootlogo_art bootlogo_word_starting_1080, bootlogo_word_restarting_1080,
+    bootlogo_word_shutting_down_1080;
+extern const struct bootlogo_art bootlogo_word_starting_720, bootlogo_word_restarting_720,
+    bootlogo_word_shutting_down_720;
+
 #endif
