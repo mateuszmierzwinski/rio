@@ -148,21 +148,41 @@ int ui_window_open(struct ui *u, struct ui_window *w, int32_t width, int32_t hei
     w->canvas = (struct canvas){u->surface + r.offset / 4u, width, height, width};
     memset(w->canvas.px, 0, (size_t)bytes);
     u->next_offset += (uint32_t)((bytes + PAGE - 1u) / PAGE * PAGE);
+    u->windows++;
     return put(u, &r) == 0 ? answered(u, EV_CREATED, r.handle) : -1;
 }
 
+/* Where a resized window's pixels go: for a program's only window the half
+ * of the area it is not in now (so it can be resized for ever), else fresh
+ * room after everything. UINT32_MAX when it does not fit there. */
+static uint32_t room_for_resize(const struct ui *u, const struct ui_window *w, uint64_t bytes) {
+    uint32_t half = WINDOW_SURFACE_BYTES / 2u;
+    if (u->windows == 1u && bytes <= half) {
+        return w->canvas.px < u->surface + half / 4u ? half : 0u;
+    }
+    return u->next_offset + bytes <= WINDOW_SURFACE_BYTES ? u->next_offset : UINT32_MAX;
+}
+
 int ui_window_resize(struct ui *u, struct ui_window *w, int32_t width, int32_t height) {
-    uint64_t bytes = (uint64_t)width * (uint64_t)height * 4u;
+    uint64_t bytes = (uint64_t)(width > 0 ? width : 0) * (uint64_t)(height > 0 ? height : 0) * 4u;
+    uint32_t at = bytes != 0 ? room_for_resize(u, w, bytes) : UINT32_MAX;
     struct window_request r = {.kind = REQ_RESIZE, .handle = w->handle, .w = width, .h = height,
-                               .offset = u->next_offset, .stride = (uint32_t)width};
-    if (width <= 0 || height <= 0 || u->next_offset + bytes > WINDOW_SURFACE_BYTES) {
+                               .offset = at, .stride = (uint32_t)width};
+    if (at == UINT32_MAX) {
         errno = ENOSPC;
         return -1;
     }
-    w->canvas = (struct canvas){u->surface + r.offset / 4u, width, height, width};
+    w->canvas = (struct canvas){u->surface + at / 4u, width, height, width};
     memset(w->canvas.px, 0, (size_t)bytes);
-    u->next_offset += (uint32_t)((bytes + PAGE - 1u) / PAGE * PAGE);
+    if (at >= u->next_offset) {
+        u->next_offset = at + (uint32_t)((bytes + PAGE - 1u) / PAGE * PAGE);
+    }
     return put(u, &r) == 0 ? answered(u, EV_RESIZED, w->handle) : -1;
+}
+
+void ui_window_resizable(struct ui *u, const struct ui_window *w) {
+    const struct window_request q = {.kind = REQ_RESIZABLE, .handle = w->handle};
+    (void)put(u, &q);
 }
 
 void ui_damage(struct ui *u, const struct ui_window *w, struct canvas_rect r) {

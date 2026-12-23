@@ -15,12 +15,12 @@ var (
 	// characters themselves only there).
 	errType = errors.New("vncprobe: -type takes printable ASCII")
 	// errKey is a -key that is not a named key or Control+<letter>.
-	errKey = errors.New("vncprobe: -key is Escape, Return, BackSpace, Tab, F4, Super, Control+<a-z> or Alt+<one of those names>")
+	errKey = errors.New("vncprobe: -key is Escape, Return, BackSpace, Tab, F4, Super, Up, Down, Page_Up, Page_Down, Control+<a-z>, or Alt+ or Super+ and one of those names")
 )
 
 // namedKeys are the keys -key presses, by name: their X keysyms.
 var namedKeys = map[string]uint32{"Escape": 0xff1b, "Return": 0xff0d, "BackSpace": 0xff08, "Tab": 0xff09,
-	"F4": 0xffc1, "Super": 0xffeb}
+	"F4": 0xffc1, "Super": 0xffeb, "Up": 0xff52, "Down": 0xff54, "Page_Up": 0xff55, "Page_Down": 0xff56}
 
 // dragSteps is how many moves a drag is made of: a desktop sees it move.
 const dragSteps = 12
@@ -131,11 +131,26 @@ const controlPrefix = "Control+"
 // controlL is Control_L's keysym.
 const controlL = 0xffe3
 
-// altPrefix chords a named key with the left Alt key ("Alt+F4").
-const altPrefix = "Alt+"
+// altL and superL are Alt_L's and Super_L's keysyms.
+const (
+	altL   = 0xffe9
+	superL = 0xffeb
+)
 
-// altL is Alt_L's keysym.
-const altL = 0xffe9
+// heldKeys are the keys a named key can be chorded with ("Alt+F4",
+// "Super+Up"), by their prefix.
+var heldKeys = map[string]uint32{"Alt+": altL, "Super+": superL}
+
+// heldWith splits a chord into the named key and the keysym held with it
+// (0: none).
+func heldWith(key string) (string, uint32) {
+	for prefix, sym := range heldKeys {
+		if name, ok := strings.CutPrefix(key, prefix); ok {
+			return name, sym
+		}
+	}
+	return key, 0
+}
 
 // keyEvents is the named key pressed and released, or a chord: Control or
 // Alt down, the key pressed and released, the modifier up ("": none).
@@ -151,16 +166,16 @@ func keyEvents(key string) ([]rfb.InputEvent, error) {
 		chord = append(chord, press(uint32(letter[0]))...)
 		return append(chord, rfb.InputEvent{Key: true, Keysym: controlL}), nil
 	}
-	name, withAlt := strings.CutPrefix(key, altPrefix)
+	name, held := heldWith(key)
 	sym, ok := namedKeys[name]
 	if !ok {
 		return nil, errKey
 	}
-	if !withAlt {
+	if held == 0 {
 		return press(sym), nil
 	}
-	chord := append([]rfb.InputEvent{{Key: true, Keysym: altL, Down: true}}, press(sym)...)
-	return append(chord, rfb.InputEvent{Key: true, Keysym: altL}), nil
+	chord := append([]rfb.InputEvent{{Key: true, Keysym: held, Down: true}}, press(sym)...)
+	return append(chord, rfb.InputEvent{Key: true, Keysym: held}), nil
 }
 
 // dragOf is a drag with the left button from one point to another ("": none).

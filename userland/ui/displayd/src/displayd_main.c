@@ -28,6 +28,7 @@
 #include "input.h"
 #include "launch.h"
 #include "wm.h"
+#include "chrome.h"
 #include "desktop.h"
 #include "core/bootlogo.h"
 #include "desktop_settings.h"
@@ -80,6 +81,7 @@ static struct {
     uint32_t menu;          /* the open Menu's window; 0: closed */
     int32_t icon;           /* the desktop icon pressed last; -1: none */
     bool alt;               /* an Alt key is held */
+    bool super, super_used; /* a Windows key is held; another key was pressed with it */
     bool leaving;           /* the farewell is on the screen (farewell) */
     uint32_t leaving_step;  /* the farewell bar's step last drawn */
     uint32_t windows_seen;  /* how many windows the taskbar was last drawn for */
@@ -123,6 +125,14 @@ static bool load_font(const char *path) {
 #define KEY_ALT_R 0xffeau
 #define KEY_F4 0xffc1u
 #define KEY_TAB 0xff09u
+#define KEY_UP 0xff52u
+#define KEY_DOWN 0xff54u
+#define KEY_PAGE_UP 0xff55u
+#define KEY_PAGE_DOWN 0xff56u
+#define ZOOM_TOP_EDGE 2     /* a window let go with the pointer this near the top is maximized */
+#define ZOOM_PULL_AWAY 48   /* a maximized one dragged this far down is put back */
+#define ZOOM_BACK_Y 48      /* where a window maximized by the hand comes back to */
+#define ZOOM_GRAB_X 90      /* where on its tab the pointer holds it then */
 #define KEY_SUPER_L 0xffebu /* the Windows keys */
 #define KEY_SUPER_R 0xffecu
 
@@ -140,8 +150,12 @@ static bool panel_reachable(int32_t x, int32_t y) {
 }
 
 static uint32_t panel_button(void *ctx, int32_t x, int32_t y) {
+    uint32_t id = panel_reachable(x, y) ? desktop_panel_window_at(d.scene.panel_at, &d.panel_state, x, y) : 0;
     (void)ctx;
-    return panel_reachable(x, y) ? desktop_panel_window_at(d.scene.panel_at, &d.panel_state, x, y) : 0;
+    if (id != 0) {
+        scene_hide(&d.scene, id, false); /* a minimized one comes back with the press on its plate */
+    }
+    return id;
 }
 
 /* Window `id` asked to close, whoever owns it: its program or its Wayland
@@ -150,45 +164,113 @@ static bool ask_close(uint32_t id) {
     return id != 0 && (clients_ask_close(&d.clients, id) || (d.has_wayland && wls_ask_close(&d.wayland, id)));
 }
 
-/* Alt+Tab: the window at the bottom of the pile comes to the top, so that
- * pressing it again and again goes round them all. The open Menu is no
- * window to go to: it is closed first. Keys follow (keys_follow_the_top). */
+/* Alt+Tab: the window at the bottom of the pile comes to the top (a
+ * minimized one shown again), so that pressing it again and again goes round
+ * them all. The open Menu is no window to go to: it is closed first. Keys
+ * follow (keys_follow_the_top). */
 static void next_window(void) {
     close_menu();
     if (d.scene.windows > 1) {
-        scene_raise(&d.scene, d.scene.window[d.scene.order[0]].id);
+        uint32_t id = d.scene.window[d.scene.order[0]].id;
+        scene_hide(&d.scene, id, false);
+        scene_raise(&d.scene, id);
         update_panel();
     }
 }
 
-/* Alt held (either one), and whether this key is the desktop's own: Alt+F4
- * asks the focused window to close, Alt+Tab goes to the next window, a
- * Windows key puts the panel over the windows or back under them. True when
- * the key is spent. */
+/* Window `id` made to fill the screen, or put back: a program's that it
+ * resizes, or a Wayland toplevel. Others stay as they are. */
+static void zoom(uint32_t id, bool on) {
+    if (id != 0 && !clients_zoom(&d.clients, id, on, scene_zoom_area(&d.scene)) && d.has_wayland) {
+        (void)wls_zoom(&d.wayland, id, on);
+    }
+}
+
+static bool zoomed(uint32_t id) {
+    return clients_zoomed(&d.clients, id) || (d.has_wayland && wls_zoomed(&d.wayland, id));
+}
+
+/* Window `id` out of sight and under the others: its taskbar plate, or
+ * Alt+Tab, brings it back. */
+static void minimize(uint32_t id) {
+    if (id != 0) {
+        scene_hide(&d.scene, id, true);
+        scene_lower(&d.scene, id);
+        update_panel();
+    }
+}
+
+/* A Windows key went down or up. Alone (pressed and let go with no other
+ * key between) it puts the panel over the windows, or back under them; held,
+ * it makes the next keys the desktop's (super_chord). */
+static bool super_key(bool down) {
+    if (!down && d.super && !d.super_used) {
+        scene_set_panel_under(&d.scene, !d.scene.panel_under);
+    }
+    d.super = down, d.super_used = false;
+    return true;
+}
+
+/* A key with a Windows key held, as KDE has them: Up or Page Up maximizes
+ * the focused window; Down or Page Down puts a maximized one back, and
+ * minimizes one that is not. Every key with it is the desktop's. */
+static bool super_chord(uint32_t keysym, bool down) {
+    d.super_used = true;
+    if (!down) {
+        return true;
+    }
+    switch (keysym) {
+    case KEY_UP:
+    case KEY_PAGE_UP:
+        zoom(d.wm.focus, true);
+        break;
+    case KEY_DOWN:
+    case KEY_PAGE_DOWN:
+        if (zoomed(d.wm.focus)) {
+            zoom(d.wm.focus, false);
+        } else {
+            minimize(d.wm.focus);
+        }
+        break;
+    default:
+        break;
+    }
+    return true;
+}
+
+/* A key with Alt held: Tab goes to the next window, F4 asks the focused one
+ * to close. True when it was one of those. */
+static bool alt_chord(uint32_t keysym, bool down) {
+    if (keysym != KEY_TAB && keysym != KEY_F4) {
+        return false;
+    }
+    if (down && keysym == KEY_TAB) {
+        next_window();
+    } else if (down) {
+        (void)ask_close(d.wm.focus);
+    }
+    return true;
+}
+
+/* Whether this key is the desktop's own, not the focused program's: a
+ * Windows key and what is pressed with it, Alt+Tab, Alt+F4. Programs see Alt
+ * itself too. True when the key is spent. */
 static bool desktop_key(uint32_t keysym, bool down) {
-    if (keysym == KEY_ALT_L || keysym == KEY_ALT_R) {
+    switch (keysym) {
+    case KEY_ALT_L:
+    case KEY_ALT_R:
         d.alt = down;
-        return false; /* programs see Alt too */
+        return false;
+    case KEY_SUPER_L:
+    case KEY_SUPER_R:
+        return super_key(down);
+    default:
+        break;
     }
-    if (keysym == KEY_SUPER_L || keysym == KEY_SUPER_R) {
-        if (down) { /* the Windows key: the panel over every window, and back under them */
-            scene_set_panel_under(&d.scene, !d.scene.panel_under);
-        }
-        return true;
+    if (d.super) {
+        return super_chord(keysym, down);
     }
-    if (d.alt && keysym == KEY_TAB) {
-        if (down) {
-            next_window();
-        }
-        return true;
-    }
-    if (d.alt && keysym == KEY_F4) {
-        if (down) {
-            (void)ask_close(d.wm.focus);
-        }
-        return true;
-    }
-    return false;
+    return d.alt && alt_chord(keysym, down);
 }
 
 /* A press on a program window's close button is the program's (it decides
@@ -204,6 +286,10 @@ static bool close_pressed(uint32_t under, int32_t x, int32_t y, uint32_t buttons
     }
     if (fresh && clients_on_close(&d.clients, under, x, y)) {
         clients_pointer(&d.clients, under, x, y, buttons);
+        return true;
+    }
+    if (fresh && clients_on_zoom(&d.clients, under, x, y)) {
+        zoom(under, !zoomed(under));
         return true;
     }
     return fresh && d.has_wayland && (wls_close_pressed(&d.wayland, under, x, y) || wls_zoom_pressed(&d.wayland, under, x, y));
@@ -303,8 +389,24 @@ static bool launcher_pressed(int32_t x, int32_t y, uint32_t buttons) {
     return icon_press(x, y);
 }
 
+/* Maximizing by the hand (Matt, 2026-12-23): a window let go with the
+ * pointer at the screen's top fills the screen (`dragged`: what was being
+ * dragged before this move); a maximized one pulled down by its tab is put
+ * back, under the pointer, and goes on being dragged. */
+static void zoom_by_drag(uint32_t dragged) {
+    struct canvas_rect at;
+    if (dragged != 0 && d.wm.dragging == 0 && d.wm.y <= ZOOM_TOP_EDGE && scene_place(&d.scene, dragged, &at) == 0) {
+        scene_move(&d.scene, dragged, at.x, ZOOM_BACK_Y); /* where it comes back to: on the screen */
+        zoom(dragged, true);
+    } else if (d.wm.dragging != 0 && d.wm.y > ZOOM_PULL_AWAY && zoomed(d.wm.dragging)) {
+        zoom(d.wm.dragging, false);
+        scene_move(&d.scene, d.wm.dragging, d.wm.x - ZOOM_GRAB_X, d.wm.y - CHROME_TITLE_HEIGHT / 2);
+        d.wm.grab_x = ZOOM_GRAB_X, d.wm.grab_y = CHROME_TITLE_HEIGHT / 2;
+    }
+}
+
 static void on_pointer(void *ctx, int32_t x, int32_t y, uint32_t buttons) {
-    uint32_t under = wm_window_at(&d.scene, x, y);
+    uint32_t under = wm_window_at(&d.scene, x, y), dragged;
     (void)ctx;
     if (launcher_pressed(x, y, buttons)) {
         d.wm.x = x, d.wm.y = y, d.wm.buttons = buttons; /* held: the release starts nothing */
@@ -314,7 +416,9 @@ static void on_pointer(void *ctx, int32_t x, int32_t y, uint32_t buttons) {
         d.wm.buttons = buttons; /* held: the release must not start anything */
         return;
     }
+    dragged = d.wm.dragging;
     wm_pointer(&d.wm, &d.scene, x, y, buttons);
+    zoom_by_drag(dragged);
     under = wm_window_at(&d.scene, d.wm.x, d.wm.y);
     if (d.wm.dragging == 0) {
         clients_pointer(&d.clients, under, d.wm.x, d.wm.y, buttons);

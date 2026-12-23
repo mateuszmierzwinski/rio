@@ -90,7 +90,10 @@ func TestAnAltChordAndTheSuperKey(t *testing.T) {
 	if ev, err = script(request{key: "Super"}); err != nil || len(ev) != 2 || ev[0].Keysym != 0xffeb {
 		t.Fatalf("%+v %v", ev, err)
 	}
-	for _, bad := range []string{"Alt+", "Alt+x", "Alt+Control+c"} {
+	if ev, err = script(request{key: "Super+Up"}); err != nil || len(ev) != 4 || ev[0].Keysym != superL || ev[1].Keysym != 0xff52 || ev[3].Keysym != superL || ev[3].Down {
+		t.Fatalf("%+v %v", ev, err)
+	}
+	for _, bad := range []string{"Alt+", "Alt+x", "Alt+Control+c", "Super+", "Super+Alt+F4"} {
 		if _, err := script(request{key: bad}); !errors.Is(err, errKey) {
 			t.Errorf("%q: %v", bad, err)
 		}

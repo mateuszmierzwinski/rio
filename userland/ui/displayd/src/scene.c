@@ -556,6 +556,22 @@ static void compose_one(struct scene *s, struct canvas_rect r, void (*show)(void
     s->pixels += (uint64_t)r.w * (uint64_t)r.h;
 }
 
+void scene_lower(struct scene *s, uint32_t id) {
+    struct window *w = find(s, id);
+    uint32_t at = w != NULL ? position_of(s, (uint32_t)slot_of(s, w)) : 0u;
+    if (w == NULL || at == 0u || at >= s->windows) {
+        return; /* not there, or at the bottom already */
+    }
+    memmove(&s->order[1], &s->order[0], at * sizeof s->order[0]);
+    s->order[0] = (uint32_t)slot_of(s, w);
+    w->glass_stale = true; /* less is below it now */
+    scene_damage_from(s, footprint(w), -1);
+}
+
+struct canvas_rect scene_zoom_area(const struct scene *s) {
+    return (struct canvas_rect){0, 0, s->back.width, s->back.height};
+}
+
 void scene_set_panel_under(struct scene *s, bool under) {
     s->panel_under = under;
     scene_damage(s, s->panel_at);

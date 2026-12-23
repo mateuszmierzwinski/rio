@@ -337,8 +337,9 @@ static void test_the_zoom_box(void) {
     CHECK(wls_zoom_pressed(&server, id, at.x + zx, at.y + zy));
     serve_a_while();
     scene_place(&scene, id, &zoomed);
-    CHECK(last_maximized && last_w == W - 16 - 140 && last_h == H - 32 - CHROME_TITLE_HEIGHT);
-    CHECK(zoomed.x == 140 && zoomed.y == 16);
+    CHECK(last_maximized && last_w == W && last_h == H - CHROME_TITLE_HEIGHT); /* the whole screen */
+    CHECK(zoomed.x == 0 && zoomed.y == 0);
+    CHECK(wls_zoomed(&server, id) && wls_zoom(&server, id, true) && !wls_zoom(&server, 9999, true));
     CHECK(wls_zoom_pressed(&server, id, zoomed.x + zx, zoomed.y + zy));
     serve_a_while();
     scene_place(&scene, id, &zoomed);

@@ -132,6 +132,20 @@ void wls_pointer(struct wls *w, uint32_t under, int32_t x, int32_t y, uint32_t b
     w->buttons = s != NULL ? buttons : 0u;
 }
 
+bool wls_zoom(struct wls *w, uint32_t id, bool zoom) {
+    struct wls_surface *s = wls_surface_of_window(w, id);
+    if (s == NULL || s->toplevel == NULL) {
+        return false;
+    }
+    wls_shell_zoom(s, zoom);
+    return true;
+}
+
+bool wls_zoomed(struct wls *w, uint32_t id) {
+    const struct wls_surface *s = wls_surface_of_window(w, id);
+    return s != NULL && s->zoomed;
+}
+
 bool wls_ask_close(struct wls *w, uint32_t id) {
     struct wls_surface *s = wls_surface_of_window(w, id);
     if (s == NULL) {

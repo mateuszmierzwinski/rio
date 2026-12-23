@@ -178,6 +178,34 @@ static void test_claiming_and_leaving(void) {
     CHECK(atomic_load(&control->slot[0].state) == SLOT_FREE && control->slot[0].pid == 0 && s.windows == 0);
 }
 
+/* Zooming: only a window its program resizes; it is moved at once and its
+ * program asked for the size; put back, it returns to where and as large as
+ * it was. The zoom box is on such a window's tab alone. */
+static void test_a_resizable_window_is_zoomed_and_put_back(void) {
+    struct canvas_rect area = {0, 0, W, H}, at, before;
+    struct window_event ev;
+    uint32_t id;
+    fresh();
+    request(create_of(1, 100, 80, 0, 100));
+    clients_poll(&c);
+    id = s.window[s.order[0]].id;
+    scene_place(&s, id, &before);
+    CHECK(!clients_zoom(&c, id, true, area) && !clients_zoomed(&c, id)); /* its program never said it resizes */
+    CHECK(!clients_on_zoom(&c, id, before.x + s.window[s.order[0]].tab.width - 10, before.y + 12));
+    request((struct window_request){.kind = REQ_RESIZABLE, .handle = 1});
+    clients_poll(&c);
+    CHECK(clients_zoom(&c, id, true, area) && clients_zoomed(&c, id));
+    ev = last_event();
+    scene_place(&s, id, &at);
+    CHECK(ev.kind == EV_CONFIGURE && ev.handle == 1 && ev.x == W && ev.y == H && at.x == 0 && at.y == 0);
+    CHECK(clients_zoom(&c, id, true, area)); /* again: nothing more, still true */
+    CHECK(clients_zoom(&c, id, false, area) && !clients_zoomed(&c, id));
+    ev = last_event();
+    scene_place(&s, id, &at);
+    CHECK(ev.kind == EV_CONFIGURE && ev.x == before.w && ev.y == before.h && at.x == before.x && at.y == before.y);
+    CHECK(!clients_zoom(&c, 9999, true, area) && !clients_zoomed(&c, 9999) && !clients_on_zoom(&c, 9999, 5, 5));
+}
+
 int main(void) {
     control = calloc(1, sizeof *control);
     surface0 = calloc(1, WINDOW_SURFACE_BYTES);
@@ -189,6 +217,7 @@ int main(void) {
     RUN(test_input_reaches_the_window);
     RUN(test_a_window_is_resized);
     RUN(test_claiming_and_leaving);
+    RUN(test_a_resizable_window_is_zoomed_and_put_back);
     free(control), free(surface0);
     scene_close_all(&s);
     return check_failures != 0;

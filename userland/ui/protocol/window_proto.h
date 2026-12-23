@@ -45,6 +45,7 @@ enum window_request_kind {
     REQ_TITLE = 3,   /* handle, title */
     REQ_CLOSE = 4,   /* handle */
     REQ_RESIZE = 5,  /* handle, w, h, offset, stride: the window's new size and pixels */
+    REQ_RESIZABLE = 6, /* handle: the program answers EV_CONFIGURE for it (a zoom box, maximizing) */
 };
 
 enum window_event_kind {
@@ -53,6 +54,7 @@ enum window_event_kind {
     EV_CLOSE = 3,    /* handle: its close button was pressed */
     EV_CREATED = 4,  /* handle, ok: what became of a create */
     EV_RESIZED = 5,  /* handle, ok: what became of a resize */
+    EV_CONFIGURE = 6, /* handle, x, y: the desktop asks for a window x wide and y high (the program resizes, if it will) */
 };
 
 struct window_request { /* 96 bytes */

@@ -57,6 +57,12 @@ struct vt {
 /* A blank screen of cols x rows (clamped to 2..the maxima), the cursor home. */
 void vt_init(struct vt *v, int32_t cols, int32_t rows);
 
+/* The screen made cols x rows (clamped as vt_init's), what is on it kept:
+ * when rows are lost, those above the cursor go first, so the line being
+ * typed stays; new rows and columns are blank. The scroll region becomes the
+ * whole screen. */
+void vt_resize(struct vt *v, int32_t cols, int32_t rows);
+
 /* What the program wrote. */
 void vt_feed(struct vt *v, const uint8_t *bytes, uint32_t n);
 

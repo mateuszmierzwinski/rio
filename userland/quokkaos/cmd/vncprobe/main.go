@@ -26,7 +26,7 @@ var (
 	double   = flag.Bool("double", false, "make -click a double click")
 	wheel    = flag.String("wheel", "", "x,y,n: n notches of the wheel there, down when positive, after -click")
 	typed    = flag.String("type", "", "text to type (ASCII), after -click and -drag")
-	key      = flag.String("key", "", "a key to press last: Escape, Return, BackSpace, Tab, F4, Super, Control+<a-z> or Alt+<name>")
+	key      = flag.String("key", "", "a key to press last: Escape, Return, BackSpace, Tab, F4, Super, Up, Down, Page_Up, Page_Down, Control+<a-z>, Alt+<name> or Super+<name>")
 )
 
 func init() {

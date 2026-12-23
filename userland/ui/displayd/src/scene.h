@@ -141,6 +141,14 @@ void scene_damage(struct scene *s, struct canvas_rect r);
  * count or more: above every window, as the panel is). */
 void scene_damage_from(struct scene *s, struct canvas_rect r, int32_t origin);
 
+/* The window put under every other (a minimized one: hidden, and out of the
+ * way of whoever asks which window is on top). */
+void scene_lower(struct scene *s, uint32_t id);
+
+/* What a maximized window fills: the whole screen (Matt, 2026-12-23: it may
+ * cover the panel, which the Windows key brings back over it). */
+struct canvas_rect scene_zoom_area(const struct scene *s);
+
 /* Where the panel lies: under every window, on the wallpaper (windows may
  * cover it, and their glass frosts it), or above them all. Its place is
  * damaged, so the change shows at the next compose. */

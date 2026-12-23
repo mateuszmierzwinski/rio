@@ -61,8 +61,9 @@ static void copy_title(char *to, const char *from) {
     to[WINDOW_TITLE_MAX - 1u] = '\0'; /* a program's string: cut at its room */
 }
 
+/* The tab drawn: with a zoom box when the program resizes the window. */
 static void draw_frame(struct clients *c, const struct client_window *w) {
-    chrome_refresh(c->scene, w->scene_id, c->font, w->title, false); /* a program's own size: no zoom */
+    chrome_refresh(c->scene, w->scene_id, c->font, w->title, w->resizable);
 }
 
 /* Where the next window goes: cascading down from the top left. */
@@ -136,6 +137,9 @@ static void handle(struct clients *c, uint32_t i, const struct window_request *r
         draw_frame(c, w);
     } else if (w != NULL && r->kind == REQ_CLOSE) {
         close_window(c, w);
+    } else if (w != NULL && r->kind == REQ_RESIZABLE) {
+        w->resizable = true;
+        draw_frame(c, w);
     } else if (r->kind == REQ_RESIZE) {
         bool ok = w != NULL && resize(c, i, w, r);
         send_event(c, i, (struct window_event){.kind = EV_RESIZED, .handle = r->handle, .ok = ok});
@@ -215,6 +219,46 @@ bool clients_on_close(const struct clients *c, uint32_t id, int32_t x, int32_t y
     struct canvas_rect at;
     return clients_owner(c, id, &i, &handle) && scene_place(c->scene, id, &at) == 0 &&
            chrome_on_close(x - at.x, y - at.y);
+}
+
+/* The record of scene window `id`, with its connection in *slot; NULL when
+ * it is no program's. */
+static struct client_window *window_by_id(const struct clients *c, uint32_t id, uint32_t *slot) {
+    uint32_t handle;
+    if (!clients_owner(c, id, slot, &handle)) {
+        return NULL;
+    }
+    return window_of((struct client *)&c->client[*slot], handle);
+}
+
+bool clients_zoom(struct clients *c, uint32_t id, bool zoom, struct canvas_rect area) {
+    uint32_t i = 0;
+    struct client_window *w = window_by_id(c, id, &i);
+    struct canvas_rect to = area;
+    if (w == NULL || !w->resizable || w->zoomed == zoom || (zoom && scene_place(c->scene, id, &w->before) != 0)) {
+        return w != NULL && w->resizable;
+    }
+    to = zoom ? area : w->before;
+    w->zoomed = zoom;
+    scene_move(c->scene, id, to.x, to.y);
+    send_event(c, i, (struct window_event){.kind = EV_CONFIGURE, .handle = w->handle, .x = to.w, .y = to.h});
+    return true;
+}
+
+bool clients_zoomed(const struct clients *c, uint32_t id) {
+    uint32_t i = 0;
+    const struct client_window *w = window_by_id(c, id, &i);
+    return w != NULL && w->zoomed;
+}
+
+bool clients_on_zoom(const struct clients *c, uint32_t id, int32_t x, int32_t y) {
+    uint32_t i = 0;
+    const struct client_window *w = window_by_id(c, id, &i);
+    const struct window *win = NULL;
+    for (uint32_t k = 0; w != NULL && w->resizable && k < SCENE_WINDOWS_MAX && win == NULL; k++) {
+        win = c->scene->window[k].id == id ? &c->scene->window[k] : NULL;
+    }
+    return win != NULL && chrome_on_zoom(&win->tab, x - win->at.x, y - win->at.y);
 }
 
 bool clients_ask_close(struct clients *c, uint32_t id) {

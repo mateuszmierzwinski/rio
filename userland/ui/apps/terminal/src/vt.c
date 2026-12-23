@@ -465,6 +465,23 @@ void vt_init(struct vt *v, int32_t cols, int32_t rows) {
     v->dirty = ALL_ROWS(v);
 }
 
+void vt_resize(struct vt *v, int32_t cols, int32_t rows) {
+    int32_t old_cols = v->cols, old_rows = v->rows, drop;
+    cols = clamp(cols, 2, VT_COLS_MAX), rows = clamp(rows, 2, VT_ROWS_MAX);
+    drop = v->y >= rows ? v->y - rows + 1 : 0; /* rows off the top, so the cursor's stays */
+    if (drop > 0) {
+        memmove(&v->cell[0], &v->cell[drop], (size_t)(old_rows - drop) * sizeof v->cell[0]);
+    }
+    v->cols = cols, v->rows = rows;
+    for (int32_t y = 0; y < rows; y++) {
+        erase(v, y, y < old_rows - drop ? old_cols : 0, cols); /* what was not on the screen before */
+    }
+    v->y -= drop, v->x = clamp(v->x, 0, cols - 1);
+    v->top = 0, v->bottom = rows - 1;
+    v->wrap_next = false;
+    v->dirty = ALL_ROWS(v);
+}
+
 void vt_feed(struct vt *v, const uint8_t *bytes, uint32_t n) {
     for (uint32_t i = 0; i < n; i++) {
         one(v, bytes[i]);

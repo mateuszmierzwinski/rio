@@ -21,6 +21,9 @@ struct client_window {
     uint32_t handle;   /* the program's name for it; 0: unused */
     uint32_t scene_id;
     char title[WINDOW_TITLE_MAX];
+    bool resizable;           /* its program answers EV_CONFIGURE (REQ_RESIZABLE) */
+    bool zoomed;              /* asked to fill the screen */
+    struct canvas_rect before; /* its place and size before that */
 };
 
 struct client {
@@ -63,6 +66,17 @@ bool clients_owner(const struct clients *c, uint32_t id, uint32_t *slot, uint32_
  * the program's content gets an EV_POINTER (in its window's coordinates), a
  * press on the close button an EV_CLOSE. Nothing for a window not a program's. */
 void clients_pointer(struct clients *c, uint32_t id, int32_t x, int32_t y, uint32_t buttons);
+
+/* Program window `id` zoomed to `area` or put back where and as large as it
+ * was: moved at once and its program asked for the size (EV_CONFIGURE), which
+ * it takes with a resize of its own. False when the window is no program's,
+ * or its program does not resize it. And whether it is zoomed now. */
+bool clients_zoom(struct clients *c, uint32_t id, bool zoom, struct canvas_rect area);
+bool clients_zoomed(const struct clients *c, uint32_t id);
+
+/* Whether screen (x, y) is on the zoom box of program window `id` (one its
+ * program resizes; others have none). */
+bool clients_on_zoom(const struct clients *c, uint32_t id, int32_t x, int32_t y);
 
 /* Program window `id` asked to close (an EV_CLOSE: the program decides), as
  * by its close button. False when the window is no program's. */

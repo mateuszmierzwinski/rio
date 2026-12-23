@@ -273,7 +273,24 @@ static void test_the_panel_under_or_over_the_windows(void) {
     s.panel = NULL;
 }
 
+/* A window lowered goes under every other; the bottom one and an unknown
+ * one change nothing. */
+static void test_a_window_is_lowered(void) {
+    uint32_t a, b, c3;
+    fresh();
+    a = scene_open(&s, (struct canvas_rect){10, 10, 60, 40});
+    b = scene_open(&s, (struct canvas_rect){20, 20, 60, 40});
+    c3 = scene_open(&s, (struct canvas_rect){30, 30, 60, 40});
+    scene_lower(&s, c3);
+    CHECK(s.window[s.order[0]].id == c3 && s.window[s.order[1]].id == a && s.window[s.order[2]].id == b);
+    scene_lower(&s, c3);
+    scene_lower(&s, 9999);
+    CHECK(s.window[s.order[0]].id == c3 && s.window[s.order[2]].id == b && s.windows == 3);
+    CHECK(scene_zoom_area(&s).w == W && scene_zoom_area(&s).h == H && scene_zoom_area(&s).x == 0);
+}
+
 int main(void) {
+    RUN(test_a_window_is_lowered);
     RUN(test_the_panel_under_or_over_the_windows);
     RUN(test_a_programs_surface_is_rounded_at_the_foot);
     RUN(test_the_wallpaper_alone);

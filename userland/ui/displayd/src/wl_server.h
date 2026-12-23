@@ -99,6 +99,11 @@ bool wls_owner(const struct wls *w, uint32_t id);
  * a press, the client is asked to close it. */
 bool wls_close_pressed(struct wls *w, uint32_t id, int32_t x, int32_t y);
 
+/* Window `id` zoomed to the whole screen or put back, when it is a Wayland
+ * toplevel's (false otherwise); and whether it is zoomed now. */
+bool wls_zoom(struct wls *w, uint32_t id, bool zoom);
+bool wls_zoomed(struct wls *w, uint32_t id);
+
 /* Window `id`'s client asked to close it (xdg_toplevel.close), whatever
  * draws its title bar. False when the window is no Wayland client's. */
 bool wls_ask_close(struct wls *w, uint32_t id);

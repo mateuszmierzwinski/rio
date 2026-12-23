@@ -22,7 +22,7 @@
 #include "ui.h"
 #include "vt.h"
 
-#define COLS 80
+#define COLS 80 /* a new window's size, in characters */
 #define ROWS 24
 #define FONT_PX 15.0f
 #define PAD 12 /* clear of the frame and its rounded corners */
@@ -47,6 +47,7 @@ static struct {
     uint8_t *font_bytes;
     uint8_t *glyph; /* GLYPHS masks of cw x ch alpha */
     int32_t cw, ch, base;
+    int32_t cols, rows; /* the screen now: the window's size in characters */
     int master;
     pid_t child;
     bool control; /* a Control key is held */
@@ -140,12 +141,12 @@ static void draw_cell(int32_t x, int32_t y) {
 /* The rows the screen says changed, painted and told to the server. */
 static void repaint(void) {
     uint64_t dirty = vt_take_dirty(&t.vt);
-    for (int32_t y = 0; y < ROWS; y++) {
+    for (int32_t y = 0; y < t.rows; y++) {
         if ((dirty >> y) & 1u) {
-            for (int32_t x = 0; x < COLS; x++) {
+            for (int32_t x = 0; x < t.cols; x++) {
                 draw_cell(x, y);
             }
-            ui_damage(&t.ui, &t.win, (struct canvas_rect){PAD, UI_CONTENT_TOP + PAD + y * t.ch, COLS * t.cw, t.ch});
+            ui_damage(&t.ui, &t.win, (struct canvas_rect){PAD, UI_CONTENT_TOP + PAD + y * t.ch, t.cols * t.cw, t.ch});
         }
     }
 }
@@ -224,6 +225,31 @@ static void on_key(const struct window_event *ev) {
 }
 
 /* Until the window is closed, the server goes or the shell ends. */
+/* The window's paper, all of it, and that told to the desktop. */
+static void clear_window(void) {
+    struct canvas_rect body = {0, UI_CONTENT_TOP, t.win.canvas.width, t.win.canvas.height - UI_CONTENT_TOP};
+    canvas_fill(&t.win.canvas, body, PAPER);
+    ui_damage(&t.ui, &t.win, body);
+}
+
+/* The desktop asks for a window of that size (maximized, or put back): the
+ * window takes it, the screen becomes as many characters as fit in it, and
+ * the program on the pty is told (it gets SIGWINCH). Refused sizes change
+ * nothing. */
+static void take_size(int32_t width, int32_t height) {
+    int32_t cols = (width - 2 * PAD) / t.cw, rows = (height - UI_CONTENT_TOP - 2 * PAD) / t.ch;
+    struct winsize size;
+    if (cols < 20 || rows < 4 || ui_window_resize(&t.ui, &t.win, width, height) != 0) {
+        return;
+    }
+    vt_resize(&t.vt, cols, rows);
+    t.cols = t.vt.cols, t.rows = t.vt.rows;
+    size = (struct winsize){(unsigned short)t.rows, (unsigned short)t.cols, 0, 0};
+    (void)ioctl(t.master, TIOCSWINSZ, &size);
+    clear_window();
+    repaint();
+}
+
 static void run(void) {
     struct window_event ev;
     uint32_t quiet = 0;
@@ -235,6 +261,8 @@ static void run(void) {
         if (got == 1 && ev.kind == EV_KEY) {
             on_key(&ev);
             quiet = 0;
+        } else if (got == 1 && ev.kind == EV_CONFIGURE) {
+            take_size(ev.x, ev.y);
         }
         came = pump();
         if (came < 0 || waitpid(t.child, NULL, WNOHANG) == t.child) {
@@ -251,8 +279,9 @@ static bool open_window(void) {
     if (ui_connect(&t.ui) != 0 || ui_window_open(&t.ui, &t.win, w, h, "Terminal") != 0) {
         return false;
     }
-    canvas_fill(&t.win.canvas, (struct canvas_rect){0, UI_CONTENT_TOP, w, h - UI_CONTENT_TOP}, PAPER);
-    ui_damage(&t.ui, &t.win, (struct canvas_rect){0, UI_CONTENT_TOP, w, h - UI_CONTENT_TOP});
+    ui_window_resizable(&t.ui, &t.win);
+    t.cols = COLS, t.rows = ROWS;
+    clear_window();
     return true;
 }
 

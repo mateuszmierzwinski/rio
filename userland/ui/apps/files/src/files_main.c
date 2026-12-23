@@ -22,8 +22,10 @@
 #include "text.h"
 #include "ui.h"
 
-#define WIDTH 680
-#define HEIGHT 450
+#define START_WIDTH 680 /* a new window's size */
+#define START_HEIGHT 450
+#define WIDTH (f.win.canvas.width) /* the window as it is now: the desktop may resize it */
+#define HEIGHT (f.win.canvas.height)
 #define BAR_H 40
 #define ARROWS_X 10 /* the bar's back, forward and up buttons start here */
 #define ARROW_W 30  /* each one's width */
@@ -322,6 +324,24 @@ static void on_key(uint32_t keysym) {
     draw();
 }
 
+/* The icon grid's place for the window as it is now, scrolled to its top. */
+static void lay_out(void) {
+    f.grid = (struct files_grid){SIDE_W + 8, UI_CONTENT_TOP + BAR_H + 6, WIDTH - SIDE_W - 16,
+                                 HEIGHT - UI_CONTENT_TOP - BAR_H - FOOT_H - 8, 100, 92, 0};
+}
+
+/* The desktop asks for a window of that size (maximized, or put back): the
+ * window takes it and everything is laid out and drawn again. Sizes too
+ * small to hold the bar and the side, and refused ones, change nothing. */
+static void take_size(int32_t width, int32_t height) {
+    if (width < SIDE_W + 220 || height < UI_CONTENT_TOP + BAR_H + FOOT_H + 120 ||
+        ui_window_resize(&f.ui, &f.win, width, height) != 0) {
+        return;
+    }
+    lay_out();
+    draw();
+}
+
 static void run(void) {
     struct window_event ev;
     for (;;) {
@@ -333,6 +353,8 @@ static void run(void) {
             on_pointer(&ev);
         } else if (got == 1 && ev.kind == EV_KEY && ev.down != 0) {
             on_key(ev.keysym);
+        } else if (got == 1 && ev.kind == EV_CONFIGURE) {
+            take_size(ev.x, ev.y);
         }
     }
 }
@@ -344,12 +366,12 @@ int main(int argc, char **argv) {
         fprintf(stderr, "rio-files: no font\n");
         return 1;
     }
-    if (ui_connect(&f.ui) != 0 || ui_window_open(&f.ui, &f.win, WIDTH, HEIGHT, "Files") != 0) {
+    if (ui_connect(&f.ui) != 0 || ui_window_open(&f.ui, &f.win, START_WIDTH, START_HEIGHT, "Files") != 0) {
         fprintf(stderr, "rio-files: %s\n", strerror(errno));
         return 1;
     }
-    f.grid = (struct files_grid){SIDE_W + 8, UI_CONTENT_TOP + BAR_H + 6, WIDTH - SIDE_W - 16,
-                                 HEIGHT - UI_CONTENT_TOP - BAR_H - FOOT_H - 8, 100, 92, 0};
+    ui_window_resizable(&f.ui, &f.win);
+    lay_out();
     show(start, true);
     if (f.history.n == 0) {
         show("/", true); /* the folder asked for could not be read */

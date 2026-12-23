@@ -28,6 +28,7 @@ struct ui {
     uint32_t index;        /* which connection */
     uint32_t next_offset;  /* where the next window's pixels go in the surface area */
     uint32_t next_handle;
+    uint32_t windows;      /* how many this program opened: one may be resized over and over (ui_window_resize) */
     uint32_t server;       /* the server's pid when this connected: another one is not ours */
 };
 
@@ -45,10 +46,17 @@ int ui_connect(struct ui *u);
  * EINVAL refused by the server, ETIMEDOUT no answer. */
 int ui_window_open(struct ui *u, struct ui_window *w, int32_t width, int32_t height, const char *title);
 
-/* The window made width x height, its pixels moved to fresh room in the
+/* The window made width x height, its pixels moved to other room in the
  * surface area (the program draws it again after). 0, or -1 with errno as
- * ui_window_open. */
+ * ui_window_open. A program's only window may be resized without end, each
+ * time into the area's other half, while it fits in a half (ENOSPC past
+ * that); with more windows each resize takes fresh room, until none is left. */
 int ui_window_resize(struct ui *u, struct ui_window *w, int32_t width, int32_t height);
+
+/* Says the program resizes this window when asked (an EV_CONFIGURE event,
+ * its x and y the width and height wanted): the desktop then gives it a zoom
+ * box and maximizes it. */
+void ui_window_resizable(struct ui *u, const struct ui_window *w);
 
 /* These pixels of the window changed. */
 void ui_damage(struct ui *u, const struct ui_window *w, struct canvas_rect r);

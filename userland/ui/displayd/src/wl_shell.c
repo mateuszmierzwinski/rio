@@ -255,13 +255,9 @@ void wls_shell_first_commit(struct wls_surface *s) {
 }
 
 #define ZOOM_MARGIN 16
-#define ZOOM_LEFT 140 /* right of the desktop's icons */
-
-/* The free part of the screen a zoomed window fills: right of the desktop's
- * icons, left of the panel, inside a margin. */
+/* The part of the screen a zoomed window fills: the scene's word. */
 static struct canvas_rect zoom_area(const struct scene *sc) {
-    int32_t right = sc->panel != NULL ? sc->panel_at.x - ZOOM_MARGIN : sc->back.width - ZOOM_MARGIN;
-    return (struct canvas_rect){ZOOM_LEFT, ZOOM_MARGIN, right - ZOOM_LEFT, sc->back.height - 2 * ZOOM_MARGIN};
+    return scene_zoom_area(sc);
 }
 
 /* The toplevel told its size (below the tab) and whether it is maximized,

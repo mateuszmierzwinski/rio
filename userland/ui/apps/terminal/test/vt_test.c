@@ -125,7 +125,29 @@ static void test_keys(void) {
     CHECK(keys_bytes(KEYSYM_CONTROL_L, false, out) == 0 && keys_bytes(0xffe1, false, out) == 0 && keys_bytes(0x12345, true, out) == 0);
 }
 
+/* Resizing keeps what is on the screen: growing adds blank room; shrinking
+ * drops rows from the top so the cursor's line stays; hostile sizes clamp. */
+static void test_the_screen_is_resized(void) {
+    vt_init(&v, 10, 4);
+    feed("one\r\ntwo\r\nthree\r\nfour");
+    vt_resize(&v, 20, 6);
+    CHECK(v.cols == 20 && v.rows == 6 && v.cell[0][0].ch == 'o' && v.cell[3][0].ch == 'f' && v.y == 3 && v.x == 4);
+    CHECK((v.cell[0][15].ch == 0 || v.cell[0][15].ch == ' ') && (v.cell[5][0].ch == 0 || v.cell[5][0].ch == ' '));
+    feed("\r\nfive");
+    CHECK(v.cell[4][0].ch == 'f' && v.cell[4][1].ch == 'i');
+    vt_resize(&v, 20, 2); /* the cursor is on row 4: rows 0..2 go */
+    CHECK(v.rows == 2 && v.y == 1 && v.cell[1][0].ch == 'f' && v.cell[1][1].ch == 'i' && v.cell[0][1].ch == 'o');
+    CHECK(v.top == 0 && v.bottom == 1);
+    vt_resize(&v, 100000, -5);
+    CHECK(v.cols == VT_COLS_MAX && v.rows == 2 && v.x <= v.cols - 1);
+    vt_resize(&v, 1, 100000);
+    CHECK(v.cols == 2 && v.rows == VT_ROWS_MAX && v.x <= 1 && v.bottom == VT_ROWS_MAX - 1);
+    feed("\x1b[60;1Hend\r\n\r\n"); /* writes and scrolls at the new bottom */
+    CHECK(v.y == VT_ROWS_MAX - 1);
+}
+
 int main(void) {
+    test_the_screen_is_resized();
     test_text_wraps_and_scrolls();
     test_cursor_and_erasing();
     test_colours_and_attributes();
