@@ -138,9 +138,12 @@ static void test_tab_shape(void) {
     struct canvas sub = {pixels, 60, 40, W};
     clear(0xffffffffu);
     canvas_tab_shape(&sub, &t, 4);
-    CHECK(canvas_tab_edge(&t, 0.0f) == 20.0f && canvas_tab_edge(&t, 4.0f) == 24.0f); /* the corner's arc */
-    CHECK(canvas_tab_edge(&t, 12.0f) == 32.0f);
-    CHECK(canvas_tab_edge(&t, 8.0f) > 27.0f && canvas_tab_edge(&t, 8.0f) < 29.0f); /* halfway down the S, half out */
+    CHECK(canvas_tab_edge(&t, 0.0f) > 19.99f && canvas_tab_edge(&t, 0.0f) < 20.01f);   /* from width - corner */
+    CHECK(canvas_tab_edge(&t, 12.0f) > 31.99f && canvas_tab_edge(&t, 12.0f) < 32.01f); /* to width + flare */
+    CHECK(canvas_tab_edge(&t, 6.0f) > 25.9f && canvas_tab_edge(&t, 6.0f) < 26.1f);     /* halfway down, half out */
+    /* one S, level at both ends: it runs furthest sideways at the top and the foot, least in the middle */
+    CHECK(canvas_tab_edge(&t, 1.0f) - canvas_tab_edge(&t, 0.0f) > 2.0f * (canvas_tab_edge(&t, 6.5f) - canvas_tab_edge(&t, 5.5f)));
+    CHECK(canvas_tab_edge(&t, 12.0f) - canvas_tab_edge(&t, 11.0f) > 2.0f * (canvas_tab_edge(&t, 6.5f) - canvas_tab_edge(&t, 5.5f)));
     CHECK(canvas_get(&c, 10, 6) == 0xffffffffu);                    /* inside the tab */
     CHECK(canvas_get(&c, 23, 0) == 0);                              /* past its rounded top right */
     CHECK(canvas_get(&c, 45, 6) == 0 && canvas_get(&c, 59, 0) == 0); /* right of it: not the window */
@@ -149,7 +152,7 @@ static void test_tab_shape(void) {
     CHECK(canvas_get(&c, 59, 12) == 0);            /* the body's top right is rounded */
     CHECK(canvas_get(&c, 0, 12) == 0xffffffffu);   /* its top left meets the tab: square */
     CHECK(canvas_get(&c, 60, 20) == 0xffffffffu);  /* outside the canvas it was given */
-    uint32_t a = canvas_get(&c, 28, 8) >> 24;      /* on the edge: in part */
+    uint32_t a = canvas_get(&c, 27, 8) >> 24;      /* on the edge: in part */
     CHECK(a > 0 && a < 255);
 }
 

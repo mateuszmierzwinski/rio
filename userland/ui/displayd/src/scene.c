@@ -224,6 +224,18 @@ void scene_set_bare(struct scene *s, uint32_t id) {
     w->glass_stale = false, w->glass_opaque = false, w->bare = true;
 }
 
+void scene_set_veil(struct scene *s, canvas_color veil) {
+    if (s->veil == veil) {
+        return;
+    }
+    s->veil = veil;
+    for (uint32_t k = 0; k < s->windows; k++) {
+        struct window *w = &s->window[s->order[k]];
+        w->glass_stale = !w->bare;
+        scene_damage_from(s, footprint(w), (int32_t)k - 1);
+    }
+}
+
 void scene_set_inner(struct scene *s, uint32_t id, struct canvas_rect inner) {
     struct window *w = find(s, id);
     if (w != NULL && w->bare) {

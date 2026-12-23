@@ -1,5 +1,6 @@
 /* The desktop (desktop.h, icons.h): the panel's place and rows, the icons. */
 #include "desktop.h"
+#include "launch.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -86,7 +87,15 @@ static void test_tasks_are_added_and_the_top_one_lit(void) {
     CHECK(st.tasks == PANEL_TASKS_MAX);
 }
 
+static void test_a_windows_icon_comes_from_its_title(void) {
+    CHECK(launch_icon_for("Terminal") == ICON_TERMINAL && launch_icon_for("Files: /etc") == ICON_TRACKER);
+    CHECK(launch_icon_for("Preferences") == ICON_PREFERENCES);
+    CHECK(launch_icon_for("GTK Demo") == ICON_APP && launch_icon_for("") == ICON_APP && launch_icon_for(NULL) == ICON_APP);
+    CHECK(launch_icon_for("terminal") == ICON_APP); /* the name as the Menu writes it */
+}
+
 int main(void) {
+    RUN(test_a_windows_icon_comes_from_its_title);
     RUN(test_the_panel_stands_on_the_right);
     RUN(test_a_row_names_its_window);
     RUN(test_icons_stay_in_their_square);

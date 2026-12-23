@@ -6,6 +6,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include "cursor.h"
 #include "screen.h"
 
 /* minikern's own requests and shapes (kernel/src/core/fbinfo.h). */
@@ -122,6 +123,7 @@ static void cursor_plane_at(struct screen *s, int32_t x, int32_t y) {
 void screen_cursor_at(struct screen *s, int32_t x, int32_t y) {
     struct fb_overlay o = {0, SCREEN_CURSOR_SIDE * 4u, SCREEN_CURSOR_SIDE, SCREEN_CURSOR_SIDE, 0, 0,
                            SCREEN_CURSOR_SIDE, SCREEN_CURSOR_SIDE};
+    x = x > CURSOR_TIP ? x - CURSOR_TIP : 0, y = y > CURSOR_TIP ? y - CURSOR_TIP : 0; /* the tip on the pointer */
     if (s->cursor_plane) {
         cursor_plane_at(s, x, y);
         return;

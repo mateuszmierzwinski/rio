@@ -4,7 +4,7 @@
  * areas' policy entries (plan X1.4).
  *
  * A window's canvas is the whole window; the server draws the title bar and
- * the frame over its top CHROME_TITLE (36) rows, so a program draws its
+ * the frame over its top CHROME_TITLE (24) rows, so a program draws its
  * content from `content_top` down. */
 #ifndef RIO_UI_H
 #define RIO_UI_H
@@ -14,7 +14,7 @@
 #include "canvas.h"
 #include "window_proto.h"
 
-#define UI_CONTENT_TOP 36
+#define UI_CONTENT_TOP 24
 
 struct ui {
     struct window_control *control;
@@ -23,6 +23,7 @@ struct ui {
     uint32_t index;        /* which connection */
     uint32_t next_offset;  /* where the next window's pixels go in the surface area */
     uint32_t next_handle;
+    uint32_t server;       /* the server's pid when this connected: another one is not ours */
 };
 
 struct ui_window {
@@ -48,7 +49,9 @@ int ui_window_resize(struct ui *u, struct ui_window *w, int32_t width, int32_t h
 void ui_damage(struct ui *u, const struct ui_window *w, struct canvas_rect r);
 
 /* The next event, waiting up to timeout_ms: 1 with *ev, 0 none came, -1 the
- * server is gone. */
+ * server is gone, or was replaced by another (which knows nothing of this
+ * program and gives its connection to the next one: a program that stayed
+ * would read that one's events). On -1 the program closes. */
 int ui_next_event(struct ui *u, struct window_event *ev, int timeout_ms);
 
 void ui_window_close(struct ui *u, struct ui_window *w);

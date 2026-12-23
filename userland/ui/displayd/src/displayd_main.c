@@ -1,8 +1,9 @@
-/* displayd — RIO's display server (plan E4.3). For now: the desktop on
- * /dev/fb0 with its own demo windows, the cursor on the overlay plane moved
- * by a script, and frame times measured.
+/* displayd — RIO's display server (plan E4.3): the desktop on /dev/fb0, its
+ * icons and Menu starting programs, programs' and Wayland clients' windows,
+ * the pointer and keys from the input ring and /dev/hid. With -d also the
+ * four painted demo windows the desktop was first measured with.
  *
- *   displayd [-f /dev/fb0] [-s seconds] [-r rate] */
+ *   displayd [-f /dev/fb0] [-s seconds] [-r rate] [-d] */
 #include <errno.h>
 #include <sys/syscall.h>
 #include <linux/futex.h>
@@ -12,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -22,8 +24,10 @@
 #include "sysmeter.h"
 #include "hid.h"
 #include "input.h"
+#include "launch.h"
 #include "wm.h"
 #include "desktop.h"
+#include "desktop_settings.h"
 #include "scene.h"
 #include "screen.h"
 #include "rio-transport.h"
@@ -34,6 +38,13 @@ struct options {
     double seconds;
     int rate;
     bool no_planes; /* -P: the cursor on the overlay, nothing lifted: to compare against */
+    /* -L: a dragged window rides the overlay plane (E4.7). Off by default: the
+     * plane is opaque, so it carried the window's whole rectangle along, the
+     * wallpaper beside its tab and whatever overlapped it included (Matt,
+     * 2026-12-23). A dragged window is composed like any other until the
+     * plane blends by its pixels' alpha. */
+    bool lift;
+    bool demo; /* -d: the four painted demo windows */
 };
 
 struct stats {
@@ -61,6 +72,13 @@ static struct {
     struct client_areas areas;
     struct clients clients; /* programs' windows; control NULL: none */
     uint32_t lifted;        /* the window on the overlay plane while dragged; 0: none */
+    bool lifting;           /* -L: dragged windows are lifted at all */
+    bool has_demo;          /* -d: the painted demo windows are open */
+    uint32_t menu;          /* the open Menu's window; 0: closed */
+    int32_t icon;           /* the desktop icon pressed last; -1: none */
+    double icon_at;         /* when: a second press within DOUBLE_CLICK_S starts it */
+    time_t settings_changed; /* the settings file's time when it was last read */
+    off_t settings_size;
     struct wls wayland;     /* Wayland clients' windows (plan E4.8) */
     bool has_wayland;
 } d;
@@ -117,9 +135,107 @@ static bool close_pressed(uint32_t under, int32_t x, int32_t y, uint32_t buttons
     return fresh && d.has_wayland && (wls_close_pressed(&d.wayland, under, x, y) || wls_zoom_pressed(&d.wayland, under, x, y));
 }
 
+/* ── the launcher: the Menu and the desktop's icons (launch.h) ─────────────── */
+
+#define DOUBLE_CLICK_S 0.5
+#define RUNTIME_DIR "/tmp/xdg" /* XDG_RUNTIME_DIR of what is started: Wayland clients need one */
+
+static double now(void);
+
+/* The program started and forgotten: its own session, displayd's environment
+ * with a runtime directory. SIGCHLD is ignored, so nothing is left to reap. */
+static void start(const struct launch_entry *e) {
+    if (e->argv[0] == NULL) {
+        return;
+    }
+    if (fork() == 0) {
+        (void)setsid();
+        (void)setenv("XDG_RUNTIME_DIR", RUNTIME_DIR, 0);
+        (void)setenv("HOME", "/root", 0);
+        execv(e->argv[0], (char *const *)e->argv);
+        _exit(127);
+    }
+}
+
+static void close_menu(void) {
+    if (d.menu != 0) {
+        scene_close(&d.scene, d.menu);
+        d.menu = 0;
+    }
+}
+
+static void open_menu(void) {
+    uint32_t rows = 0;
+    const struct launch_entry *e = launch_menu(&rows);
+    struct canvas_rect at = launch_menu_place(d.scene.panel_at, d.back.height, rows);
+    d.menu = scene_open(&d.scene, at);
+    if (d.menu != 0) {
+        launch_menu_draw(scene_surface(&d.scene, d.menu), d.panel_state.font, e, rows, -1);
+        scene_window_changed(&d.scene, d.menu, (struct canvas_rect){0, 0, at.w, at.h});
+    }
+}
+
+/* A press with the menu open: on a row, that program is started; anywhere,
+ * the menu closes. True when the press was in the menu (and so is spent). */
+static bool menu_press(int32_t x, int32_t y) {
+    uint32_t rows = 0;
+    const struct launch_entry *e = launch_menu(&rows);
+    struct canvas_rect at;
+    bool inside = wm_window_at(&d.scene, x, y) == d.menu && scene_place(&d.scene, d.menu, &at) == 0;
+    int32_t row = inside ? launch_menu_row_at(rows, x - at.x, y - at.y) : -1;
+    close_menu();
+    if (row >= 0) {
+        start(&e[row]);
+    }
+    return inside;
+}
+
+/* A press on the bare desktop: on an icon twice within DOUBLE_CLICK_S, its
+ * program is started. True when it was on an icon. */
+static bool icon_press(int32_t x, int32_t y) {
+    uint32_t n = 0;
+    const struct launch_entry *e = launch_desktop(&n);
+    int32_t i = wm_window_at(&d.scene, x, y) == 0 ? launch_icon_at(d.back.height, x, y) : -1;
+    if (i < 0) {
+        d.icon = -1;
+        return false;
+    }
+    if (i == d.icon && now() - d.icon_at < DOUBLE_CLICK_S) {
+        start(&e[i]);
+        d.icon = -1;
+    } else {
+        d.icon = i, d.icon_at = now();
+    }
+    return true;
+}
+
+/* A fresh left press that is the launcher's: the Menu button (opens or
+ * closes the menu), the open menu, a desktop icon. */
+static bool launcher_pressed(int32_t x, int32_t y, uint32_t buttons) {
+    if ((buttons & 1u) == 0 || (d.wm.buttons & 1u) != 0) {
+        return false;
+    }
+    if (desktop_on_menu_button(d.scene.panel_at, x, y)) {
+        if (d.menu != 0) {
+            close_menu();
+        } else {
+            open_menu();
+        }
+        return true;
+    }
+    if (d.menu != 0 && menu_press(x, y)) {
+        return true;
+    }
+    return icon_press(x, y);
+}
+
 static void on_pointer(void *ctx, int32_t x, int32_t y, uint32_t buttons) {
     uint32_t under = wm_window_at(&d.scene, x, y);
     (void)ctx;
+    if (launcher_pressed(x, y, buttons)) {
+        d.wm.x = x, d.wm.y = y, d.wm.buttons = buttons; /* held: the release starts nothing */
+        return;
+    }
     if (close_pressed(under, x, y, buttons)) {
         d.wm.buttons = buttons; /* held: the release must not start anything */
         return;
@@ -150,7 +266,7 @@ static void on_key(void *ctx, uint32_t keysym, bool down) {
         clients_key(&d.clients, d.wm.focus, keysym, down);
     } else if (d.has_wayland && wls_owner(&d.wayland, d.wm.focus)) {
         wls_key(&d.wayland, keysym, down);
-    } else if (down) {
+    } else if (down && d.has_demo) {
         demo_key(&d.demo, &d.scene, d.wm.focus, keysym);
     }
 }
@@ -231,7 +347,7 @@ static void follow_the_drag(void) {
 }
 
 static void usage(void) {
-    fprintf(stderr, "usage: displayd [-f framebuffer] [-s seconds] [-r frames a second] [-t font.ttf] [-k keymap.xkb]\n"
+    fprintf(stderr, "usage: displayd [-f framebuffer] [-s seconds] [-r frames a second] [-t font.ttf] [-k keymap.xkb] [-P] [-L] [-d]\n"
                     "  RIO's display server: the desktop, programs' windows and Wayland clients' on the framebuffer.\n"
                     "  defaults: -f /dev/fb0 -s 0 (for ever) -r 60 -t " DEFAULT_FONT " -k " DEFAULT_KEYMAP "\n");
 }
@@ -245,13 +361,15 @@ static double number(const char *text) {
 
 static int parse(int argc, char **argv, struct options *o) {
     int c;
-    *o = (struct options){"/dev/fb0", DEFAULT_FONT, DEFAULT_KEYMAP, 0.0, 60, false};
-    while ((c = getopt(argc, argv, "f:s:r:t:k:Ph")) != -1) {
+    *o = (struct options){"/dev/fb0", DEFAULT_FONT, DEFAULT_KEYMAP, 0.0, 60, false, false, false};
+    while ((c = getopt(argc, argv, "f:s:r:t:k:PLdh")) != -1) {
         switch (c) {
         case 'f': o->fb = optarg; break;
         case 't': o->font = optarg; break;
         case 'k': o->keymap = optarg; break;
         case 'P': o->no_planes = true; break;
+        case 'L': o->lift = true; break;
+        case 'd': o->demo = true; break;
         case 's': o->seconds = number(optarg); break;
         case 'r': o->rate = (int)number(optarg); break;
         default: return -1;
@@ -280,7 +398,9 @@ static bool make_screen_canvas(struct canvas *c, int32_t w, int32_t h) {
 static void tasks_now(void) {
     uint32_t top = d.scene.windows != 0 ? d.scene.window[d.scene.order[d.scene.windows - 1u]].id : 0u;
     d.panel_state.tasks = 0, d.panel_state.active = PANEL_TASKS_MAX;
-    demo_tasks(&d.demo, &d.scene, &d.panel_state);
+    if (d.has_demo) {
+        demo_tasks(&d.demo, &d.scene, &d.panel_state);
+    }
     clients_tasks(&d.clients, &d.panel_state, top);
     if (d.has_wayland) {
         wls_tasks(&d.wayland, &d.panel_state, top);
@@ -329,10 +449,13 @@ static int bring_up_desktop(const struct options *o) {
     } else {
         fprintf(stderr, "displayd: no font at %s: no text\n", o->font);
     }
+    d.has_demo = o->demo, d.icon = -1;
     if (!make_screen_canvas(&d.panel, d.scene.panel_at.w, d.scene.panel_at.h) ||
-        demo_open(&d.demo, &d.scene, d.panel_state.font) != 0) {
+        (d.has_demo && demo_open(&d.demo, &d.scene, d.panel_state.font) != 0)) {
         return -1;
     }
+    (void)signal(SIGCHLD, SIG_IGN); /* started programs are not waited for */
+    (void)mkdir(RUNTIME_DIR, 0700);
     d.scene.panel = &d.panel;
     sysmeter_init(&d.meters, &d.panel_state);
     sysmeter_sample(&d.meters, &d.panel_state, now());
@@ -340,10 +463,35 @@ static int bring_up_desktop(const struct options *o) {
     return 0;
 }
 
+/* The user's settings (desktop_settings.h), read when the file changed (or
+ * went, which is the defaults again): the clock's form and the windows'
+ * frosting. Looked at once a second. */
+static void take_settings(void) {
+    char text[DESKTOP_SETTINGS_BYTES];
+    struct desktop_settings s = desktop_settings_defaults();
+    struct stat st = {0};
+    FILE *f;
+    size_t n = 0;
+    bool there = stat(DESKTOP_SETTINGS_PATH, &st) == 0;
+    if (there && st.st_mtime == d.settings_changed && st.st_size == d.settings_size) {
+        return;
+    }
+    d.settings_changed = there ? st.st_mtime : 0, d.settings_size = there ? st.st_size : 0;
+    f = there ? fopen(DESKTOP_SETTINGS_PATH, "r") : NULL;
+    if (f != NULL) {
+        n = fread(text, 1, sizeof text, f);
+        fclose(f);
+    }
+    s = desktop_settings_parse(text, n);
+    d.panel_state.clock12 = s.clock12;
+    scene_set_veil(&d.scene, canvas_rgba(255, 255, 255, (uint8_t)s.veil));
+}
+
 /* The cursor, the input ring, programs' windows and the Wayland server, each
  * where there is one: none of them is needed for the desktop to come up. */
 static void bring_up_serving(const struct options *o) {
     d.screen.no_cursor_plane = o->no_planes;
+    d.lifting = o->lift && !o->no_planes;
     screen_cursor_picture(&d.screen, cursor_arrow());
     fprintf(stderr, "displayd: the cursor on %s\n", d.screen.cursor_plane ? "the display's cursor plane" : "the overlay plane");
     d.wm = (struct wm){.panel_button_at = panel_button};
@@ -381,8 +529,9 @@ static void take_what_came(double t, int minute) {
     if (d.has_wayland) {
         wls_poll(&d.wayland);
     }
-    bool changed = demo_step(&d.demo, &d.scene, t, !d.has_input) || minute != d.panel_state.minute;
+    bool changed = (d.has_demo && demo_step(&d.demo, &d.scene, t, !d.has_input)) || minute != d.panel_state.minute;
     if (t - d.sampled_at >= 1.0) {
+        take_settings();
         sysmeter_sample(&d.meters, &d.panel_state, t);
         d.sampled_at = t, changed = true; /* the meters moved */
     }
@@ -423,7 +572,7 @@ static void frame(double t, int minute) {
     if (d.lifted == 0) {
         screen_lift_drop(&d.screen); /* a dropped window is composed by now */
     }
-    if (d.has_input) {
+    if (d.has_input && d.lifting) {
         follow_the_drag();
     }
     count_frame(now() - from);

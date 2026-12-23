@@ -1,0 +1,119 @@
+#include "files.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int by_kind_then_name(const void *a, const void *b) {
+    const struct files_entry *x = a, *y = b;
+    if (x->dir != y->dir) {
+        return x->dir ? -1 : 1;
+    }
+    return strcmp(x->name, y->name);
+}
+
+void files_sort(struct files_list *l) {
+    qsort(l->e, l->n < FILES_MAX ? l->n : FILES_MAX, sizeof l->e[0], by_kind_then_name);
+}
+
+bool files_join(const char *dir, const char *name, char *out) {
+    size_t d = strlen(dir), n = strlen(name);
+    bool slash = d > 0 && dir[d - 1] == '/';
+    out[0] = '\0';
+    if (n == 0 || strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || strchr(name, '/') != NULL ||
+        d == 0 || dir[0] != '/' || d + n + 2u > FILES_PATH) {
+        return false;
+    }
+    memcpy(out, dir, d);
+    if (!slash) {
+        out[d++] = '/';
+    }
+    memcpy(out + d, name, n + 1u);
+    return true;
+}
+
+void files_parent(const char *path, char *out) {
+    size_t n = strlen(path);
+    while (n > 1 && path[n - 1] == '/') {
+        n--; /* trailing slashes are not a name */
+    }
+    while (n > 1 && path[n - 1] != '/') {
+        n--;
+    }
+    while (n > 1 && path[n - 1] == '/') {
+        n--;
+    }
+    n = n == 0 || n >= FILES_PATH || path[0] != '/' ? 1 : n;
+    memcpy(out, n == 1 ? "/" : path, n);
+    out[n] = '\0';
+}
+
+int32_t files_columns(const struct files_grid *g) {
+    int32_t c = g->cell_w > 0 ? g->w / g->cell_w : 1;
+    return c < 1 ? 1 : c;
+}
+
+void files_cell(const struct files_grid *g, uint32_t i, int32_t *x, int32_t *y) {
+    int32_t columns = files_columns(g);
+    *x = g->x + (int32_t)(i % (uint32_t)columns) * g->cell_w;
+    *y = g->y + (int32_t)(i / (uint32_t)columns) * g->cell_h - g->scroll;
+}
+
+int32_t files_entry_at(const struct files_grid *g, uint32_t n, int32_t x, int32_t y) {
+    int32_t columns = files_columns(g), column, row;
+    int64_t i;
+    if (x < g->x || y < g->y || x >= g->x + g->w || y >= g->y + g->h || g->cell_w <= 0 || g->cell_h <= 0) {
+        return -1;
+    }
+    column = (x - g->x) / g->cell_w, row = (y - g->y + g->scroll) / g->cell_h;
+    i = (int64_t)row * columns + column;
+    return column < columns && row >= 0 && i < (int64_t)n ? (int32_t)i : -1;
+}
+
+int32_t files_scroll_max(const struct files_grid *g, uint32_t n) {
+    int32_t columns = files_columns(g);
+    int32_t rows = (int32_t)((n + (uint32_t)columns - 1u) / (uint32_t)columns);
+    int32_t over = rows * g->cell_h - g->h;
+    return over > 0 ? over : 0;
+}
+
+int32_t files_scroll_clamp(const struct files_grid *g, uint32_t n, int32_t scroll) {
+    int32_t most = files_scroll_max(g, n);
+    return scroll < 0 ? 0 : (scroll > most ? most : scroll);
+}
+
+void files_visit(struct files_history *h, const char *path) {
+    if (h->n != 0 && strcmp(h->path[h->at], path) == 0) {
+        return; /* here already */
+    }
+    if (h->n != 0 && h->at + 1u == FILES_HISTORY) { /* full: the oldest goes */
+        memmove(h->path[0], h->path[1], sizeof h->path[0] * (FILES_HISTORY - 1u));
+        h->at--;
+    }
+    h->at = h->n == 0 ? 0 : h->at + 1u;
+    snprintf(h->path[h->at], FILES_PATH, "%s", path);
+    h->n = h->at + 1u; /* what was ahead is forgotten */
+}
+
+const char *files_back(struct files_history *h) {
+    return h->n != 0 && h->at > 0 ? h->path[--h->at] : NULL;
+}
+
+const char *files_forward(struct files_history *h) {
+    return h->at + 1u < h->n ? h->path[++h->at] : NULL;
+}
+
+void files_size_text(uint64_t bytes, char *out) {
+    static const char *const unit[] = {"B", "KB", "MB", "GB", "TB"};
+    uint32_t u = 0;
+    uint64_t whole = bytes, tenth = 0;
+    while (whole >= 1024u && u < 4u) {
+        tenth = (whole % 1024u) * 10u / 1024u;
+        whole /= 1024u, u++;
+    }
+    if (u == 0 || whole >= 10u) {
+        snprintf(out, FILES_SIZE_TEXT, "%llu %s", (unsigned long long)whole, unit[u]);
+    } else {
+        snprintf(out, FILES_SIZE_TEXT, "%llu.%llu %s", (unsigned long long)whole, (unsigned long long)tenth, unit[u]);
+    }
+}

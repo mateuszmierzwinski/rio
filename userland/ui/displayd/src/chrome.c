@@ -1,13 +1,16 @@
 #include "chrome.h"
 
+#include "launch.h"
+
 #define MARGIN 10
 #define CLOSE_X 12
-#define CLOSE_SIDE 14
-#define ICON_X 34
+#define CLOSE_SIDE 12
+#define ICON_X 32
 #define ICON_SIDE 18
-#define TITLE_X 60
+#define TITLE_X 58
 #define TITLE_PAD 16
-#define TITLE_PX 16.0f
+#define TITLE_PX 15.0f
+#define TAB_ROWS_FOR_PLACING 28 /* contents sit as in a 28-row tab: the padding taken off is the foot's */
 #define INK 0xff1d2633u
 
 struct canvas_rect chrome_content(const struct canvas *surface) {
@@ -28,18 +31,18 @@ static int32_t zoom_x(const struct canvas_tab *t) {
 }
 
 bool chrome_on_zoom(const struct canvas_tab *t, int32_t x, int32_t y) {
-    int32_t top = (CHROME_TITLE_HEIGHT - CLOSE_SIDE) / 2, left = zoom_x(t);
+    int32_t top = (TAB_ROWS_FOR_PLACING - CLOSE_SIDE) / 2, left = zoom_x(t);
     return x >= left && x < left + CLOSE_SIDE && y >= top && y < top + CLOSE_SIDE;
 }
 
 bool chrome_on_close(int32_t x, int32_t y) {
-    int32_t top = (CHROME_TITLE_HEIGHT - CLOSE_SIDE) / 2;
+    int32_t top = (TAB_ROWS_FOR_PLACING - CLOSE_SIDE) / 2;
     return x >= CLOSE_X && x < CLOSE_X + CLOSE_SIDE && y >= top && y < top + CLOSE_SIDE;
 }
 
 /* BeOS's box: a small square at x, lit from above. */
 static void tab_box(struct canvas *c, int32_t x) {
-    int32_t top = (CHROME_TITLE_HEIGHT - CLOSE_SIDE) / 2;
+    int32_t top = (TAB_ROWS_FOR_PLACING - CLOSE_SIDE) / 2;
     canvas_round_rect(c, (struct canvas_rect){x, top, CLOSE_SIDE, CLOSE_SIDE}, 3, 0xff98a2adu);
     canvas_round_rect(c, (struct canvas_rect){x + 1, top + 1, CLOSE_SIDE - 2, CLOSE_SIDE - 2}, 2, 0xfff4f6f8u);
     canvas_round_rect(c, (struct canvas_rect){x + 1, top + CLOSE_SIDE / 2, CLOSE_SIDE - 2, CLOSE_SIDE / 2 - 1}, 2,
@@ -48,10 +51,10 @@ static void tab_box(struct canvas *c, int32_t x) {
 
 /* BeOS's zoom box: the box with a smaller one inside its top left. */
 static void zoom_box(struct canvas *c, const struct canvas_tab *t) {
-    int32_t x = zoom_x(t), top = (CHROME_TITLE_HEIGHT - CLOSE_SIDE) / 2;
+    int32_t x = zoom_x(t), top = (TAB_ROWS_FOR_PLACING - CLOSE_SIDE) / 2;
     tab_box(c, x);
-    canvas_round_rect(c, (struct canvas_rect){x + 3, top + 3, 6, 6}, 1, 0xff98a2adu);
-    canvas_round_rect(c, (struct canvas_rect){x + 4, top + 4, 4, 4}, 1, 0xfff4f6f8u);
+    canvas_round_rect(c, (struct canvas_rect){x + 3, top + 3, 5, 5}, 1, 0xff98a2adu);
+    canvas_round_rect(c, (struct canvas_rect){x + 4, top + 4, 3, 3}, 1, 0xfff4f6f8u);
 }
 
 /* What the tab holds: the close box, the icon, the title (cut to the tab). */
@@ -59,10 +62,10 @@ static void tab_contents(struct canvas *c, const struct canvas_tab *t, enum icon
                          const struct canvas_font *font, const char *title) {
     struct canvas clipped = *c;
     tab_box(c, CLOSE_X);
-    icon_draw(c, icon, ICON_X, (CHROME_TITLE_HEIGHT - ICON_SIDE) / 2, ICON_SIDE);
+    icon_draw(c, icon, ICON_X, (TAB_ROWS_FOR_PLACING - ICON_SIDE) / 2, ICON_SIDE);
     clipped.width = t->width < c->width ? t->width : c->width; /* a long title stops at the tab's end */
     if (font != NULL && title != NULL) {
-        canvas_text(&clipped, font, TITLE_X, CHROME_TITLE_HEIGHT / 2 + 6, TITLE_PX, title, INK);
+        canvas_text(&clipped, font, TITLE_X, TAB_ROWS_FOR_PLACING / 2 + 5, TITLE_PX, title, INK);
     }
 }
 
@@ -110,7 +113,7 @@ void chrome_refresh(struct scene *s, uint32_t id, const struct canvas_font *font
     }
     t = chrome_tab(font, title, frame->width - (zoomable ? CHROME_ZOOM_ROOM : 0));
     t.width += zoomable ? CHROME_ZOOM_ROOM : 0;
-    draw(frame, &t, s->radius, ICON_APP, font, title);
+    draw(frame, &t, s->radius, launch_icon_for(title), font, title);
     if (zoomable) {
         zoom_box(frame, &t);
     }

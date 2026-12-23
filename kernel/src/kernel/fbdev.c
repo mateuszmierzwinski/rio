@@ -167,6 +167,14 @@ static struct {
     uint32_t first, end;
 } dirty;
 
+/* What makes marked rows reach the display at once (the board's cache
+ * flush); NULL: they wait for the beat's flush. */
+static void (*flush_now)(uint64_t offset, uint64_t bytes);
+
+void fbdev_set_flush_port(void (*flush)(uint64_t offset, uint64_t bytes)) {
+    flush_now = flush;
+}
+
 static int32_t mark_dirty(struct file *f, virt_t arg) {
     struct fb_dirty d;
     uint32_t first, end;
@@ -179,6 +187,14 @@ static int32_t mark_dirty(struct file *f, virt_t arg) {
     }
     if (!fbinfo_dirty_rows(&fb.mode, &d, &first, &end)) {
         return KERR_OK; /* nothing on screen changed */
+    }
+    if (flush_now != NULL) {
+        /* **Now, not at the next beat.** The display reads memory, the
+         * program wrote the cache: until the flush, what shows is whichever
+         * cache lines happened to be evicted — a moving window in 16-pixel
+         * pieces for up to a tenth of a second (Matt, 2026-12-23). */
+        flush_now((uint64_t)first * fb.mode.stride, (uint64_t)(end - first) * fb.mode.stride);
+        return KERR_OK;
     }
     dirty.first = dirty.pending && dirty.first < first ? dirty.first : first;
     dirty.end = dirty.pending && dirty.end > end ? dirty.end : end;

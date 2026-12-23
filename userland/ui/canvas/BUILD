@@ -19,6 +19,7 @@ cc_library(
         "src/blur.c",
         "src/canvas.c",
         "src/glass.c",
+        "src/icons.c",
         "src/scale.c",
         "src/shapes.c",
         "src/text.c",
@@ -26,6 +27,7 @@ cc_library(
     hdrs = [
         "src/canvas.h",
         "src/effects.h",
+        "src/icons.h",
         "src/text.h",
     ],
     copts = _COPTS,

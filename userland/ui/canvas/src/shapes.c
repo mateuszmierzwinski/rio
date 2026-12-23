@@ -127,15 +127,17 @@ static float corner_of_tab(const struct canvas_tab *t) {
     return r > (float)t->height ? (float)t->height : r;
 }
 
+/* One S from the tab's top to the body's: the height falls as a smoothstep
+ * of x over the run from `width - corner` to `width + flare`, so the edge
+ * leaves the tab's top level and lands level on the body (the concept's
+ * curve: no vertical stretch, no inside corner). Here it is solved for x:
+ * the smoothstep's inverse, u = 1/2 - sin(asin(1 - 2s) / 3). */
 float canvas_tab_edge(const struct canvas_tab *t, float y) {
-    float r = corner_of_tab(t), u, dy;
-    if (y < r) { /* the corner's arc, centred at (width - r, r) */
-        dy = r - (y < 0.0f ? 0.0f : y);
-        return (float)t->width - r + sqrtf(fmaxf(r * r - dy * dy, 0.0f));
-    }
-    u = (float)t->height > r ? (y - r) / ((float)t->height - r) : 1.0f;
-    u = u > 1.0f ? 1.0f : u;
-    return (float)t->width + (float)t->flare * u * u * (3.0f - 2.0f * u); /* smoothstep: level at both ends */
+    float r = corner_of_tab(t), run = r + (float)t->flare;
+    float s = t->height > 0 ? y / (float)t->height : 1.0f, u;
+    s = s < 0.0f ? 0.0f : (s > 1.0f ? 1.0f : s);
+    u = 0.5f - sinf(asinf(1.0f - 2.0f * s) / 3.0f);
+    return (float)t->width - r + run * u;
 }
 
 bool canvas_tab_contains(const struct canvas_tab *t, int32_t width, int32_t height, int32_t x, int32_t y) {

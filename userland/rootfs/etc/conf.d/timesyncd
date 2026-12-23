@@ -1,5 +1,3 @@
-# How long the boot waits for the first answer before the default runlevel
-# starts with the clock unset (timesyncd keeps trying either way).
-#TIMESYNCD_BOOT_WAIT=20s
-# How soon to ask again while no server has answered.
+# How soon to ask again while no server has answered. timesyncd runs in the
+# background: the boot never waits for it.
 #TIMESYNCD_RETRY=5s

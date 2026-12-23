@@ -63,6 +63,7 @@
 #define PORTSC_PRESERVE ((1u << 9) | (3u << 14) | (7u << 25))
 
 /* ── runtime registers ─────────────────────────────────────────────────── */
+#define RT_MFINDEX 0x00u /* the microframe index: bits 0-2 the microframe, 3-13 the frame */
 #define RT_IMAN 0x20u /* interrupter 0's management */
 #define RT_IMOD 0x24u
 #define RT_ERSTSZ 0x28u
@@ -98,6 +99,7 @@
 #define TRB_CONFIGURE_ENDPOINT 12u
 #define TRB_EVALUATE_CONTEXT 13u
 #define TRB_RESET_ENDPOINT 14u
+#define TRB_STOP_ENDPOINT 15u
 #define TRB_SET_TR_DEQUEUE 16u
 #define TRB_EVENT_TRANSFER 32u
 #define TRB_EVENT_COMMAND 33u
@@ -109,6 +111,7 @@
 #define TRB_IOC (1u << 5)   /* interrupt on completion: without it, no event */
 #define TRB_IDT (1u << 6)   /* immediate data: the setup bytes are in the TRB */
 #define TRB_SLOT(id) ((uint32_t)(id) << 24)
+#define TRB_BSR (1u << 9) /* Address Device: block SET_ADDRESS, the slot only enabled */
 #define TRB_ENDPOINT(dci) ((uint32_t)(dci) << 16)
 #define COMPLETION_CODE(status) (((status) >> 24) & 0xffu)
 #define COMPLETION_SUCCESS 1u
@@ -133,6 +136,8 @@
  * second once per boot and removes a whole class of "it works on the second
  * try" from the port path. */
 #define PORT_SETTLE_NS 200000000ull
+/* After Address Device, before the first request to the new address. */
+#define ADDRESS_SETTLE_NS 10000000ull
 
 /* Ring sizes, in entries of 16 bytes. One page each, which is the unit this
  * kernel allocates in and far more than the few commands this driver issues. */
@@ -182,6 +187,9 @@ static struct {
      * Protocol capability. 0 means the controller did not say. */
     uint8_t port_major[32];
     bool trace_ports;
+    /* The VL805's own USB 2.0 hub, on firmware before 0x0138c0, times its
+     * translator's frame end wrong (vl805_hub_tt_timing). */
+    bool vl805_tt_timing;
 } xhci;
 
 static uint32_t rd32(volatile uint8_t *at, uint32_t off) {
@@ -380,6 +388,28 @@ static void learn_the_port_versions(void) {
     }
 }
 
+/* VIA's VL805 and the firmware word it keeps at PCI configuration offset
+ * 0x50. Firmware before 0x0138c0 has an internal hub whose translator works
+ * out the time left before the next start of frame wrongly, so a full-speed
+ * transaction it forwards late collides with the start of frame (the
+ * Raspberry Pi kernel's account of it, which our board's 0x00013726 is
+ * older than). */
+#define VL805_VENDOR 0x1106u
+#define VL805_DEVICE 0x3483u
+#define VL805_FW_OFFSET 0x50u
+#define VL805_FW_TT_FIXED 0x0138c0u
+
+static void learn_the_vl805_firmware(void) {
+    uint32_t fw;
+    if (xhci.pci.vendor != VL805_VENDOR || xhci.pci.device != VL805_DEVICE) {
+        return;
+    }
+    fw = pci_config_read32(&xhci.pci, VL805_FW_OFFSET);
+    xhci.vl805_tt_timing = fw < VL805_FW_TT_FIXED;
+    kprintf("xhci: VL805 firmware %08x%s\n", fw,
+            xhci.vl805_tt_timing ? ": its hub's translator needs the frame timing kept" : "");
+}
+
 int xhci_init(void) {
     uint32_t caplength, hcsparams1;
     int rc = pci_find_class(XHCI_PCI_CLASS, XHCI_PCI_CLASS_MASK, &xhci.pci);
@@ -407,6 +437,7 @@ int xhci_init(void) {
     xhci.rt = xhci.cap + (rd32(xhci.cap, CAP_RTSOFF) & ~0x1fu);
     xhci.db = (volatile uint32_t *)(xhci.cap + (rd32(xhci.cap, CAP_DBOFF) & ~0x3u));
     learn_the_port_versions();
+    learn_the_vl805_firmware();
     rc = reset_the_controller();
     if (rc != KERR_OK) {
         kprintf("xhci: the controller would not reset (rc %d)\n", rc);
@@ -804,6 +835,7 @@ struct enumerated {
     uint32_t context_entries; /* the slot context's: the highest endpoint index in use */
     void *input_context;
     phys_t input_context_phys;
+    void *device_context; /* the output context: what the controller says of the slot */
     struct xring ep0;
     uint8_t *buffer;
     phys_t buffer_phys;
@@ -813,6 +845,7 @@ struct enumerated {
     uint32_t tt_slot;   /* the hub whose transaction translator reaches it; 0: none */
     uint32_t tt_port;
     uint32_t hub_ports; /* a hub's, once configured */
+    uint32_t ep0_packet; /* endpoint 0's largest packet, as the controller was told */
     bool hub_ready;     /* a hub configured, told to the controller, its ports powered */
 };
 
@@ -832,19 +865,32 @@ static void write_address_contexts(struct enumerated *dev) {
     *context_word(ic, 1, 0) = (dev->route & 0xfffffu) | (dev->speed << 20) | (1u << 27);
     *context_word(ic, 1, 1) = dev->root_port << 16;
     *context_word(ic, 1, 2) = dev->tt_slot | (dev->tt_port << 8);
-    *context_word(ic, 2, 1) = (3u << 1) | (4u << 3) | (max_packet_for(dev->speed) << 16);
+    dev->ep0_packet = max_packet_for(dev->speed);
+    *context_word(ic, 2, 1) = (3u << 1) | (4u << 3) | (dev->ep0_packet << 16);
     *context_word(ic, 2, 2) = (uint32_t)(dev->ep0.phys) | 1u;
     *context_word(ic, 2, 3) = (uint32_t)(dev->ep0.phys >> 32);
     *context_word(ic, 2, 4) = 8u; /* average TRB length */
     dev->context_entries = 1u;
 }
 
+/* Address Device for the slot as its input context stands: with `block`,
+ * the slot goes to the Default state and no SET_ADDRESS is sent (the device
+ * stays at address 0); without, the device is given its address. */
+static int address_command(struct enumerated *dev, bool block) {
+    struct trb event;
+    *context_word(dev->input_context, 0, 0) = 0;
+    *context_word(dev->input_context, 0, 1) = 0x3u; /* the slot and ep0 */
+    __asm__ volatile("fence w, w" : : : "memory");
+    return do_command(dev->input_context_phys,
+                      TRB_SET_TYPE(TRB_ADDRESS_DEVICE) | TRB_SLOT(dev->slot) | (block ? TRB_BSR : 0u), &event);
+}
+
 /* Asks for a slot, builds its contexts and addresses the device, whose
- * place (root port, route, speed, translator) is already set. */
-static int address_the_device(struct enumerated *dev) {
+ * place (root port, route, speed, translator) is already set; with `block`,
+ * the slot only (address_command). */
+static int address_the_device(struct enumerated *dev, bool block) {
     struct trb event;
     phys_t device_context_phys = 0;
-    void *device_context;
     int rc = do_command(0, TRB_SET_TYPE(TRB_ENABLE_SLOT), &event);
     if (rc != KERR_OK) {
         return rc;
@@ -853,18 +899,70 @@ static int address_the_device(struct enumerated *dev) {
     if (dev->slot == 0 || dev->slot > xhci.slots) {
         return KERR_IO;
     }
-    device_context = dma_page(&device_context_phys);
+    dev->device_context = dma_page(&device_context_phys);
     dev->input_context = dma_page(&dev->input_context_phys);
-    if (device_context == NULL || dev->input_context == NULL || xring_make(&dev->ep0) != KERR_OK) {
+    if (dev->device_context == NULL || dev->input_context == NULL || xring_make(&dev->ep0) != KERR_OK) {
         return KERR_NOMEM;
     }
     /* The controller finds a slot's context through this array, so it is
      * what makes the slot exist as far as the hardware is concerned. */
     xhci.dcbaa[dev->slot] = device_context_phys;
     write_address_contexts(dev);
-    __asm__ volatile("fence w, w" : : : "memory");
-    return do_command(dev->input_context_phys,
-                      TRB_SET_TYPE(TRB_ADDRESS_DEVICE) | TRB_SLOT(dev->slot), &event);
+    return address_command(dev, block);
+}
+
+/* **What the controller says of a slot whose control transfer got no
+ * answer**: the slot's state and address and endpoint 0's state and dequeue
+ * pointer, from its output context (index 0 the slot, 1 endpoint 0), and
+ * where the driver placed it. Numbers to reason from where "timed out" is
+ * none: an unaddressed slot, a halted endpoint and a pointer that never moved
+ * are three different failures. */
+static void report_a_silent_transfer(const struct enumerated *dev) {
+    void *oc = dev->device_context;
+    kprintf("xhci: slot %u got no transfer event: usbsts %08x, slot state %u address %u, ep0 state %u "
+            "dequeue %08x, slot dw0 %08x dw1 %08x dw2 %08x, route %05x port %u tt %u/%u speed %u\n",
+            dev->slot, rd32(xhci.op, OP_USBSTS), *context_word(oc, 0, 3) >> 27, *context_word(oc, 0, 3) & 0xffu,
+            *context_word(oc, 1, 0) & 7u, *context_word(oc, 1, 2), *context_word(oc, 0, 0),
+            *context_word(oc, 0, 1), *context_word(oc, 0, 2), dev->route, dev->root_port, dev->tt_slot,
+            dev->tt_port, dev->speed);
+}
+
+/* **A full-speed device right behind the VL805's hub, on its old firmware:
+ * the transfer does not start in microframe 0.** Its translator works out
+ * the frame's end wrongly, so a transaction it starts there may still be on
+ * the wire when the next start of frame goes out. The doorbell waits until
+ * the microframe index has moved off 0, at most 200 us (more than the 125 us
+ * a microframe lasts), then rings anyway. */
+#define TT_TIMING_POLL_NS 10000ull
+#define TT_TIMING_TRIES 20u
+
+static void vl805_hub_tt_timing(const struct enumerated *dev) {
+    if (!xhci.vl805_tt_timing || dev->speed != 1u || dev->tt_slot == 0u || (dev->route >> 4) != 0u) {
+        return;
+    }
+    for (uint32_t i = 0; i < TT_TIMING_TRIES * 5u; i++) {
+        uint32_t uframe = rd32(xhci.rt, RT_MFINDEX) & 7u;
+        if (uframe >= 1u && uframe <= 4u) {
+            break; /* early in the frame: the transaction ends well before the next start of frame */
+        }
+        uint64_t until = timer_ns() + TT_TIMING_POLL_NS;
+        while (timer_ns() < until) {
+        }
+    }
+}
+
+/* A control transfer that got no answer, abandoned: endpoint 0 stopped (the
+ * controller then writes where it was into the context, which the report
+ * shows: the setup, data or status TRB), and its dequeue pointer moved past
+ * what was queued, so a later request starts clean. */
+static void abandon_ep0(struct enumerated *dev, uint64_t setup) {
+    struct trb event;
+    int rc = do_command(0, TRB_SET_TYPE(TRB_STOP_ENDPOINT) | TRB_SLOT(dev->slot) | TRB_ENDPOINT(1u), &event);
+    kprintf("xhci: request %016llx to slot %u abandoned (stop rc %d); ring at %08x\n", (unsigned long long)setup,
+            dev->slot, rc, (uint32_t)dev->ep0.phys);
+    report_a_silent_transfer(dev);
+    (void)do_command(xring_next(&dev->ep0) | (dev->ep0.cycle ? 1u : 0u),
+                     TRB_SET_TYPE(TRB_SET_TR_DEQUEUE) | TRB_SLOT(dev->slot) | TRB_ENDPOINT(1u), &event);
 }
 
 /* Endpoint 0 halted on a STALL (a request the device does not do): reset it
@@ -898,9 +996,11 @@ static int control(struct enumerated *dev, const struct xhci_setup *r, phys_t bu
         xring_put(&dev->ep0, buffer_phys, r->length, TRB_SET_TYPE(TRB_DATA) | (in ? (1u << 16) : 0u));
     }
     xring_put(&dev->ep0, 0, 0, TRB_SET_TYPE(TRB_STATUS) | TRB_IOC | (in && r->length != 0 ? 0u : (1u << 16)));
+    vl805_hub_tt_timing(dev);
     /* Endpoint 0's doorbell is 1: 0 belongs to the command ring. */
     ring_doorbell(dev->slot, 1u);
     if (await_event(TRB_EVENT_TRANSFER, &event) != KERR_OK) {
+        abandon_ep0(dev, setup);
         return KERR_TIMEDOUT;
     }
     if (COMPLETION_CODE(event.status) != COMPLETION_SUCCESS) {
@@ -927,16 +1027,20 @@ static int set_ep0_max_packet(struct enumerated *dev, uint32_t packet) {
                       TRB_SET_TYPE(TRB_EVALUATE_CONTEXT) | TRB_SLOT(dev->slot), &event);
 }
 
-/* The device descriptor, into the device's page. At full speed the first 8
- * bytes come first: they fit any packet size, and say the real one. */
+/* The device descriptor, into the device's page. At full speed a first read
+ * learns the real packet size from byte 7: asked with a length of 64, as
+ * Linux asks, the device answers its first packet (8 bytes or more) and the
+ * short packet ends the stage. */
 static int read_device_descriptor(struct enumerated *dev) {
-    static const struct xhci_setup first8 = {0x80u, 6u, 0x0100u, 0, 8u};
+    static const struct xhci_setup first64 = {0x80u, 6u, 0x0100u, 0, 64u};
     static const struct xhci_setup whole = {0x80u, 6u, 0x0100u, 0, 18u};
     if (dev->speed == 1u) {
-        int rc = control(dev, &first8, dev->buffer_phys);
+        int rc = control(dev, &first64, dev->buffer_phys);
         uint8_t packet = dev->buffer[7];
-        if (rc == KERR_OK && (packet == 8u || packet == 16u || packet == 32u)) {
+        if (rc == KERR_OK && packet != dev->ep0_packet &&
+            (packet == 8u || packet == 16u || packet == 32u || packet == 64u)) {
             rc = set_ep0_max_packet(dev, packet);
+            dev->ep0_packet = packet;
         }
         if (rc != KERR_OK) {
             return rc;
@@ -958,14 +1062,41 @@ static void remember_the_descriptor(struct enumerated *dev) {
 }
 
 /* Addresses a device whose place is set and reads its device descriptor. */
+/* The address given after the descriptor was read at address 0: endpoint 0
+ * goes on from where its ring is (its context still names the ring's start),
+ * and the address settles before it is used — USB 2.0 gives a device 2 ms
+ * (SET_ADDRESS recovery), Linux waits 10. */
+static int give_the_address(struct enumerated *dev) {
+    phys_t next = xring_next(&dev->ep0);
+    int rc;
+    *context_word(dev->input_context, 2, 2) = (uint32_t)next | (dev->ep0.cycle ? 1u : 0u);
+    *context_word(dev->input_context, 2, 3) = (uint32_t)(next >> 32);
+    rc = address_command(dev, false);
+    if (rc == KERR_OK) {
+        uint64_t until = timer_ns() + ADDRESS_SETTLE_NS;
+        while (timer_ns() < until) {
+        }
+    }
+    return rc;
+}
+
+/* **Behind a hub, the descriptor first, at the default address** (Linux's
+ * order): the board's wireless receiver, behind the VL805 hub's translator,
+ * took SET_ADDRESS and then never answered a descriptor read at its new
+ * address (stopped in the data stage); on a root port the address comes
+ * first, the order that has always worked there. */
 static int enumerate_device(struct enumerated *dev) {
+    bool descriptor_first = dev->route != 0u;
     int rc;
     dev->buffer = dma_page(&dev->buffer_phys);
     if (dev->buffer == NULL) {
         return KERR_NOMEM;
     }
-    rc = address_the_device(dev);
+    rc = address_the_device(dev, descriptor_first);
     rc = rc != KERR_OK ? rc : read_device_descriptor(dev);
+    if (rc == KERR_OK && descriptor_first) {
+        rc = give_the_address(dev);
+    }
     if (rc == KERR_OK) {
         remember_the_descriptor(dev);
     }
@@ -1142,6 +1273,11 @@ static void enumerate_behind_hubs(uint32_t roots) {
             kprintf("xhci: the hub on port %u would not be configured\n", hub->root_port);
             continue;
         }
+        /* The controller's view of the hub: bit 26 of dw0 says hub, dw1's top
+         * byte its ports, dw2 bits 16-17 the TT think time. */
+        kprintf("xhci: hub slot %u: %u ports, think time %u; slot dw0 %08x dw1 %08x dw2 %08x\n", hub->slot,
+                d.ports, d.think_time, *context_word(hub->device_context, 0, 0),
+                *context_word(hub->device_context, 0, 1), *context_word(hub->device_context, 0, 2));
         for (uint32_t p = 1; p <= d.ports && usb.count < XHCI_DEVICES; p++) {
             enumerate_hub_port(hub, p);
         }

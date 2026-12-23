@@ -34,6 +34,12 @@ int fbdev_install(const struct fb_mode *mode, const struct device_owner *owner);
  * taken. */
 bool fbdev_take_dirty(uint64_t *offset, uint64_t *bytes);
 
+/* What flushes a byte range of the frame to the display as soon as a program
+ * marks it (`MINIKERN_FBIO_DIRTY`); with it set, marks are flushed in the
+ * ioctl and nothing is left for fbdev_take_dirty. Called under the kernel
+ * lock: a whole 1080p frame is about 2 ms. */
+void fbdev_set_flush_port(void (*flush)(uint64_t offset, uint64_t bytes));
+
 /* Whether a program has taken the display: written pixels, or mapped the
  * frame through a descriptor open for writing. Reading never takes it. */
 bool fbdev_taken(void);

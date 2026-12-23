@@ -1,0 +1,4 @@
+# displayd's options. -d also shows the four painted demo windows the desktop
+# was first measured with; -L lifts a dragged window onto the overlay plane;
+# -P keeps off the display's cursor plane.
+DISPLAYD_ARGS=""

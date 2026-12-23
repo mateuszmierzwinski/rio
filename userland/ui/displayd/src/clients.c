@@ -1,5 +1,7 @@
 #include "clients.h"
 
+#include "launch.h"
+
 #include <string.h>
 
 #include "chrome.h"
@@ -165,6 +167,7 @@ static void reap(struct clients *c, uint32_t i) {
     memset(s->request, 0, sizeof s->request);
     atomic_store(&s->requests_read, 0u), atomic_store(&s->requests_written, 0u);
     atomic_store(&s->events_read, 0u), atomic_store(&s->events_written, 0u);
+    s->pid = 0; /* before it is free: the next owner's claim must not be read with this one's pid */
     atomic_store_explicit(&s->state, SLOT_FREE, memory_order_release);
 }
 
@@ -174,8 +177,16 @@ void clients_poll(struct clients *c) {
     }
     for (uint32_t i = 0; i < WINDOW_SLOTS; i++) {
         struct window_slot *s = &c->control->slot[i];
-        if (atomic_load_explicit(&s->state, memory_order_acquire) != SLOT_TAKEN) {
+        uint32_t state = atomic_load_explicit(&s->state, memory_order_acquire);
+        if (state == SLOT_LEAVING) {
+            reap(c, i); /* its program said goodbye */
             continue;
+        }
+        if (state != SLOT_TAKEN) {
+            continue;
+        }
+        if (s->pid == 0) {
+            continue; /* claimed this instant, its owner's pid not written yet: not a dead one */
         }
         if (!c->ports.alive(s->pid)) {
             reap(c, i);
@@ -233,7 +244,7 @@ void clients_tasks(const struct clients *c, struct panel_state *st, uint32_t top
         for (uint32_t k = 0; k < CLIENT_WINDOWS_MAX; k++) {
             const struct client_window *w = &c->client[i].win[k];
             if (w->handle != 0 && w->scene_id != 0) {
-                panel_add_task(st, w->scene_id, ICON_APP, w->title, "a program", PANEL_MARK_DOT, top);
+                panel_add_task(st, w->scene_id, launch_icon_for(w->title), w->title, NULL, PANEL_MARK_DOT, top);
             }
         }
     }

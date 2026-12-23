@@ -4,33 +4,47 @@
 #include "screen.h"
 
 #define SIDE SCREEN_CURSOR_SIDE
-#define LENGTH 20 /* rows of the arrow */
 
-static uint32_t picture[SIDE * SIDE];
+static uint32_t picture[SIDE * SIDE], shade[SIDE * SIDE];
 
-/* Row y of the arrow spans x = 0 .. y * 11 / 16 (a 35-degree point), its tip
- * at the top left; the lower part narrows to a tail. */
-static int32_t row_width(int32_t y) {
-    return y < 15 ? y * 11 / 16 + 1 : 11 - (y - 15) * 2;
+/* The arrow as three triangles, its tip at (0, 0): the head, and a slanted
+ * tail of two. Corners at fractions of a pixel: canvas_triangle smooths the
+ * edges, where whole-pixel rows gave them a staircase (Matt, 2026-12-23). */
+static const float shape[3][6] = {
+    {0.0f, 0.0f, 0.0f, 16.5f, 11.8f, 11.8f},   /* the head */
+    {3.2f, 12.6f, 6.4f, 11.4f, 10.0f, 19.2f},  /* the tail's upper half */
+    {3.2f, 12.6f, 10.0f, 19.2f, 7.0f, 20.4f},  /* and its lower */
+};
+
+/* The arrow with its tip at (ox, oy), in one opaque colour. */
+static void arrow(struct canvas *c, float ox, float oy, canvas_color color) {
+    for (uint32_t t = 0; t < 3u; t++) {
+        float xy[6];
+        for (uint32_t i = 0; i < 6u; i++) {
+            xy[i] = shape[t][i] + (i % 2u == 0u ? ox : oy);
+        }
+        canvas_triangle(c, xy, color);
+    }
 }
 
-static void arrow(struct canvas *c, int32_t ox, int32_t oy, canvas_color color, int32_t grow) {
-    for (int32_t y = 0; y < LENGTH; y++) {
-        int32_t w = row_width(y) + grow;
-        if (w > 0) {
-            canvas_fill_over(c, (struct canvas_rect){ox - grow / 2, oy + y, w, 1}, color);
+/* The dark outline: the arrow drawn round the tip's place, a pixel each way. */
+static void outline(struct canvas *c, float ox, float oy) {
+    for (int32_t dy = -1; dy <= 1; dy++) {
+        for (int32_t dx = -1; dx <= 1; dx++) {
+            arrow(c, ox + (float)dx, oy + (float)dy, 0xff1a1d26u);
         }
     }
 }
 
 const uint32_t *cursor_arrow(void) {
-    struct canvas c = {picture, SIDE, SIDE, SIDE};
-    if (picture[0] != 0 || picture[SIDE] != 0) {
+    struct canvas c = {picture, SIDE, SIDE, SIDE}, s = {shade, SIDE, SIDE, SIDE};
+    if (picture[SIDE + 1] != 0) {
         return picture; /* made once */
     }
-    arrow(&c, 3, 3, canvas_rgba(0, 0, 0, 70), 2);
-    (void)canvas_blur(&c, (struct canvas_rect){0, 0, SIDE, SIDE}, 1, 2);
-    arrow(&c, 1, 1, 0xff1a1d26u, 2);
-    arrow(&c, 1, 1, 0xffffffffu, -1);
+    arrow(&s, 4.0f, 5.0f, 0xff000000u); /* a soft shadow, down and right */
+    (void)canvas_blur(&s, (struct canvas_rect){0, 0, SIDE, SIDE}, 2, 2);
+    canvas_draw(&c, 0, 0, &s, (struct canvas_rect){0, 0, SIDE, SIDE}, 70);
+    outline(&c, (float)CURSOR_TIP, (float)CURSOR_TIP);
+    arrow(&c, (float)CURSOR_TIP, (float)CURSOR_TIP, 0xffffffffu);
     return picture;
 }

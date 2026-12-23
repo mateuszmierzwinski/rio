@@ -10,6 +10,7 @@
 #ifndef DISPLAYD_DESKTOP_H
 #define DISPLAYD_DESKTOP_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "canvas.h"
@@ -45,6 +46,7 @@ struct panel_state {
     uint32_t active; /* the topmost window's row; PANEL_TASKS_MAX: none */
     struct panel_meter meter[PANEL_METERS];
     int32_t hour, minute;
+    bool clock12; /* "10:42 PM" rather than "22:42" */
     char date[32]; /* "Thu Dec 17, 2026" */
     const struct canvas_font *font; /* NULL: no words */
 };
@@ -60,6 +62,9 @@ int desktop_wallpaper(int32_t width, int32_t height, struct canvas *wallpaper, s
 /* The desktop's icons and their names drawn onto the wallpaper, down its
  * left side (font NULL: the icons alone). */
 void desktop_icons(struct canvas *wallpaper, const struct canvas_font *font);
+
+/* Whether screen (x, y) is on the panel's Menu button. */
+bool desktop_on_menu_button(struct canvas_rect panel_at, int32_t x, int32_t y);
 
 /* Where the panel goes on a screen of that size: the right edge, full height
  * but for a margin. */

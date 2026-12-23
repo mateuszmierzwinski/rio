@@ -38,3 +38,4 @@ __pycache__/
 # ccache for Bazel builds (.bazelrc): local to this machine
 /.cache/
 /.bazelrc.user
+userland/ui/apps/*/out/

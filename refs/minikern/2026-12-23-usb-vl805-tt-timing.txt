@@ -1,0 +1,18 @@
+2026-12-23: wireless receivers behind the board's VL805 (firmware 00013726, older than 0x0138c0)
+
+Before: full-speed devices behind the VL805's internal USB 2.0 hub (Microsoft 850 receiver, Logitech
+046d:c52b) took SETUP and never returned the data stage, with no error. U-Boot and mainline Linux 7.3.9
+fail the same way on this board ("device descriptor read/64, error -110").
+
+Fix (kernel/src/drivers/xhci.c, vl805_hub_tt_timing): for a full-speed device directly behind that hub on
+that firmware, the control doorbell is rung only in microframes 1..4 of the frame (RT_MFINDEX & 7).
+
+After, on three boots of kernels s26e and s26f with the Logitech receiver:
+  usbhid: device 1 interface 0: a boot keyboard
+  usbhid: device 1 interface 1: a boot mouse
+  /dev/hid rc 0
+The operator moved the pointer on the desktop with it.
+
+Host: //kernel/... 130 tests pass, //kernel:cve, clang_tidy_test, clang_analyze_test pass.
+QEMU: hid_qemu_test on root ports and with HID_THROUGH_HUB=1 pass (on the timing build).
+Go gate: .cache/goregress/20261223T180920Z.json, 39 passed, 0 failed, booted.

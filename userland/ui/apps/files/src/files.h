@@ -1,0 +1,81 @@
+/* files — what the Files program shows and where (Matt 2026-12-23: real
+ * programs on the desktop): a folder's entries in order, paths joined and
+ * walked up safely, the icon grid's layout and what is under the pointer,
+ * and the back/forward history. Pure; reading the disk is files_io.c.
+ *
+ * Names come from the disk and can be anything a filesystem holds: each is
+ * cut to its room, a path that would not fit is refused, and a name is only
+ * ever joined to the folder it was listed in. */
+#ifndef RIO_FILES_H
+#define RIO_FILES_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define FILES_MAX 512u   /* entries shown of one folder; more are counted, not kept */
+#define FILES_NAME 128u
+#define FILES_PATH 512u
+#define FILES_HISTORY 16u
+
+struct files_entry {
+    char name[FILES_NAME];
+    bool dir;
+    uint64_t bytes;
+};
+
+struct files_list {
+    struct files_entry e[FILES_MAX];
+    uint32_t n;
+    uint32_t more; /* entries the folder has past FILES_MAX */
+};
+
+/* Folders first, then files, each by name (bytes compared, capitals first). */
+void files_sort(struct files_list *l);
+
+/* dir/name into out (FILES_PATH). False, with out empty, for a name that is
+ * empty, "." or "..", holds a '/', or a result that does not fit. */
+bool files_join(const char *dir, const char *name, char *out);
+
+/* The folder a path is in, into out (FILES_PATH): "/" for "/" and for
+ * anything directly under it. */
+void files_parent(const char *path, char *out);
+
+/* The icon grid: its place in the window, a cell's size, how far it is
+ * scrolled down. */
+struct files_grid {
+    int32_t x, y, w, h;
+    int32_t cell_w, cell_h;
+    int32_t scroll;
+};
+
+int32_t files_columns(const struct files_grid *g);
+
+/* Where entry i's cell is in the window (it may be scrolled out of sight). */
+void files_cell(const struct files_grid *g, uint32_t i, int32_t *x, int32_t *y);
+
+/* The entry (of n) whose cell holds window point (x, y), or -1: outside the
+ * grid, or on no entry. */
+int32_t files_entry_at(const struct files_grid *g, uint32_t n, int32_t x, int32_t y);
+
+/* The furthest the grid can scroll with n entries (0 when they all fit),
+ * and a scroll held inside that. */
+int32_t files_scroll_max(const struct files_grid *g, uint32_t n);
+int32_t files_scroll_clamp(const struct files_grid *g, uint32_t n, int32_t scroll);
+
+/* The folders visited: going somewhere new forgets what was ahead. */
+struct files_history {
+    char path[FILES_HISTORY][FILES_PATH];
+    uint32_t n, at;
+};
+
+void files_visit(struct files_history *h, const char *path);
+/* The folder back or forward of here, or NULL at that end. */
+const char *files_back(struct files_history *h);
+const char *files_forward(struct files_history *h);
+
+/* A size as people read it ("0 B", "1.5 KB", "12 MB"), into out (room
+ * FILES_SIZE_TEXT). */
+#define FILES_SIZE_TEXT 28u
+void files_size_text(uint64_t bytes, char *out);
+
+#endif

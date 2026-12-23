@@ -1,0 +1,49 @@
+/* The desktop's settings file (desktop_settings.h): read, written, and
+ * handed bytes nobody should have written. */
+#include "desktop_settings.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s)\n", __FILE__, __LINE__, #c); failures++; } } while (0)
+
+static struct desktop_settings parse(const char *text) {
+    size_t n = strlen(text);
+    char *exact = malloc(n == 0 ? 1 : n); /* exactly n bytes: ASan catches a read past them */
+    struct desktop_settings s;
+    memcpy(exact, text, n);
+    s = desktop_settings_parse(exact, n);
+    free(exact);
+    return s;
+}
+
+int main(void) {
+    char out[DESKTOP_SETTINGS_BYTES];
+    struct desktop_settings s = parse("clock=12\nveil=200\n");
+    CHECK(s.clock12 && s.veil == 200);
+    CHECK(desktop_settings_format(&s, out) == strlen("clock=12\nveil=200\n") && strcmp(out, "clock=12\nveil=200\n") == 0);
+    s = parse("");
+    CHECK(!s.clock12 && s.veil == DESKTOP_VEIL_DEFAULT);
+    s = parse("veil=150"); /* no newline at the end */
+    CHECK(s.veil == 150);
+    s = parse("clock=13\nveil=999\nveil=-5\nveil=1e3\nveil=\n=7\nnonsense\nclock=24=12\nveil=00000200\n");
+    CHECK(!s.clock12 && s.veil == DESKTOP_VEIL_DEFAULT); /* each refused, the defaults kept */
+    s = parse("veil=119\nveil=236\nveil=235\n");
+    CHECK(s.veil == 235);
+    s = parse("\xff\xfe junk\nclock=12\n");
+    CHECK(s.clock12);
+    srand(7);
+    for (int round = 0; round < 20000; round++) {
+        char junk[300];
+        size_t n = (size_t)(rand() % (int)sizeof junk);
+        for (size_t i = 0; i < n; i++) junk[i] = (char)("clokveil=0123456789\n\x00\xff"[rand() % 21]);
+        char *exact = malloc(n == 0 ? 1 : n);
+        memcpy(exact, junk, n);
+        s = desktop_settings_parse(exact, n);
+        free(exact);
+        CHECK(s.veil >= DESKTOP_VEIL_MIN && s.veil <= DESKTOP_VEIL_MAX);
+    }
+    return failures != 0;
+}

@@ -614,6 +614,12 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **A controller's response layout is the controller's** — SDHCI drops the CSD CRC byte; shared math gave 465 blocks.
 - **SD multi-block:** `CMD18`+`CMD12` (stop even after error), four commands set `DATA_EXPECTED`, `DATA_OVER` is per transfer.
 - **A conservative clock is a cost** — 25 MHz is every card's default; 5.0 → 8.2 MB/s. Measure with `minikern.diskbench`.
+- **A hub's transaction translator can mistime the frame's end, silently** (2026-12-23) — the board's VL805 (firmware
+  `00013726`, older than `0x0138c0`) took SETUP from full-speed devices behind its USB 2.0 hub (wireless receivers) and
+  never returned the data stage, with no error; U-Boot and Linux 7.3.9 fail the same way here. The control doorbell is
+  rung only in microframes 1..4 (`vl805_hub_tt_timing`, `refs/minikern/2026-12-23-usb-vl805-tt-timing.txt`).
+- **Marking rows dirty is not showing them** (2026-12-23) — `MINIKERN_FBIO_DIRTY` left the rows to the 10 Hz cache
+  flush, so a moving window showed in cache-line pieces. The ioctl flushes its rows at once (`fbdev_set_flush_port`).
 - **A count kept per search is a count reset per search** (2026-12-22) — `select_bridge` set the window's
   handed-out count to 0 each time a search chose the bridge, so the second device found was given the first one's BAR:
   in QEMU (no BARs from firmware) xHCI's reset went to the NVMe controller and `/init` timed out. Kept per bridge now.

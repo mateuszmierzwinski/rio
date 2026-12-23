@@ -34,7 +34,10 @@
 #define WINDOW_TITLE_MAX 48u
 #define WINDOW_SIDE_MAX 2048
 
-enum window_slot_state { SLOT_FREE = 0, SLOT_TAKEN = 1 };
+/* FREE: anybody's to claim. TAKEN: a program's (its pid 0 for the instant
+ * between its claim and its name). LEAVING: its program said goodbye; the
+ * server closes its windows and frees it. */
+enum window_slot_state { SLOT_FREE = 0, SLOT_TAKEN = 1, SLOT_LEAVING = 2 };
 
 enum window_request_kind {
     REQ_CREATE = 1,  /* handle, w, h, offset, stride, title: a new window */

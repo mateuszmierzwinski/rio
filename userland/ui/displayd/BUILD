@@ -18,7 +18,7 @@ cc_library(
         "src/clients.c",
         "src/demo.c",
         "src/desktop.c",
-        "src/icons.c",
+        "src/launch.c",
         "src/rects.c",
         "src/scene.c",
         "src/sysmeter.c",
@@ -29,7 +29,7 @@ cc_library(
         "src/clients.h",
         "src/demo.h",
         "src/desktop.h",
-        "src/icons.h",
+        "src/launch.h",
         "src/rects.h",
         "src/scene.h",
         "src/sysmeter.h",
@@ -41,6 +41,7 @@ cc_library(
     deps = [
         "//userland/ui/canvas",
         "//userland/ui/protocol",
+        "//userland/ui/protocol:desktop_settings",
     ],
 )
 

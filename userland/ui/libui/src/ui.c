@@ -60,6 +60,7 @@ int ui_connect(struct ui *u) {
         errno = ENOENT;
     } else if (claim(u) == 0 && surface_of(u) == 0) {
         u->next_handle = 1;
+        u->server = atomic_load(&u->control->server);
         return 0;
     }
     int saved = errno;
@@ -68,10 +69,19 @@ int ui_connect(struct ui *u) {
     return -1;
 }
 
-/* One request into the ring, waiting a little while it is full. */
+/* The server this connected to is no more, or took the connection back: it
+ * is another's now, and nothing of it may be read or written. */
+static bool server_gone(const struct ui *u) {
+    return atomic_load(&u->control->server) != u->server ||
+           atomic_load_explicit(&u->slot->state, memory_order_acquire) != SLOT_TAKEN ||
+           u->slot->pid != (uint32_t)getpid();
+}
+
+/* One request into the ring, waiting a little while it is full. Nothing is
+ * written into a connection that is no longer this program's. */
 static int put(struct ui *u, const struct window_request *r) {
     struct timespec ms = {0, 1000000L};
-    for (int tries = 0; tries < 200; tries++) {
+    for (int tries = 0; tries < 200 && !server_gone(u); tries++) {
         uint32_t written = atomic_load_explicit(&u->slot->requests_written, memory_order_relaxed);
         if (written - atomic_load_explicit(&u->slot->requests_read, memory_order_acquire) < WINDOW_RING) {
             u->slot->request[written % WINDOW_RING] = *r;
@@ -93,7 +103,7 @@ static void sleep_on(struct ui *u, uint32_t seen, int ms) {
 int ui_next_event(struct ui *u, struct window_event *ev, int timeout_ms) {
     uint32_t seen = atomic_load(&u->slot->event_wake);
     uint32_t read = atomic_load_explicit(&u->slot->events_read, memory_order_relaxed);
-    if (atomic_load(&u->control->server) == 0) {
+    if (server_gone(u)) {
         return -1;
     }
     if (atomic_load_explicit(&u->slot->events_written, memory_order_acquire) == read) {
@@ -167,8 +177,10 @@ void ui_window_close(struct ui *u, struct ui_window *w) {
 }
 
 void ui_disconnect(struct ui *u) {
-    if (u->slot != NULL) {
-        u->slot->pid = 0; /* displayd takes a connection with no living program back */
+    if (u->slot != NULL && u->server != 0 && !server_gone(u)) {
+        /* still ours: said goodbye, and the server takes the connection back */
+        atomic_store_explicit(&u->slot->state, SLOT_LEAVING, memory_order_release);
+        atomic_fetch_add(&u->slot->request_wake, 1u);
     }
     if (u->surface != NULL) {
         munmap(u->surface, WINDOW_SURFACE_BYTES);

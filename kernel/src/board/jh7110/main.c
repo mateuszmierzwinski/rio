@@ -3112,6 +3112,7 @@ static void keep_the_display_going(const struct fb_mode *fb) {
     if (timer_add_housekeeping_every(refresh_display_from_beat, DISPLAY_REFRESH_NS) != KERR_OK) {
         kprintf("display: no beat for the refresh and the hot-plug watcher\n");
     }
+    fbdev_set_flush_port(display_jh7110_refresh_range);
     fbdev_set_overlay_port(&program_overlay_port);
     fbdev_set_cursor_port(&program_cursor_port);
     if (cmdline_has(boot_cmdline, "minikern.hdmicursor")) {

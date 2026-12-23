@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+description="the desktop: displayd on the display, with its Wayland server and the input it reads (plan E4.3)"
+command=/sbin/displayd
+command_args="${DISPLAYD_ARGS}"
+respawn_policy=always
+respawn_delay=1s..10s
+respawn_max=5
+respawn_period=60s
+
+# The named areas and the Wayland port are given by the policy the areas
+# service loads; without it displayd comes up with no input and no clients.
+depend() {
+	need areas
+	after areas
+}

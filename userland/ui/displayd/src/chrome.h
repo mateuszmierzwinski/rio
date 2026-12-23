@@ -15,8 +15,8 @@
 #include "scene.h"
 #include "text.h"
 
-#define CHROME_TITLE_HEIGHT 36 /* the tab's height: a window's body starts below it */
-#define CHROME_TAB_FLARE 18
+#define CHROME_TITLE_HEIGHT 24 /* the tab's height: a window's body starts below it */
+#define CHROME_TAB_FLARE 24
 #define CHROME_TAB_CORNER 10
 #define CHROME_ZOOM_ROOM 30 /* what a zoom box adds to a tab's width */
 

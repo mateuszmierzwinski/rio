@@ -5,6 +5,7 @@
 #include <stdlib.h>
 
 #include "effects.h"
+#include "launch.h"
 
 #define SMALL 8 /* the wallpaper is made at 1/SMALL of the screen */
 #define INK 0xff1d2633u
@@ -107,6 +108,10 @@ static void say(struct canvas *c, const struct canvas_font *f, int32_t x, int32_
     }
 }
 
+static int32_t say_width(const struct canvas_font *f, float px, const char *text) {
+    return f != NULL ? canvas_text_width(f, px, text) : 0;
+}
+
 /* Words centred on x, with a soft light halo so they read on any wallpaper. */
 static void label(struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, const char *text) {
     int32_t w = f != NULL ? canvas_text_width(f, 15.0f, text) : 0;
@@ -115,14 +120,18 @@ static void label(struct canvas *c, const struct canvas_font *f, int32_t x, int3
 }
 
 void desktop_icons(struct canvas *wallpaper, const struct canvas_font *font) {
-    static const enum icon marks[] = {ICON_DRIVE, ICON_DRIVE, ICON_DISKS, ICON_HOME, ICON_TRASH};
-    static const char *const names[] = {"ROOT", "BOOT", "Disks", "Home", "Trash"};
-    int32_t step = wallpaper->height * 140 / 1080, size = wallpaper->height * 64 / 1080;
-    for (int32_t i = 0; i < 5; i++) {
-        int32_t y = 40 + i * step;
-        icon_draw(wallpaper, marks[i], 70 - size / 2, y, size);
-        label(wallpaper, font, 70, y + size + 22, names[i]);
+    uint32_t n = 0;
+    const struct launch_entry *e = launch_desktop(&n);
+    int32_t size = wallpaper->height * 64 / 1080;
+    for (uint32_t i = 0; i < n; i++) {
+        struct canvas_rect b = launch_icon_box(wallpaper->height, i);
+        icon_draw(wallpaper, e[i].icon, 70 - size / 2, b.y, size);
+        label(wallpaper, font, 70, b.y + size + 22, e[i].label);
     }
+}
+
+bool desktop_on_menu_button(struct canvas_rect at, int32_t x, int32_t y) {
+    return x >= at.x + PAD - 6 && x < at.x + at.w - PAD + 6 && y >= at.y + 236 && y < at.y + 236 + 38;
 }
 
 /* ── the panel ────────────────────────────────────────────────────────────── */
@@ -171,7 +180,13 @@ static void panel_glass(struct canvas *panel, const struct canvas *blurred, stru
 
 static void clock_and_date(struct canvas *c, const struct panel_state *st) {
     char time[8];
-    snprintf(time, sizeof time, "%02d:%02d", (int)(st->hour % 24), (int)(st->minute % 60));
+    int hour = (int)(st->hour % 24), minute = (int)(st->minute % 60);
+    if (st->clock12) {
+        snprintf(time, sizeof time, "%d:%02d", hour % 12 == 0 ? 12 : hour % 12, minute);
+        say(c, st->font, say_width(st->font, 50.0f, time) + PAD + 8, 70, 22.0f, hour < 12 ? "AM" : "PM", GREY);
+    } else {
+        snprintf(time, sizeof time, "%02d:%02d", hour, minute);
+    }
     say(c, st->font, PAD, 70, 50.0f, time, INK);
     say(c, st->font, PAD, 102, 19.0f, st->date, GREY);
 }

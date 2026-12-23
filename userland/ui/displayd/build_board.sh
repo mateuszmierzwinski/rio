@@ -13,5 +13,5 @@ sh "$wl/build_board.sh" "$out/wl" server
 "$cc" -static -std=gnu11 -O3 -mcpu=sifive-u74 \
     -Wall -Wextra -Werror -I"$here/src" -I"$root/third_party/c/stb" -I"$root/userland/ui/canvas/src" \
     -I"$root/userland/ui/protocol" -I"$wl/src" -I"$wl/generated" -o "$out/displayd" \
-    "$here"/src/*.c "$root"/userland/ui/canvas/src/*.c "$out"/wl/*.o "$staging/usr/lib/libffi.a" -lm
+    "$here"/src/*.c "$root"/userland/ui/protocol/desktop_settings.c "$root"/userland/ui/canvas/src/*.c "$out"/wl/*.o "$staging/usr/lib/libffi.a" -lm
 echo "$out/displayd"

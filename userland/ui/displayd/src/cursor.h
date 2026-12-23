@@ -5,6 +5,10 @@
 
 #include <stdint.h>
 
+/* Where the arrow's tip is in its picture, from the top left: room for the
+ * outline round it. The picture is placed this much up and left of the pointer. */
+#define CURSOR_TIP 2
+
 const uint32_t *cursor_arrow(void);
 
 #endif

@@ -104,6 +104,10 @@ void scene_set_tab(struct scene *s, uint32_t id, struct canvas_tab tab);
  * its tab gone; it stays so through resizes. */
 void scene_set_bare(struct scene *s, uint32_t id);
 
+/* How frosted tabbed windows are (the veil over their glass) changed: every
+ * window's glass is made again. Nothing when it is the veil already. */
+void scene_set_veil(struct scene *s, canvas_color veil);
+
 /* A bare window's own part, in its own coordinates (see struct window);
  * clipped to the window. Ignored for a window that is not bare. */
 void scene_set_inner(struct scene *s, uint32_t id, struct canvas_rect inner);

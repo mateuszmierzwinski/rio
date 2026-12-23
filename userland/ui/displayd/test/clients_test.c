@@ -156,6 +156,28 @@ static void test_a_window_is_resized(void) {
     CHECK(last_event().kind == EV_RESIZED && last_event().ok == 0 && s.window[s.order[0]].at.w == 400);
 }
 
+/* A connection's states: one just claimed (its owner's pid not written yet)
+ * is left alone, whatever the liveness check would say of pid 0; one whose
+ * program said goodbye is closed and freed, its pid cleared before it is
+ * free, so the next owner is never judged by this one's pid. */
+static void test_claiming_and_leaving(void) {
+    fresh();
+    request(create_of(1, 100, 80, 0, 100));
+    clients_poll(&c);
+    CHECK(s.windows == 1);
+    control->slot[1].state = SLOT_TAKEN, control->slot[1].pid = 0; /* claimed this instant */
+    is_alive = false;
+    control->slot[0].pid = 0; /* and so is this one, as far as its pid says */
+    clients_poll(&c);
+    CHECK(atomic_load(&control->slot[1].state) == SLOT_TAKEN && atomic_load(&control->slot[0].state) == SLOT_TAKEN);
+    CHECK(s.windows == 1);
+    is_alive = true;
+    control->slot[0].pid = 42;
+    atomic_store(&control->slot[0].state, SLOT_LEAVING); /* goodbye */
+    clients_poll(&c);
+    CHECK(atomic_load(&control->slot[0].state) == SLOT_FREE && control->slot[0].pid == 0 && s.windows == 0);
+}
+
 int main(void) {
     control = calloc(1, sizeof *control);
     surface0 = calloc(1, WINDOW_SURFACE_BYTES);
@@ -166,6 +188,7 @@ int main(void) {
     RUN(test_a_dead_programs_windows_are_closed);
     RUN(test_input_reaches_the_window);
     RUN(test_a_window_is_resized);
+    RUN(test_claiming_and_leaving);
     free(control), free(surface0);
     scene_close_all(&s);
     return check_failures != 0;

@@ -49,9 +49,9 @@ struct canvas_tab {
 };
 
 /* Where the tab's right edge is at height y (0 at the top), in pixels from
- * the window's left: one curve, the top-right corner's arc (which reaches
- * `width` at y = corner) running on into an S that leaves `width` level and
- * meets the body level at `width + flare`. */
+ * the window's left: one S-curve from `width - corner` at the top, level
+ * with the tab's top there, to `width + flare` at the tab's foot, level with
+ * the body's top there. */
 float canvas_tab_edge(const struct canvas_tab *t, float y);
 
 /* Whether pixel (x, y) of a window `width` x `height` is the window's: in the

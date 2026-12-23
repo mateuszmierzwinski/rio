@@ -1,8 +1,9 @@
 # The runlevel make_root.sh enables each script in. A script not listed here
-# goes in default. timesyncd is in boot so the clock is set before any
-# default service starts and writes a 1970 date.
-timesyncd boot
+# goes in default. timesyncd is in default, in the background (Matt,
+# 2026-12-23): the boot does not wait for the network's clock.
 hostname boot
 # areas loads the named shared areas' policy (areactl, plan X1.4) before any
 # default service can map one.
 areas boot
+# displayd, the desktop, goes in default (after areas, which it needs): the
+# monitor shows the desktop once the board is up (Matt, 2026-12-23).

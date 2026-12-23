@@ -2,6 +2,8 @@
  * clients, polling, and the surfaces' frame callbacks. */
 #include "wl_server.h"
 
+#include "launch.h"
+
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -148,7 +150,7 @@ void wls_tasks(const struct wls *w, struct panel_state *st, uint32_t top) {
     wl_resource_for_each(r, &w->surfaces) {
         const struct wls_surface *s = wl_resource_get_user_data(r);
         if (s != NULL && s->scene_id != 0) {
-            panel_add_task(st, s->scene_id, ICON_APP, s->title[0] != '\0' ? s->title : "Wayland", "Wayland",
+            panel_add_task(st, s->scene_id, launch_icon_for(s->title), s->title[0] != '\0' ? s->title : "Wayland", "Wayland",
                            PANEL_MARK_DOT, top);
         }
     }
