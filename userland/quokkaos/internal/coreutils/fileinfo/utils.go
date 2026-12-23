@@ -63,6 +63,7 @@ var pseudoFileSystems = map[string]bool{
 	"securityfs": true, "debugfs": true, "tracefs": true, "pstore": true, "bpf": true, "mqueue": true,
 	"hugetlbfs": true, "configfs": true, "fusectl": true, "autofs": true, "binfmt_misc": true,
 	"rpc_pipefs": true, "efivarfs": true, "selinuxfs": true, "nsfs": true, "rootfs": true,
+	"synthfs": true, // minikern's /proc, /sys and /dev
 }
 
 // cEscapes are the control characters with a C escape of their own.

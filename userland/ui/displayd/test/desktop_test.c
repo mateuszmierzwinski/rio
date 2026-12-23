@@ -10,8 +10,8 @@
 
 static void test_the_panel_stands_on_the_right(void) {
     struct canvas_rect big = desktop_panel_at(1920, 1080), small = desktop_panel_at(1280, 720);
-    CHECK(big.w == 300 && big.x + big.w == 1920 - 24 && big.y == 24 && big.h == 1080 - 48);
-    CHECK(small.w == 230 && small.x + small.w < 1280 && small.h > 600);
+    CHECK(big.w == 200 && big.x + big.w == 1920 - 24 && big.y == 24 && big.h == 1080 - 48);
+    CHECK(small.w == 154 && small.x + small.w < 1280 && small.h > 600);
 }
 
 static void test_a_row_names_its_window(void) {
@@ -21,11 +21,14 @@ static void test_a_row_names_its_window(void) {
     st.tasks = 2;
     st.task[0] = (struct panel_task){.window = 7, .icon = ICON_MEDIA, .name = "Media"};
     st.task[1] = (struct panel_task){.window = 9, .icon = ICON_TERMINAL, .name = "Terminal"};
-    CHECK(desktop_panel_window_at(at, &st, at.x + 50, at.y + 340) == 7);
-    CHECK(desktop_panel_window_at(at, &st, at.x + 50, at.y + 400) == 9);
-    CHECK(desktop_panel_window_at(at, &st, at.x + 50, at.y + 460) == 0); /* below the last row */
-    CHECK(desktop_panel_window_at(at, &st, at.x + 50, at.y + 100) == 0); /* the clock */
-    CHECK(desktop_panel_window_at(at, &st, at.x - 5, at.y + 340) == 0);  /* off the panel */
+    CHECK(desktop_panel_window_at(at, &st, at.x + 50, at.y + 160) == 7);
+    CHECK(desktop_panel_window_at(at, &st, at.x + 50, at.y + 195) == 9);
+    CHECK(desktop_panel_window_at(at, &st, at.x + 50, at.y + 230) == 0); /* below the last row */
+    CHECK(desktop_panel_window_at(at, &st, at.x + 50, at.y + 60) == 0);  /* the clock */
+    CHECK(desktop_panel_window_at(at, &st, at.x - 5, at.y + 160) == 0);  /* off the panel */
+    CHECK(desktop_panel_close_at(at, &st, at.x + at.w - 14, at.y + 160) == 7); /* the plate's close mark */
+    CHECK(desktop_panel_close_at(at, &st, at.x + 50, at.y + 160) == 0);        /* the plate itself: raises */
+    CHECK(desktop_panel_close_at(at, &st, at.x + at.w - 14, at.y + 60) == 0);  /* no plate there */
 }
 
 static uint32_t px[64 * 64];
@@ -68,7 +71,7 @@ static void test_the_panel_draws(void) {
     st.task[1] = (struct panel_task){.window = 2, .icon = ICON_NONE, .name = "b"};
     desktop_panel(&panel, &blurred, at, &st);
     CHECK((panel.px[0] >> 24) == 0 && (panel.px[at.h / 2 * at.w + at.w / 2] >> 24) == 0xffu); /* rounded corner */
-    CHECK((panel.px[(330 + 56 + 20) * at.w + 150] & 0xffu) > (panel.px[(330 + 20) * at.w + 150] & 0xffu));
+    CHECK((panel.px[(150 + 35 + 16) * at.w + 150] & 0xffu) > (panel.px[(150 + 16) * at.w + 150] & 0xffu));
     free(blurred.px), free(panel.px);
 }
 

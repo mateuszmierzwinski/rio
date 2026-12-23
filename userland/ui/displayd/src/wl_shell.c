@@ -299,6 +299,24 @@ void wls_shell_zoom(struct wls_surface *s, bool zoom) {
     }
 }
 
+/* A window that just opened is kept where its title bar can be reached
+ * (Matt, 2026-12-23: GTK's Widget Factory opened wider than the screen, its
+ * close button off the edge): one too large for the free part of the screen
+ * is zoomed to it, one that only hangs out of it is moved in. */
+void wls_shell_keep_on_screen(struct wls_surface *s) {
+    struct canvas_rect at, area = zoom_area(s->server->scene);
+    if (s->toplevel == NULL || scene_place(s->server->scene, s->scene_id, &at) != 0) {
+        return;
+    }
+    if (at.w > area.w || at.h > area.h) {
+        wls_shell_zoom(s, true);
+    } else if (at.x + at.w > area.x + area.w || at.y + at.h > area.y + area.h) {
+        int32_t x = at.x + at.w > area.x + area.w ? area.x + area.w - at.w : at.x;
+        int32_t y = at.y + at.h > area.y + area.h ? area.y + area.h - at.h : at.y;
+        scene_move(s->server->scene, s->scene_id, x, y);
+    }
+}
+
 /* Told again how it is, after something it does not see changed (its
  * decoration mode): any size it likes, or the zoomed area while zoomed. */
 void wls_shell_reconfigure(struct wls_surface *s) {

@@ -347,7 +347,7 @@ func TestMounts(t *testing.T) {
 	if !isOctal("017") || isOctal("018") || isOctal("") {
 		t.Error("isOctal")
 	}
-	if !isPseudoFS("proc") || isPseudoFS("xfs") {
+	if !isPseudoFS("proc") || !isPseudoFS("synthfs") || isPseudoFS("xfs") || isPseudoFS("vfat") {
 		t.Error("isPseudoFS")
 	}
 }

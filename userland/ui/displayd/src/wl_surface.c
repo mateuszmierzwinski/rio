@@ -67,6 +67,7 @@ void wls_surface_unmap(struct wls_surface *s) {
  * or resized, in the scene. False when it could not be. */
 static bool fit_window(struct wls_surface *s, int32_t width, int32_t height) {
     struct canvas fresh;
+    bool opened = false;
     int32_t h = height + wls_title_rows(s);
     if (s->scene_id != 0 && s->content.width == width && s->content.height == h) {
         return true;
@@ -79,6 +80,7 @@ static bool fit_window(struct wls_surface *s, int32_t width, int32_t height) {
         if (s->undecorated) {
             scene_set_bare(s->server->scene, s->scene_id);
         }
+        opened = true;
     } else if (scene_resize(s->server->scene, s->scene_id, fresh) != 0) {
         content_free(&fresh);
         return false;
@@ -86,6 +88,9 @@ static bool fit_window(struct wls_surface *s, int32_t width, int32_t height) {
     content_free(&s->content);
     s->content = fresh;
     wls_surface_titled(s);
+    if (opened && s->scene_id != 0) {
+        wls_shell_keep_on_screen(s);
+    }
     return s->scene_id != 0;
 }
 

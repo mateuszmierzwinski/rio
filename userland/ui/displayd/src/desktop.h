@@ -63,12 +63,23 @@ int desktop_wallpaper(int32_t width, int32_t height, struct canvas *wallpaper, s
  * left side (font NULL: the icons alone). */
 void desktop_icons(struct canvas *wallpaper, const struct canvas_font *font);
 
-/* Whether screen (x, y) is on the panel's Menu button. */
-bool desktop_on_menu_button(struct canvas_rect panel_at, int32_t x, int32_t y);
+/* The Menu's tab drawn onto the wallpaper, a bubble out of the screen's top
+ * left corner (Matt, 2026-12-23: not a button as wide as the panel). */
+void desktop_menu_tab(struct canvas *wallpaper, const struct canvas_font *font);
+
+/* Where that tab is on the screen. */
+struct canvas_rect desktop_menu_tab_at(void);
+
+/* Whether screen (x, y) is on the Menu's tab. */
+bool desktop_on_menu_button(int32_t x, int32_t y);
 
 /* Where the panel goes on a screen of that size: the right edge, full height
  * but for a margin. */
 struct canvas_rect desktop_panel_at(int32_t width, int32_t height);
+
+/* The window whose taskbar row's close mark (the row's right end) is at
+ * screen (x, y), or 0: a way to close a window whatever its title bar does. */
+uint32_t desktop_panel_close_at(struct canvas_rect panel_at, const struct panel_state *st, int32_t x, int32_t y);
 
 /* The window of the taskbar row at screen (x, y), or 0 when none is there. */
 uint32_t desktop_panel_window_at(struct canvas_rect panel_at, const struct panel_state *st, int32_t x, int32_t y);

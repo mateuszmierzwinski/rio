@@ -217,6 +217,15 @@ bool clients_on_close(const struct clients *c, uint32_t id, int32_t x, int32_t y
            chrome_on_close(x - at.x, y - at.y);
 }
 
+bool clients_ask_close(struct clients *c, uint32_t id) {
+    uint32_t i, handle;
+    if (!clients_owner(c, id, &i, &handle)) {
+        return false;
+    }
+    send_event(c, i, (struct window_event){.kind = EV_CLOSE, .handle = handle});
+    return true;
+}
+
 void clients_pointer(struct clients *c, uint32_t id, int32_t x, int32_t y, uint32_t buttons) {
     uint32_t i, handle;
     struct canvas_rect at;

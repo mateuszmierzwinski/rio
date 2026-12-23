@@ -22,7 +22,7 @@
 #define WIDTH 440
 #define HEIGHT 360
 #define PAD 22
-#define PAPER 0xe6e6e6e6u
+#define PAPER UI_PAPER
 #define INK 0xff1d2633u
 #define GREY 0xff667280u
 #define ACCENT 0xff2d6f93u

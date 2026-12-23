@@ -217,12 +217,14 @@ func (b *board) Depend(script string) (openrc.Deps, error) {
 func TestTheBoardBootsOnScripts(t *testing.T) {
 	b := newBoard(t)
 	// areas (plan X1.4) loads the named shared areas' policy (areactl) in boot,
-	// before any service that maps one.
-	if got := strings.Join(b.services(), " "); got != "areas binnacle hostname qmcd sshd statsd timesyncd" {
+	// before any service that maps one: displayd, the desktop, is the first.
+	// timesyncd is in default since 2026-12-23: the boot no longer waits for
+	// the network's clock (Matt: the logo stayed for minutes).
+	if got := strings.Join(b.services(), " "); got != "areas binnacle displayd hostname qmcd sshd statsd timesyncd" {
 		t.Fatalf("services %s", got)
 	}
 	boot, def := b.startOrder("boot"), b.startOrder("default")
-	if fmt.Sprint(boot) != "[[areas hostname timesyncd]]" || fmt.Sprint(def) != "[[binnacle qmcd sshd statsd]]" {
+	if fmt.Sprint(boot) != "[[areas hostname]]" || fmt.Sprint(def) != "[[areas qmcd sshd statsd timesyncd] [binnacle displayd]]" {
 		t.Fatalf("start order: boot %v, default %v", boot, def)
 	}
 	for _, levels := range [][][]string{boot, def} {
@@ -273,12 +275,13 @@ func (b *board) checkCommands(t *testing.T) {
 		"qmcd":      "supervise-daemon qmcd --start " + pid("qmcd") + "--respawn-policy always --respawn-delay 500ms..5s --respawn-max 10 --respawn-period 60s -- /bin/qmcd -addr :9910",
 		"sshd":      "supervise-daemon sshd --start " + pid("sshd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/sshd -addr :22",
 		"statsd":    "supervise-daemon statsd --start " + pid("statsd") + "--respawn-policy always --respawn-delay 500ms..5s --respawn-max 10 --respawn-period 60s -- /bin/statsd -addr :8088",
-		"timesyncd": "supervise-daemon timesyncd --start " + pid("timesyncd") + "--ready-file /run/timesyncd.ready --ready-timeout 40s --respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/timesyncd -ready-file /run/timesyncd.ready -boot-wait 20s -retry 5s",
+		"timesyncd": "supervise-daemon timesyncd --start " + pid("timesyncd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/timesyncd -retry 5s",
+		"displayd":  "supervise-daemon displayd --start " + pid("displayd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/displayd",
 		"binnacle":  "supervise-daemon binnacle --start " + pid("binnacle") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /bin/binnacle -quiet -data /var/lib/binnacle -journal-mode delete -http-addr :8131 -grpc-addr :8132",
 		"hostname":  "hostname -F /etc/hostname",
 		"areactl":   "areactl -dir /etc/rio/areas.d",
 	}
-	if len(b.procs.runs) != 7 {
+	if len(b.procs.runs) != 8 {
 		t.Fatalf("%d programs ran", len(b.procs.runs))
 	}
 	for _, r := range b.procs.runs {

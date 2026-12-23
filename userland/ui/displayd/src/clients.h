@@ -64,6 +64,10 @@ bool clients_owner(const struct clients *c, uint32_t id, uint32_t *slot, uint32_
  * press on the close button an EV_CLOSE. Nothing for a window not a program's. */
 void clients_pointer(struct clients *c, uint32_t id, int32_t x, int32_t y, uint32_t buttons);
 
+/* Program window `id` asked to close (an EV_CLOSE: the program decides), as
+ * by its close button. False when the window is no program's. */
+bool clients_ask_close(struct clients *c, uint32_t id);
+
 /* Whether screen (x, y) is on the close button of program window `id`. */
 bool clients_on_close(const struct clients *c, uint32_t id, int32_t x, int32_t y);
 

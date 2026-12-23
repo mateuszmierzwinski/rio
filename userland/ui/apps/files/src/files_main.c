@@ -25,10 +25,12 @@
 #define WIDTH 680
 #define HEIGHT 450
 #define BAR_H 40
+#define ARROWS_X 10 /* the bar's back, forward and up buttons start here */
+#define ARROW_W 30  /* each one's width */
 #define SIDE_W 150
 #define FOOT_H 24
 #define ROW_H 28
-#define PAPER 0xe6e6e6e6u
+#define PAPER UI_PAPER
 #define SIDE_TINT canvas_rgba(80, 100, 130, 20) /* a little shade over the paper */
 #define INK 0xff1d2633u
 #define GREY 0xff667280u
@@ -105,15 +107,41 @@ static void say_cut(struct canvas *c, int32_t x, int32_t y, float px, const char
     canvas_text(c, &f.font, x, y, px, cut, ink);
 }
 
+enum arrow { ARROW_BACK, ARROW_FORWARD, ARROW_UP };
+
+/* An arrow drawn (a head and a shaft), centred on (cx, cy): back points
+ * left, forward right, up up. */
+static void arrow(struct canvas *c, enum arrow which, int32_t cx, int32_t cy, canvas_color ink) {
+    float x = (float)cx, y = (float)cy, d = which == ARROW_BACK ? -1.0f : 1.0f;
+    if (which == ARROW_UP) {
+        const float head[6] = {x, y - 7.0f, x - 6.5f, y, x + 6.5f, y};
+        canvas_triangle(c, head, ink);
+        canvas_fill(c, (struct canvas_rect){cx - 2, cy, 4, 7}, ink);
+        return;
+    }
+    const float head[6] = {x + 7.0f * d, y, x, y - 6.5f, x, y + 6.5f};
+    canvas_triangle(c, head, ink);
+    canvas_fill(c, (struct canvas_rect){which == ARROW_BACK ? cx : cx - 7, cy - 2, 7, 4}, ink);
+}
+
+/* The bar's three buttons, left to right: back, forward, up; each greyed
+ * when there is nowhere to go that way. */
+static void draw_arrows(struct canvas *c) {
+    bool can[3] = {f.history.at > 0, f.history.at + 1u < f.history.n, strcmp(f.path, "/") != 0};
+    canvas_round_rect(c, (struct canvas_rect){ARROWS_X, 7, 3 * ARROW_W, 26}, 8, FIELD);
+    for (int32_t i = 0; i < 3; i++) {
+        arrow(c, (enum arrow)i, ARROWS_X + i * ARROW_W + ARROW_W / 2, 20, can[i] ? INK : 0xffb0b8c0u);
+    }
+}
+
 static void draw_bar(void) {
+    int32_t field = ARROWS_X + 3 * ARROW_W + 8;
     struct canvas c = part((struct canvas_rect){0, UI_CONTENT_TOP, WIDTH, BAR_H});
     canvas_fill(&c, (struct canvas_rect){0, 0, WIDTH, BAR_H}, PAPER);
-    canvas_round_rect(&c, (struct canvas_rect){10, 7, 60, 26}, 8, FIELD);
-    canvas_text(&c, &f.font, 20, 26, 17.0f, "<", f.history.at > 0 ? INK : 0xffb0b8c0u);
-    canvas_text(&c, &f.font, 46, 26, 17.0f, ">", f.history.at + 1u < f.history.n ? INK : 0xffb0b8c0u);
-    canvas_round_rect(&c, (struct canvas_rect){80, 7, WIDTH - 92, 26}, 8, FIELD);
-    icon_draw(&c, ICON_FOLDER, 88, 10, 20);
-    say_cut(&c, 116, 25, 15.0f, f.path, WIDTH - 140, INK);
+    draw_arrows(&c);
+    canvas_round_rect(&c, (struct canvas_rect){field, 7, WIDTH - field - 12, 26}, 8, FIELD);
+    icon_draw(&c, ICON_FOLDER, field + 8, 10, 20);
+    say_cut(&c, field + 36, 25, 15.0f, f.path, WIDTH - field - 60, INK);
     canvas_fill_over(&c, (struct canvas_rect){0, BAR_H - 1, WIDTH, 1}, 0x3013171bu);
 }
 
@@ -231,10 +259,14 @@ static void go_up(void) {
 
 /* ── events ────────────────────────────────────────────────────────────── */
 
+/* A press in the bar at window x: on an arrow, that way. */
 static void press_bar(int32_t x) {
-    const char *to = x >= 10 && x < 40 ? files_back(&f.history) : (x >= 40 && x < 70 ? files_forward(&f.history) : NULL);
+    int32_t which = x >= ARROWS_X ? (x - ARROWS_X) / ARROW_W : -1;
+    const char *to = which == ARROW_BACK ? files_back(&f.history) : (which == ARROW_FORWARD ? files_forward(&f.history) : NULL);
     if (to != NULL) {
         show(to, false);
+    } else if (which == ARROW_UP) {
+        go_up();
     }
 }
 

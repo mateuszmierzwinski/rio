@@ -99,6 +99,10 @@ bool wls_owner(const struct wls *w, uint32_t id);
  * a press, the client is asked to close it. */
 bool wls_close_pressed(struct wls *w, uint32_t id, int32_t x, int32_t y);
 
+/* Window `id`'s client asked to close it (xdg_toplevel.close), whatever
+ * draws its title bar. False when the window is no Wayland client's. */
+bool wls_ask_close(struct wls *w, uint32_t id);
+
 /* The pointer at screen (x, y) with VNC's buttons (1 left, 2 middle, 4
  * right), over scene window `under`: enter, leave, motion and buttons for the
  * client whose content it is over. */
@@ -125,6 +129,10 @@ int wls_compositor_init(struct wls *w);
 void wls_shell_first_commit(struct wls_surface *s);
 void wls_shell_close(struct wls_surface *s);
 void wls_shell_zoom(struct wls_surface *s, bool zoom);
+
+/* A window that just opened, kept where its title bar can be reached: zoomed
+ * when too large for the free part of the screen, moved in when it hangs out. */
+void wls_shell_keep_on_screen(struct wls_surface *s);
 void wls_shell_reconfigure(struct wls_surface *s);
 void wls_shell_move(struct wls_surface *s);
 int wls_shell_init(struct wls *w);

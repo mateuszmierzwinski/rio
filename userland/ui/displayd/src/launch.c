@@ -59,10 +59,10 @@ int32_t launch_icon_at(int32_t height, int32_t x, int32_t y) {
     return -1;
 }
 
-struct canvas_rect launch_menu_place(struct canvas_rect panel_at, int32_t screen_height, uint32_t rows) {
-    int32_t h = (int32_t)rows * MENU_ROW + 2 * MENU_PAD, y = panel_at.y + 236;
+struct canvas_rect launch_menu_place(struct canvas_rect tab_at, int32_t screen_height, uint32_t rows) {
+    int32_t h = (int32_t)rows * MENU_ROW + 2 * MENU_PAD, y = tab_at.y + tab_at.h + 6;
     y = y + h > screen_height - 8 ? screen_height - 8 - h : y;
-    return (struct canvas_rect){panel_at.x - MENU_WIDTH - 10, y < 8 ? 8 : y, MENU_WIDTH, h};
+    return (struct canvas_rect){tab_at.x + 8, y < 8 ? 8 : y, MENU_WIDTH, h};
 }
 
 int32_t launch_menu_row_at(uint32_t rows, int32_t x, int32_t y) {

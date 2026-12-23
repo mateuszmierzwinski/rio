@@ -224,7 +224,31 @@ static void test_a_bare_window_is_only_its_pixels(void) {
           s.window[s.order[0]].shadow.px == NULL);
 }
 
+/* A program fills its whole rectangle; under a tab its body's three round
+ * corners show through the frame's roundness, not square (Matt, 2026-12-23). */
+static void test_a_programs_surface_is_rounded_at_the_foot(void) {
+    static uint32_t px[120 * 100];
+    struct canvas_rect at = {60, 40, 120, 100};
+    fresh();
+    for (int i = 0; i < 120 * 100; i++) {
+        px[i] = 0xffff0000u;
+    }
+    uint32_t id = scene_open_on(&s, at, (struct canvas){px, 120, 100, 120}, true);
+    scene_set_tab(&s, id, (struct canvas_tab){.width = 60, .height = 24, .flare = 12});
+    compose();
+    CHECK(id != 0 && back_px[(40 + 99) * W + 60] != 0xffff0000u);       /* the corner's tip: not the program's */
+    CHECK(back_px[(40 + 99) * W + 60 + 119] != 0xffff0000u);
+    CHECK(back_px[(40 + 99) * W + 60 + 60] == 0xffff0000u);             /* the foot's middle: all of it */
+    CHECK(back_px[(40 + 60) * W + 60] == 0xffff0000u);                  /* the side above the corner */
+    CHECK(back_px[(40 + 99 - 11) * W + 60 + 11] == 0xffff0000u);        /* inside the corner's curve */
+    CHECK(back_px[(40 + 10) * W + 60 + 100] != 0xffff0000u);            /* beside the tab: never the program's */
+    CHECK(back_px[(40 + 24) * W + 60 + 119] != 0xffff0000u);            /* the body's top right corner: round too */
+    CHECK(back_px[(40 + 24) * W + 60 + 60] == 0xffff0000u);             /* the body's first row, past the tab */
+    scene_close(&s, id);
+}
+
 int main(void) {
+    RUN(test_a_programs_surface_is_rounded_at_the_foot);
     RUN(test_the_wallpaper_alone);
     RUN(test_a_window_with_its_shadow);
     RUN(test_moving_restores_what_was_under);

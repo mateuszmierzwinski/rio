@@ -14,6 +14,11 @@
 #include "canvas.h"
 #include "window_proto.h"
 
+/* A program's paper is its window's frosted glass, which the server draws:
+ * the program clears to this and draws its content on it, inside the
+ * decoration, as one sheet with the tab (Matt, 2026-12-23: an opaque paper of
+ * its own lay over the frame). */
+#define UI_PAPER 0x00000000u
 #define UI_CONTENT_TOP 24
 
 struct ui {

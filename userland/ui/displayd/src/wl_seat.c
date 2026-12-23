@@ -132,6 +132,15 @@ void wls_pointer(struct wls *w, uint32_t under, int32_t x, int32_t y, uint32_t b
     w->buttons = s != NULL ? buttons : 0u;
 }
 
+bool wls_ask_close(struct wls *w, uint32_t id) {
+    struct wls_surface *s = wls_surface_of_window(w, id);
+    if (s == NULL) {
+        return false;
+    }
+    wls_shell_close(s);
+    return true;
+}
+
 bool wls_close_pressed(struct wls *w, uint32_t id, int32_t x, int32_t y) {
     struct wls_surface *s = wls_surface_of_window(w, id);
     struct canvas_rect at;

@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "effects.h"
 #include "launch.h"
@@ -10,9 +11,16 @@
 #define SMALL 8 /* the wallpaper is made at 1/SMALL of the screen */
 #define INK 0xff1d2633u
 #define GREY 0xff667280u
-#define ROW_H 56
-#define TASKS_TOP 330
-#define PAD 20
+#define ROW_H 35       /* a task's plate and the gap under it */
+#define TASKS_TOP 150
+#define TASK_ICON 21   /* two thirds of the 32 it was (Matt, 2026-12-23) */
+#define PAD 12
+#define PANEL_NARROWEST 154 /* two thirds of the 230 it was */
+#define CLOCK_PX 44.0f
+#define METERS_Y 90
+#define METER_GAP 8    /* clear between two meters */
+#define MENU_TAB_ROUND 16
+#define CLOSE_MARK_ROOM 22 /* a task plate's right end: its close mark */
 
 /* ── the wallpaper ────────────────────────────────────────────────────────── */
 
@@ -112,6 +120,23 @@ static int32_t say_width(const struct canvas_font *f, float px, const char *text
     return f != NULL ? canvas_text_width(f, px, text) : 0;
 }
 
+/* Words cut to `room` pixels, ".." in place of what did not fit (never
+ * inside a UTF-8 character). */
+static void say_fitted(struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, float px, const char *text,
+                       int32_t room, canvas_color color) {
+    char cut[64];
+    size_t n = strlen(text) < sizeof cut - 3u ? strlen(text) : sizeof cut - 3u;
+    memcpy(cut, text, n), cut[n] = '\0';
+    while (n > 1 && say_width(f, px, cut) > room) {
+        n--;
+        while (n > 1 && ((uint8_t)cut[n] & 0xc0u) == 0x80u) {
+            n--;
+        }
+        memcpy(cut + n, "..", 3);
+    }
+    say(c, f, x, y, px, cut, color);
+}
+
 /* Words centred on x, with a soft light halo so they read on any wallpaper. */
 static void label(struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, const char *text) {
     int32_t w = f != NULL ? canvas_text_width(f, 15.0f, text) : 0;
@@ -130,8 +155,25 @@ void desktop_icons(struct canvas *wallpaper, const struct canvas_font *font) {
     }
 }
 
-bool desktop_on_menu_button(struct canvas_rect at, int32_t x, int32_t y) {
-    return x >= at.x + PAD - 6 && x < at.x + at.w - PAD + 6 && y >= at.y + 236 && y < at.y + 236 + 38;
+/* The Menu's tab: a bubble out of the screen's top left corner, on the
+ * wallpaper like the icons; the menu unfolds under it, to the right. */
+void desktop_menu_tab(struct canvas *wallpaper, const struct canvas_font *font) {
+    struct canvas_rect b = desktop_menu_tab_at();
+    canvas_round_rect(wallpaper, (struct canvas_rect){-MENU_TAB_ROUND, -MENU_TAB_ROUND, b.w + MENU_TAB_ROUND, b.h + MENU_TAB_ROUND},
+                      MENU_TAB_ROUND, canvas_rgba(255, 255, 255, 215));
+    for (int32_t i = 0; i < 3; i++) {
+        canvas_fill(wallpaper, (struct canvas_rect){14, 10 + i * 5, 14, 2}, INK);
+    }
+    say(wallpaper, font, 36, 21, 15.0f, "Menu", INK);
+}
+
+struct canvas_rect desktop_menu_tab_at(void) {
+    return (struct canvas_rect){0, 0, 88, 32};
+}
+
+bool desktop_on_menu_button(int32_t x, int32_t y) {
+    struct canvas_rect b = desktop_menu_tab_at();
+    return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
 }
 
 /* ── the panel ────────────────────────────────────────────────────────────── */
@@ -147,13 +189,13 @@ void panel_add_task(struct panel_state *st, uint32_t window, enum icon icon, con
 }
 
 struct canvas_rect desktop_panel_at(int32_t width, int32_t height) {
-    int32_t w = width * 300 / 1920, margin = width * 24 / 1920;
-    w = w < 230 ? 230 : w;
+    int32_t w = width * 200 / 1920, margin = width * 24 / 1920;
+    w = w < PANEL_NARROWEST ? PANEL_NARROWEST : w;
     return (struct canvas_rect){width - w - margin, margin, w, height - 2 * margin};
 }
 
 static struct canvas_rect row_box(int32_t width, uint32_t i) {
-    return (struct canvas_rect){10, TASKS_TOP + (int32_t)i * ROW_H, width - 20, ROW_H - 6};
+    return (struct canvas_rect){6, TASKS_TOP + (int32_t)i * ROW_H, width - 12, ROW_H - 3};
 }
 
 uint32_t desktop_panel_window_at(struct canvas_rect at, const struct panel_state *st, int32_t x, int32_t y) {
@@ -164,6 +206,10 @@ uint32_t desktop_panel_window_at(struct canvas_rect at, const struct panel_state
         }
     }
     return 0;
+}
+
+uint32_t desktop_panel_close_at(struct canvas_rect at, const struct panel_state *st, int32_t x, int32_t y) {
+    return x >= at.x + at.w - 6 - CLOSE_MARK_ROOM ? desktop_panel_window_at(at, st, x, y) : 0;
 }
 
 /* Light glass: the blurred wallpaper under the panel, frosted nearly white,
@@ -178,55 +224,57 @@ static void panel_glass(struct canvas *panel, const struct canvas *blurred, stru
     canvas_round_corners(panel, 18);
 }
 
+/* The time and, under it, the date in smaller letters: both centred. */
 static void clock_and_date(struct canvas *c, const struct panel_state *st) {
     char time[8];
+    const char *half = "";
     int hour = (int)(st->hour % 24), minute = (int)(st->minute % 60);
     if (st->clock12) {
         snprintf(time, sizeof time, "%d:%02d", hour % 12 == 0 ? 12 : hour % 12, minute);
-        say(c, st->font, say_width(st->font, 50.0f, time) + PAD + 8, 70, 22.0f, hour < 12 ? "AM" : "PM", GREY);
+        half = hour < 12 ? "AM" : "PM";
     } else {
         snprintf(time, sizeof time, "%02d:%02d", hour, minute);
     }
-    say(c, st->font, PAD, 70, 50.0f, time, INK);
-    say(c, st->font, PAD, 102, 19.0f, st->date, GREY);
+    int32_t w = say_width(st->font, CLOCK_PX, time), tail = half[0] != '\0' ? say_width(st->font, 15.0f, half) + 5 : 0;
+    int32_t x = (c->width - w - tail) / 2;
+    say(c, st->font, x, 50, CLOCK_PX, time, INK);
+    say(c, st->font, x + w + 5, 50, 15.0f, half, GREY);
+    say(c, st->font, (c->width - say_width(st->font, 14.0f, st->date)) / 2, 72, 14.0f, st->date, GREY);
 }
 
 /* Wired network (a plug's two prongs on a body) and sound (a speaker and a
- * wave): what the board has. */
+ * wave), small, at the panel's foot: what the board has. */
 static void status_icons(struct canvas *c, int32_t y) {
-    canvas_round_rect(c, (struct canvas_rect){PAD, y + 4, 18, 12}, 3, 0xff3a4552u);
-    canvas_fill(c, (struct canvas_rect){PAD + 4, y, 3, 5}, 0xff3a4552u);
-    canvas_fill(c, (struct canvas_rect){PAD + 11, y, 3, 5}, 0xff3a4552u);
-    canvas_fill(c, (struct canvas_rect){PAD + 8, y + 16, 2, 5}, 0xff3a4552u);
-    const float cone[6] = {(float)PAD + 50, (float)y + 10, (float)PAD + 60, (float)y + 1, (float)PAD + 60,
-                           (float)y + 19};
-    canvas_fill(c, (struct canvas_rect){PAD + 44, y + 6, 7, 8}, 0xff3a4552u);
-    canvas_triangle(c, cone, 0xff3a4552u);
-    canvas_fill(c, (struct canvas_rect){PAD + 64, y + 6, 2, 8}, 0xff3a4552u);
-    canvas_fill(c, (struct canvas_rect){PAD + 68, y + 3, 2, 14}, 0xff3a4552u);
+    const canvas_color ink = 0xff3a4552u;
+    const float cone[6] = {(float)PAD + 25, (float)y + 5, (float)PAD + 30, (float)y, (float)PAD + 30, (float)y + 10};
+    canvas_round_rect(c, (struct canvas_rect){PAD, y + 2, 9, 6}, 2, ink);
+    canvas_fill(c, (struct canvas_rect){PAD + 2, y, 1, 3}, ink);
+    canvas_fill(c, (struct canvas_rect){PAD + 6, y, 1, 3}, ink);
+    canvas_fill(c, (struct canvas_rect){PAD + 4, y + 8, 1, 3}, ink);
+    canvas_fill(c, (struct canvas_rect){PAD + 22, y + 3, 4, 4}, ink);
+    canvas_triangle(c, cone, ink);
+    canvas_fill(c, (struct canvas_rect){PAD + 32, y + 3, 1, 4}, ink);
+    canvas_fill(c, (struct canvas_rect){PAD + 34, y + 1, 1, 8}, ink);
 }
 
-static void meter(struct canvas *c, const struct canvas_font *f, const struct panel_meter *m, int32_t x, int32_t y) {
+/* One meter: its bars and its name under them, `room` wide with a clear gap
+ * kept to the next one, so four read as four. */
+static void meter(struct canvas *c, const struct canvas_font *f, const struct panel_meter *m, int32_t x, int32_t room) {
+    int32_t pitch = (room - METER_GAP) / (int32_t)PANEL_METER_BARS;
     for (uint32_t i = 0; i < PANEL_METER_BARS; i++) {
-        int32_t h = 2 + m->bar[i] * 30 / 100;
-        canvas_fill(c, (struct canvas_rect){x + (int32_t)i * 6, y + 32 - h, 4, h},
+        int32_t h = 2 + m->bar[i] * 26 / 100;
+        canvas_fill(c, (struct canvas_rect){x + (int32_t)i * pitch, METERS_Y + 28 - h, pitch - 1, h},
                     i + 1u == PANEL_METER_BARS ? 0xff2f7fd0u : 0xff7fa9cfu);
     }
-    say(c, f, x + 4, y + 52, 13.0f, m->label, GREY);
-}
-
-static void menu_button(struct canvas *c, const struct canvas_font *f, int32_t y) {
-    struct canvas_rect b = {PAD - 6, y, c->width - 2 * PAD + 12, 38};
-    canvas_round_rect(c, b, 10, canvas_rgba(255, 255, 255, 220));
-    for (int32_t i = 0; i < 3; i++) {
-        canvas_fill(c, (struct canvas_rect){b.x + b.w / 2 - 44, y + 12 + i * 6, 16, 2}, INK);
-    }
-    say(c, f, b.x + b.w / 2 - 18, y + 25, 17.0f, "Menu", INK);
+    say(c, f, x, METERS_Y + 42, 11.0f, m->label, GREY);
 }
 
 static void mark(struct canvas *c, uint8_t which, int32_t x, int32_t mid) {
-    if (which == PANEL_MARK_DOT) {
-        canvas_round_rect(c, (struct canvas_rect){x, mid - 3, 6, 6}, 3, 0xff3a4552u);
+    if (which == PANEL_MARK_DOT) { /* a running window: its close mark, a small x */
+        for (int32_t i = 0; i < 7; i++) {
+            canvas_fill(c, (struct canvas_rect){x - 3 + i, mid - 3 + i, 2, 1}, 0xff3a4552u);
+            canvas_fill(c, (struct canvas_rect){x - 3 + i, mid + 3 - i, 2, 1}, 0xff3a4552u);
+        }
     } else if (which == PANEL_MARK_PAUSE) {
         canvas_fill(c, (struct canvas_rect){x - 2, mid - 6, 3, 12}, 0xff3a4552u);
         canvas_fill(c, (struct canvas_rect){x + 4, mid - 6, 3, 12}, 0xff3a4552u);
@@ -237,29 +285,27 @@ static void task_row(struct canvas *c, const struct panel_state *st, uint32_t i)
     const struct panel_task *t = &st->task[i];
     struct canvas_rect b = row_box(c->width, i);
     if (i == st->active) {
-        canvas_round_rect(c, b, 10, canvas_rgba(255, 255, 255, 170));
+        canvas_round_rect(c, b, 8, canvas_rgba(255, 255, 255, 170));
     }
-    icon_draw(c, t->icon, b.x + 8, b.y + 9, 32);
-    say(c, st->font, b.x + 52, b.y + (t->note != NULL ? 22 : 31), 16.0f, t->name, INK);
+    icon_draw(c, t->icon, b.x + 5, b.y + (b.h - TASK_ICON) / 2, TASK_ICON);
+    int32_t room = b.w - TASK_ICON - 11 - CLOSE_MARK_ROOM;
+    say_fitted(c, st->font, b.x + TASK_ICON + 11, b.y + (t->note != NULL ? 14 : 20), 13.0f, t->name, room, INK);
     if (t->note != NULL) {
-        say(c, st->font, b.x + 52, b.y + 41, 13.0f, t->note, GREY);
+        say_fitted(c, st->font, b.x + TASK_ICON + 11, b.y + 26, 10.0f, t->note, room, GREY);
     }
-    mark(c, t->mark, b.x + b.w - 18, b.y + b.h / 2);
+    mark(c, t->mark, b.x + b.w - 12, b.y + b.h / 2);
 }
 
 void desktop_panel(struct canvas *panel, const struct canvas *blurred, struct canvas_rect at,
                    const struct panel_state *st) {
-    int32_t step = (panel->width - 2 * PAD) / (int32_t)PANEL_METERS;
+    int32_t step = (panel->width - 2 * PAD + METER_GAP) / (int32_t)PANEL_METERS;
     panel_glass(panel, blurred, at);
     clock_and_date(panel, st);
-    status_icons(panel, 128);
     for (uint32_t i = 0; i < PANEL_METERS; i++) {
-        meter(panel, st->font, &st->meter[i], PAD + (int32_t)i * step, 166);
+        meter(panel, st->font, &st->meter[i], PAD + (int32_t)i * step, step);
     }
-    menu_button(panel, st->font, 236);
-    canvas_fill_over(panel, (struct canvas_rect){PAD, 292, panel->width - 2 * PAD, 1}, 0x3013171bu /* a hairline, premultiplied */);
-    say(panel, st->font, PAD, 316, 12.0f, "TASKBAR", GREY);
     for (uint32_t i = 0; i < st->tasks && i < PANEL_TASKS_MAX; i++) {
         task_row(panel, st, i);
     }
+    status_icons(panel, panel->height - 22);
 }

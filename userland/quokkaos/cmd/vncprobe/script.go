@@ -10,7 +10,7 @@ import (
 
 var (
 	// errScript is a -click or -drag that is not numbers.
-	errScript = errors.New("vncprobe: -click is x,y and -drag x0,y0,x1,y1")
+	errScript = errors.New("vncprobe: -click is x,y, -drag x0,y0,x1,y1 and -wheel x,y,n (n notches, not 0, at most 100)")
 	// errType is -type text that is not printable ASCII (its keysyms are the
 	// characters themselves only there).
 	errType = errors.New("vncprobe: -type takes printable ASCII")
@@ -24,34 +24,87 @@ var namedKeys = map[string]uint32{"Escape": 0xff1b, "Return": 0xff0d, "BackSpace
 // dragSteps is how many moves a drag is made of: a desktop sees it move.
 const dragSteps = 12
 
-// script turns the flags into a viewer's events: the click, the drag (press,
-// moves, release), each character typed, then the named key (each pressed
-// and released).
-func script(click, drag, typed, key string) ([]rfb.InputEvent, error) {
-	var out []rfb.InputEvent
-	if click != "" {
-		var x, y int
-		if _, err := fmt.Sscanf(click, "%d,%d", &x, &y); err != nil {
-			return nil, errScript
-		}
-		out = append(out, rfb.InputEvent{X: x, Y: y, Buttons: 1}, rfb.InputEvent{X: x, Y: y})
-	}
-	if drag != "" {
-		d, err := dragOf(drag)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, d...)
-	}
-	t, err := typedEvents(typed)
+// wheelUp and wheelDown are RFB's buttons 4 and 5: one notch each press.
+const (
+	wheelUp   = 1 << 3
+	wheelDown = 1 << 4
+)
+
+// request is what the flags ask for, as given.
+type request struct {
+	click  string // "x,y"
+	double bool   // the click twice in a row: a double click
+	wheel  string // "x,y,n": n notches at (x, y), down when positive
+	drag   string // "x0,y0,x1,y1"
+	typed  string
+	key    string
+}
+
+// script turns the flags into a viewer's events: the click (twice for a
+// double click), the wheel's notches, the drag (press, moves, release), each
+// character typed, then the named key (each pressed and released).
+func script(r request) ([]rfb.InputEvent, error) {
+	out, err := pointerEvents(r)
 	if err != nil {
 		return nil, err
 	}
-	k, err := keyEvents(key)
+	t, err := typedEvents(r.typed)
+	if err != nil {
+		return nil, err
+	}
+	k, err := keyEvents(r.key)
 	if err != nil {
 		return nil, err
 	}
 	return append(append(out, t...), k...), nil
+}
+
+// pointerEvents is the click, the wheel and the drag, in that order.
+func pointerEvents(r request) ([]rfb.InputEvent, error) {
+	var out []rfb.InputEvent
+	if r.click != "" {
+		var x, y int
+		if _, err := fmt.Sscanf(r.click, "%d,%d", &x, &y); err != nil {
+			return nil, errScript
+		}
+		out = append(out, rfb.InputEvent{X: x, Y: y, Buttons: 1}, rfb.InputEvent{X: x, Y: y})
+		if r.double {
+			out = append(out, rfb.InputEvent{X: x, Y: y, Buttons: 1}, rfb.InputEvent{X: x, Y: y})
+		}
+	}
+	w, err := wheelOf(r.wheel)
+	if err != nil {
+		return nil, err
+	}
+	d, err := dragOf(r.drag)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(out, w...), d...), nil
+}
+
+// wheelMost bounds a -wheel's notches: a probe, not a flood.
+const wheelMost = 100
+
+// wheelOf is n notches of the wheel at (x, y): each a wheel button pressed
+// and released, as a viewer sends them ("": none).
+func wheelOf(wheel string) ([]rfb.InputEvent, error) {
+	if wheel == "" {
+		return nil, nil
+	}
+	var x, y, n int
+	if _, err := fmt.Sscanf(wheel, "%d,%d,%d", &x, &y, &n); err != nil || n == 0 || n > wheelMost || n < -wheelMost {
+		return nil, errScript
+	}
+	button := uint8(wheelDown)
+	if n < 0 {
+		button, n = wheelUp, -n
+	}
+	out := []rfb.InputEvent{{X: x, Y: y}}
+	for range n {
+		out = append(out, rfb.InputEvent{X: x, Y: y, Buttons: button}, rfb.InputEvent{X: x, Y: y})
+	}
+	return out, nil
 }
 
 // press is a key pressed and released.
@@ -98,7 +151,11 @@ func keyEvents(key string) ([]rfb.InputEvent, error) {
 	return press(sym), nil
 }
 
+// dragOf is a drag with the left button from one point to another ("": none).
 func dragOf(drag string) ([]rfb.InputEvent, error) {
+	if drag == "" {
+		return nil, nil
+	}
 	var x0, y0, x1, y1 int
 	if _, err := fmt.Sscanf(drag, "%d,%d,%d,%d", &x0, &y0, &x1, &y1); err != nil {
 		return nil, errScript

@@ -25,9 +25,9 @@
 #define COLS 80
 #define ROWS 24
 #define FONT_PX 15.0f
-#define PAD 8
+#define PAD 12 /* clear of the frame and its rounded corners */
 #define GLYPHS 224u /* code points 32..255 */
-#define PAPER 0xe6e6e6e6u /* white at 230, premultiplied: light frosted glass */
+#define PAPER UI_PAPER
 #define INK 0xff1d2633u
 #define COMMAND_MAX 8 /* the program and its arguments */
 #define QUIET_POLLS 60u /* after this many polls with no output, poll slower */

@@ -368,20 +368,58 @@ static void draw_clipped(const struct target *t, struct canvas_rect clip, const 
     }
 }
 
-/* Where a window's surface may show: a program's (whose pixels the server did
- * not shape) only in the body below its tab; the server's own, everywhere. */
-static struct canvas_rect surface_clip(const struct window *w, struct canvas_rect clip) {
-    if (!w->external || w->tab.height == 0) {
-        return clip;
+#define CORNER_MAX 32 /* the largest corner radius a program's surface is shaped to */
+
+/* One bottom corner square of a program's surface, at window (cx, cy), drawn
+ * through the glass's own coverage there: the program fills its whole
+ * rectangle, and would otherwise show square through the rounded frame. */
+static void draw_shaped_corner(const struct target *t, struct canvas_rect clip, const struct window *w, int32_t cx,
+                               int32_t cy, int32_t r) {
+    uint32_t px[CORNER_MAX * CORNER_MAX];
+    struct canvas piece = {px, r, r, r};
+    for (int32_t y = 0; y < r; y++) {
+        for (int32_t x = 0; x < r; x++) {
+            uint32_t a = w->glass.px[(cy + y) * w->glass.stride + cx + x] >> 24;
+            uint32_t p = w->surface.px[(cy + y) * w->surface.stride + cx + x];
+            px[y * r + x] = ((p >> 24) * a / 255u) << 24 | ((p >> 16 & 0xffu) * a / 255u) << 16 |
+                            ((p >> 8 & 0xffu) * a / 255u) << 8 | (p & 0xffu) * a / 255u;
+        }
     }
-    return rect_intersect(clip, (struct canvas_rect){w->at.x, w->at.y + w->tab.height, w->at.w,
-                                                     w->at.h - w->tab.height});
+    draw_clipped(t, clip, &piece, w->at.x + cx, w->at.y + cy);
 }
 
-static void draw_window(const struct target *t, struct canvas_rect clip, const struct window *w) {
+/* A program's surface (whose pixels the server did not shape): only the body
+ * below its tab, and the body's three round corners (top right and both at
+ * the foot; the top left meets the tab) through the frame's roundness. */
+static void draw_program_surface(const struct target *t, struct canvas_rect clip, const struct window *w, int32_t r) {
+    int32_t top = w->at.y + w->tab.height, foot = w->at.y + w->at.h - r;
+    const struct canvas_rect whole[3] = {{w->at.x, top, w->at.w - r, r},
+                                         {w->at.x, top + r, w->at.w, foot - top - r},
+                                         {w->at.x + r, foot, w->at.w - 2 * r, r}};
+    for (uint32_t i = 0; i < 3; i++) {
+        draw_clipped(t, rect_intersect(clip, whole[i]), &w->surface, w->at.x, w->at.y);
+    }
+    draw_shaped_corner(t, clip, w, w->at.w - r, w->tab.height, r);
+    draw_shaped_corner(t, clip, w, 0, w->at.h - r, r);
+    draw_shaped_corner(t, clip, w, w->at.w - r, w->at.h - r, r);
+}
+
+/* Whether w's surface is a program's under a tab, small enough corners and
+ * a glass to take their shape from. */
+static bool shaped_by_server(const struct window *w, int32_t r) {
+    return w->external && w->tab.height != 0 && r > 0 && r <= CORNER_MAX && w->glass.px != NULL &&
+           w->surface.px != NULL && w->at.w > 2 * r && w->at.h > w->tab.height + 2 * r &&
+           w->surface.width >= w->at.w && w->surface.height >= w->at.h;
+}
+
+static void draw_window(const struct target *t, struct canvas_rect clip, const struct window *w, int32_t radius) {
     draw_clipped(t, clip, &w->shadow, w->at.x - w->shadow_pad, w->at.y - w->shadow_pad);
     draw_clipped(t, clip, &w->glass, w->at.x, w->at.y);
-    draw_clipped(t, surface_clip(w, clip), &w->surface, w->at.x, w->at.y);
+    if (shaped_by_server(w, radius)) {
+        draw_program_surface(t, clip, w, radius);
+    } else {
+        draw_clipped(t, clip, &w->surface, w->at.x, w->at.y);
+    }
     if (w->frame.px != NULL) {
         draw_clipped(t, clip, &w->frame, w->at.x, w->at.y);
     }
@@ -413,7 +451,7 @@ static void draw_windows(const struct scene *s, const struct target *t, struct c
     for (uint32_t i = from; i < upto; i++) {
         const struct window *w = &s->window[s->order[i]];
         if (!w->hidden && rect_overlaps(footprint(w), clip)) {
-            draw_window(t, clip, w);
+            draw_window(t, clip, w, s->radius);
         }
     }
 }

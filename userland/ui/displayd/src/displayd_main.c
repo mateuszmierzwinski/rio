@@ -76,6 +76,8 @@ static struct {
     bool has_demo;          /* -d: the painted demo windows are open */
     uint32_t menu;          /* the open Menu's window; 0: closed */
     int32_t icon;           /* the desktop icon pressed last; -1: none */
+    bool alt;               /* an Alt key is held */
+    uint32_t keys_top;      /* the topmost window when keys_follow_the_top last looked */
     double icon_at;         /* when: a second press within DOUBLE_CLICK_S starts it */
     time_t settings_changed; /* the settings file's time when it was last read */
     off_t settings_size;
@@ -111,6 +113,10 @@ static bool load_font(const char *path) {
     return n != 0 && canvas_font_load(&d.font, d.font_bytes, n) == 0;
 }
 
+#define KEY_ALT_L 0xffe9u /* X keysyms, as the input ring carries them */
+#define KEY_ALT_R 0xffeau
+#define KEY_F4 0xffc1u
+
 static void update_panel(void);
 
 /* ── input: the pointer and keys from the ring ─────────────────────────────── */
@@ -118,6 +124,28 @@ static void update_panel(void);
 static uint32_t panel_button(void *ctx, int32_t x, int32_t y) {
     (void)ctx;
     return desktop_panel_window_at(d.scene.panel_at, &d.panel_state, x, y);
+}
+
+/* Window `id` asked to close, whoever owns it: its program or its Wayland
+ * client decides. False for 0 and for a window that is neither's. */
+static bool ask_close(uint32_t id) {
+    return id != 0 && (clients_ask_close(&d.clients, id) || (d.has_wayland && wls_ask_close(&d.wayland, id)));
+}
+
+/* Alt held (either one), and whether this key with it is the desktop's own:
+ * Alt+F4 asks the focused window to close. True when the key is spent. */
+static bool desktop_key(uint32_t keysym, bool down) {
+    if (keysym == KEY_ALT_L || keysym == KEY_ALT_R) {
+        d.alt = down;
+        return false; /* programs see Alt too */
+    }
+    if (d.alt && keysym == KEY_F4) {
+        if (down) {
+            (void)ask_close(d.wm.focus);
+        }
+        return true;
+    }
+    return false;
 }
 
 /* A press on a program window's close button is the program's (it decides
@@ -128,6 +156,9 @@ static uint32_t panel_button(void *ctx, int32_t x, int32_t y) {
  * act on (they decide whether to close), and nothing else's. */
 static bool close_pressed(uint32_t under, int32_t x, int32_t y, uint32_t buttons) {
     bool fresh = (buttons & 1u) != 0 && (d.wm.buttons & 1u) == 0;
+    if (fresh && ask_close(desktop_panel_close_at(d.scene.panel_at, &d.panel_state, x, y))) {
+        return true;
+    }
     if (fresh && clients_on_close(&d.clients, under, x, y)) {
         clients_pointer(&d.clients, under, x, y, buttons);
         return true;
@@ -167,7 +198,7 @@ static void close_menu(void) {
 static void open_menu(void) {
     uint32_t rows = 0;
     const struct launch_entry *e = launch_menu(&rows);
-    struct canvas_rect at = launch_menu_place(d.scene.panel_at, d.back.height, rows);
+    struct canvas_rect at = launch_menu_place(desktop_menu_tab_at(), d.back.height, rows);
     d.menu = scene_open(&d.scene, at);
     if (d.menu != 0) {
         launch_menu_draw(scene_surface(&d.scene, d.menu), d.panel_state.font, e, rows, -1);
@@ -215,7 +246,7 @@ static bool launcher_pressed(int32_t x, int32_t y, uint32_t buttons) {
     if ((buttons & 1u) == 0 || (d.wm.buttons & 1u) != 0) {
         return false;
     }
-    if (desktop_on_menu_button(d.scene.panel_at, x, y)) {
+    if (wm_window_at(&d.scene, x, y) == 0 && desktop_on_menu_button(x, y)) {
         if (d.menu != 0) {
             close_menu();
         } else {
@@ -262,6 +293,9 @@ static bool begin_move(void *ctx, uint32_t window) {
 static void on_key(void *ctx, uint32_t keysym, bool down) {
     uint32_t slot, handle;
     (void)ctx;
+    if (desktop_key(keysym, down)) {
+        return;
+    }
     if (clients_owner(&d.clients, d.wm.focus, &slot, &handle)) {
         clients_key(&d.clients, d.wm.focus, keysym, down);
     } else if (d.has_wayland && wls_owner(&d.wayland, d.wm.focus)) {
@@ -298,12 +332,34 @@ static void take_hid(const struct input_handler *handler) {
     (void)hid_drain(d.hid_fd, &d.hid, handler);
 }
 
+/* The topmost window's id; 0 with none. */
+static uint32_t top_window(void) {
+    return d.scene.windows != 0 ? d.scene.window[d.scene.order[d.scene.windows - 1u]].id : 0u;
+}
+
+/* Keys follow the top: a window that just opened takes them without a click,
+ * and when the one that had them closes, the next one down does. The Menu
+ * takes none. */
+static void keys_follow_the_top(void) {
+    uint32_t top = top_window();
+    if (top == d.keys_top) {
+        return;
+    }
+    d.keys_top = top;
+    if (top != d.menu || top == 0) {
+        d.wm.focus = top;
+        if (d.has_wayland) {
+            wls_focus(&d.wayland, top);
+        }
+    }
+}
+
 static void take_input(void) {
     static const struct input_handler handler = {on_pointer, on_key, NULL};
-    uint32_t top = d.scene.windows != 0 ? d.scene.window[d.scene.order[d.scene.windows - 1u]].id : 0u;
+    uint32_t top = top_window();
     (void)input_drain(&d.input, &handler);
     take_hid(&handler);
-    if (d.scene.windows != 0 && d.scene.window[d.scene.order[d.scene.windows - 1u]].id != top) {
+    if (top_window() != top) {
         update_panel(); /* a window was raised: the panel's active button follows */
     }
 }
@@ -396,7 +452,7 @@ static bool make_screen_canvas(struct canvas *c, int32_t w, int32_t h) {
 
 /* The taskbar: the demo's windows, programs', Wayland clients', the topmost lit. */
 static void tasks_now(void) {
-    uint32_t top = d.scene.windows != 0 ? d.scene.window[d.scene.order[d.scene.windows - 1u]].id : 0u;
+    uint32_t top = top_window();
     d.panel_state.tasks = 0, d.panel_state.active = PANEL_TASKS_MAX;
     if (d.has_demo) {
         demo_tasks(&d.demo, &d.scene, &d.panel_state);
@@ -446,6 +502,7 @@ static int bring_up_desktop(const struct options *o) {
     if (load_font(o->font)) {
         d.panel_state.font = &d.font;
         desktop_icons(&d.wallpaper, &d.font);
+        desktop_menu_tab(&d.wallpaper, &d.font);
     } else {
         fprintf(stderr, "displayd: no font at %s: no text\n", o->font);
     }
@@ -529,6 +586,7 @@ static void take_what_came(double t, int minute) {
     if (d.has_wayland) {
         wls_poll(&d.wayland);
     }
+    keys_follow_the_top();
     bool changed = (d.has_demo && demo_step(&d.demo, &d.scene, t, !d.has_input)) || minute != d.panel_state.minute;
     if (t - d.sampled_at >= 1.0) {
         take_settings();

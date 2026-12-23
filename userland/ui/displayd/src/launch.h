@@ -47,7 +47,7 @@ int32_t launch_icon_at(int32_t height, int32_t x, int32_t y);
 
 /* Where the menu opens: beside the panel, level with its Menu button, wholly
  * on the screen. */
-struct canvas_rect launch_menu_place(struct canvas_rect panel_at, int32_t screen_height, uint32_t rows);
+struct canvas_rect launch_menu_place(struct canvas_rect tab_at, int32_t screen_height, uint32_t rows);
 
 /* The menu's row at (x, y) in the menu's own coordinates, or -1. */
 int32_t launch_menu_row_at(uint32_t rows, int32_t x, int32_t y);

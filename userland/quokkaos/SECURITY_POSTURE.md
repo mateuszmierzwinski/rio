@@ -6,6 +6,66 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-23 — 1.1.1798058198
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 98 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-22T05:37:31-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The run after the fix named in the entry below: `test/e2e`'s `TestTheBoardBootsOnScripts` pins the rootfs as it
+is (the `displayd` service, `timesyncd` in the default runlevel, eight programs run by a boot).
+
+- **What changed since the entry below:** the race line, from 1 failed target to 98 passed, 0 failed, 0 data race
+  reports. Nothing else moved.
+- **New code: no finding** (`cmd/vncprobe`, `internal/coreutils/fileinfo`, `test/e2e`).
+- **Older, unchanged:** gosec's 9 medium and 1 low (`osfs`, `proc`, `xfscheck`, `init`, `qservice`); gitleaks'
+  test fixture (`fssd/internal/proto/s3/harness_test.go`, a fake S3 key).
+
+## 2026-12-23 — 1.1.1798055353
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 3: 97 target(s) passed, 1 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-22T05:37:31-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The change: `df` no longer lists minikern's virtual file systems (`synthfs`: `/proc`, `/sys`, `/dev`; it printed
+"df: /proc: Operation not supported" and exited 1), and `vncprobe` gained `-double` (a double click) and
+`-wheel x,y,n` (wheel notches, bounded to 100), to click through the desktop's programs on the board.
+
+- **The race line's one failed target is not a race: it is a wrong expectation, and it is fixed.**
+  `test/e2e:e2e_test` (`TestTheBoardBootsOnScripts`) pins the board's services, start order and command lines, and
+  the commit before this one (68d5715) added the `areas`-dependent `displayd` service and moved `timesyncd` to the
+  default runlevel without updating it. That commit was made after running only the kernel's and the UI's tests:
+  the mistake is that the whole tree was not run. The test now pins what the rootfs has; 0 data race reports.
+  The next entry is the run after the fix.
+- **New code: no finding.** gosec, semgrep, golangci-lint, golint and vet raise nothing in `cmd/vncprobe` or
+  `internal/coreutils/fileinfo`.
+- **Older, unchanged:** gosec's 9 medium and 1 low (`osfs`, `proc`, `xfscheck`, `init`, `qservice`), as in the
+  last entry; gitleaks' test fixture (`fssd/internal/proto/s3/harness_test.go`, a fake S3 key).
+
 ## 2026-12-22 — 1.1.1797935808
 
 | Check | Result |
