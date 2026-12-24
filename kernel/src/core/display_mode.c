@@ -219,6 +219,28 @@ void display_cursor_arrow(uint32_t out[CURSOR_PIXELS]) {
     }
 }
 
+const struct display_timing *display_modes(uint32_t *count) {
+    *count = (uint32_t)(sizeof cea_modes / sizeof cea_modes[0]);
+    return cea_modes; /* written largest first */
+}
+
+const struct display_timing *display_mode_best(const struct edid_info *e) {
+    uint32_t count = sizeof cea_modes / sizeof cea_modes[0];
+    const struct display_timing *exact = e != NULL ? display_mode_for_monitor(e) : NULL;
+    if (exact != NULL) {
+        return exact;
+    }
+    if (e == NULL || e->preferred.hactive == 0 || e->preferred.vactive == 0) {
+        return &cea_modes[0];
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        if (cea_modes[i].hactive <= e->preferred.hactive && cea_modes[i].vactive <= e->preferred.vactive) {
+            return &cea_modes[i];
+        }
+    }
+    return &cea_modes[count - 1u];
+}
+
 const struct display_timing *display_mode_for_monitor(const struct edid_info *e) {
     const struct display_timing *t = display_mode_cea(e->preferred.hactive, e->preferred.vactive);
     uint32_t want, got;

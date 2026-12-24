@@ -317,22 +317,15 @@ static void test_a_window_is_drawn(void) {
     CHECK(sources_cancelled == 2 && server.selection != NULL); /* the replaced one and the drag's */
 }
 
-static const struct window *window_of(uint32_t id) {
-    for (uint32_t i = 0; i < SCENE_WINDOWS_MAX; i++)
-        if (scene.window[i].id == id) return &scene.window[i];
-    return NULL;
-}
-
 /* The zoom box (a Wayland toplevel's): pressed, the window is asked to fill
  * the free part of the screen, maximized, and moved to its corner; pressed
  * again, its own size and place come back. The close box is not it. */
 static void test_the_zoom_box(void) {
     uint32_t id = the_window();
-    const struct window *win = window_of(id);
     struct canvas_rect at, zoomed;
     int32_t zx, zy = CHROME_TITLE_HEIGHT / 2;
     scene_place(&scene, id, &at);
-    zx = win->tab.width - CHROME_ZOOM_ROOM + 2 + 5;
+    zx = CHROME_ZOOM_X + 5;
     CHECK(!wls_zoom_pressed(&server, id, at.x + 15, at.y + zy));
     CHECK(wls_zoom_pressed(&server, id, at.x + zx, at.y + zy));
     serve_a_while();

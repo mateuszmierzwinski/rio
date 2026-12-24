@@ -136,4 +136,15 @@ int display_edid_parse(const uint8_t block[EDID_BLOCK_BYTES], struct edid_info *
  * controller wants a stride to be (DISPLAY.md, "Mainline cross-check"). */
 const struct display_timing *display_mode_for_monitor(const struct edid_info *e);
 
+/* The mode to drive a monitor at when nobody named one (Matt, 2026-12-24):
+ * its preferred one when the transmitter has it; when it has not, the
+ * largest mode that is no larger than the monitor's preferred size (a
+ * 2560x1440 panel gets 1920x1080, a 1366x768 one 1280x720); the smallest
+ * there is for a monitor smaller than every mode. With no monitor read
+ * (e NULL, or one that names no preferred size): the largest. Never NULL. */
+const struct display_timing *display_mode_best(const struct edid_info *e);
+
+/* The modes there are, largest first, and how many. */
+const struct display_timing *display_modes(uint32_t *count);
+
 #endif

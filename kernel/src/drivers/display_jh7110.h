@@ -104,6 +104,12 @@ int display_jh7110_flip_test(phys_t copy, uint32_t flips, uint64_t start_ns);
  * KERR_NODEV when it was never started. */
 int display_jh7110_restart(const struct fdt *fdt);
 
+/* The running output given another mode and frame: frozen, its clocks set
+ * for the mode, shown again (or left frozen until a monitor comes). The
+ * transmitter has settings for 1920x1080 and 1280x720 at 60 Hz: KERR_NOTSUP
+ * for another, KERR_NODEV when the output was never started. */
+int display_jh7110_set_mode(const struct fdt *fdt, phys_t fb, uint32_t width, uint32_t height, uint32_t stride);
+
 /* `/proc/display`: what the last start found — the mode, where the pixel
  * clock comes from, the refresh rate measured against the expected one, and
  * whether the plane underflows now. "state: off" when nothing started it. */

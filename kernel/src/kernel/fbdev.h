@@ -72,4 +72,15 @@ void fbdev_set_cursor_port(const struct fbdev_cursor_port *port);
  * KERR_NODEV when no framebuffer was installed. */
 int fbdev_memory(phys_t *base, struct fb_mode *mode);
 
+/* Before fbdev_install: the frame's pages are taken for a mode of `bytes`
+ * even when the first mode is smaller, so the mode can be changed later
+ * without the memory moving under what scans it out. */
+void fbdev_set_room(uint64_t bytes);
+
+/* The device given another mode, its picture cleared: its size as programs
+ * see it changes, its memory does not. KERR_BUSY while any descriptor is open
+ * on it (a program holding or mapping the old size), KERR_NOSPC for a mode
+ * larger than the room, KERR_NODEV before the install. */
+int fbdev_set_mode(const struct fb_mode *mode);
+
 #endif

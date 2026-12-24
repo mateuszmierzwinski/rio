@@ -1,0 +1,31 @@
+2026-12-24: the display's mode changed while it runs, and what 1080p does to the network
+
+Kernel: "mode WxH" written to /proc/display (fbdev_set_mode, display_jh7110_set_mode). On the board, with displayd
+stopped, a script on the board itself went to 1920x1080, waited 25 s, went back and started displayd again:
+
+  to 1080p rc 0     state: up  mode: 1920x1080  refresh_mhz: 59999  vsyncs_lost: 0   (the same 25 s later)
+  back to 720p rc 0 state: up  mode: 1280x720   refresh_mhz: 60000
+
+Network, pinged from the laptop (0.3 s apart), same boot, nothing else changed:
+
+  the board (192.168.86.20) at 720p:   20 sent, 0 % lost, rtt avg 7 ms
+  the board at 1080p:                  50 sent, 62 % lost, rtt avg 1139 ms   (second run: 56 %, 1061 ms)
+  the Wi-Fi bridge itself (192.168.86.29) at 720p:   30 sent, 0 % lost, rtt avg 18 ms
+  the Wi-Fi bridge itself at 1080p:                  50 sent, 40 % lost, rtt avg 1848 ms
+  the Wi-Fi bridge itself, back at 720p:             20 sent, 0 % lost, rtt avg 9 ms
+
+The bridge is another device: a ping to it does not pass through the board. It loses packets only while the board's
+HDMI shows 1080p, and recovers when the mode goes back. So the board's network stack is not what fails: the
+bridge's Wi-Fi link is disturbed while the board puts out 1080p (the HDMI signal's radio noise near 2.4 GHz is the
+likely reason; no spectrum was measured). Not tried: the bridge or the HDMI cable moved apart, another cable.
+
+Later the same day Matt changed the HDMI cable twice (the second time with something else changed at the board that
+he did not name); the same test each time, the board back at 720p after:
+
+  at 1080p             the board            the bridge itself
+  first cable          56-62 % lost, 1.1 s  40 % lost, 1.8 s
+  second cable         18 % lost, 0.75 s    14 % lost, 0.8 s
+  third try            6 % lost, 0.36 s     2 % lost, 0.35 s
+  (at 720p, each time: 0 % lost, 7 ms)
+
+The cable is part of it, as the Raspberry Pi 4's same fault was (a poorly shielded cable radiates some 20 dB more).

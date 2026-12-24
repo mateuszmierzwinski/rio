@@ -184,6 +184,14 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   2 MiB a queue, 64 KiB and 28 handles a message, 32 MiB for all. **Receive rights never travel**: a port's receiving
   descriptor sent as a handle arrives as one that only sends. `/proc/ports`; the board test is `tests/ports/`.
   Wayland on the board goes through them (libwayland's `rio-port.c`, the port `core.servers.display.wayland`).
+- **The display's mode, changed while it runs** (2026-12-24): `echo "mode 1920x1080" > /proc/display` (root), with nobody
+  holding `/dev/fb0` or the display card (the desktop is stopped first), else EINVAL. `fbdev_set_mode` gives the device
+  the new size (its pages were taken for the largest mode at the install, `fbdev_set_room`, so no memory moves);
+  `display_jh7110_set_mode` freezes the output, sets the clocks and shows it again. `/proc/display` also lists `modes:` and
+  what the monitor `preferred:`. With no `minikern.hdmi`, the mode is the best for the monitor (`display_mode_best`: its
+  own, or the largest the transmitter has that fits it; the largest with no monitor read). **At 1080p this board's HDMI
+  disturbs the Wi-Fi bridge next to it** (`refs/minikern/2026-12-24-display-mode-switch-and-1080p-network.txt`: the bridge
+  itself loses pings, and a better cable lessens it): a test at 1080p must switch back by itself, from a script on the board.
 - **The boot screen** (E2.14, `core/bootlogo.h`, `core/bootprogress.h`; redrawn 2026-12-23): a gradient ground, the
   logo printed on it (multiplied: its white is the ground), a thin bar and one status line under it. The bar is the
   boot's real progress from the moment the display is lit: the network, then each program a successful exec loads

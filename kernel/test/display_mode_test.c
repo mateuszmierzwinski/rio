@@ -162,6 +162,29 @@ static void test_a_mode_without_settings_gets_no_guess(void) {
     KTEST_CHECK(display_mode_for_monitor(&e) == NULL);
 }
 
+/* The mode nobody named: the monitor's own when the transmitter has it, the
+ * largest that fits in a larger or odd one, the smallest for a tiny one, the
+ * largest with no monitor read. */
+static void test_the_best_mode_for_a_monitor(void) {
+    struct edid_info e = monitor_preferring(1920u, 1080u, 148500u);
+    uint32_t count = 0;
+    const struct display_timing *all = display_modes(&count);
+    KTEST_CHECK(display_mode_best(&e) == display_mode_cea(1920u, 1080u));
+    e = monitor_preferring(1280u, 720u, 74250u);
+    KTEST_CHECK(display_mode_best(&e) == display_mode_cea(1280u, 720u));
+    e = monitor_preferring(2560u, 1440u, 241500u); /* more than the hardware has */
+    KTEST_CHECK(display_mode_best(&e) == display_mode_cea(1920u, 1080u));
+    e = monitor_preferring(1366u, 768u, 85500u); /* between the two */
+    KTEST_CHECK(display_mode_best(&e) == display_mode_cea(1280u, 720u));
+    e = monitor_preferring(1920u, 1080u, 74250u); /* 1080p at 30 Hz: the size fits, at our 60 */
+    KTEST_CHECK(display_mode_best(&e) == display_mode_cea(1920u, 1080u));
+    e = monitor_preferring(800u, 480u, 33000u); /* smaller than every mode */
+    KTEST_CHECK(display_mode_best(&e) == display_mode_cea(1280u, 720u));
+    e = monitor_preferring(0u, 0u, 0u);
+    KTEST_CHECK(display_mode_best(&e) == display_mode_cea(1920u, 1080u) && display_mode_best(NULL) == display_mode_cea(1920u, 1080u));
+    KTEST_CHECK(count == 2u && all[0].hactive == 1920u && all[1].hactive == 1280u); /* largest first */
+}
+
 /* The half-word at (phase, tap) of the first copy of the table. */
 static uint32_t weight_at(const uint32_t *k, uint32_t phase, uint32_t tap) {
     uint32_t half = phase * SCALER_TAPS + tap;
@@ -239,6 +262,7 @@ int main(void) {
     KTEST_RUN(test_negative_sync_sets_the_polarity_bit);
     KTEST_RUN(test_hdmi_timing_bytes);
     KTEST_RUN(test_the_avi_infoframe_sums_to_zero);
+    KTEST_RUN(test_the_best_mode_for_a_monitor);
     KTEST_RUN(test_an_edid_is_read);
     KTEST_RUN(test_an_empty_line_is_not_an_edid);
     KTEST_RUN(test_the_scaler_kernel_is_linear_and_sums_to_one);

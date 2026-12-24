@@ -592,6 +592,28 @@ int display_jh7110_cycle_test(uint32_t cycles) {
     return clean == cycles ? KERR_OK : KERR_IO;
 }
 
+int display_jh7110_set_mode(const struct fdt *fdt, phys_t fb, uint32_t width, uint32_t height, uint32_t stride) {
+    const struct display_timing *t = display_mode_cea(width, height);
+    int rc;
+    if (!status.tried) {
+        return KERR_NODEV;
+    }
+    if (t == NULL) {
+        return KERR_NOTSUP;
+    }
+    (void)freeze();
+    display.fb = fb, display.bytes = (uint64_t)stride * height, display.stride = stride, display.mode = t;
+    status.width = width, status.height = height;
+    rc = power_and_clock(fdt, t);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    (void)display_vsync_start(t); /* the frame's length as the new mode has it */
+    display_vsync_hold(true);
+    display.up = true;
+    return display.monitor.present ? thaw() : KERR_OK;
+}
+
 int display_jh7110_restart(const struct fdt *fdt) {
     int rc;
     if (!display.up) {

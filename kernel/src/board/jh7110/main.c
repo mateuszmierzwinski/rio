@@ -2759,28 +2759,27 @@ static uint32_t thermal_file(char *out, uint32_t room) {
 static struct fb_mode chosen_hdmi_mode;
 static bool hdmi_mode_chosen;
 
-/* `minikern.hdmi=auto`: the monitor's preferred mode when the transmitter
- * has settings for it, else 1920x1080 — said either way, with the reason.
- * Without a monitor (hot-plug low) that is the default, not a failure. */
+/* What the monitor says it prefers, for /proc/display: "1920x1080", or
+ * "unknown" while none was read. */
+static char monitor_prefers[16] = "unknown";
+
+/* `minikern.hdmi=auto`, which is also what no `minikern.hdmi` means (Matt,
+ * 2026-12-24): the best mode for the monitor (display_mode_best: its own,
+ * or the largest the transmitter has that fits it), and the largest with no
+ * monitor to ask — said either way, with the reason. */
 static int choose_the_hdmi_mode(const struct fdt *fdt, struct fb_mode *out) {
-    static const char fallback[] = "1920x1080";
     char text[16];
     struct edid_info e;
-    const struct display_timing *t = NULL;
     int rc = display_jh7110_read_monitor(fdt, &e);
-    if (rc == KERR_OK) {
-        t = display_mode_for_monitor(&e);
-    }
-    if (t == NULL) {
-        kprintf("display: auto: %s; %s by default\n",
-                rc == KERR_NODEV ? "no monitor (hot-plug low)"
-                : rc != KERR_OK  ? "no readable EDID"
-                                 : "the monitor prefers a mode with no transmitter settings",
-                fallback);
-        return fbinfo_parse_mode(fallback, sizeof fallback - 1u, out);
-    }
+    const struct display_timing *t = display_mode_best(rc == KERR_OK ? &e : NULL);
     size_t n = kfmt_snprintf(text, sizeof text, "%ux%u", t->hactive, t->vactive);
-    kprintf("display: auto: %s \"%s\" prefers %s\n", e.vendor, e.name, text);
+    if (rc == KERR_OK) {
+        (void)kfmt_snprintf(monitor_prefers, sizeof monitor_prefers, "%ux%u", e.preferred.hactive, e.preferred.vactive);
+        kprintf("display: auto: %s \"%s\" prefers %s; driven at %s\n", e.vendor, e.name, monitor_prefers, text);
+    } else {
+        kprintf("display: auto: %s; %s, the largest there is\n",
+                rc == KERR_NODEV ? "no monitor (hot-plug low)" : "no readable EDID", text);
+    }
     return fbinfo_parse_mode(text, n, out);
 }
 
@@ -2800,7 +2799,7 @@ static int hdmi_mode(const struct fdt *fdt, const char *spec, size_t len, struct
 /* The display is on by default (Matt, 2026-12-20, display-plan.md §9).
  * `minikern.hdmi=off` turns it off; `minikern.vfb=` alone is a framebuffer
  * with no display, as it always was. */
-static const char hdmi_default[] = "1920x1080";
+static const char hdmi_default[] = "auto";
 
 /* `minikern.hdmi`'s value, the default when it is absent and no
  * `minikern.vfb` is given, or NULL for `off`. */
@@ -3390,12 +3389,77 @@ static void start_the_freezer_test_if_asked(void) {
     }
 }
 
+/* ── the display's mode, changed while it runs (Matt, 2026-12-24) ────────── */
+
+/* With HDMI the frame's pages are taken for the largest mode, whatever the
+ * first one is: a mode change then moves no memory (fbdev_set_room). */
+static void reserve_room_for_the_largest_mode(void) {
+    uint32_t count = 0;
+    const struct display_timing *largest = display_modes(&count);
+    size_t len = 0;
+    if (count != 0 && hdmi_spec(&len) != NULL) {
+        fbdev_set_room((uint64_t)largest->hactive * largest->vactive * 4u);
+    }
+}
+
+/* The display driven at another mode: /dev/fb0 becomes that size (nobody
+ * may hold it: the desktop is stopped first) and the output is frozen, set
+ * and shown again. KERR_BUSY while /dev/fb0 or the display card is held,
+ * KERR_NOTSUP for a mode the transmitter has no settings for. */
+static int switch_the_display_mode(const char *spec, size_t len) {
+    struct fdt fdt;
+    struct fb_mode mode, now;
+    phys_t base = 0;
+    int rc = fbinfo_parse_mode(spec, len, &mode);
+    if (rc != KERR_OK || display_mode_cea(mode.width, mode.height) == NULL) {
+        return KERR_NOTSUP;
+    }
+    if (kmsdev_clients() != 0 || fdt_open(&fdt, (const void *)(uintptr_t)restore_dtb, FDT_MAX_BYTES) != KERR_OK) {
+        return KERR_BUSY;
+    }
+    rc = fbdev_set_mode(&mode);
+    rc = rc != KERR_OK ? rc : fbdev_memory(&base, &now);
+    rc = rc != KERR_OK ? rc : display_jh7110_set_mode(&fdt, base, now.width, now.height, now.stride);
+    kprintf("display: mode %ux%u %s (rc %d)\n", mode.width, mode.height, rc == KERR_OK ? "set" : "NOT set", rc);
+    return rc;
+}
+
+/* `/proc/display` written: "mode 1920x1080" changes the mode; anything else
+ * is displaypause's ("unplug", "plug"). */
+static int32_t display_written(const char *text, uint32_t n) {
+    static const char word[] = "mode ";
+    uint32_t len = n;
+    if (n <= sizeof word - 1u || !named_like(text, word)) {
+        return displaypause_write(text, n);
+    }
+    while (len > sizeof word - 1u && (text[len - 1u] == '\n' || text[len - 1u] == ' ')) {
+        len--;
+    }
+    return switch_the_display_mode(text + sizeof word - 1u, len - (sizeof word - 1u)) == KERR_OK ? (int32_t)n : KERR_INVAL;
+}
+
+/* `/proc/display` read: the driver's status, then the modes there are and
+ * what the monitor prefers, for whoever offers the choice. */
+static uint32_t display_status(char *out, uint32_t room) {
+    uint32_t at = display_jh7110_status(out, room), count = 0;
+    const struct display_timing *m = display_modes(&count);
+    char modes[64] = "";
+    size_t used = 0;
+    for (uint32_t i = 0; i < count && used + 12u < sizeof modes; i++) {
+        used += kfmt_snprintf(modes + used, sizeof modes - used, "%s%ux%u", i == 0 ? "" : " ", m[i].hactive, m[i].vactive);
+    }
+    if (at + 96u < room) {
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "modes: %s\npreferred: %s\n", modes, monitor_prefers);
+    }
+    return at;
+}
+
 /* `/proc/display`, which root may write "unplug" or "plug" to (a test of what
  * a cable does), `/proc/displaypause`, and the programs on the display paused
  * while the monitor is away (E2.13). */
 static void install_the_display_files(void) {
-    bool ok = procfs_add("/proc/display", display_jh7110_status) == KERR_OK;
-    ok = ok && procfs_add_writer("/proc/display", displaypause_write) == KERR_OK;
+    bool ok = procfs_add("/proc/display", display_status) == KERR_OK;
+    ok = ok && procfs_add_writer("/proc/display", display_written) == KERR_OK;
     ok = ok && procfs_add("/proc/displaypause", displaypause_status) == KERR_OK;
     if (!ok) {
         kprintf("display: /proc/display or /proc/displaypause could not be registered\n");
@@ -3421,6 +3485,7 @@ static void bring_up_display(uint64_t dtb) {
     if (framebuffer_mode(tree ? &fdt : NULL, &mode) != KERR_OK) {
         return;
     }
+    reserve_room_for_the_largest_mode();
     rc = fbdev_install(&mode, &video);
     if (rc != KERR_OK) {
         kprintf("fb: /dev/fb0 %ux%u could not be installed (rc %d)\n", mode.width, mode.height, rc);

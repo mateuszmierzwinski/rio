@@ -20,12 +20,14 @@ static struct {
     bool installed;
     phys_t base;
     uint64_t bytes;  /* the frame's pages: what read, write and lseek see */
+    uint64_t room;   /* the pages taken for the frame: the largest mode it may be given (fbdev_set_room) */
+    uint32_t holders; /* descriptors open on the device: a mode change waits for none */
     struct fb_mode mode;
 } fb;
 
 /* The frame's pages and the overlay area after them, in one allocation. */
 static uint64_t allocated_bytes(void) {
-    return fb.bytes + FB_OVERLAY_BYTES;
+    return fb.room + FB_OVERLAY_BYTES;
 }
 
 /* The pixels, through the kernel's direct map. */
@@ -112,7 +114,7 @@ static int32_t fb_map_page(struct file *f, uint64_t offset, phys_t *phys) {
         return KERR_OK;
     }
     if (offset >= FB_OVERLAY_MMAP_OFFSET && offset - FB_OVERLAY_MMAP_OFFSET < FB_OVERLAY_BYTES) {
-        *phys = fb.base + fb.bytes + (offset - FB_OVERLAY_MMAP_OFFSET);
+        *phys = fb.base + fb.room + (offset - FB_OVERLAY_MMAP_OFFSET);
         return KERR_OK;
     }
     return KERR_INVAL; /* past the frame, short of the overlay area: nothing */
@@ -247,7 +249,7 @@ static int32_t set_overlay(struct file *f, virt_t arg) {
     if (!fbinfo_overlay_ok(&fb.mode, &o)) {
         return KERR_INVAL;
     }
-    rc = overlay.port->show(fb.base + fb.bytes + o.offset, &o);
+    rc = overlay.port->show(fb.base + fb.room + o.offset, &o);
     overlay.owner = rc == KERR_OK ? f : overlay.owner;
     return rc;
 }
@@ -306,7 +308,16 @@ static int32_t move_cursor(struct file *f, virt_t arg) {
 /* A descriptor that marked goes: when it was the last, whole frames are
  * flushed again — a later program that draws without marking must not be
  * left unflushed because an earlier one marked. */
+static int32_t fb_open(struct file *f) {
+    (void)f;
+    fb.holders++;
+    return KERR_OK;
+}
+
 static void fb_release(struct file *f) {
+    if (fb.holders > 0) {
+        fb.holders--;
+    }
     if (f->priv == &dirty && dirty.users > 0) {
         dirty.users--;
     }
@@ -350,6 +361,7 @@ static const struct file_ops fb_ops = {
     .pread = fb_pread,
     .pwrite = fb_pwrite,
     .ioctl = fb_ioctl,
+    .open = fb_open,
     .release = fb_release,
     .map_page = fb_map_page,
 };
@@ -358,7 +370,9 @@ static const struct file_ops fb_ops = {
  * screen starts black, and memory a previous owner left is not this
  * device's to show. */
 static int allocate_the_frames(uint64_t bytes) {
-    uint64_t all = bytes + FB_OVERLAY_BYTES;
+    uint64_t all;
+    fb.room = bytes > fb.room ? bytes : fb.room;
+    all = fb.room + FB_OVERLAY_BYTES;
     int rc = mem_alloc_pages((uint32_t)(all / PAGE_SIZE), 1u, &fb.base);
     if (rc != KERR_OK) {
         return rc;
@@ -403,4 +417,29 @@ int fbdev_memory(phys_t *base, struct fb_mode *mode) {
 
 bool fbdev_owns(const void *f) {
     return f != NULL && ((const struct file *)f)->ops == &fb_ops;
+}
+
+void fbdev_set_room(uint64_t bytes) {
+    if (!fb.installed) {
+        fb.room = (bytes + PAGE_SIZE - 1u) / PAGE_SIZE * PAGE_SIZE;
+    }
+}
+
+int fbdev_set_mode(const struct fb_mode *mode) {
+    uint64_t bytes = fbinfo_bytes(mode);
+    if (!fb.installed) {
+        return KERR_NODEV;
+    }
+    if (fb.holders != 0) {
+        return KERR_BUSY;
+    }
+    if (bytes == 0 || bytes > fb.room) {
+        return KERR_NOSPC;
+    }
+    for (uint64_t i = 0; i < fb.room; i++) {
+        pixels()[i] = 0; /* the new screen starts black; the old picture is not its to show */
+    }
+    fb.mode = *mode, fb.bytes = bytes;
+    taken = false;
+    return KERR_OK;
 }
