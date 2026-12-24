@@ -62,6 +62,7 @@ static struct {
     uint32_t rows;
     uint32_t open;    /* the select whose list is open; NO_ROW: none */
     uint32_t sliding; /* the slider being dragged; NO_ROW: none */
+    uint32_t editing; /* the text field being typed in; NO_ROW: none */
     uint32_t buttons;
 } s;
 
@@ -142,6 +143,8 @@ static struct canvas_rect control_box(uint32_t i) {
         return (struct canvas_rect){VIEW_X, y + 8, canvas_text_width(&s.font, 14.0f, c->label) + 32, BOX_H};
     case CONTROL_SLIDER:
         return (struct canvas_rect){VIEW_X, y + 38, WIDTH - VIEW_X - PAD, 4};
+    case CONTROL_FIELD:
+        return (struct canvas_rect){VALUE_X, y + 4, WIDTH - VALUE_X - PAD, BOX_H};
     default:
         return (struct canvas_rect){0, 0, 0, 0};
     }
@@ -185,6 +188,22 @@ static void draw_slider(struct canvas_rect t, int32_t level) {
     canvas_round_rect(&s.win.canvas, (struct canvas_rect){t.x + knob - 8, t.y - 6, 16, 16}, 8, ACCENT);
 }
 
+/* A text field: its text (the end of it, when it is longer than the box),
+ * and a caret after it while it is being typed in. */
+static void draw_field(const struct control *c, struct canvas_rect b, bool editing) {
+    const char *text = c->value;
+    int32_t room = b.w - 22, w;
+    draw_box(b);
+    while (*text != '\0' && canvas_text_width(&s.font, 14.0f, text) > room) {
+        text++;
+    }
+    w = canvas_text_width(&s.font, 14.0f, text);
+    say(b.x + 10, b.y + 19, 14.0f, text, INK);
+    if (editing) {
+        canvas_fill(&s.win.canvas, (struct canvas_rect){b.x + 11 + w, b.y + 6, 2, BOX_H - 12}, ACCENT);
+    }
+}
+
 static void draw_row(uint32_t i) {
     const struct control *c = &s.row[i];
     struct canvas_rect b = control_box(i);
@@ -208,6 +227,10 @@ static void draw_row(uint32_t i) {
     case CONTROL_BUTTON:
         draw_box(b);
         say(b.x + 16, b.y + 19, 14.0f, c->label, INK);
+        return;
+    case CONTROL_FIELD:
+        say(VIEW_X, y + 23, 14.0f, c->label, INK);
+        draw_field(c, b, i == s.editing);
         return;
     }
 }
@@ -305,8 +328,50 @@ static void press_on_rows(int32_t x, int32_t y) {
             set(i);
         } else if (c->kind == CONTROL_SLIDER) {
             s.sliding = i;
+        } else if (c->kind == CONTROL_FIELD) {
+            s.editing = i;
+            draw();
         }
         return;
+    }
+}
+
+/* ── typing in a text field ─────────────────────────────────────────────── */
+
+#define KEY_BACKSPACE 0xff08u
+#define KEY_RETURN 0xff0du
+#define KEY_ESCAPE 0xff1bu
+
+/* The field being typed in is left: its text given back as the system has
+ * it (a press elsewhere, Escape). */
+static void stop_editing(void) {
+    if (s.editing < s.rows) {
+        s.editing = NO_ROW;
+        fill();
+        draw();
+    }
+}
+
+/* A key while a field is typed in: a printable one is added, Backspace
+ * takes the last away, Return sets the field, Escape leaves it as it was. */
+static void on_key(uint32_t keysym) {
+    struct control *c = s.editing < s.rows ? &s.row[s.editing] : NULL;
+    size_t len = c != NULL ? strlen(c->value) : 0;
+    uint32_t i = s.editing;
+    if (c == NULL) {
+        return;
+    }
+    if (keysym == KEY_RETURN) {
+        s.editing = NO_ROW;
+        set(i);
+    } else if (keysym == KEY_ESCAPE) {
+        stop_editing();
+    } else if (keysym == KEY_BACKSPACE && len > 0) {
+        c->value[len - 1u] = '\0';
+        draw();
+    } else if (keysym >= 0x20u && keysym <= 0x7eu && len + 1u < sizeof c->value) {
+        c->value[len] = (char)keysym, c->value[len + 1u] = '\0';
+        draw();
     }
 }
 
@@ -331,7 +396,7 @@ static void choose_view(int32_t y) {
     int32_t at = y >= SIDE_TOP ? (y - SIDE_TOP) / SIDE_ROW : -1;
     (void)panes(&count);
     if (at >= 0 && at < (int32_t)count) {
-        s.chosen = (uint32_t)at, s.open = NO_ROW, s.sliding = NO_ROW;
+        s.chosen = (uint32_t)at, s.open = NO_ROW, s.sliding = NO_ROW, s.editing = NO_ROW;
         fill();
         draw();
     }
@@ -340,6 +405,9 @@ static void choose_view(int32_t y) {
 static void on_pointer(const struct window_event *ev) {
     bool down = (ev->buttons & 1u) != 0, pressed = down && (s.buttons & 1u) == 0;
     s.buttons = ev->buttons;
+    if (pressed) {
+        stop_editing(); /* a press anywhere ends typing; one on the field starts it again below */
+    }
     if (s.sliding < s.rows) {
         drag_the_slider(ev->x, down);
     } else if (pressed && s.open < s.rows) {
@@ -370,7 +438,9 @@ static void run(void) {
             on_pointer(&ev);
         } else if (got == 1 && ev.kind == EV_CONFIGURE) {
             take_size(ev.x, ev.y);
-        } else if (got == 0 && s.sliding >= s.rows && s.open >= s.rows) {
+        } else if (got == 1 && ev.kind == EV_KEY && ev.down != 0) {
+            on_key(ev.keysym);
+        } else if (got == 0 && s.sliding >= s.rows && s.open >= s.rows && s.editing >= s.rows) {
             fill(); /* the facts move: uptime, traffic, what is mounted */
             draw();
         }
@@ -387,7 +457,7 @@ int main(void) {
         return 1;
     }
     ui_window_resizable(&s.ui, &s.win);
-    s.open = s.sliding = NO_ROW;
+    s.open = s.sliding = s.editing = NO_ROW;
     fill();
     draw();
     run();

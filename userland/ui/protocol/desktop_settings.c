@@ -4,7 +4,7 @@
 #include <string.h>
 
 struct desktop_settings desktop_settings_defaults(void) {
-    return (struct desktop_settings){.clock12 = false, .veil = DESKTOP_VEIL_DEFAULT};
+    return (struct desktop_settings){.clock12 = false, .veil = DESKTOP_VEIL_DEFAULT, .wallpaper = ""};
 }
 
 /* A whole decimal number of at most 4 digits in [text, text + n), or -1. */
@@ -22,6 +22,22 @@ static int32_t number(const char *text, size_t n) {
     return v;
 }
 
+/* A wallpaper's path as the file may name it: whole (from /), short enough,
+ * and plain text (no control byte: a path is shown and logged). An empty
+ * value means the desktop's own. Anything else leaves s as it was. */
+static void take_wallpaper(struct desktop_settings *s, const char *value, size_t n) {
+    if (n >= DESKTOP_WALLPAPER_PATH || (n != 0 && value[0] != '/')) {
+        return;
+    }
+    for (size_t i = 0; i < n; i++) {
+        if ((unsigned char)value[i] < 0x20u || value[i] == 0x7f) {
+            return;
+        }
+    }
+    memcpy(s->wallpaper, value, n);
+    s->wallpaper[n] = '\0';
+}
+
 /* One line `key=value` (no newline) applied to s, if it is one it knows. */
 static void apply(struct desktop_settings *s, const char *line, size_t n) {
     const char *eq = memchr(line, '=', n);
@@ -31,6 +47,8 @@ static void apply(struct desktop_settings *s, const char *line, size_t n) {
         s->clock12 = v == 12;
     } else if (key == 4 && memcmp(line, "veil", 4) == 0 && v >= DESKTOP_VEIL_MIN && v <= DESKTOP_VEIL_MAX) {
         s->veil = v;
+    } else if (key == 9 && memcmp(line, "wallpaper", 9) == 0) {
+        take_wallpaper(s, eq + 1, n - key - 1u);
     }
 }
 
@@ -48,7 +66,8 @@ struct desktop_settings desktop_settings_parse(const char *text, size_t n) {
 }
 
 size_t desktop_settings_format(const struct desktop_settings *s, char *out) {
-    int n = snprintf(out, DESKTOP_SETTINGS_BYTES, "clock=%d\nveil=%d\n", s->clock12 ? 12 : 24, (int)s->veil);
+    int n = snprintf(out, DESKTOP_SETTINGS_BYTES, "clock=%d\nveil=%d\nwallpaper=%.*s\n", s->clock12 ? 12 : 24,
+                     (int)s->veil, (int)(DESKTOP_WALLPAPER_PATH - 1u), s->wallpaper);
     return n > 0 ? (size_t)n : 0;
 }
 

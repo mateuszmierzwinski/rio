@@ -3,7 +3,8 @@
  * a line about it, and its rows: controls filled from the running system
  * when the view is drawn, each a fact to read or something to set (a choice
  * from a list, a switch, a slider, a button). What a set control does is the
- * view's: the program only draws rows and tells the view which one changed. */
+ * view's: the program only draws rows and tells the view which one changed.
+ * A text field's value is what was typed, as it is: the view judges it. */
 #ifndef RIO_SETTINGS_PANES_H
 #define RIO_SETTINGS_PANES_H
 
@@ -14,8 +15,8 @@
 #include "icons.h"
 
 #define CONTROLS_MAX 12u
-#define OPTIONS_MAX 6u
-#define OPTION_TEXT 24u
+#define OPTIONS_MAX 12u
+#define OPTION_TEXT 40u
 
 enum control_kind {
     CONTROL_FACT,   /* label and value; a bar under it when share is not FACT_NO_SHARE */
@@ -23,6 +24,7 @@ enum control_kind {
     CONTROL_SWITCH, /* level 0 or 1 */
     CONTROL_SLIDER, /* level 0..100 */
     CONTROL_BUTTON, /* label is its face; value a line beside it */
+    CONTROL_FIELD,  /* value is text the person may type over; set when Return is pressed */
 };
 
 struct control {

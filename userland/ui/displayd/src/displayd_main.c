@@ -28,6 +28,7 @@
 #include "hid.h"
 #include "input.h"
 #include "launch.h"
+#include "picture.h"
 #include "wm.h"
 #include "chrome.h"
 #include "desktop.h"
@@ -95,6 +96,7 @@ static struct {
     uint32_t windows_seen;  /* how many windows the taskbar was last drawn for */
     uint32_t keys_top;      /* the topmost window when keys_follow_the_top last looked */
     double icon_at;         /* when: a second press within DOUBLE_CLICK_S starts it */
+    char wallpaper_path[DESKTOP_WALLPAPER_PATH]; /* the wallpaper shown: a picture's path, "" the desktop's own */
     time_t settings_changed; /* the settings file's time when it was last read */
     off_t settings_size;
     struct wls wayland;     /* Wayland clients' windows (plan E4.8) */
@@ -147,6 +149,7 @@ static bool load_font(const char *path) {
 extern char **environ;
 
 static void update_panel(void);
+static void take_settings(void);
 static void close_menu(void);
 
 /* ── input: the pointer and keys from the ring ─────────────────────────────── */
@@ -901,6 +904,7 @@ static int bring_up_desktop(const struct options *o) {
     d.scene.panel_under = true; /* windows may cover it; the Windows key brings it up (Matt, 2026-12-23) */
     sysmeter_init(&d.meters, &d.panel_state);
     sysmeter_sample(&d.meters, &d.panel_state, now());
+    take_settings(); /* before the first picture: the wallpaper somebody chose, not the desktop's own for a second */
     update_panel();
     return 0;
 }
@@ -908,6 +912,45 @@ static int bring_up_desktop(const struct options *o) {
 /* The user's settings (desktop_settings.h), read when the file changed (or
  * went, which is the defaults again): the clock's form and the windows'
  * frosting. Looked at once a second. */
+/* The desktop's own drawn wallpaper and its blurred copy made anew, in place
+ * of the ones there are. False without memory: those stay. */
+static bool own_wallpaper(void) {
+    struct canvas wallpaper = {0}, blurred = {0};
+    if (desktop_wallpaper(d.back.width, d.back.height, &wallpaper, &blurred) != 0) {
+        return false;
+    }
+    free(d.wallpaper.px), free(d.blurred.px);
+    d.wallpaper = wallpaper, d.blurred = blurred;
+    return true;
+}
+
+/* The wallpaper as the settings name it (Matt, 2026-12-24: a picture
+ * chosen in System Settings): the picture file filling the screen, or the
+ * desktop's own for no path and for a file that is not a picture it can
+ * read, which is said. Then the icons and the Menu's tab drawn on it again,
+ * and everything shown anew: every window's glass frosts the new picture. */
+static void take_wallpaper(const char *path) {
+    struct canvas picture = {0};
+    bool shown = false;
+    if (strcmp(path, d.wallpaper_path) == 0) {
+        return;
+    }
+    snprintf(d.wallpaper_path, sizeof d.wallpaper_path, "%s", path);
+    if (path[0] != '\0' && picture_load(path, &picture) == 0) {
+        shown = desktop_wallpaper_from(&picture, &d.wallpaper, &d.blurred) == 0;
+        free(picture.px);
+    } else if (path[0] != '\0') {
+        fprintf(stderr, "displayd: %s is not a picture that can be read: the desktop's own wallpaper\n", path);
+    }
+    if (!shown && !own_wallpaper()) {
+        return;
+    }
+    desktop_icons(&d.wallpaper, d.panel_state.font);
+    desktop_menu_tab(&d.wallpaper, d.panel_state.font);
+    scene_damage(&d.scene, (struct canvas_rect){0, 0, d.back.width, d.back.height});
+    update_panel();
+}
+
 static void take_settings(void) {
     char text[DESKTOP_SETTINGS_BYTES];
     struct desktop_settings s = desktop_settings_defaults();
@@ -927,6 +970,7 @@ static void take_settings(void) {
     s = desktop_settings_parse(text, n);
     d.panel_state.clock12 = s.clock12;
     scene_set_veil(&d.scene, canvas_rgba(255, 255, 255, (uint8_t)s.veil));
+    take_wallpaper(s.wallpaper);
 }
 
 /* The cursor, the input ring, programs' windows and the Wayland server, each

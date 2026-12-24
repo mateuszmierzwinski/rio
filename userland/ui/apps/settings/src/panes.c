@@ -6,6 +6,7 @@
 #include "panes.h"
 
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <spawn.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -13,7 +14,9 @@
 #include <net/if.h>
 #include <netinet/in.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/statvfs.h>
 #include <sys/sysinfo.h>
 #include <sys/utsname.h>
@@ -81,7 +84,14 @@ static void option_add(struct control *c, const char *text, bool current) {
 
 /* ── Desktop: the clock's form and the windows' frosting ───────────────── */
 
-enum { DESKTOP_CLOCK = 1, DESKTOP_VEIL };
+enum { DESKTOP_CLOCK = 1, DESKTOP_VEIL, DESKTOP_WALLPAPER, DESKTOP_PICTURE_FILE };
+
+#define OWN_WALLPAPER "RIO's own"
+#define SYSTEM_WALLPAPERS "/usr/share/wallpapers"
+
+/* The picture each of the Wallpaper select's options stands for ("": the
+ * desktop's own), as the list was last made. */
+static char wallpaper_of[OPTIONS_MAX][DESKTOP_WALLPAPER_PATH];
 
 static struct desktop_settings desktop_now(void) {
     char text[DESKTOP_SETTINGS_BYTES];
@@ -93,6 +103,61 @@ static struct desktop_settings desktop_now(void) {
     return desktop_settings_parse(text, n);
 }
 
+/* Whether a file's name ends as a picture the desktop reads does. */
+static bool is_a_picture(const char *name) {
+    const char *dot = strrchr(name, '.');
+    return dot != NULL && dot != name &&
+           (strcasecmp(dot, ".png") == 0 || strcasecmp(dot, ".jpg") == 0 || strcasecmp(dot, ".jpeg") == 0);
+}
+
+/* One picture offered: its name without the ending, and its path kept. */
+static void offer_picture(struct control *c, const char *dir, const char *name, const char *current) {
+    char path[DESKTOP_WALLPAPER_PATH], shown[OPTION_TEXT];
+    int len = snprintf(path, sizeof path, "%s/%s", dir, name);
+    if (c->options >= OPTIONS_MAX || len < 0 || (size_t)len >= sizeof path) {
+        return;
+    }
+    snprintf(shown, sizeof shown, "%.*s", (int)(strrchr(name, '.') - name), name);
+    snprintf(wallpaper_of[c->options], sizeof wallpaper_of[0], "%s", path);
+    option_add(c, shown, strcmp(path, current) == 0);
+}
+
+/* The pictures in a folder offered, in the order of their names; a folder
+ * that is not there offers none. */
+static void offer_folder(struct control *c, const char *dir, const char *current) {
+    struct dirent **found = NULL;
+    int count = scandir(dir, &found, NULL, alphasort);
+    for (int i = 0; i < count; i++) {
+        if (found[i]->d_name[0] != '.' && is_a_picture(found[i]->d_name)) {
+            offer_picture(c, dir, found[i]->d_name, current);
+        }
+        free(found[i]);
+    }
+    free(found);
+}
+
+/* The Wallpaper select: the desktop's own, RIO's pictures, the person's
+ * (~/Pictures); the one in use chosen, or "Another file" for one from
+ * elsewhere, which the field under it names. */
+static void wallpaper_rows(struct control *out, uint32_t *n, const struct desktop_settings *d) {
+    char pictures[DESKTOP_WALLPAPER_PATH];
+    const char *home = getenv("HOME");
+    struct control *c = row(out, n, CONTROL_SELECT, DESKTOP_WALLPAPER, "Wallpaper");
+    bool listed;
+    wallpaper_of[0][0] = '\0';
+    option_add(c, OWN_WALLPAPER, d->wallpaper[0] == '\0');
+    offer_folder(c, SYSTEM_WALLPAPERS, d->wallpaper);
+    snprintf(pictures, sizeof pictures, "%s/Pictures", home != NULL ? home : "/root");
+    offer_folder(c, pictures, d->wallpaper);
+    listed = d->wallpaper[0] == '\0' || strcmp(wallpaper_of[c->chosen], d->wallpaper) == 0;
+    if (!listed && c->options < OPTIONS_MAX) {
+        snprintf(wallpaper_of[c->options], sizeof wallpaper_of[0], "%s", d->wallpaper);
+        option_add(c, "Another file", true);
+    }
+    c = row(out, n, CONTROL_FIELD, DESKTOP_PICTURE_FILE, "Picture file");
+    snprintf(c->value, sizeof c->value, "%s", d->wallpaper);
+}
+
 static uint32_t desktop_fill(struct control *out) {
     struct desktop_settings d = desktop_now();
     uint32_t n = 0;
@@ -100,7 +165,23 @@ static uint32_t desktop_fill(struct control *out) {
     c->level = d.clock12 ? 1 : 0;
     c = row(out, &n, CONTROL_SLIDER, DESKTOP_VEIL, "Window frosting");
     c->level = (d.veil - DESKTOP_VEIL_MIN) * 100 / (DESKTOP_VEIL_MAX - DESKTOP_VEIL_MIN);
+    wallpaper_rows(out, &n, &d);
     return n;
+}
+
+/* What a set control makes of the settings: the clock, the frosting, the
+ * wallpaper chosen from the list or named in the field (a path from the
+ * root, or nothing for the desktop's own; anything else changes nothing). */
+static void desktop_change(struct desktop_settings *d, const struct control *c) {
+    if (c->id == DESKTOP_CLOCK) {
+        d->clock12 = c->level != 0;
+    } else if (c->id == DESKTOP_VEIL) {
+        d->veil = DESKTOP_VEIL_MIN + c->level * (DESKTOP_VEIL_MAX - DESKTOP_VEIL_MIN) / 100;
+    } else if (c->id == DESKTOP_WALLPAPER && c->chosen < OPTIONS_MAX) {
+        snprintf(d->wallpaper, sizeof d->wallpaper, "%s", wallpaper_of[c->chosen]);
+    } else if (c->id == DESKTOP_PICTURE_FILE && (c->value[0] == '/' || c->value[0] == '\0')) {
+        snprintf(d->wallpaper, sizeof d->wallpaper, "%s", c->value);
+    }
 }
 
 /* The setting changed, the file written beside itself and renamed over:
@@ -110,11 +191,7 @@ static void desktop_act(const struct control *c) {
     char text[DESKTOP_SETTINGS_BYTES];
     FILE *f = fopen(DESKTOP_SETTINGS_PATH ".new", "w");
     size_t n;
-    if (c->id == DESKTOP_CLOCK) {
-        d.clock12 = c->level != 0;
-    } else {
-        d.veil = DESKTOP_VEIL_MIN + c->level * (DESKTOP_VEIL_MAX - DESKTOP_VEIL_MIN) / 100;
-    }
+    desktop_change(&d, c);
     n = desktop_settings_format(&d, text);
     if (f != NULL && fwrite(text, 1, n, f) == n && fclose(f) == 0) {
         (void)rename(DESKTOP_SETTINGS_PATH ".new", DESKTOP_SETTINGS_PATH);

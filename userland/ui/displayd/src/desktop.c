@@ -107,6 +107,38 @@ int desktop_wallpaper(int32_t width, int32_t height, struct canvas *wallpaper, s
     return rc;
 }
 
+struct canvas_rect desktop_cover(int32_t pw, int32_t ph, int32_t sw, int32_t sh) {
+    int64_t w = pw, h = ph;
+    if (pw <= 0 || ph <= 0 || sw <= 0 || sh <= 0) {
+        return (struct canvas_rect){0, 0, 0, 0};
+    }
+    if ((int64_t)pw * sh > (int64_t)ph * sw) {
+        w = (int64_t)ph * sw / sh; /* wider than the screen's shape: its sides go */
+    } else {
+        h = (int64_t)pw * sh / sw; /* higher: its top and foot go */
+    }
+    w = w < 1 ? 1 : w, h = h < 1 ? 1 : h;
+    return (struct canvas_rect){(int32_t)((pw - w) / 2), (int32_t)((ph - h) / 2), (int32_t)w, (int32_t)h};
+}
+
+int desktop_wallpaper_from(const struct canvas *picture, struct canvas *wallpaper, struct canvas *blurred) {
+    struct canvas_rect all = {0, 0, wallpaper->width, wallpaper->height};
+    struct canvas small = {.width = wallpaper->width / SMALL + 1, .height = wallpaper->height / SMALL + 1};
+    struct canvas_rect from = desktop_cover(picture->width, picture->height, all.w, all.h);
+    small.stride = small.width;
+    small.px = malloc((size_t)small.width * (size_t)small.height * sizeof *small.px);
+    if (small.px == NULL || from.w == 0) {
+        free(small.px);
+        return -1;
+    }
+    canvas_scale(wallpaper, all, picture, from);
+    canvas_scale(&small, (struct canvas_rect){0, 0, small.width, small.height}, picture, from);
+    (void)canvas_blur(&small, (struct canvas_rect){0, 0, small.width, small.height}, 8, 3);
+    canvas_scale(blurred, all, &small, (struct canvas_rect){0, 0, small.width, small.height});
+    free(small.px);
+    return 0;
+}
+
 /* ── the desktop's icons ──────────────────────────────────────────────────── */
 
 static void say(struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, float px, const char *text,

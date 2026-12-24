@@ -10,7 +10,7 @@
 #include <stdint.h>
 
 #define FACT_LABEL 40u
-#define FACT_VALUE 96u
+#define FACT_VALUE 200u /* a path fits: a text field's value is one */
 #define FACT_NO_SHARE (-1)
 
 /* The value of "key: value" in `text` (a /proc file of such lines) into out

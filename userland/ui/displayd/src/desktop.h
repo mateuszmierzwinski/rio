@@ -62,6 +62,16 @@ void panel_add_task(struct panel_state *st, uint32_t window, enum icon icon, con
 /* Both canvases screen-sized, made here (free their px). 0, or -1 without memory. */
 int desktop_wallpaper(int32_t width, int32_t height, struct canvas *wallpaper, struct canvas *blurred);
 
+/* The part of a picture pw x ph that fills a screen sw x sh without being
+ * stretched: as much of it as has the screen's shape, from its middle. */
+struct canvas_rect desktop_cover(int32_t pw, int32_t ph, int32_t sw, int32_t sh);
+
+/* A picture as the desktop's wallpaper, into two screen-sized canvases that
+ * exist already: the picture filling the screen (desktop_cover), and its
+ * blurred copy for the glass. -1 without memory (the canvases are then as
+ * they were). */
+int desktop_wallpaper_from(const struct canvas *picture, struct canvas *wallpaper, struct canvas *blurred);
+
 /* The desktop's icons and their names drawn onto the wallpaper, down its
  * left side (font NULL: the icons alone). */
 void desktop_icons(struct canvas *wallpaper, const struct canvas_font *font);

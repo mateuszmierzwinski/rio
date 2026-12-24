@@ -4,6 +4,9 @@
  *
  *   clock=24        24 or 12 (with AM/PM)
  *   veil=185        how frosted windows are: 120 (clear) to 235 (milky)
+ *   wallpaper=/usr/share/wallpapers/Dawn.jpg
+ *                   a picture file's whole path (PNG or JPEG); absent or
+ *                   empty: the desktop's own, drawn
  *
  * The file is anybody's to have written: a line it does not know, a value
  * out of range and bytes that are not text are skipped, each setting keeping
@@ -16,7 +19,8 @@
 #include <stdint.h>
 
 #define DESKTOP_SETTINGS_PATH "/etc/rio/desktop.conf"
-#define DESKTOP_SETTINGS_BYTES 256u /* the most of the file read, and the most written */
+#define DESKTOP_SETTINGS_BYTES 512u /* the most of the file read, and the most written */
+#define DESKTOP_WALLPAPER_PATH 200u /* a wallpaper's path with its NUL */
 #define DESKTOP_VEIL_MIN 120
 #define DESKTOP_VEIL_MAX 235
 #define DESKTOP_VEIL_DEFAULT 185
@@ -24,6 +28,7 @@
 struct desktop_settings {
     bool clock12;
     int32_t veil;
+    char wallpaper[DESKTOP_WALLPAPER_PATH]; /* "": the desktop's own */
 };
 
 struct desktop_settings desktop_settings_defaults(void);

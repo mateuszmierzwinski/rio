@@ -23,7 +23,26 @@ int main(void) {
     char out[DESKTOP_SETTINGS_BYTES];
     struct desktop_settings s = parse("clock=12\nveil=200\n");
     CHECK(s.clock12 && s.veil == 200);
-    CHECK(desktop_settings_format(&s, out) == strlen("clock=12\nveil=200\n") && strcmp(out, "clock=12\nveil=200\n") == 0);
+    CHECK(desktop_settings_format(&s, out) == strlen("clock=12\nveil=200\nwallpaper=\n") && strcmp(out, "clock=12\nveil=200\nwallpaper=\n") == 0);
+    s = parse("wallpaper=/usr/share/wallpapers/Dawn.jpg\nclock=12\n");
+    CHECK(strcmp(s.wallpaper, "/usr/share/wallpapers/Dawn.jpg") == 0 && s.clock12);
+    CHECK(desktop_settings_format(&s, out) > 0 && strstr(out, "wallpaper=/usr/share/wallpapers/Dawn.jpg\n") != NULL);
+    s = desktop_settings_parse(out, strlen(out)); /* what is written reads back the same */
+    CHECK(strcmp(s.wallpaper, "/usr/share/wallpapers/Dawn.jpg") == 0);
+    s = parse("wallpaper=/a\nwallpaper=relative/path.png\n"); /* not from the root: refused, the one before kept */
+    CHECK(strcmp(s.wallpaper, "/a") == 0);
+    s = parse("wallpaper=/a\nwallpaper=/has\ttab\n");
+    CHECK(strcmp(s.wallpaper, "/a") == 0);
+    s = parse("wallpaper=/a\nwallpaper=\n"); /* empty: the desktop's own again */
+    CHECK(s.wallpaper[0] == '\0');
+    {
+        char longpath[300];
+        memset(longpath, 'x', sizeof longpath);
+        memcpy(longpath, "wallpaper=/", 11);
+        longpath[sizeof longpath - 1] = '\0';
+        s = parse(longpath); /* longer than a path may be: refused whole, not cut */
+        CHECK(s.wallpaper[0] == '\0');
+    }
     s = parse("");
     CHECK(!s.clock12 && s.veil == DESKTOP_VEIL_DEFAULT);
     s = parse("veil=150"); /* no newline at the end */

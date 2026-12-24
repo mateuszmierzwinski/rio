@@ -10,3 +10,10 @@ cc_library(
     hdrs = ["stb_truetype.h"],
     includes = ["."],
 )
+
+# stb_image (MIT, its alternative A): README.md.
+cc_library(
+    name = "stb_image",
+    hdrs = ["stb_image.h"],
+    includes = ["."],
+)

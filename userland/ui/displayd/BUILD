@@ -63,7 +63,34 @@ cc_binary(
         "//kernel:bootlogo",
         ":core",
         ":hid",
+        ":picture",
         ":wayland",
+    ],
+)
+
+# A picture file decoded for the wallpaper (stb_image, bounded): host-tested
+# with real pictures and with damaged ones.
+cc_library(
+    name = "picture",
+    srcs = ["src/picture.c"],
+    hdrs = ["src/picture.h"],
+    copts = _COPTS,
+    linkopts = ["-lm"],
+    strip_include_prefix = "src",
+    deps = [
+        "//third_party/c/stb:stb_image",
+        "//userland/ui/canvas",
+    ],
+)
+
+cc_test(
+    name = "picture_test",
+    size = "small",
+    srcs = ["test/picture_test.c"],
+    copts = _COPTS,
+    deps = [
+        ":check",
+        ":picture",
     ],
 )
 
