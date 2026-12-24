@@ -6,6 +6,7 @@
  *   displayd [-f /dev/fb0] [-s seconds] [-r rate] [-d] */
 #define _GNU_SOURCE /* POSIX_SPAWN_SETSID */
 #include <errno.h>
+#include <fcntl.h>
 #include <sys/syscall.h>
 #include <linux/futex.h>
 #include <limits.h>
@@ -311,6 +312,23 @@ static bool close_pressed(uint32_t under, int32_t x, int32_t y, uint32_t buttons
 
 static double now(void);
 
+#define FILES_TO_MARK 256 /* displayd's descriptors are few; this bounds the walk */
+
+/* Every descriptor displayd holds but the standard three is marked to close
+ * in a program it starts: the screen, the input, the areas, its clients'
+ * sockets are displayd's alone. A program that inherited /dev/fb0 kept the
+ * screen held after the desktop stopped, and the kernel then refused to
+ * change the display's mode (2026-12-24). Done at each start, since clients'
+ * descriptors come and go. */
+static void keep_our_files_to_ourselves(void) {
+    for (int fd = 3; fd < FILES_TO_MARK; fd++) {
+        int flags = fcntl(fd, F_GETFD);
+        if (flags >= 0 && (flags & FD_CLOEXEC) == 0) {
+            (void)fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+        }
+    }
+}
+
 /* The program started and forgotten: its own session, displayd's environment
  * (which has a runtime directory). SIGCHLD is ignored, so nothing is left to
  * reap. Spawned, not forked: a fork copies every page displayd has mapped,
@@ -322,6 +340,7 @@ static void start(const struct launch_entry *e) {
         return;
     }
     (void)posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
+    keep_our_files_to_ourselves();
     (void)posix_spawn(&pid, e->argv[0], NULL, &attr, (char *const *)e->argv, environ);
     (void)posix_spawnattr_destroy(&attr);
     d.verdict_at = e->hibernates ? now() + HIBERNATE_VERDICT_S : d.verdict_at;

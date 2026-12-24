@@ -1,23 +1,9 @@
 #include "facts.h"
 
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-
-void fact_add(struct fact *out, uint32_t *n, int32_t share, const char *label, const char *format, ...) {
-    va_list args;
-    if (*n >= FACTS_MAX) {
-        return;
-    }
-    snprintf(out[*n].label, sizeof out[*n].label, "%s", label);
-    va_start(args, format);
-    vsnprintf(out[*n].value, sizeof out[*n].value, format, args);
-    va_end(args);
-    out[*n].share = share;
-    (*n)++;
-}
 
 bool facts_value(const char *text, const char *key, char *out, size_t room) {
     size_t len = strlen(key);

@@ -13,7 +13,6 @@
 #include <string.h>
 
 #include "canvas.h"
-#include "desktop_settings.h"
 #include "effects.h"
 #include "icons.h"
 #include "panes.h"
@@ -30,32 +29,40 @@
 #define PAD 26
 #define VIEW_X (SIDE_W + PAD)
 #define HEAD_Y (UI_CONTENT_TOP + 44)
-#define ROWS_Y (UI_CONTENT_TOP + 104) /* the first fact's or control's top */
+#define ROWS_Y (UI_CONTENT_TOP + 100) /* the first row's top */
+#define VALUE_X (VIEW_X + 190)        /* where a row's value or control starts */
 #define FACT_ROW 34
 #define FACT_BAR_ROW 52 /* a fact with a bar under it */
-#define VALUE_X (VIEW_X + 190)
-#define TOGGLE_W 46
-#define TOGGLE_H 24
-#define VEIL_ROW (ROWS_Y + 64)
+#define SET_ROW 44      /* a select, a switch or a button */
+#define SLIDER_ROW 62
+#define BOX_H 28        /* a select's or a button's height */
+#define SELECT_W 220
+#define OPTION_ROW 28
+#define SWITCH_W 46
+#define SWITCH_H 24
+#define NO_ROW UINT32_MAX
 #define PAPER UI_PAPER
 #define INK 0xff1d2633u
 #define GREY 0xff667280u
 #define ACCENT 0xff2d6f93u
 #define TRACK 0xffc9d2dau
+#define BOX canvas_rgba(255, 255, 255, 200)
+#define BOX_EDGE canvas_rgba(120, 135, 150, 90)
 #define SIDE_TINT canvas_rgba(80, 100, 130, 22)
 #define LIT canvas_rgba(60, 130, 210, 70)
-#define REFRESH_MS 2000 /* the facts are read again this often */
+#define REFRESH_MS 2000 /* the rows are read again this often */
 
 static struct {
     struct ui ui;
     struct ui_window win;
     struct canvas_font font;
     uint8_t *font_bytes;
-    uint32_t chosen;           /* the view shown */
-    struct desktop_settings d; /* the desktop's own, as last read or set */
+    uint32_t chosen; /* the view shown */
+    struct control row[CONTROLS_MAX]; /* its rows, as last filled or set */
+    uint32_t rows;
+    uint32_t open;    /* the select whose list is open; NO_ROW: none */
+    uint32_t sliding; /* the slider being dragged; NO_ROW: none */
     uint32_t buttons;
-    bool sliding;
-    char trouble[80]; /* why the last save failed; empty: it did not */
 } s;
 
 static bool load_font(const char *path) {
@@ -68,31 +75,6 @@ static bool load_font(const char *path) {
         fclose(file);
     }
     return ok;
-}
-
-/* ── the desktop's settings file ───────────────────────────────────────── */
-
-static void load_settings(void) {
-    char text[DESKTOP_SETTINGS_BYTES];
-    FILE *f = fopen(DESKTOP_SETTINGS_PATH, "r");
-    size_t n = f != NULL ? fread(text, 1, sizeof text, f) : 0;
-    if (f != NULL) {
-        fclose(f);
-    }
-    s.d = desktop_settings_parse(text, n);
-}
-
-/* Written beside the file and renamed over it: displayd never reads half. */
-static void save_settings(void) {
-    char text[DESKTOP_SETTINGS_BYTES];
-    size_t n = desktop_settings_format(&s.d, text);
-    FILE *f = fopen(DESKTOP_SETTINGS_PATH ".new", "w");
-    bool ok = f != NULL && fwrite(text, 1, n, f) == n;
-    if (f != NULL) {
-        ok = fclose(f) == 0 && ok;
-    }
-    ok = ok && rename(DESKTOP_SETTINGS_PATH ".new", DESKTOP_SETTINGS_PATH) == 0;
-    snprintf(s.trouble, sizeof s.trouble, "%.70s", ok ? "" : strerror(errno));
 }
 
 /* ── drawing ───────────────────────────────────────────────────────────── */
@@ -117,64 +99,150 @@ static void draw_side(void) {
     }
 }
 
-/* One fact: its name, its value, and its share as a bar when it has one.
- * Returns the row's height. */
-static int32_t draw_fact(const struct fact *f, int32_t y) {
-    struct canvas *c = &s.win.canvas;
-    int32_t room = WIDTH - VALUE_X - PAD;
-    say(VIEW_X, y + 16, 13.0f, f->label, GREY);
-    say(VALUE_X, y + 16, 14.0f, f->value, INK);
-    if (f->share < 0 || room < 40) {
-        return FACT_ROW;
-    }
-    canvas_round_rect(c, (struct canvas_rect){VALUE_X, y + 28, room, 8}, 4, TRACK);
-    canvas_round_rect(c, (struct canvas_rect){VALUE_X, y + 28, room * f->share / 100 < 8 ? 8 : room * f->share / 100, 8}, 4, ACCENT);
-    return FACT_BAR_ROW;
-}
+/* ── the rows ──────────────────────────────────────────────────────────── */
 
-static void toggle(int32_t x, int32_t y, bool on) {
-    struct canvas *c = &s.win.canvas;
-    canvas_round_rect(c, (struct canvas_rect){x, y, TOGGLE_W, TOGGLE_H}, TOGGLE_H / 2, on ? ACCENT : TRACK);
-    canvas_round_rect(c, (struct canvas_rect){on ? x + TOGGLE_W - TOGGLE_H + 3 : x + 3, y + 3, TOGGLE_H - 6, TOGGLE_H - 6},
-                      (TOGGLE_H - 6) / 2, 0xffffffffu);
-}
-
-/* The frosting slider's track: where it starts and how long it is. */
-static struct canvas_rect slider_track(void) {
-    return (struct canvas_rect){VIEW_X, VEIL_ROW + 34, WIDTH - VIEW_X - PAD, 4};
-}
-
-/* The desktop's own settings: the clock's form and the windows' frosting. */
-static void draw_controls(void) {
-    struct canvas *c = &s.win.canvas;
-    struct canvas_rect t = slider_track();
-    int32_t knob = (s.d.veil - DESKTOP_VEIL_MIN) * t.w / (DESKTOP_VEIL_MAX - DESKTOP_VEIL_MIN);
-    say(VIEW_X, ROWS_Y + 17, 15.0f, "12-hour clock", INK);
-    toggle(WIDTH - PAD - TOGGLE_W, ROWS_Y, s.d.clock12);
-    say(VIEW_X, VEIL_ROW + 14, 15.0f, "Window frosting", INK);
-    canvas_round_rect(c, t, 2, TRACK);
-    canvas_round_rect(c, (struct canvas_rect){t.x, t.y, knob, 4}, 2, ACCENT);
-    canvas_round_rect(c, (struct canvas_rect){t.x + knob - 8, t.y - 6, 16, 16}, 8, ACCENT);
-    if (s.trouble[0] != '\0') {
-        say(VIEW_X, VEIL_ROW + 80, 12.0f, s.trouble, 0xffc0392bu);
-    }
-}
-
-/* The chosen view: its heading, what it is about, then its facts or controls. */
-static void draw_view(void) {
-    uint32_t count = 0, n = 0;
+/* The chosen view's rows read again from the system. */
+static void fill(void) {
+    uint32_t count = 0;
     const struct pane *p = &panes(&count)[s.chosen];
-    struct fact facts[FACTS_MAX];
+    s.rows = p->fill != NULL ? p->fill(s.row) : 0;
+    s.rows = s.rows > CONTROLS_MAX ? CONTROLS_MAX : s.rows;
+}
+
+static int32_t row_height(const struct control *c) {
+    switch (c->kind) {
+    case CONTROL_FACT:
+        return c->share >= 0 ? FACT_BAR_ROW : FACT_ROW;
+    case CONTROL_SLIDER:
+        return SLIDER_ROW;
+    default:
+        return SET_ROW;
+    }
+}
+
+/* Row i's top in the window. */
+static int32_t row_top(uint32_t i) {
     int32_t y = ROWS_Y;
-    say(VIEW_X, HEAD_Y, 22.0f, p->name, INK);
-    say(VIEW_X, HEAD_Y + 24, 13.0f, p->about, GREY);
-    if (p->controls) {
-        draw_controls();
+    for (uint32_t k = 0; k < i && k < s.rows; k++) {
+        y += row_height(&s.row[k]);
+    }
+    return y;
+}
+
+/* Where row i's control is: a select's box, a switch, a button, a slider's track. */
+static struct canvas_rect control_box(uint32_t i) {
+    const struct control *c = &s.row[i];
+    int32_t y = row_top(i);
+    switch (c->kind) {
+    case CONTROL_SELECT:
+        return (struct canvas_rect){VALUE_X, y + 4, SELECT_W, BOX_H};
+    case CONTROL_SWITCH:
+        return (struct canvas_rect){WIDTH - PAD - SWITCH_W, y + 6, SWITCH_W, SWITCH_H};
+    case CONTROL_BUTTON:
+        return (struct canvas_rect){VIEW_X, y + 8, canvas_text_width(&s.font, 14.0f, c->label) + 32, BOX_H};
+    case CONTROL_SLIDER:
+        return (struct canvas_rect){VIEW_X, y + 38, WIDTH - VIEW_X - PAD, 4};
+    default:
+        return (struct canvas_rect){0, 0, 0, 0};
+    }
+}
+
+static void draw_fact(const struct control *c, int32_t y) {
+    int32_t room = WIDTH - VALUE_X - PAD;
+    say(VIEW_X, y + 16, 13.0f, c->label, GREY);
+    say(VALUE_X, y + 16, 14.0f, c->value, INK);
+    if (c->share >= 0 && room >= 40) {
+        canvas_round_rect(&s.win.canvas, (struct canvas_rect){VALUE_X, y + 28, room, 8}, 4, TRACK);
+        canvas_round_rect(&s.win.canvas, (struct canvas_rect){VALUE_X, y + 28, room * c->share / 100 < 8 ? 8 : room * c->share / 100, 8}, 4, ACCENT);
+    }
+}
+
+/* A box with a hairline round it: a select's, a button's. */
+static void draw_box(struct canvas_rect b) {
+    canvas_round_rect(&s.win.canvas, (struct canvas_rect){b.x - 1, b.y - 1, b.w + 2, b.h + 2}, 8, BOX_EDGE);
+    canvas_round_rect(&s.win.canvas, b, 7, BOX);
+}
+
+/* A select, closed: what is chosen, and a mark that there is more. */
+static void draw_select(const struct control *c, struct canvas_rect b) {
+    const float mark[6] = {(float)(b.x + b.w - 20), (float)(b.y + 11), (float)(b.x + b.w - 10), (float)(b.y + 11),
+                           (float)(b.x + b.w - 15), (float)(b.y + 18)};
+    draw_box(b);
+    say(b.x + 10, b.y + 19, 14.0f, c->chosen < c->options ? c->option[c->chosen] : "", INK);
+    canvas_triangle(&s.win.canvas, mark, c->options > 1 ? GREY : TRACK);
+}
+
+static void draw_switch(struct canvas_rect b, bool on) {
+    canvas_round_rect(&s.win.canvas, b, SWITCH_H / 2, on ? ACCENT : TRACK);
+    canvas_round_rect(&s.win.canvas, (struct canvas_rect){on ? b.x + SWITCH_W - SWITCH_H + 3 : b.x + 3, b.y + 3, SWITCH_H - 6, SWITCH_H - 6},
+                      (SWITCH_H - 6) / 2, 0xffffffffu);
+}
+
+static void draw_slider(struct canvas_rect t, int32_t level) {
+    int32_t knob = t.w * level / 100;
+    canvas_round_rect(&s.win.canvas, t, 2, TRACK);
+    canvas_round_rect(&s.win.canvas, (struct canvas_rect){t.x, t.y, knob, 4}, 2, ACCENT);
+    canvas_round_rect(&s.win.canvas, (struct canvas_rect){t.x + knob - 8, t.y - 6, 16, 16}, 8, ACCENT);
+}
+
+static void draw_row(uint32_t i) {
+    const struct control *c = &s.row[i];
+    struct canvas_rect b = control_box(i);
+    int32_t y = row_top(i);
+    switch (c->kind) {
+    case CONTROL_FACT:
+        draw_fact(c, y);
+        return;
+    case CONTROL_SELECT:
+        say(VIEW_X, y + 23, 14.0f, c->label, INK);
+        draw_select(c, b);
+        return;
+    case CONTROL_SWITCH:
+        say(VIEW_X, y + 23, 15.0f, c->label, INK);
+        draw_switch(b, c->level != 0);
+        return;
+    case CONTROL_SLIDER:
+        say(VIEW_X, y + 20, 15.0f, c->label, INK);
+        draw_slider(b, c->level);
+        return;
+    case CONTROL_BUTTON:
+        draw_box(b);
+        say(b.x + 16, b.y + 19, 14.0f, c->label, INK);
         return;
     }
-    n = p->facts != NULL ? p->facts(facts) : 0;
-    for (uint32_t i = 0; i < n && i < FACTS_MAX && y + FACT_ROW < HEIGHT; i++) {
-        y += draw_fact(&facts[i], y);
+}
+
+/* The open select's list, over the rows under it. */
+static struct canvas_rect list_box(void) {
+    struct canvas_rect b = control_box(s.open);
+    return (struct canvas_rect){b.x, b.y + BOX_H + 4, b.w, (int32_t)s.row[s.open].options * OPTION_ROW + 8};
+}
+
+static void draw_list(void) {
+    const struct control *c = &s.row[s.open];
+    struct canvas_rect l = list_box();
+    canvas_round_rect(&s.win.canvas, (struct canvas_rect){l.x - 1, l.y - 1, l.w + 2, l.h + 2}, 8, BOX_EDGE);
+    canvas_round_rect(&s.win.canvas, l, 7, 0xfff7f9fbu);
+    for (uint32_t i = 0; i < c->options; i++) {
+        int32_t y = l.y + 4 + (int32_t)i * OPTION_ROW;
+        if (i == c->chosen) {
+            canvas_round_rect(&s.win.canvas, (struct canvas_rect){l.x + 4, y, l.w - 8, OPTION_ROW}, 6, LIT);
+        }
+        say(l.x + 10, y + 19, 14.0f, c->option[i], INK);
+    }
+}
+
+/* The chosen view: its heading, what it is about, its rows, an open list. */
+static void draw_view(void) {
+    uint32_t count = 0;
+    const struct pane *p = &panes(&count)[s.chosen];
+    say(VIEW_X, HEAD_Y, 22.0f, p->name, INK);
+    say(VIEW_X, HEAD_Y + 24, 13.0f, p->about, GREY);
+    for (uint32_t i = 0; i < s.rows && row_top(i) + row_height(&s.row[i]) <= HEIGHT; i++) {
+        draw_row(i);
+    }
+    if (s.open < s.rows) {
+        draw_list();
     }
 }
 
@@ -188,48 +256,98 @@ static void draw(void) {
 
 /* ── events ────────────────────────────────────────────────────────────── */
 
-/* The veil for a pointer at window x on the slider, held inside its range. */
-static int32_t veil_at(int32_t x) {
-    struct canvas_rect t = slider_track();
-    int32_t v = DESKTOP_VEIL_MIN + (x - t.x) * (DESKTOP_VEIL_MAX - DESKTOP_VEIL_MIN) / (t.w > 0 ? t.w : 1);
-    return v < DESKTOP_VEIL_MIN ? DESKTOP_VEIL_MIN : (v > DESKTOP_VEIL_MAX ? DESKTOP_VEIL_MAX : v);
+static bool inside(struct canvas_rect r, int32_t x, int32_t y, int32_t grow) {
+    return x >= r.x - grow && x < r.x + r.w + grow && y >= r.y - grow && y < r.y + r.h + grow;
 }
 
-/* The pointer on the desktop's controls: the toggle is pressed; the slider
- * is dragged and becomes the setting when let go. */
-static void controls_pointer(const struct window_event *ev, bool down, bool pressed) {
-    if (pressed && ev->y >= ROWS_Y - 6 && ev->y < ROWS_Y + TOGGLE_H + 6 && ev->x >= WIDTH - PAD - TOGGLE_W - 10) {
-        s.d.clock12 = !s.d.clock12;
-        save_settings();
+/* Row i was set by the person: its view acts, and the rows are read again. */
+static void set(uint32_t i) {
+    uint32_t count = 0;
+    const struct pane *p = &panes(&count)[s.chosen];
+    if (p->act != NULL) {
+        p->act(&s.row[i]);
+    }
+    fill();
+    draw();
+}
+
+/* A press with a select's list open: on an option, that is chosen; anywhere,
+ * the list closes. */
+static void press_in_list(int32_t x, int32_t y) {
+    struct canvas_rect l = list_box();
+    uint32_t i = s.open, option = (uint32_t)((y - l.y - 4) / OPTION_ROW);
+    bool on = inside(l, x, y, 0) && y >= l.y + 4 && option < s.row[i].options;
+    bool changed = on && option != s.row[i].chosen;
+    s.open = NO_ROW;
+    if (changed) {
+        s.row[i].chosen = option;
+        set(i);
+    } else {
         draw();
+    }
+}
+
+/* A fresh press on the view's rows: a select opens, a switch flips, a button
+ * acts, a slider starts being dragged. */
+static void press_on_rows(int32_t x, int32_t y) {
+    for (uint32_t i = 0; i < s.rows; i++) {
+        struct control *c = &s.row[i];
+        if (c->kind == CONTROL_FACT || !inside(control_box(i), x, y, c->kind == CONTROL_SLIDER ? 10 : 2)) {
+            continue;
+        }
+        if (c->kind == CONTROL_SELECT && c->options > 1) {
+            s.open = i;
+            draw();
+        } else if (c->kind == CONTROL_SWITCH) {
+            c->level = c->level != 0 ? 0 : 1;
+            set(i);
+        } else if (c->kind == CONTROL_BUTTON) {
+            set(i);
+        } else if (c->kind == CONTROL_SLIDER) {
+            s.sliding = i;
+        }
         return;
     }
-    if (pressed && ev->y >= VEIL_ROW + 22 && ev->y < VEIL_ROW + 52 && ev->x >= VIEW_X - 8) {
-        s.sliding = true;
-    }
-    if (s.sliding && down && veil_at(ev->x) != s.d.veil) {
-        s.d.veil = veil_at(ev->x);
+}
+
+/* The slider being dragged follows the pointer, and is set when let go. */
+static void drag_the_slider(int32_t x, bool down) {
+    struct canvas_rect t = control_box(s.sliding);
+    int32_t level = (x - t.x) * 100 / (t.w > 0 ? t.w : 1);
+    uint32_t i = s.sliding;
+    level = level < 0 ? 0 : (level > 100 ? 100 : level);
+    if (down && level != s.row[i].level) {
+        s.row[i].level = level;
         draw();
+    } else if (!down) {
+        s.sliding = NO_ROW;
+        set(i);
     }
-    if (s.sliding && !down) {
-        s.sliding = false;
-        save_settings();
+}
+
+/* A press in the list of views: that view is shown. */
+static void choose_view(int32_t y) {
+    uint32_t count = 0;
+    int32_t at = y >= SIDE_TOP ? (y - SIDE_TOP) / SIDE_ROW : -1;
+    (void)panes(&count);
+    if (at >= 0 && at < (int32_t)count) {
+        s.chosen = (uint32_t)at, s.open = NO_ROW, s.sliding = NO_ROW;
+        fill();
         draw();
     }
 }
 
 static void on_pointer(const struct window_event *ev) {
-    uint32_t count = 0;
-    const struct pane *p = panes(&count);
     bool down = (ev->buttons & 1u) != 0, pressed = down && (s.buttons & 1u) == 0;
-    int32_t row = ev->y >= SIDE_TOP ? (ev->y - SIDE_TOP) / SIDE_ROW : -1;
     s.buttons = ev->buttons;
-    if (pressed && ev->x < SIDE_W && row >= 0 && row < (int32_t)count) {
-        s.chosen = (uint32_t)row;
-        load_settings();
-        draw();
-    } else if (p[s.chosen].controls && ev->x >= SIDE_W) {
-        controls_pointer(ev, down, pressed);
+    if (s.sliding < s.rows) {
+        drag_the_slider(ev->x, down);
+    } else if (pressed && s.open < s.rows) {
+        press_in_list(ev->x, ev->y);
+    } else if (pressed && ev->x < SIDE_W) {
+        choose_view(ev->y);
+    } else if (pressed) {
+        press_on_rows(ev->x, ev->y);
     }
 }
 
@@ -252,8 +370,9 @@ static void run(void) {
             on_pointer(&ev);
         } else if (got == 1 && ev.kind == EV_CONFIGURE) {
             take_size(ev.x, ev.y);
-        } else if (got == 0 && !s.sliding) {
-            draw(); /* the facts move: uptime, traffic, what is mounted */
+        } else if (got == 0 && s.sliding >= s.rows && s.open >= s.rows) {
+            fill(); /* the facts move: uptime, traffic, what is mounted */
+            draw();
         }
     }
 }
@@ -268,7 +387,8 @@ int main(void) {
         return 1;
     }
     ui_window_resizable(&s.ui, &s.win);
-    load_settings();
+    s.open = s.sliding = NO_ROW;
+    fill();
     draw();
     run();
     ui_window_close(&s.ui, &s.win);

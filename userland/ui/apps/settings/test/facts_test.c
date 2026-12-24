@@ -66,21 +66,10 @@ static void test_refresh_processors_and_build(void) {
     CHECK(strncmp(s, "2026-12-2", 9) == 0 && strstr(s, "UTC") != NULL);
 }
 
-static void test_the_list_fills_and_stops(void) {
-    struct fact f[FACTS_MAX];
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < FACTS_MAX + 5u; i++) {
-        fact_add(f, &n, (int32_t)i, "a label that is longer than the room a label has in a fact", "%u of %s", i, "many");
-    }
-    CHECK(n == FACTS_MAX && f[FACTS_MAX - 1u].share == (int32_t)FACTS_MAX - 1 && strlen(f[0].label) == FACT_LABEL - 1u);
-    CHECK(strcmp(f[3].value, "3 of many") == 0);
-}
-
 int main(void) {
     test_a_value_by_its_key();
     test_sizes_and_shares();
     test_refresh_processors_and_build();
-    test_the_list_fills_and_stops();
     srand(11);
     for (int round = 0; round < 20000; round++) { /* junk in: no crash, a terminated answer */
         char junk[200], v[12] = "";

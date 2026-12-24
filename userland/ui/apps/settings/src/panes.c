@@ -1,10 +1,14 @@
-/* The views' facts, read from the running system: minikern's /proc, the
- * mounted volumes, the interfaces. Every read can fail (another kernel, a
- * file gone): a fact that cannot be read says so, and nothing is invented. */
+/* The views' rows, read from the running system (minikern's /proc, the
+ * mounted volumes, the interfaces) and, where a view sets something, what
+ * setting it does. Every read can fail (another kernel, a file gone): a
+ * fact that cannot be read says so, and nothing is invented. */
 #define _GNU_SOURCE
 #include "panes.h"
 
 #include <arpa/inet.h>
+#include <spawn.h>
+#include <stdarg.h>
+#include <stdbool.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
@@ -14,6 +18,10 @@
 #include <sys/sysinfo.h>
 #include <sys/utsname.h>
 #include <unistd.h>
+
+#include "desktop_settings.h"
+
+extern char **environ;
 
 #ifndef RIO_VERSION
 #define RIO_VERSION "0.0"
@@ -36,26 +44,122 @@ static const char *text_of(const char *path) {
     return text;
 }
 
-/* A fact that is one "key: value" line of a /proc file, or "unknown". */
-static void fact_from(struct fact *out, uint32_t *n, const char *label, const char *text, const char *key) {
-    char value[FACT_VALUE] = "unknown";
-    (void)facts_value(text, key, value, sizeof value);
-    fact_add(out, n, FACT_NO_SHARE, label, "%s", value);
+/* One row appended to out[*n] (room CONTROLS_MAX): a control of that kind
+ * with its label; NULL when the list is full. */
+static struct control *row(struct control *out, uint32_t *n, enum control_kind kind, uint32_t id, const char *label) {
+    struct control *c = *n < CONTROLS_MAX ? &out[*n] : NULL;
+    if (c != NULL) {
+        *c = (struct control){.kind = kind, .id = id, .share = FACT_NO_SHARE};
+        snprintf(c->label, sizeof c->label, "%s", label);
+        (*n)++;
+    }
+    return c;
 }
 
-static uint32_t display_facts(struct fact *out) {
-    const char *display = text_of("/proc/display");
-    char mhz[24] = "", rate[24];
+/* A fact: a label and its printf-made value, with a bar when share is one. */
+static void fact_add(struct control *out, uint32_t *n, int32_t share, const char *label, const char *format, ...)
+    __attribute__((format(printf, 5, 6)));
+static void fact_add(struct control *out, uint32_t *n, int32_t share, const char *label, const char *format, ...) {
+    struct control *c = row(out, n, CONTROL_FACT, 0, label);
+    va_list args;
+    if (c != NULL) {
+        va_start(args, format);
+        vsnprintf(c->value, sizeof c->value, format, args);
+        va_end(args);
+        c->share = share;
+    }
+}
+
+/* One more thing to choose in a select; nothing when it is full. */
+static void option_add(struct control *c, const char *text, bool current) {
+    if (c != NULL && c->options < OPTIONS_MAX) {
+        snprintf(c->option[c->options], sizeof c->option[0], "%s", text);
+        c->chosen = current ? c->options : c->chosen;
+        c->options++;
+    }
+}
+
+/* ── Desktop: the clock's form and the windows' frosting ───────────────── */
+
+enum { DESKTOP_CLOCK = 1, DESKTOP_VEIL };
+
+static struct desktop_settings desktop_now(void) {
+    char text[DESKTOP_SETTINGS_BYTES];
+    FILE *f = fopen(DESKTOP_SETTINGS_PATH, "r");
+    size_t n = f != NULL ? fread(text, 1, sizeof text, f) : 0;
+    if (f != NULL) {
+        fclose(f);
+    }
+    return desktop_settings_parse(text, n);
+}
+
+static uint32_t desktop_fill(struct control *out) {
+    struct desktop_settings d = desktop_now();
     uint32_t n = 0;
-    fact_from(out, &n, "Resolution", display, "mode");
+    struct control *c = row(out, &n, CONTROL_SWITCH, DESKTOP_CLOCK, "12-hour clock");
+    c->level = d.clock12 ? 1 : 0;
+    c = row(out, &n, CONTROL_SLIDER, DESKTOP_VEIL, "Window frosting");
+    c->level = (d.veil - DESKTOP_VEIL_MIN) * 100 / (DESKTOP_VEIL_MAX - DESKTOP_VEIL_MIN);
+    return n;
+}
+
+/* The setting changed, the file written beside itself and renamed over:
+ * displayd, which watches it, never reads half. */
+static void desktop_act(const struct control *c) {
+    struct desktop_settings d = desktop_now();
+    char text[DESKTOP_SETTINGS_BYTES];
+    FILE *f = fopen(DESKTOP_SETTINGS_PATH ".new", "w");
+    size_t n;
+    if (c->id == DESKTOP_CLOCK) {
+        d.clock12 = c->level != 0;
+    } else {
+        d.veil = DESKTOP_VEIL_MIN + c->level * (DESKTOP_VEIL_MAX - DESKTOP_VEIL_MIN) / 100;
+    }
+    n = desktop_settings_format(&d, text);
+    if (f != NULL && fwrite(text, 1, n, f) == n && fclose(f) == 0) {
+        (void)rename(DESKTOP_SETTINGS_PATH ".new", DESKTOP_SETTINGS_PATH);
+    } else if (f != NULL) {
+        fclose(f);
+    }
+}
+
+/* ── Display: the mode, chosen from what the board has ─────────────────── */
+
+enum { DISPLAY_MODE = 1, DISPLAY_RATE };
+#define MODE_TOOL "/usr/bin/rio-display-mode" /* stops the desktop, changes the mode, starts it again */
+
+static uint32_t display_fill(struct control *out) {
+    const char *display = text_of("/proc/display");
+    char mode[OPTION_TEXT] = "", modes[96] = "", mhz[24] = "", rate[OPTION_TEXT];
+    uint32_t n = 0;
+    struct control *c = row(out, &n, CONTROL_SELECT, DISPLAY_MODE, "Resolution");
+    (void)facts_value(display, "mode", mode, sizeof mode);
+    (void)facts_value(display, "modes", modes, sizeof modes);
+    for (char *save = NULL, *m = strtok_r(modes, " ", &save); m != NULL; m = strtok_r(NULL, " ", &save)) {
+        option_add(c, m, strcmp(m, mode) == 0);
+    }
+    if (c->options == 0) {
+        option_add(c, mode[0] != '\0' ? mode : "unknown", true); /* a kernel that lists no modes: the one it runs */
+    }
+    c = row(out, &n, CONTROL_SELECT, DISPLAY_RATE, "Refresh rate");
     (void)facts_value(display, "refresh_mhz", mhz, sizeof mhz);
     facts_refresh(mhz, rate, sizeof rate);
-    fact_add(out, &n, FACT_NO_SHARE, "Refresh rate", "%s", rate);
-    fact_from(out, &n, "Monitor", display, "monitor");
-    fact_from(out, &n, "Output", display, "state");
-    fact_add(out, &n, FACT_NO_SHARE, "Modes the board has", "1280x720 and 1920x1080, at 60 Hz");
-    fact_add(out, &n, FACT_NO_SHARE, "Changing it", "at the next start: minikern.hdmi in /boot/cmdline.txt");
+    option_add(c, rate, true); /* the transmitter has one rate for each mode */
     return n;
+}
+
+/* Another resolution chosen: the tool is started on its own, since the
+ * desktop, and this program with it, is stopped while the mode changes. */
+static void display_act(const struct control *c) {
+    posix_spawnattr_t attr;
+    pid_t pid;
+    char *const argv[] = {(char *)MODE_TOOL, (char *)c->option[c->chosen], NULL};
+    if (c->id != DISPLAY_MODE || c->chosen >= c->options || posix_spawnattr_init(&attr) != 0) {
+        return;
+    }
+    (void)posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
+    (void)posix_spawn(&pid, MODE_TOOL, NULL, &attr, argv, environ);
+    (void)posix_spawnattr_destroy(&attr);
 }
 
 /* The first interface that is up, not the loopback, with an IPv4 address. */
@@ -69,7 +173,7 @@ static const struct ifaddrs *wired(const struct ifaddrs *all) {
     return NULL;
 }
 
-static uint32_t network_facts(struct fact *out) {
+static uint32_t network_fill(struct control *out) {
     struct ifaddrs *all = NULL;
     char ip[INET_ADDRSTRLEN] = "", mask[INET_ADDRSTRLEN] = "";
     uint32_t n = 0;
@@ -94,7 +198,7 @@ static uint32_t network_facts(struct fact *out) {
 }
 
 /* One mounted volume: how full it is. */
-static void volume_fact(struct fact *out, uint32_t *n, const char *label, const char *mount) {
+static void volume_fact(struct control *out, uint32_t *n, const char *label, const char *mount) {
     struct statvfs v;
     char used[24], total[24];
     uint64_t all, taken;
@@ -109,7 +213,7 @@ static void volume_fact(struct fact *out, uint32_t *n, const char *label, const 
 
 /* minikern's /proc/volumes: "device type label uuid bytes mount options",
  * a mounted one's mount a path. */
-static uint32_t storage_facts(struct fact *out) {
+static uint32_t storage_fill(struct control *out) {
     const char *volumes = text_of("/proc/volumes");
     uint32_t n = 0;
     for (const char *line = volumes; line != NULL && *line != '\0'; line = strchr(line, '\n'), line += line != NULL) {
@@ -126,7 +230,7 @@ static uint32_t storage_facts(struct fact *out) {
     return n;
 }
 
-static uint32_t sound_facts(struct fact *out) {
+static uint32_t sound_fill(struct control *out) {
     const char *areas = text_of("/proc/areas");
     const char *line = strstr(areas, "core.servers.audio.playback ");
     bool serving = line != NULL && strstr(line, " 0 mapped") == NULL && strstr(line, " mapped") != NULL;
@@ -137,7 +241,9 @@ static uint32_t sound_facts(struct fact *out) {
     return n;
 }
 
-static uint32_t about_facts(struct fact *out) {
+#define RELEASE_CHANNEL "Alpha"
+
+static uint32_t about_fill(struct control *out) {
     struct utsname u = {0};
     struct sysinfo si = {0};
     char built[32], memory[24], host[64] = "unknown";
@@ -147,34 +253,48 @@ static uint32_t about_facts(struct fact *out) {
     (void)gethostname(host, sizeof host - 1u);
     facts_build_time(RIO_BUILD, built, sizeof built);
     facts_size((uint64_t)si.totalram * (si.mem_unit != 0 ? si.mem_unit : 1u), memory, sizeof memory);
-    fact_add(out, &n, FACT_NO_SHARE, "System", "RIO OS");
-    fact_add(out, &n, FACT_NO_SHARE, "Version", "%s.%llu", RIO_VERSION, (unsigned long long)RIO_BUILD);
+    fact_add(out, &n, FACT_NO_SHARE, "System", "RIO OS %s.%llu", RIO_VERSION, (unsigned long long)RIO_BUILD);
+    fact_add(out, &n, FACT_NO_SHARE, "Release channel", RELEASE_CHANNEL);
     fact_add(out, &n, FACT_NO_SHARE, "Built", "%s", built);
     fact_add(out, &n, FACT_NO_SHARE, "Kernel", "%.24s %.24s", u.sysname, u.release);
     fact_add(out, &n, FACT_NO_SHARE, "Computer name", "%.60s", host);
     fact_add(out, &n, FACT_NO_SHARE, "Processor", "%u x RISC-V 64-bit (%.16s)", cpus, u.machine);
     fact_add(out, &n, FACT_NO_SHARE, "Memory", "%s", memory);
-    fact_add(out, &n, FACT_NO_SHARE, "Running for", "%ld h %ld min", si.uptime / 3600, si.uptime / 60 % 60);
+    fact_add(out, &n, FACT_NO_SHARE, "Uptime", "%ld h %ld min", si.uptime / 3600, si.uptime / 60 % 60);
     return n;
 }
 
-static uint32_t update_facts(struct fact *out) {
+/* ── Software Update: a button that has nothing to ask yet ─────────────── */
+
+enum { UPDATE_CHECK = 1 };
+static bool update_checked; /* the button was pressed since this program started */
+
+static uint32_t update_fill(struct control *out) {
     uint32_t n = 0;
+    struct control *c;
     fact_add(out, &n, FACT_NO_SHARE, "Installed", "RIO OS %s.%llu", RIO_VERSION, (unsigned long long)RIO_BUILD);
     fact_add(out, &n, FACT_NO_SHARE, "Update source", "none configured");
-    fact_add(out, &n, FACT_NO_SHARE, "Status", "RIO has no update server yet: nothing is checked");
-    fact_add(out, &n, FACT_NO_SHARE, "How it is updated", "new builds are installed from the development machine");
+    fact_add(out, &n, FACT_NO_SHARE, "Status", "%s",
+             update_checked ? "Checked: there is no update source to ask yet" : "Not checked");
+    c = row(out, &n, CONTROL_BUTTON, UPDATE_CHECK, "Check for updates");
+    (void)c;
     return n;
+}
+
+/* A dummy for now (Matt, 2026-12-24): it says that it looked and that there
+ * is nowhere to look, which is the truth. */
+static void update_act(const struct control *c) {
+    update_checked = update_checked || c->id == UPDATE_CHECK;
 }
 
 static const struct pane all_panes[] = {
-    {.name = "Desktop", .icon = ICON_PREFERENCES, .about = "How the desktop looks and tells the time.", .controls = true},
-    {.name = "Display", .icon = ICON_MONITOR, .about = "The screen this computer shows on.", .facts = display_facts},
-    {.name = "Network", .icon = ICON_BROWSER, .about = "How this computer is connected.", .facts = network_facts},
-    {.name = "Storage", .icon = ICON_DRIVE, .about = "The disks in use and how full they are.", .facts = storage_facts},
-    {.name = "Sound", .icon = ICON_MEDIA, .about = "Where sound goes.", .facts = sound_facts},
-    {.name = "This RIO OS", .icon = ICON_HOME, .about = "What this system is.", .facts = about_facts},
-    {.name = "Software Update", .icon = ICON_CALENDAR, .about = "The installed version and where new ones come from.", .facts = update_facts},
+    {.name = "Desktop", .icon = ICON_PREFERENCES, .about = "How the desktop looks and tells the time.", .fill = desktop_fill, .act = desktop_act},
+    {.name = "Display", .icon = ICON_MONITOR, .about = "The screen this computer shows on.", .fill = display_fill, .act = display_act},
+    {.name = "Network", .icon = ICON_BROWSER, .about = "How this computer is connected.", .fill = network_fill},
+    {.name = "Storage", .icon = ICON_DRIVE, .about = "The disks in use and how full they are.", .fill = storage_fill},
+    {.name = "Sound", .icon = ICON_MEDIA, .about = "Where sound goes.", .fill = sound_fill},
+    {.name = "This RIO OS", .icon = ICON_HOME, .about = "What this system is.", .fill = about_fill},
+    {.name = "Software Update", .icon = ICON_CALENDAR, .about = "The installed version and where new ones come from.", .fill = update_fill, .act = update_act},
 };
 
 const struct pane *panes(uint32_t *count) {

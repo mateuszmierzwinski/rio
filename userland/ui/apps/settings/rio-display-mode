@@ -1,0 +1,45 @@
+#!/bin/sh
+# rio-display-mode WxH — the display driven at another mode, now and from the
+# next start on. System Settings' Display view runs it (as root, on its own:
+# the desktop, and System Settings with it, is stopped while the mode
+# changes); it can be run by hand too.
+#
+# The desktop is stopped, the kernel is asked ("mode WxH" to /proc/display,
+# which refuses a mode the board has not got, and anything while /dev/fb0 is
+# held: asked again for ten seconds), the choice is written to /boot/cmdline.txt as minikern.hdmi=WxH (the
+# file as it was is kept as cmdline.txt.before-mode), and the desktop is
+# started again, at the new size or, when the kernel refused, at the old.
+mode=$1
+case "$mode" in
+[1-9]*x[1-9]*) ;;
+*)
+    echo "usage: rio-display-mode <width>x<height>   (the modes: grep modes /proc/display)" >&2
+    exit 2
+    ;;
+esac
+cmdline=/boot/cmdline.txt
+rc-service displayd stop >/dev/null 2>&1
+# The kernel refuses while anything still holds the screen: the desktop's
+# programs take a moment to notice it is gone. Asked again for ten seconds.
+status=1
+tries=0
+while [ $tries -lt 20 ] && [ $status -ne 0 ]; do
+    sleep 0.5
+    echo "mode $mode" > /proc/display 2>/dev/null && status=0
+    tries=$((tries + 1))
+done
+if [ $status -eq 0 ]; then
+    if [ -f "$cmdline" ]; then
+        cp "$cmdline" "$cmdline.before-mode"
+        if grep -q 'minikern\.hdmi=' "$cmdline"; then
+            sed "s/minikern\.hdmi=[^ ]*/minikern.hdmi=$mode/" "$cmdline.before-mode" > "$cmdline.new"
+        else
+            sed "1s/\$/ minikern.hdmi=$mode/" "$cmdline.before-mode" > "$cmdline.new"
+        fi
+        [ -s "$cmdline.new" ] && cp "$cmdline.new" "$cmdline"
+        rm -f "$cmdline.new"
+        sync
+    fi
+fi
+rc-service displayd start >/dev/null 2>&1
+exit $status
