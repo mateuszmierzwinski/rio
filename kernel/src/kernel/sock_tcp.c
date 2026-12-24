@@ -14,6 +14,7 @@ _Static_assert(TCP_POLL_IN == EPOLLIN, "the poll bits are Linux's");
 _Static_assert(TCP_POLL_OUT == EPOLLOUT, "the poll bits are Linux's");
 _Static_assert(TCP_POLL_ERR == EPOLLERR, "the poll bits are Linux's");
 _Static_assert(TCP_POLL_HUP == EPOLLHUP, "the poll bits are Linux's");
+_Static_assert(TCP_POLL_RDHUP == EPOLLRDHUP, "the poll bits are Linux's");
 
 /* The connection a socket owns. */
 static struct tcp_conn *conn_of(struct sock *s) {

@@ -97,9 +97,15 @@ work still to do.
 | 6 | `IPDL protocol error: File handle not found in message!`, `Failed to launch tab subprocess` | kernel: no descriptor passing over unix sockets (`SCM_RIGHTS`), and `sendmsg` sent only its first buffer. All of Firefox's IPC is `sendmsg` with descriptors on a `socketpair` | kernel, 2026-12-24 (`kernel/unix_rights.h`): files in flight, every buffer of `sendmsg`/`recvmsg`, MSG_CTRUNC, MSG_CMSG_CLOEXEC, a limit on files in flight a user and a collector for sockets nothing can reach; a unix socket that is O_NONBLOCK no longer waits for room. `tests/userland/unixfd` |
 | 6a | a content process stops at start with `mmap(PROT_READ\|WRITE\|EXEC)` EACCES | the kernel's W^X rule (never writable and executable at once); Firefox's content processes ask for such memory for the JIT unless told not to | no kernel change: the pref `javascript.options.content_process_write_protect_code` set true (`browser/defaults/preferences/rio.js` beside Firefox). **A build of ours sets this default** |
 | 6b | `fcntl(F_DUPFD, 256)` EINVAL when a child is started | a process could hold 256 descriptors; Firefox moves descriptors above that | kernel, 2026-12-24: `FD_MAX` 1024, Linux's default soft limit |
+| 6c | a child cannot load a library: `Error loading shared library ...: Out of memory` | the machine's pool of open disk files (512) ran out: each Firefox process keeps some eighty libraries open for their mappings | kernel, 2026-12-24: `FILES_MAX` 2048 |
+| 6d | every connection that the server finishes first is dropped (`OnSocketReady outFlags=33`, then `cond=80004004`) | kernel: `poll` said POLLHUP on a TCP socket as soon as the peer had sent its FIN; Linux says it only when both ways are shut, and POLLRDHUP for the peer's FIN | kernel, 2026-12-24 (`tcp_poll`, `tcp_test`) |
 | 7 | `fcntl(F_ADD_SEALS)` with `F_SEAL_FUTURE_WRITE` refused (EINVAL) | not kept by the kernel yet; Firefox goes on without | open, small |
 | 8 | `fallocate` on a disk file: EOPNOTSUPP | only memfds have it | open; SQLite and the cache ask for it and go on |
 | 9 | `syscall: 434`, `213`, `44`, `223` not implemented | `pidfd_open`, `readahead`, `fstatfs`, `fadvise64` | open; Firefox falls back for each (SIGCHLD for the first) |
+| 11 | a network page is never fetched | Firefox takes HTTP/3 (QUIC over UDP) for a site that offers it; what QUIC needs of UDP sockets here is not yet looked at | open; `network.http.http3.enable` false meanwhile |
+| 12 | `Failed to launch tab subprocess @FSC::SFNS::Send` | the fork server's route does not work yet (its socket is closed when the parent sends) | open; `dom.ipc.forkserver.enable` false meanwhile: children are started directly, and work |
+| 13 | a child ends with SIGILL once seven processes run (`illegal instruction at sepc ...`, the reported instruction a valid one) | not known: a Rust abort, or a hart running stale code | **open: next** |
+| 14 | each process reads all of `libxul.so` (140 MB) for itself; a start takes a minute | kernel: a private file mapping is a copy of the whole file for each open, with no cache shared between processes | open; the largest cost in time and memory |
 | 10 | `/proc/<pid>/maps` cut at 4 KiB and without file names | `PROCFS_MAX_BYTES`; regions do not record a path | open; Firefox's own crash reporter and profiler read it |
 
 Not faults, though the trace shows them: `prctl(PR_SET_VMA)` EINVAL (naming anonymous mappings: Linux
@@ -108,9 +114,24 @@ Linux), `readlinkat` EINVAL on what is no link, `mremap` EINVAL at the end of mu
 
 **Where the probe stands (2026-12-24).** Headless, Firefox 151 starts, runs its chrome JavaScript, lays a
 page out and writes its picture: `--screenshot` of `about:mozilla` at 1024x640 took 51 seconds on the
-board (`refs/ui/2026-12-24-firefox-headless-on-minikern.png`). That page is drawn in the parent process.
-Still to come: a page drawn in a content process (the log says `Failed to launch tab subprocess
-@FSC::SFNS::Send`: the fork server's route), and one fetched from the network.
+board (`refs/ui/2026-12-24-firefox-headless-on-minikern.png`; that page is drawn in the parent process).
+A local HTML file with a script was drawn by a content process once (2 min 46 s, with the call trace on).
+Since then the runs with all seven processes end in row 13, so that is not yet repeatable; and no page
+has been fetched from the network (rows 11 and 13). The names resolve and TCP connections are made.
+
+**The settings the probe runs with** (`/opt/alpine/firefox/browser/defaults/preferences/rio.js`):
+
+```js
+pref("javascript.options.content_process_write_protect_code", true);  // row 6a: stays, a build of ours has it
+pref("dom.ipc.forkserver.enable", false);                              // row 12: until the fork server works
+pref("network.http.http3.enable", false);                              // row 11: until QUIC is looked at
+```
+
+**Two things that cost an hour each and are no fault of the kernel.** A profile left by a Firefox that was
+killed makes the next one start twice and fail (`RenderCompositorSWGL failed mapping default framebuffer`):
+give each run a fresh one, `--profile /tmp/ffprof` on an empty directory. And Firefox's own log is the
+instrument for the network: `MOZ_LOG=nsHostResolver:4,nsSocketTransport:4,nsHttp:3,timestamp
+MOZ_LOG_FILE=/tmp/moz.log`.
 
 ## 3. Stage 1: our own build on GTK
 

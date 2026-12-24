@@ -40,8 +40,11 @@
  * regular files being read, the files being written and the directories
  * (`fdobjects.c`'s pools). They were sized by `FD_MAX`, so all processes
  * together could hold 64 open files. Separate from it, because one is a
- * process's table and the other the machine's; ~830 KB at 512. */
-#define FILES_MAX 512u
+ * process's table and the other the machine's; ~830 KB at 512. 512 then
+ * ran out under Firefox: each of its processes keeps some eighty libraries
+ * open for their mappings, and the sixth could not load one ("Out of
+ * memory", 2026-12-24). ~3.3 MB at 2048. */
+#define FILES_MAX 2048u
 
 /* epoll's readiness bits, which are Linux's values because they cross into
  * user space. */

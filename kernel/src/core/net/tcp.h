@@ -202,6 +202,7 @@ struct tcp_conn {
 #define TCP_POLL_OUT 0x004u
 #define TCP_POLL_ERR 0x008u
 #define TCP_POLL_HUP 0x010u
+#define TCP_POLL_RDHUP 0x2000u
 
 struct tcp_stats {
     /* **Both directions counted separately**, because "we sent blocks" and

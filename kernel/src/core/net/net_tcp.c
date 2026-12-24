@@ -325,6 +325,15 @@ int tcp_close(struct tcp_conn *c) {
     return KERR_OK;
 }
 
+/* Whether the peer has finished sending and so have we. Only then is a
+ * connection hung up, as Linux has it: a peer that has only finished its
+ * own side (a server that answers and closes) leaves a socket that is
+ * readable to its end and still writable. This said HUP at the peer's FIN,
+ * and Firefox dropped every such connection as broken (2026-12-24). */
+static bool both_ways_shut(const struct tcp_conn *c) {
+    return c->fin_seen && (c->state == TCP_CLOSING || c->state == TCP_LAST_ACK || c->state == TCP_TIME_WAIT);
+}
+
 uint32_t tcp_poll(const struct tcp_conn *c) {
     uint32_t events = 0;
     if (c->state == TCP_LISTEN) {
@@ -336,7 +345,10 @@ uint32_t tcp_poll(const struct tcp_conn *c) {
     if ((c->state == TCP_ESTABLISHED || c->state == TCP_CLOSE_WAIT) && c->tx_len < TCP_TX_BUF) {
         events |= TCP_POLL_OUT;
     }
-    if (c->fin_seen && c->tx_len == 0) {
+    if (c->fin_seen) {
+        events |= TCP_POLL_RDHUP; /* the peer will send no more: what is buffered, then the end */
+    }
+    if (both_ways_shut(c)) {
         events |= TCP_POLL_HUP;
     }
     if (c->error != 0) {

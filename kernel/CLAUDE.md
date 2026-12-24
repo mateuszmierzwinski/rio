@@ -246,7 +246,9 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   found and let go** when the limit is met (Linux's collector's rule, under the one lock). A unix socket that is
   O_NONBLOCK, or a send with MSG_DONTWAIT, answers EAGAIN instead of waiting for room. Not there: SCM_CREDENTIALS,
   SO_PEERCRED, MSG_PEEK on unix sockets, SOCK_SEQPACKET. `tests/userland/unixfd`, Linux the reference.
-  **A process may hold 1024 descriptors** (`FD_MAX`; it was 256).
+  **A process may hold 1024 descriptors** (`FD_MAX`; it was 256), and the machine 2048 open disk files (`FILES_MAX`).
+  **`poll` on a TCP socket says POLLHUP only when both ways are shut**, and POLLRDHUP with POLLIN for the peer's FIN
+  (it said HUP at the FIN, and Firefox dropped every connection its server finished first).
 - **memfd seals and `fallocate`** (2026-12-22, for Wayland clients): `MFD_ALLOW_SEALING`, `MFD_NOEXEC_SEAL`,
   F_ADD_SEALS/F_GET_SEALS with SEAL, SHRINK, GROW, EXEC kept as Linux keeps them; **F_SEAL_WRITE and
   F_SEAL_FUTURE_WRITE are EINVAL** until writable shared mappings are counted. `fallocate` mode 0 grows an object

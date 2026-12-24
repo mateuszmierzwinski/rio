@@ -851,6 +851,27 @@ static void test_poll_bits(void) {
     KTEST_CHECK((tcp_poll(s) & TCP_POLL_ERR) != 0);
 }
 
+/* A peer that has finished sending leaves a connection that can be read to
+ * its end and still written: readable and RDHUP, not hung up. Hung up is
+ * both ways shut. */
+static void test_a_half_close_is_not_a_hang_up(void) {
+    struct tcp_conn *c, *s, *l;
+    uint8_t in[8];
+    fresh();
+    connect_pair(&c, &s, &l);
+    KTEST_CHECK(tcp_send(s, "bye", 3) == 3);
+    KTEST_CHECK(tcp_close(s) == KERR_OK);
+    run_ms(300);
+    KTEST_CHECK(c->state == TCP_CLOSE_WAIT);
+    KTEST_CHECK((tcp_poll(c) & (TCP_POLL_IN | TCP_POLL_RDHUP)) == (TCP_POLL_IN | TCP_POLL_RDHUP));
+    KTEST_CHECK((tcp_poll(c) & TCP_POLL_HUP) == 0 && (tcp_poll(c) & TCP_POLL_OUT) != 0);
+    KTEST_CHECK(tcp_recv(c, in, sizeof in, false) == 3 && tcp_recv(c, in, sizeof in, false) == 0);
+    KTEST_CHECK((tcp_poll(c) & TCP_POLL_HUP) == 0); /* read to its end: still not hung up */
+    KTEST_CHECK(tcp_send(c, "ok", 2) == 2);         /* and it can still be written */
+    KTEST_CHECK(tcp_close(c) == KERR_OK);
+    KTEST_CHECK((tcp_poll(c) & TCP_POLL_HUP) != 0); /* our side shut too */
+}
+
 static uint32_t notified;
 
 static void count_notify(void *self, struct tcp_conn *c) {
@@ -949,6 +970,7 @@ int main(void) {
     KTEST_RUN(test_a_full_table_recycles_time_wait);
     KTEST_RUN(test_an_orphan_fin_wait_2_is_given_up);
     KTEST_RUN(test_poll_bits);
+    KTEST_RUN(test_a_half_close_is_not_a_hang_up);
     KTEST_RUN(test_an_ack_that_frees_room_notifies);
     return ktest_failures();
 }
