@@ -22,6 +22,8 @@
  *   16  epoch_seconds
  *   24  epoch_at_ns    the counter's reading, in ns, at that epoch
  *   32  frequency      the counter's ticks a second
+ *   40  coarse_ns      a recent time since boot (the coarse clocks': no
+ *                      read of the counter, which the firmware emulates)
  */
     .section .rodata.vdso, "a"
     .option norelax
@@ -95,8 +97,9 @@ verdef:
     .balign 4
 /* long __vdso_clock_gettime(clockid_t clock, struct timespec *ts)
  *
- * The clocks that are the counter (1, 4, 6, 7) and the wall clocks (0, 5)
- * are answered here; any other, and a kernel that gave no frequency, is the
+ * The clocks that are the counter (1, 4, 7), the wall clock (0), and the
+ * coarse ones of each (6, 5), which are the time the kernel last wrote
+ * down, are answered here; any other, and a kernel that gave no frequency, is the
  * system call, whose answer (0 or -errno) is this function's. */
 clock_gettime_code:
     li      t0, 7
@@ -113,12 +116,19 @@ clock_gettime_code:
 2:  ld      t6, 0(t2)                /* the kernel is changing the epoch: look again */
     andi    t0, t6, 1
     bnez    t0, 2b
-    rdtime  t0
+    addi    t5, a0, -5               /* clocks 5 and 6 are the coarse ones */
+    li      t0, 1
+    bgtu    t5, t0, 6f
+    ld      t0, 40(t2)               /* the time the kernel last wrote down */
+    divu    t1, t0, t4
+    remu    t0, t0, t4
+    j       7f
+6:  rdtime  t0
     divu    t1, t0, t3               /* t1: whole seconds since boot */
     remu    t0, t0, t3
     mul     t0, t0, t4
     divu    t0, t0, t3               /* t0: and nanoseconds */
-    li      t5, 5
+7:  li      t5, 5
     beq     a0, t5, 3f
     bnez    a0, 5f
 3:  ld      t5, 8(t2)                /* a wall clock; with no epoch it is the counter */
@@ -126,7 +136,9 @@ clock_gettime_code:
     mul     t1, t1, t4
     add     t0, t1, t0               /* ns since boot */
     ld      t5, 24(t2)
-    sub     t0, t0, t5               /* ns since the epoch was taken */
+    bgeu    t0, t5, 8f
+    mv      t0, t5                   /* a coarse time from before the clock was set: the epoch itself */
+8:  sub     t0, t0, t5               /* ns since the epoch was taken */
     ld      t5, 16(t2)
     divu    t1, t0, t4
     remu    t0, t0, t4

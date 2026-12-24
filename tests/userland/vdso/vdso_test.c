@@ -80,16 +80,43 @@ static int64_t ns_of(const struct timespec *t)
 	return (int64_t)t->tv_sec * 1000000000LL + t->tv_nsec;
 }
 
+#define COARSE_NS 20000000LL /* how far behind a coarse clock may be: two beats of 10 ms */
+
 /* agrees says whether the vDSO's reading of a clock lies between two of
- * the system call's taken round it. */
+ * the system call's taken round it. A coarse clock may be behind by what
+ * it is coarse by, never ahead. */
 static int agrees(long clock)
 {
 	struct timespec before, mine = {-1, -1}, after;
+	int coarse = clock == CLOCK_REALTIME_COARSE || clock == CLOCK_MONOTONIC_COARSE;
 	syscall(SYS_clock_gettime, clock, &before);
 	if (vdso_gettime(clock, &mine) != 0 || mine.tv_nsec < 0 || mine.tv_nsec >= 1000000000L)
 		return 0;
 	syscall(SYS_clock_gettime, clock, &after);
-	return ns_of(&before) <= ns_of(&mine) && ns_of(&mine) <= ns_of(&after);
+	return ns_of(&before) - (coarse ? COARSE_NS : 0) <= ns_of(&mine) && ns_of(&mine) <= ns_of(&after);
+}
+
+/* A coarse clock, read while this thread does nothing but read it, still
+ * moves (somebody keeps it), never goes back, and is never ahead of the
+ * exact clock. */
+static void check_the_coarse_clock(void)
+{
+	struct timespec a, b, exact;
+	long forward = 1, behind = 1, moved;
+	vdso_gettime(CLOCK_MONOTONIC_COARSE, &a);
+	b = a;
+	for (int i = 0; i < 3000000 && ns_of(&b) - ns_of(&a) < 3 * COARSE_NS; i++) {
+		struct timespec now;
+		vdso_gettime(CLOCK_MONOTONIC_COARSE, &now);
+		vdso_gettime(CLOCK_MONOTONIC, &exact);
+		forward &= ns_of(&now) >= ns_of(&b);
+		behind &= ns_of(&now) <= ns_of(&exact);
+		b = now;
+	}
+	moved = (long)(ns_of(&b) - ns_of(&a));
+	check_that("coarse_moves_by_itself", moved >= 3 * COARSE_NS, moved);
+	check_that("coarse_never_goes_back", forward, 0);
+	check_that("coarse_never_ahead_of_exact", behind, 0);
 }
 
 static void *goes_forward(void *arg)
@@ -124,6 +151,7 @@ static void check_the_clock(void)
 		all &= (long)ok;
 	}
 	check_that("four_threads_go_forward", all, 0);
+	check_the_coarse_clock();
 	clock_gettime(CLOCK_REALTIME, &libc); /* the C library's own way, whichever it took */
 	vdso_gettime(CLOCK_REALTIME, &ts);
 	check_that("the_library_agrees", ns_of(&ts) - ns_of(&libc) >= 0 && ns_of(&ts) - ns_of(&libc) < 100000000LL,
@@ -138,6 +166,11 @@ static void say_what_a_call_costs(void)
 		vdso_gettime(CLOCK_MONOTONIC, &t);
 	clock_gettime(CLOCK_MONOTONIC, &b);
 	printf("# vdso: %ld ns a call\n", (long)((ns_of(&b) - ns_of(&a)) / ROUNDS));
+	a = b;
+	for (int i = 0; i < ROUNDS; i++)
+		vdso_gettime(CLOCK_MONOTONIC_COARSE, &t);
+	clock_gettime(CLOCK_MONOTONIC, &b);
+	printf("# vdso, coarse: %ld ns a call\n", (long)((ns_of(&b) - ns_of(&a)) / ROUNDS));
 	a = b;
 	for (int i = 0; i < ROUNDS; i++)
 		syscall(SYS_clock_gettime, CLOCK_MONOTONIC, &t);

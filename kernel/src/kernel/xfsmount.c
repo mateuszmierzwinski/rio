@@ -581,10 +581,29 @@ int xfsmount_map_file(const char *path, uint64_t *offsets, uint32_t max, uint32_
  * lock 5 ms at a time (plan K4). */
 #define WHOLE_READ_PIECE (256u * 1024u)
 
+/* The file's bytes into `buf`, all `ip->size` of them, in whatever pieces
+ * the filesystem gives: a read may stop at an extent boundary, and a loop
+ * that assumes one call is enough works until the first file that is not
+ * contiguous. Between pieces the lock goes to whoever waits: the buffer is
+ * this call's, and the volume's own lock keeps the file as it is. */
+static int read_all_of(struct xfs *vol, const struct xfs_inode *ip, uint8_t *buf) {
+    uint32_t got = 0, at = 0;
+    while (at < ip->size) {
+        uint32_t left = (uint32_t)ip->size - at;
+        int rc = xfs_file_read(vol, ip, at, buf + at, left < WHOLE_READ_PIECE ? left : WHOLE_READ_PIECE, &got);
+        if (rc != KERR_OK || got == 0) {
+            return rc != KERR_OK ? rc : KERR_IO;
+        }
+        at += got;
+        klock_let_others_in();
+    }
+    return KERR_OK;
+}
+
 static int read_whole_in(struct xfs *vol, const struct xfs_inode *ip, uint32_t limit,
                          uint8_t **out, uint32_t *size) {
     uint8_t *buf;
-    uint32_t got = 0, at = 0;
+    int rc;
     if (ip->size > limit) {
         return KERR_FBIG;
     }
@@ -595,24 +614,31 @@ static int read_whole_in(struct xfs *vol, const struct xfs_inode *ip, uint32_t l
     if (buf == NULL) {
         return KERR_NOMEM;
     }
-    /* In whatever pieces the filesystem gives: a read may stop at an extent
-     * boundary, and a loop that assumes one call is enough works until the
-     * first file that is not contiguous. Between pieces the lock goes to
-     * whoever waits: the buffer is this call's, and the volume's own lock
-     * keeps the file as it is. */
-    while (at < ip->size) {
-        uint32_t left = (uint32_t)ip->size - at;
-        int rc = xfs_file_read(vol, ip, at, buf + at, left < WHOLE_READ_PIECE ? left : WHOLE_READ_PIECE, &got);
-        if (rc != KERR_OK || got == 0) {
-            kfree(buf);
-            return rc != KERR_OK ? rc : KERR_IO;
-        }
-        at += got;
-        klock_let_others_in();
+    rc = read_all_of(vol, ip, buf);
+    if (rc != KERR_OK) {
+        kfree(buf);
+        return rc;
     }
     *out = buf;
     *size = (uint32_t)ip->size;
     return KERR_OK;
+}
+
+int xfsmount_read_file_into(const char *path, uint8_t *buf, uint32_t expected) {
+    const char *in = NULL;
+    struct xfs *vol = NULL;
+    struct xfs_inode ip;
+    int rc;
+    if (vfs_resolve(path, &in) != NULL) {
+        return KERR_NOTSUP;
+    }
+    rc = enter_and_look_up(path, SHARED, &vol, &ip);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    rc = ip.size == expected ? read_all_of(vol, &ip, buf) : KERR_AGAIN;
+    leave_volume(vol);
+    return rc;
 }
 
 int xfsmount_read_file(const char *path, uint32_t limit, uint8_t **out, uint32_t *size) {

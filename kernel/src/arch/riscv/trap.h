@@ -129,6 +129,10 @@ void trap_set_lock(bool (*enter)(void), void (*exit)(bool));
  * false that the call goes the usual way, untouched. */
 void trap_set_fast_call(bool (*call)(struct trapframe *tf));
 
+/* Names who is told the time since boot whenever a hart goes back to a
+ * program: called with no lock, from every hart. */
+void trap_set_time_sink(void (*sink)(uint64_t now_ns));
+
 /* Stores two words at a user address without the lock that keeps the
  * address mapped: 0 when stored, 1 when the store faulted (nothing is
  * promised about the first word then). The caller checks that the range is

@@ -262,6 +262,8 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   post-process a linked object. Its hashes are the ones Go's runtime compares (`0xae77f75`, `0xd35ec75`); the offsets
   of `struct vvar` are in the assembly too, pinned by `_Static_assert`. Both frames are the machine's, shared into each
   program (`mem_share_page`), never paged out; a program that makes them writable gets its own copy.
+  **The coarse clocks** (K7.3) are a word of that page, `coarse_ns`: told the time at every return to a program
+  (`trap_set_time_sink`) and by the 10 ms beat, only forward (`vdso_note_time`), read with no `rdtime`: 61 ns a call.
   `minikern.novdso` is the control. `tests/userland/vdso`, Linux the reference.
 - **Calls answered without the kernel lock** (2026-12-24, plan K7.1, `kernel/fastcall.h`). The trap handler asks
   `fastcall_try` before it takes the lock: `clock_gettime` of the plain clocks, `getpid`, `gettid`, and the four uid and
@@ -283,7 +285,12 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   through `xfsmount_write` that keeps the size is not seen**: no program maps such a file today. `/proc/filecache`,
   `/proc/meminfo` (`Cached`, `Dirty`, `MemAvailable` = free + idle cache), `sysinfo`'s `bufferram`;
   `minikern.nofilecache` is the control. `tests/userland/filecache` (Linux the reference), `filecache_test`.
-  Not yet: mappings share the cache's pages (each process still copies what it touches, K5.2), `read()` (K5.3).
+  **Mappings share its pages** (K5.2): the cache keeps a file in page frames of its own, and a private file mapping
+  maps those frames (`map_cache_frame`), read-only, `PTE_COW` where the region may be written, so the first store
+  copies; a frame goes when its last user does, the cache or a program (`mem_free_pages` counts). Such a file gets no
+  2 MiB pages (each would be a copy). 105,897 pages of Firefox's were not copied, and its start went from 103 s to
+  67 s. **A frame held by more than 254 address spaces is never freed** (the count saturates, `pmm_free`).
+  `minikern.nosharepages` is the control. Not yet: `execve`'s own segments (the loader still copies them), `read()` (K5.3).
 - **`epoll_pwait` and `poll` wait in the kernel** (2026-12-24, `wait_ready`): until what they watch is ready, the
   time is up, or a signal comes (EINTR). `epoll_pwait` used to return 0 at the first wake of the poller key (any
   readiness change anywhere) and after 10 ms of a wait "for ever"; `poll` looked again each 1 ms. With Firefox's ~30

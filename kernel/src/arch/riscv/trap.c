@@ -341,10 +341,21 @@ uint64_t trap_user_ns(uint32_t index) {
     return index < SMP_MAX_HARTS ? user_time[index].user_ns : 0u;
 }
 
+/* Who is told the time at each return to a program (the vDSO's coarse
+ * clock): the reading is taken here anyway. */
+static void (*time_sink)(uint64_t now_ns);
+
+void trap_set_time_sink(void (*sink)(uint64_t now_ns)) {
+    time_sink = sink;
+}
+
 void trap_note_entering_user(void) {
     uint32_t h = smp_hart_index();
     if (h < SMP_MAX_HARTS) {
         user_time[h].entered_user_at = timer_ns();
+        if (time_sink != NULL) {
+            time_sink(user_time[h].entered_user_at);
+        }
     }
 }
 

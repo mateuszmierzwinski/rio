@@ -442,6 +442,7 @@ static const struct file_ops random_ops = {.read = random_read, .write = null_wr
 struct diskfile {
     const uint8_t *bytes; /* NULL until a mapping asks; then the whole file, the cache's (kernel/filecache.h) */
     uint32_t mapped_size;
+    bool frames;     /* bytes are the cache's page frames: a mapping may map them as they are */
     uint64_t offset; /* how much of it this descriptor has handed over */
     uint64_t identity; /* reclock_identity of the path, fstat's inode */
     char path[DISKFILE_PATH_MAX];
@@ -555,6 +556,7 @@ static int diskfile_load(struct diskfile *d) {
     }
     d->bytes = bytes;
     d->mapped_size = size;
+    d->frames = filecache_frames(bytes);
     return KERR_OK;
 }
 
@@ -591,7 +593,7 @@ struct file *fdobjects_file_of(int32_t fd) {
  * what a *mapping* has: it holds the file itself, precisely so that it does
  * not depend on a descriptor number that the program may have closed. The
  * fault path asks this and cannot sleep, so it never loads: `mmap` did. */
-int fdobjects_file_of_object(void *object, const uint8_t **bytes, uint32_t *size) {
+int fdobjects_file_of_object(void *object, const uint8_t **bytes, uint32_t *size, bool *frames) {
     const struct file *f = object;
     const struct diskfile *d;
     if (f == NULL || f->ops != &diskfile_ops) {
@@ -603,6 +605,7 @@ int fdobjects_file_of_object(void *object, const uint8_t **bytes, uint32_t *size
     }
     *bytes = d->bytes;
     *size = d->mapped_size;
+    *frames = d->frames;
     return KERR_OK;
 }
 

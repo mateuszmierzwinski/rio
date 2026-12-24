@@ -14,8 +14,28 @@ extern const uint8_t vdso_image[], vdso_image_end[];
 _Static_assert(offsetof(struct vvar, frequency) == 32, "vdso.S reads the rate at 32");
 _Static_assert(offsetof(struct wallclock_view, epoch_at_ns) == 24, "vdso.S reads the epoch's words at 8, 16, 24");
 
+_Static_assert(offsetof(struct vvar, coarse_ns) == 40, "vdso.S reads the coarse time at 40");
+
 static phys_t data_frame, image_frame;
 static bool installed;
+static struct vvar *page;
+
+/* **Only forward**: two harts tell their times in either order, and the
+ * later one must stay. One word, so a program reads it whole. */
+void vdso_note_time(uint64_t now_ns) {
+    uint64_t seen;
+    if (page == NULL) {
+        return;
+    }
+    seen = __atomic_load_n(&page->coarse_ns, __ATOMIC_RELAXED);
+    while (seen < now_ns &&
+           !__atomic_compare_exchange_n(&page->coarse_ns, &seen, now_ns, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+    }
+}
+
+static void note_time_on_the_beat(void) {
+    vdso_note_time(timer_ns());
+}
 
 int vdso_install(void) {
     phys_t pair = 0;
@@ -32,7 +52,10 @@ int vdso_install(void) {
         image[i] = i < bytes ? vdso_image[i] : 0;
     }
     v->frequency = timer_frequency();
+    v->coarse_ns = timer_ns();
     wallclock_show_in(&v->clock);
+    page = v;
+    (void)timer_add_housekeeping_hook(note_time_on_the_beat); /* a program that never enters the kernel still gets 10 ms */
     data_frame = pair;
     image_frame = pair + PAGE_BYTES;
     installed = true;

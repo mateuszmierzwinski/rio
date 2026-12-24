@@ -92,6 +92,51 @@ static void check_names(void)
 	unlink(LINK);
 }
 
+/* file_is reads the file through a descriptor and says whether it holds text. */
+static int file_is(const char *path, const char *text)
+{
+	char got[64] = {0};
+	int fd = open(path, O_RDONLY);
+	long n = read(fd, got, sizeof got - 1);
+	close(fd);
+	return n == (long)strlen(text) && strcmp(got, text) == 0;
+}
+
+/* A private mapping is the program's own: what it writes there reaches
+ * neither the file, nor another mapping of it, nor a child's or parent's.
+ * The kernel maps one copy of a file's pages into everybody (K5.2), so each
+ * of these is a place where one program could have written into another. */
+static void check_a_private_mapping_is_private(void)
+{
+	char *mine, *later;
+	int fd, status = -1;
+	pid_t pid;
+	put(A, "shared text");
+	fd = open(A, O_RDONLY);
+	mine = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+	later = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, fd, 0);
+	close(fd);
+	check_that("mapped_twice", mine != MAP_FAILED && later != MAP_FAILED && strcmp(mine, "shared text") == 0, 0);
+	mine[0] = 'S';
+	mine[100] = 'x'; /* past the file's end, in its last page */
+	check_that("my_write_is_mine", strcmp(mine, "Shared text") == 0 && strcmp(later, "shared text") == 0, later[0]);
+	check_that("the_file_is_as_it_was", file_is(A, "shared text") && mapped_is(A, "shared text"), 0);
+	check_that("past_the_end_stays_zero_for_others", later[100] == 0, later[100]);
+	check_rc("make_the_other_writable", mprotect(later, 4096, PROT_READ | PROT_WRITE), 0);
+	later[1] = 'H';
+	check_that("its_write_is_its_own", mine[1] == 'h' && later[1] == 'H' && file_is(A, "shared text"), mine[1]);
+	pid = fork();
+	if (pid == 0) {
+		mine[2] = 'A';
+		_exit(strcmp(mine, "ShAred text") == 0 && mapped_is(A, "shared text") ? 0 : 1);
+	}
+	waitpid(pid, &status, 0);
+	check_that("a_childs_write_is_its_own", WIFEXITED(status) && WEXITSTATUS(status) == 0 && mine[2] == 'a', status);
+	munmap(mine, 4096);
+	munmap(later, 4096);
+	check_that("after_all_of_it", mapped_is(A, "shared text"), 0);
+}
+
 static void check_a_program_run_again(void)
 {
 	put(SCRIPT, "#!/bin/sh\nexit 3\n");
@@ -107,6 +152,7 @@ int main(void)
 	mkdir(DIR, 0755);
 	check_writes_reach_a_mapping();
 	check_names();
+	check_a_private_mapping_is_private();
 	check_a_program_run_again();
 	unlink(A);
 	unlink(SCRIPT);

@@ -3788,6 +3788,14 @@ static bool transparent_window(const struct vma *r, virt_t base) {
 /* How many pages have been filled from a file at their first touch. */
 static uint64_t file_pages;
 
+/* Whether a file's cached frames are mapped as they are (`minikern.nosharepages`
+ * is the control: every page a copy, as before K5.2). */
+static bool share_file_pages = true;
+
+void uspace_share_file_pages(bool on) {
+    share_file_pages = on;
+}
+
 uint64_t uspace_file_pages(void) {
     return file_pages;
 }
@@ -3811,12 +3819,45 @@ uint64_t uspace_file_pages(void) {
  * A file mapped past its end still gets a page: the rest is zero, as Linux
  * has it. It reads through the kernel's own copy of the file rather than
  * the disk, because that is what `openat` produced (`fdobjects.c`). */
+/* Pages of files mapped as the cache's own frames, not copied. */
+static uint64_t file_pages_shared;
+
+uint64_t uspace_file_pages_shared(void) {
+    return file_pages_shared;
+}
+
+/* The cache's frame of a file's page, mapped as one more user of it
+ * (plan K5.2): no frame of the process's own, and no copy. **Never
+ * writable**: a region that may be written gets the page copy-on-write,
+ * and the store that comes copies it (`uspace_break_cow`), as after a
+ * fork; so nothing a program does reaches the cache's bytes or another
+ * program's view of the file. The frame holds the file's page whole, the
+ * rest of a last page zero, and the harts were told of it when it was read
+ * (`kernel/filecache.c`). */
+static int map_cache_frame(struct uproc *p, const struct vma *r, virt_t page, const uint8_t *from) {
+    phys_t frame = mmu_virt_to_phys(from);
+    uint64_t bits = prot_bits(r->prot);
+    int rc = mem_share_page(frame);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    bits = (bits & PTE_W) != 0 ? (bits & ~(uint64_t)PTE_W) | PTE_COW : bits;
+    rc = pgtable_map(&p->pt, page, frame, PAGE_SIZE, bits);
+    if (rc != KERR_OK) {
+        (void)mem_free_pages(frame, 1);
+        return rc;
+    }
+    file_pages_shared++;
+    return KERR_OK;
+}
+
 static int back_file_page(struct uproc *p, const struct vma *r, virt_t page) {
     const uint8_t *bytes = NULL;
     uint32_t size = 0;
     uint64_t at = r->offset + (page - r->start), flags = 0, span = 0;
     phys_t frame = 0, already = 0;
-    bool known = fdobjects_file_of_object(r->file, &bytes, &size) == KERR_OK;
+    bool frames = false;
+    bool known = fdobjects_file_of_object(r->file, &bytes, &size, &frames) == KERR_OK;
     int rc;
     if (r->prot == 0) {
         return KERR_OK;
@@ -3824,6 +3865,9 @@ static int back_file_page(struct uproc *p, const struct vma *r, virt_t page) {
     if (pgtable_lookup(&p->pt, page, &already, &flags, &span)) {
         backed_twice++;
         return KERR_EXIST;
+    }
+    if (known && frames && share_file_pages && at < size && (at & (PAGE_SIZE - 1u)) == 0) {
+        return map_cache_frame(p, r, page, bytes + at);
     }
     rc = mem_alloc_user_pages(1, 1, &frame);
     if (rc != KERR_OK) {
@@ -3889,8 +3933,12 @@ static int back_file_megapage(struct uproc *p, const struct vma *r, virt_t base)
     uint64_t at = r->offset + (base - r->start);
     /* The file's bytes first: fetching them may sleep, and what is asked of
      * the page table after must be asked of it as it then is. */
-    bool known = fdobjects_file_of_object(r->file, &bytes, &size) == KERR_OK;
-    if (!known || !transparent_on || r->prot == 0 || base < r->start || r->end - base < MEGAPAGE_SIZE ||
+    bool frames = false;
+    bool known = fdobjects_file_of_object(r->file, &bytes, &size, &frames) == KERR_OK;
+    /* A file whose frames can be shared is mapped a page at a time: a 2 MiB
+     * page here is a copy of its own for each process, which is what sharing
+     * is for avoiding. */
+    if (!known || (frames && share_file_pages) || !transparent_on || r->prot == 0 || base < r->start || r->end - base < MEGAPAGE_SIZE ||
         (at & (MEGAPAGE_SIZE - 1u)) != 0 || !pgtable_megapage_free(&p->pt, base) || at + MEGAPAGE_SIZE > size) {
         return KERR_NOTSUP;
     }
@@ -3945,8 +3993,9 @@ static int back_shared_page(struct uproc *p, const struct vma *r, virt_t va) {
 static bool past_the_file(const struct vma *r, virt_t page) {
     const uint8_t *bytes = NULL;
     uint32_t size = 0;
+    bool frames = false;
     return r->file != NULL && (r->flags & VMA_SHARED) == 0 &&
-           fdobjects_file_of_object(r->file, &bytes, &size) == KERR_OK &&
+           fdobjects_file_of_object(r->file, &bytes, &size, &frames) == KERR_OK &&
            r->offset + (page - r->start) >= size;
 }
 

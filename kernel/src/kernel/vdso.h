@@ -22,11 +22,17 @@
 struct vvar {
     struct wallclock_view clock; /* 0..31 */
     uint64_t frequency;          /* 32: the counter's ticks a second */
+    uint64_t coarse_ns;          /* 40: a recent time since boot, for the coarse clocks */
 };
 
 /* Takes the two frames, copies the image, starts keeping the epoch in the
  * data page. KERR_NOMEM without frames; then there is no vDSO. */
 int vdso_install(void);
+
+/* The time since boot now, for the page's coarse time: told at every
+ * return to a program and by the housekeeping beat, from any hart and with
+ * no lock. The page's time only goes forward. */
+void vdso_note_time(uint64_t now_ns);
 
 /* The frames to map: the data page and, after it, the image. False when
  * there is no vDSO. */

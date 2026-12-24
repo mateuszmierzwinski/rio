@@ -6030,9 +6030,11 @@ static void run_user_programs(void) {
     /* The filesystem's cache: on, and asked for memory before a program is refused any. */
     filecache_enable(!cmdline_has(boot_cmdline, "minikern.nofilecache"));
     fastcall_enable(!cmdline_has(boot_cmdline, "minikern.nofastcalls"));
+    uspace_share_file_pages(!cmdline_has(boot_cmdline, "minikern.nosharepages"));
     if (!cmdline_has(boot_cmdline, "minikern.novdso") && vdso_install() != KERR_OK) {
         kprintf("vdso: no frames for it; programs ask the kernel for the time\n");
     }
+    trap_set_time_sink(vdso_note_time);
     mem_set_shrinker(filecache_shrink);
     xfsmount_set_change_hook(filecache_forget_path);
     /* No frame is ever handed out twice: a free becomes a leak. */

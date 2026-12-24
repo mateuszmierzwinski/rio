@@ -68,13 +68,15 @@ void filecache_hold(struct filecache *c, struct filecache_entry *e);
 /* The entry whose bytes these are, or NULL for bytes that are not the cache's. */
 struct filecache_entry *filecache_of(struct filecache *c, const uint8_t *bytes);
 
-/* One user less. Returns the bytes to free when that was the last user of a
- * STALE entry, else NULL: a READY entry stays, idle, for the next who asks. */
-const uint8_t *filecache_release(struct filecache *c, struct filecache_entry *e);
+/* One user less. Returns the bytes to free (and their size) when that was
+ * the last user of a STALE entry, else NULL: a READY entry stays, idle, for
+ * the next who asks. */
+const uint8_t *filecache_release(struct filecache *c, struct filecache_entry *e, uint32_t *size);
 
 /* The file changed: no lookup finds its entry again. Returns the bytes to
- * free when nobody holds them, else NULL (they go with the last holder). */
-const uint8_t *filecache_forget(struct filecache *c, uint64_t volume, uint64_t ino);
+ * free (and their size) when nobody holds them, else NULL (they go with the
+ * last holder). */
+const uint8_t *filecache_forget(struct filecache *c, uint64_t volume, uint64_t ino, uint32_t *size);
 
 /* Lets the idle entry go that was used longest ago. Returns its bytes to
  * free and their size, or NULL when no entry is idle. */

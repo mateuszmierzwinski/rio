@@ -12,6 +12,7 @@
 #include "ktest.h"
 
 static struct filecache c;
+static uint32_t sz;
 static const uint8_t a_bytes[8], b_bytes[8], c_bytes[8];
 
 static void fresh(void) {
@@ -22,7 +23,7 @@ static void fresh(void) {
 static struct filecache_entry *cached(uint64_t ino, const uint8_t *bytes, uint32_t size) {
     struct filecache_entry *e = filecache_begin(&c, 1, ino);
     filecache_ready(&c, e, bytes, size);
-    KTEST_CHECK(filecache_release(&c, e) == NULL);
+    KTEST_CHECK(filecache_release(&c, e, &sz) == NULL);
     return e;
 }
 
@@ -35,7 +36,7 @@ static void test_a_file_is_read_once_and_kept(void) {
     KTEST_CHECK(filecache_find(&c, 1, 7) == e); /* a second asker finds the read in progress */
     filecache_ready(&c, e, a_bytes, 100);
     KTEST_CHECK(e->state == FILECACHE_READY && c.bytes == 100 && c.idle_bytes == 0);
-    KTEST_CHECK(filecache_release(&c, e) == NULL); /* kept, though nobody holds it */
+    KTEST_CHECK(filecache_release(&c, e, &sz) == NULL); /* kept, though nobody holds it */
     KTEST_CHECK(c.idle_bytes == 100);
     KTEST_CHECK(filecache_find(&c, 1, 7) == e);
     filecache_hold(&c, e);
@@ -53,10 +54,10 @@ static void test_a_changed_file_is_not_found_again(void) {
     struct filecache_entry *e;
     fresh();
     e = cached(7, a_bytes, 10);
-    KTEST_CHECK(filecache_forget(&c, 1, 7) == a_bytes); /* idle: its bytes go now */
+    KTEST_CHECK(filecache_forget(&c, 1, 7, &sz) == a_bytes && sz == 10); /* idle: its bytes go now */
     KTEST_CHECK(filecache_find(&c, 1, 7) == NULL && c.bytes == 0 && c.idle_bytes == 0);
     KTEST_CHECK(e->state == FILECACHE_FREE);
-    KTEST_CHECK(filecache_forget(&c, 1, 7) == NULL); /* nothing to forget */
+    KTEST_CHECK(filecache_forget(&c, 1, 7, &sz) == NULL); /* nothing to forget */
 }
 
 static void test_a_held_file_outlives_its_change(void) {
@@ -65,27 +66,27 @@ static void test_a_held_file_outlives_its_change(void) {
     e = cached(7, a_bytes, 10);
     filecache_hold(&c, e);
     filecache_hold(&c, e);
-    KTEST_CHECK(filecache_forget(&c, 1, 7) == NULL); /* two programs still read these bytes */
+    KTEST_CHECK(filecache_forget(&c, 1, 7, &sz) == NULL); /* two programs still read these bytes */
     KTEST_CHECK(filecache_find(&c, 1, 7) == NULL);
     again = filecache_begin(&c, 1, 7); /* the new contents, beside the old */
     KTEST_CHECK(again != NULL && again != e);
     filecache_ready(&c, again, b_bytes, 20);
     KTEST_CHECK(filecache_of(&c, a_bytes) == e && filecache_of(&c, b_bytes) == again);
-    KTEST_CHECK(filecache_release(&c, e) == NULL);
-    KTEST_CHECK(filecache_release(&c, e) == a_bytes); /* the last holder frees the old ones */
+    KTEST_CHECK(filecache_release(&c, e, &sz) == NULL);
+    KTEST_CHECK(filecache_release(&c, e, &sz) == a_bytes && sz == 10); /* the last holder frees the old ones */
     KTEST_CHECK(filecache_of(&c, a_bytes) == NULL && c.bytes == 20);
-    KTEST_CHECK(filecache_release(&c, e) == NULL); /* a free entry is not released twice */
+    KTEST_CHECK(filecache_release(&c, e, &sz) == NULL); /* a free entry is not released twice */
 }
 
 static void test_forgotten_while_it_was_read(void) {
     struct filecache_entry *e;
     fresh();
     e = filecache_begin(&c, 1, 7);
-    KTEST_CHECK(filecache_forget(&c, 1, 7) == NULL);
+    KTEST_CHECK(filecache_forget(&c, 1, 7, &sz) == NULL);
     KTEST_CHECK(filecache_find(&c, 1, 7) == NULL); /* who asks now reads for itself */
     filecache_ready(&c, e, a_bytes, 10);
     KTEST_CHECK(e->state == FILECACHE_STALE); /* its reader has what it read, and nobody else */
-    KTEST_CHECK(filecache_release(&c, e) == a_bytes);
+    KTEST_CHECK(filecache_release(&c, e, &sz) == a_bytes);
 }
 
 static void test_a_failed_read_leaves_nothing(void) {

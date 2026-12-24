@@ -44,6 +44,11 @@ void filecache_forget_path(const char *path);
  * how many came. Never sleeps: the allocator calls it for a page fault. */
 uint32_t filecache_shrink(uint32_t pages);
 
+/* Whether `bytes`, given by `filecache_read_file`, are the cache's own page
+ * frames (page-aligned, the last page's rest zero) and so may be mapped
+ * into a program as they are. False for bytes read for one caller alone. */
+bool filecache_frames(const uint8_t *bytes);
+
 void filecache_enable(bool on);
 
 /* Bytes held, and bytes held that nobody uses (what a shrink can free). */

@@ -922,6 +922,11 @@ uint64_t uspace_transparent_pages(void);
 uint64_t uspace_split_megapages(void);
 uint64_t uspace_file_megapages(void); /* of those, filled from a file */
 
+/* Pages of mapped files that are the cache's own frames, shared and not
+ * copied (plan K5.2); and the control that makes every page a copy again. */
+uint64_t uspace_file_pages_shared(void);
+void uspace_share_file_pages(bool on);
+
 uint64_t uspace_huge_pages(void);
 
 /* Pages of shared device mappings put into address spaces, by faults,

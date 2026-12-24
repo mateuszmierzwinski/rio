@@ -35,3 +35,29 @@ of the same file written through, a script changed and run again).
 Gates: 277 host tests (filecache_test new), Go gate 39/39
 (.cache/goregress/20261224T172258Z.json), board tests filecache, pollwait
 (8 of 8), unixfd, memfd, multicast all ok.
+
+Mappings share the cache's pages (plan K5.2), the same day
+----------------------------------------------------------
+
+The cache keeps each file in page frames of its own, and a private file
+mapping maps those frames as they are: read-only, copy-on-write where the
+region may be written. Before, each process got a copy of every page it
+touched (and 2 MiB at a time where a window fitted).
+
+Firefox 151, a new profile each time, seconds to its seventh process:
+                 K5.1 (copies)    K5.2 (shared)
+  cold cache        103 s             67 s
+  warm cache         83 s             59 s
+/proc/filecache after the cold start: pages_mapped_shared: 105897 (414 MB
+that no process copied), pages_mapped_copied: 0; after the second, 261369.
+Memory in use by programs and the kernel with Firefox open (total less free
+less cache): about 1.07 GB before, 0.75 GB now.
+
+Two versions of one library are two files, so two entries: the key is the
+volume and the inode, never a name.
+
+tests/userland/filecache also checks that a private mapping is private:
+what a program writes there (in the file's bytes, past its end in the last
+page, after mprotect, in a child after fork) reaches neither the file, nor
+another mapping of it, nor the parent. All ok on the board and on Linux.
+Go gate 39/39 (.cache/goregress/20261224T180936Z.json).

@@ -2,12 +2,14 @@
 
 #include <stddef.h>
 
+#include "arch/riscv/mmu.h"
 #include "arch/riscv/timer.h"
 #include "core/errno.h"
 #include "core/filecache.h"
 #include "kernel/fdobjects.h"
 #include "kernel/mem.h"
 #include "kernel/sched.h"
+#include "kernel/uspace.h"
 #include "kernel/xfsmount.h"
 #include "lib/kfmt.h"
 
@@ -36,6 +38,19 @@ void filecache_sizes(uint64_t *held, uint64_t *idle) {
     *idle = cache.idle_bytes;
 }
 
+/* How many page frames hold `size` bytes of a file: at least one. */
+static uint32_t pages_of(uint32_t size) {
+    return size == 0 ? 1u : (uint32_t)(((uint64_t)size + PAGE_BYTES - 1u) / PAGE_BYTES);
+}
+
+/* Gives a file's frames back: each goes when its last user does, and a
+ * program that still maps one keeps it (`mem_free_pages` counts holders). */
+static void free_contents(const uint8_t *bytes, uint32_t size) {
+    if (bytes != NULL) {
+        (void)mem_free_pages(mmu_virt_to_phys(bytes), pages_of(size));
+    }
+}
+
 uint32_t filecache_shrink(uint32_t pages) {
     uint32_t freed = 0, size = 0;
     while (freed < pages) {
@@ -43,8 +58,8 @@ uint32_t filecache_shrink(uint32_t pages) {
         if (bytes == NULL) {
             break;
         }
-        kfree((void *)bytes);
-        freed += (size + PAGE_BYTES - 1u) / PAGE_BYTES;
+        free_contents(bytes, size);
+        freed += pages_of(size);
     }
     return freed;
 }
@@ -84,8 +99,9 @@ static struct filecache_entry *take_ready(uint64_t volume, uint64_t ino, uint64_
             continue;
         }
         if (e->size != size_now) {
+            uint32_t size = 0;
             refused_changes++;
-            kfree((void *)filecache_forget(&cache, volume, ino));
+            free_contents(filecache_forget(&cache, volume, ino, &size), size);
             return NULL;
         }
         filecache_hold(&cache, e);
@@ -98,25 +114,47 @@ static struct filecache_entry *begin_entry(uint64_t volume, uint64_t ino) {
     struct filecache_entry *e = filecache_begin(&cache, volume, ino);
     uint32_t size = 0;
     if (e == NULL) {
-        kfree((void *)filecache_evict(&cache, &size));
+        free_contents(filecache_evict(&cache, &size), size);
         e = filecache_begin(&cache, volume, ino);
     }
     return e;
+}
+
+/* Frames for a file of `size` bytes, with the file read into them and the
+ * rest of the last one zero: **whole page frames, because programs map
+ * them** (`uspace.c` puts these very frames into a private mapping, and
+ * copies one only when it is written). The harts are told the frames hold
+ * new code, since a mapping may run them. */
+static int read_into_frames(const char *path, uint32_t size, uint8_t **out) {
+    phys_t run = 0;
+    uint8_t *bytes;
+    int rc = mem_alloc_user_pages(pages_of(size), 1, &run);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    bytes = mmu_phys_to_virt(run);
+    rc = xfsmount_read_file_into(path, bytes, size);
+    if (rc != KERR_OK) {
+        (void)mem_free_pages(run, pages_of(size));
+        return rc;
+    }
+    for (uint64_t i = size; i < (uint64_t)pages_of(size) * PAGE_BYTES; i++) {
+        bytes[i] = 0;
+    }
+    mmu_sync_code_everywhere();
+    *out = bytes;
+    return KERR_OK;
 }
 
 /* Reads the file into its entry, which the caller then holds. **The thread
  * is held while it reads**: ended in its sleep, it would leave an entry
  * that says "being read" for ever, and everybody who wants the file waiting
  * for it. */
-static int load_entry(struct filecache_entry *e, const char *path, uint32_t limit) {
+static int load_entry(struct filecache_entry *e, const char *path, uint32_t size) {
     uint8_t *bytes = NULL;
-    uint32_t size = 0;
     int rc;
     sched_hold(1);
-    rc = xfsmount_read_file(path, limit, &bytes, &size);
-    if (rc == KERR_NOMEM && filecache_shrink(UINT32_MAX) != 0) {
-        rc = xfsmount_read_file(path, limit, &bytes, &size);
-    }
+    rc = read_into_frames(path, size, &bytes);
     if (rc == KERR_OK) {
         filecache_ready(&cache, e, bytes, size);
     } else {
@@ -145,9 +183,9 @@ int filecache_read_file(const char *path, uint32_t limit, const uint8_t **bytes,
         if (e == NULL) {
             return read_unshared(path, limit, bytes, size);
         }
-        rc = load_entry(e, path, limit);
+        rc = load_entry(e, path, (uint32_t)size_now);
         if (rc != KERR_OK) {
-            return rc;
+            return read_unshared(path, limit, bytes, size); /* no run of frames, or it changed: as before the cache */
         }
         keep_memory_free();
     }
@@ -158,18 +196,24 @@ int filecache_read_file(const char *path, uint32_t limit, const uint8_t **bytes,
 
 void filecache_done(const uint8_t *bytes) {
     struct filecache_entry *e = filecache_of(&cache, bytes);
+    uint32_t size = 0;
     if (e == NULL) {
         kfree((void *)bytes); /* read for its caller alone */
         return;
     }
-    kfree((void *)filecache_release(&cache, e));
+    free_contents(filecache_release(&cache, e, &size), size);
 }
 
 void filecache_forget_path(const char *path) {
     uint64_t volume = 0, ino = 0, size = 0;
     if (xfsmount_file_key(path, &volume, &ino, &size) == KERR_OK) {
-        kfree((void *)filecache_forget(&cache, volume, ino));
+        uint32_t held = 0;
+        free_contents(filecache_forget(&cache, volume, ino, &held), held);
     }
+}
+
+bool filecache_frames(const uint8_t *bytes) {
+    return filecache_of(&cache, bytes) != NULL;
 }
 
 uint32_t filecache_report(char *out, uint32_t room) {
@@ -182,9 +226,10 @@ uint32_t filecache_report(char *out, uint32_t room) {
         out, room,
         "files: %u\nin_use: %u\nbytes: %llu\nidle_bytes: %llu\nhits: %llu\nmisses: %llu\n"
         "evictions: %llu\nforgotten: %llu\nwaited_for_a_read: %llu\nread_unshared: %llu\n"
-        "outdated_by_size: %llu\n",
+        "outdated_by_size: %llu\npages_mapped_shared: %llu\npages_mapped_copied: %llu\n",
         files, held, (unsigned long long)cache.bytes, (unsigned long long)cache.idle_bytes,
         (unsigned long long)cache.hits, (unsigned long long)cache.misses,
         (unsigned long long)cache.evictions, (unsigned long long)cache.forgotten,
-        (unsigned long long)waits, (unsigned long long)unshared, (unsigned long long)refused_changes);
+        (unsigned long long)waits, (unsigned long long)unshared, (unsigned long long)refused_changes,
+        (unsigned long long)uspace_file_pages_shared(), (unsigned long long)uspace_file_pages());
 }

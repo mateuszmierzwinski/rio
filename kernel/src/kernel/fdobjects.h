@@ -93,7 +93,7 @@ struct file *fdobjects_file_of(int32_t fd);
 /* The bytes behind a file *object*, which is what a mapping holds — it
  * keeps the file rather than a descriptor number, so that a program closing
  * the descriptor does not disturb the mapping. */
-int fdobjects_file_of_object(void *object, const uint8_t **bytes, uint32_t *size);
+int fdobjects_file_of_object(void *object, const uint8_t **bytes, uint32_t *size, bool *frames);
 
 /* A pipe: two descriptors, the read end first, which is the order `pipe2`
  * writes them in. This is how a program started by another reports that it

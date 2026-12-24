@@ -57,15 +57,16 @@ struct filecache_entry *filecache_of(struct filecache *c, const uint8_t *bytes) 
     return NULL;
 }
 
-/* Frees an entry nobody holds and says which bytes were its. */
-static const uint8_t *let_go(struct filecache *c, struct filecache_entry *e) {
+/* Frees an entry nobody holds and says which bytes were its, and how many. */
+static const uint8_t *let_go(struct filecache *c, struct filecache_entry *e, uint32_t *size) {
     const uint8_t *bytes = e->bytes;
+    *size = e->size;
     c->bytes -= e->size;
     *e = (struct filecache_entry){0};
     return bytes;
 }
 
-const uint8_t *filecache_release(struct filecache *c, struct filecache_entry *e) {
+const uint8_t *filecache_release(struct filecache *c, struct filecache_entry *e, uint32_t *size) {
     if (e->holds == 0) {
         return NULL;
     }
@@ -75,13 +76,13 @@ const uint8_t *filecache_release(struct filecache *c, struct filecache_entry *e)
         return NULL;
     }
     if (e->state == FILECACHE_STALE) {
-        return let_go(c, e);
+        return let_go(c, e, size);
     }
     c->idle_bytes += e->size;
     return NULL;
 }
 
-const uint8_t *filecache_forget(struct filecache *c, uint64_t volume, uint64_t ino) {
+const uint8_t *filecache_forget(struct filecache *c, uint64_t volume, uint64_t ino, uint32_t *size) {
     struct filecache_entry *e = filecache_find(c, volume, ino);
     if (e == NULL) {
         return NULL;
@@ -89,7 +90,7 @@ const uint8_t *filecache_forget(struct filecache *c, uint64_t volume, uint64_t i
     c->forgotten++;
     if (e->state == FILECACHE_READY && e->holds == 0) {
         c->idle_bytes -= e->size;
-        return let_go(c, e);
+        return let_go(c, e, size);
     }
     e->state = FILECACHE_STALE;
     return NULL;
@@ -106,8 +107,7 @@ const uint8_t *filecache_evict(struct filecache *c, uint32_t *size) {
     if (oldest == NULL) {
         return NULL;
     }
-    *size = oldest->size;
     c->idle_bytes -= oldest->size;
     c->evictions++;
-    return let_go(c, oldest);
+    return let_go(c, oldest, size);
 }

@@ -27,3 +27,16 @@ off the lock (K7.1), so this saves the traps, not lock time.
 
 What it costs: the firmware emulates rdtime at about 0.4 us; a counter the
 hart could read by itself would make the call tens of nanoseconds.
+
+The coarse clocks (plan K7.3), the same day
+-------------------------------------------
+
+CLOCK_MONOTONIC_COARSE and CLOCK_REALTIME_COARSE are read from a time the
+kernel keeps in the shared page: written at every return to a program and
+by the 10 ms housekeeping beat, only ever forward. No read of the counter.
+  __vdso_clock_gettime(CLOCK_MONOTONIC_COARSE)    61 ns a call
+  __vdso_clock_gettime(CLOCK_MONOTONIC)          507 ns
+  the system call                              2,322 ns
+The test: a thread that does nothing but read it sees it move by itself,
+never go back, and never be ahead of the exact clock. The exact clocks are
+as exact as before. Go gate 39/39 (.cache/goregress/20261224T181809Z.json).
