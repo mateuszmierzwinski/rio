@@ -23,6 +23,9 @@
 #include <unistd.h>
 
 #include "desktop_settings.h"
+#include "effects.h"
+#include "picture.h"
+#include "wallpaper.h"
 
 extern char **environ;
 
@@ -84,14 +87,30 @@ static void option_add(struct control *c, const char *text, bool current) {
 
 /* ── Desktop: the clock's form and the windows' frosting ───────────────── */
 
-enum { DESKTOP_CLOCK = 1, DESKTOP_VEIL, DESKTOP_WALLPAPER, DESKTOP_PICTURE_FILE };
+enum { DESKTOP_CLOCK = 1, DESKTOP_VEIL, DESKTOP_WALLPAPER, DESKTOP_PICK, DESKTOP_PICK_CANCEL };
 
 #define OWN_WALLPAPER "RIO's own"
+#define FROM_PICTURE "From picture"
 #define SYSTEM_WALLPAPERS "/usr/share/wallpapers"
+#define PICK_MAX 256u /* the most lines of a folder the picker shows */
 
-/* The picture each of the Wallpaper select's options stands for ("": the
- * desktop's own), as the list was last made. */
-static char wallpaper_of[OPTIONS_MAX][DESKTOP_WALLPAPER_PATH];
+/* The Wallpaper thumbnails as last made: the picture each stands for ("":
+ * RIO's own), and its small picture, kept so that a view drawn again every
+ * two seconds decodes nothing again. */
+static struct {
+    char path[OPTIONS_MAX][DESKTOP_WALLPAPER_PATH];
+    char made_for[OPTIONS_MAX][DESKTOP_WALLPAPER_PATH];
+    struct canvas thumb[OPTIONS_MAX];
+    bool made[OPTIONS_MAX];
+} wallpapers;
+
+/* The picker "From picture" opens: the folder shown, and its lines. */
+static struct {
+    bool open;
+    char dir[DESKTOP_WALLPAPER_PATH];
+    struct list_item item[PICK_MAX];
+    uint32_t items;
+} picker;
 
 static struct desktop_settings desktop_now(void) {
     char text[DESKTOP_SETTINGS_BYTES];
@@ -110,77 +129,213 @@ static bool is_a_picture(const char *name) {
            (strcasecmp(dot, ".png") == 0 || strcasecmp(dot, ".jpg") == 0 || strcasecmp(dot, ".jpeg") == 0);
 }
 
-/* One picture offered: its name without the ending, and its path kept. */
-static void offer_picture(struct control *c, const char *dir, const char *name, const char *current) {
-    char path[DESKTOP_WALLPAPER_PATH], shown[OPTION_TEXT];
-    int len = snprintf(path, sizeof path, "%s/%s", dir, name);
-    if (c->options >= OPTIONS_MAX || len < 0 || (size_t)len >= sizeof path) {
-        return;
+/* ── the thumbnails ────────────────────────────────────────────────────── */
+
+/* The small picture of a wallpaper ("": RIO's own, drawn at that size): the
+ * picture's middle in a screen's shape. False for a file that cannot be
+ * read as a picture, and without memory. */
+static bool make_thumb(const char *path, struct canvas *out) {
+    struct canvas picture = {0}, blurred = {0};
+    bool ok;
+    if (path[0] == '\0') {
+        ok = wallpaper_own(THUMB_W, THUMB_H, out, &blurred) == 0;
+        free(blurred.px);
+        return ok;
     }
-    snprintf(shown, sizeof shown, "%.*s", (int)(strrchr(name, '.') - name), name);
-    snprintf(wallpaper_of[c->options], sizeof wallpaper_of[0], "%s", path);
-    option_add(c, shown, strcmp(path, current) == 0);
+    out->px = malloc((size_t)THUMB_W * THUMB_H * sizeof *out->px);
+    ok = out->px != NULL && picture_load(path, &picture) == 0;
+    if (ok) {
+        *out = (struct canvas){out->px, THUMB_W, THUMB_H, THUMB_W};
+        canvas_scale(out, (struct canvas_rect){0, 0, THUMB_W, THUMB_H}, &picture,
+                     wallpaper_cover(picture.width, picture.height, THUMB_W, THUMB_H));
+    } else {
+        free(out->px);
+        *out = (struct canvas){0};
+    }
+    free(picture.px);
+    return ok;
 }
 
-/* The pictures in a folder offered, in the order of their names; a folder
- * that is not there offers none. */
+/* Option i's thumbnail, made once for the picture it stands for. */
+static const struct canvas *thumb_of(uint32_t i) {
+    if (!wallpapers.made[i] || strcmp(wallpapers.made_for[i], wallpapers.path[i]) != 0) {
+        free(wallpapers.thumb[i].px);
+        wallpapers.thumb[i] = (struct canvas){0};
+        (void)make_thumb(wallpapers.path[i], &wallpapers.thumb[i]);
+        memcpy(wallpapers.made_for[i], wallpapers.path[i], sizeof wallpapers.made_for[0]);
+        wallpapers.made[i] = true;
+    }
+    return wallpapers.thumb[i].px != NULL ? &wallpapers.thumb[i] : NULL;
+}
+
+/* One wallpaper offered: its name and the picture it stands for. */
+static void offer(struct control *c, const char *name, const char *path, bool current) {
+    if (c->options < OPTIONS_MAX - 1u) { /* the last place is "From picture"'s */
+        snprintf(wallpapers.path[c->options], sizeof wallpapers.path[0], "%s", path);
+        option_add(c, name, current);
+    }
+}
+
+/* The pictures in a folder offered, in the order of their names, each
+ * named without its ending; a folder that is not there offers none. */
 static void offer_folder(struct control *c, const char *dir, const char *current) {
     struct dirent **found = NULL;
     int count = scandir(dir, &found, NULL, alphasort);
     for (int i = 0; i < count; i++) {
-        if (found[i]->d_name[0] != '.' && is_a_picture(found[i]->d_name)) {
-            offer_picture(c, dir, found[i]->d_name, current);
+        char path[DESKTOP_WALLPAPER_PATH], shown[OPTION_TEXT];
+        const char *name = found[i]->d_name;
+        int len = snprintf(path, sizeof path, "%s/%s", dir, name);
+        if (name[0] != '.' && is_a_picture(name) && len > 0 && (size_t)len < sizeof path) {
+            snprintf(shown, sizeof shown, "%.*s", (int)(strrchr(name, '.') - name), name);
+            offer(c, shown, path, strcmp(path, current) == 0);
         }
         free(found[i]);
     }
     free(found);
 }
 
-/* The Wallpaper select: the desktop's own, RIO's pictures, the person's
- * (~/Pictures); the one in use chosen, or "Another file" for one from
- * elsewhere, which the field under it names. */
-static void wallpaper_rows(struct control *out, uint32_t *n, const struct desktop_settings *d) {
-    char pictures[DESKTOP_WALLPAPER_PATH];
+/* The person's pictures: ~/Pictures. */
+static void pictures_folder(char *out, size_t room) {
     const char *home = getenv("HOME");
-    struct control *c = row(out, n, CONTROL_SELECT, DESKTOP_WALLPAPER, "Wallpaper");
-    bool listed;
-    wallpaper_of[0][0] = '\0';
-    option_add(c, OWN_WALLPAPER, d->wallpaper[0] == '\0');
+    snprintf(out, room, "%s/Pictures", home != NULL ? home : "/root");
+}
+
+/* The Wallpaper thumbnails: RIO's own, RIO's pictures, the person's, and
+ * last "From picture", which opens the picker and, while a picture from
+ * elsewhere is the wallpaper, shows that one. */
+static void wallpaper_row(struct control *out, uint32_t *n, const struct desktop_settings *d) {
+    char pictures[DESKTOP_WALLPAPER_PATH];
+    struct control *c = row(out, n, CONTROL_THUMBS, DESKTOP_WALLPAPER, "Wallpaper");
+    bool listed = d->wallpaper[0] == '\0';
+    offer(c, OWN_WALLPAPER, "", listed);
     offer_folder(c, SYSTEM_WALLPAPERS, d->wallpaper);
-    snprintf(pictures, sizeof pictures, "%s/Pictures", home != NULL ? home : "/root");
+    pictures_folder(pictures, sizeof pictures);
     offer_folder(c, pictures, d->wallpaper);
-    listed = d->wallpaper[0] == '\0' || strcmp(wallpaper_of[c->chosen], d->wallpaper) == 0;
-    if (!listed && c->options < OPTIONS_MAX) {
-        snprintf(wallpaper_of[c->options], sizeof wallpaper_of[0], "%s", d->wallpaper);
-        option_add(c, "Another file", true);
+    listed = listed || strcmp(wallpapers.path[c->chosen], d->wallpaper) == 0;
+    for (uint32_t i = 0; i < c->options; i++) {
+        c->thumb[i] = thumb_of(i);
     }
-    c = row(out, n, CONTROL_FIELD, DESKTOP_PICTURE_FILE, "Picture file");
-    snprintf(c->value, sizeof c->value, "%s", d->wallpaper);
+    snprintf(wallpapers.path[c->options], sizeof wallpapers.path[0], "%s", listed ? "" : d->wallpaper);
+    c->thumb[c->options] = listed ? NULL : thumb_of(c->options);
+    option_add(c, FROM_PICTURE, !listed);
+}
+
+/* ── the picker ────────────────────────────────────────────────────────── */
+
+/* One line of the picker; nothing when it is full, or for a name longer
+ * than a line keeps. */
+static void pick_line(const char *name, bool folder) {
+    if (picker.items < PICK_MAX && strlen(name) < LIST_NAME) { /* a name too long to keep whole is left out: cut, it would name nothing */
+        snprintf(picker.item[picker.items].name, sizeof picker.item[0].name, "%.*s", (int)(LIST_NAME - 1u), name);
+        picker.item[picker.items].folder = folder;
+        picker.items++;
+    }
+}
+
+/* The folder's lines: the way up (but at the root), its folders, then its
+ * pictures, each in the order of their names. Hidden files are left out. */
+static void read_the_folder(void) {
+    struct dirent **found = NULL;
+    int count = scandir(picker.dir, &found, NULL, alphasort);
+    picker.items = 0;
+    if (strcmp(picker.dir, "/") != 0) {
+        pick_line("..", true);
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < count; i++) {
+            bool folder = found[i]->d_type == DT_DIR;
+            if (found[i]->d_name[0] != '.' && (pass == 0 ? folder : (!folder && is_a_picture(found[i]->d_name)))) {
+                pick_line(found[i]->d_name, folder);
+            }
+        }
+    }
+    for (int i = 0; i < count; i++) {
+        free(found[i]);
+    }
+    free(found);
+}
+
+/* The picker opened on the person's pictures, or on the root without them. */
+static void open_the_picker(void) {
+    pictures_folder(picker.dir, sizeof picker.dir);
+    if (access(picker.dir, R_OK | X_OK) != 0) {
+        snprintf(picker.dir, sizeof picker.dir, "/");
+    }
+    picker.open = true;
+    read_the_folder();
+}
+
+/* The picker's folder changed to the one above it, or to `name` in it. */
+static void go_to(const char *name) {
+    char next[DESKTOP_WALLPAPER_PATH];
+    char *slash = strrchr(picker.dir, '/');
+    if (strcmp(name, "..") == 0) {
+        snprintf(next, sizeof next, "%.*s", slash == picker.dir ? 1 : (int)(slash - picker.dir), picker.dir);
+    } else if (snprintf(next, sizeof next, "%s%s%s", picker.dir, strcmp(picker.dir, "/") == 0 ? "" : "/", name) >= (int)sizeof next) {
+        return; /* a path longer than a wallpaper's may be: nowhere to go */
+    }
+    snprintf(picker.dir, sizeof picker.dir, "%s", next);
+    read_the_folder();
+}
+
+/* The picker's rows: where it is, its lines, a way out. */
+static uint32_t picker_fill(struct control *out) {
+    uint32_t n = 0;
+    struct control *c;
+    fact_add(out, &n, FACT_NO_SHARE, "Folder", "%s", picker.dir);
+    c = row(out, &n, CONTROL_LIST, DESKTOP_PICK, "Choose a picture");
+    c->item = picker.item, c->items = picker.items;
+    (void)row(out, &n, CONTROL_BUTTON, DESKTOP_PICK_CANCEL, "Cancel");
+    return n;
 }
 
 static uint32_t desktop_fill(struct control *out) {
     struct desktop_settings d = desktop_now();
     uint32_t n = 0;
-    struct control *c = row(out, &n, CONTROL_SWITCH, DESKTOP_CLOCK, "12-hour clock");
+    struct control *c;
+    if (picker.open) {
+        return picker_fill(out);
+    }
+    c = row(out, &n, CONTROL_SWITCH, DESKTOP_CLOCK, "12-hour clock");
     c->level = d.clock12 ? 1 : 0;
     c = row(out, &n, CONTROL_SLIDER, DESKTOP_VEIL, "Window frosting");
     c->level = (d.veil - DESKTOP_VEIL_MIN) * 100 / (DESKTOP_VEIL_MAX - DESKTOP_VEIL_MIN);
-    wallpaper_rows(out, &n, &d);
+    wallpaper_row(out, &n, &d);
     return n;
 }
 
+/* A line of the picker was pressed: a folder is gone into, a picture
+ * becomes the wallpaper and the picker closes. */
+static void pick(struct desktop_settings *d, const struct control *c) {
+    const struct list_item *item = c->chosen < picker.items ? &picker.item[c->chosen] : NULL;
+    char path[DESKTOP_WALLPAPER_PATH];
+    if (item == NULL) {
+        return;
+    }
+    if (item->folder) {
+        go_to(item->name);
+    } else if (snprintf(path, sizeof path, "%s%s%s", picker.dir, strcmp(picker.dir, "/") == 0 ? "" : "/", item->name) < (int)sizeof path) {
+        snprintf(d->wallpaper, sizeof d->wallpaper, "%s", path);
+        picker.open = false;
+    }
+}
+
 /* What a set control makes of the settings: the clock, the frosting, the
- * wallpaper chosen from the list or named in the field (a path from the
- * root, or nothing for the desktop's own; anything else changes nothing). */
+ * wallpaper pressed among the thumbnails ("From picture" opens the picker
+ * and changes nothing yet), or picked in the picker. */
 static void desktop_change(struct desktop_settings *d, const struct control *c) {
     if (c->id == DESKTOP_CLOCK) {
         d->clock12 = c->level != 0;
     } else if (c->id == DESKTOP_VEIL) {
         d->veil = DESKTOP_VEIL_MIN + c->level * (DESKTOP_VEIL_MAX - DESKTOP_VEIL_MIN) / 100;
-    } else if (c->id == DESKTOP_WALLPAPER && c->chosen < OPTIONS_MAX) {
-        snprintf(d->wallpaper, sizeof d->wallpaper, "%s", wallpaper_of[c->chosen]);
-    } else if (c->id == DESKTOP_PICTURE_FILE && (c->value[0] == '/' || c->value[0] == '\0')) {
-        snprintf(d->wallpaper, sizeof d->wallpaper, "%s", c->value);
+    } else if (c->id == DESKTOP_WALLPAPER && c->chosen + 1u == c->options) {
+        open_the_picker();
+    } else if (c->id == DESKTOP_WALLPAPER && c->chosen < c->options) {
+        snprintf(d->wallpaper, sizeof d->wallpaper, "%s", wallpapers.path[c->chosen]);
+    } else if (c->id == DESKTOP_PICK) {
+        pick(d, c);
+    } else if (c->id == DESKTOP_PICK_CANCEL) {
+        picker.open = false;
     }
 }
 

@@ -29,6 +29,7 @@
 #include "input.h"
 #include "launch.h"
 #include "picture.h"
+#include "wallpaper.h"
 #include "wm.h"
 #include "chrome.h"
 #include "desktop.h"
@@ -876,7 +877,7 @@ static int bring_up_desktop(const struct options *o) {
         return -1;
     }
     w = d.screen.fb.width, h = d.screen.fb.height;
-    if (!make_screen_canvas(&d.back, w, h) || desktop_wallpaper(w, h, &d.wallpaper, &d.blurred) != 0) {
+    if (!make_screen_canvas(&d.back, w, h) || wallpaper_own(w, h, &d.wallpaper, &d.blurred) != 0) {
         return -1;
     }
     scene_init(&d.scene, d.back, &d.wallpaper);
@@ -916,7 +917,7 @@ static int bring_up_desktop(const struct options *o) {
  * of the ones there are. False without memory: those stay. */
 static bool own_wallpaper(void) {
     struct canvas wallpaper = {0}, blurred = {0};
-    if (desktop_wallpaper(d.back.width, d.back.height, &wallpaper, &blurred) != 0) {
+    if (wallpaper_own(d.back.width, d.back.height, &wallpaper, &blurred) != 0) {
         return false;
     }
     free(d.wallpaper.px), free(d.blurred.px);
@@ -937,7 +938,7 @@ static void take_wallpaper(const char *path) {
     }
     snprintf(d.wallpaper_path, sizeof d.wallpaper_path, "%s", path);
     if (path[0] != '\0' && picture_load(path, &picture) == 0) {
-        shown = desktop_wallpaper_from(&picture, &d.wallpaper, &d.blurred) == 0;
+        shown = wallpaper_from(&picture, &d.wallpaper, &d.blurred) == 0;
         free(picture.px);
     } else if (path[0] != '\0') {
         fprintf(stderr, "displayd: %s is not a picture that can be read: the desktop's own wallpaper\n", path);

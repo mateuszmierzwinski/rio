@@ -1,5 +1,6 @@
 /* The desktop (desktop.h, icons.h): the panel's place and rows, the icons. */
 #include "desktop.h"
+#include "wallpaper.h"
 #include "launch.h"
 
 #include <stdlib.h>
@@ -141,22 +142,22 @@ static void test_power_entries_and_the_refusal(void) {
 /* A picture fills the screen from its middle, never stretched; and it
  * becomes the wallpaper and its blurred copy at the screen's size. */
 static void test_a_picture_as_the_wallpaper(void) {
-    struct canvas_rect c = desktop_cover(4000, 1000, 1920, 1080); /* far wider: the sides go */
+    struct canvas_rect c = wallpaper_cover(4000, 1000, 1920, 1080); /* far wider: the sides go */
     CHECK(c.h == 1000 && c.w == 1777 && c.x == (4000 - 1777) / 2 && c.y == 0);
-    c = desktop_cover(1000, 4000, 1920, 1080); /* far higher: top and foot go */
+    c = wallpaper_cover(1000, 4000, 1920, 1080); /* far higher: top and foot go */
     CHECK(c.w == 1000 && c.h == 562 && c.x == 0 && c.y == (4000 - 562) / 2);
-    c = desktop_cover(1920, 1080, 1280, 720); /* the same shape: all of it */
+    c = wallpaper_cover(1920, 1080, 1280, 720); /* the same shape: all of it */
     CHECK(c.x == 0 && c.y == 0 && c.w == 1920 && c.h == 1080);
-    c = desktop_cover(1, 1, 1280, 720);
+    c = wallpaper_cover(1, 1, 1280, 720);
     CHECK(c.w == 1 && c.h == 1);
-    CHECK(desktop_cover(0, 10, 1280, 720).w == 0 && desktop_cover(10, 10, 0, 720).w == 0 && desktop_cover(-5, 10, 100, 100).w == 0);
+    CHECK(wallpaper_cover(0, 10, 1280, 720).w == 0 && wallpaper_cover(10, 10, 0, 720).w == 0 && wallpaper_cover(-5, 10, 100, 100).w == 0);
     {
         static uint32_t pic[40 * 20], wall[64 * 36], blur[64 * 36];
         struct canvas picture = {pic, 40, 20, 40}, wallpaper = {wall, 64, 36, 64}, blurred = {blur, 64, 36, 64};
         for (int i = 0; i < 40 * 20; i++) {
             pic[i] = i % 40 < 20 ? 0xffff0000u : 0xff0000ffu; /* red on the left, blue on the right */
         }
-        CHECK(desktop_wallpaper_from(&picture, &wallpaper, &blurred) == 0);
+        CHECK(wallpaper_from(&picture, &wallpaper, &blurred) == 0);
         CHECK(wall[18 * 64 + 4] == 0xffff0000u && wall[18 * 64 + 60] == 0xff0000ffu);
         CHECK((blur[18 * 64 + 2] >> 24) == 0xffu && (blur[18 * 64 + 2] & 0x00ff0000u) > (blur[18 * 64 + 62] & 0x00ff0000u));
     }

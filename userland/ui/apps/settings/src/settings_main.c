@@ -20,7 +20,7 @@
 #include "ui.h"
 
 #define START_WIDTH 760
-#define START_HEIGHT 480
+#define START_HEIGHT 540 /* the Desktop view with two rows of thumbnails fits */
 #define WIDTH (s.win.canvas.width) /* the window as it is now */
 #define HEIGHT (s.win.canvas.height)
 #define SIDE_W 204
@@ -40,6 +40,14 @@
 #define OPTION_ROW 28
 #define SWITCH_W 46
 #define SWITCH_H 24
+#define THUMB_GAP 14
+#define THUMB_NAME 24  /* a thumbnail's name under it */
+#define THUMBS_HEAD 30 /* the row's own name above the thumbnails */
+#define LIST_HEAD 28
+#define LIST_ROW 28
+#define LIST_ROWS 9    /* the lines of a long list shown at once */
+#define WHEEL_UP 8u    /* the pointer's wheel, as buttons 4 and 5 */
+#define WHEEL_DOWN 16u
 #define NO_ROW UINT32_MAX
 #define PAPER UI_PAPER
 #define INK 0xff1d2633u
@@ -63,6 +71,7 @@ static struct {
     uint32_t open;    /* the select whose list is open; NO_ROW: none */
     uint32_t sliding; /* the slider being dragged; NO_ROW: none */
     uint32_t editing; /* the text field being typed in; NO_ROW: none */
+    uint32_t list_first; /* the first line shown of the view's long list */
     uint32_t buttons;
 } s;
 
@@ -110,8 +119,18 @@ static void fill(void) {
     s.rows = s.rows > CONTROLS_MAX ? CONTROLS_MAX : s.rows;
 }
 
+/* How many thumbnails stand side by side in the view as wide as it is. */
+static int32_t thumbs_a_row(void) {
+    int32_t n = (WIDTH - VIEW_X - PAD + THUMB_GAP) / (THUMB_W + THUMB_GAP);
+    return n < 1 ? 1 : n;
+}
+
 static int32_t row_height(const struct control *c) {
     switch (c->kind) {
+    case CONTROL_THUMBS:
+        return THUMBS_HEAD + ((int32_t)c->options + thumbs_a_row() - 1) / thumbs_a_row() * (THUMB_H + THUMB_NAME + THUMB_GAP);
+    case CONTROL_LIST:
+        return LIST_HEAD + LIST_ROWS * LIST_ROW + 12;
     case CONTROL_FACT:
         return c->share >= 0 ? FACT_BAR_ROW : FACT_ROW;
     case CONTROL_SLIDER:
@@ -204,6 +223,58 @@ static void draw_field(const struct control *c, struct canvas_rect b, bool editi
     }
 }
 
+/* Where thumbnail k of row i is. */
+static struct canvas_rect thumb_box(uint32_t i, uint32_t k) {
+    int32_t per = thumbs_a_row();
+    return (struct canvas_rect){VIEW_X + (int32_t)(k % (uint32_t)per) * (THUMB_W + THUMB_GAP),
+                                row_top(i) + THUMBS_HEAD + (int32_t)(k / (uint32_t)per) * (THUMB_H + THUMB_NAME + THUMB_GAP),
+                                THUMB_W, THUMB_H};
+}
+
+/* The thumbnails: each small picture with its name under it, the chosen one
+ * ringed; one with no picture is a folder to open. */
+static void draw_thumbs(uint32_t i) {
+    const struct control *c = &s.row[i];
+    say(VIEW_X, row_top(i) + 18, 15.0f, c->label, INK);
+    for (uint32_t k = 0; k < c->options; k++) {
+        struct canvas_rect b = thumb_box(i, k);
+        int32_t w = canvas_text_width(&s.font, 12.0f, c->option[k]);
+        if (k == c->chosen) {
+            canvas_round_rect(&s.win.canvas, (struct canvas_rect){b.x - 4, b.y - 4, b.w + 8, b.h + 8}, 7, ACCENT);
+        }
+        if (c->thumb[k] != NULL) {
+            canvas_draw(&s.win.canvas, b.x, b.y, c->thumb[k], (struct canvas_rect){0, 0, THUMB_W, THUMB_H}, 255);
+        } else {
+            canvas_round_rect(&s.win.canvas, b, 5, BOX);
+            icon_draw(&s.win.canvas, ICON_FOLDER, b.x + b.w / 2 - 20, b.y + b.h / 2 - 20, 40);
+        }
+        say(b.x + (b.w - w) / 2, b.y + b.h + 16, 12.0f, c->option[k], k == c->chosen ? INK : GREY);
+    }
+}
+
+/* Where row i's long list shows its lines. */
+static struct canvas_rect list_area(uint32_t i) {
+    return (struct canvas_rect){VIEW_X, row_top(i) + LIST_HEAD, WIDTH - VIEW_X - PAD, LIST_ROWS * LIST_ROW + 8};
+}
+
+/* A long list: its name, and the lines from the first shown on, a folder or
+ * a thing with its icon. */
+static void draw_long_list(uint32_t i) {
+    const struct control *c = &s.row[i];
+    struct canvas_rect a = list_area(i);
+    say(VIEW_X, row_top(i) + 18, 15.0f, c->label, INK);
+    draw_box(a);
+    for (uint32_t k = 0; k < LIST_ROWS && s.list_first + k < c->items; k++) {
+        const struct list_item *item = &c->item[s.list_first + k];
+        int32_t y = a.y + 4 + (int32_t)k * LIST_ROW;
+        icon_draw(&s.win.canvas, item->folder ? ICON_FOLDER : ICON_TEXT, a.x + 10, y + 4, 20);
+        say(a.x + 40, y + 19, 14.0f, item->name, INK);
+    }
+    if (c->items == 0) {
+        say(a.x + 12, a.y + 23, 13.0f, "Nothing here to choose.", GREY);
+    }
+}
+
 static void draw_row(uint32_t i) {
     const struct control *c = &s.row[i];
     struct canvas_rect b = control_box(i);
@@ -231,6 +302,12 @@ static void draw_row(uint32_t i) {
     case CONTROL_FIELD:
         say(VIEW_X, y + 23, 14.0f, c->label, INK);
         draw_field(c, b, i == s.editing);
+        return;
+    case CONTROL_THUMBS:
+        draw_thumbs(i);
+        return;
+    case CONTROL_LIST:
+        draw_long_list(i);
         return;
     }
 }
@@ -261,7 +338,7 @@ static void draw_view(void) {
     const struct pane *p = &panes(&count)[s.chosen];
     say(VIEW_X, HEAD_Y, 22.0f, p->name, INK);
     say(VIEW_X, HEAD_Y + 24, 13.0f, p->about, GREY);
-    for (uint32_t i = 0; i < s.rows && row_top(i) + row_height(&s.row[i]) <= HEIGHT; i++) {
+    for (uint32_t i = 0; i < s.rows && row_top(i) < HEIGHT; i++) { /* a row past the foot is cut by the canvas */
         draw_row(i);
     }
     if (s.open < s.rows) {
@@ -310,11 +387,57 @@ static void press_in_list(int32_t x, int32_t y) {
     }
 }
 
+/* A press on row i's thumbnails: the one under it is chosen. True when it
+ * was on one. */
+static bool press_a_thumb(uint32_t i, int32_t x, int32_t y) {
+    for (uint32_t k = 0; k < s.row[i].options; k++) {
+        if (inside(thumb_box(i, k), x, y, 3)) {
+            s.row[i].chosen = k;
+            set(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A press on row i's long list: the line under it is chosen, and the list
+ * (which the view may fill anew) is shown from its top again. */
+static bool press_a_line(uint32_t i, int32_t x, int32_t y) {
+    struct canvas_rect a = list_area(i);
+    uint32_t line = s.list_first + (uint32_t)((y - a.y - 4) / LIST_ROW);
+    if (!inside(a, x, y, 0) || y < a.y + 4 || line >= s.row[i].items) {
+        return false;
+    }
+    s.row[i].chosen = line, s.list_first = 0;
+    set(i);
+    return true;
+}
+
+/* The wheel over a view with a long list: its lines move by three. */
+static void wheel(uint32_t buttons) {
+    for (uint32_t i = 0; i < s.rows; i++) {
+        uint32_t most = s.row[i].items > LIST_ROWS ? s.row[i].items - LIST_ROWS : 0;
+        if (s.row[i].kind != CONTROL_LIST) {
+            continue;
+        }
+        if ((buttons & WHEEL_UP) != 0) {
+            s.list_first = s.list_first > 3u ? s.list_first - 3u : 0;
+        } else {
+            s.list_first = s.list_first + 3u < most ? s.list_first + 3u : most;
+        }
+        draw();
+        return;
+    }
+}
+
 /* A fresh press on the view's rows: a select opens, a switch flips, a button
- * acts, a slider starts being dragged. */
+ * acts, a slider starts being dragged, a thumbnail or a line is chosen. */
 static void press_on_rows(int32_t x, int32_t y) {
     for (uint32_t i = 0; i < s.rows; i++) {
         struct control *c = &s.row[i];
+        if ((c->kind == CONTROL_THUMBS && press_a_thumb(i, x, y)) || (c->kind == CONTROL_LIST && press_a_line(i, x, y))) {
+            return;
+        }
         if (c->kind == CONTROL_FACT || !inside(control_box(i), x, y, c->kind == CONTROL_SLIDER ? 10 : 2)) {
             continue;
         }
@@ -396,7 +519,7 @@ static void choose_view(int32_t y) {
     int32_t at = y >= SIDE_TOP ? (y - SIDE_TOP) / SIDE_ROW : -1;
     (void)panes(&count);
     if (at >= 0 && at < (int32_t)count) {
-        s.chosen = (uint32_t)at, s.open = NO_ROW, s.sliding = NO_ROW, s.editing = NO_ROW;
+        s.chosen = (uint32_t)at, s.open = NO_ROW, s.sliding = NO_ROW, s.editing = NO_ROW, s.list_first = 0;
         fill();
         draw();
     }
@@ -405,6 +528,10 @@ static void choose_view(int32_t y) {
 static void on_pointer(const struct window_event *ev) {
     bool down = (ev->buttons & 1u) != 0, pressed = down && (s.buttons & 1u) == 0;
     s.buttons = ev->buttons;
+    if ((ev->buttons & (WHEEL_UP | WHEEL_DOWN)) != 0) {
+        wheel(ev->buttons);
+        return;
+    }
     if (pressed) {
         stop_editing(); /* a press anywhere ends typing; one on the field starts it again below */
     }

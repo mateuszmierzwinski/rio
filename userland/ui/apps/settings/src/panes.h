@@ -2,7 +2,8 @@
  * left with icons, the chosen one on the right). A view is a name, an icon,
  * a line about it, and its rows: controls filled from the running system
  * when the view is drawn, each a fact to read or something to set (a choice
- * from a list, a switch, a slider, a button). What a set control does is the
+ * from a list or from small pictures, a switch, a slider, a button, a text
+ * field, a long list to pick from). What a set control does is the
  * view's: the program only draws rows and tells the view which one changed.
  * A text field's value is what was typed, as it is: the view judges it. */
 #ifndef RIO_SETTINGS_PANES_H
@@ -11,6 +12,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "canvas.h"
 #include "facts.h"
 #include "icons.h"
 
@@ -25,6 +27,18 @@ enum control_kind {
     CONTROL_SLIDER, /* level 0..100 */
     CONTROL_BUTTON, /* label is its face; value a line beside it */
     CONTROL_FIELD,  /* value is text the person may type over; set when Return is pressed */
+    CONTROL_THUMBS, /* one of option[], chosen, each shown as its small picture thumb[] with its name */
+    CONTROL_LIST,   /* item[0..items): a long list that scrolls; chosen is the one pressed */
+};
+
+#define THUMB_W 144 /* a thumbnail's size: a screen's shape */
+#define THUMB_H 81
+#define LIST_NAME 64u
+
+/* One line of a CONTROL_LIST: a folder to go into, or a thing to pick. */
+struct list_item {
+    char name[LIST_NAME];
+    bool folder;
 };
 
 struct control {
@@ -36,6 +50,9 @@ struct control {
     char option[OPTIONS_MAX][OPTION_TEXT];
     uint32_t options, chosen;
     int32_t level;
+    const struct canvas *thumb[OPTIONS_MAX]; /* THUMBS: each option's picture (THUMB_W x THUMB_H), the view's; NULL: none to show */
+    const struct list_item *item;            /* LIST: the lines, the view's */
+    uint32_t items;
 };
 
 struct pane {

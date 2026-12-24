@@ -1,13 +1,14 @@
-/* picture — a picture file decoded for the desktop: the wallpaper somebody
- * chose (plan E4.13). PNG and JPEG, by stb_image (third_party/c/stb).
+/* picture — a picture file decoded into a canvas: the wallpaper somebody
+ * chose (plan E4.13), for the desktop and for System Settings' previews. PNG
+ * and JPEG, by stb_image (third_party/c/stb).
  *
  * The file is whoever's it is and so is what it says of itself: it is read
  * whole only up to PICTURE_FILE_MAX, its size is asked before it is decoded,
  * and one wider or higher than PICTURE_SIDE_MAX, or with more pixels than
  * PICTURE_PIXELS_MAX, is refused: a picture is not allowed to ask for more
  * memory than a screen could ever want. */
-#ifndef DISPLAYD_PICTURE_H
-#define DISPLAYD_PICTURE_H
+#ifndef RIO_CANVAS_PICTURE_H
+#define RIO_CANVAS_PICTURE_H
 
 #include <stddef.h>
 #include <stdint.h>

@@ -20,20 +20,27 @@ cc_library(
         "src/canvas.c",
         "src/glass.c",
         "src/icons.c",
+        "src/picture.c",
         "src/scale.c",
         "src/shapes.c",
         "src/text.c",
+        "src/wallpaper.c",
     ],
     hdrs = [
         "src/canvas.h",
         "src/effects.h",
         "src/icons.h",
+        "src/picture.h",
         "src/text.h",
+        "src/wallpaper.h",
     ],
     copts = _COPTS,
     linkopts = ["-lm"],
     strip_include_prefix = "src",
-    deps = ["//third_party/c/stb:stb_truetype"],
+    deps = [
+        "//third_party/c/stb:stb_image",
+        "//third_party/c/stb:stb_truetype",
+    ],
 )
 
 cc_library(
@@ -54,6 +61,7 @@ cc_library(
 ) for name in [
     "canvas_test",
     "effects_test",
+    "picture_test",
 ]]
 
 cc_test(
