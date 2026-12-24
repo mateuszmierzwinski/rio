@@ -102,8 +102,18 @@ the transmitter's own PLL (voutcrg `0x1C` mux 1, switched with the gate closed o
 | `objcopy`/`objdump`/`strip` | unavailable (x86-only BFD); pointed at a failing command so a new need fails loudly |
 | `qemu-system-riscv64` 10.1.5 | `-M virt -bios default` |
 
+**Test tiers (Matt, 2026-12-24).** A check that takes half an hour is not run for a change it cannot see.
+- **Quick tier: `bazel test //kernel/...`** — every host test but the deep ones, minutes. Before every commit, with the
+  rest of the tree (`//userland/... //tools/...`).
+- **Deep tier: `bazel test //kernel:deep`** — the long-running component tests, tagged `deep` and `manual` so no wildcard
+  runs them. Today that is `xfs_write_test` (fifteen real `mkfs.xfs` images judged by `xfs_repair`, about 30 minutes).
+  Run **before a kernel release is pushed** (the definitive push), and by whoever changes the component one of them
+  tests (the XFS writer, repair or log: the change is not done without it). A new test that takes more than a few
+  minutes joins this tier rather than the quick one.
+
 ```bash
-bazel test  //kernel/...          # host tests
+bazel test  //kernel/...          # host tests (the quick tier)
+bazel test  //kernel:deep         # the deep tier: before a kernel release, or when its component changed
 bazel test  //kernel:hil_test     # THE BOARD (manual) — the gate
 bazel test  //kernel:qemu_tests   # emulator (manual, sidelined)
 bazel test  //kernel:cve          # parser CVE suite

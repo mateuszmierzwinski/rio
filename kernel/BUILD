@@ -1449,6 +1449,22 @@ sh_test(
     srcs = ["test/xfs_write_test.sh"],
     args = ["$(rootpath :xfs_writecheck)"],
     data = [":xfs_writecheck"],
+    # The deep tier (Matt, 2026-12-24): half an hour, so not part of
+    # `bazel test //kernel/...`; `bazel test //kernel:deep` runs it.
+    tags = [
+        "deep",
+        "manual",
+    ],
+)
+
+# The deep tier: the long-running component tests. Not run by a wildcard
+# (they are `manual`), so an ordinary check of the tree takes minutes; run
+# before a kernel release is pushed, and when the component one of them
+# tests is changed (kernel/CLAUDE.md, "Test tiers").
+test_suite(
+    name = "deep",
+    tags = ["manual"],
+    tests = [":xfs_write_test"],
 )
 
 # The volume lock (L1) on real mkfs.xfs images with threads and a mutex
