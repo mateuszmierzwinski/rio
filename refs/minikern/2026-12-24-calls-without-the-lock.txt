@@ -1,0 +1,26 @@
+System calls answered without the kernel lock (plan K7.1), on the board, 2026-12-24
+===================================================================================
+
+Kernel: kernel/src/kernel/fastcall.{h,c}, arch/riscv/trap.c (trap_set_fast_call,
+trap_store_user_pair), trap_entry.S (trap_store_pair_raw), wallclock.c (readers
+without the lock). clock_gettime of the plain clocks, getpid, gettid, getuid,
+geteuid, getgid, getegid.
+
+Firefox 151 open on https://example.com/ and left alone, 20 s, four harts:
+
+                               before (e44f926+cache)   with K7.1
+  idle                                 55%                 71%
+  kernel time                          43%                 27%
+  kernel lock held                     47%                 39%
+  lock acquisitions a second        12,200               9,200
+  clock_gettime through the lock     4,000 /s            0.5 /s
+  calls answered without the lock        0               3,743 /s
+
+tests/userland/fastcalls on the board and on Linux: all ok. On the board its
+20,000 calls into a page another thread maps and unmaps, its copy-on-write
+page and its never-touched page made 8,510 guarded stores fault; each was
+turned into the usual way's answer (0 or EFAULT), none into a kernel fault.
+
+Gates: 277 host tests, kernel CVE suite, Binnacle kernel OK, Go gate 39/39
+(.cache/goregress/20261224T174246Z.json), board tests fastcalls, filecache,
+pollwait, unixfd, memfd, multicast all ok.

@@ -175,3 +175,21 @@ trap_returned:
      * frame rather than from arithmetic. */
     ld      sp, FRAME_X(2)(sp)
     sret
+
+/* trap_store_pair_raw(at, first, second): two words stored at a user
+ * address, by a hart that holds no lock and so cannot know the address is
+ * still mapped when it stores. A fault between the two labels is not a
+ * kernel fault: `trap_handle` sends it to trap_store_pair_fault, and the
+ * caller hears 1 and takes the slow way (`trap_store_user_pair`, trap.c).
+ * Answers 0 when both words went in. */
+    .globl trap_store_pair_raw
+    .globl trap_store_pair_fault
+    .align 2
+trap_store_pair_raw:
+    sd      a1, 0(a0)
+    sd      a2, 8(a0)
+    li      a0, 0
+    ret
+trap_store_pair_fault:
+    li      a0, 1
+    ret

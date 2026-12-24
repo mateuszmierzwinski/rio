@@ -480,11 +480,88 @@ void trap_serve_lockless_while_waiting(void) {
     irq_completed(irq);
 }
 
+/* ── calls that take no lock ──────────────────────────────────────────────
+ *
+ * A system call that only reads what cannot change under it (the clock, the
+ * caller's own ids) is answered here, before the kernel lock is asked for:
+ * four thousand `clock_gettime` a second each waited for the lock behind
+ * whatever held it (Firefox, 2026-12-24). The kernel says which calls
+ * (`trap_set_fast_call`); a call it declines goes on as every other.
+ *
+ * Its answer may have to be stored in the program's memory, and without the
+ * lock another thread of the program can unmap that memory at any moment.
+ * So the store is made by two instructions the trap handler knows
+ * (`trap_store_pair_raw`): a fault in them is turned into "did not store"
+ * rather than taken as a kernel fault, and the caller takes the slow way. */
+static bool (*fast_call)(struct trapframe *tf);
+static uint64_t store_guarded[SMP_MAX_HARTS]; /* nonzero while this hart is in the guarded store */
+static uint64_t fast_calls[SMP_MAX_HARTS], store_faults[SMP_MAX_HARTS];
+
+extern int trap_store_pair_raw(uint64_t at, uint64_t first, uint64_t second);
+extern char trap_store_pair_fault[];
+
+void trap_set_fast_call(bool (*call)(struct trapframe *tf)) {
+    fast_call = call;
+}
+
+int trap_store_user_pair(uint64_t at, uint64_t first, uint64_t second) {
+    uint32_t h = smp_hart_index();
+    int failed;
+    if (h >= SMP_MAX_HARTS) {
+        return 1;
+    }
+    store_guarded[h] = 1;
+    failed = trap_store_pair_raw(at, first, second);
+    store_guarded[h] = 0;
+    return failed;
+}
+
+void trap_fast_call_counts(uint64_t *answered, uint64_t *stores_refused) {
+    *answered = 0, *stores_refused = 0;
+    for (uint32_t h = 0; h < SMP_MAX_HARTS; h++) {
+        *answered += fast_calls[h];
+        *stores_refused += store_faults[h];
+    }
+}
+
+/* A fault of the guarded store, from the kernel, at its two instructions:
+ * resumed at the label that answers "did not store". */
+static bool recover_a_guarded_store(struct trapframe *tf) {
+    uint32_t h = smp_hart_index();
+    uint64_t cause = tf->scause;
+    bool in_the_store = tf->sepc >= (uint64_t)(uintptr_t)trap_store_pair_raw &&
+                        tf->sepc < (uint64_t)(uintptr_t)trap_store_pair_fault;
+    if (h >= SMP_MAX_HARTS || store_guarded[h] == 0 || !in_the_store || (tf->sstatus & (1ull << 8)) == 0 ||
+        (cause != EXC_STORE_PAGE_FAULT && cause != EXC_STORE_FAULT)) {
+        return false;
+    }
+    store_faults[h]++;
+    tf->sepc = (uint64_t)(uintptr_t)trap_store_pair_fault;
+    return true;
+}
+
+/* A system call from a program that the kernel answers without its lock. */
+static bool answer_without_the_lock(struct trapframe *tf) {
+    uint32_t h = smp_hart_index();
+    if (tf->scause != EXC_ECALL_FROM_U || fast_call == NULL || h >= SMP_MAX_HARTS || !fast_call(tf)) {
+        return false;
+    }
+    fast_calls[h]++;
+    return true;
+}
+
 void trap_handle(struct trapframe *tf) {
     bool served;
     uint32_t claimed;
+    if (recover_a_guarded_store(tf)) {
+        return;
+    }
     note_leaving_user(tf);
     note_trap(tf, false);
+    if (answer_without_the_lock(tf)) {
+        note_returning_to_user(tf);
+        return;
+    }
     claimed = claim_an_external(tf, &served);
     if (served) {
         note_returning_to_user(tf);

@@ -123,6 +123,22 @@ trap_handler_fn trap_set_expected(trap_handler_fn handler);
  * reports whether it took the lock; `exit` is given that answer back. */
 void trap_set_lock(bool (*enter)(void), void (*exit)(bool));
 
+/* Names who may answer a program's system call before the kernel lock is
+ * taken. It is asked for every call from user mode with no lock held; true
+ * means it wrote the result into the frame and stepped past the `ecall`,
+ * false that the call goes the usual way, untouched. */
+void trap_set_fast_call(bool (*call)(struct trapframe *tf));
+
+/* Stores two words at a user address without the lock that keeps the
+ * address mapped: 0 when stored, 1 when the store faulted (nothing is
+ * promised about the first word then). The caller checks that the range is
+ * the program's (below the kernel) and aligned. */
+int trap_store_user_pair(uint64_t at, uint64_t first, uint64_t second);
+
+/* How many calls were answered without the lock, and how many guarded
+ * stores faulted and sent their call the slow way. */
+void trap_fast_call_counts(uint64_t *answered, uint64_t *stores_refused);
+
 /* Where the trap path reports what it is doing while the kernel lock is held,
  * so that the longest hold can be attributed to a kind of trap. Optional: a
  * kernel with no tag port measures the same times and cannot name them. */

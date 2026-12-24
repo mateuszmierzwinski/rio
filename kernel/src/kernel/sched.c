@@ -2526,6 +2526,11 @@ uint32_t sched_unbalanced_holds(void) {
     return unbalanced_holds;
 }
 
+bool sched_current_is_ended(void) {
+    const struct thread *t = running_thread();
+    return t == NULL || t->told_to_end;
+}
+
 void sched_leave_if_ended(void) {
     struct thread *t = running_thread();
     if (t != NULL) {

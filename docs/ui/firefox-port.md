@@ -233,7 +233,9 @@ gets a RIO window. `MOZ_HEADLESS_WIDTH`/`HEIGHT` tell Firefox the screen's size.
 is the widget's own enum, not `mozilla::Modifiers`: say which.
 
 **What it costs (2026-12-24, the board's four harts, Firefox open on `https://example.com/` and left alone).**
-Before rows 15 and 16: load 17 to 20, 1% idle, for as long as it ran. After: load about 1.4, 55% idle, 2% in
+Before rows 15 and 16: load 17 to 20, 1% idle, for as long as it ran. With `clock_gettime` answered without the
+kernel lock as well (plan K7.1, `refs/minikern/2026-12-24-calls-without-the-lock.txt`): load about 1, 71% idle,
+the lock held 39% of the time. The figures that follow are from before K7.1: load about 1.4, 55% idle, 2% in
 programs and the rest in the kernel, of which most is harts waiting for the kernel's one lock (held 47% of the
 time). An idle desktop without Firefox is 93% idle. What holds the lock then, by `/proc/klocksites`: timer
 interrupts (1,700 a second, 66 us each against 7 us without Firefox), threads being resumed, 4,000

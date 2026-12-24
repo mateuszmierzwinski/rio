@@ -253,6 +253,16 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   after, with a possible wait for the disk in between: another thread of the process that came to the page meanwhile
   ran or read zeroes (SIGILL where memory, looked at afterwards, holds a sound instruction; silent for data). The harts'
   instruction caches are told before the mapping too. Found with Firefox, whose dozens of threads fault one library in.
+- **Calls answered without the kernel lock** (2026-12-24, plan K7.1, `kernel/fastcall.h`). The trap handler asks
+  `fastcall_try` before it takes the lock: `clock_gettime` of the plain clocks, `getpid`, `gettid`, and the four uid and
+  gid calls are answered there; anything with more to it (a seccomp filter, a thread told to end, a signal to take,
+  tracing, a CPU-time clock, an unaligned or absent address) goes the usual way untouched. **The answer is stored by
+  two instructions the trap handler knows** (`trap_store_pair_raw`): without the lock another thread can unmap the
+  address at any moment, so a fault there is turned into "did not store" and the call retried the usual way, never
+  taken as a kernel fault. The wall clock's three words are read as one (`wallclock_ns`, a change counter). **Whatever
+  joins this list may read only what is the thread's own, or one word, or guarded like the clock.** `/proc/syscalls`
+  does not count these calls; `/proc/klock` does (`calls_without_the_lock`, `guarded_store_faults`).
+  `minikern.nofastcalls` is the control. `tests/userland/fastcalls`, Linux the reference.
 - **The filesystem's cache** (2026-12-24, plan K5.1; `core/filecache.h` the bookkeeping, `kernel/filecache.h` the rest).
   A file mapped (`mmap` of a disk file) or run (`execve`: program, interpreter, loader) is read once, shared by every
   process and **kept after its last user until a program wants the memory** (`mem_set_shrinker`: asked before a user

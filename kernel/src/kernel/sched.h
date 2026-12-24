@@ -311,6 +311,11 @@ uint32_t sched_unended_siblings(const struct uproc *proc, bool report);
  * holds nothing; otherwise returns. Called on the way back to user mode. */
 void sched_leave_if_ended(void);
 
+/* Whether the running thread has been told to end by its process's exit (or
+ * there is none): asked without the lock by a call that then takes the
+ * usual way, where it leaves. */
+bool sched_current_is_ended(void);
+
 /* Blocks the caller until someone wakes `addr`, or `deadline_ns` passes
  * (0 means no deadline). Returns false when it timed out.
  *

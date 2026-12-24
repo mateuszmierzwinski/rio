@@ -87,6 +87,7 @@
 #include "kernel/netfs_tcp.h"
 #include "kernel/overlayfs.h"
 #include "drivers/cpufreq_jh7110.h"
+#include "kernel/fastcall.h"
 #include "kernel/filecache.h"
 #include "kernel/cpuwhy.h"
 #include "kernel/govern.h"
@@ -2711,6 +2712,13 @@ static uint32_t klock_file(char *out, uint32_t room) {
                                                    uspace_orphans_given(), sched_lock_handovers(),
                                                    sched_dead_space_refusals(), uspace_late_siblings(),
                                                    sched_kernel_table_resumes())
+                        : 0u;
+    }
+    {
+        uint64_t answered, refused;
+        trap_fast_call_counts(&answered, &refused);
+        at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "calls_without_the_lock: %llu\nguarded_store_faults: %llu\n",
+                                                   (unsigned long long)answered, (unsigned long long)refused)
                         : 0u;
     }
     return at < room ? at + put_worst_trail(out + at, room - at) : at;
@@ -6020,6 +6028,7 @@ static void run_user_programs(void) {
     mem_heap_keep_pages(cmdline_has(boot_cmdline, "minikern.heapkeep"));
     /* The filesystem's cache: on, and asked for memory before a program is refused any. */
     filecache_enable(!cmdline_has(boot_cmdline, "minikern.nofilecache"));
+    fastcall_enable(!cmdline_has(boot_cmdline, "minikern.nofastcalls"));
     mem_set_shrinker(filecache_shrink);
     xfsmount_set_change_hook(filecache_forget_path);
     /* No frame is ever handed out twice: a free becomes a leak. */
@@ -6447,6 +6456,7 @@ static void kmain_high(uint64_t hart, uint64_t dtb) {
     struct bootinfo info = {0};
     console_attach(&con);
     trap_set_lock(klock_enter, klock_exit);
+    trap_set_fast_call(fastcall_try);
     klock_set_waiting_hook(trap_serve_lockless_while_waiting);
     /* The tag port, beside the lock itself: a port installed late is a port
      * that was not installed, and this file has paid for that twice. */
@@ -6574,6 +6584,7 @@ void kmain(uint64_t hart, uint64_t dtb) {
      * ticket that had been served. A port that is installed late is a port
      * that was not installed. */
     trap_set_lock(klock_enter, klock_exit);
+    trap_set_fast_call(fastcall_try);
     klock_set_waiting_hook(trap_serve_lockless_while_waiting);
     struct bootinfo info = {0};
     struct console_port con = jh7110_sbi_console();

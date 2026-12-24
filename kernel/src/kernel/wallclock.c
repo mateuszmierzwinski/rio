@@ -12,6 +12,20 @@ static uint64_t epoch_seconds;
 static uint64_t epoch_at_ns;
 static bool have_epoch;
 
+/* **Read without the kernel lock** (`clock_gettime` takes none), written
+ * with it. The three words above are one fact, so a writer makes this odd
+ * while it changes them and even again after, and a reader that saw it odd
+ * or changed reads again: no lock, and never half of a new time. */
+static uint64_t changes;
+
+static void begin_change(void) {
+    __atomic_add_fetch(&changes, 1u, __ATOMIC_SEQ_CST);
+}
+
+static void end_change(void) {
+    __atomic_add_fetch(&changes, 1u, __ATOMIC_SEQ_CST);
+}
+
 void wallclock_set_epoch(uint64_t unix_seconds) {
     /* **A plausibility floor, because a wrong date is worse than none.**
      * Anything before 2020 is either a parse that fell back to zero or an
@@ -21,9 +35,11 @@ void wallclock_set_epoch(uint64_t unix_seconds) {
     if (unix_seconds < 1577836800ull) {
         return;
     }
+    begin_change();
     epoch_seconds = unix_seconds;
     epoch_at_ns = timer_ns();
     have_epoch = true;
+    end_change();
 }
 
 bool wallclock_is_real(void) {
@@ -31,8 +47,13 @@ bool wallclock_is_real(void) {
 }
 
 uint64_t wallclock_ns(void) {
-    uint64_t now = timer_ns();
-    return have_epoch ? epoch_seconds * 1000000000ull + (now - epoch_at_ns) : now;
+    for (;;) {
+        uint64_t before = __atomic_load_n(&changes, __ATOMIC_SEQ_CST), now = timer_ns();
+        uint64_t ns = have_epoch ? epoch_seconds * 1000000000ull + (now - epoch_at_ns) : now;
+        if ((before & 1u) == 0 && __atomic_load_n(&changes, __ATOMIC_SEQ_CST) == before) {
+            return ns;
+        }
+    }
 }
 
 uint64_t wallclock_seconds(void) {
@@ -50,8 +71,10 @@ int wallclock_set_ns(uint64_t unix_ns) {
     }
     /* The epoch is kept as whole seconds at a counter value, so the counter
      * value is moved back by the fraction: the clock then reads unix_ns now. */
+    begin_change();
     epoch_seconds = seconds;
     epoch_at_ns = timer_ns() - unix_ns % 1000000000ull;
     have_epoch = true;
+    end_change();
     return 0;
 }

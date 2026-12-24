@@ -139,6 +139,10 @@ void syscall_trace_errors(bool on);
 void syscall_trace_errors_briefly(void);
 bool syscall_tracing_errors(void);
 
+/* Whether calls are being printed at all (a traced process or failing
+ * calls): then every call goes the way that prints. */
+bool syscall_tracing_calls(void);
+
 /* Whether `tgkill` really raises a signal. Off drops it, which costs a
  * runtime its asynchronous preemption and nothing else. */
 void syscall_allow_tgkill(bool on);

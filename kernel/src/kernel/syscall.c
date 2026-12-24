@@ -105,6 +105,10 @@ static bool traced(void) {
  * after hundreds of other calls and a budget is long gone by then. */
 static bool tracing_sleeps;
 static bool tracing_errors;
+
+bool syscall_tracing_calls(void) {
+    return trace_budget != 0 || tracing_errors;
+}
 static bool tracing_errors_briefly; /* without the failures every program expects, and one line a call */
 
 /* Logs every call that **fails**, rather than the first N calls of any kind.
