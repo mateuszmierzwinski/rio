@@ -84,7 +84,11 @@ static struct {
     bool super, super_used; /* a Windows key is held; another key was pressed with it */
     bool leaving;           /* the farewell is on the screen (farewell) */
     uint32_t leaving_step;  /* the farewell bar's step last drawn */
+    int32_t menu_lit, menu_power_lit; /* the open menu's row and power icon under the pointer; -1: none */
     uint32_t tip;           /* a status icon's tip, open; 0: none */
+    uint32_t notice;        /* a notice, open; 0: none */
+    double notice_until;    /* when it is taken down */
+    double verdict_at;      /* when to read what became of a hibernation asked for; 0: none asked */
     enum panel_status tip_over; /* the status icon the pointer is on */
     double tip_since;       /* since when */
     uint32_t windows_seen;  /* how many windows the taskbar was last drawn for */
@@ -301,6 +305,8 @@ static bool close_pressed(uint32_t under, int32_t x, int32_t y, uint32_t buttons
 /* ── the launcher: the Menu and the desktop's icons (launch.h) ─────────────── */
 
 #define DOUBLE_CLICK_S 0.5
+#define HIBERNATE_VERDICT_S 1.5 /* how long after the tool is started its result is read */
+#define NOTICE_S 6.0            /* how long a notice stays */
 #define RUNTIME_DIR "/tmp/xdg" /* XDG_RUNTIME_DIR of what is started: Wayland clients need one */
 
 static double now(void);
@@ -318,6 +324,52 @@ static void start(const struct launch_entry *e) {
     (void)posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
     (void)posix_spawn(&pid, e->argv[0], NULL, &attr, (char *const *)e->argv, environ);
     (void)posix_spawnattr_destroy(&attr);
+    d.verdict_at = e->hibernates ? now() + HIBERNATE_VERDICT_S : d.verdict_at;
+}
+
+/* ── a notice: one line the desktop has to say, shown for a while ─────────── */
+
+static void close_notice(void) {
+    if (d.notice != 0) {
+        scene_close(&d.scene, d.notice);
+        d.notice = 0;
+    }
+}
+
+/* `text` in a small window at the top of the screen, centred, for NOTICE_S. */
+static void show_notice(const char *text) {
+    int32_t w = desktop_tip_text_width(d.panel_state.font, text) + 18;
+    struct canvas_rect at = {(d.back.width - w) / 2, 40, w, 28};
+    close_notice();
+    d.notice = scene_open(&d.scene, at);
+    if (d.notice != 0) {
+        desktop_tip_draw(scene_surface(&d.scene, d.notice), d.panel_state.font, text);
+        scene_window_changed(&d.scene, d.notice, (struct canvas_rect){0, 0, at.w, at.h});
+        d.notice_until = now() + NOTICE_S;
+    }
+}
+
+/* A moment after Hibernate was chosen: if the machine would not (it does
+ * not while USB is in use), say why; a machine that did is not here to ask.
+ * And a notice whose time is over is taken down. */
+static void notices(void) {
+    static char text[1024];
+    char words[LAUNCH_NOTICE];
+    if (d.verdict_at != 0.0 && now() >= d.verdict_at) {
+        FILE *f = fopen("/proc/hibernate", "r");
+        size_t n = f != NULL ? fread(text, 1, sizeof text - 1u, f) : 0;
+        if (f != NULL) {
+            fclose(f);
+        }
+        text[n] = '\0';
+        d.verdict_at = 0.0;
+        if (launch_refusal(text, words)) {
+            show_notice(words);
+        }
+    }
+    if (d.notice != 0 && now() >= d.notice_until) {
+        close_notice();
+    }
 }
 
 static void close_menu(void) {
@@ -333,9 +385,27 @@ static void open_menu(void) {
     struct canvas_rect at = launch_menu_place(desktop_menu_tab_at(), d.back.height, rows);
     d.menu = scene_open(&d.scene, at);
     if (d.menu != 0) {
-        launch_menu_draw(scene_surface(&d.scene, d.menu), d.panel_state.font, e, rows, -1);
+        d.menu_lit = d.menu_power_lit = -1;
+        launch_menu_draw(scene_surface(&d.scene, d.menu), d.panel_state.font, e, rows, -1, -1);
         scene_window_changed(&d.scene, d.menu, (struct canvas_rect){0, 0, at.w, at.h});
     }
+}
+
+/* The open menu follows the pointer: the row or the power icon under it is
+ * picked out (and the icon named), drawn again only when that changes. */
+static void menu_follows_the_pointer(void) {
+    uint32_t rows = 0;
+    const struct launch_entry *e = launch_menu(&rows);
+    struct canvas_rect at;
+    bool inside = d.menu != 0 && wm_window_at(&d.scene, d.wm.x, d.wm.y) == d.menu && scene_place(&d.scene, d.menu, &at) == 0;
+    int32_t row = inside ? launch_menu_row_at(rows, d.wm.x - at.x, d.wm.y - at.y) : -1;
+    int32_t power = inside ? launch_menu_power_at(rows, d.wm.x - at.x, d.wm.y - at.y) : -1;
+    if (d.menu == 0 || (row == d.menu_lit && power == d.menu_power_lit) || scene_place(&d.scene, d.menu, &at) != 0) {
+        return;
+    }
+    d.menu_lit = row, d.menu_power_lit = power;
+    launch_menu_draw(scene_surface(&d.scene, d.menu), d.panel_state.font, e, rows, row, power);
+    scene_window_changed(&d.scene, d.menu, (struct canvas_rect){0, 0, at.w, at.h});
 }
 
 /* A press with the menu open: on a row, that program is started; anywhere,
@@ -346,9 +416,14 @@ static bool menu_press(int32_t x, int32_t y) {
     struct canvas_rect at;
     bool inside = wm_window_at(&d.scene, x, y) == d.menu && scene_place(&d.scene, d.menu, &at) == 0;
     int32_t row = inside ? launch_menu_row_at(rows, x - at.x, y - at.y) : -1;
+    int32_t power = inside ? launch_menu_power_at(rows, x - at.x, y - at.y) : -1;
+    uint32_t powers = 0;
+    const struct launch_entry *p = launch_power(&powers);
     close_menu();
     if (row >= 0) {
         start(&e[row]);
+    } else if (power >= 0 && (uint32_t)power < powers) {
+        start(&p[power]);
     }
     return inside;
 }
@@ -543,7 +618,7 @@ static void keys_follow_the_top(void) {
         return;
     }
     d.keys_top = top;
-    if ((top != d.menu && top != d.tip) || top == 0) {
+    if ((top != d.menu && top != d.tip && top != d.notice) || top == 0) {
         d.wm.focus = top;
         if (d.has_wayland) {
             wls_focus(&d.wayland, top);
@@ -877,8 +952,10 @@ static void take_what_came(double t, int minute) {
     if (d.has_wayland) {
         wls_poll(&d.wayland);
     }
+    menu_follows_the_pointer();
     note_hover();
     show_tip_when_rested();
+    notices();
     keys_follow_the_top();
     bool changed = windows_changed() || (d.has_demo && demo_step(&d.demo, &d.scene, t, !d.has_input)) || minute != d.panel_state.minute;
     if (t - d.sampled_at >= 1.0) {

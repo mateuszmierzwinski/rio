@@ -35,6 +35,7 @@ const (
 type request struct {
 	click  string // "x,y"
 	double bool   // the click twice in a row: a double click
+	move   string // "x,y": the pointer put there, no button: a hover
 	wheel  string // "x,y,n": n notches at (x, y), down when positive
 	drag   string // "x0,y0,x1,y1"
 	typed  string
@@ -60,7 +61,7 @@ func script(r request) ([]rfb.InputEvent, error) {
 	return append(append(out, t...), k...), nil
 }
 
-// pointerEvents is the click, the wheel and the drag, in that order.
+// pointerEvents is the click, the move, the wheel and the drag, in that order.
 func pointerEvents(r request) ([]rfb.InputEvent, error) {
 	var out []rfb.InputEvent
 	if r.click != "" {
@@ -72,6 +73,13 @@ func pointerEvents(r request) ([]rfb.InputEvent, error) {
 		if r.double {
 			out = append(out, rfb.InputEvent{X: x, Y: y, Buttons: 1}, rfb.InputEvent{X: x, Y: y})
 		}
+	}
+	if r.move != "" {
+		var x, y int
+		if _, err := fmt.Sscanf(r.move, "%d,%d", &x, &y); err != nil {
+			return nil, errScript
+		}
+		out = append(out, rfb.InputEvent{X: x, Y: y})
 	}
 	w, err := wheelOf(r.wheel)
 	if err != nil {

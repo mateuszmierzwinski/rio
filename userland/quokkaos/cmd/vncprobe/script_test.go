@@ -99,3 +99,13 @@ func TestAnAltChordAndTheSuperKey(t *testing.T) {
 		}
 	}
 }
+
+func TestAHover(t *testing.T) {
+	ev, err := script(request{click: "5,6", move: "70,80"})
+	if err != nil || len(ev) != 3 || ev[2].X != 70 || ev[2].Y != 80 || ev[2].Buttons != 0 || ev[2].Key {
+		t.Fatalf("%+v %v", ev, err)
+	}
+	if _, err := script(request{move: "7"}); !errors.Is(err, errScript) {
+		t.Fatalf("a bad move: %v", err)
+	}
+}

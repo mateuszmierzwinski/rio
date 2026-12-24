@@ -27,6 +27,9 @@ enum icon {
     ICON_MONITOR,
     ICON_CALENDAR,
     ICON_APP, /* a program with no mark of its own */
+    ICON_SLEEP,   /* hibernate: a moon; these three are flat marks in one grey, no tile */
+    ICON_RESTART, /* an arrow going round */
+    ICON_POWER,   /* shut down: the power mark */
     ICON_COUNT
 };
 

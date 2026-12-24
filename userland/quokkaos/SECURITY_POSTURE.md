@@ -6,6 +6,56 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-23 — 1.1.1798072494
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 98 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-22T05:37:31-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The run for the commit: `vncprobe -move x,y` (the pointer put somewhere with no button down), to see what the
+desktop shows under the pointer on the board (the Menu's rows and power icons). Nothing else in this project
+changed since the entry below.
+
+- **New code: no finding.** gosec, semgrep, golangci-lint, golint and vet raise nothing in `cmd/vncprobe`; the race
+  detector is clean over 98 targets.
+- **Older, unchanged:** gosec's 9 medium and 1 low (`osfs`, `proc`, `xfscheck`, `init`, `qservice`); gitleaks'
+  test fixture (`fssd/internal/proto/s3/harness_test.go`, a fake S3 key).
+
+## 2026-12-23 — 1.1.1798071286
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 98 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-22T05:37:31-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+A run made while the Menu's power icons were still being changed on Matt's word (the check run it belonged to
+was stopped and started again three times for his changes); the tree of this project was the same as in the
+entry above, with `vncprobe -move` in it. Same result: no finding in new code, the older 9 medium and 1 low of
+gosec and gitleaks' test fixture unchanged.
+
 ## 2026-12-23 — 1.1.1798065742
 
 | Check | Result |

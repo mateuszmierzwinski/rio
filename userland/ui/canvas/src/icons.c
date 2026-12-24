@@ -156,12 +156,45 @@ static void app(const struct pen *p) {
 typedef void (*icon_painter)(const struct pen *p);
 
 /* Indexed by enum icon (ICON_NONE draws nothing). */
+#define FLAT 0xff3a4552u /* the flat marks' one colour: dark grey, no tile */
+#define ARC_STEPS 40
+
+/* An arc drawn as a string of discs about (cx, cy): from `from` to `to`
+ * degrees (0 at the top, clockwise), `thick` wide at its middle and `tip`
+ * wide at its ends. Flat marks are made of these: a mark with a hole cut in
+ * it would need to know what is behind it. */
+static void arc(const struct pen *p, float cx, float cy, float radius, float from, float to, float thick, float tip) {
+    for (int i = 0; i <= ARC_STEPS; i++) {
+        float t = (float)i / (float)ARC_STEPS, a = (from + (to - from) * t) * 3.14159265f / 180.0f;
+        float middle = 1.0f - fabsf(2.0f * t - 1.0f); /* 0 at the ends, 1 half way */
+        dot(p, cx + radius * sinf(a), cy - radius * cosf(a), (tip + (thick - tip) * middle) / 2.0f, FLAT);
+    }
+}
+
+/* Hibernate: a crescent moon. */
+static void sleep_mark(const struct pen *p) {
+    arc(p, 17, 16, 8.5f, 185, 355, 7.5f, 0.8f);
+}
+
+/* Restart: a ring open at the top right, an arrow's head where it ends. */
+static void restart_mark(const struct pen *p) {
+    arc(p, 16, 16.5f, 8.5f, 50, 340, 2.6f, 2.6f);
+    tri(p, 12, 3.5f, 12, 12.5f, 19.5f, 8, FLAT);
+}
+
+/* Shut down: the power mark, a ring open at the top with a bar through it. */
+static void power_mark(const struct pen *p) {
+    arc(p, 16, 17, 8.5f, 35, 325, 2.6f, 2.6f);
+    box(p, 14.7f, 5, 2.6f, 11, 1.3f, FLAT);
+}
+
 static const icon_painter painters[ICON_COUNT] = {
     [ICON_FOLDER] = folder,     [ICON_DRIVE] = drive,       [ICON_DISKS] = disks,
     [ICON_HOME] = home,         [ICON_TRASH] = trash,       [ICON_TRACKER] = tracker,
     [ICON_MEDIA] = media,       [ICON_TERMINAL] = terminal, [ICON_PREFERENCES] = preferences,
     [ICON_BROWSER] = browser,   [ICON_MAIL] = mail,         [ICON_TEXT] = text,
     [ICON_MONITOR] = monitor,   [ICON_CALENDAR] = calendar, [ICON_APP] = app,
+    [ICON_SLEEP] = sleep_mark,  [ICON_RESTART] = restart_mark, [ICON_POWER] = power_mark,
 };
 
 void icon_draw(struct canvas *c, enum icon which, int32_t x, int32_t y, int32_t size) {

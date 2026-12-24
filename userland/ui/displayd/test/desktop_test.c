@@ -112,7 +112,34 @@ static void test_status_icons_and_tips(void) {
     CHECK(desktop_tip_text_width(NULL, "words") == 0);
 }
 
+/* The Menu ends with the machine's own entries, and a refused hibernation
+ * is told with the kernel's reason. */
+static void test_power_entries_and_the_refusal(void) {
+    uint32_t n = 0;
+    const struct launch_entry *e = launch_power(&n);
+    char words[LAUNCH_NOTICE] = "untouched";
+    uint32_t rows = 0;
+    struct canvas_rect place;
+    (void)launch_menu(&rows);
+    place = launch_menu_place(desktop_menu_tab_at(), 720, rows);
+    CHECK(launch_menu_power_at(rows, 20, place.h - 30) == 0 && launch_menu_power_at(rows, place.w / 2, place.h - 30) == 1);
+    CHECK(launch_menu_power_at(rows, place.w - 20, place.h - 30) == 2 && launch_menu_power_at(rows, -3, place.h - 30) == -1);
+    CHECK(launch_menu_power_at(rows, 20, 30) == -1 && launch_menu_row_at(rows, 20, 30) == 0); /* a row, not the foot */
+    CHECK(launch_menu_row_at(rows, 20, place.h - 30) == -1);                                  /* the foot, not a row */
+    CHECK(n >= 3 && strcmp(e[n - 3].label, "Hibernate") == 0 && e[n - 3].hibernates && e[n - 3].icon == ICON_SLEEP);
+    CHECK(strcmp(e[n - 2].label, "Restart") == 0 && strcmp(e[n - 2].argv[0], "/sbin/reboot") == 0 && e[n - 2].argv[1] == NULL);
+    CHECK(strcmp(e[n - 1].label, "Shut down") == 0 && strcmp(e[n - 1].argv[1], "-poweroff") == 0 && !e[n - 1].hibernates);
+    CHECK(launch_refusal("result: -16\nstate: USB (xHCI) is in use\npages: 0\n", words));
+    CHECK(strcmp(words, "Cannot hibernate: USB (xHCI) is in use") == 0);
+    strcpy(words, "untouched");
+    CHECK(!launch_refusal("result: 0\nstate: never tried\n", words) && strcmp(words, "untouched") == 0);
+    CHECK(!launch_refusal("", words) && !launch_refusal("state: x\n", words) && !launch_refusal("result: abc\nstate: x\n", words));
+    CHECK(launch_refusal("result: -5\nstate: 0123456789012345678901234567890123456789012345678901234567890123456789 and far more than fits in the line", words));
+    CHECK(strlen(words) < LAUNCH_NOTICE);
+}
+
 int main(void) {
+    RUN(test_power_entries_and_the_refusal);
     RUN(test_status_icons_and_tips);
     RUN(test_a_windows_icon_comes_from_its_title);
     RUN(test_the_panel_stands_on_the_right);

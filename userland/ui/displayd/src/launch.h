@@ -11,6 +11,7 @@
 #define DISPLAYD_LAUNCH_H
 
 #include <stdbool.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "canvas.h"
@@ -27,7 +28,17 @@ struct launch_entry {
     enum icon icon;
     const char *label;
     const char *argv[LAUNCH_ARGS_MAX + 1u]; /* argv[0] a full path; NULL-ended; argv[0] NULL: nothing to start */
+    bool hibernates; /* it asks the machine to hibernate: a refusal is worth telling (launch_refusal) */
 };
+
+#define LAUNCH_NOTICE 96u /* room for what launch_refusal writes */
+
+/* What to tell the person when the machine would not hibernate, from
+ * minikern's /proc/hibernate (its "result:" and "state:" lines) read a
+ * moment after the tool was started: "Cannot hibernate: <the state>" into
+ * out (room LAUNCH_NOTICE) and true. False when the last try succeeded, or
+ * the text says nothing of one. */
+bool launch_refusal(const char *proc_hibernate, char *out);
 
 /* The desktop's icons, top to bottom, and the Menu's rows. */
 const struct launch_entry *launch_desktop(uint32_t *count);
@@ -49,12 +60,21 @@ int32_t launch_icon_at(int32_t height, int32_t x, int32_t y);
  * on the screen. */
 struct canvas_rect launch_menu_place(struct canvas_rect tab_at, int32_t screen_height, uint32_t rows);
 
+/* The machine's own actions (hibernate, restart, shut down): icons in a row
+ * at the menu's foot, each with its name under it, not rows of it. */
+const struct launch_entry *launch_power(uint32_t *count);
+
+/* Which of them is at (x, y) in the menu's own coordinates, or -1. */
+int32_t launch_menu_power_at(uint32_t rows, int32_t x, int32_t y);
+
 /* The menu's row at (x, y) in the menu's own coordinates, or -1. */
 int32_t launch_menu_row_at(uint32_t rows, int32_t x, int32_t y);
 
 /* The menu drawn into its window's surface: light glass, a row an entry,
- * the row under the pointer (`lit`, -1: none) picked out. */
+ * the row under the pointer (`lit`, -1: none) picked out; at its foot the
+ * power icons, each named under it, the one under the pointer (`power_lit`,
+ * -1: none) picked out. */
 void launch_menu_draw(struct canvas *surface, const struct canvas_font *font, const struct launch_entry *e,
-                      uint32_t rows, int32_t lit);
+                      uint32_t rows, int32_t lit, int32_t power_lit);
 
 #endif

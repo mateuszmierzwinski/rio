@@ -24,6 +24,7 @@ var (
 	drag     = flag.String("drag", "", "x0,y0,x1,y1: drag with the left button, before -save (an interactive server)")
 	click    = flag.String("click", "", "x,y: a left click, before -drag and -type")
 	double   = flag.Bool("double", false, "make -click a double click")
+	move     = flag.String("move", "", "x,y: put the pointer there with no button down (a hover), after -click")
 	wheel    = flag.String("wheel", "", "x,y,n: n notches of the wheel there, down when positive, after -click")
 	typed    = flag.String("type", "", "text to type (ASCII), after -click and -drag")
 	key      = flag.String("key", "", "a key to press last: Escape, Return, BackSpace, Tab, F4, Super, Up, Down, Page_Up, Page_Down, Control+<a-z>, Alt+<name> or Super+<name>")
@@ -78,7 +79,7 @@ func probe() error {
 
 // act sends -click, -drag, -type and -key, in that order, when given.
 func act(pw []byte) error {
-	events, err := script(request{click: *click, double: *double, wheel: *wheel, drag: *drag, typed: *typed, key: *key})
+	events, err := script(request{click: *click, double: *double, move: *move, wheel: *wheel, drag: *drag, typed: *typed, key: *key})
 	if err != nil || len(events) == 0 {
 		return err
 	}
