@@ -2,7 +2,9 @@
  * its own test tone through the device's chain, which is what the E3.2 soak
  * measures; programs' streams join when named shared areas exist (X1.4).
  *
- *   soundd [-d /dev/pcm0] [-s seconds] [-a algorithm|none] [-f hz] [-p frames] [-n periods] */
+ *   soundd [-d /dev/pcm0] [-s seconds | -D] [-a algorithm|none] [-f hz] [-p frames] [-n periods] [-x]
+ *
+ * As the board's service it is `soundd -x -D`: programs' streams, until stopped. */
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,14 +27,15 @@ struct options {
     double seconds, hz;
     uint32_t period_frames, periods;
     bool streams; /* programs' streams (-x), and no tone */
+    bool forever; /* -D: until stopped, whatever -s says */
 };
 
 static struct engine engine; /* 128 KiB of buffers: not on the stack */
 
 static void usage(void) {
-    fprintf(stderr, "usage: soundd [-d device] [-s seconds] [-a algorithm|none] [-f hz] [-p period frames] [-n periods] [-x] [-w file.wav]\n"
+    fprintf(stderr, "usage: soundd [-d device] [-s seconds | -D] [-a algorithm|none] [-f hz] [-p period frames] [-n periods] [-x] [-w file.wav]\n"
                     "  RIO's sound server: programs' streams (-x, from " STREAMS_DEVICE "), or a test tone,\n"
-                    "  through the device's chain.\n"
+                    "  through the device's chain. -D: a daemon, until it is stopped (the service).\n"
                     "  defaults: -d /dev/pcm0 -s 10 -a matrix_surround -f 440 -p 480 -n 4\n");
 }
 
@@ -47,7 +50,7 @@ static int parse(int argc, char **argv, struct options *o) {
     int c;
     *o = (struct options){.device = "/dev/pcm0", .algorithm = "matrix_surround", .seconds = 10.0, .hz = 440.0,
                           .period_frames = 480u, .periods = 4u};
-    while ((c = getopt(argc, argv, "d:s:a:f:p:n:xw:h")) != -1) {
+    while ((c = getopt(argc, argv, "d:s:a:f:p:n:xw:Dh")) != -1) {
         switch (c) {
         case 'd': o->device = optarg; break;
         case 's': o->seconds = positive(optarg); break;
@@ -56,6 +59,7 @@ static int parse(int argc, char **argv, struct options *o) {
         case 'p': o->period_frames = (uint32_t)positive(optarg); break;
         case 'n': o->periods = (uint32_t)positive(optarg); break;
         case 'x': o->streams = true; break;
+        case 'D': o->forever = true; break;
         case 'w': o->record = optarg; break;
         default: return -1;
         }
@@ -153,7 +157,7 @@ int main(int argc, char **argv) {
     }
     engine.clock = seconds_now;
     from = seconds_now();
-    if (engine_run(&engine, (uint64_t)(o.seconds * 48000.0 / o.period_frames)) != 0) {
+    if (engine_run(&engine, o.forever ? 0u : (uint64_t)(o.seconds * 48000.0 / o.period_frames)) != 0) {
         fprintf(stderr, "soundd: the device failed\n");
     }
     report(&o, &server.pcm, seconds_now() - from);

@@ -489,6 +489,22 @@ uint8_t xhci_port_major(uint32_t n) {
 }
 
 
+static void forget_the_devices(void);
+
+int xhci_restart(void) {
+    int rc;
+    if (xhci.cap == NULL) {
+        return KERR_NODEV;
+    }
+    forget_the_devices();
+    xhci.running = false;
+    rc = xhci_init();
+    if (rc == KERR_OK) {
+        (void)xhci_scan_ports(); /* each port reset, as the boot does: one that is not enabled has no device to find */
+    }
+    return rc;
+}
+
 bool xhci_running(void) {
     return xhci.running;
 }
@@ -1438,6 +1454,19 @@ int xhci_interrupt_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, 
  * PIPE_TRANSFERS. */
 static void pipe_queue(struct pipe *p, phys_t buffer) {
     xring_put(&p->ring, buffer, p->length, TRB_SET_TYPE(TRB_NORMAL) | TRB_IOC);
+}
+
+/* Every enumerated device and every pipe forgotten, and polling off, as
+ * before the first enumeration (xhci_restart). */
+static void forget_the_devices(void) {
+    for (uint32_t i = 0; i < XHCI_DEVICES; i++) {
+        usb.dev[i] = (struct enumerated){0};
+    }
+    usb.count = 0, usb.done = false;
+    for (uint32_t i = 0; i < XHCI_PIPES; i++) {
+        pipes.p[i] = (struct pipe){0};
+    }
+    pipes.count = 0, pipes.polling = false;
 }
 
 int xhci_poll_start(void) {

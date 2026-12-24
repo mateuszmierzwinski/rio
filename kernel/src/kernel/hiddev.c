@@ -39,6 +39,8 @@ static struct {
     uint32_t devices;
     uint64_t reports;
     bool log;
+    bool installed;  /* /dev/hid and the thread exist */
+    bool restarting; /* the devices are being found again: the thread keeps off the controller */
 } hid;
 
 /* ── finding and starting the devices ──────────────────────────────────── */
@@ -163,7 +165,7 @@ static void print_records(void) {
 static void serve(void *arg) {
     (void)arg;
     for (;;) {
-        if (xhci_poll(on_report, NULL) != 0 && hid.holder != NULL) {
+        if (!hid.restarting && xhci_poll(on_report, NULL) != 0 && hid.holder != NULL) {
             chardev_wake(hid.holder);
         }
         if (hid.log && hid.holder == NULL) {
@@ -241,5 +243,26 @@ int hiddev_install(const struct device_owner *owner, bool log_records) {
                                                             .owner = *owner,
                                                             .major = 240u, /* "local/experimental" */
                                                             .minor = HID_MINOR});
-    return rc != KERR_OK ? rc : sched_start_kernel_thread("usbhid", serve, NULL, 0);
+    rc = rc != KERR_OK ? rc : sched_start_kernel_thread("usbhid", serve, NULL, 0);
+    hid.installed = rc == KERR_OK;
+    return rc;
+}
+
+int hiddev_restart(void) {
+    int rc;
+    if (!hid.installed) {
+        return KERR_NODEV;
+    }
+    hid.restarting = true;
+    for (uint32_t i = 0; i < XHCI_PIPES; i++) {
+        if (hid.pipe[i].keyboard != NULL) {
+            kfree(hid.pipe[i].keyboard); /* a keyboard found again gets fresh state: no key is held any more */
+        }
+        hid.pipe[i] = (struct hid_pipe){0};
+    }
+    hid.devices = 0;
+    take_every_device();
+    rc = hid.devices == 0 ? KERR_NOENT : xhci_poll_start();
+    hid.restarting = false;
+    return rc;
 }

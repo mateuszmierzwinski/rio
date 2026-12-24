@@ -1,0 +1,24 @@
+2026-12-23: hibernation with USB in use (Matt lifted the S1.6 rule), kernel with xhci_restart and hiddev_restart
+hibernate -mode reboot from SSH; the serial console over the bridge:
+
+[00:00:11.356] I xhci: hub on port 1, its port 1: 046d:c52b, speed 1, route 00001, through the hub's transaction translator
+[00:00:11.416] I usbhid: device 1 interface 0: a boot keyboard, endpoint 81, 8 bytes every 8
+[00:00:11.424] I usbhid: device 1 interface 1: a boot mouse, endpoint 82, 8 bytes every 2
+[00:00:11.432] I usbhid: /dev/hid rc 0
+[00:01:00.873] I hibernate: 88855 pages written; rebooting
+[00:00:14.935] I hibernate: 88855 pages loaded from 8397 file pages in 4364 ms
+[00:00:14.942] I hibernate: restoring 88855 pages on hart 2
+[00:00:55.264] I hibernate: **restored**; the clock goes on from 55264 ms
+[00:00:55.273] I hibernate: nvme restarted (rc 0)
+[00:00:55.278] I hibernate: PMIC bus ready (rc 0, outputs ff)
+[00:00:56.744] I hibernate: network restarted (rc 0)
+[00:00:56.758] I hibernate: thermal sensor restarted (rc 0)
+[00:00:56.988] I hibernate: display restarted (rc 0)
+[00:00:57.250] I hibernate: usb controller restarted (rc 0)
+[00:00:57.506] I xhci: hub on port 1, its port 1: 046d:c52b, speed 1, route 00001, through the hub's transaction translator
+[00:00:57.524] I usbhid: device 1 interface 0: a boot keyboard, endpoint 81, 8 bytes every 8
+[00:00:57.534] I usbhid: device 1 interface 1: a boot mouse, endpoint 82, 8 bytes every 2
+[00:00:57.542] I hibernate: keyboards and mice found again (rc 0)
+
+After the restore: /proc/hibernate 'result: 0, state: restored'; sshd, displayd (same pids) and /dev/hid there.
+Not shown here: reports reaching displayd after the restore (needs a hand on the mouse).

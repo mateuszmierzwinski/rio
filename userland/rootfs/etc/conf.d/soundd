@@ -1,0 +1,4 @@
+# soundd's options. -x: programs' streams (not the test tone); -D: until
+# stopped. -d names another device than /dev/pcm0, -a another chain
+# (soundd -h lists them).
+SOUNDD_ARGS="-x -D"

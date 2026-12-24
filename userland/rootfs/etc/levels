@@ -7,3 +7,5 @@ hostname boot
 areas boot
 # displayd, the desktop, goes in default (after areas, which it needs): the
 # monitor shows the desktop once the board is up (Matt, 2026-12-23).
+# soundd, the sound server, goes in default too (after areas): programs find
+# it there when they start (Matt, 2026-12-23: the panel said none was running).

@@ -3261,8 +3261,25 @@ static void say_the_pmic_bus_is_ready(const struct fdt *fdt) {
             enables);
 }
 
+/* USB in a restored kernel (Matt, 2026-12-23: hibernation with the keyboard
+ * and mouse on USB): the controller from nothing, then the keyboards and
+ * mice found again for the /dev/hid that is still there. Nothing when USB
+ * was not running at the snapshot. */
+static void restart_usb_after_a_restore(void) {
+    int rc;
+    if (!xhci_running()) {
+        return;
+    }
+    rc = xhci_restart();
+    kprintf("hibernate: usb controller %s (rc %d)\n", rc == KERR_OK ? "restarted" : "NOT restarted", rc);
+    if (rc == KERR_OK) {
+        rc = hiddev_restart();
+        kprintf("hibernate: keyboards and mice %s (rc %d)\n", rc == KERR_OK ? "found again" : "NOT found again", rc);
+    }
+}
+
 /* What a restored kernel starts again, each said with its outcome: the
- * disk, the network, the thermal sensor and the display, as they were. */
+ * disk, the network, the thermal sensor, the display and USB, as they were. */
 static void restart_devices_after_a_restore(void) {
     struct fdt fdt;
     int rc = nvme_restart();
@@ -3278,6 +3295,7 @@ static void restart_devices_after_a_restore(void) {
     kprintf("hibernate: thermal sensor %s (rc %d)\n", rc == KERR_OK ? "restarted" : "NOT restarted", rc);
     rc = display_jh7110_restart(&fdt);
     kprintf("hibernate: display %s (rc %d)\n", rc == KERR_OK ? "restarted" : "not restarted", rc);
+    restart_usb_after_a_restore();
 }
 
 /* Whether `name` begins with `prefix`. */
@@ -3302,17 +3320,15 @@ static bool a_card_is_mounted(void) {
 }
 
 /* Matt's rule for S1.6 (2026-12-21, option b): only NVMe hibernates — the
- * image is on ROOT, which must be on the NVMe drive — and not while USB or
- * an SD card is in use, which a restored kernel does not start again. */
+ * image is on ROOT, which must be on the NVMe drive — and not while an SD
+ * card is in use, which a restored kernel does not start again. USB no
+ * longer stands in the way (Matt, 2026-12-23): it is started again
+ * (restart_usb_after_a_restore). */
 static int may_hibernate_now(const char **why) {
     const struct volinfo *root = disk_volume_info(disk_root_volume());
     if (root == NULL || !named_like(root->name, "nvme")) {
         *why = "the root (and the image) is not on NVMe";
         return KERR_NOTSUP;
-    }
-    if (xhci_running()) {
-        *why = "USB (xHCI) is in use";
-        return KERR_BUSY;
     }
     if (a_card_is_mounted()) {
         *why = "an SD card is mounted";

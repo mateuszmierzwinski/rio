@@ -201,7 +201,7 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   its transaction translator — the board's case, proven only there). Not yet: hot-plug, hubs behind hubs. QEMU proves
   it end to end, on root ports and (`HID_THROUGH_HUB=1`) behind a usb-hub: `test/on_workstation.sh
   test/hid_qemu_test.sh <image> <hid_test> test/prog_qemu_test.sh` (`refs/minikern/2026-12-22-usb-hid-qemu.txt`). USB stays off by default: hibernation
-  refuses while xHCI runs (S1.6).
+  was refused while xHCI ran until 2026-12-23 (see Hibernation: USB is restarted after a restore now).
 - **memfd seals and `fallocate`** (2026-12-22, for Wayland clients): `MFD_ALLOW_SEALING`, `MFD_NOEXEC_SEAL`,
   F_ADD_SEALS/F_GET_SEALS with SEAL, SHRINK, GROW, EXEC kept as Linux keeps them; **F_SEAL_WRITE and
   F_SEAL_FUTURE_WRITE are EINVAL** until writable shared mappings are counted. `fallocate` mode 0 grows an object
@@ -247,8 +247,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   the power off 10 s for it to start again (3 s does not always do it), and the boot restores.
   A restored kernel restarts NVMe, the GMAC, the thermal sensor and the display, and sets up the PMIC's I2C bus by one read,
   which the firmware's reboot relies on (S1.6). The GPU is switched off before the snapshot, or with clients put to sleep
-  once their jobs end (S1.9), and woken by the next job after the restore. **Only NVMe hibernates, and never while xHCI
-  runs or an SD card is mounted** (Matt, S1.6): neither is restarted (`may_hibernate_now`).
+  once their jobs end (S1.9), and woken by the next job after the restore. **Only NVMe hibernates, and never while an SD
+  card is mounted** (Matt, S1.6): it is not restarted (`may_hibernate_now`). **USB is restarted** (Matt, 2026-12-23: the
+  keyboard and mouse are USB): `xhci_restart` brings the controller up from nothing and resets its ports, `hiddev_restart`
+  finds the keyboards and mice again for the `/dev/hid` and the thread that are still there
+  (`refs/minikern/2026-12-23-hibernate-with-usb.txt`). The old rings, contexts and pipe buffers are not given back: a
+  bounded loss of pages for each hibernation. The restart busy-waits about 2 s with the kernel lock held, so a restore
+  prints `KLOCK STUCK` and overdue-wake lines once; they are that wait, not a hang.
   **The image is compressed** (S2, format v2): each 1 MiB chunk goes through `core/lzblock` (the LZ4 block format, our own
   code; its decompressor reads untrusted input and is fuzzed), stored raw when that saves no page, its CRC over the
   uncompressed pages. On the board, 14.8% of raw size, the write about as long (CPU-bound on one hart), the restore 20%

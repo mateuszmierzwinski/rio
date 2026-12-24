@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+description="the sound server: programs' streams mixed to the device (plan E3.2)"
+command=/sbin/soundd
+command_args="${SOUNDD_ARGS:--x -D}"
+respawn_policy=always
+respawn_delay=1s..10s
+respawn_max=5
+respawn_period=60s
+
+# The playback area programs' streams live in is given by the policy the
+# areas service loads; without it soundd has nowhere to take streams from.
+depend() {
+	need areas
+	after areas
+}

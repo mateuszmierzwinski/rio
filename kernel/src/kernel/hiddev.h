@@ -37,4 +37,10 @@
  * registered or started then). */
 int hiddev_install(const struct device_owner *owner, bool log_records);
 
+/* In a kernel restored from hibernation, after xhci_restart: the keyboards
+ * and mice found and started again, for the /dev/hid and the thread that are
+ * already there (whoever holds /dev/hid keeps it). KERR_NODEV when
+ * hiddev_install never succeeded, KERR_NOENT when no device is there now. */
+int hiddev_restart(void);
+
 #endif

@@ -28,6 +28,16 @@ int xhci_init(void);
  * zeroes or nonsense rather than later as a transfer that never completes. */
 void xhci_describe(uint32_t *version, uint32_t *ports, uint32_t *slots);
 
+/* The controller started again from nothing, in a kernel restored from
+ * hibernation (the machine was off in between: the controller is as its
+ * firmware leaves it, and every device lost its address). The devices and
+ * pipes known before are forgotten, the controller reset and brought to its
+ * running state as xhci_init does, and its ports reset as xhci_scan_ports
+ * does; the caller then enumerates and opens pipes again (hiddev_restart). The pages the old rings, contexts and pipe
+ * buffers took are not given back: a bounded loss for each hibernation.
+ * KERR_NODEV when the controller was never brought up. */
+int xhci_restart(void);
+
 /* Whether the controller reached its running state. */
 bool xhci_running(void);
 
