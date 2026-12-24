@@ -95,3 +95,4 @@ Linux interface for /sys/power works. This brings compatibility further."
 2026-12-24T03:19:36Z,E2.11,approve,,481810b14c32699d5b30514bcc28e0fb740813bb0bb4dad0889a7b7926cf88dd,matt,
 2026-12-24T03:19:56Z,E3.1,approve,,de92ef1a80bd6701e673b715846c79b4108959183a26e852c2fe44c1f13fae7e,matt,
 2026-12-24T05:42:52Z,E4.17,request,,05b0c7f0eba60cd794150524de8bda1b7dcc375320e1246b2830108c1cae5faa,claude,"New row for live themes, worded from your request of 2026-12-24: please approve its title and done_when, or say what to change. The work is built (1f38ab0)."
+2026-12-24T05:51:48Z,E3.8,request,,8a47a7f5d9e23b9137168ec611f50f4b242e4bd572f8828e2457cf987be7db34,claude,"New row: IPv4 multicast in the kernel, needed for librespot (and anything else) to be found by mDNS. Please approve its title and done_when, or say what to change. Not started before you do."
