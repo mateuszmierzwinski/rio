@@ -58,6 +58,14 @@ int ui_window_resize(struct ui *u, struct ui_window *w, int32_t width, int32_t h
  * box and maximizes it. */
 void ui_window_resizable(struct ui *u, const struct ui_window *w);
 
+/* One of the window's small tabs, shown beside its own tab by the desktop
+ * (a program's tabs: a terminal's sessions): `index` below WINDOW_TABS,
+ * `state` TAB_GONE, TAB_SHOWN or TAB_ACTIVE, `colour` 0x00RRGGBB or 0 for
+ * none, `label` its name. A press on one comes back as EV_TAB with its
+ * index in x, WINDOW_TAB_NEW for the "+" after them. */
+void ui_window_tab(struct ui *u, const struct ui_window *w, uint32_t index, enum window_tab_state state,
+                   uint32_t colour, const char *label);
+
 /* These pixels of the window changed. */
 void ui_damage(struct ui *u, const struct ui_window *w, struct canvas_rect r);
 

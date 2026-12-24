@@ -19,14 +19,19 @@ board=${1:-root@192.168.86.20}
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 work=$(mktemp -d)
 ssh_board() { ssh -o BatchMode=yes -o ConnectTimeout=8 "$board" "$@"; }
-probe=$(cd "$root" && bazel build //userland/quokkaos/cmd/vncprobe >/dev/null 2>&1 &&
-    bazel cquery --output=files //userland/quokkaos/cmd/vncprobe 2>/dev/null | head -1)
-[ -x "$root/$probe" ] || { echo "desktop_clickthrough: vncprobe did not build" >&2; exit 2; }
+# The probe runs on the board itself, against vncd on its loopback: each act
+# fetches a whole frame, which the Wi-Fi bridge cannot always carry in the
+# probe's ten seconds (2026-12-24), and vncd then never listens to the network.
+on_board=@io_bazel_rules_go//go/toolchain:linux_riscv64
+probe=$(cd "$root" && bazel build --platforms=$on_board //userland/quokkaos/cmd/vncprobe >/dev/null 2>&1 &&
+    bazel cquery --platforms=$on_board --output=files //userland/quokkaos/cmd/vncprobe 2>/dev/null | head -1)
+[ -f "$root/$probe" ] || { echo "desktop_clickthrough: vncprobe did not build" >&2; exit 2; }
+scp -q -o BatchMode=yes "$root/$probe" "$board:/tmp/vncprobe" || { echo "desktop_clickthrough: no board" >&2; exit 2; }
 failed=0
 
 cleanup() {
     ssh_board 'p=$(ps | grep "[v]ncd" | sed "s/^ *//" | cut -d" " -f1 | head -1); [ -n "$p" ] && kill $p
-        rm -f /tmp/vncd.pass /tmp/clickthrough-typed
+        rm -f /tmp/vncd.pass /tmp/clickthrough-typed /tmp/vncprobe
         for p in $(ps | grep "[r]io-" | sed "s/^ *//" | cut -d" " -f1); do kill $p; done' >/dev/null 2>&1
     rm -rf "$work"
 }
@@ -34,7 +39,7 @@ trap cleanup EXIT
 
 # One act on the desktop: vncprobe's arguments (a click, a key, a drag...).
 act() {
-    "$root/$probe" -addr "${board#*@}:5900" -passfile "$work/pass" "$@" >/dev/null 2>&1
+    ssh_board "/tmp/vncprobe -addr 127.0.0.1:5900 -passfile /tmp/vncd.pass $(printf '%q ' "$@")" >/dev/null 2>&1
     sleep 1
 }
 # How many processes match a pattern on the board.
@@ -53,11 +58,10 @@ check() {
 is() { [ "$1" = "$2" ]; }
 
 pw=$(head -c 12 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 8)
-(umask 077; printf '%s\n' "$pw" > "$work/pass")
 ssh_board "for p in \$(ps | grep '[r]io-' | sed 's/^ *//' | cut -d' ' -f1); do kill \$p; done
     rc-service displayd restart >/dev/null 2>&1; sleep 3
     umask 077; printf '%s\n' $pw > /tmp/vncd.pass
-    (/sbin/vncd -input -passfile /tmp/vncd.pass -addr :5900 > /tmp/vncd.log 2>&1 < /dev/null &); sleep 2" || exit 2
+    (/sbin/vncd -input -passfile /tmp/vncd.pass -addr 127.0.0.1:5900 > /tmp/vncd.log 2>&1 < /dev/null &); sleep 2" || exit 2
 desktop=$(ssh_board 'ps | grep "[d]isplayd" | sed "s/^ *//" | cut -d" " -f1 | head -1')
 check "the desktop is running" [ -n "$desktop" ]
 clock=$(ssh_board 'grep "^clock=" /etc/rio/desktop.conf 2>/dev/null')
@@ -68,6 +72,16 @@ check "Menu starts the Terminal" is "$(running '[r]io-terminal')" 1
 act -type 'touch /tmp/clickthrough-typed'
 act -key Return
 check "a new window takes the keys without a click" ssh_board 'test -f /tmp/clickthrough-typed'
+# The Terminal's own menu (plan E4.11): its first title, then an item of its list.
+shells() { ssh_board 't=$(ps | grep "[r]io-terminal" | sed "s/^ *//" | cut -d" " -f1 | head -1); ps | grep -c "^ *[0-9][0-9]*  *$t "' 2>/dev/null; }
+act -click 202,117                    # "Terminal" in its menu bar (the window is at 160,80)
+act -click 205,147                    # New Tab
+check "the Terminal's menu opens a second tab" is "$(shells)" 2
+act -click 409,95                     # the "+" after the small tabs
+check "the + by the small tabs opens a third" is "$(shells)" 3
+act -click 202,117
+act -click 205,171                    # Close Tab
+check "Close Tab ends that tab's shell" is "$(shells)" 2
 act -key Super+Up
 act -key Super+Down
 check "the Terminal lives through maximize and restore" is "$(running '[r]io-terminal')" 1

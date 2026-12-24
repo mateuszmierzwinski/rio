@@ -190,6 +190,14 @@ void ui_window_resizable(struct ui *u, const struct ui_window *w) {
     (void)put(u, &q);
 }
 
+void ui_window_tab(struct ui *u, const struct ui_window *w, uint32_t index, enum window_tab_state state,
+                   uint32_t colour, const char *label) {
+    struct window_request q = {.kind = REQ_TAB, .handle = w->handle, .x = (int32_t)index, .y = (int32_t)state,
+                               .w = (int32_t)(colour & 0xffffffu)};
+    snprintf(q.title, WINDOW_TAB_LABEL, "%s", label != NULL ? label : "");
+    (void)put(u, &q);
+}
+
 void ui_damage(struct ui *u, const struct ui_window *w, struct canvas_rect r) {
     const struct window_request q = {.kind = REQ_DAMAGE, .handle = w->handle, .x = r.x, .y = r.y, .w = r.w, .h = r.h};
     (void)put(u, &q);

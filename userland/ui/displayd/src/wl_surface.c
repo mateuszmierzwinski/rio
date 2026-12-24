@@ -41,7 +41,7 @@ int32_t wls_title_rows(const struct wls_surface *s) {
 
 void wls_surface_titled(struct wls_surface *s) {
     if (s->scene_id != 0 && !s->undecorated) {
-        chrome_refresh(s->server->scene, s->scene_id, s->server->font, s->title, s->toplevel != NULL);
+        chrome_refresh(s->server->scene, s->scene_id, s->server->font, s->title, s->toplevel != NULL, NULL);
     }
 }
 

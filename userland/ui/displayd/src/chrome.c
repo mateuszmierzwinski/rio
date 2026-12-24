@@ -72,6 +72,102 @@ static void tab_contents(struct canvas *c, const struct canvas_tab *t, enum icon
     }
 }
 
+/* ── a program's small tabs, after the title ──────────────────────────────── */
+
+#define SMALL_TOP 5
+#define SMALL_HEIGHT 19 /* down to the body's first row */
+#define SMALL_GAP 3
+#define SMALL_PAD 9
+#define SMALL_MIN 44
+#define SMALL_MAX 132
+#define SMALL_PLUS 20
+#define SMALL_PX 12.0f
+#define SMALL_FALLBACK 60 /* with no font to measure by */
+
+static bool any_small_tab(const struct chrome_tabs *tabs) {
+    for (uint32_t i = 0; tabs != NULL && i < WINDOW_TABS; i++) {
+        if (tabs->tab[i].shown) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static int32_t small_width(const struct canvas_font *font, const struct chrome_small_tab *t) {
+    int32_t w = font != NULL ? canvas_text_width(font, SMALL_PX, t->label) + 2 * SMALL_PAD : SMALL_FALLBACK;
+    return w < SMALL_MIN ? SMALL_MIN : (w > SMALL_MAX ? SMALL_MAX : w);
+}
+
+/* Small tab `index`'s place (WINDOW_TAB_NEW: the "+" box's), laid from
+ * `from` rightwards; false when it is not shown or would pass `most`. */
+static bool small_place(const struct canvas_font *font, const struct chrome_tabs *tabs, int32_t from, int32_t most,
+                        uint32_t index, struct canvas_rect *at) {
+    int32_t x = from;
+    for (uint32_t i = 0; i < index && i < WINDOW_TABS; i++) {
+        x += tabs->tab[i].shown ? small_width(font, &tabs->tab[i]) + SMALL_GAP : 0;
+    }
+    if (index < WINDOW_TABS && !tabs->tab[index].shown) {
+        return false;
+    }
+    *at = (struct canvas_rect){x, SMALL_TOP, index < WINDOW_TABS ? small_width(font, &tabs->tab[index]) : SMALL_PLUS,
+                               SMALL_HEIGHT};
+    return x + at->w <= most;
+}
+
+/* Where the strip ends: after the last small tab and the "+" that fit. */
+static int32_t small_end(const struct canvas_font *font, const struct chrome_tabs *tabs, int32_t from, int32_t most) {
+    struct canvas_rect at;
+    int32_t end = from;
+    for (uint32_t i = 0; any_small_tab(tabs) && i <= WINDOW_TABS; i++) {
+        if (small_place(font, tabs, from, most, i, &at)) {
+            end = at.x + at.w + SMALL_GAP;
+        }
+    }
+    return end;
+}
+
+int32_t chrome_small_tab_at(const struct canvas_font *font, const struct chrome_tabs *tabs, int32_t from,
+                            int32_t most, int32_t x, int32_t y) {
+    struct canvas_rect at;
+    for (uint32_t i = 0; any_small_tab(tabs) && i <= WINDOW_TABS; i++) {
+        if (small_place(font, tabs, from, most, i, &at) && x >= at.x && x < at.x + at.w && y >= at.y &&
+            y < at.y + at.h) {
+            return (int32_t)i;
+        }
+    }
+    return -1;
+}
+
+/* One small tab: a lower, rounded piece of glass, lighter when it is the
+ * one showing, tinted with its colour when it has one, its name cut to it. */
+static void small_tab(struct canvas *c, const struct canvas_font *font, const struct chrome_small_tab *t,
+                      struct canvas_rect at) {
+    struct canvas clipped = *c;
+    canvas_round_rect(c, at, 5, look_glass(t->active ? 170 : 70));
+    if (t->colour != 0) {
+        canvas_round_rect(c, at, 5, canvas_rgba((uint8_t)(t->colour >> 16), (uint8_t)(t->colour >> 8),
+                                                (uint8_t)t->colour, t->active ? 130 : 70));
+    }
+    clipped.width = at.x + at.w - SMALL_PAD / 2 < c->width ? at.x + at.w - SMALL_PAD / 2 : c->width;
+    if (font != NULL) {
+        canvas_text(&clipped, font, at.x + SMALL_PAD, at.y + 14, SMALL_PX, t->label, t->active ? INK : look_grey());
+    }
+}
+
+static void small_tabs(struct canvas *c, const struct canvas_font *font, const struct chrome_tabs *tabs,
+                       int32_t from, int32_t most) {
+    struct canvas_rect at;
+    for (uint32_t i = 0; any_small_tab(tabs) && i < WINDOW_TABS; i++) {
+        if (small_place(font, tabs, from, most, i, &at)) {
+            small_tab(c, font, &tabs->tab[i], at);
+        }
+    }
+    if (any_small_tab(tabs) && small_place(font, tabs, from, most, WINDOW_TAB_NEW, &at) && font != NULL) {
+        canvas_round_rect(c, at, 5, look_glass(70));
+        canvas_text(c, font, at.x + 6, at.y + 14, SMALL_PX + 2.0f, "+", INK);
+    }
+}
+
 /* The light on the tab's top edge. Its frosting, and the body's, is the
  * scene's veil over the glass: one surface, as in the concept, the same under
  * the server's windows and programs'. */
@@ -108,15 +204,27 @@ void chrome_dress(struct scene *s, uint32_t id, enum icon icon, const struct can
     scene_window_changed(s, id, (struct canvas_rect){0, 0, surface->width, surface->height});
 }
 
-void chrome_refresh(struct scene *s, uint32_t id, const struct canvas_font *font, const char *title, bool zoomable) {
+int32_t chrome_small_tabs_from(const struct canvas_font *font, const char *title, int32_t window_width, bool zoomable) {
+    int32_t zoom = zoomable ? CHROME_ZOOM_ROOM : 0;
+    return chrome_tab(font, title, window_width - zoom).width + zoom - TITLE_PAD / 2;
+}
+
+void chrome_refresh(struct scene *s, uint32_t id, const struct canvas_font *font, const char *title, bool zoomable,
+                    const struct chrome_tabs *tabs) {
     struct canvas *frame = scene_frame(s, id);
     struct canvas_tab t;
+    int32_t from, most, end;
     if (frame == NULL) {
         return;
     }
     t = chrome_tab(font, title, frame->width - (zoomable ? CHROME_ZOOM_ROOM : 0));
     t.width += zoomable ? CHROME_ZOOM_ROOM : 0;
+    from = chrome_small_tabs_from(font, title, frame->width, zoomable);
+    most = frame->width - CHROME_TAB_FLARE;
+    end = small_end(font, tabs, from, most);
+    t.width = end > t.width ? end : t.width; /* the tab grows to hold the small ones */
     draw(frame, &t, s->radius, launch_icon_for(title), font, title, zoomable ? CHROME_ZOOM_ROOM : 0);
+    small_tabs(frame, font, tabs, from, most);
     scene_set_tab(s, id, t);
     scene_window_changed(s, id, (struct canvas_rect){0, 0, frame->width, frame->height});
 }

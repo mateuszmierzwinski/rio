@@ -1,10 +1,16 @@
-load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 # libui — a program's side of RIO's windows (plan E4.6; X2.1, our own toolkit).
 cc_library(
     name = "libui",
-    srcs = ["src/ui.c"],
-    hdrs = ["src/ui.h"],
+    srcs = [
+        "src/ui.c",
+        "src/ui_menu.c",
+    ],
+    hdrs = [
+        "src/ui.h",
+        "src/ui_menu.h",
+    ],
     copts = [
         "-std=gnu11",
         "-Wall",
@@ -22,6 +28,21 @@ cc_library(
 cc_binary(
     name = "uidemo",
     srcs = ["src/uidemo_main.c"],
+    copts = [
+        "-std=gnu11",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    deps = [":libui"],
+)
+
+# The menu's geometry and what a pointer does to it, with no font and no
+# server.
+cc_test(
+    name = "ui_menu_test",
+    size = "small",
+    srcs = ["test/ui_menu_test.c"],
     copts = [
         "-std=gnu11",
         "-Wall",

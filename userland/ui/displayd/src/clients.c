@@ -63,7 +63,7 @@ static void copy_title(char *to, const char *from) {
 
 /* The tab drawn: with a zoom box when the program resizes the window. */
 static void draw_frame(struct clients *c, const struct client_window *w) {
-    chrome_refresh(c->scene, w->scene_id, c->font, w->title, w->resizable);
+    chrome_refresh(c->scene, w->scene_id, c->font, w->title, w->resizable, &w->tabs);
 }
 
 /* Where the next window goes: cascading down from the top left. */
@@ -124,6 +124,24 @@ static bool resize(struct clients *c, uint32_t i, struct client_window *w, const
     return true;
 }
 
+/* A small tab set, changed or taken away. Everything is the program's word:
+ * an index or a state there is none of is refused, the name is cut at its
+ * room, and a tab made active is the window's only active one. */
+static void set_tab(struct clients *c, struct client_window *w, const struct window_request *r) {
+    struct chrome_small_tab *t;
+    if (r->x < 0 || r->x >= (int32_t)WINDOW_TABS || r->y < TAB_GONE || r->y > TAB_ACTIVE) {
+        return;
+    }
+    for (uint32_t i = 0; r->y == TAB_ACTIVE && i < WINDOW_TABS; i++) {
+        w->tabs.tab[i].active = false;
+    }
+    t = &w->tabs.tab[r->x];
+    *t = (struct chrome_small_tab){.shown = r->y != TAB_GONE, .active = r->y == TAB_ACTIVE,
+                                   .colour = (uint32_t)r->w & 0xffffffu};
+    memcpy(t->label, r->title, WINDOW_TAB_LABEL - 1u);
+    draw_frame(c, w);
+}
+
 /* One request, already copied out of the program's memory. */
 static void handle(struct clients *c, uint32_t i, const struct window_request *r) {
     struct client_window *w = window_of(&c->client[i], r->handle);
@@ -135,6 +153,8 @@ static void handle(struct clients *c, uint32_t i, const struct window_request *r
     } else if (w != NULL && r->kind == REQ_TITLE) {
         copy_title(w->title, r->title);
         draw_frame(c, w);
+    } else if (w != NULL && r->kind == REQ_TAB) {
+        set_tab(c, w, r);
     } else if (w != NULL && r->kind == REQ_CLOSE) {
         close_window(c, w);
     } else if (w != NULL && r->kind == REQ_RESIZABLE) {
@@ -281,6 +301,22 @@ bool clients_on_zoom(const struct clients *c, uint32_t id, int32_t x, int32_t y)
         win = c->scene->window[k].id == id ? &c->scene->window[k] : NULL;
     }
     return win != NULL && chrome_on_zoom(&win->tab, x - win->at.x, y - win->at.y);
+}
+
+bool clients_tab_pressed(struct clients *c, uint32_t id, int32_t x, int32_t y) {
+    uint32_t i = 0;
+    const struct client_window *w = window_by_id(c, id, &i);
+    struct canvas_rect at;
+    int32_t from, tab;
+    if (w == NULL || scene_place(c->scene, id, &at) != 0) {
+        return false;
+    }
+    from = chrome_small_tabs_from(c->font, w->title, at.w, w->resizable);
+    tab = chrome_small_tab_at(c->font, &w->tabs, from, at.w - CHROME_TAB_FLARE, x - at.x, y - at.y);
+    if (tab >= 0) {
+        send_event(c, i, (struct window_event){.kind = EV_TAB, .handle = w->handle, .x = tab});
+    }
+    return tab >= 0;
 }
 
 bool clients_ask_close(struct clients *c, uint32_t id) {

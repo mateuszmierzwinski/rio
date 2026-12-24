@@ -33,6 +33,9 @@
 #define WINDOW_RING 64u
 #define WINDOW_TITLE_MAX 48u
 #define WINDOW_SIDE_MAX 2048
+#define WINDOW_TABS 8u        /* the small tabs a window may show beside its own */
+#define WINDOW_TAB_NEW WINDOW_TABS /* EV_TAB's x for the "+" box after them */
+#define WINDOW_TAB_LABEL 24u  /* a small tab's name, with its end */
 
 /* FREE: anybody's to claim. TAKEN: a program's (its pid 0 for the instant
  * between its claim and its name). LEAVING: its program said goodbye; the
@@ -46,7 +49,13 @@ enum window_request_kind {
     REQ_CLOSE = 4,   /* handle */
     REQ_RESIZE = 5,  /* handle, w, h, offset, stride: the window's new size and pixels */
     REQ_RESIZABLE = 6, /* handle: the program answers EV_CONFIGURE for it (a zoom box, maximizing) */
+    REQ_TAB = 7,     /* handle, x: which small tab, y: a window_tab_state, w: its colour (0x00RRGGBB, 0: none), title: its name */
 };
+
+/* A small tab beside a window's own (a program's tabs, as a terminal's
+ * sessions): not there, there, or there and the one showing. Making one
+ * active makes the window's others not. */
+enum window_tab_state { TAB_GONE = 0, TAB_SHOWN = 1, TAB_ACTIVE = 2 };
 
 enum window_event_kind {
     EV_POINTER = 1,  /* handle, x, y (in the window), buttons */
@@ -55,6 +64,7 @@ enum window_event_kind {
     EV_CREATED = 4,  /* handle, ok: what became of a create */
     EV_RESIZED = 5,  /* handle, ok: what became of a resize */
     EV_CONFIGURE = 6, /* handle, x, y: the desktop asks for a window x wide and y high (the program resizes, if it will) */
+    EV_TAB = 8,      /* handle, x: the small tab pressed, or WINDOW_TAB_NEW for the "+" (the program switches, or opens one) */
     EV_LOOK = 7,     /* the look changed (the control's `look`): the program draws itself again in it */
 };
 

@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "chrome.h"
 #include "desktop.h"
 #include "scene.h"
 #include "text.h"
@@ -24,6 +25,7 @@ struct client_window {
     bool resizable;           /* its program answers EV_CONFIGURE (REQ_RESIZABLE) */
     bool zoomed;              /* asked to fill the screen */
     struct canvas_rect before; /* its place and size before that */
+    struct chrome_tabs tabs;   /* its program's small tabs (REQ_TAB) */
 };
 
 struct client {
@@ -85,6 +87,10 @@ bool clients_on_zoom(const struct clients *c, uint32_t id, int32_t x, int32_t y)
 /* Program window `id` asked to close (an EV_CLOSE: the program decides), as
  * by its close button. False when the window is no program's. */
 bool clients_ask_close(struct clients *c, uint32_t id);
+
+/* A press at screen (x, y) on one of program window `id`'s small tabs, or
+ * the "+" after them: its program is told (EV_TAB) and true comes back. */
+bool clients_tab_pressed(struct clients *c, uint32_t id, int32_t x, int32_t y);
 
 /* Whether screen (x, y) is on the close button of program window `id`. */
 bool clients_on_close(const struct clients *c, uint32_t id, int32_t x, int32_t y);

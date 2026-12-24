@@ -160,6 +160,64 @@ static void test_a_window_is_resized(void) {
  * is left alone, whatever the liveness check would say of pid 0; one whose
  * program said goodbye is closed and freed, its pid cleared before it is
  * free, so the next owner is never judged by this one's pid. */
+static struct window_request tab_of(int32_t index, int32_t state, const char *label) {
+    struct window_request r = {.kind = REQ_TAB, .handle = 7, .x = index, .y = state, .w = 0x12c0392b};
+    memset(r.title, 'x', sizeof r.title); /* no end: the server must cut it */
+    memcpy(r.title, label, strlen(label) + (strlen(label) < 8 ? 1 : 0));
+    return r;
+}
+
+static void test_small_tabs_are_set_and_pressed(void) {
+    const struct client_window *w = &c.client[0].win[0];
+    struct canvas_rect at;
+    int32_t from;
+    fresh();
+    request(create_of(7, 400, 120, 0, 400));
+    request(tab_of(0, TAB_ACTIVE, "one"));
+    request(tab_of(1, TAB_SHOWN, "a-name-with-no-end-at-all"));
+    clients_poll(&c);
+    CHECK(w->tabs.tab[0].shown && w->tabs.tab[0].active && strcmp(w->tabs.tab[0].label, "one") == 0);
+    CHECK(w->tabs.tab[0].colour == 0xc0392bu); /* the colour's top byte is not kept */
+    CHECK(w->tabs.tab[1].shown && !w->tabs.tab[1].active && strlen(w->tabs.tab[1].label) == WINDOW_TAB_LABEL - 1u);
+    request(tab_of(1, TAB_ACTIVE, "two"));
+    clients_poll(&c);
+    CHECK(w->tabs.tab[1].active && !w->tabs.tab[0].active);
+    CHECK(scene_place(&s, w->scene_id, &at) == 0);
+    from = chrome_small_tabs_from(NULL, w->title, at.w, false);
+    CHECK(clients_tab_pressed(&c, w->scene_id, at.x + from + 70, at.y + 10));
+    CHECK(last_event().kind == EV_TAB && last_event().handle == 7 && last_event().x == 1);
+    CHECK(clients_tab_pressed(&c, w->scene_id, at.x + from + 130, at.y + 10) && last_event().x == (int32_t)WINDOW_TAB_NEW);
+    CHECK(!clients_tab_pressed(&c, w->scene_id, at.x + 20, at.y + 10)); /* the window's own tab */
+    CHECK(!clients_tab_pressed(&c, w->scene_id, at.x + from + 10, at.y + 60)); /* the body */
+    request(tab_of(0, TAB_GONE, ""));
+    request(tab_of(1, TAB_GONE, ""));
+    clients_poll(&c);
+    CHECK(!clients_tab_pressed(&c, w->scene_id, at.x + from + 10, at.y + 10)); /* no tabs, no "+" */
+}
+
+static void test_hostile_tabs_are_refused(void) {
+    const struct client_window *w = &c.client[0].win[0];
+    struct chrome_tabs before;
+    fresh();
+    request(create_of(7, 120, 120, 0, 120));
+    clients_poll(&c);
+    before = w->tabs;
+    request(tab_of(-1, TAB_ACTIVE, "x"));
+    request(tab_of((int32_t)WINDOW_TABS, TAB_ACTIVE, "x"));
+    request(tab_of(0x7fffffff, TAB_SHOWN, "x"));
+    request(tab_of(0, 3, "x"));
+    request(tab_of(0, -1, "x"));
+    request((struct window_request){.kind = REQ_TAB, .handle = 99, .x = 0, .y = TAB_ACTIVE}); /* nobody's window */
+    clients_poll(&c);
+    CHECK(memcmp(&before, &w->tabs, sizeof before) == 0);
+    for (int32_t i = 0; i < (int32_t)WINDOW_TABS; i++) { /* more tabs than a narrow window holds */
+        request(tab_of(i, TAB_SHOWN, "wide"));
+    }
+    clients_poll(&c);
+    CHECK(!clients_tab_pressed(&c, w->scene_id, s.window[s.order[0]].at.x + 119, s.window[s.order[0]].at.y + 10));
+    CHECK(s.window[s.order[0]].tab.width <= 120 - CHROME_TAB_FLARE);
+}
+
 static void test_claiming_and_leaving(void) {
     fresh();
     request(create_of(1, 100, 80, 0, 100));
@@ -216,6 +274,8 @@ int main(void) {
     RUN(test_a_dead_programs_windows_are_closed);
     RUN(test_input_reaches_the_window);
     RUN(test_a_window_is_resized);
+    RUN(test_small_tabs_are_set_and_pressed);
+    RUN(test_hostile_tabs_are_refused);
     RUN(test_claiming_and_leaving);
     RUN(test_a_resizable_window_is_zoomed_and_put_back);
     free(control), free(surface0);

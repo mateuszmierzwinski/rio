@@ -14,12 +14,31 @@
 #include "icons.h"
 #include "scene.h"
 #include "text.h"
+#include "window_proto.h"
 
 #define CHROME_TITLE_HEIGHT 24 /* the tab's height: a window's body starts below it */
 #define CHROME_TAB_FLARE 24
 #define CHROME_TAB_CORNER 10
 #define CHROME_ZOOM_ROOM 18 /* what a zoom box adds to a tab's width: it stands by the close box */
 #define CHROME_ZOOM_X 30    /* its left edge in the tab */
+
+/* A program's small tabs, beside its window's own tab (plan E4.11). */
+struct chrome_small_tab {
+    bool shown, active;
+    uint32_t colour; /* 0x00RRGGBB, 0: the glass's own */
+    char label[WINDOW_TAB_LABEL];
+};
+
+struct chrome_tabs {
+    struct chrome_small_tab tab[WINDOW_TABS];
+};
+
+/* Which small tab (x, y), in the window's own coordinates, is on:
+ * its index, WINDOW_TAB_NEW for the "+" box after them, or -1. `from` is
+ * where the window's own tab ends and `most` where the strip must (the
+ * window's width less the flare): a tab that does not fit is not there. */
+int32_t chrome_small_tab_at(const struct canvas_font *font, const struct chrome_tabs *tabs, int32_t from,
+                            int32_t most, int32_t x, int32_t y);
 
 /* The tab of a window `window_width` wide titled `title`: wide enough for the
  * close box, the icon and the title, never wider than the window allows. */
@@ -32,8 +51,15 @@ void chrome_dress(struct scene *s, uint32_t id, enum icon icon, const struct can
 /* A program's window: its frame layer drawn again (the tab over a clear body,
  * so the program's pixels show) and the scene told its shape; nothing for a
  * window with no frame layer. `zoomable`: a zoom box next to the close box,
- * for a window the server can resize (a Wayland toplevel). */
-void chrome_refresh(struct scene *s, uint32_t id, const struct canvas_font *font, const char *title, bool zoomable);
+ * for a window the server can resize (a Wayland toplevel). `tabs`: the
+ * program's small tabs, drawn after the title in a tab grown to hold them
+ * (NULL: none). */
+void chrome_refresh(struct scene *s, uint32_t id, const struct canvas_font *font, const char *title, bool zoomable,
+                    const struct chrome_tabs *tabs);
+
+/* Where the small tabs of such a window begin: the end of its own tab's
+ * contents. */
+int32_t chrome_small_tabs_from(const struct canvas_font *font, const char *title, int32_t window_width, bool zoomable);
 
 /* Whether (x, y), in a window's own coordinates, is on the zoom box of a tab
  * like `t`. */

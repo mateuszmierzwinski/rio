@@ -34,11 +34,15 @@ cc_test(
 
 cc_binary(
     name = "rio-terminal",
-    srcs = ["src/term_main.c"],
+    srcs = [
+        "src/sessions.c",
+        "src/sessions.h",
+        "src/term_main.c",
+    ],
     copts = _COPTS,
     linkopts = ["-lm"],
     deps = [
-        ":vt",
         "//userland/ui/libui",
+        ":vt",
     ],
 )
