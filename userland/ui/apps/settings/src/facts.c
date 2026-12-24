@@ -50,6 +50,34 @@ void facts_refresh(const char *millihertz, char *out, size_t room) {
     snprintf(out, room, "%lu.%03lu Hz", v / 1000u, v % 1000u);
 }
 
+/* A meminfo line's number of kibibytes as bytes; 0 when it is not there. */
+static uint64_t meminfo_bytes(const char *meminfo, const char *key) {
+    char v[32];
+    return facts_value(meminfo, key, v, sizeof v) ? strtoull(v, NULL, 10) * 1024u : 0u;
+}
+
+/* The smaller of what a part claims and what is left to claim: text that
+ * claims more than the total must not make the parts exceed it. */
+static uint64_t part_of(uint64_t claim, uint64_t *left) {
+    uint64_t take = claim < *left ? claim : *left;
+    *left -= take;
+    return take;
+}
+
+void facts_memory(const char *meminfo, struct memory_facts *out) {
+    uint64_t left = meminfo_bytes(meminfo, "MemTotal");
+    *out = (struct memory_facts){.total = left};
+    out->free = part_of(meminfo_bytes(meminfo, "MemFree"), &left);
+    out->cached = part_of(meminfo_bytes(meminfo, "Cached"), &left);
+    out->dirty = part_of(meminfo_bytes(meminfo, "Dirty"), &left);
+    out->devices = part_of(meminfo_bytes(meminfo, "Areas") + meminfo_bytes(meminfo, "ContigFree"), &left);
+    out->used = left;
+    out->available = meminfo_bytes(meminfo, "MemAvailable");
+    out->available = out->available > out->total ? out->total : out->available;
+    out->swap_total = meminfo_bytes(meminfo, "SwapTotal");
+    out->swap_free = meminfo_bytes(meminfo, "SwapFree");
+}
+
 uint32_t facts_processors(const char *cpuinfo) {
     uint32_t n = 0;
     for (const char *line = cpuinfo; line != NULL && *line != '\0'; line = strchr(line, '\n'), line += line != NULL) {

@@ -298,14 +298,33 @@ static uint32_t user_reserve_pages(void) {
     return r > 16384u ? 16384u : r;
 }
 
+/* Asked of the shrinker beyond what one allocation needs (16 MiB), so that a
+ * program filling memory does not come to it at every page. */
+#define SHRINK_AHEAD_PAGES 4096u
+
 static uint64_t user_refusals;
 
 uint64_t mem_user_refusals(void) {
     return user_refusals;
 }
 
+/* Who gives memory back when a program wants more than is free: the
+ * filesystem's cache, whose idle contents are memory nobody uses. */
+static uint32_t (*shrinker)(uint32_t pages);
+
+void mem_set_shrinker(uint32_t (*shrink)(uint32_t pages)) {
+    shrinker = shrink;
+}
+
+static bool user_pages_are_short(uint32_t npages) {
+    return frames.free < npages || frames.free - npages < user_reserve_pages();
+}
+
 int mem_alloc_user_pages(uint32_t npages, uint32_t align_pages, phys_t *phys) {
-    if (frames.free < npages || frames.free - npages < user_reserve_pages()) {
+    if (user_pages_are_short(npages) && shrinker != NULL) {
+        (void)shrinker(npages + SHRINK_AHEAD_PAGES);
+    }
+    if (user_pages_are_short(npages)) {
         user_refusals++;
         return KERR_NOMEM;
     }

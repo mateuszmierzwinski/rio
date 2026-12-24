@@ -280,6 +280,14 @@ static int evict(struct bcache *c, struct bbuf *b) {
     return rc != KERR_OK ? rc : write_back(c, b);
 }
 
+uint64_t bcache_dirty_bytes(const struct bcache *c) {
+    uint64_t n = 0;
+    for (uint32_t i = 0; c->dev != NULL && i < c->nslots; i++) {
+        n += c->slots[i].valid && c->slots[i].dirty ? c->dev->block_size : 0u;
+    }
+    return n;
+}
+
 int bcache_flush_range(struct bcache *c, uint64_t lba, uint64_t count) {
     int rc;
     exclusion_take(&c->lock);

@@ -49,6 +49,10 @@ int mem_alloc_user_pages(uint32_t npages, uint32_t align_pages, phys_t *phys);
 int mem_alloc_zeroed_user_page(phys_t *phys);
 uint64_t mem_user_refusals(void);
 
+/* Names who is asked for memory before a user allocation is refused: called
+ * with the pages wanted, answers how many it freed, and must not sleep. */
+void mem_set_shrinker(uint32_t (*shrink)(uint32_t pages));
+
 /* The frame allocator itself, for the counters it keeps about its own
  * answers — see `pmm_double_allocations`. */
 const struct pmm *mem_frames(void);

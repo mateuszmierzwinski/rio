@@ -1,3 +1,4 @@
+#include "kernel/filecache.h"
 #include "kernel/procfiles.h"
 
 #include <stdarg.h>
@@ -288,20 +289,30 @@ static void put_kb(struct text *t, const char *key, uint64_t pages) {
 }
 
 /* `/proc/meminfo`: the lines programs read (MemTotal, MemFree,
- * MemAvailable, swap). MemAvailable is MemFree: nothing minikern holds is
- * counted as reclaimable, the conservative answer. Buffers and Cached are
- * 0 for the same reason. Areas and the pool for contiguous ones are minikern's
+ * MemAvailable, swap). Cached is the filesystem's cache (`kernel/filecache.h`),
+ * and what of it nobody uses counts as available: it is given back when a
+ * program wants the memory. Dirty is what waits in the block caches to be
+ * written. Buffers is 0. Areas and the pool for contiguous ones are minikern's
  * own; the pool is set aside, so it is not in MemFree. */
+/* What is changed in memory and not yet on a disk: the root volume's blocks
+ * and every other mounted volume's. */
+static uint64_t dirty_bytes(void) {
+    const struct bcache *root = disk_cache();
+    return (root != NULL ? bcache_dirty_bytes(root) : 0u) + volumes_dirty_bytes();
+}
+
 static uint32_t meminfo_file(char *out, uint32_t room) {
     struct text t = {out, room, 0};
     uint32_t slots = 0, used = 0;
-    uint64_t written = 0, read_back = 0;
+    uint64_t written = 0, read_back = 0, cached = 0, idle = 0;
     swap_report(&slots, &used, &written, &read_back);
+    filecache_sizes(&cached, &idle);
     put_kb(&t, "MemTotal:", mem_total_pages());
     put_kb(&t, "MemFree:", mem_free_pages_count());
-    put_kb(&t, "MemAvailable:", mem_free_pages_count());
+    put_kb(&t, "MemAvailable:", mem_free_pages_count() + (idle >> 12));
     put_kb(&t, "Buffers:", 0);
-    put_kb(&t, "Cached:", 0);
+    put_kb(&t, "Cached:", cached >> 12);
+    put(&t, "%-16s%8llu kB\n", "Dirty:", (unsigned long long)(dirty_bytes() >> 10));
     put_kb(&t, "SwapCached:", 0);
     put_kb(&t, "SwapTotal:", slots);
     put_kb(&t, "SwapFree:", slots - used);

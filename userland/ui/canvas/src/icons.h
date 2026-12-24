@@ -30,6 +30,7 @@ enum icon {
     ICON_SLEEP,   /* hibernate: a moon; these three are flat marks in one grey, no tile */
     ICON_RESTART, /* an arrow going round */
     ICON_POWER,   /* shut down: the power mark */
+    ICON_MEMORY,  /* a memory module: a board, its chips, its contacts */
     ICON_COUNT
 };
 

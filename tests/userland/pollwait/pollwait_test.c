@@ -25,11 +25,23 @@ static long now_ms(void)
 	return t.tv_sec * 1000L + t.tv_nsec / 1000000L;
 }
 
+/* not_for_me keeps the alarm's signal from a helper thread: a signal sent
+ * to the process goes to any thread that takes it, and the one that waits
+ * is the one that must. */
+static void not_for_me(void)
+{
+	sigset_t alarm_only;
+	sigemptyset(&alarm_only);
+	sigaddset(&alarm_only, SIGALRM);
+	pthread_sigmask(SIG_BLOCK, &alarm_only, NULL);
+}
+
 /* make_noise writes an eventfd nobody here watches, every millisecond. */
 static void *make_noise(void *arg)
 {
 	uint64_t one = 1, got;
 	(void)arg;
+	not_for_me();
 	while (noisy) {
 		write(noise, &one, sizeof one);
 		read(noise, &got, sizeof got);
@@ -43,6 +55,7 @@ static void *write_mine(void *arg)
 {
 	uint64_t one = 1;
 	(void)arg;
+	not_for_me();
 	usleep(100000);
 	write(mine, &one, sizeof one);
 	return NULL;

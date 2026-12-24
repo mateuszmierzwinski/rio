@@ -29,6 +29,7 @@ enum control_kind {
     CONTROL_FIELD,  /* value is text the person may type over; set when Return is pressed */
     CONTROL_THUMBS, /* one of option[], chosen, each shown as its small picture thumb[] with its name */
     CONTROL_LIST,   /* item[0..items): a long list that scrolls; chosen is the one pressed */
+    CONTROL_CHART,  /* part[0..parts): one bar divided among them, and each part named with its amount */
 };
 
 #define THUMB_W 144 /* a thumbnail's size: a screen's shape */
@@ -39,6 +40,19 @@ enum control_kind {
 struct list_item {
     char name[LIST_NAME];
     bool folder;
+};
+
+#define CHART_PARTS 6u
+#define CHART_NAME 28u
+
+/* One part of a chart's whole. `tone` picks its colour in the view. */
+enum chart_tone { TONE_USED, TONE_CACHE, TONE_DIRTY, TONE_DEVICES, TONE_FREE };
+
+struct chart_part {
+    char name[CHART_NAME];
+    char note[FACT_LABEL]; /* what the part is, said beside its amount */
+    uint64_t amount;       /* bytes */
+    enum chart_tone tone;
 };
 
 struct control {
@@ -54,6 +68,8 @@ struct control {
     const struct canvas *thumb[OPTIONS_MAX]; /* THUMBS: each option's picture (THUMB_W x THUMB_H), the view's; NULL: none to show */
     const struct list_item *item;            /* LIST: the lines, the view's */
     uint32_t items;
+    struct chart_part part[CHART_PARTS]; /* CHART */
+    uint32_t parts;
 };
 
 struct pane {

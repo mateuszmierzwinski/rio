@@ -104,6 +104,10 @@ void bcache_dirty(struct bbuf *b);
  * else is written; if it cannot be written, nothing else is. */
 int bcache_flush(struct bcache *c);
 
+/* How many bytes of changed blocks wait in the cache for the device. A
+ * look without the lock: a count for a report, a block out either way. */
+uint64_t bcache_dirty_bytes(const struct bcache *c);
+
 /* Writes the dirty buffers in [lba, lba+count) — only those, in block
  * order — then flushes the device. For a journal: its records must be on
  * the device before the blocks they describe. KERR_INVAL for an empty

@@ -189,6 +189,17 @@ static void power_mark(const struct pen *p) {
     box(p, 14.7f, 5, 2.6f, 11, 1.3f, FLAT);
 }
 
+/* A memory module: the board, four chips on it, the contacts along its edge. */
+static void memory(const struct pen *p) {
+    box(p, 3, 9, 26, 13, 2, 0xff3f9b6bu);
+    for (int i = 0; i < 4; i++) {
+        box(p, 5.5f + 6.0f * (float)i, 11.5f, 4, 6, 0.8f, 0xff2b3340u);
+    }
+    for (int i = 0; i < 8; i++) {
+        box(p, 4.5f + 3.0f * (float)i, 22, 1.8f, 3, 0.4f, 0xffd9b24cu);
+    }
+}
+
 static const icon_painter painters[ICON_COUNT] = {
     [ICON_FOLDER] = folder,     [ICON_DRIVE] = drive,       [ICON_DISKS] = disks,
     [ICON_HOME] = home,         [ICON_TRASH] = trash,       [ICON_TRACKER] = tracker,
@@ -196,6 +207,7 @@ static const icon_painter painters[ICON_COUNT] = {
     [ICON_BROWSER] = browser,   [ICON_MAIL] = mail,         [ICON_TEXT] = text,
     [ICON_MONITOR] = monitor,   [ICON_CALENDAR] = calendar, [ICON_APP] = app,
     [ICON_SLEEP] = sleep_mark,  [ICON_RESTART] = restart_mark, [ICON_POWER] = power_mark,
+    [ICON_MEMORY] = memory,
 };
 
 void icon_draw(struct canvas *c, enum icon which, int32_t x, int32_t y, int32_t size) {

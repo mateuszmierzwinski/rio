@@ -22,10 +22,17 @@ func headerLines(s stats.Snapshot, at time.Time) []string {
 		fmt.Sprintf("Tasks: %3d total, threads %d runnable of %d", len(s.Processes), load.Running, load.Total),
 		cpuLine(s.CPUs),
 	}
-	m := s.Memory
-	used := m.TotalKB - min(m.FreeKB, m.TotalKB)
-	return append(lines, fmt.Sprintf("MiB Mem: %9s total, %9s free, %9s used",
-		mebibytes(m.TotalKB, 1024), mebibytes(m.FreeKB, 1024), mebibytes(used, 1024)))
+	return append(lines, memoryLine(s.Memory))
+}
+
+// memoryLine says where the memory is: what programs and the kernel use, what
+// the filesystem's cache holds (given back when a program wants it), and what
+// waits to be written to a disk.
+func memoryLine(m stats.Memory) string {
+	used := m.TotalKB - min(m.FreeKB+m.CachedKB, m.TotalKB)
+	return fmt.Sprintf("MiB Mem: %9s total, %9s free, %9s used, %9s cache, %9s dirty",
+		mebibytes(m.TotalKB, 1024), mebibytes(m.FreeKB, 1024), mebibytes(used, 1024),
+		mebibytes(m.CachedKB, 1024), mebibytes(m.DirtyKB, 1024))
 }
 
 // cpuLine is each hart's busy share since the last screen.

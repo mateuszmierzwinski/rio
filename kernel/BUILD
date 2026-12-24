@@ -2335,6 +2335,25 @@ cc_library(
     deps = [":core_boot"],
 )
 
+# Which files' contents are held in memory and who uses them: the
+# filesystem's cache, as bookkeeping (the kernel's half reads and frees).
+cc_library(
+    name = "filecache",
+    srcs = ["src/core/filecache.c"],
+    hdrs = ["src/core/filecache.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "filecache_test",
+    size = "small",
+    srcs = ["test/filecache_test.c"],
+    deps = [
+        ":filecache",
+        ":ktest",
+    ],
+)
+
 # Video timings, the display hardware's register words for them, the AVI
 # infoframe and the EDID reader (§10). Pure and host-tested.
 cc_library(
@@ -2621,6 +2640,7 @@ cc_library(
         "src/kernel/sock_netlink.c",
         "src/kernel/sock_unix.c",
         "src/kernel/unix_rights.c",
+        "src/kernel/filecache.c",
         "src/kernel/sock_icmp.c",
         "src/kernel/sock_udp.c",
         "src/kernel/socket.c",
@@ -2687,6 +2707,7 @@ cc_library(
         "src/kernel/pty.h",
         "src/kernel/socket.h",
         "src/kernel/unix_rights.h",
+        "src/kernel/filecache.h",
         "src/kernel/file.h",
         "src/kernel/signal.h",
         "src/kernel/sched.h",
@@ -2726,6 +2747,7 @@ cc_library(
         ":netlink_change",
         ":fbinfo",
         ":pathres",
+        ":filecache",
         ":reclock",
         ":vfs",
         ":vma",

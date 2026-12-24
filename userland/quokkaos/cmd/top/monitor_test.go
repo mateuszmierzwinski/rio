@@ -20,7 +20,7 @@ func (f *fakeSampler) Take() stats.Snapshot {
 	return stats.Snapshot{
 		UptimeSec: 6900, Load: "0.50 0.25 0.12 2/82 345",
 		CPUs:   []stats.CPU{{Name: "cpu0", BusyPct: 12.5}},
-		Memory: stats.Memory{TotalKB: 8388608, FreeKB: 8000000},
+		Memory: stats.Memory{TotalKB: 8388608, FreeKB: 8000000, CachedKB: 204800, DirtyKB: 1024},
 		Processes: []stats.Process{
 			{PID: "1", PPID: "0", UID: "0", Name: "init", MemoryBytes: "1048576", CPUNs: "0"},
 			{PID: "7", PPID: "1", UID: "0", Name: "busy", MemoryBytes: "2048", CPUNs: itoa(cpu)},
@@ -82,7 +82,7 @@ func TestBatchScreensShowHeaderAndBusiestFirst(t *testing.T) {
 	}
 	second := screens[2]
 	for _, want := range []string{"up  1:55,  load average: 0.50, 0.25, 0.12", "Tasks:   2 total, threads 2 runnable of 82",
-		"cpu0  12.5", "MiB Mem:    8192.0 total", columns} {
+		"cpu0  12.5", "MiB Mem:    8192.0 total", "179.5 used,     200.0 cache,       1.0 dirty", columns} {
 		if !strings.Contains(second, want) {
 			t.Errorf("missing %q in:\n%s", want, second)
 		}

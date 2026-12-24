@@ -56,6 +56,12 @@ func parseMeminfo(text string) Memory {
 			m.TotalKB = v
 		case "MemFree:":
 			m.FreeKB = v
+		case "MemAvailable:":
+			m.AvailableKB = v
+		case "Cached:":
+			m.CachedKB = v
+		case "Dirty:":
+			m.DirtyKB = v
 		}
 	}
 	return m

@@ -27,6 +27,12 @@ type CPU struct {
 type Memory struct {
 	TotalKB uint64 `json:"total_kb"`
 	FreeKB  uint64 `json:"free_kb"`
+	// AvailableKB is FreeKB and what of the cache nobody uses.
+	AvailableKB uint64 `json:"available_kb"`
+	// CachedKB is what the filesystem's cache holds of files' contents.
+	CachedKB uint64 `json:"cached_kb"`
+	// DirtyKB is what is changed in memory and not yet written to a disk.
+	DirtyKB uint64 `json:"dirty_kb"`
 }
 
 // Mount is one line of /proc/mounts.

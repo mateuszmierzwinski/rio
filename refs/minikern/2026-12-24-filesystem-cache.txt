@@ -1,0 +1,37 @@
+The filesystem's cache (plan K5.1), measured on the board, 2026-12-24
+=====================================================================
+
+Kernel: kernel/src/core/filecache.{h,c}, kernel/src/kernel/filecache.{h,c}.
+A file that is mapped (mmap of a disk file) or run (execve: the program, a
+script's interpreter, the dynamic loader) is read once, shared by every
+process, and kept after its last user until a program wants the memory.
+
+After a boot of the desktop (nothing started by hand):
+  /proc/filecache   files: 14  bytes: 40419135  hits: 34  misses: 14
+  /proc/meminfo     Cached: 39468 kB   MemAvailable = MemFree + idle cache
+
+Firefox 151 (our build, 5 to 10 processes; libxul.so is 235 MB, the two
+omni.ja 42 and 50 MB), a new profile each time, seconds until its seventh
+process is there:
+  cold cache   103 s     files: 111  hits: 802   misses: 121  Cached: 398892 kB
+  warm cache    83 s     files: 118  hits: 1779  misses: 128  Cached: 401768 kB
+Before the cache each process read libxul.so for itself and kept its own
+copy in the kernel's heap for as long as it had it mapped. What a start
+still costs is processor time under the kernel's one lock, and each process
+still copies the pages it touches (K5.2 shares them).
+
+Memory given back: with 449508 kB cached and idle (129 files), a program
+that touches memory until it is refused:
+  before  MemFree: 7529204 kB  Cached: 449508 kB  evictions: 0
+  after   MemFree: 7973152 kB  Cached:   3712 kB  evictions: 129
+(the program was ended by its fault at the limit, as before the cache; the
+cache had been asked first and gave everything idle).
+
+Nothing older than the file: tests/userland/filecache on the board and on
+Linux, all ok (a write in place of the same size, a rewrite, a truncate, a
+rename over the file, a removal and a new file of the name, a second name
+of the same file written through, a script changed and run again).
+
+Gates: 277 host tests (filecache_test new), Go gate 39/39
+(.cache/goregress/20261224T172258Z.json), board tests filecache, pollwait
+(8 of 8), unixfd, memfd, multicast all ok.

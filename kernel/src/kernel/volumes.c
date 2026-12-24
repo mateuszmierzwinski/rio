@@ -453,6 +453,14 @@ static bool entry_readonly(const struct volume *v) {
     return v->use != NULL ? !xfs_writable(v->use) : true;
 }
 
+uint64_t volumes_dirty_bytes(void) {
+    uint64_t n = 0;
+    for (uint32_t s = 0; s < count; s++) {
+        n += table[s].used ? bcache_dirty_bytes(&table[s].cache) : 0u;
+    }
+    return n;
+}
+
 uint32_t volumes_count(void) {
     uint32_t n = 0;
     for (uint32_t s = 0; s < count; s++) {

@@ -62,8 +62,10 @@ function draw(s) {
   $("kernel").textContent = s.kernel || "";
   $("load").textContent = (s.load || "").split(" ").slice(0, 3).join(" ") || "—";
   $("switches").textContent = s.switches + " context switches";
-  const used = s.memory.total_kb - s.memory.free_kb;
-  $("mem").textContent = bytes(used * 1024) + " / " + bytes(s.memory.total_kb * 1024);
+  const cached = s.memory.cached_kb || 0;
+  const used = Math.max(0, s.memory.total_kb - s.memory.free_kb - cached);
+  $("mem").textContent = bytes(used * 1024) + " / " + bytes(s.memory.total_kb * 1024) +
+    " (cache " + bytes(cached * 1024) + ", dirty " + bytes((s.memory.dirty_kb || 0) * 1024) + ")";
   $("membar").style.width = (s.memory.total_kb ? (100 * used) / s.memory.total_kb : 0) + "%";
   $("temp").textContent = celsius(s.temp_c);
   cpus(s.cpus || []);

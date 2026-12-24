@@ -28,6 +28,19 @@ int32_t facts_share(uint64_t used, uint64_t total);
  * "60.000 Hz"; "unknown" for anything that is not a number. */
 void facts_refresh(const char *millihertz, char *out, size_t room);
 
+/* Where the memory is, in bytes, from /proc/meminfo. The five parts add up
+ * to the total: what programs and the kernel use, what the filesystem's
+ * cache holds of files (given back when a program wants it), what is
+ * changed and waits to be written to a disk, what is shared with devices,
+ * and what is free. A line that is not there counts as 0. */
+struct memory_facts {
+    uint64_t total, used, cached, dirty, devices, free;
+    uint64_t available; /* free and the cache nobody uses */
+    uint64_t swap_total, swap_free;
+};
+
+void facts_memory(const char *meminfo, struct memory_facts *out);
+
 /* How many processors /proc/cpuinfo lists (its "processor" lines). */
 uint32_t facts_processors(const char *cpuinfo);
 

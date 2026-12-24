@@ -23,6 +23,7 @@
 
 #include "core/elf.h"
 #include "core/console.h"
+#include "kernel/filecache.h"
 #include "kernel/klock.h"
 #include "kernel/mem.h"
 #include "kernel/perm.h"
@@ -238,7 +239,7 @@ static void copy_path(char *to, const char *from) {
  * and `path` and the image become the interpreter's — itself checked for
  * execute permission, and itself possibly a script, up to EXEC_MAX_SCRIPTS.
  * On failure the image is freed and NULL. */
-static int follow_scripts(char *path, struct exec_args *a, uint32_t *argc, uint8_t **image,
+static int follow_scripts(char *path, struct exec_args *a, uint32_t *argc, const uint8_t **image,
                           uint32_t *size) {
     int rc = KERR_OK;
     for (uint32_t level = 0; rc == KERR_OK && shebang_is_script(*image, *size); level++) {
@@ -247,13 +248,13 @@ static int follow_scripts(char *path, struct exec_args *a, uint32_t *argc, uint8
             copy_path(a->script[level], path);
             rc = argv_for_script(a, argc, level);
         }
-        kfree_image(*image);
+        filecache_done(*image);
         *image = NULL;
         if (rc == KERR_OK) {
             copy_path(path, a->line[level].interp);
             rc = syscall_follow_last_link(path, EXEC_MAX_PATH);
             rc = rc != KERR_OK ? rc : perm_may_exec(path);
-            rc = rc != KERR_OK ? rc : xfsmount_read_file(path, WHOLE_FILE_MAX_BYTES, image, size);
+            rc = rc != KERR_OK ? rc : filecache_read_file(path, WHOLE_FILE_MAX_BYTES, image, size);
         }
     }
     return rc;
@@ -271,7 +272,7 @@ static int copy_arguments_in(struct trapframe *tf, struct exec_args *a, uint32_t
 int syscall_read_interpreter(struct exec_files *files) {
     char path[EXEC_MAX_PATH];
     struct elf_image img;
-    uint8_t *bytes = NULL;
+    const uint8_t *bytes = NULL;
     int rc = elf_parse(files->image, files->bytes, USER_TOP, &img);
     files->interp = NULL;
     if (rc != KERR_OK || img.interp_len == 0) {
@@ -285,7 +286,7 @@ int syscall_read_interpreter(struct exec_files *files) {
     }
     rc = syscall_follow_last_link(path, sizeof path);
     rc = rc != KERR_OK ? rc : perm_may_exec(path);
-    rc = rc != KERR_OK ? rc : xfsmount_read_file(path, WHOLE_FILE_MAX_BYTES, &bytes, &files->interp_bytes);
+    rc = rc != KERR_OK ? rc : filecache_read_file(path, WHOLE_FILE_MAX_BYTES, &bytes, &files->interp_bytes);
     files->interp = rc == KERR_OK ? bytes : NULL;
     return rc;
 }
@@ -294,13 +295,13 @@ int syscall_read_interpreter(struct exec_files *files) {
  * and the dynamic loader. On failure nothing is left allocated. */
 static int read_files(char *path, struct exec_args *args, uint32_t *argc,
                       struct exec_files *files) {
-    uint8_t *image = NULL;
+    const uint8_t *image = NULL;
     int rc = syscall_program_path(path);
     *files = (struct exec_files){0};
     klock_tag(KLOCK_TAG_STEP + 0x80u); /* exec's reading, for a long hold's trail */
     rc = rc != KERR_OK ? rc : perm_may_exec(path);
     klock_tag(KLOCK_TAG_STEP + 0x81u);
-    rc = rc != KERR_OK ? rc : xfsmount_read_file(path, WHOLE_FILE_MAX_BYTES, &image, &files->bytes);
+    rc = rc != KERR_OK ? rc : filecache_read_file(path, WHOLE_FILE_MAX_BYTES, &image, &files->bytes);
     klock_tag(KLOCK_TAG_STEP + 0x82u);
     rc = rc != KERR_OK ? rc : follow_scripts(path, args, argc, &image, &files->bytes);
     klock_tag(KLOCK_TAG_STEP + 0x83u);
@@ -310,14 +311,14 @@ static int read_files(char *path, struct exec_args *args, uint32_t *argc,
     files->image = image;
     rc = syscall_read_interpreter(files);
     if (rc != KERR_OK) {
-        kfree_image(image);
+        filecache_done(image);
     }
     return rc;
 }
 
 static void free_files(const struct exec_files *files) {
-    kfree_image((void *)files->image);
-    kfree_image((void *)files->interp);
+    filecache_done(files->image);
+    filecache_done(files->interp);
 }
 
 static int64_t do_execve(struct trapframe *tf, struct exec_args *args) {

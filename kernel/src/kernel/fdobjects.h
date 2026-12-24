@@ -79,6 +79,9 @@ const char *fdobjects_file_path(int32_t fd);
  * KERR_ACCES when fd cannot be read, KERR_NODEV when it is not a file. */
 int fdobjects_mapped_file(int32_t fd, struct file **out);
 
+/* How many descriptors hold `path` open for writing. */
+uint32_t fdobjects_writers_of(const char *path);
+
 int fdobjects_file_bytes(int32_t fd, const uint8_t **bytes, uint32_t *size);
 
 /* The file object itself, or NULL when that descriptor is not a regular

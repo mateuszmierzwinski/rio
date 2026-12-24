@@ -52,6 +52,9 @@
 #define LIST_ROWS 9    /* the lines of a long list shown at once */
 #define WHEEL_UP 8u    /* the pointer's wheel, as buttons 4 and 5 */
 #define WHEEL_DOWN 16u
+#define CHART_BAR_Y 30   /* the bar's top under the row's name */
+#define CHART_BAR_H 22
+#define CHART_PART_ROW 26 /* a part's line under the bar */
 #define NO_ROW UINT32_MAX
 #define PAPER UI_PAPER
 #define INK look_ink()
@@ -146,6 +149,8 @@ static int32_t row_height(const struct control *c) {
         return LIST_HEAD + LIST_ROWS * LIST_ROW + 12;
     case CONTROL_FACT:
         return c->share >= 0 ? FACT_BAR_ROW : FACT_ROW;
+    case CONTROL_CHART:
+        return CHART_BAR_Y + CHART_BAR_H + 14 + (int32_t)c->parts * CHART_PART_ROW + 10;
     case CONTROL_SLIDER:
         return SLIDER_ROW;
     default:
@@ -191,6 +196,59 @@ static void draw_fact(const struct control *c, int32_t y) {
     if (c->share >= 0 && room >= 40) {
         canvas_round_rect(&s.win.canvas, (struct canvas_rect){VALUE_X, y + 28, room, 8}, 4, TRACK);
         canvas_round_rect(&s.win.canvas, (struct canvas_rect){VALUE_X, y + 28, room * c->share / 100 < 8 ? 8 : room * c->share / 100, 8}, 4, ACCENT);
+    }
+}
+
+/* A chart part's colour: the same in both looks but the free part, which is
+ * the bar's own ground. */
+static uint32_t tone_colour(enum chart_tone tone) {
+    static const uint32_t colour[] = {[TONE_USED] = 0xff3d86c6u, [TONE_CACHE] = 0xff4caf7du, [TONE_DIRTY] = 0xffe0a03au,
+                                      [TONE_DEVICES] = 0xff8a6fc2u};
+    return tone == TONE_FREE ? TRACK : colour[tone];
+}
+
+static uint64_t chart_whole(const struct control *c) {
+    uint64_t whole = 0;
+    for (uint32_t k = 0; k < c->parts; k++) {
+        whole += c->part[k].amount;
+    }
+    return whole;
+}
+
+/* The bar: each part as wide as its share, a part that is there at all at
+ * least 3 pixels so that it can be seen. */
+static void draw_chart_bar(const struct control *c, int32_t y, uint64_t whole) {
+    int32_t x = VIEW_X, room = WIDTH - VIEW_X - PAD;
+    canvas_round_rect(&s.win.canvas, (struct canvas_rect){x, y, room, CHART_BAR_H}, 6, TRACK);
+    for (uint32_t k = 0; k < c->parts && whole != 0; k++) {
+        int32_t w = (int32_t)((uint64_t)room * c->part[k].amount / whole);
+        w = c->part[k].amount != 0 && w < 3 ? 3 : w;
+        w = x + w > VIEW_X + room ? VIEW_X + room - x : w;
+        if (w > 0 && c->part[k].tone != TONE_FREE) {
+            canvas_round_rect(&s.win.canvas, (struct canvas_rect){x, y, w, CHART_BAR_H}, w >= 12 ? 6 : 1, tone_colour(c->part[k].tone));
+        }
+        x += w;
+    }
+}
+
+/* One part under the bar: its colour, its name, its amount and share, and
+ * what it is. */
+static void draw_chart_part(const struct chart_part *p, int32_t y, uint64_t whole) {
+    char size[24], amount[48];
+    facts_size(p->amount, size, sizeof size);
+    snprintf(amount, sizeof amount, "%s  (%d%%)", size, (int)facts_share(p->amount, whole));
+    canvas_round_rect(&s.win.canvas, (struct canvas_rect){VIEW_X, y + 5, 12, 12}, 3, tone_colour(p->tone));
+    say(VIEW_X + 22, y + 16, 14.0f, p->name, INK);
+    say(VALUE_X + 40, y + 16, 14.0f, amount, INK);
+    say(VALUE_X + 190, y + 16, 12.0f, p->note, GREY);
+}
+
+static void draw_chart(const struct control *c, int32_t y) {
+    uint64_t whole = chart_whole(c);
+    say(VIEW_X, y + 18, 13.0f, c->label, GREY);
+    draw_chart_bar(c, y + CHART_BAR_Y, whole);
+    for (uint32_t k = 0; k < c->parts; k++) {
+        draw_chart_part(&c->part[k], y + CHART_BAR_Y + CHART_BAR_H + 14 + (int32_t)k * CHART_PART_ROW, whole);
     }
 }
 
@@ -290,14 +348,9 @@ static void draw_long_list(uint32_t i) {
     }
 }
 
-static void draw_row(uint32_t i) {
-    const struct control *c = &s.row[i];
-    struct canvas_rect b = control_box(i);
-    int32_t y = row_top(i);
+/* A row that is its name and one control beside or under it. */
+static void draw_named_control(const struct control *c, struct canvas_rect b, int32_t y, bool editing) {
     switch (c->kind) {
-    case CONTROL_FACT:
-        draw_fact(c, y);
-        return;
     case CONTROL_SELECT:
         say(VIEW_X, y + 23, 14.0f, c->label, INK);
         draw_select(c, b);
@@ -310,19 +363,35 @@ static void draw_row(uint32_t i) {
         say(VIEW_X, y + 20, 15.0f, c->label, INK);
         draw_slider(b, c->level);
         return;
-    case CONTROL_BUTTON:
-        draw_box(b);
-        say(b.x + 16, b.y + 19, 14.0f, c->label, INK);
-        return;
     case CONTROL_FIELD:
         say(VIEW_X, y + 23, 14.0f, c->label, INK);
-        draw_field(c, b, i == s.editing);
+        draw_field(c, b, editing);
+        return;
+    default:
+        draw_box(b); /* a button: its name is its face */
+        say(b.x + 16, b.y + 19, 14.0f, c->label, INK);
+        return;
+    }
+}
+
+static void draw_row(uint32_t i) {
+    const struct control *c = &s.row[i];
+    int32_t y = row_top(i);
+    switch (c->kind) {
+    case CONTROL_FACT:
+        draw_fact(c, y);
         return;
     case CONTROL_THUMBS:
         draw_thumbs(i);
         return;
     case CONTROL_LIST:
         draw_long_list(i);
+        return;
+    case CONTROL_CHART:
+        draw_chart(c, y);
+        return;
+    default:
+        draw_named_control(c, control_box(i), y, i == s.editing);
         return;
     }
 }
@@ -451,7 +520,7 @@ static void press_on_rows(int32_t x, int32_t y) {
         if ((c->kind == CONTROL_THUMBS && press_a_thumb(i, x, y)) || (c->kind == CONTROL_LIST && press_a_line(i, x, y))) {
             return;
         }
-        if (c->kind == CONTROL_FACT || !inside(control_box(i), x, y, c->kind == CONTROL_SLIDER ? 10 : 2)) {
+        if (c->kind == CONTROL_FACT || c->kind == CONTROL_CHART || !inside(control_box(i), x, y, c->kind == CONTROL_SLIDER ? 10 : 2)) {
             continue;
         }
         if (c->kind == CONTROL_SELECT && c->options > 1) {

@@ -1,3 +1,4 @@
+#include "kernel/filecache.h"
 #include "kernel/chardev.h"
 #include "kernel/fdobjects.h"
 
@@ -439,7 +440,7 @@ static const struct file_ops random_ops = {.read = random_read, .write = null_wr
 #define DISKFILE_PATH_MAX 256u
 
 struct diskfile {
-    uint8_t *bytes;  /* NULL until a mapping asks; then the whole file */
+    const uint8_t *bytes; /* NULL until a mapping asks; then the whole file, the cache's (kernel/filecache.h) */
     uint32_t mapped_size;
     uint64_t offset; /* how much of it this descriptor has handed over */
     uint64_t identity; /* reclock_identity of the path, fstat's inode */
@@ -510,7 +511,7 @@ static void diskfile_release(struct file *f) {
     bool remove = d->orphan;
     char path[DISKFILE_PATH_MAX];
     copy_path(d->path, path, sizeof path);
-    kfree(d->bytes); /* not in pieces: a release may come from wait4's reaping, which lets nobody in */
+    filecache_done(d->bytes); /* the cache keeps them for the next who maps the file */
     *d = (struct diskfile){0};
     if (remove && writers_of(path) == 0) {
         (void)xfsmount_unlink_path(path); /* the last close of a removed file */
@@ -535,15 +536,20 @@ static const struct file_ops diskfile_ops = {.read = diskfile_read, .ioctl = dis
                                              .release = diskfile_release,
                                              .pread = diskfile_pread};
 
-/* Reads the whole file into memory for a mapping, once. */
+/* The whole file in memory for a mapping, once: the cache's copy, shared
+ * with every other descriptor that maps the file. */
 static int diskfile_load(struct diskfile *d) {
-    uint8_t *bytes = NULL;
+    const uint8_t *bytes = NULL;
     uint32_t size = 0;
     int rc;
     if (d->bytes != NULL) {
         return KERR_OK;
     }
-    rc = xfsmount_read_file(d->path, WHOLE_FILE_MAX_BYTES, &bytes, &size);
+    rc = filecache_read_file(d->path, WHOLE_FILE_MAX_BYTES, &bytes, &size);
+    if (rc == KERR_OK && d->bytes != NULL) {
+        filecache_done(bytes); /* another thread of the process mapped it while this one slept */
+        return KERR_OK;
+    }
     if (rc != KERR_OK) {
         return rc;
     }
@@ -612,7 +618,7 @@ static int mapped_copy_of(const char *path, struct file **out) {
     rc = diskfile_load(d);
     *out = rc == KERR_OK ? file_new(&diskfile_ops, d, O_RDONLY) : NULL;
     if (*out == NULL) {
-        kfree(d->bytes);
+        filecache_done(d->bytes);
         *d = (struct diskfile){0};
         return rc != KERR_OK ? rc : KERR_NOMEM;
     }
@@ -907,6 +913,14 @@ static uint32_t writers_of(const char *path) {
     return n;
 }
 
+uint32_t fdobjects_writers_of(const char *path) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < FILES_MAX; i++) {
+        n += writefiles[i].used && same_path(writefiles[i].path, path) ? 1u : 0u;
+    }
+    return n;
+}
+
 /* Appends text at out[*at], within room. */
 static void append_text(char *out, uint32_t *at, uint32_t room, const char *text) {
     for (uint32_t i = 0; text[i] != '\0' && *at + 1u < room; i++) {
@@ -990,6 +1004,7 @@ static void writefile_release(struct file *f) {
         return;
     }
     w->used = false;
+    filecache_forget_path(w->path); /* what was cached while it wrote is older than the file */
     if (w->orphan && writers_of(w->path) == 0) {
         (void)xfsmount_unlink_path(w->path); /* the last close of a removed file */
     }
@@ -1078,6 +1093,7 @@ static int open_for_writing(const char *path, uint32_t flags, uint32_t mode) {
     if (rc != KERR_OK) {
         return rc;
     }
+    filecache_forget_path(path);
     w = writefile_claim();
     if (w == NULL) {
         return KERR_NOMEM;

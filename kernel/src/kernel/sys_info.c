@@ -12,6 +12,7 @@
 #include "core/cpumap.h"
 #include "core/errno.h"
 #include "core/utsname.h"
+#include "kernel/filecache.h"
 #include "kernel/abiput.h"
 #include "kernel/file.h"
 #include "kernel/mem.h"
@@ -28,6 +29,7 @@
 #define SYSINFO_UPTIME 0u
 #define SYSINFO_TOTALRAM 32u
 #define SYSINFO_FREERAM 40u
+#define SYSINFO_BUFFERRAM 56u /* what the filesystem's cache holds, as Linux counts its buffers here */
 #define SYSINFO_TOTALSWAP 64u
 #define SYSINFO_FREESWAP 72u
 #define SYSINFO_PROCS 80u
@@ -36,8 +38,10 @@
 static int64_t sys_sysinfo(struct trapframe *tf) {
     uint8_t out[SYSINFO_BYTES] = {0};
     uint32_t slots = 0, used = 0;
-    uint64_t written = 0, read_back = 0;
+    uint64_t written = 0, read_back = 0, cached = 0, idle = 0;
     swap_report(&slots, &used, &written, &read_back);
+    filecache_sizes(&cached, &idle);
+    put_stat_u64(out, SYSINFO_BUFFERRAM, cached);
     put_stat_u64(out, SYSINFO_UPTIME, timer_ns() / 1000000000ull);
     put_stat_u64(out, SYSINFO_TOTALRAM, (uint64_t)mem_total_pages() * PAGE_SIZE);
     put_stat_u64(out, SYSINFO_FREERAM, (uint64_t)mem_free_pages_count() * PAGE_SIZE);

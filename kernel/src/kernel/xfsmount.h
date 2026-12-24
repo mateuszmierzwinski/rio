@@ -73,6 +73,14 @@ int xfsmount_show_file(const char *path);
  * limit is on the memory, one piece of that size, until a page cache reads
  * what is touched (ROADMAP 2). It was 64 MiB; Vulkan's conformance suite is
  * one program of 72. */
+/* What names a file's contents for a cache: its volume and inode, and its
+ * size now. KERR_NOTSUP for a path that is not on this kernel's own XFS. */
+int xfsmount_file_key(const char *path, uint64_t *volume, uint64_t *ino, uint64_t *size);
+
+/* Names who is told, before it happens, that a path's file is truncated,
+ * removed or replaced by a rename. The hook may look the path up. */
+void xfsmount_set_change_hook(void (*hook)(const char *path));
+
 #define WHOLE_FILE_MAX_BYTES (256u * 1024u * 1024u)
 
 /* Reads a file into memory the caller must free with `kfree`. Reports the

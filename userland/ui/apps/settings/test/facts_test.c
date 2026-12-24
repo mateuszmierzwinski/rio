@@ -66,7 +66,26 @@ static void test_refresh_processors_and_build(void) {
     CHECK(strncmp(s, "2026-12-2", 9) == 0 && strstr(s, "UTC") != NULL);
 }
 
+static void test_where_the_memory_is(void) {
+    const char *meminfo = "MemTotal:  8000 kB\nMemFree:  5000 kB\nMemAvailable:  5300 kB\nBuffers: 0 kB\nCached:  400 kB\n"
+                          "Dirty:  16 kB\nSwapTotal: 100 kB\nSwapFree: 60 kB\nAreas:  200 kB\nContigTotal: 300 kB\nContigFree: 84 kB\n";
+    struct memory_facts m;
+    facts_memory(meminfo, &m);
+    CHECK(m.total == 8000u * 1024u && m.free == 5000u * 1024u && m.cached == 400u * 1024u && m.dirty == 16u * 1024u);
+    CHECK(m.devices == 284u * 1024u && m.used == 2300u * 1024u); /* what is left is in use */
+    CHECK(m.used + m.cached + m.dirty + m.devices + m.free == m.total);
+    CHECK(m.available == 5300u * 1024u && m.swap_total == 100u * 1024u && m.swap_free == 60u * 1024u);
+    facts_memory("MemTotal: 100 kB\nMemFree: 90 kB\nCached: 500 kB\nMemAvailable: 999 kB\n", &m); /* parts that claim more than there is */
+    CHECK(m.free == 90u * 1024u && m.cached == 10u * 1024u && m.used == 0 && m.available == m.total);
+    CHECK(m.used + m.cached + m.dirty + m.devices + m.free == m.total);
+    facts_memory("", &m); /* another kernel's empty answer */
+    CHECK(m.total == 0 && m.used == 0 && m.free == 0 && m.cached == 0);
+    facts_memory("MemTotal: junk\nMemFree\nCached: -5 kB\n", &m);
+    CHECK(m.total == 0 && m.used + m.cached + m.free == 0);
+}
+
 int main(void) {
+    test_where_the_memory_is();
     test_a_value_by_its_key();
     test_sizes_and_shares();
     test_refresh_processors_and_build();

@@ -414,6 +414,37 @@ int xfsmount_identity(const char *path, uint64_t *ino, uint64_t *size, uint32_t 
     return rc;
 }
 
+/* Who is told that the file at a path is about to be truncated, removed or
+ * replaced, while the path still names it: the filesystem's cache, which
+ * lives above this layer. */
+static void (*change_hook)(const char *path);
+
+void xfsmount_set_change_hook(void (*hook)(const char *path)) {
+    change_hook = hook;
+}
+
+static void about_to_change(const char *path) {
+    if (change_hook != NULL) {
+        change_hook(path);
+    }
+}
+
+int xfsmount_file_key(const char *path, uint64_t *volume, uint64_t *ino, uint64_t *size) {
+    const char *in = NULL;
+    struct xfs *vol = NULL;
+    struct xfs_inode ip;
+    int rc;
+    if (vfs_resolve(path, &in) != NULL) {
+        return KERR_NOTSUP;
+    }
+    rc = enter_and_look_up(path, SHARED, &vol, &ip);
+    if (rc == KERR_OK) {
+        *volume = (uint64_t)(uintptr_t)vol, *ino = ip.ino, *size = ip.size;
+        leave_volume(vol);
+    }
+    return rc;
+}
+
 int xfsmount_stat_full(const char *path, uint32_t *mode, uint64_t *size, uint32_t *nlink) {
     const char *in = NULL;
     const struct vfs_mount *m = vfs_resolve(path, &in);
@@ -910,6 +941,7 @@ static int dir_and_leaf(struct xfs *vol, const char *within, char *dir, uint32_t
                         const char **leaf, uint32_t *namelen);
 
 int xfsmount_unlink_path(const char *path) {
+    about_to_change(path);
     return remove_path(path, false);
 }
 
@@ -1575,6 +1607,7 @@ int xfsmount_rename_new(const char *from, const char *to) {
     if (frc != KERR_NOENT) {
         return frc != KERR_OK ? frc : KERR_INVAL;
     }
+    about_to_change(to);
     return on_one_volume(from, to, rename_new_in);
 }
 
@@ -1585,6 +1618,7 @@ int xfsmount_rename_path(const char *from, const char *to) {
     if (frc != KERR_NOENT) {
         return frc != KERR_OK ? frc : m->ops->rename(m->self, fa, fb);
     }
+    about_to_change(to); /* the file this name had is replaced; `from`'s keeps its inode */
     return on_one_volume(from, to, rename_in);
 }
 
@@ -1758,7 +1792,9 @@ int xfsmount_truncate_path(const char *path, uint64_t size) {
     }
     struct xfs *vol = NULL;
     struct xfs_inode ip;
-    int rc = enter_and_look_up(path, EXCLUSIVE, &vol, &ip);
+    int rc;
+    about_to_change(path);
+    rc = enter_and_look_up(path, EXCLUSIVE, &vol, &ip);
     rc = rc != KERR_OK ? rc : xfs_truncate(vol, &ip, size, now_seconds());
     leave_volume(vol);
     return rc;

@@ -87,6 +87,7 @@
 #include "kernel/netfs_tcp.h"
 #include "kernel/overlayfs.h"
 #include "drivers/cpufreq_jh7110.h"
+#include "kernel/filecache.h"
 #include "kernel/cpuwhy.h"
 #include "kernel/govern.h"
 #include "kernel/i2cdev.h"
@@ -3624,6 +3625,7 @@ static int32_t slowopens_reset(const char *text, uint32_t n) {
 
 static void bring_up_proc(void) {
     (void)procfs_add("/proc/klock", klock_file);
+    (void)procfs_add("/proc/filecache", filecache_report);
     (void)procfs_add("/proc/syscalls", syscall_times_file);
     (void)procfs_add("/proc/slowopens", slowopen_file);
     (void)procfs_add_writer("/proc/slowopens", slowopens_reset);
@@ -6016,6 +6018,10 @@ static void run_user_programs(void) {
     /* Keeps the kernel heap's pages out of the frame pool — a diagnostic for
      * §0's race, which leaks about 1.5 MiB. */
     mem_heap_keep_pages(cmdline_has(boot_cmdline, "minikern.heapkeep"));
+    /* The filesystem's cache: on, and asked for memory before a program is refused any. */
+    filecache_enable(!cmdline_has(boot_cmdline, "minikern.nofilecache"));
+    mem_set_shrinker(filecache_shrink);
+    xfsmount_set_change_hook(filecache_forget_path);
     /* No frame is ever handed out twice: a free becomes a leak. */
     mem_never_reuse(cmdline_has(boot_cmdline, "minikern.neverreuse"));
     /* Every mapping backed at `mmap`, as it was before demand paging. */

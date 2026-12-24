@@ -36,7 +36,7 @@ func TestASnapshotReadsTheKernelsFiles(t *testing.T) {
 	src := fakeSource{
 		"/proc/version":           "minikern version 1.0\n",
 		"/proc/uptime":            "22.37 0.00\n",
-		"/proc/meminfo":           "MemTotal: 8000 kB\nMemFree: 6000 kB\n",
+		"/proc/meminfo":           "MemTotal: 8000 kB\nMemFree: 6000 kB\nMemAvailable: 6500 kB\nCached: 700 kB\nDirty: 12 kB\n",
 		"/proc/mounts":            "ROOT / xfs rw 0 0\nnetfs /net netfs rw 0 0\n",
 		"/proc/stat":              "cpu  0 0 10 90\ncpu0 0 0 10 90\nctxt 42\n",
 		"/proc/ps/by-pid/1/pid":   "1\n",
@@ -48,6 +48,9 @@ func TestASnapshotReadsTheKernelsFiles(t *testing.T) {
 	s := c.Take()
 	if s.Kernel != "minikern version 1.0" || s.UptimeSec != 22.37 || s.Memory.FreeKB != 6000 {
 		t.Fatalf("snapshot %+v", s)
+	}
+	if m := s.Memory; m.AvailableKB != 6500 || m.CachedKB != 700 || m.DirtyKB != 12 {
+		t.Fatalf("memory %+v", m)
 	}
 	if len(s.Mounts) != 2 || s.Mounts[1].At != "/net" || s.Switches != 42 {
 		t.Fatalf("mounts %+v switches %d", s.Mounts, s.Switches)

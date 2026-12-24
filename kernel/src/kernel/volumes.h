@@ -78,6 +78,9 @@ struct fat *volumes_resolve_fat(const char *path, const char **within);
 int volumes_flush_fat(void);
 
 /* The table, for listing `/volumes` and for the boot log. */
+/* Bytes changed and not yet on their device, over every volume mounted here. */
+uint64_t volumes_dirty_bytes(void);
+
 uint32_t volumes_count(void);
 const char *volumes_at(uint32_t i);
 const char *volumes_label(uint32_t i);

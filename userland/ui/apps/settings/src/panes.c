@@ -727,6 +727,40 @@ static uint32_t storage_fill(struct control *out) {
     return n;
 }
 
+/* ── Memory: where it is ────────────────────────────────────────────────── */
+
+static void part_add(struct control *c, enum chart_tone tone, const char *name, const char *note, uint64_t amount) {
+    struct chart_part *p = c->parts < CHART_PARTS ? &c->part[c->parts++] : NULL;
+    if (p != NULL) {
+        *p = (struct chart_part){.amount = amount, .tone = tone};
+        snprintf(p->name, sizeof p->name, "%s", name);
+        snprintf(p->note, sizeof p->note, "%s", note);
+    }
+}
+
+/* minikern's /proc/meminfo, as one bar and its parts, then the sums a
+ * person asks for: what a program could still get, and the swap. */
+static uint32_t memory_fill(struct control *out) {
+    struct memory_facts m;
+    char a[24], b[24];
+    uint32_t n = 0;
+    struct control *c = row(out, &n, CONTROL_CHART, 0, "Memory");
+    facts_memory(text_of("/proc/meminfo"), &m);
+    part_add(c, TONE_USED, "In use", "programs and the system", m.used);
+    part_add(c, TONE_CACHE, "File cache", "files kept in memory; freed when needed", m.cached);
+    part_add(c, TONE_DIRTY, "Waiting to be written", "changes not yet on a disk", m.dirty);
+    part_add(c, TONE_DEVICES, "Devices", "shared with the display, sound and GPU", m.devices);
+    part_add(c, TONE_FREE, "Free", "", m.free);
+    facts_size(m.total, a, sizeof a);
+    fact_add(out, &n, FACT_NO_SHARE, "Installed", "%s", a);
+    facts_size(m.available, a, sizeof a);
+    fact_add(out, &n, facts_share(m.available, m.total), "Available to programs", "%s (free and unused cache)", a);
+    facts_size(m.swap_total - (m.swap_free < m.swap_total ? m.swap_free : m.swap_total), a, sizeof a);
+    facts_size(m.swap_total, b, sizeof b);
+    fact_add(out, &n, FACT_NO_SHARE, "Swap", m.swap_total != 0 ? "%s of %s used" : "none", a, b);
+    return n;
+}
+
 /* ── Sound: the output, the 3D effect, the volumes ─────────────────────── */
 
 enum { SOUND_OUTPUT = 1, SOUND_FORMAT, SOUND_EFFECT, SOUND_MASTER, SOUND_PROGRAM /* + the program's slot */ };
@@ -911,6 +945,7 @@ static const struct pane all_panes[] = {
     {.name = "Date & Time", .icon = ICON_CALENDAR, .about = "The time zone this computer keeps.", .fill = time_fill, .act = time_act},
     {.name = "Network", .icon = ICON_BROWSER, .about = "This computer's name, and how it is connected.", .fill = network_fill, .act = network_act},
     {.name = "Storage", .icon = ICON_DRIVE, .about = "The disks in use and how full they are.", .fill = storage_fill},
+    {.name = "Memory", .icon = ICON_MEMORY, .about = "Where this computer's memory is right now.", .fill = memory_fill},
     {.name = "Sound", .icon = ICON_MEDIA, .about = "Where sound goes.", .fill = sound_fill, .act = sound_act},
     {.name = "This RIO OS", .icon = ICON_HOME, .about = "What this system is.", .fill = about_fill},
     {.name = "Software Update", .icon = ICON_RESTART, .about = "The installed version and where new ones come from.", .fill = update_fill, .act = update_act},

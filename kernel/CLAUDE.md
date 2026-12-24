@@ -253,6 +253,17 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   after, with a possible wait for the disk in between: another thread of the process that came to the page meanwhile
   ran or read zeroes (SIGILL where memory, looked at afterwards, holds a sound instruction; silent for data). The harts'
   instruction caches are told before the mapping too. Found with Firefox, whose dozens of threads fault one library in.
+- **The filesystem's cache** (2026-12-24, plan K5.1; `core/filecache.h` the bookkeeping, `kernel/filecache.h` the rest).
+  A file mapped (`mmap` of a disk file) or run (`execve`: program, interpreter, loader) is read once, shared by every
+  process and **kept after its last user until a program wants the memory** (`mem_set_shrinker`: asked before a user
+  allocation is refused; it also keeps 128 MiB free for the kernel's own). Keyed by volume and inode, never a path.
+  Nothing older than the file is served: an entry is dropped when the file is opened for writing, when a writer closes,
+  at truncate, unlink and a rename over it (`xfsmount_set_change_hook`), and when its size is not the file's; a file
+  with a writer open is not cached. Only this kernel's XFS, not netfs or FAT. **A change made by the kernel itself
+  through `xfsmount_write` that keeps the size is not seen**: no program maps such a file today. `/proc/filecache`,
+  `/proc/meminfo` (`Cached`, `Dirty`, `MemAvailable` = free + idle cache), `sysinfo`'s `bufferram`;
+  `minikern.nofilecache` is the control. `tests/userland/filecache` (Linux the reference), `filecache_test`.
+  Not yet: mappings share the cache's pages (each process still copies what it touches, K5.2), `read()` (K5.3).
 - **`epoll_pwait` and `poll` wait in the kernel** (2026-12-24, `wait_ready`): until what they watch is ready, the
   time is up, or a signal comes (EINTR). `epoll_pwait` used to return 0 at the first wake of the poller key (any
   readiness change anywhere) and after 10 ms of a wait "for ever"; `poll` looked again each 1 ms. With Firefox's ~30
