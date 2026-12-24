@@ -39,7 +39,11 @@ tool/sbin/apk.static --arch riscv64 --root $PWD/root --initdb --usermode --no-sc
 ```
 
 Only what Firefox loads goes to the board: every file of `usr/lib/firefox`, and the libraries reached from
-their `NEEDED` entries, each copied under its soname into one directory. Three are left out on purpose:
+their `NEEDED` entries, each copied under its soname into one directory. **NSS loads its modules by name
+when it starts**, so no `NEEDED` entry leads to them: `libsoftokn3.so`, `libfreeblpriv3.so`, `libfreebl3.so`,
+`libnssckbi.so`, `libnsssysinit.so` and what they need (`libsqlite3.so.0`) are copied as well. Without them
+every HTTPS connection is torn down as it is made (`failed to initialize NSS with codes -5977 -5925` under
+`MOZ_LOG=pipnss:4`), and nothing else says why. Three are left out on purpose:
 `libwayland-client`, `-cursor` and `-egl`, because the board's own carry RIO's transport over kernel ports
 and Alpine's would look for a socket that does not exist. Alpine's musl is left out too: the board's
 `/lib/ld-musl-riscv64.so.1` is the same musl 1.2.5.
@@ -102,7 +106,7 @@ work still to do.
 | 7 | `fcntl(F_ADD_SEALS)` with `F_SEAL_FUTURE_WRITE` refused (EINVAL) | not kept by the kernel yet; Firefox goes on without | open, small |
 | 8 | `fallocate` on a disk file: EOPNOTSUPP | only memfds have it | open; SQLite and the cache ask for it and go on |
 | 9 | `syscall: 434`, `213`, `44`, `223` not implemented | `pidfd_open`, `readahead`, `fstatfs`, `fadvise64` | open; Firefox falls back for each (SIGCHLD for the first) |
-| 11 | a network page is never fetched | Firefox takes HTTP/3 (QUIC over UDP) for a site that offers it; what QUIC needs of UDP sockets here is not yet looked at | open; `network.http.http3.enable` false meanwhile |
+| 11 | a network page is never fetched | two causes. NSS's modules were not on the board (above: the probe's own fault). And Firefox takes HTTP/3 (QUIC over UDP) for a site that offers it; what QUIC needs of UDP sockets here is not yet looked at | the modules copied; HTTP/3 open, `network.http.http3.enable` false meanwhile |
 | 12 | `Failed to launch tab subprocess @FSC::SFNS::Send` | the fork server's route does not work yet (its socket is closed when the parent sends) | open; `dom.ipc.forkserver.enable` false meanwhile: children are started directly, and work |
 | 13 | a child ends with SIGILL once seven processes run (`illegal instruction at sepc ...`, the reported instruction a valid one) | not known: a Rust abort, or a hart running stale code | **open: next** |
 | 14 | each process reads all of `libxul.so` (140 MB) for itself; a start takes a minute | kernel: a private file mapping is a copy of the whole file for each open, with no cache shared between processes | open; the largest cost in time and memory |
@@ -112,12 +116,16 @@ Not faults, though the trace shows them: `prctl(PR_SET_VMA)` EINVAL (naming anon
 without that option answers the same), `membarrier(PRIVATE_EXPEDITED)` EPERM before a registration (as
 Linux), `readlinkat` EINVAL on what is no link, `mremap` EINVAL at the end of musl's stack probe.
 
-**Where the probe stands (2026-12-24).** Headless, Firefox 151 starts, runs its chrome JavaScript, lays a
-page out and writes its picture: `--screenshot` of `about:mozilla` at 1024x640 took 51 seconds on the
-board (`refs/ui/2026-12-24-firefox-headless-on-minikern.png`; that page is drawn in the parent process).
-A local HTML file with a script was drawn by a content process once (2 min 46 s, with the call trace on).
-Since then the runs with all seven processes end in row 13, so that is not yet repeatable; and no page
-has been fetched from the network (rows 11 and 13). The names resolve and TCP connections are made.
+**Where the probe stands (2026-12-24).** Headless, Firefox 151 on minikern on the board:
+
+| Page | Drawn by | Time | Evidence |
+|---|---|---|---|
+| `about:mozilla` | the parent process | 51 s | `refs/ui/2026-12-24-firefox-headless-on-minikern.png` |
+| `file:///tmp/t.html` with a script | a content process | 2 min | (the script's "42" in the picture) |
+| `https://example.com/` | a content process; the name resolved, TCP, TLS 1.3, HTTP/2 | 1 min 49 s | `refs/ui/2026-12-24-firefox-headless-https-example-com.png` |
+
+The boxes in the last picture are scripts the board has no font for. Each run starts from an empty
+profile. Not yet repeatable every time: one run in several ends with a child's SIGILL (row 13).
 
 **The settings the probe runs with** (`/opt/alpine/firefox/browser/defaults/preferences/rio.js`):
 

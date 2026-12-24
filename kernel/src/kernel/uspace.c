@@ -1102,6 +1102,19 @@ static void report_text_of(const char *reg, uint64_t value) {
     }
 }
 
+/* What memory holds at a faulting pc, to set beside what the hart says it
+ * ran (stval, for an illegal instruction): when memory holds a sound
+ * instruction and the hart trapped on it all the same, the hart ran what its
+ * instruction cache remembered of the page, not what the page holds now. */
+static void report_code_at(uint64_t pc) {
+    uint32_t word = 0;
+    if (uspace_copy_in(&word, pc, sizeof word) == KERR_OK) {
+        kprintf("uspace:   memory at the pc holds %08x\n", word);
+    } else {
+        kprintf("uspace:   memory at the pc cannot be read\n");
+    }
+}
+
 /* What is known of the fault that ended the running process, if that is
  * what its fatal signal came from. */
 static void report_fatal_fault(void) {
@@ -1113,6 +1126,7 @@ static void report_fatal_fault(void) {
             trap_cause_name(last_fault.cause), (unsigned long long)last_fault.stval,
             (unsigned long long)last_fault.a0, (unsigned long long)last_fault.a1, (unsigned long long)last_fault.a2);
     report_place("pc", p, last_fault.sepc);
+    report_code_at(last_fault.sepc);
     report_place("ra", p, last_fault.ra);
     report_text_of("a0", last_fault.a0);
     report_text_of("a1", last_fault.a1);
@@ -1322,6 +1336,10 @@ static bool on_user_trap(struct trapframe *tf) {
      * by without them. */
     kprintf("uspace:   a0 %016llx a1 %016llx a2 %016llx\n", (unsigned long long)tf->x[10],
             (unsigned long long)tf->x[11], (unsigned long long)tf->x[12]);
+    if (uspace_current() != NULL && !pc_is_the_kernels) {
+        report_place("pc", uspace_current(), tf->sepc);
+        report_code_at(tf->sepc);
+    }
     /* **What is at the entry stack pointer, now.**
      *
      * `p->stack_top` holds the stack pointer the process was started on —
