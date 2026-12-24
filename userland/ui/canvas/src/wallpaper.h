@@ -8,10 +8,18 @@
 #include <stdint.h>
 
 #include "canvas.h"
+#include "theme.h"
 
 /* RIO's own wallpaper and its blurred copy, both width x height, made here
  * (free their px). 0, or -1 without memory. */
 int wallpaper_own(int32_t width, int32_t height, struct canvas *wallpaper, struct canvas *blurred);
+
+/* A live theme's wallpaper as it looks now (theme_look_at), and its blurred
+ * copy, both width x height, made here (free their px): the sky, the sun or
+ * the moon where it stands, the season's land, stars by night. 0, or -1
+ * without memory. */
+int wallpaper_live(const struct theme_look *look, int32_t width, int32_t height, struct canvas *wallpaper,
+                   struct canvas *blurred);
 
 /* The part of a picture pw x ph that fills a screen sw x sh without being
  * stretched: as much of it as has the screen's shape, from its middle. An

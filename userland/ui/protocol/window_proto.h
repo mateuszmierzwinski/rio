@@ -55,6 +55,7 @@ enum window_event_kind {
     EV_CREATED = 4,  /* handle, ok: what became of a create */
     EV_RESIZED = 5,  /* handle, ok: what became of a resize */
     EV_CONFIGURE = 6, /* handle, x, y: the desktop asks for a window x wide and y high (the program resizes, if it will) */
+    EV_LOOK = 7,     /* the look changed (the control's `look`): the program draws itself again in it */
 };
 
 struct window_request { /* 96 bytes */
@@ -84,7 +85,8 @@ struct window_slot {
 struct window_control {
     uint32_t magic, version;
     _Atomic uint32_t server; /* displayd's pid while it serves, 0 otherwise */
-    uint32_t reserved[13];
+    _Atomic uint32_t look;   /* how things are drawn now, light or dark and in what shade: a look word (canvas/src/look.h); 0 plain day */
+    uint32_t reserved[12];
     struct window_slot slot[WINDOW_SLOTS];
 };
 

@@ -1,10 +1,11 @@
+#include "look.h"
 #include "launch.h"
 
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
-#define INK 0xff1d2633u
+#define INK look_ink()
 #define ICON_X 70 /* the icons' centre line, as desktop_icons draws them */
 
 static const struct launch_entry desktop[] = {
@@ -134,7 +135,7 @@ static void draw_power(struct canvas *surface, const struct canvas_font *font, i
 
 void launch_menu_draw(struct canvas *surface, const struct canvas_font *font, const struct launch_entry *e,
                       uint32_t rows, int32_t lit, int32_t power_lit) {
-    canvas_fill(surface, (struct canvas_rect){0, 0, surface->width, surface->height}, canvas_rgba(255, 255, 255, 215));
+    canvas_fill(surface, (struct canvas_rect){0, 0, surface->width, surface->height}, look_glass(215));
     for (uint32_t i = 0; i < rows; i++) {
         int32_t y = MENU_PAD + (int32_t)i * MENU_ROW;
         if ((int32_t)i == lit) {

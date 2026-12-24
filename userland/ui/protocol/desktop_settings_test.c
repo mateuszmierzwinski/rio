@@ -23,7 +23,17 @@ int main(void) {
     char out[DESKTOP_SETTINGS_BYTES];
     struct desktop_settings s = parse("clock=12\nveil=200\n");
     CHECK(s.clock12 && s.veil == 200);
-    CHECK(desktop_settings_format(&s, out) == strlen("clock=12\nveil=200\nwallpaper=\n") && strcmp(out, "clock=12\nveil=200\nwallpaper=\n") == 0);
+    CHECK(desktop_settings_format(&s, out) == strlen("clock=12\nveil=200\nwallpaper=\ntheme=\n") && strcmp(out, "clock=12\nveil=200\nwallpaper=\ntheme=\n") == 0);
+    s = parse("theme=winter\n");
+    CHECK(strcmp(s.theme, "winter") == 0 && desktop_settings_format(&s, out) > 0 && strstr(out, "theme=winter\n") != NULL);
+    s = parse("theme=winter\ntheme=Winter\n"); /* not lowercase letters: refused, the one before kept */
+    CHECK(strcmp(s.theme, "winter") == 0);
+    s = parse("theme=winter\ntheme=averyveryverylongword\n");
+    CHECK(strcmp(s.theme, "winter") == 0);
+    s = parse("theme=winter\ntheme=\n"); /* empty: none again */
+    CHECK(s.theme[0] == '\0');
+    s = parse("theme=../x\n");
+    CHECK(s.theme[0] == '\0');
     s = parse("wallpaper=/usr/share/wallpapers/Dawn.jpg\nclock=12\n");
     CHECK(strcmp(s.wallpaper, "/usr/share/wallpapers/Dawn.jpg") == 0 && s.clock12);
     CHECK(desktop_settings_format(&s, out) > 0 && strstr(out, "wallpaper=/usr/share/wallpapers/Dawn.jpg\n") != NULL);

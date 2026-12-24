@@ -63,6 +63,23 @@ cc_test(
     deps = [":mixer"],
 )
 
+# The time zone as /etc/localtime, made from a short table of zones.
+cc_library(
+    name = "tzfile",
+    srcs = ["src/tzfile.c"],
+    hdrs = ["src/tzfile.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "tzfile_test",
+    size = "small",
+    srcs = ["test/tzfile_test.c"],
+    copts = _COPTS,
+    deps = [":tzfile"],
+)
+
 # System Settings (plan E4.13): a window of libui with a list of views. The
 # version it shows is the repository's series; a board build stamps the time
 # (build_board.sh), a host build says "not stamped".
@@ -81,5 +98,6 @@ cc_binary(
         ":facts",
         ":mixer",
         ":netconf",
+        ":tzfile",
     ],
 )

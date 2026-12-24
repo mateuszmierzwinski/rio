@@ -14,6 +14,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "look.h"
 #include "canvas.h"
 #include "effects.h"
 #include "files.h"
@@ -34,10 +35,10 @@
 #define ROW_H 28
 #define PAPER UI_PAPER
 #define SIDE_TINT canvas_rgba(80, 100, 130, 20) /* a little shade over the paper */
-#define INK 0xff1d2633u
-#define GREY 0xff667280u
+#define INK look_ink()
+#define GREY look_grey()
 #define LIT canvas_rgba(60, 130, 210, 80)       /* the selection */
-#define FIELD canvas_rgba(255, 255, 255, 180)   /* the bar's buttons and path field */
+#define FIELD look_field(180)   /* the bar's buttons and path field */
 #define DOUBLE_CLICK_S 0.5
 #define WHEEL_UP 8u
 #define WHEEL_DOWN 16u
@@ -132,7 +133,7 @@ static void draw_arrows(struct canvas *c) {
     bool can[3] = {f.history.at > 0, f.history.at + 1u < f.history.n, strcmp(f.path, "/") != 0};
     canvas_round_rect(c, (struct canvas_rect){ARROWS_X, 7, 3 * ARROW_W, 26}, 8, FIELD);
     for (int32_t i = 0; i < 3; i++) {
-        arrow(c, (enum arrow)i, ARROWS_X + i * ARROW_W + ARROW_W / 2, 20, can[i] ? INK : 0xffb0b8c0u);
+        arrow(c, (enum arrow)i, ARROWS_X + i * ARROW_W + ARROW_W / 2, 20, can[i] ? INK : (look_dark() ? 0xff5c6880u : 0xffb0b8c0u));
     }
 }
 
@@ -355,6 +356,8 @@ static void run(void) {
             on_key(ev.keysym);
         } else if (got == 1 && ev.kind == EV_CONFIGURE) {
             take_size(ev.x, ev.y);
+        } else if (got == 1 && ev.kind == EV_LOOK) {
+            draw(); /* light or dark changed */
         }
     }
 }

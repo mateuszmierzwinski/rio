@@ -175,6 +175,28 @@ static void reap(struct clients *c, uint32_t i) {
     atomic_store_explicit(&s->state, SLOT_FREE, memory_order_release);
 }
 
+/* A connection's windows' tabs drawn again: their titles in the ink of now. */
+static void frames_again(struct clients *c, uint32_t i) {
+    for (uint32_t k = 0; k < CLIENT_WINDOWS_MAX; k++) {
+        if (c->client[i].win[k].scene_id != 0) {
+            draw_frame(c, &c->client[i].win[k]);
+        }
+    }
+}
+
+void clients_look(struct clients *c, uint32_t word) {
+    if (c->control == NULL) {
+        return;
+    }
+    atomic_store(&c->control->look, word);
+    for (uint32_t i = 0; i < WINDOW_SLOTS; i++) {
+        if (atomic_load_explicit(&c->control->slot[i].state, memory_order_acquire) == SLOT_TAKEN) {
+            send_event(c, i, (struct window_event){.kind = EV_LOOK});
+        }
+        frames_again(c, i);
+    }
+}
+
 void clients_poll(struct clients *c) {
     if (c->control == NULL) {
         return;

@@ -87,10 +87,10 @@ check "the plate's close mark closes Files" is "$(running '[r]io-files')" 0
 act -click 40,15
 act -click 60,156                     # System Settings
 check "Menu starts System Settings" is "$(running '[r]io-settings')" 1
-act -click 935,284                    # the 12-hour clock's toggle, in its Desktop view (the third window)
+act -click 1055,284                    # the 12-hour clock's toggle, in its Desktop view (the third window)
 other=$(ssh_board 'grep "^clock=" /etc/rio/desktop.conf 2>/dev/null')
 check "the clock toggle writes the setting" [ -n "$other" -a "$other" != "$clock" ]
-act -click 935,284
+act -click 1055,284
 back=$(ssh_board 'grep "^clock=" /etc/rio/desktop.conf 2>/dev/null')
 check "and puts it back" is "$back" "${clock:-clock=24}"
 act -key Alt+F4

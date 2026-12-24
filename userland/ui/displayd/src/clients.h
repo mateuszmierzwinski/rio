@@ -52,6 +52,10 @@ struct clients {
 void clients_init(struct clients *c, struct window_control *control, uint32_t *const surfaces[WINDOW_SLOTS],
                   struct scene *scene, const struct canvas_font *font, struct clients_ports ports);
 
+/* The look changed (a look word, look.h): it is put where programs read it,
+ * and each connected one is told to draw itself again. */
+void clients_look(struct clients *c, uint32_t word);
+
 /* Every connection's new requests handled, dead programs' windows closed. */
 void clients_poll(struct clients *c);
 

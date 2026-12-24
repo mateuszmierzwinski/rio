@@ -1,3 +1,4 @@
+#include "look.h"
 #include "chrome.h"
 
 #include "launch.h"
@@ -11,7 +12,7 @@
 #define TITLE_PAD 16
 #define TITLE_PX 15.0f
 #define TAB_ROWS_FOR_PLACING 28 /* contents sit as in a 28-row tab: the padding taken off is the foot's */
-#define INK 0xff1d2633u
+#define INK look_ink()
 
 struct canvas_rect chrome_content(const struct canvas *surface) {
     return (struct canvas_rect){MARGIN, CHROME_TITLE_HEIGHT + 6, surface->width - 2 * MARGIN,
@@ -75,7 +76,7 @@ static void tab_contents(struct canvas *c, const struct canvas_tab *t, enum icon
  * scene's veil over the glass: one surface, as in the concept, the same under
  * the server's windows and programs'. */
 static void tab_glass(struct canvas *c, const struct canvas_tab *t) {
-    canvas_fill_over(c, (struct canvas_rect){0, 0, t->width + t->flare, 1}, canvas_rgba(255, 255, 255, 220));
+    canvas_fill_over(c, (struct canvas_rect){0, 0, t->width + t->flare, 1}, look_glass(220));
 }
 
 /* A hairline round the body's sides and foot, so light glass reads against light glass. */

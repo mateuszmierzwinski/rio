@@ -1,10 +1,12 @@
 #include "desktop_settings.h"
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
 #include <string.h>
 
 struct desktop_settings desktop_settings_defaults(void) {
-    return (struct desktop_settings){.clock12 = false, .veil = DESKTOP_VEIL_DEFAULT, .wallpaper = ""};
+    return (struct desktop_settings){.clock12 = false, .veil = DESKTOP_VEIL_DEFAULT, .wallpaper = "", .theme = ""};
 }
 
 /* A whole decimal number of at most 4 digits in [text, text + n), or -1. */
@@ -38,6 +40,21 @@ static void take_wallpaper(struct desktop_settings *s, const char *value, size_t
     s->wallpaper[n] = '\0';
 }
 
+/* A live theme's word as the file may give it: lowercase letters, short
+ * enough; empty for none. Anything else leaves s as it was. */
+static void take_theme(struct desktop_settings *s, const char *value, size_t n) {
+    if (n >= DESKTOP_THEME_WORD) {
+        return;
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (value[i] < 'a' || value[i] > 'z') {
+            return;
+        }
+    }
+    memcpy(s->theme, value, n);
+    s->theme[n] = '\0';
+}
+
 /* One line `key=value` (no newline) applied to s, if it is one it knows. */
 static void apply(struct desktop_settings *s, const char *line, size_t n) {
     const char *eq = memchr(line, '=', n);
@@ -49,6 +66,8 @@ static void apply(struct desktop_settings *s, const char *line, size_t n) {
         s->veil = v;
     } else if (key == 9 && memcmp(line, "wallpaper", 9) == 0) {
         take_wallpaper(s, eq + 1, n - key - 1u);
+    } else if (key == 5 && memcmp(line, "theme", 5) == 0) {
+        take_theme(s, eq + 1, n - key - 1u);
     }
 }
 
@@ -66,9 +85,20 @@ struct desktop_settings desktop_settings_parse(const char *text, size_t n) {
 }
 
 size_t desktop_settings_format(const struct desktop_settings *s, char *out) {
-    int n = snprintf(out, DESKTOP_SETTINGS_BYTES, "clock=%d\nveil=%d\nwallpaper=%.*s\n", s->clock12 ? 12 : 24,
-                     (int)s->veil, (int)(DESKTOP_WALLPAPER_PATH - 1u), s->wallpaper);
+    int n = snprintf(out, DESKTOP_SETTINGS_BYTES, "clock=%d\nveil=%d\nwallpaper=%.*s\ntheme=%.*s\n",
+                     s->clock12 ? 12 : 24, (int)s->veil, (int)(DESKTOP_WALLPAPER_PATH - 1u), s->wallpaper,
+                     (int)(DESKTOP_THEME_WORD - 1u), s->theme);
     return n > 0 ? (size_t)n : 0;
+}
+
+void desktop_zone_reload(void) {
+    /* either spelling means /etc/localtime; the library reads the file again only when the spelling changes */
+    if (getenv("TZ") != NULL) {
+        (void)unsetenv("TZ");
+    } else {
+        (void)setenv("TZ", ":/etc/localtime", 1);
+    }
+    tzset();
 }
 
 /* Whether text[0..n) is exactly `word`, alone or followed by a newline. */

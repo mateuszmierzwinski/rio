@@ -1,3 +1,4 @@
+#include "look.h"
 #include "icons.h"
 
 #include <math.h>
@@ -156,7 +157,7 @@ static void app(const struct pen *p) {
 typedef void (*icon_painter)(const struct pen *p);
 
 /* Indexed by enum icon (ICON_NONE draws nothing). */
-#define FLAT 0xff3a4552u /* the flat marks' one colour: dark grey, no tile */
+#define FLAT (look_dark() ? 0xffd5dde8u : 0xff3a4552u) /* the flat marks' one colour, no tile: dark grey, light on dark glass */
 #define ARC_STEPS 40
 
 /* An arc drawn as a string of discs about (cx, cy): from `from` to `to`

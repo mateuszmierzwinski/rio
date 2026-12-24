@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "look.h"
 #include "canvas.h"
 #include "effects.h"
 #include "icons.h"
@@ -20,8 +21,8 @@
 #include "text.h"
 #include "ui.h"
 
-#define START_WIDTH 760
-#define START_HEIGHT 540 /* the Desktop view with two rows of thumbnails fits */
+#define START_WIDTH 880  /* four thumbnails side by side */
+#define START_HEIGHT 640 /* the Desktop view with three rows of them fits */
 #define WIDTH (s.win.canvas.width) /* the window as it is now */
 #define HEIGHT (s.win.canvas.height)
 #define SIDE_W (s.only != NULL ? 0 : 204) /* the list of views; the mixer has none */
@@ -53,11 +54,11 @@
 #define WHEEL_DOWN 16u
 #define NO_ROW UINT32_MAX
 #define PAPER UI_PAPER
-#define INK 0xff1d2633u
-#define GREY 0xff667280u
-#define ACCENT 0xff2d6f93u
-#define TRACK 0xffc9d2dau
-#define BOX canvas_rgba(255, 255, 255, 200)
+#define INK look_ink()
+#define GREY look_grey()
+#define ACCENT (look_dark() ? 0xff5fa8d3u : 0xff2d6f93u)
+#define TRACK (look_dark() ? 0xff48546cu : 0xffc9d2dau)
+#define BOX look_field(200)
 #define BOX_EDGE canvas_rgba(120, 135, 150, 90)
 #define SIDE_TINT canvas_rgba(80, 100, 130, 22)
 #define LIT canvas_rgba(60, 130, 210, 70)
@@ -336,7 +337,7 @@ static void draw_list(void) {
     const struct control *c = &s.row[s.open];
     struct canvas_rect l = list_box();
     canvas_round_rect(&s.win.canvas, (struct canvas_rect){l.x - 1, l.y - 1, l.w + 2, l.h + 2}, 8, BOX_EDGE);
-    canvas_round_rect(&s.win.canvas, l, 7, 0xfff7f9fbu);
+    canvas_round_rect(&s.win.canvas, l, 7, look_dark() ? 0xff26304au : 0xfff7f9fbu);
     for (uint32_t i = 0; i < c->options; i++) {
         int32_t y = l.y + 4 + (int32_t)i * OPTION_ROW;
         if (i == c->chosen) {
@@ -611,6 +612,8 @@ static void run(void) {
         }
         if (got == 1 && ev.kind == EV_POINTER) {
             on_pointer(&ev);
+        } else if (got == 1 && ev.kind == EV_LOOK) {
+            draw(); /* light or dark changed */
         } else if (got == 1 && ev.kind == EV_CONFIGURE) {
             take_size(ev.x, ev.y);
         } else if (got == 1 && ev.kind == EV_KEY && ev.down != 0) {

@@ -1,5 +1,7 @@
 #include "ui.h"
 
+#include "look.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/futex.h>
@@ -61,6 +63,7 @@ int ui_connect(struct ui *u) {
     } else if (claim(u) == 0 && surface_of(u) == 0) {
         u->next_handle = 1;
         u->server = atomic_load(&u->control->server);
+        (void)look_take(atomic_load_explicit(&u->control->look, memory_order_relaxed)); /* the look there is, before the first thing is drawn */
         return 0;
     }
     int saved = errno;
@@ -102,6 +105,7 @@ static void sleep_on(struct ui *u, uint32_t seen, int ms) {
 
 int ui_next_event(struct ui *u, struct window_event *ev, int timeout_ms) {
     uint32_t seen = atomic_load(&u->slot->event_wake);
+    (void)look_take(atomic_load_explicit(&u->control->look, memory_order_relaxed));
     uint32_t read = atomic_load_explicit(&u->slot->events_read, memory_order_relaxed);
     if (server_gone(u)) {
         return -1;
@@ -114,6 +118,7 @@ int ui_next_event(struct ui *u, struct window_event *ev, int timeout_ms) {
     }
     *ev = u->slot->event[read % WINDOW_RING];
     atomic_store_explicit(&u->slot->events_read, read + 1u, memory_order_release);
+    (void)look_take(atomic_load_explicit(&u->control->look, memory_order_relaxed)); /* again: it may have changed while we slept, and this event says so */
     return 1;
 }
 

@@ -16,6 +16,7 @@
 #include <termios.h>
 #include <unistd.h>
 
+#include "look.h"
 #include "canvas.h"
 #include "keys.h"
 #include "text.h"
@@ -28,16 +29,23 @@
 #define PAD 12 /* clear of the frame and its rounded corners */
 #define GLYPHS 224u /* code points 32..255 */
 #define PAPER UI_PAPER
-#define INK 0xff1d2633u
 #define COMMAND_MAX 8 /* the program and its arguments */
 #define QUIET_POLLS 60u /* after this many polls with no output, poll slower */
 
-/* The sixteen colours on light paper, then the default ink. */
-static const uint32_t palette[17] = {
+#define DEFAULT_INK 16u
+
+/* The sixteen colours on light paper. */
+static const uint32_t palette[16] = {
     0xff1d2633u, 0xffc0392bu, 0xff1e8449u, 0xffa67c00u, 0xff2f6fc0u, 0xff8e44adu, 0xff148f9eu, 0xff5d6d7eu,
     0xff566573u, 0xffe74c3cu, 0xff27ae60u, 0xffd4a017u, 0xff3498dbu, 0xffaf7ac5u, 0xff17a2b8u, 0xff85929eu,
-    INK,
 };
+
+/* A colour by its number: the default ink, and "black", which is the ink's
+ * colour on light paper, are whatever text is drawn in now (light on dark
+ * glass); the rest read on both. */
+static uint32_t colour(uint32_t index) {
+    return index == 0 || index >= DEFAULT_INK ? look_ink() : palette[index];
+}
 
 static struct {
     struct ui ui;
@@ -117,9 +125,9 @@ static void draw_glyph(struct canvas *c, int32_t x, int32_t y, uint8_t ch, uint3
 
 /* A cell's ink and paper: its colours, swapped when reversed or under the cursor. */
 static void colours_of(const struct vt_cell *cell, bool cursor, uint32_t *ink, uint32_t *paper) {
-    uint32_t fg = palette[cell->fg <= 16 ? cell->fg : 16], bg = cell->bg < 16 ? palette[cell->bg] : PAPER;
+    uint32_t fg = colour(cell->fg), bg = cell->bg < 16 ? colour(cell->bg) : PAPER;
     bool swap = ((cell->attr & VT_REVERSE) != 0) != cursor;
-    *ink = swap ? (cell->bg < 16 ? bg : 0xfff4f6f8u) : fg;
+    *ink = swap ? (cell->bg < 16 ? bg : (look_dark() ? 0xff141c2cu : 0xfff4f6f8u)) : fg;
     *paper = swap ? fg : bg;
 }
 
@@ -263,6 +271,9 @@ static void run(void) {
             quiet = 0;
         } else if (got == 1 && ev.kind == EV_CONFIGURE) {
             take_size(ev.x, ev.y);
+        } else if (got == 1 && ev.kind == EV_LOOK) {
+            clear_window(); /* light or dark changed: every character in the new ink */
+            repaint();
         }
         came = pump();
         if (came < 0 || waitpid(t.child, NULL, WNOHANG) == t.child) {

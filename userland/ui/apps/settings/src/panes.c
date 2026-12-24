@@ -29,6 +29,9 @@
 #include "netconf.h"
 #include "picture.h"
 #include "wallpaper.h"
+#include "theme.h"
+#include "tzfile.h"
+#include <time.h>
 
 extern char **environ;
 
@@ -132,6 +135,7 @@ static void option_add(struct control *c, const char *text, bool current) {
 
 enum { DESKTOP_CLOCK = 1, DESKTOP_VEIL, DESKTOP_WALLPAPER, DESKTOP_PICK, DESKTOP_PICK_CANCEL };
 
+#define LIVE_MARK '\x01' /* before a live theme's word, where a wallpaper has its path (no path begins so) */
 #define OWN_WALLPAPER "RIO's own"
 #define FROM_PICTURE "From picture"
 #define SYSTEM_WALLPAPERS "/usr/share/wallpapers"
@@ -174,14 +178,25 @@ static bool is_a_picture(const char *name) {
 
 /* ── the thumbnails ────────────────────────────────────────────────────── */
 
-/* The small picture of a wallpaper ("": RIO's own, drawn at that size): the
+/* A live theme's small picture: how it looks at this time of day. */
+static int live_thumb(const char *word, struct canvas *out, struct canvas *blurred) {
+    time_t t = time(NULL);
+    struct tm tm;
+    struct theme_look look;
+    localtime_r(&t, &tm);
+    look = theme_look_at(theme_named(word), (uint32_t)(tm.tm_hour * 60 + tm.tm_min));
+    return wallpaper_live(&look, THUMB_W, THUMB_H, out, blurred);
+}
+
+/* The small picture of a wallpaper ("": RIO's own, drawn at that size; a
+ * live theme's word after LIVE_MARK: that theme now): otherwise the
  * picture's middle in a screen's shape. False for a file that cannot be
  * read as a picture, and without memory. */
 static bool make_thumb(const char *path, struct canvas *out) {
     struct canvas picture = {0}, blurred = {0};
     bool ok;
-    if (path[0] == '\0') {
-        ok = wallpaper_own(THUMB_W, THUMB_H, out, &blurred) == 0;
+    if (path[0] == '\0' || path[0] == LIVE_MARK) {
+        ok = (path[0] == '\0' ? wallpaper_own(THUMB_W, THUMB_H, out, &blurred) : live_thumb(path + 1, out, &blurred)) == 0;
         free(blurred.px);
         return ok;
     }
@@ -243,17 +258,28 @@ static void pictures_folder(char *out, size_t room) {
     snprintf(out, room, "%s/Pictures", home != NULL ? home : "/root");
 }
 
-/* The Wallpaper thumbnails: RIO's own, RIO's pictures, the person's, and
+/* The live themes offered, each as LIVE_MARK and its word where a picture
+ * has its path. */
+static void offer_themes(struct control *c, enum theme current) {
+    for (int t = THEME_SPRING; t < THEME_COUNT; t++) {
+        char marked[DESKTOP_THEME_WORD + 1u];
+        snprintf(marked, sizeof marked, "%c%s", LIVE_MARK, theme_word((enum theme)t));
+        offer(c, theme_title((enum theme)t), marked, (enum theme)t == current);
+    }
+}
+
+/* The thumbnails: the live themes, RIO's own, RIO's pictures, the person's, and
  * last "From picture", which opens the picker and, while a picture from
  * elsewhere is the wallpaper, shows that one. */
 static void wallpaper_row(struct control *out, uint32_t *n, const struct desktop_settings *d) {
     char pictures[DESKTOP_WALLPAPER_PATH];
-    struct control *c = row(out, n, CONTROL_THUMBS, DESKTOP_WALLPAPER, "Wallpaper");
-    bool listed = d->wallpaper[0] == '\0';
-    offer(c, OWN_WALLPAPER, "", listed);
-    offer_folder(c, SYSTEM_WALLPAPERS, d->wallpaper);
+    struct control *c = row(out, n, CONTROL_THUMBS, DESKTOP_WALLPAPER, "Live themes and wallpapers");
+    bool live = theme_named(d->theme) != THEME_NONE, listed = live || d->wallpaper[0] == '\0';
+    offer_themes(c, theme_named(d->theme));
+    offer(c, OWN_WALLPAPER, "", !live && d->wallpaper[0] == '\0');
+    offer_folder(c, SYSTEM_WALLPAPERS, live ? "" : d->wallpaper);
     pictures_folder(pictures, sizeof pictures);
-    offer_folder(c, pictures, d->wallpaper);
+    offer_folder(c, pictures, live ? "" : d->wallpaper);
     listed = listed || strcmp(wallpapers.path[c->chosen], d->wallpaper) == 0;
     for (uint32_t i = 0; i < c->options; i++) {
         c->thumb[i] = thumb_of(i);
@@ -359,6 +385,7 @@ static void pick(struct desktop_settings *d, const struct control *c) {
         go_to(item->name);
     } else if (snprintf(path, sizeof path, "%s%s%s", picker.dir, strcmp(picker.dir, "/") == 0 ? "" : "/", item->name) < (int)sizeof path) {
         snprintf(d->wallpaper, sizeof d->wallpaper, "%s", path);
+        d->theme[0] = '\0';
         picker.open = false;
     }
 }
@@ -373,8 +400,11 @@ static void desktop_change(struct desktop_settings *d, const struct control *c) 
         d->veil = DESKTOP_VEIL_MIN + c->level * (DESKTOP_VEIL_MAX - DESKTOP_VEIL_MIN) / 100;
     } else if (c->id == DESKTOP_WALLPAPER && c->chosen + 1u == c->options) {
         open_the_picker();
+    } else if (c->id == DESKTOP_WALLPAPER && c->chosen < c->options && wallpapers.path[c->chosen][0] == LIVE_MARK) {
+        snprintf(d->theme, sizeof d->theme, "%s", wallpapers.path[c->chosen] + 1);
     } else if (c->id == DESKTOP_WALLPAPER && c->chosen < c->options) {
         snprintf(d->wallpaper, sizeof d->wallpaper, "%s", wallpapers.path[c->chosen]);
+        d->theme[0] = '\0'; /* a picture chosen: no live theme */
     } else if (c->id == DESKTOP_PICK) {
         pick(d, c);
     } else if (c->id == DESKTOP_PICK_CANCEL) {
@@ -786,6 +816,49 @@ static void sound_act(const struct control *c) {
     }
 }
 
+/* ── Date & Time: the time zone ────────────────────────────────────────── */
+
+enum { TIME_ZONE = 1 };
+
+/* The zone file there is now, as bytes (it holds zeros): how many. */
+static size_t zone_file(uint8_t *out, size_t room) {
+    FILE *f = fopen(TZFILE_PATH, "rb");
+    size_t n = f != NULL ? fread(out, 1, room, f) : 0;
+    if (f != NULL) {
+        fclose(f);
+    }
+    return n;
+}
+
+static uint32_t time_fill(struct control *out) {
+    uint8_t file[TZFILE_BYTES];
+    uint32_t n = 0, count = 0, now_in = tzfile_which(file, zone_file(file, sizeof file));
+    const struct tz_zone *zones = tzfile_zones(&count);
+    struct control *c = row(out, &n, CONTROL_SELECT, TIME_ZONE, "Time zone");
+    char shown[48];
+    time_t t = time(NULL);
+    struct tm tm;
+    for (uint32_t i = 0; i < count; i++) {
+        option_add(c, zones[i].title, i == now_in);
+    }
+    localtime_r(&t, &tm);
+    (void)strftime(shown, sizeof shown, "%A, %B %d, %H:%M %Z", &tm);
+    fact_add(out, &n, FACT_NO_SHARE, "Here it is now", "%s", shown);
+    return n;
+}
+
+/* Another zone chosen: its file written where every program reads it, and
+ * this program's own clock set by it. The desktop sees the file change. */
+static void time_act(const struct control *c) {
+    uint8_t file[TZFILE_BYTES];
+    uint32_t count = 0;
+    const struct tz_zone *zones = tzfile_zones(&count);
+    if (c->id == TIME_ZONE && c->chosen < count &&
+        write_whole(TZFILE_PATH, (const char *)file, tzfile_make(&zones[c->chosen], file))) {
+        desktop_zone_reload();
+    }
+}
+
 #define RELEASE_CHANNEL "Alpha"
 
 static uint32_t about_fill(struct control *out) {
@@ -835,11 +908,12 @@ static void update_act(const struct control *c) {
 static const struct pane all_panes[] = {
     {.name = "Desktop", .icon = ICON_PREFERENCES, .about = "How the desktop looks and tells the time.", .fill = desktop_fill, .act = desktop_act},
     {.name = "Display", .icon = ICON_MONITOR, .about = "The screen this computer shows on.", .fill = display_fill, .act = display_act},
+    {.name = "Date & Time", .icon = ICON_CALENDAR, .about = "The time zone this computer keeps.", .fill = time_fill, .act = time_act},
     {.name = "Network", .icon = ICON_BROWSER, .about = "This computer's name, and how it is connected.", .fill = network_fill, .act = network_act},
     {.name = "Storage", .icon = ICON_DRIVE, .about = "The disks in use and how full they are.", .fill = storage_fill},
     {.name = "Sound", .icon = ICON_MEDIA, .about = "Where sound goes.", .fill = sound_fill, .act = sound_act},
     {.name = "This RIO OS", .icon = ICON_HOME, .about = "What this system is.", .fill = about_fill},
-    {.name = "Software Update", .icon = ICON_CALENDAR, .about = "The installed version and where new ones come from.", .fill = update_fill, .act = update_act},
+    {.name = "Software Update", .icon = ICON_RESTART, .about = "The installed version and where new ones come from.", .fill = update_fill, .act = update_act},
 };
 
 const struct pane *pane_mixer(void) {

@@ -30,6 +30,8 @@
 #include "launch.h"
 #include "picture.h"
 #include "wallpaper.h"
+#include "look.h"
+#include "theme.h"
 #include "wm.h"
 #include "chrome.h"
 #include "desktop.h"
@@ -97,7 +99,12 @@ static struct {
     uint32_t windows_seen;  /* how many windows the taskbar was last drawn for */
     uint32_t keys_top;      /* the topmost window when keys_follow_the_top last looked */
     double icon_at;         /* when: a second press within DOUBLE_CLICK_S starts it */
-    char wallpaper_path[DESKTOP_WALLPAPER_PATH]; /* the wallpaper shown: a picture's path, "" the desktop's own */
+    char wallpaper_path[DESKTOP_WALLPAPER_PATH]; /* the wallpaper shown: a picture's path, "" the desktop's own, THEMED a live theme's */
+    time_t zone_changed; /* /etc/localtime's time when last read; 0: none */
+    uint32_t look;       /* the look word in force (look.h); 0: plain day */
+    enum theme theme;    /* the live theme followed; THEME_NONE: none */
+    uint32_t theme_step; /* which THEME_STEP_MINUTES of the day its picture was last made for */
+    int32_t veil;        /* how frosted windows are, as set */
     time_t settings_changed; /* the settings file's time when it was last read */
     off_t settings_size;
     struct wls wayland;     /* Wayland clients' windows (plan E4.8) */
@@ -582,6 +589,7 @@ static void serve_programs(void) {
     const struct clients_ports ports = {.alive = alive, .wake = shared_wake};
     bool on = client_areas_map(&d.areas);
     clients_init(&d.clients, on ? d.areas.control : NULL, d.areas.surface, &d.scene, d.panel_state.font, ports);
+    clients_look(&d.clients, d.look); /* the look was taken before there was anybody to tell */
     fprintf(stderr, "displayd: %s\n", on ? "programs' windows from " WINDOW_CONTROL_DEVICE : "no programs' windows");
 }
 
@@ -941,6 +949,46 @@ static bool own_wallpaper(void) {
     return true;
 }
 
+/* The wallpaper there is now shown: the icons and the Menu's tab drawn on
+ * it again, and everything drawn anew (every window's glass frosts it). */
+static void show_wallpaper(void) {
+    desktop_icons(&d.wallpaper, d.panel_state.font);
+    desktop_menu_tab(&d.wallpaper, d.panel_state.font);
+    scene_damage(&d.scene, (struct canvas_rect){0, 0, d.back.width, d.back.height});
+    update_panel();
+}
+
+#define THEME_STEP_MINUTES 10u /* how often a live theme's picture is made anew */
+#define THEMED "\x01live"       /* wallpaper_path while a live theme draws it: no file's path */
+#define THEME_MINUTE_PATH "/run/rio-theme-minute"
+
+/* The minute of the day by the clock the panel shows. A number in
+ * /run/rio-theme-minute stands in for it: a way to see a theme at another
+ * time of day (nothing writes that file but a person trying things). */
+static uint32_t minute_of_the_day(void) {
+    time_t t = time(NULL);
+    struct tm tm;
+    unsigned pretended = 0;
+    FILE *f = fopen(THEME_MINUTE_PATH, "r");
+    bool given = f != NULL && fscanf(f, "%u", &pretended) == 1;
+    if (f != NULL) {
+        fclose(f);
+    }
+    localtime_r(&t, &tm);
+    return given ? pretended % THEME_DAY_MINUTES : (uint32_t)(tm.tm_hour * 60 + tm.tm_min);
+}
+
+/* How things are drawn from now: a live theme's look (its shade on the
+ * glass, dark or not), or plain day for NULL. The programs are told when it
+ * changed, and every window's glass is made again in the shade. */
+static void take_look(const struct theme_look *look) {
+    d.look = look != NULL ? look_word(look->dark, look->shade) : 0;
+    if (look_take(d.look)) {
+        clients_look(&d.clients, d.look);
+    }
+    scene_set_veil(&d.scene, look_glass((uint8_t)d.veil));
+}
+
 /* The wallpaper as the settings name it (Matt, 2026-12-24: a picture
  * chosen in System Settings): the picture file filling the screen, or the
  * desktop's own for no path and for a file that is not a picture it can
@@ -949,6 +997,7 @@ static bool own_wallpaper(void) {
 static void take_wallpaper(const char *path) {
     struct canvas picture = {0};
     bool shown = false;
+    take_look(NULL);
     if (strcmp(path, d.wallpaper_path) == 0) {
         return;
     }
@@ -962,10 +1011,44 @@ static void take_wallpaper(const char *path) {
     if (!shown && !own_wallpaper()) {
         return;
     }
-    desktop_icons(&d.wallpaper, d.panel_state.font);
-    desktop_menu_tab(&d.wallpaper, d.panel_state.font);
-    scene_damage(&d.scene, (struct canvas_rect){0, 0, d.back.width, d.back.height});
+    show_wallpaper();
+}
+
+/* The live theme followed (Matt, 2026-12-24): its picture for this time of
+ * day made anew when the clock has moved a step on, or at once when
+ * `afresh` (the theme was just chosen), and its shade and darkness taken by
+ * the glass and passed to the programs. Looked at once a second. */
+static void follow_theme(bool afresh) {
+    uint32_t minute = minute_of_the_day(), step = minute / THEME_STEP_MINUTES;
+    struct theme_look look = theme_look_at(d.theme, minute);
+    struct canvas wallpaper = {0}, blurred = {0};
+    if (d.theme == THEME_NONE || (!afresh && step == d.theme_step)) {
+        return;
+    }
+    d.theme_step = step;
+    if (wallpaper_live(&look, d.back.width, d.back.height, &wallpaper, &blurred) != 0) {
+        return;
+    }
+    free(d.wallpaper.px), free(d.blurred.px);
+    d.wallpaper = wallpaper, d.blurred = blurred;
+    snprintf(d.wallpaper_path, sizeof d.wallpaper_path, "%s", THEMED);
+    take_look(&look);
+    show_wallpaper();
+}
+
+/* The time zone changed (System Settings wrote /etc/localtime anew): the
+ * clock and a live theme go by the new one at once. Looked at once a
+ * second. */
+static void take_zone(void) {
+    struct stat st = {0};
+    time_t changed = stat("/etc/localtime", &st) == 0 ? st.st_mtime : 0;
+    if (changed == d.zone_changed) {
+        return;
+    }
+    d.zone_changed = changed;
+    desktop_zone_reload();
     update_panel();
+    follow_theme(true);
 }
 
 static void take_settings(void) {
@@ -986,8 +1069,12 @@ static void take_settings(void) {
     }
     s = desktop_settings_parse(text, n);
     d.panel_state.clock12 = s.clock12;
-    scene_set_veil(&d.scene, canvas_rgba(255, 255, 255, (uint8_t)s.veil));
-    take_wallpaper(s.wallpaper);
+    d.veil = s.veil, d.theme = theme_named(s.theme);
+    if (d.theme == THEME_NONE) {
+        take_wallpaper(s.wallpaper);
+    } else {
+        follow_theme(true);
+    }
 }
 
 /* The cursor, the input ring, programs' windows and the Wayland server, each
@@ -1041,6 +1128,8 @@ static void take_what_came(double t, int minute) {
     if (t - d.sampled_at >= 1.0) {
         farewell();
         take_settings();
+        take_zone();
+        follow_theme(false);
         sysmeter_sample(&d.meters, &d.panel_state, t);
         d.sampled_at = t, changed = true; /* the meters moved */
     }

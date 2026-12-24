@@ -20,18 +20,22 @@ cc_library(
         "src/canvas.c",
         "src/glass.c",
         "src/icons.c",
+        "src/look.c",
         "src/picture.c",
         "src/scale.c",
         "src/shapes.c",
         "src/text.c",
+        "src/theme.c",
         "src/wallpaper.c",
     ],
     hdrs = [
         "src/canvas.h",
         "src/effects.h",
         "src/icons.h",
+        "src/look.h",
         "src/picture.h",
         "src/text.h",
+        "src/theme.h",
         "src/wallpaper.h",
     ],
     copts = _COPTS,
@@ -61,7 +65,9 @@ cc_library(
 ) for name in [
     "canvas_test",
     "effects_test",
+    "look_test",
     "picture_test",
+    "theme_test",
 ]]
 
 cc_test(
