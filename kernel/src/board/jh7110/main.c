@@ -3574,6 +3574,31 @@ static uint32_t klock_long_file(char *out, uint32_t room) {
     return at;
 }
 
+/* `/proc/callerrors`: whether every failing system call is printed on the
+ * console (`minikern.errors` at boot), and root's switch for it while the
+ * system runs: `echo 1 >` before the program under suspicion is started,
+ * `echo 0 >` after; `echo 2 >` leaves out the failures every working
+ * program gets (EAGAIN, ETIMEDOUT, EINTR, musl's stack probe). A port of a large program is found out this way, one
+ * refused call at a time, without a boot for each look. */
+static uint32_t call_errors_file(char *out, uint32_t room) {
+    return (uint32_t)kfmt_snprintf(out, room, "%u\n", syscall_tracing_errors() ? 1u : 0u);
+}
+
+static int32_t call_errors_switch(const char *text, uint32_t n) {
+    if (uspace_euid() != 0u) {
+        return KERR_ACCES;
+    }
+    if (n == 0u || text[0] < '0' || text[0] > '2') {
+        return KERR_INVAL;
+    }
+    if (text[0] == '2') {
+        syscall_trace_errors_briefly();
+    } else {
+        syscall_trace_errors(text[0] == '1');
+    }
+    return (int32_t)n;
+}
+
 static int32_t klock_sites_reset(const char *text, uint32_t n) {
     if (uspace_euid() != 0u) {
         return KERR_ACCES;
@@ -3604,6 +3629,8 @@ static void bring_up_proc(void) {
     (void)procfs_add_writer("/proc/slowopens", slowopens_reset);
     (void)procfs_add("/proc/klocksites", klock_sites_file);
     (void)procfs_add_writer("/proc/klocksites", klock_sites_reset);
+    (void)procfs_add("/proc/callerrors", call_errors_file);
+    (void)procfs_add_writer("/proc/callerrors", call_errors_switch);
     (void)procfs_add("/proc/klocklong", klock_long_file);
     klock_count_sites(cmdline_has(boot_cmdline, "minikern.klocksites"));
     (void)procfs_add("/proc/sleeps", sleeps_file);

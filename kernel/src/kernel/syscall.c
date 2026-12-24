@@ -105,6 +105,7 @@ static bool traced(void) {
  * after hundreds of other calls and a budget is long gone by then. */
 static bool tracing_sleeps;
 static bool tracing_errors;
+static bool tracing_errors_briefly; /* without the failures every program expects, and one line a call */
 
 /* Logs every call that **fails**, rather than the first N calls of any kind.
  *
@@ -116,6 +117,24 @@ static bool tracing_errors;
  * "the child could not start". */
 void syscall_trace_errors(bool on) {
     tracing_errors = on;
+    tracing_errors_briefly = false;
+}
+
+void syscall_trace_errors_briefly(void) {
+    tracing_errors = true;
+    tracing_errors_briefly = true;
+}
+
+#define NR_MREMAP 216u
+
+/* Failures that are how a program is meant to be answered, left out of the
+ * brief trace: "not now" and "time is up" (every poll and timed wait), an
+ * interrupted call, and the mremap that cannot grow in place, by which
+ * musl's pthread_getattr_np measures the main thread's stack a page at a
+ * time (two thousand refusals a look, each a console line). */
+static bool expected_failure(uint64_t nr, int64_t result) {
+    return result == KERR_AGAIN || result == KERR_TIMEDOUT || result == KERR_INTR ||
+           (nr == NR_MREMAP && result == KERR_NOMEM);
 }
 
 void syscall_trace_sleeps(bool on) {
@@ -349,6 +368,7 @@ static int frames_backing(struct uspace_mapping *m, struct file *f, uint64_t off
     m->offset = offset;
     m->shared = true;
     m->huge = false; /* one page at a time */
+    m->no_write = (f->flags & O_ACCMODE) == O_RDONLY; /* mprotect may not add what the descriptor could not give */
     return KERR_OK;
 }
 
@@ -823,6 +843,24 @@ static int path_to_open(struct trapframe *tf, uint32_t flags, char *path) {
     return rc == KERR_OK && (mode & 0170000u) != 0040000u ? KERR_NOTDIR : rc;
 }
 
+/* An open of one of the caller's own /proc/self/fd/<n> whose file has no
+ * path to open again by (a memfd): a new description of the same memory,
+ * in the mode asked for. KERR_NXIO for every other open, which goes the
+ * ordinary way (a file with a path is opened by the link's text). Another
+ * process's descriptors are not reopened here. */
+static int reopened_descriptor(struct trapframe *tf, uint32_t flags) {
+    char path[OPEN_MAX_PATH];
+    uint32_t pid = 0, n = 0;
+    if ((flags & (O_NOFOLLOW | O_PATH | O_DIRECTORY)) != 0 || syscall_path_at(tf, 0, 1, path, false) != KERR_OK ||
+        !procfs_fd_number(path, &pid, &n)) {
+        return KERR_NXIO;
+    }
+    if (pid != 0 && (uspace_current() == NULL || pid != uspace_current()->pid)) {
+        return KERR_NXIO;
+    }
+    return memfd_reopen(fd_get((int)n), flags);
+}
+
 /* An O_PATH descriptor names a place: opened as for reading, and then no
  * call reads through it (`takes`, sys_io.c). */
 static int64_t sys_openat(struct trapframe *tf) {
@@ -832,7 +870,11 @@ static int64_t sys_openat(struct trapframe *tf) {
                                           : O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC | O_APPEND |
                                                 O_NONBLOCK | O_CLOEXEC;
     uint64_t from = timer_ns();
-    int rc = path_to_open(tf, flags, path);
+    int rc = reopened_descriptor(tf, flags);
+    if (rc != KERR_NXIO) {
+        return rc;
+    }
+    rc = path_to_open(tf, flags, path);
     rc = rc != KERR_OK ? rc : fdobjects_open_path_mode(path, flags & keep, (uint32_t)sysarg(tf, 3));
     slowopen_note(path, timer_ns() - from);
     if (rc >= 0) {
@@ -2295,11 +2337,12 @@ static bool run_call(struct trapframe *tf) {
             if (tracing) {
                 kprintf("call:   -> %lld\n", (long long)(int64_t)tf->x[10]);
             }
-            if (tracing_errors && (int64_t)tf->x[10] < 0) {
+            if (tracing_errors && (int64_t)tf->x[10] < 0 &&
+                !(tracing_errors_briefly && expected_failure(nr, (int64_t)tf->x[10]))) {
                 /* The pid as well as the thread, because "this descriptor
                  * is not open" and "this is the wrong process's table" look
                  * identical from a thread id alone. */
-                {
+                if (!tracing_errors_briefly) {
                     /* What the kernel thinks the caller's descriptor table
                      * is. "This descriptor is not open" and "this is the
                      * wrong table" are the same symptom, and only the

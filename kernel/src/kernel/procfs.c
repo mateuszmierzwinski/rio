@@ -249,19 +249,24 @@ bool procfs_fd_dir(const char *path, uint32_t *pid) {
     return descriptors != NULL && fd_rest(path, rest, pid) && rest[0] == '\0';
 }
 
-/* fd_link writes what the link /proc/<pid>/fd/<n> points at; 0 when path is
- * not one. The number is canonical: no sign, no leading zero. */
-static uint32_t fd_link(const char *path, char *out, uint32_t room) {
+bool procfs_fd_number(const char *path, uint32_t *pid, uint32_t *n) {
     char rest[8];
-    uint32_t pid = 0, n = 0, i = 1u;
-    if (!fd_rest(path, rest, &pid) || rest[0] != '/' || rest[1] == '\0' ||
-        (rest[1] == '0' && rest[2] != '\0')) {
-        return 0;
+    uint32_t i = 1u;
+    *n = 0;
+    if (!fd_rest(path, rest, pid) || rest[0] != '/' || rest[1] == '\0' || (rest[1] == '0' && rest[2] != '\0')) {
+        return false;
     }
     for (; rest[i] >= '0' && rest[i] <= '9'; i++) {
-        n = n * 10u + (uint32_t)(rest[i] - '0');
+        *n = *n * 10u + (uint32_t)(rest[i] - '0');
     }
-    return rest[i] == '\0' ? procfs_descriptor(pid, n, out, room) : 0;
+    return rest[i] == '\0';
+}
+
+/* fd_link writes what the link /proc/<pid>/fd/<n> points at; 0 when path is
+ * not one. */
+static uint32_t fd_link(const char *path, char *out, uint32_t room) {
+    uint32_t pid = 0, n = 0;
+    return procfs_fd_number(path, &pid, &n) ? procfs_descriptor(pid, n, out, room) : 0;
 }
 
 /* is_fd_link: whether path is a link to an open descriptor. */

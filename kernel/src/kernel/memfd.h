@@ -30,6 +30,14 @@ struct file;
 /* The new descriptor. */
 int memfd_open(uint32_t flags);
 
+/* Another description of the memory behind f, opened as `flags` say
+ * (O_RDONLY, O_RDWR...; O_CLOEXEC, O_TRUNC): the new descriptor. This is what
+ * opening /proc/self/fd/<n> gives for a memfd, and how a program hands
+ * another a view it cannot write through: the read-only description refuses
+ * writes, writable shared mappings, and new seals. KERR_NXIO when f is no
+ * memfd. */
+int memfd_reopen(struct file *f, uint32_t flags);
+
 /* fcntl's F_ADD_SEALS and F_GET_SEALS on f: KERR_INVAL for a file that is no
  * memfd or a seal not kept here, KERR_PERM once F_SEAL_SEAL is set. */
 int memfd_add_seals(struct file *f, uint64_t seals);

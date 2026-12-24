@@ -588,6 +588,8 @@ static void check_the_frame_is_user(const struct trapframe *tf) {
     }
 }
 
+static void report_fatal_fault(void);
+
 /* Ends the running process if a signal nothing handles is pending —
  * through the ordinary exit path, since it may be a child. */
 static bool ended_by_a_signal(void) {
@@ -597,6 +599,7 @@ static bool ended_by_a_signal(void) {
     }
     kprintf("\nuspace: pid %u killed by signal %u\n",
             uspace_current() != NULL ? uspace_current()->pid : 0u, fatal);
+    report_fatal_fault();
     uspace_exit(-(int64_t)fatal);
     return true;
 }
@@ -1041,12 +1044,89 @@ static struct fault_signal signal_of_fault(const struct trapframe *tf) {
     }
 }
 
+/* The last fault that became a signal, kept so that a process the signal
+ * ends can be said to have died *there*: "killed by signal 11" alone names
+ * no place, and a ported program (Firefox, 2026-12-24) dies with nothing
+ * else to go by. A fault a handler takes (Go's nil dereferences, thousands
+ * of them) is never printed: only the one that kills. */
+static struct {
+    uint32_t pid;
+    uint64_t cause, sepc, stval, ra, a0, a1, a2;
+} last_fault;
+
+static void note_fault(const struct trapframe *tf) {
+    last_fault.pid = uspace_current()->pid;
+    last_fault.cause = tf->scause, last_fault.sepc = tf->sepc, last_fault.stval = tf->stval;
+    last_fault.ra = tf->x[1], last_fault.a0 = tf->x[10], last_fault.a1 = tf->x[11], last_fault.a2 = tf->x[12];
+}
+
+/* Where an address lies in the process: its region's start and the file
+ * offset the region begins at, from which a library and a place in it can
+ * be worked out (`readelf -l`: the segment with that offset). */
+static void report_place(const char *what, struct uproc *p, uint64_t addr) {
+    const struct vma *r = vma_find(&p->vmas, addr);
+    if (r == NULL) {
+        kprintf("uspace:   %s %016llx is in no mapping\n", what, (unsigned long long)addr);
+        return;
+    }
+    kprintf("uspace:   %s %016llx is %llx into the mapping at %016llx (file offset %llx, %s)\n", what,
+            (unsigned long long)addr, (unsigned long long)(addr - r->start), (unsigned long long)r->start,
+            (unsigned long long)r->offset, r->file != NULL ? "a file's" : "anonymous");
+}
+
+#define FAULT_TEXT 96u
+
+/* Up to FAULT_TEXT printable characters at a user address into out (one
+ * more for the end): how many, 0 when the address is not readable or what
+ * is there is not text of at least four characters. */
+static uint32_t text_at(uint64_t addr, char *out) {
+    uint32_t n = 0;
+    while (n < FAULT_TEXT && uspace_copy_in(&out[n], addr + n, 1u) == KERR_OK && out[n] >= ' ' && out[n] <= '~') {
+        n++;
+    }
+    out[n] = '\0';
+    return n >= 4u ? n : 0u;
+}
+
+/* What an argument register of the dying program points at, when that is
+ * text, or a pointer to text: a program that ends itself on purpose (an
+ * assertion's deliberate store to nothing) has usually just put its reason
+ * in one of them, or in a variable one of them names. */
+static void report_text_of(const char *reg, uint64_t value) {
+    char text[FAULT_TEXT + 1u];
+    uint64_t behind = 0;
+    if (text_at(value, text) != 0) {
+        kprintf("uspace:   %s points at \"%s\"\n", reg, text);
+    } else if (uspace_copy_in(&behind, value, 8u) == KERR_OK && text_at(behind, text) != 0) {
+        kprintf("uspace:   %s points at a pointer to \"%s\"\n", reg, text);
+    }
+}
+
+/* What is known of the fault that ended the running process, if that is
+ * what its fatal signal came from. */
+static void report_fatal_fault(void) {
+    struct uproc *p = uspace_current();
+    if (p == NULL || last_fault.pid != p->pid) {
+        return;
+    }
+    kprintf("uspace:   its last fault: %s, stval %016llx, a0 %016llx a1 %016llx a2 %016llx\n",
+            trap_cause_name(last_fault.cause), (unsigned long long)last_fault.stval,
+            (unsigned long long)last_fault.a0, (unsigned long long)last_fault.a1, (unsigned long long)last_fault.a2);
+    report_place("pc", p, last_fault.sepc);
+    report_place("ra", p, last_fault.ra);
+    report_text_of("a0", last_fault.a0);
+    report_text_of("a1", last_fault.a1);
+    report_text_of("a2", last_fault.a2);
+    last_fault.pid = 0;
+}
+
 static bool fault_becomes_a_signal(struct trapframe *tf) {
     struct fault_signal raised = uspace_current() != NULL ? signal_of_fault(tf)
                                                           : (struct fault_signal){0, 0};
     if (raised.signo == 0) {
         return false;
     }
+    note_fault(tf);
     klock_tag(KLOCK_TAG_STEP + 0x30u);
     signal_raise_fault(raised.signo, tf->stval, raised.code);
     /* Delivered here rather than on the way out, because the frame this
@@ -5060,10 +5140,16 @@ static bool file_reaches(const struct remap_backing *b, uint64_t bytes) {
 
 static int grow_in_place(struct uproc *p, virt_t at, uint64_t old_bytes, uint64_t new_bytes,
                          const struct remap_backing *b) {
+    const struct vma *region = vma_find(&p->vmas, at);
     if (new_bytes > p->stack_top - at) {
         return KERR_NOMEM;
     }
-    return record_like(p, at + old_bytes, at + new_bytes, b, old_bytes);
+    if (b->file == NULL) {
+        return record_like(p, at + old_bytes, at + new_bytes, b, old_bytes);
+    }
+    /* A file's mapping grows as the one region it is, so it can be resized
+     * again (libwayland grows a pool several times). Only its end can grow. */
+    return region != NULL && region->end == at + old_bytes ? vma_grow(&p->vmas, at, at + new_bytes) : KERR_NOMEM;
 }
 
 /* Moves a mapping somewhere it fits.

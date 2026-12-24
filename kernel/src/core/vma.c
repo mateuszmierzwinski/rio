@@ -154,6 +154,22 @@ static void merge_around(struct vma_set *s, virt_t start, virt_t end) {
     }
 }
 
+int vma_grow(struct vma_set *s, virt_t addr, virt_t new_end) {
+    uint32_t i;
+    if (s == NULL) {
+        return KERR_INVAL;
+    }
+    i = first_after(s, addr);
+    if (i >= s->n || s->v[i].start > addr || new_end <= s->v[i].end || !aligned_range(s->v[i].start, new_end)) {
+        return KERR_INVAL;
+    }
+    if (i + 1 < s->n && s->v[i + 1].start < new_end) {
+        return KERR_INVAL;
+    }
+    s->v[i].end = new_end;
+    return KERR_OK;
+}
+
 int vma_insert_backed(struct vma_set *s, virt_t start, virt_t end, uint32_t prot, uint32_t flags,
                       void *file, uint64_t offset) {
     uint32_t i = first_after(s, start);

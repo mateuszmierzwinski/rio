@@ -314,6 +314,25 @@ static void fill(uint32_t of) {
     }
 }
 
+static void test_a_region_grows_in_place_or_not_at_all(void) {
+    int file = 0;
+    vma_clear(&set);
+    KTEST_CHECK(vma_insert_backed(&set, 0x10000, 0x11000, 3, 1, &file, 0x2000) == KERR_OK);
+    KTEST_CHECK(vma_insert(&set, 0x14000, 0x15000, 3, 0) == KERR_OK);
+    KTEST_CHECK(vma_grow(&set, 0x10000, 0x12000) == KERR_OK);
+    KTEST_CHECK(vma_grow(&set, 0x11000, 0x14000) == KERR_OK); /* from inside it, up to its neighbour */
+    KTEST_CHECK(set.n == 2 && vma_find(&set, 0x13fff) == vma_find(&set, 0x10000));
+    KTEST_CHECK(vma_find(&set, 0x10000)->end == 0x14000 && vma_find(&set, 0x10000)->offset == 0x2000);
+    KTEST_CHECK(vma_grow(&set, 0x10000, 0x15000) == KERR_INVAL); /* the neighbour is in the way */
+    KTEST_CHECK(vma_grow(&set, 0x10000, 0x14000) == KERR_INVAL); /* not further */
+    KTEST_CHECK(vma_grow(&set, 0x10000, 0x13000) == KERR_INVAL); /* back */
+    KTEST_CHECK(vma_grow(&set, 0x15000, 0x17000) == KERR_INVAL); /* nobody's address */
+    KTEST_CHECK(vma_grow(&set, 0x14000, 0x15800) == KERR_INVAL); /* half a page */
+    KTEST_CHECK(vma_grow(NULL, 0x10000, 0x20000) == KERR_INVAL);
+    KTEST_CHECK(set.n == 2 && vma_find(&set, 0x10000)->end == 0x14000 && vma_find(&set, 0x14000)->end == 0x15000);
+    vma_clear(&set);
+}
+
 static void test_many_regions(void) {
     const struct vma *kept;
     vma_set_memory(take, give);
@@ -449,6 +468,7 @@ int main(void) {
     KTEST_RUN(test_a_range_is_free_only_if_all_of_it_is);
     KTEST_RUN(test_an_aligned_gap_is_found_or_refused);
     KTEST_RUN(test_each_half_of_a_cut_file_region_holds_a_reference);
+    KTEST_RUN(test_a_region_grows_in_place_or_not_at_all);
     KTEST_RUN(test_many_regions);
     KTEST_RUN(test_the_limit_is_linux_s);
     KTEST_RUN(test_copies_are_apart);

@@ -1,0 +1,122 @@
+# Firefox on RIO: the port, and how to repeat it for a new release
+
+Plan rows E4.10 (Firefox on GTK and Wayland) and E4.16 (Firefox on RIO's own windows). Matt's goal of
+2026-12-24: *Firefox running on the board using the OS's native calls, not the GTK/Wayland bridge.*
+
+This document is the record of the port **and the procedure for the next Firefox release**. Each stage says
+what was done, what it needed from the kernel and the userland, and what to do again when the version
+changes. It is kept current while the work goes on; a stage not yet reached says so.
+
+## 1. The stages
+
+| Stage | What it proves | State |
+|---|---|---|
+| 0. Probe | What minikern lacks for Firefox at all, found with a Firefox known to work on Linux | in progress (2026-12-24) |
+| 1. Our build, GTK | Firefox built from source for riscv64 musl by a recipe of ours, on our GTK3 and Wayland | not started |
+| 2. Our build, native | A widget backend of our own (`widget/rio`): windows, input and drawing through displayd's protocol | not started |
+
+One unknown at a time (CLAUDE.md, ground rules): stage 0 keeps Firefox fixed and varies only the kernel;
+stage 1 keeps the kernel fixed and varies the build; stage 2 changes Firefox's own code.
+
+## 2. Stage 0: the probe
+
+**The binary.** Alpine Linux ships Firefox for riscv64 musl, the board's own ABI. It is used unchanged as
+the known-good program; it is not what RIO ships.
+
+| Item | Value (2026-12-24) |
+|---|---|
+| Source | Alpine v3.23, `community/riscv64`, package `firefox` 151.0.3-r0 (MPL-2.0) |
+| Fetched with | Alpine's `apk.static` 3.0.15 (x86-64) into `.cache/ports/alpine/root` (gitignored) |
+| Size | 140 packages, 550 MiB unpacked; Firefox's directory is 236 MiB, the 76 libraries it needs 32 MiB |
+
+**How it is fetched and laid out** (repeat as written for another version: change `v3.23`):
+
+```sh
+cd .cache/ports/alpine
+R=https://dl-cdn.alpinelinux.org/alpine/v3.23
+tool/sbin/apk.static --arch riscv64 --root $PWD/root --initdb --usermode --no-scripts --allow-untrusted \
+    -X $R/main -X $R/community add firefox font-dejavu
+```
+
+Only what Firefox loads goes to the board: every file of `usr/lib/firefox`, and the libraries reached from
+their `NEEDED` entries, each copied under its soname into one directory. Three are left out on purpose:
+`libwayland-client`, `-cursor` and `-egl`, because the board's own carry RIO's transport over kernel ports
+and Alpine's would look for a socket that does not exist. Alpine's musl is left out too: the board's
+`/lib/ld-musl-riscv64.so.1` is the same musl 1.2.5.
+
+On the board: `/opt/alpine/lib` (the libraries) and `/opt/alpine/firefox`.
+
+Beside the libraries, two things of Alpine's are data and go where the libraries look for them:
+`usr/share/icu/<version>/icudt<NN>l.dat` (ICU's data: without it Firefox stops with
+`ICU4CLibrary::Initialize() failed`). The board's own GTK data (schemas, xkb, fonts) serves Alpine's GTK.
+
+**How it is started** (from a shell on the board; the sound area's and the Wayland port's policy name
+programs by path, so `/etc/rio/areas.d/40-wayland.conf` on the board got
+`send=/opt/alpine/firefox/firefox send=/opt/alpine/firefox/firefox-bin`, the previous file kept beside it):
+
+```sh
+cd /opt/alpine/firefox
+export LD_LIBRARY_PATH=/opt/alpine/firefox:/opt/alpine/lib HOME=/root XDG_RUNTIME_DIR=/tmp/xdg
+export MOZ_CRASHREPORTER_DISABLE=1          # so a crash is the kernel's to report (below)
+./firefox --headless --no-remote --screenshot /tmp/ffshot.png about:license    # no display at all
+WAYLAND_DISPLAY=wayland-0 MOZ_ENABLE_WAYLAND=1 GDK_BACKEND=wayland ./firefox --no-remote about:blank
+```
+
+`--headless` is the probe that matters for the goal: it runs the whole engine (processes, IPC, network,
+layout, software rendering) through Firefox's own `widget/headless`, with no GTK window and no Wayland.
+That backend is also the model for stage 2: the smallest widget backend Firefox has.
+
+**How a failure is read.** Three instruments, all in the kernel since 2026-12-24:
+
+| Instrument | What it gives |
+|---|---|
+| The fatal-fault report (console, and `/var/log/kernel.0.log`) | For a process a fault's signal ends: the cause, `pc` and `ra` as an offset into their mapping with the mapping's file offset, and any text an argument register points at, directly or through one pointer |
+| `echo 2 > /proc/callerrors` (root; `1` for every failure, `0` off) | Every refused system call on the console, without the refusals a working program gets all day (EAGAIN, ETIMEDOUT, EINTR, musl's stack probe by `mremap`) |
+| `syscall: N is not implemented` (console, once a number) | Calls the kernel does not have |
+
+The console is the serial line (`nc 192.168.86.29 2323`, which replays its last 8 KB; to keep a whole run,
+`tail -f /dev/null | nc ... > file` before the program is started: `nc` leaves when its input ends).
+
+*Reading a Firefox crash.* Firefox ends itself on purpose (`MOZ_CRASH`, `MOZ_RELEASE_ASSERT`) by a store
+to address 0 after putting the reason's address in `gMozCrashReason`; the line number is in `a0` or `a1`.
+The report's last line then reads, for example,
+`a2 points at "MOZ_RELEASE_ASSERT(mHandle.IsValid() && mMapping.IsValid())"`. When no text is found, the
+place is: `pc`'s offset into the mapping, plus the mapping's file offset, plus (for libxul's text) 0x1000,
+is the address to give `riscv64-linux-musl-objdump -d --start-address=...` on `libxul.so`.
+
+**What the kernel and the userland lacked**, in the order met. "Fix" names the commit; an open row is
+work still to do.
+
+| # | Symptom | Cause | Fix |
+|---|---|---|---|
+| 1 | `Error: no DISPLAY environment variable specified` | Firefox takes Wayland only when `WAYLAND_DISPLAY` is set; RIO's libwayland needs no name | set it to anything (`wayland-0`) |
+| 2 | `wl_shm_pool: failed mremap`, GTK cannot open the display | kernel: a shared file mapping grown once by `mremap` could not be grown again (the grown part was a region of its own). GTK's cursor pool grows four times | kernel, 2026-12-24 (`vma_grow`); `tests/userland/memfd` grows one four times |
+| 3 | `MOZ_RELEASE_ASSERT(GetSubcompositor())` | displayd has no `wl_subcompositor`; Firefox's Wayland widget requires it | open: belongs to the GTK/Wayland route (stage 1), not needed headless or native |
+| 4 | `ICU4CLibrary::Initialize() failed` | ICU's data file not on the board | copied (above); a build of ours links ICU's data in |
+| 5 | `MOZ_RELEASE_ASSERT(mHandle.IsValid() && mMapping.IsValid())` | shared memory: Firefox uses a memfd only if it can be opened again read-only through `/proc/self/fd/N`, and falls back to `shm_open`, for which RIO has no memory-backed `/dev/shm` | kernel, 2026-12-24 (`memfd_reopen`): the read-only description refuses writes, truncation, new seals and writable mappings (`mprotect` included) |
+| 6 | `IPDL protocol error: File handle not found in message!`, `Failed to launch tab subprocess` | kernel: no descriptor passing over unix sockets (`SCM_RIGHTS`), and `sendmsg` sends only its first buffer. All of Firefox's IPC is `sendmsg` with descriptors on a `socketpair` | **open: next** |
+| 7 | `fcntl(F_ADD_SEALS)` with `F_SEAL_FUTURE_WRITE` refused (EINVAL) | not kept by the kernel yet; Firefox goes on without | open, small |
+| 8 | `fallocate` on a disk file: EOPNOTSUPP | only memfds have it | open; SQLite and the cache ask for it and go on |
+| 9 | `syscall: 434`, `213`, `44`, `223` not implemented | `pidfd_open`, `readahead`, `fstatfs`, `fadvise64` | open; Firefox falls back for each (SIGCHLD for the first) |
+| 10 | `/proc/<pid>/maps` cut at 4 KiB and without file names | `PROCFS_MAX_BYTES`; regions do not record a path | open; Firefox's own crash reporter and profiler read it |
+
+Not faults, though the trace shows them: `prctl(PR_SET_VMA)` EINVAL (naming anonymous mappings: Linux
+without that option answers the same), `membarrier(PRIVATE_EXPEDITED)` EPERM before a registration (as
+Linux), `readlinkat` EINVAL on what is no link, `mremap` EINVAL at the end of musl's stack probe.
+
+**Where the probe stands (2026-12-24).** Headless, Firefox 151 starts, reads its profile, creates shared
+memory, starts its fork server and child processes, and runs chrome JavaScript as far as the add-on
+manager's start-up; it then stops because its processes cannot hand each other descriptors (row 6).
+
+## 3. Stage 1: our own build on GTK
+
+*(not started; the recipe will be `userland/ui/firefox/build_firefox.sh`, in the manner of
+`tools/toolchain/build_gtk_musl.sh`)*
+
+## 4. Stage 2: the native widget backend
+
+*(not started)*
+
+## 5. Checklist for a new Firefox release
+
+*(written as the stages are finished: each step that had to be done by hand becomes a line here)*

@@ -227,6 +227,17 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   to all), a port still has one socket, and a group's packets are taken only as UDP or IGMP: no echo reply, no TCP.
   `tests/userland/multicast` (Linux the reference), `multicast_test` on the host; mDNS from the board is found
   (`refs/minikern/2026-12-24-ipv4-multicast.txt`). Not there: IGMPv3, source filters, IPv6 groups beyond what ND needs.
+- **What a dying program left behind** (2026-12-24, for porting large programs: `docs/ui/firefox-port.md`). A process a
+  fault's signal ends gets a report on the console: the cause, `pc` and `ra` as offsets into their mappings with the
+  mapping's file offset, and any text `a0`..`a2` point at, directly or through one pointer (a program that ends itself
+  on purpose has usually just put its reason there). A fault a handler takes prints nothing. `/proc/callerrors`
+  (root): `1` prints every refused system call, `2` leaves out the refusals a working program gets all day, `0` off;
+  `minikern.errors` is `1` from the boot.
+- **A memfd opened again** (2026-12-24): `open("/proc/self/fd/<n>")` of the caller's own memfd is a new description of
+  the same memory in the mode asked (`memfd_reopen`). A read-only one refuses writes (EBADF), `ftruncate` (EINVAL), new
+  seals (EPERM) and writable shared mappings (EACCES, `mprotect` included: `VMA_NOWRITE`). **A shared file mapping
+  grows by `mremap` as the one region it is** (`vma_grow`): grown as a second region it could not be resized again.
+  `tests/userland/memfd` checks both, Linux the reference.
 - **memfd seals and `fallocate`** (2026-12-22, for Wayland clients): `MFD_ALLOW_SEALING`, `MFD_NOEXEC_SEAL`,
   F_ADD_SEALS/F_GET_SEALS with SEAL, SHRINK, GROW, EXEC kept as Linux keeps them; **F_SEAL_WRITE and
   F_SEAL_FUTURE_WRITE are EINVAL** until writable shared mappings are counted. `fallocate` mode 0 grows an object

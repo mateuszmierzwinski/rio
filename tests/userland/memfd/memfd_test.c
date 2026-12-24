@@ -132,6 +132,36 @@ static void check_mapping(void)
 	munmap(b, PAGE);
 }
 
+/* The same mapping grown again and again, as a Wayland client's cursor pool
+ * is (four sizes in a row): each time all of it, as one mapping. A kernel
+ * that recorded the first growth as a mapping of its own refused the second
+ * (2026-12-24: Alpine's GTK could not open the display). */
+static void check_remap_again(void)
+{
+	static const size_t pages[] = {2, 3, 7, 16};
+	int fd = memfd_create("regrown", 0);
+	size_t had = 1;
+	char *a;
+
+	ftruncate(fd, PAGE);
+	a = map(fd, PAGE, 0);
+	a[1] = 'a';
+	for (size_t i = 0; i < sizeof pages / sizeof pages[0] && a != MAP_FAILED; i++) {
+		ftruncate(fd, pages[i] * PAGE);
+		a = mremap(a, had * PAGE, pages[i] * PAGE, MREMAP_MAYMOVE);
+		check_that("remap-grows-again", a != MAP_FAILED, a == MAP_FAILED ? -errno : (long)pages[i]);
+		if (a != MAP_FAILED) {
+			a[pages[i] * PAGE - 1] = (char)('0' + i);
+			had = pages[i];
+		}
+	}
+	check_rc("regrown-keeps-all", a != MAP_FAILED && a[1] == 'a' && a[2 * PAGE - 1] == '0' && a[7 * PAGE - 1] == '2', 1);
+	if (a != MAP_FAILED) {
+		munmap(a, had * PAGE);
+	}
+	close(fd);
+}
+
 /* mremap of a shared mapping, as libwayland's server grows a client's shm
  * pool: the file grown first, then its mapping, which keeps what it held and
  * writes through to the file at its new size. */
@@ -156,6 +186,51 @@ static void check_remap(void)
 	check_rc("shrinks-in-place", b != MAP_FAILED && b[7] == 'r', 1);
 	munmap(b, PAGE);
 	close(fd);
+	check_remap_again();
+}
+
+/* A memfd opened again through /proc/self/fd, read-only: what a program
+ * hands to another that must not write (Firefox freezes its shared memory
+ * so). The second description reads the same memory and refuses every way
+ * of writing it. */
+static void check_reopen(void)
+{
+	int fd = memfd_create("reopened", MFD_ALLOW_SEALING);
+	char path[64], byte = 0, *view;
+	int ro, rw;
+
+	puts("# opened again through /proc/self/fd");
+	ftruncate(fd, PAGE);
+	pwrite(fd, "abc", 3, 0);
+	snprintf(path, sizeof path, "/proc/self/fd/%d", fd);
+	ro = open(path, O_RDONLY | O_CLOEXEC);
+	check_that("reopen-read-only", ro >= 0, ro < 0 ? -errno : 0);
+	if (ro < 0) {
+		close(fd);
+		return;
+	}
+	check_rc("reads-the-same", pread(ro, &byte, 1, 1) == 1 && byte == 'b', 1);
+	check_rc("write-refused", result(write(ro, "x", 1)), -EBADF);
+	check_rc("truncate-refused", result(ftruncate(ro, 2 * PAGE)), -EINVAL);
+	check_rc("seal-refused", result(fcntl(ro, F_ADD_SEALS, F_SEAL_SHRINK)), -EPERM);
+	check_rc("writable-map-refused", mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, ro, 0) == MAP_FAILED ? -errno : 0,
+		 -EACCES);
+	view = mmap(NULL, PAGE, PROT_READ, MAP_SHARED, ro, 0);
+	check_that("read-map", view != MAP_FAILED, view == MAP_FAILED ? -errno : 0);
+	pwrite(fd, "Z", 1, 5);
+	check_rc("sees-the-writer", view != MAP_FAILED && view[5] == 'Z', 1);
+	check_rc("mprotect-write-refused", view == MAP_FAILED ? 0 : result(mprotect(view, PAGE, PROT_READ | PROT_WRITE)),
+		 -EACCES);
+	rw = open(path, O_RDWR);
+	check_that("reopen-writable", rw >= 0, rw < 0 ? -errno : 0);
+	check_rc("no-such-descriptor", result(open("/proc/self/fd/987", O_RDONLY)), -ENOENT);
+	check_rc("not-a-number", result(open("/proc/self/fd/-1", O_RDONLY)), -ENOENT);
+	check_rc("a-number-too-long", result(open("/proc/self/fd/99999999999999999999", O_RDONLY)), -ENOENT);
+	close(fd);
+	close(rw);
+	check_rc("outlives-the-first", pread(ro, &byte, 1, 5) == 1 && byte == 'Z', 1);
+	munmap(view, PAGE);
+	close(ro);
 }
 
 static long free_kb(void)
@@ -248,6 +323,7 @@ int main(void)
 	check_seals();
 	check_fallocate();
 	check_remap();
+	check_reopen();
 	check_leaks();
 	return check_result("memfd");
 }

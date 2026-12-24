@@ -23,6 +23,7 @@
 #define SEALS_KEPT (F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_EXEC)
 
 struct memfd {
+    uint32_t holders; /* the open descriptions of it: memfd_open's, and each reopening's */
     uint32_t seals;
     uint64_t size;
     uint32_t room;  /* pages that the table has a place for */
@@ -77,9 +78,19 @@ static bool size_may_become(const struct memfd *m, uint64_t bytes) {
              (bytes > m->size && (m->seals & F_SEAL_GROW) != 0));
 }
 
+/* A description opened for reading alone (memfd_reopen) changes nothing:
+ * not the bytes, not the size. */
+static bool reads_only(const struct file *f) {
+    return (f->flags & O_ACCMODE) == O_RDONLY;
+}
+
 static int memfd_truncate(struct file *f, uint64_t bytes) {
     struct memfd *m = f->priv;
-    int rc = bytes > MAX_BYTES ? KERR_FBIG : !size_may_become(m, bytes) ? KERR_PERM : grow_table(m, pages_of(bytes));
+    int rc;
+    if (reads_only(f)) {
+        return KERR_INVAL; /* ftruncate's answer for a descriptor not open for writing */
+    }
+    rc = bytes > MAX_BYTES ? KERR_FBIG : !size_may_become(m, bytes) ? KERR_PERM : grow_table(m, pages_of(bytes));
     if (rc != KERR_OK) {
         return rc;
     }
@@ -152,6 +163,9 @@ static int32_t memfd_pread(struct file *f, void *buf, uint32_t n, uint64_t off) 
 
 static int32_t memfd_pwrite(struct file *f, const void *buf, uint32_t n, uint64_t off) {
     const struct memfd *m = f->priv;
+    if (reads_only(f)) {
+        return KERR_BADF;
+    }
     if (off > MAX_BYTES || n > MAX_BYTES - off) {
         return KERR_FBIG;
     }
@@ -180,6 +194,9 @@ static int32_t memfd_write(struct file *f, const void *buf, uint32_t n) {
 
 static void memfd_release(struct file *f) {
     struct memfd *m = f->priv;
+    if (--m->holders != 0) {
+        return; /* another description still has it */
+    }
     cut(m, 0);
     kfree(m->frame);
     kfree(m);
@@ -217,6 +234,7 @@ int memfd_open(uint32_t flags) {
     m = kzalloc(sizeof *m);
     if (m != NULL) {
         m->seals = seals_at_birth(flags);
+        m->holders = 1;
     }
     f = m == NULL ? NULL : file_new(&memfd_ops, m, O_RDWR);
     if (f == NULL) {
@@ -234,13 +252,35 @@ static struct memfd *memfd_of(const struct file *f) {
     return f != NULL && f->ops == &memfd_ops ? f->priv : NULL;
 }
 
+int memfd_reopen(struct file *f, uint32_t flags) {
+    struct memfd *m = memfd_of(f);
+    struct file *again;
+    int fd;
+    if (m == NULL) {
+        return KERR_NXIO;
+    }
+    again = file_new(&memfd_ops, m, flags & (O_ACCMODE | O_NONBLOCK | O_APPEND));
+    if (again == NULL) {
+        return KERR_NOMEM;
+    }
+    m->holders++; /* before the install: a refused one lets the file go, and with it this hold */
+    if ((flags & O_TRUNC) != 0 && (flags & O_ACCMODE) != O_RDONLY) {
+        (void)memfd_truncate(again, 0); /* a sealed size stays, as on Linux */
+    }
+    fd = fd_install(again);
+    if (fd >= 0 && (flags & O_CLOEXEC) != 0) {
+        fd_set_cloexec(fd, true);
+    }
+    return fd;
+}
+
 int memfd_add_seals(struct file *f, uint64_t seals) {
     struct memfd *m = memfd_of(f);
     if (m == NULL || (seals & ~(uint64_t)SEALS_KEPT) != 0) {
         return KERR_INVAL;
     }
-    if ((m->seals & F_SEAL_SEAL) != 0) {
-        return KERR_PERM;
+    if ((m->seals & F_SEAL_SEAL) != 0 || (f->flags & O_ACCMODE) == O_RDONLY) {
+        return KERR_PERM; /* sealed against seals, or a description that may not write */
     }
     m->seals |= (uint32_t)seals;
     return KERR_OK;

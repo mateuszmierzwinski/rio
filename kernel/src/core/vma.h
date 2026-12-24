@@ -93,6 +93,15 @@ void vma_move(struct vma_set *to, struct vma_set *from);
  * `vma_clear`. */
 const struct vma *vma_find(const struct vma_set *s, virt_t addr);
 
+/* The region holding `addr` made to end at `new_end`, further on: it stays
+ * one region, with the one reference to its file it has. KERR_INVAL when no
+ * region holds addr, new_end is not past its end or not page-aligned, or the
+ * next region stands in the way. This is how a file's mapping grows in
+ * place: a second region for the new part could never be joined to the
+ * first (file regions are not merged), and the mapping could then not be
+ * resized again as one. */
+int vma_grow(struct vma_set *s, virt_t addr, virt_t new_end);
+
 /* Adds a region backed by a file: `file` is whatever the kernel wants to
  * find it by, and `offset` is where in it the region begins. */
 int vma_insert_backed(struct vma_set *s, virt_t start, virt_t end, uint32_t prot, uint32_t flags,

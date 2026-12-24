@@ -134,6 +134,9 @@ bool syscall_tracing_sleeps(void);
 /* Logs every call that returns an error, however late it happens. A budget
  * cannot see a child process's first call; a failure filter can. */
 void syscall_trace_errors(bool on);
+/* The same without the failures a working program gets all day (EAGAIN,
+ * ETIMEDOUT, EINTR, musl's stack probe), one line a call. */
+void syscall_trace_errors_briefly(void);
 bool syscall_tracing_errors(void);
 
 /* Whether `tgkill` really raises a signal. Off drops it, which costs a

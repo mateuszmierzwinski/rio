@@ -55,6 +55,11 @@ int procfs_add_writer(const char *path, procfs_write_fn fn);
 /* The writer of `path`, NULL for a read-only file. */
 procfs_write_fn procfs_writer(const char *path);
 
+/* Whether path is /proc/self/fd/<n> or /proc/<pid>/fd/<n>, with the pid (0
+ * for self) and the number. The number is canonical: no sign, no leading
+ * zero. */
+bool procfs_fd_number(const char *path, uint32_t *pid, uint32_t *n);
+
 /* The writer of `path` for the process `caller`: the path itself, or
  * /proc/<pid>/X when pid is the caller's own and /proc/self/X has one.
  * Nobody writes another process's file. */
