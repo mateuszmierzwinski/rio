@@ -18,12 +18,31 @@ static bool have_epoch;
  * or changed reads again: no lock, and never half of a new time. */
 static uint64_t changes;
 
+/* A second copy of the epoch, in memory programs read (the vDSO's page):
+ * changed the same way, odd while it changes. NULL: nobody reads one. */
+static struct wallclock_view *view;
+
 static void begin_change(void) {
     __atomic_add_fetch(&changes, 1u, __ATOMIC_SEQ_CST);
+    if (view != NULL) {
+        __atomic_add_fetch(&view->changes, 1u, __ATOMIC_SEQ_CST);
+    }
 }
 
 static void end_change(void) {
+    if (view != NULL) {
+        view->have_epoch = have_epoch ? 1u : 0u;
+        view->epoch_seconds = epoch_seconds;
+        view->epoch_at_ns = epoch_at_ns;
+        __atomic_add_fetch(&view->changes, 1u, __ATOMIC_SEQ_CST);
+    }
     __atomic_add_fetch(&changes, 1u, __ATOMIC_SEQ_CST);
+}
+
+void wallclock_show_in(struct wallclock_view *where) {
+    view = where;
+    begin_change(); /* nothing changes but the copy, which is made as any change is */
+    end_change();
 }
 
 void wallclock_set_epoch(uint64_t unix_seconds) {

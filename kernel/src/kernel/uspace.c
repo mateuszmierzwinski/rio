@@ -1,3 +1,4 @@
+#include "kernel/vdso.h"
 #include "kernel/uspace.h"
 
 #include <stddef.h>
@@ -57,6 +58,7 @@ static bool past_the_file(const struct vma *r, virt_t page);
 static void free_the_unwanted(void);
 static uint64_t freed_frames; /* defined with its reader, below */
 static void record_stack(struct uproc *p);
+static virt_t vdso_at(const struct uproc *p);
 static void drop_every_file(struct uproc *p);
 static bool is_exec_scratch(const struct uproc *p);
 static void published_addition(void);
@@ -1614,6 +1616,7 @@ static uint32_t build_auxv(const struct uproc *p, const struct elf_image *img, v
         {AT_BASE, base},          {AT_FLAGS, 0},             {AT_ENTRY, img->entry},
         {AT_UID, p->uid},         {AT_EUID, p->euid},        {AT_GID, p->gid},
         {AT_EGID, p->egid},       {AT_SECURE, runs_elevated(p) ? 1u : 0u}, {AT_HWCAP2, 0},
+        {AT_SYSINFO_EHDR, vdso_frames(&(phys_t){0}, &(phys_t){0}) ? vdso_at(p) : 0u},
     };
     uint32_t n = (uint32_t)(sizeof all / sizeof all[0]);
     _Static_assert(sizeof all / sizeof all[0] + 3u <= USTACK_MAX_AUXV, "room for the builder's own");
@@ -1644,6 +1647,41 @@ static int map_signal_trampoline(struct uproc *p) {
     zero_frames(page, PAGE_SIZE);
     copy_to_frames(page, code, bytes);
     return pgtable_map(&p->pt, p->trampoline, page, PAGE_SIZE, PTE_R | PTE_X | PTE_U);
+}
+
+/* ── the vDSO (kernel/vdso.h): two pages under the trampoline ─────────── */
+
+/* Where the vDSO's image is in this process; its data page is the page
+ * before. Derived from the trampoline, as that is from the stack: one slide. */
+static virt_t vdso_at(const struct uproc *p) {
+    return p->trampoline - PAGE_SIZE;
+}
+
+/* One of the machine's frames, mapped here as one more user of it. */
+static int map_shared_frame(struct uproc *p, virt_t at, phys_t frame, uint64_t bits) {
+    int rc = mem_share_page(frame);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    rc = pgtable_map(&p->pt, at, frame, PAGE_SIZE, bits | PTE_U);
+    if (rc != KERR_OK) {
+        (void)mem_free_pages(frame, 1);
+    }
+    return rc;
+}
+
+/* The same two frames in every program, read-only: the kernel's page of
+ * the clock, then the image that reads it. A program that makes its
+ * mapping writable gets a copy of its own (`protected_bits`), as of any
+ * frame it shares. */
+static int map_vdso(struct uproc *p) {
+    phys_t data = 0, image = 0;
+    int rc;
+    if (!vdso_frames(&data, &image)) {
+        return KERR_OK;
+    }
+    rc = map_shared_frame(p, vdso_at(p) - PAGE_SIZE, data, PTE_R);
+    return rc != KERR_OK ? rc : map_shared_frame(p, vdso_at(p), image, PTE_R | PTE_X);
 }
 
 static void record_fixed_regions(struct uproc *p);
@@ -1963,6 +2001,7 @@ int uspace_build_elf_args(struct uproc *p, const struct exec_files *files, const
     rc = build_start_state(p, &img, base, path, v);
     klock_tag(KLOCK_TAG_STEP + 0x74u);
     rc = rc != KERR_OK ? rc : map_signal_trampoline(p);
+    rc = rc != KERR_OK ? rc : map_vdso(p);
     rc = rc != KERR_OK ? rc : share_kernel_mappings(&p->pt);
     klock_tag(KLOCK_TAG_STEP + 0x75u);
     if (rc != KERR_OK) {
@@ -4021,9 +4060,19 @@ static void record_trampoline(struct uproc *p) {
                      PROT_READ | PROT_EXEC, 0);
 }
 
+/* The vDSO's two pages, recorded as the trampoline is and for its reason. */
+static void record_vdso(struct uproc *p) {
+    phys_t data = 0, image = 0;
+    if (vdso_frames(&data, &image)) {
+        (void)vma_insert(&p->vmas, vdso_at(p) - PAGE_SIZE, vdso_at(p), PROT_READ, 0);
+        (void)vma_insert(&p->vmas, vdso_at(p), vdso_at(p) + PAGE_SIZE, PROT_READ | PROT_EXEC, 0);
+    }
+}
+
 static void record_fixed_regions(struct uproc *p) {
     record_stack(p);
     record_trampoline(p);
+    record_vdso(p);
 }
 
 /* ── fork ──────────────────────────────────────────────────────────────── */
@@ -4894,7 +4943,7 @@ static bool may_page_out(const struct uproc *p, const struct vma *r) {
      * paged out — after which a returning signal handler faults on the one
      * page that must always be present. */
     return r->prot != 0 && r->file == NULL && (r->flags & VMA_HUGE) == 0 &&
-           r->start != p->trampoline;
+           r->start != p->trampoline && r->start != vdso_at(p) && r->start != vdso_at(p) - PAGE_SIZE;
 }
 
 /* One page out, reporting whether it went. */

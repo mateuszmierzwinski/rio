@@ -50,6 +50,19 @@ bool wallclock_is_real(void);
  * is how a caller tells which it has. */
 uint64_t wallclock_seconds(void);
 
+/* The epoch as programs read it without a system call (the vDSO): four
+ * words in memory they can see. `changes` is odd while the kernel changes
+ * the other three, and has moved when they changed under a reading. */
+struct wallclock_view {
+    uint64_t changes;
+    uint64_t have_epoch;    /* 0: the wall clock is the counter since boot */
+    uint64_t epoch_seconds;
+    uint64_t epoch_at_ns;   /* the counter's reading, in ns, at that epoch */
+};
+
+/* Keeps `where` equal to the clock's epoch from now on, this call included. */
+void wallclock_show_in(struct wallclock_view *where);
+
 /* The same, in nanoseconds: `CLOCK_REALTIME`. */
 uint64_t wallclock_ns(void);
 

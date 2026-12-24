@@ -1,0 +1,29 @@
+The vDSO (plan K7.2), on the board, 2026-12-24
+==============================================
+
+Kernel: arch/riscv/vdso.S (the image, laid out by hand), kernel/vdso.{h,c}
+(its two frames), uspace.c (mapped under the signal trampoline in every
+program, AT_SYSINFO_EHDR), wallclock.c (the epoch kept in the data page).
+
+A program reading the hart's counter itself (rdtime in user mode; the
+firmware emulates it):                           418 ns
+tests/userland/vdso, 100,000 calls each:
+  __vdso_clock_gettime(CLOCK_MONOTONIC)          531 ns a call
+  the system call (answered without the lock)  2,261 ns a call
+(the workstation's Linux, for scale: 17 ns and 654 ns).
+
+The test finds the function as musl does (program headers, dynamic
+section, SysV hash, version LINUX_4.15) and holds every plain clock between
+two readings of the system call; four threads go forward; a CPU-time clock
+and an unknown clock get the system call's answer. All ok on the board and
+on Linux. Go's runtime finds it by its own reader: the Go gate, whose every
+program tells the time through it, is 39/39
+(.cache/goregress/20261224T175832Z.json).
+
+Firefox idle, 20 s: calls answered by the kernel without the lock fell from
+3,743 a second to 19 (the rest are made in user mode now). Idle 67 to 71%
+and the lock held about 40% of the time, as before: the clock was already
+off the lock (K7.1), so this saves the traps, not lock time.
+
+What it costs: the firmware emulates rdtime at about 0.4 us; a counter the
+hart could read by itself would make the call tens of nanoseconds.

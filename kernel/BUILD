@@ -2641,6 +2641,7 @@ cc_library(
         "src/kernel/sock_unix.c",
         "src/kernel/unix_rights.c",
         "src/kernel/fastcall.c",
+        "src/kernel/vdso.c",
         "src/kernel/filecache.c",
         "src/kernel/sock_icmp.c",
         "src/kernel/sock_udp.c",
@@ -2709,6 +2710,7 @@ cc_library(
         "src/kernel/socket.h",
         "src/kernel/unix_rights.h",
         "src/kernel/fastcall.h",
+        "src/kernel/vdso.h",
         "src/kernel/filecache.h",
         "src/kernel/file.h",
         "src/kernel/signal.h",
@@ -3213,6 +3215,7 @@ cc_library(
         "src/arch/riscv/timer.c",
         "src/arch/riscv/trap.c",
         "src/arch/riscv/trap_entry.S",
+        "src/arch/riscv/vdso.S",
         "src/kernel/irq.c",
     ],
     hdrs = [

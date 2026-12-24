@@ -48,6 +48,7 @@
 #define AT_SECURE 23u
 #define AT_RANDOM 25u
 #define AT_HWCAP2 26u
+#define AT_SYSINFO_EHDR 33u /* where the vDSO is; 0 for none */
 #define AT_EXECFN 31u
 
 #define USTACK_MAX_AUXV 20u

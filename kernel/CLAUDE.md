@@ -253,6 +253,16 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   after, with a possible wait for the disk in between: another thread of the process that came to the page meanwhile
   ran or read zeroes (SIGILL where memory, looked at afterwards, holds a sound instruction; silent for data). The harts'
   instruction caches are told before the mapping too. Found with Firefox, whose dozens of threads fault one library in.
+- **The vDSO** (2026-12-24, plan K7.2; `arch/riscv/vdso.S`, `kernel/vdso.h`). Every program has two pages under its
+  signal trampoline: the kernel's page of the clock (`struct vvar`: the epoch as `wallclock_show_in` keeps it, the
+  counter's rate) and a shared object whose `__vdso_clock_gettime` (version `LINUX_4.15`) reads the plain clocks in
+  user mode; AT_SYSINFO_EHDR names it, and musl and Go use it unchanged (531 ns a call against 2,261 through the
+  kernel; `rdtime` itself is 418 ns, emulated by the firmware). **The image is written out by hand as data** (ELF
+  header, program headers, dynamic section, SysV hash, symbols, version tables, then the code): the toolchain cannot
+  post-process a linked object. Its hashes are the ones Go's runtime compares (`0xae77f75`, `0xd35ec75`); the offsets
+  of `struct vvar` are in the assembly too, pinned by `_Static_assert`. Both frames are the machine's, shared into each
+  program (`mem_share_page`), never paged out; a program that makes them writable gets its own copy.
+  `minikern.novdso` is the control. `tests/userland/vdso`, Linux the reference.
 - **Calls answered without the kernel lock** (2026-12-24, plan K7.1, `kernel/fastcall.h`). The trap handler asks
   `fastcall_try` before it takes the lock: `clock_gettime` of the plain clocks, `getpid`, `gettid`, and the four uid and
   gid calls are answered there; anything with more to it (a seccomp filter, a thread told to end, a signal to take,
