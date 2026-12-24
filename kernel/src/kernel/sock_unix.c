@@ -32,6 +32,7 @@
 #include "kernel/mem.h"
 #include "kernel/file.h"
 #include "kernel/sched.h"
+#include "kernel/unix_rights.h"
 
 #include <stddef.h>
 
@@ -57,6 +58,12 @@ struct pipe_half {
     uint32_t tail;
     uint32_t count;
     bool shut;
+    /* Every byte ever written into it and taken out of it: positions in the
+     * stream, by which the files in flight know where their message begins. */
+    uint64_t written;
+    uint64_t taken;
+    struct unix_rights *first; /* files in flight, oldest message first */
+    struct unix_rights *last;
 };
 
 /* A queued datagram, with its sender so that `recvfrom` can say who sent it.
@@ -66,6 +73,7 @@ struct dgram {
     uint8_t data[DGRAM_BYTES];
     uint32_t len;
     uint16_t from;
+    struct unix_rights *rights; /* the files that came with it, or NULL */
 };
 
 /* A unix socket's own state.
@@ -92,7 +100,21 @@ struct unix_sock {
     struct dgram *queue;
     uint32_t queue_count;
     uint32_t queue_head;
+    /* The files that came with what the last receive read, until recvmsg
+     * takes them (unix_take_arrived); a receive that is not a recvmsg leaves
+     * them, and the next receive or the close lets them go, as Linux drops
+     * files read without room for them. */
+    struct unix_rights *arrived;
+    /* Every unix socket there is, for the collector of unreachable ones
+     * (below): the socket this state is of, its neighbours in the list, and
+     * the collector's own two marks. */
+    struct sock *self;
+    struct unix_sock *before, *after;
+    uint32_t held_in_flight; /* references to its file that are files in flight */
+    bool reachable;
 };
+
+static struct unix_sock *every; /* the list's first */
 
 static struct unix_sock *un(struct sock *s) {
     return s->proto;
@@ -203,6 +225,7 @@ static uint32_t half_write(struct pipe_half *h, const uint8_t *src, uint32_t n) 
         h->tail = (h->tail + 1u) % STREAM_BYTES;
     }
     h->count += take;
+    h->written += take;
     return take;
 }
 
@@ -213,7 +236,66 @@ static uint32_t half_read(struct pipe_half *h, uint8_t *dst, uint32_t n) {
         h->head = (h->head + 1u) % STREAM_BYTES;
     }
     h->count -= take;
+    h->taken += take;
     return take;
+}
+
+/* ── files in flight ────────────────────────────────────────────────────── */
+
+/* A message's files queued where its first byte is about to land. */
+static void attach(struct pipe_half *h, struct unix_rights *r) {
+    r->at = h->written;
+    r->next = NULL;
+    if (h->last != NULL) {
+        h->last->next = r;
+    } else {
+        h->first = r;
+    }
+    h->last = r;
+}
+
+/* Every file still queued in a half let go: nobody will read them. */
+static void drop_queued(struct pipe_half *h) {
+    while (h != NULL && h->first != NULL) {
+        struct unix_rights *r = h->first;
+        h->first = r->next;
+        unix_rights_drop(r);
+    }
+    if (h != NULL) {
+        h->last = NULL;
+    }
+}
+
+static void forget_arrived(struct unix_sock *u) {
+    unix_rights_drop(u->arrived);
+    u->arrived = NULL;
+}
+
+/* How much of n a receive may read now, as Linux joins a stream's pieces:
+ * bytes sent without files run on into the first piece that has some, whose
+ * files this receive then takes, and the receive ends with that piece. So
+ * no receive holds the files of two messages, and files never arrive
+ * before the bytes they were sent with. */
+static uint32_t up_to_the_files(struct unix_sock *u, uint32_t n) {
+    struct pipe_half *h = u->in;
+    struct unix_rights *r = h->first;
+    if (r == NULL || r->at - h->taken >= n) {
+        return n; /* no files within reach */
+    }
+    u->arrived = r;
+    h->first = r->next;
+    h->last = h->first != NULL ? h->last : NULL;
+    r->next = NULL;
+    return r->end - h->taken < n ? (uint32_t)(r->end - h->taken) : n;
+}
+
+struct unix_rights *unix_take_arrived(struct sock *s) {
+    struct unix_rights *r = NULL;
+    if (s->domain == AF_UNIX && s->proto != NULL) {
+        r = un(s)->arrived;
+        un(s)->arrived = NULL;
+    }
+    return r;
 }
 
 /* ── the operations ─────────────────────────────────────────────────────── */
@@ -352,11 +434,15 @@ static int unix_accept(struct sock *s, struct sock **out, bool nonblock) {
 }
 
 /* Queues one datagram on a socket; NULL when nobody is there. */
-static int32_t post_datagram(struct sock *from, struct sock *target, const uint8_t *buf, uint32_t n) {
+static int32_t post_datagram(struct sock *from, struct sock *target, const uint8_t *buf, uint32_t n,
+                             struct unix_rights **rights) {
     struct unix_sock *u;
     uint32_t slot;
     if (target == NULL) {
         return ECONNREFUSED;
+    }
+    if (target->type != SOCK_DGRAM) {
+        return ECONNREFUSED; /* a stream socket's name: no queue of datagrams to put one in (Linux says the same) */
     }
     if (n > DGRAM_BYTES) {
         return EMSGSIZE; /* a datagram is not split: that would make it a stream */
@@ -376,47 +462,102 @@ static int32_t post_datagram(struct sock *from, struct sock *target, const uint8
     }
     u->queue[slot].len = n;
     u->queue[slot].from = from->bound ? from->local.unix_name : 0u;
+    u->queue[slot].rights = *rights; /* the datagram's now */
+    *rights = NULL;
     u->queue_count++;
     socket_wake(target);
     return (int32_t)n;
 }
 
-static int32_t unix_send(struct sock *s, const void *buf, uint32_t n, const struct sock_addr *to) {
+/* Bytes into the peer's half as far as it has room; a message's files are
+ * queued where the first of its bytes lands (never without one: files
+ * travel with a byte, or the receive that takes them could not be told). */
+static uint32_t write_some(struct unix_sock *u, const uint8_t *buf, uint32_t n, struct unix_rights **rights) {
+    struct unix_rights *with = *rights != NULL && n != 0 && u->out->count < STREAM_BYTES ? *rights : NULL;
+    uint32_t took;
+    if (with != NULL) {
+        attach(u->out, with);
+        *rights = NULL;
+    }
+    took = half_write(u->out, buf, n);
+    if (with != NULL) {
+        with->end = u->out->written;
+    }
+    return took;
+}
+
+/* A writer with no room waits for the reader, unless it said it will not:
+ * KERR_OK to try again, or what the send answers instead. */
+static int wait_for_room(struct sock *s, bool nonblock) {
+    int rc;
+    if (nonblock) {
+        return KERR_AGAIN;
+    }
+    rc = sched_wait_on(s, sock_deadline(s, true));
+    if (rc == KERR_INTR) {
+        return rc;
+    }
+    return rc == KERR_TIMEDOUT ? KERR_AGAIN : KERR_OK;
+}
+
+static int32_t stream_send(struct sock *s, const uint8_t *buf, uint32_t n, struct unix_rights **rights,
+                           bool nonblock) {
     struct unix_sock *u = un(s);
     uint32_t done = 0;
-    if (s->type == SOCK_DGRAM) {
-        struct sock_addr dst = to != NULL ? *to : s->remote;
-        if (dst.unix_name == 0 && !u->paired) {
-            return EDESTADDRREQ;
-        }
-        return post_datagram(s, dst.unix_name == 0 ? u->peer : owner_of(dst.unix_name), buf, n);
-    }
     if (!s->connected || u->out == NULL) {
         return ENOTCONN;
     }
     while (done < n) {
         uint32_t took;
+        int rc;
         if (u->peer == NULL || u->out->shut) {
             /* The reader has gone. The first such write is an error rather
              * than a short count, which is what a caller can act on. */
             return done > 0 ? (int32_t)done : EPIPE;
         }
-        took = half_write(u->out, (const uint8_t *)buf + done, n - done);
+        took = write_some(u, buf + done, n - done, rights);
         done += took;
         if (took > 0) {
             socket_wake(u->peer);
         }
-        if (done < n) {
-            int rc = sched_wait_on(s, sock_deadline(s, true));
-            if (rc == KERR_INTR) {
-                return done > 0 ? (int32_t)done : rc;
-            }
-            if (rc == KERR_TIMEDOUT) {
-                return done > 0 ? (int32_t)done : KERR_AGAIN;
-            }
+        rc = done < n ? wait_for_room(s, nonblock) : KERR_OK;
+        if (rc != KERR_OK) {
+            return done > 0 ? (int32_t)done : rc;
         }
     }
     return (int32_t)done;
+}
+
+/* One send, with the files that go with it (taken when they were queued;
+ * left in *rights when the send did not take them). */
+static int32_t send_any(struct sock *s, const void *buf, uint32_t n, const struct sock_addr *to,
+                        struct unix_rights **rights, bool nonblock) {
+    struct unix_sock *u = un(s);
+    if (s->type == SOCK_DGRAM) {
+        struct sock_addr dst = to != NULL ? *to : s->remote;
+        if (dst.unix_name == 0 && !u->paired) {
+            return EDESTADDRREQ;
+        }
+        return post_datagram(s, dst.unix_name == 0 ? u->peer : owner_of(dst.unix_name), buf, n, rights);
+    }
+    return stream_send(s, buf, n, rights, nonblock);
+}
+
+/* Whether a send on s returns rather than waits when there is no room. */
+static bool wont_wait(const struct sock *s) {
+    return s->file != NULL && (s->file->flags & O_NONBLOCK) != 0;
+}
+
+static int32_t unix_send(struct sock *s, const void *buf, uint32_t n, const struct sock_addr *to) {
+    struct unix_rights *none = NULL;
+    return send_any(s, buf, n, to, &none, wont_wait(s));
+}
+
+int32_t unix_send_rights(struct sock *s, const void *buf, uint32_t n, const struct sock_addr *to,
+                         struct unix_rights *rights, bool dontwait) {
+    int32_t r = send_any(s, buf, n, to, &rights, dontwait || wont_wait(s));
+    unix_rights_drop(rights); /* what the send did not take goes nowhere */
+    return r;
 }
 
 /* Hands back one queued datagram. */
@@ -430,6 +571,8 @@ static int32_t take_datagram(struct sock *s, uint8_t *buf, uint32_t n, struct so
     if (from != NULL) {
         *from = (struct sock_addr){.unix_name = d->from};
     }
+    u->arrived = d->rights;
+    d->rights = NULL;
     /* **The whole datagram is consumed even when the buffer was short**,
      * which is what a message socket does: the remainder is discarded rather
      * than left to appear as the next message. */
@@ -441,7 +584,8 @@ static int32_t take_datagram(struct sock *s, uint8_t *buf, uint32_t n, struct so
 static int32_t unix_recv(struct sock *s, void *buf, uint32_t n, struct sock_addr *from, uint32_t flags,
                          bool nonblock) {
     struct unix_sock *u = un(s);
-    (void)flags;
+    nonblock = nonblock || (flags & MSG_DONTWAIT) != 0;
+    forget_arrived(u); /* files of the last receive that no recvmsg took */
     if (s->type == SOCK_DGRAM) {
         while (u->queue_count == 0) {
             int rc;
@@ -482,7 +626,7 @@ static int32_t unix_recv(struct sock *s, void *buf, uint32_t n, struct sock_addr
         }
     }
     {
-        int32_t got = (int32_t)half_read(u->in, buf, n);
+        int32_t got = (int32_t)half_read(u->in, buf, up_to_the_files(u, n));
         if (u->peer != NULL) {
             socket_wake(u->peer); /* room freed: a blocked writer may continue */
         }
@@ -532,11 +676,142 @@ static int unix_shutdown(struct sock *s, int how) {
     return KERR_OK;
 }
 
+/* The files in flight to a socket that is closing: nobody will take them. */
+static void drop_files_in_flight(struct unix_sock *u) {
+    forget_arrived(u);
+    drop_queued(u->in);
+    for (uint32_t i = 0; u->queue != NULL && i < DGRAM_QUEUE; i++) {
+        unix_rights_drop(u->queue[i].rights);
+        u->queue[i].rights = NULL;
+    }
+}
+
+/* ── sockets nothing can reach ──────────────────────────────────────────────
+ *
+ * A socket's descriptor sent into a socket and never received keeps the
+ * sent socket open. When the only references left to a socket are such
+ * files in flight, and every socket they wait in is in the same state,
+ * nothing can ever receive them: a socket sent into its own pair and then
+ * closed is the shortest such ring. They are found as Linux finds them:
+ * count, for each socket, the references that are files in flight; a socket
+ * with a reference beyond those is reachable, and so is every socket that
+ * waits in a reachable one's queue; the rest are let go. It runs when a user
+ * meets the limit on files in flight (unix_rights.c), under the kernel lock
+ * like every other step here. */
+
+static void unlist(struct unix_sock *u) {
+    if (u->before != NULL) {
+        u->before->after = u->after;
+    } else if (every == u) {
+        every = u->after;
+    }
+    if (u->after != NULL) {
+        u->after->before = u->before;
+    }
+    u->before = u->after = NULL;
+}
+
+/* The unix socket a file in flight is, or NULL for any other file. */
+static struct unix_sock *socket_in_flight(struct file *f) {
+    struct sock *s = socket_of(f);
+    return s != NULL && s->domain == AF_UNIX ? s->proto : NULL;
+}
+
+/* What `visit` is to be told of: each unix socket in one message's files. */
+static void each_socket_of(struct unix_rights *r, void (*visit)(struct unix_sock *, bool *), bool *changed) {
+    for (; r != NULL; r = r->next) {
+        for (uint32_t i = 0; i < r->count; i++) {
+            struct unix_sock *t = socket_in_flight(r->file[i]);
+            if (t != NULL) {
+                visit(t, changed);
+            }
+        }
+    }
+}
+
+/* Every unix socket waiting to be received from u. */
+static void each_socket_waiting_in(struct unix_sock *u, void (*visit)(struct unix_sock *, bool *), bool *changed) {
+    each_socket_of(u->arrived, visit, changed);
+    each_socket_of(u->in != NULL ? u->in->first : NULL, visit, changed);
+    for (uint32_t i = 0; u->queue != NULL && i < DGRAM_QUEUE; i++) {
+        each_socket_of(u->queue[i].rights, visit, changed);
+    }
+}
+
+static void count_it(struct unix_sock *t, bool *changed) {
+    (void)changed;
+    t->held_in_flight++;
+}
+
+static void reach_it(struct unix_sock *t, bool *changed) {
+    *changed = *changed || !t->reachable;
+    t->reachable = true;
+}
+
+/* The marks set: a socket is reachable when something other than files in
+ * flight holds its file (or it has none yet: a connection not accepted),
+ * and then so is whatever waits in a reachable socket, to any depth. */
+static void mark_the_reachable(void) {
+    bool changed = true;
+    for (struct unix_sock *u = every; u != NULL; u = u->after) {
+        u->held_in_flight = 0;
+    }
+    for (struct unix_sock *u = every; u != NULL; u = u->after) {
+        each_socket_waiting_in(u, count_it, &changed);
+    }
+    for (struct unix_sock *u = every; u != NULL; u = u->after) {
+        u->reachable = u->self->file == NULL || u->self->file->refs > u->held_in_flight;
+    }
+    while (changed) {
+        changed = false;
+        for (struct unix_sock *u = every; u != NULL; u = u->after) {
+            if (u->reachable) {
+                each_socket_waiting_in(u, reach_it, &changed);
+            }
+        }
+    }
+}
+
+/* One message's files moved from where they wait onto the doomed chain. */
+static void doom(struct unix_rights **from, struct unix_rights **doomed) {
+    while (*from != NULL) {
+        struct unix_rights *r = *from;
+        *from = r->next;
+        r->next = *doomed;
+        *doomed = r;
+    }
+}
+
+void unix_collect_unreachable(void) {
+    struct unix_rights *doomed = NULL;
+    mark_the_reachable();
+    for (struct unix_sock *u = every; u != NULL; u = u->after) {
+        if (u->reachable) {
+            continue;
+        }
+        doom(&u->arrived, &doomed);
+        if (u->in != NULL) {
+            doom(&u->in->first, &doomed);
+            u->in->last = NULL;
+        }
+        for (uint32_t i = 0; u->queue != NULL && i < DGRAM_QUEUE; i++) {
+            doom(&u->queue[i].rights, &doomed);
+        }
+    }
+    while (doomed != NULL) { /* only now: letting a file go may close sockets, and the list with them */
+        struct unix_rights *r = doomed;
+        doomed = r->next;
+        unix_rights_drop(r);
+    }
+}
+
 static void unix_release(struct sock *s) {
     struct unix_sock *u = un(s);
     if (s->bound) {
         unix_name_release(s->local.unix_name);
     }
+    unlist(u);
+    drop_files_in_flight(u);
     /* **The peer learns at once.** Marking the half it reads and waking it is
      * what turns a close into an end of file rather than a silence the peer
      * discovers on a timeout it may not have set. */
@@ -550,6 +825,7 @@ static void unix_release(struct sock *s) {
         /* The halves belong to the pair, and the peer is still reading one
          * of them, so they are freed by whichever end goes last. */
     } else {
+        drop_queued(u->out);
         kfree(u->in);
         kfree(u->out);
     }
@@ -605,6 +881,12 @@ int unix_sock_init(struct sock *s, int type) {
             return KERR_NOMEM;
         }
     }
+    u->self = s;
+    u->after = every;
+    if (every != NULL) {
+        every->before = u;
+    }
+    every = u;
     s->proto = u;
     s->ops = &unix_ops;
     return KERR_OK;

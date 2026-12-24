@@ -94,7 +94,9 @@ work still to do.
 | 3 | `MOZ_RELEASE_ASSERT(GetSubcompositor())` | displayd has no `wl_subcompositor`; Firefox's Wayland widget requires it | open: belongs to the GTK/Wayland route (stage 1), not needed headless or native |
 | 4 | `ICU4CLibrary::Initialize() failed` | ICU's data file not on the board | copied (above); a build of ours links ICU's data in |
 | 5 | `MOZ_RELEASE_ASSERT(mHandle.IsValid() && mMapping.IsValid())` | shared memory: Firefox uses a memfd only if it can be opened again read-only through `/proc/self/fd/N`, and falls back to `shm_open`, for which RIO has no memory-backed `/dev/shm` | kernel, 2026-12-24 (`memfd_reopen`): the read-only description refuses writes, truncation, new seals and writable mappings (`mprotect` included) |
-| 6 | `IPDL protocol error: File handle not found in message!`, `Failed to launch tab subprocess` | kernel: no descriptor passing over unix sockets (`SCM_RIGHTS`), and `sendmsg` sends only its first buffer. All of Firefox's IPC is `sendmsg` with descriptors on a `socketpair` | **open: next** |
+| 6 | `IPDL protocol error: File handle not found in message!`, `Failed to launch tab subprocess` | kernel: no descriptor passing over unix sockets (`SCM_RIGHTS`), and `sendmsg` sent only its first buffer. All of Firefox's IPC is `sendmsg` with descriptors on a `socketpair` | kernel, 2026-12-24 (`kernel/unix_rights.h`): files in flight, every buffer of `sendmsg`/`recvmsg`, MSG_CTRUNC, MSG_CMSG_CLOEXEC, a limit on files in flight a user and a collector for sockets nothing can reach; a unix socket that is O_NONBLOCK no longer waits for room. `tests/userland/unixfd` |
+| 6a | a content process stops at start with `mmap(PROT_READ\|WRITE\|EXEC)` EACCES | the kernel's W^X rule (never writable and executable at once); Firefox's content processes ask for such memory for the JIT unless told not to | no kernel change: the pref `javascript.options.content_process_write_protect_code` set true (`browser/defaults/preferences/rio.js` beside Firefox). **A build of ours sets this default** |
+| 6b | `fcntl(F_DUPFD, 256)` EINVAL when a child is started | a process could hold 256 descriptors; Firefox moves descriptors above that | kernel, 2026-12-24: `FD_MAX` 1024, Linux's default soft limit |
 | 7 | `fcntl(F_ADD_SEALS)` with `F_SEAL_FUTURE_WRITE` refused (EINVAL) | not kept by the kernel yet; Firefox goes on without | open, small |
 | 8 | `fallocate` on a disk file: EOPNOTSUPP | only memfds have it | open; SQLite and the cache ask for it and go on |
 | 9 | `syscall: 434`, `213`, `44`, `223` not implemented | `pidfd_open`, `readahead`, `fstatfs`, `fadvise64` | open; Firefox falls back for each (SIGCHLD for the first) |
@@ -104,9 +106,11 @@ Not faults, though the trace shows them: `prctl(PR_SET_VMA)` EINVAL (naming anon
 without that option answers the same), `membarrier(PRIVATE_EXPEDITED)` EPERM before a registration (as
 Linux), `readlinkat` EINVAL on what is no link, `mremap` EINVAL at the end of musl's stack probe.
 
-**Where the probe stands (2026-12-24).** Headless, Firefox 151 starts, reads its profile, creates shared
-memory, starts its fork server and child processes, and runs chrome JavaScript as far as the add-on
-manager's start-up; it then stops because its processes cannot hand each other descriptors (row 6).
+**Where the probe stands (2026-12-24).** Headless, Firefox 151 starts, runs its chrome JavaScript, lays a
+page out and writes its picture: `--screenshot` of `about:mozilla` at 1024x640 took 51 seconds on the
+board (`refs/ui/2026-12-24-firefox-headless-on-minikern.png`). That page is drawn in the parent process.
+Still to come: a page drawn in a content process (the log says `Failed to launch tab subprocess
+@FSC::SFNS::Send`: the fork server's route), and one fetched from the network.
 
 ## 3. Stage 1: our own build on GTK
 

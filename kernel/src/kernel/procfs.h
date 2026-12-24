@@ -72,7 +72,7 @@ bool procfs_written_word(const char *text, uint32_t n, const char *word);
 /* `/proc/<pid>/fd/<n>`: the links whose names are numbers. fn writes what
  * descriptor n of process pid (0: the caller) is and returns its length, 0
  * when there is no such descriptor or the caller may not see it. */
-#define PROCFS_DESCRIPTORS 256u /* how many a directory asks about: FD_MAX (procfiles.c checks) */
+#define PROCFS_DESCRIPTORS 1024u /* how many a directory asks about: FD_MAX (procfiles.c checks) */
 typedef uint32_t (*procfs_descriptor_fn)(uint32_t pid, uint32_t n, char *out, uint32_t room);
 void procfs_set_descriptors(procfs_descriptor_fn fn);
 

@@ -158,6 +158,25 @@ int unix_sock_init(struct sock *s, int type);
 /* Connects two new unix sockets of one type to each other (`socketpair`). */
 int unix_sock_pair(struct sock *a, struct sock *b);
 
+struct unix_rights;
+
+/* Lets go the files in flight that wait in unix sockets nothing can reach
+ * any more (sock_unix.c, "sockets nothing can reach"). */
+void unix_collect_unreachable(void);
+
+/* A send on a unix socket with files in flight (SCM_RIGHTS): `rights` is
+ * taken, queued with the message's first byte or its datagram when the send
+ * goes, and let go when it does not. `dontwait` is MSG_DONTWAIT: no waiting
+ * for room, as for a socket that is O_NONBLOCK. What the socket's own send
+ * answers. */
+int32_t unix_send_rights(struct sock *s, const void *buf, uint32_t n, const struct sock_addr *to,
+                         struct unix_rights *rights, bool dontwait);
+
+/* The files that came with what the last receive on s read, taken from it:
+ * the caller installs them or lets them go. NULL for none, and for a socket
+ * that is not a unix one. */
+struct unix_rights *unix_take_arrived(struct sock *s);
+
 /* Fits a netlink socket to s. */
 int netlink_sock_init(struct sock *s, int type, int protocol);
 

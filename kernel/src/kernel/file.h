@@ -30,9 +30,11 @@
  * connection, and **64 was not enough for an SSH server**: QuokkaOS's sshd
  * holds a socket and several pipes per session, and the ninth of sixteen
  * concurrent logins failed with `pipe2: too many open files` (2026-12-16,
- * docs/STABILITY.md K7). 256 is a quarter of Linux's default soft limit;
- * the table is 2 KB of a process. */
-#define FD_MAX 256u
+ * docs/STABILITY.md K7). 256 then was not enough for a browser: Firefox
+ * moves descriptors to 256 and above when it starts a child, and holds more
+ * than that by itself (2026-12-24, docs/ui/firefox-port.md). 1024 is Linux's
+ * default soft limit; the table is 8 KB of a process. */
+#define FD_MAX 1024u
 
 /* How many files of each kind the **whole system** may have open — the
  * regular files being read, the files being written and the directories

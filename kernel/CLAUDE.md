@@ -238,6 +238,15 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   seals (EPERM) and writable shared mappings (EACCES, `mprotect` included: `VMA_NOWRITE`). **A shared file mapping
   grows by `mremap` as the one region it is** (`vma_grow`): grown as a second region it could not be resized again.
   `tests/userland/memfd` checks both, Linux the reference.
+- **Descriptors over unix sockets** (2026-12-24, `kernel/unix_rights.h`, for Firefox's IPC): `sendmsg` with SCM_RIGHTS on
+  an AF_UNIX stream or datagram socket, `recvmsg` installing them (MSG_CTRUNC when room or the table runs out,
+  MSG_CMSG_CLOEXEC). A stream's files arrive with the first byte of the piece they were sent with, and a receive ends
+  with that piece, as Linux joins them. `sendmsg` and `recvmsg` use every buffer of their vectors (they used the first).
+  A user has at most 1024 files in flight; **sockets held only by files waiting in sockets nothing can reach are
+  found and let go** when the limit is met (Linux's collector's rule, under the one lock). A unix socket that is
+  O_NONBLOCK, or a send with MSG_DONTWAIT, answers EAGAIN instead of waiting for room. Not there: SCM_CREDENTIALS,
+  SO_PEERCRED, MSG_PEEK on unix sockets, SOCK_SEQPACKET. `tests/userland/unixfd`, Linux the reference.
+  **A process may hold 1024 descriptors** (`FD_MAX`; it was 256).
 - **memfd seals and `fallocate`** (2026-12-22, for Wayland clients): `MFD_ALLOW_SEALING`, `MFD_NOEXEC_SEAL`,
   F_ADD_SEALS/F_GET_SEALS with SEAL, SHRINK, GROW, EXEC kept as Linux keeps them; **F_SEAL_WRITE and
   F_SEAL_FUTURE_WRITE are EINVAL** until writable shared mappings are counted. `fallocate` mode 0 grows an object

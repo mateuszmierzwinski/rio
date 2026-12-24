@@ -9,6 +9,7 @@
 #include "kernel/netlink.h"
 #include "kernel/syscall.h"
 #include "kernel/file.h"
+#include "kernel/unix_rights.h"
 
 #include <stddef.h>
 
@@ -62,7 +63,7 @@ struct user_timeval {
 #define SOCK_BUF_SIZE   65536u
 #define MSGHDR_LEN      56u
 #define BOUNCE          2048u
-#define IOV_LIMIT       64u
+#define IOV_LIMIT       1024u   /* Linux's UIO_MAXIOV */
 
 /* Installing a descriptor, with the close-on-exec flag the caller asked
  * for: carried on the new file into `fd_install`, which moves it onto the
@@ -596,17 +597,13 @@ static int get_msghdr(virt_t uaddr, struct user_msghdr *m) {
     m->control = *(const uint64_t *)&raw[MSGHDR_CONTROL];
     m->controllen = *(const uint64_t *)&raw[MSGHDR_CONTROLLEN];
     m->flags = *(const uint32_t *)&raw[MSGHDR_FLAGS];
-    return m->iovlen > IOV_LIMIT ? KERR_INVAL : KERR_OK;
+    return m->iovlen > IOV_LIMIT ? EMSGSIZE : KERR_OK;
 }
 
-/* The first iovec's base and length. A datagram socket here sends and
- * receives one buffer, which is what Go's single-buffer calls pass. */
-static int get_first_iovec(const struct user_msghdr *m, virt_t *base, uint64_t *len) {
+/* Buffer i of a message's vector. */
+static int get_iovec(const struct user_msghdr *m, uint64_t i, virt_t *base, uint64_t *len) {
     uint8_t raw[IOVEC_BYTES];
-    if (m->iovlen == 0) {
-        return KERR_INVAL;
-    }
-    if (uspace_copy_in(raw, m->iov, IOVEC_BYTES) != KERR_OK) {
+    if (uspace_copy_in(raw, m->iov + i * IOVEC_BYTES, IOVEC_BYTES) != KERR_OK) {
         return KERR_FAULT;
     }
     *base = *(const uint64_t *)&raw[0];
@@ -614,13 +611,161 @@ static int get_first_iovec(const struct user_msghdr *m, virt_t *base, uint64_t *
     return KERR_OK;
 }
 
-/* `sendmsg`: the first non-empty buffer, which is what Go's `WriteMsgUDP`
- * passes and all a datagram socket here needs. */
+/* ── files in flight (SCM_RIGHTS) ───────────────────────────────────────── */
+
+#define SCM_RIGHTS 1u
+#define CMSG_HEADER 16u /* a 64-bit length, a level and a type */
+#define CONTROL_MAX (CMSG_HEADER + UNIX_RIGHTS_MAX * 4u + 64u)
+#define MSG_NOSIGNAL 0x4000u
+#define MSG_CMSG_CLOEXEC 0x40000000u
+
+static uint64_t align8(uint64_t n) {
+    return (n + 7u) & ~(uint64_t)7u;
+}
+
+/* The descriptors named by the SCM_RIGHTS messages in `control` (len
+ * bytes), into fds: how many, or KERR_INVAL for a header that lies about
+ * its length or more descriptors than one message carries. Other control
+ * messages are passed over. */
+static int rights_named(const uint8_t *control, uint64_t len, int32_t *fds) {
+    uint32_t count = 0;
+    for (uint64_t at = 0; at + CMSG_HEADER <= len;) {
+        uint64_t clen = *(const uint64_t *)&control[at];
+        uint32_t level = *(const uint32_t *)&control[at + 8u], type = *(const uint32_t *)&control[at + 12u];
+        uint32_t k = (uint32_t)((clen - CMSG_HEADER) / 4u);
+        if (clen < CMSG_HEADER || clen > len - at) {
+            return KERR_INVAL;
+        }
+        if (level == SOL_SOCKET && type == SCM_RIGHTS) {
+            if (count + k > UNIX_RIGHTS_MAX) {
+                return KERR_INVAL;
+            }
+            for (uint32_t i = 0; i < k; i++) {
+                fds[count++] = *(const int32_t *)&control[at + CMSG_HEADER + 4u * i];
+            }
+        }
+        at += align8(clen);
+    }
+    return (int)count;
+}
+
+/* The files a sendmsg hands over, held in *out (NULL: none). Only a unix
+ * socket carries any. */
+static int rights_to_send(const struct sock *s, const struct user_msghdr *m, struct unix_rights **out) {
+    static uint8_t control[CONTROL_MAX];
+    static int32_t fds[UNIX_RIGHTS_MAX];
+    int count, err = KERR_OK;
+    *out = NULL;
+    if (m->control == 0 || m->controllen < CMSG_HEADER) {
+        return KERR_OK;
+    }
+    if (m->controllen > sizeof control) {
+        return KERR_INVAL;
+    }
+    if (uspace_copy_in(control, m->control, (uint32_t)m->controllen) != KERR_OK) {
+        return KERR_FAULT;
+    }
+    count = rights_named(control, m->controllen, fds);
+    if (count <= 0 || s->domain != AF_UNIX) {
+        return count < 0 ? count : KERR_OK; /* another kind of socket passes the message over, as Linux */
+    }
+    *out = unix_rights_gather(fds, (uint32_t)count, &err);
+    return err;
+}
+
+/* How a sendmsg goes out: to whom, with which files, waiting or not. */
+struct outgoing {
+    const struct sock_addr *to;
+    struct unix_rights *rights; /* taken by the first piece sent */
+    bool dontwait;
+};
+
+/* One piece of kernel memory sent. A unix socket's first piece takes the
+ * files with it; they go with one piece only. */
+static int32_t send_piece(struct sock *s, const uint8_t *buf, uint32_t n, struct outgoing *o) {
+    struct unix_rights *rights = o->rights;
+    if (s->domain != AF_UNIX) {
+        return s->ops->send(s, buf, n, o->to);
+    }
+    o->rights = NULL;
+    return unix_send_rights(s, buf, n, o->to, rights, o->dontwait);
+}
+
+/* One buffer of a stream's message, from user memory, in pieces: the bytes
+ * sent, fewer than n when the stream took no more, or the error when none
+ * went. */
+static int64_t send_stream_buffer(struct sock *s, virt_t base, uint64_t n, struct outgoing *o) {
+    static uint8_t bounce[BOUNCE];
+    uint64_t done = 0;
+    while (done < n) {
+        uint32_t c = n - done < sizeof bounce ? (uint32_t)(n - done) : (uint32_t)sizeof bounce;
+        int32_t r;
+        if (uspace_copy_in(bounce, base + done, c) != KERR_OK) {
+            return done > 0 ? (int64_t)done : KERR_FAULT;
+        }
+        r = send_piece(s, bounce, c, o);
+        if (r < 0) {
+            return done > 0 ? (int64_t)done : r;
+        }
+        done += (uint32_t)r;
+        if ((uint32_t)r < c) {
+            break;
+        }
+    }
+    return (int64_t)done;
+}
+
+/* A stream's sendmsg: its buffers one after another, until one is not taken
+ * whole. */
+static int64_t send_stream(struct sock *s, const struct user_msghdr *m, struct outgoing *o) {
+    uint64_t total = 0;
+    for (uint64_t i = 0; i < m->iovlen; i++) {
+        virt_t base = 0;
+        uint64_t len = 0;
+        int64_t r = get_iovec(m, i, &base, &len);
+        r = r != KERR_OK ? r : send_stream_buffer(s, base, len, o);
+        if (r < 0) {
+            return total > 0 ? (int64_t)total : r;
+        }
+        total += (uint64_t)r;
+        if ((uint64_t)r < len) {
+            break;
+        }
+    }
+    return (int64_t)total;
+}
+
+#define DATAGRAM_MAX 2048u /* the longest any datagram socket here takes (a unix one's) */
+
+/* A datagram's sendmsg: its buffers gathered into the one datagram they
+ * are, then sent. */
+static int64_t send_datagram(struct sock *s, const struct user_msghdr *m, struct outgoing *o) {
+    static uint8_t whole[DATAGRAM_MAX];
+    uint32_t total = 0;
+    for (uint64_t i = 0; i < m->iovlen; i++) {
+        virt_t base = 0;
+        uint64_t len = 0;
+        if (get_iovec(m, i, &base, &len) != KERR_OK) {
+            return KERR_FAULT;
+        }
+        if (len > sizeof whole - total || (s->domain != AF_UNIX && total + len > NET_UDP_MAX)) {
+            return EMSGSIZE;
+        }
+        if (uspace_copy_in(whole + total, base, (uint32_t)len) != KERR_OK) {
+            return KERR_FAULT;
+        }
+        total += (uint32_t)len;
+    }
+    return send_piece(s, whole, total, o);
+}
+
+/* `sendmsg`: every buffer of the vector, and on a unix socket the files its
+ * control data names. */
 static int64_t sys_sendmsg(struct trapframe *tf) {
     struct user_msghdr m;
     struct sock_addr to = {0};
-    virt_t base = 0;
-    uint64_t len = 0;
+    struct outgoing o = {.dontwait = (sysarg(tf, 2) & MSG_DONTWAIT) != 0};
+    int64_t r;
     int err;
     struct sock *s = sock_fd((int32_t)sysarg(tf, 0), &err);
     if (s == NULL || (err = get_msghdr(sysarg(tf, 1), &m)) != KERR_OK) {
@@ -629,10 +774,13 @@ static int64_t sys_sendmsg(struct trapframe *tf) {
     if (m.name != 0 && (err = get_sockaddr(s, m.name, m.namelen, &to, false)) != KERR_OK) {
         return err;
     }
-    if ((err = get_first_iovec(&m, &base, &len)) != KERR_OK) {
+    if ((err = rights_to_send(s, &m, &o.rights)) != KERR_OK) {
         return err;
     }
-    return send_user(s, base, (uint32_t)len, m.name != 0 ? &to : NULL);
+    o.to = m.name != 0 ? &to : NULL;
+    r = s->type == SOCK_DGRAM ? send_datagram(s, &m, &o) : send_stream(s, &m, &o);
+    unix_rights_drop(o.rights); /* files no piece took: nothing was sent */
+    return r;
 }
 
 /* The TTL control message, as an LP64 program lays out `struct cmsghdr`
@@ -665,23 +813,91 @@ static uint64_t put_ttl_cmsg(const struct sock *s, const struct user_msghdr *m, 
     return uspace_copy_out(m->control, &c, sizeof c) == KERR_OK ? sizeof c : 0u;
 }
 
-/* recvmsg: into the first iovec; the TTL as a control message when asked. */
+/* What one receive read (r bytes in `from`), given out over the message's
+ * buffers in turn. KERR_FAULT for a buffer that cannot be written. */
+static int scatter(const struct user_msghdr *m, const uint8_t *from, uint32_t r) {
+    uint32_t done = 0;
+    for (uint64_t i = 0; i < m->iovlen && done < r; i++) {
+        virt_t base = 0;
+        uint64_t len = 0;
+        uint32_t c;
+        if (get_iovec(m, i, &base, &len) != KERR_OK) {
+            return KERR_FAULT;
+        }
+        c = r - done < len ? r - done : (uint32_t)len;
+        if (uspace_copy_out(base, from + done, c) != KERR_OK) {
+            return KERR_FAULT;
+        }
+        done += c;
+    }
+    return KERR_OK;
+}
+
+/* How many bytes the message's buffers hold together, capped at `most`. */
+static uint32_t room_in(const struct user_msghdr *m, uint32_t most) {
+    uint64_t room = 0;
+    for (uint64_t i = 0; i < m->iovlen && room < most; i++) {
+        virt_t base = 0;
+        uint64_t len = 0;
+        if (get_iovec(m, i, &base, &len) != KERR_OK) {
+            break;
+        }
+        room += len;
+    }
+    return room < most ? (uint32_t)room : most;
+}
+
+/* One receive into the message's buffers: a datagram, or what a stream has,
+ * up to one bounce buffer (a stream's receive may be short). */
+static int32_t recv_scattered(struct sock *s, const struct user_msghdr *m, struct sock_addr *from, uint32_t flags) {
+    static uint8_t bounce[BOUNCE];
+    uint32_t want = room_in(m, sizeof bounce);
+    int32_t r = s->ops->recv(s, bounce, want, from, flags, (s->file->flags & O_NONBLOCK) != 0);
+    if (r > 0 && scatter(m, bounce, (uint32_t)r) != KERR_OK) {
+        return KERR_FAULT;
+    }
+    return r;
+}
+
+/* The files that came with what recvmsg just read, made descriptors of the
+ * caller and told in an SCM_RIGHTS control message: the control bytes used.
+ * Files the control buffer or the descriptor table has no room for are let
+ * go, with MSG_CTRUNC in *flags, as Linux does. */
+static uint64_t put_rights_cmsg(struct sock *s, const struct user_msghdr *m, uint32_t asked, uint32_t *flags) {
+    static int32_t fds[UNIX_RIGHTS_MAX];
+    struct unix_rights *r = unix_take_arrived(s);
+    uint64_t header[2] = {0, ((uint64_t)SCM_RIGHTS << 32) | SOL_SOCKET};
+    uint32_t room, n;
+    bool all = true;
+    if (r == NULL) {
+        return 0;
+    }
+    room = m->control != 0 && m->controllen >= CMSG_HEADER + 4u ? (uint32_t)((m->controllen - CMSG_HEADER) / 4u) : 0u;
+    n = unix_rights_install(r, fds, room < UNIX_RIGHTS_MAX ? room : UNIX_RIGHTS_MAX,
+                            (asked & MSG_CMSG_CLOEXEC) != 0, &all);
+    *flags |= all ? 0u : MSG_CTRUNC;
+    header[0] = CMSG_HEADER + 4u * n;
+    if (n == 0 || uspace_copy_out(m->control, header, sizeof header) != KERR_OK ||
+        uspace_copy_out(m->control + CMSG_HEADER, fds, 4u * n) != KERR_OK) {
+        return 0;
+    }
+    return align8(header[0]) < m->controllen ? align8(header[0]) : m->controllen;
+}
+
+/* recvmsg: into the message's buffers; a unix socket's files in flight, or
+ * the TTL when asked, as a control message. */
 static int64_t sys_recvmsg(struct trapframe *tf) {
     struct user_msghdr m;
     struct sock_addr from = {0};
-    virt_t base = 0;
-    uint64_t len = 0, clen;
-    uint32_t flags = 0;
+    uint64_t clen;
+    uint32_t flags = 0, asked = (uint32_t)sysarg(tf, 2);
     int err;
     int32_t r;
     struct sock *s = sock_fd((int32_t)sysarg(tf, 0), &err);
     if (s == NULL || (err = get_msghdr(sysarg(tf, 1), &m)) != KERR_OK) {
         return err;
     }
-    if ((err = get_first_iovec(&m, &base, &len)) != KERR_OK) {
-        return err;
-    }
-    r = recv_user(s, base, (uint32_t)len, &from, (uint32_t)sysarg(tf, 2));
+    r = recv_scattered(s, &m, &from, asked);
     if (r < 0) {
         return r;
     }
@@ -689,7 +905,7 @@ static int64_t sys_recvmsg(struct trapframe *tf) {
      * The offsets are the LP64 ones: `msg_namelen` at 8, `msg_controllen` at
      * 40, `msg_flags` at 48 — not 4, 20 and 24. */
     (void)put_addr(s->domain, m.name, m.name != 0 ? sysarg(tf, 1) + MSGHDR_NAMELEN : 0, from);
-    clen = put_ttl_cmsg(s, &m, &flags);
+    clen = s->domain == AF_UNIX ? put_rights_cmsg(s, &m, asked, &flags) : put_ttl_cmsg(s, &m, &flags);
     (void)uspace_copy_out(sysarg(tf, 1) + MSGHDR_CONTROLLEN, &clen, 8);
     (void)uspace_copy_out(sysarg(tf, 1) + MSGHDR_FLAGS, &flags, 4);
     return r;
