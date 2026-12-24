@@ -11,9 +11,9 @@ changes. It is kept current while the work goes on; a stage not yet reached says
 
 | Stage | What it proves | State |
 |---|---|---|
-| 0. Probe | What minikern lacks for Firefox at all, found with a Firefox known to work on Linux | in progress (2026-12-24) |
-| 1. Our build, GTK | Firefox built from source for riscv64 musl by a recipe of ours, on our GTK3 and Wayland | not started |
-| 2. Our build, native | A widget backend of our own (`widget/rio`): windows, input and drawing through displayd's protocol | not started |
+| 0. Probe | What minikern lacks for Firefox at all, found with a Firefox known to work on Linux | a page from the network is drawn headless (2026-12-24); rows 11 to 14 open |
+| 1. Our build | Firefox built from source for riscv64 musl by a recipe of ours | started (2026-12-24) |
+| 2. Native windows | Firefox's headless backend given RIO windows: frames and input through displayd's protocol, no GTK or Wayland call | designed |
 
 One unknown at a time (CLAUDE.md, ground rules): stage 0 keeps Firefox fixed and varies only the kernel;
 stage 1 keeps the kernel fixed and varies the build; stage 2 changes Firefox's own code.
@@ -141,14 +141,44 @@ give each run a fresh one, `--profile /tmp/ffprof` on an empty directory. And Fi
 instrument for the network: `MOZ_LOG=nsHostResolver:4,nsSocketTransport:4,nsHttp:3,timestamp
 MOZ_LOG_FILE=/tmp/moz.log`.
 
-## 3. Stage 1: our own build on GTK
+## 3. Stage 1: our own build
 
-*(not started; the recipe will be `userland/ui/firefox/build_firefox.sh`, in the manner of
-`tools/toolchain/build_gtk_musl.sh`)*
+**Why a build of ours at all.** The native windows are code inside `libxul.so`; Alpine's binary cannot be
+given them. The build is a cross-build on the workstation (x86-64) for riscv64 musl.
 
-## 4. Stage 2: the native widget backend
+**What it is built from and with** (all under `.cache/ports/`, gitignored; nothing here needs root):
 
-*(not started)*
+| Piece | Where it comes from | Note |
+|---|---|---|
+| Firefox source | `ftp.mozilla.org/pub/firefox/releases/<version>/source/firefox-<version>.source.tar.xz` | the version Alpine ships, so its patches apply: 151.0.3 |
+| Patches | Alpine's `community/firefox` (aports, branch `3.23-stable`): the musl and riscv64 ones | fetched by the recipe, not copied into this repository |
+| Compiler | the workstation's clang and lld, `--target=riscv64-alpine-linux-musl` | Firefox builds with clang only |
+| Target libraries and headers | Alpine's `-dev` packages unpacked into `.cache/ports/alpine/root` by `apk.static`, used as the sysroot | the same libraries the probe already runs with on the board (`/opt/alpine/lib`) |
+| Rust | the toolchain under `.cache/rust`, target `riscv64gc-unknown-linux-musl` | |
+| Host tools | Node.js (a release tarball from nodejs.org, unpacked), `cbindgen` (`cargo install`), Python 3 | Node.js is a build-time tool of this third-party build only |
+
+*(the recipe, `userland/ui/firefox/build_firefox.sh`, and its mozconfig are written as the build is first
+made to pass; each thing that had to be changed is a row here)*
+
+## 4. Stage 2: windows of RIO's own
+
+**The design.** Firefox has a widget backend that needs no window system: `widget/headless`. With
+`--headless` the whole browser runs on it, its own chrome (tabs, the address bar) included, and GTK never
+opens a display: the probe's pictures were made that way. What it lacks is somewhere to show its frames
+and somebody to give it input. The native backend adds exactly those two, through `libui` and displayd's
+window protocol (`userland/ui/protocol/window_proto.h`), with no GTK or Wayland call on the way:
+
+| Firefox side (`widget/headless`) | RIO side |
+|---|---|
+| a top-level `HeadlessWidget` is made, resized, titled, destroyed | `ui_window_open`, `ui_window_resize`, `REQ_TITLE`, `ui_window_close` |
+| the compositor asks the widget where to draw (`StartRemoteDrawingInRegion`) and says when it is done | the window's pixels in the shared surface area (premultiplied ARGB), then `ui_damage` |
+| the widget dispatches mouse, wheel and key events | a thread reads `ui_next_event` and hands each to the main thread as the widget's own event |
+| the desktop's look (light, dark, the shade) | `EV_LOOK` to Firefox's theme (`prefers-color-scheme`) |
+
+GTK stays linked for what is not a window (font and theme lookups Firefox makes of it on Linux); it draws
+and receives nothing. Taking it out of the link as well is a later step of the same stage.
+
+*(not started: it needs stage 1's build)*
 
 ## 5. Checklist for a new Firefox release
 
