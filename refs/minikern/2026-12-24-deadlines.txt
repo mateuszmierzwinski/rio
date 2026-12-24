@@ -1,0 +1,37 @@
+The soonest deadline without a walk: a heap and a wheel, measured (plan K8.2)
+=============================================================================
+
+On the board, 2026-12-24. One kernel with all three, chosen at boot
+(minikern.deadlines=scan|heap|wheel), each on a fresh boot; 20 s windows.
+"scan" is what the scheduler did: walk the sleepers (a bitmap of them) at
+every return to a program and several times a tick.
+
+Firefox 151 open on https://example.com/ and left alone (two windows each):
+
+                        scan          heap          wheel
+  lookups             1,072,216     1,037,617     1,067,148
+  time in them        1,257,614 us     74,341 us    144,964 us
+  a lookup                 1.18 us       0.07 us       0.14 us
+  idle                       63%          74%           70 to 72%
+  kernel lock held           43%          35%           36%
+  lock acquisitions       174,763       188,425       176,098 to 184,744
+
+The desktop alone (no program started by hand):
+  time in lookups       131,519 us     13,834 us     28,165 us
+  kernel lock held          7.8%          6.7%          6.8%
+
+The heap is the faster of the two and the simpler: each sleeper is in it
+once (it knows each one's place, so a new deadline moves the entry), the top
+is the answer, and a stale top (a thread woken early) is dropped when met.
+The wheel (256 buckets of a millisecond, a far list) pays for finding the
+first occupied bucket and for the minimum within it, and for bringing far
+sleepers in as it turns. The heap is kept and is the default; the walk stays
+as the control (minikern.deadlines=scan); the wheel is not in the tree.
+
+Both were held against a brute-force model through a million random steps
+each (sleeping, waking early unannounced, sleeping again, time passing by
+milliseconds and by minutes) before either met the scheduler:
+kernel/test/deadlines_test.c, now the heap's.
+
+With the heap: Go gate 39/39 (.cache/goregress/20261224T184625Z.json), seven
+board tests all ok, no late-wake or lost-deadline report on the console.

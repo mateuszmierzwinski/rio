@@ -2335,6 +2335,24 @@ cc_library(
     deps = [":core_boot"],
 )
 
+# The soonest sleeper's deadline without asking every sleeper: a heap.
+cc_library(
+    name = "deadlines",
+    srcs = ["src/core/deadlines.c"],
+    hdrs = ["src/core/deadlines.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "deadlines_test",
+    size = "small",
+    srcs = ["test/deadlines_test.c"],
+    deps = [
+        ":deadlines",
+        ":ktest",
+    ],
+)
+
 # Which files' contents are held in memory and who uses them: the
 # filesystem's cache, as bookkeeping (the kernel's half reads and frees).
 cc_library(
@@ -2751,6 +2769,7 @@ cc_library(
         ":netlink_change",
         ":fbinfo",
         ":pathres",
+        ":deadlines",
         ":filecache",
         ":reclock",
         ":vfs",

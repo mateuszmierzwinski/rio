@@ -1,3 +1,4 @@
+#include "core/deadlines.h"
 #include "kernel/file.h"
 #include "kernel/sched.h"
 
@@ -1899,11 +1900,46 @@ void sched_deadline_scan_cost(uint64_t *scans, uint64_t *cycles) {
  * pings to the board at ~400 ms (2026-12-16, docs/STABILITY.md K2). */
 static uint64_t deadline_bits[(SCHED_MAX_THREADS + 63u) / 64u];
 
+/* **How the soonest deadline is found** (plan K8.2): from a heap
+ * (`core/deadlines.h`), or by the walk below when `minikern.deadlines=scan`
+ * asks for what there was before, which is the control. The bitmap is kept
+ * in both cases: it is what the walk reads and what the watchers of late
+ * wakes read. */
+_Static_assert(DEADLINES_SLOTS == SCHED_MAX_THREADS, "a sleeper is a thread slot");
+
+static uint32_t deadlines_by = SCHED_DEADLINES_BY_HEAP;
+static struct deadline_heap sleeper_heap;
+
+void sched_set_deadlines(uint32_t how) {
+    deadlines_by = how == SCHED_DEADLINES_BY_SCAN ? how : SCHED_DEADLINES_BY_HEAP;
+}
+
+uint32_t sched_deadlines(void) {
+    return deadlines_by;
+}
+
+/* Whether a slot still sleeps until exactly `at`: what the heap asks of
+ * every entry before it believes it. */
+static bool still_sleeps_until(void *ctx, uint32_t slot, uint64_t at) {
+    (void)ctx;
+    return states[slot] == THREAD_BLOCKED && threads[slot].futex_deadline == at;
+}
+
 static void note_deadline(const struct thread *t, uint64_t deadline_ns) {
     uint32_t slot = (uint32_t)(t - threads);
-    if (deadline_ns != 0 && slot < SCHED_MAX_THREADS) {
-        deadline_bits[slot / 64u] |= 1ull << (slot % 64u);
+    if (deadline_ns == 0 || slot >= SCHED_MAX_THREADS) {
+        return;
     }
+    deadline_bits[slot / 64u] |= 1ull << (slot % 64u);
+    if (deadlines_by == SCHED_DEADLINES_BY_HEAP) {
+        deadline_heap_set(&sleeper_heap, slot, deadline_ns);
+    }
+}
+
+/* A sleeper whose deadline has come, from the heap; DEADLINES_NONE when no
+ * more are due. */
+static uint32_t take_a_due_sleeper(uint64_t now) {
+    return deadline_heap_take_due(&sleeper_heap, now, still_sleeps_until, NULL);
 }
 
 /* The soonest deadline among the slots one bitmap word marks, clearing the
@@ -1926,7 +1962,10 @@ static uint64_t soonest_in_word(uint32_t w, uint64_t soonest) {
 static uint64_t earliest_deadline(void) {
     uint64_t soonest = 0, began, ended;
     __asm__ volatile("rdcycle %0" : "=r"(began));
-    for (uint32_t w = 0; w < (SCHED_MAX_THREADS + 63u) / 64u; w++) {
+    if (deadlines_by == SCHED_DEADLINES_BY_HEAP) {
+        soonest = deadline_heap_soonest(&sleeper_heap, still_sleeps_until, NULL);
+    }
+    for (uint32_t w = 0; deadlines_by == SCHED_DEADLINES_BY_SCAN && w < (SCHED_MAX_THREADS + 63u) / 64u; w++) {
         soonest = soonest_in_word(w, soonest);
     }
     __asm__ volatile("rdcycle %0" : "=r"(ended));
@@ -3366,6 +3405,39 @@ void sched_arm_timer(void) {
     check_deadline_is_armed(h->current == SCHED_NO_THREAD ? "idle" : "running");
 }
 
+/* A sleeper whose deadline came: on the run queue, and said to have been
+ * woken by the clock and by nobody. */
+static void wake_at_its_deadline(uint32_t i, uint64_t now) {
+    place_on_runqueue(i);
+    threads[i].woken = false;
+    threads[i].futex_addr = 0;
+    threads[i].deadline_woke_ns = now;
+    deadline_wakes++;
+}
+
+/* Every sleeper whose deadline has come, found by asking each slot. */
+static bool wake_the_due_by_walking(uint64_t now) {
+    bool expired = false;
+    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
+        if (states[i] == THREAD_BLOCKED && threads[i].futex_deadline != 0 &&
+            now >= threads[i].futex_deadline) {
+            wake_at_its_deadline(i, now);
+            expired = true;
+        }
+    }
+    return expired;
+}
+
+/* The same, from the heap: only those that are due are touched. */
+static bool wake_the_due(uint64_t now) {
+    bool expired = false;
+    for (uint32_t i = take_a_due_sleeper(now); i != DEADLINES_NONE; i = take_a_due_sleeper(now)) {
+        wake_at_its_deadline(i, now);
+        expired = true;
+    }
+    return expired;
+}
+
 void sched_tick(void) {
     uint64_t now = timer_ns();
     struct hartstate *h = me();
@@ -3396,18 +3468,13 @@ void sched_tick(void) {
         missed_pokes++;
     }
     watch_for_deadlock();
-    watch_for_overdue_wakes(now);
-    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
-        if (states[i] == THREAD_BLOCKED && threads[i].futex_deadline != 0 &&
-            now >= threads[i].futex_deadline) {
-            place_on_runqueue(i);
-            threads[i].woken = false;
-            threads[i].futex_addr = 0;
-            threads[i].deadline_woke_ns = now;
-            deadline_wakes++;
-            expired = true;
-        }
+    /* With the heap the walk for late wakes is the net under it, and need
+     * not be paid at every tick: a sleeper it finds is a second
+     * late, and one tick in 64 still finds it. */
+    if (deadlines_by == SCHED_DEADLINES_BY_SCAN || ticks_seen % 64u == 0) {
+        watch_for_overdue_wakes(now);
     }
+    expired = deadlines_by == SCHED_DEADLINES_BY_SCAN ? wake_the_due_by_walking(now) : wake_the_due(now);
     if (expired) {
         poke_idle_harts();
     }

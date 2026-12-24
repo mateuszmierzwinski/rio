@@ -481,6 +481,14 @@ uint32_t sched_spawn_failures(void);
  * (`leave_if_told_to_end`): each is one race that used to hang the board. */
 uint32_t sched_told_to_leave(void);
 /* How often the next-deadline scan ran and the cycles it took (`/proc/klock`). */
+/* How the scheduler finds the soonest sleeper's deadline: from a heap
+ * (`core/deadlines.h`, plan K8.2), or by the walk it had before, which is the
+ * control. Set once, before any thread sleeps. */
+#define SCHED_DEADLINES_BY_SCAN 0u
+#define SCHED_DEADLINES_BY_HEAP 1u
+void sched_set_deadlines(uint32_t how);
+uint32_t sched_deadlines(void);
+
 void sched_deadline_scan_cost(uint64_t *scans, uint64_t *cycles);
 
 /* How many times a thread saving its stack pointer found the slot no longer

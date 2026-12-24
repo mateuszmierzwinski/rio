@@ -2704,9 +2704,10 @@ static uint32_t klock_file(char *out, uint32_t room) {
         uint64_t scans, scan_cycles;
         sched_deadline_scan_cost(&scans, &scan_cycles);
         at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at,
-                                                   "deadline_scans: %llu\ndeadline_scan_us: %llu\n"
+                                                   "deadlines_by: %s\ndeadline_scans: %llu\ndeadline_scan_us: %llu\n"
                                                    "unbalanced_holds: %u\nrefused_dying_spawns: %u\n"
                                                    "orphans_given_to_init: %u\nsibling_lock_handovers: %u\ndead_space_refusals: %u\nlate_siblings: %u\nkernel_table_resumes: %u\n",
+                                                   sched_deadlines() == SCHED_DEADLINES_BY_HEAP ? "heap" : "scan",
                                                    (unsigned long long)scans,
                                                    (unsigned long long)cycles_as_us(scan_cycles),
                                                    sched_unbalanced_holds(), sched_refused_dying_spawns(),
@@ -6029,6 +6030,8 @@ static void run_user_programs(void) {
     mem_heap_keep_pages(cmdline_has(boot_cmdline, "minikern.heapkeep"));
     /* The filesystem's cache: on, and asked for memory before a program is refused any. */
     filecache_enable(!cmdline_has(boot_cmdline, "minikern.nofilecache"));
+    sched_set_deadlines(cmdline_has(boot_cmdline, "minikern.deadlines=scan") ? SCHED_DEADLINES_BY_SCAN
+                                                                             : SCHED_DEADLINES_BY_HEAP);
     fastcall_enable(!cmdline_has(boot_cmdline, "minikern.nofastcalls"));
     uspace_share_file_pages(!cmdline_has(boot_cmdline, "minikern.nosharepages"));
     if (!cmdline_has(boot_cmdline, "minikern.novdso") && vdso_install() != KERR_OK) {

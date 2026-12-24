@@ -253,6 +253,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   after, with a possible wait for the disk in between: another thread of the process that came to the page meanwhile
   ran or read zeroes (SIGILL where memory, looked at afterwards, holds a sound instruction; silent for data). The harts'
   instruction caches are told before the mapping too. Found with Firefox, whose dozens of threads fault one library in.
+- **The soonest deadline comes from a heap** (2026-12-24, plan K8.2, `core/deadlines.h`). The scheduler walked the
+  sleepers for it at every return to a program: 1.18 us a time, a million times in 20 s under Firefox. Each sleeper
+  is in the heap once (`note_deadline`), the top is the answer, and **an entry may be stale** (nobody takes a thread
+  out when it is woken early: the wake paths are many): each answer is checked against the thread (`still_sleeps_until`)
+  and a stale one dropped then. The tick wakes what the heap says is due; the walk for late wakes runs one tick in 64
+  as the net under it. A timer wheel was built and measured beside it (0.14 us against the heap's 0.07) and not kept:
+  `refs/minikern/2026-12-24-deadlines.txt`. `minikern.deadlines=scan` is the control. Firefox idle: 63% idle to 74%.
 - **The vDSO** (2026-12-24, plan K7.2; `arch/riscv/vdso.S`, `kernel/vdso.h`). Every program has two pages under its
   signal trampoline: the kernel's page of the clock (`struct vvar`: the epoch as `wallclock_show_in` keeps it, the
   counter's rate) and a shared object whose `__vdso_clock_gettime` (version `LINUX_4.15`) reads the plain clocks in
