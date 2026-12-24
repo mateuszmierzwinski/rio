@@ -60,6 +60,9 @@ int32_t launch_icon_at(int32_t height, int32_t x, int32_t y);
  * on the screen. */
 struct canvas_rect launch_menu_place(struct canvas_rect tab_at, int32_t screen_height, uint32_t rows);
 
+/* The mixer the panel's sound icon opens. */
+const struct launch_entry *launch_mixer(void);
+
 /* The machine's own actions (hibernate, restart, shut down): icons in a row
  * at the menu's foot, each with its name under it, not rows of it. */
 const struct launch_entry *launch_power(uint32_t *count);

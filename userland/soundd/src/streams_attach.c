@@ -20,10 +20,37 @@ static bool alive(uint32_t pid) {
     return pid != 0 && (kill((pid_t)pid, 0) == 0 || errno == EPERM);
 }
 
+/* The effect word followed: a new one that names an effect is asked for
+ * once; one that names none is put back as it was. */
+static void follow_the_effect(struct streams_server *s) {
+    uint32_t word = atomic_load_explicit(&s->area->effect, memory_order_relaxed);
+    if (word == s->effect_seen) {
+        return;
+    }
+    if (streams_effect(word) == NULL) {
+        atomic_store(&s->area->effect, s->effect_seen);
+        return;
+    }
+    s->effect_seen = word;
+    if (s->effect != NULL) {
+        s->effect(s->effect_ctx, streams_effect(word));
+    }
+}
+
 static void tend(void *ctx) {
     struct streams_server *s = ctx;
     for (uint32_t i = 0; i < STREAMS_SLOTS; i++) {
         stream_source_tend(&s->source[i], alive);
+    }
+    follow_the_effect(s);
+}
+
+void streams_say_effect(struct streams_server *s, const char *algorithm) {
+    for (uint32_t word = 1; word <= STREAMS_EFFECTS; word++) {
+        if (strcmp(streams_effect(word), algorithm) == 0) {
+            s->effect_seen = word;
+            atomic_store(&s->area->effect, word);
+        }
     }
 }
 

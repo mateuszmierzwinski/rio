@@ -44,6 +44,25 @@ cc_test(
     deps = [":netconf"],
 )
 
+# The sound server's volumes and 3D effect, from outside it: words in the
+# streams area soundd reads (its streams.h).
+cc_library(
+    name = "mixer",
+    srcs = ["src/mixer.c"],
+    hdrs = ["src/mixer.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+    deps = ["//userland/soundd:stream_client"],
+)
+
+cc_test(
+    name = "mixer_test",
+    size = "small",
+    srcs = ["test/mixer_test.c"],
+    copts = _COPTS,
+    deps = [":mixer"],
+)
+
 # System Settings (plan E4.13): a window of libui with a list of views. The
 # version it shows is the repository's series; a board build stamps the time
 # (build_board.sh), a host build says "not stamped".
@@ -60,6 +79,7 @@ cc_binary(
         "//userland/ui/libui",
         "//userland/ui/protocol:desktop_settings",
         ":facts",
+        ":mixer",
         ":netconf",
     ],
 )

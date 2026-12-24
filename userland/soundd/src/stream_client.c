@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* program_invocation_short_name */
+#endif
 #include "stream_client.h"
 
 #include <errno.h>
@@ -62,6 +65,12 @@ static struct stream_slot *claim(struct streams_area *a) {
     return NULL;
 }
 
+/* The slot named after this program, for a mixer to show. */
+static void name_the_slot(struct stream_slot *slot) {
+    memset(slot->name, 0, sizeof slot->name);
+    strncpy(slot->name, program_invocation_short_name, sizeof slot->name - 1u);
+}
+
 int stream_open(struct stream_client *c, const char *device, uint32_t rate, uint32_t channels, float gain) {
     memset(c, 0, sizeof *c);
     c->fd = -1;
@@ -79,6 +88,8 @@ int stream_open(struct stream_client *c, const char *device, uint32_t rate, uint
         return -1;
     }
     c->slot->pid = (uint32_t)getpid(), c->slot->rate = rate, c->slot->channels = channels, c->slot->gain = gain;
+    name_the_slot(c->slot);
+    atomic_store(&c->slot->volume, 0u); /* the program before us in this slot may have been turned down */
     c->channels = channels;
     atomic_store(&c->slot->written, 0u);
     atomic_store(&c->slot->read, 0u);

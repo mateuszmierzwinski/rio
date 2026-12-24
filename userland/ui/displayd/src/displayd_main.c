@@ -477,8 +477,17 @@ static bool icon_press(int32_t x, int32_t y) {
     return true;
 }
 
+/* A press on the panel's sound icon: the mixer opens (Matt, 2026-12-24). */
+static bool status_press(int32_t x, int32_t y) {
+    if (!panel_reachable(x, y) || desktop_panel_status_at(d.scene.panel_at, x, y) != PANEL_STATUS_SOUND) {
+        return false;
+    }
+    start(launch_mixer());
+    return true;
+}
+
 /* A fresh left press that is the launcher's: the Menu button (opens or
- * closes the menu), the open menu, a desktop icon. */
+ * closes the menu), the open menu, the panel's sound icon, a desktop icon. */
 static bool launcher_pressed(int32_t x, int32_t y, uint32_t buttons) {
     if ((buttons & 1u) == 0 || (d.wm.buttons & 1u) != 0) {
         return false;
@@ -494,7 +503,7 @@ static bool launcher_pressed(int32_t x, int32_t y, uint32_t buttons) {
     if (d.menu != 0 && menu_press(x, y)) {
         return true;
     }
-    return icon_press(x, y);
+    return status_press(x, y) || icon_press(x, y);
 }
 
 /* Maximizing by the hand (Matt, 2026-12-23): a window let go with the

@@ -1,7 +1,8 @@
 /* stream_source — one slot of the streams area as an engine source (plan
  * E3.2): the program's s16 frames, at its rate, made float stereo at the
  * device's rate. What the slot says is checked every pull (streams.h): a bad
- * rate, channel count, gain or counter plays silence and changes nothing. */
+ * rate, channel count, gain or counter plays silence and changes nothing.
+ * A mixer's volumes (the slot's and the area's master) scale its gain. */
 #ifndef SOUNDD_STREAM_SOURCE_H
 #define SOUNDD_STREAM_SOURCE_H
 

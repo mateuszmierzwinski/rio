@@ -15,6 +15,7 @@
 #define SOUNDD_STREAMS_H
 
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define STREAMS_NAME "core.servers.audio.playback"
@@ -23,6 +24,36 @@
 #define STREAMS_VERSION 1u
 #define STREAMS_SLOTS 16u
 #define STREAMS_RING_FRAMES 8192u /* 170 ms at 48 kHz: a program's cushion */
+
+#define STREAMS_NAME_ROOM 16u
+#define STREAMS_LEVEL_MAX 100u /* percent */
+
+/* A level word is a volume a mixer set: 0 when nobody has (full), else the
+ * percent + 1. Anything past that is nobody's doing and counts as not set. */
+static inline uint32_t streams_level_word(uint32_t percent) {
+    return (percent > STREAMS_LEVEL_MAX ? STREAMS_LEVEL_MAX : percent) + 1u;
+}
+
+static inline uint32_t streams_level_percent(uint32_t word) {
+    return word == 0 || word > STREAMS_LEVEL_MAX + 1u ? STREAMS_LEVEL_MAX : word - 1u;
+}
+
+/* What a level word multiplies the sound by: the percent squared, so that
+ * half the slider is nearer to half as loud to an ear. */
+static inline float streams_level(uint32_t word) {
+    float part = (float)streams_level_percent(word) / (float)STREAMS_LEVEL_MAX;
+    return part * part;
+}
+
+/* An effect word names the device's 3D effect: 0 not said, else 1 + its
+ * place here ("none" first, then AudioLogic's algorithms). NULL for a word
+ * that names none. */
+#define STREAMS_EFFECTS 7u
+static inline const char *streams_effect(uint32_t word) {
+    static const char *const name[STREAMS_EFFECTS] = {"none",         "matrix_surround", "matrix_steer", "echo_widener",
+                                                      "experimental", "deep_field",      "spectralx"};
+    return word >= 1u && word <= STREAMS_EFFECTS ? name[word - 1u] : NULL;
+}
 
 enum stream_state {
     STREAM_FREE = 0,
@@ -41,7 +72,8 @@ struct stream_slot {
     _Atomic uint32_t data_wake, space_wake; /* futex words */
     _Atomic uint32_t paused;  /* nonzero: soundd plays silence and takes nothing (libpulse's cork) */
     _Atomic uint32_t flushes; /* bumped by the program: soundd drops what is queued (libpulse's flush) */
-    uint32_t reserved[5];
+    _Atomic uint32_t volume;  /* a mixer's, for this program alone: a level word (streams_level); the program clears it when it opens */
+    char name[STREAMS_NAME_ROOM]; /* the program's name for a mixer to show; another program's text, maybe without a NUL */
     int16_t ring[STREAMS_RING_FRAMES * 2u];
 };
 
@@ -50,7 +82,9 @@ struct streams_area {
     uint32_t rate;          /* the device's */
     uint32_t period_frames;
     _Atomic uint32_t server; /* soundd's pid while it runs, 0 otherwise */
-    uint32_t reserved[11];
+    _Atomic uint32_t master; /* a mixer's, for everything: a level word (streams_level) */
+    _Atomic uint32_t effect; /* the device's 3D effect: an effect word (streams_effect); soundd says the one it started with, a mixer asks for another */
+    uint32_t reserved[9];
     struct stream_slot slot[STREAMS_SLOTS];
 };
 

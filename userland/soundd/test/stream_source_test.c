@@ -135,6 +135,30 @@ static void test_a_freed_slot_forgets_old_flushes(void) {
     CHECK(src.source.pull(src.source.self, out, 480) == 480 && fabsf(out[0] - 0.5f) < 1e-4f);
 }
 
+/* A mixer's volumes scale the stream: the program's own and the master,
+ * each a percent squared; a word nobody could have set counts as full. */
+static void test_a_mixer_turns_a_stream_down(void) {
+    struct stream_slot *s = playing(48000, 1, 4000, 16384);
+    CHECK(src.source.pull(src.source.self, out, 480) == 480 && src.source.gain == 1.0f);
+    atomic_store(&s->volume, streams_level_word(50));
+    CHECK(src.source.pull(src.source.self, out, 480) == 480 && fabsf(src.source.gain - 0.25f) < 1e-6f);
+    atomic_store(&area->master, streams_level_word(50));
+    CHECK(src.source.pull(src.source.self, out, 480) == 480 && fabsf(src.source.gain - 0.0625f) < 1e-6f);
+    atomic_store(&s->volume, streams_level_word(0));
+    CHECK(src.source.pull(src.source.self, out, 480) == 480 && src.source.gain == 0.0f);
+    atomic_store(&s->volume, 0xffffffffu), atomic_store(&area->master, 102u);
+    CHECK(src.source.pull(src.source.self, out, 480) == 480 && src.source.gain == 1.0f);
+}
+
+static void test_level_and_effect_words(void) {
+    CHECK(streams_level_word(0) == 1u && streams_level_word(100) == 101u && streams_level_word(4000) == 101u);
+    CHECK(streams_level_percent(0) == 100u && streams_level_percent(1) == 0u && streams_level_percent(101) == 100u);
+    CHECK(streams_level_percent(102) == 100u && streams_level(1) == 0.0f && streams_level(101) == 1.0f);
+    CHECK(streams_effect(0) == NULL && streams_effect(STREAMS_EFFECTS + 1u) == NULL && streams_effect(0xffffffffu) == NULL);
+    CHECK(strcmp(streams_effect(1), "none") == 0 && strcmp(streams_effect(STREAMS_EFFECTS), "spectralx") == 0);
+    CHECK(sizeof(struct stream_slot) == 16u * 4u + sizeof(int16_t) * STREAMS_RING_FRAMES * 2u); /* the area's layout is as it was */
+}
+
 int main(void) {
     area = calloc(1, sizeof *area);
     stream_source_init(&src, area, 0, 48000, count_wake);
@@ -146,6 +170,8 @@ int main(void) {
     RUN(test_a_paused_stream_keeps_its_frames);
     RUN(test_a_flush_drops_what_is_queued);
     RUN(test_a_freed_slot_forgets_old_flushes);
+    RUN(test_a_mixer_turns_a_stream_down);
+    RUN(test_level_and_effect_words);
     stream_source_free(&src);
     free(area);
     return check_failures != 0;

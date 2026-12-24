@@ -113,7 +113,8 @@ static size_t stream_pull(void *self, float *out, size_t frames) {
     if (!plays_now(s, slot)) {
         return silence(out, frames);
     }
-    s->source.gain = sane_gain(slot->gain);
+    s->source.gain = sane_gain(slot->gain) * streams_level(atomic_load_explicit(&slot->volume, memory_order_relaxed)) *
+                     streams_level(atomic_load_explicit(&s->area->master, memory_order_relaxed));
     avail = available(slot, &read);
     while (s->carried < frames && avail > used) {
         uint32_t n = refill(s, slot, read + used, avail - used);

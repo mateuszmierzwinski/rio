@@ -36,6 +36,13 @@ static const struct launch_entry power[] = {
 #define POWER_CELL (MENU_WIDTH / POWER_COUNT) /* the icons are spread over the menu's width */
 #define POWER_ICON 26
 
+/* The mixer: System Settings' volumes alone, in a small window. */
+static const struct launch_entry mixer = {.icon = ICON_MEDIA, .label = "Volume", .argv = {"/usr/bin/rio-settings", "mixer", NULL}};
+
+const struct launch_entry *launch_mixer(void) {
+    return &mixer;
+}
+
 const struct launch_entry *launch_power(uint32_t *count) {
     *count = sizeof power / sizeof power[0];
     return power;
@@ -72,7 +79,7 @@ enum icon launch_icon_for(const char *title) {
             return menu[i].icon;
         }
     }
-    return ICON_APP;
+    return title != NULL && strcmp(title, mixer.label) == 0 ? mixer.icon : ICON_APP;
 }
 
 struct canvas_rect launch_icon_box(int32_t height, uint32_t i) {

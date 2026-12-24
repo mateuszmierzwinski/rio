@@ -118,6 +118,21 @@ struct server {
 
 static struct server server;
 
+/* A mixer asked for another 3D effect: a chain with it is built and
+ * configured beside the one playing, and takes its place between two
+ * periods; one that does not come up leaves the device as it was. */
+static void change_effect(void *ctx, const char *algorithm) {
+    struct server *sv = ctx;
+    struct chain fresh = {0}, old;
+    if (build_chain(&fresh, algorithm) != 0 || chain_configure(&fresh, sv->chain.rate, sv->chain.channels) != 0) {
+        chain_destroy(&fresh);
+        return;
+    }
+    old = sv->chain;
+    sv->chain = fresh;
+    chain_destroy(&old);
+}
+
 /* The device opened, its chain built and the tone wired in: 0, or -1 said. */
 static int bring_up(const struct options *o, struct server *sv) {
     if (device_pcm_open(&sv->pcm, &sv->device, o->device, 48000, o->period_frames, o->periods) != 0) {
@@ -141,6 +156,10 @@ static int bring_up(const struct options *o, struct server *sv) {
     if (o->streams && streams_serve(&sv->streams, &engine, 48000, o->period_frames) != 0) {
         fprintf(stderr, "soundd: %s: %s\n", STREAMS_DEVICE, strerror(errno));
         return -1;
+    }
+    if (o->streams) {
+        sv->streams.effect = change_effect, sv->streams.effect_ctx = sv;
+        streams_say_effect(&sv->streams, o->algorithm);
     }
     return 0;
 }

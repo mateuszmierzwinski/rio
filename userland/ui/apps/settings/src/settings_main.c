@@ -24,7 +24,9 @@
 #define START_HEIGHT 540 /* the Desktop view with two rows of thumbnails fits */
 #define WIDTH (s.win.canvas.width) /* the window as it is now */
 #define HEIGHT (s.win.canvas.height)
-#define SIDE_W 204
+#define SIDE_W (s.only != NULL ? 0 : 204) /* the list of views; the mixer has none */
+#define MIXER_WIDTH 400
+#define MIXER_HEIGHT 340
 #define SIDE_ROW 40
 #define SIDE_TOP (UI_CONTENT_TOP + 12)
 #define PAD 26
@@ -72,6 +74,7 @@ static struct {
     uint32_t open;    /* the select whose list is open; NO_ROW: none */
     uint32_t sliding; /* the slider being dragged; NO_ROW: none */
     uint32_t editing; /* the text field being typed in; NO_ROW: none */
+    const struct pane *only; /* the one view this window is (the mixer); NULL: the list of views */
     uint32_t list_first; /* the first line shown of the view's long list */
     uint32_t buttons;
 } s;
@@ -95,10 +98,19 @@ static void say(int32_t x, int32_t y, float px, const char *text, canvas_color i
 }
 
 /* The list of views down the left, the chosen one picked out. */
+/* The view shown: the one chosen in the list, or the only one there is. */
+static const struct pane *shown(void) {
+    uint32_t count = 0;
+    return s.only != NULL ? s.only : &panes(&count)[s.chosen];
+}
+
 static void draw_side(void) {
     uint32_t count = 0;
     const struct pane *p = panes(&count);
     struct canvas *c = &s.win.canvas;
+    if (s.only != NULL) {
+        return;
+    }
     canvas_fill_over(c, (struct canvas_rect){0, UI_CONTENT_TOP, SIDE_W, HEIGHT - UI_CONTENT_TOP}, SIDE_TINT);
     for (uint32_t i = 0; i < count; i++) {
         int32_t y = SIDE_TOP + (int32_t)i * SIDE_ROW;
@@ -114,8 +126,7 @@ static void draw_side(void) {
 
 /* The chosen view's rows read again from the system. */
 static void fill(void) {
-    uint32_t count = 0;
-    const struct pane *p = &panes(&count)[s.chosen];
+    const struct pane *p = shown();
     s.rows = p->fill != NULL ? p->fill(s.row) : 0;
     s.rows = s.rows > CONTROLS_MAX ? CONTROLS_MAX : s.rows;
 }
@@ -337,8 +348,7 @@ static void draw_list(void) {
 
 /* The chosen view: its heading, what it is about, its rows, an open list. */
 static void draw_view(void) {
-    uint32_t count = 0;
-    const struct pane *p = &panes(&count)[s.chosen];
+    const struct pane *p = shown();
     say(VIEW_X, HEAD_Y, 22.0f, p->name, INK);
     say(VIEW_X, HEAD_Y + 24, 13.0f, p->about, GREY);
     for (uint32_t i = 0; i < s.rows && row_top(i) < HEIGHT; i++) { /* a row past the foot is cut by the canvas */
@@ -365,8 +375,7 @@ static bool inside(struct canvas_rect r, int32_t x, int32_t y, int32_t grow) {
 
 /* Row i was set by the person: its view acts, and the rows are read again. */
 static void set(uint32_t i) {
-    uint32_t count = 0;
-    const struct pane *p = &panes(&count)[s.chosen];
+    const struct pane *p = shown();
     if (p->act != NULL) {
         p->act(&s.row[i]);
     }
@@ -527,15 +536,26 @@ static void on_key(uint32_t keysym) {
 }
 
 /* The slider being dragged follows the pointer, and is set when let go. */
+/* A live slider's view is told of every step (a volume is heard moving);
+ * the rows are not made anew, the drag goes on. */
+static void act_while_dragging(uint32_t i) {
+    const struct pane *p = shown();
+    if (s.row[i].live && p->act != NULL) {
+        p->act(&s.row[i]);
+    }
+}
+
 static void drag_the_slider(int32_t x, bool down) {
     struct canvas_rect t = control_box(s.sliding);
     int32_t level = (x - t.x) * 100 / (t.w > 0 ? t.w : 1);
     uint32_t i = s.sliding;
     level = level < 0 ? 0 : (level > 100 ? 100 : level);
-    if (down && level != s.row[i].level) {
+    if (level != s.row[i].level) { /* also when let go: a click with no drag sets it there */
         s.row[i].level = level;
+        act_while_dragging(i);
         draw();
-    } else if (!down) {
+    }
+    if (!down) {
         s.sliding = NO_ROW;
         set(i);
     }
@@ -602,13 +622,17 @@ static void run(void) {
     }
 }
 
-int main(void) {
+/* `rio-settings mixer` is the small window of volumes alone. */
+int main(int argc, char **argv) {
+    bool mixer = argc > 1 && strcmp(argv[1], "mixer") == 0;
     (void)signal(SIGCHLD, SIG_DFL); /* whoever started us may ignore it; the views wait for the tools they run */
+    s.only = mixer ? pane_mixer() : NULL;
     if (!load_font("/usr/share/fonts/inter/Inter-Medium.ttf")) {
         fprintf(stderr, "rio-settings: no font\n");
         return 1;
     }
-    if (ui_connect(&s.ui) != 0 || ui_window_open(&s.ui, &s.win, START_WIDTH, START_HEIGHT, "System Settings") != 0) {
+    if (ui_connect(&s.ui) != 0 || ui_window_open(&s.ui, &s.win, mixer ? MIXER_WIDTH : START_WIDTH, mixer ? MIXER_HEIGHT : START_HEIGHT,
+                                                 mixer ? "Volume" : "System Settings") != 0) {
         fprintf(stderr, "rio-settings: %s\n", strerror(errno));
         return 1;
     }

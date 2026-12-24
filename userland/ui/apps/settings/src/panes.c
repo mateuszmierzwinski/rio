@@ -25,6 +25,7 @@
 #include <sys/wait.h>
 #include "desktop_settings.h"
 #include "effects.h"
+#include "mixer.h"
 #include "netconf.h"
 #include "picture.h"
 #include "wallpaper.h"
@@ -696,15 +697,93 @@ static uint32_t storage_fill(struct control *out) {
     return n;
 }
 
+/* ── Sound: the output, the 3D effect, the volumes ─────────────────────── */
+
+enum { SOUND_OUTPUT = 1, SOUND_FORMAT, SOUND_EFFECT, SOUND_MASTER, SOUND_PROGRAM /* + the program's slot */ };
+
+/* The streams area, mapped the first time it can be (the sound server may
+ * start after this program). */
+static struct streams_area *sound_area(void) {
+    static struct streams_area *area;
+    if (area == NULL) {
+        area = mixer_attach();
+    }
+    return area;
+}
+
+/* A slider that acts while it is dragged: a volume is heard as it moves. */
+static void volume_add(struct control *out, uint32_t *n, uint32_t id, const char *label, uint32_t percent) {
+    struct control *c = row(out, n, CONTROL_SLIDER, id, label);
+    if (c != NULL) {
+        c->level = (int32_t)percent, c->live = true;
+    }
+}
+
+/* The 3D effect: none, or one of AudioLogic's algorithms, as soundd names
+ * them (streams_effect). */
+static void effect_row(struct control *out, uint32_t *n, const struct streams_area *a) {
+    static const char *const shown[STREAMS_EFFECTS] = {"None",         "Matrix surround", "Matrix steer", "Echo widener",
+                                                       "Experimental", "Deep field",      "SpectralX"};
+    struct control *c = row(out, n, CONTROL_SELECT, SOUND_EFFECT, "3D effect");
+    for (uint32_t i = 0; i < STREAMS_EFFECTS; i++) {
+        option_add(c, shown[i], i == mixer_effect(a));
+    }
+}
+
+/* The programs playing now, each with its own volume. */
+static void program_rows(struct control *out, uint32_t *n, const struct streams_area *a) {
+    struct mixer_stream playing[STREAMS_SLOTS];
+    uint32_t count = mixer_streams(a, playing, STREAMS_SLOTS);
+    for (uint32_t i = 0; i < count; i++) {
+        volume_add(out, n, SOUND_PROGRAM + playing[i].slot, playing[i].name, playing[i].percent);
+    }
+    if (count == 0) {
+        fact_add(out, n, FACT_NO_SHARE, "Now playing", "no app is playing right now");
+    }
+}
+
 static uint32_t sound_fill(struct control *out) {
-    const char *areas = text_of("/proc/areas");
-    const char *line = strstr(areas, "core.servers.audio.playback ");
-    bool serving = line != NULL && strstr(line, " 0 mapped") == NULL && strstr(line, " mapped") != NULL;
+    const struct streams_area *a = sound_area();
     uint32_t n = 0;
-    fact_add(out, &n, FACT_NO_SHARE, "Sound server", "%s", serving ? "running" : "not running");
-    fact_add(out, &n, FACT_NO_SHARE, "Output", "%s", access("/dev/pcm0", F_OK) == 0 ? "HDMI (/dev/pcm0)" : "no device");
-    fact_add(out, &n, FACT_NO_SHARE, "Format", "48 kHz, mixed in 32-bit float");
+    if (a == NULL || !mixer_serving(a)) {
+        fact_add(out, &n, FACT_NO_SHARE, "Sound server", "not running");
+        return n;
+    }
+    option_add(row(out, &n, CONTROL_SELECT, SOUND_OUTPUT, "Output"), "HDMI", true);
+    option_add(row(out, &n, CONTROL_SELECT, SOUND_FORMAT, "Format"), "48 kHz, stereo", true);
+    effect_row(out, &n, a);
+    volume_add(out, &n, SOUND_MASTER, "Global audio volume", mixer_master(a));
+    program_rows(out, &n, a);
     return n;
+}
+
+/* The mixer's rows: the master, and each program playing. */
+static uint32_t mixer_fill(struct control *out) {
+    const struct streams_area *a = sound_area();
+    uint32_t n = 0;
+    if (a == NULL || !mixer_serving(a)) {
+        fact_add(out, &n, FACT_NO_SHARE, "", "No sound server is running.");
+        return n;
+    }
+    volume_add(out, &n, SOUND_MASTER, "Global audio volume", mixer_master(a));
+    program_rows(out, &n, a);
+    return n;
+}
+
+/* A sound control set: stored in the area, where soundd reads it within a
+ * period. The output and the format have one choice each. */
+static void sound_act(const struct control *c) {
+    struct streams_area *a = sound_area();
+    if (a == NULL) {
+        return;
+    }
+    if (c->id == SOUND_EFFECT) {
+        mixer_set_effect(a, c->chosen);
+    } else if (c->id == SOUND_MASTER) {
+        mixer_set_master(a, (uint32_t)c->level);
+    } else if (c->id >= SOUND_PROGRAM) {
+        mixer_set_stream(a, c->id - SOUND_PROGRAM, (uint32_t)c->level);
+    }
 }
 
 #define RELEASE_CHANNEL "Alpha"
@@ -758,10 +837,16 @@ static const struct pane all_panes[] = {
     {.name = "Display", .icon = ICON_MONITOR, .about = "The screen this computer shows on.", .fill = display_fill, .act = display_act},
     {.name = "Network", .icon = ICON_BROWSER, .about = "This computer's name, and how it is connected.", .fill = network_fill, .act = network_act},
     {.name = "Storage", .icon = ICON_DRIVE, .about = "The disks in use and how full they are.", .fill = storage_fill},
-    {.name = "Sound", .icon = ICON_MEDIA, .about = "Where sound goes.", .fill = sound_fill},
+    {.name = "Sound", .icon = ICON_MEDIA, .about = "Where sound goes.", .fill = sound_fill, .act = sound_act},
     {.name = "This RIO OS", .icon = ICON_HOME, .about = "What this system is.", .fill = about_fill},
     {.name = "Software Update", .icon = ICON_CALENDAR, .about = "The installed version and where new ones come from.", .fill = update_fill, .act = update_act},
 };
+
+const struct pane *pane_mixer(void) {
+    static const struct pane mixer = {.name = "Volume", .icon = ICON_MEDIA, .about = "The global volume, and each app playing now.",
+                                      .fill = mixer_fill, .act = sound_act};
+    return &mixer;
+}
 
 const struct pane *panes(uint32_t *count) {
     *count = sizeof all_panes / sizeof all_panes[0];

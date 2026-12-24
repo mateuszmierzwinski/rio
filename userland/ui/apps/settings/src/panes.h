@@ -50,6 +50,7 @@ struct control {
     char option[OPTIONS_MAX][OPTION_TEXT];
     uint32_t options, chosen;
     int32_t level;
+    bool live; /* SLIDER: set at every step of a drag, not only when it is let go */
     const struct canvas *thumb[OPTIONS_MAX]; /* THUMBS: each option's picture (THUMB_W x THUMB_H), the view's; NULL: none to show */
     const struct list_item *item;            /* LIST: the lines, the view's */
     uint32_t items;
@@ -67,5 +68,9 @@ struct pane {
 
 /* The views, top to bottom, and how many there are. */
 const struct pane *panes(uint32_t *count);
+
+/* The mixer: the volumes alone, for the small window the panel's sound icon
+ * opens (`rio-settings mixer`). Not one of the views in the list. */
+const struct pane *pane_mixer(void);
 
 #endif
