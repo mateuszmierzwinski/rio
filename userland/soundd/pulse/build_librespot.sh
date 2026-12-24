@@ -9,14 +9,16 @@
 #
 #   userland/soundd/pulse/build_librespot.sh
 #
-# The program is left in .cache/ports/librespot/target/.../release/librespot,
+# The program is left in .cache/ports/librespot-<version>/target/.../release/librespot,
 # linked against libpulse.so.0, libgcc_s.so.1 and musl's libc.so: copy it to
 # /usr/bin/librespot (the sound area's policy names that path).
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-version=v0.6.0
-src=$root/.cache/ports/librespot
+# 0.8.0: 0.6.0 logs in but loads no track since Spotify changed what it
+# answers ("Track should be available, but no alternatives found").
+version=v0.8.0
+src=$root/.cache/ports/librespot-$version
 stage=$root/.cache/ports/pulse-stage
 tc=$root/.cache/toolchains/riscv64-linux-musl
 export RUSTUP_HOME=$root/.cache/rust/rustup CARGO_HOME=$root/.cache/rust/cargo
@@ -35,7 +37,9 @@ export RUSTFLAGS="-C target-feature=-crt-static -L $stage/usr/lib"
 export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$tc/riscv64-linux-musl --target=riscv64-linux-musl"
 export CMAKE_POLICY_VERSION_MINIMUM=3.5
 export CFLAGS_riscv64gc_unknown_linux_musl="-Wno-error=unterminated-string-initialization"
+# TLS is rustls with Mozilla's root certificates compiled in: the board keeps
+# no certificate store of its own for a program to read.
 cd "$src"
 cargo build --release --target riscv64gc-unknown-linux-musl --no-default-features \
-    --features pulseaudio-backend,with-libmdns
+    --features pulseaudio-backend,with-libmdns,rustls-tls-webpki-roots
 echo "$src/target/riscv64gc-unknown-linux-musl/release/librespot"
