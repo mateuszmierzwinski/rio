@@ -10,6 +10,8 @@
  *  - ARP learns only answers to requests it sent, or refreshes entries it
  *    already holds, so an unsolicited reply cannot redirect our traffic;
  *  - ICMP echo replies are rate-limited (a token bucket);
+ *  - multicast is heard only for groups joined here, and only as UDP or
+ *    IGMP; IGMP reports go out from the tick, so queries cannot flood them;
  *  - DHCP options are parsed with bounds and an option-length check. */
 #ifndef MINIKERN_CORE_NET_NET_H
 #define MINIKERN_CORE_NET_NET_H
@@ -39,12 +41,21 @@
 #define NET_IP_PROTOS   2u   /* IP protocols registered beyond ICMP and UDP */
 #define NET_ICMP_BURST  32u  /* echo replies allowed in a burst, refilled 32/s */
 #define NET_ICMP_IDS    16u  /* echo identifiers programs hold (ping sockets) */
+#define NET_GROUPS      8u   /* multicast groups joined at once (net_group.c) */
 
 /* IPv4 addresses are host-order integers: 10.0.2.15 is 0x0a00020f. */
 typedef uint32_t ip4_t;
 
 #define IP4(a, b, c, d) (((ip4_t)(a) << 24) | ((ip4_t)(b) << 16) | ((ip4_t)(c) << 8) | (ip4_t)(d))
 #define IP4_BROADCAST 0xffffffffu
+#define IP4_ALL_HOSTS IP4(224, 0, 0, 1)
+#define IP_DEFAULT_TTL 64u
+#define IP_GROUP_TTL   1u    /* a multicast datagram stays on the link unless told otherwise */
+
+/* 224.0.0.0/4. */
+static inline bool ip4_is_multicast(ip4_t a) {
+    return (a >> 28) == 0xeu;
+}
 
 struct netif;
 
@@ -116,6 +127,14 @@ struct route {
     ip4_t mask;
     ip4_t gateway;
     bool used;
+};
+
+/* A multicast group joined on the interface: how many sockets hold it, and
+ * when its next IGMP report is due (0: none). A free slot's ip is 0. */
+struct net_group {
+    ip4_t ip;
+    uint32_t holders;
+    uint64_t report_at_ms;
 };
 
 struct arp_entry {
@@ -220,6 +239,7 @@ struct netif {
     uint8_t held[ETH_FRAME_MAX];  /* one IPv4 packet waiting for ARP */
     uint32_t held_len;
     ip4_t held_hop;
+    struct net_group group[NET_GROUPS];
     uint8_t tx[ETH_FRAME_MAX];
     uint8_t loop[NET_LOOP_QUEUE][ETH_MTU];  /* IP packets to ourselves */
     uint32_t loop_len[NET_LOOP_QUEUE];
@@ -345,6 +365,35 @@ int net_icmp6_echo(struct netif *nif, const uint8_t dst[16], uint16_t id, const 
  * held and sent when the answer comes), KERR_INVAL (too big), or the
  * device's error. */
 int net_udp_send(struct netif *nif, ip4_t dst, uint16_t sport, uint16_t dport, const void *data, uint32_t len);
+
+/* Where a datagram goes and how: the source (0: let the stack choose), the
+ * TTL, and for a multicast destination whether this host's own members of
+ * the group hear it too (`loop`). A TTL of 0 to a group keeps the datagram
+ * off the wire. */
+struct udp_out {
+    ip4_t src;
+    ip4_t dst;
+    uint16_t sport;
+    uint16_t dport;
+    uint8_t ttl;
+    bool loop;
+};
+
+/* Sends a UDP datagram as `o` says. To a group it goes to the group's MAC
+ * with no ARP. Returns what net_udp_send does. */
+int net_udp_send_as(struct netif *nif, const struct udp_out *o, const void *data, uint32_t len);
+
+/* Joins a multicast group on the interface, or holds it once more:
+ * datagrams to it are taken in from then on, and the first holder
+ * announces it by IGMP. KERR_INVAL for an address outside 224.0.0.0/4,
+ * KERR_NOMEM when NET_GROUPS others are joined. */
+int net_group_join(struct netif *nif, ip4_t group);
+
+/* Gives one hold back; the last one leaves the group. KERR_NOENT when it
+ * is not joined. */
+int net_group_leave(struct netif *nif, ip4_t group);
+
+bool net_group_joined(const struct netif *nif, ip4_t group);
 
 /* The same from a chosen source address (0: let the stack choose), for a
  * socket bound to one. */

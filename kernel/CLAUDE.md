@@ -220,6 +220,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   it end to end, on root ports and (`HID_THROUGH_HUB=1`) behind a usb-hub: `test/on_workstation.sh
   test/hid_qemu_test.sh <image> <hid_test> test/prog_qemu_test.sh` (`refs/minikern/2026-12-22-usb-hid-qemu.txt`). USB stays off by default: hibernation
   was refused while xHCI ran until 2026-12-23 (see Hibernation: USB is restarted after a restore now).
+- **IPv4 multicast** (E3.8, 2026-12-24, `core/net/net_group.c`): `IP_ADD_MEMBERSHIP`/`IP_DROP_MEMBERSHIP` (and
+  `MCAST_JOIN_GROUP`/`MCAST_LEAVE_GROUP`, Go's x/net), `IP_MULTICAST_TTL` and `IP_MULTICAST_LOOP` on UDP sockets; IGMPv2
+  reports on a join, to a query (from the tick, one a group a query window) and a leave. 8 groups an interface, 4 a
+  socket. **A socket hears a group only when it joined it itself** (stricter than Linux, where one join opens the port
+  to all), a port still has one socket, and a group's packets are taken only as UDP or IGMP: no echo reply, no TCP.
+  `tests/userland/multicast` (Linux the reference), `multicast_test` on the host; mDNS from the board is found
+  (`refs/minikern/2026-12-24-ipv4-multicast.txt`). Not there: IGMPv3, source filters, IPv6 groups beyond what ND needs.
 - **memfd seals and `fallocate`** (2026-12-22, for Wayland clients): `MFD_ALLOW_SEALING`, `MFD_NOEXEC_SEAL`,
   F_ADD_SEALS/F_GET_SEALS with SEAL, SHRINK, GROW, EXEC kept as Linux keeps them; **F_SEAL_WRITE and
   F_SEAL_FUTURE_WRITE are EINVAL** until writable shared mappings are counted. `fallocate` mode 0 grows an object

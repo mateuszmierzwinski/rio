@@ -54,6 +54,9 @@
 #define EPROTONOSUPPORT (-93)
 #define EOPNOTSUPP    (-95)
 #define ENOPROTOOPT   (-92)
+#define EPROTO        (-71)
+#define ENOBUFS       (-105)
+#define ENODEV        (-19)
 
 struct sock;
 struct file;
@@ -181,6 +184,19 @@ void socket_wake(struct sock *s);
 
 /* Protocol constructors: fill s->ops and s->proto. */
 int sock_udp_init(struct sock *s);
+/* Multicast on a UDP socket (IP_ADD_MEMBERSHIP and its kin). Joining makes
+ * the socket hear the group: EPROTO for a socket that is not UDP,
+ * KERR_INVAL for an address that is no group, EADDRINUSE when it is joined
+ * already, ENOBUFS when the socket or the interface holds all it can.
+ * Leaving a group not joined is EADDRNOTAVAIL. */
+int sock_udp_join(struct sock *s, ip4_t group);
+int sock_udp_leave(struct sock *s, ip4_t group);
+/* The TTL and the loop choice of what the socket sends to a group (1 and
+ * on at first). On another kind of socket they have nothing to change. */
+int sock_udp_set_group_ttl(struct sock *s, uint32_t ttl);
+void sock_udp_set_group_loop(struct sock *s, bool loop);
+uint32_t sock_udp_group_ttl(struct sock *s);
+bool sock_udp_group_loop(struct sock *s);
 /* What /proc/net/udp shows of one bound UDP port. */
 struct sock_view {
     struct sock_addr local;

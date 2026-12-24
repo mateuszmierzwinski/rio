@@ -114,8 +114,8 @@ only while the operator is logged in; no FIFO means nobody to notify.
 
 ### Version control
 
-Git, branch `main`, remote `origin` = `git@github.com:mateuszmierzwinski/rio.git`. **Pushing publishes**:
-push only when the operator asks. Before any commit, confirm no secret, token, private key or firmware
+Git, branch `main`, remote `origin` = `git@github.com:mateuszmierzwinski/rio.git`. **Pushing publishes**: since
+2026-12-24 (the operator's word: "commit -> push in general") a commit whose gates passed is pushed to `origin`. Before any commit, confirm no secret, token, private key or firmware
 blob is staged. When asked to snapshot/tag: a commit, then an annotated tag
 `$(date +%Y%m%d-%H%M%S)-<suffix>`. Claude may be named as co-author: commits Claude made or helped make
 end with the `Co-Authored-By: Claude …` trailer.

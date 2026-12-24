@@ -46,6 +46,16 @@ struct user_timeval {
 #define IPPROTO_IP      0u
 #define IP_TTL          2u      /* the control message IP_RECVTTL asks for */
 #define IP_RECVTTL      12u
+#define IP_MULTICAST_IF   32u
+#define IP_MULTICAST_TTL  33u
+#define IP_MULTICAST_LOOP 34u
+#define IP_ADD_MEMBERSHIP 35u
+#define IP_DROP_MEMBERSHIP 36u
+#define MCAST_JOIN_GROUP  42u
+#define MCAST_LEAVE_GROUP 45u
+#define IP_MREQ_LEN       8u    /* struct ip_mreq: the group, the interface's address */
+#define GROUP_REQ_LEN     136u  /* struct group_req: an index, a sockaddr_storage */
+#define GROUP_REQ_HEAD    16u   /* as much of it as a sockaddr_in's address needs */
 #define IPV6_RECVHOPLIMIT 51u
 #define IPV6_HOPLIMIT   52u     /* the control message IPV6_RECVHOPLIMIT asks for */
 #define MSG_CTRUNC      0x8u    /* a control message did not fit */
@@ -745,18 +755,120 @@ static int32_t set_ipv6_option(struct sock *s, uint32_t name, virt_t uaddr) {
     return KERR_OK;
 }
 
-/* IP_RECVTTL, the one IPv4 option with an effect: recvmsg then reports each
- * datagram's TTL. Every other IPv4 option has nothing to tune. */
-static int32_t set_ip_option(struct sock *s, uint32_t name, virt_t uaddr) {
-    uint32_t v;
-    if (name != IP_RECVTTL) {
+/* A setsockopt's value and its length, as the program gave them. */
+struct user_option {
+    virt_t addr;
+    uint32_t len;
+};
+
+static uint32_t be32_at(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+/* The group a `struct ip_mreq` (or the longer ip_mreqn) names. Its
+ * interface must be ours or left to the system: ENODEV otherwise. */
+static int32_t group_of_mreq(const struct user_option *o, ip4_t *group) {
+    uint8_t raw[IP_MREQ_LEN];
+    ip4_t via;
+    if (o->len < IP_MREQ_LEN) {
+        return KERR_INVAL;
+    }
+    if (uspace_copy_in(raw, o->addr, sizeof raw) != KERR_OK) {
+        return KERR_FAULT;
+    }
+    *group = be32_at(raw);
+    via = be32_at(raw + 4);
+    return via == 0 || via == socket_netif()->ip ? KERR_OK : ENODEV;
+}
+
+/* The group a `struct group_req` names: an interface index, then at offset
+ * 8 a sockaddr, which must be a sockaddr_in. Go's x/net joins this way. */
+static int32_t group_of_group_req(const struct user_option *o, ip4_t *group) {
+    uint8_t raw[GROUP_REQ_HEAD];
+    if (o->len < GROUP_REQ_LEN) {
+        return KERR_INVAL;
+    }
+    if (uspace_copy_in(raw, o->addr, sizeof raw) != KERR_OK) {
+        return KERR_FAULT;
+    }
+    if ((raw[8] | (raw[9] << 8)) != AF_INET) {
+        return KERR_INVAL;
+    }
+    *group = be32_at(raw + 12);
+    return KERR_OK;
+}
+
+/* Joining or leaving a group, by either of the two requests. */
+static int32_t set_membership(struct sock *s, uint32_t name, const struct user_option *o) {
+    bool by_mreq = name == IP_ADD_MEMBERSHIP || name == IP_DROP_MEMBERSHIP;
+    ip4_t group = 0;
+    int32_t rc = by_mreq ? group_of_mreq(o, &group) : group_of_group_req(o, &group);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    return name == IP_ADD_MEMBERSHIP || name == MCAST_JOIN_GROUP ? sock_udp_join(s, group)
+                                                                : sock_udp_leave(s, group);
+}
+
+/* A number given as an int or, as BSD programs give the multicast TTL and
+ * loop, as one byte. */
+static int32_t small_number(const struct user_option *o, int32_t *v) {
+    uint8_t byte = 0;
+    if (o->len == 0) {
+        return KERR_INVAL;
+    }
+    if (o->len >= 4u) {
+        return uspace_copy_in(v, o->addr, 4) == KERR_OK ? KERR_OK : KERR_FAULT;
+    }
+    if (uspace_copy_in(&byte, o->addr, 1) != KERR_OK) {
+        return KERR_FAULT;
+    }
+    *v = byte;
+    return KERR_OK;
+}
+
+/* IP_MULTICAST_TTL (-1 asks for the default, 1) and IP_MULTICAST_LOOP. */
+static int32_t set_group_number(struct sock *s, uint32_t name, const struct user_option *o) {
+    int32_t v = 0;
+    int32_t rc = small_number(o, &v);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    if (name == IP_MULTICAST_LOOP) {
+        sock_udp_set_group_loop(s, v != 0);
         return KERR_OK;
     }
-    if (uspace_copy_in(&v, uaddr, 4) != KERR_OK) {
+    return v < -1 ? KERR_INVAL : sock_udp_set_group_ttl(s, v == -1 ? 1u : (uint32_t)v);
+}
+
+/* IP_RECVTTL: recvmsg then reports each datagram's TTL. */
+static int32_t set_recv_ttl(struct sock *s, const struct user_option *o) {
+    uint32_t v;
+    if (uspace_copy_in(&v, o->addr, 4) != KERR_OK) {
         return KERR_FAULT;
     }
     s->recv_ttl = v != 0;
     return KERR_OK;
+}
+
+/* The IPv4 options with an effect: IP_RECVTTL, and multicast's. There is
+ * one interface, so IP_MULTICAST_IF has nothing to choose, and every other
+ * option has nothing to tune. */
+static int32_t set_ip_option(struct sock *s, uint32_t name, const struct user_option *o) {
+    switch (name) {
+    case IP_RECVTTL:
+        return set_recv_ttl(s, o);
+    case IP_MULTICAST_TTL:
+    case IP_MULTICAST_LOOP:
+        return set_group_number(s, name, o);
+    case IP_ADD_MEMBERSHIP:
+    case IP_DROP_MEMBERSHIP:
+    case MCAST_JOIN_GROUP:
+    case MCAST_LEAVE_GROUP:
+        return set_membership(s, name, o);
+    default:
+        return KERR_OK;
+    }
 }
 
 static int64_t sys_setsockopt(struct trapframe *tf) {
@@ -769,7 +881,8 @@ static int64_t sys_setsockopt(struct trapframe *tf) {
         return set_ipv6_option(s, sysarg(tf, 2), sysarg(tf, 3));
     }
     if (sysarg(tf, 1) == IPPROTO_IP) {
-        return set_ip_option(s, sysarg(tf, 2), sysarg(tf, 3));
+        struct user_option o = {.addr = sysarg(tf, 3), .len = (uint32_t)sysarg(tf, 4)};
+        return set_ip_option(s, sysarg(tf, 2), &o);
     }
     if (sysarg(tf, 1) == SOL_SOCKET && (sysarg(tf, 2) == SO_RCVTIMEO || sysarg(tf, 2) == SO_SNDTIMEO)) {
         return set_timeout(s, sysarg(tf, 2), sysarg(tf, 3));
@@ -792,6 +905,12 @@ static uint32_t option_value(struct sock *s, uint32_t level, uint32_t name, int 
     }
     if (level == IPPROTO_IPV6 && name == IPV6_V6ONLY && s->domain == AF_INET6) {
         return s->v6only ? 1u : 0u;
+    }
+    if (level == IPPROTO_IP && name == IP_MULTICAST_TTL) {
+        return sock_udp_group_ttl(s);
+    }
+    if (level == IPPROTO_IP && name == IP_MULTICAST_LOOP) {
+        return sock_udp_group_loop(s) ? 1u : 0u;
     }
     if (level == SOL_SOCKET && name == SO_ACCEPTCONN) {
         return 0;

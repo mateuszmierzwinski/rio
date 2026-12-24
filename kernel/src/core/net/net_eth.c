@@ -24,10 +24,11 @@ int eth_send(struct netif *nif, const uint8_t dst[ETH_ALEN], uint16_t type, uint
     return nif->dev.send(nif->dev.self, nif->tx, ETH_HLEN + payload_len);
 }
 
-/* Frames for us: our MAC or broadcast (DHCP and ARP need the latter). */
+/* Frames for us: our MAC, broadcast (DHCP and ARP need the latter), or a
+ * multicast group's. */
 static bool addressed_to_us(const struct netif *nif, const uint8_t *dst) {
     return mac_equal(dst, nif->mac) || mac_equal(dst, mac_broadcast) ||
-           ipv6_wants_frame(nif, dst);
+           ipv6_wants_frame(nif, dst) || net_group_wants_frame(nif, dst);
 }
 
 void net_input(struct netif *nif, const uint8_t *frame, uint32_t len) {
@@ -69,11 +70,12 @@ static void refill_icmp(struct netif *nif) {
 
 uint64_t net_next_deadline_ms(const struct netif *nif) {
     uint64_t icmp = nif->icmp_tokens < NET_ICMP_BURST ? nif->icmp_refill_ms + 1000u : 0u;
-    return net_sooner(dhcp_next_deadline_ms(nif), icmp);
+    return net_sooner(net_sooner(dhcp_next_deadline_ms(nif), icmp), igmp_next_deadline_ms(nif));
 }
 
 void net_tick(struct netif *nif, uint64_t now_ms) {
     nif->now_ms = now_ms;
     refill_icmp(nif);
     dhcp_tick(nif);
+    igmp_tick(nif);
 }

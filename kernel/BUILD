@@ -1616,6 +1616,7 @@ cc_library(
         "src/core/net/net_dhcp.c",
         "src/core/net/net_echo.c",
         "src/core/net/net_eth.c",
+        "src/core/net/net_group.c",
         "src/core/net/net_ipv4.c",
         "src/core/net/net_ipv6.c",
         "src/core/net/net_route.c",
@@ -1685,6 +1686,21 @@ cc_test(
     size = "small",
     srcs = [
         "test/ipv6_test.c",
+        "test/net_frames.h",
+    ],
+    deps = [
+        ":ktest",
+        ":net",
+    ],
+)
+
+# IPv4 multicast and IGMPv2: joins, queries, leaves, and the hostile shapes
+# (an echo request to a group, a flood of queries, a group as a source).
+cc_test(
+    name = "multicast_test",
+    size = "small",
+    srcs = [
+        "test/multicast_test.c",
         "test/net_frames.h",
     ],
     deps = [
@@ -2047,6 +2063,7 @@ test_suite(
         ":kmsfb_test",
         ":lzblock_test",
         ":fuzz_xfs_replay",
+        ":multicast_test",
         ":netlink_change_test",
         ":partition_test",
         ":areapolicy_cve_test",

@@ -107,11 +107,18 @@ static int32_t udp_build(struct netif *nif, ip4_t src, ip4_t dst, uint16_t sport
     return (int32_t)(UDP_HLEN + len);
 }
 
+int net_udp_send_as(struct netif *nif, const struct udp_out *o, const void *data, uint32_t len) {
+    struct ip_out ip = {.src = o->src != 0 ? o->src : ipv4_source_for(nif, o->dst), .dst = o->dst,
+                        .proto = IPPROTO_UDP, .ttl = o->ttl, .loop = o->loop};
+    int32_t total = udp_build(nif, ip.src, o->dst, o->sport, o->dport, data, len);
+    return total < 0 ? (int)total : ipv4_send_as(nif, &ip, (uint32_t)total);
+}
+
 int net_udp_send_from(struct netif *nif, ip4_t src, ip4_t dst, uint16_t sport, uint16_t dport, const void *data,
                       uint32_t len) {
-    ip4_t from = src != 0 ? src : ipv4_source_for(nif, dst);
-    int32_t total = udp_build(nif, from, dst, sport, dport, data, len);
-    return total < 0 ? (int)total : ipv4_send_from(nif, from, dst, IPPROTO_UDP, (uint32_t)total);
+    struct udp_out o = {.src = src, .dst = dst, .sport = sport, .dport = dport,
+                        .ttl = ip4_is_multicast(dst) ? IP_GROUP_TTL : IP_DEFAULT_TTL};
+    return net_udp_send_as(nif, &o, data, len);
 }
 
 int net_udp_send(struct netif *nif, ip4_t dst, uint16_t sport, uint16_t dport, const void *data, uint32_t len) {

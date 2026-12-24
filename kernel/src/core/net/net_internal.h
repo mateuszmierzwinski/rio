@@ -10,6 +10,7 @@
 #define IP_HLEN        20u
 #define UDP_HLEN       8u
 #define IPPROTO_ICMP   1u
+#define IPPROTO_IGMP   2u
 #define IPPROTO_UDP    17u
 #define DHCP_CLIENT_PORT 68u
 #define DHCP_SERVER_PORT 67u
@@ -64,6 +65,26 @@ int ipv4_send_from(struct netif *nif, ip4_t src, ip4_t dst, uint8_t proto, uint3
 /* The source address the stack would use for dst: the loopback address
  * for a loopback destination, otherwise the interface's. */
 ip4_t ipv4_source_for(const struct netif *nif, ip4_t dst);
+
+/* How one IPv4 packet leaves: `src` 0 lets the stack choose; `unresolved`
+ * forces the broadcast MAC; `loop` gives a multicast packet to this host's
+ * own members as well. */
+struct ip_out {
+    ip4_t src;
+    ip4_t dst;
+    uint8_t proto;
+    uint8_t ttl;
+    bool unresolved;
+    bool loop;
+};
+int ipv4_send_as(struct netif *nif, const struct ip_out *o, uint32_t payload_len);
+
+/* Multicast groups and IGMP (net_group.c). */
+void net_group_mac(ip4_t group, uint8_t mac[ETH_ALEN]);
+bool net_group_wants_frame(const struct netif *nif, const uint8_t *dst_mac);
+void igmp_input(struct netif *nif, ip4_t dst, const uint8_t *p, uint32_t len);
+void igmp_tick(struct netif *nif);
+uint64_t igmp_next_deadline_ms(const struct netif *nif);
 
 /* ipv4_send with the frame forced to the broadcast MAC (no ARP). */
 int ipv4_send_unresolved(struct netif *nif, ip4_t dst, uint8_t proto, uint32_t payload_len);

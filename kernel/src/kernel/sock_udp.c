@@ -6,7 +6,12 @@
  * The port table is shared by IPv4 and IPv6, so each socket decides here
  * which family's datagrams are its own (`wants`): an AF_INET socket only
  * IPv4's, an AF_INET6 one both unless V6ONLY, and a socket bound to one
- * address only datagrams sent to it. */
+ * address only datagrams sent to it.
+ *
+ * Multicast: a socket hears a group only when it joined it itself
+ * (IP_ADD_MEMBERSHIP). That is stricter than Linux's default, where one
+ * socket's join opens the port to every socket bound to it, and it is the
+ * safe side: nobody is handed a group's traffic it did not ask for. */
 #include "core/errno.h"
 #include "kernel/mem.h"
 #include "kernel/sched.h"
@@ -14,6 +19,8 @@
 #include "kernel/file.h"
 
 #define UDP_QUEUE 16u
+#define UDP_GROUPS 4u   /* groups one socket may join */
+#define TTL_MAX 255u
 
 struct dgram {
     struct sock_addr from;
@@ -26,7 +33,12 @@ struct udp_sock {
     uint32_t head;   /* oldest */
     uint32_t count;
     uint32_t dropped;
+    ip4_t group[UDP_GROUPS]; /* joined; 0 is a free slot */
+    uint8_t group_ttl;       /* IP_MULTICAST_TTL */
+    bool group_loop;         /* IP_MULTICAST_LOOP */
 };
+
+static const struct sock_ops udp_ops;
 
 static struct udp_sock *udp(struct sock *s) {
     return s->proto;
@@ -53,10 +65,35 @@ static struct sock_addr sender_of(const struct udp_datagram *d) {
     return a;
 }
 
-/* Whether this socket's family, local address and peer admit `from`, sent
- * to `d`'s destination. */
+/* The slot of u holding group, or -1. */
+static int group_slot(const struct udp_sock *u, ip4_t group) {
+    for (uint32_t i = 0; i < UDP_GROUPS; i++) {
+        if (u->group[i] == group) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+/* An IPv4 datagram to a group reaches only a socket that joined it, and a
+ * socket bound to a group's address hears that group alone. */
+static bool admits_group(const struct sock *s, const struct udp_datagram *d) {
+    if (d->src6 != NULL) {
+        return true;
+    }
+    if (ip4_is_multicast(s->local.ip) && d->dst != s->local.ip) {
+        return false;
+    }
+    return !ip4_is_multicast(d->dst) || group_slot(s->proto, d->dst) >= 0;
+}
+
+/* Whether this socket's family, local address, groups and peer admit
+ * `from`, sent to `d`'s destination. */
 static bool wants(const struct sock *s, const struct udp_datagram *d, const struct sock_addr *from) {
     if (from->v6 ? s->domain != AF_INET6 : s->v6only) {
+        return false;
+    }
+    if (!admits_group(s, d)) {
         return false;
     }
     if (s->local.v6 ? !from->v6 || !same_ip6(d->dst6, s->local.ip6) : s->local.ip != 0 && from->v6) {
@@ -100,7 +137,7 @@ static int udp_bind(struct sock *s, struct sock_addr a) {
     if (s->bound) {
         return KERR_INVAL;
     }
-    if (a.v6 ? !net_ip6_is_local(nif, a.ip6) : a.ip != 0 && !net_is_local(nif, a.ip) && a.ip != IP4_BROADCAST) {
+    if (a.v6 ? !net_ip6_is_local(nif, a.ip6) : a.ip != 0 && !net_is_local(nif, a.ip) && a.ip != IP4_BROADCAST && !ip4_is_multicast(a.ip)) {
         return EADDRNOTAVAIL;
     }
     a.port = a.port != 0 ? a.port : net_udp_ephemeral(nif);
@@ -149,6 +186,18 @@ static int check_destination(const struct sock *s, const struct netif *nif, cons
     return KERR_OK;
 }
 
+/* One IPv4 datagram out. To a group it carries the socket's multicast TTL
+ * and loop choice; a socket bound to a group's address sends from the
+ * interface's own, a group never being a source. */
+static int send_v4(struct sock *s, struct netif *nif, const struct sock_addr *dst, const void *buf, uint32_t n) {
+    const struct udp_sock *u = udp(s);
+    bool to_group = ip4_is_multicast(dst->ip);
+    struct udp_out o = {.src = ip4_is_multicast(s->local.ip) ? 0 : s->local.ip, .dst = dst->ip,
+                        .sport = s->local.port, .dport = dst->port,
+                        .ttl = to_group ? u->group_ttl : IP_DEFAULT_TTL, .loop = to_group && u->group_loop};
+    return net_udp_send_as(nif, &o, buf, n);
+}
+
 static int32_t udp_send(struct sock *s, const void *buf, uint32_t n, const struct sock_addr *to) {
     const struct sock_addr *dst = to != NULL ? to : (s->connected ? &s->remote : NULL);
     struct netif *nif = socket_netif();
@@ -162,7 +211,7 @@ static int32_t udp_send(struct sock *s, const void *buf, uint32_t n, const struc
     }
     if (rc == KERR_OK) {
         rc = dst->v6 ? net_udp6_send(nif, dst->ip6, s->local.port, dst->port, buf, n)
-                     : net_udp_send_from(nif, s->local.ip, dst->ip, s->local.port, dst->port, buf, n);
+                     : send_v4(s, nif, dst, buf, n);
     }
     return rc == KERR_OK || rc == KERR_AGAIN ? (int32_t)n : rc;  /* AGAIN: held for ARP or ND, sent soon */
 }
@@ -231,7 +280,90 @@ static int udp_shutdown(struct sock *s, int how) {
     return s->connected ? KERR_OK : ENOTCONN;
 }
 
+/* The socket's UDP state, or NULL for a socket of another kind. */
+static struct udp_sock *udp_of(struct sock *s) {
+    return s->ops == &udp_ops ? s->proto : NULL;
+}
+
+int sock_udp_join(struct sock *s, ip4_t group) {
+    struct udp_sock *u = udp_of(s);
+    int slot, rc;
+    if (u == NULL) {
+        return EPROTO;
+    }
+    if (!ip4_is_multicast(group)) {
+        return KERR_INVAL;
+    }
+    if (group_slot(u, group) >= 0) {
+        return EADDRINUSE;
+    }
+    slot = group_slot(u, 0);
+    rc = slot < 0 ? KERR_NOMEM : net_group_join(socket_netif(), group);
+    if (rc != KERR_OK) {
+        return rc == KERR_NOMEM ? ENOBUFS : rc;
+    }
+    u->group[slot] = group;
+    return KERR_OK;
+}
+
+int sock_udp_leave(struct sock *s, ip4_t group) {
+    struct udp_sock *u = udp_of(s);
+    int slot;
+    if (u == NULL) {
+        return EPROTO;
+    }
+    if (!ip4_is_multicast(group)) {
+        return KERR_INVAL;
+    }
+    slot = group_slot(u, group);
+    if (slot < 0) {
+        return EADDRNOTAVAIL;
+    }
+    u->group[slot] = 0;
+    (void)net_group_leave(socket_netif(), group);
+    return KERR_OK;
+}
+
+int sock_udp_set_group_ttl(struct sock *s, uint32_t ttl) {
+    struct udp_sock *u = udp_of(s);
+    if (ttl > TTL_MAX) {
+        return KERR_INVAL;
+    }
+    if (u != NULL) {
+        u->group_ttl = (uint8_t)ttl;
+    }
+    return KERR_OK;
+}
+
+void sock_udp_set_group_loop(struct sock *s, bool loop) {
+    struct udp_sock *u = udp_of(s);
+    if (u != NULL) {
+        u->group_loop = loop;
+    }
+}
+
+uint32_t sock_udp_group_ttl(struct sock *s) {
+    const struct udp_sock *u = udp_of(s);
+    return u != NULL ? u->group_ttl : IP_GROUP_TTL;
+}
+
+bool sock_udp_group_loop(struct sock *s) {
+    const struct udp_sock *u = udp_of(s);
+    return u == NULL || u->group_loop;
+}
+
+/* A closed socket leaves the groups it joined. */
+static void leave_every_group(struct udp_sock *u) {
+    for (uint32_t i = 0; i < UDP_GROUPS; i++) {
+        if (u->group[i] != 0) {
+            (void)net_group_leave(socket_netif(), u->group[i]);
+            u->group[i] = 0;
+        }
+    }
+}
+
 static void udp_release(struct sock *s) {
+    leave_every_group(udp(s));
     if (s->bound) {
         net_udp_unbind(socket_netif(), s->local.port);
     }
@@ -248,6 +380,8 @@ int sock_udp_init(struct sock *s) {
     if (s->proto == NULL) {
         return KERR_NOMEM;
     }
+    udp(s)->group_ttl = IP_GROUP_TTL;
+    udp(s)->group_loop = true;
     s->ops = &udp_ops;
     return KERR_OK;
 }

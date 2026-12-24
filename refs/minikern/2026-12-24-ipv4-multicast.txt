@@ -1,0 +1,102 @@
+IPv4 multicast in minikern (plan E3.8), 2026-12-24
+
+== The board: /usr/lib/rio/test/multicast_test (tests/userland/multicast), kernel image sha256 659b1b0432a8c02d...
+bind ok 0
+unjoined-not-heard ok 0
+join ok 0
+join-twice ok -98
+joined-heard ok 0
+other-group-not-heard ok 0
+leave ok 0
+leave-twice ok -99
+left-not-heard ok 0
+ttl-starts-at-1 ok 1
+loop-starts-on ok 1
+ttl-255 ok 0
+ttl-kept ok 255
+ttl-256 ok -22
+ttl-as-a-byte ok 0
+ttl-byte-kept ok 7
+loop-off ok 0
+loop-off-not-heard ok 0
+loop-on ok 0
+loop-on-heard ok 0
+join-by-group-req ok 0
+group-req-heard ok 0
+leave-by-group-req ok 0
+group-req-left ok 0
+group-req-other-family ok 22
+join-no-group ok -22
+join-short ok -22
+join-on-tcp ok -71
+join-foreign-interface ok -19
+join-nowhere ok -14
+join-kernel ok -14
+leave-kernel ok -14
+group-req-kernel ok -14
+ttl-kernel ok -14
+loop-kernel-byte ok -14
+join-huge-length ok 0
+still-works ok 0
+bind ok 0
+bind ok 0
+after-close-not-heard ok 0
+multicast: all ok
+exit 0
+
+== The reference: the same source on Linux 7.3.6 (x86-64, glibc), in a network namespace of its own
+   (unshare -rn; lo up, multicast on, route 224.0.0.0/4 dev lo). loop-off-not-heard fails there because
+   the loopback device gives back everything sent through it, whatever IP_MULTICAST_LOOP says; every
+   other line, the refusals' errno values included, is the board's.
+bind ok 0
+unjoined-not-heard ok 0
+join ok 0
+join-twice ok -98
+joined-heard ok 0
+other-group-not-heard ok 0
+leave ok 0
+leave-twice ok -99
+left-not-heard ok 0
+ttl-starts-at-1 ok 1
+loop-starts-on ok 1
+ttl-255 ok 0
+ttl-kept ok 255
+ttl-256 ok -22
+ttl-as-a-byte ok 0
+ttl-byte-kept ok 7
+loop-off ok 0
+loop-off-not-heard FAIL 0
+loop-on ok 0
+loop-on-heard ok 0
+join-by-group-req ok 0
+group-req-heard ok 0
+leave-by-group-req ok 0
+group-req-left ok 0
+group-req-other-family ok 11
+join-no-group ok -22
+join-short ok -22
+join-on-tcp ok -71
+join-foreign-interface ok -19
+join-nowhere ok -14
+join-kernel ok -14
+leave-kernel ok -14
+group-req-kernel ok -14
+ttl-kernel ok -14
+loop-kernel-byte ok -14
+join-huge-length ok 0
+still-works ok 0
+bind ok 0
+bind ok 0
+after-close-not-heard ok 0
+multicast: FAILED
+
+== librespot 0.6.0 on the board (librespot --name RIO --backend pulseaudio), browsed from the workstation:
+   avahi-browse -t -r _spotify-connect._tcp
+= <wifi> IPv4 RIO                                           _spotify-connect._tcp local
+   hostname = [binnacle.local]
+   address = [<board>]
+   port = [56600]
+   txt = ["CPath=/" "VERSION=1.0"]
+
+== Go gate: 39 passed, 0 failed, booted (.cache/goregress/20261224T065628Z.json)
+== Host: bazel test //kernel/... //kernel:cve, 115 pass (multicast_test: 15 cases, the hostile ones in :cve)

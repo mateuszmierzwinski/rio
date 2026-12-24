@@ -5,7 +5,6 @@
 #define IP_VERSION_IHL5  0x45u
 #define IP_FLAG_MF       0x2000u
 #define IP_FRAG_OFFSET   0x1fffu
-#define IP_DEFAULT_TTL   64u
 #define ICMP_ECHO_REPLY  0u
 #define ICMP_ECHO_REQUEST 8u
 #define ICMP_HLEN        8u
@@ -28,9 +27,35 @@ static bool martian_src(const struct netif *nif, ip4_t src) {
     return (nif->ip != 0 && src == nif->ip) || is_broadcast(nif, src) || (src >> 28) >= 0xeu || (src >> 24) == 127u;
 }
 
-/* Accept unicast to our address; while unconfigured, only broadcast (DHCP). */
-static bool accept_dst(const struct netif *nif, ip4_t dst) {
+/* A multicast packet is taken for a group somebody here joined, and only
+ * as UDP or IGMP: an echo request to a group gets no reply (it would be a
+ * smurf amplifier) and TCP has no business there. All-hosts is heard for
+ * IGMP's queries alone. */
+static bool accept_group(const struct netif *nif, ip4_t dst, uint8_t proto) {
+    if (proto == IPPROTO_IGMP) {
+        return dst == IP4_ALL_HOSTS || net_group_joined(nif, dst);
+    }
+    return proto == IPPROTO_UDP && net_group_joined(nif, dst);
+}
+
+/* Accept unicast to our address and joined groups; while unconfigured,
+ * only broadcast (DHCP) and those. */
+static bool accept_dst(const struct netif *nif, ip4_t dst, uint8_t proto) {
+    if (ip4_is_multicast(dst)) {
+        return accept_group(nif, dst, proto);
+    }
     return (nif->ip != 0 && dst == nif->ip) || is_broadcast(nif, dst);
+}
+
+/* Whether a packet is for this host. Local ones (the loop queue's) skip the
+ * martian-source check, their source being ours by design; a group's are
+ * local when the sender asked to hear itself. */
+static bool is_ours(const struct netif *nif, const uint8_t *p, bool local) {
+    ip4_t src = get32(p + 12), dst = get32(p + 16);
+    if (local) {
+        return net_is_local(nif, dst) || accept_group(nif, dst, p[9]);
+    }
+    return accept_dst(nif, dst, p[9]) && !martian_src(nif, src);
 }
 
 /* Header checks: version, length fields within the packet, checksum. */
@@ -87,11 +112,23 @@ void ipv4_input(struct netif *nif, const uint8_t *p, uint32_t len) {
     deliver(nif, p, len, false);
 }
 
-/* One IPv4 packet in; local ones skip the martian-source check (their
- * source is ours by design). */
+/* Hands a checked packet of ours to its protocol. */
+static void hand_up(struct netif *nif, const uint8_t *p, uint32_t hlen, uint32_t total) {
+    ip4_t src = get32(p + 12), dst = get32(p + 16);
+    if (p[9] == IPPROTO_ICMP) {
+        icmp_input(nif, src, dst, p[8], p + hlen, total - hlen);
+    } else if (p[9] == IPPROTO_UDP) {
+        udp_input(nif, src, dst, p + hlen, total - hlen);
+    } else if (p[9] == IPPROTO_IGMP) {
+        igmp_input(nif, dst, p + hlen, total - hlen);
+    } else {
+        deliver_upper(nif, p[9], src, dst, p + hlen, total - hlen);
+    }
+}
+
+/* One IPv4 packet in. */
 static void deliver(struct netif *nif, const uint8_t *p, uint32_t len, bool local) {
     uint32_t hlen, total;
-    ip4_t src, dst;
     int rc = validate(nif, p, len, &hlen, &total);
     if (rc != KERR_OK) {
         rc == KERR_FAULT ? nif->stats.drop_checksum++ : nif->stats.drop_malformed++;
@@ -101,19 +138,11 @@ static void deliver(struct netif *nif, const uint8_t *p, uint32_t len, bool loca
         nif->stats.drop_fragment++;
         return;
     }
-    src = get32(p + 12);
-    dst = get32(p + 16);
-    if (local ? !net_is_local(nif, dst) : (!accept_dst(nif, dst) || martian_src(nif, src))) {
+    if (!is_ours(nif, p, local)) {
         nif->stats.drop_not_ours++;
         return;
     }
-    if (p[9] == IPPROTO_ICMP) {
-        icmp_input(nif, src, dst, p[8], p + hlen, total - hlen);
-    } else if (p[9] == IPPROTO_UDP) {
-        udp_input(nif, src, dst, p + hlen, total - hlen);
-    } else {
-        deliver_upper(nif, p[9], src, dst, p + hlen, total - hlen);
-    }
+    hand_up(nif, p, hlen, total);
 }
 
 /* Hands a packet to whatever registered for its protocol number. */
@@ -204,18 +233,18 @@ ip4_t ipv4_source_for(const struct netif *nif, ip4_t dst) {
     return (dst >> 24) == 127u ? IP4(127, 0, 0, 1) : nif->ip;
 }
 
-static void write_header(struct netif *nif, ip4_t src, ip4_t dst, uint8_t proto, uint32_t payload_len) {
+static void write_header(struct netif *nif, const struct ip_out *o, uint32_t payload_len) {
     uint8_t *h = TX_IP(nif);
     h[0] = IP_VERSION_IHL5;
     h[1] = 0;
     put16(h + 2, (uint16_t)(IP_HLEN + payload_len));
     put16(h + 4, ip_id++);
     put16(h + 6, 0);
-    h[8] = IP_DEFAULT_TTL;
-    h[9] = proto;
+    h[8] = o->ttl;
+    h[9] = o->proto;
     put16(h + 10, 0);
-    put32(h + 12, src);
-    put32(h + 16, dst);
+    put32(h + 12, o->src != 0 ? o->src : ipv4_source_for(nif, o->dst));
+    put32(h + 16, o->dst);
     put16(h + 10, net_checksum(h, IP_HLEN, 0));
 }
 
@@ -228,20 +257,37 @@ static int hold(struct netif *nif, ip4_t hop, uint32_t ip_len) {
     return KERR_AGAIN;
 }
 
-/* Sends what is in nif->tx. unresolved: go to the broadcast MAC rather
- * than resolving the next hop (see net_udp_send_unresolved). */
-static int ipv4_emit(struct netif *nif, ip4_t src, ip4_t dst, uint8_t proto, uint32_t payload_len,
-                     bool unresolved) {
-    ip4_t hop = next_hop(nif, dst);
+/* A packet to a group: to the group's own MAC, with no ARP. A TTL of 0
+ * keeps it off the wire, and a sender that asked to hear itself is given
+ * its copy after the frame has gone. */
+static int emit_to_group(struct netif *nif, const struct ip_out *o, uint32_t ip_len) {
+    uint8_t mac[ETH_ALEN];
+    int rc = KERR_OK;
+    net_group_mac(o->dst, mac);
+    if (o->ttl != 0) {
+        rc = eth_send(nif, mac, ETHERTYPE_IPV4, ip_len);
+    }
+    if (o->loop && net_group_joined(nif, o->dst)) {
+        (void)loop_queue(nif, ip_len);
+    }
+    return rc;
+}
+
+/* Sends what is in nif->tx. */
+static int ipv4_emit(struct netif *nif, const struct ip_out *o, uint32_t payload_len) {
+    ip4_t hop = next_hop(nif, o->dst);
     const struct arp_entry *e;
     if (payload_len > ETH_MTU - IP_HLEN) {
         return KERR_INVAL;
     }
-    write_header(nif, src != 0 ? src : ipv4_source_for(nif, dst), dst, proto, payload_len);
-    if (net_is_local(nif, dst)) {
+    write_header(nif, o, payload_len);
+    if (net_is_local(nif, o->dst)) {
         return loop_queue(nif, IP_HLEN + payload_len);
     }
-    if (unresolved || is_broadcast(nif, dst)) {
+    if (ip4_is_multicast(o->dst)) {
+        return emit_to_group(nif, o, IP_HLEN + payload_len);
+    }
+    if (o->unresolved || is_broadcast(nif, o->dst)) {
         return eth_send(nif, mac_broadcast, ETHERTYPE_IPV4, IP_HLEN + payload_len);
     }
     e = arp_lookup(nif, hop);
@@ -251,16 +297,27 @@ static int ipv4_emit(struct netif *nif, ip4_t src, ip4_t dst, uint8_t proto, uin
     return eth_send(nif, e->mac, ETHERTYPE_IPV4, IP_HLEN + payload_len);
 }
 
+int ipv4_send_as(struct netif *nif, const struct ip_out *o, uint32_t payload_len) {
+    return ipv4_emit(nif, o, payload_len);
+}
+
+/* The TTL a packet gets when its sender names none. */
+static uint8_t usual_ttl(ip4_t dst) {
+    return ip4_is_multicast(dst) ? IP_GROUP_TTL : IP_DEFAULT_TTL;
+}
+
 int ipv4_send(struct netif *nif, ip4_t dst, uint8_t proto, uint32_t payload_len) {
-    return ipv4_emit(nif, 0, dst, proto, payload_len, false);
+    return ipv4_send_from(nif, 0, dst, proto, payload_len);
 }
 
 int ipv4_send_from(struct netif *nif, ip4_t src, ip4_t dst, uint8_t proto, uint32_t payload_len) {
-    return ipv4_emit(nif, src, dst, proto, payload_len, false);
+    struct ip_out o = {.src = src, .dst = dst, .proto = proto, .ttl = usual_ttl(dst)};
+    return ipv4_emit(nif, &o, payload_len);
 }
 
 int ipv4_send_unresolved(struct netif *nif, ip4_t dst, uint8_t proto, uint32_t payload_len) {
-    return ipv4_emit(nif, 0, dst, proto, payload_len, true);
+    struct ip_out o = {.dst = dst, .proto = proto, .ttl = usual_ttl(dst), .unresolved = true};
+    return ipv4_emit(nif, &o, payload_len);
 }
 
 void ipv4_release_held(struct netif *nif, ip4_t hop) {
@@ -299,7 +356,7 @@ void icmp_input(struct netif *nif, ip4_t src, ip4_t dst, uint8_t ttl, const uint
         nif->stats.drop_checksum++;
         return;
     }
-    if (p[0] == ICMP_ECHO_REQUEST && src != 0 && !is_broadcast(nif, dst)) {
+    if (p[0] == ICMP_ECHO_REQUEST && src != 0 && !is_broadcast(nif, dst) && !ip4_is_multicast(dst)) {
         echo_reply(nif, src, p, len);
     } else if (p[0] == ICMP_ECHO_REPLY && icmp_deliver_reply(nif, &from, p, len)) {
         return;
