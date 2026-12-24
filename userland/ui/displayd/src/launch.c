@@ -18,7 +18,7 @@ static const struct launch_entry desktop[] = {
 static const struct launch_entry menu[] = {
     {.icon = ICON_TERMINAL, .label = "Terminal", .argv = {"/usr/bin/rio-terminal", NULL}},
     {.icon = ICON_TRACKER, .label = "Files", .argv = {"/usr/bin/rio-files", "/root", NULL}},
-    {.icon = ICON_PREFERENCES, .label = "Preferences", .argv = {"/usr/bin/rio-preferences", NULL}},
+    {.icon = ICON_PREFERENCES, .label = "System Settings", .argv = {"/usr/bin/rio-settings", NULL}},
     {.icon = ICON_APP, .label = "GTK Demo", .argv = {"/usr/bin/gtk3-demo", NULL}},
     {.icon = ICON_APP, .label = "GTK Widget Factory", .argv = {"/usr/bin/gtk3-widget-factory", NULL}},
 };

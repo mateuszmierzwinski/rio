@@ -92,7 +92,7 @@ static void test_tasks_are_added_and_the_top_one_lit(void) {
 
 static void test_a_windows_icon_comes_from_its_title(void) {
     CHECK(launch_icon_for("Terminal") == ICON_TERMINAL && launch_icon_for("Files: /etc") == ICON_TRACKER);
-    CHECK(launch_icon_for("Preferences") == ICON_PREFERENCES);
+    CHECK(launch_icon_for("System Settings") == ICON_PREFERENCES);
     CHECK(launch_icon_for("GTK Demo") == ICON_APP && launch_icon_for("") == ICON_APP && launch_icon_for(NULL) == ICON_APP);
     CHECK(launch_icon_for("terminal") == ICON_APP); /* the name as the Menu writes it */
 }
