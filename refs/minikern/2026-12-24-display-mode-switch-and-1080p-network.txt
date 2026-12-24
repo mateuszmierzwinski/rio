@@ -29,3 +29,12 @@ he did not name); the same test each time, the board back at 720p after:
   (at 720p, each time: 0 % lost, 7 ms)
 
 The cable is part of it, as the Raspberry Pi 4's same fault was (a poorly shielded cable radiates some 20 dB more).
+
+The cure (Matt, the same evening): aluminium foil between the board and the HDMI cable, the foil wired to a ground
+pin. The same test then:
+
+  at 1080p             the board            the bridge itself
+  with the foil        0 % lost, 9.5 ms     0 % lost, 9.4 ms       (50 pings each; 720p: 0 %, 8 ms)
+
+So it was radio from the HDMI side reaching the bridge, and a grounded shield stops it. The board's cmdline still
+names 1280x720; changing that is Matt's word.
