@@ -79,3 +79,18 @@ Linux interface for /sys/power works. This brings compatibility further."
 2026-12-23T23:01:25Z,E4.14,request,,5e65e1a32e48f32eaecd2852a822c29fe8553218ab092f0628986cba6be1427c,claude,"New row drafted from your findings of 2026-12-23: please approve its title and done_when, or say what to change. It stays 'later' and is not started before you do."
 2026-12-23T23:01:25Z,E4.15,request,,5e65e1a32e48f32eaecd2852a822c29fe8553218ab092f0628986cba6be1427c,claude,"New row drafted from your findings of 2026-12-23: please approve its title and done_when, or say what to change. It stays 'later' and is not started before you do."
 2026-12-23T23:01:25Z,E4.16,request,,5e65e1a32e48f32eaecd2852a822c29fe8553218ab092f0628986cba6be1427c,claude,"New row drafted from your findings of 2026-12-23: please approve its title and done_when, or say what to change. It stays 'later' and is not started before you do."
+2026-12-24T03:16:37Z,E4.16,approve,,5e65e1a32e48f32eaecd2852a822c29fe8553218ab092f0628986cba6be1427c,matt,
+2026-12-24T03:16:50Z,E4.15,approve,,5e65e1a32e48f32eaecd2852a822c29fe8553218ab092f0628986cba6be1427c,matt,
+2026-12-24T03:17:02Z,E4.14,approve,,5e65e1a32e48f32eaecd2852a822c29fe8553218ab092f0628986cba6be1427c,matt,
+2026-12-24T03:17:04Z,E4.14,approve,,5e65e1a32e48f32eaecd2852a822c29fe8553218ab092f0628986cba6be1427c,matt,
+2026-12-24T03:17:16Z,E4.13,approve,,5e65e1a32e48f32eaecd2852a822c29fe8553218ab092f0628986cba6be1427c,matt,
+2026-12-24T03:17:25Z,E4.12,approve,,5e65e1a32e48f32eaecd2852a822c29fe8553218ab092f0628986cba6be1427c,matt,
+2026-12-24T03:17:39Z,E4.11,approve,,5e65e1a32e48f32eaecd2852a822c29fe8553218ab092f0628986cba6be1427c,matt,
+2026-12-24T03:17:48Z,E4.5,approve,,24bcce484fac12ca4392573a70d7068d079e2abfb0c9268b4fab877de069c0ab,matt,
+2026-12-24T03:18:04Z,E4.3,approve,,17c9751afb1620cf8fae44c4fa8a4fcda5c87e55d09eaf96851f45be529ee26a,matt,
+2026-12-24T03:18:28Z,E4.7,approve,,da2a75a7f58d2e95b236b4fe003c03a99e12c088622ffa19a680e573ad21a9fc,matt,
+2026-12-24T03:18:48Z,E3.2,approve,,c5e35a9cc67930b26ccab5c335387f647f630c360f8153f4b014783012ec00ac,matt,
+2026-12-24T03:19:16Z,E2.10,approve,,c5b7c6953a5170b87d45761dd188117747ce68f7125fccf26723ee27fb0348b2,matt,
+2026-12-24T03:19:34Z,E2.11,approve,,481810b14c32699d5b30514bcc28e0fb740813bb0bb4dad0889a7b7926cf88dd,matt,
+2026-12-24T03:19:36Z,E2.11,approve,,481810b14c32699d5b30514bcc28e0fb740813bb0bb4dad0889a7b7926cf88dd,matt,
+2026-12-24T03:19:56Z,E3.1,approve,,de92ef1a80bd6701e673b715846c79b4108959183a26e852c2fe44c1f13fae7e,matt,

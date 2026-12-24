@@ -8,6 +8,7 @@
  *   rio-settings */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -169,10 +170,12 @@ static struct canvas_rect control_box(uint32_t i) {
     }
 }
 
+/* A fact: its label and its value beside it; one with no label is a line
+ * the view has to say, and has the whole width from the left. */
 static void draw_fact(const struct control *c, int32_t y) {
     int32_t room = WIDTH - VALUE_X - PAD;
     say(VIEW_X, y + 16, 13.0f, c->label, GREY);
-    say(VALUE_X, y + 16, 14.0f, c->value, INK);
+    say(c->label[0] != '\0' ? VALUE_X : VIEW_X, y + 16, 14.0f, c->value, INK);
     if (c->share >= 0 && room >= 40) {
         canvas_round_rect(&s.win.canvas, (struct canvas_rect){VALUE_X, y + 28, room, 8}, 4, TRACK);
         canvas_round_rect(&s.win.canvas, (struct canvas_rect){VALUE_X, y + 28, room * c->share / 100 < 8 ? 8 : room * c->share / 100, 8}, 4, ACCENT);
@@ -462,6 +465,7 @@ static void press_on_rows(int32_t x, int32_t y) {
 /* ── typing in a text field ─────────────────────────────────────────────── */
 
 #define KEY_BACKSPACE 0xff08u
+#define KEY_TAB 0xff09u
 #define KEY_RETURN 0xff0du
 #define KEY_ESCAPE 0xff1bu
 
@@ -475,18 +479,42 @@ static void stop_editing(void) {
     }
 }
 
+/* The field being typed in is done with (Return, Tab, a press elsewhere):
+ * its text is the view's to take. */
+static void take_the_field(void) {
+    uint32_t i = s.editing;
+    if (i < s.rows) {
+        s.editing = NO_ROW;
+        set(i);
+    }
+}
+
+/* Tab: the field is taken, and the next field below it is typed in. */
+static void on_to_the_next_field(void) {
+    uint32_t next = s.editing + 1u;
+    take_the_field();
+    while (next < s.rows && s.row[next].kind != CONTROL_FIELD) {
+        next++;
+    }
+    if (next < s.rows) {
+        s.editing = next;
+        draw();
+    }
+}
+
 /* A key while a field is typed in: a printable one is added, Backspace
- * takes the last away, Return sets the field, Escape leaves it as it was. */
+ * takes the last away, Return and Tab set the field, Escape leaves it as it
+ * was. */
 static void on_key(uint32_t keysym) {
     struct control *c = s.editing < s.rows ? &s.row[s.editing] : NULL;
     size_t len = c != NULL ? strlen(c->value) : 0;
-    uint32_t i = s.editing;
     if (c == NULL) {
         return;
     }
     if (keysym == KEY_RETURN) {
-        s.editing = NO_ROW;
-        set(i);
+        take_the_field();
+    } else if (keysym == KEY_TAB) {
+        on_to_the_next_field();
     } else if (keysym == KEY_ESCAPE) {
         stop_editing();
     } else if (keysym == KEY_BACKSPACE && len > 0) {
@@ -533,7 +561,7 @@ static void on_pointer(const struct window_event *ev) {
         return;
     }
     if (pressed) {
-        stop_editing(); /* a press anywhere ends typing; one on the field starts it again below */
+        take_the_field(); /* a press anywhere ends typing; one on a field starts it there below */
     }
     if (s.sliding < s.rows) {
         drag_the_slider(ev->x, down);
@@ -575,6 +603,7 @@ static void run(void) {
 }
 
 int main(void) {
+    (void)signal(SIGCHLD, SIG_DFL); /* whoever started us may ignore it; the views wait for the tools they run */
     if (!load_font("/usr/share/fonts/inter/Inter-Medium.ttf")) {
         fprintf(stderr, "rio-settings: no font\n");
         return 1;

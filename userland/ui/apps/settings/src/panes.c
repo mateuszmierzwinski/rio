@@ -22,8 +22,10 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 
+#include <sys/wait.h>
 #include "desktop_settings.h"
 #include "effects.h"
+#include "netconf.h"
 #include "picture.h"
 #include "wallpaper.h"
 
@@ -37,6 +39,7 @@ extern char **environ;
 #endif
 
 #define FILE_ROOM 4096u
+#define PATH_ROOM 256u
 
 /* A whole small file as text ("" when it cannot be read). */
 static const char *text_of(const char *path) {
@@ -48,6 +51,45 @@ static const char *text_of(const char *path) {
     }
     text[n] = '\0';
     return text;
+}
+
+/* A file's new text written beside it and renamed over it, so that nobody
+ * reads half of it and a failure leaves the old one. False when it failed. */
+static bool write_whole(const char *path, const char *text, size_t n) {
+    char beside[PATH_ROOM];
+    FILE *f;
+    if (snprintf(beside, sizeof beside, "%s.new", path) >= (int)sizeof beside) {
+        return false;
+    }
+    f = fopen(beside, "w");
+    if (f == NULL) {
+        return false;
+    }
+    if (fwrite(text, 1, n, f) != n) {
+        fclose(f);
+        return false;
+    }
+    return fclose(f) == 0 && rename(beside, path) == 0;
+}
+
+/* One of RIO's tools started in a session of its own (it may stop the
+ * desktop, and this program with it). Waited for when asked: true when it
+ * then ended well; not waited for, true when it started. */
+static bool run_tool(char *const argv[], bool wait) {
+    posix_spawnattr_t attr;
+    pid_t pid = 0;
+    int status = 0;
+    bool started;
+    if (posix_spawnattr_init(&attr) != 0) {
+        return false;
+    }
+    (void)posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
+    started = posix_spawn(&pid, argv[0], NULL, &attr, argv, environ) == 0;
+    (void)posix_spawnattr_destroy(&attr);
+    if (!started || !wait) {
+        return started;
+    }
+    return waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
 /* One row appended to out[*n] (room CONTROLS_MAX): a control of that kind
@@ -339,20 +381,13 @@ static void desktop_change(struct desktop_settings *d, const struct control *c) 
     }
 }
 
-/* The setting changed, the file written beside itself and renamed over:
- * displayd, which watches it, never reads half. */
+/* The setting changed and its file written whole: displayd, which watches
+ * it, never reads half. */
 static void desktop_act(const struct control *c) {
     struct desktop_settings d = desktop_now();
     char text[DESKTOP_SETTINGS_BYTES];
-    FILE *f = fopen(DESKTOP_SETTINGS_PATH ".new", "w");
-    size_t n;
     desktop_change(&d, c);
-    n = desktop_settings_format(&d, text);
-    if (f != NULL && fwrite(text, 1, n, f) == n && fclose(f) == 0) {
-        (void)rename(DESKTOP_SETTINGS_PATH ".new", DESKTOP_SETTINGS_PATH);
-    } else if (f != NULL) {
-        fclose(f);
-    }
+    (void)write_whole(DESKTOP_SETTINGS_PATH, text, desktop_settings_format(&d, text));
 }
 
 /* ── Display: the mode, chosen from what the board has ─────────────────── */
@@ -383,15 +418,10 @@ static uint32_t display_fill(struct control *out) {
 /* Another resolution chosen: the tool is started on its own, since the
  * desktop, and this program with it, is stopped while the mode changes. */
 static void display_act(const struct control *c) {
-    posix_spawnattr_t attr;
-    pid_t pid;
     char *const argv[] = {(char *)MODE_TOOL, (char *)c->option[c->chosen], NULL};
-    if (c->id != DISPLAY_MODE || c->chosen >= c->options || posix_spawnattr_init(&attr) != 0) {
-        return;
+    if (c->id == DISPLAY_MODE && c->chosen < c->options) {
+        (void)run_tool(argv, false);
     }
-    (void)posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
-    (void)posix_spawn(&pid, MODE_TOOL, NULL, &attr, argv, environ);
-    (void)posix_spawnattr_destroy(&attr);
 }
 
 /* The first interface that is up, not the loopback, with an IPv4 address. */
@@ -405,28 +435,232 @@ static const struct ifaddrs *wired(const struct ifaddrs *all) {
     return NULL;
 }
 
-static uint32_t network_fill(struct control *out) {
-    struct ifaddrs *all = NULL;
-    char ip[INET_ADDRSTRLEN] = "", mask[INET_ADDRSTRLEN] = "";
-    uint32_t n = 0;
-    const struct ifaddrs *a = getifaddrs(&all) == 0 ? wired(all) : NULL;
-    if (a == NULL) {
-        fact_add(out, &n, FACT_NO_SHARE, "Connection", "none: no interface is up with an address");
-    } else {
-        (void)inet_ntop(AF_INET, &((const struct sockaddr_in *)(const void *)a->ifa_addr)->sin_addr, ip, sizeof ip);
-        if (a->ifa_netmask != NULL) {
-            (void)inet_ntop(AF_INET, &((const struct sockaddr_in *)(const void *)a->ifa_netmask)->sin_addr, mask, sizeof mask);
+/* ── Network: the computer's name, and its address by DHCP or by hand ──── */
+
+enum { NET_NAME = 1, NET_MODE, NET_ADDRESS, NET_NETMASK, NET_GATEWAY, NET_DNS, NET_APPLY };
+enum { TYPED_ADDRESS, TYPED_NETMASK, TYPED_GATEWAY, TYPED_DNS, TYPED_FIELDS };
+
+#define NETWORK_TOOL "/sbin/rio-network" /* puts /etc/rio/network.conf in force */
+#define HOSTNAME_PATH "/etc/hostname"
+#define ROUTE_TOOL "/sbin/route"
+
+/* What the person has set in the view and not applied yet: kept here, since
+ * the rows are made anew every two seconds and after every key. */
+static struct {
+    bool loaded;
+    bool manual;
+    char name[FACT_VALUE];
+    char typed[TYPED_FIELDS][FACT_VALUE];
+    char status[FACT_VALUE]; /* what the last Apply came to; "" before one, and after a change */
+} net;
+
+/* A program started with what it prints going into a pipe: its pid and the
+ * pipe's reading end, or 0. The program is started itself, with its
+ * arguments as they are: no shell reads them. */
+static pid_t started_into_a_pipe(char *const argv[], int *reading) {
+    posix_spawn_file_actions_t to_the_pipe;
+    int ends[2];
+    pid_t pid = 0;
+    if (pipe(ends) != 0) {
+        return 0;
+    }
+    if (posix_spawn_file_actions_init(&to_the_pipe) == 0) {
+        (void)posix_spawn_file_actions_adddup2(&to_the_pipe, ends[1], STDOUT_FILENO);
+        (void)posix_spawn_file_actions_addclose(&to_the_pipe, ends[0]);
+        if (posix_spawn(&pid, argv[0], &to_the_pipe, NULL, argv, environ) != 0) {
+            pid = 0;
         }
-        fact_add(out, &n, FACT_NO_SHARE, "Connection", "wired, up");
-        fact_add(out, &n, FACT_NO_SHARE, "Interface", "%.15s", a->ifa_name);
-        fact_add(out, &n, FACT_NO_SHARE, "Address", "%s", ip);
-        fact_add(out, &n, FACT_NO_SHARE, "Netmask", "%s", mask[0] != '\0' ? mask : "unknown");
-        fact_add(out, &n, FACT_NO_SHARE, "Configured", "by DHCP, at start");
+        (void)posix_spawn_file_actions_destroy(&to_the_pipe);
+    }
+    close(ends[1]);
+    if (pid == 0) {
+        close(ends[0]);
+    }
+    *reading = ends[0];
+    return pid;
+}
+
+/* What a program printed, as text ("" when it could not be run). */
+static const char *printed_by(char *const argv[]) {
+    static char text[FILE_ROOM];
+    int reading = -1;
+    pid_t pid = started_into_a_pipe(argv, &reading);
+    size_t n = 0;
+    ssize_t got = 0;
+    while (pid != 0 && n < sizeof text - 1u && (got = read(reading, text + n, sizeof text - 1u - n)) > 0) {
+        n += (size_t)got;
+    }
+    if (pid != 0) {
+        close(reading);
+        (void)waitpid(pid, NULL, 0);
+    }
+    text[n] = '\0';
+    return text;
+}
+
+/* The address in force now: the wired interface's, the default route's
+ * gateway, the first name server. False when no interface is up with one;
+ * its name into ifname (room IF_NAMESIZE). */
+static bool network_now(struct netconf *now, char *ifname) {
+    struct ifaddrs *all = NULL;
+    const struct ifaddrs *a = getifaddrs(&all) == 0 ? wired(all) : NULL;
+    *now = (struct netconf){0};
+    if (a != NULL) {
+        (void)inet_ntop(AF_INET, &((const struct sockaddr_in *)(const void *)a->ifa_addr)->sin_addr, now->address, sizeof now->address);
+        snprintf(ifname, IF_NAMESIZE, "%s", a->ifa_name);
+    }
+    if (a != NULL && a->ifa_netmask != NULL) {
+        (void)inet_ntop(AF_INET, &((const struct sockaddr_in *)(const void *)a->ifa_netmask)->sin_addr, now->netmask, sizeof now->netmask);
     }
     if (all != NULL) {
         freeifaddrs(all);
     }
+    (void)netconf_gateway(printed_by((char *const[]){(char *)ROUTE_TOOL, (char *)"-n", NULL}), now->gateway);
+    (void)netconf_nameserver(text_of("/etc/resolv.conf"), now->dns);
+    return a != NULL;
+}
+
+/* The view's fields as the system is: the name, the way saved, and in the
+ * fields the saved manual address, or, without one, the one in force (what
+ * somebody going over to Manual most likely wants to keep). */
+static void net_load(void) {
+    const char *saved_text = text_of(NETCONF_PATH);
+    struct netconf saved = netconf_parse(saved_text, strlen(saved_text)), now;
+    char ifname[IF_NAMESIZE] = "";
+    const struct netconf *from = saved.manual ? &saved : &now;
+    (void)network_now(&now, ifname);
+    net.manual = saved.manual;
+    if (gethostname(net.name, sizeof net.name) != 0) {
+        net.name[0] = '\0';
+    }
+    net.name[sizeof net.name - 1u] = '\0';
+    snprintf(net.typed[TYPED_ADDRESS], FACT_VALUE, "%s", from->address);
+    snprintf(net.typed[TYPED_NETMASK], FACT_VALUE, "%s", from->netmask);
+    snprintf(net.typed[TYPED_GATEWAY], FACT_VALUE, "%s", from->gateway);
+    snprintf(net.typed[TYPED_DNS], FACT_VALUE, "%s", from->dns);
+    net.loaded = true;
+}
+
+/* A text field with what is typed in it so far. */
+static void field_add(struct control *out, uint32_t *n, uint32_t id, const char *label, const char *typed) {
+    struct control *c = row(out, n, CONTROL_FIELD, id, label);
+    if (c != NULL) {
+        snprintf(c->value, sizeof c->value, "%s", typed);
+    }
+}
+
+/* Manual: the four fields to type the address in. */
+static void manual_rows(struct control *out, uint32_t *n) {
+    field_add(out, n, NET_ADDRESS, "IP address", net.typed[TYPED_ADDRESS]);
+    field_add(out, n, NET_NETMASK, "Netmask", net.typed[TYPED_NETMASK]);
+    field_add(out, n, NET_GATEWAY, "Gateway", net.typed[TYPED_GATEWAY]);
+    field_add(out, n, NET_DNS, "DNS server", net.typed[TYPED_DNS]);
+}
+
+/* DHCP: the address as it was given, to read. */
+static void dhcp_rows(struct control *out, uint32_t *n) {
+    struct netconf now;
+    char ifname[IF_NAMESIZE] = "";
+    if (!network_now(&now, ifname)) {
+        fact_add(out, n, FACT_NO_SHARE, "Connection", "none: no interface is up with an address");
+        return;
+    }
+    fact_add(out, n, FACT_NO_SHARE, "IP address", "%s", now.address);
+    fact_add(out, n, FACT_NO_SHARE, "Netmask", "%s", now.netmask[0] != '\0' ? now.netmask : "unknown");
+    fact_add(out, n, FACT_NO_SHARE, "Gateway", "%s", now.gateway[0] != '\0' ? now.gateway : "none");
+    fact_add(out, n, FACT_NO_SHARE, "DNS server", "%s", now.dns[0] != '\0' ? now.dns : "none");
+}
+
+static uint32_t network_fill(struct control *out) {
+    uint32_t n = 0;
+    struct control *c;
+    if (!net.loaded) {
+        net_load();
+    }
+    field_add(out, &n, NET_NAME, "Computer name", net.name);
+    c = row(out, &n, CONTROL_SELECT, NET_MODE, "Configure");
+    option_add(c, "DHCP", !net.manual);
+    option_add(c, "Manual", net.manual);
+    if (net.manual) {
+        manual_rows(out, &n);
+    } else {
+        dhcp_rows(out, &n);
+    }
+    (void)row(out, &n, CONTROL_BUTTON, NET_APPLY, "Apply");
+    if (net.status[0] != '\0') {
+        fact_add(out, &n, FACT_NO_SHARE, "", "%s", net.status);
+    }
     return n;
+}
+
+/* The computer's name set now and for the next start. */
+static bool name_the_computer(const char *name) {
+    char line[FACT_VALUE + 1u];
+    int n = snprintf(line, sizeof line, "%s\n", name);
+    return sethostname(name, strlen(name)) == 0 && write_whole(HOSTNAME_PATH, line, (size_t)n);
+}
+
+/* The setting saved and put in force (rio-network), then the computer
+ * named: NULL, or what failed. A setting the network would not take is not
+ * left saved for the next start to trip over: the one before is written
+ * back and put in force again. */
+static const char *put_in_force(const struct netconf *c) {
+    char text[NETCONF_BYTES], before[NETCONF_BYTES];
+    char *const argv[] = {(char *)NETWORK_TOOL, (char *)"apply", NULL};
+    size_t n = netconf_format(c, text);
+    snprintf(before, sizeof before, "%.*s", (int)(sizeof before - 1u), text_of(NETCONF_PATH));
+    if (n == 0 || !write_whole(NETCONF_PATH, text, n)) {
+        return "The setting could not be saved. Nothing was changed.";
+    }
+    if (!run_tool(argv, true)) {
+        (void)write_whole(NETCONF_PATH, before, strlen(before));
+        (void)run_tool(argv, true);
+        return "The network would not take this setting. Nothing was changed.";
+    }
+    return name_the_computer(net.name) ? NULL : "The network is set, but the computer's name could not be.";
+}
+
+/* Apply: what is typed is checked, and only when all of it is right saved
+ * and put in force. With DHCP chosen the typed address is kept beside it
+ * when it is a whole one, for the day Manual is chosen again. */
+static void net_apply(void) {
+    struct netconf c;
+    const char *fault = netconf_typed(net.typed[TYPED_ADDRESS], net.typed[TYPED_NETMASK], net.typed[TYPED_GATEWAY],
+                                      net.typed[TYPED_DNS], &c);
+    if (!net.manual) {
+        fault = NULL;
+    }
+    c.manual = net.manual;
+    if (!netconf_name_ok(net.name)) {
+        fault = "A computer's name is letters, digits and hyphens, 63 at most.";
+    }
+    fault = fault != NULL ? fault : put_in_force(&c);
+    snprintf(net.status, sizeof net.status, "%s", fault != NULL ? fault : "Applied.");
+    net.loaded = fault != NULL; /* applied: the view shows the system again */
+}
+
+/* A control of the view set: what is typed or chosen is kept until Apply. */
+static void network_act(const struct control *c) {
+    switch (c->id) {
+    case NET_APPLY:
+        net_apply();
+        return;
+    case NET_MODE:
+        net.manual = c->chosen == 1u;
+        break;
+    case NET_NAME:
+        snprintf(net.name, sizeof net.name, "%s", c->value);
+        break;
+    case NET_ADDRESS:
+    case NET_NETMASK:
+    case NET_GATEWAY:
+    case NET_DNS:
+        snprintf(net.typed[c->id - NET_ADDRESS], FACT_VALUE, "%s", c->value);
+        break;
+    default:
+        return;
+    }
+    net.status[0] = '\0';
 }
 
 /* One mounted volume: how full it is. */
@@ -522,7 +756,7 @@ static void update_act(const struct control *c) {
 static const struct pane all_panes[] = {
     {.name = "Desktop", .icon = ICON_PREFERENCES, .about = "How the desktop looks and tells the time.", .fill = desktop_fill, .act = desktop_act},
     {.name = "Display", .icon = ICON_MONITOR, .about = "The screen this computer shows on.", .fill = display_fill, .act = display_act},
-    {.name = "Network", .icon = ICON_BROWSER, .about = "How this computer is connected.", .fill = network_fill},
+    {.name = "Network", .icon = ICON_BROWSER, .about = "This computer's name, and how it is connected.", .fill = network_fill, .act = network_act},
     {.name = "Storage", .icon = ICON_DRIVE, .about = "The disks in use and how full they are.", .fill = storage_fill},
     {.name = "Sound", .icon = ICON_MEDIA, .about = "Where sound goes.", .fill = sound_fill},
     {.name = "This RIO OS", .icon = ICON_HOME, .about = "What this system is.", .fill = about_fill},

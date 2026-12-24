@@ -1,0 +1,8 @@
+#!/sbin/openrc-run
+description="this computer's address: what DHCP gave is noted, and a manual setting from System Settings put in its place (rio-network)"
+
+start() {
+	ebegin "Setting the network as configured"
+	rio-network boot
+	eend $?
+}

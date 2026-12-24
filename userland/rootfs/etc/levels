@@ -9,3 +9,5 @@ areas boot
 # monitor shows the desktop once the board is up (Matt, 2026-12-23).
 # soundd, the sound server, goes in default too (after areas): programs find
 # it there when they start (Matt, 2026-12-23: the panel said none was running).
+# network applies a manual address chosen in System Settings, after the
+# kernel's own DHCP (a script not listed here goes in default, as this does).

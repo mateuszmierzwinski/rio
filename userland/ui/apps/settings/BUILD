@@ -26,6 +26,24 @@ cc_test(
     deps = [":facts"],
 )
 
+# How the computer gets its address: the file the Network view writes and
+# rio-network applies, and the checks on what a person typed (pure).
+cc_library(
+    name = "netconf",
+    srcs = ["src/netconf.c"],
+    hdrs = ["src/netconf.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "netconf_test",
+    size = "small",
+    srcs = ["test/netconf_test.c"],
+    copts = _COPTS,
+    deps = [":netconf"],
+)
+
 # System Settings (plan E4.13): a window of libui with a list of views. The
 # version it shows is the repository's series; a board build stamps the time
 # (build_board.sh), a host build says "not stamped".
@@ -39,8 +57,9 @@ cc_binary(
     copts = _COPTS + ['-DRIO_VERSION=\\"' + RIO_VERSION + '\\"'],
     linkopts = ["-lm"],
     deps = [
-        ":facts",
         "//userland/ui/libui",
         "//userland/ui/protocol:desktop_settings",
+        ":facts",
+        ":netconf",
     ],
 )

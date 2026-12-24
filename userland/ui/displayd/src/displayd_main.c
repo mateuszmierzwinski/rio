@@ -334,16 +334,23 @@ static void keep_our_files_to_ourselves(void) {
 }
 
 /* The program started and forgotten: its own session, displayd's environment
- * (which has a runtime directory). SIGCHLD is ignored, so nothing is left to
- * reap. Spawned, not forked: a fork copies every page displayd has mapped,
- * and the desktop stood still for a second at each start (Matt, 2026-12-23). */
+ * (which has a runtime directory). SIGCHLD is ignored here, so nothing is
+ * left to reap; the program gets it back as it is by default, or it could
+ * not wait for a child of its own (System Settings could not tell whether
+ * its network tool had worked, 2026-12-24). Spawned, not forked: a fork
+ * copies every page displayd has mapped, and the desktop stood still for a
+ * second at each start (Matt, 2026-12-23). */
 static void start(const struct launch_entry *e) {
     posix_spawnattr_t attr;
+    sigset_t defaults;
     pid_t pid;
     if (e->argv[0] == NULL || posix_spawnattr_init(&attr) != 0) {
         return;
     }
-    (void)posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
+    (void)sigemptyset(&defaults);
+    (void)sigaddset(&defaults, SIGCHLD);
+    (void)posix_spawnattr_setsigdefault(&attr, &defaults);
+    (void)posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGDEF);
     keep_our_files_to_ourselves();
     (void)posix_spawn(&pid, e->argv[0], NULL, &attr, (char *const *)e->argv, environ);
     (void)posix_spawnattr_destroy(&attr);

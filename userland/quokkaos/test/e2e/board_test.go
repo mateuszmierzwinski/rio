@@ -219,13 +219,15 @@ func TestTheBoardBootsOnScripts(t *testing.T) {
 	// areas (plan X1.4) loads the named shared areas' policy (areactl) in boot,
 	// before any service that maps one: displayd, the desktop, and soundd, the
 	// sound server.
+	// network (2026-12-24) puts a manual address chosen in System Settings in
+	// place of the kernel's DHCP one; it needs nothing started before it.
 	// timesyncd is in default since 2026-12-23: the boot no longer waits for
 	// the network's clock (Matt: the logo stayed for minutes).
-	if got := strings.Join(b.services(), " "); got != "areas binnacle displayd hostname qmcd soundd sshd statsd timesyncd" {
+	if got := strings.Join(b.services(), " "); got != "areas binnacle displayd hostname network qmcd soundd sshd statsd timesyncd" {
 		t.Fatalf("services %s", got)
 	}
 	boot, def := b.startOrder("boot"), b.startOrder("default")
-	if fmt.Sprint(boot) != "[[areas hostname]]" || fmt.Sprint(def) != "[[areas qmcd sshd statsd timesyncd] [binnacle displayd soundd]]" {
+	if fmt.Sprint(boot) != "[[areas hostname]]" || fmt.Sprint(def) != "[[areas network qmcd sshd statsd timesyncd] [binnacle displayd soundd]]" {
 		t.Fatalf("start order: boot %v, default %v", boot, def)
 	}
 	for _, levels := range [][][]string{boot, def} {
@@ -273,17 +275,18 @@ func withArgs(c openrc.Config, args ...string) openrc.Config {
 func (b *board) checkCommands(t *testing.T) {
 	pid := func(n string) string { return "--pidfile " + b.root + "/run/supervise-" + n + ".pid " }
 	want := map[string]string{
-		"qmcd":      "supervise-daemon qmcd --start " + pid("qmcd") + "--respawn-policy always --respawn-delay 500ms..5s --respawn-max 10 --respawn-period 60s -- /bin/qmcd -addr :9910",
-		"sshd":      "supervise-daemon sshd --start " + pid("sshd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/sshd -addr :22",
-		"statsd":    "supervise-daemon statsd --start " + pid("statsd") + "--respawn-policy always --respawn-delay 500ms..5s --respawn-max 10 --respawn-period 60s -- /bin/statsd -addr :8088",
-		"timesyncd": "supervise-daemon timesyncd --start " + pid("timesyncd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/timesyncd -retry 5s",
-		"soundd":    "supervise-daemon soundd --start " + pid("soundd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/soundd -x -D",
-		"displayd":  "supervise-daemon displayd --start " + pid("displayd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/displayd",
-		"binnacle":  "supervise-daemon binnacle --start " + pid("binnacle") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /bin/binnacle -quiet -data /var/lib/binnacle -journal-mode delete -http-addr :8131 -grpc-addr :8132",
-		"hostname":  "hostname -F /etc/hostname",
-		"areactl":   "areactl -dir /etc/rio/areas.d",
+		"qmcd":        "supervise-daemon qmcd --start " + pid("qmcd") + "--respawn-policy always --respawn-delay 500ms..5s --respawn-max 10 --respawn-period 60s -- /bin/qmcd -addr :9910",
+		"sshd":        "supervise-daemon sshd --start " + pid("sshd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/sshd -addr :22",
+		"statsd":      "supervise-daemon statsd --start " + pid("statsd") + "--respawn-policy always --respawn-delay 500ms..5s --respawn-max 10 --respawn-period 60s -- /bin/statsd -addr :8088",
+		"timesyncd":   "supervise-daemon timesyncd --start " + pid("timesyncd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/timesyncd -retry 5s",
+		"soundd":      "supervise-daemon soundd --start " + pid("soundd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/soundd -x -D",
+		"displayd":    "supervise-daemon displayd --start " + pid("displayd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/displayd",
+		"binnacle":    "supervise-daemon binnacle --start " + pid("binnacle") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /bin/binnacle -quiet -data /var/lib/binnacle -journal-mode delete -http-addr :8131 -grpc-addr :8132",
+		"hostname":    "hostname -F /etc/hostname",
+		"areactl":     "areactl -dir /etc/rio/areas.d",
+		"rio-network": "rio-network boot",
 	}
-	if len(b.procs.runs) != 9 {
+	if len(b.procs.runs) != 10 {
 		t.Fatalf("%d programs ran", len(b.procs.runs))
 	}
 	for _, r := range b.procs.runs {
@@ -319,7 +322,7 @@ func (b *board) checkEnv(t *testing.T, name string, env []string) {
 // one directly (hostname's start()).
 // programScripts names the script a one-shot program runs for, where the two
 // names differ (a supervised service's program is named by its script).
-var programScripts = map[string]string{"areactl": "areas"}
+var programScripts = map[string]string{"areactl": "areas", "rio-network": "network"}
 
 // scriptOf is the script that ran a program.
 func scriptOf(program string) string {
