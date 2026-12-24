@@ -1,0 +1,17 @@
+# Firefox on RIO
+
+Firefox for the board, with windows of RIO's own: no GTK and no Wayland call shows it or feeds it.
+The record of the port, and the procedure for a new Firefox release, is `docs/ui/firefox-port.md`.
+
+| Path | What | Licence |
+|---|---|---|
+| `src/rio_window.{c,h}` | displayd's window protocol for one process: windows, frames, input. Free of Gecko | MIT (ours) |
+| `test/rio_window_demo.c` | that client by itself: a window drawn as Firefox's compositor draws, its events printed | MIT (ours) |
+| `patches/*.patch` | changes to Firefox's own files (`widget/headless`): the headless widget shown in a RIO window | MPL-2.0, as the files they change |
+| `build_firefox.sh` | the recipe: fetch, patch, cross-build, package. Everything it fetches goes to the gitignored `.cache/ports` | MIT (ours) |
+
+Firefox's source is never in this repository: the recipe fetches it. A patch here holds only the changed lines
+of Mozilla's files and stays under their licence, the Mozilla Public License 2.0.
+
+Run with `MOZ_RIO=1 firefox --headless`: the headless widget is the backend, and a top-level widget gets a RIO
+window. Without `MOZ_RIO` the build behaves as Firefox does.

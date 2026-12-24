@@ -157,8 +157,20 @@ given them. The build is a cross-build on the workstation (x86-64) for riscv64 m
 | Rust | the toolchain under `.cache/rust`, target `riscv64gc-unknown-linux-musl` | |
 | Host tools | Node.js (a release tarball from nodejs.org, unpacked), `cbindgen` (`cargo install`), Python 3 | Node.js is a build-time tool of this third-party build only |
 
-*(the recipe, `userland/ui/firefox/build_firefox.sh`, and its mozconfig are written as the build is first
-made to pass; each thing that had to be changed is a row here)*
+**The recipe** is `userland/ui/firefox/build_firefox.sh` (`fetch`, `configure`, `build`, `package`, or all
+four). What had to be done beyond Alpine's own patches, each found by a failure of the first runs:
+
+| What failed | Why | What the recipe does |
+|---|---|---|
+| `Don't know how to translate x86_64-pc-linux-gnu for rustc` | a newer rustc lists target triplets `rust.configure` cannot all map; and Alpine's `fix-rust-target.patch` names one target for host and target alike, which a cross-build cannot use | leaves that patch out and names both: `RIO_RUST_HOST`, `RIO_RUST_TARGET` |
+| `icu-i18n >= 78.1` not met | Alpine 3.23 has ICU 76 (and a patch of its own to allow it) | no `--with-system-icu`: Firefox's own ICU, data linked in (and the data file of stage 0 is not needed) |
+| `use of undeclared identifier 'COUNT'` in `webrender_ffi_generated.h` | cbindgen newer than the one this Firefox was made with writes headers it rejects | installs exactly the version `taskcluster/kinds/fetch/toolchains.yml` names |
+| `glslopt`: `typedef redefinition ... once_flag` | the host's glibc (2.43) has C23's `once_flag` and `call_once` in `<stdlib.h>`; the shader optimiser, built for the host, defines its own | renames the optimiser's own in its header |
+| mach refuses or misbehaves on Python 3.14 | `mach` knows Python up to 3.12 | runs it with `python3.12` |
+| a build after generated headers were deleted by hand: `No rule to make ...ffi_generated.h` | the generated headers have stamps make goes by | never delete them: remove the object directory and build again |
+
+The build is the GTK toolkit's (`cairo-gtk3-wayland`): on Linux that is the toolkit the headless backend
+is part of.
 
 ## 4. Stage 2: windows of RIO's own
 
@@ -178,7 +190,19 @@ window protocol (`userland/ui/protocol/window_proto.h`), with no GTK or Wayland 
 GTK stays linked for what is not a window (font and theme lookups Firefox makes of it on Linux); it draws
 and receives nothing. Taking it out of the link as well is a later step of the same stage.
 
-*(not started: it needs stage 1's build)*
+**Where it is.** RIO's side is written and proven on the board by itself: `userland/ui/firefox/src/rio_window.{c,h}`
+is the window client, and `test/rio_window_demo.c` drives it as Firefox's compositor will (a window drawn
+between lock and unlock; a click, keys, maximize and the close box all arrive). Firefox's side is
+`patches/0001-headless-widget-rio-windows.patch` (changes to `widget/headless` only), written against the
+interfaces read in the source; it has not been compiled yet (stage 1's build is running).
+
+**To run it:** `MOZ_RIO=1 firefox --headless`, with the window areas' policy naming Firefox's path
+(`/etc/rio/areas.d/30-windows.conf`). A policy line that names a program not on the disk is refused whole,
+so the path is added when Firefox is installed, not before.
+
+**Known to be missing in this first cut:** Firefox's pop-up widgets (menus, panels, tooltips) are widgets
+of their own and get no window yet; the desktop's dark look is not passed on; keys go as plain key events
+(no input method).
 
 ## 5. Checklist for a new Firefox release
 

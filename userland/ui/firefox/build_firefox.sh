@@ -1,0 +1,196 @@
+#!/bin/sh
+# build_firefox.sh — Firefox for RIO (riscv64 musl), cross-built on the
+# workstation, with windows of RIO's own (docs/ui/firefox-port.md, stages 1
+# and 2). A recipe, not part of the build: it fetches Firefox's source,
+# Alpine's patches and development packages, Node.js and cbindgen from the
+# network into the gitignored .cache/ports, and needs no root.
+#
+#   userland/ui/firefox/build_firefox.sh [fetch|configure|build|package]
+#
+# With no word it does all four. Hours of compiling the first time; a later
+# `build` compiles only what changed. `package` leaves
+# .cache/ports/firefox/obj-rio/dist/firefox, to be copied to /opt/rio/firefox.
+#
+# For another Firefox release: change `version`, and `alpine` to the Alpine
+# branch that ships it (its patches are for that version); then read the
+# "Checklist for a new Firefox release" in the document.
+set -e
+version=151.0.3
+alpine=v3.23
+aports=3.23-stable
+node=v22.24.0
+cbindgen=0.29.1   # the one taskcluster/kinds/fetch/toolchains.yml names; a later one writes headers this Firefox rejects
+
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../../.." && pwd)
+ports=$root/.cache/ports
+work=$ports/firefox
+src=$work/firefox-$version
+sysroot=$ports/alpine/root
+export RUSTUP_HOME=$root/.cache/rust/rustup CARGO_HOME=$root/.cache/rust/cargo
+export PATH=$work/host/node-$node-linux-x64/bin:$CARGO_HOME/bin:/usr/bin:/bin
+
+# Alpine's patches that a musl riscv64 build needs. Not fix-rust-target:
+# it names one Rust target for host and target alike, which a cross-build
+# cannot use (rust_target below does it for each).
+alpine_patches="abseil-cpp bmo-1952657-no-execinfo bmo-1988166-no-single_threaded-h fix-fortify-system-wrappers
+glean-stub lfs64 musl-no-linux-prctl rust-lto-thin riscv64-no-lto sandbox-sched_setscheduler"
+
+# The target's libraries and headers: Alpine's, unpacked by its own static
+# package tool. The same libraries are what Firefox runs with on the board.
+fetch_sysroot() {
+    repo=https://dl-cdn.alpinelinux.org/alpine/$alpine
+    mkdir -p "$ports/alpine/tool" && cd "$ports/alpine"
+    if [ ! -x tool/sbin/apk.static ]; then
+        apk=$(curl -s "$repo/main/x86_64/" | grep -oE 'apk-tools-static-[^"]*\.apk' | head -1)
+        curl -s -o apk-static.apk "$repo/main/x86_64/$apk" && tar -xzf apk-static.apk -C tool 2>/dev/null
+    fi
+    [ -d root ] || init=--initdb
+    tool/sbin/apk.static --arch riscv64 --root "$sysroot" $init --usermode --no-scripts --allow-untrusted \
+        -X "$repo/main" -X "$repo/community" add firefox font-dejavu gtk+3.0-dev alsa-lib-dev dbus-dev \
+        hunspell-dev icu-dev libevent-dev libffi-dev libjpeg-turbo-dev libnotify-dev libogg-dev libtheora-dev \
+        libvorbis-dev libvpx-dev libwebp-dev libxcomposite-dev libxt-dev mesa-dev nspr-dev nss-dev pipewire-dev \
+        pulseaudio-dev g++ musl-dev linux-headers zlib-dev pixman-dev libstdc++-dev
+}
+
+fetch_tools() {
+    mkdir -p "$work/host" && cd "$work"
+    [ -d "host/node-$node-linux-x64" ] ||
+        { curl -s -o node.tar.xz "https://nodejs.org/dist/$node/node-$node-linux-x64.tar.xz" && tar -xJf node.tar.xz -C host; }
+    [ "$(cbindgen --version 2>/dev/null)" = "cbindgen $cbindgen" ] ||
+        cargo install --locked --force --version "$cbindgen" cbindgen
+}
+
+# Clears a vendored crate's file checksums, for a crate a patch changes.
+unpin() {
+    sed -i 's/\("files":{\)[^}]*/\1/' "$src/third_party/rust/$1/.cargo-checksum.json"
+}
+
+# The Rust targets, named: rustc lists triplets rust.configure cannot all map.
+rust_target() {
+    python3 - "$src/build/moz.configure/rust.configure" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if "RIO_RUST_TARGET" not in s:
+    s = s.replace("def detect_rustc_target(", '@imports("os")\ndef detect_rustc_target(', 1)
+    old = "    rustc_target = find_candidate(candidates)"
+    assert s.count(old) == 1
+    s = s.replace(old, '''    rustc_target = os.environ.get(
+        "RIO_RUST_TARGET" if host_or_target.cpu == "riscv64" else "RIO_RUST_HOST"
+    ) or find_candidate(candidates)''')
+    open(p, "w").write(s)
+PY
+}
+
+# glibc 2.43 has C23's once_flag and call_once in <stdlib.h>; the shader
+# optimiser's own (it is built for the host) must not meet them by name.
+host_once_flag() {
+    python3 - "$src/third_party/rust/glslopt/glsl-optimizer/include/c11/threads_posix.h" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if "glslopt_once_flag" not in s:
+    old = "/*---------------------------- types ----------------------------*/"
+    assert s.count(old) == 1
+    s = s.replace(old, "#undef ONCE_FLAG_INIT\n#define ONCE_FLAG_INIT PTHREAD_ONCE_INIT\n"
+                  "#define once_flag glslopt_once_flag\n#define call_once glslopt_call_once\n\n" + old)
+    open(p, "w").write(s)
+PY
+}
+
+fetch_source() {
+    mkdir -p "$work/alpine-patches" && cd "$work"
+    [ -f "firefox-$version.source.tar.xz" ] || curl -s -C - -o "firefox-$version.source.tar.xz" \
+        "https://ftp.mozilla.org/pub/firefox/releases/$version/source/firefox-$version.source.tar.xz"
+    [ -d "$src" ] && return 0
+    tar -xJf "firefox-$version.source.tar.xz"
+    for p in $alpine_patches; do
+        curl -s -o "alpine-patches/$p.patch" \
+            "https://gitlab.alpinelinux.org/alpine/aports/-/raw/$aports/community/firefox/$p.patch"
+        (cd "$src" && patch -p1 -s -N < "$work/alpine-patches/$p.patch")
+    done
+    for crate in audio_thread_priority libc cc glslopt; do unpin "$crate"; done
+    rust_target
+    host_once_flag
+}
+
+# RIO's own: the window client beside the headless widget, and the widget's
+# patch. Done at every build, so an edit here reaches the tree.
+rio_windows() {
+    cp "$here/src/rio_window.c" "$here/src/rio_window.h" "$root/userland/ui/protocol/window_proto.h" \
+        "$src/widget/headless/"
+    for p in "$here"/patches/*.patch; do
+        (cd "$src" && patch -p1 -s -N -r - < "$p" >/dev/null) || true # applied already: nothing to do
+    done
+}
+
+mozconfig() {
+    cat > "$work/mozconfig-rio" <<MOZ
+ac_add_options --disable-bootstrap
+ac_add_options --disable-cargo-incremental
+ac_add_options --disable-crashreporter
+ac_add_options --disable-debug
+ac_add_options --disable-debug-symbols
+ac_add_options --disable-install-strip
+ac_add_options --disable-jemalloc
+ac_add_options --disable-strip
+ac_add_options --disable-tests
+ac_add_options --disable-updater
+ac_add_options --disable-profiling
+ac_add_options --without-wasm-sandboxed-libraries
+ac_add_options --enable-alsa
+ac_add_options --enable-dbus
+ac_add_options --enable-default-toolkit=cairo-gtk3-wayland
+ac_add_options --enable-linker=lld
+ac_add_options --enable-optimize="-O2"
+ac_add_options --enable-pulseaudio
+ac_add_options --enable-release
+ac_add_options --enable-system-pixman
+ac_add_options --with-system-ffi
+ac_add_options --with-system-jpeg
+ac_add_options --with-system-libevent
+ac_add_options --with-system-libvpx
+ac_add_options --with-system-nspr
+ac_add_options --with-system-nss
+ac_add_options --with-system-png
+ac_add_options --with-system-webp
+ac_add_options --with-system-zlib
+ac_add_options --prefix=/usr
+ac_add_options --with-libclang-path=/usr/lib64
+ac_add_options --target=riscv64-alpine-linux-musl
+ac_add_options --with-sysroot=$sysroot
+mk_add_options MOZ_OBJDIR=$work/obj-rio
+MOZ
+}
+
+environment() {
+    export MOZCONFIG=$work/mozconfig-rio MOZBUILD_STATE_PATH=$work/mozbuild
+    export MOZ_NOSPAM=1 SHELL=/bin/sh USE_SHORT_LIBNAME=1
+    export CC="clang --target=riscv64-alpine-linux-musl" CXX="clang++ --target=riscv64-alpine-linux-musl"
+    export HOST_CC=clang HOST_CXX=clang++
+    export PKG_CONFIG_SYSROOT_DIR=$sysroot PKG_CONFIG_LIBDIR=$sysroot/usr/lib/pkgconfig:$sysroot/usr/share/pkgconfig
+    export RUSTFLAGS="-C target-feature=-crt-static"
+    export CFLAGS="-g0 -O2" CXXFLAGS="-g0 -O2 -Wno-deprecated-builtins -Wno-deprecated-declarations"
+    export LDFLAGS="-Wl,-rpath,/opt/rio/firefox"
+    export RIO_RUST_HOST=x86_64-unknown-linux-gnu RIO_RUST_TARGET=riscv64gc-unknown-linux-musl
+}
+
+# mach runs on Python 3.12 at most (its own check, in `mach`).
+mach() {
+    (cd "$src" && python3.12 ./mach "$@")
+}
+
+step=${1:-all}
+case $step in
+fetch | all) fetch_sysroot && fetch_tools && fetch_source ;;
+esac
+case $step in
+configure | all) rio_windows && mozconfig && environment && mach configure ;;
+esac
+case $step in
+build | all) rio_windows && mozconfig && environment && mach build ;;
+esac
+case $step in
+package | all) environment && mach package && echo "$work/obj-rio/dist/firefox" ;;
+esac

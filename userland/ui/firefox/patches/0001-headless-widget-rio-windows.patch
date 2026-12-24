@@ -1,0 +1,501 @@
+diff -u -r a/widget/headless/HeadlessCompositorWidget.cpp b/widget/headless/HeadlessCompositorWidget.cpp
+--- a/widget/headless/HeadlessCompositorWidget.cpp	2026-12-24 06:16:45.688973469 -0500
++++ b/widget/headless/HeadlessCompositorWidget.cpp	2026-12-24 06:16:45.741340064 -0500
+@@ -5,6 +5,8 @@
+ #include "mozilla/widget/PlatformWidgetTypes.h"
+ #include "HeadlessCompositorWidget.h"
+ #include "VsyncDispatcher.h"
++#include "mozilla/gfx/2D.h"
++#include "rio_window.h"
+ 
+ namespace mozilla {
+ namespace widget {
+@@ -14,6 +16,7 @@
+     const layers::CompositorOptions& aOptions, HeadlessWidget* aWindow)
+     : CompositorWidget(aOptions),
+       mWidget(aWindow),
++      mRioWindow(nullptr),
+       mClientSize(LayoutDeviceIntSize(aInitData.InitialClientSize()),
+                   "HeadlessCompositorWidget::mClientSize") {}
+ 
+@@ -37,6 +40,41 @@
+   return *size;
+ }
+ 
++already_AddRefed<gfx::DrawTarget>
++HeadlessCompositorWidget::StartRemoteDrawingInRegion(
++    const LayoutDeviceIntRegion& aInvalidRegion) {
++  rio_window* window = mRioWindow;
++  uint8_t* data = nullptr;
++  int32_t width = 0, height = 0, stride = 0;
++  if (!window || !rio_window_lock(window, &data, &width, &height, &stride)) {
++    return nullptr;
++  }
++  LayoutDeviceIntSize size = GetClientSize();
++  RefPtr<gfx::DrawTarget> dt;
++  if (size.width == width && size.height == height) {
++    dt = gfx::Factory::CreateDrawTargetForData(
++        gfx::BackendType::SKIA, data, gfx::IntSize(width, height), stride,
++        gfx::SurfaceFormat::B8G8R8A8);
++  }
++  if (!dt) {
++    rio_window_unlock(window, 0, 0, 0, 0);
++    return nullptr;
++  }
++  mRioLocked = window;
++  return dt.forget();
++}
++
++void HeadlessCompositorWidget::EndRemoteDrawingInRegion(
++    gfx::DrawTarget* aDrawTarget, const LayoutDeviceIntRegion& aInvalidRegion) {
++  if (!mRioLocked) {
++    return;
++  }
++  LayoutDeviceIntRect changed = aInvalidRegion.GetBounds();
++  rio_window_unlock(mRioLocked, changed.x, changed.y, changed.width,
++                    changed.height);
++  mRioLocked = nullptr;
++}
++
+ uintptr_t HeadlessCompositorWidget::GetWidgetKey() {
+   return reinterpret_cast<uintptr_t>(mWidget);
+ }
+diff -u -r a/widget/headless/HeadlessCompositorWidget.h b/widget/headless/HeadlessCompositorWidget.h
+--- a/widget/headless/HeadlessCompositorWidget.h	2026-12-24 06:16:45.679973428 -0500
++++ b/widget/headless/HeadlessCompositorWidget.h	2026-12-24 06:16:45.739884456 -0500
+@@ -8,6 +8,9 @@
+ #include "mozilla/widget/CompositorWidget.h"
+ 
+ #include "HeadlessWidget.h"
++#include "mozilla/Atomics.h"
++
++struct rio_window;
+ 
+ namespace mozilla {
+ namespace widget {
+@@ -34,6 +37,16 @@
+ 
+   void ObserveVsync(VsyncObserver* aObserver) override;
+ 
++  already_AddRefed<gfx::DrawTarget> StartRemoteDrawingInRegion(
++      const LayoutDeviceIntRegion& aInvalidRegion) override;
++  void EndRemoteDrawingInRegion(
++      gfx::DrawTarget* aDrawTarget,
++      const LayoutDeviceIntRegion& aInvalidRegion) override;
++
++  // The RIO window the frames go to, or none (set on the main thread, read
++  // by the thread that draws).
++  void SetRioWindow(rio_window* aWindow) { mRioWindow = aWindow; }
++
+   // CompositorWidgetDelegate Overrides
+ 
+   HeadlessCompositorWidget* AsHeadlessCompositorWidget() override {
+@@ -42,6 +55,8 @@
+ 
+  private:
+   HeadlessWidget* mWidget;
++  Atomic<rio_window*> mRioWindow;
++  rio_window* mRioLocked = nullptr;
+ 
+   // See GtkCompositorWidget for the justification for this mutex.
+   DataMutex<LayoutDeviceIntSize> mClientSize;
+diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget.cpp
+--- a/widget/headless/HeadlessWidget.cpp	2026-12-24 06:16:45.671973392 -0500
++++ b/widget/headless/HeadlessWidget.cpp	2026-12-24 06:16:45.753764008 -0500
+@@ -21,6 +21,11 @@
+ #include "mozilla/widget/Screen.h"
+ #include "nsIScreen.h"
+ #include "HeadlessKeyBindings.h"
++#include "mozilla/StaticPtr.h"
++#include "mozilla/dom/WheelEventBinding.h"
++#include "nsThreadUtils.h"
++#include "prenv.h"
++#include "rio_window.h"
+ 
+ using namespace mozilla;
+ using namespace mozilla::gfx;
+@@ -84,6 +89,282 @@
+   }
+ }
+ 
++// RIO's desktop: windows, frames and input through displayd's own protocol
++// (rio_window.h), with no GTK and no Wayland call.
++
++static StaticAutoPtr<nsTArray<HeadlessWidget*>> sRioWidgets;
++
++static bool UseRio() {
++  static bool sUse = PR_GetEnv("MOZ_RIO") && rio_available();
++  return sUse;
++}
++
++// Called on rio_window's own thread.
++static void RioHandler(void* aSelf, const rio_event* aEvent) {
++  rio_event event = *aEvent;
++  NS_DispatchToMainThread(NS_NewRunnableFunction(
++      "HeadlessWidget::RioEvent",
++      [aSelf, event]() { HeadlessWidget::DeliverRioEvent(aSelf, event); }));
++}
++
++void HeadlessWidget::DeliverRioEvent(void* aWidget, const rio_event& aEvent) {
++  if (!sRioWidgets) {
++    return;
++  }
++  for (HeadlessWidget* widget : *sRioWidgets) {
++    if (widget == aWidget) {
++      RefPtr<HeadlessWidget> kungFuDeathGrip = widget;
++      kungFuDeathGrip->OnRioEvent(aEvent);
++      return;
++    }
++  }
++}
++
++void HeadlessWidget::OpenRioWindow() {
++  if (mRioWindow || mDestroyed || !UseRio() ||
++      (mWindowType != WindowType::TopLevel &&
++       mWindowType != WindowType::Dialog)) {
++    return;
++  }
++  mRioWindow = rio_window_open(mBounds.Width(), mBounds.Height(), "Firefox",
++                               RioHandler, this);
++  if (!mRioWindow) {
++    // Larger than the desktop gives a window: a size it does give.
++    ResizeInternal(std::min(mBounds.Width(), 1200),
++                   std::min(mBounds.Height(), 640), true);
++    mRioWindow = rio_window_open(mBounds.Width(), mBounds.Height(), "Firefox",
++                                 RioHandler, this);
++  }
++  if (!mRioWindow) {
++    return;
++  }
++  if (!sRioWidgets) {
++    sRioWidgets = new nsTArray<HeadlessWidget*>();
++    ClearOnShutdown(&sRioWidgets);
++  }
++  sRioWidgets->AppendElement(this);
++  if (mCompositorWidget) {
++    mCompositorWidget->SetRioWindow(mRioWindow);
++  }
++}
++
++void HeadlessWidget::CloseRioWindow() {
++  if (!mRioWindow) {
++    return;
++  }
++  if (mCompositorWidget) {
++    mCompositorWidget->SetRioWindow(nullptr);
++  }
++  if (sRioWidgets) {
++    sRioWidgets->RemoveElement(this);
++  }
++  rio_window_close(mRioWindow);
++  mRioWindow = nullptr;
++}
++
++nsresult HeadlessWidget::SetTitle(const nsAString& aTitle) {
++  if (mRioWindow) {
++    rio_window_title(mRioWindow, NS_ConvertUTF16toUTF8(aTitle).get());
++  }
++  return NS_OK;
++}
++
++void HeadlessWidget::OnRioEvent(const rio_event& aEvent) {
++  if (mDestroyed) {
++    return;
++  }
++  switch (aEvent.kind) {
++    case RIO_POINTER:
++      OnRioPointer(aEvent);
++      break;
++    case RIO_KEY:
++      OnRioKey(aEvent);
++      break;
++    case RIO_CLOSE:
++      if (mWidgetListener) {
++        mWidgetListener->RequestWindowClose(this);
++      }
++      break;
++    case RIO_RESIZE:
++      ResizeInternal(aEvent.x, aEvent.y, true);
++      break;
++    case RIO_LOOK:
++      break;
++  }
++}
++
++static int16_t RioButtonsToDOM(uint32_t aButtons) {
++  return ((aButtons & 1) ? MouseButtonsFlag::ePrimaryFlag : 0) |
++         ((aButtons & 2) ? MouseButtonsFlag::eMiddleFlag : 0) |
++         ((aButtons & 4) ? MouseButtonsFlag::eSecondaryFlag : 0);
++}
++
++void HeadlessWidget::DispatchRioButton(const LayoutDeviceIntPoint& aPoint,
++                                       int16_t aButton, bool aDown) {
++  if (aDown) {
++    TimeStamp now = TimeStamp::Now();
++    bool again = aButton == mRioLastButton && !mRioLastDown.IsNull() &&
++                 (now - mRioLastDown).ToMilliseconds() < 400 &&
++                 std::abs(aPoint.x - mRioLastDownPoint.x) < 5 &&
++                 std::abs(aPoint.y - mRioLastDownPoint.y) < 5;
++    mRioClickCount = again ? mRioClickCount + 1 : 1;
++    mRioLastButton = aButton;
++    mRioLastDown = now;
++    mRioLastDownPoint = aPoint;
++  }
++  WidgetMouseEvent event(true, aDown ? eMouseDown : eMouseUp, this,
++                         WidgetMouseEvent::eReal);
++  event.mRefPoint = aPoint;
++  event.mButton = aButton;
++  event.mButtons = RioButtonsToDOM(mRioButtons);
++  event.mClickCount = mRioClickCount;
++  event.mModifiers = mRioModifiers;
++  event.mInputSource = dom::MouseEvent_Binding::MOZ_SOURCE_MOUSE;
++  event.AssignEventTime(WidgetEventTime());
++  DispatchInputEvent(&event);
++  if (aDown && aButton == MouseButton::eSecondary) {
++    WidgetPointerEvent menu(true, eContextMenu, this);
++    menu.mRefPoint = aPoint;
++    menu.mButton = MouseButton::eSecondary;
++    menu.mModifiers = mRioModifiers;
++    menu.mInputSource = dom::MouseEvent_Binding::MOZ_SOURCE_MOUSE;
++    menu.AssignEventTime(WidgetEventTime());
++    DispatchInputEvent(&menu);
++  }
++}
++
++void HeadlessWidget::OnRioPointer(const rio_event& aEvent) {
++  static const struct {
++    uint32_t bit;
++    int16_t button;
++  } kButtons[] = {{1, MouseButton::ePrimary},
++                  {2, MouseButton::eMiddle},
++                  {4, MouseButton::eSecondary}};
++  LayoutDeviceIntPoint point(aEvent.x, aEvent.y);
++  uint32_t changed = aEvent.buttons ^ mRioButtons;
++  mRioButtons = aEvent.buttons;
++
++  WidgetMouseEvent move(true, eMouseMove, this, WidgetMouseEvent::eReal);
++  move.mRefPoint = point;
++  move.mButtons = RioButtonsToDOM(mRioButtons);
++  move.mModifiers = mRioModifiers;
++  move.mInputSource = dom::MouseEvent_Binding::MOZ_SOURCE_MOUSE;
++  move.AssignEventTime(WidgetEventTime());
++  DispatchInputEvent(&move);
++
++  for (const auto& b : kButtons) {
++    if (changed & b.bit) {
++      DispatchRioButton(point, b.button, (aEvent.buttons & b.bit) != 0);
++    }
++  }
++  // The wheel arrives as buttons 4 and 5 going down.
++  uint32_t wheel = changed & aEvent.buttons & (8 | 16);
++  if (wheel) {
++    WidgetWheelEvent event(true, eWheel, this);
++    event.mDeltaMode = dom::WheelEvent_Binding::DOM_DELTA_LINE;
++    event.mDeltaY = (wheel & 8) ? -3.0 : 3.0;
++    event.mLineOrPageDeltaY = (wheel & 8) ? -3 : 3;
++    event.mRefPoint = point;
++    event.mModifiers = mRioModifiers;
++    event.AssignEventTime(WidgetEventTime());
++    DispatchInputEvent(&event);
++  }
++}
++
++struct RioKey {
++  uint32_t keysym;
++  uint32_t keyCode;
++  KeyNameIndex name;
++};
++
++static const RioKey kRioKeys[] = {
++    {0xff0d, NS_VK_RETURN, KEY_NAME_INDEX_Enter},
++    {0xff8d, NS_VK_RETURN, KEY_NAME_INDEX_Enter},
++    {0xff08, NS_VK_BACK, KEY_NAME_INDEX_Backspace},
++    {0xff09, NS_VK_TAB, KEY_NAME_INDEX_Tab},
++    {0xff1b, NS_VK_ESCAPE, KEY_NAME_INDEX_Escape},
++    {0xffff, NS_VK_DELETE, KEY_NAME_INDEX_Delete},
++    {0xff50, NS_VK_HOME, KEY_NAME_INDEX_Home},
++    {0xff57, NS_VK_END, KEY_NAME_INDEX_End},
++    {0xff55, NS_VK_PAGE_UP, KEY_NAME_INDEX_PageUp},
++    {0xff56, NS_VK_PAGE_DOWN, KEY_NAME_INDEX_PageDown},
++    {0xff51, NS_VK_LEFT, KEY_NAME_INDEX_ArrowLeft},
++    {0xff52, NS_VK_UP, KEY_NAME_INDEX_ArrowUp},
++    {0xff53, NS_VK_RIGHT, KEY_NAME_INDEX_ArrowRight},
++    {0xff54, NS_VK_DOWN, KEY_NAME_INDEX_ArrowDown},
++    {0xffe1, NS_VK_SHIFT, KEY_NAME_INDEX_Shift},
++    {0xffe2, NS_VK_SHIFT, KEY_NAME_INDEX_Shift},
++    {0xffe3, NS_VK_CONTROL, KEY_NAME_INDEX_Control},
++    {0xffe4, NS_VK_CONTROL, KEY_NAME_INDEX_Control},
++    {0xffe9, NS_VK_ALT, KEY_NAME_INDEX_Alt},
++    {0xffea, NS_VK_ALT, KEY_NAME_INDEX_Alt},
++    {0xffbe, NS_VK_F1, KEY_NAME_INDEX_F1},
++    {0xffc2, NS_VK_F5, KEY_NAME_INDEX_F5},
++    {0xffc8, NS_VK_F11, KEY_NAME_INDEX_F11},
++    {0xffc9, NS_VK_F12, KEY_NAME_INDEX_F12},
++};
++
++static Modifiers RioModifierOf(uint32_t aKeyCode) {
++  switch (aKeyCode) {
++    case NS_VK_SHIFT:
++      return MODIFIER_SHIFT;
++    case NS_VK_CONTROL:
++      return MODIFIER_CONTROL;
++    case NS_VK_ALT:
++      return MODIFIER_ALT;
++    default:
++      return 0;
++  }
++}
++
++// A keysym as displayd gives it (the shifted character for a key that
++// prints) into what a key event says.
++static void FillRioKey(WidgetKeyboardEvent& aEvent, uint32_t aKeysym) {
++  for (const auto& key : kRioKeys) {
++    if (key.keysym == aKeysym) {
++      aEvent.mKeyCode = key.keyCode;
++      aEvent.mKeyNameIndex = key.name;
++      return;
++    }
++  }
++  if (aKeysym >= 0x20 && aKeysym < 0x7f) {
++    char16_t ch = static_cast<char16_t>(aKeysym);
++    aEvent.mKeyNameIndex = KEY_NAME_INDEX_USE_STRING;
++    aEvent.mKeyValue.Assign(ch);
++    if (ch >= 'a' && ch <= 'z') {
++      aEvent.mKeyCode = ch - 'a' + 'A';
++    } else if ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
++               ch == ' ') {
++      aEvent.mKeyCode = ch;
++    }
++  }
++}
++
++void HeadlessWidget::OnRioKey(const rio_event& aEvent) {
++  WidgetKeyboardEvent event(true, aEvent.down ? eKeyDown : eKeyUp, this);
++  FillRioKey(event, aEvent.keysym);
++  Modifiers modifier = RioModifierOf(event.mKeyCode);
++  if (modifier) {
++    mRioModifiers = aEvent.down ? (mRioModifiers | modifier)
++                                : (mRioModifiers & ~modifier);
++  }
++  event.mModifiers = mRioModifiers;
++  event.AssignEventTime(WidgetEventTime());
++  DispatchInputEvent(&event);
++  if (!aEvent.down || modifier || mDestroyed) {
++    return;
++  }
++  WidgetKeyboardEvent press(true, eKeyPress, this);
++  FillRioKey(press, aEvent.keysym);
++  press.mModifiers = mRioModifiers;
++  if (press.mKeyNameIndex == KEY_NAME_INDEX_USE_STRING) {
++    press.mCharCode = aEvent.keysym;
++    press.mKeyCode = 0;
++  }
++  press.AssignEventTime(WidgetEventTime());
++  DispatchInputEvent(&press);
++}
++
+ HeadlessWidget::~HeadlessWidget() {
+   LOG(("HeadlessWidget::~HeadlessWidget() [%p]\n", (void*)this));
+ 
+@@ -96,6 +377,7 @@
+   }
+   LOG(("HeadlessWidget::Destroy [%p]\n", (void*)this));
+   mDestroyed = true;
++  CloseRioWindow();
+ 
+   if (sActiveWindows) {
+     int32_t index = sActiveWindows->IndexOf(this);
+@@ -174,6 +456,9 @@
+        mWindowType == WindowType::Dialog)) {
+     RaiseWindow();
+   }
++  if (aState) {
++    OpenRioWindow();
++  }
+ 
+   ApplySizeModeSideEffects();
+ }
+@@ -243,6 +528,7 @@
+     MOZ_ASSERT(mCompositorWidget,
+                "HeadlessWidget::SetCompositorWidgetDelegate called with a "
+                "non-HeadlessCompositorWidget");
++    mCompositorWidget->SetRioWindow(mRioWindow);
+   } else {
+     mCompositorWidget = nullptr;
+   }
+@@ -258,6 +544,9 @@
+                                     bool aRepaint) {
+   ConstrainSize(&aWidth, &aHeight);
+   mBounds.SizeTo(LayoutDeviceIntSize(aWidth, aHeight));
++  if (mRioWindow) {
++    rio_window_resize(mRioWindow, aWidth, aHeight);
++  }
+ 
+   if (mCompositorWidget) {
+     mCompositorWidget->NotifyClientSizeChanged(mBounds.Size());
+diff -u -r a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
+--- a/widget/headless/HeadlessWidget.h	2026-12-24 06:16:45.663973356 -0500
++++ b/widget/headless/HeadlessWidget.h	2026-12-24 06:16:45.747545375 -0500
+@@ -34,6 +34,9 @@
+ #  define MOZ_HEADLESS_SCROLL_DELTA_MODE -1
+ #endif
+ 
++struct rio_window;
++struct rio_event;
++
+ namespace mozilla {
+ enum class NativeKeyBindingsType : uint8_t;
+ namespace widget {
+@@ -72,10 +75,11 @@
+   void Invalidate(const LayoutDeviceIntRect& aRect) override {
+     // TODO: see if we need to do anything here.
+   }
+-  nsresult SetTitle(const nsAString& title) override {
+-    // Headless widgets have no title, so just ignore it.
+-    return NS_OK;
+-  }
++  nsresult SetTitle(const nsAString& title) override;
++
++  // An event of the RIO window's, on the main thread. aWidget is checked
++  // against the widgets that have a window: it may be gone by now.
++  static void DeliverRioEvent(void* aWidget, const rio_event& aEvent);
+   LayoutDeviceIntPoint WidgetToScreenOffset() override;
+   void SetInputContext(const InputContext& aContext,
+                        const InputContextAction& aAction) override {
+@@ -129,6 +133,21 @@
+ 
+  private:
+   ~HeadlessWidget();
++  // RIO's desktop (MOZ_RIO): a top-level widget is shown in a window of it.
++  void OpenRioWindow();
++  void CloseRioWindow();
++  void OnRioEvent(const rio_event& aEvent);
++  void OnRioPointer(const rio_event& aEvent);
++  void OnRioKey(const rio_event& aEvent);
++  void DispatchRioButton(const LayoutDeviceIntPoint& aPoint, int16_t aButton,
++                         bool aDown);
++  rio_window* mRioWindow = nullptr;
++  uint32_t mRioButtons = 0;
++  Modifiers mRioModifiers = 0;
++  uint32_t mRioClickCount = 0;
++  int16_t mRioLastButton = -1;
++  TimeStamp mRioLastDown;
++  LayoutDeviceIntPoint mRioLastDownPoint;
+   bool mEnabled;
+   bool mVisible;
+   bool mDestroyed;
+diff -u -r a/widget/headless/moz.build b/widget/headless/moz.build
+--- a/widget/headless/moz.build	2026-12-24 06:16:45.696973504 -0500
++++ b/widget/headless/moz.build	2026-12-24 06:16:45.737035172 -0500
+@@ -27,6 +27,11 @@
+     "HeadlessWidget.cpp",
+ ]
+ 
++SOURCES += [
++    "rio_window.c",
++]
++SOURCES["rio_window.c"].flags += ["-std=gnu11"]
++
+ if widget_dir == "gtk":
+     UNIFIED_SOURCES += [
+         "HeadlessLookAndFeelGTK.cpp",

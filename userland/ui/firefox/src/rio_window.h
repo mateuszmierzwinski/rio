@@ -1,0 +1,73 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * rio_window — a window of RIO's desktop for Firefox's headless widget
+ * (docs/ui/firefox-port.md, stage 2): displayd's window protocol
+ * (userland/ui/protocol/window_proto.h) spoken directly, with no GTK and no
+ * Wayland. Free of Gecko: the widget's patch is the only code that knows
+ * both sides. C, because the protocol's header is (atomics); its interface
+ * is for C++.
+ *
+ * One connection serves the whole process. A window's pixels are the
+ * content below the desktop's tab (premultiplied ARGB: B8G8R8A8 bytes). The
+ * compositor's thread draws between lock and unlock; events arrive on a
+ * thread of this file's own and are handed to the window's handler there:
+ * the handler moves them to the thread it wants. */
+#ifndef RIO_FIREFOX_RIO_WINDOW_H
+#define RIO_FIREFOX_RIO_WINDOW_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum rio_event_kind {
+    RIO_POINTER = 1, /* x, y in the content; buttons: 1 left, 2 middle, 4 right, 8 wheel up, 16 wheel down */
+    RIO_KEY,         /* keysym, down */
+    RIO_CLOSE,       /* the tab's close box */
+    RIO_RESIZE,      /* the desktop asks for a content of x by y (maximized, or put back) */
+    RIO_LOOK,        /* light or dark changed: dark says which */
+};
+
+struct rio_event {
+    enum rio_event_kind kind;
+    int32_t x, y;
+    uint32_t buttons;
+    uint32_t keysym;
+    bool down;
+    bool dark;
+};
+
+struct rio_window;
+
+typedef void (*rio_handler)(void *self, const struct rio_event *event);
+
+/* Whether a desktop is there to open windows on. */
+bool rio_available(void);
+
+/* Whether the desktop draws dark now. */
+bool rio_dark(void);
+
+/* A window whose content is width by height, or NULL: no desktop, no
+ * connection or window left, or a size the desktop will not take. */
+struct rio_window *rio_window_open(int32_t width, int32_t height, const char *title, rio_handler handler, void *self);
+
+/* The window is closed. The object stays (a drawing thread may still hold
+ * it) and answers every call with "no". */
+void rio_window_close(struct rio_window *w);
+
+bool rio_window_resize(struct rio_window *w, int32_t width, int32_t height);
+void rio_window_title(struct rio_window *w, const char *title);
+
+/* The content's pixels, for drawing: false when the window is closed. Every
+ * lock that says true is followed by one unlock, which tells the desktop
+ * the rectangle that changed (in content coordinates). */
+bool rio_window_lock(struct rio_window *w, uint8_t **data, int32_t *width, int32_t *height, int32_t *stride);
+void rio_window_unlock(struct rio_window *w, int32_t x, int32_t y, int32_t width, int32_t height);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
