@@ -101,7 +101,7 @@ diff -u -r a/widget/headless/HeadlessCompositorWidget.h b/widget/headless/Headle
    DataMutex<LayoutDeviceIntSize> mClientSize;
 diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget.cpp
 --- a/widget/headless/HeadlessWidget.cpp	2026-12-24 06:16:45.671973392 -0500
-+++ b/widget/headless/HeadlessWidget.cpp	2026-12-24 06:16:45.753764008 -0500
++++ b/widget/headless/HeadlessWidget.cpp	2026-12-24 07:22:22.891319323 -0500
 @@ -21,6 +21,11 @@
  #include "mozilla/widget/Screen.h"
  #include "nsIScreen.h"
@@ -333,7 +333,7 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
 +    {0xffc9, NS_VK_F12, KEY_NAME_INDEX_F12},
 +};
 +
-+static Modifiers RioModifierOf(uint32_t aKeyCode) {
++static mozilla::Modifiers RioModifierOf(uint32_t aKeyCode) {
 +  switch (aKeyCode) {
 +    case NS_VK_SHIFT:
 +      return MODIFIER_SHIFT;
@@ -372,7 +372,7 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
 +void HeadlessWidget::OnRioKey(const rio_event& aEvent) {
 +  WidgetKeyboardEvent event(true, aEvent.down ? eKeyDown : eKeyUp, this);
 +  FillRioKey(event, aEvent.keysym);
-+  Modifiers modifier = RioModifierOf(event.mKeyCode);
++  mozilla::Modifiers modifier = RioModifierOf(event.mKeyCode);
 +  if (modifier) {
 +    mRioModifiers = aEvent.down ? (mRioModifiers | modifier)
 +                                : (mRioModifiers & ~modifier);
@@ -435,7 +435,7 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
      mCompositorWidget->NotifyClientSizeChanged(mBounds.Size());
 diff -u -r a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
 --- a/widget/headless/HeadlessWidget.h	2026-12-24 06:16:45.663973356 -0500
-+++ b/widget/headless/HeadlessWidget.h	2026-12-24 06:16:45.747545375 -0500
++++ b/widget/headless/HeadlessWidget.h	2026-12-24 07:22:22.888564956 -0500
 @@ -34,6 +34,9 @@
  #  define MOZ_HEADLESS_SCROLL_DELTA_MODE -1
  #endif
@@ -476,7 +476,7 @@ diff -u -r a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
 +                         bool aDown);
 +  rio_window* mRioWindow = nullptr;
 +  uint32_t mRioButtons = 0;
-+  Modifiers mRioModifiers = 0;
++  mozilla::Modifiers mRioModifiers = 0;
 +  uint32_t mRioClickCount = 0;
 +  int16_t mRioLastButton = -1;
 +  TimeStamp mRioLastDown;

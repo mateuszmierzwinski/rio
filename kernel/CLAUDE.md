@@ -249,6 +249,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   **A process may hold 1024 descriptors** (`FD_MAX`; it was 256), and the machine 2048 open disk files (`FILES_MAX`).
   **`poll` on a TCP socket says POLLHUP only when both ways are shut**, and POLLRDHUP with POLLIN for the peer's FIN
   (it said HUP at the FIN, and Firefox dropped every connection its server finished first).
+- **A file's page is filled before it is mapped** (2026-12-24, `back_file_page`). It was mapped zeroed and filled
+  after, with a possible wait for the disk in between: another thread of the process that came to the page meanwhile
+  ran or read zeroes (SIGILL where memory, looked at afterwards, holds a sound instruction; silent for data). The harts'
+  instruction caches are told before the mapping too. Found with Firefox, whose dozens of threads fault one library in.
 - **memfd seals and `fallocate`** (2026-12-22, for Wayland clients): `MFD_ALLOW_SEALING`, `MFD_NOEXEC_SEAL`,
   F_ADD_SEALS/F_GET_SEALS with SEAL, SHRINK, GROW, EXEC kept as Linux keeps them; **F_SEAL_WRITE and
   F_SEAL_FUTURE_WRITE are EINVAL** until writable shared mappings are counted. `fallocate` mode 0 grows an object

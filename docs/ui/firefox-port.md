@@ -12,8 +12,8 @@ changes. It is kept current while the work goes on; a stage not yet reached says
 | Stage | What it proves | State |
 |---|---|---|
 | 0. Probe | What minikern lacks for Firefox at all, found with a Firefox known to work on Linux | a page from the network is drawn headless (2026-12-24); rows 11 to 14 open |
-| 1. Our build | Firefox built from source for riscv64 musl by a recipe of ours | started (2026-12-24) |
-| 2. Native windows | Firefox's headless backend given RIO windows: frames and input through displayd's protocol, no GTK or Wayland call | designed |
+| 1. Our build | Firefox built from source for riscv64 musl by a recipe of ours | built and running on the board (2026-12-24) |
+| 2. Native windows | Firefox's headless backend given RIO windows: frames and input through displayd's protocol, no GTK or Wayland call | **works** (2026-12-24): the browser window; pop-ups not yet |
 
 One unknown at a time (CLAUDE.md, ground rules): stage 0 keeps Firefox fixed and varies only the kernel;
 stage 1 keeps the kernel fixed and varies the build; stage 2 changes Firefox's own code.
@@ -108,7 +108,7 @@ work still to do.
 | 9 | `syscall: 434`, `213`, `44`, `223` not implemented | `pidfd_open`, `readahead`, `fstatfs`, `fadvise64` | open; Firefox falls back for each (SIGCHLD for the first) |
 | 11 | a network page is never fetched | two causes. NSS's modules were not on the board (above: the probe's own fault). And Firefox takes HTTP/3 (QUIC over UDP) for a site that offers it; what QUIC needs of UDP sockets here is not yet looked at | the modules copied; HTTP/3 open, `network.http.http3.enable` false meanwhile |
 | 12 | `Failed to launch tab subprocess @FSC::SFNS::Send` | the fork server's route does not work yet (its socket is closed when the parent sends) | open; `dom.ipc.forkserver.enable` false meanwhile: children are started directly, and work |
-| 13 | a child ends with SIGILL once seven processes run (`illegal instruction at sepc ...`, the reported instruction a valid one) | not known: a Rust abort, or a hart running stale code | **open: next** |
+| 13 | a process ends with SIGILL, one start in a few, and our own build at every start (`illegal instruction`, while memory at the pc holds a sound instruction: the kernel's report says both) | kernel: a file's page was mapped zeroed and filled afterwards, and fetching the file's bytes could wait for the disk in between. Another thread of the process that came to the page meanwhile ran or read zeroes | kernel, 2026-12-24 (`back_file_page`): the frame is filled, and the harts' instruction caches told, before it is mapped; 2 MiB file pages the same |
 | 14 | each process reads all of `libxul.so` (140 MB) for itself; a start takes a minute | kernel: a private file mapping is a copy of the whole file for each open, with no cache shared between processes | open; the largest cost in time and memory |
 | 10 | `/proc/<pid>/maps` cut at 4 KiB and without file names | `PROCFS_MAX_BYTES`; regions do not record a path | open; Firefox's own crash reporter and profiler read it |
 
@@ -190,20 +190,65 @@ window protocol (`userland/ui/protocol/window_proto.h`), with no GTK or Wayland 
 GTK stays linked for what is not a window (font and theme lookups Firefox makes of it on Linux); it draws
 and receives nothing. Taking it out of the link as well is a later step of the same stage.
 
-**Where it is.** RIO's side is written and proven on the board by itself: `userland/ui/firefox/src/rio_window.{c,h}`
-is the window client, and `test/rio_window_demo.c` drives it as Firefox's compositor will (a window drawn
-between lock and unlock; a click, keys, maximize and the close box all arrive). Firefox's side is
-`patches/0001-headless-widget-rio-windows.patch` (changes to `widget/headless` only), written against the
-interfaces read in the source; it has not been compiled yet (stage 1's build is running).
+**Where it is (2026-12-24): it works.** Our build of Firefox 151.0.3 runs on the board in a window of
+RIO's desktop: the desktop's tab carries the page's title, Firefox draws its own tab strip, toolbar and the
+page into the window, the pointer and the keys reach it (the address bar is clicked, an address typed,
+Return pressed, the page loads), the zoom box resizes it to the screen and it lays itself out again.
+`refs/ui/2026-12-24-firefox-native-window.png` (https://example.com) and
+`refs/ui/2026-12-24-firefox-native-window-navigated.png`.
 
-**To run it:** `MOZ_RIO=1 firefox --headless`, with the window areas' policy naming Firefox's path
-(`/etc/rio/areas.d/30-windows.conf`). A policy line that names a program not on the disk is refused whole,
-so the path is added when Firefox is installed, not before.
+| Piece | Where |
+|---|---|
+| RIO's side: the window client, free of Gecko | `userland/ui/firefox/src/rio_window.{c,h}`; by itself, `test/rio_window_demo.c` |
+| Firefox's side: `widget/headless` shown in a RIO window, fed its input | `userland/ui/firefox/patches/0001-headless-widget-rio-windows.patch` |
 
-**Known to be missing in this first cut:** Firefox's pop-up widgets (menus, panels, tooltips) are widgets
-of their own and get no window yet; the desktop's dark look is not passed on; keys go as plain key events
-(no input method).
+**To install and run it:**
+
+```sh
+# on the workstation
+userland/ui/firefox/build_firefox.sh                    # hours the first time
+scp -r .cache/ports/firefox/obj-rio/dist/firefox root@<board>:/opt/rio/
+# on the board: the libraries it links (Alpine's, stage 0) are in /opt/alpine/lib
+#   /opt/rio/firefox/browser/defaults/preferences/rio.js    the settings of stage 0, and
+#       pref("layers.gpu-process.enabled", false);          the compositor stays in the process that has the window
+#   /etc/rio/areas.d/30-windows.conf: rw=/opt/rio/firefox/firefox rw=/opt/rio/firefox/firefox-bin on each line,
+#       then areactl -dir /etc/rio/areas.d   (a line naming a program not on the disk is refused whole:
+#       add the path when Firefox is installed, not before)
+cd /opt/rio/firefox
+LD_LIBRARY_PATH=/opt/rio/firefox:/opt/alpine/lib XDG_RUNTIME_DIR=/tmp/xdg \
+MOZ_RIO=1 MOZ_HEADLESS_WIDTH=1280 MOZ_HEADLESS_HEIGHT=720 \
+    ./firefox --headless --no-remote --profile <an empty directory> https://example.com/
+```
+
+`MOZ_RIO=1` with `--headless` is the switch: the headless widget is the backend, and a top-level widget
+gets a RIO window. `MOZ_HEADLESS_WIDTH`/`HEIGHT` tell Firefox the screen's size.
+
+**What compiling the patch taught** (one hour-long build stopped on it): inside `nsIWidget`, `Modifiers`
+is the widget's own enum, not `mozilla::Modifiers`: say which.
+
+**Missing in this first cut, in the order they will be wanted:**
+
+1. Pop-up widgets (menus, the address bar's list, panels, tooltips, selects): each is a widget of its own
+   and gets no window yet. displayd needs undecorated windows placed by their owner for them.
+2. Not on the Menu yet, and the window opens larger than a 1280x720 screen shows (its default size).
+3. The desktop's dark look is not passed on (`RIO_LOOK` arrives and is dropped).
+4. Keys go as plain key events: no input method, and only the keys in the patch's table.
+5. GTK is still linked, for font and theme lookups, though nothing of it reaches the display.
+6. Slow starts (stage 0, row 14), the fork server and HTTP/3 switched off (rows 11, 12).
 
 ## 5. Checklist for a new Firefox release
 
-*(written as the stages are finished: each step that had to be done by hand becomes a line here)*
+1. In `userland/ui/firefox/build_firefox.sh` set `version`, and `alpine`/`aports` to the Alpine release that
+   ships that version (its patches are for it). Read its `community/firefox/APKBUILD` for patches added or
+   dropped, and bring `alpine_patches` in line; leave `fix-rust-target` out.
+2. Set `cbindgen` to the version the new source names (`taskcluster/kinds/fetch/toolchains.yml`), and check
+   the Rust version it asks for (`python/mozboot/mozboot/util.py`, `MINIMUM_RUST_VERSION`).
+3. Remove `.cache/ports/firefox/obj-rio` and the old source directory; run the recipe. A failure in
+   `configure` or early in the build is most likely one of stage 1's rows again, in a new place.
+4. If `patches/0001-...` does not apply: the files it changes are `widget/headless/Headless{Widget,
+   CompositorWidget}.{h,cpp}` and `moz.build`. Apply by hand against section 4's table (what each hook does),
+   then make the patch again with `diff -u` of the two trees.
+5. Install as section 4 says. Run stage 0's three pages headless first (`--screenshot`, no `MOZ_RIO`): they
+   separate a kernel or library problem from one of the window's. Then with `MOZ_RIO=1`.
+6. When something fails on the board, section 2's instruments say where: the kernel's fatal-fault report,
+   `/proc/callerrors`, `MOZ_LOG`.

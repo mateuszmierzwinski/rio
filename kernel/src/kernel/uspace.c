@@ -851,15 +851,15 @@ static bool page_in_from_swap(struct trapframe *tf) {
         mem_free_pages(frame, 1);
         return false;
     }
+    if ((region->prot & PROT_EXEC) != 0) {
+        mmu_sync_code_everywhere(); /* before the page can be reached: the harts may remember the frame's last tenant */
+    }
     if (pgtable_map(&me->pt, page, frame, PAGE_SIZE, prot_bits(region->prot)) != KERR_OK) {
         mem_free_pages(frame, 1);
         return false;
     }
     pages_in_from_swap++;
     published_addition();
-    if ((region->prot & PROT_EXEC) != 0) {
-        mmu_sync_code_everywhere();
-    }
     return true;
 }
 
@@ -3753,31 +3753,57 @@ uint64_t uspace_file_pages(void) {
     return file_pages;
 }
 
-/* Fills a freshly backed page from the file behind its region.
+/* A file's page, backed: **filled before any thread can reach it.**
  *
- * The page is already zero, which is exactly what the bytes past the end of
- * the file must read as: a mapping's last page is partly file and partly
- * nothing, and Linux's rule for that nothing is zero rather than a fault.
- * So this copies what there is and leaves the rest alone.
+ * The page was mapped zeroed and filled after, and a process's other
+ * threads run on other harts with no lock to stop them: one that came to
+ * the page in between ran or read zeroes. As code that is an illegal
+ * instruction where memory, looked at afterwards, holds a sound one; as data
+ * it is silent. Fetching the file's bytes can also wait for the disk, which
+ * made the window as long as a read of the whole file. Firefox, with its
+ * dozens of threads faulting one library in, died of it one start in a few
+ * (2026-12-24).
  *
- * It reads through the kernel's own copy of the file rather than the disk,
- * because that is what `openat` produced — see `fdobjects.c` for why, and
- * for what it costs. */
-static void fill_from_file(struct uproc *p, const struct vma *r, virt_t page) {
+ * So the order is: the file's bytes (which may sleep, and after which the
+ * page may be somebody else's: looked up only then), a frame of their own,
+ * filled; the harts' instruction caches told, for a page that may be run
+ * (they may remember the frame's last tenant); and only then the mapping.
+ *
+ * A file mapped past its end still gets a page: the rest is zero, as Linux
+ * has it. It reads through the kernel's own copy of the file rather than
+ * the disk, because that is what `openat` produced (`fdobjects.c`). */
+static int back_file_page(struct uproc *p, const struct vma *r, virt_t page) {
     const uint8_t *bytes = NULL;
     uint32_t size = 0;
-    uint64_t at = r->offset + (page - r->start);
-    phys_t phys = 0;
-    uint64_t flags = 0, span = 0;
-    if (fdobjects_file_of_object(r->file, &bytes, &size) != KERR_OK ||
-        !pgtable_lookup(&p->pt, page, &phys, &flags, &span) || at >= size) {
-        return;
+    uint64_t at = r->offset + (page - r->start), flags = 0, span = 0;
+    phys_t frame = 0, already = 0;
+    bool known = fdobjects_file_of_object(r->file, &bytes, &size) == KERR_OK;
+    int rc;
+    if (r->prot == 0) {
+        return KERR_OK;
     }
-    {
-        uint64_t take = size - at < PAGE_SIZE ? size - at : PAGE_SIZE;
-        copy_to_frames(phys & ~(phys_t)(PAGE_SIZE - 1u), bytes + at, take);
+    if (pgtable_lookup(&p->pt, page, &already, &flags, &span)) {
+        backed_twice++;
+        return KERR_EXIST;
+    }
+    rc = mem_alloc_user_pages(1, 1, &frame);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    zero_frames(frame, PAGE_SIZE);
+    if (known && at < size) {
+        copy_to_frames(frame, bytes + at, size - at < PAGE_SIZE ? size - at : PAGE_SIZE);
+    }
+    if ((r->prot & PROT_EXEC) != 0) {
+        mmu_sync_code_everywhere();
+    }
+    rc = pgtable_map(&p->pt, page, frame, PAGE_SIZE, prot_bits(r->prot));
+    if (rc != KERR_OK) {
+        mem_free_pages(frame, 1);
+        return rc;
     }
     file_pages++;
+    return KERR_OK;
 }
 
 /* Huge pages filled from a file. */
@@ -3795,28 +3821,41 @@ uint64_t uspace_file_megapages(void) {
  * data** — a window running past the end would need its tail zeroed and
  * buys little. Every file mapping is private here (`MAP_SHARED` is
  * refused), so the page is the process's own copy, as each small one is. */
+/* A 2 MiB page filled with `from` and only then mapped, the harts'
+ * instruction caches told first when it may be run: as back_file_page, and
+ * for its reason. */
+static int map_filled_megapage(struct uproc *p, virt_t base, uint32_t prot, const uint8_t *from) {
+    phys_t block = 0;
+    int rc = zeroed_megapage(&block);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    copy_to_frames(block, from, MEGAPAGE_SIZE);
+    if ((prot & PROT_EXEC) != 0) {
+        mmu_sync_code_everywhere();
+    }
+    rc = pgtable_map(&p->pt, base, block, MEGAPAGE_SIZE, prot_bits(prot));
+    if (rc != KERR_OK) {
+        mem_free_pages(block, MEGAPAGE_PAGES);
+        return rc;
+    }
+    huge_pages++;
+    file_megapages++;
+    return KERR_OK;
+}
+
 static int back_file_megapage(struct uproc *p, const struct vma *r, virt_t base) {
     const uint8_t *bytes = NULL;
     uint32_t size = 0;
     uint64_t at = r->offset + (base - r->start);
-    phys_t phys = 0;
-    uint64_t flags = 0, span = 0;
-    int rc;
-    if (!transparent_on || r->prot == 0 || base < r->start || r->end - base < MEGAPAGE_SIZE ||
-        (at & (MEGAPAGE_SIZE - 1u)) != 0 || !pgtable_megapage_free(&p->pt, base) ||
-        fdobjects_file_of_object(r->file, &bytes, &size) != KERR_OK || at + MEGAPAGE_SIZE > size) {
+    /* The file's bytes first: fetching them may sleep, and what is asked of
+     * the page table after must be asked of it as it then is. */
+    bool known = fdobjects_file_of_object(r->file, &bytes, &size) == KERR_OK;
+    if (!known || !transparent_on || r->prot == 0 || base < r->start || r->end - base < MEGAPAGE_SIZE ||
+        (at & (MEGAPAGE_SIZE - 1u)) != 0 || !pgtable_megapage_free(&p->pt, base) || at + MEGAPAGE_SIZE > size) {
         return KERR_NOTSUP;
     }
-    rc = back_one_megapage(p, base, r->prot);
-    if (rc != KERR_OK || !pgtable_lookup(&p->pt, base, &phys, &flags, &span)) {
-        return rc != KERR_OK ? rc : KERR_IO;
-    }
-    copy_to_frames(phys, bytes + at, MEGAPAGE_SIZE);
-    if ((r->prot & PROT_EXEC) != 0) {
-        mmu_sync_code_everywhere();
-    }
-    file_megapages++;
-    return KERR_OK;
+    return map_filled_megapage(p, base, r->prot, bytes + at);
 }
 
 /* Pages of a shared device mapping put into an address space, by a fault,
@@ -3922,17 +3961,8 @@ static int back_for_region_traced(struct uproc *p, const struct vma *r, virt_t b
     if (past_the_file(r, page)) {
         return KERR_FAULT; /* there is no such part of the file: `SIGBUS` */
     }
-    rc = back_one_page(p, page, r->prot);
-    if (rc == KERR_EXIST) {
-        return KERR_OK; /* somebody else backed it; its contents are theirs */
-    }
-    if (rc == KERR_OK && r->file != NULL) {
-        fill_from_file(p, r, page);
-        if ((r->prot & PROT_EXEC) != 0) {
-            mmu_sync_code_everywhere();
-        }
-    }
-    return rc;
+    rc = r->file != NULL ? back_file_page(p, r, page) : back_one_page(p, page, r->prot);
+    return rc == KERR_EXIST ? KERR_OK : rc; /* somebody else backed it; its contents are theirs */
 }
 
 /* Mappings placed on a range the address-space record says is taken. Always
@@ -4809,7 +4839,7 @@ uint64_t uspace_discarded_pages(void) {
  * The addresses stay mapped as far as the *record* is concerned: the region
  * is untouched and a later touch faults a fresh zero page in the ordinary
  * way. Only the pages go. A file-backed range re-reads its file on the next
- * fault, which is what Linux does and what `fill_from_file` already
+ * fault, which is what Linux does and what `back_file_page` already
  * implements.
  *
  * A range that would split a huge mapping is left alone rather than
