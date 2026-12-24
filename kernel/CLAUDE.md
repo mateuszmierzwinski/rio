@@ -253,6 +253,12 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   after, with a possible wait for the disk in between: another thread of the process that came to the page meanwhile
   ran or read zeroes (SIGILL where memory, looked at afterwards, holds a sound instruction; silent for data). The harts'
   instruction caches are told before the mapping too. Found with Firefox, whose dozens of threads fault one library in.
+- **`epoll_pwait` and `poll` wait in the kernel** (2026-12-24, `wait_ready`): until what they watch is ready, the
+  time is up, or a signal comes (EINTR). `epoll_pwait` used to return 0 at the first wake of the poller key (any
+  readiness change anywhere) and after 10 ms of a wait "for ever"; `poll` looked again each 1 ms. With Firefox's ~30
+  polling threads that was 9,400 empty returns a second and the kernel lock held 80% of the time (load 17, 1% idle).
+  The slice is 50 ms and only a net: **an object that becomes ready must wake `SCHED_POLLER_KEY`** (the console did
+  not). `tests/userland/pollwait`, Linux the reference.
 - **memfd seals and `fallocate`** (2026-12-22, for Wayland clients): `MFD_ALLOW_SEALING`, `MFD_NOEXEC_SEAL`,
   F_ADD_SEALS/F_GET_SEALS with SEAL, SHRINK, GROW, EXEC kept as Linux keeps them; **F_SEAL_WRITE and
   F_SEAL_FUTURE_WRITE are EINVAL** until writable shared mappings are counted. `fallocate` mode 0 grows an object

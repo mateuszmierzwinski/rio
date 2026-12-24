@@ -111,6 +111,10 @@ work still to do.
 | 13 | a process ends with SIGILL, one start in a few, and our own build at every start (`illegal instruction`, while memory at the pc holds a sound instruction: the kernel's report says both) | kernel: a file's page was mapped zeroed and filled afterwards, and fetching the file's bytes could wait for the disk in between. Another thread of the process that came to the page meanwhile ran or read zeroes | kernel, 2026-12-24 (`back_file_page`): the frame is filled, and the harts' instruction caches told, before it is mapped; 2 MiB file pages the same |
 | 14 | each process reads all of `libxul.so` (140 MB) for itself; a start takes a minute | kernel: a private file mapping is a copy of the whole file for each open, with no cache shared between processes | open; the largest cost in time and memory |
 | 10 | `/proc/<pid>/maps` cut at 4 KiB and without file names | `PROCFS_MAX_BYTES`; regions do not record a path | open; Firefox's own crash reporter and profiler read it |
+| 15 | with Firefox open and idle every hart is busy (load 17 to 20, 1% idle), nearly all of it kernel time | kernel: `epoll_pwait` returned 0 at any readiness change anywhere and after 10 ms of a wait "for ever", so Firefox's ~30 polling threads came back for nothing 9,400 times a second; `poll` looked again every 1 ms for each waiting thread. The kernel's one lock was held 80% of the time and the other harts spun for it | kernel, 2026-12-24: both wait in the kernel until what they watch is ready, the time is up or a signal comes (EINTR); the look-again slice is 50 ms, a net only, and the console wakes pollers too. `tests/userland/pollwait`. Idle Firefox: about 55% idle (section 4, "What it costs") |
+| 16 | minutes of 50 disk writes a second after every start, each holding the kernel's lock 6 ms | Firefox: telemetry's search categories, an 8.5 MB SQLite database filled at each start (and its other databases, opened in WAL mode, fail with `NS_ERROR_STORAGE_IOERR`: a shared writable mapping of a disk file is refused, row 17) | prefs: telemetry off (`userland/ui/firefox/rio.js`) |
+| 17 | `Could not open connection to …sqlite: NS_ERROR_STORAGE_IOERR` in Firefox's log | kernel: `MAP_SHARED` with `PROT_WRITE` of a disk file is ENODEV (no page cache to share), which SQLite's WAL index (`-shm`) needs | open; `places.sqlite` works (it locks exclusively and needs no `-shm`) |
+| 18 | `RWLOCK STUCK … asked by` lines during a start | kernel: the root volume's lock is waited for over 5 s while five processes read `libxul.so` (row 14) | open, with row 14 |
 
 Not faults, though the trace shows them: `prctl(PR_SET_VMA)` EINVAL (naming anonymous mappings: Linux
 without that option answers the same), `membarrier(PRIVATE_EXPEDITED)` EPERM before a registration (as
@@ -127,12 +131,15 @@ Linux), `readlinkat` EINVAL on what is no link, `mremap` EINVAL at the end of mu
 The boxes in the last picture are scripts the board has no font for. Each run starts from an empty
 profile. Not yet repeatable every time: one run in several ends with a child's SIGILL (row 13).
 
-**The settings the probe runs with** (`/opt/alpine/firefox/browser/defaults/preferences/rio.js`):
+**The settings** are `userland/ui/firefox/rio.js`, installed as
+`browser/defaults/preferences/rio.js` beside the program (the probe's and our build's alike):
 
 ```js
 pref("javascript.options.content_process_write_protect_code", true);  // row 6a: stays, a build of ours has it
 pref("dom.ipc.forkserver.enable", false);                              // row 12: until the fork server works
 pref("network.http.http3.enable", false);                              // row 11: until QUIC is looked at
+pref("layers.gpu-process.enabled", false);                             // stage 2: the compositor stays with the window
+// and telemetry off (row 16)
 ```
 
 **Two things that cost an hour each and are no fault of the kernel.** A profile left by a Firefox that was
@@ -209,8 +216,7 @@ Return pressed, the page loads), the zoom box resizes it to the screen and it la
 userland/ui/firefox/build_firefox.sh                    # hours the first time
 scp -r .cache/ports/firefox/obj-rio/dist/firefox root@<board>:/opt/rio/
 # on the board: the libraries it links (Alpine's, stage 0) are in /opt/alpine/lib
-#   /opt/rio/firefox/browser/defaults/preferences/rio.js    the settings of stage 0, and
-#       pref("layers.gpu-process.enabled", false);          the compositor stays in the process that has the window
+#   /opt/rio/firefox/browser/defaults/preferences/rio.js    a copy of userland/ui/firefox/rio.js
 #   /etc/rio/areas.d/30-windows.conf: rw=/opt/rio/firefox/firefox rw=/opt/rio/firefox/firefox-bin on each line,
 #       then areactl -dir /etc/rio/areas.d   (a line naming a program not on the disk is refused whole:
 #       add the path when Firefox is installed, not before)
@@ -226,6 +232,21 @@ gets a RIO window. `MOZ_HEADLESS_WIDTH`/`HEIGHT` tell Firefox the screen's size.
 **What compiling the patch taught** (one hour-long build stopped on it): inside `nsIWidget`, `Modifiers`
 is the widget's own enum, not `mozilla::Modifiers`: say which.
 
+**What it costs (2026-12-24, the board's four harts, Firefox open on `https://example.com/` and left alone).**
+Before rows 15 and 16: load 17 to 20, 1% idle, for as long as it ran. After: load about 1.4, 55% idle, 2% in
+programs and the rest in the kernel, of which most is harts waiting for the kernel's one lock (held 47% of the
+time). An idle desktop without Firefox is 93% idle. What holds the lock then, by `/proc/klocksites`: timer
+interrupts (1,700 a second, 66 us each against 7 us without Firefox), threads being resumed, 4,000
+`clock_gettime` a second, `futex`, `poll`, `read`. That is the next thing to take apart, and it is the
+kernel's (one lock, and what a wake costs), not Firefox's.
+
+**How such a cost is found** (repeat for the next program that keeps the board busy): `head -1 /proc/stat`
+twice says user or kernel time; `/proc/klock` twice says how long the lock is held and waited for;
+`/proc/syscalls` twice says which calls and how many; `minikern.klocksites` in `/boot/cmdline.txt`, then
+`echo 0 > /proc/klocksites`, wait, `sort -k4 -n -r /proc/klocksites` says who held it (tag `0x1000` + the
+call's number, `0x8000000000000005` the timer). A call that returns nothing thousands of times a second is
+a wait that does not wait.
+
 **Missing in this first cut, in the order they will be wanted:**
 
 1. Pop-up widgets (menus, the address bar's list, panels, tooltips, selects): each is a widget of its own
@@ -234,7 +255,8 @@ is the widget's own enum, not `mozilla::Modifiers`: say which.
 3. The desktop's dark look is not passed on (`RIO_LOOK` arrives and is dropped).
 4. Keys go as plain key events: no input method, and only the keys in the patch's table.
 5. GTK is still linked, for font and theme lookups, though nothing of it reaches the display.
-6. Slow starts (stage 0, row 14), the fork server and HTTP/3 switched off (rows 11, 12).
+6. Slow starts (stage 0, rows 14 and 18), the fork server and HTTP/3 switched off (rows 11, 12).
+7. The CPU it still takes when idle ("What it costs"), and SQLite's WAL databases (row 17).
 
 ## 5. Checklist for a new Firefox release
 
@@ -248,7 +270,8 @@ is the widget's own enum, not `mozilla::Modifiers`: say which.
 4. If `patches/0001-...` does not apply: the files it changes are `widget/headless/Headless{Widget,
    CompositorWidget}.{h,cpp}` and `moz.build`. Apply by hand against section 4's table (what each hook does),
    then make the patch again with `diff -u` of the two trees.
-5. Install as section 4 says. Run stage 0's three pages headless first (`--screenshot`, no `MOZ_RIO`): they
+5. Install as section 4 says, `rio.js` included (a new release adds telemetry of its own: watch
+   `/proc/syscalls` for writes after the start, row 16). Run stage 0's three pages headless first (`--screenshot`, no `MOZ_RIO`): they
    separate a kernel or library problem from one of the window's. Then with `MOZ_RIO=1`.
 6. When something fails on the board, section 2's instruments say where: the kernel's fatal-fault report,
    `/proc/callerrors`, `MOZ_LOG`.

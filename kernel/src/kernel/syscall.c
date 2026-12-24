@@ -1655,51 +1655,23 @@ static int64_t sys_epoll_ctl(struct trapframe *tf) {
                                (int32_t)sysarg(tf, 2), event);
 }
 
-/* Waiting for readiness, properly: what is ready is reported, and when
- * nothing is the caller sleeps until the timeout **or until something
- * changes**. Both halves matter. Reporting nothing instantly spins a core at
- * the speed of the syscall; sleeping through a change makes every event as
- * late as the timeout. */
-static int64_t sys_epoll_pwait(struct trapframe *tf) {
-    struct user_epoll_event *out = (struct user_epoll_event *)(uintptr_t)sysarg(tf, 1);
-    uint32_t max = (uint32_t)sysarg(tf, 2);
-    int64_t timeout_ms = (int64_t)(int32_t)sysarg(tf, 3);
-    int32_t epfd = (int32_t)sysarg(tf, 0);
-    uint64_t deadline;
-    int found;
-    if (max == 0 || !may_write(out, (uint64_t)max * sizeof *out)) {
-        return KERR_FAULT;
-    }
-    max = max > 64u ? 64u : max;
-    found = fdobjects_epoll_collect(epfd, out, max);
-    if (found != 0 || timeout_ms == 0) {
-        return found;
-    }
-    /* A negative timeout means "for ever", which here is bounded: with
-     * nothing able to arrive from outside, sleeping for ever would be a
-     * deadlock this kernel caused. */
-    syscall_trace_sleep(timeout_ms < 0 ? "epoll_pwait (indefinite)" : "epoll_pwait",
-                timeout_ms < 0 ? 10000000ull : (uint64_t)timeout_ms * 1000000ull);
-    deadline = timer_ns() + (timeout_ms < 0 ? 10000000ull : (uint64_t)timeout_ms * 1000000ull);
-    /* Waiting on a **key**, so an eventfd write — a runtime interrupting its
-     * own poller — ends it early. */
-    (void)sched_futex_wait(SCHED_POLLER_KEY, deadline);
-    return fdobjects_epoll_collect(epfd, out, max);
-}
-
 /* ── ppoll and pselect6 ────────────────────────────────────────────────────
  *
  * Both are the same question asked two ways — which of these descriptors is
  * ready — and both answer it from each object's own `poll`, the readiness
  * `epoll` already uses. An object without one (a regular file) is always
- * ready, as on Linux. A wait sleeps in short slices on the poller key, so an
- * eventfd write ends it at once and anything else within a millisecond.
+ * ready, as on Linux. A wait sleeps in slices on the poller key, so a
+ * readiness change ends it at once and what tells nobody within a slice.
  */
 
 #define POLLNVAL 0x020u
 #define POLL_MAX_FDS 256u
 #define SELECT_MAX_FDS 1024u
-#define POLL_SLICE_NS 1000000ull
+/* How long a wait sleeps before it looks again by itself: a net under a
+ * readiness change that told nobody, since every pollable object wakes the
+ * poller key when it becomes ready. At 1 ms it was a thousand wakes a
+ * second for each waiting thread, and Firefox has dozens. */
+#define POLL_SLICE_NS 50000000ull
 
 struct user_pollfd {
     int32_t fd;
@@ -1739,6 +1711,45 @@ static int64_t wait_ready(ready_scan scan, void *ctx, uint64_t deadline) {
         until = now + POLL_SLICE_NS;
         (void)sched_futex_wait(SCHED_POLLER_KEY, deadline != 0 && deadline < until ? deadline : until);
     }
+}
+
+/* ── epoll_pwait ──────────────────────────────────────────────────────── */
+
+struct epoll_wait {
+    int32_t epfd;
+    struct user_epoll_event *out;
+    uint32_t max;
+};
+
+static int64_t scan_epoll(void *ctx) {
+    struct epoll_wait *w = ctx;
+    return fdobjects_epoll_collect(w->epfd, w->out, w->max);
+}
+
+/* Waiting for readiness, properly: what is ready is reported, and when
+ * nothing is the caller sleeps **in here** until something is, the timeout
+ * passes or a signal comes (EINTR). It used to return 0 at the first wake of
+ * the poller key, which every readiness change anywhere gives, and after
+ * 10 ms of a wait "for ever": a program with thirty polling threads
+ * (Firefox) then came back for nothing 9,400 times a second, and the kernel
+ * lock was held 80% of the time. */
+static int64_t sys_epoll_pwait(struct trapframe *tf) {
+    struct epoll_wait w = {.epfd = (int32_t)sysarg(tf, 0),
+                           .out = (struct user_epoll_event *)(uintptr_t)sysarg(tf, 1),
+                           .max = (uint32_t)sysarg(tf, 2)};
+    int64_t timeout_ms = (int64_t)(int32_t)sysarg(tf, 3);
+    int64_t found;
+    if (w.max == 0 || !may_write(w.out, (uint64_t)w.max * sizeof *w.out)) {
+        return KERR_FAULT;
+    }
+    w.max = w.max > 64u ? 64u : w.max;
+    found = scan_epoll(&w);
+    if (found != 0 || timeout_ms == 0) {
+        return found;
+    }
+    syscall_trace_sleep(timeout_ms < 0 ? "epoll_pwait (indefinite)" : "epoll_pwait",
+                        timeout_ms < 0 ? 0 : (uint64_t)timeout_ms * 1000000ull);
+    return wait_ready(scan_epoll, &w, timeout_ms < 0 ? 0 : timer_ns() + (uint64_t)timeout_ms * 1000000ull);
 }
 
 /* A timespec argument as a deadline: 0 for NULL (wait for ever), `now` for
