@@ -10,6 +10,7 @@ The record of the port, and the procedure for a new Firefox release, is `docs/ui
 | `patches/*.patch` | changes to Firefox's own files (`widget/headless`): the headless widget shown in a RIO window | MPL-2.0, as the files they change |
 | `rio.js` | RIO's defaults for Firefox's settings, installed as `browser/defaults/preferences/rio.js` | MIT (ours) |
 | `rio.cfg`, `autoconfig.js` | the browser's tabs as the desktop window's own small tabs: a script Firefox runs at start (`rio.cfg` beside the program, `autoconfig.js` in `defaults/pref/`) | MIT (ours) |
+| `rio-firefox` | the start script, installed beside the program; the desktop's Menu runs it | MIT (ours) |
 | `build_firefox.sh` | the recipe: fetch, patch, cross-build, package. Everything it fetches goes to the gitignored `.cache/ports` | MIT (ours) |
 
 Firefox's source is never in this repository: the recipe fetches it. A patch here holds only the changed lines

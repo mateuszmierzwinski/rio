@@ -26,6 +26,7 @@ struct rio_window {
     uint32_t handle;
     int32_t width, height; /* of the content */
     uint32_t offset;       /* of its surface, the tab's rows included */
+    int32_t tab;           /* rows of the desktop's tab above the content: TAB, or 0 for a pop-up */
     bool open;
     rio_handler handler;
     void *self;
@@ -42,6 +43,7 @@ static struct {
     uint32_t server;
     uint32_t next_handle;
     uint32_t next_offset;
+    uint32_t popups_used; /* bytes of the pop-ups' half handed out; back to 0 when none is open */
     uint32_t answer_for; /* the handle whose answer arrived */
     bool answer_ok;
     struct rio_window *window[WINDOWS];
@@ -142,8 +144,8 @@ static bool as_ours(const struct window_event *from, struct rio_event *to) {
     *to = (struct rio_event){.x = from->x, .y = from->y, .buttons = from->buttons, .keysym = from->keysym,
                              .down = from->down != 0, .dark = rio_dark()};
     switch (from->kind) {
-    case EV_POINTER: to->kind = RIO_POINTER, to->y -= TAB; return true;
-    case EV_CONFIGURE: to->kind = RIO_RESIZE, to->y -= TAB; return true;
+    case EV_POINTER: to->kind = RIO_POINTER; return true;
+    case EV_CONFIGURE: to->kind = RIO_RESIZE; return true;
     case EV_KEY: to->kind = RIO_KEY; return true;
     case EV_CLOSE: to->kind = RIO_CLOSE; return true;
     case EV_LOOK: to->kind = RIO_LOOK; return true;
@@ -185,8 +187,12 @@ static void deliver(const struct window_event *e) {
     }
     for (uint32_t i = 0; i < n; i++) {
         rio_handler handler = to[i]->handler;
+        struct rio_event its = ours;
+        if (its.kind == RIO_POINTER || its.kind == RIO_RESIZE) {
+            its.y -= to[i]->tab; /* the desktop counts from the window's top, the handler from its content's */
+        }
         if (handler != NULL) {
-            handler(to[i]->self, &ours);
+            handler(to[i]->self, &its);
         }
     }
 }
@@ -230,12 +236,17 @@ static bool fits(int32_t width, int32_t height) {
            bytes_of(width, height) <= WINDOW_SURFACE_BYTES / 2u;
 }
 
-static uint32_t open_windows(void) {
+/* How many windows are open: the pop-ups, or the others. */
+static uint32_t open_windows_of(bool popups) {
     uint32_t n = 0;
     for (uint32_t i = 0; i < WINDOWS; i++) {
-        n += c.window[i] != NULL && c.window[i]->open ? 1u : 0u;
+        n += c.window[i] != NULL && c.window[i]->open && (c.window[i]->tab == 0) == popups ? 1u : 0u;
     }
     return n;
+}
+
+static uint32_t open_windows(void) {
+    return open_windows_of(false);
 }
 
 /* A place for a window's record, with the lock held: one never used or one
@@ -274,7 +285,7 @@ struct rio_window *rio_window_open(int32_t width, int32_t height, const char *ti
         w = c.window[place] != NULL ? c.window[place] : calloc(1, sizeof *w);
     }
     if (w != NULL) {
-        *w = (struct rio_window){.handle = c.next_handle++, .width = width, .height = height,
+        *w = (struct rio_window){.handle = c.next_handle++, .width = width, .height = height, .tab = TAB,
                                  .offset = c.next_offset, .handler = handler, .self = self};
         c.window[place] = w;
         if (create(w, title)) {
@@ -287,6 +298,48 @@ struct rio_window *rio_window_open(int32_t width, int32_t height, const char *ti
     return w;
 }
 
+/* **Where pop-ups' pixels go**: the half of the surface area the one open
+ * window is not in, which is free until that window is resized. Handed out
+ * from its start and taken back all at once when the last pop-up closes
+ * (menus come and go together). UINT32_MAX without exactly one window, or
+ * without room. With the lock held. */
+static uint32_t room_for_a_popup(const struct rio_window *of, uint32_t bytes) {
+    uint32_t half = WINDOW_SURFACE_BYTES / 2u;
+    if (open_windows() != 1u || of->tab == 0 || c.popups_used + bytes > half) {
+        return UINT32_MAX;
+    }
+    return (of->offset < half ? half : 0u) + c.popups_used;
+}
+
+struct rio_window *rio_window_open_popup(struct rio_window *of, int32_t x, int32_t y, int32_t width, int32_t height,
+                                         rio_handler handler, void *self) {
+    uint32_t bytes = (uint32_t)(((uint64_t)width * (uint64_t)height * 4u + PAGE - 1u) / PAGE * PAGE);
+    struct rio_window *w = NULL;
+    uint32_t place, at;
+    if (of == NULL || width <= 0 || height <= 0 || width > WINDOW_SIDE_MAX || height > WINDOW_SIDE_MAX) {
+        return NULL;
+    }
+    pthread_mutex_lock(&c.lock);
+    place = free_place();
+    at = of->open ? room_for_a_popup(of, bytes) : UINT32_MAX;
+    if (place < WINDOWS && at != UINT32_MAX) {
+        w = c.window[place] != NULL ? c.window[place] : calloc(1, sizeof *w);
+    }
+    if (w != NULL) {
+        struct window_request r = {.kind = REQ_POPUP, .handle = c.next_handle, .x = x, .y = y + TAB, .w = width,
+                                   .h = height, .offset = at, .stride = (uint32_t)width, .reserved = {of->handle}};
+        *w = (struct rio_window){.handle = c.next_handle++, .width = width, .height = height, .tab = 0, .offset = at,
+                                 .open = true, .handler = handler, .self = self};
+        c.window[place] = w;
+        memset(c.surface + at / 4u, 0, bytes);
+        w->open = put(&r) && answered(w->handle);
+        c.popups_used += w->open ? bytes : 0u;
+        w = w->open ? w : NULL;
+    }
+    pthread_mutex_unlock(&c.lock);
+    return w;
+}
+
 void rio_window_close(struct rio_window *w) {
     const struct window_request r = {.kind = REQ_CLOSE, .handle = w->handle};
     pthread_mutex_lock(&c.lock);
@@ -294,6 +347,9 @@ void rio_window_close(struct rio_window *w) {
         (void)put(&r);
         w->open = false;
         w->handler = NULL;
+        if (open_windows_of(true) == 0) {
+            c.popups_used = 0; /* the last pop-up gone: their half is whole again */
+        }
     }
     pthread_mutex_unlock(&c.lock);
 }
@@ -303,6 +359,9 @@ void rio_window_close(struct rio_window *w) {
  * else fresh room after everything. UINT32_MAX when there is none. */
 static uint32_t room_for(const struct rio_window *w, uint32_t bytes) {
     uint32_t half = WINDOW_SURFACE_BYTES / 2u;
+    if (open_windows_of(true) != 0 || w->tab == 0) {
+        return UINT32_MAX; /* the other half holds pop-ups now, and a pop-up is not resized */
+    }
     if (open_windows() == 1u) {
         return w->offset < half ? half : 0u;
     }
@@ -364,13 +423,13 @@ bool rio_window_lock(struct rio_window *w, uint8_t **data, int32_t *width, int32
         pthread_mutex_unlock(&c.lock);
         return false;
     }
-    *data = (uint8_t *)(pixels_of(w) + (size_t)TAB * (size_t)w->width);
+    *data = (uint8_t *)(pixels_of(w) + (size_t)w->tab * (size_t)w->width);
     *width = w->width, *height = w->height, *stride = w->width * 4;
     return true;
 }
 
 void rio_window_unlock(struct rio_window *w, int32_t x, int32_t y, int32_t width, int32_t height) {
-    const struct window_request r = {.kind = REQ_DAMAGE, .handle = w->handle, .x = x, .y = y + TAB, .w = width,
+    const struct window_request r = {.kind = REQ_DAMAGE, .handle = w->handle, .x = x, .y = y + w->tab, .w = width,
                                      .h = height};
     if (w->open && width > 0 && height > 0) {
         (void)put(&r);

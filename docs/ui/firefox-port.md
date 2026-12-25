@@ -295,7 +295,7 @@ kernel's 44% is. The same page on a profile that has been started once: programs
 66% of the processors, 47 `fsync`s. So the figures above are a first start's; a profile kept between starts
 (`/root/.rio-firefox`, what `rio-firefox` uses) pays it once.
 
-**Open: a YouTube video does not start.** The watch page loads and the player stays at 0:00 on its spinner.
+**(Superseded below, "YouTube, and JavaScript's compilers".) Open: a YouTube video does not start.** The watch page loads and the player stays at 0:00 on its spinner.
 The media log shows the VP9 decoder made (libvpx, in the RDD process) and an Opus source buffer added, and no
 data ever appended: the page's script is waiting for something, not found yet. Two things found on the way:
 the kernel's TCP ignored the peer's MSS (fixed: `kernel/CLAUDE.md`; it broke every Wikimedia host), and
@@ -330,12 +330,40 @@ than eight tabs show the eight that end with the selected one; a label holds 23 
 script's `window` reaches a C++ observer as the *inner* window (`nsPIDOMWindowInner`), not the proxy:
 query for both, or `WidgetUtils::DOMWindowToWidget` is handed nothing and says nothing.
 
+**Pop-ups, the look, the Menu (2026-12-25, later).** Firefox's menus, panels and tips are widgets of their own
+(`WindowType::Popup`) and had no window: now each gets a pop-up of the desktop's when it is shown
+(`refs/ui/2026-12-25-firefox-popup.png`).
+
+| Piece | What it does |
+|---|---|
+| `REQ_POPUP` in `window_proto.h`, `create_popup` in displayd's `clients.c` | a bare window (no tab, no frame) placed by its program from its own window's top left, on top; keys meant for it go to its window; no task in the panel |
+| `rio_window_open_popup()` | its pixels come from the half of the connection's surface the one open window is not in, handed out until the last pop-up closes; a process with two windows open has no pop-ups yet |
+| `OpenRioPopup`, `RioOwner`, `RollUpPopups` in the widget's patch | opened at `Show(true)`, closed at `Show(false)`, closed and opened again when moved or resized; a press in the window that is not in a pop-up rolls the open ones up (`nsIRollupListener`), which is the widget code's job on every platform |
+
+With it: the desktop's light or dark goes to Firefox as `ui.systemUsesDarkTheme` (`FollowRioLook`, at a window's
+opening and at every `RIO_LOOK`); the window opens no larger than the screen shows; `rio-firefox` (now in the
+repository) takes the screen's size from `/proc/display`; and the desktop's Menu has Firefox
+(`refs/ui/2026-12-25-menu-firefox.png`).
+
+**YouTube, and JavaScript's compilers (2026-12-25).** A video did not start: the page stayed half drawn and
+the player never appended a byte, though its request was answered with data. The media pipeline was not it (a
+plain WebM plays), nor the network. With `javascript.options.ion` false the page draws and the video plays
+(`refs/ui/2026-12-25-firefox-youtube.png`), but not every time; with `baselinejit` and `native_regexp` false as
+well it played four times of four, so that is `rio.js`'s setting. **The cause is not found.** It is either
+SpiderMonkey's riscv64 code generator or something this kernel does to compiled code that an interpreter never
+meets; the kernel's side was read for it (the instruction cache is flushed on every hart at
+`riscv_flush_icache`, at a page made executable and at a file's page first mapped; signal frames keep the
+floating-point registers) and nothing was found. The same build on Linux on this board would tell which. What it
+costs: scripts run in the baseline interpreter, several times slower than compiled. A long 60-frames-a-second
+film stops after about a minute with YouTube's own "Something went wrong" (the player plays, then the page's
+script shuts it down); a short one plays to its end.
+
 **Missing in this first cut, in the order they will be wanted:**
 
-1. Pop-up widgets (menus, the address bar's list, panels, tooltips, selects): each is a widget of its own
-   and gets no window yet. displayd needs undecorated windows placed by their owner for them.
-2. Not on the Menu yet, and the window opens larger than a 1280x720 screen shows (its default size).
-3. The desktop's dark look is not passed on (`RIO_LOOK` arrives and is dropped).
+1. (Done 2026-12-25: pop-ups have windows.) Not yet: a pop-up of a second browser window, and one that
+   reaches past the desktop's edge is not moved back in.
+2. (Done 2026-12-25: on the Menu, and opening inside the screen.)
+3. (Done 2026-12-25: the look is passed on; not looked at on a dark desktop yet.)
 4. Keys go as plain key events: no input method, and only the keys in the patch's table.
 5. GTK is still linked, for font and theme lookups, though nothing of it reaches the display.
 6. Slow starts (stage 0, rows 14 and 18) and HTTP/3 switched off (row 11). The fork server is on since
@@ -352,10 +380,10 @@ relocated in every process all the same, and are what a GTK-free build would rem
 |---|---|---|---|
 | Windows, frames, input | RIO's protocol (`rio_window`) | done | |
 | Tabs | the desktop's small tabs | done 2026-12-25 | |
-| Pop-ups: menus, the address bar's list, tooltips, selects | widgets with no window: not shown at all | an undecorated window placed by its owner (displayd lacks it) | high: the browser is not usable without its menus |
-| Light and dark, the accent | `RIO_LOOK` arrives and is dropped; GTK's theme is asked | `prefers-color-scheme` and the system colours from the desktop's look | medium, small |
+| Pop-ups: menus, the address bar's list, tooltips, selects | the desktop's pop-ups (`REQ_POPUP`) | done 2026-12-25 | |
+| Light and dark | the desktop's look as `ui.systemUsesDarkTheme` | done 2026-12-25; the accent colour not yet | small |
 | The pointer's shape | `SetCursor` goes nowhere | the desktop's cursor plane, by a request displayd lacks | medium, small |
-| The screen's size | `MOZ_HEADLESS_WIDTH`/`HEIGHT` in the start script | asked of displayd at start | small |
+| The screen's size | the start script reads `/proc/display` | done 2026-12-25 | |
 | GTK 3, GDK, Pango, Cairo, ATK, gdk-pixbuf, GIO, GLib | linked for font and theme lookups and the file chooser; 12 libraries a process | a build without `widget/gtk` (Firefox has no such configuration: a toolkit of our own in `widget/`) | high in start time and memory, large |
 | X11 and xcb (13 libraries) | linked because `widget/gtk` names them; never called | gone with the row above | with it |
 | D-Bus | linked; no bus on RIO, every call fails | gone with `--disable-dbus` | small: one configure flag to try |

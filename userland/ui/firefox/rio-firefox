@@ -1,0 +1,13 @@
+#!/bin/sh
+# Firefox in a window of RIO's own (docs/ui/firefox-port.md): rio-firefox [address]
+# Installed beside the program, /opt/rio/firefox/rio-firefox; the Menu starts it.
+# The screen's size is the display's own (/proc/display), 1280x720 if it does not say.
+profile=${RIO_FIREFOX_PROFILE:-/root/.rio-firefox}
+width=$(sed -n 's/^mode: \([0-9]*\)x.*/\1/p' /proc/display 2>/dev/null)
+height=$(sed -n 's/^mode: [0-9]*x\([0-9]*\).*/\1/p' /proc/display 2>/dev/null)
+mkdir -p "$profile"
+cd /opt/rio/firefox || exit 1
+export HOME=${HOME:-/root}
+export LD_LIBRARY_PATH=/opt/rio/firefox:/opt/alpine/lib XDG_RUNTIME_DIR=/tmp/xdg
+export MOZ_RIO=1 MOZ_HEADLESS_WIDTH=${width:-1280} MOZ_HEADLESS_HEIGHT=${height:-720} MOZ_CRASHREPORTER_DISABLE=1
+exec ./firefox --headless --no-remote --profile "$profile" "${1:-about:home}"

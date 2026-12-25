@@ -218,6 +218,54 @@ static void test_hostile_tabs_are_refused(void) {
     CHECK(s.window[s.order[0]].tab.width <= 120 - CHROME_TAB_FLARE);
 }
 
+static struct window_request popup_of(uint32_t handle, uint32_t of, int32_t x, int32_t y, uint32_t offset) {
+    return (struct window_request){.kind = REQ_POPUP, .handle = handle, .x = x, .y = y, .w = 80, .h = 60,
+                                   .offset = offset, .stride = 80, .reserved = {of}};
+}
+
+/* A pop-up is a bare window where its program says from its own window's
+ * top left, on top; keys meant for it go to that window; it is no task of
+ * the panel's, and has no close box or tabs to press. */
+static void test_a_popup_of_a_window(void) {
+    struct canvas_rect of, at;
+    struct panel_state tasks = {0};
+    uint32_t popup;
+    fresh();
+    request(create_of(7, 200, 120, 4096, 200));
+    clients_poll(&c);
+    CHECK(scene_place(&s, s.window[s.order[0]].id, &of) == 0);
+    request(popup_of(8, 7, 30, 50, 1u << 20));
+    clients_poll(&c);
+    popup = s.window[s.order[s.windows - 1]].id;
+    CHECK(s.windows == 2 && last_event().kind == EV_CREATED && last_event().handle == 8 && last_event().ok == 1);
+    CHECK(scene_place(&s, popup, &at) == 0 && at.x == of.x + 30 && at.y == of.y + 50 && at.w == 80 && at.h == 60);
+    CHECK(s.window[s.order[s.windows - 1]].bare);
+    clients_key(&c, popup, 'a', true);
+    CHECK(last_event().kind == EV_KEY && last_event().handle == 7);
+    CHECK(!clients_on_close(&c, popup, at.x + 8, at.y + 8) && !clients_tab_pressed(&c, popup, at.x + 40, at.y + 8));
+    clients_tasks(&c, &tasks, 0);
+    CHECK(tasks.tasks == 1);
+    request((struct window_request){.kind = REQ_CLOSE, .handle = 8});
+    clients_poll(&c);
+    CHECK(s.windows == 1);
+}
+
+/* A pop-up of a window that is not the program's, of another pop-up, with a
+ * handle in use or with pixels outside the program's area is refused. */
+static void test_hostile_popups_are_refused(void) {
+    fresh();
+    request(create_of(7, 200, 120, 4096, 200));
+    request(popup_of(8, 99, 0, 0, 1u << 20)); /* no such window */
+    request(popup_of(7, 7, 0, 0, 1u << 20));  /* the handle is its window's */
+    request(popup_of(9, 7, 0, 0, WINDOW_SURFACE_BYTES - 64u)); /* past the area */
+    clients_poll(&c);
+    CHECK(s.windows == 1 && last_event().kind == EV_CREATED && last_event().ok == 0);
+    request(popup_of(8, 7, 0, 0, 1u << 20));
+    request(popup_of(10, 8, 0, 0, 2u << 20)); /* a pop-up of a pop-up */
+    clients_poll(&c);
+    CHECK(s.windows == 2 && last_event().handle == 10 && last_event().ok == 0);
+}
+
 static void test_claiming_and_leaving(void) {
     fresh();
     request(create_of(1, 100, 80, 0, 100));
@@ -276,6 +324,8 @@ int main(void) {
     RUN(test_a_window_is_resized);
     RUN(test_small_tabs_are_set_and_pressed);
     RUN(test_hostile_tabs_are_refused);
+    RUN(test_a_popup_of_a_window);
+    RUN(test_hostile_popups_are_refused);
     RUN(test_claiming_and_leaving);
     RUN(test_a_resizable_window_is_zoomed_and_put_back);
     free(control), free(surface0);

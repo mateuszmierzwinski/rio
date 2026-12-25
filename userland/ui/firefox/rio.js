@@ -72,3 +72,13 @@ pref("browser.places.speculativeConnect.enabled", false);
 
 // No accessibility engine: nothing on RIO asks it anything.
 pref("accessibility.force_disabled", 1);
+
+// JavaScript without its compilers. With them YouTube's page stays half
+// drawn and its player never asks for a frame: every time with the
+// optimising one (Ion) on, some of the time with only the baseline one, never
+// with both off (2026-12-25; riscv64, cause not found: docs/ui/firefox-port.md).
+// The baseline interpreter and its inline caches stay, which is most of the
+// speed a page's own script needs; a regular expression is interpreted too.
+pref("javascript.options.ion", false);
+pref("javascript.options.baselinejit", false);
+pref("javascript.options.native_regexp", false);

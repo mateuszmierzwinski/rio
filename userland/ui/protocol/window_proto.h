@@ -50,6 +50,11 @@ enum window_request_kind {
     REQ_RESIZE = 5,  /* handle, w, h, offset, stride: the window's new size and pixels */
     REQ_RESIZABLE = 6, /* handle: the program answers EV_CONFIGURE for it (a zoom box, maximizing) */
     REQ_TAB = 7,     /* handle, x: which small tab, y: a window_tab_state, w: its colour (0x00RRGGBB, 0: none), title: its name */
+    /* handle, x, y, w, h, offset, stride, reserved[0]: a pop-up of the
+     * program's window `reserved[0]` (a menu, a list, a tip), its top left
+     * `x`, `y` from that window's: no tab, no frame, on top, never moved by
+     * the desktop. Answered with EV_CREATED; closed with REQ_CLOSE. */
+    REQ_POPUP = 8,
 };
 
 /* A small tab beside a window's own (a program's tabs, as a terminal's

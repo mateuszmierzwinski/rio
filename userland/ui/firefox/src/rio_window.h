@@ -59,6 +59,16 @@ bool rio_dark(void);
  * connection or window left, or a size the desktop will not take. */
 struct rio_window *rio_window_open(int32_t width, int32_t height, const char *title, rio_handler handler, void *self);
 
+/* A pop-up of `of` (a menu, a list, a tip): width by height with its top
+ * left at x, y of `of`'s content, no tab and no frame, on top of everything.
+ * NULL as rio_window_open, or when there is no room for its pixels (pop-ups
+ * share what one window leaves of the connection's surface, and only a
+ * process with one window open has them). It takes pointer events as a
+ * window does; keys go to `of`. Closed with rio_window_close; it is not
+ * resized: close it and open another. */
+struct rio_window *rio_window_open_popup(struct rio_window *of, int32_t x, int32_t y, int32_t width, int32_t height,
+                                         rio_handler handler, void *self);
+
 /* The window is closed. The object stays (a drawing thread may still hold
  * it) and answers every call with "no". */
 void rio_window_close(struct rio_window *w);

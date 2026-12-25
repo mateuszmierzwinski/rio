@@ -26,6 +26,8 @@ struct client_window {
     bool zoomed;              /* asked to fill the screen */
     struct canvas_rect before; /* its place and size before that */
     struct chrome_tabs tabs;   /* its program's small tabs (REQ_TAB) */
+    bool popup;                /* a pop-up of another window (REQ_POPUP): bare, with no tab to draw or press */
+    uint32_t popup_of;         /* that window's handle: keys meant for a pop-up are its window's */
 };
 
 struct client {

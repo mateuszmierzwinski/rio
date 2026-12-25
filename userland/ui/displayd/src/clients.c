@@ -63,7 +63,9 @@ static void copy_title(char *to, const char *from) {
 
 /* The tab drawn: with a zoom box when the program resizes the window. */
 static void draw_frame(struct clients *c, const struct client_window *w) {
-    chrome_refresh(c->scene, w->scene_id, c->font, w->title, w->resizable, &w->tabs);
+    if (!w->popup) {
+        chrome_refresh(c->scene, w->scene_id, c->font, w->title, w->resizable, &w->tabs);
+    }
 }
 
 /* Where the next window goes: cascading down from the top left. */
@@ -97,6 +99,30 @@ static bool create(struct clients *c, uint32_t i, const struct window_request *r
     slot->handle = r->handle;
     copy_title(slot->title, r->title);
     draw_frame(c, slot);
+    return true;
+}
+
+/* A pop-up of one of the program's windows: bare, where the program says
+ * from that window's top left, on top. Checked as a create is, and its
+ * window must be the program's own and no pop-up itself. */
+static bool create_popup(struct clients *c, uint32_t i, const struct window_request *r) {
+    struct client *cl = &c->client[i];
+    struct client_window *slot = free_window_of(cl), *of = window_of(cl, r->reserved[0]);
+    struct canvas_rect at;
+    struct canvas surface;
+    if (slot == NULL || of == NULL || of->popup || r->handle == 0 || window_of(cl, r->handle) != NULL ||
+        cl->surface == NULL || !fits(r) || scene_place(c->scene, of->scene_id, &at) != 0) {
+        return false;
+    }
+    surface = (struct canvas){cl->surface + r->offset / 4u, r->w, r->h, (int32_t)r->stride};
+    slot->scene_id = scene_open_on(c->scene, (struct canvas_rect){at.x + r->x, at.y + r->y, r->w, r->h}, surface, false);
+    if (slot->scene_id == 0) {
+        return false;
+    }
+    scene_set_bare(c->scene, slot->scene_id);
+    slot->handle = r->handle;
+    slot->popup = true;
+    slot->popup_of = of->handle;
     return true;
 }
 
@@ -147,6 +173,9 @@ static void handle(struct clients *c, uint32_t i, const struct window_request *r
     struct client_window *w = window_of(&c->client[i], r->handle);
     if (r->kind == REQ_CREATE) {
         bool ok = create(c, i, r);
+        send_event(c, i, (struct window_event){.kind = EV_CREATED, .handle = r->handle, .ok = ok});
+    } else if (r->kind == REQ_POPUP) {
+        bool ok = create_popup(c, i, r);
         send_event(c, i, (struct window_event){.kind = EV_CREATED, .handle = r->handle, .ok = ok});
     } else if (w != NULL && r->kind == REQ_DAMAGE) {
         damage(c, w, r);
@@ -259,8 +288,8 @@ bool clients_owner(const struct clients *c, uint32_t id, uint32_t *slot, uint32_
 bool clients_on_close(const struct clients *c, uint32_t id, int32_t x, int32_t y) {
     uint32_t i, handle;
     struct canvas_rect at;
-    return clients_owner(c, id, &i, &handle) && scene_place(c->scene, id, &at) == 0 &&
-           chrome_on_close(x - at.x, y - at.y);
+    const struct client_window *w = clients_owner(c, id, &i, &handle) ? window_of((struct client *)&c->client[i], handle) : NULL;
+    return w != NULL && !w->popup && scene_place(c->scene, id, &at) == 0 && chrome_on_close(x - at.x, y - at.y);
 }
 
 /* The record of scene window `id`, with its connection in *slot; NULL when
@@ -308,7 +337,7 @@ bool clients_tab_pressed(struct clients *c, uint32_t id, int32_t x, int32_t y) {
     const struct client_window *w = window_by_id(c, id, &i);
     struct canvas_rect at;
     int32_t from, tab;
-    if (w == NULL || scene_place(c->scene, id, &at) != 0) {
+    if (w == NULL || w->popup || scene_place(c->scene, id, &at) != 0) {
         return false;
     }
     from = chrome_small_tabs_from(c->font, w->title, at.w, w->resizable);
@@ -346,6 +375,8 @@ void clients_pointer(struct clients *c, uint32_t id, int32_t x, int32_t y, uint3
 void clients_key(struct clients *c, uint32_t id, uint32_t keysym, bool down) {
     uint32_t i, handle;
     if (clients_owner(c, id, &i, &handle)) {
+        const struct client_window *w = window_of(&c->client[i], handle);
+        handle = w != NULL && w->popup ? w->popup_of : handle; /* a menu takes no keys of its own */
         send_event(c, i, (struct window_event){.kind = EV_KEY, .handle = handle, .keysym = keysym, .down = down});
     }
 }
@@ -354,7 +385,7 @@ void clients_tasks(const struct clients *c, struct panel_state *st, uint32_t top
     for (uint32_t i = 0; i < WINDOW_SLOTS; i++) {
         for (uint32_t k = 0; k < CLIENT_WINDOWS_MAX; k++) {
             const struct client_window *w = &c->client[i].win[k];
-            if (w->handle != 0 && w->scene_id != 0) {
+            if (w->handle != 0 && w->scene_id != 0 && !w->popup) {
                 panel_add_task(st, w->scene_id, launch_icon_for(w->title), w->title, NULL, PANEL_MARK_DOT, top);
             }
         }

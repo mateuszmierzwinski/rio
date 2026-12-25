@@ -1,6 +1,6 @@
 diff -u -r a/widget/headless/HeadlessCompositorWidget.cpp b/widget/headless/HeadlessCompositorWidget.cpp
 --- a/widget/headless/HeadlessCompositorWidget.cpp	2026-06-01 12:12:50.000000000 -0400
-+++ b/widget/headless/HeadlessCompositorWidget.cpp	2026-12-25 07:10:37.306230966 -0500
++++ b/widget/headless/HeadlessCompositorWidget.cpp	2026-12-25 10:46:18.800690330 -0500
 @@ -5,6 +5,8 @@
  #include "mozilla/widget/PlatformWidgetTypes.h"
  #include "HeadlessCompositorWidget.h"
@@ -62,7 +62,7 @@ diff -u -r a/widget/headless/HeadlessCompositorWidget.cpp b/widget/headless/Head
  }
 diff -u -r a/widget/headless/HeadlessCompositorWidget.h b/widget/headless/HeadlessCompositorWidget.h
 --- a/widget/headless/HeadlessCompositorWidget.h	2026-06-01 12:12:49.000000000 -0400
-+++ b/widget/headless/HeadlessCompositorWidget.h	2026-12-25 07:10:37.315667489 -0500
++++ b/widget/headless/HeadlessCompositorWidget.h	2026-12-25 10:46:18.805308189 -0500
 @@ -8,6 +8,9 @@
  #include "mozilla/widget/CompositorWidget.h"
  
@@ -101,8 +101,8 @@ diff -u -r a/widget/headless/HeadlessCompositorWidget.h b/widget/headless/Headle
    DataMutex<LayoutDeviceIntSize> mClientSize;
 diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget.cpp
 --- a/widget/headless/HeadlessWidget.cpp	2026-06-01 12:12:49.000000000 -0400
-+++ b/widget/headless/HeadlessWidget.cpp	2026-12-25 07:10:37.325397580 -0500
-@@ -21,6 +21,18 @@
++++ b/widget/headless/HeadlessWidget.cpp	2026-12-25 10:46:18.811788136 -0500
+@@ -21,6 +21,20 @@
  #include "mozilla/widget/Screen.h"
  #include "nsIScreen.h"
  #include "HeadlessKeyBindings.h"
@@ -111,7 +111,9 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
 +#include "nsThreadUtils.h"
 +#include "prenv.h"
 +#include "rio_window.h"
++#include "mozilla/Preferences.h"
 +#include "mozilla/Services.h"
++#include "nsIRollupListener.h"
 +#include "mozilla/WidgetUtils.h"
 +#include "nsIAppWindow.h"
 +#include "nsIDocShell.h"
@@ -121,7 +123,7 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
  
  using namespace mozilla;
  using namespace mozilla::gfx;
-@@ -84,6 +96,359 @@
+@@ -84,6 +98,443 @@
    }
  }
  
@@ -129,6 +131,15 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
 +// (rio_window.h), with no GTK and no Wayland call.
 +
 +static StaticAutoPtr<nsTArray<HeadlessWidget*>> sRioWidgets;
++
++static void FollowRioLook(bool aDark);
++
++// One side of the screen as the start script gave it, or aDefault.
++static int32_t RioScreenSide(const char* aName, int32_t aDefault) {
++  const char* said = PR_GetEnv(aName);
++  int32_t side = said ? atoi(said) : 0;
++  return side >= 320 ? side : aDefault;
++}
 +
 +static bool UseRio() {
 +  static bool sUse = PR_GetEnv("MOZ_RIO") && rio_available();
@@ -235,6 +246,15 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
 +       mWindowType != WindowType::Dialog)) {
 +    return;
 +  }
++  // No larger than the desktop shows of a window it has just placed (its
++  // first one goes 160 across and 80 down, under a tab of 24): the screen's
++  // size is the start script's word. The zoom box makes it the screen's.
++  int32_t roomWide = RioScreenSide("MOZ_HEADLESS_WIDTH", 1280) - 168;
++  int32_t roomHigh = RioScreenSide("MOZ_HEADLESS_HEIGHT", 720) - 112;
++  if (mBounds.Width() > roomWide || mBounds.Height() > roomHigh) {
++    ResizeInternal(std::min(mBounds.Width(), roomWide),
++                   std::min(mBounds.Height(), roomHigh), true);
++  }
 +  mRioWindow = rio_window_open(mBounds.Width(), mBounds.Height(), "Firefox",
 +                               RioHandler, this);
 +  if (!mRioWindow) {
@@ -253,8 +273,70 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
 +  }
 +  sRioWidgets->AppendElement(this);
 +  RioTabsObserver::Ensure();
++  FollowRioLook(rio_dark());
 +  if (mCompositorWidget) {
 +    mCompositorWidget->SetRioWindow(mRioWindow);
++  }
++}
++
++// The desktop's light or dark, as Firefox's own: its pages'
++// prefers-color-scheme and its chrome follow this preference.
++static void FollowRioLook(bool aDark) {
++  Preferences::SetInt("ui.systemUsesDarkTheme", aDark ? 1 : 0);
++}
++
++// The window a pop-up belongs to: the nearest parent that has a RIO window
++// of its own, else the first such window there is.
++HeadlessWidget* HeadlessWidget::RioOwner() {
++  for (nsIWidget* w = GetParent(); w; w = w->GetParent()) {
++    auto* widget = static_cast<HeadlessWidget*>(w);
++    if (widget->mRioWindow && widget->mWindowType != WindowType::Popup) {
++      return widget;
++    }
++  }
++  if (sRioWidgets) {
++    for (HeadlessWidget* widget : *sRioWidgets) {
++      if (widget->mRioWindow && widget->mWindowType != WindowType::Popup) {
++        return widget;
++      }
++    }
++  }
++  return nullptr;
++}
++
++// A menu, a list or a tip: a pop-up of the desktop's, where Firefox put it
++// from its window's content. Shown when the widget is; a moved or resized
++// one is closed and opened again (the desktop does neither to a pop-up).
++void HeadlessWidget::OpenRioPopup() {
++  if (mRioWindow || mDestroyed || !mVisible || !UseRio() ||
++      mWindowType != WindowType::Popup || mBounds.IsEmpty()) {
++    return;
++  }
++  HeadlessWidget* owner = RioOwner();
++  if (!owner) {
++    return;
++  }
++  LayoutDeviceIntPoint at = mBounds.TopLeft() - owner->mBounds.TopLeft();
++  mRioWindow =
++      rio_window_open_popup(owner->mRioWindow, at.x, at.y, mBounds.Width(),
++                            mBounds.Height(), RioHandler, this);
++  if (!mRioWindow) {
++    return;
++  }
++  sRioWidgets->AppendElement(this);
++  if (mCompositorWidget) {
++    mCompositorWidget->SetRioWindow(mRioWindow);
++  }
++}
++
++// A press that is not in a pop-up closes the pop-ups that are open, as every
++// window system's widget code does for Firefox.
++static void RollUpPopups() {
++  if (nsIRollupListener* listener = nsIWidget::GetActiveRollupListener()) {
++    nsCOMPtr<nsIWidget> popup = listener->GetRollupWidget();
++    if (popup) {
++      listener->Rollup({});
++    }
 +  }
 +}
 +
@@ -299,6 +381,7 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
 +      ResizeInternal(aEvent.x, aEvent.y, true);
 +      break;
 +    case RIO_LOOK:
++      FollowRioLook(aEvent.dark);
 +      break;
 +    case RIO_TAB:
 +      OnRioTab(aEvent.x);
@@ -365,6 +448,9 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
 +  move.AssignEventTime(WidgetEventTime());
 +  DispatchInputEvent(&move);
 +
++  if ((changed & aEvent.buttons & 7) && mWindowType != WindowType::Popup) {
++    RollUpPopups();
++  }
 +  for (const auto& b : kButtons) {
 +    if (changed & b.bit) {
 +      DispatchRioButton(point, b.button, (aEvent.buttons & b.bit) != 0);
@@ -481,7 +567,7 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
  HeadlessWidget::~HeadlessWidget() {
    LOG(("HeadlessWidget::~HeadlessWidget() [%p]\n", (void*)this));
  
-@@ -96,6 +461,7 @@
+@@ -96,6 +547,7 @@
    }
    LOG(("HeadlessWidget::Destroy [%p]\n", (void*)this));
    mDestroyed = true;
@@ -489,17 +575,33 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
  
    if (sActiveWindows) {
      int32_t index = sActiveWindows->IndexOf(this);
-@@ -174,6 +540,9 @@
+@@ -174,6 +626,12 @@
         mWindowType == WindowType::Dialog)) {
      RaiseWindow();
    }
 +  if (aState) {
 +    OpenRioWindow();
++    OpenRioPopup();
++  } else if (mWindowType == WindowType::Popup) {
++    CloseRioWindow();
 +  }
  
    ApplySizeModeSideEffects();
  }
-@@ -243,6 +612,7 @@
+@@ -221,7 +679,12 @@
+     return;
+   }
+ 
++  bool moved = !mBounds.IsEqualXY(aX, aY);
+   mBounds.MoveTo(aX, aY);
++  if (moved && mWindowType == WindowType::Popup && mRioWindow) {
++    CloseRioWindow();
++    OpenRioPopup();
++  }
+   NotifyWindowMoved(mBounds.TopLeft());
+ }
+ 
+@@ -243,6 +706,7 @@
      MOZ_ASSERT(mCompositorWidget,
                 "HeadlessWidget::SetCompositorWidgetDelegate called with a "
                 "non-HeadlessCompositorWidget");
@@ -507,11 +609,18 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
    } else {
      mCompositorWidget = nullptr;
    }
-@@ -258,6 +628,9 @@
+@@ -257,7 +721,16 @@
+ void HeadlessWidget::ResizeInternal(int32_t aWidth, int32_t aHeight,
                                      bool aRepaint) {
    ConstrainSize(&aWidth, &aHeight);
++  bool resized = mBounds.Width() != aWidth || mBounds.Height() != aHeight;
    mBounds.SizeTo(LayoutDeviceIntSize(aWidth, aHeight));
-+  if (mRioWindow) {
++  if (mWindowType == WindowType::Popup) {
++    if (resized && mRioWindow) {
++      CloseRioWindow();
++    }
++    OpenRioPopup();
++  } else if (mRioWindow) {
 +    rio_window_resize(mRioWindow, aWidth, aHeight);
 +  }
  
@@ -519,7 +628,7 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
      mCompositorWidget->NotifyClientSizeChanged(mBounds.Size());
 diff -u -r a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
 --- a/widget/headless/HeadlessWidget.h	2026-06-01 12:12:49.000000000 -0400
-+++ b/widget/headless/HeadlessWidget.h	2026-12-25 07:10:37.334492740 -0500
++++ b/widget/headless/HeadlessWidget.h	2026-12-25 10:46:18.816303876 -0500
 @@ -34,6 +34,9 @@
  #  define MOZ_HEADLESS_SCROLL_DELTA_MODE -1
  #endif
@@ -547,12 +656,14 @@ diff -u -r a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
    LayoutDeviceIntPoint WidgetToScreenOffset() override;
    void SetInputContext(const InputContext& aContext,
                         const InputContextAction& aAction) override {
-@@ -129,6 +134,22 @@
+@@ -129,6 +134,24 @@
  
   private:
    ~HeadlessWidget();
 +  // RIO's desktop (MOZ_RIO): a top-level widget is shown in a window of it.
 +  void OpenRioWindow();
++  void OpenRioPopup();
++  HeadlessWidget* RioOwner();
 +  void CloseRioWindow();
 +  void OnRioEvent(const rio_event& aEvent);
 +  void OnRioPointer(const rio_event& aEvent);
@@ -572,7 +683,7 @@ diff -u -r a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
    bool mDestroyed;
 diff -u -r a/widget/headless/moz.build b/widget/headless/moz.build
 --- a/widget/headless/moz.build	2026-06-01 12:12:49.000000000 -0400
-+++ b/widget/headless/moz.build	2026-12-25 07:10:37.344017638 -0500
++++ b/widget/headless/moz.build	2026-12-25 10:46:18.820723879 -0500
 @@ -27,6 +27,11 @@
      "HeadlessWidget.cpp",
  ]
