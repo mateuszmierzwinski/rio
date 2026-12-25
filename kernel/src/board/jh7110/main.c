@@ -3584,12 +3584,20 @@ static void start_the_governor(const struct fdt *fdt) {
  * temperature sensor's bring-up, so a board whose sensor did not bind (and
  * the emulator, which has none) ran its programs with no /proc at all. */
 /* `/proc/klockphases`: "tag entered us", the time inside holds by the tag
- * the holder was in. */
+ * the holder was in; the tags with a quarter of a percent of it or more. */
 static uint32_t klock_phases_file(char *out, uint32_t room) {
     struct klock_phase ph;
     uint32_t at = 0, khz = cpufreq_jh7110_current_khz();
+    uint64_t all = 0;
+    for (uint32_t i = 0; klock_phase(i, &ph); i++) {
+        all += ph.cycles;
+    }
     for (uint32_t i = 0; klock_phase(i, &ph) && at < room; i++) {
-        size_t n = kfmt_snprintf(out + at, room - at, "%llx %llu %llu\n", (unsigned long long)ph.tag,
+        size_t n;
+        if (ph.cycles < all / 400u) {
+            continue; /* a file holds a page: only what is a quarter of a percent or more */
+        }
+        n = kfmt_snprintf(out + at, room - at, "%llx %llu %llu\n", (unsigned long long)ph.tag,
                                  (unsigned long long)ph.count,
                                  (unsigned long long)(khz != 0u ? ph.cycles * 1000u / khz : 0u));
         at += n < room - at ? (uint32_t)n : room - at;

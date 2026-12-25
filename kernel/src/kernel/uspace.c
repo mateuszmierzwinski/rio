@@ -2643,13 +2643,35 @@ bool uspace_can_write(virt_t at, uint32_t n) {
     return range_has(at, n, PTE_W);
 }
 
+/* **Between a program's memory and the kernel's, a word at a time.** Every
+ * `read`, `write`, `send` and `recv` goes through this; a byte at a time it
+ * was eight loads and stores where one does, and megabytes of a file took
+ * milliseconds with the kernel lock held. Whole aligned words only (the U74
+ * has no unaligned access of its own), so two ends that are not aligned
+ * alike are still copied by bytes. Volatile, as the bytes were: the
+ * program's memory is another party's. */
+typedef uint64_t __attribute__((may_alias)) user_word_t;
+
+static void copy_between(volatile uint8_t *to, const volatile uint8_t *from, uint32_t n) {
+    uint32_t i = 0;
+    if ((((uintptr_t)to ^ (uintptr_t)from) & 7u) == 0) {
+        for (; i < n && ((uintptr_t)(to + i) & 7u) != 0; i++) {
+            to[i] = from[i];
+        }
+        for (; i + 8u <= n; i += 8u) {
+            *(volatile user_word_t *)(void *)(to + i) = *(const volatile user_word_t *)(const void *)(from + i);
+        }
+    }
+    for (; i < n; i++) {
+        to[i] = from[i];
+    }
+}
+
 int uspace_copy_in(void *to, virt_t from, uint32_t n) {
     if (!uspace_can_read(from, n)) {
         return KERR_FAULT;
     }
-    for (uint32_t i = 0; i < n; i++) {
-        ((uint8_t *)to)[i] = ((const volatile uint8_t *)(uintptr_t)from)[i];
-    }
+    copy_between(to, (const volatile uint8_t *)(uintptr_t)from, n);
     return KERR_OK;
 }
 
@@ -2657,9 +2679,7 @@ int uspace_copy_out(virt_t to, const void *from, uint32_t n) {
     if (!uspace_can_write(to, n)) {
         return KERR_FAULT;
     }
-    for (uint32_t i = 0; i < n; i++) {
-        ((volatile uint8_t *)(uintptr_t)to)[i] = ((const uint8_t *)from)[i];
-    }
+    copy_between((volatile uint8_t *)(uintptr_t)to, from, n);
     return KERR_OK;
 }
 

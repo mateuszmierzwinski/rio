@@ -94,6 +94,14 @@ uint64_t klock_worst_caller(void);
  * says where in it the lock is held (`uspace_destroy`: 1..7). */
 #define KLOCK_TAG_STEP 0x2000u
 
+/* Steps of the file cache's and the filesystem's way to the device, so that
+ * `/proc/klockphases` says which part of an `fsync` the time is in:
+ * +0x210 pages handed to the filesystem, +0x220.. the checkpoint's parts
+ * (the log written, the blocks written, the transactions let go, the log
+ * closed: core/xfs's `xfs_set_step_hook`). */
+#define KLOCK_TAG_FILE_STEP (KLOCK_TAG_STEP + 0x210u)
+#define KLOCK_TAG_XFS_STEP (KLOCK_TAG_STEP + 0x220u)
+
 void klock_tag(uint64_t what);
 
 /* The stuck report's writer: a byte straight to the console hardware, taking

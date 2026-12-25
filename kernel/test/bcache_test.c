@@ -176,6 +176,70 @@ static void test_a_check_is_remembered_until_the_block_is_read_again(void) {
     bcache_put(&cache, b);
 }
 
+/* What a holder owes a whole block is noted on its slot and vouches for it;
+ * a part of a block, other bytes or nothing owed are refused; a block read
+ * again or claimed zeroed owes nothing. */
+static void test_what_is_owed_a_whole_block(void) {
+    static uint8_t elsewhere[BS];
+    struct bbuf *b, *other;
+    setup(false);
+    KTEST_CHECK(bcache_get(&cache, 2, &b) == KERR_OK);
+    KTEST_CHECK(b->owed == 0 && !bcache_owe(&cache, b->data, BS / 2u, 5u) && !bcache_owe(&cache, elsewhere, BS, 5u));
+    KTEST_CHECK(!bcache_owe(&cache, b->data, BS, 0) && b->owed == 0 && !bcache_was_checked(&cache, b->data, BS));
+    KTEST_CHECK(bcache_owe(&cache, b->data, BS, 5u) && b->owed == 5u && bcache_was_checked(&cache, b->data, BS));
+    bcache_put(&cache, b);
+    KTEST_CHECK(bcache_get_zeroed(&cache, 2, &b) == KERR_OK && b->owed == 0);
+    KTEST_CHECK(bcache_owe(&cache, b->data, BS, 9u));
+    bcache_put(&cache, b);
+    KTEST_CHECK(bcache_flush(&cache) == KERR_OK);
+    for (uint32_t i = 8; i < 8u + SLOTS; i++) { /* pushed out by others */
+        KTEST_CHECK(bcache_get(&cache, i, &other) == KERR_OK);
+        bcache_put(&cache, other);
+    }
+    KTEST_CHECK(bcache_get(&cache, 2, &b) == KERR_OK && b->owed == 0);
+    bcache_put(&cache, b);
+}
+
+/* The list of dirty slots follows every way a block becomes dirty or clean:
+ * marked, written back by a flush or an eviction, a write that fails. */
+static void test_the_dirty_list_follows_every_change(void) {
+    struct bbuf *b, *other;
+    setup(false);
+    KTEST_CHECK(cache.ndirty == 0 && cache.dirty_head == 0);
+    for (uint64_t lba = 0; lba < 3u; lba++) {
+        KTEST_CHECK(bcache_get(&cache, lba, &b) == KERR_OK);
+        bcache_dirty(b);
+        bcache_dirty(b); /* twice is once */
+        bcache_put(&cache, b);
+    }
+    KTEST_CHECK(cache.ndirty == 3u && bcache_dirty_bytes(&cache) == 3u * BS);
+    KTEST_CHECK(bcache_flush_range(&cache, 1, 1) == KERR_OK);
+    KTEST_CHECK(cache.ndirty == 2u && bcache_dirty_bytes(&cache) == 2u * BS);
+    for (uint32_t i = 8; i < 8u + SLOTS; i++) { /* evictions write the other two */
+        KTEST_CHECK(bcache_get(&cache, i, &other) == KERR_OK);
+        bcache_put(&cache, other);
+    }
+    KTEST_CHECK(cache.ndirty == 0 && cache.dirty_head == 0 && ram.writes == 3u);
+    KTEST_CHECK(bcache_get(&cache, 5, &b) == KERR_OK);
+    bcache_dirty(b);
+    bcache_put(&cache, b);
+    ram.fail_write = KERR_IO;
+    KTEST_CHECK(bcache_flush(&cache) == KERR_IO && cache.ndirty == 1u); /* still owed to the device */
+    ram.fail_write = KERR_OK;
+    KTEST_CHECK(bcache_flush(&cache) == KERR_OK && cache.ndirty == 0 && cache.dirty_head == 0);
+    for (uint64_t lba = 0; lba < 3u; lba++) { /* and a power cut: forgotten, never written */
+        KTEST_CHECK(bcache_get(&cache, lba, &b) == KERR_OK);
+        b->data[0] = 0xee;
+        bcache_dirty(b);
+        bcache_put(&cache, b);
+    }
+    ram.writes = 0;
+    bcache_lose_what_is_dirty(&cache);
+    KTEST_CHECK(cache.ndirty == 0 && cache.dirty_head == 0 && bcache_flush(&cache) == KERR_OK && ram.writes == 0);
+    KTEST_CHECK(bcache_get(&cache, 1, &b) == KERR_OK && b->data[0] == 1); /* the device's, read again */
+    bcache_put(&cache, b);
+}
+
 /* Bytes that are no part of a cached block are never "checked", and noting
  * them changes nothing. */
 static void test_a_check_of_other_bytes_is_not_remembered(void) {
@@ -508,7 +572,8 @@ static void test_a_failed_write_ahead_holds_the_rest_back(void) {
 #define BIG_BLOCKS 2048u
 
 static uint8_t big_disk[BIG_BLOCKS * BS];
-static uint32_t big_reads, big_writes;
+static uint32_t big_reads, big_writes, big_backwards;
+static uint64_t big_last; /* the block the last write started at */
 
 static int big_read(void *self, uint64_t lba, uint32_t count, void *buf) {
     (void)self;
@@ -519,6 +584,8 @@ static int big_read(void *self, uint64_t lba, uint32_t count, void *buf) {
 
 static int big_write(void *self, uint64_t lba, uint32_t count, const void *buf) {
     (void)self;
+    big_backwards += big_writes != 0 && lba <= big_last ? 1u : 0u;
+    big_last = lba;
     big_writes++;
     memcpy(big_disk + lba * BS, buf, (size_t)count * BS);
     return KERR_OK;
@@ -545,7 +612,7 @@ static uint8_t big_truth[BIG_BLOCKS]; /* what each block's first byte should be 
 static void big_setup(void) {
     memset(big_disk, 0, sizeof big_disk);
     memset(big_truth, 0, sizeof big_truth);
-    big_reads = big_writes = 0;
+    big_reads = big_writes = big_backwards = 0;
     KTEST_CHECK(bcache_table_bytes(BIG_SLOTS) == sizeof big_table);
     KTEST_CHECK(bcache_init_large(&big, &big_dev, big_mem, BIG_SLOTS, big_table) == KERR_OK);
 }
@@ -618,6 +685,33 @@ static void test_a_block_in_use_survives_the_others(void) {
     KTEST_CHECK(big_reads == 0);
 }
 
+/* More dirty blocks than a flush finds with one look (BCACHE_DIRTY_BATCH):
+ * every one written, lowest first, each once, and a range's flush writes
+ * only its own. */
+static void test_a_flush_of_more_dirty_blocks_than_one_look_finds(void) {
+    uint32_t in_range = 0;
+    big_setup();
+    for (uint32_t i = 0; i < 200u; i++) {
+        big_set((uint64_t)i * 7u % BIG_BLOCKS, (uint8_t)(i % 250u + 1u)); /* 0, 7, .. 1393: apart */
+    }
+    for (uint64_t lba = 1500; lba < 1510u; lba++) {
+        big_set(lba, 9); /* one run */
+    }
+    KTEST_CHECK(bcache_dirty_bytes(&big) == 210u * BS);
+    KTEST_CHECK(bcache_flush_range(&big, 0, 700) == KERR_OK);
+    for (uint64_t lba = 0; lba < BIG_BLOCKS; lba++) {
+        in_range += lba < 700u && big_truth[lba] != 0 ? 1u : 0u;
+        KTEST_CHECK(big_disk[lba * BS] == (lba < 700u ? big_truth[lba] : 0));
+    }
+    KTEST_CHECK(big_writes == in_range && in_range == 100u && big_backwards == 0);
+    KTEST_CHECK(bcache_flush(&big) == KERR_OK);
+    for (uint64_t lba = 0; lba < BIG_BLOCKS; lba++) {
+        KTEST_CHECK(big_disk[lba * BS] == big_truth[lba]);
+    }
+    KTEST_CHECK(big_writes == 210u && big_backwards == 0 && bcache_dirty_bytes(&big) == 0);
+    KTEST_CHECK(bcache_flush(&big) == KERR_OK && big_writes == 210u); /* nothing left to write */
+}
+
 static void test_a_discarded_or_invalidated_block_is_read_again(void) {
     big_setup();
     big_set(9, 77);
@@ -657,6 +751,7 @@ int main(void) {
     KTEST_RUN(test_a_large_cache_keeps_as_many_blocks_as_it_has_slots);
     KTEST_RUN(test_a_reused_slot_is_found_under_its_new_block_only);
     KTEST_RUN(test_a_block_in_use_survives_the_others);
+    KTEST_RUN(test_a_flush_of_more_dirty_blocks_than_one_look_finds);
     KTEST_RUN(test_a_discarded_or_invalidated_block_is_read_again);
     KTEST_RUN(test_a_long_random_run_on_a_large_cache);
     KTEST_RUN(test_a_range_flush_writes_only_its_blocks);
@@ -674,6 +769,8 @@ int main(void) {
     KTEST_RUN(test_eviction_writes_dirty_blocks_back);
     KTEST_RUN(test_a_check_is_remembered_until_the_block_is_read_again);
     KTEST_RUN(test_a_check_of_other_bytes_is_not_remembered);
+    KTEST_RUN(test_what_is_owed_a_whole_block);
+    KTEST_RUN(test_the_dirty_list_follows_every_change);
     KTEST_RUN(test_the_least_recently_used_goes_first);
     KTEST_RUN(test_flush_writes_everything_once);
     KTEST_RUN(test_a_failed_read_leaves_nothing_behind);

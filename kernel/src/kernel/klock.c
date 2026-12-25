@@ -104,7 +104,7 @@ static uint64_t trail_cycle[SMP_MAX_HARTS][TRAIL]; /* when each tag of the trail
  * with the sites): the cycles from one tag to the next, or to the hold's end,
  * are the earlier tag's. A tag that carries a thread's id or a progress count
  * is counted as its kind. Written under the lock. */
-#define PHASES 96u
+#define PHASES 512u /* 96 filled under a browser, and a third of all time read "everything else" */
 static struct klock_phase phases[PHASES];
 static uint64_t phase_tag[SMP_MAX_HARTS];   /* the tag the holder is in; 0: none set yet in this hold */
 static uint64_t phase_since[SMP_MAX_HARTS]; /* when it was set (the hold's start for none) */
@@ -178,15 +178,19 @@ static void note_the_syscall(uint32_t me, uint64_t what) {
 }
 
 void klock_let_others_in(void) {
-    uint64_t call;
+    uint64_t call, doing;
     if (!klock_held()) {
         return;
     }
     call = klock_hold_syscall_now();
+    doing = klock_tag_now();
     klock_exit(true);
     (void)klock_enter(); /* the ticket lock: the harts that waited go first */
     if (call != ~0ull) {
         klock_tag(KLOCK_TAG_SYSCALL + call);
+    }
+    if (doing != 0 && doing != KLOCK_TAG_SYSCALL + call) {
+        klock_tag(doing); /* the step it was in goes on */
     }
 }
 

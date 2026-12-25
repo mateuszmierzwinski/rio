@@ -1172,11 +1172,33 @@ static int settle_later(struct xfs *vol) {
     return KERR_OK;
 }
 
+/* A filesystem step as the kernel lock's tag (klock.h); the caller's own when the steps are over. */
+static uint64_t tag_before_the_steps;
+static bool in_steps;
+
+static void tag_the_step(uint32_t step) {
+    if (step == XFS_STEP_NONE) {
+        if (in_steps) {
+            klock_tag(tag_before_the_steps);
+        }
+        in_steps = false;
+        return;
+    }
+    if (!in_steps) {
+        tag_before_the_steps = klock_tag_now();
+        in_steps = true;
+    }
+    klock_tag(KLOCK_TAG_XFS_STEP + step);
+}
+
 int xfsmount_ino_write(uint64_t volume, uint64_t ino, uint64_t off, const void *buf, uint32_t len) {
     struct xfs *vol = NULL;
     struct xfs_inode ip;
     uint32_t put = 0;
-    int rc = enter_ino(volume, ino, EXCLUSIVE, &vol, &ip);
+    int rc;
+    xfs_set_step_hook(tag_the_step);
+    klock_tag(KLOCK_TAG_FILE_STEP + 1u); /* entering the volume and reading the inode */
+    rc = enter_ino(volume, ino, EXCLUSIVE, &vol, &ip);
     rc = rc != KERR_OK ? rc : xfs_file_write(vol, &ip, off, buf, len, &put);
     if (rc == KERR_OK) {
         note_behind(vol);
@@ -1202,7 +1224,9 @@ int xfsmount_checkpoint(void) {
     int first = KERR_OK;
     for (uint32_t i = 0; i < BEHIND_MAX; i++) {
         struct xfs *vol = enter_volume_for(behind[i], EXCLUSIVE, false); /* a checkpoint changes no name */
-        int rc = vol != NULL ? xfs_flush(vol) : KERR_OK;
+        int rc;
+        xfs_set_step_hook(tag_the_step);
+        rc = vol != NULL ? xfs_flush(vol) : KERR_OK;
         behind[i] = NULL; /* an unmounted one has been put down by its unmount */
         leave_volume(vol);
         first = first == KERR_OK ? rc : first;

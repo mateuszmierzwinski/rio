@@ -271,6 +271,15 @@ section 2's row 12): it works since the kernel fixes of 2026-12-24, and without 
 was a fork of the parent, 50 ms in one hold of the lock. Kernel time is still 44% of all time under this load,
 most of it harts waiting for the lock.
 
+**What its writes cost (2026-12-25, plan K5.7).** With the lock no longer held for seconds, `fsync` was a fifth
+of the kernel lock's time under the same page: Firefox's SQLite databases are appended to and synced all the
+time. Six things in the filesystem's write path were cut (`refs/minikern/2026-12-25-write-path.txt`): the
+longest `fsync` went from 1.76 s to 0.21 s, the average from 20 ms to 6 ms, and programs get 31% of the
+processors where they had 24%. Making and removing a file is still about 1 ms each and is now the largest part
+(SQLite's journals are made and removed for every transaction). A cold load of onet.pl is not the measure it
+was: the page is heavier than on 2026-12-24 (the same file has the same script's figures for both kernels on
+one day).
+
 **How such a cost is found** (repeat for the next program that keeps the board busy): `head -1 /proc/stat`
 twice says user or kernel time; `/proc/klock` twice says how long the lock is held and waited for;
 `/proc/syscalls` twice says which calls and how many; `echo 1 > /proc/klocksites` (root), wait,

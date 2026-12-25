@@ -13,9 +13,7 @@
  * filesystem's size before any block number is used. */
 
 static void zero_fill(uint8_t *at, uint32_t n) {
-    for (uint32_t i = 0; i < n; i++) {
-        at[i] = 0;
-    }
+    (void)memset(at, 0, n);
 }
 
 /* A file held inside its own inode: a symbolic link's target, or a
@@ -164,11 +162,17 @@ static int write_chunk(struct xfs *fs, const struct xfs_inode *ip, uint64_t at, 
      * which is other files' contents, silently. */
     {
         uint64_t block = e.startblock + ((at >> fs->blocklog) - e.startoff);
+        /* A block written whole is not read first: nothing of what the
+         * device has is kept, and the read was a device wait for every page
+         * of a file the cache did not hold. */
+        bool whole = within == 0 && chunk == fs->blocksize;
         if (ip->realtime) {
             if (fs->rt_cache == NULL) {
                 return KERR_NODEV;
             }
             rc = bcache_get(fs->rt_cache, block, &b);
+        } else if (whole && fs->cache->dev->block_size == fs->blocksize) {
+            rc = bcache_get_zeroed_untold(fs->cache, xfs_fsb_to_block(fs, block), &b);
         } else {
             rc = bcache_get(fs->cache, xfs_fsb_to_block(fs, block), &b);
         }
@@ -189,7 +193,11 @@ static int write_chunk(struct xfs *fs, const struct xfs_inode *ip, uint64_t at, 
  * allocation. */
 static uint64_t allocated_bytes(const struct xfs *fs, const struct xfs_inode *ip) {
     uint64_t end = 0;
-    for (uint64_t block = 0;; block++) {
+    /* **From the file's last block on, not from its first.** What lies before
+     * the end of the file is never beyond it, and walking every extent of a
+     * file to learn that was a tree descent an extent for every write: 3 ms
+     * of each `fsync` of a browser's much-appended databases (plan K5.7). */
+    for (uint64_t block = ip->size != 0 ? (ip->size - 1u) >> fs->blocklog : 0;; block++) {
         struct xfs_extent e;
         if (xfs_bmap(fs, ip, block, &e) != KERR_OK) {
             break;
@@ -274,14 +282,24 @@ static int grow_realtime(struct xfs *fs, struct xfs_fork_map *m, uint64_t logica
     return KERR_OK;
 }
 
-/* One block from an allocation group, next to the file's last one when that
- * is free, recorded in the reverse map and then in the map.
+/* Zeroes `count` blocks from `fsb`: what they held before is nobody's to see. */
+static int zero_blocks(struct xfs *fs, uint64_t fsb, uint32_t count) {
+    int rc = KERR_OK;
+    for (uint32_t i = 0; rc == KERR_OK && i < count; i++) {
+        rc = xfs_zero_block(fs, fsb + i);
+    }
+    return rc;
+}
+
+/* `count` blocks in a row from an allocation group, next to the file's last
+ * one when those are free, recorded in the reverse map and then in the map.
+ * KERR_NOSPC when no group has that many in a row: the caller asks for fewer.
  *
  * **The reverse map before the fork**, so that each failure has one thing
- * to undo: a block the map refused goes back to the allocator, and one the
- * fork refused leaves the map as well. */
+ * to undo: blocks the map refused go back to the allocator, and ones the
+ * fork refused leave the map as well. */
 static int grow_from_group(struct xfs *fs, const struct xfs_inode *ip, struct xfs_fork_map *m,
-                           uint64_t logical) {
+                           uint64_t logical, uint32_t count) {
     uint32_t want = 0, got = 0, agno = xfs_fsb_ag(fs, ip->ino >> fs->inopblog);
     uint64_t mask = ((uint64_t)1 << fs->agblklog) - 1u, fsb;
     struct xfs_extent e;
@@ -291,44 +309,60 @@ static int grow_from_group(struct xfs *fs, const struct xfs_inode *ip, struct xf
         agno = xfs_fsb_ag(fs, last->startblock);
         want = (uint32_t)((last->startblock + last->blockcount) & mask);
     }
-    rc = xfs_alloc_somewhere(fs, &agno, 1u, want, &got);
+    rc = xfs_alloc_somewhere(fs, &agno, count, want, &got);
     if (rc != KERR_OK) {
         return rc;
     }
     fsb = ((uint64_t)agno << fs->agblklog) | got;
-    e = (struct xfs_extent){.startoff = logical, .startblock = fsb, .blockcount = 1};
-    rc = xfs_zero_block(fs, fsb);
-    rc = rc != KERR_OK ? rc : xfs_rmap_map(fs, fsb, 1u, ip->ino, logical);
+    e = (struct xfs_extent){.startoff = logical, .startblock = fsb, .blockcount = count};
+    rc = zero_blocks(fs, fsb, count);
+    rc = rc != KERR_OK ? rc : xfs_rmap_map(fs, fsb, count, ip->ino, logical);
     if (rc == KERR_OK && (rc = xfs_fork_map_add(m, &e)) != KERR_OK) {
-        (void)xfs_rmap_unmap(fs, fsb, 1u, ip->ino, logical);
+        (void)xfs_rmap_unmap(fs, fsb, count, ip->ino, logical);
     }
     if (rc != KERR_OK) {
-        (void)xfs_free_extent(fs, agno, got, 1u);
+        (void)xfs_free_extent(fs, agno, got, count);
     }
     return rc;
 }
 
 /* The logical block just past the map's last extent. */
 
-/* One more block, at `logical`, charged to the owner's quota first.
+/* `want` more blocks at `logical` (a realtime file: one extent of its own
+ * size), charged to the owner's quota first; *added says how many came.
  *
- * **The quota is asked before the block is taken.** Charging afterwards
+ * **The quota is asked before the blocks are taken.** Charging afterwards
  * would mean an owner over their limit still consumed the space, and
  * giving it back needs the allocator's free path — which is more work than
  * not allocating. A filesystem with no quotas pays one comparison for this. */
-static int add_block(struct xfs *fs, const struct xfs_inode *ip, struct xfs_fork_map *m,
-                     uint64_t logical, uint32_t *added) {
-    int32_t charge = ip->realtime ? (int32_t)fs->rextsize : 1;
+static int add_some(struct xfs *fs, const struct xfs_inode *ip, struct xfs_fork_map *m,
+                    uint64_t logical, uint32_t want, uint32_t *added) {
+    int32_t charge = ip->realtime ? (int32_t)fs->rextsize : (int32_t)want;
     int rc = xfs_quota_charge_all(fs, ip, charge, 0);
     if (rc != KERR_OK) {
         return rc;
     }
-    *added = 1u;
-    rc = ip->realtime ? grow_realtime(fs, m, logical, added) : grow_from_group(fs, ip, m, logical);
+    *added = want;
+    rc = ip->realtime ? grow_realtime(fs, m, logical, added) : grow_from_group(fs, ip, m, logical, want);
     if (rc != KERR_OK) {
         (void)xfs_quota_charge_all(fs, ip, -charge, 0);
     }
     return rc;
+}
+
+/* What one request to the allocator asks for at most: a write handed over
+ * by the file cache is a run of pages, and a block a request (as this was
+ * until 2026-12-25) was a pass over both free-space trees for every page:
+ * 16 s of the kernel lock in four minutes of a browser (plan K5.7). */
+#define GROW_BLOCKS_A_REQUEST 64u
+
+/* More blocks at `logical`, as many of `want` as come in a row: all of them,
+ * or, where no group has that many together, one. */
+static int add_a_run(struct xfs *fs, const struct xfs_inode *ip, struct xfs_fork_map *m,
+                     uint64_t logical, uint64_t want, uint32_t *added) {
+    uint32_t ask = want < GROW_BLOCKS_A_REQUEST ? (uint32_t)want : GROW_BLOCKS_A_REQUEST;
+    int rc = add_some(fs, ip, m, logical, ask, added);
+    return rc == KERR_NOSPC && ask > 1u ? add_some(fs, ip, m, logical, 1u, added) : rc;
 }
 
 /* Adds blocks from the map's end — or from `from`, past a gap that stays a
@@ -339,12 +373,13 @@ static int add_blocks(struct xfs *fs, const struct xfs_inode *ip, struct xfs_for
     int rc = KERR_OK;
     *added = 0;
     for (uint64_t next = map_end(m); rc == KERR_OK && next < upto; next = map_end(m)) {
+        uint64_t at = next > from ? next : from;
         uint32_t count = 0;
         if (m->count + 1u > cap) {
             rc = KERR_NOTSUP; /* before allocating: a block not mapped would leak */
             break;
         }
-        rc = add_block(fs, ip, m, next > from ? next : from, &count);
+        rc = add_a_run(fs, ip, m, at, upto - at, &count);
         *added += rc == KERR_OK ? count : 0u;
     }
     return rc;
@@ -468,9 +503,12 @@ static int file_write_as_one(struct xfs *fs, struct xfs_inode *ip, uint64_t off,
     if ((rc = write_is_possible(fs, ip)) != KERR_OK) {
         return rc;
     }
-    if (off + len > allocated_bytes(fs, ip) && (rc = grow_file(fs, ip, off, off + len)) != KERR_OK) {
+    xfs_step(XFS_STEP_GROW);
+    if (off + len > ip->size && off + len > allocated_bytes(fs, ip) &&
+        (rc = grow_file(fs, ip, off, off + len)) != KERR_OK) {
         return rc;
     }
+    xfs_step(XFS_STEP_BLOCKS_OF_A_WRITE);
     while (done < len) {
         uint64_t at = off + done;
         uint32_t within = (uint32_t)(at & (fs->blocksize - 1u));
@@ -488,6 +526,7 @@ static int file_write_as_one(struct xfs *fs, struct xfs_inode *ip, uint64_t off,
     if (off + done <= ip->size) {
         return KERR_OK;
     }
+    xfs_step(XFS_STEP_SIZE);
     rc = record_new_size(fs, ip, off + done);
     if (rc == KERR_OK) {
         /* The in-memory inode follows the disk, or nothing above this ever
@@ -503,5 +542,8 @@ int xfs_file_write(struct xfs *fs, struct xfs_inode *ip, uint64_t off, const voi
     int rc;
     xfs_txn_begin(fs);
     rc = file_write_as_one(fs, ip, off, buf, len, put);
-    return xfs_txn_end(fs, rc);
+    xfs_step(XFS_STEP_COMMIT);
+    rc = xfs_txn_end(fs, rc);
+    xfs_step(XFS_STEP_NONE);
+    return rc;
 }

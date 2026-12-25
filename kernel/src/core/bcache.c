@@ -1,3 +1,4 @@
+#include "core/bytes.h"
 #include "core/bcache.h"
 
 #include <stddef.h>
@@ -5,11 +6,7 @@
 #include "core/errno.h"
 
 static void copy_bytes(void *dst, const void *src, uint32_t n) {
-    uint8_t *d = dst;
-    const uint8_t *s = src;
-    for (uint32_t i = 0; i < n; i++) {
-        d[i] = s[i];
-    }
+    (void)memmove(dst, src, n);
 }
 
 static bool device_is_usable(const struct blockdev *dev) {
@@ -101,9 +98,40 @@ static void unchain(struct bcache *c, struct bbuf *b) {
     b->chain = 0;
 }
 
+/* Marks a slot dirty or clean, and keeps the list of dirty slots: in at the
+ * head, out from wherever it is. Nothing if it is so already. */
+static void set_dirty(struct bcache *c, struct bbuf *b, bool dirty) {
+    uint32_t me = (uint32_t)(b - c->slots) + 1u;
+    if (b->dirty == dirty) {
+        return;
+    }
+    b->dirty = dirty;
+    if (dirty) {
+        b->dirty_prev = 0;
+        b->dirty_next = c->dirty_head;
+        if (c->dirty_head != 0) {
+            c->slots[c->dirty_head - 1u].dirty_prev = me;
+        }
+        c->dirty_head = me;
+        c->ndirty++;
+        return;
+    }
+    if (b->dirty_prev != 0) {
+        c->slots[b->dirty_prev - 1u].dirty_next = b->dirty_next;
+    } else {
+        c->dirty_head = b->dirty_next;
+    }
+    if (b->dirty_next != 0) {
+        c->slots[b->dirty_next - 1u].dirty_prev = b->dirty_prev;
+    }
+    b->dirty_next = b->dirty_prev = 0;
+    c->ndirty--;
+}
+
 /* The slot is no block's any more. */
 static void forget(struct bcache *c, struct bbuf *b) {
     unchain(c, b);
+    set_dirty(c, b, false);
     b->valid = false;
 }
 
@@ -112,10 +140,10 @@ static void forget(struct bcache *c, struct bbuf *b) {
  * `bcache_dirty` during the write survives it, and a failure puts it back. */
 static int write_back(struct bcache *c, struct bbuf *b) {
     int rc;
-    b->dirty = false;
+    set_dirty(c, b, false);
     rc = c->dev->write(c->dev->self, b->lba, 1, b->data);
     if (rc != KERR_OK) {
-        b->dirty = true;
+        set_dirty(c, b, true);
         return rc;
     }
     c->writebacks++;
@@ -226,9 +254,8 @@ static int get_zeroed(struct bcache *c, uint64_t lba, struct bbuf **out, bool te
     int rc = claim_locked(c, lba, false, out);
     if (rc == KERR_OK) {
         (*out)->checked_len = 0; /* another block's life: what was found in the old one says nothing */
-        for (uint32_t i = 0; i < c->dev->block_size; i++) {
-            (*out)->data[i] = 0;
-        }
+        (*out)->owed = 0;
+        (void)memset((*out)->data, 0, c->dev->block_size);
         if (tell) {
             bcache_dirty(*out);
         } else {
@@ -273,6 +300,18 @@ void bcache_note_checked(struct bcache *c, const uint8_t *at, uint32_t len) {
     }
 }
 
+bool bcache_owe(struct bcache *c, const uint8_t *at, uint32_t len, uint32_t what) {
+    uint32_t bit = 0;
+    struct bbuf *b = part_at(c, at, len, &bit);
+    if (b == NULL || len != c->dev->block_size || what == 0) {
+        return false;
+    }
+    b->owed = what;
+    b->checked = bit; /* its holder vouches for it until then */
+    b->checked_len = len;
+    return true;
+}
+
 int bcache_get_zeroed(struct bcache *c, uint64_t lba, struct bbuf **out) {
     return get_zeroed(c, lba, out, true);
 }
@@ -289,14 +328,16 @@ void bcache_put(struct bcache *c, struct bbuf *b) {
 }
 
 void bcache_dirty(struct bbuf *b) {
-    b->dirty = true;
+    bcache_dirty_untold(b);
     if (b->owner != NULL && b->owner->on_dirty != NULL) {
         b->owner->on_dirty(b->owner->on_dirty_self, b);
     }
 }
 
 void bcache_dirty_untold(struct bbuf *b) {
-    b->dirty = true;
+    if (b->owner != NULL) {
+        set_dirty(b->owner, b, true);
+    }
 }
 
 void bcache_pin(struct bbuf *b) {
@@ -326,9 +367,9 @@ static struct bbuf *dirty_at(struct bcache *c, uint64_t lba) {
 /* The dirty slot with the lowest block number at or above `from`, or NULL. */
 static struct bbuf *lowest_dirty_from(struct bcache *c, uint64_t from) {
     struct bbuf *best = NULL;
-    for (uint32_t i = 0; i < c->nslots; i++) {
-        struct bbuf *b = &c->slots[i];
-        if (b->valid && b->dirty && b->lba >= from && (best == NULL || b->lba < best->lba)) {
+    for (uint32_t at = c->dirty_head; at != 0; at = c->slots[at - 1u].dirty_next) {
+        struct bbuf *b = &c->slots[at - 1u];
+        if (b->valid && b->lba >= from && (best == NULL || b->lba < best->lba)) {
             best = b;
         }
     }
@@ -351,7 +392,7 @@ static void mark_run(struct bcache *c, uint64_t lba, uint32_t n, bool dirty) {
     for (uint32_t i = 0; i < n; i++) {
         struct bbuf *b = find(c, lba + i);
         if (b != NULL) {
-            b->dirty = dirty;
+            set_dirty(c, b, dirty);
         }
     }
 }
@@ -389,22 +430,59 @@ static int write_singly(struct bcache *c, uint64_t lba, uint32_t n) {
     return first;
 }
 
+/* Fills `c->lowest` with the lowest dirty block numbers in [from, hi),
+ * ascending, at most a batch of them; returns how many. One look at the
+ * dirty slots, and no device call while it looks. */
+static uint32_t lowest_dirty_batch(struct bcache *c, uint64_t from, uint64_t hi) {
+    uint32_t n = 0;
+    for (uint32_t at = c->dirty_head; at != 0; at = c->slots[at - 1u].dirty_next) {
+        const struct bbuf *b = &c->slots[at - 1u];
+        uint32_t i;
+        if (!b->valid || b->lba < from || b->lba >= hi ||
+            (n == BCACHE_DIRTY_BATCH && b->lba > c->lowest[n - 1u])) {
+            continue;
+        }
+        n += n < BCACHE_DIRTY_BATCH ? 1u : 0u; /* full: the highest falls out */
+        for (i = n - 1u; i > 0 && c->lowest[i - 1u] > b->lba; i--) {
+            c->lowest[i] = c->lowest[i - 1u];
+        }
+        c->lowest[i] = b->lba;
+    }
+    return n;
+}
+
+/* The run of dirty blocks that starts at `lba`, written; how long it was. */
+static uint32_t flush_one_run(struct bcache *c, uint64_t lba, uint64_t hi, int *first) {
+    uint32_t n = run_length(c, dirty_at(c, lba), hi);
+    int rc = n > 1u ? write_run(c, lba, n) : KERR_IO;
+    if (rc != KERR_OK) {
+        rc = write_singly(c, lba, n);
+    }
+    *first = *first == KERR_OK ? rc : *first;
+    return n;
+}
+
 /* Every dirty block in [lo, hi) written back, consecutive ones together
  * when there is a gather buffer, in block order; each run is visited once,
- * so a failing one is not retried here. A single block goes out on its own. */
+ * so a failing one is not retried here. A single block goes out on its own.
+ * The dirty blocks are found a batch at a time: a block of the batch that an
+ * earlier run took with it, or that is clean by now, is passed over. */
 static int flush_runs(struct bcache *c, uint64_t lo, uint64_t hi) {
     int first = KERR_OK;
     uint64_t from = lo;
-    struct bbuf *b;
-    while ((b = lowest_dirty_from(c, from)) != NULL && b->lba < hi) {
-        uint64_t lba = b->lba;
-        uint32_t n = run_length(c, b, hi);
-        int rc = n > 1u ? write_run(c, lba, n) : KERR_IO;
-        if (rc != KERR_OK) {
-            rc = write_singly(c, lba, n);
+    uint32_t found;
+    while ((found = lowest_dirty_batch(c, from, hi)) != 0) {
+        uint64_t last = c->lowest[found - 1u];
+        for (uint32_t i = 0; i < found; i++) {
+            uint64_t lba = c->lowest[i];
+            if (lba >= from && dirty_at(c, lba) != NULL) {
+                from = lba + flush_one_run(c, lba, hi, &first);
+            }
         }
-        first = first == KERR_OK ? rc : first;
-        from = lba + n;
+        from = from > last ? from : last + 1u;
+        if (found < BCACHE_DIRTY_BATCH) {
+            break;
+        }
     }
     return first;
 }
@@ -460,8 +538,8 @@ void bcache_counts(const struct bcache *c, struct bcache_counts *out) {
 
 uint64_t bcache_dirty_bytes(const struct bcache *c) {
     uint64_t n = 0;
-    for (uint32_t i = 0; c->dev != NULL && i < c->nslots; i++) {
-        n += c->slots[i].valid && c->slots[i].dirty ? c->dev->block_size : 0u;
+    for (uint32_t at = c->dev != NULL ? c->dirty_head : 0; at != 0; at = c->slots[at - 1u].dirty_next) {
+        n += c->slots[at - 1u].valid ? c->dev->block_size : 0u;
     }
     return n;
 }
@@ -497,6 +575,14 @@ int bcache_flush(struct bcache *c) {
     rc = flush_all(c);
     exclusion_give(&c->lock);
     return rc;
+}
+
+void bcache_lose_what_is_dirty(struct bcache *c) {
+    exclusion_take(&c->lock);
+    while (c->dirty_head != 0) {
+        forget(c, &c->slots[c->dirty_head - 1u]);
+    }
+    exclusion_give(&c->lock);
 }
 
 void bcache_invalidate(struct bcache *c) {

@@ -1,3 +1,4 @@
+#include "core/bytes.h"
 #include "core/bcache.h"
 #include "core/errno.h"
 #include "core/xfs/xfs_internal.h"
@@ -102,15 +103,11 @@ static void put_le32(uint8_t *p, uint32_t v) {
 }
 
 static void copy(uint8_t *dst, const uint8_t *src, uint32_t n) {
-    for (uint32_t i = 0; i < n; i++) {
-        dst[i] = src[i];
-    }
+    (void)memmove(dst, src, n);
 }
 
 static void zero(uint8_t *dst, uint32_t n) {
-    for (uint32_t i = 0; i < n; i++) {
-        dst[i] = 0;
-    }
+    (void)memset(dst, 0, n);
 }
 
 /* Every multi-byte field of an inode core whose place does not depend on
@@ -419,18 +416,45 @@ int xfs_log_mark_clean(struct xfs *fs) {
     return rc != KERR_OK ? rc : flush_log(fs);
 }
 
-int xfs_log_checkpoint(struct xfs *fs) {
-    int rc = flush_log(fs);
-    rc = rc != KERR_OK ? rc : bcache_flush(fs->cache);
-    if (rc != KERR_OK || !fs->log_open) {
-        return rc;
+static void (*step_hook)(uint32_t step);
+
+void xfs_set_step_hook(void (*hook)(uint32_t step)) {
+    step_hook = hook;
+}
+
+void xfs_step(uint32_t which) {
+    if (step_hook != NULL) {
+        step_hook(which);
     }
+}
+
+/* Says which part of a checkpoint begins; 0 when it is over. */
+static void step(uint32_t which) {
+    xfs_step(which);
+}
+
+/* The checkpoint's second half, once the log and the blocks are on the
+ * device: the transactions let go and the log closed. */
+static int close_the_log(struct xfs *fs) {
+    step(XFS_STEP_LET_GO);
     xfs_txn_checkpointed(fs); /* nothing the log holds will be replayed over what is in place */
     if (fs->skip_unmount_record) {
         fs->log_open = false; /* in place now: the next record is its own tail */
         return KERR_OK;
     }
+    step(XFS_STEP_CLOSE);
     return xfs_log_mark_clean(fs);
+}
+
+int xfs_log_checkpoint(struct xfs *fs) {
+    int rc;
+    step(XFS_STEP_LOG);
+    rc = flush_log(fs);
+    step(XFS_STEP_BLOCKS);
+    rc = rc != KERR_OK ? rc : bcache_flush(fs->cache);
+    rc = rc != KERR_OK || !fs->log_open ? rc : close_the_log(fs);
+    step(XFS_STEP_NONE);
+    return rc;
 }
 
 /* Basic blocks the log holds that a replay may still need: from the first

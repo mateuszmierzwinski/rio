@@ -34,6 +34,7 @@
 #include "core/bcache.h"
 #include "core/errno.h"
 #include "core/xfs/xfs_internal.h"
+#include "lib/crc32c.h"
 
 static struct xfs_txn *txn_of(const struct xfs *fs) {
     return &xfs_scratch_of(fs)->txn;
@@ -80,6 +81,23 @@ void xfs_txn_checkpointed(struct xfs *fs) {
     t->nlogged = 0;
 }
 
+/* The checksum a block was left owing (`xfs_reseal` inside an operation):
+ * computed now, once, over whatever the operation made of the block. */
+static void seal_what_is_owed(struct bbuf *b, uint32_t len) {
+    uint32_t at = b->owed - 1u, crc;
+    if (b->owed == 0) {
+        return;
+    }
+    b->owed = 0;
+    for (uint32_t i = 0; i < 4u; i++) {
+        b->data[at + i] = 0;
+    }
+    crc = crc32c(b->data, len);
+    for (uint32_t i = 0; i < 4u; i++) {
+        b->data[at + i] = (uint8_t)(crc >> (8u * i));
+    }
+}
+
 /* Logs what the transaction holds, in one commit, and lets the blocks go. */
 static int commit(struct xfs *fs, struct xfs_txn *t) {
     int rc = KERR_OK;
@@ -87,6 +105,7 @@ static int commit(struct xfs *fs, struct xfs_txn *t) {
         return KERR_OK;
     }
     for (uint32_t i = 0; i < t->n; i++) {
+        seal_what_is_owed(t->joined[i], fs->cache->dev->block_size);
         t->block[i] = t->joined[i]->lba;
     }
     if (xfs_writable(fs) && fs->log_cache != NULL) {
@@ -122,6 +141,7 @@ static void joined_hook(void *self, struct bbuf *b) {
     }
     if (t->depth == 0) {
         t->outside++;
+        seal_what_is_owed(b, fs->cache->dev->block_size); /* nothing will end for it: now */
         return;
     }
     for (uint32_t i = 0; i < t->n; i++) {
@@ -168,6 +188,7 @@ bool xfs_txn_open(const struct xfs *fs) {
 static void unjoin(struct xfs *fs, struct xfs_txn *t, uint64_t lba) {
     for (uint32_t i = 0; i < t->n; i++) {
         if (t->joined[i]->lba == lba) {
+            t->joined[i]->owed = 0; /* freed: nothing is owed to what it was */
             bcache_put(fs->cache, t->joined[i]);
             t->joined[i] = t->joined[--t->n];
             return;

@@ -558,6 +558,19 @@ typedef int (*xfs_dirent_fn)(void *self, const struct xfs_dirent *entry);
  * KERR_NOTSUP for a feature we refuse (the log says which), KERR_IO for a
  * structure that failed its checksum, KERR_BUSY-shaped KERR_NOTSUP for a
  * dirty log. The filesystem is left unmounted on any failure. */
+/* **Where a checkpoint is**, told to whoever asks (the kernel's lock
+ * instrument: which part of an `fsync` the time is in). */
+#define XFS_STEP_NONE 0u   /* over */
+#define XFS_STEP_LOG 1u    /* the log's blocks to the device */
+#define XFS_STEP_BLOCKS 2u /* every other dirty block */
+#define XFS_STEP_LET_GO 3u /* the transactions' blocks let go */
+#define XFS_STEP_CLOSE 4u  /* the unmount record that closes the log */
+#define XFS_STEP_GROW 5u   /* a file write: blocks for what lies past its end */
+#define XFS_STEP_BLOCKS_OF_A_WRITE 6u /* each block made writable and filled */
+#define XFS_STEP_SIZE 7u   /* the new length recorded */
+#define XFS_STEP_COMMIT 8u /* a transaction's blocks sealed and put in the log */
+void xfs_set_step_hook(void (*hook)(uint32_t step));
+
 int xfs_mount(struct xfs *fs, struct bcache *cache);
 
 /* The label of the XFS whose superblock is in `sb` (`len` bytes of block 0),

@@ -1,3 +1,4 @@
+#include "core/bytes.h"
 #include "core/bcache.h"
 #include "core/console.h"
 #include "core/errno.h"
@@ -97,15 +98,11 @@ static void put_le32(uint8_t *p, uint32_t v) {
 }
 
 static void zero(uint8_t *p, uint32_t n) {
-    for (uint32_t i = 0; i < n; i++) {
-        p[i] = 0;
-    }
+    (void)memset(p, 0, n);
 }
 
 static void copy(uint8_t *dst, const uint8_t *src, uint32_t n) {
-    for (uint32_t i = 0; i < n; i++) {
-        dst[i] = src[i];
-    }
+    (void)memmove(dst, src, n);
 }
 
 /* Recomputes a self-describing structure's checksum over len bytes. */
@@ -116,6 +113,9 @@ void xfs_reseal(const struct xfs *fs, uint8_t *at, uint32_t len, uint32_t crc_of
          * of the literal area: writing a checksum there would overwrite
          * the fork and corrupt the file it belongs to. */
         return;
+    }
+    if (xfs_txn_open(fs) && bcache_owe(fs->cache, at, len, crc_off + 1u)) {
+        return; /* a whole block inside an operation: sealed once, when its transaction ends (xfs_txn.c) */
     }
     put_le32(at + crc_off, 0);
     put_le32(at + crc_off, crc32c(at, len));

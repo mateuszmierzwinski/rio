@@ -629,6 +629,7 @@ cc_library(
         "src/core/boardspec.h",
         "src/core/bootopts.h",
         "src/core/bootinfo.h",
+        "src/core/bytes.h",
         "src/core/cmdline.h",
         "src/core/utsname.h",
         "src/core/errno.h",
@@ -1782,6 +1783,25 @@ cc_library(
 )
 
 # ── host tests, which need no board and no emulator ────────────────────────
+
+# The kernel's own memset, memcpy and memmove, compiled into the test under
+# other names and compared with the host's (lib/kmem.c is the kernel's only).
+cc_library(
+    name = "kmem_text",
+    testonly = True,
+    strip_include_prefix = "src",
+    textual_hdrs = ["src/lib/kmem.c"],
+)
+
+cc_test(
+    name = "kmem_test",
+    size = "small",
+    srcs = ["test/kmem_test.c"],
+    deps = [
+        ":kmem_text",
+        ":ktest",
+    ],
+)
 
 cc_test(
     name = "kfmt_test",

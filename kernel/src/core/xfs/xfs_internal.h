@@ -4,6 +4,7 @@
 #ifndef MINIKERN_CORE_XFS_XFS_INTERNAL_H
 #define MINIKERN_CORE_XFS_XFS_INTERNAL_H
 
+#include "core/bytes.h"
 #include "core/xfs/xfs.h"
 #include "core/xfs/xfs_format.h"
 #include "core/xfs/xfs_replay_pass.h"
@@ -41,9 +42,7 @@ static inline uint32_t xfs_fsb_ag(const struct xfs *fs, uint64_t fsb) {
  * gathering a directory block both do it, and `memcpy` is not available to
  * a freestanding core that deliberately links no libc. */
 static inline void xfs_copy_bytes(uint8_t *dst, const uint8_t *src, uint32_t n) {
-    for (uint32_t i = 0; i < n; i++) {
-        dst[i] = src[i];
-    }
+    (void)memmove(dst, src, n);
 }
 
 /* True when fsb names a block inside the filesystem. */
@@ -620,6 +619,8 @@ bool xfs_txn_open(const struct xfs *fs);
 void xfs_txn_freed(struct xfs *fs, uint64_t fsb, uint32_t count);
 /* A checkpoint was taken: nothing the log holds will be replayed. */
 void xfs_txn_checkpointed(struct xfs *fs);
+/* Tells the step hook (xfs.h) which part of an operation begins; 0: over. */
+void xfs_step(uint32_t which);
 void xfs_txn_counts(const struct xfs *fs, uint64_t *outside, uint64_t *rolled);
 
 /* One extent record, unpacked. */

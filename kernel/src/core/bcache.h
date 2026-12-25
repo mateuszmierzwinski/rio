@@ -35,9 +35,17 @@ struct bbuf {
     struct bcache *owner; /* the cache it is a slot of: `bcache_dirty` tells its hook */
     uint32_t checked;     /* bcache_note_checked's: which parts, each `checked_len` long, were found whole */
     uint32_t checked_len; /* 0: none yet */
+    uint32_t owed;        /* bcache_owe's: what its holder still has to do to the whole block; 0: nothing */
+    uint32_t dirty_next, dirty_prev; /* the cache's list of its dirty slots, as index + 1; 0: the end */
     bool chained;   /* in the index under `lba` (a large cache's; see bcache_init_large) */
     uint32_t chain; /* the next slot of its bucket, as index + 1; 0: the last */
 };
+
+/* How many dirty blocks a flush finds with one look at the dirty ones. With
+ * a look at every slot for every run, a checkpoint of a few hundred runs in
+ * an 8,192-slot cache was millions of slots visited: milliseconds of every
+ * `fsync` under a browser (plan K5.7). */
+#define BCACHE_DIRTY_BATCH 128u
 
 /* **`lock` protects the slot table and the gather buffer** — every slot's
  * `lba`, `valid` and `refs`, the choice of a victim and the fill that
@@ -62,6 +70,12 @@ struct bcache {
     uint32_t *buckets; /* a large cache's index by block number: slot index + 1, 0 for none; NULL: slots are searched */
     uint32_t nbuckets; /* a power of two */
     uint32_t hand;     /* where the search for a victim goes on */
+    /* The dirty slots, listed: a flush looks at these and not at every slot.
+     * `dirty_head` is index + 1 of the first, 0 for none. */
+    uint32_t dirty_head, ndirty;
+    /* A flush's worklist: the lowest dirty block numbers of its range, in
+     * order, found by one look at the dirty slots (bcache.c, `flush_runs`). */
+    uint64_t lowest[BCACHE_DIRTY_BATCH];
     /* Told of every block marked dirty with `bcache_dirty` (`bcache_set_dirty_hook`). */
     void (*on_dirty)(void *self, struct bbuf *b);
     void *on_dirty_self;
@@ -137,6 +151,22 @@ void bcache_set_lock(struct bcache *c, struct exclusion_port lock);
  * for bytes that are not such a part of this cache. */
 bool bcache_was_checked(const struct bcache *c, const uint8_t *at, uint32_t len);
 void bcache_note_checked(struct bcache *c, const uint8_t *at, uint32_t len);
+
+/* **Something a holder owes a whole block before it leaves the cache's
+ * hands**, noted on the slot: a filesystem's checksum, which it would
+ * otherwise recompute after every change (eight times in one allocation;
+ * a third of a write's time, plan K5.7) and now computes once, when its
+ * transaction ends. True, with `what` (not 0) noted and the block marked
+ * checked, when `at` is the whole of a cached block; false, and nothing
+ * noted, for anything else: the caller does it now. The holder reads and
+ * clears `owed` itself; a block read again or claimed zeroed owes nothing. */
+bool bcache_owe(struct bcache *c, const uint8_t *at, uint32_t len, uint32_t what);
+
+/* **What a power cut does to the cache**: every dirty block forgotten,
+ * unwritten, whoever holds it. For a test that cuts the power; nothing that
+ * runs may call it. (A test that cleared the slots' flags itself left the
+ * list of dirty slots pointing at them: an endless flush, 2026-12-25.) */
+void bcache_lose_what_is_dirty(struct bcache *c);
 
 /* The block at lba, read from the device if it is not already here, pinned.
  * KERR_OK and *out set, or KERR_INVAL/KERR_IO/KERR_NOMEM (every slot

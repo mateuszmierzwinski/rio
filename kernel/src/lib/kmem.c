@@ -2,8 +2,23 @@
  * (struct copies and initialisers). Kernel-only: a host build has libc's. */
 #include <stddef.h>
 
+/* A word of the machine that may alias anything: what a copy moves at a time.
+ * A byte at a time (as these were until 2026-12-25) is eight stores where one
+ * will do, and every structure copy, cache page and log record went through
+ * it. Only whole, aligned words: the U74 has no unaligned access of its own
+ * (the firmware emulates it, hundreds of times slower). */
+typedef unsigned long __attribute__((may_alias)) word_t;
+#define WORD sizeof(word_t)
+
 void *memset(void *dst, int c, size_t n) {
     unsigned char *d = dst;
+    word_t fill = (word_t)(unsigned char)c * (word_t)0x0101010101010101ul;
+    for (; n > 0 && ((unsigned long)d & (WORD - 1u)) != 0; n--) {
+        *d++ = (unsigned char)c;
+    }
+    for (; n >= WORD; n -= WORD, d += WORD) {
+        *(word_t *)(void *)d = fill;
+    }
     while (n-- > 0) {
         *d++ = (unsigned char)c;
     }
@@ -13,6 +28,14 @@ void *memset(void *dst, int c, size_t n) {
 void *memcpy(void *dst, const void *src, size_t n) {
     unsigned char *d = dst;
     const unsigned char *s = src;
+    if ((((unsigned long)d ^ (unsigned long)s) & (WORD - 1u)) == 0) {
+        for (; n > 0 && ((unsigned long)d & (WORD - 1u)) != 0; n--) {
+            *d++ = *s++;
+        }
+        for (; n >= WORD; n -= WORD, d += WORD, s += WORD) {
+            *(word_t *)(void *)d = *(const word_t *)(const void *)s;
+        }
+    }
     while (n-- > 0) {
         *d++ = *s++;
     }

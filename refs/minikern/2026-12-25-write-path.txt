@@ -1,0 +1,103 @@
+minikern, VisionFive 2 (NVMe root, XFS), 2026-12-25. Where the kernel's time goes while a
+browser writes, and what was cut (plan K5.7). After ab67a03 the kernel lock was no longer
+held for seconds, but it was still held 58% of the time under Firefox, and the filesystem was
+the largest holder. Measured as before: Firefox 151 on https://www.youtube.com for four
+minutes from an empty profile, /proc/klockphases (its table widened from 96 to 512 tags: it
+had filled, and a third of all time read "everything else").
+
+1. The instrument first
+
+   A tag now survives a sleep and a hand-over of the lock (sched.c yield_to_scheduler,
+   klock_let_others_in): before, whatever a call did after a device wait was counted as "a
+   thread being resumed" (7 s of it). Steps of the file cache's and the filesystem's way to
+   the device have tags of their own (KLOCK_TAG_FILE_STEP, KLOCK_TAG_XFS_STEP; core/xfs's
+   xfs_step): pages handed over, a write's growing, its blocks, its length, its commit, and a
+   checkpoint's four parts. A kernel thread's work is still counted under whatever tag its
+   hart last had (the flusher's showed as nanosleep, fstat, fdatasync in three boots).
+
+2. What held the lock, seconds in four minutes (lock held 132 to 155 s of 240 in each run)
+
+                                            as found   flush by   + lists, seals,   + blocks
+                                            (ab67a03)   batches    copies, walk      in runs
+   fsync, all of it                           26.8        22.4          -               -
+     of which: pages handed over                -           -          9.9             2.5
+               a write's growing                -           -         15.9             2.3
+               a write's commit                 -           -          2.3             2.8
+               the rest of fsync                -           -          3.9             2.3
+   openat                                     12.0        14.1        15.4            20.6
+   unlinkat                                    4.5         5.4         6.7             7.0
+   futex                                       6.8         6.6         8.7             5.0
+   the timer interrupt                         5.0         5.0         5.2             5.5
+   programs' share of all hart time           24%         26%         27%             31%
+   kernel's share                             44%         45%         43%             39%
+   harts waiting for the lock, s              267         256         243             208
+   the longest fsync, ms                    1,760       1,750       1,044             209
+   fsync, average, ms                        20.1        16.3        10.0             6.3
+
+   ("-": not told apart then. The columns are separate boots and the browser does more in
+   the same four minutes as the kernel gets out of its way, so openat and unlinkat grow.)
+
+3. What was changed
+
+   a. The block cache's flush found its dirty blocks by looking at every slot once for every
+      run of them: nothing at 64 slots, millions of slots at 8,192. The cache keeps a list of
+      its dirty slots and a flush takes the lowest block numbers a batch (128) at a time.
+   b. A whole block's checksum was recomputed after every change to it: eight times in one
+      allocation, a third of a write's time on the host. Inside an operation it is only
+      noted on the cache slot (bcache_owe) and computed once, when the transaction ends.
+   c. The kernel's memcpy and memset, the copies between a program and the kernel, and the
+      block cache's, page cache's and XFS's own copy and zero loops moved one byte a store
+      (-fno-builtin keeps such a loop as written). They move aligned words.
+   d. Every write walked all of the file's extents from its first block to learn where its
+      allocation ends: a tree descent an extent. It asks from the file's last block, and a
+      write that ends inside the file does not ask.
+   e. A block overwritten whole was read from the device first.
+   f. A file grew a block a request: both free-space trees searched and changed for each
+      page appended. A write's new blocks are asked for in one run of up to 64.
+
+   On the host (a scratch benchmark: 4,000 appends of 8 KiB and 4,000 overwrites, a
+   checkpoint every fourth, in an 8,192-slot cache): 0.70 s of processor time as found,
+   0.59 with b, 0.50 with a, 0.30 with c to e, 0.27 with f; xfs_repair -n clean each time.
+
+4. On the board, idle
+
+                                             before today   now
+   500 files made by the shell                 2.0-2.4 s    1.3-1.6 s
+   500 files removed by one rm -rf             2.2-3.6 s    2.0-2.6 s
+   32 MiB written in 1 MiB writes                  -        0.63 s
+   32 MiB read back from memory                    -        0.52 s
+   (16 MiB read back, 2026-12-24: 0.65 s)
+
+5. A cold start of Firefox on https://onet.pl
+
+   The page is not what it was on 2026-12-24 (then: quiet 190 s after the start, 27,577
+   ticks in the kernel). Today the kernel of 16b0807 with today's Firefox settings is not
+   quiet in nine minutes. Hart ticks (1/100 s) since the start, same script, same day:
+
+                        16b0807's kernel          this kernel
+                        programs    kernel     programs    kernel
+   after 120 s           17,724     24,728      23,145     19,701
+   after 190 s           28,020     42,874      36,877     33,851
+   after 300 s           39,795     72,624      46,649     65,357
+   after 420 s           50,480    111,049      59,182     88,722   (idle 7,223 and 19,231)
+
+   Programs get a fifth to a third more of the processors and the kernel takes a fifth less,
+   but the load is still bound by the kernel: making and removing files (43 s of the lock in
+   nine minutes: about 1 ms each), the network's interrupt thread, the return to a program
+   (2.5 us, 6.8 million times), the timer interrupt.
+
+6. Not done, and a bug of the test's own
+
+   Making a file is still about 1 ms on the board. What is left is checksums over whole
+   logged blocks (the log takes every changed block whole; Linux logs the changed parts) and
+   over the directory's scratch block, sealed at each step and again when stored.
+   fsync still checkpoints (K6.5's open part).
+   The deep tier's commitcrash step looped for ever on the first try of (a): the test
+   cleared the cache slots' dirty flags by hand to play a power cut, and the list of dirty
+   slots still pointed at them. The cache has that as a call now (bcache_lose_what_is_dirty),
+   for tests only; nothing in the kernel touches the flags but the cache.
+
+Checks: deep tier (//kernel:deep), 281 host tests (new: kmem_test, and in bcache_test the
+dirty list, a flush of more dirty blocks than one batch, what is owed a block), Binnacle,
+the Go gate 39 of 39 (.cache/goregress/20261225T114220Z.json), fourteen programs of
+tests/userland on the board.

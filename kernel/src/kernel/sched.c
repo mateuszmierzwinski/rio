@@ -2171,7 +2171,14 @@ static void yield_to_scheduler(void) {
     fp_save(threads[was].fp);
     h->current = SCHED_NO_THREAD;
     h->switches++;
-    context_switch(&threads[was].ksp, h->idle_ksp);
+    {
+        /* What the thread was doing is what it goes on doing when it is back:
+         * without this the rest of a call that slept (a filesystem's work
+         * after a device wait) was counted as "a thread being resumed". */
+        uint64_t doing = klock_tag_now();
+        context_switch(&threads[was].ksp, h->idle_ksp);
+        klock_tag(doing);
+    }
 }
 
 /* This hart has stopped running a thread: releases the slot if the thread

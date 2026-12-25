@@ -61,8 +61,12 @@ static int fs_read(void *self, uint64_t volume, uint64_t ino, uint64_t off, uint
 }
 
 static int fs_write(void *self, uint64_t volume, uint64_t ino, uint64_t off, const uint8_t *buf, uint32_t len) {
+    uint64_t doing = klock_tag_now();
+    int rc;
     (void)self;
-    return xfsmount_ino_write(volume, ino, off, buf, len);
+    rc = xfsmount_ino_write(volume, ino, off, buf, len);
+    klock_tag(doing);
+    return rc;
 }
 
 static int fs_truncate(void *self, uint64_t volume, uint64_t ino, uint64_t size) {
@@ -230,8 +234,13 @@ int filepages_truncate(struct pagecache_file *f, uint64_t size) {
 }
 
 int filepages_sync(struct pagecache_file *f) {
+    uint64_t doing = klock_tag_now();
+    int rc;
     flushes++;
-    return to_the_device(pagecache_flush(&cache, f, true));
+    klock_tag(KLOCK_TAG_FILE_STEP);
+    rc = pagecache_flush(&cache, f, true);
+    klock_tag(doing);
+    return to_the_device(rc);
 }
 
 int filepages_flush_all(void) {

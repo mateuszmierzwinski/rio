@@ -613,6 +613,32 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   children's too, as on Linux, and everything displayd launched would run ahead of everything). musl's
   `sched_setscheduler` answers ENOSYS without asking: call it with `syscall()`. `tests/userland/lateness` measures
   what such a thread feels under a load (`lateness 40` and `lateness 40 20`).
+- **Under `-fno-builtin` a loop over bytes stays a loop over bytes** (2026-12-25, plan K5.7). The kernel's `memcpy` and
+  `memset` (`lib/kmem.c`), `uspace_copy_in`/`_out` (every `read`, `write`, `send`, `recv`) and the block cache's, page
+  cache's and XFS's own copy and zero helpers were all one byte a store. They move aligned words now, and core code
+  calls `memcpy`/`memmove`/`memset` through `core/bytes.h` (the kernel's on the board, libc's in a host test). **Whole
+  aligned words only**: the U74 has no unaligned access of its own, the firmware emulates it hundreds of times slower.
+  `kmem_test` compares the kernel's three with libc's at every alignment and overlap.
+- **The filesystem's write path, where the time was** (2026-12-25, plan K5.7,
+  `refs/minikern/2026-12-25-write-path.txt`). Found with step tags in `/proc/klockphases` (`KLOCK_TAG_FILE_STEP`,
+  `KLOCK_TAG_XFS_STEP`, `xfs_step`): which part of an `fsync` holds the lock. **A tag now survives a sleep and a
+  lock hand-over** (`yield_to_scheduler`, `klock_let_others_in`); before, whatever a call did after a device wait was
+  counted as "a thread being resumed", and a kernel thread's work still goes to whatever tag its hart last had.
+  - *A file grew a block a request*: both free-space trees searched and changed for every page appended. A write's
+    new blocks are asked for in runs of up to 64 (`add_a_run`), one block only when no group has the run.
+  - *Every write walked all of the file's extents* from block 0 to learn where its allocation ends
+    (`allocated_bytes`): it starts at the file's last block, and a write inside the file does not ask at all.
+  - *A block's checksum was recomputed after every change to it*, eight times in one allocation. Inside an operation
+    `xfs_reseal` of a whole cached block only notes it (`bcache_owe`, `bbuf.owed`); `commit` seals each block once
+    before it is logged (`seal_what_is_owed`), and a block dirtied outside any operation is sealed at once.
+  - *A flush looked at every slot of the cache for every run of dirty blocks*: fine at 64 slots, millions of visits
+    at 8,192. The cache keeps a list of its dirty slots (`set_dirty`, `dirty_head`) and a flush takes the lowest
+    block numbers a batch at a time (`lowest_dirty_batch`). **Nothing may hold a place in that list across a device
+    call**: `bcache_dirty` takes no cache lock.
+  - *A block overwritten whole was read from the device first* (`write_chunk`): claimed without the read.
+  Left: making a file is about 1 ms on the board; what remains is checksums over whole logged blocks (the log takes
+  every changed block whole, Linux logs the changed parts) and over the directory's scratch block, sealed at each
+  step and again when stored.
 - **A cached block is checksummed once** (2026-12-25, plan K5.6): `xfs_crc_ok` asks `bcache_was_checked` and notes a
   pass with `bcache_note_checked`; the note is the slot's and goes when the block is read from the device again or
   claimed zeroed. Only this filesystem writes the cache, so damage that arrives from the device is still seen at the

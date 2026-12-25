@@ -455,12 +455,7 @@ static void crash_keeping_only_the_log(struct xfs *fs) {
     uint64_t lba = fs->log_base / BS;
     uint64_t count = ((uint64_t)fs->logblocks * fs->blocksize + BS - 1u) / BS;
     must(bcache_flush_range(c, lba, count), "writing the log's blocks alone");
-    for (uint32_t i = 0; i < c->nslots; i++) {
-        if (c->slots[i].dirty) {
-            c->slots[i].dirty = false;
-            c->slots[i].valid = false;
-        }
-    }
+    bcache_lose_what_is_dirty(c);
     bcache_invalidate(c);
 }
 

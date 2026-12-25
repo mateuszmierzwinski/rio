@@ -1,4 +1,5 @@
 /* pagecache — see pagecache.h. */
+#include "core/bytes.h"
 #include "core/pagecache.h"
 
 #include <stddef.h>
@@ -197,9 +198,7 @@ static int present(struct pagecache *c, struct pagecache_file *f, uint64_t page,
 }
 
 static void copy(uint8_t *to, const uint8_t *from, uint32_t n) {
-    for (uint32_t i = 0; i < n; i++) {
-        to[i] = from[i];
-    }
+    (void)memcpy(to, from, n); /* a page and a caller's buffer: never the same memory */
 }
 
 struct pagecache_file *pagecache_find(struct pagecache *c, uint64_t volume, uint64_t ino) {
