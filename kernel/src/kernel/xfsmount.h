@@ -365,10 +365,9 @@ int xfsmount_repair(const char *path, struct xfs_repair_report *r);
  * `volume` and `ino` are `xfsmount_file_key`'s. None of these looks a path
  * up, and **none of them reaches the device**: a write or a truncate is in
  * the filesystem's own cache and log until `xfsmount_checkpoint` (or any of
- * the calls above that flush). **Whoever calls one calls the checkpoint
- * straight after its batch**: this filesystem's log records inodes only,
- * its directories and allocation trees go in place, so what waits between
- * the two is what a power cut would leave half written. KERR_NODEV when the volume is not mounted,
+ * the calls above that flush). The page cache checkpoints straight after
+ * its batch, so that a file's length is not long on the device without its
+ * contents. KERR_NODEV when the volume is not mounted,
  * KERR_NOENT when the inode is not a regular file any more. */
 int xfsmount_ino_size(uint64_t volume, uint64_t ino, uint64_t *size);
 int xfsmount_ino_read(uint64_t volume, uint64_t ino, uint64_t off, void *buf, uint32_t len, uint32_t *got);
@@ -378,6 +377,10 @@ int xfsmount_ino_truncate(uint64_t volume, uint64_t ino, uint64_t size);
 /* Writes the log and the blocks of every volume the calls above changed to
  * the device, and marks their logs clean. */
 int xfsmount_checkpoint(void);
+
+/* Every operation by path checkpoints before it returns (the control,
+ * `minikern.writethrough`), as all did before 2026-12-25. */
+void xfsmount_write_through(bool on);
 
 /* Whether such a change waits for a checkpoint. */
 bool xfsmount_is_behind(void);
@@ -418,6 +421,10 @@ int xfsmount_stat_whole(const char *path, struct xfsmount_attrs *a);
  * they are kept at all (`minikern.nonames` turns them off), forgetting them
  * (a volume mounted or unmounted, a repair), and how many look-ups of a
  * path's prefix were answered from memory and how many searched a directory. */
+/* The root's transactions (core/xfs/xfs_txn.c): blocks changed outside any
+ * operation since the mount (its own, a replay's, a repair's, or a path that
+ * is not wrapped), and transactions that were not logged as one. */
+void xfsmount_txn_counts(uint64_t *outside, uint64_t *in_parts);
 void xfsmount_keep_names(bool on);
 void xfsmount_forget_names(void);
 void xfsmount_name_counts(uint64_t *found, uint64_t *searched);

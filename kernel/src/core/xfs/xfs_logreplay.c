@@ -113,13 +113,18 @@ static int read_record(struct xfs *fs, uint64_t bb, uint32_t *bytes, uint32_t *n
 
 /* ── what pass 1 learns ──────────────────────────────────────────────── */
 
-static bool committed(const struct xfs_replay_pass *p, uint32_t tid) {
-    for (uint32_t i = 0; i < p->ncommitted; i++) {
-        if (p->committed[i] == tid) {
-            return true;
-        }
+/* Where a transaction id is in the set of the committed, or the empty slot
+ * where it would be put. Never full: `note_commit` refuses before that. */
+static uint32_t committed_slot(const struct xfs_replay_pass *p, uint32_t tid) {
+    uint32_t at = (tid * 0x9e3779b1u) >> 18; /* the top 14 bits: COMMITTED_SLOTS of them */
+    while (p->committed[at] != 0 && p->committed[at] != tid + 1u) {
+        at = (at + 1u) % COMMITTED_SLOTS;
     }
-    return false;
+    return at;
+}
+
+static bool committed(const struct xfs_replay_pass *p, uint32_t tid) {
+    return tid == 0xffffffffu ? p->committed_all_ones : p->committed[committed_slot(p, tid)] != 0;
 }
 
 /* Whether a committed `CANCEL` for the buffer at `blkno` comes after the
@@ -691,7 +696,12 @@ static int note_commit(struct xfs_replay_pass *p, uint32_t tid) {
     if (p->ncommitted == COMMITTED_MAX) {
         return KERR_NOTSUP; /* more transactions than this tracks: refused, not guessed */
     }
-    p->committed[p->ncommitted++] = tid;
+    p->ncommitted++;
+    if (tid == 0xffffffffu) {
+        p->committed_all_ones = true;
+    } else {
+        p->committed[committed_slot(p, tid)] = tid + 1u;
+    }
     return KERR_OK;
 }
 

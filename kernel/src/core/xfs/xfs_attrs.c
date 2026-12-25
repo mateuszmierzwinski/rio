@@ -69,14 +69,21 @@ static int change_inode(struct xfs *fs, uint64_t ino, bool want_mode, uint32_t m
     return KERR_OK;
 }
 
-int xfs_chmod(struct xfs *fs, const struct xfs_inode *ip, uint32_t mode, uint64_t now_s) {
+static int chmod_as_one(struct xfs *fs, const struct xfs_inode *ip, uint32_t mode, uint64_t now_s) {
     if (ip == NULL) {
         return KERR_INVAL;
     }
     return change_inode(fs, ip->ino, true, mode, false, 0, 0, now_s);
 }
 
-int xfs_chown(struct xfs *fs, const struct xfs_inode *ip, uint32_t uid, uint32_t gid,
+int xfs_chmod(struct xfs *fs, const struct xfs_inode *ip, uint32_t mode, uint64_t now_s) {
+    int rc;
+    xfs_txn_begin(fs);
+    rc = chmod_as_one(fs, ip, mode, now_s);
+    return xfs_txn_end(fs, rc);
+}
+
+static int chown_as_one(struct xfs *fs, const struct xfs_inode *ip, uint32_t uid, uint32_t gid,
               uint64_t now_s) {
     if (ip == NULL) {
         return KERR_INVAL;
@@ -88,6 +95,14 @@ int xfs_chown(struct xfs *fs, const struct xfs_inode *ip, uint32_t uid, uint32_t
     return change_inode(fs, ip->ino, false, 0, true,
                         uid == XFS_OWNER_UNCHANGED ? ip->uid : uid,
                         gid == XFS_OWNER_UNCHANGED ? ip->gid : gid, now_s);
+}
+
+int xfs_chown(struct xfs *fs, const struct xfs_inode *ip, uint32_t uid, uint32_t gid,
+              uint64_t now_s) {
+    int rc;
+    xfs_txn_begin(fs);
+    rc = chown_as_one(fs, ip, uid, gid, now_s);
+    return xfs_txn_end(fs, rc);
 }
 
 /* The counters `statfs` reports, read from the superblock each time.
@@ -137,7 +152,7 @@ int xfs_times(struct xfs *fs, const struct xfs_inode *ip, uint64_t *atime_s, uin
     return KERR_OK;
 }
 
-int xfs_utimes(struct xfs *fs, const struct xfs_inode *ip, uint64_t atime_s, uint64_t mtime_s,
+static int utimes_as_one(struct xfs *fs, const struct xfs_inode *ip, uint64_t atime_s, uint64_t mtime_s,
                uint64_t now_s) {
     uint64_t block;
     uint32_t boffset;
@@ -169,4 +184,12 @@ int xfs_utimes(struct xfs *fs, const struct xfs_inode *ip, uint64_t atime_s, uin
     bcache_dirty(b);
     bcache_put(fs->cache, b);
     return KERR_OK;
+}
+
+int xfs_utimes(struct xfs *fs, const struct xfs_inode *ip, uint64_t atime_s, uint64_t mtime_s,
+               uint64_t now_s) {
+    int rc;
+    xfs_txn_begin(fs);
+    rc = utimes_as_one(fs, ip, atime_s, mtime_s, now_s);
+    return xfs_txn_end(fs, rc);
 }

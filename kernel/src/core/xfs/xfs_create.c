@@ -293,19 +293,36 @@ static uint32_t sf_entry_bytes(uint32_t namelen) {
     return 1u + 2u + namelen + 1u + 4u; /* namelen, offset, name, type, a 4-byte inumber */
 }
 
-/* Where in a data block the next entry would sit: the first is past the
- * header and the two entries every directory has, and each one after
- * advances by its own size there, rounded up to eight (XFS.md §10). */
-static uint32_t sf_next_offset(const uint8_t *sf, uint32_t count) {
+/* What an entry of this name takes in a data block: what its offset says it
+ * has there, rounded up to eight (XFS.md §10). */
+static uint32_t sf_block_bytes(uint32_t namelen) {
+    return (XFS_DIR_SF_ENTRY_FIXED + namelen + XFS_DIR2_DATA_ALIGN - 1u) & ~(XFS_DIR2_DATA_ALIGN - 1u);
+}
+
+/* Where a new entry of `need` block bytes goes: before the first entry that
+ * leaves that much room under it, or after the last. `*offset` is the place
+ * in a data block it then claims; the answer is the entry it goes in front
+ * of (`count` for the end).
+ *
+ * **The first gap, not the end.** The offset was the last entry's plus its
+ * size until 2026-12-25, whatever had been removed below: a directory that
+ * has names made and removed for long enough (seven of them will do) climbed
+ * past what a directory block holds, which `xfs_repair` calls "offsets too
+ * high". The entries stay in the order of their offsets, as Linux keeps
+ * them, so one walk finds the gap. */
+static uint32_t sf_gap_for(const uint8_t *sf, uint32_t count, uint32_t need, uint32_t *offset) {
     const uint8_t *e = sf + XFS_DIR_SF_HEADER;
-    uint32_t off = XFS_DIR_SF_FIRST_OFFSET;
-    for (uint32_t i = 0; i < count; i++) {
-        uint32_t namelen = e[0];
-        off = xfs_be16(e + 1);
-        off += (XFS_DIR_SF_ENTRY_FIXED + namelen + XFS_DIR2_DATA_ALIGN - 1u) & ~(XFS_DIR2_DATA_ALIGN - 1u);
-        e += sf_entry_bytes(namelen);
+    uint32_t i;
+    *offset = XFS_DIR_SF_FIRST_OFFSET;
+    for (i = 0; i < count; i++) {
+        uint32_t at = xfs_be16(e + 1);
+        if (at >= *offset && at - *offset >= need) {
+            break;
+        }
+        *offset = at + sf_block_bytes(e[0]);
+        e += sf_entry_bytes(e[0]);
     }
-    return off;
+    return i;
 }
 
 /* The end of the entries, which is also the directory's size. */
@@ -334,9 +351,36 @@ static bool sf_has_name(const uint8_t *sf, uint32_t count, const char *name, uin
     return false;
 }
 
+/* True when the entry's place still lies inside one directory block, with
+ * the block's own index and tail counted as Linux counts them. A directory
+ * whose gaps are all too small for a long name can fail this with room left
+ * in the inode: it becomes a block directory then, as it does on Linux. */
+static bool sf_place_is_in_a_block(const struct xfs *fs, const uint8_t *sf, uint32_t count, uint32_t namelen) {
+    uint32_t offset = 0;
+    uint32_t need = sf_block_bytes(namelen);
+    (void)sf_gap_for(sf, count, need, &offset);
+    return offset + need + (count + 3u) * 8u + 8u <= fs->blocksize * fs->dirblocks;
+}
+
+/* Opens the room for a new entry of this name among `used` bytes of entries
+ * and writes its length and offset; the answer is the entry, for the rest.
+ * The entries behind the gap move up by the new one's size. */
+static uint8_t *sf_open_entry(uint8_t *sf, uint32_t count, uint32_t used, uint32_t namelen) {
+    uint32_t offset = 0;
+    uint32_t before = sf_gap_for(sf, count, sf_block_bytes(namelen), &offset);
+    uint8_t *e = sf + sf_used(sf, before);
+    uint32_t bytes = sf_entry_bytes(namelen);
+    for (uint8_t *p = sf + used; p > e; p--) {
+        p[bytes - 1u] = p[-1];
+    }
+    e[0] = (uint8_t)namelen;
+    xfs_put_be16(e + 1, (uint16_t)offset);
+    return e;
+}
+
 /* Adds one entry to a shortform directory, in the parent's own inode.
  *
- * Runs to 28 lines: it is one derivation — where the entry goes, what goes
+ * Runs to 26 lines: it is one derivation — where the entry goes, what goes
  * in it, and the three fields of the inode that must then agree with it —
  * and splitting it would hand half-written bytes inside a live inode to a
  * second function (Rule 11, Single derivation). */
@@ -362,16 +406,14 @@ int xfs_dir_sf_add(struct xfs *fs, const struct xfs_inode *dir, const char *name
         rc = KERR_NOTSUP; /* eight-byte inumbers in a directory: a different shape */
     } else if (sf_has_name(sf, count, name, namelen)) {
         rc = KERR_EXIST;
-    } else if (used + sf_entry_bytes(namelen) > room) {
+    } else if (used + sf_entry_bytes(namelen) > room || !sf_place_is_in_a_block(fs, sf, count, namelen)) {
         rc = KERR_NOSPC; /* it would have to become a block directory */
     }
     if (rc != KERR_OK) {
         bcache_put(fs->cache, b);
         return rc;
     }
-    e = sf + used;
-    e[0] = (uint8_t)namelen;
-    xfs_put_be16(e + 1, (uint16_t)sf_next_offset(sf, count));
+    e = sf_open_entry(sf, count, used, namelen);
     copy(e + 3, (const uint8_t *)name, namelen);
     e[3 + namelen] = ftype;
     xfs_put_be32(e + 4 + namelen, (uint32_t)ino);
@@ -475,7 +517,7 @@ uint8_t xfs_ftype_of_mode(uint16_t mode) {
     }
 }
 
-int xfs_create(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen, uint16_t mode,
+static int create_as_one(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen, uint16_t mode,
                uint64_t now_s, uint64_t *ino_out) {
     uint64_t ino = 0;
     int rc;
@@ -517,6 +559,14 @@ int xfs_create(struct xfs *fs, const struct xfs_inode *dir, const char *name, ui
     }
     *ino_out = ino;
     return rc;
+}
+
+int xfs_create(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen, uint16_t mode,
+               uint64_t now_s, uint64_t *ino_out) {
+    int rc;
+    xfs_txn_begin(fs);
+    rc = create_as_one(fs, dir, name, namelen, mode, now_s, ino_out);
+    return xfs_txn_end(fs, rc);
 }
 
 /* Gives a freshly created inode the shape of an empty directory.
@@ -561,7 +611,7 @@ static int make_it_a_directory(struct xfs *fs, uint64_t ino, uint64_t parent, ui
     return KERR_OK;
 }
 
-int xfs_mkdir(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen,
+static int mkdir_as_one(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen,
               uint64_t now_s, uint64_t *ino_out) {
     uint64_t ino = 0;
     int rc;
@@ -593,6 +643,14 @@ int xfs_mkdir(struct xfs *fs, const struct xfs_inode *dir, const char *name, uin
     rc = rc != KERR_OK ? rc : log_create(fs, ino, dir->ino);
     *ino_out = ino;
     return rc;
+}
+
+int xfs_mkdir(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen,
+              uint64_t now_s, uint64_t *ino_out) {
+    int rc;
+    xfs_txn_begin(fs);
+    rc = mkdir_as_one(fs, dir, name, namelen, now_s, ino_out);
+    return xfs_txn_end(fs, rc);
 }
 
 /* Adds an entry, growing the directory if it has to.
@@ -783,7 +841,14 @@ int xfs_inode_chunk_add(struct xfs *fs, uint32_t *agno, uint32_t *startino) {
     *startino = agbno * fs->inopblock;
     for (uint32_t i = 0; i < blocks && rc == KERR_OK; i++) {
         uint64_t fsb = ((uint64_t)*agno << fs->agblklog) | (agbno + i);
-        rc = fill_inode_block(fs, xfs_fsb_to_block(fs, fsb), *startino + i * fs->inopblock);
+        /* **Each inode's own number, whole**: the group and the number in
+         * it. The number in the group alone was stamped until 2026-12-25,
+         * right only in group 0; a free inode of a chunk anywhere else
+         * called itself by another's number until it was first used (when
+         * its core is written whole), which `xfs_repair` reports and this
+         * reader never met. Found by the first run on a default mkfs.xfs
+         * image under the kernel that was checked afterwards. */
+        rc = fill_inode_block(fs, xfs_fsb_to_block(fs, fsb), (fsb << fs->inopblog));
     }
     rc = rc != KERR_OK ? rc : xfs_inobt_add_chunk(fs, *agno, *startino);
     rc = rc != KERR_OK ? rc : agi_new_chunk(fs, *agno, *startino);

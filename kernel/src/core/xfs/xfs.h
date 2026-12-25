@@ -259,6 +259,14 @@ struct xfs {
      * only then may an unmount record say the log is clean. */
     bool log_open;
     uint64_t log_open_lsn;
+    /* The id of the transaction being written, and how many the log has
+     * open. **Each transaction has an id of its own**: the replay applies the
+     * items of committed ids, and with one id for all (as until 2026-12-24) a
+     * transaction cut off before its commit would be applied because an
+     * earlier one had committed. The count forces a checkpoint before a log
+     * holds more than the replay keeps track of. */
+    uint32_t log_tid;
+    uint32_t log_open_txns;
     /* What a record's length is rounded up to, in basic blocks: the log's
      * stripe unit, or its sector size if larger. Linux pads every record so,
      * which keeps the head aligned for a drive with 4 KiB sectors. */

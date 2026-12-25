@@ -677,7 +677,13 @@
 #define XLOG_REC_FMT        300u
 #define XLOG_REC_FS_UUID    304u
 #define XLOG_REC_SIZE       320u /* u32: the writer's in-core log size, which sets the header blocks */
-#define XLOG_REC_STRUCT     324u /* what the CRC covers of the header */
+#define XLOG_REC_STRUCT     324u /* the header as a structure without padding: what 32-bit Linux sums */
+/* **What the CRC covers of the header on a 64-bit Linux**: the structure is
+ * padded to a multiple of eight there, and the four bytes of padding (zero)
+ * are summed. This kernel summed 324 until 2026-12-24; a log Linux left was
+ * never checked against its sums before then, and when it was, every record
+ * failed. Written with 328 now; read with either. */
+#define XLOG_REC_STRUCT_PADDED 328u
 #define XLOG_HEADER_CYCLE_SIZE 32768u /* data one header block can describe */
 #define XLOG_DATA_MAX_BB    64u  /* and so the most data blocks one header carries */
 #define XLOG_REC_HDR_SIZE   512u

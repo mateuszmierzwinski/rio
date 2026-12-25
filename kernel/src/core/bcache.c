@@ -28,7 +28,7 @@ static void set_up(struct bcache *c, const struct blockdev *dev, uint8_t *mem, s
     c->nslots = nslots;
     c->slots = slots != NULL ? slots : c->own;
     for (uint32_t i = 0; i < nslots; i++) {
-        c->slots[i] = (struct bbuf){.data = mem + (uint64_t)i * dev->block_size};
+        c->slots[i] = (struct bbuf){.data = mem + (uint64_t)i * dev->block_size, .owner = c};
     }
 }
 
@@ -195,7 +195,7 @@ static int claim(struct bcache *c, uint64_t lba, bool fill, struct bbuf **out) {
         if (fill && (rc = c->dev->read(c->dev->self, lba, 1, b->data)) != KERR_OK) {
             return rc;
         }
-        *b = (struct bbuf){.lba = lba, .data = b->data, .valid = true};
+        *b = (struct bbuf){.lba = lba, .data = b->data, .valid = true, .owner = c};
         chain(c, b);
         c->misses++;
     } else {
@@ -221,15 +221,28 @@ int bcache_get(struct bcache *c, uint64_t lba, struct bbuf **out) {
     return claim_locked(c, lba, true, out);
 }
 
-int bcache_get_zeroed(struct bcache *c, uint64_t lba, struct bbuf **out) {
+/* A block claimed without reading it, zeroed and dirty; its hook told or not. */
+static int get_zeroed(struct bcache *c, uint64_t lba, struct bbuf **out, bool tell) {
     int rc = claim_locked(c, lba, false, out);
     if (rc == KERR_OK) {
         for (uint32_t i = 0; i < c->dev->block_size; i++) {
             (*out)->data[i] = 0;
         }
-        bcache_dirty(*out);
+        if (tell) {
+            bcache_dirty(*out);
+        } else {
+            bcache_dirty_untold(*out);
+        }
     }
     return rc;
+}
+
+int bcache_get_zeroed(struct bcache *c, uint64_t lba, struct bbuf **out) {
+    return get_zeroed(c, lba, out, true);
+}
+
+int bcache_get_zeroed_untold(struct bcache *c, uint64_t lba, struct bbuf **out) {
+    return get_zeroed(c, lba, out, false);
 }
 
 void bcache_put(struct bcache *c, struct bbuf *b) {
@@ -241,6 +254,22 @@ void bcache_put(struct bcache *c, struct bbuf *b) {
 
 void bcache_dirty(struct bbuf *b) {
     b->dirty = true;
+    if (b->owner != NULL && b->owner->on_dirty != NULL) {
+        b->owner->on_dirty(b->owner->on_dirty_self, b);
+    }
+}
+
+void bcache_dirty_untold(struct bbuf *b) {
+    b->dirty = true;
+}
+
+void bcache_pin(struct bbuf *b) {
+    b->refs++;
+}
+
+void bcache_set_dirty_hook(struct bcache *c, void (*on_dirty)(void *self, struct bbuf *b), void *self) {
+    c->on_dirty = on_dirty;
+    c->on_dirty_self = self;
 }
 
 void bcache_set_gather(struct bcache *c, void *mem, uint32_t slots) {

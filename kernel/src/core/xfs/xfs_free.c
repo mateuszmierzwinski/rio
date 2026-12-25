@@ -350,7 +350,7 @@ __attribute__((noinline)) static int take_one_name_away(struct xfs *fs,
     return remove_the_last_name(fs, dir, &ip, name, namelen, now_s);
 }
 
-int xfs_unlink(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen,
+static int unlink_as_one(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen,
                uint64_t now_s) {
     uint64_t ino = 0;
     int rc;
@@ -366,6 +366,14 @@ int xfs_unlink(struct xfs *fs, const struct xfs_inode *dir, const char *name, ui
     }
     rc = xfs_dir_lookup(fs, dir, name, namelen, &ino);
     return rc != KERR_OK ? rc : take_one_name_away(fs, dir, name, namelen, ino, now_s);
+}
+
+int xfs_unlink(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen,
+               uint64_t now_s) {
+    int rc;
+    xfs_txn_begin(fs);
+    rc = unlink_as_one(fs, dir, name, namelen, now_s);
+    return xfs_txn_end(fs, rc);
 }
 
 /* Stops a listing at the first entry that is not "." or "..". */
@@ -405,7 +413,7 @@ __attribute__((noinline)) static int remove_empty_dir(struct xfs *fs, const stru
     return rc != KERR_OK ? rc : xfs_inode_adjust_nlink(fs, dir->ino, -1);
 }
 
-int xfs_rmdir(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen,
+static int rmdir_as_one(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen,
               uint64_t now_s) {
     uint64_t ino = 0;
     int rc;
@@ -424,6 +432,14 @@ int xfs_rmdir(struct xfs *fs, const struct xfs_inode *dir, const char *name, uin
     }
     rc = xfs_dir_lookup(fs, dir, name, namelen, &ino);
     return rc != KERR_OK ? rc : remove_empty_dir(fs, dir, name, namelen, ino, now_s);
+}
+
+int xfs_rmdir(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen,
+              uint64_t now_s) {
+    int rc;
+    xfs_txn_begin(fs);
+    rc = rmdir_as_one(fs, dir, name, namelen, now_s);
+    return xfs_txn_end(fs, rc);
 }
 
 /* Removes an entry from a directory of whatever shape.

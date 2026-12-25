@@ -210,10 +210,25 @@ static int shrink_file(struct xfs *fs, struct xfs_inode *ip, uint64_t size, uint
  * of the file again unless they are zeroes — the old contents of a file
  * shrunk to hide them. A hole or an unwritten block already reads as
  * zeroes; a shared one is copied first, since the other file still has it. */
+/* The block of a file's contents at `block` of its extents, from the cache
+ * of the device the file lives on. **A realtime file's blocks are the
+ * realtime device's**: read through the data device's cache, as this was
+ * until 2026-12-24, the zeroing below went into whatever the data device has
+ * at that number (found when a test first flushed what this had dirtied). */
+static int contents_block(struct xfs *fs, const struct xfs_inode *ip, uint64_t block, struct bcache **cache,
+                          struct bbuf **b) {
+    if (ip->realtime && fs->rt_cache == NULL) {
+        return KERR_NODEV;
+    }
+    *cache = ip->realtime ? fs->rt_cache : fs->cache;
+    return bcache_get(*cache, ip->realtime ? block : xfs_fsb_to_block(fs, block), b);
+}
+
 static int zero_tail(struct xfs *fs, struct xfs_inode *ip, uint64_t size) {
     uint32_t from = (uint32_t)(size & (fs->blocksize - 1u));
     uint64_t logical = size >> fs->blocklog;
     struct xfs_extent e;
+    struct bcache *tail = NULL;
     struct bbuf *b;
     int rc = from == 0 ? KERR_NOENT : xfs_bmap(fs, ip, logical, &e);
     if (rc == KERR_NOENT || (rc == KERR_OK && e.unwritten)) {
@@ -221,20 +236,19 @@ static int zero_tail(struct xfs *fs, struct xfs_inode *ip, uint64_t size) {
     }
     rc = rc != KERR_OK ? rc : xfs_file_prepare_block(fs, ip, logical);
     rc = rc != KERR_OK ? rc : xfs_bmap(fs, ip, logical, &e);
-    rc = rc != KERR_OK ? rc
-                       : bcache_get(fs->cache, xfs_fsb_to_block(fs, e.startblock + (logical - e.startoff)), &b);
+    rc = rc != KERR_OK ? rc : contents_block(fs, ip, e.startblock + (logical - e.startoff), &tail, &b);
     if (rc != KERR_OK) {
         return rc;
     }
     for (uint32_t i = from; i < fs->blocksize; i++) {
         b->data[i] = 0;
     }
-    bcache_dirty(b);
-    bcache_put(fs->cache, b);
+    bcache_dirty_untold(b); /* a file's contents: no transaction carries them */
+    bcache_put(tail, b);
     return KERR_OK;
 }
 
-int xfs_truncate(struct xfs *fs, struct xfs_inode *ip, uint64_t size, uint64_t now_s) {
+static int truncate_as_one(struct xfs *fs, struct xfs_inode *ip, uint64_t size, uint64_t now_s) {
     int rc = ip == NULL ? KERR_INVAL : refuse_truncate(fs, ip);
     if (rc != KERR_OK) {
         return rc;
@@ -254,4 +268,11 @@ int xfs_truncate(struct xfs *fs, struct xfs_inode *ip, uint64_t size, uint64_t n
     }
     rc = zero_tail(fs, ip, size);
     return rc != KERR_OK ? rc : shrink_file(fs, ip, size, now_s);
+}
+
+int xfs_truncate(struct xfs *fs, struct xfs_inode *ip, uint64_t size, uint64_t now_s) {
+    int rc;
+    xfs_txn_begin(fs);
+    rc = truncate_as_one(fs, ip, size, now_s);
+    return xfs_txn_end(fs, rc);
 }

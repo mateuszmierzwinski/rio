@@ -44,7 +44,12 @@
 #define XLOG_ICLOG_SIZE   32768u
 
 #define XLOG_UNMOUNT_TID  0xb0c0d0d0u /* what the formatter writes, and what xfs_logprint expects */
-#define XFS_LOG_TID       0x6d6b7472u /* "mktr": ours, and a log of ours is the only one we write */
+#define XFS_LOG_TID_SEED  0x6d6b7472u /* "mktr": where the ids of a mount's transactions start from */
+/* A checkpoint is taken before the log holds more open transactions than
+ * this: well inside what the replay tracks (COMMITTED_MAX). */
+#define XFS_LOG_TXNS_MAX  4096u
+/* Words of a buffer item's bitmap for the largest block logged whole: 64 KiB. */
+#define XFS_LOG_BLF_WORDS_MAX 16u
 /* The transaction header, which is an **operation of its own**: the start
  * operation carries no data at all, and recovery checks this magic on the
  * first operation that does. Getting that wrong — putting the header on the
@@ -296,7 +301,7 @@ static void put_header(const struct xfs *fs, uint32_t sectors, uint32_t nops, ui
 static void seal(const struct xfs *fs, uint32_t sectors) {
     uint32_t crc = CRC32C_SEED;
     put_le32(record_of(fs) + XLOG_REC_CRC, 0);
-    crc = crc32c_update(crc, record_of(fs), XLOG_REC_STRUCT);
+    crc = crc32c_update(crc, record_of(fs), XLOG_REC_STRUCT_PADDED); /* as a 64-bit Linux sums it */
     crc = crc32c_update(crc, record_of(fs) + XLOG_REC_HDR_SIZE, sectors * XLOG_SECTOR);
     put_le32(record_of(fs) + XLOG_REC_CRC, ~crc);
 }
@@ -420,6 +425,7 @@ int xfs_log_checkpoint(struct xfs *fs) {
     if (rc != KERR_OK || !fs->log_open) {
         return rc;
     }
+    xfs_txn_checkpointed(fs); /* nothing the log holds will be replayed over what is in place */
     if (fs->skip_unmount_record) {
         fs->log_open = false; /* in place now: the next record is its own tail */
         return KERR_OK;
@@ -442,10 +448,11 @@ static uint64_t ring_in_use(const struct xfs *fs) {
  * first; the log is closed after it, so the next record is its own tail
  * and nothing behind the head is needed. (A log smaller than the reserve —
  * the unit tests' — checkpoints before every transaction but the first.) */
-static int make_room(struct xfs *fs) {
+static int make_room(struct xfs *fs, uint32_t records) {
     uint32_t unit = fs->log_roundoff == 0 ? 1u : fs->log_roundoff;
-    uint64_t reserve = 2u * (1u + XLOG_DATA_MAX_BB + unit);
-    if (!fs->log_open || ring_in_use(fs) + reserve <= log_blocks(fs)) {
+    uint64_t reserve = (uint64_t)(records + 1u) * (1u + XLOG_DATA_MAX_BB + unit);
+    if (!fs->log_open ||
+        (ring_in_use(fs) + reserve <= log_blocks(fs) && fs->log_open_txns < XFS_LOG_TXNS_MAX)) {
         return KERR_OK;
     }
     return xfs_log_checkpoint(fs);
@@ -465,27 +472,56 @@ static int put_inode_item(const struct xfs *fs, const struct xfs_log_inode_item 
     put_le64(ilf + ILF_BLKNO, item->chunk_block * (fs->blocksize / XLOG_SECTOR));
     put_le32(ilf + ILF_LEN, fs->blocksize / XLOG_SECTOR);
     put_le32(ilf + ILF_BOFFSET, item->boffset);
-    rc = put_op(fs, XFS_LOG_TID, 0, ilf, sizeof ilf);
+    rc = put_op(fs, fs->log_tid, 0, ilf, sizeof ilf);
     log_dinode_from_disk(logged, item->core, fs->dinode_size);
-    return rc != KERR_OK ? rc : put_op(fs, XFS_LOG_TID, 0, logged, XFS_LOG_DINODE_SIZE);
+    return rc != KERR_OK ? rc : put_op(fs, fs->log_tid, 0, logged, XFS_LOG_DINODE_SIZE);
 }
 
 /* A transaction's opening: room in the ring, then the start operation and
  * the header naming how many items follow. */
-static int open_txn(struct xfs *fs, uint32_t items) {
+/* The next transaction's id: one more than the last, started from where the
+ * head stands when a mount writes its first, and never the unmount record's. */
+static void next_tid(struct xfs *fs) {
+    if (fs->log_tid == 0) {
+        fs->log_tid = XFS_LOG_TID_SEED ^ (uint32_t)(head_lsn(fs) * 0x9e3779b1u);
+    }
+    fs->log_tid++;
+    if (fs->log_tid == 0 || fs->log_tid == XLOG_UNMOUNT_TID) {
+        fs->log_tid++;
+    }
+}
+
+/* A transaction's opening: room in the ring for `records` records of it,
+ * then the start operation and the header naming how many items follow. */
+static int open_txn_of(struct xfs *fs, uint32_t items, uint32_t records) {
     uint8_t thdr[TRANS_HDR_SIZE];
-    int rc = make_room(fs);
+    int rc = make_room(fs, records);
     if (rc != KERR_OK) {
         return rc;
     }
+    next_tid(fs);
     begin_record(fs);
     zero(thdr, sizeof thdr);
     put_le32(thdr + TRANS_HDR_MAGIC, XFS_TRANS_HEADER_MAGIC);
     put_le32(thdr + TRANS_HDR_TYPE, XFS_TRANS_SETATTR_SIZE);
-    put_le32(thdr + TRANS_HDR_TID, XFS_LOG_TID);
+    put_le32(thdr + TRANS_HDR_TID, fs->log_tid);
     put_le32(thdr + TRANS_HDR_NUM_ITEMS, items);
-    rc = put_op(fs, XFS_LOG_TID, XLOG_START_TRANS, NULL, 0);
-    return rc != KERR_OK ? rc : put_op(fs, XFS_LOG_TID, 0, thdr, sizeof thdr);
+    rc = put_op(fs, fs->log_tid, XLOG_START_TRANS, NULL, 0);
+    return rc != KERR_OK ? rc : put_op(fs, fs->log_tid, 0, thdr, sizeof thdr);
+}
+
+static int open_txn(struct xfs *fs, uint32_t items) {
+    return open_txn_of(fs, items, 1u);
+}
+
+/* The log has a record at `lsn` whose blocks are not in place: the first
+ * such since it was clean is the tail every later record names. */
+static void note_open(struct xfs *fs, uint64_t lsn) {
+    if (!fs->log_open) {
+        fs->log_open = true;
+        fs->log_open_lsn = lsn;
+        fs->log_open_txns = 0;
+    }
 }
 
 /* Its close: the commit (unless a test leaves it off) and the record —
@@ -496,13 +532,13 @@ static int open_txn(struct xfs *fs, uint32_t items) {
 static int close_txn(struct xfs *fs, int rc, uint32_t item_ops) {
     uint64_t lsn = head_lsn(fs);
     if (!fs->skip_commit_record) {
-        rc = rc != KERR_OK ? rc : put_op(fs, XFS_LOG_TID, XLOG_COMMIT_TRANS, NULL, 0);
+        rc = rc != KERR_OK ? rc : put_op(fs, fs->log_tid, XLOG_COMMIT_TRANS, NULL, 0);
     }
     rc = rc != KERR_OK ? rc : emit(fs, (fs->skip_commit_record ? 2u : 3u) + item_ops, false);
     fs->skip_commit_record = false;
-    if (rc == KERR_OK && !fs->log_open) {
-        fs->log_open = true;
-        fs->log_open_lsn = lsn;
+    if (rc == KERR_OK) {
+        note_open(fs, lsn);
+        fs->log_open_txns++;
     }
     return rc;
 }
@@ -511,6 +547,13 @@ int xfs_log_inodes(struct xfs *fs, const struct xfs_log_inode_item *items, uint3
     int rc;
     if (n == 0 || n > XFS_LOG_MAX_ITEMS) {
         return KERR_INVAL;
+    }
+    if (xfs_txn_open(fs)) {
+        /* Inside an operation the inode's block is in the transaction whole
+         * (xfs_txn.c): a record of the core alone, written now, would be an
+         * older image than the block that follows it, and one the replay
+         * could put back over an inode changed in place since. */
+        return KERR_OK;
     }
     rc = open_txn(fs, n);
     for (uint32_t i = 0; rc == KERR_OK && i < n; i++) {
@@ -527,7 +570,120 @@ int xfs_log_regions(struct xfs *fs, const struct xfs_log_region *regions, uint32
     }
     rc = open_txn(fs, items);
     for (uint32_t i = 0; rc == KERR_OK && i < nregions; i++) {
-        rc = put_op(fs, XFS_LOG_TID, 0, regions[i].data, regions[i].len);
+        rc = put_op(fs, fs->log_tid, 0, regions[i].data, regions[i].len);
     }
     return close_txn(fs, rc, nregions);
+}
+
+/* ── whole blocks (plan K6.2) ──────────────────────────────────────────── */
+
+/* A buffer item's format for one cache block, every chunk of it logged:
+ * its length in bytes. */
+static uint32_t put_buf_format(const struct xfs *fs, uint8_t *blf, uint64_t block) {
+    uint32_t bs = fs->cache->dev->block_size, chunks = bs / BLF_CHUNK, words = (chunks + 31u) / 32u;
+    zero(blf, BLF_DATA_MAP + words * 4u);
+    put_le16(blf, XFS_LI_BUF);
+    put_le16(blf + BLF_SIZE, 2); /* the format and one run of data */
+    put_le16(blf + BLF_LEN, (uint16_t)(bs / XLOG_SECTOR));
+    put_le64(blf + BLF_BLKNO, block * (bs / XLOG_SECTOR));
+    put_le32(blf + BLF_MAP_SIZE, words);
+    for (uint32_t i = 0; i < chunks; i++) {
+        blf[BLF_DATA_MAP + i / 8u] |= (uint8_t)(1u << (i % 8u));
+    }
+    return BLF_DATA_MAP + words * 4u;
+}
+
+/* One block as an item of the open transaction: its format, then its bytes
+ * as they stand in the cache. */
+static int put_buffer(struct xfs *fs, uint64_t block) {
+    uint8_t blf[BLF_DATA_MAP + XFS_LOG_BLF_WORDS_MAX * 4u];
+    struct bbuf *b;
+    uint32_t len;
+    int rc = bcache_get(fs->cache, block, &b);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    len = put_buf_format(fs, blf, block);
+    rc = put_op(fs, fs->log_tid, 0, blf, len);
+    rc = rc != KERR_OK ? rc : put_op(fs, fs->log_tid, 0, b->data, fs->cache->dev->block_size);
+    bcache_put(fs->cache, b);
+    return rc;
+}
+
+/* What a record may hold of operations before one more buffer, and the
+ * commit after it, would not fit under one header with its padding. */
+static bool buffer_fits(const struct xfs *fs) {
+    uint32_t unit = fs->log_roundoff == 0 ? 1u : fs->log_roundoff;
+    uint32_t bs = fs->cache->dev->block_size;
+    uint32_t one = 3u * XLOG_OP_HDR_SIZE + BLF_DATA_MAP + XFS_LOG_BLF_WORDS_MAX * 4u + bs;
+    return *used_of(fs) + one <= (XLOG_DATA_MAX_BB - unit) * XLOG_SECTOR;
+}
+
+/* How many records n buffers take, at the least one buffer a record. */
+static uint32_t records_for(const struct xfs *fs, uint32_t n) {
+    uint32_t bs = fs->cache->dev->block_size;
+    uint32_t a_record = (XLOG_DATA_MAX_BB - 8u) * XLOG_SECTOR / (bs + 128u);
+    return n / (a_record == 0 ? 1u : a_record) + 2u;
+}
+
+/* A record of the open transaction that is not its last: written, and the
+ * next one begun. `*ops` is the operations in the record. */
+static int next_record(struct xfs *fs, uint32_t *ops, uint64_t first_lsn) {
+    int rc = emit(fs, *ops, false);
+    if (rc == KERR_OK) {
+        note_open(fs, first_lsn); /* the records that follow name the transaction's first as their tail */
+        begin_record(fs);
+        *ops = 0;
+    }
+    return rc;
+}
+
+/* A cancel item: the format alone, flagged, for one cache block. */
+static int put_cancel(struct xfs *fs, uint64_t block) {
+    uint8_t blf[BLF_DATA_MAP + XFS_LOG_BLF_WORDS_MAX * 4u];
+    uint32_t len = put_buf_format(fs, blf, block);
+    put_le16(blf + BLF_SIZE, 1); /* no data follows */
+    put_le16(blf + BLF_FLAGS, XFS_BLF_CANCEL);
+    zero(blf + BLF_DATA_MAP, len - BLF_DATA_MAP);
+    return put_op(fs, fs->log_tid, 0, blf, len);
+}
+
+/* The transaction's last record: its commit (unless a test leaves it off). */
+static int last_record(struct xfs *fs, uint32_t ops, uint64_t first_lsn) {
+    bool cut = fs->skip_commit_record;
+    int rc = cut ? KERR_OK : put_op(fs, fs->log_tid, XLOG_COMMIT_TRANS, NULL, 0);
+    rc = rc != KERR_OK ? rc : emit(fs, ops + (cut ? 0u : 1u), false);
+    fs->skip_commit_record = false;
+    if (rc == KERR_OK) {
+        note_open(fs, first_lsn);
+        fs->log_open_txns++;
+    }
+    return rc;
+}
+
+int xfs_log_transaction(struct xfs *fs, const uint64_t *cancels, uint32_t ncancel,
+                        const uint64_t *blocks, uint32_t n) {
+    uint32_t bs = fs->cache->dev->block_size, ops = 2, records = records_for(fs, n + ncancel / 32u);
+    uint64_t first_lsn;
+    int rc;
+    if (n + ncancel == 0 || bs % BLF_CHUNK != 0 || bs / BLF_CHUNK > XFS_LOG_BLF_WORDS_MAX * 32u ||
+        records * (1u + XLOG_DATA_MAX_BB) + 2u >= log_blocks(fs)) {
+        return n + ncancel == 0 ? KERR_INVAL : KERR_2BIG; /* more than the log can hold open at once */
+    }
+    rc = open_txn_of(fs, n + ncancel, records);
+    first_lsn = head_lsn(fs);
+    for (uint32_t i = 0; rc == KERR_OK && i < ncancel + n; i++) {
+        if (!buffer_fits(fs)) {
+            rc = next_record(fs, &ops, first_lsn);
+        }
+        if (rc == KERR_OK) {
+            rc = i < ncancel ? put_cancel(fs, cancels[i]) : put_buffer(fs, blocks[i - ncancel]);
+            ops += i < ncancel ? 1u : 2u;
+        }
+    }
+    return rc != KERR_OK ? rc : last_record(fs, ops, first_lsn);
+}
+
+int xfs_log_buffers(struct xfs *fs, const uint64_t *blocks, uint32_t n) {
+    return xfs_log_transaction(fs, NULL, 0, blocks, n);
 }

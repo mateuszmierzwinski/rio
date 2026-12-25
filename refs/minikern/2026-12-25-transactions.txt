@@ -1,0 +1,131 @@
+minikern, 2026-12-25. Every operation of the XFS writer as a transaction (plans K6.2 to K6.5).
+Host tests on real mkfs.xfs images, judged by xfs_repair -n (xfsprogs on the workstation).
+
+1. Before
+
+   The log held inode cores only (xfs_log_inodes, three callers), one record a transaction,
+   one constant transaction id. A step that made forty files, removed ten and cut ten with no
+   checkpoint, then cut the power keeping only the log: the replay applied 233 inode records
+   and none of the files was there.
+
+2. The log writer and the replay (K6.2)
+
+   xfs_log_transaction: whole blocks as buffer items (Linux's format; xfs_logprint reads them:
+   "BUF: #regs:2 ... Bufor SUPER bloku"), over as many records as it takes, an id of its own,
+   cancel items first. The replay keeps committed ids in a set (12,288; it was a list of 512).
+   The same step with each operation followed by a transaction of the blocks it left dirty:
+   0 of 40 wrong, xfs_repair -n clean, on four kinds of image (1,261 to 1,371 blocks logged in
+   60 transactions).
+
+3. Operations as transactions (K6.3)
+
+   The block cache tells the filesystem of each block marked dirty; inside an operation it is
+   pinned and logged at the operation's end. The step without any help from the test
+   (txnbatch): 0 of 40 wrong, clean. A transaction written without its commit record, after one
+   that committed (txncut): the first file is there, the second is not, clean.
+
+   Found on the way:
+   - truncate zeroed the tail of a file's last block through the data device's cache also for
+     a realtime file (whose blocks are the realtime device's): the zeroes went into whatever
+     the data device has at that number. A test had a decoy block for exactly this and could
+     not see it, because nothing flushed what was dirtied; the first flush did. Fixed.
+   - that zeroing, like every write of a file's contents, must not be logged: marked untold.
+
+4. A power cut after every block (K6.4)
+
+   xfs_powercut: 35 operations (files and directories made, written, renamed also over a file,
+   linked, cut, removed); the device takes N blocks and the program ends on the spot; the next
+   mount replays; the tree must be as after a whole number of the operations and xfs_repair -n
+   must find nothing. Every N from 1 to the end:
+
+   image                          a checkpoint every   cut points   not whole   not clean
+   mkfs.xfs defaults              never                235          0           0
+   mkfs.xfs defaults              1 operation          465          0           0
+   mkfs.xfs defaults              4 operations         312          0           0
+   minimal features               3 operations         298          0           0
+   1 KiB inodes                   3 operations         362          0           0
+   4 KiB sectors                  3 operations         427          0           0
+
+   The first run of it: 211 of 235 cut points did not mount read-write. Three causes:
+   - **A record the power cut in half was taken for the newest.** The search for the log's
+     head looked at headers only; the replay then read data blocks that never arrived and
+     gave up (rc -95), and the mount went read-only. A dirty log is now walked from its tail
+     and ends at the first record whose data blocks do not carry its cycle or whose checksum
+     fails.
+   - **What lay past that point was found again as records.** Stamped over, as blocks the head
+     has not reached: zeroes in a log that never wrapped (mkfs.xfs leaves zeroes there, not
+     cycle 1 as this code's notes said), the cycle before otherwise. Linux's tools then agree
+     the log is clean (xfs_logprint had said "tail 2 head 60 DIRTY").
+   - **The checksum of a record's header.** A 64-bit Linux sums the header structure with its
+     four bytes of padding (328 bytes); this kernel summed 324. Checking a log Linux wrote
+     against its sums for the first time, every record failed (stored e587bab4, 324 bytes give
+     dc6a396b, 328 give e587bab4). Written with 328 now, read with either.
+
+5. The whole kernel (K6.5), under QEMU and on the board
+
+   Operations by path return once their transaction is committed in memory; the flusher
+   checkpoints within 2 s. Under QEMU (4 harts), names, writebehind, sharedmap and filecache
+   pass, and the disk each leaves is clean for xfs_repair -n, with
+   "xfs: 0 blocks changed outside a transaction, 0 transactions not logged as one".
+
+   test/powercut_qemu_test.sh: tests/userland/churn as /init (directories and files made,
+   written, renamed, cut, removed, without end), QEMU killed 12 to 36 s in, the same disk
+   booted with the names test as init, then xfs_repair -n. 12 cuts in a row and 8 in a row:
+   every next boot ran its program to the end and every disk was clean. Of the 8, one cut
+   left the log open (tail 25216, head 27390) and was replayed; seven landed on a clean log.
+
+   What it found first, none of it the log's:
+   - a boot that ends by minikern.halt did not flush: the last writes and the open log stayed
+     in memory ("valuable metadata changes in a log"). It flushes now.
+   - new chunks' free inodes outside group 0 carried the number within the group
+     ("inode identifier 424 mismatch on inode 262568"). The kernel of the commit before has
+     it too; the fixtures had never been judged after a kernel run.
+   - /churn, an in-inode directory whose seven names come and go, had entry offsets of
+     0x10f0 and up ("directory 139 offsets too high"): a new entry took the last one's offset
+     plus its size. The first gap now. Host step sfchurn: the old writer fails it
+     (xfs_repair exit 1), the new passes.
+
+   On the board (VisionFive 2, NVMe), the kernel deployed, power cut by the relay (the Go
+   gate), three times:
+     forty files made, 5 s passed, cut:      all forty there, contents right
+     forty files made, 3 s passed, cut:      all forty there
+     a directory made in the last instant:   not there (nothing of it)
+   root mounted read-write each time, gate 39 of 39 each time.
+   Board tests names, writebehind, sharedmap, filecache, memfd, unixfd: all ok.
+   500 files made by the shell: 2.4 s (4.8 ms each, the shell's open, write and close);
+   renameat2: 1.5 ms on average over 605 calls, 6.3 ms the worst.
+
+   Before and after on the board, idle, same kernel, the control being minikern.writethrough
+   (every operation by path checkpointed before it returns, as until now):
+
+                                              write-through     behind
+   500 files made by the shell (echo > f)     7.00 s, 7.05 s    2.00 s, 2.42 s
+   the 500 removed by one rm -rf              4.41 s, 4.39 s    2.37 s, 3.60 s; 2.18 s once synced
+   16 MiB in 4 KiB writes                     (not rerun)       0.75 s (0.72 s on 2026-12-24)
+   sync after it                              (not rerun)       5.22 s (5.1 s)
+
+   A removal is still about 4 ms of processor. Profiled on the host (gprof, the rmdir, bigdir
+   and sfchurn steps): 38% of the time is xfs_crc_ok, the checksum of a block checked at every
+   use of it though it has not left the cache (18 a operation, 4 KiB each); of xfs_rmdir's
+   time about half is the commit (whole blocks copied into the log, zeroed padding, sums).
+
+   A cold start of Firefox on onet.pl: quiet 190 s after the start (189 s before), 27,250
+   ticks in the kernel (27,577). Not changed, and not expected to be.
+
+6. The log wrapped
+
+   The sequence run 120 times writes 26,629 blocks through a log of 16,384. Every 41st cut
+   point of it (650): each a whole number of operations and clean. (A check that a record's
+   cycle and place are the lap's own was added to the walk; the same 650 pass without it,
+   so it is a guard and not a fix.)
+
+   Deep tier on the tree as committed: xfs_write_test passed in 2,366 s (1,931 s before
+   transactions: every operation also writes its blocks to the log), xfs_powercut_test in
+   1,351 s: 233 + 463 + 310 + 296 + 360 + 423 cut points, each one, and 650 of the wrapped
+   run's 26,629.
+
+7. Not done here: the page cache's hand-over still checkpoints at once (a file's contents are
+   in no log; forcing only the log before the contents would do, and would make fsync cheaper).
+   And: the buffer items carry no buffer type in their flags, which Linux's recovery
+   wants on a v5 filesystem. A log this kernel leaves dirty is replayed by this kernel; Linux
+   replaying it has not been tried.

@@ -25,7 +25,12 @@ struct xfs_replay_item {
 
 /* What pass 1 records, by transaction, for pass 2 to consult once it knows
  * which transactions committed. */
-#define COMMITTED_MAX 512u
+/* The committed transactions' ids are kept as a set, open-addressed by the
+ * id: 512 in a list was every transaction a log of this kernel's could hold
+ * while each was checkpointed at once, and is not once a log carries seconds
+ * of work (plan K6.2). The set is refused past three quarters full. */
+#define COMMITTED_SLOTS 16384u
+#define COMMITTED_MAX (COMMITTED_SLOTS / 4u * 3u)
 #define CANCELS_MAX   1024u
 #define INTENTS_MAX   256u
 #define EFI_EXTENTS_MAX 16u
@@ -57,8 +62,9 @@ struct xfs_replay_pass {
     uint32_t applied;
     uint32_t items_applied;
     struct xfs_replay_item it;
-    uint32_t committed[COMMITTED_MAX];
+    uint32_t committed[COMMITTED_SLOTS]; /* an id plus one; 0: an empty slot */
     uint32_t ncommitted;
+    bool committed_all_ones; /* the one id that plus one is 0 */
     struct xfs_replay_cancel cancels[CANCELS_MAX];
     uint32_t ncancels;
     struct xfs_replay_intent intents[INTENTS_MAX];

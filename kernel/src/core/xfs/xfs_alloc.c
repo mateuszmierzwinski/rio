@@ -388,7 +388,9 @@ static int neighbours(struct xfs *fs, uint32_t agno, uint32_t start, uint32_t co
 static int give_back(struct xfs *fs, uint32_t agno, uint32_t start, uint32_t count) {
     struct ext left, right, joined = {start, count};
     bool has_left = false, has_right = false;
-    int rc = neighbours(fs, agno, start, count, &left, &has_left, &right, &has_right);
+    int rc;
+    xfs_txn_freed(fs, ((uint64_t)agno << fs->agblklog) | start, count); /* what the log says of them is void */
+    rc = neighbours(fs, agno, start, count, &left, &has_left, &right, &has_right);
     if (rc == KERR_OK && has_left && left.start + left.count == start) {
         rc = both_delete(fs, agno, &left);
         joined.start = left.start;

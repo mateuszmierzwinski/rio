@@ -1,0 +1,200 @@
+/* Transactions (plan K6.3): every block an operation changes is in the log,
+ * under one commit, before it may be written where it lives.
+ *
+ * Until this the log carried inode cores only. A directory block, an
+ * allocation tree's block, a group's header were changed in the cache and
+ * written in place, so that a power cut between two of an operation's blocks
+ * left a filesystem that was neither the one before the operation nor the
+ * one after, and nothing to put it right but a repair.
+ *
+ * **How a block gets in.** The cache tells this file of every block marked
+ * dirty (`bcache_set_dirty_hook`). Inside an operation (`xfs_txn_begin` ..
+ * `xfs_txn_end`) the block is *joined*: held in the cache, so that it cannot
+ * be written back, and remembered. When the outermost operation ends, every
+ * joined block is logged whole in one transaction (`xfs_log_transaction`)
+ * and let go; the cache's write-ahead rule then keeps it behind the log's own
+ * blocks on the way to the device. A file's contents are not joined: they are
+ * marked with `bcache_dirty_untold`.
+ *
+ * **A freed block is cancelled.** If a block that the open log has an image
+ * of is freed, a later replay would put the image back over whatever the
+ * block had become (a file's contents, which no log carries). So freeing one
+ * adds a cancel item to the transaction, which voids the earlier images
+ * (`xfs_txn_freed`); which blocks the open log has images of is kept in a set
+ * that every checkpoint empties.
+ *
+ * **What is not one transaction.** An operation that changes more blocks
+ * than may be held at once (half the cache, 256 at most) is logged in parts
+ * (`rolled`): a power cut between two parts replays the first without the
+ * second. So is one larger than the whole log (`unlogged`): it is written in
+ * place at once. Mounting, replay and repair change blocks outside any
+ * operation (`outside`) and write them themselves, as before. */
+#include <stddef.h>
+
+#include "core/bcache.h"
+#include "core/errno.h"
+#include "core/xfs/xfs_internal.h"
+
+static struct xfs_txn *txn_of(const struct xfs *fs) {
+    return &xfs_scratch_of(fs)->txn;
+}
+
+/* Whether a cache block is one of the log's own (an internal log shares the
+ * filesystem's cache): those are the log, not what it describes. */
+static bool is_log_block(const struct xfs *fs, uint64_t lba) {
+    uint32_t bs = fs->cache->dev->block_size;
+    uint64_t first = fs->log_base / bs;
+    uint64_t count = ((uint64_t)fs->logblocks * fs->blocksize + bs - 1u) / bs;
+    return fs->log_cache == fs->cache && lba - first < count;
+}
+
+/* How many blocks one transaction may hold: never more than half the cache,
+ * so that an operation can still get the blocks it has not touched yet. */
+static uint32_t room(const struct xfs *fs) {
+    uint32_t half = fs->cache->nslots / 2u;
+    return half < XFS_TXN_BLOCKS ? half : XFS_TXN_BLOCKS;
+}
+
+/* The slot of the set of logged blocks that `lba` is in, or would go in. */
+static uint32_t logged_slot(const struct xfs_txn *t, uint64_t lba) {
+    uint32_t at = (uint32_t)((lba * 0x9e3779b97f4a7c15ull) >> 51); /* 13 bits: XFS_TXN_LOGGED_SLOTS */
+    while (t->logged[at] != 0 && t->logged[at] != lba + 1u) {
+        at = (at + 1u) % XFS_TXN_LOGGED_SLOTS;
+    }
+    return at;
+}
+
+static void note_logged(struct xfs_txn *t, uint64_t lba) {
+    uint32_t at = logged_slot(t, lba);
+    if (t->logged[at] == 0) {
+        t->logged[at] = lba + 1u;
+        t->nlogged++;
+    }
+}
+
+void xfs_txn_checkpointed(struct xfs *fs) {
+    struct xfs_txn *t = txn_of(fs);
+    for (uint32_t i = 0; t->nlogged != 0 && i < XFS_TXN_LOGGED_SLOTS; i++) {
+        t->logged[i] = 0;
+    }
+    t->nlogged = 0;
+}
+
+/* Logs what the transaction holds, in one commit, and lets the blocks go. */
+static int commit(struct xfs *fs, struct xfs_txn *t) {
+    int rc = KERR_OK;
+    if (t->n == 0 && t->ncancel == 0) {
+        return KERR_OK;
+    }
+    for (uint32_t i = 0; i < t->n; i++) {
+        t->block[i] = t->joined[i]->lba;
+    }
+    if (xfs_writable(fs) && fs->log_cache != NULL) {
+        rc = xfs_log_transaction(fs, t->cancel, t->ncancel, t->block, t->n);
+    }
+    for (uint32_t i = 0; i < t->n; i++) {
+        note_logged(t, t->block[i]);
+        bcache_put(fs->cache, t->joined[i]);
+    }
+    t->n = t->ncancel = 0;
+    if (rc == KERR_2BIG) {
+        /* A log too small to hold the transaction (a test's, of a few
+         * blocks): the blocks go in place at once, as every operation's did
+         * before there were transactions. Not one piece: counted. */
+        t->unlogged++;
+        rc = xfs_log_checkpoint(fs);
+    }
+    return rc;
+}
+
+/* The set of logged blocks is nearly full: a checkpoint empties it. Only
+ * between operations: a checkpoint writes every changed block in place. */
+static int checkpoint_if_crowded(struct xfs *fs, struct xfs_txn *t) {
+    return t->nlogged > XFS_TXN_LOGGED_SLOTS / 4u * 3u ? xfs_log_checkpoint(fs) : KERR_OK;
+}
+
+/* The cache's hook: a block was marked dirty. */
+static void joined_hook(void *self, struct bbuf *b) {
+    struct xfs_txn *t = self;
+    struct xfs *fs = t->fs;
+    if (fs == NULL || b->owner != fs->cache || is_log_block(fs, b->lba)) {
+        return;
+    }
+    if (t->depth == 0) {
+        t->outside++;
+        return;
+    }
+    for (uint32_t i = 0; i < t->n; i++) {
+        if (t->joined[i] == b) {
+            return;
+        }
+    }
+    if (t->n == room(fs)) {
+        (void)commit(fs, t); /* in parts: see the top */
+        t->rolled++;
+    }
+    bcache_pin(b);
+    t->joined[t->n++] = b;
+}
+
+void xfs_txn_attach(struct xfs *fs) {
+    struct xfs_txn *t = txn_of(fs);
+    t->fs = fs;
+    t->depth = 0;
+    bcache_set_dirty_hook(fs->cache, joined_hook, t);
+}
+
+void xfs_txn_begin(struct xfs *fs) {
+    struct xfs_txn *t = txn_of(fs);
+    t->fs = fs; /* the record the caller holds now: a mount's may have been copied since */
+    t->depth++;
+}
+
+int xfs_txn_end(struct xfs *fs, int rc) {
+    struct xfs_txn *t = txn_of(fs);
+    int committed = KERR_OK;
+    if (t->depth > 0 && --t->depth == 0) {
+        committed = commit(fs, t);
+        committed = committed != KERR_OK ? committed : checkpoint_if_crowded(fs, t);
+    }
+    return rc != KERR_OK ? rc : committed;
+}
+
+bool xfs_txn_open(const struct xfs *fs) {
+    return txn_of(fs)->depth != 0;
+}
+
+/* Takes a block out of the open transaction, if it is in it. */
+static void unjoin(struct xfs *fs, struct xfs_txn *t, uint64_t lba) {
+    for (uint32_t i = 0; i < t->n; i++) {
+        if (t->joined[i]->lba == lba) {
+            bcache_put(fs->cache, t->joined[i]);
+            t->joined[i] = t->joined[--t->n];
+            return;
+        }
+    }
+}
+
+void xfs_txn_freed(struct xfs *fs, uint64_t fsb, uint32_t count) {
+    struct xfs_txn *t = txn_of(fs);
+    uint64_t lba = xfs_fsb_to_block(fs, fsb);
+    if (t->depth == 0 || (t->nlogged == 0 && t->n == 0)) {
+        return; /* nothing of these blocks is in the log or about to be */
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        unjoin(fs, t, lba + i);
+        if (t->logged[logged_slot(t, lba + i)] == 0) {
+            continue;
+        }
+        if (t->ncancel == XFS_TXN_BLOCKS) {
+            (void)commit(fs, t);
+            t->rolled++;
+        }
+        t->cancel[t->ncancel++] = lba + i;
+    }
+}
+
+void xfs_txn_counts(const struct xfs *fs, uint64_t *outside, uint64_t *rolled) {
+    *outside = txn_of(fs)->outside;
+    *rolled = txn_of(fs)->rolled + txn_of(fs)->unlogged;
+}

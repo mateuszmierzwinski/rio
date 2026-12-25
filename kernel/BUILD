@@ -1461,10 +1461,35 @@ sh_test(
 # (they are `manual`), so an ordinary check of the tree takes minutes; run
 # before a kernel release is pushed, and when the component one of them
 # tests is changed (kernel/CLAUDE.md, "Test tiers").
+# A power cut after every device write of a sequence of operations, on real
+# mkfs.xfs images: the mount's replay must leave a whole number of the
+# operations and xfs_repair nothing to say (plan K6.4).
+cc_binary(
+    name = "xfs_powercut",
+    srcs = ["test/xfs_powercut.c"],
+    deps = [":xfs"],
+)
+
+sh_test(
+    name = "xfs_powercut_test",
+    size = "large",
+    timeout = "eternal",
+    srcs = ["test/xfs_powercut_test.sh"],
+    args = ["$(rootpath :xfs_powercut)"],
+    data = [":xfs_powercut"],
+    tags = [
+        "deep",
+        "manual",
+    ],
+)
+
 test_suite(
     name = "deep",
     tags = ["manual"],
-    tests = [":xfs_write_test"],
+    tests = [
+        ":xfs_powercut_test",
+        ":xfs_write_test",
+    ],
 )
 
 # The volume lock (L1) on real mkfs.xfs images with threads and a mutex

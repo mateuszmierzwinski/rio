@@ -410,7 +410,7 @@ static int empty_fork(struct xfs *fs, const struct xfs_inode *ip, uint64_t now_s
     return store_fork(fs, ip, fork, SF_HDR, forkoff, now_s);
 }
 
-int xfs_attr_set(struct xfs *fs, const struct xfs_inode *ip, const char *name,
+static int attr_set_as_one(struct xfs *fs, const struct xfs_inode *ip, const char *name,
                  uint32_t namelen, const uint8_t *value, uint32_t valuelen,
                  uint64_t now_s) {
     /* **Static, like every other buffer here that outgrew the stack**
@@ -531,7 +531,16 @@ int xfs_attr_set(struct xfs *fs, const struct xfs_inode *ip, const char *name,
     return store_fork(fs, ip, fork, used, forkoff, now_s);
 }
 
-int xfs_attr_remove(struct xfs *fs, const struct xfs_inode *ip, const char *name,
+int xfs_attr_set(struct xfs *fs, const struct xfs_inode *ip, const char *name,
+                 uint32_t namelen, const uint8_t *value, uint32_t valuelen,
+                 uint64_t now_s) {
+    int rc;
+    xfs_txn_begin(fs);
+    rc = attr_set_as_one(fs, ip, name, namelen, value, valuelen, now_s);
+    return xfs_txn_end(fs, rc);
+}
+
+static int attr_remove_as_one(struct xfs *fs, const struct xfs_inode *ip, const char *name,
                     uint32_t namelen, uint64_t now_s) {
     /* Static for the reason every outsized buffer here is (`CLAUDE.md`
      * §10): one core is in the kernel at a time and no attribute operation
@@ -587,6 +596,14 @@ int xfs_attr_remove(struct xfs *fs, const struct xfs_inode *ip, const char *name
     fork[SF_COUNT]--;
     xfs_put_be16(fork + SF_TOTSIZE, (uint16_t)used);
     return store_fork(fs, ip, fork, used, ip->forkoff, now_s);
+}
+
+int xfs_attr_remove(struct xfs *fs, const struct xfs_inode *ip, const char *name,
+                    uint32_t namelen, uint64_t now_s) {
+    int rc;
+    xfs_txn_begin(fs);
+    rc = attr_remove_as_one(fs, ip, name, namelen, now_s);
+    return xfs_txn_end(fs, rc);
 }
 
 /* ── the leaf format, read only ───────────────────────────────────────── */

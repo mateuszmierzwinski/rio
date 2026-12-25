@@ -106,7 +106,8 @@ the transmitter's own PLL (voutcrg `0x1C` mux 1, switched with the gate closed o
 - **Quick tier: `bazel test //kernel/...`** — every host test but the deep ones, minutes. Before every commit, with the
   rest of the tree (`//userland/... //tools/...`).
 - **Deep tier: `bazel test //kernel:deep`** — the long-running component tests, tagged `deep` and `manual` so no wildcard
-  runs them. Today that is `xfs_write_test` (fifteen real `mkfs.xfs` images judged by `xfs_repair`, about 30 minutes).
+  runs them. Today that is `xfs_write_test` (fifteen real `mkfs.xfs` images judged by `xfs_repair`, about 40 minutes)
+  and `xfs_powercut_test` (a power cut after every block written, about 23 minutes; they run side by side).
   Run **before a kernel release is pushed** (the definitive push), and by whoever changes the component one of them
   tests (the XFS writer, repair or log: the change is not done without it). A new test that takes more than a few
   minutes joins this tier rather than the quick one.
@@ -253,6 +254,48 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   after, with a possible wait for the disk in between: another thread of the process that came to the page meanwhile
   ran or read zeroes (SIGILL where memory, looked at afterwards, holds a sound instruction; silent for data). The harts'
   instruction caches are told before the mapping too. Found with Firefox, whose dozens of threads fault one library in.
+- **Every operation of the filesystem is a transaction** (2026-12-25, plans K6.2 to K6.5; `core/xfs/xfs_txn.c`,
+  `refs/minikern/2026-12-25-transactions.txt`). The log carried inode cores only; directories, allocation trees and
+  group headers were written in place, so a power cut between two blocks of one operation left neither the
+  filesystem before it nor the one after.
+  - **How a block gets into the log.** The block cache tells the filesystem of every block marked dirty
+    (`bcache_set_dirty_hook`). Inside an operation (`xfs_txn_begin` .. `xfs_txn_end`, which wrap the fourteen calls
+    that change a filesystem: create, mkdir, link, symlink, unlink, rmdir, rename, truncate, file write, chmod, chown,
+    utimes, attr set and remove) the block is joined: pinned, so it cannot be written back, and logged whole with
+    the rest under one commit when the outermost operation ends (`xfs_log_transaction`: buffer items in Linux's
+    format, over as many records as it takes, an id of its own). **A new call that changes the filesystem must be
+    wrapped the same way**; `xfs_txn_counts` says how many blocks were changed outside any operation.
+  - **A file's contents are never logged**: `bcache_dirty_untold`, `bcache_get_zeroed_untold` (the write of a chunk,
+    a zeroed or copied block, a truncate's tail). A logged image of a block that became a file's would be put back
+    over the file at a replay. For the same reason **a freed block is cancelled** (`xfs_txn_freed`, a cancel item)
+    when the open log has an image of it.
+  - **Not one transaction:** an operation that changes more than 256 blocks (or half the cache) is logged in parts;
+    one larger than the whole log (a test's of four blocks) is written in place at once. Mount, replay and repair
+    are outside transactions and write their own blocks, as before.
+  - **A record that did not reach the device whole ends the log** (`xfs_log.c`, `end_at_the_last_whole_record`): a
+    dirty log is walked from its tail, each record's data blocks must carry its cycle and its checksum must be
+    right (and its cycle and place must be the ones the tail's lap puts there: a guard, no failing case is
+    known), the head goes back to the first that fails, and what lay past it is stamped as not yet written.
+    The checksum covers the header as a 64-bit Linux pads it (328 bytes, `XLOG_REC_STRUCT_PADDED`); this kernel
+    wrote 324 until now, and reads either.
+  - **Each transaction has an id of its own**, and the replay keeps the committed ones in a set of up to 12,288
+    (it was a list of 512, and one id for all: a transaction cut before its commit was applied because an earlier
+    one had committed). The writer checkpoints before the log holds 4,096 open.
+  - **Operations by path return after their commit is in the cache** (`settle_later`, K6.5), not on the device:
+    the `filepages` thread checkpoints within 2 s, `fsync` and `sync` at once. A power cut loses up to 2 s of
+    them, each whole or not at all (on the board: forty files made 3 s before the relay cut the power were all
+    there, a directory made in the last instant was not, and the root mounted read-write each time).
+    `minikern.writethrough` checkpoints before each returns, as before. A boot that ends by `minikern.halt`
+    flushes first now (it left its last writes unwritten).
+  - **The tests.** `//kernel:xfs_powercut_test` (deep tier): a sequence of 35 operations with the power cut after
+    every block the device takes, on four kinds of image and three checkpoint patterns; the mount must leave the
+    tree as after a whole number of the operations and `xfs_repair -n` nothing to say. `xfs_writecheck`'s
+    `txnbatch` and `txncut`. A seventh pattern runs the sequence 120 times so that the log wraps.
+    `test/powercut_qemu_test.sh` (by hand, `on_workstation.sh`): the whole kernel under QEMU, killed at random
+    moments under `tests/userland/churn`, then booted and judged by `xfs_repair -n`; `POWERCUT_KEEP=<dir>` keeps a
+    failing disk. Most cuts land on a clean log (the hand-over checkpoints at once): it tests the kernel around
+    the log more than the replay, which the host test covers. The buffer items carry no buffer type in their flags, which Linux's recovery
+    wants on v5: **a log this kernel leaves dirty has not been replayed by Linux** (xfs_logprint reads it).
 - **What a path names is remembered, and the block cache is large** (2026-12-24, plan K5.5;
   `refs/minikern/2026-12-24-names-and-blocks.txt`). A `stat` cost 0.4 ms for `/bin/sh` and 1.1 ms for five
   components, with nothing read from the disk: the path was walked from the root once for every prefix (is it a
@@ -281,16 +324,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     it at once, `xfsmount_flush` (shutdown, restart, hibernation) flushes the cache first, and so does anything that
     reads a file past the cache (`execve`, a private mapping, the kernel's readers by path: `tell_the_cache_of_a_read`).
     A power cut loses up to about 2 s of writes.
-  - **This filesystem's log records inodes only** (`xfs_log_inodes`, three callers): directories and the allocation
-    trees are written in place. So "append to the log, apply behind" (K6.1 as first written) is not safe here: a
-    batch of operations left un-checkpointed is, after a power cut, half-written structures with nothing to replay
-    (found by a deep-test step that made forty files with no checkpoint and cut the power: the replay applied 233
-    inode records and the files were not there). **Every hand-over to the filesystem is therefore followed at once
-    by its checkpoint** (`to_the_device`), and operations by path (create, remove, mkdir, chmod...) checkpoint before
-    they return, as they always did. What is deferred is the hand-over: the disk changes in whole batches, one
-    every 2 s instead of one a `write`. Logging every structure is what real write-behind waits for. Writing contents
-    ahead of the log was tried and withdrawn too: it lets new data land in blocks a file removed a moment ago still
-    owns on the disk.
+  - **The hand-over is checkpointed at once** (`to_the_device`): a file's new length is in the log (every operation
+    is a transaction now, see above) but its contents are in no log, and the checkpoint puts both on the device
+    together. Writing contents ahead of the log was tried and withdrawn: it lets new data land in blocks a file
+    removed a moment ago still owns on the disk.
   - **What is told to whom.** `xfsmount` asks the cache for a file's length (`stat` must say what was written) and
     tells it before the kernel writes or cuts a file by path (`pagecache_invalidate`: dirty pages written, all pages
     dropped, the length asked again) and before a name goes (`pagecache_discard` for the last name: nothing is
@@ -950,6 +987,16 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **A remover for one format is not a remover** — removing one name of a hard-linked file called the
   *shortform* remover, so outside a small directory it answered ENOENT: no file with two links could lose
   one in `/bin`. `xfs_dir_remove` dispatches by format (host step `renamereplace`, short, block and leaf).
+- **A name's place in an in-inode directory is the first gap, not past the last** (2026-12-25) — each entry
+  carries the offset it would have in a block; a new one took the last entry's plus its size, whatever had been
+  removed below, so a directory whose names come and go (seven will do) climbed past a block's end: `xfs_repair`'s
+  "offsets too high", and Linux would refuse the directory. Entries stay in offset order and the first gap that
+  fits is taken (`sf_gap_for`); none inside a block: the directory becomes a block directory, as on Linux. Found
+  by the first load that ran for minutes on one directory (host step `sfchurn`).
+- **A new chunk's free inodes carry their whole number** (2026-12-25) — the number in the group alone was stamped,
+  right only in group 0. Every fixture of `prog_qemu_test.sh` was made with the old minimal mkfs options and was
+  never judged afterwards; the first default image judged by `xfs_repair -n` after a kernel run said "inode
+  identifier mismatch". **A test that makes an image and does not judge it afterwards tests half.**
 - **FAT is the boot partition** (`src/core/fat/`, `kernel/fatmount.c`): judged by `fsck.fat -n` and mtools
   (`fat_write_test`); `volumes_resolve` returns NULL with `within` NULL for a FAT path, so nothing falls
   back to the root XFS for `/boot`.

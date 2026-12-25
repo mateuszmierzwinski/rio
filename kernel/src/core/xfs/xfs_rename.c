@@ -95,7 +95,7 @@ __attribute__((noinline)) static int may_take_another_name(struct xfs *fs, uint6
     return KERR_OK;
 }
 
-int xfs_link(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen,
+static int link_as_one(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen,
              uint64_t ino, uint64_t now_s) {
     uint64_t existing = 0;
     uint8_t ftype = 0;
@@ -112,6 +112,14 @@ int xfs_link(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint
     }
     rc = xfs_dir_add(fs, dir, name, namelen, ino, ftype, now_s);
     return rc != KERR_OK ? rc : xfs_inode_adjust_nlink(fs, ino, 1);
+}
+
+int xfs_link(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen,
+             uint64_t ino, uint64_t now_s) {
+    int rc;
+    xfs_txn_begin(fs);
+    rc = link_as_one(fs, dir, name, namelen, ino, now_s);
+    return xfs_txn_end(fs, rc);
 }
 
 /* The kind of `ino`, refusing a directory that would change parent.
@@ -180,7 +188,7 @@ __attribute__((noinline)) static int remove_from_fresh(struct xfs *fs, uint64_t 
     return rc != KERR_OK ? rc : xfs_dir_remove(fs, &dir, name, len, now_s, &removed);
 }
 
-int xfs_rename(struct xfs *fs, const struct xfs_inode *olddir, const char *from, uint32_t fromlen,
+static int rename_as_one(struct xfs *fs, const struct xfs_inode *olddir, const char *from, uint32_t fromlen,
                const struct xfs_inode *newdir, const char *to, uint32_t tolen, uint64_t now_s) {
     uint64_t ino = 0;
     uint8_t ftype = 0;
@@ -215,4 +223,12 @@ int xfs_rename(struct xfs *fs, const struct xfs_inode *olddir, const char *from,
      * again: the one before may have changed it. */
     rc = rc != KERR_OK ? rc : add_to_fresh(fs, newdir->ino, to, tolen, ino, ftype, now_s);
     return rc != KERR_OK ? rc : remove_from_fresh(fs, olddir->ino, from, fromlen, now_s);
+}
+
+int xfs_rename(struct xfs *fs, const struct xfs_inode *olddir, const char *from, uint32_t fromlen,
+               const struct xfs_inode *newdir, const char *to, uint32_t tolen, uint64_t now_s) {
+    int rc;
+    xfs_txn_begin(fs);
+    rc = rename_as_one(fs, olddir, from, fromlen, newdir, to, tolen, now_s);
+    return xfs_txn_end(fs, rc);
 }

@@ -573,6 +573,55 @@ struct xfs_log_region {
 int xfs_log_regions(struct xfs *fs, const struct xfs_log_region *regions, uint32_t nregions,
                     uint32_t items);
 
+/* **One transaction of whole blocks** (plan K6.2): each of the `n` cache
+ * blocks named is logged as a buffer item, all of its bytes as they stand in
+ * the cache, over as many records as that takes, under an id of its own and
+ * one commit. A replay puts every one of them back, or none. Not for a
+ * file's contents: the replay reseals a block by what its first bytes say it
+ * is. KERR_2BIG for more than the log can hold open.
+ *
+ * The items are in Linux's format, but carry no buffer type in their flags,
+ * which Linux's recovery wants on a v5 filesystem: a log this leaves dirty is
+ * for this kernel's replay until that is added and tried against Linux. */
+int xfs_log_buffers(struct xfs *fs, const uint64_t *blocks, uint32_t n);
+
+/* The same with cancel items before the blocks: each of the `ncancel` cache
+ * blocks named was freed, and what the log said of it before is void. */
+int xfs_log_transaction(struct xfs *fs, const uint64_t *cancels, uint32_t ncancel,
+                        const uint64_t *blocks, uint32_t n);
+
+/* ── transactions (xfs_txn.c) ───────────────────────────────────────────── */
+#define XFS_TXN_BLOCKS 256u
+#define XFS_TXN_LOGGED_SLOTS 8192u
+
+struct xfs_txn {
+    struct xfs *fs;  /* whose operation is inside */
+    uint32_t depth;  /* operations begun and not ended: the outermost one commits */
+    uint32_t n, ncancel;
+    struct bbuf *joined[XFS_TXN_BLOCKS];
+    uint64_t block[XFS_TXN_BLOCKS];
+    uint64_t cancel[XFS_TXN_BLOCKS];
+    uint64_t logged[XFS_TXN_LOGGED_SLOTS]; /* a block the open log has an image of, plus one; 0: empty */
+    uint32_t nlogged;
+    uint64_t outside; /* blocks changed outside any operation */
+    uint64_t rolled;  /* transactions logged in parts */
+    uint64_t unlogged; /* transactions the log was too small for: written in place at once */
+};
+
+/* Has the filesystem's cache tell this of its changed blocks: at a mount
+ * that may write. */
+void xfs_txn_attach(struct xfs *fs);
+/* An operation begins and ends; they nest, and the outermost end commits.
+ * `xfs_txn_end` gives `rc` back, or the commit's error when `rc` was none. */
+void xfs_txn_begin(struct xfs *fs);
+int xfs_txn_end(struct xfs *fs, int rc);
+bool xfs_txn_open(const struct xfs *fs);
+/* `count` blocks from `fsb` were freed. */
+void xfs_txn_freed(struct xfs *fs, uint64_t fsb, uint32_t count);
+/* A checkpoint was taken: nothing the log holds will be replayed. */
+void xfs_txn_checkpointed(struct xfs *fs);
+void xfs_txn_counts(const struct xfs *fs, uint64_t *outside, uint64_t *rolled);
+
 /* One extent record, unpacked. */
 struct xfs_extent {
     uint64_t startoff;   /* logical block within the file */
@@ -1079,6 +1128,7 @@ struct xfs_scratch {
     uint64_t clone_size, clone_blocks;               /* the source's, for the destination */
     struct xfs_extent clone[XFS_FORK_MAP_MAX];      /* xfs_reflink.c */
     uint8_t attr_src[XFS_DIRBLK_MAX];               /* xfs_attrnode.c */
+    struct xfs_txn txn;                              /* xfs_txn.c */
     uint8_t attr_fork[XFS_ATTR_FORK_SLOTS][XFS_AFORK_MAX]; /* xfs_attr.c */
     uint8_t log_record[XFS_RECORD_MAX_BYTES];       /* xfs_logwrite.c: the record built */
     uint32_t log_record_used;

@@ -28,7 +28,7 @@
 
 int xfs_zero_block(struct xfs *fs, uint64_t fsb) {
     struct bbuf *b;
-    int rc = bcache_get_zeroed(fs->cache, xfs_fsb_to_block(fs, fsb), &b);
+    int rc = bcache_get_zeroed_untold(fs->cache, xfs_fsb_to_block(fs, fsb), &b); /* a file's block: contents */
     if (rc == KERR_OK) {
         bcache_put(fs->cache, b);
     }
@@ -46,7 +46,7 @@ static int fill_block(struct xfs *fs, uint64_t to, uint64_t from) {
     if (rc != KERR_OK) {
         return rc;
     }
-    rc = bcache_get_zeroed(fs->cache, xfs_fsb_to_block(fs, to), &dst);
+    rc = bcache_get_zeroed_untold(fs->cache, xfs_fsb_to_block(fs, to), &dst);
     if (rc == KERR_OK) {
         for (uint32_t i = 0; i < fs->blocksize; i++) {
             dst->data[i] = src->data[i];

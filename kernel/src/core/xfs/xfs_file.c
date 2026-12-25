@@ -177,7 +177,7 @@ static int write_chunk(struct xfs *fs, const struct xfs_inode *ip, uint64_t at, 
         return rc;
     }
     xfs_copy_bytes(b->data + within, in, chunk);
-    bcache_dirty(b);
+    bcache_dirty_untold(b); /* a file's contents: no transaction carries them */
     bcache_put(ip->realtime ? fs->rt_cache : fs->cache, b);
     return KERR_OK;
 }
@@ -456,7 +456,7 @@ static int record_new_size(struct xfs *fs, const struct xfs_inode *ip, uint64_t 
     return rc;
 }
 
-int xfs_file_write(struct xfs *fs, struct xfs_inode *ip, uint64_t off, const void *buf,
+static int file_write_as_one(struct xfs *fs, struct xfs_inode *ip, uint64_t off, const void *buf,
                    uint32_t len, uint32_t *put) {
     const uint8_t *in = buf;
     uint32_t done = 0;
@@ -496,4 +496,12 @@ int xfs_file_write(struct xfs *fs, struct xfs_inode *ip, uint64_t off, const voi
         ip->size = off + done;
     }
     return rc;
+}
+
+int xfs_file_write(struct xfs *fs, struct xfs_inode *ip, uint64_t off, const void *buf,
+                   uint32_t len, uint32_t *put) {
+    int rc;
+    xfs_txn_begin(fs);
+    rc = file_write_as_one(fs, ip, off, buf, len, put);
+    return xfs_txn_end(fs, rc);
 }

@@ -32,6 +32,7 @@ struct bbuf {
     uint64_t used;  /* bcache's clock when last acquired: the LRU order */
     bool valid;
     bool dirty;
+    struct bcache *owner; /* the cache it is a slot of: `bcache_dirty` tells its hook */
     bool chained;   /* in the index under `lba` (a large cache's; see bcache_init_large) */
     uint32_t chain; /* the next slot of its bucket, as index + 1; 0: the last */
 };
@@ -59,6 +60,9 @@ struct bcache {
     uint32_t *buckets; /* a large cache's index by block number: slot index + 1, 0 for none; NULL: slots are searched */
     uint32_t nbuckets; /* a power of two */
     uint32_t hand;     /* where the search for a victim goes on */
+    /* Told of every block marked dirty with `bcache_dirty` (`bcache_set_dirty_hook`). */
+    void (*on_dirty)(void *self, struct bbuf *b);
+    void *on_dirty_self;
     uint8_t *gather;       /* bcache_set_gather's buffer; NULL: one block per write */
     uint32_t gather_slots; /* how many blocks it holds */
     uint64_t clock;
@@ -103,6 +107,18 @@ void bcache_counts(const struct bcache *c, struct bcache_counts *out);
  * several on the SD card. NULL keeps one block per call. */
 void bcache_set_gather(struct bcache *c, void *mem, uint32_t slots);
 
+/* Names who is told of every block `bcache_dirty` marks: a filesystem's
+ * transactions, which must log a block before it may reach the device. The
+ * hook may pin the block (`bcache_pin`); it runs with whatever the caller of
+ * `bcache_dirty` holds. `bcache_dirty_untold` marks a block without telling:
+ * a file's contents, which no log carries. */
+void bcache_set_dirty_hook(struct bcache *c, void (*on_dirty)(void *self, struct bbuf *b), void *self);
+void bcache_dirty_untold(struct bbuf *b);
+
+/* One more hold of a block the caller already holds or is being told of:
+ * given back with `bcache_put`. A held block is never a victim. */
+void bcache_pin(struct bbuf *b);
+
 /* Makes the cache take `lock` around each operation (struct bcache says
  * what it protects). Needed whenever the device below can release the
  * kernel lock while it waits; a cache with none relies on its callers being
@@ -117,6 +133,8 @@ int bcache_get(struct bcache *c, uint64_t lba, struct bbuf **out);
 /* The block at lba, pinned, as zeroes and dirty: for a block whose old
  * contents nobody may see — one just allocated — so it is not read first. */
 int bcache_get_zeroed(struct bcache *c, uint64_t lba, struct bbuf **out);
+/* The same without telling the dirty hook: for a file's contents. */
+int bcache_get_zeroed_untold(struct bcache *c, uint64_t lba, struct bbuf **out);
 
 /* Releases a pin. A dirty buffer stays dirty and in the cache. */
 void bcache_put(struct bcache *c, struct bbuf *b);

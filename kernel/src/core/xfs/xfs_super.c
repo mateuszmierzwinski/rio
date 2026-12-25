@@ -523,6 +523,7 @@ int xfs_attach_log(struct xfs *fs, struct bcache *log) {
     fs->log_base = 0; /* an external log starts at its device's first byte */
     fs->log_detached = false;
     xfs_log_order_writes(fs);
+        xfs_txn_attach(fs);
     rc = xfs_log_check(fs);
     if (rc == KERR_DIRTY) {
         rc = xfs_check(fs);
@@ -605,6 +606,7 @@ int xfs_mount(struct xfs *fs, struct bcache *cache) {
         fs->log_cache = cache;
         fs->log_base = xfs_fsb_to_block(fs, fs->logstart) * (uint64_t)fs->blocksize;
         xfs_log_order_writes(fs);
+        xfs_txn_attach(fs);
     } else {
         fs->log_cache = NULL;
         fs->log_base = 0;

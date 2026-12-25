@@ -513,6 +513,105 @@ static void step_commitcrash(struct xfs *fs) {
     }
 }
 
+#define BATCH_FILES 40u
+
+/* What `batch_of_operations` leaves of file i: 0 for removed. */
+static uint64_t batch_size(uint32_t i) {
+    return i % 4u == 0 ? 0u : (i % 4u == 1 ? 1000u : 3000u + i * 700u);
+}
+
+/* Forty files made, a quarter of them removed and a quarter cut, with no
+ * checkpoint anywhere between. */
+static void batch_of_operations(struct xfs *fs) {
+    struct xfs_inode root, ip;
+    char name[24];
+    for (uint32_t i = 0; i < BATCH_FILES; i++) {
+        snprintf(name, sizeof name, "batch-%02u", i);
+        read_inode(fs, fs->rootino, &root);
+        read_inode(fs, make_file(fs, &root, name, 3000u + i * 700u, 4096u), &ip);
+        read_inode(fs, fs->rootino, &root);
+        if (i % 4u == 0) {
+            must(xfs_unlink(fs, &root, name, (uint32_t)strlen(name), NOW), "removing in the batch");
+        } else if (i % 4u == 1) {
+            must(xfs_truncate(fs, &ip, 1000u, NOW), "cutting in the batch");
+        }
+    }
+}
+
+/* How many files of the batch are not as it left them. */
+static uint32_t batch_wrong(struct xfs *fs) {
+    char path[32];
+    uint32_t wrong = 0;
+    for (uint32_t i = 0; i < BATCH_FILES; i++) {
+        struct xfs_inode ip;
+        int rc;
+        snprintf(path, sizeof path, "/batch-%02u", i);
+        rc = xfs_path_lookup(fs, path, &ip);
+        if ((batch_size(i) == 0) != (rc == KERR_NOENT) || (rc == KERR_OK && ip.size != batch_size(i))) {
+            fprintf(stderr, "xfs_writecheck: %s is rc %d, %llu bytes (want %llu)\n", path, rc,
+                    rc == KERR_OK ? (unsigned long long)ip.size : 0ull, (unsigned long long)batch_size(i));
+            wrong++;
+        }
+    }
+    return wrong;
+}
+
+/* **A batch of operations that only the log has, and a power cut** (plans
+ * K6.2, K6.3). Each operation is a transaction of the blocks it changed
+ * (xfs_txn.c), so the log has all of them though nothing was checkpointed.
+ * The mount must find the log dirty, replay it, be writable, and have every
+ * file of the batch with its length or gone, as the batch left it; the final
+ * flush must leave `xfs_repair -n` nothing to say. Until every operation was
+ * a transaction the log held inode records only, and this cut lost every
+ * file. What the files hold is not asked: contents are in no log, and these
+ * were in the cache when the power went. */
+static void step_txnbatch(struct xfs *fs) {
+    static struct xfs again;
+    uint64_t outside = 0, rolled = 0;
+    uint32_t wrong;
+    must(xfs_flush(fs), "a checkpoint before the batch");
+    batch_of_operations(fs);
+    crash_keeping_only_the_log(fs);
+    must(xfs_mount(&again, fs->cache), "mount after the crash");
+    must(xfs_writable(&again) && again.log_was_dirty && again.log_replayed ? KERR_OK : KERR_ROFS,
+         "a writable mount that replayed the batch");
+    *fs = again;
+    wrong = batch_wrong(fs);
+    xfs_txn_counts(fs, &outside, &rolled);
+    printf("xfs_writecheck: %u files made, removed and cut with no checkpoint, a power cut: %u wrong after "
+           "the replay (%llu transactions in parts so far)\n", BATCH_FILES, wrong, (unsigned long long)rolled);
+    if (wrong != 0) {
+        exit(1);
+    }
+}
+
+/* **A transaction cut off before its commit is not applied, though one
+ * before it committed.** Two files are made; the second one's transaction
+ * is written without its commit record, as a power cut in the middle of
+ * writing it leaves it. After the replay the first is there and the second
+ * is not, and nothing of the second is anywhere. (With one id for every
+ * transaction, as until 2026-12-24, the replay took the cut one for
+ * committed, because the first was.) */
+static void step_txncut(struct xfs *fs) {
+    static struct xfs again;
+    struct xfs_inode root, ip;
+    must(xfs_flush(fs), "a checkpoint before the two");
+    read_inode(fs, fs->rootino, &root);
+    (void)make_file(fs, &root, "cut-whole", 0u, 4096u);
+    read_inode(fs, fs->rootino, &root);
+    fs->skip_commit_record = true;
+    (void)make_file(fs, &root, "cut-short", 0u, 4096u);
+    crash_keeping_only_the_log(fs);
+    must(xfs_mount(&again, fs->cache), "mount after the crash");
+    must(xfs_writable(&again) ? KERR_OK : KERR_ROFS, "a writable mount after the cut transaction");
+    *fs = again;
+    if (xfs_path_lookup(fs, "/cut-whole", &ip) != KERR_OK || xfs_path_lookup(fs, "/cut-short", &ip) != KERR_NOENT) {
+        fprintf(stderr, "xfs_writecheck: want the committed file there and the cut one not\n");
+        exit(1);
+    }
+    printf("xfs_writecheck: a transaction cut before its commit was not applied\n");
+}
+
 /* Holds the unmount record back from every later checkpoint, the final
  * flush included: the image is left as a power cut straight after a flush
  * leaves it. For the script's control, which shows that `xfs_repair -n`
@@ -1407,6 +1506,29 @@ static bool bigdir_has_second_free_block(struct xfs *fs, uint64_t dirino) {
     read_inode(fs, dirino, &dir);
     return xfs_dir_raw_load(fs, &dir, fs->dir_free_block + fs->dirblocks, &fsb) == KERR_OK &&
            xfs_be32(fs->dirblock) == xfs_magic_for(fs, XFS_BLK_DIR_FREE);
+}
+
+/* Names made and removed in a directory small enough to live in its inode,
+ * two thousand times over, short names and long: each new entry must take a
+ * place under the ones that stay, not climb past them. What is left at the
+ * end is for `xfs_repair` to read ("offsets too high" is its word for the
+ * climb; the kernel's own power-cut run met it in /churn, 2026-12-25). */
+static void step_sfchurn(struct xfs *fs) {
+    struct xfs_inode root, dir;
+    uint64_t home, made;
+    char name[48];
+    read_inode(fs, fs->rootino, &root);
+    must(xfs_mkdir(fs, &root, "sfchurn", 7u, NOW, &home), "mkdir sfchurn");
+    for (uint32_t i = 0; i < 2000u; i++) {
+        snprintf(name, sizeof name, i % 3u == 0 ? "a-rather-longer-name-%u" : "d%u", i % 7u);
+        read_inode(fs, home, &dir);
+        must(xfs_mkdir(fs, &dir, name, (uint32_t)strlen(name), NOW, &made), "mkdir in sfchurn");
+        if (i >= 4u) {
+            snprintf(name, sizeof name, (i - 4u) % 3u == 0 ? "a-rather-longer-name-%u" : "d%u", (i - 4u) % 7u);
+            read_inode(fs, home, &dir);
+            must(xfs_rmdir(fs, &dir, name, (uint32_t)strlen(name), NOW), "rmdir in sfchurn");
+        }
+    }
 }
 
 /* rmdir: an empty short-form directory, a nested pair (the full one
@@ -2626,9 +2748,9 @@ static const struct step steps[] = {
     {"inodes", step_inodes},    {"noinodes", step_noinodes},
     {"reflink", step_reflink},  {"holes", step_holes},     {"boardgrow", step_boardgrow},
     {"trim", step_trim},        {"eofzero", step_eofzero},  {"realtime", step_realtime},
-    {"uncommitted", step_uncommitted}, {"commitcrash", step_commitcrash}, {"leavedirty", step_leavedirty}, {"bigfork", step_bigfork}, {"tallfork", step_tallfork}, {"manyattrs", step_manyattrs},
+    {"uncommitted", step_uncommitted}, {"commitcrash", step_commitcrash}, {"txnbatch", step_txnbatch}, {"txncut", step_txncut}, {"leavedirty", step_leavedirty}, {"bigfork", step_bigfork}, {"tallfork", step_tallfork}, {"manyattrs", step_manyattrs},
     {"linuxlog", step_linuxlog}, {"efi", step_efi},
-    {"bigdir", step_bigdir}, {"rmdir", step_rmdir}, {"renamegrow", step_renamegrow}, {"renamereplace", step_renamereplace},
+    {"bigdir", step_bigdir}, {"rmdir", step_rmdir}, {"sfchurn", step_sfchurn}, {"renamegrow", step_renamegrow}, {"renamereplace", step_renamereplace},
     {"repairclean", step_repairclean}, {"repairflag", step_repairflag},
     {"repairbadinode", step_repairbadinode}, {"repairbaddir", step_repairbaddir},
     {"repairbadsfdir", step_repairbadsfdir}, {"repairtwo", step_repairtwo},

@@ -31,6 +31,7 @@ static void leave_volume(struct xfs *vol);
 #define EXCLUSIVE true
 
 static uint64_t now_seconds(void);
+static int settle_later(struct xfs *vol);
 static uint64_t seen_size(const struct xfs *vol, const struct xfs_inode *ip);
 static void tell_the_cache(const char *path, bool removing);
 static void tell_the_cache_of_a_read(const char *path);
@@ -345,6 +346,14 @@ static uint64_t names_as_of = 1;
 static bool names_off;
 static uint32_t names_paused; /* a live repair is changing names under a shared hold */
 static uint64_t names_found, names_searched;
+
+void xfsmount_txn_counts(uint64_t *outside, uint64_t *in_parts) {
+    *outside = 0;
+    *in_parts = 0;
+    if (mounted) {
+        xfs_txn_counts(&fs, outside, in_parts);
+    }
+}
 
 void xfsmount_keep_names(bool on) {
     names_off = !on;
@@ -1141,6 +1150,28 @@ static void note_behind(struct xfs *vol) {
     }
 }
 
+static bool write_through;
+
+void xfsmount_write_through(bool on) {
+    write_through = on;
+}
+
+/* **An operation returns once its transaction is in the log; the device has
+ * it at the next checkpoint** (plan K6.5): the flusher's within 2 s
+ * (kernel/filepages.h), an `fsync`'s or a `sync`'s at once. Every block an
+ * operation changes is in its transaction (core/xfs/xfs_txn.c), so a power
+ * cut before the checkpoint is replayed to the operation whole or not at
+ * all; until that was so (2026-12-25) each operation checkpointed here before
+ * it returned. `minikern.writethrough` still does. Called with `vol` entered
+ * exclusive. */
+static int settle_later(struct xfs *vol) {
+    if (write_through) {
+        return xfs_flush(vol);
+    }
+    note_behind(vol);
+    return KERR_OK;
+}
+
 int xfsmount_ino_write(uint64_t volume, uint64_t ino, uint64_t off, const void *buf, uint32_t len) {
     struct xfs *vol = NULL;
     struct xfs_inode ip;
@@ -1434,7 +1465,7 @@ static int remove_in(struct xfs *vol, const char *within, bool directory) {
     len = name_length(leaf);
     rc = directory ? xfs_rmdir(vol, &dir, leaf, len, now_seconds())
                    : xfs_unlink(vol, &dir, leaf, len, now_seconds());
-    return rc != KERR_OK ? rc : xfs_flush(vol);
+    return rc != KERR_OK ? rc : settle_later(vol);
 }
 
 static int remove_path(const char *path, bool directory) {
@@ -1662,7 +1693,7 @@ static int mkdir_p_in(struct xfs *vol, const char *within) {
             return rc;
         }
     }
-    return xfs_flush(vol);
+    return settle_later(vol);
 }
 
 int xfsmount_mkdir_p(const char *path) {
@@ -1797,7 +1828,7 @@ static int write_leaf_in(struct xfs *vol, const char *within, const struct leaf_
         return rc;
     }
     if (w->len == 0) {
-        return xfs_flush(vol); /* an empty file still exists */
+        return settle_later(vol); /* an empty file still exists */
     }
     rc = xfs_file_write(vol, &file, w->off, w->bytes, w->len, &put);
     if (rc == KERR_OK && put != w->len) {
@@ -1805,7 +1836,7 @@ static int write_leaf_in(struct xfs *vol, const char *within, const struct leaf_
                 w->len, (unsigned long long)w->off);
         return KERR_IO;
     }
-    return rc != KERR_OK ? rc : xfs_flush(vol);
+    return rc != KERR_OK ? rc : settle_later(vol);
 }
 
 /* The cache is told that the kernel writes dir/leaf by path. */
@@ -1906,7 +1937,7 @@ static int symlink_in(struct xfs *vol, const char *within, const char *target) {
         return rc;
     }
     rc = xfs_symlink(vol, &dir, leaf, namelen, target, name_length(target), now_seconds(), NULL);
-    return rc != KERR_OK ? rc : xfs_flush(vol); /* durable, as every other writer here */
+    return rc != KERR_OK ? rc : settle_later(vol); /* durable, as every other writer here */
 }
 
 int xfsmount_symlink(const char *path, const char *target) {
@@ -2150,7 +2181,7 @@ int xfsmount_chmod_path(const char *path, uint32_t mode) {
     struct xfs_inode ip;
     int rc = enter_and_look_up(path, EXCLUSIVE, &vol, &ip);
     rc = rc != KERR_OK ? rc : xfs_chmod(vol, &ip, mode, now_seconds());
-    rc = rc != KERR_OK ? rc : xfs_flush(vol);
+    rc = rc != KERR_OK ? rc : settle_later(vol);
     leave_volume(vol);
     return rc;
 }
@@ -2165,7 +2196,7 @@ int xfsmount_chown_path(const char *path, uint32_t uid, uint32_t gid) {
     struct xfs_inode ip;
     int rc = enter_and_look_up(path, EXCLUSIVE, &vol, &ip);
     rc = rc != KERR_OK ? rc : xfs_chown(vol, &ip, uid, gid, now_seconds());
-    rc = rc != KERR_OK ? rc : xfs_flush(vol);
+    rc = rc != KERR_OK ? rc : settle_later(vol);
     leave_volume(vol);
     return rc;
 }
@@ -2292,7 +2323,7 @@ int xfsmount_utimes_path(const char *path, uint64_t atime_s, uint64_t mtime_s) {
     struct xfs_inode ip;
     int rc = enter_and_look_up(path, EXCLUSIVE, &vol, &ip);
     rc = rc != KERR_OK ? rc : xfs_utimes(vol, &ip, atime_s, mtime_s, now_seconds());
-    rc = rc != KERR_OK ? rc : xfs_flush(vol);
+    rc = rc != KERR_OK ? rc : settle_later(vol);
     leave_volume(vol);
     return rc;
 }

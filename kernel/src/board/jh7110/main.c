@@ -6126,6 +6126,7 @@ static void run_user_programs(void) {
     }
     trap_set_time_sink(vdso_note_time);
     mem_set_shrinker(shrink_the_caches);
+    xfsmount_write_through(cmdline_has(boot_cmdline, "minikern.writethrough"));
     filepages_write_through(cmdline_has(boot_cmdline, "minikern.writethrough"));
     if (filepages_install() != KERR_OK) {
         kprintf("filepages: no flusher thread; files are read and written by path\n");
@@ -6826,6 +6827,21 @@ static void kmain_after_devices(uint64_t hart, uint64_t dtb) {
     report_borrowed_table_writes();
     kprintf("minikern: boot complete\n");
     if (halt_requested()) {
+        /* **The filesystems are put down first**, as a restart or a power-off
+         * a program asks for puts them down: what programs wrote is at most
+         * two seconds behind in memory (kernel/filepages.h), and operations
+         * by path return before their checkpoint. Without this a boot that
+         * ends here left its log open and its last writes unwritten. */
+        uint64_t outside = 0, in_parts = 0;
+        bool took = klock_enter(); /* the flusher thread may be in the filesystem on another hart */
+        int rc = xfsmount_flush();
+        klock_exit(took);
+        xfsmount_txn_counts(&outside, &in_parts);
+        kprintf("xfs: %llu blocks changed outside a transaction, %llu transactions not logged as one\n",
+                (unsigned long long)outside, (unsigned long long)in_parts);
+        if (rc != KERR_OK && rc != KERR_NODEV) {
+            kprintf("minikern: the filesystems could not be flushed (rc %d)\n", rc);
+        }
         kprintf("minikern: powering off\n");
         watchdog_stop();
         sbi_shutdown();

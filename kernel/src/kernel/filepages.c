@@ -119,10 +119,11 @@ static bool behind(void) {
     return pagecache_any_behind(&cache);
 }
 
-/* **What goes to the filesystem is checkpointed at once.** Its log records
- * inodes only; directories and allocation trees are written in place. A
- * batch left in its cache for the flusher to checkpoint later would be,
- * after a power cut, a filesystem half written and nothing to replay. */
+/* **What goes to the filesystem is checkpointed at once.** The hand-over
+ * logs each file's new length and extents; its contents are in no log. A
+ * checkpoint straight after puts both on the device together, so that a
+ * power cut does not find a file with its new length and whatever the disk
+ * had where its contents were to go, for longer than the checkpoint takes. */
 static int to_the_device(int rc) {
     int checkpointed = KERR_OK;
     if (xfsmount_is_behind()) {

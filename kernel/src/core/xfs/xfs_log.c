@@ -1,6 +1,7 @@
 #include "core/console.h"
 #include "core/errno.h"
 #include "core/xfs/xfs_internal.h"
+#include "lib/crc32c.h"
 
 /* The clean-log check.
  *
@@ -227,6 +228,8 @@ static int take_position(struct xfs *fs, uint64_t newest, uint64_t blocks, uint3
     if (rc != KERR_OK) {
         return rc;
     }
+    (void)cycle;
+    cycle = xfs_be32(log_sector(fs) + XLOG_REC_CYCLE); /* the record's own: the same, but for a record stepped back to */
     next = newest + xfs_log_record_blocks(log_sector(fs));
     fs->log_last = newest;
     fs->log_tail = xfs_be64(log_sector(fs) + XLOG_REC_TAIL_LSN) & 0xffffffffu;
@@ -241,6 +244,120 @@ static void fresh_position(struct xfs *fs) {
     fs->log_tail = 0;
     fs->log_last = 0;
     fs->log_cycle = 1;
+}
+
+/* ── records that did not reach the device whole (plan K6.4) ─────────────
+ *
+ * A record is a header block and its data blocks, written a block at a
+ * time; the power can go between any two. The header of such a record is
+ * there and looks like any other, so the search above takes it for the
+ * newest, and a replay then reads the blocks that never arrived: whatever
+ * the log held there a cycle ago.
+ *
+ * So a dirty log is walked from its tail, and **each record must be whole**:
+ * every data block stamped with the record's cycle (as `pack_cycles` stamps
+ * them), and the checksum right when it carries one. The log ends at the
+ * first record that is not. Nothing of that record's transaction was ever
+ * written in place (the log goes first), so nothing is lost but what the
+ * power cut interrupted. What lies past it is then stamped over, so that the
+ * next search does not find its headers again. */
+
+/* A record's checksum with `header` bytes of its header counted (the
+ * checksum field already zeroed): over those and then the record's own
+ * length of data, which Linux does not always round up to whole blocks. */
+static uint32_t sum_of(const uint8_t *rec, uint32_t header) {
+    uint32_t crc = crc32c_update(CRC32C_SEED, rec, header);
+    return ~crc32c_update(crc, rec + XLOG_REC_HDR_SIZE, xfs_be32(rec + XLOG_REC_LEN));
+}
+
+/* The record at `bb`, read whole into the volume's scratch: false when its
+ * header is none, a data block is of another cycle, or the checksum fails.
+ * A record larger than one header describes is taken on trust, as before. */
+static int record_is_whole(struct xfs *fs, uint64_t bb, uint64_t blocks, bool *whole, uint64_t *next) {
+    uint8_t *rec = xfs_scratch_of(fs)->replay_record;
+    uint32_t sectors, cycle, stored;
+    int rc = read_bb(fs, bb, rec);
+    *whole = false;
+    if (rc != KERR_OK || xfs_be32(rec + XLOG_REC_MAGIC) != XLOG_MAGIC) {
+        return rc;
+    }
+    sectors = (xfs_be32(rec + XLOG_REC_LEN) + XLOG_SECTOR - 1u) / XLOG_SECTOR;
+    *next = (bb + xfs_log_record_blocks(rec)) % blocks;
+    if (sectors > XLOG_DATA_MAX_BB || xfs_log_record_blocks(rec) != 1u + sectors) {
+        *whole = true;
+        return KERR_OK;
+    }
+    cycle = xfs_be32(rec + XLOG_REC_CYCLE);
+    for (uint32_t i = 0; i < sectors; i++) {
+        uint8_t *sector = rec + XLOG_REC_HDR_SIZE + i * XLOG_SECTOR;
+        rc = read_bb(fs, (bb + 1u + i) % blocks, sector);
+        if (rc != KERR_OK || xfs_be32(sector) != cycle + (bb + 1u + i >= blocks ? 1u : 0u)) {
+            return rc;
+        }
+    }
+    stored = (uint32_t)rec[XLOG_REC_CRC] | (uint32_t)rec[XLOG_REC_CRC + 1u] << 8 |
+             (uint32_t)rec[XLOG_REC_CRC + 2u] << 16 | (uint32_t)rec[XLOG_REC_CRC + 3u] << 24;
+    rec[XLOG_REC_CRC] = rec[XLOG_REC_CRC + 1u] = rec[XLOG_REC_CRC + 2u] = rec[XLOG_REC_CRC + 3u] = 0;
+    *whole = stored == 0 || stored == sum_of(rec, XLOG_REC_STRUCT_PADDED) ||
+             stored == sum_of(rec, XLOG_REC_STRUCT); /* 0: a log without checksums (v4) */
+    return KERR_OK;
+}
+
+/* Stamps the basic blocks from `from` up to (not including) `to`, round the
+ * ring, as blocks the head has not reached in this cycle and nothing else:
+ * no header's magic, so no search takes one of them for a record. */
+static int stamp_over(struct xfs *fs, uint64_t from, uint64_t to, uint64_t blocks, uint32_t cycle) {
+    uint8_t *sector = log_sector(fs);
+    int rc = KERR_OK;
+    for (uint32_t i = 0; i < XLOG_SECTOR; i++) {
+        sector[i] = 0;
+    }
+    for (uint64_t bb = from; rc == KERR_OK && bb != to; bb = (bb + 1u) % blocks) {
+        /* **The cycle before the one the log is in there**: what a block the head has not
+         * reached yet carries, and how Linux's search and this one know where the head is
+         * (zeroes, in a log that has never wrapped). Past the ring's end the log is a cycle on. */
+        uint32_t stamp = cycle + (bb < from ? 1u : 0u) - 1u;
+        sector[0] = (uint8_t)(stamp >> 24), sector[1] = (uint8_t)(stamp >> 16);
+        sector[2] = (uint8_t)(stamp >> 8), sector[3] = (uint8_t)stamp;
+        rc = bcache_pwrite(fs->log_cache, fs->log_base + bb * XLOG_SECTOR, sector, XLOG_SECTOR);
+    }
+    return rc;
+}
+
+/* A dirty log's records from the tail on: the head is put back to the first
+ * that did not arrive whole, and the rest stamped over. */
+static int end_at_the_last_whole_record(struct xfs *fs, uint64_t blocks) {
+    uint64_t bb = fs->log_tail, next = 0, last = fs->log_tail, old_head = fs->log_head;
+    uint32_t cycle = fs->log_cycle, lap = 0;
+    bool whole = true;
+    int rc = KERR_OK;
+    for (uint64_t guard = 0; rc == KERR_OK && bb != fs->log_head && guard < blocks; guard++) {
+        const uint8_t *rec = xfs_scratch_of(fs)->replay_record;
+        rc = record_is_whole(fs, bb, blocks, &whole, &next);
+        /* **And it must be the record that belongs here**: the one the tail's
+         * lap, or the lap after it past the ring's end, put at this block. A
+         * record of the lap before is whole too (it was written whole, long
+         * ago), and stands exactly where this lap's would have, had the
+         * power not gone first. */
+        lap = guard == 0 ? xfs_be32(rec + XLOG_REC_CYCLE) : lap;
+        if (rc != KERR_OK || !whole || xfs_be32(rec + XLOG_REC_CYCLE) != lap ||
+            xfs_be64(rec + XLOG_REC_LSN) != (((uint64_t)lap << 32) | bb)) {
+            whole = false;
+            break;
+        }
+        lap += next < bb ? 1u : 0u;
+        cycle = lap;
+        last = bb;
+        bb = next;
+    }
+    if (rc != KERR_OK || bb == fs->log_head) {
+        return rc;
+    }
+    kprintf("xfs: the log's record at %u did not reach the device whole; the log ends there\n", (uint32_t)bb);
+    fs->log_head = bb;
+    fs->log_last = last;
+    fs->log_cycle = cycle;
+    return fs->log_cache->dev->read_only ? KERR_OK : stamp_over(fs, bb, old_head, blocks, cycle);
 }
 
 int xfs_log_check(struct xfs *fs) {
@@ -296,7 +413,8 @@ int xfs_log_check(struct xfs *fs) {
          * reason not to write and not a reason to be unreadable. */
         kprintf("xfs: the log is dirty (newest record at %u is not an unmount)\n",
                 (uint32_t)newest);
-        return KERR_DIRTY;
+        rc = end_at_the_last_whole_record(fs, blocks);
+        return rc != KERR_OK ? rc : KERR_DIRTY;
     }
     return KERR_OK;
 }

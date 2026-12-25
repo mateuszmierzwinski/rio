@@ -11,15 +11,13 @@
  * mapping). A power cut loses at most the writes of those seconds.
  *
  * **Every hand-over to the filesystem is followed at once by its
- * checkpoint** (`to_the_device`). The filesystem's log records inodes only:
- * its directories and allocation trees are written in place, so a batch left
- * in its cache would be, after a power cut, half-written structures with
- * nothing to replay. "Append to the log and apply behind" (plan K6.1 as first
- * written) needs a log of everything, which this filesystem does not have
- * yet. Until it does, what is deferred is the hand-over, never the
- * checkpoint: the disk changes in whole batches, one every two seconds
- * instead of one a `write`, and operations by path (create, remove, rename)
- * still checkpoint before they return.
+ * checkpoint** (`to_the_device`). The filesystem's log carries every block of
+ * its own that an operation changes (core/xfs/xfs_txn.c, since 2026-12-25),
+ * but never a file's contents; the checkpoint puts a file's new length and
+ * its contents on the device together. Operations by path (create, remove,
+ * rename) return once their transaction is in the log, and reach the device
+ * with the flusher's next checkpoint: a power cut loses up to about two
+ * seconds of them, each whole or not at all.
  *
  * **Not as Linux:** what a mapping stored reaches the filesystem at
  * `msync`, `fsync`, the last unmap and `sync`, not by the flusher (nothing

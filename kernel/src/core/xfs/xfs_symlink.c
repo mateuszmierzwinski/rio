@@ -71,7 +71,7 @@ uint32_t xfs_symlink_max(const struct xfs *fs) {
     return area; /* past the inode's cache it is read from the inode (`xfs_inode_fork`) */
 }
 
-int xfs_symlink(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen,
+static int symlink_as_one(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen,
                 const char *target, uint32_t targetlen, uint64_t now_s, uint64_t *ino_out) {
     uint64_t ino = 0;
     int rc;
@@ -99,4 +99,12 @@ int xfs_symlink(struct xfs *fs, const struct xfs_inode *dir, const char *name, u
         *ino_out = ino;
     }
     return KERR_OK;
+}
+
+int xfs_symlink(struct xfs *fs, const struct xfs_inode *dir, const char *name, uint32_t namelen,
+                const char *target, uint32_t targetlen, uint64_t now_s, uint64_t *ino_out) {
+    int rc;
+    xfs_txn_begin(fs);
+    rc = symlink_as_one(fs, dir, name, namelen, target, targetlen, now_s, ino_out);
+    return xfs_txn_end(fs, rc);
 }
