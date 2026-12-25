@@ -73,6 +73,15 @@ static void note_logged(struct xfs_txn *t, uint64_t lba) {
     }
 }
 
+/* Whether a dirty block of the cache is a file's contents: not the log's
+ * own, and not one the open log has an image of (those wait for the
+ * checkpoint, behind the log). The cache's question for `xfs_force_log`. */
+bool xfs_txn_is_contents(void *self, uint64_t lba) {
+    const struct xfs *fs = self;
+    const struct xfs_txn *t = txn_of(fs);
+    return !is_log_block(fs, lba) && t->logged[logged_slot(t, lba)] != lba + 1u;
+}
+
 void xfs_txn_checkpointed(struct xfs *fs) {
     struct xfs_txn *t = txn_of(fs);
     for (uint32_t i = 0; t->nlogged != 0 && i < XFS_TXN_LOGGED_SLOTS; i++) {

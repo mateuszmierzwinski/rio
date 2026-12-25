@@ -619,8 +619,11 @@ bool xfs_txn_open(const struct xfs *fs);
 void xfs_txn_freed(struct xfs *fs, uint64_t fsb, uint32_t count);
 /* A checkpoint was taken: nothing the log holds will be replayed. */
 void xfs_txn_checkpointed(struct xfs *fs);
+bool xfs_txn_is_contents(void *self, uint64_t lba);
 /* Tells the step hook (xfs.h) which part of an operation begins; 0: over. */
 void xfs_step(uint32_t which);
+/* Contents, then the log, to the device (xfs.h, `xfs_force_log`). */
+int xfs_log_force(struct xfs *fs);
 void xfs_txn_counts(const struct xfs *fs, uint64_t *outside, uint64_t *rolled);
 
 /* One extent record, unpacked. */

@@ -377,6 +377,10 @@ int xfsmount_ino_truncate(uint64_t volume, uint64_t ino, uint64_t size);
 /* Writes the log and the blocks of every volume the calls above changed to
  * the device, and marks their logs clean. */
 int xfsmount_checkpoint(void);
+/* What an `fsync` needs of them (plan K6.5): the log forced to the device
+ * and files' contents after it. The volumes stay behind: the blocks the
+ * log describes are written in place by the next checkpoint. */
+int xfsmount_force_log(void);
 
 /* Every operation by path checkpoints before it returns (the control,
  * `minikern.writethrough`), as all did before 2026-12-25. */

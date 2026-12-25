@@ -446,6 +446,37 @@ static int close_the_log(struct xfs *fs) {
     return xfs_log_mark_clean(fs);
 }
 
+/* The device the contents live on told to keep what it has. */
+static int flush_the_contents_device(struct xfs *fs) {
+    return fs->cache->dev->read_only ? KERR_OK : fs->cache->dev->flush(fs->cache->dev->self);
+}
+
+/* **What an `fsync` needs, and no more** (plan K6.5): the log on the device,
+ * then files' contents. The blocks the log describes stay in the cache for
+ * the next checkpoint, and the log stays open: a checkpoint less its writes
+ * in place and its closing record.
+ *
+ * **The log first, as a checkpoint has it.** Contents ahead of the log was
+ * tried twice (2026-12-24, and again here on 2026-12-25 before this note was
+ * read): a block a removed file gave up and a new file took would get the new
+ * file's data while the removal is still only in memory, and a power cut then
+ * brings the old file back holding the new one's data. The other order leaves
+ * a shorter harm, a file not yet acknowledged whose new blocks hold what was
+ * there before. A realtime volume's contents go whole. */
+int xfs_log_force(struct xfs *fs) {
+    int rc;
+    step(XFS_STEP_LOG);
+    rc = flush_log(fs);
+    step(XFS_STEP_BLOCKS);
+    if (rc == KERR_OK && fs->rt_cache != NULL) {
+        rc = bcache_flush(fs->rt_cache);
+    }
+    rc = rc != KERR_OK ? rc : bcache_write_where(fs->cache, xfs_txn_is_contents, fs);
+    rc = rc != KERR_OK ? rc : flush_the_contents_device(fs);
+    step(XFS_STEP_NONE);
+    return rc;
+}
+
 int xfs_log_checkpoint(struct xfs *fs) {
     int rc;
     step(XFS_STEP_LOG);

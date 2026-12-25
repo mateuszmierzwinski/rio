@@ -134,6 +134,11 @@ int xfs_flush(struct xfs *fs) {
     return fs->mounted ? xfs_log_checkpoint(fs) : KERR_INVAL;
 }
 
+int xfs_force_log(struct xfs *fs) {
+    xfs_lock_note_entry(fs);
+    return fs->mounted ? xfs_log_force(fs) : KERR_INVAL;
+}
+
 /* The one kind of write that changes no metadata: into a block the file
  * already has, and has already been written to. Anything else — a hole, an
  * extent allocated but never written, a block past the end of the file —

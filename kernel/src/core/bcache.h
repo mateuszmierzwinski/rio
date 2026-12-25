@@ -73,6 +73,10 @@ struct bcache {
     /* The dirty slots, listed: a flush looks at these and not at every slot.
      * `dirty_head` is index + 1 of the first, 0 for none. */
     uint32_t dirty_head, ndirty;
+    /* `bcache_write_where`'s question while it runs: only the blocks it says
+     * yes to are written. NULL: every dirty block. */
+    bool (*wanted)(void *self, uint64_t lba);
+    void *wanted_self;
     /* A flush's worklist: the lowest dirty block numbers of its range, in
      * order, found by one look at the dirty slots (bcache.c, `flush_runs`). */
     uint64_t lowest[BCACHE_DIRTY_BATCH];
@@ -161,6 +165,14 @@ void bcache_note_checked(struct bcache *c, const uint8_t *at, uint32_t len);
  * noted, for anything else: the caller does it now. The holder reads and
  * clears `owed` itself; a block read again or claimed zeroed owes nothing. */
 bool bcache_owe(struct bcache *c, const uint8_t *at, uint32_t len, uint32_t what);
+
+/* Every dirty block `wanted` says yes to, written back in block order.
+ * **Not behind the write-ahead range, and with no device flush**: its
+ * caller has put the journal on the device already, or writes blocks no
+ * journal describes (a filesystem's `fsync`: files' contents, without the
+ * blocks its log has images of; plan K6.5). So `wanted` must say no to
+ * every block that may only follow a journal not yet written. */
+int bcache_write_where(struct bcache *c, bool (*wanted)(void *self, uint64_t lba), void *self);
 
 /* **What a power cut does to the cache**: every dirty block forgotten,
  * unwritten, whoever holds it. For a test that cuts the power; nothing that

@@ -571,6 +571,12 @@ typedef int (*xfs_dirent_fn)(void *self, const struct xfs_dirent *entry);
 #define XFS_STEP_COMMIT 8u /* a transaction's blocks sealed and put in the log */
 void xfs_set_step_hook(void (*hook)(uint32_t step));
 
+/* **A file's `fsync`**: the log forced to the device and every file's
+ * contents written after it; nothing else of a checkpoint. What is in the log is
+ * replayed after a power cut, so whatever operations had returned before this
+ * call are kept, with the contents they wrote. KERR_INVAL when not mounted. */
+int xfs_force_log(struct xfs *fs);
+
 int xfs_mount(struct xfs *fs, struct bcache *cache);
 
 /* The label of the XFS whose superblock is in `sb` (`len` bytes of block 0),

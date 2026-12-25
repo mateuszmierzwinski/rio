@@ -324,10 +324,15 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     it at once, `xfsmount_flush` (shutdown, restart, hibernation) flushes the cache first, and so does anything that
     reads a file past the cache (`execve`, a private mapping, the kernel's readers by path: `tell_the_cache_of_a_read`).
     A power cut loses up to about 2 s of writes.
-  - **The hand-over is checkpointed at once** (`to_the_device`): a file's new length is in the log (every operation
-    is a transaction now, see above) but its contents are in no log, and the checkpoint puts both on the device
-    together. Writing contents ahead of the log was tried and withdrawn: it lets new data land in blocks a file
-    removed a moment ago still owns on the disk.
+  - **The flusher's hand-over is checkpointed at once** (`to_the_device`): a file's new length is in the log (every
+    operation is a transaction now, see above) but its contents are in no log, and the checkpoint puts both on the
+    device together. **An `fsync` forces the log and does not checkpoint** (2026-12-25, K6.5; `to_the_log`,
+    `xfsmount_force_log`, `xfs_force_log`): the log to the device, then files' contents (`bcache_write_where` with
+    `xfs_txn_is_contents`: every dirty block the open log has no image of), then a device flush; the blocks the log
+    describes wait for the flusher's checkpoint, and the log stays open. 6.3 ms to 5.2 ms an `fsync` under Firefox's
+    first start. **Contents ahead of the log was tried and withdrawn, twice**: it lets new data land in blocks a file
+    removed a moment ago still owns on the disk. `xfs_writecheck`'s step `fsynccut` cuts the power straight after a
+    force and asks for lengths and contents.
   - **What is told to whom.** `xfsmount` asks the cache for a file's length (`stat` must say what was written) and
     tells it before the kernel writes or cuts a file by path (`pagecache_invalidate`: dirty pages written, all pages
     dropped, the length asked again) and before a name goes (`pagecache_discard` for the last name: nothing is

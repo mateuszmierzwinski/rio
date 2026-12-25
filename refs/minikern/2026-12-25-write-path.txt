@@ -97,6 +97,28 @@ had filled, and a third of all time read "everything else").
    slots still pointed at them. The cache has that as a call now (bcache_lose_what_is_dirty),
    for tests only; nothing in the kernel touches the flags but the cache.
 
+7. An fsync forces the log; it does not checkpoint (plan K6.5, later the same day)
+
+   Until now an fsync was a whole checkpoint: the log, every dirty block in place, a closing
+   record, three device flushes. It writes the log, then files' contents (every dirty block
+   the open log has no image of), then flushes; what the log describes waits for the
+   flusher's checkpoint, at most 2 s on.
+
+   Firefox's first start on the YouTube front page, four minutes, 4,631 and 4,646 fsyncs:
+   29.2 s of waiting in fsync before (6.3 ms each), 24.1 s after (5.2 ms each, 4,634 of them). The processors' split did
+   not move (programs 34%, the kernel 44 to 45%).
+
+   The order is the checkpoint's own, the log first. Contents first was written and measured
+   (21.5 s, 4.6 ms each) and then withdrawn when kernel/CLAUDE.md's note of 2026-12-24 was
+   read again: it lets a new file's data land in blocks a just-removed file still owns on the
+   disk if the power goes in between.
+
+   xfs_writecheck's new step fsynccut: a file grown and one made, the log forced, every dirty
+   block of the cache lost, a mount: both files have their lengths and their contents, and
+   xfs_repair -n is clean (v5 and v4 images). With the contents left out of the force, as a
+   control, the step fails ("the grown file's contents"). The whole kernel under QEMU, killed
+   8 times under tests/userland/churn: every next boot ran and every disk was clean.
+
 Checks: deep tier (//kernel:deep), 281 host tests (new: kmem_test, and in bcache_test the
 dirty list, a flush of more dirty blocks than one batch, what is owed a block), Binnacle,
 the Go gate 39 of 39 (.cache/goregress/20261225T114220Z.json), fourteen programs of

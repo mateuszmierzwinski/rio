@@ -358,10 +358,15 @@ void bcache_set_lock(struct bcache *c, struct exclusion_port lock) {
     c->lock = lock;
 }
 
-/* The dirty slot holding block lba, or NULL. */
+/* Whether the flush that runs writes block lba: all of them, unless it asks. */
+static bool is_wanted(const struct bcache *c, uint64_t lba) {
+    return c->wanted == NULL || c->wanted(c->wanted_self, lba);
+}
+
+/* The dirty slot holding block lba that the flush that runs writes, or NULL. */
 static struct bbuf *dirty_at(struct bcache *c, uint64_t lba) {
     struct bbuf *b = find(c, lba);
-    return b != NULL && b->dirty ? b : NULL;
+    return b != NULL && b->dirty && is_wanted(c, lba) ? b : NULL;
 }
 
 /* The dirty slot with the lowest block number at or above `from`, or NULL. */
@@ -438,7 +443,7 @@ static uint32_t lowest_dirty_batch(struct bcache *c, uint64_t from, uint64_t hi)
     for (uint32_t at = c->dirty_head; at != 0; at = c->slots[at - 1u].dirty_next) {
         const struct bbuf *b = &c->slots[at - 1u];
         uint32_t i;
-        if (!b->valid || b->lba < from || b->lba >= hi ||
+        if (!b->valid || b->lba < from || b->lba >= hi || !is_wanted(c, b->lba) ||
             (n == BCACHE_DIRTY_BATCH && b->lba > c->lowest[n - 1u])) {
             continue;
         }
@@ -548,6 +553,17 @@ int bcache_flush_range(struct bcache *c, uint64_t lba, uint64_t count) {
     int rc;
     exclusion_take(&c->lock);
     rc = flush_range(c, lba, count);
+    exclusion_give(&c->lock);
+    return rc;
+}
+
+int bcache_write_where(struct bcache *c, bool (*wanted)(void *self, uint64_t lba), void *self) {
+    int rc;
+    exclusion_take(&c->lock);
+    c->wanted = wanted;
+    c->wanted_self = self;
+    rc = flush_runs(c, 0, UINT64_MAX);
+    c->wanted = NULL;
     exclusion_give(&c->lock);
     return rc;
 }

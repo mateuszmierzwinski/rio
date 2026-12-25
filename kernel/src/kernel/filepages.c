@@ -17,7 +17,7 @@
 
 static struct pagecache cache;
 static bool through;
-static uint64_t flushes, checkpoints, flush_errors;
+static uint64_t flushes, checkpoints, log_forces, flush_errors;
 
 /* ── the ports ─────────────────────────────────────────────────────────── */
 
@@ -233,6 +233,22 @@ int filepages_truncate(struct pagecache_file *f, uint64_t size) {
     return rc != KERR_OK ? rc : through_now(f);
 }
 
+/* **An `fsync` forces the log, it does not checkpoint** (plan K6.5): what
+ * went to the filesystem is on the device once the log record of its blocks
+ * and its contents are, and a power cut replays the rest. Under the
+ * write-through control it checkpoints, as everything does then. */
+static int to_the_log(int rc) {
+    int forced = KERR_OK;
+    if (through) {
+        return to_the_device(rc);
+    }
+    if (rc == KERR_OK) {
+        forced = xfsmount_force_log();
+        log_forces++;
+    }
+    return rc != KERR_OK ? rc : forced;
+}
+
 int filepages_sync(struct pagecache_file *f) {
     uint64_t doing = klock_tag_now();
     int rc;
@@ -240,7 +256,7 @@ int filepages_sync(struct pagecache_file *f) {
     klock_tag(KLOCK_TAG_FILE_STEP);
     rc = pagecache_flush(&cache, f, true);
     klock_tag(doing);
-    return to_the_device(rc);
+    return to_the_log(rc);
 }
 
 int filepages_flush_all(void) {
@@ -379,9 +395,9 @@ uint32_t filepages_report(char *out, uint32_t room) {
         out, room,
         "files: %u\nheld: %u\npages: %llu\ndirty_pages: %llu\nread_from_memory: %llu\nread_from_disk: %llu\n"
         "pages_written: %llu\npages_evicted: %llu\nflushes: %llu\ncheckpoints: %llu\nflush_errors: %llu\n"
-        "write_through: %u\n",
+        "write_through: %u\nlog_forces: %llu\n",
         files, held, (unsigned long long)cache.pages, (unsigned long long)cache.dirty,
         (unsigned long long)cache.hits, (unsigned long long)cache.loads, (unsigned long long)cache.written,
         (unsigned long long)cache.evicted, (unsigned long long)flushes, (unsigned long long)checkpoints,
-        (unsigned long long)flush_errors, through ? 1u : 0u);
+        (unsigned long long)flush_errors, through ? 1u : 0u, (unsigned long long)log_forces);
 }

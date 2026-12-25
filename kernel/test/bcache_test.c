@@ -240,6 +240,29 @@ static void test_the_dirty_list_follows_every_change(void) {
     bcache_put(&cache, b);
 }
 
+static bool odd_blocks(void *self, uint64_t lba) {
+    (void)self;
+    return (lba & 1u) != 0;
+}
+
+/* A write of only the blocks a question says yes to: those reach the device,
+ * the others stay dirty for a later flush, and the device is not flushed. */
+static void test_a_write_of_only_the_blocks_wanted(void) {
+    struct bbuf *b;
+    setup(false);
+    for (uint64_t lba = 0; lba < 4u; lba++) {
+        KTEST_CHECK(bcache_get(&cache, lba, &b) == KERR_OK);
+        b->data[0] = 0x50;
+        bcache_dirty(b);
+        bcache_put(&cache, b);
+    }
+    KTEST_CHECK(bcache_write_where(&cache, odd_blocks, NULL) == KERR_OK);
+    KTEST_CHECK(ram.writes == 2u && ram.flushes == 0 && cache.ndirty == 2u);
+    KTEST_CHECK(ram.data[0] == 0 && ram.data[1 * BS] == 0x50 && ram.data[2 * BS] == 2 && ram.data[3 * BS] == 0x50);
+    KTEST_CHECK(bcache_flush(&cache) == KERR_OK && ram.writes == 4u && cache.ndirty == 0);
+    KTEST_CHECK(ram.data[0] == 0x50 && ram.data[2 * BS] == 0x50);
+}
+
 /* Bytes that are no part of a cached block are never "checked", and noting
  * them changes nothing. */
 static void test_a_check_of_other_bytes_is_not_remembered(void) {
@@ -769,6 +792,7 @@ int main(void) {
     KTEST_RUN(test_eviction_writes_dirty_blocks_back);
     KTEST_RUN(test_a_check_is_remembered_until_the_block_is_read_again);
     KTEST_RUN(test_a_check_of_other_bytes_is_not_remembered);
+    KTEST_RUN(test_a_write_of_only_the_blocks_wanted);
     KTEST_RUN(test_what_is_owed_a_whole_block);
     KTEST_RUN(test_the_dirty_list_follows_every_change);
     KTEST_RUN(test_the_least_recently_used_goes_first);

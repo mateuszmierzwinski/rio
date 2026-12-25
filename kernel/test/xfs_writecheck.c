@@ -580,6 +580,43 @@ static void step_txnbatch(struct xfs *fs) {
     }
 }
 
+/* **What an fsync promises, with the power cut straight after it** (plan
+ * K6.5). A file is grown and another made, each with contents, and nothing
+ * is checkpointed: `xfs_force_log` alone, then every dirty block of the
+ * cache is lost. After the replay both files have their lengths **and their
+ * contents**: the force wrote them too, which is what `txnbatch` above
+ * could not ask. */
+static void step_fsynccut(struct xfs *fs) {
+    static struct xfs again;
+    static uint8_t back[20000];
+    struct xfs_inode root, ip;
+    uint64_t grown, made;
+    uint32_t got = 0;
+    read_inode(fs, fs->rootino, &root);
+    grown = make_file(fs, &root, "synced-grown", 5000u, 4096u);
+    must(xfs_flush(fs), "a checkpoint before the fsync");
+    read_inode(fs, grown, &ip);
+    must(xfs_file_write(fs, &ip, 5000u, payload + 5000u, 15000u, &got), "growing the file");
+    read_inode(fs, fs->rootino, &root);
+    made = make_file(fs, &root, "synced-made", 9000u, 4096u);
+    must(xfs_force_log(fs), "forcing the log");
+    bcache_lose_what_is_dirty(fs->cache);
+    bcache_invalidate(fs->cache);
+    must(xfs_mount(&again, fs->cache), "mount after the crash");
+    must(xfs_writable(&again) && again.log_was_dirty && again.log_replayed ? KERR_OK : KERR_ROFS,
+         "a writable mount that replayed the log");
+    *fs = again;
+    read_inode(fs, grown, &ip);
+    must(ip.size == 20000u ? KERR_OK : KERR_IO, "the grown file's length");
+    must(xfs_file_read(fs, &ip, 0, back, 20000u, &got), "reading the grown file");
+    must(got == 20000u && memcmp(back, payload, 20000u) == 0 ? KERR_OK : KERR_IO, "the grown file's contents");
+    read_inode(fs, made, &ip);
+    must(xfs_file_read(fs, &ip, 0, back, 9000u, &got), "reading the made file");
+    must(ip.size == 9000u && got == 9000u && memcmp(back, payload, 9000u) == 0 ? KERR_OK : KERR_IO,
+         "the made file's length and contents");
+    printf("xfs_writecheck: two files written, the log forced, a power cut: both whole after the replay\n");
+}
+
 /* **A transaction cut off before its commit is not applied, though one
  * before it committed.** Two files are made; the second one's transaction
  * is written without its commit record, as a power cut in the middle of
@@ -2733,7 +2770,7 @@ static void step_repairagrmap(struct xfs *fs) {
 }
 
 static const struct step steps[] = {
-    {"files", step_files},     {"dir", step_dir},       {"many", step_many},
+    {"fsynccut", step_fsynccut}, {"files", step_files},     {"dir", step_dir},       {"many", step_many},
     {"truncate", step_truncate}, {"unlink", step_unlink}, {"attr", step_attr},
     {"rename", step_rename},   {"symlink", step_symlink}, {"attrfile", step_attrfile},
     {"fill", step_fill},       {"drain", step_drain},     {"wrap", step_wrap},

@@ -1234,6 +1234,18 @@ int xfsmount_checkpoint(void) {
     return first;
 }
 
+int xfsmount_force_log(void) {
+    int first = KERR_OK;
+    xfs_set_step_hook(tag_the_step);
+    for (uint32_t i = 0; i < BEHIND_MAX; i++) {
+        struct xfs *vol = enter_volume_for(behind[i], EXCLUSIVE, false);
+        int rc = vol != NULL ? xfs_force_log(vol) : KERR_OK; /* still behind: the flusher's checkpoint closes the log */
+        leave_volume(vol);
+        first = first == KERR_OK ? rc : first;
+    }
+    return first;
+}
+
 bool xfsmount_is_behind(void) {
     return behind[0] != NULL;
 }
