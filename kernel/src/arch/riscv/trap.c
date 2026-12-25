@@ -527,6 +527,20 @@ int trap_store_user_pair(uint64_t at, uint64_t first, uint64_t second) {
     return failed;
 }
 
+extern int trap_load_word_raw(uint64_t at, uint32_t *out);
+
+int trap_load_user_word(uint64_t at, uint32_t *out) {
+    uint32_t h = smp_hart_index();
+    int failed;
+    if (h >= SMP_MAX_HARTS) {
+        return 1;
+    }
+    store_guarded[h] = 1;
+    failed = trap_load_word_raw(at, out);
+    store_guarded[h] = 0;
+    return failed;
+}
+
 void trap_fast_call_counts(uint64_t *answered, uint64_t *stores_refused) {
     *answered = 0, *stores_refused = 0;
     for (uint32_t h = 0; h < SMP_MAX_HARTS; h++) {
@@ -535,15 +549,16 @@ void trap_fast_call_counts(uint64_t *answered, uint64_t *stores_refused) {
     }
 }
 
-/* A fault of the guarded store, from the kernel, at its two instructions:
- * resumed at the label that answers "did not store". */
+/* A fault of the guarded store or the guarded load, from the kernel, at their
+ * instructions: resumed at the label that answers "did not". */
 static bool recover_a_guarded_store(struct trapframe *tf) {
     uint32_t h = smp_hart_index();
     uint64_t cause = tf->scause;
     bool in_the_store = tf->sepc >= (uint64_t)(uintptr_t)trap_store_pair_raw &&
                         tf->sepc < (uint64_t)(uintptr_t)trap_store_pair_fault;
     if (h >= SMP_MAX_HARTS || store_guarded[h] == 0 || !in_the_store || (tf->sstatus & (1ull << 8)) == 0 ||
-        (cause != EXC_STORE_PAGE_FAULT && cause != EXC_STORE_FAULT)) {
+        (cause != EXC_STORE_PAGE_FAULT && cause != EXC_STORE_FAULT && cause != EXC_LOAD_PAGE_FAULT &&
+         cause != EXC_LOAD_FAULT)) {
         return false;
     }
     store_faults[h]++;

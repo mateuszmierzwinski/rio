@@ -225,6 +225,35 @@ static void check_futex_wakes(void)
 	check_that("a_moved_waiter_is_woken", moved == 1 && woken == 1 && waited == 0, moved * 10 + woken);
 }
 
+/* A wait on a word that no longer holds what was expected says EAGAIN (the
+ * kernel answers that one without its lock too), a wait on memory that is
+ * not there EFAULT, and with the memory coming and going under it each wait
+ * says one of the two and nothing else. The word is 0 whenever it is there,
+ * and 7 is expected, so no wait ever sleeps. */
+static void check_futex_waits_not_needed(void)
+{
+	pthread_t t;
+	uint32_t word = 5;
+	long again = 0, fault = 0, other = 0;
+	check_that("wait_on_a_changed_word", futex(&word, FUTEX_WAIT | FUTEX_PRIVATE_FLAG, 4, NULL, NULL) == -1 && errno == EAGAIN, errno);
+	check_that("wait_on_a_changed_word_shared", futex(&word, FUTEX_WAIT, 4, NULL, NULL) == -1 && errno == EAGAIN, errno);
+	void *gone = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	munmap(gone, 4096);
+	check_that("wait_on_no_memory", futex(gone, FUTEX_WAIT | FUTEX_PRIVATE_FLAG, 7, NULL, NULL) == -1 && errno == EFAULT, errno);
+	/* Mapped while the thread is made: its stack must not be given this page. */
+	at_issue = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	unmapping = 1;
+	pthread_create(&t, NULL, come_and_go, NULL);
+	for (int i = 0; i < ROUNDS; i++) {
+		long rc = futex(at_issue, FUTEX_WAIT | FUTEX_PRIVATE_FLAG, 7, NULL, NULL);
+		again += rc == -1 && errno == EAGAIN, fault += rc == -1 && errno == EFAULT;
+		other += !(rc == -1 && (errno == EAGAIN || errno == EFAULT));
+	}
+	unmapping = 0;
+	pthread_join(t, NULL);
+	check_that("only_eagain_or_efault", other == 0 && again + fault == ROUNDS, other);
+}
+
 #define REFUSED_WITH 77
 
 /* In a child: a filter that refuses getpid and futex with an errno of its
@@ -269,6 +298,7 @@ int main(void)
 	check_memory_taken_away();
 	check_ids();
 	check_futex_wakes();
+	check_futex_waits_not_needed();
 	check_a_filter_is_asked();
 	return check_result("fastcalls");
 }

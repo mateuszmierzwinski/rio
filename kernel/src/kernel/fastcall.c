@@ -3,6 +3,7 @@
 #include <stddef.h>
 
 #include "arch/riscv/timer.h"
+#include "core/errno.h"
 #include "core/futexop.h"
 #include "kernel/sched.h"
 #include "kernel/seccomp.h"
@@ -139,13 +140,40 @@ static bool futex_wake_of_nobody(struct trapframe *tf) {
     return true;
 }
 
+static uint64_t waits_not_needed;
+
+uint64_t fastcall_futex_waits(void) {
+    return __atomic_load_n(&waits_not_needed, __ATOMIC_RELAXED);
+}
+
+/* `futex(addr, FUTEX_WAIT | FUTEX_PRIVATE, expected, NULL)` when the word no
+ * longer holds `expected`: EAGAIN, as the long way answers after taking the
+ * lock to read the same word (a third of the waits under a browser). Read
+ * under the trap handler's guard: an address that does not hold still, a
+ * word that still matches, a timeout to check or any other form of the call
+ * is the long way's. */
+static bool futex_wait_not_needed(struct trapframe *tf) {
+    uint32_t op = (uint32_t)tf->x[11], cmd = op & ~FUTEX_FLAG_PRIVATE, now = 0;
+    uint64_t at = tf->x[10];
+    if ((op & FUTEX_FLAG_PRIVATE) == 0 || cmd != FUTEX_CMD_WAIT || tf->x[13] != 0 || !futex_address_valid(at) ||
+        at >= USER_TOP - 4u) {
+        return false;
+    }
+    if (trap_load_user_word(at, &now) != 0 || now == (uint32_t)tf->x[12]) {
+        return false;
+    }
+    (void)__atomic_add_fetch(&waits_not_needed, 1u, __ATOMIC_RELAXED);
+    tf->x[10] = (uint64_t)(int64_t)KERR_AGAIN;
+    return true;
+}
+
 /* The call answered here, or false for the usual way. */
 static bool answered(const struct uproc *me, struct trapframe *tf) {
     switch (tf->x[17]) {
     case SYS_CLOCK_GETTIME:
         return clock_gettime_now(tf);
     case SYS_FUTEX:
-        return futex_wake_of_nobody(tf);
+        return futex_wake_of_nobody(tf) || futex_wait_not_needed(tf);
     default:
         return own_id(me, tf->x[17], &tf->x[10]);
     }

@@ -190,6 +190,15 @@ trap_store_pair_raw:
     sd      a2, 8(a0)
     li      a0, 0
     ret
+/* trap_load_word_raw(at, out): one 32-bit word read from a user address into
+ * the kernel's `out`, under the same guard: a fault in the load answers 1
+ * through the same label. Between the two labels on purpose. */
+    .globl trap_load_word_raw
+trap_load_word_raw:
+    lw      a2, 0(a0)
+    sw      a2, 0(a1)
+    li      a0, 0
+    ret
 trap_store_pair_fault:
     li      a0, 1
     ret

@@ -138,6 +138,9 @@ void trap_set_time_sink(void (*sink)(uint64_t now_ns));
  * promised about the first word then). The caller checks that the range is
  * the program's (below the kernel) and aligned. */
 int trap_store_user_pair(uint64_t at, uint64_t first, uint64_t second);
+/* The same guard for reading one 32-bit word of the program's (a futex
+ * word): 0 with *out set, 1 when the address did not hold still. */
+int trap_load_user_word(uint64_t at, uint32_t *out);
 
 /* How many calls were answered without the lock, and how many guarded
  * stores faulted and sent their call the slow way. */

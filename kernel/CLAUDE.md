@@ -409,7 +409,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   **A process's own seccomp filters are run on the short way** (`its_filters_allow`), on the same arguments as the long
   way and only a plain allow passes: without that every sandboxed process (all of Firefox's children) took the long
   way for everything. A filter is published whole (`seccomp_add_filter` stores the count last, atomically).
-  `/proc/futexes` counts waits, wakes and how they ended. Waits still take the lock.
+  `/proc/futexes` counts waits, wakes and how they ended. **A wait whose word has changed already takes no lock
+  either**: the word is read under the trap handler's guard (`trap_load_user_word`, the load between the guarded
+  store's two labels) and a private, untimed `FUTEX_WAIT` on a word that no longer matches is answered EAGAIN
+  there. A wait that will sleep, a timed one and a wake that finds somebody take the lock as before.
 - **The filesystem's cache** (2026-12-24, plan K5.1; `core/filecache.h` the bookkeeping, `kernel/filecache.h` the rest).
   A file mapped (`mmap` of a disk file) or run (`execve`: program, interpreter, loader) is read once, shared by every
   process and **kept after its last user until a program wants the memory** (`mem_set_shrinker`: asked before a user

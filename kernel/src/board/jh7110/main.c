@@ -3674,10 +3674,11 @@ static uint32_t futexes_file(char *out, uint32_t room) {
     sys_thread_futex_counts(&c);
     return (uint32_t)kfmt_snprintf(out, room,
                                    "waits: %llu\nwaits_not_needed: %llu\nwakes: %llu\nwakes_of_nobody: %llu\n"
-                                   "wakes_without_the_lock: %llu\n",
+                                   "wakes_without_the_lock: %llu\nwaits_without_the_lock: %llu\n",
                                    (unsigned long long)c.waits, (unsigned long long)c.waits_not_needed,
                                    (unsigned long long)c.wakes, (unsigned long long)c.wakes_of_nobody,
-                                   (unsigned long long)fastcall_futex_wakes());
+                                   (unsigned long long)fastcall_futex_wakes(),
+                                   (unsigned long long)fastcall_futex_waits());
 }
 
 /* `/proc/beats`: each housekeeping hook, "address runs total_us worst_us".

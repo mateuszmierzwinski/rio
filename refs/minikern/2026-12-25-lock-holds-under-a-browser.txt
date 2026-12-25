@@ -98,6 +98,12 @@ the kernel lock).
    next wake at the same word went the long way for nobody. (The browser gets more done in
    the same four minutes from column to column, so the totals grow.)
 
+   Later the same day (63151c4's successor): a private, untimed wait whose word has changed
+   already is answered EAGAIN without the lock too, the word read under the trap handler's
+   guard. Four minutes of YouTube then: 1,254,863 wakes and 492,733 waits without the lock
+   (counts since boot, a test run included), and futex 5.6 s of the kernel lock where it was
+   9.9 s before any of this.
+
 5. What did not change, and what is not known
 
    Creating and removing 500 files on an idle board took 1.4 to 2.8 s and 1.9 to 2.9 s with c,
