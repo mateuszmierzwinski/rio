@@ -113,7 +113,7 @@ work still to do.
 | 10 | `/proc/<pid>/maps` cut at 4 KiB and without file names | `PROCFS_MAX_BYTES`; regions do not record a path | open; Firefox's own crash reporter and profiler read it |
 | 15 | with Firefox open and idle every hart is busy (load 17 to 20, 1% idle), nearly all of it kernel time | kernel: `epoll_pwait` returned 0 at any readiness change anywhere and after 10 ms of a wait "for ever", so Firefox's ~30 polling threads came back for nothing 9,400 times a second; `poll` looked again every 1 ms for each waiting thread. The kernel's one lock was held 80% of the time and the other harts spun for it | kernel, 2026-12-24: both wait in the kernel until what they watch is ready, the time is up or a signal comes (EINTR); the look-again slice is 50 ms, a net only, and the console wakes pollers too. `tests/userland/pollwait`. Idle Firefox: about 55% idle (section 4, "What it costs") |
 | 16 | minutes of 50 disk writes a second after every start, each holding the kernel's lock 6 ms | Firefox: telemetry's search categories, an 8.5 MB SQLite database filled at each start (and its other databases, opened in WAL mode, fail with `NS_ERROR_STORAGE_IOERR`: a shared writable mapping of a disk file is refused, row 17) | prefs: telemetry off (`userland/ui/firefox/rio.js`) |
-| 17 | `Could not open connection to …sqlite: NS_ERROR_STORAGE_IOERR` in Firefox's log | kernel: `MAP_SHARED` with `PROT_WRITE` of a disk file is ENODEV (no page cache to share), which SQLite's WAL index (`-shm`) needs | kernel, 2026-12-24 (`kernel/sharedfile.h`): a disk file mapped shared for writing is one object every mapping shares, written back when the last mapping goes, at `fsync` and at the new `msync`. `tests/userland/sharedmap` runs SQLite's own sequence. With a page open, `/proc/sharedfiles` shows the mapped index files and the log has no `STORAGE_IOERR` |
+| 17 | `Could not open connection to …sqlite: NS_ERROR_STORAGE_IOERR` in Firefox's log | kernel: `MAP_SHARED` with `PROT_WRITE` of a disk file is ENODEV (no page cache to share), which SQLite's WAL index (`-shm`) needs | kernel, 2026-12-24 (`kernel/filepages.h`): a shared mapping of a disk file maps the page cache's pages, the same ones `read` and `write` use, written to the file at the last unmap, `fsync`, `msync` and `sync`. `tests/userland/sharedmap` runs SQLite's own sequence. With a page open the log has no `STORAGE_IOERR` |
 | 18 | `RWLOCK STUCK … asked by` lines during a start | kernel: the root volume's lock is waited for over 5 s while five processes read `libxul.so` (row 14) | open, with row 14 |
 
 Not faults, though the trace shows them: `prctl(PR_SET_VMA)` EINVAL (naming anonymous mappings: Linux
@@ -249,7 +249,12 @@ and a return to a program cost (the clock read through the firmware, the timer s
 table walked for a count). `refs/minikern/2026-12-24-switch-cost-and-shared-files.txt` has each cause and its
 measure. With pollers woken only for the files they watch (plan K8.1) the same load makes a fifth of the
 thread switches, the load average is about 4 and programs get a third of the processors' time instead of a
-tenth. What is left is file reads and writes that look a path up each time (K5.3, K6.1) and the one lock.
+tenth. File reads and writes go through a page cache since then (K5.3, K6.1 in part:
+`refs/minikern/2026-12-24-page-cache.txt`): a write is 19 times faster for the program. **A cold start and
+load of this page did not get shorter by it** (about 190 s to a quiet board, before and after, measured like
+for like): during a start the kernel's time is in names, not contents. A `stat` costs 1.3 ms and an `open`
+0.7 ms, because each walks its path through directory blocks the filesystem's 64-block cache no longer has.
+That, and the one lock, are what is left.
 
 **How such a cost is found** (repeat for the next program that keeps the board busy): `head -1 /proc/stat`
 twice says user or kernel time; `/proc/klock` twice says how long the lock is held and waited for;

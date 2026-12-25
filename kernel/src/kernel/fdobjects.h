@@ -79,6 +79,15 @@ const char *fdobjects_file_path(int32_t fd);
  * KERR_ACCES when fd cannot be read, KERR_NODEV when it is not a file. */
 int fdobjects_mapped_file(int32_t fd, struct file **out);
 
+/* The pages in the cache of a descriptor's file (kernel/filepages.h); NULL
+ * for a descriptor that is not a regular file on this kernel's XFS. */
+struct pagecache_file;
+struct pagecache_file *fdobjects_pages_of(int32_t fd);
+
+/* `ftruncate` of a descriptor open for writing whose file has pages in the
+ * cache; KERR_NOTSUP for any other, which the caller cuts by path. */
+int fdobjects_truncate(int32_t fd, uint64_t size);
+
 /* The path of a descriptor that is a regular file on a disk, read or
  * written; NULL for a directory and everything else. */
 const char *fdobjects_regular_path(int32_t fd);

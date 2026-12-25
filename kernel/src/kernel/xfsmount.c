@@ -26,8 +26,19 @@ static struct xfsboot_volume root_own; /* the root's lock and scratch (L1) */
 static struct xfs *enter_root(bool exclusive);
 static struct xfs *enter_path(const char *path, const char **within, bool exclusive);
 static void leave_volume(struct xfs *vol);
+#define XFSMOUNT_JOINED_MAX 1024u /* a directory and a leaf, joined to tell the cache */
 #define SHARED false
 #define EXCLUSIVE true
+
+static uint64_t now_seconds(void);
+static uint64_t seen_size(const struct xfs *vol, const struct xfs_inode *ip);
+static void tell_the_cache(const char *path, bool removing);
+static void tell_the_cache_of_a_read(const char *path);
+
+/* A volume as the layers above name it. */
+static uint64_t vol_key(const struct xfs *vol) {
+    return (uint64_t)(uintptr_t)vol;
+}
 
 /* The wall-clock port, defined below beside the functions it holds. The
  * mount runs above them, and a forward declaration is cheaper than moving a
@@ -211,11 +222,16 @@ static int hash_in(struct xfs *vol, const char *path, uint8_t digest[32], uint64
     return rc;
 }
 
-int xfsmount_hash_file(const char *path, uint8_t digest[32], uint64_t *size) {
+static int xfsmount_hash_file_past_the_cache(const char *path, uint8_t digest[32], uint64_t *size) {
     struct xfs *vol = enter_root(SHARED);
     int rc = vol == NULL ? KERR_NODEV : hash_in(vol, path, digest, size);
     leave_volume(vol);
     return rc;
+}
+
+int xfsmount_hash_file(const char *path, uint8_t digest[32], uint64_t *size) {
+    tell_the_cache_of_a_read(path); /* what programs wrote and the filesystem lacks, first */
+    return xfsmount_hash_file_past_the_cache(path, digest, size);
 }
 
 /* Which filesystem answers for a path, and the path within it.
@@ -408,7 +424,7 @@ int xfsmount_identity(const char *path, uint64_t *ino, uint64_t *size, uint32_t 
     }
     rc = enter_and_look_up(path, SHARED, &vol, &ip);
     if (rc == KERR_OK) {
-        *ino = ip.ino, *size = ip.size, *uid = ip.uid, *mode = ip.mode;
+        *ino = ip.ino, *size = seen_size(vol, &ip), *uid = ip.uid, *mode = ip.mode;
         leave_volume(vol);
     }
     return rc;
@@ -439,7 +455,7 @@ int xfsmount_file_key(const char *path, uint64_t *volume, uint64_t *ino, uint64_
     }
     rc = enter_and_look_up(path, SHARED, &vol, &ip);
     if (rc == KERR_OK) {
-        *volume = (uint64_t)(uintptr_t)vol, *ino = ip.ino, *size = ip.size;
+        *volume = vol_key(vol), *ino = ip.ino, *size = seen_size(vol, &ip);
         leave_volume(vol);
     }
     return rc;
@@ -456,7 +472,7 @@ int xfsmount_stat_full(const char *path, uint32_t *mode, uint64_t *size, uint32_
     int rc = enter_and_look_up(path, SHARED, &vol, &ip);
     if (rc == KERR_OK) {
         *mode = ip.mode;
-        *size = ip.size;
+        *size = seen_size(vol, &ip);
         *nlink = ip.nlink;
         leave_volume(vol);
     }
@@ -568,11 +584,16 @@ static int map_in(struct xfs *vol, const char *path, uint64_t *offsets, uint32_t
     return KERR_OK;
 }
 
-int xfsmount_map_file(const char *path, uint64_t *offsets, uint32_t max, uint32_t *pages) {
+static int xfsmount_map_file_past_the_cache(const char *path, uint64_t *offsets, uint32_t max, uint32_t *pages) {
     struct xfs *vol = enter_root(SHARED);
     int rc = vol == NULL ? KERR_NODEV : map_in(vol, path, offsets, max, pages);
     leave_volume(vol);
     return rc;
+}
+
+int xfsmount_map_file(const char *path, uint64_t *offsets, uint32_t max, uint32_t *pages) {
+    tell_the_cache_of_a_read(path); /* what programs wrote and the filesystem lacks, first */
+    return xfsmount_map_file_past_the_cache(path, offsets, max, pages);
 }
 
 /* The whole of the file `ip` on `vol`, entered, into a new allocation. */
@@ -624,7 +645,7 @@ static int read_whole_in(struct xfs *vol, const struct xfs_inode *ip, uint32_t l
     return KERR_OK;
 }
 
-int xfsmount_read_file_into(const char *path, uint8_t *buf, uint32_t expected) {
+static int xfsmount_read_file_into_past_the_cache(const char *path, uint8_t *buf, uint32_t expected) {
     const char *in = NULL;
     struct xfs *vol = NULL;
     struct xfs_inode ip;
@@ -641,7 +662,12 @@ int xfsmount_read_file_into(const char *path, uint8_t *buf, uint32_t expected) {
     return rc;
 }
 
-int xfsmount_read_file(const char *path, uint32_t limit, uint8_t **out, uint32_t *size) {
+int xfsmount_read_file_into(const char *path, uint8_t *buf, uint32_t expected) {
+    tell_the_cache_of_a_read(path); /* what programs wrote and the filesystem lacks, first */
+    return xfsmount_read_file_into_past_the_cache(path, buf, expected);
+}
+
+static int xfsmount_read_file_past_the_cache(const char *path, uint32_t limit, uint8_t **out, uint32_t *size) {
     const char *in = NULL;
     const struct vfs_mount *m = vfs_resolve(path, &in);
     if (m != NULL) {
@@ -656,6 +682,11 @@ int xfsmount_read_file(const char *path, uint32_t limit, uint8_t **out, uint32_t
     rc = read_whole_in(vol, &ip, limit, out, size);
     leave_volume(vol);
     return rc;
+}
+
+int xfsmount_read_file(const char *path, uint32_t limit, uint8_t **out, uint32_t *size) {
+    tell_the_cache_of_a_read(path); /* what programs wrote and the filesystem lacks, first */
+    return xfsmount_read_file_past_the_cache(path, limit, out, size);
 }
 
 /* A range of a mounted file whose filesystem reads only whole files: read it
@@ -683,7 +714,9 @@ static int read_range_native(const char *path, uint64_t off, void *buf, uint32_t
                              uint32_t *got) {
     struct xfs *vol = NULL;
     struct xfs_inode ip;
-    int rc = enter_and_look_up(path, SHARED, &vol, &ip);
+    int rc;
+    tell_the_cache_of_a_read(path);
+    rc = enter_and_look_up(path, SHARED, &vol, &ip);
     *got = 0;
     while (rc == KERR_OK && *got < len && off + *got < ip.size) {
         uint32_t n = 0;
@@ -740,6 +773,164 @@ uint64_t xfsmount_leaf_splits(void) {
 
 uint64_t xfsmount_attrs_to_leaf(void) {
     return fs.attrs_to_leaf;
+}
+
+/* ── files by inode, for the page cache (kernel/pagecache.h) ───────────── */
+
+static const struct xfsmount_cache_hooks *cache_hooks;
+
+void xfsmount_set_cache_hooks(const struct xfsmount_cache_hooks *hooks) {
+    cache_hooks = hooks;
+}
+
+/* A file's length as programs see it: the cache's when it holds the file. */
+static uint64_t seen_size(const struct xfs *vol, const struct xfs_inode *ip) {
+    uint64_t size = ip->size;
+    if (cache_hooks != NULL) {
+        (void)cache_hooks->size(vol_key(vol), ip->ino, &size);
+    }
+    return size;
+}
+
+/* Tells the cache that the regular file at `path` is about to be written or
+ * cut by path (`removing` false) or to lose this name (true). **Before the
+ * volume is entered**: the cache writes its dirty pages to the file in
+ * answer, which enters the volume itself. */
+static void tell_the_cache(const char *path, bool removing) {
+    const char *in = NULL;
+    struct xfs *vol = NULL;
+    struct xfs_inode ip;
+    uint64_t ino;
+    uint32_t nlink;
+    if (cache_hooks == NULL || vfs_resolve(path, &in) != NULL ||
+        enter_and_look_up(path, SHARED, &vol, &ip) != KERR_OK) {
+        return;
+    }
+    ino = (ip.mode & 0170000u) == 0100000u ? ip.ino : 0u;
+    nlink = ip.nlink;
+    leave_volume(vol);
+    if (ino != 0 && removing) {
+        cache_hooks->removing(vol_key(vol), ino, nlink);
+    } else if (ino != 0) {
+        cache_hooks->changing(vol_key(vol), ino);
+    }
+}
+
+/* Tells the cache that the file at `path` is about to be read from the
+ * filesystem, past the cache: it writes what programs wrote there first.
+ * Costs a look-up, so only when the cache says it holds something unwritten. */
+static void tell_the_cache_of_a_read(const char *path) {
+    const char *in = NULL;
+    struct xfs *vol = NULL;
+    struct xfs_inode ip;
+    uint64_t ino;
+    if (cache_hooks == NULL || !cache_hooks->behind() || vfs_resolve(path, &in) != NULL ||
+        enter_and_look_up(path, SHARED, &vol, &ip) != KERR_OK) {
+        return;
+    }
+    ino = ip.ino;
+    leave_volume(vol);
+    cache_hooks->reading(vol_key(vol), ino);
+}
+
+/* The volume a key names, entered, and the inode: as `enter_and_look_up`. */
+static __attribute__((noinline)) int enter_ino(uint64_t volume, uint64_t ino, bool exclusive,
+                                               struct xfs **vol, struct xfs_inode *ip) {
+    int rc;
+    *vol = enter_volume((struct xfs *)(uintptr_t)volume, exclusive);
+    rc = *vol == NULL ? KERR_NODEV : xfs_inode_read(*vol, ino, ip);
+    if (rc == KERR_OK && (ip->mode & 0170000u) != 0100000u) {
+        rc = KERR_NOENT; /* freed, or the number is somebody else's by now */
+    }
+    if (rc != KERR_OK) {
+        leave_volume(*vol);
+        *vol = NULL;
+    }
+    return rc;
+}
+
+int xfsmount_ino_size(uint64_t volume, uint64_t ino, uint64_t *size) {
+    struct xfs *vol = NULL;
+    struct xfs_inode ip;
+    int rc = enter_ino(volume, ino, SHARED, &vol, &ip);
+    if (rc == KERR_OK) {
+        *size = ip.size;
+        leave_volume(vol);
+    }
+    return rc;
+}
+
+int xfsmount_ino_read(uint64_t volume, uint64_t ino, uint64_t off, void *buf, uint32_t len, uint32_t *got) {
+    struct xfs *vol = NULL;
+    struct xfs_inode ip;
+    int rc = enter_ino(volume, ino, SHARED, &vol, &ip);
+    *got = 0;
+    while (rc == KERR_OK && *got < len && off + *got < ip.size) {
+        uint32_t n = 0;
+        rc = xfs_file_read(vol, &ip, off + *got, (uint8_t *)buf + *got, len - *got, &n);
+        if (rc == KERR_OK && n == 0) {
+            break;
+        }
+        *got += n;
+    }
+    leave_volume(vol);
+    return rc;
+}
+
+/* Volumes with changes the device has not been told to keep: what the next
+ * checkpoint writes. */
+#define BEHIND_MAX 8u
+static struct xfs *behind[BEHIND_MAX];
+
+static void note_behind(struct xfs *vol) {
+    for (uint32_t i = 0; i < BEHIND_MAX; i++) {
+        if (behind[i] == vol || behind[i] == NULL) {
+            behind[i] = vol;
+            return;
+        }
+    }
+}
+
+int xfsmount_ino_write(uint64_t volume, uint64_t ino, uint64_t off, const void *buf, uint32_t len) {
+    struct xfs *vol = NULL;
+    struct xfs_inode ip;
+    uint32_t put = 0;
+    int rc = enter_ino(volume, ino, EXCLUSIVE, &vol, &ip);
+    rc = rc != KERR_OK ? rc : xfs_file_write(vol, &ip, off, buf, len, &put);
+    if (rc == KERR_OK) {
+        note_behind(vol);
+        rc = put == len ? KERR_OK : KERR_IO;
+    }
+    leave_volume(vol);
+    return rc;
+}
+
+int xfsmount_ino_truncate(uint64_t volume, uint64_t ino, uint64_t size) {
+    struct xfs *vol = NULL;
+    struct xfs_inode ip;
+    int rc = enter_ino(volume, ino, EXCLUSIVE, &vol, &ip);
+    rc = rc != KERR_OK ? rc : xfs_truncate(vol, &ip, size, now_seconds());
+    if (rc == KERR_OK) {
+        note_behind(vol);
+    }
+    leave_volume(vol);
+    return rc;
+}
+
+int xfsmount_checkpoint(void) {
+    int first = KERR_OK;
+    for (uint32_t i = 0; i < BEHIND_MAX; i++) {
+        struct xfs *vol = enter_volume(behind[i], EXCLUSIVE);
+        int rc = vol != NULL ? xfs_flush(vol) : KERR_OK;
+        behind[i] = NULL; /* an unmounted one has been put down by its unmount */
+        leave_volume(vol);
+        first = first == KERR_OK ? rc : first;
+    }
+    return first;
+}
+
+bool xfsmount_is_behind(void) {
+    return behind[0] != NULL;
 }
 
 /* ── writing ───────────────────────────────────────────────────────────── */
@@ -967,6 +1158,7 @@ static int dir_and_leaf(struct xfs *vol, const char *within, char *dir, uint32_t
                         const char **leaf, uint32_t *namelen);
 
 int xfsmount_unlink_path(const char *path) {
+    tell_the_cache(path, true);
     about_to_change(path);
     return remove_path(path, false);
 }
@@ -1366,6 +1558,27 @@ static int write_leaf_in(struct xfs *vol, const char *within, const struct leaf_
     return rc != KERR_OK ? rc : xfs_flush(vol);
 }
 
+/* The cache is told that the kernel writes dir/leaf by path. */
+static void tell_the_cache_of_leaf(const struct leaf_write *w) {
+    char *path = cache_hooks != NULL ? kzalloc(XFSMOUNT_JOINED_MAX) : NULL;
+    uint32_t at = 0;
+    if (path == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; w->dir[i] != '\0' && at + 2u < XFSMOUNT_JOINED_MAX; i++) {
+        path[at++] = w->dir[i];
+    }
+    if (at == 0 || path[at - 1u] != '/') {
+        path[at++] = '/';
+    }
+    for (uint32_t i = 0; w->leaf[i] != '\0' && at + 1u < XFSMOUNT_JOINED_MAX; i++) {
+        path[at++] = w->leaf[i];
+    }
+    path[at] = '\0';
+    tell_the_cache(path, false);
+    kfree(path);
+}
+
 static int write_leaf(const struct leaf_write *w) {
     const char *in = NULL;
     const struct vfs_mount *m = vfs_resolve(w->dir, &in);
@@ -1373,6 +1586,9 @@ static int write_leaf(const struct leaf_write *w) {
         return m->ops->write_at(m->self, in, w->leaf, w->off, w->bytes, w->len);
     }
     const char *within = NULL;
+    if (w->len != 0) {
+        tell_the_cache_of_leaf(w); /* an empty write only makes the file: its contents stay */
+    }
     struct xfs *vol = enter_path(w->dir, &within, EXCLUSIVE);
     int rc = vol == NULL ? KERR_NODEV : write_leaf_in(vol, within, w);
     leave_volume(vol);
@@ -1644,6 +1860,7 @@ int xfsmount_rename_path(const char *from, const char *to) {
     if (frc != KERR_NOENT) {
         return frc != KERR_OK ? frc : m->ops->rename(m->self, fa, fb);
     }
+    tell_the_cache(to, true);
     about_to_change(to); /* the file this name had is replaced; `from`'s keeps its inode */
     return on_one_volume(from, to, rename_in);
 }
@@ -1711,6 +1928,8 @@ int xfsmount_sync_path(const char *path) {
 
 int xfsmount_flush(void) {
     const char *within = NULL;
+    int cache_rc = cache_hooks != NULL ? cache_hooks->flush_all() : KERR_OK; /* what programs wrote, first */
+    int behind_rc = xfsmount_checkpoint();                                    /* other volumes it went to */
     int fat_rc = volumes_flush_fat();
     struct xfs *vol = enter_path("/", &within, EXCLUSIVE);
     int rc = vol == NULL ? KERR_NODEV : fat_rc;
@@ -1721,7 +1940,8 @@ int xfsmount_flush(void) {
      * to. Flushing everything is slower and correct. */
     rc = rc != KERR_OK ? rc : xfs_flush(vol); /* a checkpoint: the log is marked clean */
     leave_volume(vol);
-    return rc;
+    rc = rc != KERR_OK ? rc : cache_rc;
+    return rc != KERR_OK ? rc : behind_rc;
 }
 
 /* A byte range in whole blocks: the start rounded down, the end too (a
@@ -1820,6 +2040,7 @@ int xfsmount_truncate_path(const char *path, uint64_t size) {
     struct xfs_inode ip;
     int rc;
     about_to_change(path);
+    tell_the_cache(path, false);
     rc = enter_and_look_up(path, EXCLUSIVE, &vol, &ip);
     rc = rc != KERR_OK ? rc : xfs_truncate(vol, &ip, size, now_seconds());
     leave_volume(vol);

@@ -2353,6 +2353,26 @@ cc_test(
     ],
 )
 
+# Files' contents in memory, read and written there; the filesystem behind
+# ports (plans K5.3, K6.1).
+cc_library(
+    name = "pagecache",
+    srcs = ["src/core/pagecache.c"],
+    hdrs = ["src/core/pagecache.h"],
+    strip_include_prefix = "src",
+    deps = [":core_boot"],
+)
+
+cc_test(
+    name = "pagecache_test",
+    size = "small",
+    srcs = ["test/pagecache_test.c"],
+    deps = [
+        ":ktest",
+        ":pagecache",
+    ],
+)
+
 # Which files' contents are held in memory and who uses them: the
 # filesystem's cache, as bookkeeping (the kernel's half reads and frees).
 cc_library(
@@ -2654,7 +2674,7 @@ cc_library(
         "src/kernel/sys_thread.c",
         "src/kernel/sys_time.c",
         "src/kernel/seccomp.c",
-        "src/kernel/sharedfile.c",
+        "src/kernel/filepages.c",
         "src/kernel/shmem.c",
         "src/kernel/sock_netlink.c",
         "src/kernel/sock_unix.c",
@@ -2737,7 +2757,7 @@ cc_library(
         "src/kernel/signal.h",
         "src/kernel/sched.h",
         "src/kernel/seccomp.h",
-        "src/kernel/sharedfile.h",
+        "src/kernel/filepages.h",
         "src/kernel/shmem.h",
         "src/kernel/abiput.h",
         "src/kernel/syscall.h",
@@ -2775,6 +2795,7 @@ cc_library(
         ":pathres",
         ":deadlines",
         ":filecache",
+        ":pagecache",
         ":reclock",
         ":vfs",
         ":vma",

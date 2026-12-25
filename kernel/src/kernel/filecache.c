@@ -1,4 +1,5 @@
 #include "kernel/filecache.h"
+#include "kernel/filepages.h"
 
 #include <stddef.h>
 
@@ -165,7 +166,18 @@ static int load_entry(struct filecache_entry *e, const char *path, uint32_t size
     return rc;
 }
 
+static int read_file(const char *path, uint32_t limit, const uint8_t **bytes, uint32_t *size);
+
+/* **What programs wrote and the filesystem lacks goes there first**
+ * (kernel/filepages.h): this cache reads the filesystem, and a program run or
+ * mapped privately right after it was written must be the program as
+ * written. */
 int filecache_read_file(const char *path, uint32_t limit, const uint8_t **bytes, uint32_t *size) {
+    filepages_flush_path(path);
+    return read_file(path, limit, bytes, size);
+}
+
+static int read_file(const char *path, uint32_t limit, const uint8_t **bytes, uint32_t *size) {
     uint64_t volume = 0, ino = 0, size_now = 0;
     struct filecache_entry *e;
     int rc;

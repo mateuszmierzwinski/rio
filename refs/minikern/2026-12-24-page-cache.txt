@@ -1,0 +1,65 @@
+minikern, VisionFive 2 (NVMe root, XFS), 2026-12-24. The page cache (plans K5.3, K6.1;
+core/pagecache.h, kernel/filepages.h) against the kernel before it (commit c81051e), each
+booted on the same board and timed with the same script from /proc/uptime (10 ms steps).
+
+1. File work (QuokkaOS dd, 4 KiB blocks, a 16 MiB file on the root)
+
+                                          before        with the page cache
+   write 16 MiB in 4,096 writes           13.63 s       0.72 s      (1.2 MB/s -> 22 MB/s to the program)
+   sync straight after                    0.22 s        7.30 s      (the hand-over the writes no longer wait for)
+   read it back in 4,096 reads            1.23 s        0.65 s
+   read it again                          1.23 s        0.65 s
+   200 appends, an open and close each    0.84 s        0.55 s
+   tests/userland/writebehind             5.64 s        5.93 s
+
+   Before, each write looked the path up twice, wrote, and checkpointed the filesystem (log,
+   blocks, clean mark) before it returned: 3.3 ms a write. Now a write is a copy into the file's
+   pages; the flusher hands them to the filesystem every 2 s, 64 pages a call, and checkpoints.
+
+   What did not get faster: the hand-over itself. 16 MiB takes 7.3 s to reach the disk
+   (2.2 MB/s): the filesystem's own 64-block cache reads each block before it overwrites it and
+   writes its log to the device at nearly every eviction. With one filesystem call a page
+   (the first version) a reader of the same file waited 8 s behind the flusher; in runs of
+   64 pages it does not (0.65 s).
+
+2. Firefox 151, https://onet.pl, from a cold boot (the same script on both kernels: start
+   Firefox, sample /proc/stat every 4 s for 5 minutes)
+
+   seconds after start      before: user / kernel / idle     page cache: user / kernel / idle
+     0 -  60                38% / 47% / 14%                  36% / 49% / 13%
+    60 - 120                38% / 52% /  9%                  41% / 46% / 12%
+   120 - 180                45% / 34% / 19%                  46% / 32% / 21%
+   180 - 240                13% / 19% / 66%                  15% / 24% / 59%
+   240 - 285                 5% / 10% / 84%                   4% / 10% / 84%
+
+   The same: the page is loaded and the board quiet about 190 s after the start on both. A
+   run earlier in the day that showed 89% idle at 165 s was a second start in the same boot
+   (files already in memory), not a like-for-like measure, and is not claimed.
+
+   Why: 40 to 60 s into a start the kernel lock is held 60% of the time, and by
+   /proc/klocksites the time is in names, not contents: newfstatat 1.29 ms a call (1,746 calls,
+   2.25 s of 20), openat 0.69 ms a call (1,592 calls, 1.09 s), then timer interrupts, page
+   faults (113,000, 7.8 us each) and futex. A stat or an open walks its path through
+   directory blocks that the 64-block cache has mostly given up again, so each walk reads the
+   disk. That is the next cost to take: a larger cache for the filesystem's own blocks, or
+   names kept in memory.
+
+3. What was found on the way and changed the design
+
+   - The filesystem's log records inodes only (xfs_log_inodes, three callers). Directories and
+     allocation trees are written in place. A deep-test step that made forty files with no
+     checkpoint and cut the power replayed 233 inode records and found none of the files. So
+     nothing is left un-checkpointed: every hand-over to the filesystem is followed at once by
+     its checkpoint, and create, remove, mkdir and the like checkpoint before they return, as
+     before. The first version of this work deferred those too; it ran on the board for about
+     40 minutes before the test showed why it must not.
+   - Writing file contents to the device ahead of the log (so that a file whose length is in
+     the log always has its contents) was written, tested and withdrawn: it lets new contents
+     land in blocks that a file removed or cut a moment ago still owns on the disk.
+   - The kernel had no sync(): added (81, and syncfs 267).
+
+4. Checks: pagecache_test (40,000 random reads, writes, truncates, flushes, evictions and
+   changes behind the cache against a model); tests/userland/writebehind, sharedmap, filecache,
+   pollwait, memfd, unixfd all ok on the board and the first three under QEMU; 280 host tests;
+   //kernel:deep passed (1,920 s); Go gate 39/39 (20261225T021358Z), which cuts the power: the
+   root came back read-write.

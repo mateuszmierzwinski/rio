@@ -1,0 +1,374 @@
+/* filepages — see filepages.h. */
+#include "kernel/filepages.h"
+
+#include <stddef.h>
+
+#include "arch/riscv/mmu.h"
+#include "arch/riscv/timer.h"
+#include "core/console.h"
+#include "core/errno.h"
+#include "core/pagecache.h"
+#include "kernel/mem.h"
+#include "kernel/sched.h"
+#include "kernel/uspace.h"
+#include "kernel/xfsmount.h"
+#include "lib/kfmt.h"
+
+static struct pagecache cache;
+static bool through;
+static uint64_t flushes, checkpoints, flush_errors;
+
+/* ── the ports ─────────────────────────────────────────────────────────── */
+
+static int page_new(void *self, uint64_t *token) {
+    phys_t frame = 0;
+    int rc = mem_alloc_zeroed_user_page(&frame);
+    (void)self;
+    *token = frame;
+    return rc;
+}
+
+static void page_free(void *self, uint64_t token) {
+    (void)self;
+    (void)mem_free_pages((phys_t)token, 1);
+}
+
+static uint8_t *page_bytes(void *self, uint64_t token) {
+    (void)self;
+    return (uint8_t *)mmu_phys_to_virt((phys_t)token);
+}
+
+static bool page_shared(void *self, uint64_t token) {
+    (void)self;
+    return mem_page_shares((phys_t)token) > 1u;
+}
+
+static void *table_new(void *self, uint32_t bytes) {
+    (void)self;
+    return kzalloc(bytes);
+}
+
+static void table_free(void *self, void *table) {
+    (void)self;
+    kfree(table);
+}
+
+static int fs_read(void *self, uint64_t volume, uint64_t ino, uint64_t off, uint8_t *buf, uint32_t len,
+                   uint32_t *got) {
+    (void)self;
+    return xfsmount_ino_read(volume, ino, off, buf, len, got);
+}
+
+static int fs_write(void *self, uint64_t volume, uint64_t ino, uint64_t off, const uint8_t *buf, uint32_t len) {
+    (void)self;
+    return xfsmount_ino_write(volume, ino, off, buf, len);
+}
+
+static int fs_truncate(void *self, uint64_t volume, uint64_t ino, uint64_t size) {
+    (void)self;
+    return xfsmount_ino_truncate(volume, ino, size);
+}
+
+static int fs_size(void *self, uint64_t volume, uint64_t ino, uint64_t *size) {
+    (void)self;
+    return xfsmount_ino_size(volume, ino, size);
+}
+
+static void wait_a_little(void *self) {
+    (void)self;
+    (void)sched_sleep_until(timer_ns() + 1000000ull);
+}
+
+static void hold(void *self, int delta) {
+    (void)self;
+    sched_hold(delta);
+}
+
+static const struct pagecache_ports ports = {
+    .page_new = page_new, .page_free = page_free, .page_bytes = page_bytes, .page_shared = page_shared,
+    .table_new = table_new, .table_free = table_free, .read = fs_read, .write = fs_write,
+    .truncate = fs_truncate, .size = fs_size, .wait = wait_a_little, .hold = hold,
+};
+
+/* ── what the filesystem asks and tells ────────────────────────────────── */
+
+static bool seen_size(uint64_t volume, uint64_t ino, uint64_t *size) {
+    const struct pagecache_file *f = pagecache_find(&cache, volume, ino);
+    if (f == NULL || f->stale) {
+        return false;
+    }
+    *size = f->size;
+    return true;
+}
+
+static void changing(uint64_t volume, uint64_t ino) {
+    pagecache_invalidate(&cache, volume, ino);
+}
+
+/* The last name goes: nothing of the file is worth writing. Another name
+ * stays: the file must have what programs wrote. */
+static void removing(uint64_t volume, uint64_t ino, uint32_t nlink) {
+    if (nlink <= 1u) {
+        pagecache_discard(&cache, volume, ino);
+    } else {
+        pagecache_invalidate(&cache, volume, ino);
+    }
+}
+
+static bool behind(void) {
+    return pagecache_any_behind(&cache);
+}
+
+/* **What goes to the filesystem is checkpointed at once.** Its log records
+ * inodes only; directories and allocation trees are written in place. A
+ * batch left in its cache for the flusher to checkpoint later would be,
+ * after a power cut, a filesystem half written and nothing to replay. */
+static int to_the_device(int rc) {
+    int checkpointed = KERR_OK;
+    if (xfsmount_is_behind()) {
+        checkpointed = xfsmount_checkpoint();
+        checkpoints++;
+    }
+    return rc != KERR_OK ? rc : checkpointed;
+}
+
+/* A reader goes past the cache: the file as programs wrote it, on the disk. */
+static void reading(uint64_t volume, uint64_t ino) {
+    struct pagecache_file *f = pagecache_find(&cache, volume, ino);
+    if (f != NULL && to_the_device(pagecache_flush(&cache, f, true)) != KERR_OK) {
+        flush_errors++;
+    }
+}
+
+static const struct xfsmount_cache_hooks hooks = {
+    .size = seen_size, .changing = changing, .removing = removing, .behind = behind, .reading = reading,
+    .flush_all = filepages_flush_all};
+
+/* ── descriptors ───────────────────────────────────────────────────────── */
+
+int filepages_open(const char *path, struct pagecache_file **out) {
+    uint64_t volume = 0, ino = 0, size = 0;
+    int rc = xfsmount_file_key(path, &volume, &ino, &size);
+    *out = NULL;
+    /* Asked of the inode too: only a regular file has pages here. */
+    rc = rc != KERR_OK ? rc : xfsmount_ino_size(volume, ino, &size);
+    if (rc != KERR_OK) {
+        return rc == KERR_NOENT ? KERR_NOTSUP : rc;
+    }
+    return pagecache_hold(&cache, volume, ino, size, out);
+}
+
+void filepages_close(struct pagecache_file *f) {
+    if (f != NULL) {
+        (void)pagecache_release(&cache, f); /* what it wrote is the flusher's to put on the disk */
+    }
+}
+
+#define BOUNCE 65536u
+
+int32_t filepages_read(struct pagecache_file *f, void *buf, uint32_t n, uint64_t off) {
+    uint8_t *bounce = kzalloc(n < BOUNCE ? (n == 0 ? 1u : n) : BOUNCE);
+    uint32_t done = 0;
+    int32_t got = bounce == NULL ? KERR_NOMEM : 0;
+    while (got >= 0 && done < n) {
+        uint32_t chunk = n - done < BOUNCE ? n - done : BOUNCE;
+        got = pagecache_read(&cache, f, off + done, bounce, chunk);
+        if (got > 0 && uspace_copy_out((virt_t)(uintptr_t)buf + done, bounce, (uint32_t)got) != KERR_OK) {
+            got = KERR_FAULT;
+        }
+        done += got > 0 ? (uint32_t)got : 0u;
+        if (got >= 0 && (uint32_t)got < chunk) {
+            break; /* the end of the file */
+        }
+    }
+    kfree(bounce);
+    return got < 0 ? got : (int32_t)done;
+}
+
+/* What may wait in memory for the flusher: past it, a writer writes its own
+ * file to the filesystem before it goes on, so that programs writing faster
+ * than the disk takes it are slowed and memory is not filled with pages
+ * nothing can give up. */
+#define DIRTY_PAGES_MAX (64u * 1024u * 1024u / PAGECACHE_PAGE)
+
+/* After a write: at once to the filesystem and the device under the control,
+ * to the filesystem alone past the limit. */
+static int through_now(struct pagecache_file *f) {
+    if (through) {
+        return filepages_sync(f);
+    }
+    return cache.dirty > DIRTY_PAGES_MAX ? to_the_device(pagecache_flush(&cache, f, false)) : KERR_OK;
+}
+
+int32_t filepages_write(struct pagecache_file *f, const void *buf, uint32_t n, uint64_t off) {
+    uint8_t *bounce = kzalloc(n < BOUNCE ? (n == 0 ? 1u : n) : BOUNCE);
+    uint32_t done = 0;
+    int32_t rc = bounce == NULL ? KERR_NOMEM : 0;
+    while (rc >= 0 && done < n) {
+        uint32_t chunk = n - done < BOUNCE ? n - done : BOUNCE;
+        rc = uspace_copy_in(bounce, (virt_t)(uintptr_t)buf + done, chunk) == KERR_OK
+                 ? pagecache_write(&cache, f, off + done, bounce, chunk)
+                 : KERR_FAULT;
+        done += chunk;
+    }
+    kfree(bounce);
+    rc = rc < 0 ? rc : through_now(f);
+    return rc < 0 ? rc : (int32_t)n;
+}
+
+int filepages_size(struct pagecache_file *f, uint64_t *size) {
+    return pagecache_size(&cache, f, size);
+}
+
+int filepages_truncate(struct pagecache_file *f, uint64_t size) {
+    int rc = pagecache_truncate(&cache, f, size);
+    return rc != KERR_OK ? rc : through_now(f);
+}
+
+int filepages_sync(struct pagecache_file *f) {
+    flushes++;
+    return to_the_device(pagecache_flush(&cache, f, true));
+}
+
+int filepages_flush_all(void) {
+    flushes++;
+    return pagecache_flush_all(&cache, true);
+}
+
+void filepages_flush_path(const char *path) {
+    uint64_t volume = 0, ino = 0, size = 0;
+    struct pagecache_file *f;
+    if (!pagecache_any_behind(&cache)) {
+        return; /* nothing waits: no look-up to pay */
+    }
+    f = xfsmount_file_key(path, &volume, &ino, &size) == KERR_OK ? pagecache_find(&cache, volume, ino) : NULL;
+    if (f != NULL && to_the_device(pagecache_flush(&cache, f, true)) != KERR_OK) {
+        flush_errors++;
+    }
+}
+
+void filepages_forget_volume(uint64_t volume) {
+    pagecache_forget_volume(&cache, volume);
+}
+
+/* ── shared mappings ───────────────────────────────────────────────────── */
+
+struct mapped {
+    struct pagecache_file *f;
+    bool stores;
+};
+
+static int32_t mapped_page(struct file *file, uint64_t offset, phys_t *phys) {
+    const struct mapped *m = file->priv;
+    uint64_t token = 0;
+    if (offset % PAGECACHE_PAGE != 0 || !pagecache_peek(m->f, offset / PAGECACHE_PAGE, &token)) {
+        return KERR_INVAL;
+    }
+    *phys = (phys_t)token;
+    return KERR_OK;
+}
+
+/* The last mapping made through this file went: what it stored reaches the
+ * filesystem, and the file is let go. */
+static void mapped_release(struct file *file) {
+    struct mapped *m = file->priv;
+    if (m->stores) {
+        if (to_the_device(pagecache_flush(&cache, m->f, true)) != KERR_OK) {
+            flush_errors++;
+        }
+        m->f->storers--;
+    }
+    filepages_close(m->f);
+    kfree(m);
+}
+
+static const struct file_ops mapped_ops = {
+    .kind = "shared file",
+    .release = mapped_release,
+    .map_page = mapped_page,
+};
+
+/* Every page of the range present and kept, before any fault asks. */
+static int pin_range(struct pagecache_file *f, uint64_t offset, uint64_t span) {
+    int rc = KERR_OK;
+    for (uint64_t at = offset; rc == KERR_OK && at < offset + span; at += PAGECACHE_PAGE) {
+        uint64_t token = 0;
+        rc = pagecache_page(&cache, f, at / PAGECACHE_PAGE, &token);
+    }
+    return rc;
+}
+
+int filepages_map(struct pagecache_file *f, uint64_t offset, uint64_t span, bool stores, struct file **out) {
+    struct mapped *m = kzalloc(sizeof *m);
+    int rc = m == NULL ? KERR_NOMEM : pin_range(f, offset, span);
+    *out = rc == KERR_OK ? file_new(&mapped_ops, m, O_RDWR) : NULL;
+    if (*out == NULL) {
+        kfree(m);
+        return rc != KERR_OK ? rc : KERR_NOMEM;
+    }
+    m->f = f;
+    m->stores = stores;
+    f->refs++; /* the mapping's own hold: it outlives the descriptor */
+    f->storers += stores ? 1u : 0u;
+    return KERR_OK;
+}
+
+int filepages_msync(struct file *mapped) {
+    const struct mapped *m = mapped->priv;
+    return mapped->ops == &mapped_ops ? filepages_sync(m->f) : KERR_OK;
+}
+
+/* ── the flusher ───────────────────────────────────────────────────────── */
+
+/* Every `FILEPAGES_FLUSH_NS`: what programs wrote to the filesystem, then
+ * the filesystem's log and blocks to the device. Not what mappings stored:
+ * see filepages.h. */
+static void flusher(void *arg) {
+    (void)arg;
+    for (;;) {
+        (void)sched_sleep_until(timer_ns() + FILEPAGES_FLUSH_NS);
+        if (!pagecache_any_behind(&cache) && !xfsmount_is_behind()) {
+            continue;
+        }
+        flushes++;
+        if (to_the_device(pagecache_flush_all(&cache, false)) != KERR_OK) {
+            flush_errors++;
+        }
+    }
+}
+
+int filepages_install(void) {
+    pagecache_init(&cache, &ports);
+    xfsmount_set_cache_hooks(&hooks);
+    return sched_start_kernel_thread("filepages", flusher, NULL, 0);
+}
+
+void filepages_write_through(bool on) {
+    through = on;
+}
+
+void filepages_sizes(uint64_t *held, uint64_t *dirty) {
+    *held = cache.pages * PAGECACHE_PAGE;
+    *dirty = cache.dirty * PAGECACHE_PAGE;
+}
+
+uint32_t filepages_shrink(uint32_t pages) {
+    return pagecache_shrink(&cache, pages);
+}
+
+uint32_t filepages_report(char *out, uint32_t room) {
+    uint32_t files = 0, held = 0;
+    for (uint32_t i = 0; i < cache.top; i++) {
+        files += cache.file[i].ino != 0 ? 1u : 0u;
+        held += cache.file[i].ino != 0 && cache.file[i].refs != 0 ? 1u : 0u;
+    }
+    return (uint32_t)kfmt_snprintf(
+        out, room,
+        "files: %u\nheld: %u\npages: %llu\ndirty_pages: %llu\nread_from_memory: %llu\nread_from_disk: %llu\n"
+        "pages_written: %llu\npages_evicted: %llu\nflushes: %llu\ncheckpoints: %llu\nflush_errors: %llu\n"
+        "write_through: %u\n",
+        files, held, (unsigned long long)cache.pages, (unsigned long long)cache.dirty,
+        (unsigned long long)cache.hits, (unsigned long long)cache.loads, (unsigned long long)cache.written,
+        (unsigned long long)cache.evicted, (unsigned long long)flushes, (unsigned long long)checkpoints,
+        (unsigned long long)flush_errors, through ? 1u : 0u);
+}

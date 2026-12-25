@@ -1,4 +1,5 @@
 #include "kernel/filecache.h"
+#include "kernel/filepages.h"
 #include "kernel/procfiles.h"
 
 #include <stdarg.h>
@@ -301,7 +302,20 @@ static void put_kb(struct text *t, const char *key, uint64_t pages) {
  * and every other mounted volume's. */
 static uint64_t dirty_bytes(void) {
     const struct bcache *root = disk_cache();
-    return (root != NULL ? bcache_dirty_bytes(root) : 0u) + volumes_dirty_bytes();
+    uint64_t held = 0, dirty = 0;
+    filepages_sizes(&held, &dirty);
+    return (root != NULL ? bcache_dirty_bytes(root) : 0u) + volumes_dirty_bytes() + dirty;
+}
+
+/* What the two caches hold of files' contents, and how much of it could be
+ * given up at once: the file cache's idle files and the page cache's clean
+ * pages. */
+static void cache_sizes(uint64_t *cached, uint64_t *idle) {
+    uint64_t held = 0, dirty = 0;
+    filecache_sizes(cached, idle);
+    filepages_sizes(&held, &dirty);
+    *cached += held;
+    *idle += held - dirty;
 }
 
 static uint32_t meminfo_file(char *out, uint32_t room) {
@@ -309,7 +323,7 @@ static uint32_t meminfo_file(char *out, uint32_t room) {
     uint32_t slots = 0, used = 0;
     uint64_t written = 0, read_back = 0, cached = 0, idle = 0;
     swap_report(&slots, &used, &written, &read_back);
-    filecache_sizes(&cached, &idle);
+    cache_sizes(&cached, &idle);
     put_kb(&t, "MemTotal:", mem_total_pages());
     put_kb(&t, "MemFree:", mem_free_pages_count());
     put_kb(&t, "MemAvailable:", mem_free_pages_count() + (idle >> 12));
@@ -666,7 +680,7 @@ static void copy_text(char *to, uint32_t room, const char *from, uint32_t n) {
 
 static void fill_memory_and_load(struct sysinfo_header *h) {
     uint64_t cached = 0, idle = 0;
-    filecache_sizes(&cached, &idle);
+    cache_sizes(&cached, &idle);
     h->total_kb = (uint64_t)mem_total_pages() * 4u;
     h->free_kb = (uint64_t)mem_free_pages_count() * 4u;
     h->available_kb = h->free_kb + (idle >> 10);

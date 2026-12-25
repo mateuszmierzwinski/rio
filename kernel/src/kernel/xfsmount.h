@@ -360,4 +360,46 @@ int xfsmount_check(const char *path, struct xfs_repair_report *r);
  * change. The answers are `xfs_repair_live`'s. */
 int xfsmount_repair(const char *path, struct xfs_repair_report *r);
 
+/* ── files by inode: what the page cache reads and writes through ────────
+ *
+ * `volume` and `ino` are `xfsmount_file_key`'s. None of these looks a path
+ * up, and **none of them reaches the device**: a write or a truncate is in
+ * the filesystem's own cache and log until `xfsmount_checkpoint` (or any of
+ * the calls above that flush). **Whoever calls one calls the checkpoint
+ * straight after its batch**: this filesystem's log records inodes only,
+ * its directories and allocation trees go in place, so what waits between
+ * the two is what a power cut would leave half written. KERR_NODEV when the volume is not mounted,
+ * KERR_NOENT when the inode is not a regular file any more. */
+int xfsmount_ino_size(uint64_t volume, uint64_t ino, uint64_t *size);
+int xfsmount_ino_read(uint64_t volume, uint64_t ino, uint64_t off, void *buf, uint32_t len, uint32_t *got);
+int xfsmount_ino_write(uint64_t volume, uint64_t ino, uint64_t off, const void *buf, uint32_t len);
+int xfsmount_ino_truncate(uint64_t volume, uint64_t ino, uint64_t size);
+
+/* Writes the log and the blocks of every volume the calls above changed to
+ * the device, and marks their logs clean. */
+int xfsmount_checkpoint(void);
+
+/* Whether such a change waits for a checkpoint. */
+bool xfsmount_is_behind(void);
+
+/* What the page cache is asked and told (it lives above this layer). */
+struct xfsmount_cache_hooks {
+    /* The length programs see of a file the cache holds; false (and `*size`
+     * untouched) when it holds none. */
+    bool (*size)(uint64_t volume, uint64_t ino, uint64_t *size);
+    /* The kernel is about to write or cut the file by path, behind the cache. */
+    void (*changing)(uint64_t volume, uint64_t ino);
+    /* A name of the file is about to go; `nlink` names it has now. */
+    void (*removing)(uint64_t volume, uint64_t ino, uint32_t nlink);
+    /* Whether the cache holds anything the filesystem lacks. Does not sleep. */
+    bool (*behind)(void);
+    /* The file is about to be read from the filesystem past the cache (a
+     * program run, a private mapping, the kernel's own readers by path). */
+    void (*reading)(uint64_t volume, uint64_t ino);
+    /* Everything programs wrote and the filesystem lacks, into it: asked
+     * before `xfsmount_flush` writes the filesystem to the device. */
+    int (*flush_all)(void);
+};
+void xfsmount_set_cache_hooks(const struct xfsmount_cache_hooks *hooks);
+
 #endif

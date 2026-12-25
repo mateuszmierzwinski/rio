@@ -2,7 +2,7 @@
 #include "kernel/chardev.h"
 #include "kernel/fdobjects.h"
 #include "kernel/pollwait.h"
-#include "kernel/sharedfile.h"
+#include "kernel/filepages.h"
 
 #include "core/reclock.h"
 #include "kernel/random.h"
@@ -450,6 +450,8 @@ struct diskfile {
     char path[DISKFILE_PATH_MAX];
     bool orphan;     /* unlinked while open: removed at the last close */
     bool used;       /* claimed before anything that can sleep */
+    struct pagecache_file *pages; /* what reads go through (kernel/filepages.h); NULL: by path */
+    bool pages_asked;             /* asked for at the first read, once */
 };
 
 static struct diskfile diskfiles[FILES_MAX];
@@ -471,12 +473,24 @@ static struct diskfile *diskfile_alloc(void) {
     return NULL;
 }
 
+/* The file's pages in the cache, asked for at the first read: a descriptor
+ * that is only mapped or run never needs them. NULL for a file that is not
+ * on this kernel's XFS. */
+static struct pagecache_file *diskfile_pages(struct diskfile *d) {
+    if (!d->pages_asked) {
+        d->pages_asked = true; /* before the look-up, which may sleep */
+        (void)filepages_open(d->path, &d->pages);
+    }
+    return d->pages;
+}
+
 /* n bytes at `off` into the caller's buffer: from the mapped copy when
- * there is one, otherwise from the file where it lies. */
+ * there is one, otherwise from the file's pages. */
 static int32_t diskfile_read_at(const struct diskfile *d, void *buf, uint32_t n, uint64_t off) {
     uint32_t take;
     if (d->bytes == NULL) {
-        return read_path_bounced(d->path, buf, n, off);
+        struct pagecache_file *pages = diskfile_pages((struct diskfile *)d);
+        return pages != NULL ? filepages_read(pages, buf, n, off) : read_path_bounced(d->path, buf, n, off);
     }
     take = off >= d->mapped_size ? 0u
                                  : (d->mapped_size - off < n ? (uint32_t)(d->mapped_size - off) : n);
@@ -513,9 +527,11 @@ static void diskfile_release(struct file *f) {
     struct diskfile *d = f->priv;
     bool remove = d->orphan;
     char path[DISKFILE_PATH_MAX];
+    struct pagecache_file *pages = d->pages;
     copy_path(d->path, path, sizeof path);
     filecache_done(d->bytes); /* the cache keeps them for the next who maps the file */
     *d = (struct diskfile){0};
+    filepages_close(pages);
     if (remove && writers_of(path) == 0) {
         (void)xfsmount_unlink_path(path); /* the last close of a removed file */
     }
@@ -548,6 +564,7 @@ static int diskfile_load(struct diskfile *d) {
     if (d->bytes != NULL) {
         return KERR_OK;
     }
+    filepages_flush_path(d->path); /* what programs wrote and the filesystem lacks */
     rc = filecache_read_file(d->path, WHOLE_FILE_MAX_BYTES, &bytes, &size);
     if (rc == KERR_OK && d->bytes != NULL) {
         filecache_done(bytes); /* another thread of the process mapped it while this one slept */
@@ -749,6 +766,7 @@ struct writefile {
     uint64_t identity; /* reclock_identity of the path it was opened as */
     bool orphan; /* unlinked while open: removed at the last close */
     bool used;
+    struct pagecache_file *pages; /* what it reads and writes (kernel/filepages.h); NULL: by path */
 };
 
 static struct writefile writefiles[FILES_MAX];
@@ -804,7 +822,7 @@ static void copy_path(const char *from, char *to, uint32_t room) {
 static int write_bounced(struct writefile *w, const void *buf, uint32_t n, uint64_t at) {
     uint8_t *bounce = kzalloc(n < WRITE_BOUNCE ? (n == 0 ? 1u : n) : WRITE_BOUNCE);
     uint32_t done = 0;
-    int rc = bounce == NULL ? KERR_NOMEM : sharedfile_flush_path(w->path); /* mappers' stores first: the pages are read again below */
+    int rc = bounce == NULL ? KERR_NOMEM : KERR_OK;
     if (rc == KERR_OK && n == 0) {
         rc = xfsmount_write_at(w->dir, w->leaf, at, NULL, 0);
     }
@@ -816,9 +834,6 @@ static int write_bounced(struct writefile *w, const void *buf, uint32_t n, uint6
         done += chunk;
     }
     kfree(bounce);
-    if (rc == KERR_OK) {
-        sharedfile_wrote(w->path, at, n); /* who maps the file shared sees the write */
-    }
     return rc;
 }
 
@@ -828,6 +843,22 @@ int fdobjects_write_path_at(const char *path, uint64_t off, const void *bytes, u
     rc = rc != KERR_OK ? rc : xfsmount_write_at(names, names + WRITEFILE_PATH_MAX, off, bytes, n);
     kfree(names);
     return rc;
+}
+
+/* n bytes of the caller's at `at`: into the file's pages, or by path for a
+ * file that has none. KERR_OK or an error. */
+static int write_at(struct writefile *w, const void *buf, uint32_t n, uint64_t at) {
+    int32_t rc;
+    if (w->pages == NULL) {
+        return write_bounced(w, buf, n, at);
+    }
+    rc = filepages_write(w->pages, buf, n, at);
+    return rc < 0 ? rc : KERR_OK;
+}
+
+/* Up to n bytes at `at` into the caller's buffer, the same two ways. */
+static int32_t read_at(const struct writefile *w, void *buf, uint32_t n, uint64_t at) {
+    return w->pages != NULL ? filepages_read(w->pages, buf, n, at) : read_path_bounced(w->path, buf, n, at);
 }
 
 static int32_t writefile_write(struct file *f, const void *buf, uint32_t n) {
@@ -841,13 +872,14 @@ static int32_t writefile_write(struct file *f, const void *buf, uint32_t n) {
          * may have grown the file since, and appending means after it. */
         uint32_t mode = 0, nlink = 0;
         uint64_t size = 0;
-        rc = xfsmount_stat_full(w->path, &mode, &size, &nlink);
+        rc = w->pages != NULL ? filepages_size(w->pages, &size)
+                              : xfsmount_stat_full(w->path, &mode, &size, &nlink);
         if (rc != KERR_OK) {
             return rc;
         }
         w->offset = size;
     }
-    rc = write_bounced(w, buf, n, w->offset);
+    rc = write_at(w, buf, n, w->offset);
     if (rc != KERR_OK) {
         return rc;
     }
@@ -861,7 +893,7 @@ static int32_t writefile_write(struct file *f, const void *buf, uint32_t n) {
 static int32_t read_path_bounced(const char *path, void *buf, uint32_t n, uint64_t at) {
     uint8_t *bounce = kzalloc(n < WRITE_BOUNCE ? (n == 0 ? 1u : n) : WRITE_BOUNCE);
     uint32_t done = 0;
-    int rc = bounce == NULL ? KERR_NOMEM : sharedfile_flush_path(path); /* what mappers stored is read too */
+    int rc = bounce == NULL ? KERR_NOMEM : KERR_OK;
     while (rc == KERR_OK && done < n) {
         uint32_t chunk = n - done < WRITE_BOUNCE ? n - done : WRITE_BOUNCE, got = 0;
         rc = xfsmount_read_path_at(path, at + done, bounce, chunk, &got);
@@ -888,21 +920,21 @@ static int32_t writefile_read(struct file *f, void *buf, uint32_t n) {
     if (w == NULL || !w->readable) {
         return KERR_BADF;
     }
-    got = read_path_bounced(w->path, buf, n, w->offset);
+    got = read_at(w, buf, n, w->offset);
     w->offset += got > 0 ? (uint64_t)got : 0u;
     return got;
 }
 
 static int32_t writefile_pread(struct file *f, void *buf, uint32_t n, uint64_t off) {
     const struct writefile *w = f->priv;
-    return w == NULL || !w->readable ? KERR_BADF : read_path_bounced(w->path, buf, n, off);
+    return w == NULL || !w->readable ? KERR_BADF : read_at(w, buf, n, off);
 }
 
 /* `pwrite64`: at `off` and nowhere else — Linux ignores O_APPEND here only
  * through a long-standing bug, and nothing on this board appends this way. */
 static int32_t writefile_pwrite(struct file *f, const void *buf, uint32_t n, uint64_t off) {
     struct writefile *w = f->priv;
-    int rc = w == NULL ? KERR_BADF : write_bounced(w, buf, n, off);
+    int rc = w == NULL ? KERR_BADF : write_at(w, buf, n, off);
     return rc != KERR_OK ? rc : (int32_t)n;
 }
 
@@ -981,18 +1013,13 @@ __attribute__((noinline)) static void follow_orphan(const char *from, const char
             diskfiles[i].orphan = true;
         }
     }
-    sharedfile_moved(was, to);
 }
 
 int fdobjects_unlink(const char *path) {
     char hidden[WRITEFILE_PATH_MAX * 2u];
     int rc;
     if (writers_of(path) == 0) {
-        rc = xfsmount_unlink_path(path);
-        if (rc == KERR_OK) {
-            sharedfile_forget(path); /* mapped still, by nobody who holds it open */
-        }
-        return rc;
+        return xfsmount_unlink_path(path);
     }
     rc = orphan_name(path, hidden);
     rc = rc != KERR_OK ? rc : xfsmount_rename_path(path, hidden);
@@ -1019,17 +1046,30 @@ bool fdobjects_is_orphan_name(const char *name, uint32_t len) {
     return len > p;
 }
 
+/* The slot is given up first and what the steps below need is taken out of
+ * it: each of them may sleep, and an open may claim the slot meanwhile.
+ * **A removed file's last close removes it before its pages are let go**,
+ * so that nothing of it is written first; any other close writes the pages
+ * to the filesystem and only then tells the file cache, which reads there. */
+static void release_writefile(struct writefile *w) {
+    char path[WRITEFILE_PATH_MAX * 2u];
+    struct pagecache_file *pages = w->pages;
+    bool orphan = w->orphan;
+    copy_path(w->path, path, sizeof path);
+    *w = (struct writefile){0};
+    if (orphan && writers_of(path) == 0) {
+        (void)xfsmount_unlink_path(path); /* the last close of a removed file */
+    }
+    filepages_close(pages);
+    filecache_forget_path(path); /* what was cached while it wrote is older than the file */
+}
+
 static void writefile_release(struct file *f) {
     struct writefile *w = f->priv;
     if (w == NULL) {
         return;
     }
-    w->used = false;
-    filecache_forget_path(w->path); /* what was cached while it wrote is older than the file */
-    if (w->orphan && writers_of(w->path) == 0) {
-        (void)xfsmount_unlink_path(w->path); /* the last close of a removed file */
-    }
-    w->orphan = false;
+    release_writefile(w);
 }
 
 static const struct file_ops writefile_ops = {
@@ -1132,6 +1172,7 @@ static int open_for_writing(const char *path, uint32_t flags, uint32_t mode) {
     w->offset = 0;
     w->readable = (flags & O_ACCMODE) == O_RDWR;
     w->identity = reclock_identity(path);
+    (void)filepages_open(path, &w->pages); /* none for a file that is not on this kernel's XFS */
     return fd_install(f);
 }
 
@@ -2153,9 +2194,8 @@ int fdobjects_sync(int32_t fd) {
         return KERR_BADF;
     }
     if (f->ops == &writefile_ops) {
-        const char *path = ((const struct writefile *)f->priv)->path;
-        int rc = sharedfile_flush_path(path);
-        return rc != KERR_OK ? rc : xfsmount_sync_path(path);
+        const struct writefile *w = f->priv;
+        return w->pages != NULL ? filepages_sync(w->pages) : xfsmount_sync_path(w->path);
     }
     if (f->ops == &dirfile_ops) {
         return xfsmount_sync_path(((const struct dirfile *)f->priv)->path);
@@ -2213,6 +2253,20 @@ bool fdobjects_open_under(const char *at) {
 
 /* The path any file descriptor was opened from — a file being read or
  * written, or a directory — for `fchmod`; NULL for anything else. */
+struct pagecache_file *fdobjects_pages_of(int32_t fd) {
+    const struct file *f = fd_get(fd);
+    if (f != NULL && f->ops == &writefile_ops) {
+        return ((const struct writefile *)f->priv)->pages;
+    }
+    return f != NULL && f->ops == &diskfile_ops ? diskfile_pages(f->priv) : NULL;
+}
+
+int fdobjects_truncate(int32_t fd, uint64_t size) {
+    const struct file *f = fd_get(fd);
+    const struct writefile *w = f != NULL && f->ops == &writefile_ops ? f->priv : NULL;
+    return w != NULL && w->pages != NULL ? filepages_truncate(w->pages, size) : KERR_NOTSUP;
+}
+
 const char *fdobjects_regular_path(int32_t fd) {
     const struct file *f = fd_get(fd);
     if (f == NULL || (f->ops != &diskfile_ops && f->ops != &writefile_ops)) {

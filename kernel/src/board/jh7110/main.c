@@ -69,7 +69,7 @@
 #include "kernel/kmsdev.h"
 #include "kernel/fbdev.h"
 #include "kernel/pollwait.h"
-#include "kernel/sharedfile.h"
+#include "kernel/filepages.h"
 #include "kernel/sysarea.h"
 #include "core/bootlogo.h"
 #include "core/bootprogress.h"
@@ -3595,15 +3595,17 @@ static uint32_t klock_phases_file(char *out, uint32_t room) {
     return at;
 }
 
-/* `/proc/sharedfiles`: the files mapped shared for writing now
- * (kernel/sharedfile.h), and the system-information area's pictures. */
-static uint32_t sharedfiles_file(char *out, uint32_t room) {
-    uint32_t objects = 0;
-    uint64_t pages = 0, writebacks = 0;
-    sharedfile_report(&objects, &pages, &writebacks);
-    return (uint32_t)kfmt_snprintf(out, room, "objects: %u\npages: %llu\nwritebacks: %llu\nsystem_info_pictures: %llu\n",
-                                   objects, (unsigned long long)pages, (unsigned long long)writebacks,
+/* `/proc/sysarea`: the system-information area's pictures. */
+static uint32_t sysarea_file(char *out, uint32_t room) {
+    return (uint32_t)kfmt_snprintf(out, room, "system_info_pictures: %llu\n",
                                    (unsigned long long)sysarea_pictures());
+}
+
+/* Memory is wanted: the file cache's idle files first, then the page
+ * cache's clean pages. */
+static uint32_t shrink_the_caches(uint32_t pages) {
+    uint32_t freed = filecache_shrink(pages);
+    return freed >= pages ? freed : freed + filepages_shrink(pages - freed);
 }
 
 /* `/proc/klocksites`: "caller tag holds held_us max_us", one line a site (a
@@ -3695,7 +3697,8 @@ static int32_t slowopens_reset(const char *text, uint32_t n) {
 static void bring_up_proc(void) {
     (void)procfs_add("/proc/klock", klock_file);
     (void)procfs_add("/proc/filecache", filecache_report);
-    (void)procfs_add("/proc/sharedfiles", sharedfiles_file);
+    (void)procfs_add("/proc/sysarea", sysarea_file);
+    (void)procfs_add("/proc/filepages", filepages_report);
     (void)procfs_add("/proc/klockphases", klock_phases_file);
     (void)procfs_add("/proc/syscalls", syscall_times_file);
     (void)procfs_add("/proc/slowopens", slowopen_file);
@@ -6102,7 +6105,11 @@ static void run_user_programs(void) {
         kprintf("vdso: no frames for it; programs ask the kernel for the time\n");
     }
     trap_set_time_sink(vdso_note_time);
-    mem_set_shrinker(filecache_shrink);
+    mem_set_shrinker(shrink_the_caches);
+    filepages_write_through(cmdline_has(boot_cmdline, "minikern.writethrough"));
+    if (filepages_install() != KERR_OK) {
+        kprintf("filepages: no flusher thread; files are read and written by path\n");
+    }
     xfsmount_set_change_hook(filecache_forget_path);
     /* No frame is ever handed out twice: a free becomes a leak. */
     mem_never_reuse(cmdline_has(boot_cmdline, "minikern.neverreuse"));

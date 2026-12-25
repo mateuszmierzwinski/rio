@@ -1,7 +1,8 @@
 #include "kernel/areafile.h"
 #include "kernel/abiput.h"
 #include "kernel/pollwait.h"
-#include "kernel/sharedfile.h"
+#include "kernel/filepages.h"
+#include "core/pagecache.h"
 #include "kernel/shmem.h"
 #include "kernel/syscall.h"
 #include "kernel/mem.h"
@@ -416,23 +417,27 @@ static bool read_only_view(const struct uspace_mapping *m, int32_t fd) {
     return f != NULL && (m->prot & MAP_PROT_WRITE) == 0 && (f->flags & O_ACCMODE) == O_RDONLY;
 }
 
-/* A `MAP_SHARED` request of a file on disk (kernel/sharedfile.h): the file's
- * one shared object, when the descriptor can write or somebody already maps
- * the file so. A read-only descriptor of a file nobody shares keeps the
- * private view above. KERR_NODEV for anything that is not such a file. */
+/* A `MAP_SHARED` request of a file on disk: the file's pages in the cache
+ * (kernel/filepages.h), when the descriptor can write or somebody already
+ * maps the file to store into. A read-only descriptor of a file nobody
+ * stores into keeps the private view below. KERR_NODEV for anything that is
+ * not such a file. */
 static int shared_file_backing(struct uspace_mapping *m, int32_t fd, uint64_t offset) {
     const struct file *f = fd_get(fd);
-    const char *path = fdobjects_regular_path(fd);
+    struct pagecache_file *pages = fdobjects_pages_of(fd);
     uint64_t span = (m->bytes + PAGE_SIZE - 1u) & ~(uint64_t)(PAGE_SIZE - 1u);
     bool writer = f != NULL && (f->flags & O_ACCMODE) == O_RDWR;
     int rc;
-    if (f == NULL || path == NULL || (!writer && !sharedfile_live(path))) {
+    if (f == NULL || pages == NULL || (!writer && pages->storers == 0)) {
         return KERR_NODEV;
     }
     if ((m->prot & MAP_PROT_EXEC) != 0 || !open_mode_allows(f, m->prot)) {
         return KERR_ACCES;
     }
-    rc = sharedfile_attach(path, offset, span, (m->prot & MAP_PROT_WRITE) != 0 || writer, &m->file);
+    if ((offset & (PAGE_SIZE - 1u)) != 0 || span == 0 || offset + span < offset) {
+        return KERR_INVAL;
+    }
+    rc = filepages_map(pages, offset, span, writer, &m->file);
     m->offset = offset;
     m->shared = rc == KERR_OK;
     m->huge = false;
@@ -594,7 +599,7 @@ static bool advice_is_valid(uint32_t advice, uint64_t at) {
 #define MS_SYNC 4u
 
 /* msync(addr, length, flags): what the range's shared file mappings hold is
- * written to their files (kernel/sharedfile.h); other mappings have nothing
+ * written to their files (kernel/filepages.h); other mappings have nothing
  * to write. MS_ASYNC writes too: there is no later to leave it to. ENOMEM
  * when part of the range is not mapped, as Linux. */
 static int64_t sys_msync(struct trapframe *tf) {
@@ -613,7 +618,7 @@ static int64_t sys_msync(struct trapframe *tf) {
         }
         if (f != NULL) {
             (void)file_get(f); /* the write sleeps, and another thread may unmap meanwhile */
-            rc = sharedfile_flush_object(f);
+            rc = filepages_msync(f);
             file_put(f);
         }
         at = uspace_is_mapped_at(at) && region_end > at ? region_end : at + PAGE_SIZE;
@@ -1309,6 +1314,7 @@ static int64_t sys_umount2(struct trapframe *tf) {
     if (rc != KERR_OK) {
         return rc;
     }
+    filepages_forget_volume(0); /* idle files' pages name a volume that may be going */
     return volumes_is_mount_point(target) ? volumes_umount(target) : vfs_umount(target);
 }
 
@@ -1382,10 +1388,6 @@ static int64_t sys_renameat2(struct trapframe *tf) {
         return rc;
     }
     rc = flags != 0 ? xfsmount_rename_new(from, to) : xfsmount_rename_path(from, to);
-    if (rc == KERR_OK) {
-        sharedfile_forget(to); /* the file that was there is gone */
-        sharedfile_moved(from, to);
-    }
     return rc;
 }
 
@@ -1506,6 +1508,20 @@ static int64_t sys_lseek(struct trapframe *tf) {
  * It used to be checked against read snapshots only, so every descriptor
  * opened for writing — the only kind with anything to sync — was EBADF.
  */
+/* sync() and syncfs(fd): everything programs wrote to the filesystems, and
+ * the filesystems to their devices (kernel/filepages.h). sync cannot fail,
+ * as on Linux; syncfs says what went wrong, and takes any open descriptor. */
+static int64_t sys_sync(struct trapframe *tf) {
+    (void)tf;
+    (void)xfsmount_flush();
+    return 0;
+}
+
+static int64_t sys_syncfs(struct trapframe *tf) {
+    int rc = fd_use((int32_t)sysarg(tf, 0)) == NULL ? KERR_BADF : xfsmount_flush();
+    return rc == KERR_NODEV ? 0 : rc;
+}
+
 static int64_t sys_fsync(struct trapframe *tf) {
     return fdobjects_sync((int32_t)sysarg(tf, 0));
 }
@@ -1584,26 +1600,18 @@ static int64_t sys_umask(struct trapframe *tf) {
  * Linux would shorten the file the descriptor still holds. Nothing in this
  * userland does that, and saying so beats a comment claiming parity.
  */
-/* Shortens or grows the file at `path`, and tells who maps it shared. */
-static int truncate_file(const char *path, uint64_t size) {
-    int rc = xfsmount_truncate_path(path, size);
-    if (rc == KERR_OK) {
-        sharedfile_truncated(path, size);
-    }
-    return rc;
-}
-
 static int64_t sys_truncate(struct trapframe *tf) {
     char path[OPEN_MAX_PATH];
     bool exists = false;
     int rc = copy_in_path(tf, 0, path);
     rc = rc != KERR_OK ? rc : perm_may_write(path, &exists);
-    return rc != KERR_OK ? rc : (exists ? truncate_file(path, sysarg(tf, 1)) : KERR_NOENT);
+    return rc != KERR_OK ? rc : (exists ? xfsmount_truncate_path(path, sysarg(tf, 1)) : KERR_NOENT);
 }
 
 static int64_t sys_ftruncate(struct trapframe *tf) {
     const char *path = fdobjects_path_of((int32_t)sysarg(tf, 0));
     struct file *f = fd_use((int32_t)sysarg(tf, 0));
+    int rc;
     if (f == NULL) {
         return KERR_BADF;
     }
@@ -1613,7 +1621,8 @@ static int64_t sys_ftruncate(struct trapframe *tf) {
     if (f->ops->truncate != NULL) {
         return f->ops->truncate(f, sysarg(tf, 1));
     }
-    return truncate_file(path, sysarg(tf, 1));
+    rc = fdobjects_truncate((int32_t)sysarg(tf, 0), sysarg(tf, 1)); /* in the cache, when its pages are there */
+    return rc != KERR_NOTSUP ? rc : xfsmount_truncate_path(path, sysarg(tf, 1));
 }
 
 #define FALLOC_MAX ((uint64_t)1 << 62) /* past any size an object here may have: keeps offset + len from wrapping */
@@ -2287,7 +2296,9 @@ static const struct syscall_entry table[] = {
     {46u, "ftruncate", sys_ftruncate},
     {47u, "fallocate", sys_fallocate},
     {166u, "umask", sys_umask},
+    {81u, "sync", sys_sync},
     {82u, "fsync", sys_fsync},
+    {267u, "syncfs", sys_syncfs},
     {83u, "fdatasync", sys_fsync},
     {54u, "fchownat", sys_fchownat},
     {SYS_RISCV_HWPROBE, "riscv_hwprobe", sys_riscv_hwprobe},

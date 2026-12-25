@@ -253,6 +253,40 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   after, with a possible wait for the disk in between: another thread of the process that came to the page meanwhile
   ran or read zeroes (SIGILL where memory, looked at afterwards, holds a sound instruction; silent for data). The harts'
   instruction caches are told before the mapping too. Found with Firefox, whose dozens of threads fault one library in.
+- **Files are read and written in memory, and reach the disk behind** (2026-12-24, plans K5.3 and K6.1;
+  `core/pagecache.h` the cache, `kernel/filepages.h` the kernel's half). A descriptor of a regular file on this
+  kernel's XFS reads from and writes into the file's pages, one set per volume and inode: a `write` returns once
+  the bytes are in memory, and every reader (another descriptor, `stat`, a shared mapping) sees them at once. Before
+  this a `read` looked the path up each time and went to a 64-block cache, and a `write` did that and then
+  checkpointed the whole filesystem to the device before it returned (65 us and 366 us a call under Firefox).
+  - **When the disk has it.** The `filepages` kernel thread hands every file's dirty pages to the filesystem each 2 s
+    and checkpoints at once. `fsync`, `fdatasync`, `msync`, `sync` and `syncfs` (both new: the kernel had no `sync`) do
+    it at once, `xfsmount_flush` (shutdown, restart, hibernation) flushes the cache first, and so does anything that
+    reads a file past the cache (`execve`, a private mapping, the kernel's readers by path: `tell_the_cache_of_a_read`).
+    A power cut loses up to about 2 s of writes.
+  - **This filesystem's log records inodes only** (`xfs_log_inodes`, three callers): directories and the allocation
+    trees are written in place. So "append to the log, apply behind" (K6.1 as first written) is not safe here: a
+    batch of operations left un-checkpointed is, after a power cut, half-written structures with nothing to replay
+    (found by a deep-test step that made forty files with no checkpoint and cut the power: the replay applied 233
+    inode records and the files were not there). **Every hand-over to the filesystem is therefore followed at once
+    by its checkpoint** (`to_the_device`), and operations by path (create, remove, mkdir, chmod...) checkpoint before
+    they return, as they always did. What is deferred is the hand-over: the disk changes in whole batches, one
+    every 2 s instead of one a `write`. Logging every structure is what real write-behind waits for. Writing contents
+    ahead of the log was tried and withdrawn too: it lets new data land in blocks a file removed a moment ago still
+    owns on the disk.
+  - **What is told to whom.** `xfsmount` asks the cache for a file's length (`stat` must say what was written) and
+    tells it before the kernel writes or cuts a file by path (`pagecache_invalidate`: dirty pages written, all pages
+    dropped, the length asked again) and before a name goes (`pagecache_discard` for the last name: nothing is
+    written). **A new way to change a file's contents below the cache must tell it** (`tell_the_cache`), before the
+    volume is entered: the cache answers by writing, which enters the volume itself.
+  - **Shared mappings map the same pages** (`filepages_map`; this replaced `kernel/sharedfile.h` of the same day):
+    a store through a mapping is read by `read` at once. Nothing says which pages a mapping stored into, so `msync`,
+    `fsync`, the last unmap and `sync` write every page of such a file, and the flusher none of them. No SIGBUS past
+    the end of a file; a file cut while mapped keeps its old pages in the mappings.
+  - Clean pages are given up when memory is wanted (`shrink_the_caches`); past 64 MiB of dirty pages a writer writes
+    its own file out before it goes on. `/proc/filepages`; `Cached`, `Dirty`, `MemAvailable` count them.
+    `minikern.writethrough` is the control (every write handed over and checkpointed before it returns).
+    `pagecache_test` (a random run against a model), `tests/userland/writebehind` and `sharedmap`, Linux the reference.
 - **A readiness change wakes who watches the file** (2026-12-24, plan K8.1, `kernel/pollwait.h`). Every waiter in
   `poll`, `select` and `epoll_pwait` slept on one key and every change anywhere woke them all, each to look at all it
   watches under the lock and sleep again. A waiter sleeps on a record of its own now; the look before the sleep puts
@@ -269,13 +303,6 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   **only while somebody has it open or mapped**; `changes` is odd while it writes (read, copy, read again). statsd uses
   it (`internal/adapters/sysarea`) and fell from 230 ms of CPU in 20 s to 3. `fill_us` in the header is what a picture
   cost. A new field is a new `version`; the Go decoder's tests pin the offsets.
-- **A disk file mapped `MAP_SHARED` for writing** (2026-12-24, `kernel/sharedfile.h`; SQLite's WAL index). One object
-  a file while anybody maps it so: its pages in frames every mapping shares, read at `mmap` (a fault may not sleep),
-  written back when the last mapping goes, at `fsync`, at `msync` (new: call 227) and before a `read` through a
-  descriptor; a `write` through a descriptor is read into the pages, a truncate zeroes what it cut. Found by the path
-  descriptors know, followed through an unlink while open, forgotten at a plain unlink or a rename over it. **Not as
-  Linux:** a page past the file's end is zeroes and takes stores that are lost (no SIGBUS); 16 MiB of a file, 64
-  objects; every page is written at a write-back. `/proc/sharedfiles`; `tests/userland/sharedmap`, Linux the reference.
 - **What a thread switch costs, and the instrument that found it** (2026-12-24,
   `refs/minikern/2026-12-24-switch-cost-and-shared-files.txt`). `/proc/klockphases` (counted with the sites; `echo 1 >
   /proc/klocksites` starts both on any boot) gives the time inside lock holds by the tag the holder was in. Under
@@ -350,7 +377,7 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   `MAP_SHARED` mapping of a memfd, an area or a device (the new part is more of the same file, bounded by what the
   file answers for); private file mappings are still refused. `MAP_SHARED` of a disk file opened read-only with no
   `PROT_WRITE` is served as a private view marked `VMA_NOWRITE` (`mprotect(PROT_WRITE)` is EACCES, as Linux); a
-  writable shared mapping of a disk file is the file's shared object since 2026-12-24 (`kernel/sharedfile.h`).
+  writable shared mapping of a disk file maps the page cache's pages since 2026-12-24 (`kernel/filepages.h`).
 - **The GPU's nodes** (`minikern.pvr`, off until a driver stands behind them): `kernel/drmdev.h`, `drm_syncobj.h`,
   `pvr_bo.h` (buffers: uncached areas). `echo 1 >
   /dev/rio-drmtrace` records every request in the form of the oracle's strace, and `tools/linux/ioctl_diff.py <a> <b>` compares the two.
