@@ -70,15 +70,18 @@ int pgtable_create(struct pgtable *pt, const struct pt_mem *mem) {
 
 /* Frees the tables below one entry, recursively. Depth is bounded by
  * PT_LEVELS, so the recursion is three deep and cannot run away. */
-static void free_table(struct pgtable *pt, uint64_t *table, uint32_t level) {
+static void free_table(struct pgtable *pt, uint64_t *table, uint32_t level, void (*between)(void)) {
     if (level > 0) {
         for (uint32_t i = 0; i < PT_ENTRIES; i++) {
             if (pte_is_table(table[i])) {
-                free_table(pt, pt->mem.to_virt(pt->mem.self, pte_phys(table[i])), level - 1u);
+                free_table(pt, pt->mem.to_virt(pt->mem.self, pte_phys(table[i])), level - 1u, between);
             }
         }
     }
     pt->mem.free(pt->mem.self, table);
+    if (between != NULL) {
+        between();
+    }
 }
 
 /* Visits every leaf mapping below `below`, deepest-first within a table.
@@ -173,12 +176,17 @@ int pgtable_for_each_leaf(const struct pgtable *pt, virt_t below, pgtable_leaf_f
     return walk_leaves(pt, pt->root, PT_LEVELS - 1u, 0, below, fn, ctx);
 }
 
-void pgtable_destroy(struct pgtable *pt) {
-    if (pt->root != NULL) {
-        free_table(pt, pt->root, PT_LEVELS - 1u);
-        pt->root = NULL;
-        pt->root_phys = 0;
+void pgtable_destroy_stepwise(struct pgtable *pt, void (*between)(void)) {
+    uint64_t *root = pt->root;
+    pt->root = NULL; /* nobody finds a table half freed while `between` runs */
+    pt->root_phys = 0;
+    if (root != NULL) {
+        free_table(pt, root, PT_LEVELS - 1u, between);
     }
+}
+
+void pgtable_destroy(struct pgtable *pt) {
+    pgtable_destroy_stepwise(pt, NULL);
 }
 
 /* One entry, tested against a frame: reports its virtual address when the
@@ -211,7 +219,7 @@ static void publish_barrier(void) {
  * which is a refusal, not a failure to find. */
 static uint64_t *walk_to(struct pgtable *pt, virt_t va, uint32_t level, bool create) {
     uint64_t *table = pt->root;
-    for (uint32_t l = PT_LEVELS - 1u; l > level; l--) {
+    for (uint32_t l = PT_LEVELS - 1u; table != NULL && l > level; l--) {
         uint64_t *entry = &table[index_at(va, l)];
         void *next = NULL;
         phys_t phys = 0;
@@ -357,7 +365,7 @@ int pgtable_map_range(struct pgtable *pt, virt_t va, phys_t pa, uint64_t bytes, 
 bool pgtable_megapage_free(const struct pgtable *pt, virt_t va) {
     const uint64_t *table = pt->root;
     uint64_t pte;
-    if (!pgtable_va_is_canonical(va)) {
+    if (table == NULL || !pgtable_va_is_canonical(va)) {
         return false;
     }
     pte = table[index_at(va, 2)];
@@ -373,7 +381,7 @@ bool pgtable_megapage_free(const struct pgtable *pt, virt_t va) {
 
 uint64_t pgtable_empty_span(const struct pgtable *pt, virt_t va) {
     const uint64_t *table = pt->root;
-    if (!pgtable_va_is_canonical(va)) {
+    if (table == NULL || !pgtable_va_is_canonical(va)) {
         return 0;
     }
     for (uint32_t l = PT_LEVELS; l-- > 0;) {
@@ -392,7 +400,7 @@ uint64_t pgtable_empty_span(const struct pgtable *pt, virt_t va) {
 
 bool pgtable_lookup(const struct pgtable *pt, virt_t va, phys_t *pa, uint64_t *prot, uint64_t *size) {
     const uint64_t *table = pt->root;
-    if (!pgtable_va_is_canonical(va)) {
+    if (table == NULL || !pgtable_va_is_canonical(va)) {
         return false;
     }
     for (uint32_t l = PT_LEVELS; l-- > 0;) {
@@ -419,7 +427,7 @@ bool pgtable_lookup(const struct pgtable *pt, virt_t va, phys_t *pa, uint64_t *p
 
 uint64_t pgtable_unmap(struct pgtable *pt, virt_t va) {
     uint64_t *table = pt->root;
-    if (!pgtable_va_is_canonical(va)) {
+    if (table == NULL || !pgtable_va_is_canonical(va)) {
         return 0;
     }
     for (uint32_t l = PT_LEVELS; l-- > 0;) {
@@ -449,7 +457,7 @@ uint64_t pgtable_unmap(struct pgtable *pt, virt_t va) {
  * exist, which is why nothing calls it on a hot path. */
 uint32_t pgtable_find_mappings(const struct pgtable *pt, phys_t phys, virt_t *out, uint32_t max) {
     uint32_t found = 0;
-    for (uint32_t i2 = 0; i2 < PT_ENTRIES; i2++) {
+    for (uint32_t i2 = 0; pt->root != NULL && i2 < PT_ENTRIES; i2++) {
         uint64_t e2 = pt->root[i2];
         const uint64_t *t1;
         if (pte_is_leaf(e2)) {
@@ -488,7 +496,7 @@ uint32_t pgtable_find_mappings(const struct pgtable *pt, phys_t phys, virt_t *ou
  * was never swapped. */
 static uint64_t *leaf_entry(const struct pgtable *pt, virt_t va) {
     const uint64_t *table = pt->root;
-    if (!pgtable_va_is_canonical(va)) {
+    if (table == NULL || !pgtable_va_is_canonical(va)) {
         return NULL;
     }
     for (uint32_t l = PT_LEVELS; l-- > 1u;) {
@@ -545,7 +553,7 @@ bool pgtable_swapped_slot(const struct pgtable *pt, virt_t va, uint32_t *slot) {
 void pgtable_each_leaf(const struct pgtable *pt,
                        void (*each)(void *ctx, virt_t va, phys_t pa, uint64_t span, uint64_t flags),
                        void *ctx) {
-    for (uint32_t i2 = 0; i2 < PT_ENTRIES; i2++) {
+    for (uint32_t i2 = 0; pt->root != NULL && i2 < PT_ENTRIES; i2++) {
         uint64_t e2 = pt->root[i2];
         const uint64_t *t1;
         if (pte_is_leaf(e2)) {

@@ -178,6 +178,11 @@ int pgtable_create(struct pgtable *pt, const struct pt_mem *mem);
  * mapped: a page table does not own the pages it points at. */
 void pgtable_destroy(struct pgtable *pt);
 
+/* The same, with `between` called after each table is freed: a large
+ * process has thousands, and whoever holds a lock over this may let others
+ * in there. The address space is empty from the first moment on. */
+void pgtable_destroy_stepwise(struct pgtable *pt, void (*between)(void));
+
 /* Maps `size` bytes at `va` to `pa` with `prot` (PT_PROT_*).
  *
  * `size` must be PAGE_SIZE, MEGAPAGE_SIZE or GIGAPAGE_SIZE, and both

@@ -610,7 +610,7 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   flusher 2.9 s, an `open` 70 ms, with the pointer and the keys behind it. `klock_let_others_in_when_long()` (after
   0.5 ms of one hold) is called in `irqwait`'s `port_take`, which every block access passes and where every caller is
   already ready for the lock to go (a block not in memory waits there). **Put it where a wait already may happen, not
-  where one is merely convenient.** Left over a frame: the end of a large process (29 ms, its tables freed in one hold) and a fork of one (20 ms; Firefox forks from its small fork server since, `rio.js`). An unmap tells the other harts once for 32 frames (`give_back_later`), not once a page.
+  where one is merely convenient.** The end of a large process freed its tables in one hold (29 ms): they go a table at a time now, the root taken away first so that a walk let in meanwhile finds an empty space (`pgtable_destroy_stepwise`; 6.5 ms is left, the wait for the other harts to let the table go). Left over a frame: a fork, 8 ms from Firefox's fork server, 18 ms twice and 65 ms once at its start (every mapped leaf is given to the child in one hold, and the parent's other threads may not change the space meanwhile, so it cannot simply let others in). An unmap tells the other harts once for 32 frames (`give_back_later`), not once a page.
 - **Nothing that grows with the number of processes belongs in the timer interrupt** (2026-12-25). `/dev/system_info`'s
   picture walked every process's page tables there: 9.4 ms a second with a browser running. It is taken by a kernel
   thread into a draft, lets the lock go between processes, and is shown in one short copy (readers give up after 64

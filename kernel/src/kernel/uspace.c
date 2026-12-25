@@ -425,12 +425,13 @@ static void release_every_slot(struct uproc *p) {
 /* One user leaf given back: its whole span from the leaf's base, as
  * `drop_pages_counted` frees it. A frame with other holders (a `fork` share,
  * a device page's share) only loses this one. */
-/* Every `FREE_PAGES_A_HOLD` frames given back, the lock goes to whoever waits:
- * a big program's frames took 14-16 ms in one hold (plan K4). The table is
+/* Once a hold has lasted half a millisecond, the lock goes to whoever waits
+ * (`klock_let_others_in_when_long`): a big program's frames took 14-16 ms in
+ * one hold (plan K4), and its tables 29 ms after them (K4.2). The table is
  * off every hart by then and its process can neither fault nor fork; `/proc`
- * may walk it meanwhile, which reads the entries' sizes and never the frames,
- * and the tables themselves go later, in one hold. */
-#define FREE_PAGES_A_HOLD 256u
+ * may walk it meanwhile, which reads the entries' sizes and never the frames.
+ * The tables go after the frames, the root taken away first: a walk that
+ * comes then finds an empty address space (`pgtable_destroy_stepwise`). */
 
 /* A teardown's count, and whether it may let others in: a process destroying
  * itself at its exit (not yet reapable, as its thread is still on a hart), or
@@ -440,6 +441,10 @@ struct freeing {
     uint64_t freed;
     bool may_let_in;
 };
+
+static bool may_let_others_in(const struct uproc *p) {
+    return p == uspace_current() || is_exec_scratch(p);
+}
 
 static int free_this_leaf(void *ctx, virt_t va, phys_t pa, uint64_t prot, uint64_t size) {
     struct freeing *f = ctx;
@@ -451,8 +456,8 @@ static int free_this_leaf(void *ctx, virt_t va, phys_t pa, uint64_t prot, uint64
     if (((*freed + span / PAGE_SIZE) >> 16) != (*freed >> 16)) {
         klock_tag(KLOCK_TAG_STEP + 0x100000u + ((*freed + span / PAGE_SIZE) >> 16)); /* progress */
     }
-    if (f->may_let_in && ((*freed + span / PAGE_SIZE) / FREE_PAGES_A_HOLD) != (*freed / FREE_PAGES_A_HOLD)) {
-        klock_let_others_in();
+    if (f->may_let_in) {
+        klock_let_others_in_when_long();
     }
     *freed += span / PAGE_SIZE;
     return KERR_OK;
@@ -471,7 +476,7 @@ static int free_this_leaf(void *ctx, virt_t va, phys_t pa, uint64_t prot, uint64
  * reaping a child while memory was exhausted, never completed (the holder sat
  * at this step's breadcrumb, 3 of 3 runs) and froze the board. */
 static void free_every_frame(struct uproc *p) {
-    struct freeing f = {0, p == uspace_current() || is_exec_scratch(p)};
+    struct freeing f = {0, may_let_others_in(p)};
     uint64_t began = timer_ns(), took;
     klock_tag(KLOCK_TAG_STEP + 8u); /* into the walk */
     (void)pgtable_for_each_leaf(&p->pt, USER_TOP, free_this_leaf, &f);
@@ -536,7 +541,7 @@ void uspace_destroy(struct uproc *p) {
     klock_tag(KLOCK_TAG_STEP + 5u);
     free_every_frame(p);
     klock_tag(KLOCK_TAG_STEP + 6u);
-    pgtable_destroy(&p->pt);
+    pgtable_destroy_stepwise(&p->pt, may_let_others_in(p) ? klock_let_others_in_when_long : NULL);
     klock_tag(KLOCK_TAG_STEP + 7u);
     vma_clear(&p->vmas);
     p->built = false;

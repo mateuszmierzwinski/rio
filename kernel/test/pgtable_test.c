@@ -318,7 +318,40 @@ static void test_empty_spans_stride_over_what_is_absent(void) {
     pgtable_destroy(&pt);
 }
 
+/* A stepwise destroy: `between` runs once a table, and what it finds there
+ * is an empty address space, whatever it asks. */
+static struct pgtable *being_destroyed;
+static uint32_t betweens, found_something;
+
+static void ask_while_it_goes(void) {
+    phys_t pa = 0;
+    uint64_t prot = 0, size = 0;
+    virt_t where[1];
+    betweens++;
+    found_something += pgtable_lookup(being_destroyed, 0x1000, &pa, &prot, &size) ? 1u : 0u;
+    found_something += pgtable_find_mappings(being_destroyed, 0x80002000ull, where, 1) != 0 ? 1u : 0u;
+    found_something += pgtable_unmap(being_destroyed, 0x1000) != 0 ? 1u : 0u;
+    found_something += pgtable_empty_span(being_destroyed, 0x1000) != 0 ? 1u : 0u;
+    found_something += pgtable_megapage_free(being_destroyed, 0x200000) ? 1u : 0u;
+    found_something += pgtable_map(being_destroyed, 0x5000, 0x80005000ull, PAGE_SIZE, PT_PROT_RW) == KERR_OK ? 1u : 0u;
+}
+
+static void test_a_stepwise_destroy_shows_an_empty_space(void) {
+    struct pgtable pt = fresh();
+    KTEST_CHECK(pgtable_map(&pt, 0x1000, 0x80002000ull, PAGE_SIZE, PT_PROT_RW) == KERR_OK);
+    KTEST_CHECK(pgtable_map(&pt, 0x40001000ull, 0x80003000ull, PAGE_SIZE, PT_PROT_RW) == KERR_OK);
+    being_destroyed = &pt;
+    betweens = 0;
+    found_something = 0;
+    pgtable_destroy_stepwise(&pt, ask_while_it_goes);
+    KTEST_CHECK(betweens == 5); /* two leaf tables, two above them, the root */
+    KTEST_CHECK(found_something == 0);
+    KTEST_CHECK(pt.root == NULL);
+    pgtable_destroy(&pt); /* nothing left to free */
+}
+
 int main(void) {
+    KTEST_RUN(test_a_stepwise_destroy_shows_an_empty_space);
     KTEST_RUN(test_empty_spans_stride_over_what_is_absent);
     KTEST_RUN(test_canonical_addresses);
     KTEST_RUN(test_a_swapped_page_is_remembered_but_not_mapped);
