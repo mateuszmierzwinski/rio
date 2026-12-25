@@ -25,6 +25,7 @@
 /* A program's small tabs, beside its window's own tab (plan E4.11). */
 struct chrome_small_tab {
     bool shown, active;
+    bool closable; /* while active it has a close box at its end (REQ_TAB's h) */
     uint32_t colour; /* 0x00RRGGBB, 0: the glass's own */
     char label[WINDOW_TAB_LABEL];
 };
@@ -38,7 +39,7 @@ struct chrome_tabs {
  * where the window's own tab ends and `most` where the strip must (the
  * window's width less the flare): a tab that does not fit is not there. */
 int32_t chrome_small_tab_at(const struct canvas_font *font, const struct chrome_tabs *tabs, int32_t from,
-                            int32_t most, int32_t x, int32_t y);
+                            int32_t most, int32_t x, int32_t y, bool *on_close);
 
 /* The tab of a window `window_width` wide titled `title`: wide enough for the
  * close box, the icon and the title, never wider than the window allows. */

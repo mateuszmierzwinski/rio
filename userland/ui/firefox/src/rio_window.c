@@ -405,7 +405,7 @@ void rio_window_title(struct rio_window *w, const char *title) {
 
 void rio_window_tab(struct rio_window *w, uint32_t index, bool shown, bool active, const char *title) {
     struct window_request r = {.kind = REQ_TAB, .handle = w->handle, .x = (int32_t)index,
-                               .y = !shown ? TAB_GONE : active ? TAB_ACTIVE : TAB_SHOWN};
+                               .y = !shown ? TAB_GONE : active ? TAB_ACTIVE : TAB_SHOWN, .h = 1 /* closable */};
     if (index >= WINDOW_TABS) {
         return;
     }

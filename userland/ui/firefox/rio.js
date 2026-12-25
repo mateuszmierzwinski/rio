@@ -73,12 +73,12 @@ pref("browser.places.speculativeConnect.enabled", false);
 // No accessibility engine: nothing on RIO asks it anything.
 pref("accessibility.force_disabled", 1);
 
-// JavaScript without its compilers. With them YouTube's page stays half
-// drawn and its player never asks for a frame: every time with the
-// optimising one (Ion) on, some of the time with only the baseline one, never
-// with both off (2026-12-25; riscv64, cause not found: docs/ui/firefox-port.md).
-// The baseline interpreter and its inline caches stay, which is most of the
-// speed a page's own script needs; a regular expression is interpreted too.
+// JavaScript without its two compilers. With the baseline one on (alone,
+// or with the optimising one, Ion, on top of it) YouTube's page stays half
+// drawn and its player never asks for a frame; with both off it plays every
+// time. It is Firefox 151's own fault on riscv64, not the kernel's: the same
+// binary does the same on Linux on this board (docs/ui/firefox-port.md).
+// The baseline interpreter and its inline caches stay, and so does the
+// regular expressions' compiler, which was tried alone and is sound.
 pref("javascript.options.ion", false);
 pref("javascript.options.baselinejit", false);
-pref("javascript.options.native_regexp", false);

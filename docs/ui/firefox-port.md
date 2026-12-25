@@ -321,12 +321,13 @@ new one. Three pieces:
 | Piece | What it does |
 |---|---|
 | `rio_window_tab()` and `RIO_TAB` in `rio_window.{c,h}` | displayd's `REQ_TAB` and `EV_TAB` (`window_proto.h`): up to eight small tabs a window |
-| `RioTabsObserver`, `SetRioTab`, `OnRioTab` in the widget's patch | hears the observer topic `rio-tab` (subject: the browser window; data: `<index> <0 gone, 1 shown, 2 active> <title>`) and sets the tab; sends `rio-tab-pressed` (subject: the window; data: the index, or 8 for the "+") when the desktop reports a press |
+| `RioTabsObserver`, `SetRioTab`, `OnRioTab` in the widget's patch | hears the observer topic `rio-tab` (subject: the browser window; data: `<index> <0 gone, 1 shown, 2 active> <title>`) and sets the tab; sends `rio-tab-pressed` (subject: the window; data: the index, or 8 for the "+", with ` close` after it for a tab's close box) when the desktop reports a press |
 | `rio.cfg` (Firefox's autoconfig: a script run with full rights at start, named by `defaults/pref/autoconfig.js`) | hides `#TabsToolbar`, tells the widget the tabs at every `TabOpen`, `TabClose`, `TabSelect`, `TabAttrModified`, `TabMove`, and selects or opens a tab when one is pressed |
 
 The script is a file beside the program, not part of the build: a change to it needs no build, only a new
-start. What the first cut does not have: a small tab has no close box (Control+W closes, as before); more
-than eight tabs show the eight that end with the selected one; a label holds 23 bytes. **What it taught:** a
+start. The active small tab has a close box since later the same day (`REQ_TAB`'s `h`, `EV_TAB`'s `y`; the
+script's `removeTab`). What it does not have: more than eight tabs show the eight that end with the selected
+one; a label holds 23 bytes. **What it taught:** a
 script's `window` reaches a C++ observer as the *inner* window (`nsPIDOMWindowInner`), not the proxy:
 query for both, or `WidgetUtils::DOMWindowToWidget` is handed nothing and says nothing.
 
@@ -348,8 +349,8 @@ repository) takes the screen's size from `/proc/display`; and the desktop's Menu
 **YouTube, and JavaScript's compilers (2026-12-25).** A video did not start: the page stayed half drawn and
 the player never appended a byte, though its request was answered with data. The media pipeline was not it (a
 plain WebM plays), nor the network. With `javascript.options.ion` false the page draws and the video plays
-(`refs/ui/2026-12-25-firefox-youtube.png`), but not every time; with `baselinejit` and `native_regexp` false as
-well it played four times of four, so that is `rio.js`'s setting. **It is Firefox's, not the kernel's**: the
+(`refs/ui/2026-12-25-firefox-youtube.png`), but not every time; with `baselinejit` false as well it played
+every time. **It is Firefox's, not the kernel's**: the
 same binary, run on Linux 7.3.9 on this board from RIO's own root (`tools/linux/boot_board.sh linux`, the root
 mounted read-only and Firefox run in a chroot of it), fails the same way with the compilers on and plays with
 them off. Before that was tried the kernel was read for it and nothing found (the instruction cache is flushed
@@ -357,7 +358,9 @@ on every hart at `riscv_flush_icache`, at a page made executable and at a file's
 frames keep the floating-point registers; a reservation is dropped at a thread switch; the main stack is the
 8 MiB it says), yesterday's kernel fails alike, and one thing was put right on the way: `riscv_hwprobe` said
 the processor had no extensions at all, and says Zba and Zbb now (it changed nothing here). So: SpiderMonkey's
-riscv64 code generator in 151, or this build of it (clang, cross). A newer Firefox is the first thing to try.
+riscv64 code generator in 151, or this build of it (clang, cross). Which tier, tried twice each on RIO: the
+baseline JIT alone fails, Ion with it fails, the regular expressions' compiler alone plays; so `rio.js` turns
+off `ion` and `baselinejit` and leaves `native_regexp`. A newer Firefox is the first thing to try.
 What it costs: scripts run in the baseline interpreter, several times slower than compiled. A long 60-frames-a-second
 film stops after about a minute with YouTube's own "Something went wrong" (the player plays, then the page's
 script shuts it down); a short one plays to its end.

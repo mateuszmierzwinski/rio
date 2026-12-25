@@ -218,6 +218,35 @@ static void test_hostile_tabs_are_refused(void) {
     CHECK(s.window[s.order[0]].tab.width <= 120 - CHROME_TAB_FLARE);
 }
 
+/* A tab that asked for a close box has one at its end while it is the active
+ * one: a press there says so (y 1), a press on the rest of it does not, and
+ * a tab that did not ask has none. */
+static void test_a_small_tabs_close_box(void) {
+    const struct client_window *w = &c.client[0].win[0];
+    struct window_request closable = tab_of(1, TAB_ACTIVE, "two");
+    struct canvas_rect at;
+    int32_t from, first = -1, last = -1;
+    fresh();
+    closable.h = 1;
+    request(create_of(7, 400, 120, 0, 400));
+    request(tab_of(0, TAB_SHOWN, "one"));
+    request(closable);
+    clients_poll(&c);
+    CHECK(w->tabs.tab[1].closable && !w->tabs.tab[0].closable && scene_place(&s, w->scene_id, &at) == 0);
+    from = chrome_small_tabs_from(NULL, w->title, at.w, false);
+    for (int32_t x = from; x < from + 200; x++) { /* where tab 1 begins and ends */
+        if (clients_tab_pressed(&c, w->scene_id, at.x + x, at.y + 10) && last_event().x == 1) {
+            first = first < 0 ? x : first;
+            last = x;
+        }
+        atomic_store(&control->slot[0].events_read, atomic_load(&control->slot[0].events_written)); /* read, as a program would */
+    }
+    CHECK(first > from && last > first + 20);
+    CHECK(clients_tab_pressed(&c, w->scene_id, at.x + first + 2, at.y + 10) && last_event().x == 1 && last_event().y == 0);
+    CHECK(clients_tab_pressed(&c, w->scene_id, at.x + last - 2, at.y + 10) && last_event().x == 1 && last_event().y == 1);
+    CHECK(clients_tab_pressed(&c, w->scene_id, at.x + from + 2, at.y + 10) && last_event().x == 0 && last_event().y == 0);
+}
+
 static struct window_request popup_of(uint32_t handle, uint32_t of, int32_t x, int32_t y, uint32_t offset) {
     return (struct window_request){.kind = REQ_POPUP, .handle = handle, .x = x, .y = y, .w = 80, .h = 60,
                                    .offset = offset, .stride = 80, .reserved = {of}};
@@ -324,6 +353,7 @@ int main(void) {
     RUN(test_a_window_is_resized);
     RUN(test_small_tabs_are_set_and_pressed);
     RUN(test_hostile_tabs_are_refused);
+    RUN(test_a_small_tabs_close_box);
     RUN(test_a_popup_of_a_window);
     RUN(test_hostile_popups_are_refused);
     RUN(test_claiming_and_leaving);

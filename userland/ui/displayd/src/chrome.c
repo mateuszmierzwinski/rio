@@ -83,6 +83,7 @@ static void tab_contents(struct canvas *c, const struct canvas_tab *t, enum icon
 #define SMALL_PLUS 20
 #define SMALL_PX 12.0f
 #define SMALL_FALLBACK 60 /* with no font to measure by */
+#define SMALL_CLOSE 16    /* the close box's room at the end of an active tab that has one */
 
 static bool any_small_tab(const struct chrome_tabs *tabs) {
     for (uint32_t i = 0; tabs != NULL && i < WINDOW_TABS; i++) {
@@ -93,9 +94,14 @@ static bool any_small_tab(const struct chrome_tabs *tabs) {
     return false;
 }
 
+static bool has_close_box(const struct chrome_small_tab *t) {
+    return t->closable && t->active;
+}
+
 static int32_t small_width(const struct canvas_font *font, const struct chrome_small_tab *t) {
     int32_t w = font != NULL ? canvas_text_width(font, SMALL_PX, t->label) + 2 * SMALL_PAD : SMALL_FALLBACK;
-    return w < SMALL_MIN ? SMALL_MIN : (w > SMALL_MAX ? SMALL_MAX : w);
+    w = w < SMALL_MIN ? SMALL_MIN : (w > SMALL_MAX ? SMALL_MAX : w);
+    return w + (has_close_box(t) ? SMALL_CLOSE : 0);
 }
 
 /* Small tab `index`'s place (WINDOW_TAB_NEW: the "+" box's), laid from
@@ -127,11 +133,13 @@ static int32_t small_end(const struct canvas_font *font, const struct chrome_tab
 }
 
 int32_t chrome_small_tab_at(const struct canvas_font *font, const struct chrome_tabs *tabs, int32_t from,
-                            int32_t most, int32_t x, int32_t y) {
+                            int32_t most, int32_t x, int32_t y, bool *on_close) {
     struct canvas_rect at;
+    *on_close = false;
     for (uint32_t i = 0; any_small_tab(tabs) && i <= WINDOW_TABS; i++) {
         if (small_place(font, tabs, from, most, i, &at) && x >= at.x && x < at.x + at.w && y >= at.y &&
             y < at.y + at.h) {
+            *on_close = i < WINDOW_TABS && has_close_box(&tabs->tab[i]) && x >= at.x + at.w - SMALL_CLOSE;
             return (int32_t)i;
         }
     }
@@ -148,9 +156,13 @@ static void small_tab(struct canvas *c, const struct canvas_font *font, const st
         canvas_round_rect(c, at, 5, canvas_rgba((uint8_t)(t->colour >> 16), (uint8_t)(t->colour >> 8),
                                                 (uint8_t)t->colour, t->active ? 130 : 70));
     }
-    clipped.width = at.x + at.w - SMALL_PAD / 2 < c->width ? at.x + at.w - SMALL_PAD / 2 : c->width;
+    int32_t text_end = at.x + at.w - SMALL_PAD / 2 - (has_close_box(t) ? SMALL_CLOSE : 0);
+    clipped.width = text_end < c->width ? text_end : c->width;
     if (font != NULL) {
         canvas_text(&clipped, font, at.x + SMALL_PAD, at.y + 14, SMALL_PX, t->label, t->active ? INK : look_grey());
+    }
+    if (font != NULL && has_close_box(t)) {
+        canvas_text(c, font, at.x + at.w - SMALL_CLOSE + 2, at.y + 14, SMALL_PX, "\xc3\x97", look_grey()); /* a multiplication sign */
     }
 }
 

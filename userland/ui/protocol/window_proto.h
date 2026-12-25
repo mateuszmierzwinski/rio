@@ -49,7 +49,7 @@ enum window_request_kind {
     REQ_CLOSE = 4,   /* handle */
     REQ_RESIZE = 5,  /* handle, w, h, offset, stride: the window's new size and pixels */
     REQ_RESIZABLE = 6, /* handle: the program answers EV_CONFIGURE for it (a zoom box, maximizing) */
-    REQ_TAB = 7,     /* handle, x: which small tab, y: a window_tab_state, w: its colour (0x00RRGGBB, 0: none), title: its name */
+    REQ_TAB = 7,     /* handle, x: which small tab, y: a window_tab_state, w: its colour (0x00RRGGBB, 0: none), h: 1 if it has a close box while it is the active one, title: its name */
     /* handle, x, y, w, h, offset, stride, reserved[0]: a pop-up of the
      * program's window `reserved[0]` (a menu, a list, a tip), its top left
      * `x`, `y` from that window's: no tab, no frame, on top, never moved by
@@ -69,7 +69,7 @@ enum window_event_kind {
     EV_CREATED = 4,  /* handle, ok: what became of a create */
     EV_RESIZED = 5,  /* handle, ok: what became of a resize */
     EV_CONFIGURE = 6, /* handle, x, y: the desktop asks for a window x wide and y high (the program resizes, if it will) */
-    EV_TAB = 8,      /* handle, x: the small tab pressed, or WINDOW_TAB_NEW for the "+" (the program switches, or opens one) */
+    EV_TAB = 8,      /* handle, x: the small tab pressed, or WINDOW_TAB_NEW for the "+" (the program switches, or opens one); y: 1 when the press was on the tab's close box (the program closes it) */
     EV_LOOK = 7,     /* the look changed (the control's `look`): the program draws itself again in it */
 };
 

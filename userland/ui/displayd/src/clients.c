@@ -162,7 +162,7 @@ static void set_tab(struct clients *c, struct client_window *w, const struct win
         w->tabs.tab[i].active = false;
     }
     t = &w->tabs.tab[r->x];
-    *t = (struct chrome_small_tab){.shown = r->y != TAB_GONE, .active = r->y == TAB_ACTIVE,
+    *t = (struct chrome_small_tab){.shown = r->y != TAB_GONE, .active = r->y == TAB_ACTIVE, .closable = r->h == 1,
                                    .colour = (uint32_t)r->w & 0xffffffu};
     memcpy(t->label, r->title, WINDOW_TAB_LABEL - 1u);
     draw_frame(c, w);
@@ -337,13 +337,14 @@ bool clients_tab_pressed(struct clients *c, uint32_t id, int32_t x, int32_t y) {
     const struct client_window *w = window_by_id(c, id, &i);
     struct canvas_rect at;
     int32_t from, tab;
+    bool on_close = false;
     if (w == NULL || w->popup || scene_place(c->scene, id, &at) != 0) {
         return false;
     }
     from = chrome_small_tabs_from(c->font, w->title, at.w, w->resizable);
-    tab = chrome_small_tab_at(c->font, &w->tabs, from, at.w - CHROME_TAB_FLARE, x - at.x, y - at.y);
+    tab = chrome_small_tab_at(c->font, &w->tabs, from, at.w - CHROME_TAB_FLARE, x - at.x, y - at.y, &on_close);
     if (tab >= 0) {
-        send_event(c, i, (struct window_event){.kind = EV_TAB, .handle = w->handle, .x = tab});
+        send_event(c, i, (struct window_event){.kind = EV_TAB, .handle = w->handle, .x = tab, .y = on_close ? 1 : 0});
     }
     return tab >= 0;
 }
