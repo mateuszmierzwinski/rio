@@ -1,0 +1,58 @@
+minikern, VisionFive 2 (NVMe root, XFS), 2026-12-24. What a path costs to look up, and the
+block cache (plan K5.5). Timed on the board from /proc/syscalls (the kernel's own time a call)
+and /proc/klockphases.
+
+1. Where a stat went
+
+   With Firefox starting, /proc/klocksites gave newfstatat 1.29 to 1.46 ms a call, faccessat
+   1.62 ms, openat 0.85 ms: together over half of the kernel lock's time, and with almost
+   nothing read from the disk (a second start in one boot: 2,209 block reads in a minute).
+   On an idle board, 300 stats of each path:
+
+   path                                          as found   names kept    one inode read a walk,
+                                                                          links from memory, one entry
+   /nothing                                         75 us      65 us         35 us
+   /bin/sh                                         419 us     259 us         72 us
+   /opt/rio/firefox/nothing-here                   549 us     389 us         58 us
+   /opt/rio/firefox/libxul.so                      793 us     549 us         91 us
+   /root/.rio-firefox/storage/default/nothing    1,038 us     549 us         75 us
+   /usr/lib/rio/test/vdso_test                   1,133 us     718 us         94 us
+
+   Timing marks through one stat of the last path (2,000 of them): 22 entries of the volume and
+   72 inode reads a call, 7.8 us an inode read, 8.9 us to enter and read the root, 0.28 us a
+   name from memory. The path is resolved prefix by prefix (is it a link?) and each question
+   walked from the root; then the mode, the owner and the times were three walks more. So:
+   names kept (first column to second), then a walk that reads only the last inode, "is this
+   prefix a link?" answered from the names with no lock and no entry, and one entry for all of
+   a stat (second to third).
+
+2. The block cache: 64 blocks to 8,192
+
+   By itself it changed nothing that was measured for Firefox (the cost above was not reads),
+   and it shortened the page cache's hand-over: sync after 16 MiB written, 7.30 s to 5.09 s.
+   After a boot it is full (8,192 held), and a Firefox start reads 147,000 blocks through it.
+
+3. Firefox 151, https://onet.pl, from a cold boot (the same script; ticks are 1/100 s of a hart)
+
+                                quiet from   user ticks   kernel ticks   (until quiet)
+   before the page cache        199 s        31,566       35,166
+   page cache                   199 s        32,277       34,232
+   + 8,192-block cache          202 s        30,627       37,674
+   + names kept, one-entry stat 189 s        34,824       27,577
+
+   seconds after start    before: user / kernel / idle    now: user / kernel / idle
+     0 -  60              38% / 47% / 14%                 45% / 40% / 14%
+    60 - 120              38% / 52% /  9%                 48% / 38% / 12%
+   120 - 180              45% / 34% / 19%                 45% / 30% / 24%
+   180 - 240              13% / 19% / 66%                 12% / 17% / 70%
+
+   Kernel time for the load fell by a fifth and the load ends 10 s sooner (5%). What bounds it
+   now is Firefox's own work in user mode, about 350 s of processor time for a start and this
+   page, and the kernel's one lock under four harts.
+
+4. Checks: tests/userland/names (new: a name asked, changed and asked again, for files,
+   directories, links, renames and 1,800 names made and removed), writebehind, sharedmap,
+   filecache, pollwait, memfd, unixfd all ok on the board; names, writebehind, sharedmap and
+   filecache under QEMU; bcache_test with a large cache against a model (200,000 steps);
+   280 host tests; //kernel:deep passed with the large cache (1,931 s); Go gate 39/39
+   (20261225T033735Z).

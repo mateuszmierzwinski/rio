@@ -19,10 +19,19 @@
 #include "kernel/mem.h"
 #include "kernel/irqwait.h"
 
-/* How much of the disk the cache holds. 64 slots of 4 KiB is 256 KiB, which
- * is enough for a filesystem's metadata to stay resident and small enough
- * that a board with 512 MiB does not notice. */
-#define CACHE_SLOTS 64u
+/* How much of the root's disk the cache holds: 8,192 blocks of 4 KiB, 32 MiB.
+ * It was 64 blocks (256 KiB) until 2026-12-24, which did not keep a
+ * filesystem's own structures in memory: a path was walked through directory
+ * blocks read from the device again each time, and under Firefox a `stat`
+ * cost 1.3 ms and an `open` 0.7 ms. `minikern.blockcache=<blocks>` sets it
+ * (64 is the old cache, and the control). */
+#define CACHE_SLOTS 8192u
+
+static uint32_t cache_slots = CACHE_SLOTS;
+
+void disk_set_cache_blocks(uint32_t blocks) {
+    cache_slots = blocks == 0 ? CACHE_SLOTS : (blocks > BCACHE_LARGE_MAX ? BCACHE_LARGE_MAX : blocks);
+}
 
 /* The device as the controller presents it (512-byte sectors, usually), and
  * the view the filesystem wants (4 KiB blocks). Something must bridge them:
@@ -484,6 +493,25 @@ void lock_the_cache(struct bcache *c, struct irqwait_device *lock) {
 /* The root cache's lock (bcache.h, struct bcache says what it protects). */
 static struct irqwait_device cache_lock;
 
+/* The cache over `mem`: a small one as it always was, or a large one with a
+ * table of its own (core/bcache.h). */
+static int start_the_cache(void *mem) {
+    uint32_t table_pages = (bcache_table_bytes(cache_slots) + 4095u) / 4096u;
+    phys_t table = 0;
+    int rc;
+    if (cache_slots <= BCACHE_MAX_SLOTS) {
+        return bcache_init(&cache, &device, mem, cache_slots);
+    }
+    if (mem_alloc_pages(table_pages, 1, &table) != KERR_OK) {
+        return KERR_NOMEM;
+    }
+    rc = bcache_init_large(&cache, &device, mem, cache_slots, mmu_phys_to_virt(table));
+    if (rc != KERR_OK) {
+        (void)mem_free_pages(table, table_pages);
+    }
+    return rc;
+}
+
 int disk_attach(const struct fdt *fdt) {
     void *mem;
     int rc;
@@ -524,7 +552,7 @@ int disk_attach(const struct fdt *fdt) {
      * Page-aligned pages make every 512-byte slot page-contained by
      * construction, which is a property rather than a hope. */
     phys_t pages = 0;
-    uint32_t bytes = CACHE_SLOTS * device.block_size;
+    uint32_t bytes = cache_slots * device.block_size;
     uint32_t npages = (bytes + 4095u) / 4096u;
     if (mem_alloc_pages(npages, 1, &pages) != KERR_OK) {
         return KERR_NOMEM;
@@ -533,11 +561,12 @@ int disk_attach(const struct fdt *fdt) {
     for (uint32_t i = 0; i < npages * 4096u; i++) {
         ((volatile uint8_t *)mem)[i] = 0;
     }
-    rc = bcache_init(&cache, &device, mem, CACHE_SLOTS);
+    rc = start_the_cache(mem);
     if (rc != KERR_OK) {
         (void)mem_free_pages(pages, npages);
         return rc;
     }
+    kprintf("disk: the block cache holds %u blocks of %u bytes\n", cache_slots, device.block_size);
     give_the_cache_a_gather_buffer(&cache, device.block_size);
     lock_the_cache(&cache, &cache_lock);
     present = true;

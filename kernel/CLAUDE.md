@@ -253,6 +253,23 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   after, with a possible wait for the disk in between: another thread of the process that came to the page meanwhile
   ran or read zeroes (SIGILL where memory, looked at afterwards, holds a sound instruction; silent for data). The harts'
   instruction caches are told before the mapping too. Found with Firefox, whose dozens of threads fault one library in.
+- **What a path names is remembered, and the block cache is large** (2026-12-24, plan K5.5;
+  `refs/minikern/2026-12-24-names-and-blocks.txt`). A `stat` cost 0.4 ms for `/bin/sh` and 1.1 ms for five
+  components, with nothing read from the disk: the path was walked from the root once for every prefix (is it a
+  link?) and three times more whole (mode, owner, times), 22 entries of the volume and 72 inode reads for one call.
+  - **Names kept** (`xfsmount.c`, "names kept in memory"): what the directory search answered for a prefix (an inode
+    number, or no such name) and, once its inode was read, its kind (directory, link, other). A walk
+    (`look_up_kept`) reads one inode, at the end. **Entries are made only under a shared hold of the volume, and
+    every exclusive hold forgets them all** (`enter_volume_for`; not the page cache's writes and checkpoints, which
+    change no name): nothing changes a name without one. "Is this prefix a link?" is answered from the names alone,
+    with no lock (`kept_kind`): an entry that stands means nobody has held the volume exclusive since. A live repair
+    pauses them. **A new way to change names must go through `enter_volume` exclusive or call
+    `xfsmount_forget_names`.** `stat` takes everything in one entry (`xfsmount_stat_whole`).
+    `/bin/sh` 72 us, five components 94 us. `minikern.nonames` is the control; `tests/userland/names`, Linux the
+    reference; counts in `/proc/blockcache`.
+  - **The root's block cache holds 8,192 blocks** (32 MiB; it was 64): `bcache_init_large` gives it an index by
+    block number and picks a victim as the least recently used of a 64-slot window. `minikern.blockcache=<blocks>`
+    (64 is the old cache). `bcache_test` runs it against a model; `/proc/blockcache`.
 - **Files are read and written in memory, and reach the disk behind** (2026-12-24, plans K5.3 and K6.1;
   `core/pagecache.h` the cache, `kernel/filepages.h` the kernel's half). A descriptor of a regular file on this
   kernel's XFS reads from and writes into the file's pages, one set per volume and inode: a `write` returns once

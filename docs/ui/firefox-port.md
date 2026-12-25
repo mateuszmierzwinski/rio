@@ -254,7 +254,9 @@ tenth. File reads and writes go through a page cache since then (K5.3, K6.1 in p
 load of this page did not get shorter by it** (about 190 s to a quiet board, before and after, measured like
 for like): during a start the kernel's time is in names, not contents. A `stat` costs 1.3 ms and an `open`
 0.7 ms, because each walks its path through directory blocks the filesystem's 64-block cache no longer has.
-That, and the one lock, are what is left.
+Names are kept in memory since (K5.5, `refs/minikern/2026-12-24-names-and-blocks.txt`): a `stat` is 72 to
+94 us, the kernel's time over a cold load fell by a fifth, and the load ends 10 s sooner (189 s). What bounds
+it now is Firefox's own work, about 350 s of processor time for a start and this page, and the one lock.
 
 **How such a cost is found** (repeat for the next program that keeps the board busy): `head -1 /proc/stat`
 twice says user or kernel time; `/proc/klock` twice says how long the lock is held and waited for;

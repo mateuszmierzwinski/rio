@@ -843,6 +843,8 @@ static void bring_up_storage(uint64_t dtb) {
         kindlen = 3;
     }
     disk_prefer(kind, (uint32_t)kindlen);
+    disk_set_cache_blocks((uint32_t)cmdline_number(boot_cmdline, "minikern.blockcache", 0u));
+    xfsmount_keep_names(!cmdline_has(boot_cmdline, "minikern.nonames"));
     struct fdt fdt;
     const struct blockdev *dev;
     if (fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) != KERR_OK) {
@@ -3595,6 +3597,23 @@ static uint32_t klock_phases_file(char *out, uint32_t room) {
     return at;
 }
 
+/* `/proc/blockcache`: the root disk's block cache (core/bcache.h) and the
+ * names kept above it (xfsmount.c). */
+static uint32_t blockcache_file(char *out, uint32_t room) {
+    struct bcache_counts n = {0};
+    if (disk_cache() != NULL) {
+        bcache_counts(disk_cache(), &n);
+    }
+    uint64_t names_found = 0, names_searched = 0;
+    xfsmount_name_counts(&names_found, &names_searched);
+    return (uint32_t)kfmt_snprintf(out, room,
+                                   "blocks: %u\nheld: %u\ndirty: %u\nfound_in_memory: %llu\nread_from_disk: %llu\n"
+                                   "written: %llu\nnames_from_memory: %llu\nnames_searched: %llu\n",
+                                   n.slots, n.valid, n.dirty, (unsigned long long)n.hits,
+                                   (unsigned long long)n.misses, (unsigned long long)n.writebacks,
+                                   (unsigned long long)names_found, (unsigned long long)names_searched);
+}
+
 /* `/proc/sysarea`: the system-information area's pictures. */
 static uint32_t sysarea_file(char *out, uint32_t room) {
     return (uint32_t)kfmt_snprintf(out, room, "system_info_pictures: %llu\n",
@@ -3698,6 +3717,7 @@ static void bring_up_proc(void) {
     (void)procfs_add("/proc/klock", klock_file);
     (void)procfs_add("/proc/filecache", filecache_report);
     (void)procfs_add("/proc/sysarea", sysarea_file);
+    (void)procfs_add("/proc/blockcache", blockcache_file);
     (void)procfs_add("/proc/filepages", filepages_report);
     (void)procfs_add("/proc/klockphases", klock_phases_file);
     (void)procfs_add("/proc/syscalls", syscall_times_file);

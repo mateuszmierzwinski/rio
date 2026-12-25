@@ -402,4 +402,24 @@ struct xfsmount_cache_hooks {
 };
 void xfsmount_set_cache_hooks(const struct xfsmount_cache_hooks *hooks);
 
+/* Everything `stat` says of a file on this kernel's XFS, in one entry of
+ * the volume (it was three: the mode, the owner, the times, each a walk of
+ * the path). KERR_NOTSUP for a path on another filesystem, which the caller
+ * asks in the three parts. */
+struct xfsmount_attrs {
+    uint32_t mode, nlink, uid, gid;
+    uint64_t size;
+    uint64_t atime_s, mtime_s, ctime_s;
+    bool has_times;
+};
+int xfsmount_stat_whole(const char *path, struct xfsmount_attrs *a);
+
+/* The names kept in memory (xfsmount.c, "names kept in memory"): whether
+ * they are kept at all (`minikern.nonames` turns them off), forgetting them
+ * (a volume mounted or unmounted, a repair), and how many look-ups of a
+ * path's prefix were answered from memory and how many searched a directory. */
+void xfsmount_keep_names(bool on);
+void xfsmount_forget_names(void);
+void xfsmount_name_counts(uint64_t *found, uint64_t *searched);
+
 #endif

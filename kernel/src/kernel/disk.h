@@ -70,6 +70,10 @@ uint32_t disk_volume_named(const char *name);
 
 struct bcache *disk_cache(void);
 
+/* How many blocks the root disk's cache is to hold, before `disk_attach`
+ * (0: the default; `minikern.blockcache`). */
+void disk_set_cache_blocks(uint32_t blocks);
+
 /* Gives a cache over a disk volume its run-writing buffer (bcache.h). */
 void give_the_cache_a_gather_buffer(struct bcache *c, uint32_t block_size);
 

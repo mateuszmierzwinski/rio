@@ -1,5 +1,6 @@
 #include "core/bcache.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/errno.h"
@@ -455,7 +456,163 @@ static void test_a_failed_write_ahead_holds_the_rest_back(void) {
     KTEST_CHECK(ram.data[2 * BS] == 102u && ram.data[(AHEAD_LBA + 1u) * BS] == 121u);
 }
 
+/* ── a large cache: found through an index, a victim from a window ───── */
+
+#define BIG_SLOTS 256u
+#define BIG_BLOCKS 2048u
+
+static uint8_t big_disk[BIG_BLOCKS * BS];
+static uint32_t big_reads, big_writes;
+
+static int big_read(void *self, uint64_t lba, uint32_t count, void *buf) {
+    (void)self;
+    big_reads++;
+    memcpy(buf, big_disk + lba * BS, (size_t)count * BS);
+    return KERR_OK;
+}
+
+static int big_write(void *self, uint64_t lba, uint32_t count, const void *buf) {
+    (void)self;
+    big_writes++;
+    memcpy(big_disk + lba * BS, buf, (size_t)count * BS);
+    return KERR_OK;
+}
+
+static int big_flush(void *self) {
+    (void)self;
+    return KERR_OK;
+}
+
+static int big_discard(void *self, uint64_t lba, uint32_t count) {
+    (void)self;
+    memset(big_disk + lba * BS, 0, (size_t)count * BS);
+    return KERR_OK;
+}
+
+static const struct blockdev big_dev = {.block_size = BS, .blocks = BIG_BLOCKS, .read = big_read,
+                                        .write = big_write, .flush = big_flush, .discard = big_discard};
+static struct bcache big;
+static uint8_t big_mem[BIG_SLOTS * BS];
+static uint8_t big_table[BIG_SLOTS * sizeof(struct bbuf) + 512u * sizeof(uint32_t)];
+static uint8_t big_truth[BIG_BLOCKS]; /* what each block's first byte should be */
+
+static void big_setup(void) {
+    memset(big_disk, 0, sizeof big_disk);
+    memset(big_truth, 0, sizeof big_truth);
+    big_reads = big_writes = 0;
+    KTEST_CHECK(bcache_table_bytes(BIG_SLOTS) == sizeof big_table);
+    KTEST_CHECK(bcache_init_large(&big, &big_dev, big_mem, BIG_SLOTS, big_table) == KERR_OK);
+}
+
+static uint8_t big_byte(uint64_t lba) {
+    struct bbuf *b = NULL;
+    uint8_t v;
+    KTEST_CHECK(bcache_get(&big, lba, &b) == KERR_OK);
+    v = b->data[0];
+    bcache_put(&big, b);
+    return v;
+}
+
+static void big_set(uint64_t lba, uint8_t v) {
+    struct bbuf *b = NULL;
+    KTEST_CHECK(bcache_get(&big, lba, &b) == KERR_OK);
+    b->data[0] = v;
+    bcache_dirty(b);
+    bcache_put(&big, b);
+    big_truth[lba] = v;
+}
+
+static void test_a_large_cache_refuses_what_it_cannot_be(void) {
+    KTEST_CHECK(bcache_init_large(&big, &big_dev, big_mem, 0, big_table) == KERR_INVAL);
+    KTEST_CHECK(bcache_init_large(&big, &big_dev, big_mem, BCACHE_LARGE_MAX + 1u, big_table) == KERR_INVAL);
+    KTEST_CHECK(bcache_init_large(&big, &big_dev, big_mem, BIG_SLOTS, NULL) == KERR_INVAL);
+    KTEST_CHECK(bcache_init_large(&big, &big_dev, NULL, BIG_SLOTS, big_table) == KERR_INVAL);
+}
+
+/* As many blocks as it has slots stay in memory: read once, never again. */
+static void test_a_large_cache_keeps_as_many_blocks_as_it_has_slots(void) {
+    big_setup();
+    for (uint64_t lba = 0; lba < BIG_SLOTS; lba++) {
+        (void)big_byte(lba * 7u % BIG_BLOCKS);
+    }
+    KTEST_CHECK(big_reads == BIG_SLOTS);
+    for (uint64_t lba = 0; lba < BIG_SLOTS; lba++) {
+        (void)big_byte(lba * 7u % BIG_BLOCKS);
+    }
+    KTEST_CHECK(big_reads == BIG_SLOTS && big.hits == BIG_SLOTS);
+}
+
+/* A block that lost its slot is read again, and the block that took the slot
+ * is found: the index follows a slot from one block to the next. */
+static void test_a_reused_slot_is_found_under_its_new_block_only(void) {
+    big_setup();
+    for (uint64_t lba = 0; lba < BIG_BLOCKS; lba++) {
+        big_set(lba, (uint8_t)(lba % 251u + 1u));
+    }
+    for (uint64_t lba = 0; lba < BIG_BLOCKS; lba++) {
+        KTEST_CHECK(big_byte(lba) == big_truth[lba]);
+    }
+    KTEST_CHECK(bcache_flush(&big) == KERR_OK);
+    for (uint64_t lba = 0; lba < BIG_BLOCKS; lba++) {
+        KTEST_CHECK(big_disk[lba * BS] == big_truth[lba]);
+    }
+}
+
+/* A block used again and again is not the one that goes, though the victim
+ * is only the oldest of a window. */
+static void test_a_block_in_use_survives_the_others(void) {
+    big_setup();
+    (void)big_byte(5);
+    for (uint64_t lba = 100; lba < 100u + 4u * BIG_SLOTS; lba++) {
+        (void)big_byte(lba);
+        (void)big_byte(5);
+    }
+    big_reads = 0;
+    (void)big_byte(5);
+    KTEST_CHECK(big_reads == 0);
+}
+
+static void test_a_discarded_or_invalidated_block_is_read_again(void) {
+    big_setup();
+    big_set(9, 77);
+    KTEST_CHECK(bcache_flush(&big) == KERR_OK);
+    KTEST_CHECK(bcache_discard(&big, 9, 1) == KERR_OK);
+    big_reads = 0;
+    KTEST_CHECK(big_byte(9) == 0 && big_reads == 1); /* the device's zeroes, not the old 77 */
+    bcache_invalidate(&big);
+    KTEST_CHECK(big_byte(9) == 0 && big_reads == 2);
+}
+
+/* A long random run of reads and writes, with flushes: every byte read is
+ * what was last written there, and the device ends with all of it. */
+static void test_a_long_random_run_on_a_large_cache(void) {
+    big_setup();
+    srand(8192);
+    for (uint32_t i = 0; i < 200000u; i++) {
+        uint64_t lba = (uint64_t)(rand() % (int)BIG_BLOCKS);
+        if (rand() % 3 == 0) {
+            big_set(lba, (uint8_t)(rand() % 255 + 1));
+        } else if (big_byte(lba) != big_truth[lba]) {
+            KTEST_CHECK(false);
+            return;
+        }
+        if (i % 5000u == 0) {
+            KTEST_CHECK(bcache_flush(&big) == KERR_OK);
+        }
+    }
+    KTEST_CHECK(bcache_flush(&big) == KERR_OK);
+    for (uint64_t lba = 0; lba < BIG_BLOCKS; lba++) {
+        KTEST_CHECK(big_disk[lba * BS] == big_truth[lba]);
+    }
+}
+
 int main(void) {
+    KTEST_RUN(test_a_large_cache_refuses_what_it_cannot_be);
+    KTEST_RUN(test_a_large_cache_keeps_as_many_blocks_as_it_has_slots);
+    KTEST_RUN(test_a_reused_slot_is_found_under_its_new_block_only);
+    KTEST_RUN(test_a_block_in_use_survives_the_others);
+    KTEST_RUN(test_a_discarded_or_invalidated_block_is_read_again);
+    KTEST_RUN(test_a_long_random_run_on_a_large_cache);
     KTEST_RUN(test_a_range_flush_writes_only_its_blocks);
     KTEST_RUN(test_a_range_flush_refuses_and_keeps_failures);
     KTEST_RUN(test_the_write_ahead_range_goes_first_at_a_flush);

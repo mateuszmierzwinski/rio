@@ -32,6 +32,8 @@ struct bbuf {
     uint64_t used;  /* bcache's clock when last acquired: the LRU order */
     bool valid;
     bool dirty;
+    bool chained;   /* in the index under `lba` (a large cache's; see bcache_init_large) */
+    uint32_t chain; /* the next slot of its bucket, as index + 1; 0: the last */
 };
 
 /* **`lock` protects the slot table and the gather buffer** — every slot's
@@ -51,16 +53,20 @@ struct bbuf {
 struct bcache {
     struct exclusion_port lock; /* bcache_set_lock's; none by default */
     const struct blockdev *dev;
-    struct bbuf slots[BCACHE_MAX_SLOTS];
+    struct bbuf *slots;                 /* `own`, or a large cache's table */
+    struct bbuf own[BCACHE_MAX_SLOTS];
     uint32_t nslots;
+    uint32_t *buckets; /* a large cache's index by block number: slot index + 1, 0 for none; NULL: slots are searched */
+    uint32_t nbuckets; /* a power of two */
+    uint32_t hand;     /* where the search for a victim goes on */
     uint8_t *gather;       /* bcache_set_gather's buffer; NULL: one block per write */
     uint32_t gather_slots; /* how many blocks it holds */
     uint64_t clock;
     /* Counters, for the netstat log and for tests that assert a read was
      * served from memory rather than from the network. */
-    uint32_t hits;
-    uint32_t misses;
-    uint32_t writebacks;
+    uint64_t hits;
+    uint64_t misses;
+    uint64_t writebacks;
     /* bcache_set_write_ahead's range; ahead_count 0: none. */
     uint64_t ahead_lba;
     uint64_t ahead_count;
@@ -70,6 +76,25 @@ struct bcache {
  * least nslots * block_size and stay alive as long as the cache does).
  * KERR_INVAL on a bad device or slot count. */
 int bcache_init(struct bcache *c, const struct blockdev *dev, void *mem, uint32_t nslots);
+
+/* **A cache of more than `BCACHE_MAX_SLOTS` blocks** (2026-12-24). With 64
+ * blocks a filesystem's own structures did not stay in memory: a path was
+ * walked through directory blocks read from the device again each time, and
+ * a `stat` cost 1.3 ms under Firefox. `table` is memory of
+ * `bcache_table_bytes(nslots)` for the slots and an index by block number, so
+ * that finding a block does not mean looking at every slot; a victim is the
+ * least recently used of the next 64 slots, not of all of them. Otherwise as
+ * `bcache_init`. KERR_INVAL for a count below 1 or above `BCACHE_LARGE_MAX`. */
+#define BCACHE_LARGE_MAX 65536u
+uint32_t bcache_table_bytes(uint32_t nslots);
+int bcache_init_large(struct bcache *c, const struct blockdev *dev, void *mem, uint32_t nslots, void *table);
+
+/* How many blocks the cache holds now, and its counters: `/proc/blockcache`. */
+struct bcache_counts {
+    uint32_t slots, valid, dirty;
+    uint64_t hits, misses, writebacks;
+};
+void bcache_counts(const struct bcache *c, struct bcache_counts *out);
 
 /* Gives the cache a buffer of `slots` blocks to write back **runs** with:
  * a flush then writes consecutive dirty blocks with one device call (up to

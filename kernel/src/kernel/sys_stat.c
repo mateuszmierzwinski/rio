@@ -75,8 +75,27 @@ static int describe_generated(const char *path, struct file_stat *st) {
 /* A file of the filesystem. **The resolver's file answers even when it is
  * not there**: it opens and reads, but Go's resolver stats it first and, told
  * it does not exist, asked [::1]:53, so no name resolved. */
+/* A file on this kernel's XFS, all of it from one look: KERR_NOTSUP when
+ * the path is on another filesystem. */
+static int describe_native(const char *path, struct file_stat *st) {
+    struct xfsmount_attrs a;
+    int rc = xfsmount_stat_whole(path, &a);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    st->mode = a.mode, st->size = a.size, st->nlink = a.nlink, st->uid = a.uid, st->gid = a.gid;
+    st->atime = a.atime_s, st->mtime = a.mtime_s, st->ctime = a.ctime_s;
+    st->has_times = a.has_times;
+    st->rdev = synthfs_number_of(path);
+    return KERR_OK;
+}
+
 static int describe_stored(const char *path, struct file_stat *st) {
-    int rc = xfsmount_stat_full(path, &st->mode, &st->size, &st->nlink);
+    int rc = describe_native(path, st);
+    if (rc == KERR_OK) {
+        return KERR_OK;
+    }
+    rc = xfsmount_stat_full(path, &st->mode, &st->size, &st->nlink);
     if (rc == KERR_NOENT && same(path, "/etc/resolv.conf")) {
         st->mode = 0100644u;
         st->size = fdobjects_resolv_bytes();

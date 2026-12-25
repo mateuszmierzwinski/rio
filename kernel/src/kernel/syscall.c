@@ -1299,6 +1299,7 @@ static int64_t sys_mount(struct trapframe *tf) {
         rc = mount_hook != NULL ? mount_hook(fstype, source, target, data) : KERR_NODEV;
     }
     kfree(data);
+    xfsmount_forget_names(); /* paths under the target are another filesystem's now */
     return rc;
 }
 
@@ -1315,6 +1316,7 @@ static int64_t sys_umount2(struct trapframe *tf) {
         return rc;
     }
     filepages_forget_volume(0); /* idle files' pages name a volume that may be going */
+    xfsmount_forget_names();    /* and so do the names kept */
     return volumes_is_mount_point(target) ? volumes_umount(target) : vfs_umount(target);
 }
 

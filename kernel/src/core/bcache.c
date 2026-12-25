@@ -12,17 +12,99 @@ static void copy_bytes(void *dst, const void *src, uint32_t n) {
     }
 }
 
+static bool device_is_usable(const struct blockdev *dev) {
+    return dev != NULL && dev->block_size >= 512u && (dev->block_size & (dev->block_size - 1u)) == 0;
+}
+
+/* Clears the cache record in place (it is too large for a stack) and gives
+ * each slot of `slots` its block of `mem`. */
+static void set_up(struct bcache *c, const struct blockdev *dev, uint8_t *mem, struct bbuf *slots,
+                   uint32_t nslots) {
+    uint8_t *bytes = (uint8_t *)c;
+    for (uint64_t i = 0; i < sizeof *c; i++) {
+        bytes[i] = 0;
+    }
+    c->dev = dev;
+    c->nslots = nslots;
+    c->slots = slots != NULL ? slots : c->own;
+    for (uint32_t i = 0; i < nslots; i++) {
+        c->slots[i] = (struct bbuf){.data = mem + (uint64_t)i * dev->block_size};
+    }
+}
+
 int bcache_init(struct bcache *c, const struct blockdev *dev, void *mem, uint32_t nslots) {
-    uint8_t *at = mem;
-    if (dev == NULL || mem == NULL || nslots == 0 || nslots > BCACHE_MAX_SLOTS ||
-        dev->block_size < 512u || (dev->block_size & (dev->block_size - 1u)) != 0) {
+    if (!device_is_usable(dev) || mem == NULL || nslots == 0 || nslots > BCACHE_MAX_SLOTS) {
         return KERR_INVAL;
     }
-    *c = (struct bcache){.dev = dev, .nslots = nslots};
-    for (uint32_t i = 0; i < nslots; i++) {
-        c->slots[i].data = at + (uint64_t)i * dev->block_size;
+    set_up(c, dev, mem, NULL, nslots);
+    return KERR_OK;
+}
+
+/* Twice as many buckets as slots, a power of two: chains stay about one long. */
+static uint32_t buckets_for(uint32_t nslots) {
+    uint32_t n = 64u;
+    while (n < 2u * nslots) {
+        n *= 2u;
+    }
+    return n;
+}
+
+uint32_t bcache_table_bytes(uint32_t nslots) {
+    return nslots * (uint32_t)sizeof(struct bbuf) + buckets_for(nslots) * (uint32_t)sizeof(uint32_t);
+}
+
+int bcache_init_large(struct bcache *c, const struct blockdev *dev, void *mem, uint32_t nslots, void *table) {
+    if (!device_is_usable(dev) || mem == NULL || table == NULL || nslots == 0 || nslots > BCACHE_LARGE_MAX) {
+        return KERR_INVAL;
+    }
+    set_up(c, dev, mem, table, nslots);
+    c->buckets = (uint32_t *)((struct bbuf *)table + nslots);
+    c->nbuckets = buckets_for(nslots);
+    for (uint32_t i = 0; i < c->nbuckets; i++) {
+        c->buckets[i] = 0;
     }
     return KERR_OK;
+}
+
+/* A block number's bucket. */
+static uint32_t *bucket_of(struct bcache *c, uint64_t lba) {
+    return &c->buckets[(uint32_t)((lba * 0x9e3779b97f4a7c15ull) >> 40) & (c->nbuckets - 1u)];
+}
+
+/* Puts a slot into the index under its block number; nothing in a cache
+ * without one. */
+static void chain(struct bcache *c, struct bbuf *b) {
+    uint32_t *head;
+    if (c->buckets == NULL) {
+        return;
+    }
+    head = bucket_of(c, b->lba);
+    b->chain = *head;
+    b->chained = true;
+    *head = (uint32_t)(b - c->slots) + 1u;
+}
+
+/* Takes a slot out of the index: it is about to hold another block, or none. */
+static void unchain(struct bcache *c, struct bbuf *b) {
+    uint32_t *link;
+    if (c->buckets == NULL || !b->chained) {
+        return;
+    }
+    link = bucket_of(c, b->lba);
+    while (*link != 0 && &c->slots[*link - 1u] != b) {
+        link = &c->slots[*link - 1u].chain;
+    }
+    if (*link != 0) {
+        *link = b->chain;
+    }
+    b->chained = false;
+    b->chain = 0;
+}
+
+/* The slot is no block's any more. */
+static void forget(struct bcache *c, struct bbuf *b) {
+    unchain(c, b);
+    b->valid = false;
 }
 
 /* Writes one buffer out and leaves it clean — unless its holder changed it
@@ -40,7 +122,18 @@ static int write_back(struct bcache *c, struct bbuf *b) {
     return KERR_OK;
 }
 
+/* The slot holding block lba, or NULL: through the index when there is one,
+ * else by looking at every slot. A slot somebody marked invalid without
+ * telling the index is passed over (it leaves its chain when it is reused). */
 static struct bbuf *find(struct bcache *c, uint64_t lba) {
+    if (c->buckets != NULL) {
+        for (uint32_t at = *bucket_of(c, lba); at != 0; at = c->slots[at - 1u].chain) {
+            if (c->slots[at - 1u].valid && c->slots[at - 1u].lba == lba) {
+                return &c->slots[at - 1u];
+            }
+        }
+        return NULL;
+    }
     for (uint32_t i = 0; i < c->nslots; i++) {
         if (c->slots[i].valid && c->slots[i].lba == lba) {
             return &c->slots[i];
@@ -49,22 +142,32 @@ static struct bbuf *find(struct bcache *c, uint64_t lba) {
     return NULL;
 }
 
-/* The least recently acquired unpinned slot: a free one first, so a cold
- * cache never writes anything back. NULL when every slot is pinned. */
+/* How many slots a search for a victim looks at before it settles for the
+ * best so far: every slot of a small cache (so its victim is exactly the
+ * least recently used), a window of a large one. */
+#define VICTIM_WINDOW BCACHE_MAX_SLOTS
+
+/* The least recently acquired unpinned slot of the window that starts at the
+ * hand: a free one first, so a cold cache never writes anything back. The
+ * window moves on past pinned slots until it holds one that is not; NULL
+ * when every slot is pinned. */
 static struct bbuf *victim(struct bcache *c) {
     struct bbuf *best = NULL;
-    for (uint32_t i = 0; i < c->nslots; i++) {
-        struct bbuf *b = &c->slots[i];
+    uint32_t window = c->nslots < VICTIM_WINDOW ? c->nslots : VICTIM_WINDOW;
+    for (uint32_t looked = 0; looked < c->nslots && (looked < window || best == NULL); looked++) {
+        struct bbuf *b = &c->slots[(c->hand + looked) % c->nslots];
         if (b->refs > 0) {
             continue;
         }
         if (!b->valid) {
-            return b;
+            best = b;
+            break;
         }
         if (best == NULL || b->used < best->used) {
             best = b;
         }
     }
+    c->hand = (c->hand + window) % c->nslots;
     return best;
 }
 
@@ -88,11 +191,12 @@ static int claim(struct bcache *c, uint64_t lba, bool fill, struct bbuf **out) {
         if (b->valid && b->dirty && (rc = evict(c, b)) != KERR_OK) {
             return rc;
         }
+        forget(c, b);
         if (fill && (rc = c->dev->read(c->dev->self, lba, 1, b->data)) != KERR_OK) {
-            b->valid = false;
             return rc;
         }
         *b = (struct bbuf){.lba = lba, .data = b->data, .valid = true};
+        chain(c, b);
         c->misses++;
     } else {
         c->hits++;
@@ -280,6 +384,15 @@ static int evict(struct bcache *c, struct bbuf *b) {
     return rc != KERR_OK ? rc : write_back(c, b);
 }
 
+void bcache_counts(const struct bcache *c, struct bcache_counts *out) {
+    *out = (struct bcache_counts){.slots = c->nslots, .hits = c->hits, .misses = c->misses,
+                                  .writebacks = c->writebacks};
+    for (uint32_t i = 0; c->dev != NULL && i < c->nslots; i++) {
+        out->valid += c->slots[i].valid ? 1u : 0u;
+        out->dirty += c->slots[i].valid && c->slots[i].dirty ? 1u : 0u;
+    }
+}
+
 uint64_t bcache_dirty_bytes(const struct bcache *c) {
     uint64_t n = 0;
     for (uint32_t i = 0; c->dev != NULL && i < c->nslots; i++) {
@@ -325,7 +438,7 @@ void bcache_invalidate(struct bcache *c) {
     exclusion_take(&c->lock);
     for (uint32_t i = 0; i < c->nslots; i++) {
         if (c->slots[i].refs == 0 && !c->slots[i].dirty) {
-            c->slots[i].valid = false;
+            forget(c, &c->slots[i]);
         }
     }
     exclusion_give(&c->lock);
@@ -356,7 +469,7 @@ static int discard(struct bcache *c, uint64_t lba, uint32_t count) {
     }
     for (uint32_t i = 0; i < c->nslots; i++) {
         if (c->slots[i].valid && c->slots[i].lba - lba < count) {
-            c->slots[i].valid = false;
+            forget(c, &c->slots[i]);
         }
     }
     return c->dev->discard(c->dev->self, lba, count);

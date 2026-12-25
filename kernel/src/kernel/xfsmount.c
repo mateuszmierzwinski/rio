@@ -118,6 +118,7 @@ int xfsmount_remount(void) {
         return rc;
     }
     xfs_enter_exclusive(&fs);
+    xfsmount_forget_names();
     rc = remount_locked(cache);
     xfs_leave(&fs);
     return rc;
@@ -307,12 +308,238 @@ static struct xfs *owner_of(const char *path, const char **within) {
 
 /* `vol`, entered — or NULL when there is none, or when it was unmounted
  * while this waited for the lock (`volumes_umount` marks it so, exclusive). */
+/* ── names kept in memory ──────────────────────────────────────────────
+ *
+ * **What a path's prefix names, remembered** (2026-12-24). A `stat` walked its
+ * path from the root once for every prefix (is it a link?) and three times
+ * more whole (the mode, the owner, the times), every component a directory
+ * search and an inode read: 0.4 ms for `/bin/sh`, 1.1 ms for a path of five
+ * components, and over half of the kernel lock's time while Firefox started.
+ *
+ * An entry is a volume and a path inside it, and what the directory search
+ * said: an inode number, or that there is no such name. **Entries are made
+ * and used only under a shared hold of the volume, and every exclusive hold
+ * forgets them all** (`names_changed`, in `enter_volume`): nothing can change
+ * a name without one, so an entry is never older than the last change. What
+ * an inode holds (its mode, size, times) is not kept here: it is read each
+ * time. `minikern.nonames` is the control. */
+#define NAMES 4096u
+#define NAME_TEXT 110u
+#define NAME_UNKNOWN 0u
+#define NAME_DIR 1u
+#define NAME_LINK 2u
+#define NAME_OTHER 3u
+
+struct name_entry {
+    uint64_t as_of; /* `names_as_of` when it was made; any other value: forgotten */
+    const struct xfs *vol;
+    uint64_t ino;
+    int32_t rc; /* KERR_OK, or what the search answered (KERR_NOENT) */
+    uint16_t len;
+    uint8_t kind; /* NAME_UNKNOWN until its inode was read once: then a directory, a link or neither */
+    char text[NAME_TEXT];
+};
+
+static struct name_entry names[NAMES];
+static uint64_t names_as_of = 1;
+static bool names_off;
+static uint32_t names_paused; /* a live repair is changing names under a shared hold */
+static uint64_t names_found, names_searched;
+
+void xfsmount_keep_names(bool on) {
+    names_off = !on;
+}
+
+void xfsmount_forget_names(void) {
+    names_as_of++;
+}
+
+void xfsmount_name_counts(uint64_t *found, uint64_t *searched) {
+    *found = names_found;
+    *searched = names_searched;
+}
+
+/* The entry a prefix of `len` bytes of `path` would be in. */
+static struct name_entry *name_slot(const struct xfs *vol, const char *path, uint32_t len) {
+    uint64_t h = 0xcbf29ce484222325ull ^ (uint64_t)(uintptr_t)vol;
+    for (uint32_t i = 0; i < len; i++) {
+        h = (h ^ (uint8_t)path[i]) * 0x100000001b3ull;
+    }
+    return &names[(h ^ (h >> 29)) % NAMES];
+}
+
+static bool name_is(const struct name_entry *e, const struct xfs *vol, const char *path, uint32_t len) {
+    if (e->as_of != names_as_of || e->vol != vol || e->len != len) {
+        return false;
+    }
+    for (uint32_t i = 0; i < len; i++) {
+        if (e->text[i] != path[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static uint8_t kind_of_inode(const struct xfs_inode *ip) {
+    return xfs_is_dir(ip) ? NAME_DIR : (xfs_is_link(ip) ? NAME_LINK : NAME_OTHER);
+}
+
+/* A walk of a path, a component at a time. `out` holds inode `ino` only when
+ * `loaded`: **an inode is read when something needs more than its number and
+ * kind**, which for a path whose prefixes are all remembered is once, at the
+ * end. Reading one at every step was 72 inode reads for a `stat` of five
+ * components, 8 us each. */
+struct name_walk {
+    struct xfs *vol;
+    struct xfs_inode *out;
+    uint64_t ino;
+    uint8_t kind;
+    bool loaded;
+};
+
+static int walk_load(struct name_walk *w) {
+    int rc = w->loaded ? KERR_OK : xfs_inode_read(w->vol, w->ino, w->out);
+    if (rc == KERR_OK) {
+        w->loaded = true;
+        w->kind = kind_of_inode(w->out);
+    }
+    return rc;
+}
+
+/* Remembers what a search of the walk's directory answered for the first
+ * `len` bytes of `path`. `as_of` is from before the search: a change made
+ * while it slept leaves the entry already forgotten. */
+static void keep_name(const struct name_walk *w, const char *path, uint32_t len, int rc, uint64_t ino,
+                      uint64_t as_of) {
+    struct name_entry *e = name_slot(w->vol, path, len);
+    if (names_off || names_paused != 0 || len > NAME_TEXT || (rc != KERR_OK && rc != KERR_NOENT)) {
+        return;
+    }
+    *e = (struct name_entry){.as_of = as_of, .vol = w->vol, .ino = rc == KERR_OK ? ino : 0u, .rc = rc,
+                             .len = (uint16_t)len, .kind = NAME_UNKNOWN};
+    for (uint32_t i = 0; i < len; i++) {
+        e->text[i] = path[i];
+    }
+}
+
+/* One step: the component `name` of the directory the walk stands in,
+ * `path[0..len)` being the whole prefix it ends. From memory, or by reading
+ * the directory's inode and searching it. */
+static int walk_step(struct name_walk *w, const char *path, uint32_t len, const char *name, uint32_t namelen) {
+    struct name_entry *e = name_slot(w->vol, path, len);
+    uint64_t as_of = names_as_of, ino = 0;
+    int rc;
+    if (!names_off && names_paused == 0 && name_is(e, w->vol, path, len)) {
+        names_found++;
+        w->ino = e->ino;
+        w->kind = e->kind;
+        w->loaded = false;
+        return e->rc;
+    }
+    names_searched++;
+    rc = walk_load(w);
+    rc = rc != KERR_OK ? rc : xfs_dir_lookup(w->vol, w->out, name, namelen, &ino);
+    keep_name(w, path, len, rc, ino, as_of);
+    w->ino = ino;
+    w->kind = NAME_UNKNOWN;
+    w->loaded = false;
+    return rc;
+}
+
+/* The kind of what the walk stands on, its inode read if nobody noted the
+ * kind yet, and noted in the entry for `path[0..len)` for the next walk. */
+static int walk_kind(struct name_walk *w, const char *path, uint32_t len) {
+    struct name_entry *e = name_slot(w->vol, path, len);
+    int rc = w->kind != NAME_UNKNOWN ? KERR_OK : walk_load(w);
+    if (rc == KERR_OK && !names_off && names_paused == 0 && name_is(e, w->vol, path, len) &&
+        e->ino == w->ino) {
+        e->kind = w->kind;
+    }
+    return rc;
+}
+
+/* The next component of `path` from `*at`: where it starts and its length
+ * (0 at the path's end); `*at` moved past it. */
+static uint32_t next_name(const char *path, uint32_t *at, uint32_t *start) {
+    uint32_t len = 0;
+    while (path[*at] == '/') {
+        (*at)++;
+    }
+    *start = *at;
+    while (path[*start + len] != '\0' && path[*start + len] != '/') {
+        len++;
+    }
+    *at = *start + len;
+    return len;
+}
+
+/* `xfs_path_lookup` through the names kept: the same answers, a directory
+ * searched only for a prefix nobody asked about since the last change, and
+ * one inode read at the end. For a caller that holds the volume shared. */
+static int look_up_kept(struct xfs *vol, const char *path, struct xfs_inode *out) {
+    struct name_walk w = {.vol = vol, .out = out, .ino = vol->rootino, .kind = NAME_DIR};
+    uint32_t at = 0, start = 0, stands_at = 0, len;
+    int rc = path == NULL || path[0] != '/' ? KERR_INVAL : KERR_OK;
+    for (uint32_t depth = 0; rc == KERR_OK && (len = next_name(path, &at, &start)) != 0; depth++) {
+        if (depth == XFS_PATH_DEPTH) {
+            return KERR_NAMETOOLONG;
+        }
+        rc = walk_kind(&w, path, stands_at); /* what it stands on must be a directory */
+        if (rc == KERR_OK && w.kind != NAME_DIR) {
+            return KERR_NOTDIR;
+        }
+        rc = rc != KERR_OK ? rc : walk_step(&w, path, at, path + start, len);
+        stands_at = at;
+    }
+    rc = rc != KERR_OK ? rc : walk_load(&w);
+    return rc != KERR_OK ? rc : walk_kind(&w, path, stands_at); /* its kind noted for whoever asks next */
+}
+
+/* What kind of thing `path` names on `vol`, **from the names kept alone**:
+ * no lock, no inode read. KERR_OK with the kind, the remembered error
+ * (KERR_NOENT, KERR_NOTDIR), or KERR_AGAIN when memory does not say: then
+ * the caller enters the volume and looks. Safe without the volume's lock:
+ * an entry stands only while nobody has held the volume exclusive since it
+ * was made, and whoever does forgets them all before it changes anything. */
+static int kept_kind(const struct xfs *vol, const char *path, uint8_t *kind) {
+    uint32_t at = 0, start = 0, len;
+    *kind = NAME_DIR;
+    if (names_off || names_paused != 0 || vol == NULL || !vol->mounted || path[0] != '/') {
+        return KERR_AGAIN;
+    }
+    while ((len = next_name(path, &at, &start)) != 0) {
+        const struct name_entry *e = name_slot(vol, path, at);
+        if (*kind != NAME_DIR) {
+            return KERR_NOTDIR;
+        }
+        if (at > NAME_TEXT || !name_is(e, vol, path, at) || (e->rc == KERR_OK && e->kind == NAME_UNKNOWN)) {
+            return KERR_AGAIN;
+        }
+        if (e->rc != KERR_OK) {
+            return e->rc;
+        }
+        *kind = e->kind;
+    }
+    return KERR_OK;
+}
+
+/* Enters a volume; `names` says an exclusive holder may change names (all
+ * but the page cache's writes of a file's contents and length). */
+static struct xfs *enter_volume_for(struct xfs *vol, bool exclusive, bool names);
+
 static struct xfs *enter_volume(struct xfs *vol, bool exclusive) {
+    return enter_volume_for(vol, exclusive, true);
+}
+
+static struct xfs *enter_volume_for(struct xfs *vol, bool exclusive, bool names) {
     if (vol == NULL) {
         return NULL;
     }
     if (exclusive) {
         xfs_enter_exclusive(vol);
+        if (names) {
+            xfsmount_forget_names(); /* with the lock held: nobody looks a name up until it is let go */
+        }
     } else {
         xfs_enter_shared(vol);
     }
@@ -349,7 +576,11 @@ static __attribute__((noinline)) int enter_and_look_up(const char *path, bool ex
     const char *within = NULL;
     int rc;
     *vol = enter_path(path, &within, exclusive);
-    rc = *vol == NULL ? KERR_NODEV : xfs_path_lookup(*vol, within[0] == '\0' ? "/" : within, ip);
+    within = within[0] == '\0' ? "/" : within;
+    /* The names kept only under a shared hold: an exclusive one is about to
+     * change them, and would leave what it looked up here behind. */
+    rc = *vol == NULL ? KERR_NODEV
+                      : (exclusive ? xfs_path_lookup(*vol, within, ip) : look_up_kept(*vol, within, ip));
     if (rc != KERR_OK) {
         leave_volume(*vol);
         *vol = NULL;
@@ -459,6 +690,25 @@ int xfsmount_file_key(const char *path, uint64_t *volume, uint64_t *ino, uint64_
         leave_volume(vol);
     }
     return rc;
+}
+
+int xfsmount_stat_whole(const char *path, struct xfsmount_attrs *a) {
+    const char *in = NULL;
+    struct xfs *vol = NULL;
+    struct xfs_inode ip;
+    int rc;
+    if (vfs_resolve(path, &in) != NULL) {
+        return KERR_NOTSUP;
+    }
+    rc = enter_and_look_up(path, SHARED, &vol, &ip);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    *a = (struct xfsmount_attrs){.mode = ip.mode, .nlink = ip.nlink, .uid = ip.uid, .gid = ip.gid,
+                                 .size = seen_size(vol, &ip)};
+    a->has_times = xfs_times(vol, &ip, &a->atime_s, &a->mtime_s, &a->ctime_s) == KERR_OK;
+    leave_volume(vol);
+    return KERR_OK;
 }
 
 int xfsmount_stat_full(const char *path, uint32_t *mode, uint64_t *size, uint32_t *nlink) {
@@ -837,7 +1087,7 @@ static void tell_the_cache_of_a_read(const char *path) {
 static __attribute__((noinline)) int enter_ino(uint64_t volume, uint64_t ino, bool exclusive,
                                                struct xfs **vol, struct xfs_inode *ip) {
     int rc;
-    *vol = enter_volume((struct xfs *)(uintptr_t)volume, exclusive);
+    *vol = enter_volume_for((struct xfs *)(uintptr_t)volume, exclusive, false);
     rc = *vol == NULL ? KERR_NODEV : xfs_inode_read(*vol, ino, ip);
     if (rc == KERR_OK && (ip->mode & 0170000u) != 0100000u) {
         rc = KERR_NOENT; /* freed, or the number is somebody else's by now */
@@ -920,7 +1170,7 @@ int xfsmount_ino_truncate(uint64_t volume, uint64_t ino, uint64_t size) {
 int xfsmount_checkpoint(void) {
     int first = KERR_OK;
     for (uint32_t i = 0; i < BEHIND_MAX; i++) {
-        struct xfs *vol = enter_volume(behind[i], EXCLUSIVE);
+        struct xfs *vol = enter_volume_for(behind[i], EXCLUSIVE, false); /* a checkpoint changes no name */
         int rc = vol != NULL ? xfs_flush(vol) : KERR_OK;
         behind[i] = NULL; /* an unmounted one has been put down by its unmount */
         leave_volume(vol);
@@ -1672,6 +1922,19 @@ int xfsmount_symlink(const char *path, const char *target) {
     return rc;
 }
 
+/* What `readlink` answers for a path the names kept know is no link
+ * (KERR_INVAL) or is not there; KERR_AGAIN when they do not say, or it is one. */
+static int not_a_link_by_memory(const char *path) {
+    const char *within = path;
+    const struct xfs *vol = owner_of(path, &within);
+    uint8_t kind = NAME_UNKNOWN;
+    int rc = kept_kind(vol, within[0] == '\0' ? "/" : within, &kind);
+    if (rc == KERR_OK) {
+        return kind == NAME_LINK ? KERR_AGAIN : KERR_INVAL;
+    }
+    return rc;
+}
+
 int xfsmount_readlink(const char *path, char *out, uint32_t max, uint32_t *got) {
     const char *in = NULL;
     const struct vfs_mount *m = vfs_resolve(path, &in);
@@ -1681,7 +1944,11 @@ int xfsmount_readlink(const char *path, char *out, uint32_t max, uint32_t *got) 
     }
     struct xfs *vol = NULL;
     struct xfs_inode ip;
-    int rc = enter_and_look_up(path, SHARED, &vol, &ip);
+    int rc = not_a_link_by_memory(path);
+    if (rc != KERR_AGAIN) {
+        return rc; /* a path's prefixes are asked this at every call that takes a path */
+    }
+    rc = enter_and_look_up(path, SHARED, &vol, &ip);
     if (rc != KERR_OK) {
         return rc;
     }
@@ -2073,6 +2340,15 @@ int xfsmount_repair(const char *path, struct xfs_repair_report *r) {
     struct xfs *vol = NULL;
     int rc = volume_to_examine(path, &vol);
     *r = (struct xfs_repair_report){0};
-    /* The repair takes the lock itself (shared, xfs_repair_live). */
-    return rc != KERR_OK ? rc : xfsboot_repair_live(vol, path, r);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    /* The repair takes the lock itself (shared, xfs_repair_live), and moves
+     * names under it: none is kept while it runs, nor from before it. */
+    names_paused++;
+    xfsmount_forget_names();
+    rc = xfsboot_repair_live(vol, path, r);
+    xfsmount_forget_names();
+    names_paused--;
+    return rc;
 }
