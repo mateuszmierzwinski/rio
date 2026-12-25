@@ -13,7 +13,7 @@ changes. It is kept current while the work goes on; a stage not yet reached says
 |---|---|---|
 | 0. Probe | What minikern lacks for Firefox at all, found with a Firefox known to work on Linux | a page from the network is drawn headless (2026-12-24); rows 11 to 14 open |
 | 1. Our build | Firefox built from source for riscv64 musl by a recipe of ours | built and running on the board (2026-12-24) |
-| 2. Native windows | Firefox's headless backend given RIO windows: frames and input through displayd's protocol, no GTK or Wayland call | **works** (2026-12-24): the browser window; pop-ups not yet |
+| 2. Native windows | Firefox's headless backend given RIO windows: frames and input through displayd's protocol, no GTK or Wayland call | **works** (2026-12-24): the browser window; its tabs are the desktop's (2026-12-25); pop-ups not yet |
 
 One unknown at a time (CLAUDE.md, ground rules): stage 0 keeps Firefox fixed and varies only the kernel;
 stage 1 keeps the kernel fixed and varies the build; stage 2 changes Firefox's own code.
@@ -208,6 +208,7 @@ Return pressed, the page loads), the zoom box resizes it to the screen and it la
 |---|---|
 | RIO's side: the window client, free of Gecko | `userland/ui/firefox/src/rio_window.{c,h}`; by itself, `test/rio_window_demo.c` |
 | Firefox's side: `widget/headless` shown in a RIO window, fed its input | `userland/ui/firefox/patches/0001-headless-widget-rio-windows.patch` |
+| The browser's tabs as the window's own small tabs: the script | `userland/ui/firefox/rio.cfg`, named by `autoconfig.js` |
 
 **To install and run it:**
 
@@ -217,6 +218,7 @@ userland/ui/firefox/build_firefox.sh                    # hours the first time
 scp -r .cache/ports/firefox/obj-rio/dist/firefox root@<board>:/opt/rio/
 # on the board: the libraries it links (Alpine's, stage 0) are in /opt/alpine/lib
 #   /opt/rio/firefox/browser/defaults/preferences/rio.js    a copy of userland/ui/firefox/rio.js
+#   /opt/rio/firefox/rio.cfg and /opt/rio/firefox/defaults/pref/autoconfig.js    copies of userland/ui/firefox's
 #   /etc/rio/areas.d/30-windows.conf: rw=/opt/rio/firefox/firefox rw=/opt/rio/firefox/firefox-bin on each line,
 #       then areactl -dir /etc/rio/areas.d   (a line naming a program not on the disk is refused whole:
 #       add the path when Firefox is installed, not before)
@@ -290,6 +292,24 @@ about the same, the cost is in what they share. Never leave `/proc/callerrors` a
 refused call is a console line under the lock. A call that returns nothing thousands of times a second is
 a wait that does not wait.
 
+**The browser's tabs are the desktop's (2026-12-25).** Firefox drew a strip of tabs of its own under the
+window's tab; on RIO the tab row is the desktop's, and a program's tabs go beside the window's own (the
+terminal's do). Now Firefox's do too (`refs/ui/2026-12-25-firefox-native-tabs.png`): its strip is hidden,
+each tab is a small tab of the window with its title, the selected one lit, and the "+" after them opens a
+new one. Three pieces:
+
+| Piece | What it does |
+|---|---|
+| `rio_window_tab()` and `RIO_TAB` in `rio_window.{c,h}` | displayd's `REQ_TAB` and `EV_TAB` (`window_proto.h`): up to eight small tabs a window |
+| `RioTabsObserver`, `SetRioTab`, `OnRioTab` in the widget's patch | hears the observer topic `rio-tab` (subject: the browser window; data: `<index> <0 gone, 1 shown, 2 active> <title>`) and sets the tab; sends `rio-tab-pressed` (subject: the window; data: the index, or 8 for the "+") when the desktop reports a press |
+| `rio.cfg` (Firefox's autoconfig: a script run with full rights at start, named by `defaults/pref/autoconfig.js`) | hides `#TabsToolbar`, tells the widget the tabs at every `TabOpen`, `TabClose`, `TabSelect`, `TabAttrModified`, `TabMove`, and selects or opens a tab when one is pressed |
+
+The script is a file beside the program, not part of the build: a change to it needs no build, only a new
+start. What the first cut does not have: a small tab has no close box (Control+W closes, as before); more
+than eight tabs show the eight that end with the selected one; a label holds 23 bytes. **What it taught:** a
+script's `window` reaches a C++ observer as the *inner* window (`nsPIDOMWindowInner`), not the proxy:
+query for both, or `WidgetUtils::DOMWindowToWidget` is handed nothing and says nothing.
+
 **Missing in this first cut, in the order they will be wanted:**
 
 1. Pop-up widgets (menus, the address bar's list, panels, tooltips, selects): each is a widget of its own
@@ -298,8 +318,37 @@ a wait that does not wait.
 3. The desktop's dark look is not passed on (`RIO_LOOK` arrives and is dropped).
 4. Keys go as plain key events: no input method, and only the keys in the patch's table.
 5. GTK is still linked, for font and theme lookups, though nothing of it reaches the display.
-6. Slow starts (stage 0, rows 14 and 18), the fork server and HTTP/3 switched off (rows 11, 12).
+6. Slow starts (stage 0, rows 14 and 18) and HTTP/3 switched off (row 11). The fork server is on since
+   2026-12-25.
 7. The CPU it still takes when idle and while a large page loads ("What it costs").
+
+**What still goes the Linux desktop's way (surveyed 2026-12-25, on Matt's word that Firefox "uses more of
+linux interfacing instead of RIO native frameworks").** From what `libxul.so` links (`readelf -d`: 50
+libraries, of which 13 are X11's and xcb's, 12 GTK's and its family, D-Bus) and what it asks of the kernel
+(`/proc/syscalls`). None of the first four rows draws or receives anything on RIO; they are loaded and
+relocated in every process all the same, and are what a GTK-free build would remove.
+
+| What | How Firefox does it here today | RIO's own way | Worth |
+|---|---|---|---|
+| Windows, frames, input | RIO's protocol (`rio_window`) | done | |
+| Tabs | the desktop's small tabs | done 2026-12-25 | |
+| Pop-ups: menus, the address bar's list, tooltips, selects | widgets with no window: not shown at all | an undecorated window placed by its owner (displayd lacks it) | high: the browser is not usable without its menus |
+| Light and dark, the accent | `RIO_LOOK` arrives and is dropped; GTK's theme is asked | `prefers-color-scheme` and the system colours from the desktop's look | medium, small |
+| The pointer's shape | `SetCursor` goes nowhere | the desktop's cursor plane, by a request displayd lacks | medium, small |
+| The screen's size | `MOZ_HEADLESS_WIDTH`/`HEIGHT` in the start script | asked of displayd at start | small |
+| GTK 3, GDK, Pango, Cairo, ATK, gdk-pixbuf, GIO, GLib | linked for font and theme lookups and the file chooser; 12 libraries a process | a build without `widget/gtk` (Firefox has no such configuration: a toolkit of our own in `widget/`) | high in start time and memory, large |
+| X11 and xcb (13 libraries) | linked because `widget/gtk` names them; never called | gone with the row above | with it |
+| D-Bus | linked; no bus on RIO, every call fails | gone with `--disable-dbus` | small: one configure flag to try |
+| The file chooser | GTK's, which has no window here | the desktop's files window (rio-files) asked to choose | medium |
+| The clipboard | `HeadlessClipboard`: inside Firefox only | the desktop's (there is none yet) | medium |
+| Fonts | fontconfig and FreeType, Alpine's, with Alpine's font files | the desktop's fonts through the same two libraries: only their configuration | small |
+| Sound | PulseAudio's client library to soundd | as it is: soundd speaks that protocol | none |
+| Drawing | WebRender in software (SWGL), every pixel on the processors | the GPU through the OS (plan E4.16's last condition): WebRender wants OpenGL ES 3, RIO has Vulkan | the largest single gain, and the largest piece of work |
+| Video | software decoders (libvpx, dav1d, ffvpx) | the JH7110's hardware decoder has no driver in RIO | large |
+| Between its processes | unix sockets with descriptors passed, memfd shared memory | as it is: the kernel has both, and ports and areas would mean rewriting Firefox's IPC | none |
+| Starting processes | its fork server (on since 2026-12-25) | as it is | done |
+| Storage | SQLite on files: a journal made and removed a transaction, `fsync` | as it is; the cost is the kernel's to cut (K5.7) | |
+| The sandbox | seccomp filters | as it is: the kernel has them | none |
 
 ## 5. Checklist for a new Firefox release
 
@@ -312,8 +361,12 @@ a wait that does not wait.
    `configure` or early in the build is most likely one of stage 1's rows again, in a new place.
 4. If `patches/0001-...` does not apply: the files it changes are `widget/headless/Headless{Widget,
    CompositorWidget}.{h,cpp}` and `moz.build`. Apply by hand against section 4's table (what each hook does),
-   then make the patch again with `diff -u` of the two trees.
-5. Install as section 4 says, `rio.js` included (a new release adds telemetry of its own: watch
+   then make the patch again with `diff -u` of the two trees. While trying a change to the widget by hand,
+   `build_firefox.sh rebuild` builds the tree as it stands (the `build` step refuses a tree its patch neither
+   applies to nor comes off: `patch -N` once put a hunk on twice). The tabs' script names Firefox's own
+   things (`gBrowser`, `#TabsToolbar`, the `Tab*` events, `browser-delayed-startup-finished`): check each
+   still exists.
+5. Install as section 4 says, `rio.js`, `rio.cfg` and `defaults/pref/autoconfig.js` included (a new release adds telemetry of its own: watch
    `/proc/syscalls` for writes after the start, row 16). Run stage 0's three pages headless first (`--screenshot`, no `MOZ_RIO`): they
    separate a kernel or library problem from one of the window's. Then with `MOZ_RIO=1`.
 6. When something fails on the board, section 2's instruments say where: the kernel's fatal-fault report,

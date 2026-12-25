@@ -147,6 +147,7 @@ static bool as_ours(const struct window_event *from, struct rio_event *to) {
     case EV_KEY: to->kind = RIO_KEY; return true;
     case EV_CLOSE: to->kind = RIO_CLOSE; return true;
     case EV_LOOK: to->kind = RIO_LOOK; return true;
+    case EV_TAB: to->kind = RIO_TAB; return true;
     default: return false;
     }
 }
@@ -336,6 +337,20 @@ bool rio_window_resize(struct rio_window *w, int32_t width, int32_t height) {
 void rio_window_title(struct rio_window *w, const char *title) {
     struct window_request r = {.kind = REQ_TITLE, .handle = w->handle};
     snprintf(r.title, sizeof r.title, "%s", title != NULL ? title : "");
+    pthread_mutex_lock(&c.lock);
+    if (w->open) {
+        (void)put(&r);
+    }
+    pthread_mutex_unlock(&c.lock);
+}
+
+void rio_window_tab(struct rio_window *w, uint32_t index, bool shown, bool active, const char *title) {
+    struct window_request r = {.kind = REQ_TAB, .handle = w->handle, .x = (int32_t)index,
+                               .y = !shown ? TAB_GONE : active ? TAB_ACTIVE : TAB_SHOWN};
+    if (index >= WINDOW_TABS) {
+        return;
+    }
+    snprintf(r.title, WINDOW_TAB_LABEL, "%s", title != NULL ? title : "");
     pthread_mutex_lock(&c.lock);
     if (w->open) {
         (void)put(&r);

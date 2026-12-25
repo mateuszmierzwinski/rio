@@ -120,8 +120,12 @@ fetch_source() {
 rio_windows() {
     cp "$here/src/rio_window.c" "$here/src/rio_window.h" "$root/userland/ui/protocol/window_proto.h" \
         "$src/widget/headless/"
+    # Applied already (it comes off cleanly): nothing to do. Else it must go on
+    # whole. `patch -N` alone put a hunk on twice when a patched file had been
+    # edited by hand since (2026-12-25).
     for p in "$here"/patches/*.patch; do
-        (cd "$src" && patch -p1 -s -N -r - < "$p" >/dev/null) || true # applied already: nothing to do
+        (cd "$src" && patch -p1 -s -R --dry-run < "$p" >/dev/null 2>&1) && continue
+        (cd "$src" && patch -p1 -s < "$p") || { echo "build_firefox: $p does not apply" >&2; return 1; }
     done
 }
 
@@ -190,6 +194,11 @@ configure | all) rio_windows && mozconfig && environment && mach configure ;;
 esac
 case $step in
 build | all) rio_windows && mozconfig && environment && mach build ;;
+esac
+case $step in
+# The tree as it stands, sources and patch left alone: for trying a change to
+# the widget by hand before the patch is made again from it.
+rebuild) mozconfig && environment && mach build ;;
 esac
 case $step in
 package | all) environment && mach package && echo "$work/obj-rio/dist/firefox" ;;

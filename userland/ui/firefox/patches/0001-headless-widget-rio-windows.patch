@@ -1,6 +1,6 @@
 diff -u -r a/widget/headless/HeadlessCompositorWidget.cpp b/widget/headless/HeadlessCompositorWidget.cpp
---- a/widget/headless/HeadlessCompositorWidget.cpp	2026-12-24 06:16:45.688973469 -0500
-+++ b/widget/headless/HeadlessCompositorWidget.cpp	2026-12-24 06:16:45.741340064 -0500
+--- a/widget/headless/HeadlessCompositorWidget.cpp	2026-06-01 12:12:50.000000000 -0400
++++ b/widget/headless/HeadlessCompositorWidget.cpp	2026-12-25 07:10:37.306230966 -0500
 @@ -5,6 +5,8 @@
  #include "mozilla/widget/PlatformWidgetTypes.h"
  #include "HeadlessCompositorWidget.h"
@@ -61,8 +61,8 @@ diff -u -r a/widget/headless/HeadlessCompositorWidget.cpp b/widget/headless/Head
    return reinterpret_cast<uintptr_t>(mWidget);
  }
 diff -u -r a/widget/headless/HeadlessCompositorWidget.h b/widget/headless/HeadlessCompositorWidget.h
---- a/widget/headless/HeadlessCompositorWidget.h	2026-12-24 06:16:45.679973428 -0500
-+++ b/widget/headless/HeadlessCompositorWidget.h	2026-12-24 06:16:45.739884456 -0500
+--- a/widget/headless/HeadlessCompositorWidget.h	2026-06-01 12:12:49.000000000 -0400
++++ b/widget/headless/HeadlessCompositorWidget.h	2026-12-25 07:10:37.315667489 -0500
 @@ -8,6 +8,9 @@
  #include "mozilla/widget/CompositorWidget.h"
  
@@ -100,9 +100,9 @@ diff -u -r a/widget/headless/HeadlessCompositorWidget.h b/widget/headless/Headle
    // See GtkCompositorWidget for the justification for this mutex.
    DataMutex<LayoutDeviceIntSize> mClientSize;
 diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget.cpp
---- a/widget/headless/HeadlessWidget.cpp	2026-12-24 06:16:45.671973392 -0500
-+++ b/widget/headless/HeadlessWidget.cpp	2026-12-24 07:22:22.891319323 -0500
-@@ -21,6 +21,11 @@
+--- a/widget/headless/HeadlessWidget.cpp	2026-06-01 12:12:49.000000000 -0400
++++ b/widget/headless/HeadlessWidget.cpp	2026-12-25 07:10:37.325397580 -0500
+@@ -21,6 +21,18 @@
  #include "mozilla/widget/Screen.h"
  #include "nsIScreen.h"
  #include "HeadlessKeyBindings.h"
@@ -111,10 +111,17 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
 +#include "nsThreadUtils.h"
 +#include "prenv.h"
 +#include "rio_window.h"
++#include "mozilla/Services.h"
++#include "mozilla/WidgetUtils.h"
++#include "nsIAppWindow.h"
++#include "nsIDocShell.h"
++#include "nsIObserver.h"
++#include "nsIObserverService.h"
++#include "nsPIDOMWindow.h"
  
  using namespace mozilla;
  using namespace mozilla::gfx;
-@@ -84,6 +89,282 @@
+@@ -84,6 +96,359 @@
    }
  }
  
@@ -149,6 +156,79 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
 +  }
 +}
 +
++// The browser's tabs as the RIO window's own small tabs. The browser's
++// script says what each is with a "rio-tab" notification (the subject its
++// window, the data "<index> <0 gone, 1 shown, 2 active> <title>"), and hears
++// "rio-tab-pressed" (the subject its window, the data the index, or the
++// number of tabs for the "+") when the desktop reports a press.
++class RioTabsObserver final : public nsIObserver {
++ public:
++  NS_DECL_ISUPPORTS
++  NS_DECL_NSIOBSERVER
++  static void Ensure();
++
++ private:
++  ~RioTabsObserver() = default;
++};
++
++NS_IMPL_ISUPPORTS(RioTabsObserver, nsIObserver)
++
++void RioTabsObserver::Ensure() {
++  static bool sObserving = false;
++  nsCOMPtr<nsIObserverService> obs = services::GetObserverService();
++  if (sObserving || !obs) {
++    return;
++  }
++  sObserving = true;
++  RefPtr<RioTabsObserver> observer = new RioTabsObserver();
++  obs->AddObserver(observer, "rio-tab", false);
++}
++
++NS_IMETHODIMP
++RioTabsObserver::Observe(nsISupports* aSubject, const char* aTopic,
++                         const char16_t* aData) {
++  // A script's `window` comes through as the inner window or as its proxy.
++  nsCOMPtr<nsPIDOMWindowOuter> window = do_QueryInterface(aSubject);
++  if (nsCOMPtr<nsPIDOMWindowInner> inner = do_QueryInterface(aSubject)) {
++    window = inner->GetOuterWindow();
++  }
++  nsCOMPtr<nsIWidget> widget =
++      window ? widget::WidgetUtils::DOMWindowToWidget(window) : nullptr;
++  if (widget && aData && sRioWidgets &&
++      sRioWidgets->Contains(static_cast<HeadlessWidget*>(widget.get()))) {
++    static_cast<HeadlessWidget*>(widget.get())
++        ->SetRioTab(nsDependentString(aData));
++  }
++  return NS_OK;
++}
++
++void HeadlessWidget::SetRioTab(const nsAString& aSpec) {
++  if (!mRioWindow || aSpec.Length() < 3) {
++    return;
++  }
++  uint32_t index = aSpec[0] - '0';
++  uint32_t state = aSpec[2] - '0';
++  NS_ConvertUTF16toUTF8 title(
++      Substring(aSpec, aSpec.Length() > 4 ? 4 : aSpec.Length()));
++  rio_window_tab(mRioWindow, index, state != 0, state == 2, title.get());
++}
++
++void HeadlessWidget::OnRioTab(int32_t aIndex) {
++  nsCOMPtr<nsIObserverService> obs = services::GetObserverService();
++  nsCOMPtr<nsIAppWindow> appWindow =
++      mWidgetListener ? mWidgetListener->GetAppWindow() : nullptr;
++  nsCOMPtr<nsIDocShell> shell;
++  nsCOMPtr<mozIDOMWindowProxy> window;
++  if (!obs || !appWindow ||
++      NS_FAILED(appWindow->GetDocShell(getter_AddRefs(shell))) || !shell ||
++      NS_FAILED(shell->GetDomWindow(getter_AddRefs(window))) || !window) {
++    return;
++  }
++  nsAutoString which;
++  which.AppendInt(aIndex);
++  obs->NotifyObservers(window, "rio-tab-pressed", which.get());
++}
++
 +void HeadlessWidget::OpenRioWindow() {
 +  if (mRioWindow || mDestroyed || !UseRio() ||
 +      (mWindowType != WindowType::TopLevel &&
@@ -172,6 +252,7 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
 +    ClearOnShutdown(&sRioWidgets);
 +  }
 +  sRioWidgets->AppendElement(this);
++  RioTabsObserver::Ensure();
 +  if (mCompositorWidget) {
 +    mCompositorWidget->SetRioWindow(mRioWindow);
 +  }
@@ -218,6 +299,9 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
 +      ResizeInternal(aEvent.x, aEvent.y, true);
 +      break;
 +    case RIO_LOOK:
++      break;
++    case RIO_TAB:
++      OnRioTab(aEvent.x);
 +      break;
 +  }
 +}
@@ -397,7 +481,7 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
  HeadlessWidget::~HeadlessWidget() {
    LOG(("HeadlessWidget::~HeadlessWidget() [%p]\n", (void*)this));
  
-@@ -96,6 +377,7 @@
+@@ -96,6 +461,7 @@
    }
    LOG(("HeadlessWidget::Destroy [%p]\n", (void*)this));
    mDestroyed = true;
@@ -405,7 +489,7 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
  
    if (sActiveWindows) {
      int32_t index = sActiveWindows->IndexOf(this);
-@@ -174,6 +456,9 @@
+@@ -174,6 +540,9 @@
         mWindowType == WindowType::Dialog)) {
      RaiseWindow();
    }
@@ -415,7 +499,7 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
  
    ApplySizeModeSideEffects();
  }
-@@ -243,6 +528,7 @@
+@@ -243,6 +612,7 @@
      MOZ_ASSERT(mCompositorWidget,
                 "HeadlessWidget::SetCompositorWidgetDelegate called with a "
                 "non-HeadlessCompositorWidget");
@@ -423,7 +507,7 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
    } else {
      mCompositorWidget = nullptr;
    }
-@@ -258,6 +544,9 @@
+@@ -258,6 +628,9 @@
                                      bool aRepaint) {
    ConstrainSize(&aWidth, &aHeight);
    mBounds.SizeTo(LayoutDeviceIntSize(aWidth, aHeight));
@@ -434,8 +518,8 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
    if (mCompositorWidget) {
      mCompositorWidget->NotifyClientSizeChanged(mBounds.Size());
 diff -u -r a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
---- a/widget/headless/HeadlessWidget.h	2026-12-24 06:16:45.663973356 -0500
-+++ b/widget/headless/HeadlessWidget.h	2026-12-24 07:22:22.888564956 -0500
+--- a/widget/headless/HeadlessWidget.h	2026-06-01 12:12:49.000000000 -0400
++++ b/widget/headless/HeadlessWidget.h	2026-12-25 07:10:37.334492740 -0500
 @@ -34,6 +34,9 @@
  #  define MOZ_HEADLESS_SCROLL_DELTA_MODE -1
  #endif
@@ -446,7 +530,7 @@ diff -u -r a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
  namespace mozilla {
  enum class NativeKeyBindingsType : uint8_t;
  namespace widget {
-@@ -72,10 +75,11 @@
+@@ -72,10 +75,12 @@
    void Invalidate(const LayoutDeviceIntRect& aRect) override {
      // TODO: see if we need to do anything here.
    }
@@ -459,10 +543,11 @@ diff -u -r a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
 +  // An event of the RIO window's, on the main thread. aWidget is checked
 +  // against the widgets that have a window: it may be gone by now.
 +  static void DeliverRioEvent(void* aWidget, const rio_event& aEvent);
++  void SetRioTab(const nsAString& aSpec);
    LayoutDeviceIntPoint WidgetToScreenOffset() override;
    void SetInputContext(const InputContext& aContext,
                         const InputContextAction& aAction) override {
-@@ -129,6 +133,21 @@
+@@ -129,6 +134,22 @@
  
   private:
    ~HeadlessWidget();
@@ -472,6 +557,7 @@ diff -u -r a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
 +  void OnRioEvent(const rio_event& aEvent);
 +  void OnRioPointer(const rio_event& aEvent);
 +  void OnRioKey(const rio_event& aEvent);
++  void OnRioTab(int32_t aIndex);
 +  void DispatchRioButton(const LayoutDeviceIntPoint& aPoint, int16_t aButton,
 +                         bool aDown);
 +  rio_window* mRioWindow = nullptr;
@@ -485,8 +571,8 @@ diff -u -r a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
    bool mVisible;
    bool mDestroyed;
 diff -u -r a/widget/headless/moz.build b/widget/headless/moz.build
---- a/widget/headless/moz.build	2026-12-24 06:16:45.696973504 -0500
-+++ b/widget/headless/moz.build	2026-12-24 06:16:45.737035172 -0500
+--- a/widget/headless/moz.build	2026-06-01 12:12:49.000000000 -0400
++++ b/widget/headless/moz.build	2026-12-25 07:10:37.344017638 -0500
 @@ -27,6 +27,11 @@
      "HeadlessWidget.cpp",
  ]

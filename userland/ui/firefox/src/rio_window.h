@@ -28,7 +28,13 @@ enum rio_event_kind {
     RIO_CLOSE,       /* the tab's close box */
     RIO_RESIZE,      /* the desktop asks for a content of x by y (maximized, or put back) */
     RIO_LOOK,        /* light or dark changed: dark says which */
+    RIO_TAB,         /* a small tab beside the window's own was pressed: x says which, RIO_TAB_NEW the "+" */
 };
+
+/* The small tabs a window may show beside its own (a browser's tabs), and
+ * what a press of the "+" after them reports. */
+#define RIO_TABS 8
+#define RIO_TAB_NEW RIO_TABS
 
 struct rio_event {
     enum rio_event_kind kind;
@@ -59,6 +65,11 @@ void rio_window_close(struct rio_window *w);
 
 bool rio_window_resize(struct rio_window *w, int32_t width, int32_t height);
 void rio_window_title(struct rio_window *w, const char *title);
+
+/* Small tab `index` (0 to RIO_TABS - 1) of the window: shown with `title`,
+ * `active` or not, or taken away. The desktop draws them and reports a press
+ * as RIO_TAB; the program shows the tab it names. */
+void rio_window_tab(struct rio_window *w, uint32_t index, bool shown, bool active, const char *title);
 
 /* The content's pixels, for drawing: false when the window is closed. Every
  * lock that says true is followed by one unlock, which tells the desktop

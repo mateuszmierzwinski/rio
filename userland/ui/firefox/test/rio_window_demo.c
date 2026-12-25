@@ -2,14 +2,15 @@
  *
  * rio_window_demo — the Firefox port's window client by itself: a window
  * drawn the way Firefox's compositor will draw (lock, write, unlock), its
- * events printed. `rio_window_demo [seconds]`; it ends on the close box. */
+ * events printed, two small tabs beside its own that a press makes active
+ * and the "+" adds to. `rio_window_demo [seconds]`; it ends on the close box. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
 #include "rio_window.h"
 
-static volatile int closed, events_seen, wanted_w, wanted_h;
+static volatile int closed, events_seen, wanted_w, wanted_h, tabs = 2, active, tabs_changed = 1;
 
 static void on_event(void *self, const struct rio_event *e) {
     (void)self;
@@ -21,7 +22,21 @@ static void on_event(void *self, const struct rio_event *e) {
         closed = 1;
     } else if (e->kind == RIO_RESIZE) {
         wanted_w = e->x, wanted_h = e->y;
+    } else if (e->kind == RIO_TAB) { /* a small tab pressed: it becomes the active one; the "+" adds one */
+        tabs += e->x == RIO_TAB_NEW && tabs < RIO_TABS ? 1 : 0;
+        active = e->x == RIO_TAB_NEW ? tabs - 1 : e->x;
+        tabs_changed = 1;
     }
+}
+
+/* The window's small tabs as they stand: "page 1" to "page n", one active. */
+static void show_tabs(struct rio_window *w) {
+    char name[16];
+    for (int i = 0; i < RIO_TABS; i++) {
+        snprintf(name, sizeof name, "page %d", i + 1);
+        rio_window_tab(w, (uint32_t)i, i < tabs, i == active, name);
+    }
+    tabs_changed = 0;
 }
 
 /* A frame: a gradient that moves with `step`, opaque. */
@@ -51,6 +66,9 @@ int main(int argc, char **argv) {
         if (wanted_w > 0) {
             printf("resize to %dx%d: %d\n", wanted_w, wanted_h, rio_window_resize(w, wanted_w, wanted_h));
             wanted_w = 0;
+        }
+        if (tabs_changed) {
+            show_tabs(w);
         }
         draw(w, (uint32_t)i * 4u);
         usleep(100000);
