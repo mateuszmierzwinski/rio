@@ -55,6 +55,28 @@ static void check_machine(void)
 	check_that("getcpu-numbers", cpu < 1024 && node == 0, cpu);
 }
 
+#ifdef __riscv
+/* What the processor has, asked the architecture's way: the base, F, D, C
+ * and the two bit-manipulation extensions every board this runs on has, and
+ * "unknown" for a key there is none of. A runtime's compiler picks its
+ * instructions by this. */
+static void check_hwprobe(void)
+{
+	struct {
+		long long key;
+		unsigned long long value;
+	} p[3] = {{3, 0}, {4, 0}, {4242, 7}};
+	check_rc("hwprobe", syscall(258 /* riscv_hwprobe */, p, 3, 0, NULL, 0), 0);
+	check_that("hwprobe-base", p[0].key == 3 && (p[0].value & 1) != 0, p[0].value);
+	check_that("hwprobe-fd-c-zba-zbb", p[1].key == 4 && (p[1].value & 0x1b) == 0x1b, p[1].value);
+	check_that("hwprobe-unknown-key", p[2].key == -1 && p[2].value == 0, p[2].key);
+}
+#else
+static void check_hwprobe(void)
+{
+}
+#endif
+
 static void check_affinity(void)
 {
 	cpu_set_t set, one;
@@ -364,6 +386,7 @@ int main(int argc, char **argv)
 	}
 	check_start();
 	check_machine();
+	check_hwprobe();
 	check_affinity();
 	check_limits();
 	check_endings();

@@ -36,6 +36,7 @@
 #include "kernel/sched.h"
 #include "kernel/swap.h"
 #include "kernel/signal.h"
+#include "arch/riscv/sbi.h"
 #include "arch/riscv/mmu.h"
 #include "arch/riscv/sigframe.h"
 #include "arch/riscv/timer.h"
@@ -2070,37 +2071,74 @@ static int64_t sys_pselect6(struct trapframe *tf) {
     return rc;
 }
 
-/* `riscv_hwprobe` — the architecture's own feature query, and something the
- * ARM project had no counterpart for.
+/* `riscv_hwprobe` — the architecture's own feature query.
  *
- * A runtime asks which extensions the hart has, so that it can pick between
- * code paths. Answering **zero for every key** is the conservative truth
- * here: it says "none of the optional extensions", and a runtime then uses
- * its baseline paths, which is what this kernel wants anyway. Claiming an
- * extension that is not there would make it emit instructions that trap.
+ * A runtime asks which extensions the harts have, so that it can pick between
+ * code paths. **The answer is the board's, as Linux gives it** (the U74:
+ * rv64imafdc with Zba and Zbb, the string /proc/cpuinfo has). It was zero for
+ * every key, "none of the optional extensions", on the thought that a
+ * baseline path is always safe. It is not always *travelled*: Firefox's
+ * compiler for JavaScript then took its paths for a processor with no bit
+ * manipulation, which nobody runs any more, and scripts went wrong in ways
+ * that looked like the page's fault (2026-12-25). Say what is there.
  *
- * A value array is pairs of {key, value}; the key is echoed and the value
- * zeroed, which is the "unknown key" convention the interface defines. */
-#define HWPROBE_KEY_MVENDORID 0u
-#define HWPROBE_KEY_MARCHID 1u
-#define HWPROBE_KEY_MIMPID 2u
+ * A value array is pairs of {key, value}; a key this kernel does not know is
+ * answered with key -1 and value 0, as the interface defines. */
+#define HWPROBE_KEY_MVENDORID 0
+#define HWPROBE_KEY_MARCHID 1
+#define HWPROBE_KEY_MIMPID 2
+#define HWPROBE_KEY_BASE_BEHAVIOR 3
+#define HWPROBE_KEY_IMA_EXT_0 4
+#define HWPROBE_KEY_CPUPERF_0 5
+#define HWPROBE_BASE_BEHAVIOR_IMA 1u
+#define HWPROBE_IMA_FD (1u << 0)
+#define HWPROBE_IMA_C (1u << 1)
+#define HWPROBE_EXT_ZBA (1u << 3)
+#define HWPROBE_EXT_ZBB (1u << 4)
+#define HWPROBE_MISALIGNED_EMULATED 1u /* the firmware does them, a trap each */
+#define SBI_BASE_ID_OF_KEY_0 4 /* SBI base: mvendorid 4, marchid 5, mimpid 6 */
 
 struct user_hwprobe {
     int64_t key;
     uint64_t value;
 };
 
+/* One key's value; false for a key this kernel does not know. */
+static bool hwprobe_value(int64_t key, uint64_t *value) {
+    switch (key) {
+    case HWPROBE_KEY_MVENDORID:
+    case HWPROBE_KEY_MARCHID:
+    case HWPROBE_KEY_MIMPID: {
+        struct sbi_ret r = sbi_call(SBI_EXT_BASE, SBI_BASE_ID_OF_KEY_0 + key, 0, 0, 0, 0);
+        *value = r.error == 0 ? (uint64_t)r.value : 0;
+        return true;
+    }
+    case HWPROBE_KEY_BASE_BEHAVIOR:
+        *value = HWPROBE_BASE_BEHAVIOR_IMA;
+        return true;
+    case HWPROBE_KEY_IMA_EXT_0:
+        *value = HWPROBE_IMA_FD | HWPROBE_IMA_C | HWPROBE_EXT_ZBA | HWPROBE_EXT_ZBB;
+        return true;
+    case HWPROBE_KEY_CPUPERF_0:
+        *value = HWPROBE_MISALIGNED_EMULATED;
+        return true;
+    default:
+        return false;
+    }
+}
+
 static int64_t sys_riscv_hwprobe(struct trapframe *tf) {
     struct user_hwprobe *pairs = (struct user_hwprobe *)(uintptr_t)sysarg(tf, 0);
     uint64_t count = sysarg(tf, 1);
-    if (count > 64u || !may_read(pairs, count * sizeof *pairs)) {
+    if (count > 64u || !may_read(pairs, count * sizeof *pairs) ||
+        !uspace_can_write((virt_t)(uintptr_t)pairs, (uint32_t)(count * sizeof *pairs))) {
         return KERR_FAULT;
     }
     for (uint64_t i = 0; i < count; i++) {
-        /* A negative key is how the interface says "I do not know this
-         * one", and it is distinguishable from a key whose value is 0. */
-        pairs[i].key = pairs[i].key <= (int64_t)HWPROBE_KEY_MIMPID ? pairs[i].key : -1;
         pairs[i].value = 0;
+        if (!hwprobe_value(pairs[i].key, &pairs[i].value)) {
+            pairs[i].key = -1; /* "I do not know this one", told apart from a key whose value is 0 */
+        }
     }
     return 0;
 }

@@ -621,6 +621,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   children's too, as on Linux, and everything displayd launched would run ahead of everything). musl's
   `sched_setscheduler` answers ENOSYS without asking: call it with `syscall()`. `tests/userland/lateness` measures
   what such a thread feels under a load (`lateness 40` and `lateness 40 20`).
+- **`riscv_hwprobe` says what the board has** (2026-12-25): the base, F, D, C, Zba and Zbb (the U74, as
+  `/proc/cpuinfo`'s string), the machine's three ids from the firmware, and misaligned accesses as emulated. It
+  answered zero for every key, on the thought that a runtime's baseline path is the safe one; a baseline path is
+  also the one nobody runs any more. (It was suspected of Firefox's JIT fault and cleared: that one is Firefox's own,
+  shown by running the same binary on Linux on the board. **When a large program misbehaves only here, run it on the
+  Linux oracle before reading the kernel for a day**: `tools/linux/boot_board.sh linux`, RIO's root mounted
+  `-o ro,norecovery`, a chroot of it with tmpfs on `/tmp` and `/root`. It took twenty minutes.) `tests/userland/misc`.
 - **A segment no larger than the peer said it takes** (2026-12-25). TCP read the MSS option of the peer's SYN and
   sent 1460-byte segments all the same. A server behind a tunnel says less (Wikimedia's load balancers: 1,436) and
   drops what is larger without a word: the ClientHello of a TLS handshake, 1,527 bytes with today's key shares, sat
