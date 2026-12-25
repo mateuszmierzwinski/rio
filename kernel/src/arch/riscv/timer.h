@@ -49,6 +49,20 @@ void timer_continue_from(uint64_t ns);
 /* Nanoseconds since boot, from the counter and the frequency. */
 uint64_t timer_ns(void);
 
+/* The time this hart last read with `timer_ns`: no older than its last
+ * entry into the kernel, and no trap into the firmware. For a caller that
+ * decides in milliseconds (a slice, a beat), never for a time a program is
+ * told. */
+uint64_t timer_ns_recent(void);
+
+/* How many times the counter was read and the comparator set since boot
+ * (loosely counted): each is a call into the firmware here. */
+void timer_firmware_calls(uint64_t *reads, uint64_t *sets, uint64_t *left_alone);
+
+/* Whether `timer_arm_at` leaves the comparator alone when it is already set
+ * for sooner (on by default; `left_alone` above counts those). */
+void timer_arm_only_for_sooner(bool on);
+
 /* How many ticks have been taken, and the configured rate. */
 uint64_t timer_ticks(void);
 

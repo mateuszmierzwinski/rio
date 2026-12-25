@@ -7,6 +7,7 @@
 #include "core/errno.h"
 #include "arch/riscv/timer.h"
 #include "core/tty.h"
+#include "kernel/file.h"
 #include "kernel/sched.h"
 #include "kernel/signal.h"
 #include "kernel/uspace.h"
@@ -249,10 +250,12 @@ void ktty_poll(void) {
             /* Whoever is blocked in `ktty_read` is waiting on the terminal
              * itself as a channel, and whoever polls it on the poller key. */
             (void)sched_wake_on(&term, SCHED_MAX_THREADS);
+            file_readiness_changed(NULL); /* the console is many files: every poller looks */
             (void)sched_futex_wake(SCHED_POLLER_KEY, 64u);
             break;
         case TTY_END_OF_FILE:
             (void)sched_wake_on(&term, SCHED_MAX_THREADS);
+            file_readiness_changed(NULL); /* the console is many files: every poller looks */
             (void)sched_futex_wake(SCHED_POLLER_KEY, 64u);
             break;
         case TTY_NOTHING:

@@ -1,6 +1,8 @@
 #include "kernel/filecache.h"
 #include "kernel/chardev.h"
 #include "kernel/fdobjects.h"
+#include "kernel/pollwait.h"
+#include "kernel/sharedfile.h"
 
 #include "core/reclock.h"
 #include "kernel/random.h"
@@ -802,7 +804,7 @@ static void copy_path(const char *from, char *to, uint32_t room) {
 static int write_bounced(struct writefile *w, const void *buf, uint32_t n, uint64_t at) {
     uint8_t *bounce = kzalloc(n < WRITE_BOUNCE ? (n == 0 ? 1u : n) : WRITE_BOUNCE);
     uint32_t done = 0;
-    int rc = bounce == NULL ? KERR_NOMEM : KERR_OK;
+    int rc = bounce == NULL ? KERR_NOMEM : sharedfile_flush_path(w->path); /* mappers' stores first: the pages are read again below */
     if (rc == KERR_OK && n == 0) {
         rc = xfsmount_write_at(w->dir, w->leaf, at, NULL, 0);
     }
@@ -814,6 +816,17 @@ static int write_bounced(struct writefile *w, const void *buf, uint32_t n, uint6
         done += chunk;
     }
     kfree(bounce);
+    if (rc == KERR_OK) {
+        sharedfile_wrote(w->path, at, n); /* who maps the file shared sees the write */
+    }
+    return rc;
+}
+
+int fdobjects_write_path_at(const char *path, uint64_t off, const void *bytes, uint32_t n) {
+    char *names = kzalloc(2u * WRITEFILE_PATH_MAX); /* directory, then leaf: too large for a kernel stack */
+    int rc = names == NULL ? KERR_NOMEM : split_path(path, names, names + WRITEFILE_PATH_MAX);
+    rc = rc != KERR_OK ? rc : xfsmount_write_at(names, names + WRITEFILE_PATH_MAX, off, bytes, n);
+    kfree(names);
     return rc;
 }
 
@@ -848,7 +861,7 @@ static int32_t writefile_write(struct file *f, const void *buf, uint32_t n) {
 static int32_t read_path_bounced(const char *path, void *buf, uint32_t n, uint64_t at) {
     uint8_t *bounce = kzalloc(n < WRITE_BOUNCE ? (n == 0 ? 1u : n) : WRITE_BOUNCE);
     uint32_t done = 0;
-    int rc = bounce == NULL ? KERR_NOMEM : KERR_OK;
+    int rc = bounce == NULL ? KERR_NOMEM : sharedfile_flush_path(path); /* what mappers stored is read too */
     while (rc == KERR_OK && done < n) {
         uint32_t chunk = n - done < WRITE_BOUNCE ? n - done : WRITE_BOUNCE, got = 0;
         rc = xfsmount_read_path_at(path, at + done, bounce, chunk, &got);
@@ -968,13 +981,18 @@ __attribute__((noinline)) static void follow_orphan(const char *from, const char
             diskfiles[i].orphan = true;
         }
     }
+    sharedfile_moved(was, to);
 }
 
 int fdobjects_unlink(const char *path) {
     char hidden[WRITEFILE_PATH_MAX * 2u];
     int rc;
     if (writers_of(path) == 0) {
-        return xfsmount_unlink_path(path);
+        rc = xfsmount_unlink_path(path);
+        if (rc == KERR_OK) {
+            sharedfile_forget(path); /* mapped still, by nobody who holds it open */
+        }
+        return rc;
     }
     rc = orphan_name(path, hidden);
     rc = rc != KERR_OK ? rc : xfsmount_rename_path(path, hidden);
@@ -1805,6 +1823,7 @@ static uint32_t epoll_poll(struct file *f) {
             continue;
         }
         watched = fd_get(ep->watch[i].fd);
+        pollwait_met(watched); /* who waits for this instance waits for what it watches */
         if (watched != NULL && (file_poll(watched) & ep->watch[i].events) != 0) {
             return EPOLLIN;
         }
@@ -1945,6 +1964,7 @@ int fdobjects_epoll_collect(int32_t epfd, struct user_epoll_event *out, uint32_t
             ep->watch[i].used = false;
             continue;
         }
+        pollwait_met(watched);
         ready = file_poll(watched) & ep->watch[i].events;
         if (is_reported(&ep->watch[i], watched, ready)) {
             out[found].events = ready;
@@ -2133,7 +2153,9 @@ int fdobjects_sync(int32_t fd) {
         return KERR_BADF;
     }
     if (f->ops == &writefile_ops) {
-        return xfsmount_sync_path(((const struct writefile *)f->priv)->path);
+        const char *path = ((const struct writefile *)f->priv)->path;
+        int rc = sharedfile_flush_path(path);
+        return rc != KERR_OK ? rc : xfsmount_sync_path(path);
     }
     if (f->ops == &dirfile_ops) {
         return xfsmount_sync_path(((const struct dirfile *)f->priv)->path);
@@ -2191,6 +2213,15 @@ bool fdobjects_open_under(const char *at) {
 
 /* The path any file descriptor was opened from — a file being read or
  * written, or a directory — for `fchmod`; NULL for anything else. */
+const char *fdobjects_regular_path(int32_t fd) {
+    const struct file *f = fd_get(fd);
+    if (f == NULL || (f->ops != &diskfile_ops && f->ops != &writefile_ops)) {
+        return NULL;
+    }
+    return f->ops == &diskfile_ops ? ((const struct diskfile *)f->priv)->path
+                                   : ((const struct writefile *)f->priv)->path;
+}
+
 const char *fdobjects_file_path(int32_t fd) {
     struct file *f = fd_use(fd);
     if (f == NULL) {

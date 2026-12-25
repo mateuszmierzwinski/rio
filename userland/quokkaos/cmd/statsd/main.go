@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/adapters/procfs"
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/adapters/sysarea"
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/stats"
 )
 
@@ -37,7 +38,7 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	samples := newSampler(stats.New(procfs.Files{}))
+	samples := newSampler(newSource())
 	go samples.run(ctx, *every) // ends with ctx
 	r, err := newRouter(samples)
 	if err != nil {
@@ -47,6 +48,17 @@ func main() {
 	if err := serve(ctx, newServer(*addr, r)); err != nil {
 		log.Fatalf("statsd: %v", err)
 	}
+}
+
+// newSource is where snapshots come from: the kernel's system-information
+// area, a copy of memory a sample, or /proc's files on a kernel without it.
+func newSource() Snapshotter {
+	area, err := sysarea.Open(sysarea.Path)
+	if err != nil {
+		log.Printf("statsd: no %s (%v); reading /proc", sysarea.Path, err)
+		return stats.New(procfs.Files{})
+	}
+	return stats.NewFromArea(area)
 }
 
 // newServer bounds how long a client may take, so a slow or idle one

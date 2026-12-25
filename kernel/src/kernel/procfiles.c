@@ -10,6 +10,8 @@
 #include "arch/riscv/timer.h"
 #include "arch/riscv/trap.h"
 #include "core/caps.h"
+#include "core/console.h"
+#include "core/errno.h"
 #include "core/loadavg.h"
 #include "core/proclabels.h"
 #include "core/utsname.h"
@@ -26,6 +28,7 @@
 #include "kernel/swap.h"
 #include "kernel/socket.h"
 #include "kernel/synthfs.h"
+#include "kernel/sysarea.h"
 #include "kernel/uspace.h"
 #include "kernel/volumes.h"
 #include "kernel/wallclock.h"
@@ -643,6 +646,123 @@ static void install_device_nodes(void) {
     }
 }
 
+/* The die's temperature for the system-information area, from whoever has a
+ * sensor: false when there is nothing to believe. */
+static bool (*thermometer)(int32_t *millidegrees);
+
+void procfiles_set_thermometer(bool (*read)(int32_t *millidegrees)) {
+    thermometer = read;
+}
+
+static void copy_text(char *to, uint32_t room, const char *from, uint32_t n) {
+    uint32_t i = 0;
+    for (; i + 1u < room && i < n && from[i] != '\0'; i++) {
+        to[i] = from[i];
+    }
+    for (; i < room; i++) {
+        to[i] = '\0';
+    }
+}
+
+static void fill_memory_and_load(struct sysinfo_header *h) {
+    uint64_t cached = 0, idle = 0;
+    filecache_sizes(&cached, &idle);
+    h->total_kb = (uint64_t)mem_total_pages() * 4u;
+    h->free_kb = (uint64_t)mem_free_pages_count() * 4u;
+    h->available_kb = h->free_kb + (idle >> 10);
+    h->cached_kb = cached >> 10;
+    h->dirty_kb = dirty_bytes() >> 10;
+    catch_up_load_less(0);
+    for (uint32_t i = 0; i < 3u; i++) {
+        h->load[i] = loadavg_hundredths(&load.avg, i);
+    }
+    h->runnable = sched_runnable_threads();
+    h->threads = sched_live_threads();
+    h->temp_valid = thermometer != NULL && thermometer(&h->temp_millidegrees) ? 1u : 0u;
+}
+
+static void fill_cpus(struct sysinfo_header *h, struct sysinfo_cpu *cpus) {
+    h->ncpus = 0;
+    h->switches = 0;
+    for (uint32_t i = 0; i < smp_hart_count(); i++) {
+        const struct smp_hart *hart = smp_hart(i);
+        h->switches += sched_hart_switches(i);
+        if (hart != NULL && hart->has_sv39 && h->ncpus < SYSINFO_CPUS_MAX) {
+            struct hart_ticks k = ticks_of(i);
+            cpus[h->ncpus++] = (struct sysinfo_cpu){k.user, k.system, k.idle};
+        }
+    }
+}
+
+static void fill_process(struct sysinfo_proc *r, const struct uproc *p, uint64_t now) {
+    r->pid = p->pid;
+    r->ppid = p->parent_pid;
+    r->uid = p->uid;
+    r->fds = uspace_open_fds(p);
+    r->nice = sched_nice_of(p);
+    r->state = p->zombie ? 'Z' : 'R';
+    r->memory_bytes = uspace_resident_bytes(p);
+    r->alive_s = (now - p->started_ns) / 1000000000ull;
+    r->cpu_ns = uspace_user_ns(p);
+    copy_text(r->name, sizeof r->name, p->name, UPROC_NAME_MAX);
+}
+
+static void fill_processes(struct sysinfo_header *h, struct sysinfo_proc *procs) {
+    uint64_t now = timer_ns();
+    uint32_t pid;
+    h->nprocs = 0;
+    for (uint32_t i = 0; (pid = uspace_pid_at(i)) != UINT32_MAX && h->nprocs < SYSINFO_PROCS_MAX; i++) {
+        const struct uproc *p = pid != 0 ? uspace_by_pid(pid) : NULL;
+        if (p != NULL) {
+            fill_process(&procs[h->nprocs++], p, now);
+        }
+    }
+}
+
+/* The next field of a /proc/mounts line: its length, `*line` moved past it
+ * and the space behind it. */
+static uint32_t next_field(const char **line, const char **field) {
+    uint32_t n = 0;
+    *field = *line;
+    while ((*line)[n] != '\0' && (*line)[n] != ' ' && (*line)[n] != '\n') {
+        n++;
+    }
+    *line += n + ((*line)[n] == ' ' ? 1u : 0u);
+    return n;
+}
+
+/* The mounts as records, from the one generator /proc/mounts has: a mount
+ * is described in one place. */
+static void fill_mounts(struct sysinfo_header *h, struct sysinfo_mount *mounts) {
+    static char text[1024];
+    uint32_t n = mounts_file(text, sizeof text - 1u);
+    const char *line = text, *field;
+    text[n] = '\0';
+    h->nmounts = 0;
+    while (*line != '\0' && h->nmounts < SYSINFO_MOUNTS_MAX) {
+        struct sysinfo_mount *m = &mounts[h->nmounts++];
+        uint32_t len = next_field(&line, &field);
+        copy_text(m->source, sizeof m->source, field, len);
+        len = next_field(&line, &field);
+        copy_text(m->at, sizeof m->at, field, len);
+        len = next_field(&line, &field);
+        copy_text(m->type, sizeof m->type, field, len);
+        while (*line != '\0' && *line++ != '\n') {
+        }
+    }
+}
+
+/* The picture `/dev/system_info` shows (kernel/sysarea.h). */
+static void fill_system_info(struct sysinfo_header *h, const struct sysarea_tables *t) {
+    char version[sizeof h->kernel];
+    uint32_t n = version_file(version, sizeof version);
+    copy_text(h->kernel, sizeof h->kernel, version, n > 0 ? n - 1u : 0u); /* less the newline */
+    fill_memory_and_load(h);
+    fill_cpus(h, t->cpus);
+    fill_processes(h, t->procs);
+    fill_mounts(h, t->mounts);
+}
+
 void procfiles_install(void) {
     trap_set_user_time_sink(uspace_charge_user_time); /* cpuwhy chains it */
     procfs_set_uid_of(uid_of_pid);
@@ -674,5 +794,8 @@ void procfiles_install(void) {
     (void)procfs_add("/sys/devices/system/cpu/possible", cpus_file);
     install_cpu_capacities();
     install_device_nodes();
+    if (sysarea_install(fill_system_info) != KERR_OK) {
+        kprintf("sysinfo: no " SYSAREA_PATH "\n");
+    }
     (void)synthfs_mount();
 }

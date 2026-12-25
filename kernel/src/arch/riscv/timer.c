@@ -15,6 +15,7 @@
 
 static struct {
     uint64_t frequency;  /* counter ticks per second, from the device tree */
+    uint64_t whole_ns;   /* nanoseconds a count, when that is a whole number; else 0 */
     uint64_t interval;   /* counter ticks between ticks of ours */
     uint64_t next;       /* the deadline currently armed */
     uint64_t ticks;
@@ -34,9 +35,26 @@ void timer_take_over(void) {
  * deadline and timestamp was counted from its own boot. 0 otherwise. */
 static uint64_t counter_offset;
 
+/* How often the counter was read and the comparator set: each is a trap
+ * into the firmware on this machine (`rdtime` is emulated there), so they are
+ * a cost worth seeing (`/proc/klock`). Counted loosely: no lock, no atomics. */
+static uint64_t counter_reads, comparator_sets, arms_left_alone;
+static bool lazy_arming = true; /* `minikern.eagertimer` is the control */
+
+void timer_firmware_calls(uint64_t *reads, uint64_t *sets, uint64_t *left_alone) {
+    *reads = counter_reads;
+    *sets = comparator_sets;
+    *left_alone = arms_left_alone;
+}
+
+void timer_arm_only_for_sooner(bool on) {
+    lazy_arming = on;
+}
+
 uint64_t timer_now(void) {
     uint64_t t;
     __asm__ volatile("rdtime %0" : "=r"(t));
+    counter_reads++;
     return t + counter_offset;
 }
 
@@ -82,13 +100,22 @@ static struct hart_timer per_hart[SMP_MAX_HARTS];
 
 /* Counter units for a time in nanoseconds. */
 /* Nanoseconds for a counter value, which is the other direction. */
+/* **One multiplication where the counter's period is a whole number of
+ * nanoseconds** (250 on the board, 100 on QEMU): the general form is three
+ * 64-bit divisions, and the scheduler converts at every switch. */
 static uint64_t ns_of_counter(uint64_t at) {
+    if (timer.whole_ns != 0) {
+        return at * timer.whole_ns;
+    }
     return timer.frequency == 0 ? 0 : at / timer.frequency * 1000000000ull +
                                           (at % timer.frequency) * 1000000000ull /
                                               timer.frequency;
 }
 
 static uint64_t counter_of_ns(uint64_t ns) {
+    if (timer.whole_ns != 0) {
+        return ns / timer.whole_ns;
+    }
     return timer.frequency == 0 ? 0u
                                 : (ns / 1000000000ull) * timer.frequency +
                                       (ns % 1000000000ull) * timer.frequency / 1000000000ull;
@@ -133,6 +160,7 @@ int timer_init_at(uint64_t freq, uint32_t hz) {
         return KERR_NOENT;
     }
     timer.frequency = freq;
+    timer.whole_ns = 1000000000ull % freq == 0 ? 1000000000ull / freq : 0u;
     timer.hz = hz;
     timer.interval = freq / hz;
     timer.interval = timer.interval == 0 ? 1 : timer.interval;
@@ -220,6 +248,7 @@ static void set_hart_timer(uint32_t me, uint64_t at) {
         __asm__ volatile("csrc sie, %0" : : "r"(SIE_STIMER) : "memory");
         return;
     }
+    comparator_sets++;
     sbi_set_timer(raw_counter(at));
     __asm__ volatile("csrs sie, %0" : : "r"(SIE_STIMER) : "memory");
 }
@@ -234,6 +263,15 @@ void timer_arm_at(uint64_t ns) {
     }
     if (per_hart[me].armed == at) {
         return; /* already waiting for exactly this: no firmware call */
+    }
+    if (lazy_arming && per_hart[me].armed != 0 && per_hart[me].armed < at) {
+        /* **Armed for sooner already.** The interrupt comes early once, finds
+         * nothing due, and whoever runs next arms for what is due then. The
+         * scheduler asks at every thread switch, nearly always for a little
+         * later than the last time, and each ask was a call into the
+         * firmware with the kernel lock held: 42,000 a second under Firefox. */
+        arms_left_alone++;
+        return;
     }
     set_hart_timer(me, at);
 }
@@ -338,8 +376,22 @@ static uint64_t entry_due(const struct hk_entry *e, uint64_t now) {
     return next == 0u ? 0u : (next < e->due ? e->due : next);
 }
 
-uint64_t timer_housekeeping_due(void) {
-    uint64_t now = timer_ns(), soonest = 0;
+/* **The answer is kept for a millisecond a hart** (2026-12-24). The scheduler
+ * asks at every thread switch and every return to a program, 30,000 times a
+ * second under Firefox, and each answer read the clock (a trap into the
+ * firmware here) and asked every hook, the network's walking its
+ * connections: 3 us with the kernel lock held. A hook's time is told in
+ * milliseconds, so an answer a millisecond old makes nothing late that could
+ * be told apart. A beat that ran, or a hook added or removed, ends every
+ * hart's answer at once (`hooks_changed`). */
+#define HOUSEKEEPING_ANSWER_NS 1000000ull
+static uint64_t hooks_changed = 1;
+static struct {
+    uint64_t due, asked_at, as_of;
+} CACHE_ALIGNED kept_due[SMP_MAX_HARTS];
+
+static uint64_t soonest_hook(uint64_t now) {
+    uint64_t soonest = 0;
     for (uint32_t i = 0; i < TICK_HOOKS; i++) {
         uint64_t d = entry_due(&housekeeping[i], now);
         if (d != 0u && (soonest == 0u || d < soonest)) {
@@ -347,6 +399,20 @@ uint64_t timer_housekeeping_due(void) {
         }
     }
     return soonest;
+}
+
+uint64_t timer_housekeeping_due(void) {
+    uint64_t now = timer_ns_recent(), changed = __atomic_load_n(&hooks_changed, __ATOMIC_RELAXED);
+    uint32_t me = smp_hart_index();
+    if (me >= SMP_MAX_HARTS) {
+        return soonest_hook(now);
+    }
+    if (kept_due[me].as_of != changed || now - kept_due[me].asked_at >= HOUSEKEEPING_ANSWER_NS) {
+        kept_due[me].due = soonest_hook(now);
+        kept_due[me].asked_at = now;
+        kept_due[me].as_of = changed;
+    }
+    return kept_due[me].due;
 }
 
 /* Runs one hook if it is due, and moves its due time on. */
@@ -389,6 +455,7 @@ static void housekeeping_if_due(bool may_arm) {
         return;
     }
     hk_runs++;
+    __atomic_add_fetch(&hooks_changed, 1u, __ATOMIC_RELAXED);
     /* Only when this scheduler owns the comparator: under the periodic
      * clock the tick is already 10 ms, and arming here would overwrite its
      * schedule. Arming is what keeps the beat alive on a hart nobody else
@@ -409,6 +476,7 @@ static int add_housekeeping(void (*hook)(void), uint64_t period_ns,
     for (uint32_t i = 0; i < TICK_HOOKS; i++) {
         if (housekeeping[i].hook == NULL) {
             housekeeping[i] = (struct hk_entry){hook, period_ns, next_ns, timer_ns() + period_ns};
+            __atomic_add_fetch(&hooks_changed, 1u, __ATOMIC_RELAXED);
             return KERR_OK;
         }
     }
@@ -432,6 +500,7 @@ void timer_remove_housekeeping_hook(void (*hook)(void)) {
     for (uint32_t i = 0; i < TICK_HOOKS; i++) {
         if (housekeeping[i].hook == hook) {
             housekeeping[i] = (struct hk_entry){0};
+            __atomic_add_fetch(&hooks_changed, 1u, __ATOMIC_RELAXED);
         }
     }
 }
@@ -513,10 +582,24 @@ void timer_on_tick(void) {
     }
 }
 
+/* The time each hart last read (`timer_ns_recent`). Padded: a hart writes
+ * its own at every read. */
+static struct {
+    uint64_t ns;
+} CACHE_ALIGNED recent[SMP_MAX_HARTS];
+
 uint64_t timer_ns(void) {
-    uint64_t now = timer_now();
-    return timer.frequency == 0 ? 0 : (now / timer.frequency) * 1000000000ull +
-                                          (now % timer.frequency) * 1000000000ull / timer.frequency;
+    uint64_t now = ns_of_counter(timer_now());
+    uint32_t me = smp_hart_index();
+    if (me < SMP_MAX_HARTS) {
+        recent[me].ns = now;
+    }
+    return now;
+}
+
+uint64_t timer_ns_recent(void) {
+    uint32_t me = smp_hart_index();
+    return me < SMP_MAX_HARTS && recent[me].ns != 0 ? recent[me].ns : timer_ns();
 }
 
 uint64_t timer_ticks(void) {

@@ -1,0 +1,74 @@
+minikern, VisionFive 2, 2026-12-24. Firefox 151 loading https://onet.pl (a page with
+much around it), four harts. Each measure is a 20 s window about two minutes after
+Firefox was started, from /proc/stat, /proc/klock, /proc/klocksites and the new
+/proc/klockphases (time inside lock holds by the tag the holder was in).
+
+1. statsd from /dev/system_info (plan K8.4)
+
+   statsd sampled every 2 s by opening some ten /proc files a process (about 260 opens
+   and reads a sample with 26 processes). It maps /dev/system_info now and copies it.
+
+                               from /proc        from the area
+   statsd user time, 20 s      about 230 ms      3 ms
+   files opened a sample       about 260         0
+   kernel's cost a picture     -                 once a second, only while mapped
+
+2. Writable shared mappings of disk files (SQLite's WAL index, firefox-port.md row 17)
+
+   before: mmap(MAP_SHARED, PROT_WRITE) of a disk file was ENODEV; Firefox logged
+           NS_ERROR_STORAGE_IOERR for every database it opens in WAL mode.
+   after:  tests/userland/sharedmap "all ok" on the board (36 checks, Linux the
+           reference); with onet.pl open, /proc/sharedfiles says objects: 4, pages: 32,
+           and Firefox's log has no STORAGE_IOERR.
+
+3. What a thread switch cost (the same page load, measured after each change)
+
+   The first measure of the day, before any of this: 0% idle, 83% of all time in the
+   kernel, load 25, the lock held 70% of the time, 12,500 holds a second of 56 us each.
+   /proc/klocksites showed every kind of hold at 60 to 170 us, whatever the call:
+   a cost common to all of them.
+
+   /proc/klockphases, us inside a hold per entry of the phase:
+
+                                          resume: restore   return to user:   firmware calls a second
+                                          and arm (0x31)    arm, leave (0x2035)  clock reads   timer sets
+   as found                               8.8               10.2                 3,080,000     42,000
+   the lock's wait timed by rdcycle,
+     timer armed only for sooner          8.0               9.9                    230,000      3,400
+   runnable threads counted as states
+     change, not by walking the table     5.9               7.3
+   "next beat" kept 1 ms a hart, one
+     multiply for ns<->counts, the
+     switch reads the clock 3 times not 6 1.35              2.8                    277,000
+
+   What was found, in order:
+   - Harts spinning for the kernel lock read the timer at every turn of the loop, to
+     know when to report a stuck holder. rdtime is emulated by the firmware here
+     (418 ns): 3 million traps a second, a third of all processor time.
+   - The scheduler set the timer comparator (an SBI call, lock held) at every switch,
+     nearly always for a little later than it was already set.
+   - runnable_count() and total_weight() walked the 512-entry thread table, twice at
+     every switch and every return to a program.
+   - timer_housekeeping_due() read the clock and asked every hook, the network's
+     walking its connections, at each of those too; and each ns<->counter conversion
+     was three 64-bit divisions.
+
+   Thread switches in the window went from 396,000 to 512,000 (more work done in the
+   same time); load while the page loads from 12-14 to 7-12; count_drifts 0.
+
+4. A readiness change wakes who watches the file (plan K8.1, kernel/pollwait.h)
+
+   The same page load, the same window:
+                                   every change wakes    only who watches
+                                   every poller          the file
+   thread switches, 20 s           512,546               99,809
+   pollers woken a change          all (about 30)        0.9  (46,599 for 52,420 changes)
+   lock held, of 20 s              13.6 s                11.0 s
+   user / kernel / idle ticks      1,658 / 6,701 / 185   2,605 / 4,984 / 627
+   load average, 1 min             7 to 12               3.8 to 4.6
+   pollwait, unixfd, memfd, multicast, sharedmap, filecache, fastcalls, vdso: all ok.
+
+   What was left before item 4 (same window): the resumed thread's own work until it lets the
+   lock go (0x32, 7 us a resume, 26,000 resumes a second: most are pollers woken by any
+   readiness change, plan K8.1), and file reads and writes through a descriptor
+   (pread64 65 us, pwritev2 366 us a call: a path looked up each time, plan K5.3, K6.1).

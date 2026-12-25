@@ -79,6 +79,14 @@ const char *fdobjects_file_path(int32_t fd);
  * KERR_ACCES when fd cannot be read, KERR_NODEV when it is not a file. */
 int fdobjects_mapped_file(int32_t fd, struct file **out);
 
+/* The path of a descriptor that is a regular file on a disk, read or
+ * written; NULL for a directory and everything else. */
+const char *fdobjects_regular_path(int32_t fd);
+
+/* Writes n bytes of the kernel's own at `off` of the file at `path`, through
+ * whichever filesystem it is on. May sleep. */
+int fdobjects_write_path_at(const char *path, uint64_t off, const void *bytes, uint32_t n);
+
 /* How many descriptors hold `path` open for writing. */
 uint32_t fdobjects_writers_of(const char *path);
 

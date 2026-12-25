@@ -68,6 +68,9 @@
 #include "kernel/displaypause.h"
 #include "kernel/kmsdev.h"
 #include "kernel/fbdev.h"
+#include "kernel/pollwait.h"
+#include "kernel/sharedfile.h"
+#include "kernel/sysarea.h"
 #include "core/bootlogo.h"
 #include "core/bootprogress.h"
 #include "kernel/fdobjects.h"
@@ -2717,6 +2720,27 @@ static uint32_t klock_file(char *out, uint32_t room) {
                         : 0u;
     }
     {
+        uint64_t woken, unfiltered, changes;
+        pollwait_counts(&woken, &unfiltered, &changes);
+        at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at,
+                                                   "readiness_changes: %llu\npollers_woken: %llu\npollers_woken_unfiltered: %llu\n",
+                                                   (unsigned long long)changes, (unsigned long long)woken,
+                                                   (unsigned long long)unfiltered)
+                        : 0u;
+        at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "count_drifts: %llu\n",
+                                                   (unsigned long long)sched_count_drifts())
+                        : 0u;
+    }
+    {
+        uint64_t reads, sets, left;
+        timer_firmware_calls(&reads, &sets, &left);
+        at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at,
+                                                   "counter_reads: %llu\ncomparator_sets: %llu\narms_left_alone: %llu\n",
+                                                   (unsigned long long)reads, (unsigned long long)sets,
+                                                   (unsigned long long)left)
+                        : 0u;
+    }
+    {
         uint64_t answered, refused;
         trap_fast_call_counts(&answered, &refused);
         at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "calls_without_the_lock: %llu\nguarded_store_faults: %llu\n",
@@ -2724,6 +2748,12 @@ static uint32_t klock_file(char *out, uint32_t room) {
                         : 0u;
     }
     return at < room ? at + put_worst_trail(out + at, room - at) : at;
+}
+
+/* The die's temperature for `/dev/system_info`. */
+static bool read_the_thermometer(int32_t *millidegrees) {
+    *millidegrees = temp_jh7110_millidegrees(&soc_temp);
+    return *millidegrees != TEMP_UNREADABLE;
 }
 
 static uint32_t thermal_file(char *out, uint32_t room) {
@@ -3551,6 +3581,31 @@ static void start_the_governor(const struct fdt *fdt) {
 /* `/proc`, `/sys` and `/dev`, on every machine. It was the tail of the
  * temperature sensor's bring-up, so a board whose sensor did not bind (and
  * the emulator, which has none) ran its programs with no /proc at all. */
+/* `/proc/klockphases`: "tag entered us", the time inside holds by the tag
+ * the holder was in. */
+static uint32_t klock_phases_file(char *out, uint32_t room) {
+    struct klock_phase ph;
+    uint32_t at = 0, khz = cpufreq_jh7110_current_khz();
+    for (uint32_t i = 0; klock_phase(i, &ph) && at < room; i++) {
+        size_t n = kfmt_snprintf(out + at, room - at, "%llx %llu %llu\n", (unsigned long long)ph.tag,
+                                 (unsigned long long)ph.count,
+                                 (unsigned long long)(khz != 0u ? ph.cycles * 1000u / khz : 0u));
+        at += n < room - at ? (uint32_t)n : room - at;
+    }
+    return at;
+}
+
+/* `/proc/sharedfiles`: the files mapped shared for writing now
+ * (kernel/sharedfile.h), and the system-information area's pictures. */
+static uint32_t sharedfiles_file(char *out, uint32_t room) {
+    uint32_t objects = 0;
+    uint64_t pages = 0, writebacks = 0;
+    sharedfile_report(&objects, &pages, &writebacks);
+    return (uint32_t)kfmt_snprintf(out, room, "objects: %u\npages: %llu\nwritebacks: %llu\nsystem_info_pictures: %llu\n",
+                                   objects, (unsigned long long)pages, (unsigned long long)writebacks,
+                                   (unsigned long long)sysarea_pictures());
+}
+
 /* `/proc/klocksites`: "caller tag holds held_us max_us", one line a site (a
  * caller is an address: `nm` of the image's ELF twin names it). */
 static uint32_t klock_sites_file(char *out, uint32_t room) {
@@ -3566,7 +3621,6 @@ static uint32_t klock_sites_file(char *out, uint32_t room) {
     return at;
 }
 
-/* `echo 0 > /proc/klocksites` (root): the count starts again. */
 /* `/proc/klocklong`: the last holds over 5 ms, "caller syscall us: tag@us…",
  * each tag with the microseconds into the hold it was set at. */
 static uint32_t klock_long_file(char *out, uint32_t room) {
@@ -3610,12 +3664,17 @@ static int32_t call_errors_switch(const char *text, uint32_t n) {
     return (int32_t)n;
 }
 
+/* `echo 0 > /proc/klocksites` (root): the count starts again; `echo 1`
+ * starts counting on a boot that did not (a search on every release from then on). */
 static int32_t klock_sites_reset(const char *text, uint32_t n) {
     if (uspace_euid() != 0u) {
         return KERR_ACCES;
     }
-    if (n == 0u || text[0] != '0') {
+    if (n == 0u || (text[0] != '0' && text[0] != '1')) {
         return KERR_INVAL;
+    }
+    if (text[0] == '1') {
+        klock_count_sites(true); /* a boot without minikern.klocksites can still be asked */
     }
     klock_forget_sites();
     return (int32_t)n;
@@ -3636,6 +3695,8 @@ static int32_t slowopens_reset(const char *text, uint32_t n) {
 static void bring_up_proc(void) {
     (void)procfs_add("/proc/klock", klock_file);
     (void)procfs_add("/proc/filecache", filecache_report);
+    (void)procfs_add("/proc/sharedfiles", sharedfiles_file);
+    (void)procfs_add("/proc/klockphases", klock_phases_file);
     (void)procfs_add("/proc/syscalls", syscall_times_file);
     (void)procfs_add("/proc/slowopens", slowopen_file);
     (void)procfs_add_writer("/proc/slowopens", slowopens_reset);
@@ -3666,6 +3727,7 @@ static void bring_up_thermal(uint64_t dtb) {
      * rule: a port installed late is a port that was not installed, and that
      * has cost this tree two bugs. */
     (void)procfs_add("/proc/thermal", thermal_file);
+    procfiles_set_thermometer(read_the_thermometer);
     (void)procfs_add("/proc/net/dwmac", dwmac_file);
     /* **Sampling starts with the sensor**, not with the terminal it was
      * first attached to: the range is only the boot's range if it begins
@@ -6030,6 +6092,8 @@ static void run_user_programs(void) {
     mem_heap_keep_pages(cmdline_has(boot_cmdline, "minikern.heapkeep"));
     /* The filesystem's cache: on, and asked for memory before a program is refused any. */
     filecache_enable(!cmdline_has(boot_cmdline, "minikern.nofilecache"));
+    timer_arm_only_for_sooner(!cmdline_has(boot_cmdline, "minikern.eagertimer"));
+    pollwait_wake_everyone(cmdline_has(boot_cmdline, "minikern.wakeallpollers"));
     sched_set_deadlines(cmdline_has(boot_cmdline, "minikern.deadlines=scan") ? SCHED_DEADLINES_BY_SCAN
                                                                              : SCHED_DEADLINES_BY_HEAP);
     fastcall_enable(!cmdline_has(boot_cmdline, "minikern.nofastcalls"));

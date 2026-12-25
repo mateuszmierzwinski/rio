@@ -20,6 +20,7 @@ go_library(
     visibility = ["//visibility:private"],
     deps = [
         "//userland/quokkaos/internal/adapters/procfs",
+        "//userland/quokkaos/internal/adapters/sysarea",
         "//userland/quokkaos/internal/stats",
         "@com_github_gin_gonic_gin//:gin",
     ],

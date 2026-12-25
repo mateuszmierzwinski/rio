@@ -974,4 +974,10 @@ void uspace_fill_zeroed_pool(void);
 /* Huge-page faults served from the zeroed pool, and those zeroed inline. */
 void uspace_zeroed_blocks(uint64_t *taken, uint64_t *inline_zeroed);
 
+/* The file behind the caller's `MAP_SHARED` region at `va` (NULL for any
+ * other region), and where the region at `va` ends (untouched when there is
+ * none: ask `uspace_is_mapped_at`). For `msync`. */
+void *uspace_shared_file_at(virt_t va, virt_t *end);
+bool uspace_is_mapped_at(virt_t va);
+
 #endif

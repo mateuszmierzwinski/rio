@@ -100,11 +100,53 @@ static uint32_t worst_trail_len;
 static uint64_t first_tag[SMP_MAX_HARTS]; /* a hold's first tag: what it was taken for */
 static uint64_t trail_cycle[SMP_MAX_HARTS][TRAIL]; /* when each tag of the trail was set */
 
+/* **Where inside the holds the time goes** (`/proc/klockphases`, counted
+ * with the sites): the cycles from one tag to the next, or to the hold's end,
+ * are the earlier tag's. A tag that carries a thread's id or a progress count
+ * is counted as its kind. Written under the lock. */
+#define PHASES 96u
+static struct klock_phase phases[PHASES];
+static uint64_t phase_tag[SMP_MAX_HARTS];   /* the tag the holder is in; 0: none set yet in this hold */
+static uint64_t phase_since[SMP_MAX_HARTS]; /* when it was set (the hold's start for none) */
+static bool counting_sites;
+
+static uint64_t kind_of(uint64_t tag) {
+    if (tag >= 0x30000000u && tag < 0x40000000u) {
+        return tag & 0xff000000u; /* a resume step, less the thread's id */
+    }
+    return tag >= KLOCK_TAG_STEP + 0x100000u && tag < 0x30000000u ? KLOCK_TAG_STEP + 0x100000u : tag;
+}
+
+/* Ends the phase the holder is in, at `now`, and starts `next`. */
+static void end_the_phase(uint32_t me, uint64_t now, uint64_t next) {
+    uint64_t kind = kind_of(phase_tag[me]);
+    uint32_t i = 0;
+    while (i + 1u < PHASES && phases[i].count != 0 && phases[i].tag != kind) {
+        i++;
+    }
+    phases[i].tag = phases[i].count != 0 && phases[i].tag != kind ? ~0ull : kind; /* the last slot: everything else */
+    phases[i].count++;
+    phases[i].cycles += now - phase_since[me];
+    phase_tag[me] = next;
+    phase_since[me] = now;
+}
+
+bool klock_phase(uint32_t i, struct klock_phase *out) {
+    if (i >= PHASES || phases[i].count == 0) {
+        return false;
+    }
+    *out = phases[i];
+    return true;
+}
+
 static void add_to_trail(uint32_t me, uint64_t what) {
     if (trail_len[me] == 0u) {
         first_tag[me] = what;
     }
     __asm__ volatile("rdcycle %0" : "=r"(trail_cycle[me][trail_len[me] % TRAIL]));
+    if (counting_sites && phase_since[me] != 0) {
+        end_the_phase(me, trail_cycle[me][trail_len[me] % TRAIL], what);
+    }
     trail[me][trail_len[me] % TRAIL] = what;
     trail_len[me]++;
 }
@@ -181,6 +223,19 @@ static volatile uint32_t owner_index = SMP_MAX_HARTS;
 /* How long a waiter spins before it says who it is waiting for: 2 s, far
  * past the longest hold ever measured (a console line, a polled transfer). */
 #define KLOCK_STUCK_NS 2000000000ull
+
+/* The same in cycles of the fastest clock (1.5 GHz; longer when the governor
+ * runs slower, which only makes the report later). **The wait measures
+ * itself with the cycle counter, never the timer**: reading the timer is a
+ * trap into the firmware on this machine, and three harts spinning for the
+ * lock made three million of them a second (2026-12-24). */
+#define KLOCK_STUCK_CYCLES 3000000000ull
+
+static uint64_t cycles_now(void) {
+    uint64_t now;
+    __asm__ volatile("rdcycle %0" : "=r"(now));
+    return now;
+}
 
 /* Where the stuck report goes: the UART's raw writer once the board installs
  * it (`klock_set_raw_putc`), the firmware's console until then. */
@@ -314,14 +369,14 @@ static void spin_lock_reporting(uint64_t *waited_cycles) {
         return;
     }
     __asm__ volatile("rdcycle %0" : "=r"(began));
-    since = timer_ns();
+    since = began;
     while (__atomic_load_n(&the_lock.serving, __ATOMIC_ACQUIRE) != ticket) {
-        if (!said && timer_ns() - since > KLOCK_STUCK_NS) {
+        if (!said && cycles_now() - since > KLOCK_STUCK_CYCLES) {
             said = true;
             report_stuck_holder();
         }
         if (look_for_the_debugger()) {
-            since = timer_ns();
+            since = cycles_now();
         }
         if (said && debugger_stuck != NULL) {
             debugger_stuck();
@@ -361,6 +416,8 @@ bool klock_enter(void) {
             trail_len[me] = 0; /* a new hold starts its own trail */
             first_tag[me] = 0;
             hold_syscall[me] = ~0ull; /* until the hold says which call it is */
+            phase_tag[me] = 0;
+            phase_since[me] = held_since[me];
         }
         owner_index = me;
     }
@@ -438,7 +495,7 @@ static void note_if_longest_since_mark(uint64_t took_cycles, uint32_t me) {
  * last slot, whose caller then reads 0. */
 #define SITES 96u
 static struct klock_site sites[SITES];
-static bool counting_sites; /* `minikern.klocksites`: a search on every release, so off by default */
+/* `counting_sites` (above): `minikern.klocksites`, a search on every release, so off by default. */
 
 /* The last holds over `LONG_CYCLES` (5 ms at 1.5 GHz): `/proc/klocklong`. */
 #define LONG_HOLDS 16u
@@ -473,6 +530,9 @@ void klock_count_sites(bool on) {
 }
 
 void klock_forget_sites(void) {
+    for (uint32_t i = 0; i < PHASES; i++) {
+        phases[i] = (struct klock_phase){0};
+    }
     for (uint32_t i = 0; i < SITES; i++) {
         sites[i] = (struct klock_site){0};
     }
@@ -529,6 +589,7 @@ static void account_the_hold(uint32_t me, uint64_t took_cycles) {
     if (took_cycles > LONG_CYCLES) {
         keep_a_long_hold(me, took_cycles);
     }
+    end_the_phase(me, held_since[me] + took_cycles, 0);
     count_the_site((uint64_t)(uintptr_t)taken_by[me],
                    hold_syscall[me] != ~0ull ? KLOCK_TAG_SYSCALL + hold_syscall[me] : first_tag[me], took_cycles);
 }

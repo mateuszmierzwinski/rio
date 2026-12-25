@@ -1,7 +1,9 @@
 # statsd
 
 The board's state — processors, memory, mounts, processes — as a web page,
-read from minikern's `/proc` and `/sys`. A QuokkaOS service (`/etc/init.d/statsd.toml`).
+read from minikern's system-information area (`/dev/system_info`, mapped: a sample is a copy of
+memory and no file is opened) or, on a kernel without it, from `/proc`. A QuokkaOS service
+(`/etc/init.d/statsd.toml`).
 
 ```bash
 bazel build //userland/quokkaos/cmd/statsd:statsd_riscv64   # the board's binary

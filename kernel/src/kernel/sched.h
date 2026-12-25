@@ -793,4 +793,8 @@ uint64_t sched_isolated(void);
 #define SCHED_WAKE_CREDIT_NS 6000000ull
 uint32_t sched_deadline_wakes(void);
 
+/* How often the kept counts of runnable threads differed from the table:
+ * 0 unless a state was changed past the one place that keeps them. */
+uint64_t sched_count_drifts(void);
+
 #endif

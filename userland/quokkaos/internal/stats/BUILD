@@ -4,9 +4,12 @@ load("@io_bazel_rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "stats",
     srcs = [
+        "area_collector.go",
         "collector.go",
+        "errors.go",
         "interfaces.go",
         "models.go",
+        "sysinfo.go",
         "utils.go",
     ],
     importpath = "mattmierzwinski.com/rio/userland/quokkaos/internal/stats",
@@ -18,6 +21,7 @@ go_test(
     size = "small",
     srcs = [
         "stats_test.go",
+        "sysinfo_test.go",
         "utils_test.go",
     ],
     embed = [":stats"],

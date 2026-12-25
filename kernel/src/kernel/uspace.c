@@ -5403,6 +5403,19 @@ static bool in_shared_region(struct uproc *p, virt_t va) {
     return r != NULL && (r->flags & VMA_SHARED) != 0;
 }
 
+void *uspace_shared_file_at(virt_t va, virt_t *end) {
+    const struct vma *r = vma_find(&uspace_current()->vmas, va);
+    if (r == NULL) {
+        return NULL;
+    }
+    *end = r->end;
+    return (r->flags & VMA_SHARED) != 0 ? r->file : NULL;
+}
+
+bool uspace_is_mapped_at(virt_t va) {
+    return vma_find(&uspace_current()->vmas, va) != NULL;
+}
+
 /* Pages `mprotect` made writable that were still another process's too, and
  * so were given copy-on-write rather than write. */
 static uint32_t protect_kept_cow;

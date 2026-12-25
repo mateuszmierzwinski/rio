@@ -1,5 +1,7 @@
 #include "kernel/areafile.h"
 #include "kernel/abiput.h"
+#include "kernel/pollwait.h"
+#include "kernel/sharedfile.h"
 #include "kernel/shmem.h"
 #include "kernel/syscall.h"
 #include "kernel/mem.h"
@@ -414,6 +416,30 @@ static bool read_only_view(const struct uspace_mapping *m, int32_t fd) {
     return f != NULL && (m->prot & MAP_PROT_WRITE) == 0 && (f->flags & O_ACCMODE) == O_RDONLY;
 }
 
+/* A `MAP_SHARED` request of a file on disk (kernel/sharedfile.h): the file's
+ * one shared object, when the descriptor can write or somebody already maps
+ * the file so. A read-only descriptor of a file nobody shares keeps the
+ * private view above. KERR_NODEV for anything that is not such a file. */
+static int shared_file_backing(struct uspace_mapping *m, int32_t fd, uint64_t offset) {
+    const struct file *f = fd_get(fd);
+    const char *path = fdobjects_regular_path(fd);
+    uint64_t span = (m->bytes + PAGE_SIZE - 1u) & ~(uint64_t)(PAGE_SIZE - 1u);
+    bool writer = f != NULL && (f->flags & O_ACCMODE) == O_RDWR;
+    int rc;
+    if (f == NULL || path == NULL || (!writer && !sharedfile_live(path))) {
+        return KERR_NODEV;
+    }
+    if ((m->prot & MAP_PROT_EXEC) != 0 || !open_mode_allows(f, m->prot)) {
+        return KERR_ACCES;
+    }
+    rc = sharedfile_attach(path, offset, span, (m->prot & MAP_PROT_WRITE) != 0 || writer, &m->file);
+    m->offset = offset;
+    m->shared = rc == KERR_OK;
+    m->huge = false;
+    m->no_write = !writer; /* mprotect may not add what the descriptor could not give */
+    return rc;
+}
+
 /* Says once why a request was refused — the reason `EINVAL` cannot carry. */
 static void refuse_mapping_once(const struct refused_map_flag *no) {
     if ((complained_flags & no->bit) == 0) {
@@ -438,6 +464,7 @@ static int backing_for(struct uspace_mapping *m, uint64_t flags, int32_t fd, uin
         return shmem_new(m->bytes, &m->file);
     }
     rc = shared_backing(m, fd, offset);
+    rc = rc == KERR_NODEV ? shared_file_backing(m, fd, offset) : rc;
     if (rc == KERR_NODEV && read_only_view(m, fd)) {
         rc = file_backing(m, fd, offset); /* the read-only file's bytes, read privately: nothing can tell */
         m->no_write = rc == KERR_OK;
@@ -560,6 +587,38 @@ void syscall_keep_discarded_pages(bool on) {
 static bool advice_is_valid(uint32_t advice, uint64_t at) {
     uint32_t known = MADV_HARMLESS | 1u << MADV_DONTNEED | 1u << MADV_FREE | 1u << MADV_PAGEOUT;
     return advice < 32u && (known >> advice & 1u) != 0 && (at & (PAGE_SIZE - 1u)) == 0;
+}
+
+#define MS_ASYNC 1u
+#define MS_INVALIDATE 2u
+#define MS_SYNC 4u
+
+/* msync(addr, length, flags): what the range's shared file mappings hold is
+ * written to their files (kernel/sharedfile.h); other mappings have nothing
+ * to write. MS_ASYNC writes too: there is no later to leave it to. ENOMEM
+ * when part of the range is not mapped, as Linux. */
+static int64_t sys_msync(struct trapframe *tf) {
+    virt_t at = sysarg(tf, 0), end = at + ((sysarg(tf, 1) + PAGE_SIZE - 1u) & ~(uint64_t)(PAGE_SIZE - 1u));
+    uint32_t flags = (uint32_t)sysarg(tf, 2);
+    int rc = KERR_OK;
+    if ((at & (PAGE_SIZE - 1u)) != 0 || end < at || (flags & ~(MS_ASYNC | MS_INVALIDATE | MS_SYNC)) != 0 ||
+        (flags & (MS_ASYNC | MS_SYNC)) == (MS_ASYNC | MS_SYNC)) {
+        return KERR_INVAL;
+    }
+    while (rc == KERR_OK && at < end) {
+        virt_t region_end = 0;
+        struct file *f = uspace_shared_file_at(at, &region_end);
+        if (f == NULL && !uspace_is_mapped_at(at)) {
+            return KERR_NOMEM;
+        }
+        if (f != NULL) {
+            (void)file_get(f); /* the write sleeps, and another thread may unmap meanwhile */
+            rc = sharedfile_flush_object(f);
+            file_put(f);
+        }
+        at = uspace_is_mapped_at(at) && region_end > at ? region_end : at + PAGE_SIZE;
+    }
+    return rc;
 }
 
 static int64_t sys_madvise(struct trapframe *tf) {
@@ -1322,7 +1381,12 @@ static int64_t sys_renameat2(struct trapframe *tf) {
     if (rc != KERR_OK) {
         return rc;
     }
-    return flags != 0 ? xfsmount_rename_new(from, to) : xfsmount_rename_path(from, to);
+    rc = flags != 0 ? xfsmount_rename_new(from, to) : xfsmount_rename_path(from, to);
+    if (rc == KERR_OK) {
+        sharedfile_forget(to); /* the file that was there is gone */
+        sharedfile_moved(from, to);
+    }
+    return rc;
 }
 
 /* sethostname(name, len): root's (CAP_SYS_ADMIN, as Linux asks), the name
@@ -1520,12 +1584,21 @@ static int64_t sys_umask(struct trapframe *tf) {
  * Linux would shorten the file the descriptor still holds. Nothing in this
  * userland does that, and saying so beats a comment claiming parity.
  */
+/* Shortens or grows the file at `path`, and tells who maps it shared. */
+static int truncate_file(const char *path, uint64_t size) {
+    int rc = xfsmount_truncate_path(path, size);
+    if (rc == KERR_OK) {
+        sharedfile_truncated(path, size);
+    }
+    return rc;
+}
+
 static int64_t sys_truncate(struct trapframe *tf) {
     char path[OPEN_MAX_PATH];
     bool exists = false;
     int rc = copy_in_path(tf, 0, path);
     rc = rc != KERR_OK ? rc : perm_may_write(path, &exists);
-    return rc != KERR_OK ? rc : (exists ? xfsmount_truncate_path(path, sysarg(tf, 1)) : KERR_NOENT);
+    return rc != KERR_OK ? rc : (exists ? truncate_file(path, sysarg(tf, 1)) : KERR_NOENT);
 }
 
 static int64_t sys_ftruncate(struct trapframe *tf) {
@@ -1540,7 +1613,7 @@ static int64_t sys_ftruncate(struct trapframe *tf) {
     if (f->ops->truncate != NULL) {
         return f->ops->truncate(f, sysarg(tf, 1));
     }
-    return xfsmount_truncate_path(path, sysarg(tf, 1));
+    return truncate_file(path, sysarg(tf, 1));
 }
 
 #define FALLOC_MAX ((uint64_t)1 << 62) /* past any size an object here may have: keeps offset + len from wrapping */
@@ -1694,27 +1767,56 @@ static uint32_t ready_of(int32_t fd) {
     if (f == NULL) {
         return POLLNVAL;
     }
+    pollwait_met(f); /* a waiter about to sleep is woken when this one changes */
     return f->ops->poll != NULL ? f->ops->poll(f) : (EPOLLIN | EPOLLOUT);
 }
 
 /* A scan of whatever is being waited on: how many are ready. */
 typedef int64_t (*ready_scan)(void *ctx);
 
+/* One look at what is waited on, its files collected into w's filter
+ * (kernel/pollwait.h). False when there is no filter to trust: no record,
+ * or another waiter's look began inside this one. */
+static bool look_at_it(struct pollwaiter *w, ready_scan scan, void *ctx, int64_t *found) {
+    if (w == NULL) {
+        *found = scan(ctx);
+        return false;
+    }
+    pollwait_look(w);
+    *found = scan(ctx);
+    return pollwait_looked(w);
+}
+
 /* Scans until something is ready, the deadline passes (0 = never), or a
- * signal is pending (KERR_INTR). */
+ * signal is pending (KERR_INTR). Runs to 28 lines: the loop's two exits set
+ * the result and must reach the one place the record is given back, and a
+ * split would carry the record, the scan, its context and the deadline
+ * across (Rule 11, Parameters). */
 static int64_t wait_ready(ready_scan scan, void *ctx, uint64_t deadline) {
+    struct pollwaiter *w = pollwait_begin();
+    int64_t found;
     for (;;) {
-        int64_t found = scan(ctx);
-        uint64_t now = timer_ns(), until;
+        uint64_t now, until;
+        bool filtered = look_at_it(w, scan, ctx, &found);
+        now = timer_ns();
         if (found != 0 || (deadline != 0 && now >= deadline)) {
-            return found;
+            break;
         }
         if (sched_signal_pending()) {
-            return KERR_INTR;
+            found = KERR_INTR;
+            break;
         }
-        until = now + POLL_SLICE_NS;
-        (void)sched_futex_wait(SCHED_POLLER_KEY, deadline != 0 && deadline < until ? deadline : until);
+        until = deadline != 0 && deadline < now + POLL_SLICE_NS ? deadline : now + POLL_SLICE_NS;
+        if (filtered) {
+            pollwait_sleep(w, until); /* woken by a change of what the look met */
+        } else {
+            (void)sched_futex_wait(SCHED_POLLER_KEY, until); /* by any change */
+        }
     }
+    if (w != NULL) {
+        pollwait_end(w);
+    }
+    return found;
 }
 
 /* ── epoll_pwait ──────────────────────────────────────────────────────── */
@@ -2143,6 +2245,7 @@ static const struct syscall_entry table[] = {
     {SYS_MREMAP, "mremap", sys_mremap},
     {SYS_MPROTECT, "mprotect", sys_mprotect},
     {SYS_MADVISE, "madvise", sys_madvise},
+    {227u, "msync", sys_msync},
     {SYS_GETPID, "getpid", sys_getpid},
     {SYS_GETTID, "gettid", sys_gettid},
     {SYS_SET_ROBUST_LIST, "set_robust_list", sys_ok},

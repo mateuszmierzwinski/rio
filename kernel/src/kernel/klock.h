@@ -160,6 +160,15 @@ struct klock_long {
  * sites, under `minikern.klocksites`. */
 bool klock_long_hold(uint32_t i, struct klock_long *out);
 
+/* Time inside holds by the tag the holder was in (0: before its first):
+ * how often the phase was entered and the cycles spent in it. */
+struct klock_phase {
+    uint64_t tag, count, cycles;
+};
+
+/* The i-th phase seen since the count began; false past the last. */
+bool klock_phase(uint32_t i, struct klock_phase *out);
+
 /* The i-th site seen since boot; false past the last. */
 bool klock_site(uint32_t i, struct klock_site *out);
 uint64_t klock_worst_tag(void);

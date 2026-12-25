@@ -253,6 +253,43 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   after, with a possible wait for the disk in between: another thread of the process that came to the page meanwhile
   ran or read zeroes (SIGILL where memory, looked at afterwards, holds a sound instruction; silent for data). The harts'
   instruction caches are told before the mapping too. Found with Firefox, whose dozens of threads fault one library in.
+- **A readiness change wakes who watches the file** (2026-12-24, plan K8.1, `kernel/pollwait.h`). Every waiter in
+  `poll`, `select` and `epoll_pwait` slept on one key and every change anywhere woke them all, each to look at all it
+  watches under the lock and sleep again. A waiter sleeps on a record of its own now; the look before the sleep puts
+  each file it meets (`pollwait_met`, in `ready_of` and the epoll scans, nested instances included) into a 256-bit
+  filter, and `file_readiness_changed(f)` wakes the waiters whose filter has f's bit. The filter errs one way: a waiter
+  may wake for nothing, never miss a file it looked at. `file_readiness_changed(NULL)` wakes all (the console, fences).
+  **A new pollable object must call `file_readiness_changed` with its file** when its answer changes; the 50 ms slice is
+  still the net, and the old key is still woken for blocking reads. Loading onet.pl in Firefox: 512,000 thread
+  switches in 20 s became 100,000, 0.9 pollers woken a change instead of all. `/proc/klock`: `readiness_changes`,
+  `pollers_woken`, `pollers_woken_unfiltered`. `minikern.wakeallpollers` is the control. `tests/userland/pollwait`.
+- **The system's state as shared memory, `/dev/system_info`** (2026-12-24, plan K8.4; `core/sysinfo.h` the layout,
+  `kernel/sysarea.h`). Processors, memory, load, temperature, mounts and every process in eight pages anyone may map
+  read-only: a monitor's sample is a copy of memory, no `/proc` file opened. The kernel takes a picture once a second
+  **only while somebody has it open or mapped**; `changes` is odd while it writes (read, copy, read again). statsd uses
+  it (`internal/adapters/sysarea`) and fell from 230 ms of CPU in 20 s to 3. `fill_us` in the header is what a picture
+  cost. A new field is a new `version`; the Go decoder's tests pin the offsets.
+- **A disk file mapped `MAP_SHARED` for writing** (2026-12-24, `kernel/sharedfile.h`; SQLite's WAL index). One object
+  a file while anybody maps it so: its pages in frames every mapping shares, read at `mmap` (a fault may not sleep),
+  written back when the last mapping goes, at `fsync`, at `msync` (new: call 227) and before a `read` through a
+  descriptor; a `write` through a descriptor is read into the pages, a truncate zeroes what it cut. Found by the path
+  descriptors know, followed through an unlink while open, forgotten at a plain unlink or a rename over it. **Not as
+  Linux:** a page past the file's end is zeroes and takes stores that are lost (no SIGBUS); 16 MiB of a file, 64
+  objects; every page is written at a write-back. `/proc/sharedfiles`; `tests/userland/sharedmap`, Linux the reference.
+- **What a thread switch costs, and the instrument that found it** (2026-12-24,
+  `refs/minikern/2026-12-24-switch-cost-and-shared-files.txt`). `/proc/klockphases` (counted with the sites; `echo 1 >
+  /proc/klocksites` starts both on any boot) gives the time inside lock holds by the tag the holder was in. Under
+  Firefox every hold cost 60 to 170 us whatever the call; four causes, each measured:
+  - **`rdtime` is a trap into the firmware (418 ns).** A hart spinning for the lock read the timer every turn: 3 million
+    traps a second. The wait times itself with `rdcycle`. `timer_ns_recent()` is the hart's last reading, for whoever
+    decides in milliseconds; `counter_reads` in `/proc/klock` counts the real ones. Never use it for a time a program is told.
+  - **The comparator is set only for sooner** (`timer_arm_at`): armed for later, the old setting fires early once and
+    the next arm is exact. 42,000 SBI calls a second became 3,400. `minikern.eagertimer` is the control.
+  - **Runnable threads are counted as states change** (`set_state`, the only place a thread's state is written):
+    `runnable_count` and `total_weight` walked 512 entries at every switch. The tick checks the counts against a walk one
+    tick in 64 (`count_drifts` in `/proc/klock`: 0 unless a state was written past `set_state`).
+  - **`timer_housekeeping_due` keeps its answer a millisecond a hart**, ended at once by a beat that ran or a hook added
+    (it asked every hook, the network's walking its connections), and nanoseconds to counts is one multiply here.
 - **The soonest deadline comes from a heap** (2026-12-24, plan K8.2, `core/deadlines.h`). The scheduler walked the
   sleepers for it at every return to a program: 1.18 us a time, a million times in 20 s under Firefox. Each sleeper
   is in the heap once (`note_deadline`), the top is the answer, and **an entry may be stale** (nobody takes a thread
@@ -313,7 +350,7 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   `MAP_SHARED` mapping of a memfd, an area or a device (the new part is more of the same file, bounded by what the
   file answers for); private file mappings are still refused. `MAP_SHARED` of a disk file opened read-only with no
   `PROT_WRITE` is served as a private view marked `VMA_NOWRITE` (`mprotect(PROT_WRITE)` is EACCES, as Linux); a
-  writable shared mapping of a disk file is still ENODEV (no page cache to share).
+  writable shared mapping of a disk file is the file's shared object since 2026-12-24 (`kernel/sharedfile.h`).
 - **The GPU's nodes** (`minikern.pvr`, off until a driver stands behind them): `kernel/drmdev.h`, `drm_syncobj.h`,
   `pvr_bo.h` (buffers: uncached areas). `echo 1 >
   /dev/rio-drmtrace` records every request in the form of the oracle's strace, and `tools/linux/ioctl_diff.py <a> <b>` compares the two.

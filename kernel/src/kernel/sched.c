@@ -243,6 +243,38 @@ static uint32_t slot_of(const struct thread *t) {
     return (uint32_t)(t - threads);
 }
 
+/* **Who wants a hart, counted as it changes** (2026-12-24). How many threads
+ * are runnable or running, and their weights' sum, are asked at every return
+ * to a program and every switch (the slice's length): two walks of the table
+ * each time, 5 us with the kernel lock held, 20,000 times a second under
+ * Firefox. Every change of a thread's state goes through `set_state`, which
+ * keeps the three numbers. `counted_weight` is what a slot added, so a thread
+ * record written over meanwhile cannot unbalance the sum. The tick compares
+ * them with a walk now and then (`check_the_counts`) and says if they differ. */
+static uint32_t wanting;        /* runnable or running */
+static uint32_t waiting;        /* runnable */
+static uint64_t wanting_weight; /* of the wanting */
+static uint32_t counted_weight[SCHED_MAX_THREADS]; /* 0: the slot is not among the wanting */
+static uint64_t count_drifts;
+
+static void set_state(uint32_t slot, uint8_t state) {
+    if (states[slot] == THREAD_RUNNABLE) {
+        waiting--;
+    }
+    if (counted_weight[slot] != 0) {
+        wanting--;
+        wanting_weight -= counted_weight[slot];
+        counted_weight[slot] = 0;
+    }
+    states[slot] = state;
+    if (state == THREAD_RUNNABLE || state == THREAD_RUNNING) {
+        counted_weight[slot] = threads[slot].weight == 0 ? FAIR_NICE0_WEIGHT : threads[slot].weight;
+        wanting++;
+        wanting_weight += counted_weight[slot];
+    }
+    waiting += state == THREAD_RUNNABLE ? 1u : 0u;
+}
+
 /* Harts the scheduler must not place work on.
  *
  * A hart is isolated so that something else can have it — a measurement that
@@ -406,7 +438,7 @@ int sched_init(struct uproc *proc, const struct trapframe *frame, uint64_t sp, u
         }
         kobject_unregister(&threads[i].object);
         threads[i] = (struct thread){0};
-        states[i] = THREAD_FREE;
+        set_state(i, THREAD_FREE);
     }
     for (uint32_t i = 0; i < SMP_MAX_HARTS; i++) {
         harts[i] = (struct hartstate){.current = SCHED_NO_THREAD};
@@ -625,7 +657,7 @@ static int spawn(struct uproc *proc, const struct trapframe *frame, uint64_t sp,
                                     .spawned_ns = timer_ns(),
                                     .spawned_by = sched_current_tid()};
     inherit_from_the_creator(&threads[slot]);
-    states[slot] = THREAD_RUNNABLE;
+    set_state(slot, THREAD_RUNNABLE);
     register_thread(&threads[slot]);
     prepare_stack(&threads[slot], frame, sp, is_child);
     /* A new thread is work that has just appeared, and an idle hart has no
@@ -646,7 +678,7 @@ static void yield_to_scheduler(void);
 static void kernel_thread_start(void) {
     struct thread *t = running_thread();
     t->entry(t->entry_arg);
-    states[slot_of(t)] = THREAD_DYING; /* the loop frees the slot once off this stack */
+    set_state(slot_of(t), THREAD_DYING); /* the loop frees the slot once off this stack */
     yield_to_scheduler();
 }
 
@@ -675,7 +707,7 @@ int sched_start_kernel_thread(const char *name, void (*fn)(void *), void *arg, u
                                     .rt_priority = priority};
     (void)kobject_register(&threads[slot].object, KOBJ_THREAD, 0, name);
     prepare_switch(&threads[slot], kernel_thread_start);
-    states[slot] = THREAD_RUNNABLE;
+    set_state(slot, THREAD_RUNNABLE);
     poke_idle_harts();
     return KERR_OK;
 }
@@ -893,7 +925,7 @@ static void abandon(struct thread *t) {
     lose_its_files(t);
     kobject_unregister(&t->object);
     *t = (struct thread){0}; /* no stale pointers left in it */
-    states[slot_of(t)] = THREAD_FREE;
+    set_state(slot_of(t), THREAD_FREE);
     t->kstack = stack;
     t->owns_stack = owned;
 }
@@ -916,7 +948,7 @@ uint32_t sched_end_siblings(const struct uproc *proc) {
              * it releases the slot itself, once the switch has actually left
              * the stack — and `make_it_leave` is what makes that switch
              * happen now rather than whenever the thread next traps. */
-            states[i] = THREAD_DYING;
+            set_state(i, THREAD_DYING);
             threads[i].told_to_end = true;
             make_it_leave(i);
         } else if (threads[i].holds != 0) {
@@ -1068,7 +1100,7 @@ uint32_t sched_await_siblings(const struct uproc *proc) {
          * lets the sibling in. */
         (void)sched_wait_on(&sibling_channel, timer_ns() + SIBLING_LOOK_AGAIN_NS);
         if (me_thread != NULL && was != THREAD_RUNNING) {
-            states[slot_of(me_thread)] = was;
+            set_state(slot_of(me_thread), was);
         }
         let_the_lock_go_once();
         await_loops++;
@@ -1145,7 +1177,7 @@ static void preempt_for_rt(uint32_t slot) {
 }
 
 static void place_on_runqueue(uint32_t slot) {
-    states[slot] = THREAD_RUNNABLE;
+    set_state(slot, THREAD_RUNNABLE);
     threads[slot].vruntime = fair_wake_vruntime(threads[slot].vruntime, min_vruntime(),
                                                 SCHED_WAKE_CREDIT_NS);
     preempt_for_rt(slot);
@@ -1268,7 +1300,7 @@ static uint32_t claim_runnable(void) {
     }
     if (best != SCHED_NO_THREAD) {
         cursor = (best + 1u) % SCHED_MAX_THREADS;
-        states[best] = THREAD_RUNNING;
+        set_state(best, THREAD_RUNNING);
     }
     return best;
 }
@@ -1375,7 +1407,7 @@ static uint32_t deadline_source(const struct hartstate *h, uint64_t when) {
 }
 
 static void note_past_arm(struct hartstate *h, uint64_t when) {
-    uint64_t now = timer_ns();
+    uint64_t now = timer_ns_recent();
     uint32_t source;
     if (h->past_armed_at != 0 && when != h->past_when) {
         past_arm.superseded++; /* re-armed for something else before the tick */
@@ -1540,6 +1572,7 @@ bool sched_policy_of(uint64_t tid, struct sched_policy *out) {
 static void set_nice(struct thread *t, int32_t nice) {
     t->nice = fair_clamp_nice(nice);
     t->weight = fair_weight_of_nice(t->nice);
+    set_state(slot_of(t), states[slot_of(t)]); /* counted anew with the new weight */
 }
 
 bool sched_set_policy_of(uint64_t tid, const struct sched_policy *want) {
@@ -1644,7 +1677,7 @@ uint32_t sched_stop_process(uint32_t pid) {
              * whenever one happened to be due. */
             make_it_leave(i);
         }
-        states[i] = THREAD_STOPPED;
+        set_state(i, THREAD_STOPPED);
         moved++;
     }
     if (moved != 0) {
@@ -1742,7 +1775,7 @@ uint32_t sched_continue_process(uint32_t pid) {
             continue;
         }
         if (threads[i].freeze) {
-            states[i] = THREAD_FROZEN; /* continued, but frozen until the thaw */
+            set_state(i, THREAD_FROZEN); /* continued, but frozen until the thaw */
             moved++;
             continue;
         }
@@ -1826,11 +1859,7 @@ bool sched_set_nice(int32_t nice) {
  * timer interrupt look like a lost poke — 196 of them in a run that had
  * none. */
 static uint32_t waiting_count(void) {
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
-        n += states[i] == THREAD_RUNNABLE ? 1u : 0u;
-    }
-    return n;
+    return waiting;
 }
 
 /* The smallest virtual clock among threads that want to run, or 0 if none
@@ -1857,21 +1886,33 @@ static uint64_t min_vruntime(void) {
  * heaviest weight is 5.6 million, far inside 32 bits, so this is a guard
  * against a corrupt weight rather than against arithmetic. */
 static uint32_t total_weight(void) {
-    uint64_t sum = 0;
-    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
-        if (states[i] == THREAD_RUNNABLE || states[i] == THREAD_RUNNING) {
-            sum += threads[i].weight == 0 ? FAIR_NICE0_WEIGHT : threads[i].weight;
-        }
-    }
-    return sum > 0xffffffffull ? 0xffffffffu : (uint32_t)sum;
+    return wanting_weight > 0xffffffffull ? 0xffffffffu : (uint32_t)wanting_weight;
 }
 
 static uint32_t runnable_count(void) {
-    uint32_t n = 0;
+    return wanting;
+}
+
+/* The counts against a walk of the table: a difference is a state changed
+ * past `set_state`, counted (`/proc/klock`, `count_drifts`) and put right. */
+static void check_the_counts(void) {
+    uint32_t want = 0, wait = 0;
+    uint64_t weight = 0;
     for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
-        n += states[i] == THREAD_RUNNABLE || states[i] == THREAD_RUNNING ? 1u : 0u;
+        bool wants = states[i] == THREAD_RUNNABLE || states[i] == THREAD_RUNNING;
+        want += wants ? 1u : 0u;
+        wait += states[i] == THREAD_RUNNABLE ? 1u : 0u;
+        weight += wants ? counted_weight[i] : 0u;
+        count_drifts += wants != (counted_weight[i] != 0) ? 1u : 0u;
     }
-    return n;
+    count_drifts += want != wanting || wait != waiting || weight != wanting_weight ? 1u : 0u;
+    wanting = want;
+    waiting = wait;
+    wanting_weight = weight;
+}
+
+uint64_t sched_count_drifts(void) {
+    return count_drifts;
 }
 
 /* The soonest deadline any blocked thread is waiting for, or 0 when none
@@ -2154,7 +2195,7 @@ static void wake_the_reaper(struct uproc *p) {
 static void let_go_of(struct hartstate *h, uint32_t t) {
     bool ended = states[t] == THREAD_DYING;
     if (ended) {
-        states[t] = THREAD_FREE;
+        set_state(t, THREAD_FREE);
         lose_its_files(&threads[t]);
         kobject_unregister(&threads[t].object);
     }
@@ -2356,13 +2397,13 @@ void sched_run(void) {
             /* Left alone rather than run: its slot is not released either,
              * because something still believes it owns that memory and
              * handing it out again would spread the damage. */
-            states[t] = THREAD_BLOCKED;
+            set_state(t, THREAD_BLOCKED);
             continue;
         }
         h->current = t;
         klock_tag(0x30000000u + threads[t].tid); /* the hart's tag follows the thread it resumes */
         threads[t].last_hart = smp_hart_index();
-        h->slice_started = timer_ns();
+        h->slice_started = timer_ns_recent(); /* read a moment ago: as the last thread left, or as the idle wait ended */
         /* **This hart's address space must be the thread's.** With one
          * process it never changed, so nothing noticed it was not being
          * checked; with two, a hart that skips this runs one process's code
@@ -2411,7 +2452,7 @@ void sched_yield_now(void) {
      * leave a hart it was never going to leave, and only got its answer
      * from the window between a yield and the next claim. */
     if (states[slot_of(t)] == THREAD_RUNNING) {
-        states[slot_of(t)] = THREAD_RUNNABLE;
+        set_state(slot_of(t), THREAD_RUNNABLE);
     }
     yield_to_scheduler();
 }
@@ -2509,7 +2550,7 @@ static bool leave_if_told_to_end(struct thread *t) {
     if (!t->told_to_end || t->holds != 0) {
         return false; /* not ended, or ended but finishing what it holds */
     }
-    states[slot_of(t)] = THREAD_DYING;
+    set_state(slot_of(t), THREAD_DYING);
     told_to_leave++;
     yield_to_scheduler();
     return true;
@@ -2589,7 +2630,7 @@ static bool futex_wait_in(uint64_t space, virt_t addr, uint64_t deadline_ns, uin
     t->futex_deadline = deadline_ns;
     note_deadline(t, deadline_ns);
     t->woken = false;
-    states[slot_of(t)] = THREAD_BLOCKED;
+    set_state(slot_of(t), THREAD_BLOCKED);
     trace("waits on", me()->current, addr);
     if (deadline_ns != 0) {
         timer_wake_at(deadline_ns);
@@ -2664,7 +2705,7 @@ bool sched_sleep_until(uint64_t deadline_ns) {
     note_deadline(t, deadline_ns);
     t->woken = false;
     t->deadline_woke_ns = 0;
-    states[slot_of(t)] = THREAD_BLOCKED;
+    set_state(slot_of(t), THREAD_BLOCKED);
     /* Ask for an interrupt at the deadline rather than waiting for the next
      * tick. Without this a 20-microsecond sleep costs up to 10 milliseconds,
      * and a runtime that makes a hundred of them in a row pays for every
@@ -2729,7 +2770,7 @@ int sched_wait_on(const void *chan, uint64_t deadline_ns) {
     t->futex_deadline = deadline_ns;
     note_deadline(t, deadline_ns);
     t->woken = false;
-    states[slot_of(t)] = THREAD_BLOCKED;
+    set_state(slot_of(t), THREAD_BLOCKED);
     if (deadline_ns != 0) {
         timer_wake_at(deadline_ns);
     }
@@ -2863,7 +2904,7 @@ void sched_exit_thread(int64_t status) {
     trace("ends with status", me()->current, (uint64_t)status);
     /* Not free yet: the slot is released by the scheduling loop, once the
      * switch below has actually left this stack. */
-    states[slot_of(t)] = THREAD_DYING;
+    set_state(slot_of(t), THREAD_DYING);
     /* Was it the last thread **of its process**? Then that process is over.
      * The status goes to whoever is waiting for it — its parent, or
      * `uspace_run` — which may be on a different hart, which is why it is
@@ -2912,7 +2953,7 @@ void sched_exit_proc(struct uproc *p, bool is_root) {
             continue;
         }
         if (on_a_hart(i)) {
-            states[i] = THREAD_DYING;
+            set_state(i, THREAD_DYING);
             threads[i].told_to_end = true;
             make_it_leave(i);
         } else {
@@ -2922,7 +2963,7 @@ void sched_exit_proc(struct uproc *p, bool is_root) {
     if (t != NULL && t->proc == p) {
         /* This thread is on this hart, so its slot is released by the
          * scheduling loop once the switch has left its stack. */
-        states[slot_of(t)] = THREAD_DYING;
+        set_state(slot_of(t), THREAD_DYING);
         yield_to_scheduler();
     }
 }
@@ -3471,6 +3512,9 @@ void sched_tick(void) {
     /* With the heap the walk for late wakes is the net under it, and need
      * not be paid at every tick: a sleeper it finds is a second
      * late, and one tick in 64 still finds it. */
+    if (ticks_seen % 64u == 0) {
+        check_the_counts();
+    }
     if (deadlines_by == SCHED_DEADLINES_BY_SCAN || ticks_seen % 64u == 0) {
         watch_for_overdue_wakes(now);
     }
@@ -3520,7 +3564,7 @@ void sched_shutdown(void) {
             mem_free_pages(threads[i].kstack, KSTACK_PAGES);
         }
         threads[i] = (struct thread){0};
-        states[i] = THREAD_FREE;
+        set_state(i, THREAD_FREE);
     }
 }
 
@@ -3559,7 +3603,7 @@ static void let_go(uint32_t i, uint8_t reason) {
     }
     if (threads[i].stop_after_thaw) {
         threads[i].stop_after_thaw = false;
-        states[i] = THREAD_STOPPED;
+        set_state(i, THREAD_STOPPED);
         return;
     }
     place_on_runqueue(i);
@@ -3630,7 +3674,7 @@ void sched_freeze_if_asked(void) {
     if (t == NULL || !t->freeze || t->holds != 0) {
         return;
     }
-    states[slot_of(t)] = THREAD_FROZEN;
+    set_state(slot_of(t), THREAD_FROZEN);
     yield_to_scheduler(); /* back here after the thaw, on whichever hart */
 }
 

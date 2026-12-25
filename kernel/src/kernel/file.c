@@ -1,4 +1,5 @@
 #include "kernel/file.h"
+#include "kernel/pollwait.h"
 
 #include "kernel/uspace.h"
 
@@ -334,6 +335,7 @@ void file_readiness_changed(struct file *f) {
         f->poll_gen++;
     }
     readiness_generation++;
+    pollwait_changed(f); /* who sleeps in poll, select or epoll_pwait for it */
 }
 
 uint32_t file_readiness_generation(void) {

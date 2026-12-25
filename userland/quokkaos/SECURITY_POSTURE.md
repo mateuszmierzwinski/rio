@@ -6,6 +6,61 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-24 — 1.1.1798159210
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 99 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-24T12:32:28-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The second run of the same change, after the first one's findings were fixed.
+
+- **Fixed since the entry below:** gosec's two high (G115 in `internal/stats/sysinfo.go`: a 32-bit field read as
+  signed by a narrowing conversion; it is `signed()` now, which converts nothing down and is tested at both ends)
+  and golangci-lint's three (`errcheck`: the closes in `internal/adapters/sysarea`).
+- **New code: no finding.** `internal/stats/{sysinfo,area_collector,errors}.go`, `internal/adapters/sysarea` and
+  `cmd/statsd/main.go` appear in no report. Two lines carry a `#nosec` with its reason: G304 on the device path
+  the composition root gives, and G103 on the one aligned word of the mapping that is read atomically (the
+  kernel's change counter: read byte by byte it could mix two values). The race detector is clean over 99 targets.
+- **Older, unchanged:** gosec's 9 medium and 1 low and gitleaks' test fixture, as in the entries before.
+
+## 2026-12-24 — 1.1.1798159039
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 2 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 3 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 99 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-24T12:32:28-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The change in this project: statsd takes its snapshots from the kernel's system-information area
+(`/dev/system_info`, plan K8.4): `internal/adapters/sysarea` maps it, `internal/stats` decodes it
+(`sysinfo.go`, `area_collector.go`), and `cmd/statsd` uses it when the kernel has it and `/proc` when not.
+
+- **Real, in the new code, fixed in the run above:** gosec's 2 high (G115, `int32(uint32)` in `sysinfo.go` for the
+  niceness and the temperature) and golangci-lint's 3 (`errcheck` on `Close` in `sysarea.go` and its test).
+- **Older, unchanged:** gosec's 9 medium and 1 low, gitleaks' test fixture.
+
 ## 2026-12-24 — 1.1.1798133246
 
 | Check | Result |

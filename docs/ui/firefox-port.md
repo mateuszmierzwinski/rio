@@ -113,7 +113,7 @@ work still to do.
 | 10 | `/proc/<pid>/maps` cut at 4 KiB and without file names | `PROCFS_MAX_BYTES`; regions do not record a path | open; Firefox's own crash reporter and profiler read it |
 | 15 | with Firefox open and idle every hart is busy (load 17 to 20, 1% idle), nearly all of it kernel time | kernel: `epoll_pwait` returned 0 at any readiness change anywhere and after 10 ms of a wait "for ever", so Firefox's ~30 polling threads came back for nothing 9,400 times a second; `poll` looked again every 1 ms for each waiting thread. The kernel's one lock was held 80% of the time and the other harts spun for it | kernel, 2026-12-24: both wait in the kernel until what they watch is ready, the time is up or a signal comes (EINTR); the look-again slice is 50 ms, a net only, and the console wakes pollers too. `tests/userland/pollwait`. Idle Firefox: about 55% idle (section 4, "What it costs") |
 | 16 | minutes of 50 disk writes a second after every start, each holding the kernel's lock 6 ms | Firefox: telemetry's search categories, an 8.5 MB SQLite database filled at each start (and its other databases, opened in WAL mode, fail with `NS_ERROR_STORAGE_IOERR`: a shared writable mapping of a disk file is refused, row 17) | prefs: telemetry off (`userland/ui/firefox/rio.js`) |
-| 17 | `Could not open connection to …sqlite: NS_ERROR_STORAGE_IOERR` in Firefox's log | kernel: `MAP_SHARED` with `PROT_WRITE` of a disk file is ENODEV (no page cache to share), which SQLite's WAL index (`-shm`) needs | open; `places.sqlite` works (it locks exclusively and needs no `-shm`) |
+| 17 | `Could not open connection to …sqlite: NS_ERROR_STORAGE_IOERR` in Firefox's log | kernel: `MAP_SHARED` with `PROT_WRITE` of a disk file is ENODEV (no page cache to share), which SQLite's WAL index (`-shm`) needs | kernel, 2026-12-24 (`kernel/sharedfile.h`): a disk file mapped shared for writing is one object every mapping shares, written back when the last mapping goes, at `fsync` and at the new `msync`. `tests/userland/sharedmap` runs SQLite's own sequence. With a page open, `/proc/sharedfiles` shows the mapped index files and the log has no `STORAGE_IOERR` |
 | 18 | `RWLOCK STUCK … asked by` lines during a start | kernel: the root volume's lock is waited for over 5 s while five processes read `libxul.so` (row 14) | open, with row 14 |
 
 Not faults, though the trace shows them: `prctl(PR_SET_VMA)` EINVAL (naming anonymous mappings: Linux
@@ -242,11 +242,23 @@ interrupts (1,700 a second, 66 us each against 7 us without Firefox), threads be
 `clock_gettime` a second, `futex`, `poll`, `read`. That is the next thing to take apart, and it is the
 kernel's (one lock, and what a wake costs), not Firefox's.
 
+**A page with much around it (2026-12-24, `https://onet.pl`).** It loads and draws
+(`refs/ui/2026-12-24-firefox-onet.png`), and while it loads the board is saturated: at first 0% idle, 83% of
+all time in the kernel, load 25. The cost was the kernel's, common to every lock hold: what a thread switch
+and a return to a program cost (the clock read through the firmware, the timer set at each switch, the thread
+table walked for a count). `refs/minikern/2026-12-24-switch-cost-and-shared-files.txt` has each cause and its
+measure. With pollers woken only for the files they watch (plan K8.1) the same load makes a fifth of the
+thread switches, the load average is about 4 and programs get a third of the processors' time instead of a
+tenth. What is left is file reads and writes that look a path up each time (K5.3, K6.1) and the one lock.
+
 **How such a cost is found** (repeat for the next program that keeps the board busy): `head -1 /proc/stat`
 twice says user or kernel time; `/proc/klock` twice says how long the lock is held and waited for;
-`/proc/syscalls` twice says which calls and how many; `minikern.klocksites` in `/boot/cmdline.txt`, then
-`echo 0 > /proc/klocksites`, wait, `sort -k4 -n -r /proc/klocksites` says who held it (tag `0x1000` + the
-call's number, `0x8000000000000005` the timer). A call that returns nothing thousands of times a second is
+`/proc/syscalls` twice says which calls and how many; `echo 1 > /proc/klocksites` (root), wait,
+`sort -k4 -n -r /proc/klocksites` says who held it (tag `0x1000` + the call's number,
+`0x8000000000000005` the timer) and `sort -k3 -n -r /proc/klockphases` where inside the holds the time went
+(`0x30000000`.. a thread being resumed, `0x2035` the way back to a program). When every kind of hold costs
+about the same, the cost is in what they share. Never leave `/proc/callerrors` at 1 while measuring: each
+refused call is a console line under the lock. A call that returns nothing thousands of times a second is
 a wait that does not wait.
 
 **Missing in this first cut, in the order they will be wanted:**
@@ -258,7 +270,7 @@ a wait that does not wait.
 4. Keys go as plain key events: no input method, and only the keys in the patch's table.
 5. GTK is still linked, for font and theme lookups, though nothing of it reaches the display.
 6. Slow starts (stage 0, rows 14 and 18), the fork server and HTTP/3 switched off (rows 11, 12).
-7. The CPU it still takes when idle ("What it costs"), and SQLite's WAL databases (row 17).
+7. The CPU it still takes when idle and while a large page loads ("What it costs").
 
 ## 5. Checklist for a new Firefox release
 
