@@ -102,9 +102,10 @@ static int64_t give_policy(uint64_t tid, int32_t policy, struct sched_policy *p,
 /* `sched_setscheduler(tid, policy, param)`. */
 static int64_t sys_sched_setscheduler(struct trapframe *tf) {
     struct sched_policy p;
+    int32_t policy = (int32_t)sysarg(tf, 1);
     int rc = find_thread(sysarg(tf, 0), &p);
-    return rc != KERR_OK ? rc
-                         : give_policy(sysarg(tf, 0), (int32_t)sysarg(tf, 1), &p, sysarg(tf, 2));
+    p.not_inherited = (policy & SCHED_RESET_ON_FORK) != 0;
+    return rc != KERR_OK ? rc : give_policy(sysarg(tf, 0), policy & ~SCHED_RESET_ON_FORK, &p, sysarg(tf, 2));
 }
 
 /* `sched_setparam(tid, param)`: another priority under the same policy. */
@@ -116,7 +117,7 @@ static int64_t sys_sched_setparam(struct trapframe *tf) {
 
 static int64_t sys_sched_getscheduler(struct trapframe *tf) {
     struct sched_policy p;
-    return sched_policy_of(sysarg(tf, 0), &p) ? p.policy : KERR_SRCH;
+    return sched_policy_of(sysarg(tf, 0), &p) ? p.policy | (p.not_inherited ? SCHED_RESET_ON_FORK : 0) : KERR_SRCH;
 }
 
 static int64_t sys_sched_getparam(struct trapframe *tf) {

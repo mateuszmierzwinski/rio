@@ -3,6 +3,7 @@
 #include <stddef.h>
 
 #include "arch/riscv/timer.h"
+#include "core/futexop.h"
 #include "kernel/sched.h"
 #include "kernel/seccomp.h"
 #include "kernel/syscall.h"
@@ -32,8 +33,27 @@ void fastcall_enable(bool on) {
 /* Whether this thread's call may skip the usual way at all. Everything read
  * is the thread's own or one word: nothing here can be half changed. */
 static bool may_skip_the_lock(const struct uproc *me) {
-    return !off && me != NULL && me->seccomp.mode == SECCOMP_MODE_DISABLED && !syscall_tracing_calls() &&
-           !sched_current_is_ended() && !sched_signal_pending();
+    return !off && me != NULL && !syscall_tracing_calls() && !sched_current_is_ended() && !sched_signal_pending();
+}
+
+/* Whether the process's own filters let this very call through. A browser's
+ * sandboxed processes all have one, and refusing them the short way left nine
+ * futex wakes in ten on the long one. The filters are run here as the long
+ * way runs them, on the same arguments; anything but a plain "allow" (an
+ * errno, a trap, a kill, a log line) is the long way's to carry out. A filter
+ * is only ever added, and published whole (`seccomp_add_filter`). */
+static bool its_filters_allow(const struct uproc *me, const struct trapframe *tf) {
+    uint64_t args[6];
+    if (me->seccomp.mode == SECCOMP_MODE_DISABLED) {
+        return true;
+    }
+    if (me->seccomp.mode != SECCOMP_MODE_FILTER) {
+        return false;
+    }
+    for (uint32_t i = 0; i < 6u; i++) {
+        args[i] = tf->x[10u + i];
+    }
+    return seccomp_decide(me, tf->x[17], args, tf->sepc) == SECCOMP_RET_ALLOW;
 }
 
 /* A clock that is the counter, or the counter and the epoch. */
@@ -94,13 +114,46 @@ static bool own_id(const struct uproc *me, uint64_t nr, uint64_t *id) {
     }
 }
 
-bool fastcall_try(struct trapframe *tf) {
-    const struct uproc *me = sched_current_proc();
-    uint64_t nr = tf->x[17];
-    if (!may_skip_the_lock(me)) {
+static uint64_t wakes_of_nobody;
+
+uint64_t fastcall_futex_wakes(void) {
+    return __atomic_load_n(&wakes_of_nobody, __ATOMIC_RELAXED);
+}
+
+/* `futex(addr, FUTEX_WAKE | FUTEX_PRIVATE, n)` when no thread of this address
+ * space is waiting there or about to: 0 woken, as the long way would find
+ * after a search of every thread (sched.h, K8.3). Seven wakes in ten under a
+ * browser are such. Anything else about the call (no private flag, a bad
+ * address, an empty bitset) is the long way's to answer. */
+static bool futex_wake_of_nobody(struct trapframe *tf) {
+    uint32_t op = (uint32_t)tf->x[11], cmd = op & ~FUTEX_FLAG_PRIVATE;
+    if ((op & FUTEX_FLAG_PRIVATE) == 0 || (cmd != FUTEX_CMD_WAKE && cmd != FUTEX_CMD_WAKE_BITSET)) {
         return false;
     }
-    if (nr == SYS_CLOCK_GETTIME ? !clock_gettime_now(tf) : !own_id(me, nr, &tf->x[10])) {
+    if ((cmd == FUTEX_CMD_WAKE_BITSET && (uint32_t)tf->x[15] == 0) || !futex_address_valid(tf->x[10]) ||
+        !sched_futex_nobody_waits_user(tf->x[10])) {
+        return false;
+    }
+    (void)__atomic_add_fetch(&wakes_of_nobody, 1u, __ATOMIC_RELAXED);
+    tf->x[10] = 0;
+    return true;
+}
+
+/* The call answered here, or false for the usual way. */
+static bool answered(const struct uproc *me, struct trapframe *tf) {
+    switch (tf->x[17]) {
+    case SYS_CLOCK_GETTIME:
+        return clock_gettime_now(tf);
+    case SYS_FUTEX:
+        return futex_wake_of_nobody(tf);
+    default:
+        return own_id(me, tf->x[17], &tf->x[10]);
+    }
+}
+
+bool fastcall_try(struct trapframe *tf) {
+    const struct uproc *me = sched_current_proc();
+    if (!may_skip_the_lock(me) || !its_filters_allow(me, tf) || !answered(me, tf)) {
         return false;
     }
     tf->sepc += 4u; /* past the `ecall`, which is always four bytes */

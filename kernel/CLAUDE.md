@@ -400,6 +400,16 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   joins this list may read only what is the thread's own, or one word, or guarded like the clock.** `/proc/syscalls`
   does not count these calls; `/proc/klock` does (`calls_without_the_lock`, `guarded_store_faults`).
   `minikern.nofastcalls` is the control. `tests/userland/fastcalls`, Linux the reference.
+- **A futex wake that would wake nobody takes no lock** (2026-12-25, plan K8.3). Seven wakes in ten under a browser
+  find no waiter, and each searched every thread under the lock. `futex_interest[]` in `sched.c` counts, by (address
+  space, address), the threads between `sched_futex_expect_user` (called **before** the wait reads the futex word) and
+  `sched_futex_expect_no_more`; `fastcall_try` answers a private `FUTEX_WAKE` with 0 when the bucket reads 0. **The
+  order is the whole argument**: the waker changed the word before it called, so whoever is not yet counted will read
+  the changed word; both sides fence between their store and their load. A requeue moves the count with the waiter.
+  **A process's own seccomp filters are run on the short way** (`its_filters_allow`), on the same arguments as the long
+  way and only a plain allow passes: without that every sandboxed process (all of Firefox's children) took the long
+  way for everything. A filter is published whole (`seccomp_add_filter` stores the count last, atomically).
+  `/proc/futexes` counts waits, wakes and how they ended. Waits still take the lock.
 - **The filesystem's cache** (2026-12-24, plan K5.1; `core/filecache.h` the bookkeeping, `kernel/filecache.h` the rest).
   A file mapped (`mmap` of a disk file) or run (`execve`: program, interpreter, loader) is read once, shared by every
   process and **kept after its last user until a program wants the memory** (`mem_set_shrinker`: asked before a user
@@ -586,6 +596,27 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   `minikern.klocksites`: `/proc/klocksites` (by site and system call) and `/proc/klocklong` (each long hold's tags,
   timed). A routine line on a path that holds the lock goes to `klog_kept` (the log, not the console: 87 us a
   character at 115200 baud).
+- **Work that never waits never lets the lock go: the block cache's port does it for the filesystem** (2026-12-25,
+  plan K4.2, `refs/minikern/2026-12-25-lock-holds-under-a-browser.txt`). With an 8,192-block cache a filesystem
+  operation finds everything in memory, and held the kernel lock for as long as it computed: an `fsync` 1.9 s, the
+  flusher 2.9 s, an `open` 70 ms, with the pointer and the keys behind it. `klock_let_others_in_when_long()` (after
+  0.5 ms of one hold) is called in `irqwait`'s `port_take`, which every block access passes and where every caller is
+  already ready for the lock to go (a block not in memory waits there). **Put it where a wait already may happen, not
+  where one is merely convenient.** Left over a frame: the end of a large process (29 ms, its tables freed in one hold) and a fork of one (20 ms; Firefox forks from its small fork server since, `rio.js`). An unmap tells the other harts once for 32 frames (`give_back_later`), not once a page.
+- **Nothing that grows with the number of processes belongs in the timer interrupt** (2026-12-25). `/dev/system_info`'s
+  picture walked every process's page tables there: 9.4 ms a second with a browser running. It is taken by a kernel
+  thread into a draft, lets the lock go between processes, and is shown in one short copy (readers give up after 64
+  odd reads, so the area itself must not stay odd for long). `/proc/beats` gives each housekeeping hook's runs, total
+  and worst time: look there before adding one.
+- **The desktop's threads are real-time** (2026-12-25): the `usbhid` kernel thread at 40, displayd round-robin at 20
+  with `SCHED_RESET_ON_FORK` (0x40000000 with the policy in `sched_setscheduler`; without it a thread's class is its
+  children's too, as on Linux, and everything displayd launched would run ahead of everything). musl's
+  `sched_setscheduler` answers ENOSYS without asking: call it with `syscall()`. `tests/userland/lateness` measures
+  what such a thread feels under a load (`lateness 40` and `lateness 40 20`).
+- **A cached block is checksummed once** (2026-12-25, plan K5.6): `xfs_crc_ok` asks `bcache_was_checked` and notes a
+  pass with `bcache_note_checked`; the note is the slot's and goes when the block is read from the device again or
+  claimed zeroed. Only this filesystem writes the cache, so damage that arrives from the device is still seen at the
+  first use; damage in memory no longer is (nor is it on Linux).
 
 **Silent no-ops**
 - **A textual edit or regex that matches nothing — or too much — is silent** — `ticks++` vs `timer.ticks++`

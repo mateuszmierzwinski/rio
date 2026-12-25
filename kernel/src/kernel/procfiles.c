@@ -25,6 +25,7 @@
 #include "kernel/procnet.h"
 #include "kernel/areas.h"
 #include "kernel/proctext.h"
+#include "kernel/klock.h"
 #include "kernel/sched.h"
 #include "kernel/swap.h"
 #include "kernel/socket.h"
@@ -730,6 +731,7 @@ static void fill_processes(struct sysinfo_header *h, struct sysinfo_proc *procs)
         if (p != NULL) {
             fill_process(&procs[h->nprocs++], p, now);
         }
+        klock_let_others_in(); /* a process's memory is a walk of its tables: not all of them in one hold */
     }
 }
 

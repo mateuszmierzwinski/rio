@@ -22,10 +22,17 @@ bool xfs_crc_ok(const struct xfs *fs, const uint8_t *buf, uint32_t len, uint32_t
     if (crc_off + 4u > len) {
         return false;
     }
+    if (bcache_was_checked(fs->cache, buf, len)) {
+        return true; /* found whole since it was read, and only this filesystem has written it since */
+    }
     crc = crc32c_update(CRC32C_SEED, buf, crc_off);
     crc = crc32c_update(crc, zeros, sizeof zeros);
     crc = crc32c_update(crc, buf + crc_off + 4u, len - crc_off - 4u);
-    return ~crc == xfs_le32(buf + crc_off);
+    if (~crc != xfs_le32(buf + crc_off)) {
+        return false;
+    }
+    bcache_note_checked(fs->cache, buf, len);
+    return true;
 }
 
 bool xfs_uuid_ok(const struct xfs *fs, const uint8_t *uuid) {

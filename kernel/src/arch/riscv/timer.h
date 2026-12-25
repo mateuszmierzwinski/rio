@@ -172,6 +172,15 @@ uint32_t timer_housekeeping_beats(void);
  * none: an instrument for a beat that does not return. */
 uintptr_t timer_hook_running(uint32_t hart_index);
 
+/* What housekeeping hook `i` has cost since boot (false: no such hook). The
+ * time of a run counts whatever else was due in the same beat after it: read
+ * as an upper bound. `/proc/beats`. */
+struct timer_hook_cost {
+    uintptr_t hook;
+    uint64_t runs, total_ns, worst_ns;
+};
+bool timer_housekeeping_cost(uint32_t i, struct timer_hook_cost *out);
+
 
 /* Whether anything has registered housekeeping. The scheduler asks so that a
  * machine with nothing to poll — no network device in the tree — pays no

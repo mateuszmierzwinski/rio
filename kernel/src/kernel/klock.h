@@ -128,6 +128,14 @@ uint64_t klock_tag_now(void);
  * flips (plan K4). Nothing if this hart does not hold the lock. */
 void klock_let_others_in(void);
 
+/* The same, but only once this hold has lasted half a millisecond: for a
+ * point passed many times in a long piece of work, each of which may already
+ * wait and so already lets the lock go. The block cache's device port is one:
+ * a filesystem operation that finds every block in memory never waited, and
+ * held the lock for as long as it computed, 1.9 s for an `fsync` of a large
+ * file with every other hart, the pointer and the keys behind it (plan K4.2). */
+void klock_let_others_in_when_long(void);
+
 /* The system call this hart's hold runs (~0: none): a path that lets the lock
  * go and takes it again in the middle of a call says so again with
  * `klock_tag(KLOCK_TAG_SYSCALL + it)`, so the second hold is the call's too. */

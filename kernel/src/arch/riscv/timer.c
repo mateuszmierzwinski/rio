@@ -334,6 +334,7 @@ struct hk_entry {
     uint64_t period_ns;
     uint64_t (*next_ns)(uint64_t now_ns);
     uint64_t due;
+    uint64_t runs, total_ns, worst_ns; /* what it has cost: it runs in the interrupt, with the kernel lock */
 };
 static struct hk_entry housekeeping[TICK_HOOKS];
 
@@ -433,6 +434,12 @@ static void run_hook(void (*hook)(void)) {
     hook_running[smp_hart_index()] = outer;
 }
 
+static void count_the_run(struct hk_entry *e, uint64_t took_ns) {
+    e->runs++;
+    e->total_ns += took_ns;
+    e->worst_ns = took_ns > e->worst_ns ? took_ns : e->worst_ns;
+}
+
 static bool run_if_due(struct hk_entry *e, uint64_t now) {
     uint64_t d = entry_due(e, now);
     if (d == 0u || now < d) {
@@ -440,6 +447,16 @@ static bool run_if_due(struct hk_entry *e, uint64_t now) {
     }
     e->due = now + e->period_ns;
     run_hook(e->hook);
+    count_the_run(e, timer_ns() - now);
+    return true;
+}
+
+bool timer_housekeeping_cost(uint32_t i, struct timer_hook_cost *out) {
+    if (i >= TICK_HOOKS || housekeeping[i].hook == NULL) {
+        return false;
+    }
+    *out = (struct timer_hook_cost){(uintptr_t)housekeeping[i].hook, housekeeping[i].runs,
+                                    housekeeping[i].total_ns, housekeeping[i].worst_ns};
     return true;
 }
 
@@ -475,7 +492,7 @@ static int add_housekeeping(void (*hook)(void), uint64_t period_ns,
     }
     for (uint32_t i = 0; i < TICK_HOOKS; i++) {
         if (housekeeping[i].hook == NULL) {
-            housekeeping[i] = (struct hk_entry){hook, period_ns, next_ns, timer_ns() + period_ns};
+            housekeeping[i] = (struct hk_entry){hook, period_ns, next_ns, timer_ns() + period_ns, 0, 0, 0};
             __atomic_add_fetch(&hooks_changed, 1u, __ATOMIC_RELAXED);
             return KERR_OK;
         }

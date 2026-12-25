@@ -149,6 +149,52 @@ static void test_eviction_writes_dirty_blocks_back(void) {
     KTEST_CHECK(ram.data[7] == 0xaa);
 }
 
+/* What a holder found whole is remembered for the parts it said, until the
+ * block is read from the device again or claimed zeroed. */
+static void test_a_check_is_remembered_until_the_block_is_read_again(void) {
+    struct bbuf *b, *other;
+    setup(false);
+    KTEST_CHECK(bcache_get(&cache, 3, &b) == KERR_OK);
+    KTEST_CHECK(!bcache_was_checked(&cache, b->data, BS));
+    bcache_note_checked(&cache, b->data, BS);
+    KTEST_CHECK(bcache_was_checked(&cache, b->data, BS));
+    KTEST_CHECK(!bcache_was_checked(&cache, b->data, BS / 2u)); /* another size is another question */
+    bcache_note_checked(&cache, b->data + BS / 4u, BS / 4u);
+    KTEST_CHECK(bcache_was_checked(&cache, b->data + BS / 4u, BS / 4u));
+    KTEST_CHECK(!bcache_was_checked(&cache, b->data, BS / 4u) && !bcache_was_checked(&cache, b->data, BS));
+    bcache_put(&cache, b);
+    for (uint32_t i = 8; i < 8u + SLOTS; i++) { /* pushed out by others */
+        KTEST_CHECK(bcache_get(&cache, i, &other) == KERR_OK);
+        bcache_put(&cache, other);
+    }
+    KTEST_CHECK(bcache_get(&cache, 3, &b) == KERR_OK);
+    KTEST_CHECK(!bcache_was_checked(&cache, b->data + BS / 4u, BS / 4u));
+    bcache_note_checked(&cache, b->data, BS);
+    bcache_put(&cache, b);
+    KTEST_CHECK(bcache_get_zeroed(&cache, 3, &b) == KERR_OK);
+    KTEST_CHECK(!bcache_was_checked(&cache, b->data, BS));
+    bcache_put(&cache, b);
+}
+
+/* Bytes that are no part of a cached block are never "checked", and noting
+ * them changes nothing. */
+static void test_a_check_of_other_bytes_is_not_remembered(void) {
+    static uint8_t elsewhere[BS];
+    struct bbuf *b;
+    setup(false);
+    KTEST_CHECK(bcache_get(&cache, 1, &b) == KERR_OK);
+    bcache_note_checked(&cache, elsewhere, BS);
+    bcache_note_checked(&cache, b->data + 1, BS / 2u); /* not at a multiple of its length */
+    bcache_note_checked(&cache, b->data, 8u);           /* more than 32 parts */
+    bcache_note_checked(&cache, b->data + BS / 2u, BS); /* over the block's end */
+    bcache_note_checked(NULL, b->data, BS);
+    KTEST_CHECK(!bcache_was_checked(&cache, elsewhere, BS) && !bcache_was_checked(&cache, b->data + 1, BS / 2u));
+    KTEST_CHECK(!bcache_was_checked(&cache, b->data, 8u) && !bcache_was_checked(&cache, b->data + BS / 2u, BS));
+    KTEST_CHECK(!bcache_was_checked(&cache, b->data, BS) && !bcache_was_checked(NULL, b->data, BS));
+    KTEST_CHECK(!bcache_was_checked(&cache, b->data, 0));
+    bcache_put(&cache, b);
+}
+
 static void test_the_least_recently_used_goes_first(void) {
     struct bbuf *b;
     setup(false);
@@ -626,6 +672,8 @@ int main(void) {
     KTEST_RUN(test_out_of_range_is_refused);
     KTEST_RUN(test_pins_are_honoured);
     KTEST_RUN(test_eviction_writes_dirty_blocks_back);
+    KTEST_RUN(test_a_check_is_remembered_until_the_block_is_read_again);
+    KTEST_RUN(test_a_check_of_other_bytes_is_not_remembered);
     KTEST_RUN(test_the_least_recently_used_goes_first);
     KTEST_RUN(test_flush_writes_everything_once);
     KTEST_RUN(test_a_failed_read_leaves_nothing_behind);

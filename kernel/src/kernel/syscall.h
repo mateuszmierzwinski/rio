@@ -169,6 +169,13 @@ extern const struct syscall_entry sys_priv_table[];
  * (`kernel/sys_thread.c`). */
 extern const struct syscall_entry sys_thread_table[];
 
+/* How futex calls ended since boot: `/proc/futexes`. */
+struct futex_counts {
+    uint64_t waits, waits_not_needed; /* the word had changed already: EAGAIN */
+    uint64_t wakes, wakes_of_nobody;
+};
+void sys_thread_futex_counts(struct futex_counts *out);
+
 /* The clocks, the sleeps, the interval timer, time used and `getrandom`
  * (`kernel/sys_time.c`). */
 extern const struct syscall_entry sys_time_table[];

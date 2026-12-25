@@ -398,6 +398,16 @@ uint32_t sched_futex_wake(virt_t addr, uint32_t count);
  * (all ones for a plain wake). */
 uint32_t sched_futex_wake_user(virt_t addr, uint32_t count, uint32_t bits);
 
+/* **A wake that finds nobody, answered without the kernel lock** (K8.3).
+ * A thread about to wait says so with `sched_futex_expect_user` before it
+ * reads the futex word, and `sched_futex_expect_no_more` when its wait is
+ * over, however it ended. `sched_futex_nobody_waits_user`, which takes no
+ * lock, is then true only if no thread of the caller's address space is
+ * between the two for `addr`: a wake there would wake none. */
+void sched_futex_expect_user(virt_t addr);
+void sched_futex_expect_no_more(void);
+bool sched_futex_nobody_waits_user(virt_t addr);
+
 /* Moves up to `count` waiters from the user futex `from` to `to` without
  * waking them (FUTEX_REQUEUE): a condition variable's broadcast hands its
  * waiters to the mutex one at a time instead of waking them all to fight
@@ -748,12 +758,18 @@ bool sched_set_rt(uint32_t priority, bool round_robin);
 #define SCHED_RR 2
 #define SCHED_BATCH 3
 #define SCHED_IDLE 5
+/* With a policy in `sched_setscheduler`: what the thread makes is not given its class. */
+#define SCHED_RESET_ON_FORK 0x40000000
 
 /* All that says how a thread is scheduled. */
 struct sched_policy {
     int32_t policy;
     int32_t nice;
     uint32_t rt_priority; /* 0 unless the policy is a real-time one */
+    /* SCHED_RESET_ON_FORK: what this thread makes starts in the fair class.
+     * A display server asks for it, so that what it launches does not run
+     * ahead of everything as it does. */
+    bool not_inherited;
 };
 
 /* A thread's, by id, 0 being the caller; false when there is no such one.

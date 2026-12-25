@@ -259,7 +259,10 @@ void irqwait_device_give(struct irqwait_device *d) {
     }
 }
 
+/* A take may wait, so every caller is ready for the kernel lock to go here:
+ * one that has held it long lets the other harts have it (klock.h). */
 static void port_take(void *self) {
+    klock_let_others_in_when_long();
     irqwait_device_take(self);
 }
 

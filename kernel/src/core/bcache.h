@@ -33,6 +33,8 @@ struct bbuf {
     bool valid;
     bool dirty;
     struct bcache *owner; /* the cache it is a slot of: `bcache_dirty` tells its hook */
+    uint32_t checked;     /* bcache_note_checked's: which parts, each `checked_len` long, were found whole */
+    uint32_t checked_len; /* 0: none yet */
     bool chained;   /* in the index under `lba` (a large cache's; see bcache_init_large) */
     uint32_t chain; /* the next slot of its bucket, as index + 1; 0: the last */
 };
@@ -124,6 +126,17 @@ void bcache_pin(struct bbuf *b);
  * kernel lock while it waits; a cache with none relies on its callers being
  * one at a time. Set before the cache is shared. */
 void bcache_set_lock(struct bcache *c, struct exclusion_port lock);
+
+/* **What a holder found whole, remembered until the block is read again.**
+ * `at` is `len` bytes inside a cached block's data, at a multiple of `len`
+ * (the block itself, or one of at most 32 equal parts: a sector, an inode).
+ * A filesystem that checksums a block at every use spent 38% of a remove on
+ * blocks that had never left memory (plan K5.6); it asks here first and says
+ * so after a check that passed. The note is the slot's: a block read from
+ * the device, or claimed zeroed, starts with none. False, and nothing noted,
+ * for bytes that are not such a part of this cache. */
+bool bcache_was_checked(const struct bcache *c, const uint8_t *at, uint32_t len);
+void bcache_note_checked(struct bcache *c, const uint8_t *at, uint32_t len);
 
 /* The block at lba, read from the device if it is not already here, pinned.
  * KERR_OK and *out set, or KERR_INVAL/KERR_IO/KERR_NOMEM (every slot

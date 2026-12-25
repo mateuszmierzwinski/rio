@@ -1212,6 +1212,20 @@ static void report(double took) {
            d.scene.spent_show * 1e3 / (double)d.stats.frames, (double)d.scene.pixels / (double)d.stats.frames);
 }
 
+#ifndef SCHED_RESET_ON_FORK
+#define SCHED_RESET_ON_FORK 0x40000000
+#endif
+
+/* The desktop's own work goes ahead of every program's: the pointer moves
+ * and a window answers a click while a browser keeps all four processors
+ * busy (plan K4.2). Round-robin at 20, and what displayd starts is not given
+ * the class. Asked of the kernel directly: musl's sched_setscheduler answers
+ * ENOSYS without asking. Refused (not root, a test on Linux), it runs as it did. */
+static void run_ahead_of_programs(void) {
+    int priority = 20;
+    (void)syscall(SYS_sched_setscheduler, 0, 2 /* SCHED_RR */ | SCHED_RESET_ON_FORK, &priority);
+}
+
 int main(int argc, char **argv) {
     struct options o;
     double start, next;
@@ -1223,6 +1237,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "displayd: the desktop did not come up\n");
         return 1;
     }
+    run_ahead_of_programs();
     fade_in();
     start = next = now();
     while (o.seconds == 0.0 || now() - start < o.seconds) {

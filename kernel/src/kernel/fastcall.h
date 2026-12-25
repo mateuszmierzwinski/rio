@@ -29,4 +29,7 @@ bool fastcall_try(struct trapframe *tf);
 
 void fastcall_enable(bool on);
 
+/* Futex wakes answered here because nobody waited (K8.3): `/proc/futexes`. */
+uint64_t fastcall_futex_wakes(void);
+
 #endif

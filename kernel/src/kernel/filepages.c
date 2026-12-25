@@ -8,6 +8,7 @@
 #include "core/console.h"
 #include "core/errno.h"
 #include "core/pagecache.h"
+#include "kernel/klock.h"
 #include "kernel/mem.h"
 #include "kernel/sched.h"
 #include "kernel/uspace.h"
@@ -181,6 +182,7 @@ int32_t filepages_read(struct pagecache_file *f, void *buf, uint32_t n, uint64_t
         if (got >= 0 && (uint32_t)got < chunk) {
             break; /* the end of the file */
         }
+        klock_let_others_in_when_long(); /* megabytes in one call were 5 ms in one hold (K4.2) */
     }
     kfree(bounce);
     return got < 0 ? got : (int32_t)done;
@@ -211,6 +213,7 @@ int32_t filepages_write(struct pagecache_file *f, const void *buf, uint32_t n, u
                  ? pagecache_write(&cache, f, off + done, bounce, chunk)
                  : KERR_FAULT;
         done += chunk;
+        klock_let_others_in_when_long();
     }
     kfree(bounce);
     rc = rc < 0 ? rc : through_now(f);

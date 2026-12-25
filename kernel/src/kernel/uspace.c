@@ -4802,9 +4802,46 @@ static int drop_pages(struct uproc *p, virt_t at, uint64_t bytes) {
     return drop_pages_counted(p, at, bytes, &dropped);
 }
 
+/* **Frames taken out of the tables, not yet the allocator's.** A frame may
+ * not be handed back until every hart has been told its mapping is gone: a
+ * hart could still write through a stale translation into memory that now
+ * belongs to something else. Telling them is a call into the firmware, and
+ * one for every page made an unmap of a few megabytes a 6 ms hold of the
+ * kernel lock (plan K4.2). So the frames wait here, and one telling covers
+ * up to a batch of them. */
+#define FRAMES_A_TELLING 32u
+struct frames_waiting {
+    struct {
+        phys_t phys;
+        uint32_t pages;
+    } frame[FRAMES_A_TELLING];
+    uint32_t n;
+};
+
+/* Every hart told, then the waiting frames given back. */
+static void give_back_the_waiting(const struct uproc *p, struct frames_waiting *w) {
+    if (w->n == 0) {
+        return;
+    }
+    published_removal(p);
+    for (uint32_t i = 0; i < w->n; i++) {
+        mem_free_pages(w->frame[i].phys, w->frame[i].pages);
+    }
+    w->n = 0;
+}
+
+static void give_back_later(const struct uproc *p, struct frames_waiting *w, phys_t phys, uint32_t pages) {
+    w->frame[w->n].phys = phys;
+    w->frame[w->n].pages = pages;
+    if (++w->n == FRAMES_A_TELLING) {
+        give_back_the_waiting(p, w);
+    }
+}
+
 /* `drop_pages`, saying how many mapped 4 KiB pages it dropped. */
 static int drop_pages_counted(struct uproc *p, virt_t at, uint64_t bytes, uint64_t *dropped) {
     uint64_t pages = 0;
+    struct frames_waiting waiting = {.n = 0};
     int rc;
     if ((at & (PAGE_SIZE - 1u)) != 0 || !page_count(bytes, &pages)) {
         return KERR_INVAL;
@@ -4847,19 +4884,12 @@ static int drop_pages_counted(struct uproc *p, virt_t at, uint64_t bytes, uint64
         span = size < PAGE_SIZE ? PAGE_SIZE : size;
         phys &= ~(phys_t)(span - 1u);
         (void)pgtable_unmap(&p->pt, va);
-        /* The mapping is gone from the tables, but another hart may still
-         * have it cached — so the page cannot be handed back to the
-         * allocator until every hart has been told. Freeing first would let
-         * a hart write through a stale translation into memory that now
-         * belongs to something else. That is also why the flush is inside
-         * the loop and there is no second one after it: every removal is
-         * already published before its frame is reusable. */
-        published_removal(p);
         freed_frames += span / PAGE_SIZE;
         *dropped += span / PAGE_SIZE;
-        mem_free_pages(phys, (uint32_t)(span / PAGE_SIZE));
+        give_back_later(p, &waiting, phys, (uint32_t)(span / PAGE_SIZE)); /* not before the harts are told */
         va = (va & ~(virt_t)(span - 1u)) + span;
     }
+    give_back_the_waiting(p, &waiting);
     return KERR_OK;
 }
 

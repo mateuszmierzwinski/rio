@@ -237,6 +237,16 @@ static uint64_t cycles_now(void) {
     return now;
 }
 
+/* 0.5 ms at 1.5 GHz: several times what an ordinary call holds the lock for. */
+#define KLOCK_LONG_ENOUGH_CYCLES 750000ull
+
+void klock_let_others_in_when_long(void) {
+    uint32_t me = smp_hart_index();
+    if (me < SMP_MAX_HARTS && klock_held() && cycles_now() - held_since[me] > KLOCK_LONG_ENOUGH_CYCLES) {
+        klock_let_others_in();
+    }
+}
+
 /* Where the stuck report goes: the UART's raw writer once the board installs
  * it (`klock_set_raw_putc`), the firmware's console until then. */
 static void (*raw_putc)(char);

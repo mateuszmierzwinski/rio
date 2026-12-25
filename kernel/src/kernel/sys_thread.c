@@ -171,7 +171,7 @@ static uint32_t wake_on(const struct futex_request *r, virt_t addr, uint32_t cou
 /* futex_wait sleeps while the word holds `expected`: KERR_AGAIN when it
  * does not (the wake already happened), KERR_TIMEDOUT at the deadline, and
  * KERR_INTR when a signal ended the sleep. */
-static int64_t futex_wait(struct trapframe *tf, const struct futex_request *r) {
+static int64_t wait_while_expected(struct trapframe *tf, const struct futex_request *r) {
     virt_t addr = sysarg(tf, 0);
     uint64_t deadline = 0;
     uint32_t value = 0;
@@ -190,6 +190,16 @@ static int64_t futex_wait(struct trapframe *tf, const struct futex_request *r) {
         return 0;
     }
     return deadline != 0 && timer_ns() >= deadline ? KERR_TIMEDOUT : KERR_INTR;
+}
+
+/* The wait, counted as one from before the word is read until it is over:
+ * what lets a wake that would find nobody skip the kernel lock (sched.h). */
+static int64_t futex_wait(struct trapframe *tf, const struct futex_request *r) {
+    int64_t rc;
+    sched_futex_expect_user(sysarg(tf, 0));
+    rc = wait_while_expected(tf, r);
+    sched_futex_expect_no_more();
+    return rc;
 }
 
 /* futex_requeue wakes up to arg 2 waiters and moves up to arg 3 (the
@@ -216,6 +226,27 @@ static int64_t futex_requeue(struct trapframe *tf, const struct futex_request *r
     return (int64_t)woken + sched_futex_move_user(from, to, move);
 }
 
+/* How futex calls end, for the question of which could be answered without
+ * the kernel lock (plan K8.3): a wait whose word had already changed, and a
+ * wake that found nobody. */
+static struct futex_counts counted;
+
+void sys_thread_futex_counts(struct futex_counts *out) {
+    *out = counted;
+}
+
+static int64_t count_wait(int64_t rc) {
+    counted.waits++;
+    counted.waits_not_needed += rc == KERR_AGAIN ? 1u : 0u;
+    return rc;
+}
+
+static int64_t count_wake(int64_t woken) {
+    counted.wakes++;
+    counted.wakes_of_nobody += woken == 0 ? 1u : 0u;
+    return woken;
+}
+
 /* `futex(addr, op, val, timeout, addr2, val3)`, what every runtime blocks its
  * threads on. The wake count is the **third** argument, the slot a wait uses
  * for the value it expects: read from the wrong slot, a wake finds 0, wakes
@@ -231,9 +262,9 @@ static int64_t sys_futex(struct trapframe *tf) {
     }
     switch (r.kind) {
     case FUTEX_DO_WAIT:
-        return futex_wait(tf, &r);
+        return count_wait(futex_wait(tf, &r));
     case FUTEX_DO_WAKE:
-        return wake_on(&r, sysarg(tf, 0), (uint32_t)sysarg(tf, 2));
+        return count_wake(wake_on(&r, sysarg(tf, 0), (uint32_t)sysarg(tf, 2)));
     default:
         return futex_requeue(tf, &r);
     }

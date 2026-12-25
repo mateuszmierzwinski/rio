@@ -17,7 +17,8 @@
 
 /* Fills everything but `magic`, `version`, `changes`, `bytes`, `sampled_ns`
  * and `fill_us`; the tables go where it is told. Called under the kernel
- * lock; may not sleep. */
+ * lock, into a draft no reader sees: it may let the lock go between two
+ * records (`klock_let_others_in`), and may not sleep. */
 struct sysarea_tables {
     struct sysinfo_cpu *cpus;
     struct sysinfo_proc *procs;

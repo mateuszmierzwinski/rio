@@ -90,7 +90,9 @@ int seccomp_add_filter(struct uproc *p, const struct bpf_insn *prog, uint32_t co
     }
     p->seccomp.prog[p->seccomp.count] = copy;
     p->seccomp.insns[p->seccomp.count] = count;
-    p->seccomp.count++;
+    /* Published after it is whole: a thread of the process may be running the
+     * filters on another hart without the kernel lock (kernel/fastcall.c). */
+    __atomic_store_n(&p->seccomp.count, p->seccomp.count + 1u, __ATOMIC_SEQ_CST);
     p->seccomp.mode = SECCOMP_MODE_FILTER;
     p->seccomp.log_all = p->seccomp.log_all || log;
     return KERR_OK;
@@ -106,7 +108,7 @@ uint32_t seccomp_decide(const struct uproc *p, uint64_t nr, const uint64_t *args
         return strict_allows(nr) ? SECCOMP_RET_ALLOW : SECCOMP_RET_KILL_PROCESS;
     }
     fill_data(data, nr, args, pc);
-    for (uint32_t i = 0; i < p->seccomp.count; i++) {
+    for (uint32_t i = 0, n = __atomic_load_n(&p->seccomp.count, __ATOMIC_SEQ_CST); i < n; i++) {
         uint32_t got = bpf_filter_run(p->seccomp.prog[i], p->seccomp.insns[i], data);
         /* **The minimum, and the comparison is unsigned on the whole
          * word.** `KILL_PROCESS` is `0x80000000`, which as a signed value

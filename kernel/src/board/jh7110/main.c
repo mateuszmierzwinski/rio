@@ -3660,6 +3660,34 @@ static uint32_t klock_long_file(char *out, uint32_t room) {
     return at;
 }
 
+/* `/proc/futexes`: how futex calls ended. */
+static uint32_t futexes_file(char *out, uint32_t room) {
+    struct futex_counts c;
+    sys_thread_futex_counts(&c);
+    return (uint32_t)kfmt_snprintf(out, room,
+                                   "waits: %llu\nwaits_not_needed: %llu\nwakes: %llu\nwakes_of_nobody: %llu\n"
+                                   "wakes_without_the_lock: %llu\n",
+                                   (unsigned long long)c.waits, (unsigned long long)c.waits_not_needed,
+                                   (unsigned long long)c.wakes, (unsigned long long)c.wakes_of_nobody,
+                                   (unsigned long long)fastcall_futex_wakes());
+}
+
+/* `/proc/beats`: each housekeeping hook, "address runs total_us worst_us".
+ * They run in the timer interrupt with the kernel lock: one that takes
+ * milliseconds is milliseconds in which nothing else enters the kernel. */
+static uint32_t beats_file(char *out, uint32_t room) {
+    struct timer_hook_cost c;
+    uint32_t at = 0;
+    for (uint32_t i = 0; i < 16u && at < room; i++) {
+        if (timer_housekeeping_cost(i, &c)) {
+            at += (uint32_t)kfmt_snprintf(out + at, room - at, "%llx %llu %llu %llu\n", (unsigned long long)c.hook,
+                                          (unsigned long long)c.runs, (unsigned long long)(c.total_ns / 1000u),
+                                          (unsigned long long)(c.worst_ns / 1000u));
+        }
+    }
+    return at;
+}
+
 /* `/proc/callerrors`: whether every failing system call is printed on the
  * console (`minikern.errors` at boot), and root's switch for it while the
  * system runs: `echo 1 >` before the program under suspicion is started,
@@ -3728,6 +3756,8 @@ static void bring_up_proc(void) {
     (void)procfs_add("/proc/callerrors", call_errors_file);
     (void)procfs_add_writer("/proc/callerrors", call_errors_switch);
     (void)procfs_add("/proc/klocklong", klock_long_file);
+    (void)procfs_add("/proc/beats", beats_file);
+    (void)procfs_add("/proc/futexes", futexes_file);
     klock_count_sites(cmdline_has(boot_cmdline, "minikern.klocksites"));
     (void)procfs_add("/proc/sleeps", sleeps_file);
     procfiles_install();

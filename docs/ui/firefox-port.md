@@ -107,7 +107,7 @@ work still to do.
 | 8 | `fallocate` on a disk file: EOPNOTSUPP | only memfds have it | open; SQLite and the cache ask for it and go on |
 | 9 | `syscall: 434`, `213`, `44`, `223` not implemented | `pidfd_open`, `readahead`, `fstatfs`, `fadvise64` | open; Firefox falls back for each (SIGCHLD for the first) |
 | 11 | a network page is never fetched | two causes. NSS's modules were not on the board (above: the probe's own fault). And Firefox takes HTTP/3 (QUIC over UDP) for a site that offers it; what QUIC needs of UDP sockets here is not yet looked at | the modules copied; HTTP/3 open, `network.http.http3.enable` false meanwhile |
-| 12 | `Failed to launch tab subprocess @FSC::SFNS::Send` | the fork server's route does not work yet (its socket is closed when the parent sends) | open; `dom.ipc.forkserver.enable` false meanwhile: children are started directly, and work |
+| 12 | `Failed to launch tab subprocess @FSC::SFNS::Send` | the fork server's route did not work (its socket was closed when the parent sent) | works since the kernel fixes of 2026-12-24 (tried again 2026-12-25): `dom.ipc.forkserver.enable` true in `rio.js` |
 | 13 | a process ends with SIGILL, one start in a few, and our own build at every start (`illegal instruction`, while memory at the pc holds a sound instruction: the kernel's report says both) | kernel: a file's page was mapped zeroed and filled afterwards, and fetching the file's bytes could wait for the disk in between. Another thread of the process that came to the page meanwhile ran or read zeroes | kernel, 2026-12-24 (`back_file_page`): the frame is filled, and the harts' instruction caches told, before it is mapped; 2 MiB file pages the same |
 | 14 | each process reads all of `libxul.so` (235 MB in our build) for itself; a start takes minutes | kernel: a private file mapping was a copy of the whole file for each open, with no cache shared between processes | kernel, 2026-12-24 (plan K5.1, `kernel/filecache.h`): read once, shared, kept until a program wants the memory. A start to the seventh process: 103 s cold, 83 s warm (`refs/minikern/2026-12-24-filesystem-cache.txt`). With the cache's pages mapped and not copied (K5.2): 67 s cold, 59 s warm, and 0.3 GB less memory in use. What is left of a start is processor time under the kernel's lock |
 | 10 | `/proc/<pid>/maps` cut at 4 KiB and without file names | `PROCFS_MAX_BYTES`; regions do not record a path | open; Firefox's own crash reporter and profiler read it |
@@ -136,7 +136,7 @@ profile. Not yet repeatable every time: one run in several ends with a child's S
 
 ```js
 pref("javascript.options.content_process_write_protect_code", true);  // row 6a: stays, a build of ours has it
-pref("dom.ipc.forkserver.enable", false);                              // row 12: until the fork server works
+pref("dom.ipc.forkserver.enable", true);                               // row 12: children come from the fork server
 pref("network.http.http3.enable", false);                              // row 11: until QUIC is looked at
 pref("layers.gpu-process.enabled", false);                             // stage 2: the compositor stays with the window
 // and telemetry off (row 16)
@@ -257,6 +257,19 @@ for like): during a start the kernel's time is in names, not contents. A `stat` 
 Names are kept in memory since (K5.5, `refs/minikern/2026-12-24-names-and-blocks.txt`): a `stat` is 72 to
 94 us, the kernel's time over a cold load fell by a fifth, and the load ends 10 s sooner (189 s). What bounds
 it now is Firefox's own work, about 350 s of processor time for a start and this page, and the one lock.
+
+**Why the desktop stood still under it (2026-12-25, `https://www.youtube.com`).** With a page as heavy as this
+the pointer and the keys froze for seconds. The cause was not the processors being busy but the kernel's one lock
+being held: by `fsync` for up to 1.9 s, by the flusher for 2.9 s, by an `open` for 70 ms (filesystem work that
+finds all its blocks in memory never waited, so never let go), and for 9.4 ms every second by the timer
+interrupt. `refs/minikern/2026-12-25-lock-holds-under-a-browser.txt` has the measurements and the changes
+(plan K4.2, K5.6, K8.3): the longest hold is 29 ms now (a process's end), a thread that wakes every 10 ms is at
+worst 14 ms late (4 ms in the real-time class, where the input thread and displayd now run), and a futex wake
+that finds nobody takes no lock (1.5 million of them in four minutes; Firefox's sandboxed processes included,
+once their seccomp filters were run on that path). **The fork server is on** (`dom.ipc.forkserver.enable`,
+section 2's row 12): it works since the kernel fixes of 2026-12-24, and without it each new content process
+was a fork of the parent, 50 ms in one hold of the lock. Kernel time is still 44% of all time under this load,
+most of it harts waiting for the lock.
 
 **How such a cost is found** (repeat for the next program that keeps the board busy): `head -1 /proc/stat`
 twice says user or kernel time; `/proc/klock` twice says how long the lock is held and waited for;

@@ -229,6 +229,11 @@ static void take_every_device(void) {
     kfree(buf);
 }
 
+/* Real-time, above any program's: the pointer and the keys are read however
+ * busy the processors are with something else (plan K4.2). Under the
+ * interrupt threads (50) and the GPU's scheduler (49). */
+#define HID_THREAD_PRIORITY 40u
+
 int hiddev_install(const struct device_owner *owner, bool log_records) {
     int rc;
     take_every_device();
@@ -243,7 +248,7 @@ int hiddev_install(const struct device_owner *owner, bool log_records) {
                                                             .owner = *owner,
                                                             .major = 240u, /* "local/experimental" */
                                                             .minor = HID_MINOR});
-    rc = rc != KERR_OK ? rc : sched_start_kernel_thread("usbhid", serve, NULL, 0);
+    rc = rc != KERR_OK ? rc : sched_start_kernel_thread("usbhid", serve, NULL, HID_THREAD_PRIORITY);
     hid.installed = rc == KERR_OK;
     return rc;
 }

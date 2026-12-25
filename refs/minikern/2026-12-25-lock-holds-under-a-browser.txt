@@ -1,0 +1,115 @@
+minikern, VisionFive 2, 2026-12-25. Why the desktop stood still while a browser kept the
+processors busy, and what was changed (plan K4.2, K5.6, K8.3). The load each time: our Firefox
+151 started on an empty profile at https://www.youtube.com and left for four minutes, with
+`echo 1 > /proc/klocksites`. Read from /proc/klock, /proc/klocklong, /proc/klockphases,
+/proc/sleeps, /proc/beats and /proc/futexes (the last two are new), and with
+tests/userland/lateness (new: a thread that wakes every 10 ms and makes one call that takes
+the kernel lock).
+
+1. What was found (the kernel of 16b0807)
+
+   The pointer and the keys stood still because the kernel's one lock was held for seconds, and
+   everything that enters the kernel waits for it: the thread that reads the mouse, displayd.
+
+   longest hold of the lock                          2,874 ms
+   longest wait for it                               2,884 ms
+   a sleeper woken late by, at worst                 4,311 ms
+   a woken thread first run after, at worst          6,161 ms
+   load average                                      22 to 23
+
+   The holds over 5 ms that /proc/klocklong kept, by what held:
+
+   fsync                          1,894 ms, 392 ms, 253 ms, and 5 to 33 ms many times
+   openat                         65 to 84 ms, again and again
+   a kernel thread (the flusher)  524 ms, 2,874 ms
+   the timer interrupt            9.4 to 10 ms, once a second
+
+   The first three are the filesystem: an operation that finds all its blocks in memory never
+   waits, so it never let the lock go, however long it computed (a file handed over to the
+   filesystem page by page, a create in a large directory). The fourth was the picture of the
+   system that statsd maps (/dev/system_info, K8.4): taken in the timer interrupt, and a walk
+   of every process's page tables for its memory.
+
+2. What was changed
+
+   a. The block cache's device port lets the other harts have the lock once a hold has lasted
+      0.5 ms (klock_let_others_in_when_long, in irqwait's port_take). Every caller is ready for
+      the lock to go there: a block not in memory waits there already.
+   b. The picture of the system is taken by a kernel thread into a draft, which lets the lock
+      go between processes, and shown in one short copy.
+   c. A cached block's checksum is verified once after it is read from the device, not at each
+      use (bcache_was_checked, bcache_note_checked; K5.6).
+   d. A futex wake that would wake nobody is answered without the lock (K8.3): a count by
+      (address space, address) of threads between "about to read the word" and "the wait is
+      over". And a process's own seccomp filters are run on the short way, so that a
+      sandboxed process (all of Firefox's children) takes it too.
+   e. The thread that reads the mouse and the keys is real-time (40), displayd asks for
+      round-robin at 20 with SCHED_RESET_ON_FORK (new in the kernel), so what it starts is not.
+
+3. After (same load)
+
+                                                   a to e      + f, g, h
+   longest hold of the lock                          52 ms       29 ms
+   longest wait for it                               51 ms       29 ms
+   a sleeper woken late by, at worst              74 to 82 ms    42 ms
+   a woken thread first run after, at worst      119 to 231 ms   113 ms
+                                                 (765 ms once in four runs)
+   load average after four minutes                  6 to 8         8
+   the timer interrupt's hooks, the worst           1.5 ms (was 14.5 ms)
+
+   With a to e the holds over 5 ms left were: clone 48 to 54 ms (six in four minutes: the
+   browser's parent forked, its page tables copied in one hold), munmap 5 to 7 ms (a firmware
+   call for every page taken away), read and write 5 to 6 ms (megabytes in one call). Then:
+
+   f. Firefox's fork server is on (userland/ui/firefox/rio.js): children are forked from a
+      small process. It failed on this kernel until the fixes of 2026-12-24; it works now.
+   g. An unmap tells the other harts once for up to 32 frames, and frees them after.
+   h. A read or write of a file lets the lock go between its 64 KiB pieces when the hold is long.
+
+   Left over 5 ms after that: clone 8.5 ms (nine times) and 19 to 20 ms (twice), and the one
+   of 29 ms, a process's end (the tables of a large address space freed in one hold). Still
+   over a frame, twice or three times in four minutes.
+
+   tests/userland/lateness, 40 s under the load, wake every 10 ms:
+
+                              late, average   late, worst   the call, worst   over 20 ms
+   a to e   fair class           0.58 ms        10.3 ms        12.1 ms            0
+            round-robin 20       0.31 ms         4.0 ms        10.5 ms            0
+   + f,g,h  fair class           0.71 ms        14.1 ms         9.5 ms            0
+            round-robin 20       0.45 ms         4.2 ms         5.4 ms            0
+
+   It was not run on the kernel of 16b0807; the kernel's own counters above are that side.
+
+4. Futex calls under the load (four minutes)
+
+   Before d, 72% of 699,561 wakes woke nobody, each after a search of every thread under the
+   lock, and a third of the waits found their word changed already.
+
+                                         count alone   + seccomp filters   + a woken thread
+                                                         run on the way      no longer counted
+   wakes answered without the lock          63,168         460,378            1,500,145
+   wakes that took the lock                616,193         539,136              247,307
+     of which woke nobody                  422,170         338,500               40,289
+   waits                                   310,773         375,397              420,040
+     of which not needed                    96,979         154,656              192,910
+
+   The first step was small because Firefox's children have a seccomp filter, which the short
+   way refused; the second because a thread stayed counted from its wake until it ran, so the
+   next wake at the same word went the long way for nobody. (The browser gets more done in
+   the same four minutes from column to column, so the totals grow.)
+
+5. What did not change, and what is not known
+
+   Creating and removing 500 files on an idle board took 1.4 to 2.8 s and 1.9 to 2.9 s with c,
+   against 2.0 to 2.4 s and 2.2 to 3.6 s before: inside the noise of the flusher's checkpoints.
+   The checksum was 38% of a remove's processor time on the host; on the board the wall time
+   is somewhere else. One open in those runs took 1.1 to 1.3 s: it waited for the volume while
+   the flusher's checkpoint wrote to the device.
+   Kernel time is still 44% of all time under the load (24% programs, 32% idle): 28% of all
+   hart time is harts waiting for the lock, which is held 58% of the time.
+   The 765 ms once between a wake and a run was not explained.
+
+Checks: deep tier (//kernel:deep), 280 host tests, Binnacle (kernel, displayd), the Go gate
+39 of 39 twice (.cache/goregress/20261225T093027Z.json, 20261225T095230Z.json); on the board fastcalls (with the new futex,
+requeue and seccomp cases), misc (SCHED_RESET_ON_FORK), futex and pthread six times, pollwait,
+signal, unixfd, memfd, memory; under QEMU fastcalls, misc, names, writebehind, sharedmap, filecache.

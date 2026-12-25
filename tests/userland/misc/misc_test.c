@@ -272,6 +272,36 @@ static void check_ioctl(void)
 	close(m);
 }
 
+#ifndef SCHED_RESET_ON_FORK
+#define SCHED_RESET_ON_FORK 0x40000000
+#endif
+
+static int child_policy(void)
+{
+	int status = -1;
+	pid_t child = fork();
+	if (child == 0)
+		_exit((int)syscall(SYS_sched_getscheduler, 0) & 0xff);
+	waitpid(child, &status, 0);
+	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+/* A real-time thread's child is real-time too, unless the thread asked for
+ * its class not to be handed on (a display server that starts programs).
+ * Root only: nobody else is given the class. */
+static void check_what_a_child_is_given(void)
+{
+	struct sched_param rt = {.sched_priority = 3}, none = {0};
+	if (geteuid() != 0)
+		return;
+	check_rc("round-robin", syscall(SYS_sched_setscheduler, 0, SCHED_RR, &rt), 0);
+	check_rc("a-child-is-given-it", child_policy(), SCHED_RR);
+	check_rc("round-robin-not-handed-on", syscall(SYS_sched_setscheduler, 0, SCHED_RR | SCHED_RESET_ON_FORK, &rt), 0);
+	check_rc("getscheduler-says-so", syscall(SYS_sched_getscheduler, 0), SCHED_RR | SCHED_RESET_ON_FORK);
+	check_rc("a-child-is-not-given-it", child_policy(), SCHED_OTHER);
+	check_rc("fair-again", syscall(SYS_sched_setscheduler, 0, SCHED_BATCH, &none), 0);
+}
+
 static void check_scheduling(void)
 {
 	struct sched_param p = {0}, rt = {.sched_priority = 10};
@@ -287,6 +317,7 @@ static void check_scheduling(void)
 	check_rc("fifo-without-a-priority", syscall(SYS_sched_setscheduler, 0, SCHED_FIFO, &p), -EINVAL);
 	check_rc("policy-unknown", syscall(SYS_sched_setscheduler, 0, 77, &p), -EINVAL);
 	check_rc("priority-range", sched_get_priority_max(SCHED_FIFO) * 100 + sched_get_priority_min(SCHED_RR), 9901);
+	check_what_a_child_is_given();
 	int status = 0;
 	pid_t child = fork();
 	if (child == 0) {

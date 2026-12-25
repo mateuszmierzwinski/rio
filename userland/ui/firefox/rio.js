@@ -3,7 +3,10 @@
 
 // The kernel never gives memory that is writable and executable at once.
 pref("javascript.options.content_process_write_protect_code", true);
-pref("dom.ipc.forkserver.enable", false);
+// Children are started by Firefox's small fork server, not by a fork of the
+// parent: that fork copied the parent's page tables in one 50 ms hold of the
+// kernel's lock, and a child of the server needs no exec.
+pref("dom.ipc.forkserver.enable", true);
 pref("network.http.http3.enable", false);
 pref("layers.gpu-process.enabled", false);
 

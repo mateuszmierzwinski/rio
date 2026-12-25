@@ -225,6 +225,7 @@ int bcache_get(struct bcache *c, uint64_t lba, struct bbuf **out) {
 static int get_zeroed(struct bcache *c, uint64_t lba, struct bbuf **out, bool tell) {
     int rc = claim_locked(c, lba, false, out);
     if (rc == KERR_OK) {
+        (*out)->checked_len = 0; /* another block's life: what was found in the old one says nothing */
         for (uint32_t i = 0; i < c->dev->block_size; i++) {
             (*out)->data[i] = 0;
         }
@@ -235,6 +236,41 @@ static int get_zeroed(struct bcache *c, uint64_t lba, struct bbuf **out, bool te
         }
     }
     return rc;
+}
+
+/* The slot `at` lies in and which of its parts `len` bytes there are; NULL
+ * unless it is one of at most 32 equal parts of a valid block. */
+static struct bbuf *part_at(const struct bcache *c, const uint8_t *at, uint32_t len, uint32_t *bit) {
+    uint32_t bs = c != NULL && c->dev != NULL ? c->dev->block_size : 0;
+    const uint8_t *base = bs != 0 ? c->slots[0].data : NULL;
+    uint64_t off;
+    struct bbuf *b;
+    if (base == NULL || len == 0 || at < base || at >= base + (uint64_t)c->nslots * bs) {
+        return NULL;
+    }
+    off = (uint64_t)(at - base);
+    b = &c->slots[off / bs];
+    off %= bs;
+    if (!b->valid || off % len != 0 || off + len > bs || bs / len > 32u) {
+        return NULL;
+    }
+    *bit = 1u << (off / len);
+    return b;
+}
+
+bool bcache_was_checked(const struct bcache *c, const uint8_t *at, uint32_t len) {
+    uint32_t bit = 0;
+    const struct bbuf *b = part_at(c, at, len, &bit);
+    return b != NULL && b->checked_len == len && (b->checked & bit) != 0;
+}
+
+void bcache_note_checked(struct bcache *c, const uint8_t *at, uint32_t len) {
+    uint32_t bit = 0;
+    struct bbuf *b = part_at(c, at, len, &bit);
+    if (b != NULL) {
+        b->checked = b->checked_len == len ? b->checked | bit : bit;
+        b->checked_len = len;
+    }
 }
 
 int bcache_get_zeroed(struct bcache *c, uint64_t lba, struct bbuf **out) {

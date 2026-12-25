@@ -20,6 +20,8 @@
 /* The fair class's two aggregates, declared here because the thread
  * table's own helpers use them above their definitions. */
 static uint64_t min_vruntime(void);
+struct thread;
+static void end_interest(struct thread *t);
 static uint32_t total_weight(void);
 
 /* 16 KiB of kernel stack per thread. A trap frame is 288 bytes and the
@@ -105,6 +107,7 @@ struct thread {
     virt_t futex_addr;
     uint64_t futex_space;   /* whose address `futex_addr` is: 0 for a kernel key */
     uint32_t futex_bits;    /* which FUTEX_WAKE_BITSETs reach this wait */
+    uint32_t futex_interest; /* the bucket + 1 of `futex_interest[]` this thread is counted in; 0: none */
     /* Where this thread's exit writes a 0 and wakes one futex waiter
      * (CLONE_CHILD_CLEARTID, set_tid_address); 0 for nowhere. */
     virt_t clear_tid;
@@ -161,6 +164,7 @@ struct thread {
      * priority 0" is not a thing and a separate enum would allow it to be
      * written down. 1..99 are real-time, higher first. */
     uint32_t rt_priority;
+    bool rt_not_inherited; /* SCHED_RESET_ON_FORK */
     bool rt_round_robin; /* SCHED_RR rather than SCHED_FIFO */
     int32_t fair_policy; /* SCHED_OTHER, or BATCH or IDLE: remembered, not acted on */
     /* The floating-point registers, which are this thread's state as much
@@ -437,6 +441,7 @@ int sched_init(struct uproc *proc, const struct trapframe *frame, uint64_t sp, u
             continue; /* a driver's, from before there was an init */
         }
         kobject_unregister(&threads[i].object);
+        end_interest(&threads[i]);
         threads[i] = (struct thread){0};
         set_state(i, THREAD_FREE);
     }
@@ -627,8 +632,8 @@ static void inherit_from_the_creator(struct thread *t) {
         t->vruntime = fair_wake_vruntime(0, min_vruntime(),
                                                     SCHED_WAKE_CREDIT_NS);
         t->harts = creator != NULL ? creator->harts : ~0ull;
-        t->rt_priority = creator != NULL ? creator->rt_priority : 0u;
-        t->rt_round_robin = creator != NULL && creator->rt_round_robin;
+        t->rt_priority = creator != NULL && !creator->rt_not_inherited ? creator->rt_priority : 0u;
+        t->rt_round_robin = creator != NULL && !creator->rt_not_inherited && creator->rt_round_robin;
         /* A thread made by a paused process's thread pauses with it; a
          * forked child, another pid, would never be let go by its parent's thaw. */
         t->freeze |= creator != NULL && creator->proc == t->proc ? (uint8_t)(creator->freeze & FREEZE_ONE) : 0u;
@@ -924,6 +929,7 @@ static void abandon(struct thread *t) {
     bool owned = t->owns_stack;
     lose_its_files(t);
     kobject_unregister(&t->object);
+    end_interest(t);
     *t = (struct thread){0}; /* no stale pointers left in it */
     set_state(slot_of(t), THREAD_FREE);
     t->kstack = stack;
@@ -1561,7 +1567,7 @@ bool sched_policy_of(uint64_t tid, struct sched_policy *out) {
     if (t == NULL) {
         return false;
     }
-    *out = (struct sched_policy){.nice = t->nice, .rt_priority = t->rt_priority};
+    *out = (struct sched_policy){.nice = t->nice, .rt_priority = t->rt_priority, .not_inherited = t->rt_not_inherited};
     out->policy = t->rt_priority == 0 ? t->fair_policy : (t->rt_round_robin ? SCHED_RR : SCHED_FIFO);
     return true;
 }
@@ -1582,6 +1588,7 @@ bool sched_set_policy_of(uint64_t tid, const struct sched_policy *want) {
         return false;
     }
     set_nice(t, want->nice);
+    t->rt_not_inherited = want->not_inherited;
     if (want->rt_priority == 0) {
         t->fair_policy = want->policy;
     }
@@ -2474,6 +2481,59 @@ static bool waits_on_futex(const struct thread *t, uint64_t space, virt_t addr) 
 static bool futex_wait_in(uint64_t space, virt_t addr, uint64_t deadline_ns, uint32_t bits);
 static uint32_t futex_wake_in(uint64_t space, virt_t addr, uint32_t count, uint32_t bits);
 
+/* **Who may be asleep on a user futex, readable without the kernel lock**
+ * (plan K8.3). A count a bucket of (address space, address): a thread is in
+ * it from before it reads the futex word until its wait is over. A waker
+ * changed the word before it called, so one that reads 0 here has nobody to
+ * wake: whoever comes later counts itself first and then reads the changed
+ * word. Both sides put a full fence between their store and their load; that
+ * order is the whole argument. Buckets are shared by hash, so a count above
+ * 0 says only "ask under the lock". */
+#define FUTEX_INTEREST_BUCKETS 4096u
+static uint32_t futex_interest[FUTEX_INTEREST_BUCKETS];
+
+static uint32_t interest_bucket(uint64_t space, virt_t addr) {
+    return (uint32_t)(((space ^ (uint64_t)addr) * 0x9e3779b97f4a7c15ull) >> 40) & (FUTEX_INTEREST_BUCKETS - 1u);
+}
+
+static void end_interest(struct thread *t) {
+    if (t->futex_interest != 0) {
+        (void)__atomic_sub_fetch(&futex_interest[t->futex_interest - 1u], 1u, __ATOMIC_SEQ_CST);
+        t->futex_interest = 0;
+    }
+}
+
+static void begin_interest(struct thread *t, uint64_t space, virt_t addr) {
+    uint32_t b = interest_bucket(space, addr);
+    end_interest(t);
+    (void)__atomic_add_fetch(&futex_interest[b], 1u, __ATOMIC_SEQ_CST);
+    t->futex_interest = b + 1u;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+}
+
+void sched_futex_expect_user(virt_t addr) {
+    struct thread *t = running_thread();
+    if (t != NULL) {
+        begin_interest(t, space_of(t), addr);
+    }
+}
+
+void sched_futex_expect_no_more(void) {
+    struct thread *t = running_thread();
+    if (t != NULL) {
+        end_interest(t);
+    }
+}
+
+bool sched_futex_nobody_waits_user(virt_t addr) {
+    const struct thread *t = running_thread();
+    if (t == NULL) {
+        return false;
+    }
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    return __atomic_load_n(&futex_interest[interest_bucket(space_of(t), addr)], __ATOMIC_SEQ_CST) == 0;
+}
+
 bool sched_futex_wait(virt_t addr, uint64_t deadline_ns) {
     return futex_wait_in(0, addr, deadline_ns, FUTEX_ANY_BITS);
 }
@@ -2504,6 +2564,7 @@ uint32_t sched_futex_move_user(virt_t from, virt_t to, uint32_t count) {
     for (uint32_t i = 0; i < SCHED_MAX_THREADS && moved < count; i++) {
         if (waits_on_futex(&threads[i], space, from)) {
             threads[i].futex_addr = to;
+            begin_interest(&threads[i], space, to); /* counted where it waits now */
             moved++;
         }
     }
@@ -2746,6 +2807,7 @@ static uint32_t futex_wake_in(uint64_t space, virt_t addr, uint32_t count, uint3
             place_on_runqueue(i);
             threads[i].woken = true;
             threads[i].futex_addr = 0;
+            end_interest(&threads[i]); /* woken is no longer waiting: the next wake here need not look for it */
             woke++;
             poked = true;
             trace("woken on", i, addr);
@@ -3563,6 +3625,7 @@ void sched_shutdown(void) {
         if (threads[i].owns_stack && threads[i].kstack != 0) {
             mem_free_pages(threads[i].kstack, KSTACK_PAGES);
         }
+        end_interest(&threads[i]);
         threads[i] = (struct thread){0};
         set_state(i, THREAD_FREE);
     }
