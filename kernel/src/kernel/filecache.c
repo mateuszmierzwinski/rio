@@ -129,7 +129,7 @@ static struct filecache_entry *begin_entry(uint64_t volume, uint64_t ino) {
 static int read_into_frames(const char *path, uint32_t size, uint8_t **out) {
     phys_t run = 0;
     uint8_t *bytes;
-    int rc = mem_alloc_user_pages(pages_of(size), 1, &run);
+    int rc = mem_alloc_user_run(pages_of(size), &run);
     if (rc != KERR_OK) {
         return rc;
     }
@@ -238,10 +238,12 @@ uint32_t filecache_report(char *out, uint32_t room) {
         out, room,
         "files: %u\nin_use: %u\nbytes: %llu\nidle_bytes: %llu\nhits: %llu\nmisses: %llu\n"
         "evictions: %llu\nforgotten: %llu\nwaited_for_a_read: %llu\nread_unshared: %llu\n"
-        "outdated_by_size: %llu\npages_mapped_shared: %llu\npages_mapped_copied: %llu\n",
+        "outdated_by_size: %llu\npages_mapped_shared: %llu\npages_mapped_copied: %llu\n"
+        "runs_made_room_for: %llu\n",
         files, held, (unsigned long long)cache.bytes, (unsigned long long)cache.idle_bytes,
         (unsigned long long)cache.hits, (unsigned long long)cache.misses,
         (unsigned long long)cache.evictions, (unsigned long long)cache.forgotten,
         (unsigned long long)waits, (unsigned long long)unshared, (unsigned long long)refused_changes,
-        (unsigned long long)uspace_file_pages_shared(), (unsigned long long)uspace_file_pages());
+        (unsigned long long)uspace_file_pages_shared(), (unsigned long long)uspace_file_pages(),
+        (unsigned long long)mem_runs_made_room_for());
 }

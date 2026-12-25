@@ -1,0 +1,25 @@
+A mapped file needs one run of frames, and after hours none is free (2026-12-25)
+
+Found: a second copy of Firefox's libxul.so (235 MiB) put on the board after 2 h 54 min of uptime
+with a browser running would not load: "Error loading shared library: Out of memory".
+  /proc/callerrors: mmap(222) 0 9d7b000 1 2 -> -12
+  /proc/meminfo:    MemFree 5789500 kB, Cached 1393080 kB
+  /proc/filepages:  pages 188901, pages_evicted 0
+The file cache keeps a mapped file as one run (kernel/filecache.c, read_into_frames), the page
+cache's clean pages are single frames everywhere, and the shrinker was asked only when the count
+of free frames was short, never when the count was fine and no run was.
+
+The test, tests/userland/bigrun (two files written a page in turn, one removed, then a 256 MiB
+file mapped privately):
+
+  kernel before (25b2480's):
+    bigrun: 643072 pages to each file, MemFree 2776500 kB after one was removed
+    bigrun: mmap of the large file: Out of memory
+    bigrun: FAILED (runs_made_room_for 0 -> 0)
+
+  kernel with mem_alloc_user_run:
+    bigrun: 925696 pages to each file, MemFree 3884044 kB after one was removed
+    bigrun: ok (runs_made_room_for 0 -> 1)
+    /proc/filepages: pages_evicted 999388
+
+Left: programs' own pages cannot be given up; a file kept as pages of its own would need no run.

@@ -142,6 +142,7 @@ ac_add_options --disable-strip
 ac_add_options --disable-tests
 ac_add_options --disable-updater
 ac_add_options --disable-profiling
+ac_add_options --enable-js-shell
 ac_add_options --without-wasm-sandboxed-libraries
 ac_add_options --enable-alsa
 ac_add_options --enable-dbus

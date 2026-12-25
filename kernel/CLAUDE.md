@@ -660,6 +660,14 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   Left: making a file is about 1 ms on the board; what remains is checksums over whole logged blocks (the log takes
   every changed block whole, Linux logs the changed parts) and over the directory's scratch block, sealed at each
   step and again when stored.
+- **Plenty free is not a run free** (2026-12-25). The file cache keeps a mapped file as one run of frames, and
+  the page cache's clean pages are single frames all over memory: after three hours of a browser a 235 MiB
+  library could not be mapped (`mmap` ENOMEM, the loader's "Out of memory") with 5.7 GiB free, so a program
+  updated on a running system would not start until a reboot. `mem_alloc_user_run` gives the caches' clean
+  pages up and asks again when enough is free and no run is found; `/proc/filecache` counts it
+  (`runs_made_room_for`). `tests/userland/bigrun` makes the state in a few minutes (two files written a page
+  in turn, one removed) and fails on the kernel before. **It makes room, it does not end the need for a run**:
+  programs' own pages cannot be given up, and a file kept as pages of its own would need none.
 - **A cached block is checksummed once** (2026-12-25, plan K5.6): `xfs_crc_ok` asks `bcache_was_checked` and notes a
   pass with `bcache_note_checked`; the note is the slot's and goes when the block is read from the device again or
   claimed zeroed. Only this filesystem writes the cache, so damage that arrives from the device is still seen at the

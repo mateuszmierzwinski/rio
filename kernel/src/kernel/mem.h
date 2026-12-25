@@ -45,6 +45,16 @@ int mem_alloc_pages(uint32_t npages, uint32_t align_pages, phys_t *phys);
  * ends that process and never starves the kernel. */
 int mem_alloc_user_pages(uint32_t npages, uint32_t align_pages, phys_t *phys);
 
+/* A run of `npages` frames for user memory, **also when enough is free and
+ * no run of it is that long**: the caches' clean pages are single frames all
+ * over memory, so they are given up and the run asked for again. (A mapped
+ * file is one run, kernel/filecache.c: after some hours a 235 MiB library
+ * found none with 5.7 GiB free.) */
+int mem_alloc_user_run(uint32_t npages, phys_t *phys);
+
+/* How often a run was only found after the caches gave their pages up. */
+uint64_t mem_runs_made_room_for(void);
+
 /* One such frame, full of zeroes: for an object programs will map. */
 int mem_alloc_zeroed_user_page(phys_t *phys);
 uint64_t mem_user_refusals(void);

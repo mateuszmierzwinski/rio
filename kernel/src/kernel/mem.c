@@ -331,6 +331,23 @@ int mem_alloc_user_pages(uint32_t npages, uint32_t align_pages, phys_t *phys) {
     return mem_alloc_pages(npages, align_pages, phys);
 }
 
+static uint64_t runs_made_room_for;
+
+uint64_t mem_runs_made_room_for(void) {
+    return runs_made_room_for;
+}
+
+int mem_alloc_user_run(uint32_t npages, phys_t *phys) {
+    int rc = mem_alloc_user_pages(npages, 1, phys);
+    if (rc != KERR_NOMEM || shrinker == NULL || user_pages_are_short(npages)) {
+        return rc;
+    }
+    (void)shrinker(UINT32_MAX);
+    rc = mem_alloc_user_pages(npages, 1, phys);
+    runs_made_room_for += rc == KERR_OK ? 1u : 0u;
+    return rc;
+}
+
 int mem_alloc_zeroed_user_page(phys_t *phys) {
     phys_t fresh = 0;
     int rc = mem_alloc_user_pages(1, 1, &fresh);
