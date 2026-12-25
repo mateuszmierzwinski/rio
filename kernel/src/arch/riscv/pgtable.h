@@ -163,6 +163,25 @@ typedef int (*pgtable_leaf_fn)(void *ctx, virt_t va, phys_t pa, uint64_t prot, u
  * all, walks this rather than the regions. */
 int pgtable_for_each_leaf(const struct pgtable *pt, virt_t below, pgtable_leaf_fn fn, void *ctx);
 
+/* What `fork` does with the pages no region claims, in one pass over both
+ * tables: every 4 KiB leaf of `from` below `below` that is a program's (`PTE_U`, or
+ * withheld from it for now, `PTE_HELD`) is entered in `to`
+ * where `to` has nothing, a writable one turned copy-on-write in both.
+ * `took` is told each frame before it is entered (it counts the new holder)
+ * and its refusal ends the pass. Large pages are left alone. Asked a leaf
+ * at a time through lookups and maps this was five walks a page: 8 ms of
+ * one hold for a small process with a large library mapped (plan K4.2).
+ * **The giver's changed entries are a removal of rights**: the caller
+ * tells every hart afterwards, as before. */
+struct pgtable_giving {
+    struct pgtable *to;
+    struct pgtable *from;
+    virt_t below;
+    int (*took)(void *ctx, phys_t pa);
+    void *ctx;
+};
+int pgtable_give_leaves(struct pgtable_giving *g);
+
 /* Visits every page out in swap below `below`, with its slot: the tables
  * there are, never an empty range page by page (a Go program reserves far more
  * than it touches; looking its regions up page by page held the kernel lock

@@ -176,6 +176,84 @@ int pgtable_for_each_leaf(const struct pgtable *pt, virt_t below, pgtable_leaf_f
     return walk_leaves(pt, pt->root, PT_LEVELS - 1u, 0, below, fn, ctx);
 }
 
+static uint64_t *walk_to(struct pgtable *pt, virt_t va, uint32_t level, bool create);
+
+#define GIVEN_RIGHTS (PTE_R | PTE_W | PTE_X | PTE_U | PTE_G | PTE_RSW0 | PTE_RSW1)
+
+/* One table of the giver's 4 KiB leaves, each given where the taker has
+ * nothing: the frame counted first (`took`), then a writable page turned
+ * copy-on-write in both, any other entered as it is. */
+static int give_leaf_table(struct pgtable_giving *g, uint64_t *from, uint64_t *to, virt_t base) {
+    for (uint32_t i = 0; i < PT_ENTRIES; i++) {
+        uint64_t rights = from[i] & GIVEN_RIGHTS;
+        int rc;
+        if (!pte_is_leaf(from[i]) || (rights & (PTE_U | PTE_HELD)) == 0 || to[i] != 0 ||
+            base + (virt_t)i * PAGE_SIZE >= g->below) {
+            continue;
+        }
+        rc = g->took(g->ctx, pte_phys(from[i]));
+        if (rc != KERR_OK) {
+            return rc;
+        }
+        if ((rights & PTE_W) != 0) {
+            rights = (rights & ~PTE_W) | PTE_COW;
+            from[i] = pte_make(pte_phys(from[i]), rights | PTE_V | PTE_A | PTE_D);
+        }
+        to[i] = pte_make(pte_phys(from[i]), rights | PTE_V | PTE_A | PTE_D);
+    }
+    return KERR_OK;
+}
+
+static bool has_a_user_leaf(const uint64_t *table) {
+    for (uint32_t i = 0; i < PT_ENTRIES; i++) {
+        if (pte_is_leaf(table[i]) && (table[i] & (PTE_U | PTE_HELD)) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The giver's leaf table at `base`, paired with the taker's own there (made
+ * if need be). A taker that has a large page over the place has every page
+ * of it already, and takes nothing. */
+static int give_at(struct pgtable_giving *g, uint64_t *from, virt_t base) {
+    phys_t pa = 0;
+    uint64_t prot = 0, size = 0;
+    uint64_t *to;
+    if (!has_a_user_leaf(from)) {
+        return KERR_OK;
+    }
+    to = walk_to(g->to, base, 0, true);
+    if (to == NULL) {
+        return pgtable_lookup(g->to, base, &pa, &prot, &size) ? KERR_OK : KERR_NOMEM;
+    }
+    return give_leaf_table(g, from, to, base);
+}
+
+static int give_below(struct pgtable_giving *g, uint64_t *table, uint32_t level, virt_t base) {
+    uint64_t span = span_at(level);
+    for (uint32_t i = 0; i < PT_ENTRIES; i++) {
+        virt_t va = base + (virt_t)i * span;
+        int rc = KERR_OK;
+        if (!pte_is_table(table[i]) || va >= g->below) {
+            continue; /* nothing there, or a large page: the regions' own business */
+        }
+        uint64_t *next = g->from->mem.to_virt(g->from->mem.self, pte_phys(table[i]));
+        rc = level == 1u ? give_at(g, next, va) : give_below(g, next, level - 1u, va);
+        if (rc != KERR_OK) {
+            return rc;
+        }
+    }
+    return KERR_OK;
+}
+
+int pgtable_give_leaves(struct pgtable_giving *g) {
+    if (g->from->root == NULL || g->to->root == NULL || g->took == NULL) {
+        return KERR_INVAL;
+    }
+    return give_below(g, g->from->root, PT_LEVELS - 1u, 0);
+}
+
 void pgtable_destroy_stepwise(struct pgtable *pt, void (*between)(void)) {
     uint64_t *root = pt->root;
     pt->root = NULL; /* nobody finds a table half freed while `between` runs */

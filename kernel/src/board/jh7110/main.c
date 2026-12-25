@@ -6184,6 +6184,7 @@ static void run_user_programs(void) {
     uspace_set_paranoid(cmdline_has(boot_cmdline, "minikern.paranoid"));
     /* The fork fix, on unless the control asks for it off. */
     uspace_set_fork_leaves(!cmdline_has(boot_cmdline, "minikern.noforkleaves"));
+    uspace_set_fork_leaf_by_leaf(cmdline_has(boot_cmdline, "minikern.forkbyleaf"));
     uspace_set_transparent_huge(!cmdline_has(boot_cmdline, "minikern.nothp"));
     uspace_set_zero_ahead(!cmdline_has(boot_cmdline, "minikern.nozeroahead"));
     uspace_fill_zeroed_pool();

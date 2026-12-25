@@ -350,7 +350,83 @@ static void test_a_stepwise_destroy_shows_an_empty_space(void) {
     pgtable_destroy(&pt); /* nothing left to free */
 }
 
+/* A fork's hand-over: user pages the taker lacks are entered, a writable
+ * one copy-on-write in both; the kernel's own, a large page, a page past the
+ * bound and a place the taker already has are left alone; each frame given
+ * is counted once. */
+static uint32_t frames_counted;
+static phys_t refuse_this_frame;
+
+static int count_a_frame(void *ctx, phys_t pa) {
+    (void)ctx;
+    if (pa == refuse_this_frame) {
+        return KERR_NOMEM;
+    }
+    frames_counted++;
+    return KERR_OK;
+}
+
+static bool maps(struct pgtable *pt, virt_t va, phys_t want, uint64_t want_rights) {
+    phys_t pa = 0;
+    uint64_t prot = 0, size = 0;
+    return pgtable_lookup(pt, va, &pa, &prot, &size) && pa == want && prot == want_rights && size == PAGE_SIZE;
+}
+
+static void test_a_fork_gives_the_leaves(void) {
+    struct pgtable parent = fresh(), child; /* one arena for both: `fresh` empties it */
+    struct pgtable_giving g = {.to = &child, .from = &parent, .below = 0x80000000ull, .took = count_a_frame};
+    phys_t pa = 0;
+    uint64_t prot = 0, size = 0;
+    KTEST_CHECK(pgtable_create(&child, &arena_mem) == KERR_OK);
+    KTEST_CHECK(pgtable_map(&parent, 0x1000, 0x80002000ull, PAGE_SIZE, PTE_R | PTE_W | PTE_U) == KERR_OK);
+    KTEST_CHECK(pgtable_map(&parent, 0x2000, 0x80003000ull, PAGE_SIZE, PTE_R | PTE_X | PTE_U) == KERR_OK);
+    KTEST_CHECK(pgtable_map(&parent, 0x3000, 0x80004000ull, PAGE_SIZE, PTE_R | PTE_W) == KERR_OK);        /* not a program's */
+    KTEST_CHECK(pgtable_map(&parent, 0x4000, 0x80005000ull, PAGE_SIZE, PTE_R | PTE_W | PTE_U) == KERR_OK); /* the child has its own */
+    KTEST_CHECK(pgtable_map(&child, 0x4000, 0x80009000ull, PAGE_SIZE, PTE_R | PTE_U) == KERR_OK);
+    KTEST_CHECK(pgtable_map(&parent, 0x40000000ull, 0x80200000ull, MEGAPAGE_SIZE, PTE_R | PTE_W | PTE_U) == KERR_OK);
+    KTEST_CHECK(pgtable_map(&parent, 0x40201000ull, 0x80006000ull, PAGE_SIZE, PTE_R | PTE_U) == KERR_OK);  /* in another table */
+    KTEST_CHECK(pgtable_map(&parent, 0x80001000ull, 0x80007000ull, PAGE_SIZE, PTE_R | PTE_U) == KERR_OK);  /* past the bound */
+    KTEST_CHECK(pgtable_map(&parent, 0x5000, 0x80008000ull, PAGE_SIZE, PTE_R | PTE_W | PTE_HELD) == KERR_OK); /* withheld: the program's still */
+    frames_counted = 0;
+    refuse_this_frame = 0;
+    KTEST_CHECK(pgtable_give_leaves(&g) == KERR_OK);
+    KTEST_CHECK(frames_counted == 4);
+    KTEST_CHECK(maps(&child, 0x5000, 0x80008000ull, PTE_R | PTE_HELD | PTE_COW));
+    KTEST_CHECK(maps(&parent, 0x1000, 0x80002000ull, PTE_R | PTE_U | PTE_COW));
+    KTEST_CHECK(maps(&child, 0x1000, 0x80002000ull, PTE_R | PTE_U | PTE_COW));
+    KTEST_CHECK(maps(&child, 0x2000, 0x80003000ull, PTE_R | PTE_X | PTE_U));
+    KTEST_CHECK(maps(&parent, 0x2000, 0x80003000ull, PTE_R | PTE_X | PTE_U));
+    KTEST_CHECK(!pgtable_lookup(&child, 0x3000, &pa, &prot, &size));
+    KTEST_CHECK(maps(&child, 0x4000, 0x80009000ull, PTE_R | PTE_U));
+    KTEST_CHECK(maps(&parent, 0x4000, 0x80005000ull, PTE_R | PTE_W | PTE_U)); /* not given: still writable */
+    KTEST_CHECK(!pgtable_lookup(&child, 0x40000000ull, &pa, &prot, &size));
+    KTEST_CHECK(maps(&child, 0x40201000ull, 0x80006000ull, PTE_R | PTE_U));
+    KTEST_CHECK(!pgtable_lookup(&child, 0x80001000ull, &pa, &prot, &size));
+    KTEST_CHECK(pgtable_give_leaves(&g) == KERR_OK && frames_counted == 4); /* a second pass gives nothing twice */
+    pgtable_destroy(&parent);
+    pgtable_destroy(&child);
+}
+
+/* A frame that cannot be counted ends the pass, and is entered nowhere. */
+static void test_a_refused_frame_ends_the_giving(void) {
+    struct pgtable parent = fresh(), child; /* one arena for both: `fresh` empties it */
+    struct pgtable_giving g = {.to = &child, .from = &parent, .below = 0x80000000ull, .took = count_a_frame};
+    phys_t pa = 0;
+    uint64_t prot = 0, size = 0;
+    KTEST_CHECK(pgtable_create(&child, &arena_mem) == KERR_OK);
+    KTEST_CHECK(pgtable_map(&parent, 0x1000, 0x80002000ull, PAGE_SIZE, PTE_R | PTE_W | PTE_U) == KERR_OK);
+    refuse_this_frame = 0x80002000ull;
+    KTEST_CHECK(pgtable_give_leaves(&g) == KERR_NOMEM);
+    KTEST_CHECK(!pgtable_lookup(&child, 0x1000, &pa, &prot, &size));
+    KTEST_CHECK(maps(&parent, 0x1000, 0x80002000ull, PTE_R | PTE_W | PTE_U));
+    refuse_this_frame = 0;
+    pgtable_destroy(&parent);
+    pgtable_destroy(&child);
+}
+
 int main(void) {
+    KTEST_RUN(test_a_fork_gives_the_leaves);
+    KTEST_RUN(test_a_refused_frame_ends_the_giving);
     KTEST_RUN(test_a_stepwise_destroy_shows_an_empty_space);
     KTEST_RUN(test_empty_spans_stride_over_what_is_absent);
     KTEST_RUN(test_canonical_addresses);

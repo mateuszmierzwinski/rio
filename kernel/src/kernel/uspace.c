@@ -4164,6 +4164,10 @@ static void published_removal(const struct uproc *p);
  * The parent's entry changes, which is a *removal* of rights, so it has to
  * reach every hart before either process runs again — the caller does that
  * once for the whole address space rather than once per page. */
+/* Whether `fork` hands over the pages no region claims (on; see
+ * `uspace_set_fork_leaves`), and whether a page at a time as it used to. */
+static bool fork_gives_every_leaf = true, fork_gives_leaf_by_leaf;
+
 /* What `give_every_mapped_page` carries through the page-table walk. */
 struct handing_over {
     struct uproc *child;
@@ -4214,15 +4218,28 @@ static int give_this_leaf(void *ctx, virt_t va, phys_t pa, uint64_t prot, uint64
  * torn down while harts still had it loaded, and the kernel running at two
  * addresses at once — and with both gone the board shows none with this on.
  * `minikern.noforkleaves` puts the old behaviour back, as the control. */
-static bool fork_gives_every_leaf = true;
-
 void uspace_set_fork_leaves(bool on) {
     fork_gives_every_leaf = on;
 }
 
+void uspace_set_fork_leaf_by_leaf(bool on) {
+    fork_gives_leaf_by_leaf = on;
+}
+
+static int count_the_new_holder(void *ctx, phys_t pa) {
+    (void)ctx;
+    return mem_share_page(pa);
+}
+
+/* Both tables in one pass (`pgtable_give_leaves`); `minikern.forkbyleaf` is
+ * the way it was, a lookup and a map a page, as the control. */
 static int give_every_mapped_page(struct uproc *child, struct uproc *parent) {
     struct handing_over h = {.child = child, .parent = parent};
-    return pgtable_for_each_leaf(&parent->pt, USER_TOP, give_this_leaf, &h);
+    struct pgtable_giving g = {.to = &child->pt, .from = &parent->pt, .below = USER_TOP, .took = count_the_new_holder};
+    if (fork_gives_leaf_by_leaf) {
+        return pgtable_for_each_leaf(&parent->pt, USER_TOP, give_this_leaf, &h);
+    }
+    return pgtable_give_leaves(&g);
 }
 
 static int give_page_cow(struct uproc *child, struct uproc *parent, virt_t va) {
@@ -4311,6 +4328,14 @@ static int give_megapage(struct uproc *child, struct uproc *parent, virt_t at, u
  * region's blocks copied, a shared device region's frames shared, and
  * everything else copy-on-write. `r` is the parent's, which this does not
  * change — the child's record is a copy made before. */
+/* A private region of ordinary pages needs nothing page by page here: the
+ * pass over both tables that follows gives every such page, the same way
+ * (`pgtable_give_leaves`), without a lookup and two maps for each. Only the
+ * shared and the huge are given here, each in its own way. */
+static bool left_to_the_leaf_pass(const struct vma *r) {
+    return (r->flags & (VMA_HUGE | VMA_SHARED)) == 0 && fork_gives_every_leaf && !fork_gives_leaf_by_leaf;
+}
+
 static int give_region(struct uproc *child, struct uproc *parent, const struct vma *r) {
     bool huge = (r->flags & VMA_HUGE) != 0;
     bool shared = (r->flags & VMA_SHARED) != 0;
@@ -4326,7 +4351,7 @@ static int give_region(struct uproc *child, struct uproc *parent, const struct v
     if (!huge && split_huge_in(parent, r->start, r->end) != KERR_OK) {
         return KERR_NOMEM;
     }
-    for (virt_t at = r->start; at < r->end;) {
+    for (virt_t at = r->start; !(left_to_the_leaf_pass(r)) && at < r->end;) {
         /* Over what the parent never touched in one step, not page by page:
          * a runtime reserves regions far larger than it uses, and this is
          * the same per-4 KiB walk that held the lock ~60 ms in `mmap`. */

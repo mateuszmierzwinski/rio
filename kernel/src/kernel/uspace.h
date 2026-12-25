@@ -468,6 +468,10 @@ void uspace_set_aslr(bool on);
  * that dies on its own text. On by default; `minikern.noforkleaves` turns it
  * off, as the control. */
 void uspace_set_fork_leaves(bool on);
+
+/* `minikern.forkbyleaf`: `fork` hands the unclaimed pages over with a lookup
+ * and a map each, as it did before both tables were walked in one pass. */
+void uspace_set_fork_leaf_by_leaf(bool on);
 bool uspace_aslr(void);
 
 /* The calling process's soft limit on open descriptors, for the descriptor
