@@ -46,12 +46,57 @@ static struct {
     bool reorder;          /* deliver each pair back to front */
     uint32_t carried;
     uint32_t dropped;
+    /* A middlebox that clamps: the MSS in every SYN on its way to A is made
+     * this (0: left alone), as a tunnel's end does; and the most TCP payload
+     * any frame from A carried. */
+    uint16_t syn_mss_to_a;
+    uint32_t largest_from_a;
 } wire;
 
 static struct host host_a, host_b;
 static uint64_t clock_ms;
 
 /* Queues a frame for the other host. */
+/* The frame's TCP header, or NULL for one that is not IPv4 TCP. */
+static uint8_t *tcp_header_of(uint8_t *frame, uint32_t len, uint32_t *payload) {
+    uint32_t ihl = (frame[14] & 0x0fu) * 4u, total = (uint32_t)frame[16] << 8 | frame[17];
+    uint8_t *tcp = frame + 14u + ihl;
+    if (len < 54u || frame[12] != 0x08 || frame[13] != 0x00 || frame[23] != 6u) {
+        return NULL;
+    }
+    *payload = total - ihl - (uint32_t)(tcp[12] >> 4) * 4u;
+    return tcp;
+}
+
+/* Rewrites a SYN's MSS option (the first option, as both stacks here write
+ * it) and puts the checksum right for the change (RFC 1624). */
+static void clamp_the_syn(uint8_t *tcp, uint16_t mss) {
+    uint32_t sum;
+    uint16_t was = (uint16_t)(tcp[22] << 8 | tcp[23]), check = (uint16_t)(tcp[16] << 8 | tcp[17]);
+    if ((tcp[13] & 0x02u) == 0 || tcp[20] != 2u || tcp[21] != 4u) {
+        return;
+    }
+    sum = (uint32_t)(uint16_t)~check + (uint16_t)~was + mss;
+    sum = (sum & 0xffffu) + (sum >> 16);
+    sum = (sum & 0xffffu) + (sum >> 16);
+    tcp[22] = (uint8_t)(mss >> 8), tcp[23] = (uint8_t)mss;
+    tcp[16] = (uint8_t)(~sum >> 8), tcp[17] = (uint8_t)~sum;
+}
+
+/* What the middlebox sees of a frame just queued. */
+static void watch_the_wire(const struct host *from, uint8_t *frame, uint32_t len) {
+    uint32_t payload = 0;
+    uint8_t *tcp = tcp_header_of(frame, len, &payload);
+    if (tcp == NULL) {
+        return;
+    }
+    if (from == &host_a) {
+        wire.largest_from_a = payload > wire.largest_from_a ? payload : wire.largest_from_a;
+    } else if (wire.syn_mss_to_a != 0) {
+        clamp_the_syn(tcp, wire.syn_mss_to_a);
+    }
+}
+
 static int wire_send(void *self, const uint8_t *frame, uint32_t len) {
     struct host *from = self;
     struct host *to = from == &host_a ? &host_b : &host_a;
@@ -75,6 +120,7 @@ static int wire_send(void *self, const uint8_t *frame, uint32_t len) {
     memcpy(wire.q[wire.n].frame, frame, len);
     wire.q[wire.n].len = len;
     wire.q[wire.n].to = to;
+    watch_the_wire(from, wire.q[wire.n].frame, len);
     wire.n++;
     if (wire.dup_every != 0 && wire.carried % wire.dup_every == 0 && wire.n < WIRE_MAX) {
         wire.q[wire.n] = wire.q[wire.n - 1];
@@ -178,6 +224,51 @@ static void test_connect_times_out_when_silent(void) {
     run_ms(60000);
     KTEST_CHECK(c->state == TCP_CLOSED && c->error == TCP_ETIMEDOUT);
     KTEST_CHECK(host_a.tcp.stats.retransmits >= TCP_RETRIES);
+}
+
+/* **No segment larger than the peer said it takes.** A server behind a
+ * tunnel says less than 1460 in its SYN (Wikimedia's: 1,436) and drops what
+ * is larger; this stack read the option and sent 1460 all the same, so every
+ * TLS handshake with such a server timed out. Here a middlebox clamps the
+ * SYN on its way to A: A's segments stay inside it, and the bytes arrive. */
+static void test_segments_no_larger_than_the_peer_takes(void) {
+    struct tcp_conn *c, *s, *l;
+    static uint8_t out[9000], in[9000];
+    uint32_t received = 0;
+    fresh();
+    wire.syn_mss_to_a = 1400;
+    connect_pair(&c, &s, &l);
+    KTEST_CHECK(c->state == TCP_ESTABLISHED && c->peer_mss == 1400u && s->peer_mss == TCP_MSS);
+    for (uint32_t i = 0; i < sizeof out; i++) {
+        out[i] = (uint8_t)(i * 31u + 5u);
+    }
+    for (uint32_t round = 0, sent = 0; round < 80 && received < sizeof out; round++) {
+        int32_t put = tcp_send(c, out + sent, sizeof out - sent), got;
+        sent += put > 0 ? (uint32_t)put : 0u;
+        run_ms(50);
+        got = tcp_recv(s, in + received, sizeof in - received, false);
+        received += got > 0 ? (uint32_t)got : 0u;
+    }
+    KTEST_CHECK(received == sizeof out && memcmp(in, out, sizeof out) == 0);
+    KTEST_CHECK(wire.largest_from_a == 1400u);
+}
+
+/* A peer that names no MSS is sent the default every host must take, and
+ * one that names a hostile few bytes is not obeyed below a floor. */
+static void test_what_a_peer_says_of_its_segments_is_bounded(void) {
+    struct tcp_conn *c, *s, *l;
+    KTEST_CHECK(tcp_peer_mss(0) == 536u && tcp_peer_mss(1) == 64u && tcp_peer_mss(1436) == 1436u);
+    fresh();
+    wire.syn_mss_to_a = 1;
+    connect_pair(&c, &s, &l);
+    KTEST_CHECK(c->state == TCP_ESTABLISHED && c->peer_mss == 64u);
+    KTEST_CHECK(tcp_send(c, "0123456789012345678901234567890123456789012345678901234567890123456789", 70) == 70);
+    run_ms(300);
+    KTEST_CHECK(wire.largest_from_a == 64u);
+    fresh();
+    wire.syn_mss_to_a = 9000; /* more than this stack sends: its own limit stands */
+    connect_pair(&c, &s, &l);
+    KTEST_CHECK(tcp_mss(c) == TCP_MSS);
 }
 
 /* Data both ways, and the bytes arrive in order and whole. */
@@ -969,6 +1060,8 @@ int main(void) {
     KTEST_RUN(test_table_exhaustion);
     KTEST_RUN(test_a_full_table_recycles_time_wait);
     KTEST_RUN(test_an_orphan_fin_wait_2_is_given_up);
+    KTEST_RUN(test_segments_no_larger_than_the_peer_takes);
+    KTEST_RUN(test_what_a_peer_says_of_its_segments_is_bounded);
     KTEST_RUN(test_poll_bits);
     KTEST_RUN(test_a_half_close_is_not_a_hang_up);
     KTEST_RUN(test_an_ack_that_frees_room_notifies);

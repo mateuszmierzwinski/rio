@@ -79,10 +79,23 @@ static inline uint32_t tcp_in_flight(const struct tcp_conn *c) {
     return c->snd_nxt - c->snd_una;
 }
 
-/* The largest segment this connection sends: an IPv6 header is 20 bytes
- * longer than an IPv4 one, and neither family fragments here. */
+/* What a peer that names no MSS is taken to accept (RFC 9293, 3.7.1), and
+ * the least any peer is held to: a hostile option of a few bytes would have
+ * every send carry almost nothing but headers. */
+#define TCP_MSS_UNSAID 536u
+#define TCP_MSS_LEAST 64u
+
+/* The largest segment this connection sends: ours (an IPv6 header is 20
+ * bytes longer than an IPv4 one, and neither family fragments here), or the
+ * peer's if it said less. */
 static inline uint32_t tcp_mss(const struct tcp_conn *c) {
-    return c->v6 ? TCP_MSS - 20u : TCP_MSS;
+    uint32_t ours = c->v6 ? TCP_MSS - 20u : TCP_MSS;
+    return c->peer_mss != 0 && c->peer_mss < ours ? c->peer_mss : ours;
+}
+
+/* What the peer's SYN said of its MSS, as it is kept. */
+static inline uint32_t tcp_peer_mss(uint32_t said) {
+    return said == 0 ? TCP_MSS_UNSAID : said < TCP_MSS_LEAST ? TCP_MSS_LEAST : said;
 }
 
 /* Bytes queued but not yet sent. It saturates at zero: a sent FIN (or SYN)

@@ -282,6 +282,26 @@ processors where they had 24%. Making and removing a file is still about 1 ms ea
 was: the page is heavier than on 2026-12-24 (the same file has the same script's figures for both kernels on
 one day).
 
+**Settings that cost less (2026-12-25, `rio.js`'s second half).** No AV1 (a site then offers VP9, which libvpx
+decodes at a third of the cost), no probing for a hardware decoder, thirty frames a second, the cache in
+memory, the session saved once a minute, the new tab page without sponsored tiles and stories, nothing
+fetched before it is asked for, no accessibility engine. Measured on the YouTube front page for four minutes
+from a fresh boot and an empty profile: the kernel's share of the processors 50% to 44%, idle 15% to 21%.
+
+**An empty profile is the dear case, and it was what every measurement here used.** On its first start
+Firefox fills its Remote Settings database (`storage/permanent/chrome/idb/...rsegmnoittet-es.sqlite`) record by
+record: 125 opens a second, 7,600 files made and removed and 4,600 `fsync`s in four minutes. That is where the
+kernel's 44% is. The same page on a profile that has been started once: programs 28%, the kernel 7%, idle
+66% of the processors, 47 `fsync`s. So the figures above are a first start's; a profile kept between starts
+(`/root/.rio-firefox`, what `rio-firefox` uses) pays it once.
+
+**Open: a YouTube video does not start.** The watch page loads and the player stays at 0:00 on its spinner.
+The media log shows the VP9 decoder made (libvpx, in the RDD process) and an Opus source buffer added, and no
+data ever appended: the page's script is waiting for something, not found yet. Two things found on the way:
+the kernel's TCP ignored the peer's MSS (fixed: `kernel/CLAUDE.md`; it broke every Wikimedia host), and
+Firefox says it can play AAC (`audio/mp4; codecs="mp4a.40.2"`) though no AAC decoder is on the board (it
+needs the system's ffmpeg, which is not installed).
+
 **How such a cost is found** (repeat for the next program that keeps the board busy): `head -1 /proc/stat`
 twice says user or kernel time; `/proc/klock` twice says how long the lock is held and waited for;
 `/proc/syscalls` twice says which calls and how many; `echo 1 > /proc/klocksites` (root), wait,

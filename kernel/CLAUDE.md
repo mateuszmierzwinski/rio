@@ -613,6 +613,12 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   children's too, as on Linux, and everything displayd launched would run ahead of everything). musl's
   `sched_setscheduler` answers ENOSYS without asking: call it with `syscall()`. `tests/userland/lateness` measures
   what such a thread feels under a load (`lateness 40` and `lateness 40 20`).
+- **A segment no larger than the peer said it takes** (2026-12-25). TCP read the MSS option of the peer's SYN and
+  sent 1460-byte segments all the same. A server behind a tunnel says less (Wikimedia's load balancers: 1,436) and
+  drops what is larger without a word: the ClientHello of a TLS handshake, 1,527 bytes with today's key shares, sat
+  unacknowledged and every connection to such a host timed out, while hosts that say 1460 worked. `tcp_conn.peer_mss`
+  keeps it (536 for a peer that says nothing, never under 64), `tcp_mss()` is the lesser of it and ours. `/proc/net/tcp`
+  shows such a connection ESTABLISHED with a `tx_queue` that never drains. `tcp_test` has a middlebox that clamps.
 - **Under `-fno-builtin` a loop over bytes stays a loop over bytes** (2026-12-25, plan K5.7). The kernel's `memcpy` and
   `memset` (`lib/kmem.c`), `uspace_copy_in`/`_out` (every `read`, `write`, `send`, `recv`) and the block cache's, page
   cache's and XFS's own copy and zero helpers were all one byte a store. They move aligned words now, and core code

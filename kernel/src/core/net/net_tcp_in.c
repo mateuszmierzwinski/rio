@@ -197,6 +197,7 @@ static void accept_syn(struct tcp_stack *s, struct tcp_conn *listener, const str
      * the segment, which would look like a lost connection rather than a
      * rejected option. */
     c->sack_ok = seg->sack_permitted;
+    c->peer_mss = tcp_peer_mss(seg->mss);
     s->iss += 0x9e3779b9u;
     s->stats.connections++;
     tcp_enter(c, TCP_SYN_RECEIVED);
@@ -240,6 +241,7 @@ static void in_syn_sent(struct tcp_conn *c, const struct tcp_seg *seg) {
     c->snd_una = seg->ack;
     c->snd_wnd = seg->wnd;
     c->sack_ok = seg->sack_permitted;
+    c->peer_mss = tcp_peer_mss(seg->mss);
     tcp_cancel_timer(c);
     tcp_enter(c, TCP_ESTABLISHED);
     tcp_send_ack(c);

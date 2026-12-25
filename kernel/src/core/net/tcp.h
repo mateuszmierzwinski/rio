@@ -116,6 +116,11 @@ struct tcp_conn {
     uint32_t snd_una;   /* oldest unacknowledged byte */
     uint32_t snd_nxt;   /* next byte to send */
     uint32_t snd_wnd;   /* what the peer will accept */
+    /* The largest segment the peer said it takes (its SYN's MSS option);
+     * 0 until its SYN is seen. A peer behind a tunnel says less than 1460
+     * and drops what is larger without a word: every TLS handshake with
+     * Wikimedia's servers (1,436) timed out until this was kept (2026-12-25). */
+    uint32_t peer_mss;
     /* Congestion control, Reno's shape (RFC 5681): the peer's window says
      * what it can *receive*, and these say what the path between us can
      * *carry*. Sending the first without the second is right on a cable
