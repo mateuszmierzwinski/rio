@@ -643,6 +643,17 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   14 ms late; placed at the head itself, they still starved every steadily running thread.
   `refs/minikern/2026-12-26-responsive-under-a-film.txt` has the loads and the figures.
 - **A flush does not read a whole file to find its dirty pages** (2026-12-26): `dirty_from` in the page cache.
+- **A part of a named area as a GPU buffer** (2026-12-26, plan E2.3; `core/area.h` `area_part`, `kernel/namedarea.h`).
+  `NAMEDAREA_IOC_GPU_PART` on a named area's descriptor gives whole pages of it as a dma-buf (a `pvr_bo` over a
+  part: the same frames, the part holds the area), which GL or Vulkan imports and draws into; the range is flushed
+  first, and **the program no longer writes it with the CPU** (a dirty line would land over what the GPU drew).
+  `NAMEDAREA_IOC_FRESH` drops a range from the caches so the next reader reads what the GPU drew: displayd, before
+  it composes. The port (`namedarea_set_gpu_export`) is set with the GPU's nodes; ENOTTY without.
+  `tests/gpu/gl/eglscanout <frames> <w> <h> <pages> <area>` draws into a part and reads it back through the
+  area: 8.6 ms a frame at 1280x640, 1.1 ms to make fresh, 5 ms to copy out.
+- **The report of a dying program names the thread and the mapping at the fault** (2026-12-26): "in thread 396
+  "firefox:zfq0"", and "the address is in the mapping ... (prot 0 ...)": a store into a stack's guard, by a thread
+  whose stack was too small for a 383 KiB frame of the GPU's driver.
 - **A full table took a device with it, and said so where nobody read** (2026-12-26). `/proc` held 72 files; the
   instruments of a few days filled it, the display card's first file was the one refused, and `/dev/dri/card1`
   was not installed (one line in the boot log). 160 now; `procfs_refused()` counts, and the boot prints it

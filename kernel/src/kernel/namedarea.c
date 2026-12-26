@@ -98,8 +98,64 @@ static int32_t area_map_page(struct file *f, uint64_t offset, phys_t *phys) {
     return KERR_INVAL; /* only through the area */
 }
 
+static int32_t (*gpu_export)(struct area *part);
+
+void namedarea_set_gpu_export(int32_t (*export)(struct area *part)) {
+    gpu_export = export;
+}
+
+/* The request's range, read from the program and held inside the area. */
+static int32_t range_of(const struct named *n, virt_t arg, struct namedarea_range *r) {
+    if (uspace_copy_in(r, arg, sizeof *r) != KERR_OK) {
+        return KERR_FAULT;
+    }
+    return n->area != NULL && r->bytes != 0 && r->offset < n->bytes && r->bytes <= n->bytes - r->offset ? KERR_OK
+                                                                                                         : KERR_INVAL;
+}
+
+static int32_t gpu_part(struct file *f, virt_t arg) {
+    struct named *n = f->priv;
+    struct namedarea_range r;
+    struct area *part = NULL;
+    int32_t rc = range_of(n, arg, &r);
+    if (gpu_export == NULL) {
+        return KERR_NOTTY;
+    }
+    if ((f->flags & O_ACCMODE) == O_RDONLY) {
+        return KERR_ACCES;
+    }
+    rc = rc != KERR_OK ? rc : area_part(n->area, r.offset, r.bytes, "window_picture", 0, &part);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    area_sync_for_device(part, 0, r.bytes);
+    return gpu_export(part);
+}
+
+static int32_t fresh(struct file *f, virt_t arg) {
+    struct named *n = f->priv;
+    struct namedarea_range r;
+    int32_t rc = range_of(n, arg, &r);
+    if (rc == KERR_OK) {
+        area_sync_for_cpu(n->area, r.offset, r.bytes);
+    }
+    return rc;
+}
+
+static int32_t area_ioctl(struct file *f, uint32_t request, virt_t arg) {
+    switch (request) {
+    case NAMEDAREA_IOC_GPU_PART:
+        return gpu_part(f, arg);
+    case NAMEDAREA_IOC_FRESH:
+        return fresh(f, arg);
+    default:
+        return KERR_NOTTY;
+    }
+}
+
 static const struct file_ops area_ops = {
     .open = area_open,
+    .ioctl = area_ioctl,
     .map_area = area_map_area,
     .map_page = area_map_page,
 };

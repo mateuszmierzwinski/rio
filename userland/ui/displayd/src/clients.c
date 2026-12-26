@@ -162,6 +162,45 @@ static bool resize(struct clients *c, uint32_t i, struct client_window *w, const
     return true;
 }
 
+/* The rectangle a show says changed, inside the picture; all of it when
+ * the show names none, or names one that is not inside. */
+static struct canvas_rect changed_of(const struct window_request *r) {
+    int32_t cw = (int32_t)r->reserved[0], ch = (int32_t)r->reserved[1];
+    bool inside = cw > 0 && ch > 0 && r->x >= 0 && r->y >= 0 && cw <= r->w - r->x && ch <= r->h - r->y;
+    return inside ? (struct canvas_rect){r->x, r->y, cw, ch} : (struct canvas_rect){0, 0, r->w, r->h};
+}
+
+/* The rows the GPU drew into this picture since it was last shown: this
+ * show's and the one before's (the program keeps two pictures), or all of
+ * them for the first show at this size. They are made fresh for reading. */
+static void freshen(struct clients *c, uint32_t i, struct client_window *w, const struct window_request *r,
+                    struct canvas_rect changed) {
+    bool first = w->shown_h != r->h;
+    int32_t from = first || w->shown_from < changed.y ? (first ? 0 : w->shown_from) : changed.y;
+    int32_t to = first || w->shown_to > changed.y + changed.h ? (first ? r->h : w->shown_to) : changed.y + changed.h;
+    w->shown_h = r->h, w->shown_from = changed.y, w->shown_to = changed.y + changed.h;
+    if (c->ports.fresh != NULL && to > from) {
+        c->ports.fresh(i, r->offset + (uint32_t)from * r->stride * 4u, (uint32_t)(to - from) * r->stride * 4u);
+    }
+}
+
+/* The picture at another place of the surface, drawn by the GPU: made fresh
+ * for reading first, then its changed part composed. A place that does not
+ * fit, or a size that is not the window's, changes nothing. */
+static void show(struct clients *c, uint32_t i, struct client_window *w, const struct window_request *r) {
+    struct client *cl = &c->client[i];
+    struct canvas_rect changed;
+    if (cl->surface == NULL || !fits(r)) {
+        return;
+    }
+    changed = changed_of(r);
+    freshen(c, i, w, r, changed);
+    if (scene_show(c->scene, w->scene_id, (struct canvas){cl->surface + r->offset / 4u, r->w, r->h, (int32_t)r->stride},
+                   r->reserved[2] == 1u, changed) == 0) {
+        w->damages++;
+    }
+}
+
 /* A small tab set, changed or taken away. Everything is the program's word:
  * an index or a state there is none of is refused, the name is cut at its
  * room, and a tab made active is the window's only active one. */
@@ -191,6 +230,8 @@ static void handle(struct clients *c, uint32_t i, const struct window_request *r
         send_event(c, i, (struct window_event){.kind = EV_CREATED, .handle = r->handle, .ok = ok});
     } else if (w != NULL && r->kind == REQ_DAMAGE) {
         damage(c, w, r);
+    } else if (w != NULL && r->kind == REQ_SHOW) {
+        show(c, i, w, r);
     } else if (w != NULL && r->kind == REQ_TITLE) {
         copy_title(w->title, r->title);
         draw_frame(c, w);

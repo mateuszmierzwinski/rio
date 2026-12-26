@@ -12,7 +12,12 @@
 struct client_areas {
     struct window_control *control;
     uint32_t *surface[WINDOW_SLOTS]; /* as pixels: offsets into them are 4-aligned */
+    int surface_fd[WINDOW_SLOTS];    /* kept open for `client_areas_fresh`; -1: none */
 };
+
+/* Bytes of surface `slot` that the GPU drew, dropped from the caches so that
+ * reading them reads what it drew (the kernel's NAMEDAREA_IOC_FRESH). */
+void client_areas_fresh(const struct client_areas *a, uint32_t slot, uint32_t offset, uint32_t bytes);
 
 /* Maps them; false (and no programs' windows) when the control area is not
  * there or displayd is not its member. A surface area that is missing leaves

@@ -155,6 +155,31 @@ static void the_last_holder_frees_it(void) {
     nothing_is_left();
 }
 
+/* A part is the same frames, takes none of its own, keeps the whole alive,
+ * and gives nothing back itself. */
+static void a_part_shares_the_frames(void) {
+    struct area *whole = make(AREA_FULL_LOCK, AREA_CACHED, 8u * AREA_PAGE), *part = NULL, *none = NULL;
+    phys_t in_whole = 0, in_part = 0;
+    uint64_t run = 0;
+    KTEST_CHECK(area_part(whole, 2u * AREA_PAGE, 3u * AREA_PAGE, "part", 0, &part) == KERR_OK && taken == 8);
+    KTEST_CHECK(part->pages == 3 && part->lock == AREA_FULL_LOCK && part->cache == AREA_CACHED);
+    KTEST_CHECK(area_phys(whole, 3u * AREA_PAGE + 5u, &in_whole, &run) == KERR_OK);
+    KTEST_CHECK(area_phys(part, AREA_PAGE + 5u, &in_part, &run) == KERR_OK && in_part == in_whole);
+    KTEST_CHECK(area_part(whole, 100u, AREA_PAGE, "part", 0, &none) == KERR_INVAL && none == NULL);
+    KTEST_CHECK(area_part(whole, 6u * AREA_PAGE, 3u * AREA_PAGE, "part", 0, &none) == KERR_INVAL);
+    KTEST_CHECK(area_part(whole, 0, 0, "part", 0, &none) == KERR_INVAL);
+    KTEST_CHECK(area_delete(whole) == KERR_OK && taken == 8); /* the part holds it */
+    KTEST_CHECK(area_delete(part) == KERR_OK);
+    nothing_is_left();
+}
+
+static void a_part_of_frames_to_come_is_refused(void) {
+    struct area *lazy = make(AREA_NO_LOCK, AREA_CACHED, 4u * AREA_PAGE), *none = NULL;
+    KTEST_CHECK(area_part(lazy, 0, AREA_PAGE, "part", 0, &none) == KERR_INVAL);
+    (void)area_delete(lazy);
+    nothing_is_left();
+}
+
 static void uncached_memory_is_flushed_before_and_after(void) {
     struct area *a;
     flushed = 0;
@@ -313,6 +338,8 @@ int main(void) {
     KTEST_RUN(walking_a_scattered_one);
     KTEST_RUN(frames_at_the_first_touch);
     KTEST_RUN(the_last_holder_frees_it);
+    KTEST_RUN(a_part_shares_the_frames);
+    KTEST_RUN(a_part_of_frames_to_come_is_refused);
     KTEST_RUN(uncached_memory_is_flushed_before_and_after);
     KTEST_RUN(what_makes_no_sense);
     KTEST_RUN(running_out);

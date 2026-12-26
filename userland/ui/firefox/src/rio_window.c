@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <time.h>
@@ -28,6 +29,7 @@ struct rio_window {
     uint32_t offset;       /* of its surface, the tab's rows included */
     uint32_t bytes;        /* of the surface it has from there: nobody else's while it is open */
     int32_t tab;           /* rows of the desktop's tab above the content: TAB, or 0 for a pop-up */
+    int32_t shown;         /* which of its two pictures the desktop shows (0 without the GPU) */
     bool open;
     enum rio_pointer pointer; /* the shape last asked for: asked again only when it changes */
     rio_handler handler;
@@ -42,6 +44,8 @@ static struct {
     struct window_control *control;
     struct window_slot *slot;
     uint32_t *surface;
+    int surface_fd; /* the surface area's descriptor: the kernel gives parts of it to the GPU */
+    bool gpu;       /* windows keep two pictures the GPU draws into (rio_use_gpu) */
     uint32_t server;
     uint32_t next_handle;
     uint32_t answer_for; /* the handle whose answer arrived */
@@ -52,10 +56,13 @@ static struct {
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static bool connected;
 
-static void *map_area(const char *path, size_t bytes) {
+/* The area mapped; its descriptor goes to `*keep` when one is asked for. */
+static void *map_area(const char *path, size_t bytes, int *keep) {
     int fd = open(path, O_RDWR | O_CLOEXEC);
     void *p = fd >= 0 ? mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
-    if (fd >= 0) {
+    if (keep != NULL && p != MAP_FAILED) {
+        *keep = fd;
+    } else if (fd >= 0) {
         close(fd);
     }
     return p == MAP_FAILED ? NULL : p;
@@ -76,12 +83,13 @@ static bool claim_a_connection(char *surface_path, size_t room) {
 
 static bool connect_to_the_desktop(void) {
     char path[96];
-    c.control = map_area(WINDOW_CONTROL_DEVICE, WINDOW_CONTROL_BYTES);
+    c.control = map_area(WINDOW_CONTROL_DEVICE, WINDOW_CONTROL_BYTES, NULL);
     if (c.control == NULL || c.control->magic != WINDOW_MAGIC || c.control->version != WINDOW_VERSION ||
         atomic_load(&c.control->server) == 0 || !claim_a_connection(path, sizeof path)) {
         return false;
     }
-    c.surface = map_area(path, WINDOW_SURFACE_BYTES);
+    c.surface_fd = -1;
+    c.surface = map_area(path, WINDOW_SURFACE_BYTES, &c.surface_fd);
     c.server = atomic_load(&c.control->server);
     return c.surface != NULL;
 }
@@ -131,8 +139,33 @@ static struct rio_window *window_of(uint32_t handle) {
     return NULL;
 }
 
-static uint32_t *pixels_of(const struct rio_window *w) {
-    return c.surface + w->offset / 4u;
+static uint32_t whole_pages(uint64_t bytes) {
+    return (uint32_t)((bytes + PAGE - 1u) / PAGE * PAGE);
+}
+
+/* **A window's part of the surface.** Without the GPU it is one picture:
+ * the tab's rows, then the content. With it there are two, so that the
+ * desktop shows a finished one while the next is drawn, and each one's
+ * content starts on a page: the kernel gives the GPU whole pages
+ * (NAMEDAREA_IOC_GPU_PART), and the tab's rows, which nobody draws, end
+ * where that page starts. */
+static uint32_t block_of(int32_t width, int32_t height, int32_t tab) {
+    return whole_pages((uint64_t)tab * (uint64_t)width * 4u) + whole_pages((uint64_t)width * (uint64_t)height * 4u);
+}
+
+static uint32_t part_bytes(int32_t width, int32_t height, int32_t tab) {
+    return c.gpu ? 2u * block_of(width, height, tab) : whole_pages((uint64_t)width * (uint64_t)(height + tab) * 4u);
+}
+
+/* Where the content of picture `which` lies, for a part that starts at `at`. */
+static uint32_t content_at(uint32_t at, int32_t width, int32_t height, int32_t tab, int32_t which) {
+    uint32_t rows = (uint32_t)tab * (uint32_t)width * 4u;
+    return c.gpu ? at + (uint32_t)which * block_of(width, height, tab) + whole_pages(rows) : at + rows;
+}
+
+/* The same picture as the desktop is given it: from its tab's first row. */
+static uint32_t shown_at(uint32_t at, int32_t width, int32_t height, int32_t tab, int32_t which) {
+    return content_at(at, width, height, tab, which) - (uint32_t)tab * (uint32_t)width * 4u;
 }
 
 bool rio_dark(void) {
@@ -225,14 +258,10 @@ bool rio_available(void) {
     return connected && alive();
 }
 
-static uint32_t bytes_of(int32_t width, int32_t height) {
-    uint64_t bytes = (uint64_t)width * (uint64_t)(height + TAB) * 4u;
-    return (uint32_t)((bytes + PAGE - 1u) / PAGE * PAGE);
-}
-
 static bool fits(int32_t width, int32_t height) {
     return width > 0 && height > 0 && width <= WINDOW_SIDE_MAX && height + TAB <= WINDOW_SIDE_MAX &&
-           bytes_of(width, height) <= WINDOW_SURFACE_BYTES;
+           (uint64_t)2u * block_of(width, height, TAB) <= UINT32_MAX &&
+           part_bytes(width, height, TAB) <= WINDOW_SURFACE_BYTES;
 }
 
 /* **Whose part of the surface is whose** (2026-12-26). Every open window
@@ -280,10 +309,11 @@ static uint32_t free_place(void) {
 /* With the lock held: the window made on the desktop. */
 static bool create(struct rio_window *w, const char *title) {
     struct window_request r = {.kind = REQ_CREATE, .handle = w->handle, .w = w->width, .h = w->height + TAB,
-                               .offset = w->offset, .stride = (uint32_t)w->width};
+                               .offset = shown_at(w->offset, w->width, w->height, TAB, 0),
+                               .stride = (uint32_t)w->width};
     struct window_request resizable = {.kind = REQ_RESIZABLE, .handle = w->handle};
     snprintf(r.title, sizeof r.title, "%s", title != NULL ? title : "Firefox");
-    memset(pixels_of(w), 0, bytes_of(w->width, w->height));
+    memset(c.surface + w->offset / 4u, 0, w->bytes);
     w->open = true; /* so that its answer finds it */
     w->open = put(&r) && answered(w->handle);
     return w->open && put(&resizable);
@@ -298,13 +328,14 @@ struct rio_window *rio_window_open(int32_t width, int32_t height, const char *ti
     }
     pthread_mutex_lock(&c.lock);
     place = free_place();
-    at = room_of(bytes_of(width, height));
+    at = room_of(part_bytes(width, height, TAB));
     if (place < WINDOWS && at != UINT32_MAX) {
         w = c.window[place] != NULL ? c.window[place] : calloc(1, sizeof *w);
     }
     if (w != NULL) {
         *w = (struct rio_window){.handle = c.next_handle++, .width = width, .height = height, .tab = TAB,
-                                 .offset = at, .bytes = bytes_of(width, height), .handler = handler, .self = self};
+                                 .offset = at, .bytes = part_bytes(width, height, TAB), .handler = handler,
+                                 .self = self};
         c.window[place] = w;
         w = create(w, title) ? w : NULL;
     }
@@ -314,7 +345,7 @@ struct rio_window *rio_window_open(int32_t width, int32_t height, const char *ti
 
 struct rio_window *rio_window_open_popup(struct rio_window *of, int32_t x, int32_t y, int32_t width, int32_t height,
                                          rio_handler handler, void *self) {
-    uint32_t bytes = (uint32_t)(((uint64_t)width * (uint64_t)height * 4u + PAGE - 1u) / PAGE * PAGE);
+    uint32_t bytes = part_bytes(width, height, 0);
     struct rio_window *w = NULL;
     uint32_t place, at;
     if (of == NULL || width <= 0 || height <= 0 || width > WINDOW_SIDE_MAX || height > WINDOW_SIDE_MAX) {
@@ -328,7 +359,8 @@ struct rio_window *rio_window_open_popup(struct rio_window *of, int32_t x, int32
     }
     if (w != NULL) {
         struct window_request r = {.kind = REQ_POPUP, .handle = c.next_handle, .x = x, .y = y + TAB, .w = width,
-                                   .h = height, .offset = at, .stride = (uint32_t)width, .reserved = {of->handle}};
+                                   .h = height, .offset = shown_at(at, width, height, 0, 0),
+                                   .stride = (uint32_t)width, .reserved = {of->handle}};
         *w = (struct rio_window){.handle = c.next_handle++, .width = width, .height = height, .tab = 0, .offset = at,
                                  .bytes = bytes, .handler = handler, .self = self};
         c.window[place] = w;
@@ -359,15 +391,16 @@ bool rio_window_resize(struct rio_window *w, int32_t width, int32_t height) {
     }
     pthread_mutex_lock(&c.lock);
     if (w->open && (width != w->width || height != w->height)) {
-        uint32_t bytes = bytes_of(width, height), at = w->tab != 0 ? room_of(bytes) : UINT32_MAX; /* a pop-up is not resized */
+        uint32_t bytes = part_bytes(width, height, TAB), at = w->tab != 0 ? room_of(bytes) : UINT32_MAX; /* a pop-up is not resized */
         struct window_request r = {.kind = REQ_RESIZE, .handle = w->handle, .w = width, .h = height + TAB,
-                                   .offset = at, .stride = (uint32_t)width};
+                                   .offset = at != UINT32_MAX ? shown_at(at, width, height, TAB, 0) : 0u,
+                                   .stride = (uint32_t)width};
         if (at != UINT32_MAX) {
             memset(c.surface + at / 4u, 0, bytes);
             ok = put(&r) && answered(w->handle);
         }
         if (ok) {
-            w->offset = at, w->bytes = bytes, w->width = width, w->height = height;
+            w->offset = at, w->bytes = bytes, w->width = width, w->height = height, w->shown = 0;
         }
     } else {
         ok = w->open;
@@ -416,7 +449,7 @@ bool rio_window_lock(struct rio_window *w, uint8_t **data, int32_t *width, int32
         pthread_mutex_unlock(&c.lock);
         return false;
     }
-    *data = (uint8_t *)(pixels_of(w) + (size_t)w->tab * (size_t)w->width);
+    *data = (uint8_t *)c.surface + content_at(w->offset, w->width, w->height, w->tab, w->shown);
     *width = w->width, *height = w->height, *stride = w->width * 4;
     return true;
 }
@@ -428,4 +461,48 @@ void rio_window_unlock(struct rio_window *w, int32_t x, int32_t y, int32_t width
         (void)put(&r);
     }
     pthread_mutex_unlock(&c.lock);
+}
+
+/* ── pictures the GPU draws ────────────────────────────────────────────── */
+
+struct area_range { /* the kernel's struct namedarea_range */
+    uint64_t offset, bytes;
+};
+#define AREA_GPU_PART 0x40104101u /* NAMEDAREA_IOC_GPU_PART */
+
+void rio_use_gpu(void) {
+    pthread_mutex_lock(&c.lock);
+    c.gpu = true;
+    pthread_mutex_unlock(&c.lock);
+}
+
+int rio_window_picture(struct rio_window *w, int32_t which, int32_t *width, int32_t *height) {
+    struct area_range part;
+    int fd = -1;
+    pthread_mutex_lock(&c.lock);
+    if (w->open && c.gpu && c.surface_fd >= 0 && (which == 0 || which == 1)) {
+        part = (struct area_range){content_at(w->offset, w->width, w->height, w->tab, which),
+                                   whole_pages((uint64_t)w->width * (uint64_t)w->height * 4u)};
+        fd = ioctl(c.surface_fd, AREA_GPU_PART, &part);
+        *width = w->width, *height = w->height;
+    }
+    pthread_mutex_unlock(&c.lock);
+    return fd;
+}
+
+bool rio_window_show(struct rio_window *w, int32_t which, int32_t width, int32_t height, const int32_t changed[4]) {
+    bool ok;
+    pthread_mutex_lock(&c.lock);
+    ok = w->open && c.gpu && width == w->width && height == w->height && (which == 0 || which == 1);
+    if (ok) {
+        const struct window_request r = {.kind = REQ_SHOW, .handle = w->handle, .x = changed[0],
+                                         .y = changed[1] + w->tab, .w = width, .h = height + w->tab,
+                                         .reserved = {(uint32_t)changed[2], (uint32_t)changed[3], w->tab != 0 ? 1u : 0u},
+                                         .offset = shown_at(w->offset, width, height, w->tab, which),
+                                         .stride = (uint32_t)width};
+        w->shown = which;
+        ok = put(&r);
+    }
+    pthread_mutex_unlock(&c.lock);
+    return ok;
 }

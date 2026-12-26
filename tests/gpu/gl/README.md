@@ -29,3 +29,12 @@ read back through GL: the picture is looked at in the card's own mapping.
 
 It is the path a window drawn by the GPU takes (plan E2.3, E2.4): 8.6 ms a frame at 1280 x 640, where the
 read-back made it 48.8 ms.
+
+With rows-before and an area's name, the buffer is a part of that named area, as a window's picture is a part
+of its program's surface (the kernel's `NAMEDAREA_IOC_GPU_PART`), and the time to make it fresh for the CPU and
+copy it out is printed too:
+
+```sh
+echo "area test.gpu.picture size=16M rw=/usr/bin/eglscanout" > /dev/area-policy
+eglscanout 60 1280 640 16 test.gpu.picture
+```

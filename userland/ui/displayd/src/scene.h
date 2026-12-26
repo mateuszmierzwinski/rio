@@ -29,6 +29,7 @@ struct window {
     struct canvas shadow;  /* made once per size */
     int32_t shadow_pad;
     bool external;         /* the surface is a program's memory: never freed here */
+    bool opaque;           /* the surface's fourth byte is not an alpha (the GPU's XRGB): copied, never blended */
     bool hidden;           /* on a plane of its own while dragged (E4.7): not composed */
     struct canvas frame;   /* the server's decorations over the surface; px NULL: none */
     /* Its BeOS tab (height 0: a plain rounded rectangle): the glass is cut to
@@ -83,6 +84,14 @@ uint32_t scene_open(struct scene *s, struct canvas_rect at);
  * server draws its decorations into (scene_frame) is put over it. Its id, or
  * 0 as scene_open. */
 uint32_t scene_open_on(struct scene *s, struct canvas_rect at, struct canvas surface, bool framed);
+
+/* A program's window showing other pixels of the size it has (a program that
+ * keeps two pictures and shows the finished one): `changed`, the part of it
+ * that differs from what was shown, is composed again. `opaque` says its fourth byte is no alpha (what the GPU
+ * draws for a window is XRGB): it is then copied, where blending 900,000
+ * pixels by a byte that means nothing took 100 ms a frame. 0, or -1 for an
+ * id that is not open, not a program's, or a surface of another size. */
+int scene_show(struct scene *s, uint32_t id, struct canvas surface, bool opaque, struct canvas_rect changed);
 
 /* A program's window given a new size and its pixels at `surface` (that size):
  * its glass, shadow and frame made again. 0, or -1 for an id that is not

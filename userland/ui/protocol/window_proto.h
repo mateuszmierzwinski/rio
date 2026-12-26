@@ -55,6 +55,19 @@ enum window_request_kind {
      * `x`, `y` from that window's: no tab, no frame, on top, never moved by
      * the desktop. Answered with EV_CREATED; closed with REQ_CLOSE. */
     REQ_POPUP = 8,
+    /* handle, w, h, offset, stride; x, y, reserved[0], reserved[1]: the
+     * rectangle that differs from what was shown (a width of 0: all of it);
+     * reserved[2]: 1 when the picture's fourth byte is no alpha (XRGB: a
+     * window's content, opaque), 0 when it is (a pop-up seen through).
+     *
+     * The window's picture is now the one at `offset`, the size it has,
+     * **drawn by the GPU** into a part of the surface the kernel gave as a
+     * GPU buffer (NAMEDAREA_IOC_GPU_PART). A program that draws so keeps two
+     * pictures and shows the finished one; what it drew into a picture since
+     * that picture was last shown lies within this show's rectangle and the
+     * one before's. The desktop makes those rows fresh for reading and
+     * composes the rectangle. */
+    REQ_SHOW = 10,
     REQ_CURSOR = 9,  /* handle, x: a window_pointer: the pointer's shape while it is over this window's content */
 };
 

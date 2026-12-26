@@ -247,6 +247,32 @@ static void test_a_programs_surface_is_rounded_at_the_foot(void) {
     scene_close(&s, id);
 }
 
+/* A picture the GPU drew is XRGB: its fourth byte is no alpha. Shown as
+ * opaque it is copied (a byte of 0 there is still the picture's colour, and
+ * the corners stay round); only the changed part is composed again; and a
+ * surface of another size is refused. */
+static void test_a_shown_picture_is_copied_not_blended(void) {
+    static uint32_t first[120 * 100], second[120 * 100];
+    struct canvas_rect at = {60, 40, 120, 100};
+    fresh();
+    for (int i = 0; i < 120 * 100; i++) {
+        first[i] = 0xffff0000u, second[i] = 0x0000ff00u; /* green with nothing in its fourth byte */
+    }
+    uint32_t id = scene_open_on(&s, at, (struct canvas){first, 120, 100, 120}, true);
+    scene_set_tab(&s, id, (struct canvas_tab){.width = 60, .height = 24, .flare = 12});
+    compose();
+    CHECK(scene_show(&s, id, (struct canvas){second, 120, 100, 120}, true, (struct canvas_rect){20, 40, 30, 20}) == 0);
+    compose();
+    CHECK((back_px[(40 + 50) * W + 60 + 30] & 0xffffffu) == 0x00ff00u);   /* inside what changed: the new picture */
+    CHECK(back_px[(40 + 80) * W + 60 + 100] == 0xffff0000u);              /* outside it: not composed again */
+    CHECK(scene_show(&s, id, (struct canvas){second, 120, 100, 120}, true, (struct canvas_rect){0, 0, 120, 100}) == 0);
+    compose();
+    CHECK((back_px[(40 + 80) * W + 60 + 100] & 0xffffffu) == 0x00ff00u);  /* all of it now */
+    CHECK((back_px[(40 + 99) * W + 60] & 0xffffffu) != 0x00ff00u);        /* the corner's tip is still round */
+    CHECK(scene_show(&s, id, (struct canvas){second, 121, 100, 121}, true, (struct canvas_rect){0, 0, 121, 100}) == -1);
+    scene_close(&s, id);
+}
+
 /* The panel under the windows (they cover it) or above them all. */
 static void test_the_panel_under_or_over_the_windows(void) {
     static uint32_t panel_px[40 * 60], win_px[80 * 50];
@@ -293,6 +319,7 @@ int main(void) {
     RUN(test_a_window_is_lowered);
     RUN(test_the_panel_under_or_over_the_windows);
     RUN(test_a_programs_surface_is_rounded_at_the_foot);
+    RUN(test_a_shown_picture_is_copied_not_blended);
     RUN(test_the_wallpaper_alone);
     RUN(test_a_window_with_its_shadow);
     RUN(test_moving_restores_what_was_under);

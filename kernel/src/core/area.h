@@ -49,6 +49,7 @@ struct area {
     uint32_t backed;  /* pages that have a frame: all, but for NO_LOCK */
     uint32_t mapped;  /* user mappings of it */
     bool deleted;     /* its creator is done with it */
+    struct area *of;  /* a part (`area_part`): the area whose frames these are, held; NULL: its own */
     void *kernel_map; /* where the kernel sees it, NULL until asked (K2.5) */
     struct area *next, **link; /* link: what points to this one */
     uint32_t frame[]; /* page numbers; 0: none yet */
@@ -84,6 +85,14 @@ void area_init(const struct area_ports *ports);
  * give; KERR_NOMEM without frames; KERR_NOSPC when the object registry is
  * full, as an area that cannot be listed could leak unseen. */
 int area_create(const struct area_request *want, struct area **out);
+
+/* **A part of an area**: an area of its own over `bytes` of `of` from
+ * `offset` (whole pages both), the same frames and the same kind of memory.
+ * What takes a whole area, at offset 0, can be given a part so: the GPU a
+ * window's picture inside a shared surface. The part holds `of`; its frames
+ * are given back by `of` alone. KERR_INVAL for a range that is not whole
+ * pages inside `of`, or an `of` whose frames come at the first touch. */
+int area_part(struct area *of, uint64_t offset, uint64_t bytes, const char *name, uint32_t owner, struct area **out);
 
 /* Gives back the creator's hold. A second time is refused and counted. */
 int area_delete(struct area *a);

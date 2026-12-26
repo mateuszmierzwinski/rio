@@ -95,6 +95,26 @@ void rio_window_pointer(struct rio_window *w, enum rio_pointer shape);
 bool rio_window_lock(struct rio_window *w, uint8_t **data, int32_t *width, int32_t *height, int32_t *stride);
 void rio_window_unlock(struct rio_window *w, int32_t x, int32_t y, int32_t width, int32_t height);
 
+/* **Pictures the GPU draws** (docs/ui/firefox-port.md, "On the GPU").
+ * After rio_use_gpu, called before the first window, every window keeps two
+ * pictures in the surface; the kernel gives each as a GPU buffer, a program
+ * draws the one the desktop does not show, and shows it when it is finished.
+ *
+ * rio_window_picture: picture `which` (0 or 1) of the window as it is now,
+ * as a dma-buf descriptor the caller closes (width x height, XRGB8888 rows
+ * of width pixels, the first row the top), or -1: closed, no GPU, or a
+ * kernel without it. After a resize the descriptors are of the old size:
+ * the caller takes them again when the size it is told differs.
+ * rio_window_show: the desktop shows picture `which`, drawn at that size;
+ * `changed` is the rectangle (x, y, width, height, in the content) that
+ * differs from the picture shown before, a width of 0 for all of it. What
+ * was drawn into a picture since it was last shown must lie within this
+ * show's rectangle and the one before's. False, and nothing shown, when the
+ * window has another size by now. */
+void rio_use_gpu(void);
+int rio_window_picture(struct rio_window *w, int32_t which, int32_t *width, int32_t *height);
+bool rio_window_show(struct rio_window *w, int32_t which, int32_t width, int32_t height, const int32_t changed[4]);
+
 #ifdef __cplusplus
 }
 #endif

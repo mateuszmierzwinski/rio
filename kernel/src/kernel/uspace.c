@@ -1075,13 +1075,24 @@ static struct fault_signal signal_of_fault(const struct trapframe *tf) {
  * of them) is never printed: only the one that kills. */
 static struct {
     uint32_t pid;
-    uint64_t cause, sepc, stval, ra, a0, a1, a2;
+    uint64_t cause, sepc, stval, ra, a0, a1, a2, sp, tid;
+    char thread[16]; /* the faulting thread's name: which of a program's many it was */
 } last_fault;
 
 static void note_fault(const struct trapframe *tf) {
     last_fault.pid = uspace_current()->pid;
     last_fault.cause = tf->scause, last_fault.sepc = tf->sepc, last_fault.stval = tf->stval;
     last_fault.ra = tf->x[1], last_fault.a0 = tf->x[10], last_fault.a1 = tf->x[11], last_fault.a2 = tf->x[12];
+    last_fault.sp = tf->x[2], last_fault.tid = sched_current_tid();
+    {
+        const char *name = sched_thread_name();
+        uint32_t n = 0;
+        while (name != NULL && name[n] != '\0' && n + 1u < sizeof last_fault.thread) {
+            last_fault.thread[n] = name[n];
+            n++;
+        }
+        last_fault.thread[n] = '\0';
+    }
 }
 
 /* Where an address lies in the process: its region's start and the file
@@ -1096,6 +1107,27 @@ static void report_place(const char *what, struct uproc *p, uint64_t addr) {
     kprintf("uspace:   %s %016llx is %llx into the mapping at %016llx (file offset %llx, %s)\n", what,
             (unsigned long long)addr, (unsigned long long)(addr - r->start), (unsigned long long)r->start,
             (unsigned long long)r->offset, r->file != NULL ? "a file's" : "anonymous");
+}
+
+/* The address a fault was at: the region it is in, with its rights and
+ * kind, or the one that ends below it and how far below: a store that ran
+ * off the end of a mapping names the mapping it ran off (2026-12-26). */
+static void report_fault_address(struct uproc *p, uint64_t addr) {
+    const struct vma *r = vma_find(&p->vmas, addr), *below = NULL;
+    for (uint32_t i = 0; r == NULL && i < p->vmas.n; i++) {
+        const struct vma *v = &p->vmas.v[i];
+        if (v->end <= addr && (below == NULL || v->end > below->end)) {
+            below = v;
+        }
+    }
+    r = r != NULL ? r : below;
+    if (r == NULL) {
+        return;
+    }
+    kprintf("uspace:   the address is %s the mapping %016llx..%016llx (prot %x, flags %x, file offset %llx, %s)%s\n",
+            below == NULL ? "in" : "past", (unsigned long long)r->start, (unsigned long long)r->end, r->prot, r->flags,
+            (unsigned long long)r->offset, r->file != NULL ? "a file's" : "anonymous",
+            below != NULL && below->end == addr ? ": right at its end" : "");
 }
 
 #define FAULT_TEXT 96u
@@ -1149,6 +1181,10 @@ static void report_fatal_fault(void) {
     kprintf("uspace:   its last fault: %s, stval %016llx, a0 %016llx a1 %016llx a2 %016llx\n",
             trap_cause_name(last_fault.cause), (unsigned long long)last_fault.stval,
             (unsigned long long)last_fault.a0, (unsigned long long)last_fault.a1, (unsigned long long)last_fault.a2);
+    kprintf("uspace:   in thread %llu \"%s\", sp %016llx\n", (unsigned long long)last_fault.tid, last_fault.thread,
+            (unsigned long long)last_fault.sp);
+    report_fault_address(p, last_fault.stval);
+    report_fault_address(p, last_fault.sp);
     report_place("pc", p, last_fault.sepc);
     report_code_at(last_fault.sepc);
     report_place("ra", p, last_fault.ra);

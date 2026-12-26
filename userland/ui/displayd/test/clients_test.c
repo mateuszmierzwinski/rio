@@ -20,6 +20,13 @@ static bool alive(uint32_t pid) {
     return is_alive;
 }
 
+static uint32_t freshened, fresh_offset, fresh_bytes;
+
+static void made_fresh(uint32_t slot, uint32_t offset, uint32_t bytes) {
+    (void)slot;
+    freshened++, fresh_offset = offset, fresh_bytes = bytes;
+}
+
 static void fresh(void) {
     uint32_t *surfaces[WINDOW_SLOTS] = {surface0, NULL, NULL, NULL};
     for (int i = 0; i < W * H; i++) {
@@ -30,7 +37,7 @@ static void fresh(void) {
     memset(control, 0, sizeof *control);
     control->slot[0].state = SLOT_TAKEN, control->slot[0].pid = 42;
     is_alive = true;
-    clients_init(&c, control, surfaces, &s, NULL, (struct clients_ports){.alive = alive});
+    clients_init(&c, control, surfaces, &s, NULL, (struct clients_ports){.alive = alive, .fresh = made_fresh});
 }
 
 static void request(struct window_request r) {
@@ -263,6 +270,25 @@ static void test_a_windows_pointer_shape(void) {
     request((struct window_request){.kind = REQ_DAMAGE, .handle = 7, .x = 0, .y = 0, .w = 10, .h = 10});
     clients_poll(&c);
     CHECK(clients_damages_of(&c, w->scene_id) == 1); /* its program drew: who times a key sees it */
+    /* The picture at another place, drawn by the GPU: made fresh, then shown. */
+    freshened = 0;
+    request((struct window_request){.kind = REQ_SHOW, .handle = 7, .w = 400, .h = 120, .offset = 4096u * 50u, .stride = 400,
+                                     .reserved = {0, 0, 1}});
+    clients_poll(&c);
+    CHECK(freshened == 1 && fresh_offset == 4096u * 50u && fresh_bytes == 400u * 120u * 4u); /* the first: all rows */
+    /* A part changed: its rows and the rows of the show before are made fresh. */
+    request((struct window_request){.kind = REQ_SHOW, .handle = 7, .x = 10, .y = 40, .w = 400, .h = 120, .offset = 0, .stride = 400,
+                                     .reserved = {100, 20, 1}});
+    clients_poll(&c);
+    CHECK(freshened == 2 && fresh_offset == 0 && fresh_bytes == 400u * 120u * 4u); /* the show before was all of it */
+    request((struct window_request){.kind = REQ_SHOW, .handle = 7, .x = 10, .y = 70, .w = 400, .h = 120, .offset = 4096u * 50u,
+                                     .stride = 400, .reserved = {100, 20, 1}});
+    clients_poll(&c);
+    CHECK(freshened == 3 && fresh_offset == 4096u * 50u + 40u * 400u * 4u && fresh_bytes == 50u * 400u * 4u); /* rows 40 to 90 */
+    CHECK(scene_surface(&s, w->scene_id)->px == surface0 + 4096u * 50u / 4u && clients_damages_of(&c, w->scene_id) == 4);
+    request((struct window_request){.kind = REQ_SHOW, .handle = 7, .w = 401, .h = 120, .offset = 0, .stride = 401});
+    clients_poll(&c); /* another size than the window's: nothing changes */
+    CHECK(scene_surface(&s, w->scene_id)->px == surface0 + 4096u * 50u / 4u && clients_damages_of(&c, w->scene_id) == 4);
     request(shape);
     clients_poll(&c);
     CHECK(clients_pointer_shape(&c, w->scene_id, at.y + 60) == POINTER_TEXT);

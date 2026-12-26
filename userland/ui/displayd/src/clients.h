@@ -30,6 +30,8 @@ struct client_window {
     uint32_t popup_of;         /* that window's handle: keys meant for a pop-up are its window's */
     uint32_t pointer;          /* a window_pointer: the shape over its content (REQ_CURSOR) */
     uint64_t damages;          /* how often its program said its pixels changed */
+    int32_t shown_h;           /* REQ_SHOW: the height the last one had (0: none yet) */
+    int32_t shown_from, shown_to; /* and the rows it said had changed */
 };
 
 struct client {
@@ -42,6 +44,9 @@ struct client {
 struct clients_ports {
     bool (*alive)(uint32_t pid);
     void (*wake)(_Atomic uint32_t *word); /* a shared futex wake; NULL: none */
+    /* Bytes of connection `slot`'s surface the GPU drew, made fresh for
+     * reading (the kernel drops them from the caches); NULL: none drawn so. */
+    void (*fresh)(uint32_t slot, uint32_t offset, uint32_t bytes);
 };
 
 struct clients {

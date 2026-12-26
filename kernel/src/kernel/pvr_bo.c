@@ -66,6 +66,18 @@ int pvr_bo_make(const char *name, uint64_t bytes, enum area_lock lock, uint64_t 
     return KERR_OK;
 }
 
+int pvr_bo_over(struct area *area, uint64_t flags, struct pvr_bo **out) {
+    struct pvr_bo *bo = kzalloc(sizeof *bo);
+    if (bo == NULL) {
+        return KERR_NOMEM;
+    }
+    bo->refs = 1;
+    bo->area = area;
+    bo->flags = flags;
+    *out = bo;
+    return KERR_OK;
+}
+
 static int32_t create_bo(struct drm_client *c, void *data) {
     struct pvr_create_bo *a = data;
     struct pvr_bo *bo = NULL;

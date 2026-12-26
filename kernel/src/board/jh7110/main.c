@@ -56,6 +56,8 @@
 #include "drivers/display_vsync.h"
 #include "kernel/dmamem.h"
 #include "kernel/namedarea.h"
+#include "kernel/pvr_bo.h"
+#include "kernel/pvr_prime.h"
 #include "kernel/ports.h"
 #include "kernel/pcmdev.h"
 #include "kernel/freezetest.h"
@@ -6791,11 +6793,27 @@ static void offer_uncached_memory(uint64_t dtb) {
     }
 }
 
+/* A part of a named area as a buffer of the GPU's, shared as a descriptor
+ * (`NAMEDAREA_IOC_GPU_PART`): programs may map it, and the descriptor is
+ * its only holder, so closing it and every import lets the part go. */
+static int32_t area_as_gpu_buffer(struct area *part) {
+    struct pvr_bo *bo = NULL;
+    int32_t fd;
+    if (pvr_bo_over(part, PVR_BO_ALLOW_CPU_USERSPACE_ACCESS, &bo) != KERR_OK) {
+        (void)area_delete(part);
+        return KERR_NOMEM;
+    }
+    fd = pvr_prime_export(bo, O_CLOEXEC | O_RDWR);
+    pvr_bo_put(bo);
+    return fd;
+}
+
 /* `minikern.pvr`: the GPU's nodes. Off by default while no driver stands
  * behind them: a program that finds a card expects one. */
 static void offer_the_gpu(uint64_t dtb) {
     struct fdt fdt;
     if (cmdline_has(boot_cmdline, "minikern.pvr")) {
+        namedarea_set_gpu_export(area_as_gpu_buffer);
         kprintf("drm: rc %d\n", drmdev_install());
         if (fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) == KERR_OK) {
             kprintf("pvr: node rc %d\n", pvrdev_install(&fdt, cmdline_has(boot_cmdline, "minikern.pvrkdl")));

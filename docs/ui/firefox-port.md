@@ -496,6 +496,39 @@ and gives it to a paste that asks for `image/png`. It stays inside Firefox: the 
 no other program of the desktop takes a picture. Checked on the board with a page that copies a 40x30 picture and
 reads the paste back: `pasted image/png 40x30`.
 
+**On the GPU (2026-12-26, behind `RIO_FIREFOX_GPU=1`; plan E2.3, E2.4).** WebRender can draw with OpenGL ES
+(Zink over the PowerVR Vulkan driver, `/opt/rio/gl/lib`) straight into the window, with no copy between the GPU
+and the desktop:
+
+- **The window keeps two pictures in its part of the surface** (`rio_window.c`, `rio_use_gpu`), each starting on
+  a page. The kernel gives each as a dma-buf (`NAMEDAREA_IOC_GPU_PART` on the surface area's descriptor: a part
+  of a named area as a GPU buffer, `kernel/namedarea.h`). Mesa ignores an import's offset, which is why the
+  kernel hands out the part and not the whole area.
+- **`RenderCompositorRio`** (`gfx/webrender_bindings/`, patch 0003) makes each an EGL image, a texture and a
+  framebuffer object, binds the one the desktop does not show before WebRender draws, and after `glFinish` tells
+  the desktop to show it (`REQ_SHOW`) with the rectangle that changed. WebRender is told the buffer is two
+  frames old, so it draws what changed in the last two.
+- **displayd** asks the kernel to drop the rows the GPU drew from the caches (`NAMEDAREA_IOC_FRESH`), copies the
+  changed rectangle (the picture is XRGB: its fourth byte is no alpha, and blending by it took 100 ms a frame),
+  and leaves out the shadow and glass its body hides.
+- What it took besides: the EGL configuration may be an off-screen one (the surfaceless display has no window
+  configurations); hardware compositing is not refused for headless when the switch is set; and **threads made
+  by the GL library get 2 MiB of stack** (`pthread_setattr_default_np` at graphics start-up): musl's default is
+  128 KiB and the PowerVR driver's `pvr_queue_transfer` keeps 383 KiB in one frame, on Zink's flush thread. The
+  kernel's report of a dying program now names the thread and the mapping at the fault, which is how that was
+  found.
+- The start script sets the environment when `RIO_FIREFOX_GPU` is set (`MOZ_WEBRENDER=1`, the Mesa variables,
+  the library path). **Off by default**: see what is left.
+- **Measured** (the YouTube page of a 60 fps film, 1280x720, a minute): Firefox 37 s of CPU where software
+  drawing takes 51 s; displayd 0.4 s where it takes 1.4 s; 2 frames of 1,209 late. A page that changes two boxes
+  shows them in the right places (`refs/ui/2026-12-26-firefox-on-the-gpu.png`).
+- **What is left before it can be the default.** *The film's picture stays black* on this path (the page around
+  it is right; software drawing shows the film): the video's frames do not reach the screen, and the CPU figure
+  above is therefore not a film's. *A browser killed in the middle of GPU work left the GPU hung* until a reboot,
+  once ("pvr: starting the GPU anew: no job ends" every minute, and every later start stalled at its first GL
+  call). *The first start on a new profile compiles shaders for many seconds.* Pop-ups, resizing and a second
+  window were only tried briefly.
+
 ## 5. Checklist for a new Firefox release
 
 **How 151.0.3 became 153.9.0esr (2026-12-26), as a worked example.** The recipe takes a release beside the

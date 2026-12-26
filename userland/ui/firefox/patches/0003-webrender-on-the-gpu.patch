@@ -1,0 +1,376 @@
+diff -u -r -N a/gfx/gl/GLContextProviderEGL.cpp b/gfx/gl/GLContextProviderEGL.cpp
+--- a/gfx/gl/GLContextProviderEGL.cpp	2026-12-26 12:23:12.882129220 -0500
++++ b/gfx/gl/GLContextProviderEGL.cpp	2026-12-26 12:23:12.885985565 -0500
+@@ -53,6 +53,7 @@
+ #include "GLBlitHelper.h"
+ #include "GLContextEGL.h"
+ #include "GLContextProvider.h"
++#include "prenv.h"
+ #include "GLLibraryEGL.h"
+ #include "GLLibraryLoader.h"
+ #include "mozilla/Preferences.h"
+@@ -875,6 +876,12 @@
+       return false;
+   }
+ 
++  if (PR_GetEnv("RIO_FIREFOX_GPU") && attribs.size() > 1 &&
++      attribs[0] == LOCAL_EGL_SURFACE_TYPE) {
++    // RIO draws into framebuffer objects on a surfaceless display, which
++    // has no window configurations.
++    attribs[1] = LOCAL_EGL_PBUFFER_BIT;
++  }
+   if (aUseGles) {
+     attribs.push_back(LOCAL_EGL_RENDERABLE_TYPE);
+     attribs.push_back(LOCAL_EGL_OPENGL_ES2_BIT);
+diff -u -r -N a/gfx/thebes/gfxPlatform.cpp b/gfx/thebes/gfxPlatform.cpp
+--- a/gfx/thebes/gfxPlatform.cpp	2026-12-26 12:23:12.868776532 -0500
++++ b/gfx/thebes/gfxPlatform.cpp	2026-12-26 12:23:12.872685601 -0500
+@@ -2573,7 +2573,7 @@
+                          "Acceleration blocked by safe-mode",
+                          "FEATURE_FAILURE_COMP_SAFEMODE"_ns);
+   }
+-  if (IsHeadless()) {
++  if (IsHeadless() && !PR_GetEnv("RIO_FIREFOX_GPU")) {
+     feature.ForceDisable(FeatureStatus::Blocked,
+                          "Acceleration blocked by headless mode",
+                          "FEATURE_FAILURE_COMP_HEADLESSMODE"_ns);
+diff -u -r -N a/gfx/thebes/gfxPlatformGtk.cpp b/gfx/thebes/gfxPlatformGtk.cpp
+--- a/gfx/thebes/gfxPlatformGtk.cpp	2026-12-26 12:23:12.874758407 -0500
++++ b/gfx/thebes/gfxPlatformGtk.cpp	2026-12-26 12:23:12.878428894 -0500
+@@ -40,6 +40,7 @@
+ #include "nsUnicharUtils.h"
+ #include "nsUnicodeProperties.h"
+ #include "prenv.h"
++#include <pthread.h>
+ #include "VsyncSource.h"
+ #include "mozilla/WidgetUtilsGtk.h"
+ 
+@@ -105,6 +106,18 @@
+   mIsX11Display = gfxPlatform::IsHeadless() ? false : GdkIsX11Display();
+   if (XRE_IsParentProcess()) {
+     InitX11EGLConfig();
++    if (gfxPlatform::IsHeadless() && PR_GetEnv("RIO_FIREFOX_GPU")) {
++      // RIO: the GL library's own threads (Zink's flush queue) are made with
++      // the default stack, 128 KiB with musl, and the PowerVR driver keeps
++      // 383 KiB in one frame of a transfer. Before any of them exists.
++      pthread_attr_t roomy;
++      if (pthread_attr_init(&roomy) == 0) {
++        pthread_attr_setstacksize(&roomy, 2 * 1024 * 1024);
++        pthread_setattr_default_np(&roomy);
++        pthread_attr_destroy(&roomy);
++      }
++      gfxVars::SetUseEGL(true);
++    }
+     if (IsWaylandDisplay() || gfxConfig::IsEnabled(Feature::X11_EGL)) {
+       gfxVars::SetUseEGL(true);
+     }
+diff -u -r -N a/gfx/webrender_bindings/moz.build b/gfx/webrender_bindings/moz.build
+--- a/gfx/webrender_bindings/moz.build	2026-12-26 12:23:12.850080899 -0500
++++ b/gfx/webrender_bindings/moz.build	2026-12-26 12:23:12.853661951 -0500
+@@ -130,6 +130,17 @@
+ LOCAL_INCLUDES += [
+     "/gfx/cairo/cairo/src",
+ ]
++
++SOURCES += [
++    "RenderCompositorRio.cpp",
++]
++LOCAL_INCLUDES += [
++    "/widget",
++    "/widget/headless",
++]
++LOCAL_INCLUDES += [
++    "/widget/%s" % CONFIG["MOZ_WIDGET_TOOLKIT"],
++]
+ if CONFIG["MOZ_WIDGET_TOOLKIT"] == "gtk":
+     CXXFLAGS += CONFIG["MOZ_GTK3_CFLAGS"]
+ 
+diff -u -r -N a/gfx/webrender_bindings/RenderCompositor.cpp b/gfx/webrender_bindings/RenderCompositor.cpp
+--- a/gfx/webrender_bindings/RenderCompositor.cpp	2026-12-26 12:23:12.855629365 -0500
++++ b/gfx/webrender_bindings/RenderCompositor.cpp	2026-12-26 12:23:12.859373579 -0500
+@@ -14,6 +14,7 @@
+ #include "mozilla/webrender/RenderCompositorLayerNative.h"
+ #include "mozilla/webrender/RenderCompositorLayersSWGL.h"
+ #include "mozilla/webrender/RenderCompositorOGL.h"
++#include "RenderCompositorRio.h"
+ #include "mozilla/webrender/RenderCompositorSWGL.h"
+ #include "mozilla/widget/CompositorWidget.h"
+ 
+@@ -229,6 +230,10 @@
+     return RenderCompositorSWGL::Create(aWidget, aError);
+   }
+ 
++  if (gfxPlatform::IsHeadless()) {
++    return RenderCompositorRio::Create(aWidget, aError);
++  }
++
+ #ifdef XP_WIN
+   if (gfx::gfxVars::UseWebRenderANGLE()) {
+     return RenderCompositorANGLE::Create(aWidget, aError);
+diff -u -r -N a/gfx/webrender_bindings/RenderCompositorRio.cpp b/gfx/webrender_bindings/RenderCompositorRio.cpp
+--- a/gfx/webrender_bindings/RenderCompositorRio.cpp	1969-12-31 19:00:00.000000000 -0500
++++ b/gfx/webrender_bindings/RenderCompositorRio.cpp	2026-12-26 12:23:12.888339239 -0500
+@@ -0,0 +1,170 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#include "RenderCompositorRio.h"
++
++#include <algorithm>
++#include <unistd.h>
++
++#include "GLContext.h"
++#include "GLContextEGL.h"
++#include "GLLibraryEGL.h"
++#include "HeadlessCompositorWidget.h"
++#include "mozilla/gfx/Logging.h"
++#include "mozilla/webrender/RenderThread.h"
++
++namespace mozilla::wr {
++
++static const EGLint kXRGB8888 = 0x34325258;  // 'XR24'
++
++/* static */
++UniquePtr<RenderCompositor> RenderCompositorRio::Create(
++    const RefPtr<widget::CompositorWidget>& aWidget, nsACString& aError) {
++  RefPtr<gl::GLContext> gl = RenderThread::Get()->SingletonGL();
++  if (!gl || !gl->MakeCurrent()) {
++    gfxCriticalNote << "RIO: no GL context for WebRender";
++    return nullptr;
++  }
++  return MakeUnique<RenderCompositorRio>(std::move(gl), aWidget);
++}
++
++RenderCompositorRio::RenderCompositorRio(
++    RefPtr<gl::GLContext>&& aGL,
++    const RefPtr<widget::CompositorWidget>& aWidget)
++    : RenderCompositor(aWidget), mGL(aGL) {}
++
++RenderCompositorRio::~RenderCompositorRio() {
++  if (mGL->MakeCurrent()) {
++    GivePicturesBack();
++  }
++}
++
++static widget::HeadlessCompositorWidget* HeadlessOf(
++    widget::CompositorWidget* aWidget) {
++  widget::CompositorWidgetDelegate* delegate = aWidget->AsDelegate();
++  return delegate ? delegate->AsHeadlessCompositorWidget() : nullptr;
++}
++
++void RenderCompositorRio::GivePicturesBack() {
++  const auto& egl = gl::GLContextEGL::Cast(mGL)->mEgl;
++  for (auto& picture : mPictures) {
++    if (picture.mFramebuffer) {
++      mGL->fDeleteFramebuffers(1, &picture.mFramebuffer);
++    }
++    if (picture.mTexture) {
++      mGL->fDeleteTextures(1, &picture.mTexture);
++    }
++    if (picture.mImage) {
++      egl->fDestroyImage(picture.mImage);
++    }
++    picture = Picture();
++  }
++  mSize = LayoutDeviceIntSize();
++}
++
++bool RenderCompositorRio::TakePicture(int32_t aWhich,
++                                      const LayoutDeviceIntSize& aSize) {
++  widget::HeadlessCompositorWidget* widget = HeadlessOf(mWidget);
++  int32_t width = 0, height = 0;
++  int fd = widget ? widget->RioPicture(aWhich, &width, &height) : -1;
++  if (fd < 0) {
++    return false;
++  }
++  const EGLint attribs[] = {LOCAL_EGL_WIDTH,
++                            width,
++                            LOCAL_EGL_HEIGHT,
++                            height,
++                            LOCAL_EGL_LINUX_DRM_FOURCC_EXT,
++                            kXRGB8888,
++                            LOCAL_EGL_DMA_BUF_PLANE0_FD_EXT,
++                            fd,
++                            LOCAL_EGL_DMA_BUF_PLANE0_OFFSET_EXT,
++                            0,
++                            LOCAL_EGL_DMA_BUF_PLANE0_PITCH_EXT,
++                            width * 4,
++                            LOCAL_EGL_NONE};
++  Picture& picture = mPictures[aWhich];
++  const auto& egl = gl::GLContextEGL::Cast(mGL)->mEgl;
++  picture.mImage =
++      width == aSize.width && height == aSize.height
++          ? egl->fCreateImage(nullptr, LOCAL_EGL_LINUX_DMA_BUF_EXT,
++                              nullptr, attribs)
++          : nullptr;
++  close(fd);
++  if (!picture.mImage) {
++    return false;
++  }
++  mGL->fGenTextures(1, &picture.mTexture);
++  mGL->fBindTexture(LOCAL_GL_TEXTURE_2D, picture.mTexture);
++  mGL->fEGLImageTargetTexture2D(LOCAL_GL_TEXTURE_2D, picture.mImage);
++  mGL->fGenFramebuffers(1, &picture.mFramebuffer);
++  mGL->fBindFramebuffer(LOCAL_GL_FRAMEBUFFER, picture.mFramebuffer);
++  mGL->fFramebufferTexture2D(LOCAL_GL_FRAMEBUFFER, LOCAL_GL_COLOR_ATTACHMENT0,
++                             LOCAL_GL_TEXTURE_2D, picture.mTexture, 0);
++  return mGL->fCheckFramebufferStatus(LOCAL_GL_FRAMEBUFFER) ==
++         LOCAL_GL_FRAMEBUFFER_COMPLETE;
++}
++
++bool RenderCompositorRio::TakePictures(const LayoutDeviceIntSize& aSize) {
++  GivePicturesBack();
++  if (!TakePicture(0, aSize) || !TakePicture(1, aSize)) {
++    GivePicturesBack();
++    return false;
++  }
++  mSize = aSize;
++  mDrawn = 0;
++  mFramesAtSize = 0;
++  return true;
++}
++
++bool RenderCompositorRio::BeginFrame() {
++  if (!mGL->MakeCurrent()) {
++    gfxCriticalNote << "RIO: the GL context cannot be made current";
++    return false;
++  }
++  const LayoutDeviceIntSize size = GetBufferSize();
++  if (size != mSize && !TakePictures(size)) {
++    return false;
++  }
++  mGL->fBindFramebuffer(LOCAL_GL_FRAMEBUFFER,
++                        mPictures[mDrawn].mFramebuffer);
++  return true;
++}
++
++RenderedFrameId RenderCompositorRio::EndFrame(
++    const nsTArray<DeviceIntRect>& aDirtyRects) {
++  RenderedFrameId frameId = GetNextRenderFrameId();
++  mGL->fFinish();
++  // What differs from the picture the desktop shows: the rectangles'
++  // bounds, or everything (a width of 0) while a picture is still new.
++  int32_t changed[4] = {0, 0, 0, 0};
++  if (mFramesAtSize >= 2 && aDirtyRects.Length() > 0) {
++    int32_t left = mSize.width, top = mSize.height, right = 0, bottom = 0;
++    for (const DeviceIntRect& rect : aDirtyRects) {
++      left = std::min(left, std::clamp(rect.min.x, 0, mSize.width));
++      top = std::min(top, std::clamp(rect.min.y, 0, mSize.height));
++      right = std::max(right, std::clamp(rect.max.x, 0, mSize.width));
++      bottom = std::max(bottom, std::clamp(rect.max.y, 0, mSize.height));
++    }
++    if (right > left && bottom > top) {
++      // WebRender's rectangles count rows from the bottom, the window's
++      // from the top.
++      changed[0] = left, changed[1] = mSize.height - bottom;
++      changed[2] = right - left, changed[3] = bottom - top;
++    }
++  }
++  widget::HeadlessCompositorWidget* widget = HeadlessOf(mWidget);
++  if (widget &&
++      widget->RioShow(mDrawn, mSize.width, mSize.height, changed)) {
++    mDrawn ^= 1;
++    mFramesAtSize++;
++  }
++  return frameId;
++}
++
++LayoutDeviceIntSize RenderCompositorRio::GetBufferSize() {
++  return mWidget->GetClientSize();
++}
++
++}  // namespace mozilla::wr
+diff -u -r -N a/gfx/webrender_bindings/RenderCompositorRio.h b/gfx/webrender_bindings/RenderCompositorRio.h
+--- a/gfx/webrender_bindings/RenderCompositorRio.h	1969-12-31 19:00:00.000000000 -0500
++++ b/gfx/webrender_bindings/RenderCompositorRio.h	2026-12-26 12:23:12.888241452 -0500
+@@ -0,0 +1,66 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#ifndef MOZILLA_GFX_RENDERCOMPOSITOR_RIO_H
++#define MOZILLA_GFX_RENDERCOMPOSITOR_RIO_H
++
++#include "GLTypes.h"
++#include "mozilla/webrender/RenderCompositor.h"
++
++namespace mozilla {
++namespace wr {
++
++// Draws with GL into the two pictures a RIO window keeps in its shared
++// surface: the kernel gives each as a dma-buf, which becomes the colour
++// target of a framebuffer object. A finished picture is shown by the desktop
++// while the other is drawn.
++class RenderCompositorRio : public RenderCompositor {
++ public:
++  static UniquePtr<RenderCompositor> Create(
++      const RefPtr<widget::CompositorWidget>& aWidget, nsACString& aError);
++
++  RenderCompositorRio(RefPtr<gl::GLContext>&& aGL,
++                      const RefPtr<widget::CompositorWidget>& aWidget);
++  virtual ~RenderCompositorRio();
++
++  bool BeginFrame() override;
++  RenderedFrameId EndFrame(const nsTArray<DeviceIntRect>& aDirtyRects) final;
++  void Pause() override {}
++  bool Resume() override { return true; }
++
++  gl::GLContext* gl() const override { return mGL; }
++
++  LayoutDeviceIntSize GetBufferSize() override;
++  bool SurfaceOriginIsTopLeft() override { return true; }
++
++  // Two pictures: the one drawn into was last drawn two frames ago, so
++  // WebRender draws what changed in the last two frames, and the desktop is
++  // told what changed in this one.
++  bool UsePartialPresent() override { return true; }
++  uint32_t GetMaxPartialPresentRects() override { return 1; }
++  bool ShouldDrawPreviousPartialPresentRegions() override { return true; }
++  size_t GetBufferAge() const override { return mFramesAtSize >= 2 ? 2 : 0; }
++
++ private:
++  struct Picture {
++    EGLImage mImage = nullptr;
++    GLuint mTexture = 0;
++    GLuint mFramebuffer = 0;
++  };
++
++  bool TakePictures(const LayoutDeviceIntSize& aSize);
++  bool TakePicture(int32_t aWhich, const LayoutDeviceIntSize& aSize);
++  void GivePicturesBack();
++
++  RefPtr<gl::GLContext> mGL;
++  Picture mPictures[2];
++  LayoutDeviceIntSize mSize;
++  int32_t mDrawn = 0;
++  uint32_t mFramesAtSize = 0;
++};
++
++}  // namespace wr
++}  // namespace mozilla
++
++#endif
+diff -u -r -N a/gfx/webrender_bindings/RenderThread.cpp b/gfx/webrender_bindings/RenderThread.cpp
+--- a/gfx/webrender_bindings/RenderThread.cpp	2026-12-26 12:23:12.861360004 -0500
++++ b/gfx/webrender_bindings/RenderThread.cpp	2026-12-26 12:23:12.865023196 -0500
+@@ -2,6 +2,7 @@
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+ 
++#include "prenv.h"
+ #include "base/task.h"
+ #include "GeckoProfiler.h"
+ #include "gfxPlatform.h"
+@@ -129,7 +130,10 @@
+   //
+   // Note: we only override it if it's limited already.
+   uint32_t stackSize = nsIThreadManager::DEFAULT_STACK_SIZE;
+-  if (stackSize && !gfx::gfxVars::SupportsThreadsafeGL()) {
++  if (stackSize && (!gfx::gfxVars::SupportsThreadsafeGL() ||
++                    PR_GetEnv("RIO_FIREFOX_GPU"))) {
++    // RIO: Zink over the PowerVR driver keeps hundreds of kilobytes in one
++    // frame.
+     stackSize = std::max(stackSize, 4096U << 10);
+   }
+ #if !defined(__OPTIMIZE__)

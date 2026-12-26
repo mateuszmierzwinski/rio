@@ -32,6 +32,11 @@ void pvr_bo_put(struct pvr_bo *bo);
  * memory (AREA_CONTIGUOUS for what the display shows, E2.8), held once. */
 int pvr_bo_make(const char *name, uint64_t bytes, enum area_lock lock, uint64_t flags, struct pvr_bo **out);
 
+/* A buffer over an area that exists (a part of a window's surface, for the
+ * GPU to draw into): the buffer takes over the caller's hold of it, and
+ * deletes it when the last holder of the buffer goes. */
+int pvr_bo_over(struct area *area, uint64_t flags, struct pvr_bo **out);
+
 /* The request numbered nr, NULL when it is not one of these. */
 const struct drm_request *pvr_bo_request(uint32_t nr);
 

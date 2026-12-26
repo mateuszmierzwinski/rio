@@ -630,9 +630,13 @@ static void shared_wake(_Atomic uint32_t *word) {
     (void)syscall(SYS_futex, word, FUTEX_WAKE, INT_MAX, NULL, NULL, 0); /* not private: another program waits */
 }
 
+static void fresh_surface(uint32_t slot, uint32_t offset, uint32_t bytes) {
+    client_areas_fresh(&d.areas, slot, offset, bytes);
+}
+
 /* Programs' windows, when the policy gives displayd the window areas. */
 static void serve_programs(void) {
-    const struct clients_ports ports = {.alive = alive, .wake = shared_wake};
+    const struct clients_ports ports = {.alive = alive, .wake = shared_wake, .fresh = fresh_surface};
     bool on = client_areas_map(&d.areas);
     clients_init(&d.clients, on ? d.areas.control : NULL, d.areas.surface, &d.scene, d.panel_state.font, ports);
     clients_look(&d.clients, d.look); /* the look was taken before there was anybody to tell */

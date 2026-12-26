@@ -159,6 +159,35 @@ int area_create(const struct area_request *want, struct area **out) {
     return rc;
 }
 
+static bool is_a_part(const struct area *of, uint64_t offset, uint64_t bytes) {
+    uint64_t all_bytes = (uint64_t)of->pages * AREA_PAGE;
+    return of->lock != AREA_NO_LOCK && bytes != 0 && offset % AREA_PAGE == 0 && bytes % AREA_PAGE == 0 &&
+           offset < all_bytes && bytes <= all_bytes - offset;
+}
+
+int area_part(struct area *of, uint64_t offset, uint64_t bytes, const char *name, uint32_t owner, struct area **out) {
+    const struct area_request want = {.name = name, .bytes = bytes, .lock = of->lock, .cache = of->cache, .owner = owner};
+    struct area *a = is_a_part(of, offset, bytes) && name != NULL && name[0] != '\0' ? new_record(&want) : NULL;
+    *out = NULL;
+    if (a == NULL) {
+        stats.refused++;
+        return is_a_part(of, offset, bytes) ? KERR_NOMEM : KERR_INVAL;
+    }
+    for (uint32_t i = 0; i < a->pages; i++) {
+        a->frame[i] = of->frame[offset / AREA_PAGE + i];
+    }
+    if (kobject_register(&a->object, KOBJ_AREA, owner, name) == 0) {
+        port.release(a);
+        stats.refused++;
+        return KERR_NOSPC;
+    }
+    a->of = of;
+    area_get(of);
+    link_in(a);
+    *out = a;
+    return KERR_OK;
+}
+
 void area_get(struct area *a) {
     a->refs++;
 }
@@ -173,7 +202,11 @@ void area_put(struct area *a) {
     }
     unlink_it(a);
     kobject_unregister(&a->object);
-    unback(a);
+    if (a->of != NULL) {
+        area_put(a->of); /* the frames are its to give back */
+    } else {
+        unback(a);
+    }
     port.release(a);
 }
 

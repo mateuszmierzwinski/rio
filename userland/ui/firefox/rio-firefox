@@ -9,5 +9,11 @@ mkdir -p "$profile"
 cd /opt/rio/firefox || exit 1
 export HOME=${HOME:-/root}
 export LD_LIBRARY_PATH=/opt/rio/firefox:/opt/alpine/lib XDG_RUNTIME_DIR=/tmp/xdg
+# RIO_FIREFOX_GPU=1: WebRender draws on the GPU (OpenGL ES through Zink, /opt/rio/gl/lib) into the
+# window's two pictures. Off unless asked for: the desktop still copies each whole frame.
+if [ -n "$RIO_FIREFOX_GPU" ]; then
+    export LD_LIBRARY_PATH=/opt/rio/firefox:/opt/rio/gl/lib:/opt/alpine/lib
+    export MOZ_WEBRENDER=1 PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 MESA_LOADER_DRIVER_OVERRIDE=zink EGL_PLATFORM=surfaceless
+fi
 export MOZ_RIO=1 MOZ_HEADLESS_WIDTH=${width:-1280} MOZ_HEADLESS_HEIGHT=${height:-720} MOZ_CRASHREPORTER_DISABLE=1
 exec ./firefox --headless --no-remote --profile "$profile" "${1:-about:home}"

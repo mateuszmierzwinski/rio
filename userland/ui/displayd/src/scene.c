@@ -184,6 +184,17 @@ static bool remake(struct scene *s, const struct window *w, int32_t width, int32
     return false;
 }
 
+int scene_show(struct scene *s, uint32_t id, struct canvas surface, bool opaque, struct canvas_rect changed) {
+    struct window *w = find(s, id);
+    if (w == NULL || !w->external || surface.width != w->surface.width || surface.height != w->surface.height) {
+        return -1;
+    }
+    w->surface = surface;
+    w->opaque = opaque;
+    scene_window_changed(s, id, changed);
+    return 0;
+}
+
 int scene_resize(struct scene *s, uint32_t id, struct canvas surface) {
     struct window *w = find(s, id);
     struct window fresh;
@@ -368,6 +379,15 @@ static void draw_clipped(const struct target *t, struct canvas_rect clip, const 
     }
 }
 
+/* A surface whose fourth byte is no alpha, put where it goes as it is. */
+static void copy_clipped(const struct target *t, struct canvas_rect clip, const struct canvas *src, int32_t x,
+                         int32_t y) {
+    struct canvas_rect part = rect_intersect(clip, (struct canvas_rect){x, y, src->width, src->height});
+    if (!rect_empty(part)) {
+        canvas_copy(t->c, part.x - t->ox, part.y - t->oy, src, (struct canvas_rect){part.x - x, part.y - y, part.w, part.h});
+    }
+}
+
 #define CORNER_MAX 32 /* the largest corner radius a program's surface is shaped to */
 
 /* One bottom corner square of a program's surface, at window (cx, cy), drawn
@@ -380,7 +400,7 @@ static void draw_shaped_corner(const struct target *t, struct canvas_rect clip, 
     for (int32_t y = 0; y < r; y++) {
         for (int32_t x = 0; x < r; x++) {
             uint32_t a = w->glass.px[(cy + y) * w->glass.stride + cx + x] >> 24;
-            uint32_t p = w->surface.px[(cy + y) * w->surface.stride + cx + x];
+            uint32_t p = w->surface.px[(cy + y) * w->surface.stride + cx + x] | (w->opaque ? 0xff000000u : 0u);
             px[y * r + x] = ((p >> 24) * a / 255u) << 24 | ((p >> 16 & 0xffu) * a / 255u) << 16 |
                             ((p >> 8 & 0xffu) * a / 255u) << 8 | (p & 0xffu) * a / 255u;
         }
@@ -397,7 +417,7 @@ static void draw_program_surface(const struct target *t, struct canvas_rect clip
                                          {w->at.x, top + r, w->at.w, foot - top - r},
                                          {w->at.x + r, foot, w->at.w - 2 * r, r}};
     for (uint32_t i = 0; i < 3; i++) {
-        draw_clipped(t, rect_intersect(clip, whole[i]), &w->surface, w->at.x, w->at.y);
+        (w->opaque ? copy_clipped : draw_clipped)(t, rect_intersect(clip, whole[i]), &w->surface, w->at.x, w->at.y);
     }
     draw_shaped_corner(t, clip, w, w->at.w - r, w->tab.height, r);
     draw_shaped_corner(t, clip, w, 0, w->at.h - r, r);
@@ -412,9 +432,20 @@ static bool shaped_by_server(const struct window *w, int32_t r) {
            w->surface.width >= w->at.w && w->surface.height >= w->at.h;
 }
 
+/* Whether everything inside `clip` is covered by w's opaque body: its
+ * shadow and glass there are hidden, and blending them would only cost (a
+ * film in a GPU-drawn window changes nothing but its own rectangle). */
+static bool hidden_by_its_body(const struct window *w, struct canvas_rect clip, int32_t r) {
+    int32_t top = w->at.y + w->tab.height + r, foot = w->at.y + w->at.h - r;
+    return w->opaque && shaped_by_server(w, r) && clip.x >= w->at.x && clip.x + clip.w <= w->at.x + w->at.w &&
+           clip.y >= top && clip.y + clip.h <= foot;
+}
+
 static void draw_window(const struct target *t, struct canvas_rect clip, const struct window *w, int32_t radius) {
-    draw_clipped(t, clip, &w->shadow, w->at.x - w->shadow_pad, w->at.y - w->shadow_pad);
-    draw_clipped(t, clip, &w->glass, w->at.x, w->at.y);
+    if (!hidden_by_its_body(w, clip, radius)) {
+        draw_clipped(t, clip, &w->shadow, w->at.x - w->shadow_pad, w->at.y - w->shadow_pad);
+        draw_clipped(t, clip, &w->glass, w->at.x, w->at.y);
+    }
     if (shaped_by_server(w, radius)) {
         draw_program_surface(t, clip, w, radius);
     } else {
