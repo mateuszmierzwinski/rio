@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -164,6 +165,23 @@ static int bring_up(const struct options *o, struct server *sv) {
     return 0;
 }
 
+#ifndef SCHED_RESET_ON_FORK
+#define SCHED_RESET_ON_FORK 0x40000000
+#endif
+
+/* The thread that feeds the device runs ahead of every program and of the
+ * desktop's drawing (round-robin at 30; displayd is 20, the input thread 40):
+ * a period is 10 ms, and sound that waits for a turn among busy programs
+ * is heard as a gap, where a late picture is not seen (Matt 2026-12-26: as
+ * BeOS did, not as Linux does). It works a fraction of each period and
+ * sleeps for the device. Asked of the kernel directly: musl's
+ * sched_setscheduler answers ENOSYS without asking. Refused (not root, a
+ * test on Linux), it runs as it did. */
+static void mix_ahead_of_programs(void) {
+    int priority = 30;
+    (void)syscall(SYS_sched_setscheduler, 0, 2 /* SCHED_RR */ | SCHED_RESET_ON_FORK, &priority);
+}
+
 int main(int argc, char **argv) {
     struct options o;
     double from;
@@ -175,6 +193,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     engine.clock = seconds_now;
+    mix_ahead_of_programs();
     from = seconds_now();
     if (engine_run(&engine, o.forever ? 0u : (uint64_t)(o.seconds * 48000.0 / o.period_frames)) != 0) {
         fprintf(stderr, "soundd: the device failed\n");

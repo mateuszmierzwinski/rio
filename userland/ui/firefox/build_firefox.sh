@@ -66,7 +66,7 @@ fetch_sysroot() {
         -X "$repo/main" -X "$repo/community" add firefox font-dejavu gtk+3.0-dev alsa-lib-dev dbus-dev \
         hunspell-dev icu-dev libevent-dev libffi-dev libjpeg-turbo-dev libnotify-dev libogg-dev libtheora-dev \
         libvorbis-dev libvpx-dev libwebp-dev libxcomposite-dev libxt-dev mesa-dev nspr-dev nss-dev pipewire-dev \
-        pulseaudio-dev g++ musl-dev linux-headers zlib-dev pixman-dev libstdc++-dev
+        pulseaudio-dev g++ musl-dev linux-headers zlib-dev pixman-dev libstdc++-dev ffmpeg-dev
 }
 
 fetch_tools() {

@@ -1,0 +1,27 @@
+rio-video, the software baseline (2026-12-26). Big Buck Bunny, bbb_sunflower_1080p_30fps_normal.mp4
+(H.264 High 1920x1080 at 30 frames a second, 3 Mbit/s; MP3 stereo 48 kHz 160 kbit/s), from the NVMe,
+kernel 82af45c (the fair class's floor only moves forward), FFmpeg 8.0.1 (Alpine's, no SIMD on the U74).
+
+Sound alone (-novideo), 30 s:
+                              idle            six busy shell loops
+    sound frames decoded      1322            1322
+    decoding a frame (24 ms)  0.39 ms avg     0.55 ms avg, 20.7 ms worst
+    film's clock after 30 s   30.00 s         30.00 s
+  With soundd's mixing thread real-time (round-robin 30), 20 s under six loops: 20 s played, worst 6.3 ms.
+  pulseasync's ten-second tone under six loops: 9.99 s of stream time, 146 requests, 11.3 s of wall.
+
+Pictures alone, the decoder only (-nodraw -noaudio, 4 decoder threads, 25 s):
+    575 pictures in 25 s: 23 a second with all four processors, where the film needs 30.
+
+The whole player, a window 1152x648, before it followed the sound:
+    converting a picture (1920x1080 YUV to 1152x648 BGRA)   64.8 ms avg on one thread
+    showing a picture (a copy into the window's surface)      4.8 ms
+    13 pictures a second; the reader waited for the pictures' queue and the sound ran at 0.53 of its speed.
+
+The whole player following the sound (late pictures not converted, the decoder told what to leave out):
+    window 1152 wide, 40 s: sound in real time; 251 pictures decoded, 20 shown, 231 thrown away
+    window  576 wide, 30 s: sound in real time; 256 decoded, 46 shown (converting 16.1 ms, showing 1.1 ms)
+
+What it says: sound is sound outside the browser, idle and under load. 1080p H.264 in software is out of
+this processor's reach before a single pixel is converted, and the conversion costs more again: pictures
+have to come from the video unit, and go to the screen without the CPU touching them.
