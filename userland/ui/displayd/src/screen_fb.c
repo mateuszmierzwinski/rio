@@ -101,7 +101,9 @@ void screen_show(struct screen *s, const struct canvas *back, struct canvas_rect
     (void)ioctl(s->fd, MINIKERN_FBIO_DIRTY, &d);
 }
 
-void screen_cursor_picture(struct screen *s, const uint32_t *picture) {
+void screen_cursor_picture(struct screen *s, const uint32_t *picture, int32_t tip_x, int32_t tip_y) {
+    s->tip_x = tip_x, s->tip_y = tip_y;
+    s->cursor_shown = false; /* a new picture is placed again, also where the old one was */
     s->cursor_plane = !s->no_cursor_plane && ioctl(s->fd, MINIKERN_FBIO_CURSOR_IMAGE, picture) == 0;
     if (!s->cursor_plane && s->overlay != NULL) {
         memcpy(s->overlay, picture, (size_t)SCREEN_CURSOR_SIDE * SCREEN_CURSOR_SIDE * 4u);
@@ -123,7 +125,7 @@ static void cursor_plane_at(struct screen *s, int32_t x, int32_t y) {
 void screen_cursor_at(struct screen *s, int32_t x, int32_t y) {
     struct fb_overlay o = {0, SCREEN_CURSOR_SIDE * 4u, SCREEN_CURSOR_SIDE, SCREEN_CURSOR_SIDE, 0, 0,
                            SCREEN_CURSOR_SIDE, SCREEN_CURSOR_SIDE};
-    x = x > CURSOR_TIP ? x - CURSOR_TIP : 0, y = y > CURSOR_TIP ? y - CURSOR_TIP : 0; /* the tip on the pointer */
+    x = x > s->tip_x ? x - s->tip_x : 0, y = y > s->tip_y ? y - s->tip_y : 0; /* the tip on the pointer */
     if (s->cursor_plane) {
         cursor_plane_at(s, x, y);
         return;

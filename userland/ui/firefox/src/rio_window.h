@@ -33,6 +33,9 @@ enum rio_event_kind {
 
 /* The small tabs a window may show beside its own (a browser's tabs), and
  * what a press of the "+" after them reports. */
+/* The pointer's shapes (rio_window_pointer): the desktop's window_pointer. */
+enum rio_pointer { RIO_POINTER_ARROW = 0, RIO_POINTER_TEXT = 1, RIO_POINTER_LINK = 2 };
+
 #define RIO_TABS 8
 #define RIO_TAB_NEW RIO_TABS
 
@@ -81,6 +84,10 @@ void rio_window_title(struct rio_window *w, const char *title);
  * with a close box, and reports a press as RIO_TAB; the program shows the
  * tab it names, or closes it. */
 void rio_window_tab(struct rio_window *w, uint32_t index, bool shown, bool active, const char *title);
+
+/* The pointer's shape while it is over the window's content. The desktop
+ * draws the pointer; a shape it has none of is the arrow. */
+void rio_window_pointer(struct rio_window *w, enum rio_pointer shape);
 
 /* The content's pixels, for drawing: false when the window is closed. Every
  * lock that says true is followed by one unlock, which tells the desktop

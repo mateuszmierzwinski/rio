@@ -28,6 +28,7 @@ struct client_window {
     struct chrome_tabs tabs;   /* its program's small tabs (REQ_TAB) */
     bool popup;                /* a pop-up of another window (REQ_POPUP): bare, with no tab to draw or press */
     uint32_t popup_of;         /* that window's handle: keys meant for a pop-up are its window's */
+    uint32_t pointer;          /* a window_pointer: the shape over its content (REQ_CURSOR) */
 };
 
 struct client {
@@ -74,6 +75,11 @@ bool clients_owner(const struct clients *c, uint32_t id, uint32_t *slot, uint32_
  * the program's content gets an EV_POINTER (in its window's coordinates), a
  * press on the close button an EV_CLOSE. Nothing for a window not a program's. */
 void clients_pointer(struct clients *c, uint32_t id, int32_t x, int32_t y, uint32_t buttons);
+
+/* The pointer's shape (a window_pointer) at screen row `y` over scene window
+ * `id`: what its program asked for over its content, the arrow over its tab
+ * row and over anything that is no program's window. */
+uint32_t clients_pointer_shape(const struct clients *c, uint32_t id, int32_t y);
 
 /* Program window `id` zoomed to `area` or put back where and as large as it
  * was: moved at once and its program asked for the size (EV_CONFIGURE), which

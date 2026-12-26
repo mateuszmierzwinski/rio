@@ -28,6 +28,7 @@ struct rio_window {
     uint32_t offset;       /* of its surface, the tab's rows included */
     int32_t tab;           /* rows of the desktop's tab above the content: TAB, or 0 for a pop-up */
     bool open;
+    enum rio_pointer pointer; /* the shape last asked for: asked again only when it changes */
     rio_handler handler;
     void *self;
 };
@@ -412,6 +413,16 @@ void rio_window_tab(struct rio_window *w, uint32_t index, bool shown, bool activ
     snprintf(r.title, WINDOW_TAB_LABEL, "%s", title != NULL ? title : "");
     pthread_mutex_lock(&c.lock);
     if (w->open) {
+        (void)put(&r);
+    }
+    pthread_mutex_unlock(&c.lock);
+}
+
+void rio_window_pointer(struct rio_window *w, enum rio_pointer shape) {
+    struct window_request r = {.kind = REQ_CURSOR, .handle = w->handle, .x = (int32_t)shape};
+    pthread_mutex_lock(&c.lock);
+    if (w->open && w->pointer != shape) {
+        w->pointer = shape;
         (void)put(&r);
     }
     pthread_mutex_unlock(&c.lock);

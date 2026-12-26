@@ -359,37 +359,54 @@ frames keep the floating-point registers; a reservation is dropped at a thread s
 8 MiB it says), yesterday's kernel fails alike, and one thing was put right on the way: `riscv_hwprobe` said
 the processor had no extensions at all, and says Zba and Zbb now (it changed nothing here). So: SpiderMonkey's
 riscv64 code generator in 151, or this build of it (clang, cross). Which tier, tried twice each on RIO: the
-baseline JIT alone fails, Ion with it fails, the regular expressions' compiler alone plays; so `rio.js` turns
-off `ion` and `baselinejit` and leaves `native_regexp`. A newer Firefox is the first thing to try.
-What it costs: scripts run in the baseline interpreter, several times slower than compiled. A long 60-frames-a-second
-film stops after about a minute with YouTube's own "Something went wrong" (the player plays, then the page's
-script shuts it down); a short one plays to its end.
+baseline JIT alone fails, Ion with it fails, the regular expressions' compiler alone plays.
 
-**Missing in this first cut, in the order they will be wanted:**
+**It is this build, and it is the baseline interpreter (later the same day).** Alpine's own package of the same
+151.0.3 source, run on RIO beside ours through the same test, plays with every compiler on, twice of twice. And
+in our build, with both compilers on and only `javascript.options.blinterp` false, YouTube plays, three times of
+three headless and in the desktop's window: so `rio.js` sets that one preference and leaves the compilers on.
+What it gives: a warmed profile's second start on YouTube's front page takes 15% of the four processors for
+programs over four minutes, against 42% with the compilers off (76% idle against 46%).
 
-1. (Done 2026-12-25: pop-ups have windows.) Not yet: a pop-up of a second browser window, and one that
-   reaches past the desktop's edge is not moved back in.
-2. (Done 2026-12-25: on the Menu, and opening inside the screen.)
-3. (Done 2026-12-25: the look is passed on; not looked at on a dark desktop yet.)
-4. Keys go as plain key events: no input method, and only the keys in the patch's table.
-5. GTK is still linked, for font and theme lookups, though nothing of it reaches the display.
-6. Slow starts (stage 0, rows 14 and 18) and HTTP/3 switched off (row 11). The fork server is on since
-   2026-12-25.
-7. The CPU it still takes when idle and while a large page loads ("What it costs").
+What the difference between the two builds is, is not found. Ruled out, each by a run of the same test
+(`MOZ_LOG=MediaSource:4`, a watch page, appends counted after four minutes):
 
-**What still goes the Linux desktop's way (surveyed 2026-12-25, on Matt's word that Firefox "uses more of
-linux interfacing instead of RIO native frameworks").** From what `libxul.so` links (`readelf -d`: 50
-libraries, of which 13 are X11's and xcb's, 12 GTK's and its family, D-Bus) and what it asks of the kernel
-(`/proc/syscalls`). None of the first four rows draws or receives anything on RIO; they are loaded and
-relocated in every process all the same, and are what a GTK-free build would remove.
+| Tried | Result |
+|---|---|
+| the kernel (the same binary on Linux 7.3.9) | fails alike |
+| our preferences (Alpine's file in place of `rio.js`), `rio.cfg` and `autoconfig.js` taken away | fails alike |
+| Alpine's `omni.ja` (both) with our `libxul.so` | fails alike |
+| the widget's patch taken off and rebuilt | fails alike |
+| clang 21.1.8 (LLVM's release; Alpine used 21.1.2) in place of Fedora's 22.1.8, a whole build | fails alike |
+| `js/src` and its directories at `-O0`, and with `-ftrivial-auto-var-init=pattern` | fails alike |
+| Alpine's allocator (`LD_PRELOAD` of its `libscudo.so`) | fails alike |
+| off-thread baseline compilation off (`offthread_compilation_strategy` 0), JIT hints off, the fork server off, WebAssembly off | fails alike |
+| the baseline interpreter off, both compilers on | **plays** |
+| both compilers off, the baseline interpreter on | plays |
 
-| What | How Firefox does it here today | RIO's own way | Worth |
-|---|---|---|---|
+And SpiderMonkey's own tests do not show it: the recipe builds the JS shell now (`--enable-js-shell`,
+`obj-rio/dist/bin/js`), and 3,959 of `js/src/jit-test`'s tests, run on the board with `--baseline-eager --no-ion`
+and again with the default thresholds, end as they do in the plain interpreter (one differs, a nested `eval`
+that runs out of stack sooner). The media log says where the page stops: the player makes its `SourceBuffer` and
+no `appendBuffer` ever follows, so its own script never gets, or never accepts, the media it asked for. What is
+left that differs between the builds: `--with-system-icu`, the official branding and the release channel,
+`--enable-ffmpeg`, packed relative relocations, and the Rust toolchain. A newer Firefox is still the first
+thing to try; the next is a build with those options.
+
+A long 60-frames-a-second film stopped after about a minute with YouTube's own "Something went wrong" while
+the compilers were off (not tried again since); a short one plays to its end.
+
+**The pointer's shape (2026-12-25).** `SetCursor` in the widget's patch asks the desktop for the arrow, the
+text bar (`eCursor_select`, `eCursor_vertical_text`) or the hand (`eCursor_hyperlink`) by `REQ_CURSOR`
+(`rio_window_pointer`, sent only when it changes); displayd shows the shape of the window under the pointer
+over its content, the arrow over its tab row, over the desktop and while a window is dragged
+(`clients_pointer_shape`, `cursor_picture`). Every other cursor Firefox names is the arrow for now.
+
 | Windows, frames, input | RIO's protocol (`rio_window`) | done | |
 | Tabs | the desktop's small tabs | done 2026-12-25 | |
 | Pop-ups: menus, the address bar's list, tooltips, selects | the desktop's pop-ups (`REQ_POPUP`) | done 2026-12-25 | |
 | Light and dark | the desktop's look as `ui.systemUsesDarkTheme` | done 2026-12-25; the accent colour not yet | small |
-| The pointer's shape | `SetCursor` goes nowhere | the desktop's cursor plane, by a request displayd lacks | medium, small |
+| The pointer's shape | the desktop's (`REQ_CURSOR`): arrow, text bar, hand | done 2026-12-25; resize, wait and the rest are the arrow | small |
 | The screen's size | the start script reads `/proc/display` | done 2026-12-25 | |
 | GTK 3, GDK, Pango, Cairo, ATK, gdk-pixbuf, GIO, GLib | linked for font and theme lookups and the file chooser; 12 libraries a process | a build without `widget/gtk` (Firefox has no such configuration: a toolkit of our own in `widget/`) | high in start time and memory, large |
 | X11 and xcb (13 libraries) | linked because `widget/gtk` names them; never called | gone with the row above | with it |

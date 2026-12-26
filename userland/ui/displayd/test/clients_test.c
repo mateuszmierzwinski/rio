@@ -247,6 +247,29 @@ static void test_a_small_tabs_close_box(void) {
     CHECK(clients_tab_pressed(&c, w->scene_id, at.x + from + 2, at.y + 10) && last_event().x == 0 && last_event().y == 0);
 }
 
+/* The pointer's shape is the window's over its content, the arrow over its
+ * tab row, over what is no program's window and for a shape there is none
+ * of. */
+static void test_a_windows_pointer_shape(void) {
+    const struct client_window *w = &c.client[0].win[0];
+    struct window_request shape = {.kind = REQ_CURSOR, .handle = 7, .x = POINTER_TEXT};
+    struct canvas_rect at;
+    fresh();
+    request(create_of(7, 400, 120, 0, 400));
+    clients_poll(&c);
+    CHECK(scene_place(&s, w->scene_id, &at) == 0);
+    CHECK(clients_pointer_shape(&c, w->scene_id, at.y + 60) == POINTER_ARROW); /* nothing asked yet */
+    request(shape);
+    clients_poll(&c);
+    CHECK(clients_pointer_shape(&c, w->scene_id, at.y + 60) == POINTER_TEXT);
+    CHECK(clients_pointer_shape(&c, w->scene_id, at.y + 10) == POINTER_ARROW); /* its tab row */
+    CHECK(clients_pointer_shape(&c, w->scene_id + 1000u, at.y + 60) == POINTER_ARROW);
+    shape.x = 77;
+    request(shape);
+    clients_poll(&c);
+    CHECK(clients_pointer_shape(&c, w->scene_id, at.y + 60) == POINTER_ARROW);
+}
+
 static struct window_request popup_of(uint32_t handle, uint32_t of, int32_t x, int32_t y, uint32_t offset) {
     return (struct window_request){.kind = REQ_POPUP, .handle = handle, .x = x, .y = y, .w = 80, .h = 60,
                                    .offset = offset, .stride = 80, .reserved = {of}};
@@ -354,6 +377,7 @@ int main(void) {
     RUN(test_small_tabs_are_set_and_pressed);
     RUN(test_hostile_tabs_are_refused);
     RUN(test_a_small_tabs_close_box);
+    RUN(test_a_windows_pointer_shape);
     RUN(test_a_popup_of_a_window);
     RUN(test_hostile_popups_are_refused);
     RUN(test_claiming_and_leaving);

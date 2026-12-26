@@ -186,6 +186,8 @@ static void handle(struct clients *c, uint32_t i, const struct window_request *r
         set_tab(c, w, r);
     } else if (w != NULL && r->kind == REQ_CLOSE) {
         close_window(c, w);
+    } else if (w != NULL && r->kind == REQ_CURSOR) {
+        w->pointer = r->x > 0 && (uint32_t)r->x < POINTER_SHAPES ? (uint32_t)r->x : POINTER_ARROW;
     } else if (w != NULL && r->kind == REQ_RESIZABLE) {
         w->resizable = true;
         draw_frame(c, w);
@@ -371,6 +373,21 @@ void clients_pointer(struct clients *c, uint32_t id, int32_t x, int32_t y, uint3
         send_event(c, i, (struct window_event){.kind = EV_POINTER, .handle = handle, .x = x, .y = y,
                                               .buttons = buttons});
     }
+}
+
+uint32_t clients_pointer_shape(const struct clients *c, uint32_t id, int32_t y) {
+    uint32_t i, handle;
+    struct canvas_rect at;
+    if (!clients_owner(c, id, &i, &handle) || scene_place(c->scene, id, &at) != 0) {
+        return POINTER_ARROW;
+    }
+    for (uint32_t k = 0; k < CLIENT_WINDOWS_MAX; k++) {
+        const struct client_window *w = &c->client[i].win[k];
+        if (w->handle == handle) {
+            return w->popup || y - at.y >= CHROME_TITLE_HEIGHT ? w->pointer : POINTER_ARROW;
+        }
+    }
+    return POINTER_ARROW;
 }
 
 void clients_key(struct clients *c, uint32_t id, uint32_t keysym, bool down) {

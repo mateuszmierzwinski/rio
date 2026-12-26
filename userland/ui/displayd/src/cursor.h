@@ -11,4 +11,9 @@
 
 const uint32_t *cursor_arrow(void);
 
+/* The picture of a window_pointer shape (the arrow for one there is none
+ * of), and where in it the pointer's place is: the arrow's tip, the middle
+ * of the text bar, the tip of the hand's finger. */
+const uint32_t *cursor_picture(uint32_t shape, int32_t *tip_x, int32_t *tip_y);
+
 #endif

@@ -21,6 +21,7 @@ struct screen {
     bool no_cursor_plane; /* asked not to use it (displayd -P) */
     bool cursor_shown;
     int32_t cursor_x, cursor_y; /* where it was put last */
+    int32_t tip_x, tip_y;       /* the pointer's place in the cursor's picture */
     bool overlay_shown; /* a window lifted onto the overlay plane */
     uint32_t overlay_w, overlay_h, overlay_stride;
 };
@@ -36,7 +37,7 @@ void screen_show(struct screen *s, const struct canvas *back, struct canvas_rect
 /* The cursor's picture (32 x 32 premultiplied), and where its tip is: on the
  * display's cursor plane when it has one (moving it draws nothing), else on
  * the overlay plane. */
-void screen_cursor_picture(struct screen *s, const uint32_t *picture);
+void screen_cursor_picture(struct screen *s, const uint32_t *picture, int32_t tip_x, int32_t tip_y);
 void screen_cursor_at(struct screen *s, int32_t x, int32_t y);
 
 /* A picture lifted onto the overlay plane at (x, y), as it is (the plane is

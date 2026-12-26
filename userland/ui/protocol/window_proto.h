@@ -55,7 +55,12 @@ enum window_request_kind {
      * `x`, `y` from that window's: no tab, no frame, on top, never moved by
      * the desktop. Answered with EV_CREATED; closed with REQ_CLOSE. */
     REQ_POPUP = 8,
+    REQ_CURSOR = 9,  /* handle, x: a window_pointer: the pointer's shape while it is over this window's content */
 };
+
+/* REQ_CURSOR's x. Anything else is the arrow. */
+enum window_pointer { POINTER_ARROW = 0, POINTER_TEXT = 1, POINTER_LINK = 2 };
+#define POINTER_SHAPES 3u
 
 /* A small tab beside a window's own (a program's tabs, as a terminal's
  * sessions): not there, there, or there and the one showing. Making one

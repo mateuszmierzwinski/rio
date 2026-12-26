@@ -78,6 +78,7 @@ static struct {
     int hid_fd;          /* /dev/hid: a USB keyboard and mouse (E4.5); -1: none */
     struct hid_pointer hid;
     struct wm wm;
+    uint32_t pointer_shape; /* the window_pointer the cursor shows */
     struct client_areas areas;
     struct clients clients; /* programs' windows; control NULL: none */
     uint32_t lifted;        /* the window on the overlay plane while dragged; 0: none */
@@ -1085,7 +1086,7 @@ static void take_settings(void) {
 static void bring_up_serving(const struct options *o) {
     d.screen.no_cursor_plane = o->no_planes;
     d.lifting = o->lift && !o->no_planes;
-    screen_cursor_picture(&d.screen, cursor_arrow());
+    screen_cursor_picture(&d.screen, cursor_arrow(), CURSOR_TIP, CURSOR_TIP);
     fprintf(stderr, "displayd: the cursor on %s\n", d.screen.cursor_plane ? "the display's cursor plane" : "the overlay plane");
     d.wm = (struct wm){.panel_button_at = panel_button};
     d.has_input = input_attach(&d.input);
@@ -1141,9 +1142,23 @@ static void take_what_came(double t, int minute) {
     }
 }
 
+/* The shape the window under the pointer asked for over its content; the
+ * arrow while a window is dragged. */
+static void shape_cursor(void) {
+    int32_t tip_x = 0, tip_y = 0;
+    uint32_t under = wm_window_at(&d.scene, d.wm.x, d.wm.y);
+    uint32_t shape = d.wm.dragging == 0 ? clients_pointer_shape(&d.clients, under, d.wm.y) : POINTER_ARROW;
+    if (shape != d.pointer_shape) {
+        const uint32_t *picture = cursor_picture(shape, &tip_x, &tip_y);
+        screen_cursor_picture(&d.screen, picture, tip_x, tip_y);
+        d.pointer_shape = shape;
+    }
+}
+
 /* The cursor where the pointer is, or where the demo's script has it. */
 static void place_cursor(double t) {
     if (d.has_input) {
+        shape_cursor();
         screen_cursor_at(&d.screen, d.wm.x, d.wm.y);
     } else {
         screen_cursor_at(&d.screen, d.screen.fb.width / 2 + (int32_t)(300.0 * cos(t * 0.5)),

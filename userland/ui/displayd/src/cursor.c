@@ -2,6 +2,7 @@
 
 #include "effects.h"
 #include "screen.h"
+#include "window_proto.h"
 
 #define SIDE SCREEN_CURSOR_SIDE
 
@@ -47,4 +48,47 @@ const uint32_t *cursor_arrow(void) {
     outline(&c, (float)CURSOR_TIP, (float)CURSOR_TIP);
     arrow(&c, (float)CURSOR_TIP, (float)CURSOR_TIP, 0xffffffffu);
     return picture;
+}
+
+#define EDGE 0xff1a1d26u
+
+/* A shape's pieces: rectangles with rounded corners, x, y, w, h, radius. */
+struct piece {
+    int32_t x, y, w, h, r;
+};
+
+/* The bar for text: a stem with a foot at each end. */
+static const struct piece text_bar[] = {{7, 3, 2, 19, 0}, {4, 3, 8, 2, 0}, {4, 20, 8, 2, 0}};
+/* The hand for a link: a finger up, the palm, a thumb. */
+static const struct piece hand[] = {{9, 2, 4, 13, 2}, {6, 10, 13, 12, 3}, {3, 12, 6, 6, 2}};
+
+static void pieces(struct canvas *c, const struct piece *p, uint32_t n, int32_t grow, canvas_color color) {
+    for (uint32_t i = 0; i < n; i++) {
+        canvas_round_rect(c, (struct canvas_rect){p[i].x - grow, p[i].y - grow, p[i].w + 2 * grow, p[i].h + 2 * grow},
+                          p[i].r + grow, color);
+    }
+}
+
+/* White on a dark edge a pixel wide, as the arrow is. */
+static const uint32_t *made_of(uint32_t *into, const struct piece *p, uint32_t n) {
+    struct canvas c = {into, SIDE, SIDE, SIDE};
+    if (into[SIDE * 12 + 8] == 0) {
+        pieces(&c, p, n, 1, EDGE);
+        pieces(&c, p, n, 0, 0xffffffffu);
+    }
+    return into;
+}
+
+const uint32_t *cursor_picture(uint32_t shape, int32_t *tip_x, int32_t *tip_y) {
+    static uint32_t text_picture[SIDE * SIDE], link_picture[SIDE * SIDE];
+    if (shape == POINTER_TEXT) {
+        *tip_x = 8, *tip_y = 12;
+        return made_of(text_picture, text_bar, 3);
+    }
+    if (shape == POINTER_LINK) {
+        *tip_x = 11, *tip_y = 2;
+        return made_of(link_picture, hand, 3);
+    }
+    *tip_x = CURSOR_TIP, *tip_y = CURSOR_TIP;
+    return cursor_arrow();
 }
