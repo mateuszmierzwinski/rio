@@ -38,6 +38,14 @@ a minute; a frame is 16.7 ms):
     the longest the panel took: 14.38 ms
     the longest composing and showing took: 15.48 ms
 
-So the pointer is where the mouse is within 3.6 ms of a frame's start, sixty times a second, whatever else the
-frame does. Left: one frame a second is 29 ms (the panel's meters redrawn whole, then composed), so a window's
-pixels are a frame late once a second; and what the mouse and keyboard add before displayd (USB polled every 8 ms).
+  and with only the meters' strip drawn and composed when nothing else in the panel changed:
+    3615 frames in 60.2 s (60.0 a second), 4 late; composing took 2.23 ms a frame on average, 45.83 ms at most
+    the longest input and the cursor took: 8.72 ms
+    the longest the once-a-second look took: 41.25 ms     (once in the minute: a live theme's wallpaper made anew)
+    the longest the panel took: 8.69 ms
+    the longest composing and showing took: 13.05 ms
+
+So the pointer is where the mouse is within a few milliseconds of a frame's start, sixty times a second,
+whatever else the frame does, and 4 frames of 3,615 began late. Left: a live theme's wallpaper is made anew in
+the frame every few minutes (one frame of 40 ms); and what the mouse and keyboard add before displayd (USB
+polled every 8 ms).

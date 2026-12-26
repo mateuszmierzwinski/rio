@@ -1209,23 +1209,35 @@ static bool a_new_look(struct looked *l) {
 /* What a look found, taken into the desktop: the meters as they are, and the
  * settings, the zone and a farewell only when they changed (their files are
  * then read here: once, when the user changed something). */
-static void take_the_look(const struct looked *l) {
+static bool take_the_look(const struct looked *l) {
+    bool icons_changed = d.panel_state.net_up != l->net_up || d.panel_state.sound_on != l->sound_on;
     memcpy(d.panel_state.meter, l->meter, sizeof l->meter);
     d.panel_state.net_up = l->net_up, d.panel_state.sound_on = l->sound_on;
     memcpy(d.panel_state.net_text, l->net_text, sizeof l->net_text);
     memcpy(d.panel_state.sound_text, l->sound_text, sizeof l->sound_text);
     farewell(l->leaving);
-    if (!l->settings_there || l->settings_changed != d.settings_changed || l->settings_size != d.settings_size) {
+    if (l->settings_changed != d.settings_changed || l->settings_size != d.settings_size) { /* no file: both 0, as noted */
         take_settings();
     }
     if (l->zone_changed != d.zone_changed) {
         take_zone();
     }
     follow_theme(false);
+    return icons_changed;
+}
+
+/* The meters moved and nothing else did: their strip alone is drawn and
+ * composed, not the whole panel (a second of every frame's time, 14 ms and
+ * 15 ms under a load, for a few bars). */
+static void update_meters(void) {
+    struct canvas_rect strip = desktop_panel_meters(&d.panel, &d.blurred, d.scene.panel_at, &d.panel_state);
+    strip.x += d.scene.panel_at.x, strip.y += d.scene.panel_at.y;
+    scene_damage_from(&d.scene, strip, d.scene.panel_under ? -1 : (int32_t)SCENE_WINDOWS_MAX);
 }
 
 static void take_what_came(double t, int minute) {
     struct looked l;
+    bool meters_moved = false;
     double from = now();
     clients_poll(&d.clients);
     if (d.has_wayland) {
@@ -1239,12 +1251,14 @@ static void take_what_came(double t, int minute) {
     keys_follow_the_top();
     bool changed = windows_changed() || (d.has_demo && demo_step(&d.demo, &d.scene, t, !d.has_input)) || minute != d.panel_state.minute;
     if (a_new_look(&l)) {
-        take_the_look(&l);
-        changed = true; /* the meters moved */
+        changed = take_the_look(&l) || changed;
+        meters_moved = true;
     }
     part_took(PART_EACH_SECOND, &from);
     if (changed) {
         update_panel();
+    } else if (meters_moved) {
+        update_meters();
     }
     part_took(PART_PANEL, &from);
 }

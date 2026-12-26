@@ -105,4 +105,11 @@ uint32_t desktop_panel_window_at(struct canvas_rect panel_at, const struct panel
 void desktop_panel(struct canvas *panel, const struct canvas *blurred, struct canvas_rect panel_at,
                    const struct panel_state *st);
 
+/* Only the meters' strip of the panel drawn again (its glass, then the four
+ * meters), and where that strip is in the panel: what changes every second,
+ * a twelfth of the panel, while the rest stands. The same pixels as
+ * `desktop_panel` puts there. */
+struct canvas_rect desktop_panel_meters(struct canvas *panel, const struct canvas *blurred, struct canvas_rect panel_at,
+                                        const struct panel_state *st);
+
 #endif

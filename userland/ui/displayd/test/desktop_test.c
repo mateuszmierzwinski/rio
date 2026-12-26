@@ -163,7 +163,40 @@ static void test_a_picture_as_the_wallpaper(void) {
     }
 }
 
+/* The meters' strip drawn again by itself leaves the panel as a whole
+ * drawing leaves it: over a wallpaper that is not flat, with the meters at
+ * new values, pixel for pixel; and nothing outside the strip is touched. */
+static void test_the_meters_strip_is_the_panels(void) {
+    struct canvas_rect at = desktop_panel_at(1920, 1080), strip;
+    struct canvas blurred = {calloc(1920u * 1080u, 4), 1920, 1080, 1920};
+    struct canvas whole = {calloc((size_t)at.w * (size_t)at.h, 4), at.w, at.h, at.w};
+    struct canvas part = {calloc((size_t)at.w * (size_t)at.h, 4), at.w, at.h, at.w};
+    struct panel_state st;
+    uint32_t differ = 0, outside = 0;
+    memset(&st, 0, sizeof st);
+    for (int i = 0; i < 1920 * 1080; i++) {
+        blurred.px[i] = 0xff000000u | (uint32_t)(i * 2654435761u >> 8);
+    }
+    desktop_panel(&part, &blurred, at, &st); /* as it was a second ago */
+    for (uint32_t m = 0; m < PANEL_METERS; m++) {
+        st.meter[m].bar[PANEL_METER_BARS - 1u] = (uint8_t)(20u + 20u * m);
+    }
+    desktop_panel(&whole, &blurred, at, &st);
+    for (int i = 0; i < at.w * at.h; i++) {
+        outside += part.px[i] != whole.px[i] && (i / at.w < 86 || i / at.w >= 140) ? 1u : 0u;
+    }
+    strip = desktop_panel_meters(&part, &blurred, at, &st);
+    for (int i = 0; i < at.w * at.h; i++) {
+        differ += part.px[i] != whole.px[i] ? 1u : 0u;
+    }
+    CHECK(outside == 0); /* the meters change nothing outside their strip */
+    CHECK(differ == 0);
+    CHECK(strip.x == 0 && strip.w == at.w && strip.y >= 80 && strip.y + strip.h <= 150);
+    free(blurred.px), free(whole.px), free(part.px);
+}
+
 int main(void) {
+    RUN(test_the_meters_strip_is_the_panels);
     RUN(test_a_picture_as_the_wallpaper);
     RUN(test_power_entries_and_the_refusal);
     RUN(test_status_icons_and_tips);

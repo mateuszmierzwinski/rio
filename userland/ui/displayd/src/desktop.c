@@ -247,14 +247,36 @@ static void task_row(struct canvas *c, const struct panel_state *st, uint32_t i)
     mark(c, t->mark, b.x + b.w - 12, b.y + b.h / 2);
 }
 
-void desktop_panel(struct canvas *panel, const struct canvas *blurred, struct canvas_rect at,
-                   const struct panel_state *st) {
+/* The four meters, each in its share of the panel's width. */
+static void meters(struct canvas *panel, const struct panel_state *st) {
     int32_t step = (panel->width - 2 * PAD + METER_GAP) / (int32_t)PANEL_METERS;
-    panel_glass(panel, blurred, at);
-    clock_and_date(panel, st);
     for (uint32_t i = 0; i < PANEL_METERS; i++) {
         meter(panel, st->font, &st->meter[i], PAD + (int32_t)i * step, step);
     }
+}
+
+#define METERS_STRIP_TOP (METERS_Y - 4)
+#define METERS_STRIP_HEIGHT 54 /* the bars, their names, and a little round them */
+
+struct canvas_rect desktop_panel_meters(struct canvas *panel, const struct canvas *blurred, struct canvas_rect at,
+                                        const struct panel_state *st) {
+    struct canvas_rect strip = {0, METERS_STRIP_TOP, panel->width, METERS_STRIP_HEIGHT};
+    canvas_fill(panel, strip, 0);
+    canvas_draw(panel, 0, strip.y, blurred, (struct canvas_rect){at.x, at.y + strip.y, strip.w, strip.h}, 255);
+    canvas_frost(panel, strip, 170, 40);
+    if (look_themed()) {
+        canvas_fill_over(panel, strip, look_glass(look_dark() ? 205 : 110));
+    }
+    canvas_fill_over(panel, (struct canvas_rect){0, strip.y, 1, strip.h}, canvas_rgba(120, 135, 150, 60));
+    meters(panel, st);
+    return strip;
+}
+
+void desktop_panel(struct canvas *panel, const struct canvas *blurred, struct canvas_rect at,
+                   const struct panel_state *st) {
+    panel_glass(panel, blurred, at);
+    clock_and_date(panel, st);
+    meters(panel, st);
     for (uint32_t i = 0; i < st->tasks && i < PANEL_TASKS_MAX; i++) {
         task_row(panel, st, i);
     }
