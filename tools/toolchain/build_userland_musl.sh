@@ -160,6 +160,28 @@ build_mesa() {
 	DESTDIR="$staging" ninja -C build install > /dev/null
 }
 
+# build_mesagl builds Mesa a second time for OpenGL ES through Zink (plan
+# E2.4): libEGL, libGLESv2, libgbm and the Gallium library, no Vulkan driver
+# (that is build_mesa's). It goes to a tree of its own, $base/mesa-gl-stage,
+# and on the board to /opt/rio/gl/lib: put in /usr/lib, GTK would find an EGL
+# and start drawing with it. A program that uses it is linked with
+# -Wl,-z,stack-size=2097152: musl gives a thread 128 KiB, and Mesa's shader
+# compiler runs off that (a store fault at the stack's guard page).
+build_mesagl() {
+	unpack mesa-26.3.2.tar.xz mesa-gl
+	PKG_CONFIG_SYSROOT_DIR="$staging" meson setup build \
+		--cross-file "$base/cross/meson-riscv64-musl.ini" --prefix=/usr --libdir=lib --buildtype=release \
+		-Dvulkan-drivers= -Dgallium-drivers=zink -Dplatforms= -Dopengl=true -Dgles1=disabled -Dgles2=enabled \
+		-Degl=enabled -Dglx=disabled -Dgbm=enabled -Dllvm=disabled -Dvalgrind=disabled -Dlibunwind=disabled \
+		-Dvulkan-layers= -Dtools= > setup.log 2>&1 || { tail -30 setup.log; fail "mesa-gl setup"; }
+	ninja -C build -j "$jobs" > build.log 2>&1 || { grep -E 'error|undefined' build.log | head -20; fail "mesa-gl build"; }
+	rm -rf "$base/mesa-gl-stage"
+	DESTDIR="$base/mesa-gl-stage" ninja -C build install > /dev/null
+	"$host-gcc" -O2 -Wall -Wextra -Werror -o "$base/mesa-gl-stage/eglprobe" "$root/tests/gpu/gl/eglprobe.c" \
+		-I"$base/mesa-gl-stage/usr/include" -L"$base/mesa-gl-stage/usr/lib" -lEGL -lGLESv2 \
+		-Wl,-rpath-link,"$base/mesa-gl-stage/usr/lib" -Wl,-rpath-link,"$staging/usr/lib" -Wl,-z,stack-size=2097152
+}
+
 # check_libs verifies each library is there static and shared, for riscv64.
 check_libs() {
 	for lib in libz libexpat libzstd libdrm libvulkan; do
@@ -183,6 +205,6 @@ check_libs() {
 fetch_and_check
 mkdir -p "$work" "$staging"
 write_cross_files
-run_stages zlib:1.4 expat:2.11.0 zstd:1.6.0 libdrm:2.4.134 vulkan:1.4.341 vulkantools:1.4.341 mesahost:26.3.2 mesa:26.3.2
+run_stages zlib:1.4 expat:2.11.0 zstd:1.6.0 libdrm:2.4.134 vulkan:1.4.341 vulkantools:1.4.341 mesahost:26.3.2 mesa:26.3.2 mesagl:26.3.2
 check_libs
 log "staging: $staging"

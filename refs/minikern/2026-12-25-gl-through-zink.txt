@@ -1,0 +1,25 @@
+OpenGL ES through Zink on the PowerVR GPU, on RIO (2026-12-25, plan E2.4)
+
+Mesa 26.3.2 built a second time with -Dgallium-drivers=zink -Degl=enabled -Dgles2=enabled -Dgbm=enabled
+-Dplatforms= -Dllvm=disabled (5 min on the laptop; libEGL, libGLESv2, libgbm, libgallium: 21 MiB), the
+libraries in /opt/rio/gl/lib on the board, the Vulkan driver and loader as they were in /usr/lib.
+
+  # LD_LIBRARY_PATH=/opt/rio/gl/lib PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 MESA_LOADER_DRIVER_OVERRIDE=zink \
+    EGL_PLATFORM=surfaceless ./eglprobe
+  eglprobe: Mesa | zink Vulkan 1.2(PowerVR B-Series BXE-4-32 MC1 (IMAGINATION_OPEN_SOURCE_MESA)) | OpenGL ES 3.1 Mesa 26.3.2
+  eglprobe: 1 frame(s), 39.88 ms each with the read-back
+  eglprobe: checksum bbb857f6, middle 63 64 128, corner 51 51 51
+  exit 0
+  # ./eglprobe 100
+  eglprobe: 100 frame(s), 12.05 ms each with the read-back
+  eglprobe: checksum bbb857f6, middle 63 64 128, corner 51 51 51
+
+(256 x 256, a triangle with a colour a corner, drawn into a texture and read back with glReadPixels.)
+
+First run, linked without a stack size: SIGSEGV in a driver thread,
+  uspace: fault in user code (pid 1409 tid 1425, sp 0000003ffd0d59f0): store page fault at sepc ..., stval 0000003ffd113000
+a store at the first byte of a page above the stack pointer: the thread had 128 KiB (musl's default) and the
+shader compiler's frames are larger. Linked with -Wl,-z,stack-size=2097152 (musl takes a thread's default size
+from the program's PT_GNU_STACK) it runs.
+
+Not yet: a window (the EGL platform is surfaceless: pictures come back by glReadPixels), Firefox on it.
