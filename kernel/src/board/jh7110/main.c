@@ -118,6 +118,7 @@
 #include "kernel/wallclock.h"
 #include "drivers/temp_jh7110.h"
 #include "drivers/xhci.h"
+#include "kernel/vpudev.h"
 #include "drivers/wdt_jh7110.h"
 #include "drivers/pwm_jh7110.h"
 #include "drivers/dmac_jh7110.h"
@@ -3525,6 +3526,9 @@ static void bring_up_display(uint64_t dtb) {
     int rc;
     bool tree = fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) == KERR_OK;
     install_the_display_files();
+    if (tree) {
+        vpudev_install(&fdt);
+    }
     start_the_freezer_test_if_asked();
     install_hibernation();
     if (framebuffer_mode(tree ? &fdt : NULL, &mode) != KERR_OK) {

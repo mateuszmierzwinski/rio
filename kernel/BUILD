@@ -2231,6 +2231,24 @@ cc_library(
     ],
 )
 
+# The JH7110's video unit, a WAVE511 decoder: power, clocks, resets and its
+# identity. Own code from reading StarFive's tree and Linux's wave5.
+cc_library(
+    name = "drivers_vpu",
+    srcs = ["src/drivers/vpu_jh7110.c"],
+    hdrs = ["src/drivers/vpu_jh7110.h"],
+    strip_include_prefix = "src",
+    target_compatible_with = ["//kernel/platforms:riscv64"],
+    deps = [
+        ":arch_riscv",
+        ":console",
+        ":core_boot",
+        ":drivers_gpio",
+        ":drivers_pmu",
+        ":kfmt",
+    ],
+)
+
 # The board's 3.5 mm jack: the JH7110's PWM-DAC (plan E3.1).
 cc_library(
     name = "drivers_pwmdac",
@@ -2684,6 +2702,7 @@ cc_library(
         "src/kernel/pvr_target.c",
         "src/kernel/pvr_vmctx.c",
         "src/kernel/pvrdev.c",
+        "src/kernel/vpudev.c",
         "src/kernel/fbdev.c",
         "src/kernel/fdobjects.c",
         "src/kernel/labels.c",
@@ -2768,6 +2787,7 @@ cc_library(
         "src/kernel/pvr_target.h",
         "src/kernel/pvr_vmctx.h",
         "src/kernel/pvrdev.h",
+        "src/kernel/vpudev.h",
         "src/kernel/fbdev.h",
         "src/kernel/labels.h",
         "src/kernel/displaypause.h",
@@ -2811,6 +2831,7 @@ cc_library(
     strip_include_prefix = "src",
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
+        ":drivers_vpu",
         ":areapolicy",
         ":pcmcheck",
         ":portq",
@@ -3375,6 +3396,7 @@ cc_library(
         ":drivers_display",
         ":drivers_i2c",
         ":drivers_pwm",
+        ":drivers_vpu",
         ":drivers_pwmdac",
         ":drivers_dmac",
         ":drivers_temp",

@@ -1,0 +1,27 @@
+The video unit's first answers under RIO's own driver (2026-12-26, kernel of this commit, VisionFive 2).
+
+# cat /proc/vpu                        (after the boot)
+state: off (rc -19)
+
+# echo on > /proc/vpu; cat /proc/vpu   (PMU domain 3, syscrg clocks 76 70 71 72 73, resets 47 48 49 50 53)
+state: on
+product_name: 0x57415645               ("WAVE")
+product_code: 0x5110 (WAVE511)
+vcpu_status: 0x802000
+busy: 0x0
+
+# echo boot > /proc/vpu; cat /proc/vpu (firmware wave511_dec_fw.bin, 952,768 bytes, sha256 398eb201cf4d6c50...)
+state: on
+product_name: 0x57415645
+product_code: 0x5110 (WAVE511)
+vcpu_status: 0x8008
+busy: 0x0
+firmware: running (rc 0, fail 0x0)
+firmware_revision: 230786
+firmware_product: 0x57415645 version 0x5110 customer 0x0
+std_def0: 0x808f0980
+std_def1: 0x8018001
+features: 0x103
+start_ms: 1
+
+The Go gate passes on this kernel with the unit off (39 of 39).

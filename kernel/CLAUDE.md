@@ -473,6 +473,15 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   What misbehaves is tested with `tests/gpu/misbehave forever|wild` (`refs/linux-oracle/misbehave.txt`): the firmware ends an endless job after
   30 s; a killed program's spaces are unmapped so that its jobs end at once. **The age of a job says nothing**: it may wait behind others.
   Only when no job ends for 60 s is the GPU reset, and that loses everybody's jobs, whose programs are told VK_SUCCESS, as on Linux.
+- **The video unit** (`drivers/vpu_jh7110.h`, `kernel/vpudev.h`; Matt 2026-12-26): the JH7110's Chips&Media WAVE511
+  decoder (H.264, H.265), a driver of our own written from reading StarFive's tree (`vpu_dec@130A0000`: PMU domain
+  bit 3, syscrg clocks 76 and 70 to 73, resets 47 to 50 and 53, interrupt 13; the mainline tree the board boots
+  with has no node, so the addresses are fixed) and Linux's `wave5` (GPL-2.0 OR BSD-3-Clause: **read, never
+  copied**). `echo on > /proc/vpu` powers it (it answers "WAVE", code 0x5110); `echo boot` also reads
+  `/lib/firmware/wave511/wave511_dec_fw.bin` (Chips&Media's, fetched from StarFive's buildroot, never in this
+  repository) into 3 MiB of one run past the caches and below 4 GiB (the unit's address registers are 32 bits
+  and it does not look in the caches), starts it and asks who it is: revision 230786, started in 1 ms. **Not
+  switched on by the boot.** `cat /proc/vpu`. Decoding is not there yet.
 - **The freezer** (`sched_freeze_all`, plan S1.3): every program's thread pauses on its way back to user mode, where it holds
   nothing (`THREAD_FROZEN`); `sched_first_unfrozen` says who is not there yet, `sched_thaw_all` lets go. Invisible to parents;
   SIGCONT does not thaw and a thaw does not continue a stopped thread; SIGKILL ends a frozen program. Hibernation and the
