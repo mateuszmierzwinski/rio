@@ -248,6 +248,12 @@ uint32_t sched_end_siblings(const struct uproc *proc);
  * into the teardown would be a worse answer than saying so. */
 uint32_t sched_await_siblings(const struct uproc *proc);
 
+/* One short wait (100 us) of a thread that is ending its process, for
+ * something another hart must take the kernel lock to do: blocked so that
+ * the hart idles, the caller's state put back (it may be dying), and the
+ * lock let go once, as `sched_await_siblings` waits. */
+void sched_pause_in_exit(void);
+
 /* How many threads had to be waited off a hart, and the longest such wait
  * in microseconds. A non-zero count is the kernel reporting that it caught
  * a thread mid-flight — which is what turns this race's closing into a

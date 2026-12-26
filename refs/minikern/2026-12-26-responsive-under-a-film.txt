@@ -93,3 +93,34 @@ the keyboard's polling (8 ms) and the kernel's thread for it (real-time 40).
 the terminal was the last window to have drawn, and the browser draws all the time. Each window's own count
 is read now. And a second run under the film was spoiled by the monitor being changed for another during it
 (the operator's doing), which pauses the desktop's programs: /proc/displaypause said pauses 1, resumes 1.)
+
+Other loads than a film (2026-12-26, later). Forty keys into the terminal under each, displayd's own figures;
+`lateness 20` is an ordinary thread that sleeps 10 ms at a time. The kernel before is the one of 9a04d71.
+
+                                          a key to its picture            frames late    an ordinary thread's wake
+    idle                                  17.5 ms avg, 18.5 worst         0
+    8 busy loops                          17.6 ms avg, 18.8 worst         0
+    4 loops starting /bin/true, before    213 ms avg, 901 worst; 9 of 40  174 of 3054    14.4 ms avg, 64.8 worst
+    4 loops starting /bin/true, after     18.1 ms avg, 19.9 worst; 40/40  0 of 1082      0.6 ms avg, 3.4 worst
+    two disk writers, before              35.6 ms avg, 306 worst          3 of 6702
+    two disk writers, after               21.1 ms avg, 71.9 worst         2 of 6831
+    a 60 fps film in Firefox, after       20.1 ms avg, 35.8 worst         0 of 1239
+(the disk writers: 1 GiB written in 1 MiB writes, synced and read back, in a loop, beside 400 MB in 4 KiB
+writes, removed, in a loop.)
+
+What it took:
+  - A new thread starts where its creator is, a slice behind the head of the queue; it was given a waker's
+    credit, so the newborns of a loop that starts programs ran ahead of every thread that woke (fair.c).
+  - execve maps the file cache's frames for a program's code and constants and leaves its zeroed memory to
+    the first touch; it copied and zeroed all of it under the kernel lock: /bin/true (a Go program with 32 MiB
+    of .bss) took 69 ms to start, and takes 17 ms (200 starts: 13.8 s, then 3.4 s).
+  - The page cache's flush starts at the lowest page that may be dirty; it read every entry of the file from
+    its first at every write once 64 MiB were dirty (9 ms with the lock for a file of a gigabyte).
+
+And a hang found on the way, with its test (tests/userland/vforkexit): a process ended while a vfork child of
+another of its threads still ran on its tables freed them under the child, whose next fault walked freed memory
+with the kernel lock held. KLOCK STUCK, the board gone: seen when the loops above were killed. On the kernel
+before, the test hangs the board in its first run; on this one, 600 rounds pass.
+
+Left: the worst key under the disk writers is 72 ms. Holds of 5 ms remain in a write's filesystem step and
+one of 9.6 ms in the removal of a 400 MB file (its pages given back in one hold).

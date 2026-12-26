@@ -6160,6 +6160,7 @@ static void run_user_programs(void) {
                                                                              : SCHED_DEADLINES_BY_HEAP);
     fastcall_enable(!cmdline_has(boot_cmdline, "minikern.nofastcalls"));
     uspace_share_file_pages(!cmdline_has(boot_cmdline, "minikern.nosharepages"));
+    uspace_bss_ahead(cmdline_has(boot_cmdline, "minikern.eagerbss"));
     if (!cmdline_has(boot_cmdline, "minikern.novdso") && vdso_install() != KERR_OK) {
         kprintf("vdso: no frames for it; programs ask the kernel for the time\n");
     }

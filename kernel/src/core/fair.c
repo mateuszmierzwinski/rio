@@ -56,6 +56,11 @@ uint64_t fair_slice_ns(uint32_t weight, uint32_t total_weight, uint64_t target_n
     return share < min_ns ? min_ns : share;
 }
 
+uint64_t fair_start_vruntime(uint64_t creator, uint64_t minimum, uint64_t debit_ns) {
+    uint64_t behind_the_head = minimum + debit_ns;
+    return creator > behind_the_head ? creator : behind_the_head;
+}
+
 uint64_t fair_wake_vruntime(uint64_t own, uint64_t minimum, uint64_t credit_ns) {
     uint64_t floor = minimum > credit_ns ? minimum - credit_ns : 0u;
     /* Forward only. A thread that has been asleep is behind, and taking the

@@ -306,11 +306,12 @@ uint32_t filecache_report(char *out, uint32_t room) {
         "files: %u\nin_use: %u\nbytes: %llu\nidle_bytes: %llu\nhits: %llu\nmisses: %llu\n"
         "evictions: %llu\nforgotten: %llu\nwaited_for_a_read: %llu\nread_unshared: %llu\n"
         "outdated_by_size: %llu\npages_mapped_shared: %llu\npages_mapped_copied: %llu\n"
-        "runs_made_room_for: %llu\nfiles_spread: %llu\n",
+        "runs_made_room_for: %llu\nfiles_spread: %llu\nexec_pages_shared: %llu\n",
         files, held, (unsigned long long)cache.bytes, (unsigned long long)cache.idle_bytes,
         (unsigned long long)cache.hits, (unsigned long long)cache.misses,
         (unsigned long long)cache.evictions, (unsigned long long)cache.forgotten,
         (unsigned long long)waits, (unsigned long long)unshared, (unsigned long long)refused_changes,
         (unsigned long long)uspace_file_pages_shared(), (unsigned long long)uspace_file_pages(),
-        (unsigned long long)mem_runs_made_room_for(), (unsigned long long)files_spread);
+        (unsigned long long)mem_runs_made_room_for(), (unsigned long long)files_spread,
+        (unsigned long long)uspace_exec_pages_shared());
 }

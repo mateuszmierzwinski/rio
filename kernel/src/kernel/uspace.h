@@ -578,6 +578,18 @@ uint32_t uspace_orphans_given(void);
 /* Exits that found a sibling alive and unmarked after ending them. */
 uint32_t uspace_late_siblings(void);
 
+/* How often a process that was ending, or running a new program, paused for
+ * a `vfork` child still on its tables, and how many tables were kept rather
+ * than freed because one never let go. */
+/* `minikern.eagerbss`: a program's zeroed memory is taken at its `execve`
+ * again, not at its first touch. */
+void uspace_bss_ahead(bool on);
+
+/* Pages of programs `execve` mapped as the file cache's frames, not copied. */
+uint64_t uspace_exec_pages_shared(void);
+uint32_t uspace_borrower_waits(void);
+uint32_t uspace_tables_left_to_borrowers(void);
+
 /* What a mapping is being asked for.
  *
  * A struct rather than a row of positional arguments: `mmap` has six of its

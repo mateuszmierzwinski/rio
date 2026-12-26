@@ -625,6 +625,24 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   (`refs/minikern/2026-12-26-responsive-under-a-film.txt`). **Priority protects a thread from other threads,
   not from what it asks the kernel for**, nor from a lock an ordinary thread holds: the first hand-over was a
   mutex, and the frame waited 41 ms for the looking thread to get a processor back. It is a counted copy now.
+- **A table that is borrowed is not freed** (2026-12-26). A `vfork` child runs on its parent's tables until it execs
+  or exits, and only the thread that forked waits for it: another thread's `exit_group`, a fatal signal or an
+  `execve` freed them under the child (`KLOCK STUCK` with a load fault in `pgtable_lookup`; the board gone when a Go
+  shell was killed while it started a command). Whoever would free tables waits for their borrowers first
+  (`no_borrower_is_left`: found by the table's root, 2 s at most, then the tables are kept and lost), and a
+  borrower's faults are judged by the owner's regions (`regions_of`): it has none of its own, and an untouched page
+  of its parent's was a SIGSEGV. `tests/userland/vforkexit` hangs the board on a kernel without it.
+- **`execve` copies only what the file cannot be shared for** (2026-12-26). A segment that may not be written is the
+  file cache's frames (`shares_the_files_page`, as K5.2's mappings; `/proc/filecache` `exec_pages_shared`), and a
+  segment's memory past its file part is left to the first touch (`minikern.eagerbss` is the way it was): a Go
+  program's 32 MiB of `.bss` was 8,282 pages zeroed at every start, 69 ms with the lock, 17 ms now. **A page two
+  segments meet on that came from the cache is copied before the second writes into it** (`own_copy_of`).
+- **A new thread is not a thread that woke** (2026-12-26, `fair_start_vruntime`). It starts at its creator's
+  virtual clock, at least a slice behind the head of the queue. With a waker's credit, a loop that starts programs
+  kept the head of the queue for its newborns: a terminal's key took 0.2 s to show and an ordinary thread woke
+  14 ms late; placed at the head itself, they still starved every steadily running thread.
+  `refs/minikern/2026-12-26-responsive-under-a-film.txt` has the loads and the figures.
+- **A flush does not read a whole file to find its dirty pages** (2026-12-26): `dirty_from` in the page cache.
 - **The desktop's threads are real-time** (2026-12-25): the `usbhid` kernel thread at 40, displayd round-robin at 20
   with `SCHED_RESET_ON_FORK` (0x40000000 with the policy in `sched_setscheduler`; without it a thread's class is its
   children's too, as on Linux, and everything displayd launched would run ahead of everything). musl's

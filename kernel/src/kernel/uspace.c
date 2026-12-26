@@ -61,6 +61,7 @@ static uint64_t freed_frames; /* defined with its reader, below */
 static void record_stack(struct uproc *p);
 static virt_t vdso_at(const struct uproc *p);
 static void drop_every_file(struct uproc *p);
+static const struct vma_set *regions_of(const struct uproc *p);
 static bool is_exec_scratch(const struct uproc *p);
 static void published_addition(void);
 
@@ -848,7 +849,7 @@ static bool page_in_from_swap(struct trapframe *tf) {
     if (!pgtable_swapped_slot(&me->pt, page, &slot)) {
         return false;
     }
-    region = vma_find(&me->vmas, page);
+    region = vma_find(regions_of(me), page);
     if (region == NULL || region->prot == 0) {
         return false; /* the record and the entry disagree: not ours to fix */
     }
@@ -869,6 +870,21 @@ static bool page_in_from_swap(struct trapframe *tf) {
     pages_in_from_swap++;
     published_addition();
     return true;
+}
+
+/* The regions a process's faults are judged by: its own, or, for a `vfork`
+ * child, those of the process whose tables it runs on (it has none of its
+ * own, and the pages it touches first are its parent's: a `.bss` page left
+ * to its first touch, a stack page). The owner is there while it is
+ * borrowed from: ending and `execve` wait for the borrowers. */
+static const struct vma_set *regions_of(const struct uproc *p) {
+    for (uint32_t i = 0; p->shares_pt && i < PROC_MAX; i++) {
+        const struct uproc *o = &procs[i];
+        if (o->used && o->built && !o->shares_pt && o->pt.root == p->pt.root) {
+            return &o->vmas;
+        }
+    }
+    return &p->vmas;
 }
 
 static bool back_on_demand(struct trapframe *tf) {
@@ -892,7 +908,7 @@ static bool back_on_demand(struct trapframe *tf) {
     if (pgtable_lookup(&me->pt, page, &phys, &flags, &size)) {
         return false;
     }
-    region = vma_find(&me->vmas, tf->stval);
+    region = vma_find(regions_of(me), tf->stval);
     if (region == NULL || region->prot == 0) {
         /* **Which address, and whether there was a region at all.**
          *
@@ -1570,31 +1586,114 @@ static void let_others_in_now_and_then(uint64_t start, uint64_t va) {
     }
 }
 
+/* **A program's code and constants are the file cache's own frames**
+ * (2026-12-26), as a private mapping of the file has them (K5.2): `execve`
+ * copied every page of every program, megabytes for a Go one, under the
+ * kernel lock, and four shells starting commands in a loop kept the lock for
+ * half of all time (a key took 0.2 s to show, 0.9 s at worst). A page is
+ * shared when its segment may not be written, the page lies whole inside the
+ * segment's part of the file, and the image is the cache's frames; every
+ * other page (data, a segment's last page, a program read for this caller
+ * alone) is a frame of the process's own, filled, as before. The cache's
+ * frame is mapped without the write bit, so a later `mprotect` to writable
+ * copies it first (`protected_bits`). `minikern.nosharepages` is the control. */
+static bool share_file_pages = true;
+static uint64_t exec_pages_shared;
+
+uint64_t uspace_exec_pages_shared(void) {
+    return exec_pages_shared;
+}
+
+static bool page_is_the_files(const struct elf_load *l, uint64_t va, const uint8_t *image) {
+    bool congruent = ((l->offset ^ l->vaddr) & (PAGE_SIZE - 1u)) == 0;
+    return share_file_pages && congruent && (l->prot & PROT_WRITE) == 0 && va >= l->vaddr &&
+           va + PAGE_SIZE <= l->vaddr + l->filesz && filecache_frames(image);
+}
+
+/* The cache's frame mapped as one more user of it; false when it cannot be
+ * (the caller then gives the page a frame of its own). */
+static bool shares_the_files_page(struct uproc *p, const struct elf_load *l, uint64_t va, const uint8_t *image) {
+    phys_t frame = 0, already = 0;
+    uint64_t flags = 0, span = 0;
+    if (!page_is_the_files(l, va, image) || pgtable_lookup(&p->pt, va, &already, &flags, &span)) {
+        return false;
+    }
+    frame = filecache_frame(image + l->offset + (va - l->vaddr));
+    if (frame == 0 || mem_share_page(frame) != KERR_OK) {
+        return false;
+    }
+    if (pgtable_map(&p->pt, va, frame, PAGE_SIZE, prot_bits(l->prot)) != KERR_OK) {
+        (void)mem_free_pages(frame, 1);
+        return false;
+    }
+    exec_pages_shared++;
+    return true;
+}
+
+/* A page two segments meet on that an earlier one took from the cache: the
+ * later segment's bytes are about to be written into it, so it becomes a
+ * frame of the process's own first, a copy. Gives the frame to fill. */
+static int own_copy_of(struct uproc *p, uint64_t va, phys_t shared, phys_t *own) {
+    int rc = mem_alloc_user_pages(1, 1, own);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    copy_to_frames(*own, (const uint8_t *)mmu_phys_to_virt(shared), PAGE_SIZE);
+    (void)pgtable_unmap(&p->pt, va);
+    (void)mem_free_pages(shared, 1);
+    return KERR_OK;
+}
+
+/* One page of a segment as a frame of the process's own, filled from the
+ * file. A page an earlier segment already put there is kept and its rights
+ * widened to both segments', because one page cannot be read-only and
+ * writable at once and the linker put them together. */
+static int load_own_page(struct uproc *p, const struct elf_load *l, uint64_t va, const uint8_t *image) {
+    phys_t page = 0;
+    uint64_t have = 0, size = 0;
+    int rc = KERR_OK;
+    if (pgtable_lookup(&p->pt, va, &page, &have, &size)) {
+        if (mem_page_shares(page) > 1u) {
+            rc = own_copy_of(p, va, page, &page);
+        } else {
+            (void)pgtable_unmap(&p->pt, va);
+        }
+        rc = rc != KERR_OK ? rc : pgtable_map(&p->pt, va, page, PAGE_SIZE, have | prot_bits(l->prot));
+    } else {
+        rc = mem_alloc_user_pages(1, 1, &page);
+        if (rc == KERR_OK) {
+            zero_frames(page, PAGE_SIZE);
+            rc = pgtable_map(&p->pt, va, page, PAGE_SIZE, prot_bits(l->prot));
+        }
+    }
+    if (rc == KERR_OK) {
+        fill_page_from_file(page, va, l, image);
+    }
+    return rc;
+}
+
+/* **Only the pages the file has anything for are loaded** (2026-12-26). A
+ * segment's memory past its file part (`.bss`) reads as zero, and its whole
+ * pages are left to their first touch, as an anonymous mapping's are: the
+ * region is recorded, and a fault there gets a zeroed page. They were all
+ * taken and zeroed at the `execve`: a Go program's 32 MiB of them, 8,282
+ * pages and 69 ms with the kernel lock, for a `true` that touches a few
+ * hundred. `minikern.eagerbss` is the way it was. */
+static bool bss_ahead;
+
+void uspace_bss_ahead(bool on) {
+    bss_ahead = on;
+}
+
 static int load_segment(struct uproc *p, const struct elf_load *l, const uint8_t *image) {
     uint64_t start = l->vaddr & ~(PAGE_SIZE - 1u);
     uint64_t end = (l->vaddr + l->memsz + PAGE_SIZE - 1u) & ~(PAGE_SIZE - 1u);
-    for (uint64_t va = start; va < end; va += PAGE_SIZE) {
-        phys_t page = 0;
-        uint64_t have = 0, want = 0, size = 0;
-        int rc;
-        if (pgtable_lookup(&p->pt, va, &page, &have, &size)) {
-            /* A shared page at a segment boundary: widen its permissions to
-             * the union of both segments', because one page cannot be both
-             * read-only and writable and the linker put them together. */
-            (void)pgtable_unmap(&p->pt, va);
-            rc = pgtable_map(&p->pt, va, page, PAGE_SIZE, have | prot_bits(l->prot));
-        } else {
-            rc = mem_alloc_user_pages(1, 1, &page);
-            if (rc == KERR_OK) {
-                zero_frames(page, PAGE_SIZE);
-                rc = pgtable_map(&p->pt, va, page, PAGE_SIZE, prot_bits(l->prot));
-            }
-        }
+    uint64_t filled = (l->vaddr + l->filesz + PAGE_SIZE - 1u) & ~(PAGE_SIZE - 1u);
+    for (uint64_t va = start; va < (bss_ahead ? end : filled); va += PAGE_SIZE) {
+        int rc = shares_the_files_page(p, l, va, image) ? KERR_OK : load_own_page(p, l, va, image);
         if (rc != KERR_OK) {
             return rc;
         }
-        fill_page_from_file(page, va, l, image);
-        (void)want;
         let_others_in_now_and_then(start, va);
     }
     return record_segment(p, start, end, l->prot);
@@ -2328,6 +2427,54 @@ static void free_tables(struct uproc *holder, struct pgtable *pt) {
     uspace_destroy(holder);
 }
 
+/* **Tables a `vfork` child still runs on are not freed under it**
+ * (2026-12-26). The child borrows its parent's tables until it execs or
+ * exits, and only the thread that forked waits for that: another thread's
+ * `exit_group`, a signal that ends the process, or an `execve` freed the
+ * tables at once, and the child's next fault walked freed memory with the
+ * kernel lock held (`KLOCK STUCK`, the board gone: a Go shell killed in the
+ * middle of starting a command). Whoever would free them waits for the
+ * borrowers first, found by the table and not by the parent (an orphan's
+ * parent is init by then). A borrower is between a fork and an exec, so the
+ * wait is short; one that does not let go in two seconds keeps the tables,
+ * and they are lost rather than freed. */
+#define BORROWER_WAIT_LIMIT_NS 2000000000ull
+static uint32_t borrower_waits, tables_left_to_borrowers;
+
+static bool tables_are_borrowed(const uint64_t *root) {
+    for (uint32_t i = 0; i < PROC_MAX; i++) {
+        const struct uproc *c = &procs[i];
+        if (c->used && c->built && c->shares_pt && !c->zombie && c->pt.root == root) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* True when the tables under `root` may be freed: no `vfork` child runs
+ * on them, at once or after the wait. */
+static bool no_borrower_is_left(const uint64_t *root) {
+    uint64_t until = timer_ns() + BORROWER_WAIT_LIMIT_NS;
+    while (tables_are_borrowed(root) && timer_ns() < until) {
+        sched_pause_in_exit();
+        borrower_waits++;
+    }
+    if (!tables_are_borrowed(root)) {
+        return true;
+    }
+    tables_left_to_borrowers++;
+    kprintf("uspace: **a vfork child still runs on these tables; keeping them**\n");
+    return false;
+}
+
+uint32_t uspace_borrower_waits(void) {
+    return borrower_waits;
+}
+
+uint32_t uspace_tables_left_to_borrowers(void) {
+    return tables_left_to_borrowers;
+}
+
 static bool is_exec_scratch(const struct uproc *p) {
     return p >= exec_scratch && p < exec_scratch + PROC_MAX;
 }
@@ -2343,7 +2490,7 @@ uint64_t uspace_programs_started(void) {
 int uspace_exec(struct uproc *p, const struct exec_files *files, const char *path,
                 const struct exec_vectors *v) {
     struct pgtable old = p->pt;
-    bool had_own = !p->shares_pt;
+    bool had_own = !p->shares_pt, lone;
     struct uproc *fresh = scratch_for(p);
     int rc;
     /* The new address space is built **beside** the old one, so a failure
@@ -2374,6 +2521,7 @@ int uspace_exec(struct uproc *p, const struct exec_files *files, const char *pat
         return rc;
     }
     programs_started++;
+    lone = !had_own || no_borrower_is_left(old.root); /* before the old regions go: a borrower's faults read them */
     /* Now the swap. The descriptors stay, minus close-on-exec; the signal
      * handlers go, because they pointed into code that no longer exists;
      * the thread's own signal mask stays, which is what the ABI says. */
@@ -2450,7 +2598,7 @@ int uspace_exec(struct uproc *p, const struct exec_files *files, const char *pat
      * walk that frees reads tables through the kernel's own map of memory,
      * so it does not matter whose space is loaded. */
     uspace_adopt_address_space(p);
-    if (had_own) {
+    if (had_own && lone) {
         free_tables(fresh, &old);
     }
     /* Whoever was waiting for this child to stop borrowing can go. */
@@ -3117,6 +3265,9 @@ void uspace_exit(int64_t status) {
         left = end_every_sibling(me);
         if (left != 0) {
             kprintf("uspace: **%u thread(s) still on a hart; keeping the address space**\n", left);
+        }
+        if (!me->shares_pt && left == 0 && me->built && !no_borrower_is_left(me->pt.root)) {
+            me->built = false; /* the reaping must not free them either */
         }
         if (!me->shares_pt && left == 0) {
             uspace_destroy(me);
@@ -3816,8 +3967,6 @@ static uint64_t file_pages;
 
 /* Whether a file's cached frames are mapped as they are (`minikern.nosharepages`
  * is the control: every page a copy, as before K5.2). */
-static bool share_file_pages = true;
-
 void uspace_share_file_pages(bool on) {
     share_file_pages = on;
 }

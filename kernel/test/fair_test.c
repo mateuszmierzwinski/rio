@@ -116,7 +116,21 @@ static void test_waking_is_worth_a_little_and_no_more(void) {
     KTEST_CHECK(fair_wake_vruntime(0, 1000u, credit) == 0);
 }
 
+/* A new thread carries on its creator's account: never ahead of the queue
+ * by a waker's credit, and never behind what everybody has reached. */
+static void test_a_new_thread_starts_where_its_creator_is(void) {
+    uint64_t minimum = 100000000ull, credit = 6000000ull;
+    uint64_t slice = 1500000ull;
+    KTEST_CHECK(fair_start_vruntime(minimum + 2u * slice, minimum, slice) == minimum + 2u * slice);
+    KTEST_CHECK(fair_start_vruntime(minimum - 500u, minimum, slice) == minimum + slice);
+    KTEST_CHECK(fair_start_vruntime(0, minimum, slice) == minimum + slice); /* no creator */
+    /* A thread that woke, and one at the head of the queue, are ahead of any newborn. */
+    KTEST_CHECK(fair_wake_vruntime(0, minimum, credit) < fair_start_vruntime(0, minimum, slice));
+    KTEST_CHECK(minimum < fair_start_vruntime(minimum, minimum, slice));
+}
+
 int main(void) {
+    KTEST_RUN(test_a_new_thread_starts_where_its_creator_is);
     KTEST_RUN(test_nice_is_clamped_not_refused);
     KTEST_RUN(test_one_nice_level_is_about_ten_percent);
     KTEST_RUN(test_virtual_time_runs_slower_for_heavier_threads);

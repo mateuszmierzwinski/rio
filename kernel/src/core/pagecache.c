@@ -89,7 +89,10 @@ static void leave(struct pagecache *c, struct pagecache_file *f) {
     c->ports.hold(c->ports.self, -1);
 }
 
-static void mark_dirty(struct pagecache *c, struct pagecache_file *f, uint64_t *entry) {
+/* `page` is the entry's place in the file: no dirty page lies below
+ * `f->dirty_from`, which is what lets a flush start there. */
+static void mark_dirty(struct pagecache *c, struct pagecache_file *f, uint64_t page, uint64_t *entry) {
+    f->dirty_from = page < f->dirty_from ? page : f->dirty_from;
     if ((*entry & DIRTY) == 0) {
         *entry |= DIRTY;
         f->dirty++;
@@ -313,7 +316,7 @@ int32_t pagecache_write(struct pagecache *c, struct pagecache_file *f, uint64_t 
         rc = present(c, f, (off + done) / PAGECACHE_PAGE, take != PAGECACHE_PAGE, &entry);
         if (rc == KERR_OK) {
             copy(bytes_of(c, *entry) + in, buf + done, take);
-            mark_dirty(c, f, entry);
+            mark_dirty(c, f, (off + done) / PAGECACHE_PAGE, entry);
             done += take;
             f->size = off + done > f->size ? off + done : f->size;
         }
@@ -376,7 +379,7 @@ static void end_run(struct pagecache *c, struct pagecache_file *f, uint64_t page
         if (entry != NULL && *entry != 0) {
             *entry &= ~WRITEBACK;
             if (!written) {
-                mark_dirty(c, f, entry);
+                mark_dirty(c, f, page + i, entry);
             }
         }
     }
@@ -409,12 +412,21 @@ static void forget_dirt_past_the_end(struct pagecache *c, struct pagecache_file 
 /* With the file entered: every dirty page (every page at all with `stored`:
  * a mapping may have stored into any) to the filesystem, **in runs**: one
  * call a page was one transaction a page, 4,096 of them for 16 MiB, and the
- * filesystem's 64-block cache wrote its log to the device for nearly each. */
+ * filesystem's 64-block cache wrote its log to the device for nearly each.
+ *
+ * **From the lowest page that may be dirty, and no further than the last
+ * one that is** (2026-12-26). It looked at every page of the file from its
+ * first: a writer past the limit on dirty memory flushes its own file at
+ * every `write`, and for a file of a gigabyte that was 262,144 entries read,
+ * 9 ms with the kernel lock, each time. A page dirtied while this runs
+ * lowers `dirty_from` again, for the next flush. */
 static int write_dirty(struct pagecache *c, struct pagecache_file *f, bool stored) {
     uint8_t *buf = c->ports.table_new(c->ports.self, PAGECACHE_RUN * PAGECACHE_PAGE);
     uint64_t pages = (uint64_t)f->nchunks * PAGECACHE_CHUNK;
+    uint64_t from = stored ? 0u : f->dirty_from;
     int rc = buf == NULL ? KERR_NOMEM : KERR_OK;
-    for (uint64_t page = 0; rc == KERR_OK && page < pages; page++) {
+    f->dirty_from = rc == KERR_OK ? UINT64_MAX : f->dirty_from;
+    for (uint64_t page = from; rc == KERR_OK && page < pages && (stored || f->dirty != 0); page++) {
         uint32_t n;
         if (f->chunk[page / PAGECACHE_CHUNK] == NULL) {
             page |= PAGECACHE_CHUNK - 1u; /* a table never made: on to the next */

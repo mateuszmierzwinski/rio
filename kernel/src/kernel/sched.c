@@ -629,8 +629,7 @@ static void inherit_from_the_creator(struct thread *t) {
         const struct thread *creator = running_thread();
         t->nice = creator != NULL ? creator->nice : 0;
         t->weight = fair_weight_of_nice(t->nice);
-        t->vruntime = fair_wake_vruntime(0, min_vruntime(),
-                                                    SCHED_WAKE_CREDIT_NS);
+        t->vruntime = fair_start_vruntime(creator != NULL ? creator->vruntime : 0u, min_vruntime(), SCHED_SLICE_NS);
         t->harts = creator != NULL ? creator->harts : ~0ull;
         t->rt_priority = creator != NULL && !creator->rt_not_inherited ? creator->rt_priority : 0u;
         t->rt_round_robin = creator != NULL && !creator->rt_not_inherited && creator->rt_round_robin;
@@ -1120,6 +1119,16 @@ uint32_t sched_await_siblings(const struct uproc *proc) {
         report_harts_still_in(proc);
     }
     return left;
+}
+
+void sched_pause_in_exit(void) {
+    struct thread *me_thread = running_thread();
+    enum thread_state was = me_thread != NULL ? states[slot_of(me_thread)] : THREAD_FREE;
+    (void)sched_wait_on(&sibling_channel, timer_ns() + SIBLING_LOOK_AGAIN_NS);
+    if (me_thread != NULL && was != THREAD_RUNNING) {
+        set_state(slot_of(me_thread), was);
+    }
+    let_the_lock_go_once();
 }
 
 /* A thread no hart is running, claimed for this one. The claim is the

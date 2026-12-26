@@ -73,6 +73,7 @@ struct pagecache_file {
     uint64_t **chunk; /* chunk[i][j]: page i * CHUNK + j, a token and flags, 0 when absent */
     uint32_t nchunks;
     uint32_t pages, dirty;
+    uint64_t dirty_from; /* no dirty page lies below this one: where a flush starts */
     uint32_t refs;  /* descriptors and mappings that hold it */
     uint32_t users; /* inside a call that may sleep, or waiting to be */
     bool busy;

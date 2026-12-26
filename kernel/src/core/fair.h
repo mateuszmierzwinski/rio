@@ -68,4 +68,20 @@ uint64_t fair_slice_ns(uint32_t weight, uint32_t total_weight, uint64_t target_n
  */
 uint64_t fair_wake_vruntime(uint64_t own, uint64_t minimum, uint64_t credit_ns);
 
+/* Where a **new** thread's virtual clock starts: at its creator's, or at
+ * a slice past the minimum when the creator is behind that (or there is
+ * none: 0).
+ *
+ * Not the waker's credit (2026-12-26). A new thread was placed like one
+ * that woke, the credit ahead of everybody, and a program that starts
+ * programs in a loop is then an endless supply of threads at the head of
+ * the queue: each lives and dies inside its credit, and a thread that
+ * really did wake (a terminal, at a key) waits behind them all, 14 ms on
+ * average and 65 ms at worst behind four such loops. A child continues its
+ * creator's account, and is at least `debit_ns` (a slice) behind the head
+ * of the queue: placed at the head, the newborns of such a loop still run
+ * before every thread that has been running steadily, which then gets no
+ * turn at all (a screen sharer timed out). */
+uint64_t fair_start_vruntime(uint64_t creator, uint64_t minimum, uint64_t debit_ns);
+
 #endif
