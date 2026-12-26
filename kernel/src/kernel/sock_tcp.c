@@ -223,7 +223,13 @@ static int32_t tcp_sock_send(struct sock *s, const void *buf, uint32_t n, const 
             return done > 0 ? (int32_t)done : sent;
         }
         done += (uint32_t)sent;
-        if (done < n) {
+        if (sent == 0) {
+            /* **Only when nothing was taken**: room may be there again by
+             * the time `tcp_send` returns. On loopback the peer's
+             * acknowledgement comes inside that call, so its wake is over
+             * before a wait here could begin, and a sender that waited after
+             * every short write slept for ever with an empty queue (a
+             * 549 KiB reply stopped at 8,294 bytes, 2026-12-26). */
             int rc;
             if (nonblock) {
                 return done > 0 ? (int32_t)done : KERR_AGAIN;

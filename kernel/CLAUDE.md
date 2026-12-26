@@ -628,6 +628,12 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   shown by running the same binary on Linux on the board. **When a large program misbehaves only here, run it on the
   Linux oracle before reading the kernel for a day**: `tools/linux/boot_board.sh linux`, RIO's root mounted
   `-o ro,norecovery`, a chroot of it with tmpfs on `/tmp` and `/root`. It took twenty minutes.) `tests/userland/misc`.
+- **A wait after a short write is a wake already missed, on loopback** (2026-12-26). A blocking `send` that could
+  queue only part of its bytes went to sleep for room, always. Over a wire the acknowledgement that makes the room
+  comes later and wakes it; on 127.0.0.1 it comes inside `tcp_send` (K10 above), so the wake was over before the
+  sleep began and the sender slept for ever with an empty queue: a 549 KiB reply from a local server stopped at
+  8,294 bytes, for any client. `tcp_sock_send` waits only when `tcp_send` took nothing. `tests/userland/loopback`
+  (600 KiB in one write, a fast reader and a slow one). Found with a test page for Firefox served from the board.
 - **A segment no larger than the peer said it takes** (2026-12-25). TCP read the MSS option of the peer's SYN and
   sent 1460-byte segments all the same. A server behind a tunnel says less (Wikimedia's load balancers: 1,436) and
   drops what is larger without a word: the ClientHello of a TLS handshake, 1,527 bytes with today's key shares, sat

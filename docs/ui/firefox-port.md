@@ -401,7 +401,16 @@ interpreter off may only be a third rate. That setting's count, the same evening
 played seven times of seven headless (and in the window, and in the sound and long-film runs); **beside a second
 Firefox that was itself on YouTube it played once in three**, and the two that failed were stalls, not
 slowness (no media appended after seven minutes). So a busy machine can still meet the fault: the page then
-shows the player with nothing playing, and a reload starts it again. A newer Firefox is still the first
+shows the player with nothing playing, and a reload starts it again.
+
+**What the fault is not (2026-12-26).** The network delivers: in a failing run the player's one streaming request
+(`POST …/videoplayback`, `application/vnd.yt-ump`, chunked) is answered 200 and 549 KiB of it reach the parent
+process (`MOZ_LOG=nsHttp:3`), and no `appendBuffer` follows. A page of our own that fetches a stream of the
+same size and shape, reads it by `getReader()` or whole by `arrayBuffer()`, and sums every byte through a
+`Uint8Array` and a `DataView` inside an async generator, is right at every checkpoint with every tier on; so is
+its loop alone in the JS shell. (That page first stalled for every setting: it was served from the board over
+127.0.0.1, and that was the kernel, a blocking `send` that slept after a short write, fixed the same day and
+nothing to do with YouTube.) What is left is in the player's own script between the bytes and the append. A newer Firefox is still the first
 thing to try; the next is a build with those options.
 
 A long 60-frames-a-second film stopped after about a minute with YouTube's own "Something went wrong" while
