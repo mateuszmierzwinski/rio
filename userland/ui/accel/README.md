@@ -45,6 +45,24 @@ desktop is several layers deep. What follows for the design:
   processors copy plain pixels faster than this GPU shades them; the GPU's worth here is blur and blending done
   beside the processors, and programs that draw 3D.
 
+## The same work on a processor (the software canvas, one U74 core, the same day)
+
+| Operation | A processor | The GPU | Faster here |
+|---|---|---|---|
+| fill, opaque | 3.5 ms a million pixels | 18 | the processor, five times |
+| copy a picture (a window's body, a wallpaper) | 5 to 6 | 18 or more | the processor, three times |
+| fill, translucent | 16 | 18 | about the same |
+| a picture with its alpha | 21 | 18 to 40 | about the same |
+| a rounded rectangle | 4.3 | 40 | the processor |
+| a window's shadow (blur 28) | 62 | 40 | the GPU, and beside the processors |
+| blur (radius 12, two passes) | 238 | not measured yet | to be measured: the GPU's likeliest win |
+| moving, scaling or blending a whole surface | a copy each frame | a draw each frame | **a display plane: no time at all** |
+
+There are four processors and one GPU, and the GPU works beside them. So the accelerant's hooks, as BeOS's were,
+are chosen by what the hardware is good at: **planes** for whatever moves or plays, **processors** for plain
+pixels inside the damage, **the GPU** for shadows, blur and glass (made once and kept, not once a frame) and for
+programs that draw 3D. One interface above them all: the draw list.
+
 Not yet: text (a glyph atlas), pictures in the canvas's byte order without a copy at upload, a window's surface
 as a texture without a copy, linear filtering, drawing only the damage, and the display server on it.
 `tests/gpu/display/turning.c` still has its own copy of the display's set-up; it should use this one.
