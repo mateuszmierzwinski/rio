@@ -1538,6 +1538,8 @@ bool sched_describe_slot(uint32_t slot, struct sched_thread_info *out) {
                                       .state = state_names[states[slot_of(t)]],
                                       .running = states[slot_of(t)] == THREAD_RUNNING,
                                       .nice = t->nice,
+                                      .rt_priority = t->rt_priority,
+                                      .vruntime = t->vruntime,
                                       .cpu_ns = t->cpu_ns,
                                       .deadline_ns = states[slot_of(t)] == THREAD_BLOCKED ? t->futex_deadline : 0,
                                       .ksp = t->ksp,

@@ -654,6 +654,8 @@ struct sched_thread_info {
     const char *state;
     bool running; /* on `hart`, now */
     int32_t nice;
+    uint32_t rt_priority; /* 0: the fair class */
+    uint64_t vruntime;    /* the fair class's clock: who is least runs next */
     uint64_t cpu_ns;
     uint64_t deadline_ns;
     uint64_t ksp;

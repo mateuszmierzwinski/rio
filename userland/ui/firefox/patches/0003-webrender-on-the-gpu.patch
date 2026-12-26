@@ -1,6 +1,6 @@
 diff -u -r -N a/gfx/gl/GLContextProviderEGL.cpp b/gfx/gl/GLContextProviderEGL.cpp
---- a/gfx/gl/GLContextProviderEGL.cpp	2026-12-26 12:23:12.882129220 -0500
-+++ b/gfx/gl/GLContextProviderEGL.cpp	2026-12-26 12:23:12.885985565 -0500
+--- a/gfx/gl/GLContextProviderEGL.cpp	2026-12-26 14:06:09.239294332 -0500
++++ b/gfx/gl/GLContextProviderEGL.cpp	2026-12-26 14:06:09.242188390 -0500
 @@ -53,6 +53,7 @@
  #include "GLBlitHelper.h"
  #include "GLContextEGL.h"
@@ -23,8 +23,8 @@ diff -u -r -N a/gfx/gl/GLContextProviderEGL.cpp b/gfx/gl/GLContextProviderEGL.cp
      attribs.push_back(LOCAL_EGL_RENDERABLE_TYPE);
      attribs.push_back(LOCAL_EGL_OPENGL_ES2_BIT);
 diff -u -r -N a/gfx/thebes/gfxPlatform.cpp b/gfx/thebes/gfxPlatform.cpp
---- a/gfx/thebes/gfxPlatform.cpp	2026-12-26 12:23:12.868776532 -0500
-+++ b/gfx/thebes/gfxPlatform.cpp	2026-12-26 12:23:12.872685601 -0500
+--- a/gfx/thebes/gfxPlatform.cpp	2026-12-26 14:06:09.228736340 -0500
++++ b/gfx/thebes/gfxPlatform.cpp	2026-12-26 14:06:09.231673386 -0500
 @@ -2573,7 +2573,7 @@
                           "Acceleration blocked by safe-mode",
                           "FEATURE_FAILURE_COMP_SAFEMODE"_ns);
@@ -35,8 +35,8 @@ diff -u -r -N a/gfx/thebes/gfxPlatform.cpp b/gfx/thebes/gfxPlatform.cpp
                           "Acceleration blocked by headless mode",
                           "FEATURE_FAILURE_COMP_HEADLESSMODE"_ns);
 diff -u -r -N a/gfx/thebes/gfxPlatformGtk.cpp b/gfx/thebes/gfxPlatformGtk.cpp
---- a/gfx/thebes/gfxPlatformGtk.cpp	2026-12-26 12:23:12.874758407 -0500
-+++ b/gfx/thebes/gfxPlatformGtk.cpp	2026-12-26 12:23:12.878428894 -0500
+--- a/gfx/thebes/gfxPlatformGtk.cpp	2026-12-26 14:06:09.233256822 -0500
++++ b/gfx/thebes/gfxPlatformGtk.cpp	2026-12-26 14:06:09.236270747 -0500
 @@ -40,6 +40,7 @@
  #include "nsUnicharUtils.h"
  #include "nsUnicodeProperties.h"
@@ -65,8 +65,8 @@ diff -u -r -N a/gfx/thebes/gfxPlatformGtk.cpp b/gfx/thebes/gfxPlatformGtk.cpp
        gfxVars::SetUseEGL(true);
      }
 diff -u -r -N a/gfx/webrender_bindings/moz.build b/gfx/webrender_bindings/moz.build
---- a/gfx/webrender_bindings/moz.build	2026-12-26 12:23:12.850080899 -0500
-+++ b/gfx/webrender_bindings/moz.build	2026-12-26 12:23:12.853661951 -0500
+--- a/gfx/webrender_bindings/moz.build	2026-12-26 14:06:09.213916665 -0500
++++ b/gfx/webrender_bindings/moz.build	2026-12-26 14:06:09.216957761 -0500
 @@ -130,6 +130,17 @@
  LOCAL_INCLUDES += [
      "/gfx/cairo/cairo/src",
@@ -86,8 +86,8 @@ diff -u -r -N a/gfx/webrender_bindings/moz.build b/gfx/webrender_bindings/moz.bu
      CXXFLAGS += CONFIG["MOZ_GTK3_CFLAGS"]
  
 diff -u -r -N a/gfx/webrender_bindings/RenderCompositor.cpp b/gfx/webrender_bindings/RenderCompositor.cpp
---- a/gfx/webrender_bindings/RenderCompositor.cpp	2026-12-26 12:23:12.855629365 -0500
-+++ b/gfx/webrender_bindings/RenderCompositor.cpp	2026-12-26 12:23:12.859373579 -0500
+--- a/gfx/webrender_bindings/RenderCompositor.cpp	2026-12-26 14:06:09.218518274 -0500
++++ b/gfx/webrender_bindings/RenderCompositor.cpp	2026-12-26 14:06:09.221442480 -0500
 @@ -14,6 +14,7 @@
  #include "mozilla/webrender/RenderCompositorLayerNative.h"
  #include "mozilla/webrender/RenderCompositorLayersSWGL.h"
@@ -109,8 +109,8 @@ diff -u -r -N a/gfx/webrender_bindings/RenderCompositor.cpp b/gfx/webrender_bind
      return RenderCompositorANGLE::Create(aWidget, aError);
 diff -u -r -N a/gfx/webrender_bindings/RenderCompositorRio.cpp b/gfx/webrender_bindings/RenderCompositorRio.cpp
 --- a/gfx/webrender_bindings/RenderCompositorRio.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ b/gfx/webrender_bindings/RenderCompositorRio.cpp	2026-12-26 12:23:12.888339239 -0500
-@@ -0,0 +1,170 @@
++++ b/gfx/webrender_bindings/RenderCompositorRio.cpp	2026-12-26 14:06:09.243805080 -0500
+@@ -0,0 +1,168 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -261,9 +261,7 @@ diff -u -r -N a/gfx/webrender_bindings/RenderCompositorRio.cpp b/gfx/webrender_b
 +      bottom = std::max(bottom, std::clamp(rect.max.y, 0, mSize.height));
 +    }
 +    if (right > left && bottom > top) {
-+      // WebRender's rectangles count rows from the bottom, the window's
-+      // from the top.
-+      changed[0] = left, changed[1] = mSize.height - bottom;
++      changed[0] = left, changed[1] = top;
 +      changed[2] = right - left, changed[3] = bottom - top;
 +    }
 +  }
@@ -283,7 +281,7 @@ diff -u -r -N a/gfx/webrender_bindings/RenderCompositorRio.cpp b/gfx/webrender_b
 +}  // namespace mozilla::wr
 diff -u -r -N a/gfx/webrender_bindings/RenderCompositorRio.h b/gfx/webrender_bindings/RenderCompositorRio.h
 --- a/gfx/webrender_bindings/RenderCompositorRio.h	1969-12-31 19:00:00.000000000 -0500
-+++ b/gfx/webrender_bindings/RenderCompositorRio.h	2026-12-26 12:23:12.888241452 -0500
++++ b/gfx/webrender_bindings/RenderCompositorRio.h	2026-12-26 14:06:09.243737490 -0500
 @@ -0,0 +1,66 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -352,8 +350,8 @@ diff -u -r -N a/gfx/webrender_bindings/RenderCompositorRio.h b/gfx/webrender_bin
 +
 +#endif
 diff -u -r -N a/gfx/webrender_bindings/RenderThread.cpp b/gfx/webrender_bindings/RenderThread.cpp
---- a/gfx/webrender_bindings/RenderThread.cpp	2026-12-26 12:23:12.861360004 -0500
-+++ b/gfx/webrender_bindings/RenderThread.cpp	2026-12-26 12:23:12.865023196 -0500
+--- a/gfx/webrender_bindings/RenderThread.cpp	2026-12-26 14:06:09.222975866 -0500
++++ b/gfx/webrender_bindings/RenderThread.cpp	2026-12-26 14:06:09.225820199 -0500
 @@ -2,6 +2,7 @@
   * License, v. 2.0. If a copy of the MPL was not distributed with this
   * file, You can obtain one at http://mozilla.org/MPL/2.0/. */

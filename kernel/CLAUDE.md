@@ -651,6 +651,8 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   it composes. The port (`namedarea_set_gpu_export`) is set with the GPU's nodes; ENOTTY without.
   `tests/gpu/gl/eglscanout <frames> <w> <h> <pages> <area>` draws into a part and reads it back through the
   area: 8.6 ms a frame at 1280x640, 1.1 ms to make fresh, 5 ms to copy out.
+- **KDL's `threads` shows each thread's class and virtual clock** (`rt=`, `vruntime_ms=`, 2026-12-26): who the
+  fair class will run next, when something seems starved.
 - **The report of a dying program names the thread and the mapping at the fault** (2026-12-26): "in thread 396
   "firefox:zfq0"", and "the address is in the mapping ... (prot 0 ...)": a store into a stack's guard, by a thread
   whose stack was too small for a 383 KiB frame of the GPU's driver.

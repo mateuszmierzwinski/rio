@@ -522,12 +522,21 @@ and the desktop:
 - **Measured** (the YouTube page of a 60 fps film, 1280x720, a minute): Firefox 37 s of CPU where software
   drawing takes 51 s; displayd 0.4 s where it takes 1.4 s; 2 frames of 1,209 late. A page that changes two boxes
   shows them in the right places (`refs/ui/2026-12-26-firefox-on-the-gpu.png`).
-- **What is left before it can be the default.** *The film's picture stays black* on this path (the page around
-  it is right; software drawing shows the film): the video's frames do not reach the screen, and the CPU figure
-  above is therefore not a film's. *A browser killed in the middle of GPU work left the GPU hung* until a reboot,
-  once ("pvr: starting the GPU anew: no job ends" every minute, and every later start stalled at its first GL
-  call). *The first start on a new profile compiles shaders for many seconds.* Pop-ups, resizing and a second
-  window were only tried briefly.
+- **Video plays on it.** A local 1080p 60 fps VP9 file with Opus audio plays, its picture and the page's
+  text right (the changed rectangle WebRender reports counts rows from the top, as the picture does: an
+  earlier version flipped it, and two lines of text and the toolbar's icons were never composed).
+- **What is left before it can be the default.** *A browser killed in the middle of GPU work left the GPU
+  hung* until a reboot, once ("pvr: starting the GPU anew: no job ends" every minute, and every later start
+  stalled at its first GL call). *The first start on a new profile compiles shaders for many seconds.* Pop-ups,
+  resizing and a second window were only tried briefly.
+- **YouTube's film stalls after its first second, on this path and with software drawing alike**
+  (2026-12-26, also on the kernel of the day before): the player's state machine goes from DECODING to
+  BUFFERING "due to out of decoded audio" and waits for audio data, with no connection carrying any. Not the
+  GPU, not the codec (the local file above is the same one), not the board's network (it takes 25 MB/s from the
+  next machine while the film "plays", nothing dropped). Open. **A film that stays at 0:00 is no test of
+  drawing**: look at the time under the picture before measuring anything.
+- **Pings from a laptop on Wi-Fi are no measure of the board**: during a film it lost 100% of them while the
+  wired workstation lost none in the same seconds.
 
 ## 5. Checklist for a new Firefox release
 

@@ -63,10 +63,10 @@ static bool number(const char *s, uint64_t *out) {
 /* ── threads and processes ──────────────────────────────────────────────── */
 
 static void thread_record(const struct sched_thread_info *t) {
-    RECORD("thread tid=%llu pid=%u name=\"%s\" state=%s hart=%u nice=%d cpu_ms=%llu "
+    RECORD("thread tid=%llu pid=%u name=\"%s\" state=%s hart=%u nice=%d rt=%u vruntime_ms=%llu cpu_ms=%llu "
            "deadline_ms=%lld pc=0x%llx",
-           (unsigned long long)t->tid, t->pid, t->name, t->state, t->hart, t->nice,
-           (unsigned long long)(t->cpu_ns / 1000000u),
+           (unsigned long long)t->tid, t->pid, t->name, t->state, t->hart, t->nice, t->rt_priority,
+           (unsigned long long)(t->vruntime / 1000000u), (unsigned long long)(t->cpu_ns / 1000000u),
            t->deadline_ns == 0 ? -1LL : (long long)(t->deadline_ns / 1000000u),
            (unsigned long long)(t->user != NULL ? t->user->sepc : 0));
 }
