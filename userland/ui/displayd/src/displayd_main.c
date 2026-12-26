@@ -12,6 +12,7 @@
 #include <limits.h>
 #include <signal.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,7 +60,12 @@ struct options {
 struct stats {
     uint64_t frames, rects, slow, drag_frames, lifted_frames;
     double busy_total, busy_max, demo, cursor, drag_busy, lifted_busy;
+    double worst[5]; /* the longest each part of a frame took: see `part_names` */
 };
+
+enum frame_part { PART_INPUT, PART_PROGRAMS, PART_EACH_SECOND, PART_PANEL, PART_COMPOSING };
+static const char *const part_names[5] = {"input and the cursor", "programs' requests", "the once-a-second look", "the panel",
+                                          "composing and showing"};
 
 /* Everything the server runs with, off the stack. */
 static struct {
@@ -69,7 +75,7 @@ static struct {
     struct demo demo;
     struct panel_state panel_state;
     struct sysmeter meters;
-    double sampled_at;
+    uint64_t looks_taken; /* of the looking thread's: `a_new_look` */
     struct stats stats;
     struct canvas_font font;
     uint8_t *font_bytes; /* the font's file, kept: the font reads it as it draws */
@@ -160,6 +166,7 @@ extern char **environ;
 static void update_panel(void);
 static void take_settings(void);
 static void close_menu(void);
+static void start_looking(void);
 
 /* ── input: the pointer and keys from the ring ─────────────────────────────── */
 
@@ -800,8 +807,8 @@ static void show_leaving_rows(uint32_t first, uint32_t count) {
 /* The whole screen given to the boot screen again, saying the words: the
  * logo, the line and the bar (kernel/src/core/bootlogo.h), so the machine
  * leaves as it came. No window, no panel after this (d.leaving). */
-static void farewell(void) {
-    enum desktop_leaving why = d.leaving ? DESKTOP_STAYING : leaving_now();
+static void farewell(enum desktop_leaving asked) {
+    enum desktop_leaving why = d.leaving ? DESKTOP_STAYING : asked;
     enum bootlogo_status says = why == DESKTOP_RESTARTING ? BOOTLOGO_RESTARTING : BOOTLOGO_SHUTTING_DOWN;
     const struct bootlogo_frame f = {d.back.px, (uint32_t)d.back.width, (uint32_t)d.back.height, (uint32_t)d.back.stride};
     if (why != DESKTOP_STAYING && bootlogo_draw_saying(&f, 0, says)) {
@@ -933,6 +940,7 @@ static int bring_up_desktop(const struct options *o) {
     d.scene.panel_under = true; /* windows may cover it; the Windows key brings it up (Matt, 2026-12-23) */
     sysmeter_init(&d.meters, &d.panel_state);
     sysmeter_sample(&d.meters, &d.panel_state, now());
+    start_looking();
     take_settings(); /* before the first picture: the wallpaper somebody chose, not the desktop's own for a second */
     update_panel();
     return 0;
@@ -1115,31 +1123,130 @@ static int bring_up(const struct options *o) {
 
 /* What came in since the last frame: input, programs' requests, Wayland
  * clients' requests; the demo stepped and the panel kept up. */
-static void take_what_came(double t, int minute) {
-    if (d.has_input) {
-        take_input();
+/* Notes how long a part of the frame took since `*from`, and moves `*from`
+ * on: the worst of each is what a hitch is made of. */
+static void part_took(enum frame_part part, double *from) {
+    double t = now();
+    d.stats.worst[part] = t - *from > d.stats.worst[part] ? t - *from : d.stats.worst[part];
+    *from = t;
+}
+
+/* ── the once-a-second look, on a thread of its own ───────────────────────── */
+
+/* What the look found. **The frame's thread opens no file**: a `stat` or a
+ * `/proc` read waits for the filesystem or the kernel, and behind a browser
+ * that writes all the time such a look took 50 ms, three frames in which the
+ * pointer stood still (2026-12-26). A thread of the ordinary class reads,
+ * and the frame's thread takes the last reading in a copy. */
+struct looked {
+    enum desktop_leaving leaving;
+    bool settings_there;
+    time_t settings_changed, zone_changed;
+    off_t settings_size;
+    struct panel_meter meter[PANEL_METERS];
+    bool net_up, sound_on;
+    char net_text[PANEL_STATUS_TEXT], sound_text[PANEL_STATUS_TEXT];
+};
+
+static struct {
+    pthread_mutex_t lock; /* guards latest and made; held for a copy only */
+    struct looked latest;
+    uint64_t made;
+} look = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+static void look_at_the_files(struct looked *l) {
+    struct stat st = {0};
+    l->leaving = leaving_now();
+    l->settings_there = stat(DESKTOP_SETTINGS_PATH, &st) == 0;
+    l->settings_changed = l->settings_there ? st.st_mtime : 0;
+    l->settings_size = l->settings_there ? st.st_size : 0;
+    l->zone_changed = stat("/etc/localtime", &st) == 0 ? st.st_mtime : 0;
+}
+
+/* The looking thread: started once at the desktop's start, it runs for as
+ * long as displayd does and is never joined (the process ends under it). Its
+ * meters and panel state are its own; only `look` is shared. */
+static void *keep_looking(void *unused) {
+    static struct sysmeter meters;
+    static struct panel_state shadow;
+    struct looked l;
+    (void)unused;
+    sysmeter_init(&meters, &shadow);
+    for (;;) {
+        sysmeter_sample(&meters, &shadow, now());
+        look_at_the_files(&l);
+        memcpy(l.meter, shadow.meter, sizeof l.meter);
+        l.net_up = shadow.net_up, l.sound_on = shadow.sound_on;
+        memcpy(l.net_text, shadow.net_text, sizeof l.net_text);
+        memcpy(l.sound_text, shadow.sound_text, sizeof l.sound_text);
+        pthread_mutex_lock(&look.lock);
+        look.latest = l, look.made++;
+        pthread_mutex_unlock(&look.lock);
+        sleep(1);
     }
+    return NULL;
+}
+
+static void start_looking(void) {
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, keep_looking, NULL) == 0) {
+        (void)pthread_detach(thread);
+    } else {
+        fprintf(stderr, "displayd: no thread for the once-a-second look: the meters and the settings stand still\n");
+    }
+}
+
+/* The last look, if there is one the frame's thread has not had: true then. */
+static bool a_new_look(struct looked *l) {
+    bool is_new;
+    pthread_mutex_lock(&look.lock);
+    is_new = look.made != d.looks_taken;
+    *l = look.latest, d.looks_taken = look.made;
+    pthread_mutex_unlock(&look.lock);
+    return is_new;
+}
+
+/* What a look found, taken into the desktop: the meters as they are, and the
+ * settings, the zone and a farewell only when they changed (their files are
+ * then read here: once, when the user changed something). */
+static void take_the_look(const struct looked *l) {
+    memcpy(d.panel_state.meter, l->meter, sizeof l->meter);
+    d.panel_state.net_up = l->net_up, d.panel_state.sound_on = l->sound_on;
+    memcpy(d.panel_state.net_text, l->net_text, sizeof l->net_text);
+    memcpy(d.panel_state.sound_text, l->sound_text, sizeof l->sound_text);
+    farewell(l->leaving);
+    if (!l->settings_there || l->settings_changed != d.settings_changed || l->settings_size != d.settings_size) {
+        take_settings();
+    }
+    if (l->zone_changed != d.zone_changed) {
+        take_zone();
+    }
+    follow_theme(false);
+}
+
+static void take_what_came(double t, int minute) {
+    struct looked l;
+    double from = now();
     clients_poll(&d.clients);
     if (d.has_wayland) {
         wls_poll(&d.wayland);
     }
+    part_took(PART_PROGRAMS, &from);
     menu_follows_the_pointer();
     note_hover();
     show_tip_when_rested();
     notices();
     keys_follow_the_top();
     bool changed = windows_changed() || (d.has_demo && demo_step(&d.demo, &d.scene, t, !d.has_input)) || minute != d.panel_state.minute;
-    if (t - d.sampled_at >= 1.0) {
-        farewell();
-        take_settings();
-        take_zone();
-        follow_theme(false);
-        sysmeter_sample(&d.meters, &d.panel_state, t);
-        d.sampled_at = t, changed = true; /* the meters moved */
+    if (a_new_look(&l)) {
+        take_the_look(&l);
+        changed = true; /* the meters moved */
     }
+    part_took(PART_EACH_SECOND, &from);
     if (changed) {
         update_panel();
     }
+    part_took(PART_PANEL, &from);
 }
 
 /* The shape the window under the pointer asked for over its content; the
@@ -1175,10 +1282,29 @@ static void count_frame(double busy) {
     d.stats.busy_max = busy > d.stats.busy_max ? busy : d.stats.busy_max;
 }
 
-/* One frame at time t: what came in taken, the cursor placed, what changed
- * composed and shown. */
+/* The pointer and the keys taken, and the cursor put where the pointer is:
+ * **first in the frame**, before anything is drawn. The cursor is a plane
+ * of the display's own, moved by a register write; behind the panel's
+ * once-a-second redraw and the composing it stood still for two frames
+ * under a load (2026-12-26). */
+static void input_and_cursor_first(double t) {
+    double from = now();
+    double began = from;
+    if (d.has_input) {
+        take_input();
+    }
+    if (!d.leaving) {
+        place_cursor(t);
+    }
+    part_took(PART_INPUT, &from);
+    d.stats.cursor += from - began;
+}
+
+/* One frame at time t: the cursor where the pointer is, what came in taken,
+ * what changed composed and shown. */
 static void frame(double t, int minute) {
     double from = now(), mark;
+    input_and_cursor_first(t);
     take_what_came(t, minute);
     if (d.leaving) {
         farewell_step(t); /* nothing else is composed over it */
@@ -1186,9 +1312,8 @@ static void frame(double t, int minute) {
     }
     mark = now();
     d.stats.demo += mark - from;
-    place_cursor(t);
-    d.stats.cursor += now() - mark;
     d.stats.rects += scene_compose(&d.scene, show, &d.screen);
+    part_took(PART_COMPOSING, &mark);
     if (d.lifted == 0) {
         screen_lift_drop(&d.screen); /* a dropped window is composed by now */
     }
@@ -1225,6 +1350,9 @@ static void report(double took) {
            d.stats.demo * 1e3 / (double)d.stats.frames, d.stats.cursor * 1e3 / (double)d.stats.frames,
            d.scene.spent_glass * 1e3 / (double)d.stats.frames, d.scene.spent_compose * 1e3 / (double)d.stats.frames,
            d.scene.spent_show * 1e3 / (double)d.stats.frames, (double)d.scene.pixels / (double)d.stats.frames);
+    for (uint32_t i = 0; i < 5u; i++) {
+        printf("displayd: the longest %s took: %.2f ms\n", part_names[i], d.stats.worst[i] * 1e3);
+    }
 }
 
 #ifndef SCHED_RESET_ON_FORK
@@ -1241,9 +1369,34 @@ static void run_ahead_of_programs(void) {
     (void)syscall(SYS_sched_setscheduler, 0, 2 /* SCHED_RR */ | SCHED_RESET_ON_FORK, &priority);
 }
 
+static volatile sig_atomic_t figures_asked;
+
+static void ask_for_figures(int signal_number) {
+    (void)signal_number;
+    figures_asked = 1;
+}
+
+/* `kill -USR1 <displayd>`: the frames' figures since they were last asked for
+ * go to the log, and the count starts again. How a stretch is measured while
+ * the desktop runs (a browser playing a film): two signals, one at each end.
+ * `late` is the frames that began after their time: each is a frame's worth
+ * of delay between a key or the mouse and the picture. */
+static void figures_if_asked(double *since) {
+    if (figures_asked == 0) {
+        return;
+    }
+    figures_asked = 0;
+    report(now() - *since);
+    (void)fflush(stdout);
+    d.stats = (struct stats){0};
+    d.scene.spent_glass = d.scene.spent_compose = d.scene.spent_show = 0.0;
+    d.scene.pixels = 0;
+    *since = now();
+}
+
 int main(int argc, char **argv) {
     struct options o;
-    double start, next;
+    double start, next, since;
     if (parse(argc, argv, &o) != 0) {
         usage();
         return 2;
@@ -1254,7 +1407,8 @@ int main(int argc, char **argv) {
     }
     run_ahead_of_programs();
     fade_in();
-    start = next = now();
+    (void)signal(SIGUSR1, ask_for_figures);
+    start = next = since = now();
     while (o.seconds == 0.0 || now() - start < o.seconds) {
         time_t t = time(NULL);
         struct tm tm;
@@ -1262,6 +1416,7 @@ int main(int argc, char **argv) {
         frame(now() - start, tm.tm_min);
         next += 1.0 / o.rate;
         wait_until(next);
+        figures_if_asked(&since);
     }
     report(now() - start);
     if (d.has_wayland) {

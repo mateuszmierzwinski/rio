@@ -616,6 +616,14 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   thread into a draft, lets the lock go between processes, and is shown in one short copy (readers give up after 64
   odd reads, so the area itself must not stay odd for long). `/proc/beats` gives each housekeeping hook's runs, total
   and worst time: look there before adding one.
+- **A display server's frame opens no file, and moves the cursor first** (2026-12-26). displayd ran ahead of
+  every program and its frames were still up to 261 ms long under a browser: once a second it looked at three
+  files and four `/proc` files inside the frame, and each of those waits for the filesystem or the kernel lock.
+  A thread of the ordinary class does the looking now and the frame takes its last result; the cursor (a plane,
+  a register write) is placed right after the input is read, before the panel and the composing. `kill -USR1`
+  makes displayd log its frames' figures and start counting again, with the longest each part took
+  (`refs/minikern/2026-12-26-responsive-under-a-film.txt`). **Priority protects a thread from other threads,
+  not from what it asks the kernel for.**
 - **The desktop's threads are real-time** (2026-12-25): the `usbhid` kernel thread at 40, displayd round-robin at 20
   with `SCHED_RESET_ON_FORK` (0x40000000 with the policy in `sched_setscheduler`; without it a thread's class is its
   children's too, as on Linux, and everything displayd launched would run ahead of everything). musl's

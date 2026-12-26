@@ -19,4 +19,25 @@ The same measurement before this work (2026-12-25, refs/minikern/2026-12-25-lock
 the longest hold 2,874 ms, a woken thread waiting up to 6.2 s. A frame is 16.7 ms: the pointer's and the
 keys' thread (usbhid, real-time 40) and displayd (round-robin 20) now run within a third of one.
 
-Not measured here: the time from a key or a mouse movement to the pixel, which also has displayd's drawing in it.
+The display server's own frames under the same film (displayd's figures, asked by `kill -USR1` at each end of
+a minute; a frame is 16.7 ms):
+
+  as it was:
+    3614 frames in 60.2 s (60.0 a second), 127 late; composing took 2.83 ms a frame on average, 80.40 ms at most
+    the longest the once-a-second look took: 50.18 ms     (stat of three files and four /proc reads, in the frame)
+    the longest the panel took: 17.06 ms
+    the longest composing and showing took: 17.83 ms
+    (an earlier minute: 134 late, 173.23 ms at most; the whole run before it: 261.11 ms at most)
+    and the cursor was placed after all of it.
+
+  with the look on a thread of its own and the cursor placed first in the frame:
+    3614 frames in 60.2 s (60.0 a second), 63 late; composing took 2.29 ms a frame on average, 29.37 ms at most
+    the longest input and the cursor took: 3.56 ms
+    the longest programs' requests took: 8.17 ms
+    the longest the once-a-second look took: 6.47 ms
+    the longest the panel took: 14.38 ms
+    the longest composing and showing took: 15.48 ms
+
+So the pointer is where the mouse is within 3.6 ms of a frame's start, sixty times a second, whatever else the
+frame does. Left: one frame a second is 29 ms (the panel's meters redrawn whole, then composed), so a window's
+pixels are a frame late once a second; and what the mouse and keyboard add before displayd (USB polled every 8 ms).
