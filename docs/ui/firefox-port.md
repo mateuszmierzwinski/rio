@@ -467,7 +467,7 @@ over its content, the arrow over its tab row, over the desktop and while a windo
 | X11 and xcb (13 libraries) | linked because `widget/gtk` names them; never called | gone with the row above | with it |
 | D-Bus | linked; no bus on RIO, every call fails | tried 2026-12-26: `--disable-dbus --disable-necko-wifi` builds and plays YouTube, `libxul.so` needs 51 libraries instead of 52, and `libdbus` is still mapped in every process through GTK's own dependencies; nothing gained until GTK goes, so the shipped build keeps the flag as it was | none by itself |
 | The file chooser | the desktop's Files window, asked to choose (`rio-files -choose`) | done 2026-12-26: opening a file, saving under a name, choosing a folder; several files at once and the page's file-type filters are not there | small |
-| The clipboard | the desktop's, text (`userland/ui/protocol/clipboard.h`) | done 2026-12-25; HTML and pictures stay inside Firefox | small |
+| The clipboard | the desktop's, text (`userland/ui/protocol/clipboard.h`) | done 2026-12-25; HTML and pictures stay inside Firefox, where both paste since 2026-12-26 (no other program of the desktop takes either) | small |
 | Fonts | fontconfig and FreeType, Alpine's, with Alpine's font files | the desktop's fonts through the same two libraries: only their configuration | small |
 | Sound | RIO's own libpulse to soundd (cubeb's pulse backend, in the parent process) | done 2026-12-25: the sound area's policy (`areas.d/10-audio.conf`) did not name `/opt/rio/firefox/firefox`, so every stream failed with "couldn't init pulse's context" and pages played silently | none |
 | Drawing | WebRender in software (SWGL), every pixel on the processors | the GPU: OpenGL ES 3.1 through Zink runs on RIO since 2026-12-25 (`tests/gpu/gl`, `refs/minikern/2026-12-25-gl-through-zink.txt`), but a frame read back into the window's shared memory costs 39 ms at 1280x640, so it waits for windows that are GPU buffers shown with no copy (plan E2.3) | the largest single gain, and not before E2.3 |
@@ -488,6 +488,13 @@ Checked on the board: a page's file input reads the chosen file (name and size),
 under the typed name (`refs/ui/2026-12-26-firefox-file-chooser.png`). **A replaced `/usr/bin/rio-files` needs
 `areactl -dir /etc/rio/areas.d`** before it may open a window ("Permission denied" otherwise). Not there:
 choosing several files at once (one is given), and the page's filters (every file is shown).
+
+**A copied picture pastes (2026-12-26).** The headless clipboard kept text and HTML and dropped everything
+else, so Copy Image, or a page's `navigator.clipboard.write` of a picture, left nothing to paste. It keeps a
+copied image now, encoded once as PNG (`HeadlessClipboardData::SetPNG`, `KeepImage` in `HeadlessClipboard.cpp`),
+and gives it to a paste that asks for `image/png`. It stays inside Firefox: the desktop's clipboard is text, and
+no other program of the desktop takes a picture. Checked on the board with a page that copies a 40x30 picture and
+reads the paste back: `pasted image/png 40x30`.
 
 ## 5. Checklist for a new Firefox release
 

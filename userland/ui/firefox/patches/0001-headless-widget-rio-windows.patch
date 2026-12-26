@@ -1,7 +1,16 @@
 diff -u -r a/widget/headless/HeadlessClipboard.cpp b/widget/headless/HeadlessClipboard.cpp
---- a/widget/headless/HeadlessClipboard.cpp	2026-12-26 04:45:48.135847626 -0500
-+++ b/widget/headless/HeadlessClipboard.cpp	2026-12-26 04:45:48.137767919 -0500
-@@ -8,6 +8,12 @@
+--- a/widget/headless/HeadlessClipboard.cpp	2026-12-26 08:05:57.984329755 -0500
++++ b/widget/headless/HeadlessClipboard.cpp	2026-12-26 08:05:57.991674847 -0500
+@@ -4,10 +4,21 @@
+ 
+ #include "HeadlessClipboard.h"
+ 
++#include "imgIContainer.h"
++#include "imgITools.h"
++#include "nsIInputStream.h"
+ #include "nsISupportsPrimitives.h"
++#include "nsStreamUtils.h"
++#include "nsStringStream.h"
  #include "nsComponentManagerUtils.h"
  #include "nsCOMPtr.h"
  
@@ -14,7 +23,7 @@ diff -u -r a/widget/headless/HeadlessClipboard.cpp b/widget/headless/HeadlessCli
  namespace mozilla::widget {
  
  NS_IMPL_ISUPPORTS_INHERITED0(HeadlessClipboard, nsBaseClipboard)
-@@ -22,6 +28,50 @@
+@@ -22,6 +33,67 @@
    }
  }
  
@@ -62,10 +71,38 @@ diff -u -r a/widget/headless/HeadlessClipboard.cpp b/widget/headless/HeadlessCli
 +  clipboard->SetText(NS_ConvertUTF8toUTF16(text));
 +}
 +
++// A copied image is kept as PNG bytes: what a paste asks for.
++static void KeepImage(nsITransferable* aTransferable,
++                      HeadlessClipboardData* aClipboard) {
++  nsCOMPtr<nsISupports> data;
++  aTransferable->GetTransferData(kNativeImageMime, getter_AddRefs(data));
++  nsCOMPtr<imgIContainer> image = do_QueryInterface(data);
++  nsCOMPtr<imgITools> tools = do_GetService("@mozilla.org/image/tools;1");
++  nsCOMPtr<nsIInputStream> stream;
++  nsAutoCString bytes;
++  if (image && tools &&
++      NS_SUCCEEDED(tools->EncodeImage(image, nsLiteralCString(kPNGImageMime),
++                                      u""_ns, getter_AddRefs(stream))) &&
++      NS_SUCCEEDED(NS_ConsumeStream(stream, UINT32_MAX, bytes))) {
++    aClipboard->SetPNG(bytes);
++  }
++}
++
  NS_IMETHODIMP
  HeadlessClipboard::SetNativeClipboardData(nsITransferable* aTransferable,
                                            ClipboardType aWhichClipboard) {
-@@ -61,6 +111,10 @@
+@@ -42,6 +114,10 @@
+   MOZ_ASSERT(clipboard);
+ 
+   for (const auto& flavor : flavors) {
++    if (flavor.EqualsLiteral(kNativeImageMime)) {
++      KeepImage(aTransferable, clipboard.get());
++      continue;
++    }
+     if (!flavor.EqualsLiteral(kTextMime) && !flavor.EqualsLiteral(kHTMLMime)) {
+       continue;
+     }
+@@ -61,6 +137,10 @@
      wideString->GetData(utf16string);
      flavor.EqualsLiteral(kTextMime) ? clipboard->SetText(utf16string)
                                      : clipboard->SetHTML(utf16string);
@@ -76,7 +113,7 @@ diff -u -r a/widget/headless/HeadlessClipboard.cpp b/widget/headless/HeadlessCli
    }
  
    return NS_OK;
-@@ -70,6 +124,9 @@
+@@ -70,12 +150,21 @@
  HeadlessClipboard::GetNativeClipboardData(const nsACString& aFlavor,
                                            ClipboardType aWhichClipboard,
                                            uint64_t aThreshold) {
@@ -86,7 +123,19 @@ diff -u -r a/widget/headless/HeadlessClipboard.cpp b/widget/headless/HeadlessCli
    MOZ_DIAGNOSTIC_ASSERT(
        nsIClipboard::IsClipboardTypeSupported(aWhichClipboard));
  
-@@ -114,6 +171,9 @@
+   auto& clipboard = mClipboards[aWhichClipboard];
+   MOZ_ASSERT(clipboard);
+ 
++  if (aFlavor.EqualsLiteral(kPNGImageMime) && clipboard->HasPNG()) {
++    nsCOMPtr<nsIInputStream> stream;
++    NS_NewCStringInputStream(getter_AddRefs(stream), clipboard->GetPNG());
++    return nsCOMPtr<nsISupports>(std::move(stream));
++  }
++
+   if (!aFlavor.EqualsLiteral(kTextMime) && !aFlavor.EqualsLiteral(kHTMLMime)) {
+     return nsCOMPtr<nsISupports>{};
+   }
+@@ -114,6 +203,9 @@
  mozilla::Result<int32_t, nsresult>
  HeadlessClipboard::GetNativeClipboardSequenceNumber(
      ClipboardType aWhichClipboard) {
@@ -96,7 +145,7 @@ diff -u -r a/widget/headless/HeadlessClipboard.cpp b/widget/headless/HeadlessCli
    MOZ_DIAGNOSTIC_ASSERT(
        nsIClipboard::IsClipboardTypeSupported(aWhichClipboard));
    auto& clipboard = mClipboards[aWhichClipboard];
-@@ -125,6 +185,9 @@
+@@ -125,6 +217,9 @@
  mozilla::Result<bool, nsresult>
  HeadlessClipboard::HasNativeClipboardDataMatchingFlavors(
      const nsTArray<nsCString>& aFlavorList, ClipboardType aWhichClipboard) {
@@ -106,9 +155,65 @@ diff -u -r a/widget/headless/HeadlessClipboard.cpp b/widget/headless/HeadlessCli
    MOZ_DIAGNOSTIC_ASSERT(
        nsIClipboard::IsClipboardTypeSupported(aWhichClipboard));
  
+@@ -134,6 +229,7 @@
+   // Retrieve the union of all aHasType in aFlavorList
+   for (auto& flavor : aFlavorList) {
+     if ((flavor.EqualsLiteral(kTextMime) && clipboard->HasText()) ||
++        (flavor.EqualsLiteral(kPNGImageMime) && clipboard->HasPNG()) ||
+         (flavor.EqualsLiteral(kHTMLMime) && clipboard->HasHTML())) {
+       return true;
+     }
+diff -u -r a/widget/headless/HeadlessClipboardData.cpp b/widget/headless/HeadlessClipboardData.cpp
+--- a/widget/headless/HeadlessClipboardData.cpp	2026-12-26 08:05:57.995580318 -0500
++++ b/widget/headless/HeadlessClipboardData.cpp	2026-12-26 08:05:58.002972219 -0500
+@@ -24,11 +24,21 @@
+ 
+ const nsAString& HeadlessClipboardData::GetHTML() const { return mHTML; }
+ 
++void HeadlessClipboardData::SetPNG(const nsACString& aPNG) {
++  mPNG = aPNG;
++  mChangeCount++;
++}
++
++bool HeadlessClipboardData::HasPNG() const { return !mPNG.IsVoid(); }
++
++const nsACString& HeadlessClipboardData::GetPNG() const { return mPNG; }
++
+ int32_t HeadlessClipboardData::GetChangeCount() const { return mChangeCount; }
+ 
+ void HeadlessClipboardData::Clear() {
+   mPlain.SetIsVoid(true);
+   mHTML.SetIsVoid(true);
++  mPNG.SetIsVoid(true);
+   mChangeCount++;
+ }
+ 
+diff -u -r a/widget/headless/HeadlessClipboardData.h b/widget/headless/HeadlessClipboardData.h
+--- a/widget/headless/HeadlessClipboardData.h	2026-12-26 08:05:58.006857199 -0500
++++ b/widget/headless/HeadlessClipboardData.h	2026-12-26 08:05:58.014390056 -0500
+@@ -25,6 +25,11 @@
+   bool HasHTML() const;
+   const nsAString& GetHTML() const;
+ 
++  // For image/png: the encoded bytes of a copied image
++  void SetPNG(const nsACString& aPNG);
++  bool HasPNG() const;
++  const nsACString& GetPNG() const;
++
+   int32_t GetChangeCount() const;
+ 
+   // For other APIs
+@@ -33,6 +38,7 @@
+  private:
+   nsString mPlain;
+   nsString mHTML;
++  nsCString mPNG = VoidCString();
+ 
+   int32_t mChangeCount = 0;
+ };
 diff -u -r a/widget/headless/HeadlessClipboard.h b/widget/headless/HeadlessClipboard.h
---- a/widget/headless/HeadlessClipboard.h	2026-12-26 04:45:48.135894731 -0500
-+++ b/widget/headless/HeadlessClipboard.h	2026-12-26 04:45:48.139395861 -0500
+--- a/widget/headless/HeadlessClipboard.h	2026-12-26 08:05:58.018848704 -0500
++++ b/widget/headless/HeadlessClipboard.h	2026-12-26 08:05:58.027352326 -0500
 @@ -38,6 +38,10 @@
   private:
    UniquePtr<HeadlessClipboardData>
@@ -121,8 +226,8 @@ diff -u -r a/widget/headless/HeadlessClipboard.h b/widget/headless/HeadlessClipb
  
  }  // namespace widget
 diff -u -r a/widget/headless/HeadlessCompositorWidget.cpp b/widget/headless/HeadlessCompositorWidget.cpp
---- a/widget/headless/HeadlessCompositorWidget.cpp	2026-12-26 04:45:48.135930857 -0500
-+++ b/widget/headless/HeadlessCompositorWidget.cpp	2026-12-26 04:45:48.141015777 -0500
+--- a/widget/headless/HeadlessCompositorWidget.cpp	2026-12-26 08:05:58.031493717 -0500
++++ b/widget/headless/HeadlessCompositorWidget.cpp	2026-12-26 08:05:58.039604289 -0500
 @@ -5,6 +5,8 @@
  #include "mozilla/widget/PlatformWidgetTypes.h"
  #include "HeadlessCompositorWidget.h"
@@ -183,8 +288,8 @@ diff -u -r a/widget/headless/HeadlessCompositorWidget.cpp b/widget/headless/Head
    return reinterpret_cast<uintptr_t>(mWidget);
  }
 diff -u -r a/widget/headless/HeadlessCompositorWidget.h b/widget/headless/HeadlessCompositorWidget.h
---- a/widget/headless/HeadlessCompositorWidget.h	2026-12-26 04:45:48.135965028 -0500
-+++ b/widget/headless/HeadlessCompositorWidget.h	2026-12-26 04:45:48.142646438 -0500
+--- a/widget/headless/HeadlessCompositorWidget.h	2026-12-26 08:05:58.044888843 -0500
++++ b/widget/headless/HeadlessCompositorWidget.h	2026-12-26 08:05:58.052432791 -0500
 @@ -8,6 +8,9 @@
  #include "mozilla/widget/CompositorWidget.h"
  
@@ -222,8 +327,8 @@ diff -u -r a/widget/headless/HeadlessCompositorWidget.h b/widget/headless/Headle
    // See GtkCompositorWidget for the justification for this mutex.
    DataMutex<LayoutDeviceIntSize> mClientSize;
 diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget.cpp
---- a/widget/headless/HeadlessWidget.cpp	2026-12-26 04:45:48.136000454 -0500
-+++ b/widget/headless/HeadlessWidget.cpp	2026-12-26 04:45:48.144286836 -0500
+--- a/widget/headless/HeadlessWidget.cpp	2026-12-26 08:05:58.056333680 -0500
++++ b/widget/headless/HeadlessWidget.cpp	2026-12-26 08:05:58.064313064 -0500
 @@ -21,6 +21,20 @@
  #include "mozilla/widget/Screen.h"
  #include "nsIScreen.h"
@@ -769,8 +874,8 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
    if (mCompositorWidget) {
      mCompositorWidget->NotifyClientSizeChanged(mBounds.Size());
 diff -u -r a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
---- a/widget/headless/HeadlessWidget.h	2026-12-26 04:45:48.136069477 -0500
-+++ b/widget/headless/HeadlessWidget.h	2026-12-26 04:45:48.145899653 -0500
+--- a/widget/headless/HeadlessWidget.h	2026-12-26 08:05:58.069355242 -0500
++++ b/widget/headless/HeadlessWidget.h	2026-12-26 08:05:58.079335270 -0500
 @@ -34,6 +34,9 @@
  #  define MOZ_HEADLESS_SCROLL_DELTA_MODE -1
  #endif
@@ -825,8 +930,8 @@ diff -u -r a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
    bool mVisible;
    bool mDestroyed;
 diff -u -r a/widget/headless/moz.build b/widget/headless/moz.build
---- a/widget/headless/moz.build	2026-12-26 04:45:48.136108384 -0500
-+++ b/widget/headless/moz.build	2026-12-26 04:45:48.147511217 -0500
+--- a/widget/headless/moz.build	2026-12-26 08:05:58.083699265 -0500
++++ b/widget/headless/moz.build	2026-12-26 08:05:58.090604545 -0500
 @@ -27,6 +27,13 @@
      "HeadlessWidget.cpp",
  ]
