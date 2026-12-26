@@ -1,9 +1,25 @@
 #include "clipboard.h"
 
+#include <fcntl.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 #define WRITER_TRIES 1000u /* then the one in the area is taken for dead */
 #define READER_TRIES 64u
+
+struct clipboard_area *clipboard_open(void) {
+    static struct clipboard_area *mapped;
+    int fd = mapped == NULL ? open(CLIPBOARD_DEVICE, O_RDWR | O_CLOEXEC) : -1;
+    void *p = fd >= 0 ? mmap(NULL, CLIPBOARD_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+    if (fd >= 0) {
+        close(fd);
+    }
+    if (p != MAP_FAILED) {
+        mapped = p;
+    }
+    return mapped;
+}
 
 /* `length` cut back so that it does not end inside a UTF-8 character. */
 static uint32_t whole_characters(const char *text, uint32_t length, uint32_t full) {

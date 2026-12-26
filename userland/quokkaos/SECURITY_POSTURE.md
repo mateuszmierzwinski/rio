@@ -6,6 +6,33 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-25 — 1.1.1798252729
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 99 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-24T19:40:10-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The change measured: `cmd/vncprobe` learnt one more chord, Control+Shift+<letter> (`controlChord` in
+`script.go`), to press a terminal's paste on the board.
+
+- **New code: no finding.** `cmd/vncprobe/script.go` and its test appear in no scanner's report beyond what
+  was there (the one `#nosec G115` on printable ASCII, from before, a few lines away). The race detector is
+  clean over 99 targets.
+- **Older, unchanged:** gosec's 9 medium and 1 low and gitleaks' test fixture, the same counts as the entry
+  below.
+
 ## 2026-12-24 — 1.1.1798159210
 
 | Check | Result |

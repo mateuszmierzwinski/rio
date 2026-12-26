@@ -15,7 +15,7 @@ var (
 	// characters themselves only there).
 	errType = errors.New("vncprobe: -type takes printable ASCII")
 	// errKey is a -key that is not a named key or Control+<letter>.
-	errKey = errors.New("vncprobe: -key is Escape, Return, BackSpace, Tab, F4, Super, Up, Down, Page_Up, Page_Down, Control+<a-z>, or Alt+ or Super+ and one of those names")
+	errKey = errors.New("vncprobe: -key is Escape, Return, BackSpace, Tab, F4, Super, Up, Down, Page_Up, Page_Down, Control+<a-z>, Control+Shift+<a-z>, or Alt+ or Super+ and one of those names")
 )
 
 // namedKeys are the keys -key presses, by name: their X keysyms.
@@ -136,8 +136,32 @@ func typedEvents(typed string) ([]rfb.InputEvent, error) {
 // controlPrefix chords a letter with the left Control key.
 const controlPrefix = "Control+"
 
-// controlL is Control_L's keysym.
-const controlL = 0xffe3
+// controlShiftPrefix chords a letter with the left Control and Shift keys
+// (a terminal's paste, Control+Shift+v).
+const controlShiftPrefix = "Control+Shift+"
+
+// controlL and shiftL are Control_L's and Shift_L's keysyms.
+const (
+	controlL = 0xffe3
+	shiftL   = 0xffe1
+)
+
+// controlChord is a lower-case letter pressed and released with Control
+// held, and Shift too when asked.
+func controlChord(letter string, shift bool) ([]rfb.InputEvent, error) {
+	if len(letter) != 1 || letter[0] < 'a' || letter[0] > 'z' {
+		return nil, errKey
+	}
+	chord := []rfb.InputEvent{{Key: true, Keysym: controlL, Down: true}}
+	if shift {
+		chord = append(chord, rfb.InputEvent{Key: true, Keysym: shiftL, Down: true})
+	}
+	chord = append(chord, press(uint32(letter[0]))...)
+	if shift {
+		chord = append(chord, rfb.InputEvent{Key: true, Keysym: shiftL})
+	}
+	return append(chord, rfb.InputEvent{Key: true, Keysym: controlL}), nil
+}
 
 // altL and superL are Alt_L's and Super_L's keysyms.
 const (
@@ -166,13 +190,11 @@ func keyEvents(key string) ([]rfb.InputEvent, error) {
 	if key == "" {
 		return nil, nil
 	}
+	if letter, ok := strings.CutPrefix(key, controlShiftPrefix); ok {
+		return controlChord(letter, true)
+	}
 	if letter, ok := strings.CutPrefix(key, controlPrefix); ok {
-		if len(letter) != 1 || letter[0] < 'a' || letter[0] > 'z' {
-			return nil, errKey
-		}
-		chord := []rfb.InputEvent{{Key: true, Keysym: controlL, Down: true}}
-		chord = append(chord, press(uint32(letter[0]))...)
-		return append(chord, rfb.InputEvent{Key: true, Keysym: controlL}), nil
+		return controlChord(letter, false)
 	}
 	name, held := heldWith(key)
 	sym, ok := namedKeys[name]

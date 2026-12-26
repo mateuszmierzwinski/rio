@@ -38,6 +38,28 @@ func TestABadScriptIsRefused(t *testing.T) {
 	}
 }
 
+// TestAControlShiftChord checks that Control+Shift+v holds both keys round
+// the letter, lets them go in the opposite order, and refuses what is not a
+// lower-case letter.
+func TestAControlShiftChord(t *testing.T) {
+	ev, err := script(request{key: "Control+Shift+v"})
+	if err != nil || len(ev) != 6 {
+		t.Fatalf("%+v %v", ev, err)
+	}
+	syms := []uint32{0xffe3, 0xffe1, 'v', 'v', 0xffe1, 0xffe3}
+	down := []bool{true, true, true, false, false, false}
+	for i := range syms {
+		if !ev[i].Key || ev[i].Keysym != syms[i] || ev[i].Down != down[i] {
+			t.Errorf("event %d: %+v", i, ev[i])
+		}
+	}
+	for _, k := range []string{"Control+Shift+", "Control+Shift+V", "Control+Shift+vv", "Control+Shift+F4"} {
+		if _, err := script(request{key: k}); !errors.Is(err, errKey) {
+			t.Errorf("%q: %v", k, err)
+		}
+	}
+}
+
 func TestANamedKeyIsPressedLast(t *testing.T) {
 	ev, err := script(request{click: "", drag: "", typed: "a", key: "Escape"})
 	if err != nil || len(ev) != 4 || ev[2].Keysym != 0xff1b || !ev[2].Down || ev[3].Down || ev[3].Keysym != 0xff1b {

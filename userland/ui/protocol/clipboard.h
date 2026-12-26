@@ -33,6 +33,10 @@ struct clipboard_area {
 
 #define CLIPBOARD_TEXT_MAX ((uint32_t)sizeof(((struct clipboard_area *)0)->text))
 
+/* The clipboard, mapped: NULL when this program may not have it, or the
+ * desktop has none. Mapped once a process; nothing unmaps it. */
+struct clipboard_area *clipboard_open(void);
+
 /* Puts `length` bytes of UTF-8 text there; what does not fit is cut at a
  * character's boundary. A writer that died in the area is written over. */
 void clipboard_put(struct clipboard_area *a, const char *text, uint32_t length);

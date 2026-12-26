@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "canvas.h"
+#include "clipboard.h"
 #include "effects.h"
 #include "keys.h"
 #include "look.h"
@@ -446,9 +447,20 @@ static void choose(uint32_t id) {
     }
 }
 
+/* The desktop clipboard's text, typed into the session: its first 4 KiB,
+ * which is what goes in one write (a longer one would wait for the program
+ * to read, while this program is what reads the program's answer). */
+static void paste(void) {
+    static char text[4096];
+    struct clipboard_area *clipboard = clipboard_open();
+    if (clipboard != NULL) {
+        session_write(t.now, text, clipboard_take(clipboard, text, sizeof text, NULL));
+    }
+}
+
 /* Control and Shift with a key, as Konsole has them: T a new tab, W closes
- * this one; Control with Page Up and Page Down goes through the tabs. True
- * when the key was one of these. */
+ * this one, V pastes; Control with Page Up and Page Down goes through the
+ * tabs. True when the key was one of these. */
 static bool shortcut(uint32_t keysym) {
     if (!t.control) {
         return false;
@@ -463,6 +475,10 @@ static bool shortcut(uint32_t keysym) {
     }
     if (t.shift && (keysym == 'W' || keysym == 'w')) {
         close_tab(t.now);
+        return true;
+    }
+    if (t.shift && (keysym == 'V' || keysym == 'v')) {
+        paste();
         return true;
     }
     return false;

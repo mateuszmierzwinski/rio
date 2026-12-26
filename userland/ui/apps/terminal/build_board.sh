@@ -8,5 +8,5 @@ ui=$root/userland/ui
 mkdir -p "$out"
 "$root/.cache/toolchains/riscv64-linux-musl/bin/riscv64-linux-musl-gcc" -static -std=gnu11 -O3 -mcpu=sifive-u74 \
     -Wall -Wextra -Werror -I"$here/src" -I"$ui/libui/src" -I"$ui/canvas/src" -I"$ui/protocol" \
-    -I"$root/third_party/c/stb" -o "$out/rio-terminal" "$here"/src/*.c "$ui"/libui/src/ui.c "$ui"/libui/src/ui_menu.c "$ui"/canvas/src/*.c -lm
+    -I"$root/third_party/c/stb" -o "$out/rio-terminal" "$here"/src/*.c "$ui"/libui/src/ui.c "$ui"/libui/src/ui_menu.c "$ui"/protocol/clipboard.c "$ui"/canvas/src/*.c -lm
 echo "$out/rio-terminal"

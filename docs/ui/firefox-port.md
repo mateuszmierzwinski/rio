@@ -410,7 +410,8 @@ a reader whether its copy is whole (`clipboard_put`, `clipboard_take`). `rio-cli
 from a shell. In the widget's patch `HeadlessClipboard` puts the plain text of a copy there and, before it
 answers for the global clipboard, takes what another program put since. Tried on the board both ways: the
 address bar's text copied in Firefox read by `rio-clip`, and `rio-clip`'s text pasted into Firefox. The
-terminal and the files window do not use it yet.
+terminal pastes from it (Control+Shift+V, the first 4 KiB); it has no selection to copy yet, and the files
+window does not use it.
 
 **The pointer's shape (2026-12-25).** `SetCursor` in the widget's patch asks the desktop for the arrow, the
 text bar (`eCursor_select`, `eCursor_vertical_text`) or the hand (`eCursor_hyperlink`) by `REQ_CURSOR`

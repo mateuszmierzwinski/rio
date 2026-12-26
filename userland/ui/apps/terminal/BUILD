@@ -43,6 +43,7 @@ cc_binary(
     linkopts = ["-lm"],
     deps = [
         "//userland/ui/libui",
+        "//userland/ui/protocol:clipboard",
         ":vt",
     ],
 )
