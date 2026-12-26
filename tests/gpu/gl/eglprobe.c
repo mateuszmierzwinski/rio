@@ -4,8 +4,9 @@
  * target, one triangle with a colour at each corner, and the pixels read
  * back. Prints the driver's name and version, a checksum of the picture and
  * three pixels; exit 0 when the middle of the triangle is drawn and a corner
- * of the picture is the clear colour. `eglprobe <frames>` draws that many
- * and says how long a frame with a read-back took. */
+ * of the picture is the clear colour. `eglprobe <frames> [width height]`
+ * draws that many, of that size (256 x 256 without), and says how long a
+ * frame took with the read-back and without. */
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -15,6 +16,7 @@
 #include <time.h>
 
 #define SIDE 256
+#define MOST_PIXELS (1920 * 1080)
 
 static const char *vertex_text = "#version 300 es\n"
                                  "in vec2 at; in vec3 colour; out vec3 c;\n"
@@ -23,7 +25,8 @@ static const char *fragment_text = "#version 300 es\n"
                                    "precision mediump float; in vec3 c; out vec4 o;\n"
                                    "void main() { o = vec4(c, 1.0); }\n";
 static const float corners[] = {-0.8f, -0.8f, 1, 0, 0, 0.8f, -0.8f, 0, 1, 0, 0.0f, 0.8f, 0, 0, 1};
-static uint8_t pixels[SIDE * SIDE * 4];
+static uint8_t pixels[MOST_PIXELS * 4];
+static int width = SIDE, height = SIDE;
 
 static int fail(const char *what) {
     printf("eglprobe: %s failed (EGL 0x%x, GL 0x%x)\n", what, (unsigned)eglGetError(), (unsigned)glGetError());
@@ -65,18 +68,22 @@ static int set_the_scene(void) {
     glEnableVertexAttribArray(0), glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void *)0);
     glEnableVertexAttribArray(1), glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void *)(2 * sizeof(float)));
     glGenTextures(1, &texture), glBindTexture(GL_TEXTURE_2D, texture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SIDE, SIDE, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     glGenFramebuffers(1, &target), glBindFramebuffer(GL_FRAMEBUFFER, target);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
-    glViewport(0, 0, SIDE, SIDE);
+    glViewport(0, 0, width, height);
     return v != 0 && f != 0 && ok && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE ? 0 : 1;
 }
 
-static void a_frame(float grey) {
+static void a_frame(float grey, int read_back) {
     glClearColor(grey, grey, grey, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    glReadPixels(0, 0, SIDE, SIDE, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    if (read_back) {
+        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    } else {
+        glFinish();
+    }
 }
 
 static double now_ms(void) {
@@ -86,9 +93,9 @@ static double now_ms(void) {
 }
 
 static int judge(void) {
-    const uint8_t *middle = pixels + (SIDE / 2 * SIDE + SIDE / 2) * 4, *corner = pixels;
+    const uint8_t *middle = pixels + (height / 2 * width + width / 2) * 4, *corner = pixels;
     uint32_t sum = 0;
-    for (uint32_t i = 0; i < sizeof pixels; i++) {
+    for (uint32_t i = 0; i < (uint32_t)(width * height * 4); i++) {
         sum = sum * 31u + pixels[i];
     }
     printf("eglprobe: checksum %08x, middle %u %u %u, corner %u %u %u\n", sum, middle[0], middle[1], middle[2],
@@ -98,11 +105,15 @@ static int judge(void) {
 
 int main(int argc, char **argv) {
     int frames = argc > 1 ? atoi(argv[1]) : 1;
+    double drawn;
     EGLDisplay d = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
     EGLContext c;
     double began;
     if (d == EGL_NO_DISPLAY || !eglInitialize(d, NULL, NULL)) {
         return fail("the display");
+    }
+    if (argc > 3 && atoi(argv[2]) > 0 && atoi(argv[3]) > 0 && atoi(argv[2]) * atoi(argv[3]) <= MOST_PIXELS) {
+        width = atoi(argv[2]), height = atoi(argv[3]);
     }
     c = a_context(d);
     if (c == EGL_NO_CONTEXT || !eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, c)) {
@@ -114,8 +125,14 @@ int main(int argc, char **argv) {
     }
     began = now_ms();
     for (int i = 0; i < frames; i++) {
-        a_frame(0.2f);
+        a_frame(0.2f, 0);
     }
-    printf("eglprobe: %d frame(s), %.2f ms each with the read-back\n", frames, (now_ms() - began) / frames);
+    drawn = (now_ms() - began) / frames;
+    began = now_ms();
+    for (int i = 0; i < frames; i++) {
+        a_frame(0.2f, 1);
+    }
+    printf("eglprobe: %d frame(s) of %d x %d, %.2f ms each drawn, %.2f ms with the read-back\n", frames, width, height,
+           drawn, (now_ms() - began) / frames);
     return judge();
 }

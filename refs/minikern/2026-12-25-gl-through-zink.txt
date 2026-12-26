@@ -23,3 +23,13 @@ shader compiler's frames are larger. Linked with -Wl,-z,stack-size=2097152 (musl
 from the program's PT_GNU_STACK) it runs.
 
 Not yet: a window (the EGL platform is surfaceless: pictures come back by glReadPixels), Firefox on it.
+
+What a window-sized frame costs (the same program, `eglprobe 60 <width> <height>`: a clear and one triangle):
+
+  eglprobe: 60 frame(s) of 1280 x 640, 9.30 ms each drawn, 48.81 ms with the read-back
+  eglprobe: 60 frame(s) of 1920 x 1000, 13.73 ms each drawn, 105.60 ms with the read-back
+
+Reading a frame back is 39 ms at Firefox's window size at 720p and 92 ms at 1080p. A browser that drew on
+the GPU and copied each frame into its window's shared memory would show 20 frames a second at best, less
+than the software renderer does now. So Firefox on the GPU waits for windows that are GPU buffers, shown
+with no copy: E2.3 (the compositor) before E2.4's Firefox part, as the plan had it.

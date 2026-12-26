@@ -431,7 +431,7 @@ over its content, the arrow over its tab row, over the desktop and while a windo
 | The clipboard | the desktop's, text (`userland/ui/protocol/clipboard.h`) | done 2026-12-25; HTML and pictures stay inside Firefox | small |
 | Fonts | fontconfig and FreeType, Alpine's, with Alpine's font files | the desktop's fonts through the same two libraries: only their configuration | small |
 | Sound | RIO's own libpulse to soundd (cubeb's pulse backend, in the parent process) | done 2026-12-25: the sound area's policy (`areas.d/10-audio.conf`) did not name `/opt/rio/firefox/firefox`, so every stream failed with "couldn't init pulse's context" and pages played silently | none |
-| Drawing | WebRender in software (SWGL), every pixel on the processors | the GPU through the OS (plan E4.16's last condition): WebRender wants OpenGL ES 3, RIO has Vulkan | the largest single gain, and the largest piece of work |
+| Drawing | WebRender in software (SWGL), every pixel on the processors | the GPU: OpenGL ES 3.1 through Zink runs on RIO since 2026-12-25 (`tests/gpu/gl`, `refs/minikern/2026-12-25-gl-through-zink.txt`), but a frame read back into the window's shared memory costs 39 ms at 1280x640, so it waits for windows that are GPU buffers shown with no copy (plan E2.3) | the largest single gain, and not before E2.3 |
 | Video | software decoders (libvpx, dav1d, ffvpx) | the JH7110's hardware decoder has no driver in RIO | large |
 | Between its processes | unix sockets with descriptors passed, memfd shared memory | as it is: the kernel has both, and ports and areas would mean rewriting Firefox's IPC | none |
 | Starting processes | its fork server (on since 2026-12-25) | as it is | done |
