@@ -139,7 +139,7 @@ fetch_source() {
 # patch. Done at every build, so an edit here reaches the tree.
 rio_windows() {
     cp "$here/src/rio_window.c" "$here/src/rio_window.h" "$root/userland/ui/protocol/window_proto.h" \
-        "$src/widget/headless/"
+        "$root/userland/ui/protocol/clipboard.c" "$root/userland/ui/protocol/clipboard.h" "$src/widget/headless/"
     # Applied already (it comes off cleanly): nothing to do. Else it must go on
     # whole. `patch -N` alone put a hunk on twice when a patched file had been
     # edited by hand since (2026-12-25).

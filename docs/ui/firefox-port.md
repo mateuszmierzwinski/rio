@@ -381,6 +381,7 @@ What the difference between the two builds is, is not found. Ruled out, each by 
 | `js/src` and its directories at `-O0`, and with `-ftrivial-auto-var-init=pattern` | fails alike |
 | Alpine's allocator (`LD_PRELOAD` of its `libscudo.so`) | fails alike |
 | off-thread baseline compilation off (`offthread_compilation_strategy` 0), JIT hints off, the fork server off, WebAssembly off | fails alike |
+| `--enable-update-channel=release`, `--enable-packed-relative-relocs` and `--enable-ffmpeg` added (with clang 21), a whole build | fails alike |
 | the baseline interpreter off, both compilers on | **plays** |
 | both compilers off, the baseline interpreter on | plays |
 
@@ -389,8 +390,8 @@ And SpiderMonkey's own tests do not show it: the recipe builds the JS shell now 
 and again with the default thresholds, end as they do in the plain interpreter (one differs, a nested `eval`
 that runs out of stack sooner). The media log says where the page stops: the player makes its `SourceBuffer` and
 no `appendBuffer` ever follows, so its own script never gets, or never accepts, the media it asked for. What is
-left that differs between the builds: `--with-system-icu`, the official branding and the release channel,
-`--enable-ffmpeg`, packed relative relocations, and the Rust toolchain. A newer Firefox is still the first
+left that differs between the builds: `--with-system-icu` (with Alpine's ICU 76 patch), the official branding,
+and the Rust toolchain. A newer Firefox is still the first
 thing to try; the next is a build with those options.
 
 A long 60-frames-a-second film stopped after about a minute with YouTube's own "Something went wrong" while
@@ -401,6 +402,15 @@ like were boxes. `build_firefox.sh fonts` fetches Alpine's Noto packages and kee
 for CJK, Arabic, Hebrew, Devanagari, Bengali, Tamil, Thai, Georgian and Armenian (19 files, 40 MiB, never
 committed); they go to the board's `/usr/share/fonts/noto`, where fontconfig already looks
 (`refs/ui/2026-12-25-firefox-fonts.png`).
+
+**The clipboard (2026-12-25).** The desktop had none. It is one UTF-8 text in a named area,
+`core.servers.display.clipboard` (64 KiB; `areas.d/30-windows.conf` names the window programs as members), with
+no server between: who copies writes it, who pastes reads it, and a count that is odd while it is written tells
+a reader whether its copy is whole (`clipboard_put`, `clipboard_take`). `rio-clip get` and `rio-clip put` do it
+from a shell. In the widget's patch `HeadlessClipboard` puts the plain text of a copy there and, before it
+answers for the global clipboard, takes what another program put since. Tried on the board both ways: the
+address bar's text copied in Firefox read by `rio-clip`, and `rio-clip`'s text pasted into Firefox. The
+terminal and the files window do not use it yet.
 
 **The pointer's shape (2026-12-25).** `SetCursor` in the widget's patch asks the desktop for the arrow, the
 text bar (`eCursor_select`, `eCursor_vertical_text`) or the hand (`eCursor_hyperlink`) by `REQ_CURSOR`
@@ -418,7 +428,7 @@ over its content, the arrow over its tab row, over the desktop and while a windo
 | X11 and xcb (13 libraries) | linked because `widget/gtk` names them; never called | gone with the row above | with it |
 | D-Bus | linked; no bus on RIO, every call fails | gone with `--disable-dbus` | small: one configure flag to try |
 | The file chooser | GTK's, which has no window here | the desktop's files window (rio-files) asked to choose | medium |
-| The clipboard | `HeadlessClipboard`: inside Firefox only | the desktop's (there is none yet) | medium |
+| The clipboard | the desktop's, text (`userland/ui/protocol/clipboard.h`) | done 2026-12-25; HTML and pictures stay inside Firefox | small |
 | Fonts | fontconfig and FreeType, Alpine's, with Alpine's font files | the desktop's fonts through the same two libraries: only their configuration | small |
 | Sound | RIO's own libpulse to soundd (cubeb's pulse backend, in the parent process) | done 2026-12-25: the sound area's policy (`areas.d/10-audio.conf`) did not name `/opt/rio/firefox/firefox`, so every stream failed with "couldn't init pulse's context" and pages played silently | none |
 | Drawing | WebRender in software (SWGL), every pixel on the processors | the GPU through the OS (plan E4.16's last condition): WebRender wants OpenGL ES 3, RIO has Vulkan | the largest single gain, and the largest piece of work |

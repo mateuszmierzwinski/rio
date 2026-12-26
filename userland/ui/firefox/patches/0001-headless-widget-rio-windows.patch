@@ -1,6 +1,128 @@
+diff -u -r a/widget/headless/HeadlessClipboard.cpp b/widget/headless/HeadlessClipboard.cpp
+--- a/widget/headless/HeadlessClipboard.cpp	2026-12-25 21:05:28.548868187 -0500
++++ b/widget/headless/HeadlessClipboard.cpp	2026-12-25 21:12:22.864355115 -0500
+@@ -8,6 +8,12 @@
+ #include "nsComponentManagerUtils.h"
+ #include "nsCOMPtr.h"
+ 
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <unistd.h>
++
++#include "clipboard.h"
++
+ namespace mozilla::widget {
+ 
+ NS_IMPL_ISUPPORTS_INHERITED0(HeadlessClipboard, nsBaseClipboard)
+@@ -22,6 +28,50 @@
+   }
+ }
+ 
++static clipboard_area* RioClipboard() {
++  static clipboard_area* sArea = []() -> clipboard_area* {
++    int fd = open(CLIPBOARD_DEVICE, O_RDWR | O_CLOEXEC);
++    if (fd < 0) {
++      return nullptr;
++    }
++    void* p = mmap(nullptr, CLIPBOARD_BYTES, PROT_READ | PROT_WRITE,
++                   MAP_SHARED, fd, 0);
++    close(fd);
++    return p == MAP_FAILED ? nullptr : static_cast<clipboard_area*>(p);
++  }();
++  return sArea;
++}
++
++void HeadlessClipboard::PutToRio(const nsAString& aText) {
++  clipboard_area* area = RioClipboard();
++  if (!area) {
++    return;
++  }
++  NS_ConvertUTF16toUTF8 text(aText);
++  clipboard_put(area, text.get(), text.Length());
++  mRioChanges = clipboard_changes(area);
++}
++
++void HeadlessClipboard::TakeFromRio() {
++  clipboard_area* area = RioClipboard();
++  if (!area || clipboard_changes(area) == mRioChanges) {
++    return;
++  }
++  nsAutoCString text;
++  text.SetLength(CLIPBOARD_TEXT_MAX);
++  uint32_t changes = mRioChanges;
++  uint32_t length = clipboard_take(area, text.BeginWriting(),
++                                   CLIPBOARD_TEXT_MAX, &changes);
++  if (changes == mRioChanges) {
++    return;
++  }
++  text.SetLength(length);
++  mRioChanges = changes;
++  auto& clipboard = mClipboards[kGlobalClipboard];
++  clipboard->Clear();
++  clipboard->SetText(NS_ConvertUTF8toUTF16(text));
++}
++
+ NS_IMETHODIMP
+ HeadlessClipboard::SetNativeClipboardData(nsITransferable* aTransferable,
+                                           ClipboardType aWhichClipboard) {
+@@ -61,6 +111,10 @@
+     wideString->GetData(utf16string);
+     flavor.EqualsLiteral(kTextMime) ? clipboard->SetText(utf16string)
+                                     : clipboard->SetHTML(utf16string);
++    if (flavor.EqualsLiteral(kTextMime) &&
++        aWhichClipboard == kGlobalClipboard) {
++      PutToRio(utf16string);
++    }
+   }
+ 
+   return NS_OK;
+@@ -69,6 +123,9 @@
+ mozilla::Result<nsCOMPtr<nsISupports>, nsresult>
+ HeadlessClipboard::GetNativeClipboardData(const nsACString& aFlavor,
+                                           ClipboardType aWhichClipboard) {
++  if (aWhichClipboard == kGlobalClipboard) {
++    TakeFromRio();
++  }
+   MOZ_DIAGNOSTIC_ASSERT(
+       nsIClipboard::IsClipboardTypeSupported(aWhichClipboard));
+ 
+@@ -109,6 +166,9 @@
+ mozilla::Result<int32_t, nsresult>
+ HeadlessClipboard::GetNativeClipboardSequenceNumber(
+     ClipboardType aWhichClipboard) {
++  if (aWhichClipboard == kGlobalClipboard) {
++    TakeFromRio();
++  }
+   MOZ_DIAGNOSTIC_ASSERT(
+       nsIClipboard::IsClipboardTypeSupported(aWhichClipboard));
+   auto& clipboard = mClipboards[aWhichClipboard];
+@@ -120,6 +180,9 @@
+ mozilla::Result<bool, nsresult>
+ HeadlessClipboard::HasNativeClipboardDataMatchingFlavors(
+     const nsTArray<nsCString>& aFlavorList, ClipboardType aWhichClipboard) {
++  if (aWhichClipboard == kGlobalClipboard) {
++    TakeFromRio();
++  }
+   MOZ_DIAGNOSTIC_ASSERT(
+       nsIClipboard::IsClipboardTypeSupported(aWhichClipboard));
+ 
+diff -u -r a/widget/headless/HeadlessClipboard.h b/widget/headless/HeadlessClipboard.h
+--- a/widget/headless/HeadlessClipboard.h	2026-12-25 21:05:28.548919271 -0500
++++ b/widget/headless/HeadlessClipboard.h	2026-12-25 21:12:22.868703365 -0500
+@@ -37,6 +37,10 @@
+  private:
+   UniquePtr<HeadlessClipboardData>
+       mClipboards[nsIClipboard::kClipboardTypeCount];
++
++  void PutToRio(const nsAString& aText);
++  void TakeFromRio();
++  uint32_t mRioChanges = 0;
+ };
+ 
+ }  // namespace widget
 diff -u -r a/widget/headless/HeadlessCompositorWidget.cpp b/widget/headless/HeadlessCompositorWidget.cpp
 --- a/widget/headless/HeadlessCompositorWidget.cpp	2026-06-01 12:12:50.000000000 -0400
-+++ b/widget/headless/HeadlessCompositorWidget.cpp	2026-12-25 18:04:52.740533082 -0500
++++ b/widget/headless/HeadlessCompositorWidget.cpp	2026-12-25 21:12:22.873131631 -0500
 @@ -5,6 +5,8 @@
  #include "mozilla/widget/PlatformWidgetTypes.h"
  #include "HeadlessCompositorWidget.h"
@@ -62,7 +184,7 @@ diff -u -r a/widget/headless/HeadlessCompositorWidget.cpp b/widget/headless/Head
  }
 diff -u -r a/widget/headless/HeadlessCompositorWidget.h b/widget/headless/HeadlessCompositorWidget.h
 --- a/widget/headless/HeadlessCompositorWidget.h	2026-06-01 12:12:49.000000000 -0400
-+++ b/widget/headless/HeadlessCompositorWidget.h	2026-12-25 18:04:52.744895218 -0500
++++ b/widget/headless/HeadlessCompositorWidget.h	2026-12-25 21:12:22.879420314 -0500
 @@ -8,6 +8,9 @@
  #include "mozilla/widget/CompositorWidget.h"
  
@@ -101,7 +223,7 @@ diff -u -r a/widget/headless/HeadlessCompositorWidget.h b/widget/headless/Headle
    DataMutex<LayoutDeviceIntSize> mClientSize;
 diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget.cpp
 --- a/widget/headless/HeadlessWidget.cpp	2026-06-01 12:12:49.000000000 -0400
-+++ b/widget/headless/HeadlessWidget.cpp	2026-12-25 18:04:52.749247846 -0500
++++ b/widget/headless/HeadlessWidget.cpp	2026-12-25 21:12:22.883889332 -0500
 @@ -21,6 +21,20 @@
  #include "mozilla/widget/Screen.h"
  #include "nsIScreen.h"
@@ -648,7 +770,7 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
      mCompositorWidget->NotifyClientSizeChanged(mBounds.Size());
 diff -u -r a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
 --- a/widget/headless/HeadlessWidget.h	2026-06-01 12:12:49.000000000 -0400
-+++ b/widget/headless/HeadlessWidget.h	2026-12-25 18:04:52.753919388 -0500
++++ b/widget/headless/HeadlessWidget.h	2026-12-25 21:12:22.888366622 -0500
 @@ -34,6 +34,9 @@
  #  define MOZ_HEADLESS_SCROLL_DELTA_MODE -1
  #endif
@@ -704,14 +826,16 @@ diff -u -r a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
    bool mDestroyed;
 diff -u -r a/widget/headless/moz.build b/widget/headless/moz.build
 --- a/widget/headless/moz.build	2026-06-01 12:12:49.000000000 -0400
-+++ b/widget/headless/moz.build	2026-12-25 18:04:52.759175735 -0500
-@@ -27,6 +27,11 @@
++++ b/widget/headless/moz.build	2026-12-25 21:12:22.894331003 -0500
+@@ -27,6 +27,13 @@
      "HeadlessWidget.cpp",
  ]
  
 +SOURCES += [
++    "clipboard.c",
 +    "rio_window.c",
 +]
++SOURCES["clipboard.c"].flags += ["-std=gnu11"]
 +SOURCES["rio_window.c"].flags += ["-std=gnu11"]
 +
  if widget_dir == "gtk":
