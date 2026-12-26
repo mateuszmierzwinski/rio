@@ -403,6 +403,21 @@ Firefox that was itself on YouTube it played once in three**, and the two that f
 slowness (no media appended after seven minutes). So a busy machine can still meet the fault: the page then
 shows the player with nothing playing, and a reload starts it again.
 
+**What the fault was, and the move to Firefox 153 (2026-12-26).** A failing run's content process stops
+finishing events on its main thread (`MOZ_LOG=events:1`: one `EXEC` with no `DONE`, for the rest of the run),
+which is why the page stayed half drawn and the player's queued `addsourcebuffer` events were never delivered.
+The thread is running, not waiting: the kernel debugger's `thread <tid>` gave its program counter and return
+address, and they are `js::jit::Assembler::jumpChainTargetAt` called in a loop — SpiderMonkey's riscv64
+assembler walking a label's chain of unresolved branches that has become a cycle. It hits when a particular
+function is compiled, which depends on what the page ran before: hence "not every time", and hence every
+build variant tried above made no difference. Upstream reworked this code after 151 (`nextInstrOffset` that
+reserves room for new branch deadlines; bug 2041360's ten parts, "missing veneer pool blocks", fixed in 153;
+bug 1900697 is the same walk crashing); the series does not apply to 151 (26 of 89 hunks). So the port moved
+to **153.9.0esr**, the extended-support release that has the fixes: it plays with every tier on six runs of
+six headless and in the desktop's window (`refs/ui/2026-12-26-firefox-153-youtube.png`), and `rio.js` no
+longer turns the baseline interpreter off. What the move took is in the checklist below; the 151 install is
+kept on the board as `/opt/rio/firefox.prev-151`.
+
 **What the fault is not (2026-12-26).** The network delivers: in a failing run the player's one streaming request
 (`POST …/videoplayback`, `application/vnd.yt-ump`, chunked) is answered 200 and 549 KiB of it reach the parent
 process (`MOZ_LOG=nsHttp:3`), and no `appendBuffer` follows. A page of our own that fetches a stream of the
@@ -460,12 +475,23 @@ over its content, the arrow over its tab row, over the desktop and while a windo
 
 ## 5. Checklist for a new Firefox release
 
+**How 151.0.3 became 153.9.0esr (2026-12-26), as a worked example.** The recipe takes a release beside the
+installed one (`RIO_FIREFOX_VERSION` and its companions; each release has its own `.cache/ports/firefox-<version>`),
+so nothing is lost while the new one is unproven. What differed: Alpine's patches come from `aports` master,
+package `firefox-esr` (the `bmo-*` and `riscv64-no-lto` ones are gone, `rustix-statx` and `time64` are new);
+the crates to unpin grew (`alsa`, `rustix`, `wgpu-hal`, `zeitstempel`); cbindgen had to be 0.29.4 (each
+version now lives in its own directory under `.cache/ports/firefox/host`); the sysroot's NSS (3.123) was older
+than 153 wants (3.125), so NSS and NSPR are built from Firefox's own copies (`RIO_FIREFOX_OWN`), which puts
+`libnss3.so` and its companions beside `libxul.so`; and one hunk of the widget's patch needed a hand
+(`GetNativeClipboardData` has a third argument). One 85-minute build, then the test of section 4.
+
+
 1. In `userland/ui/firefox/build_firefox.sh` set `version`, and `alpine`/`aports` to the Alpine release that
    ships that version (its patches are for it). Read its `community/firefox/APKBUILD` for patches added or
    dropped, and bring `alpine_patches` in line; leave `fix-rust-target` out.
 2. Set `cbindgen` to the version the new source names (`taskcluster/kinds/fetch/toolchains.yml`), and check
    the Rust version it asks for (`python/mozboot/mozboot/util.py`, `MINIMUM_RUST_VERSION`).
-3. Remove `.cache/ports/firefox/obj-rio` and the old source directory; run the recipe. A failure in
+3. Run the recipe (a new version gets a directory of its own; remove the old one's when it is no longer wanted). A failure in
    `configure` or early in the build is most likely one of stage 1's rows again, in a new place.
 4. If `patches/0001-...` does not apply: the files it changes are `widget/headless/Headless{Widget,
    CompositorWidget}.{h,cpp}` and `moz.build`. Apply by hand against section 4's table (what each hook does),

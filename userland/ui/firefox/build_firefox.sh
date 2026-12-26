@@ -9,32 +9,48 @@
 #
 # With no word it does all four. Hours of compiling the first time; a later
 # `build` compiles only what changed. `package` leaves
-# .cache/ports/firefox/obj-rio/dist/firefox, to be copied to /opt/rio/firefox.
+# .cache/ports/firefox-<version>/obj-rio/dist/firefox, to be copied to /opt/rio/firefox.
 #
 # For another Firefox release: change `version`, and `alpine` to the Alpine
 # branch that ships it (its patches are for that version); then read the
-# "Checklist for a new Firefox release" in the document.
+# "Checklist for a new Firefox release" in the document. A release can be
+# tried beside the installed one without editing this file: RIO_FIREFOX_VERSION,
+# RIO_FIREFOX_APORTS (the aports branch), RIO_FIREFOX_APORT (the package
+# there: firefox, firefox-esr), RIO_FIREFOX_PATCHES and RIO_FIREFOX_UNPIN (the
+# patches and the vendored crates of that release), RIO_FIREFOX_CBINDGEN and
+# RIO_FIREFOX_OWN (libraries built from Firefox's own copies). Each release
+# is built in .cache/ports/firefox-<version>.
 set -e
-version=151.0.3
-alpine=v3.23
-aports=3.23-stable
+version=${RIO_FIREFOX_VERSION:-153.9.0esr}
+alpine=v3.23   # the sysroot's libraries; what the board runs Firefox with (/opt/alpine)
+aports=${RIO_FIREFOX_APORTS:-master}       # where Alpine's patches for this release are
+aport=${RIO_FIREFOX_APORT:-firefox-esr}
 node=v22.24.0
-cbindgen=0.29.1   # the one taskcluster/kinds/fetch/toolchains.yml names; a later one writes headers this Firefox rejects
+# cbindgen: the one the release's taskcluster/kinds/fetch/toolchains.yml names. A later one writes headers 151
+# rejects, and 153 refuses anything before 0.29.4: each version is installed in a directory of its own.
+cbindgen=${RIO_FIREFOX_CBINDGEN:-0.29.4}
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
 ports=$root/.cache/ports
-work=$ports/firefox
-src=$work/firefox-$version
+hosttools=$ports/firefox/host   # Node.js, for every release
+work=$ports/firefox-$version
+src=$work/firefox-${version%esr}   # an esr tarball unpacks without the suffix
 sysroot=$ports/alpine/root
 export RUSTUP_HOME=$root/.cache/rust/rustup CARGO_HOME=$root/.cache/rust/cargo
-export PATH=$work/host/node-$node-linux-x64/bin:$CARGO_HOME/bin:/usr/bin:/bin
+export PATH=$hosttools/cbindgen-$cbindgen/bin:$hosttools/node-$node-linux-x64/bin:$CARGO_HOME/bin:/usr/bin:/bin
 
 # Alpine's patches that a musl riscv64 build needs. Not fix-rust-target:
 # it names one Rust target for host and target alike, which a cross-build
 # cannot use (rust_target below does it for each).
-alpine_patches="abseil-cpp bmo-1952657-no-execinfo bmo-1988166-no-single_threaded-h fix-fortify-system-wrappers
-glean-stub lfs64 musl-no-linux-prctl rust-lto-thin riscv64-no-lto sandbox-sched_setscheduler"
+alpine_patches=${RIO_FIREFOX_PATCHES:-"abseil-cpp fix-fortify-system-wrappers glean-stub lfs64 musl-no-linux-prctl
+rust-lto-thin sandbox-sched_setscheduler rustix-statx time64"}
+# Vendored crates Alpine's patches (or ours) change: cargo checks each
+# file's checksum, so their lists are emptied.
+unpinned=${RIO_FIREFOX_UNPIN:-"alsa audio_thread_priority cc rustix wgpu-hal zeitstempel libc glslopt"}
+# Libraries this release wants newer than the sysroot's Alpine has, built
+# from Firefox's own copies: 153 wants NSS 3.125, Alpine 3.23 has 3.123.
+own_libraries=${RIO_FIREFOX_OWN-"nss nspr"}
 
 # The target's libraries and headers: Alpine's, unpacked by its own static
 # package tool. The same libraries are what Firefox runs with on the board.
@@ -54,16 +70,17 @@ fetch_sysroot() {
 }
 
 fetch_tools() {
-    mkdir -p "$work/host" && cd "$work"
-    [ -d "host/node-$node-linux-x64" ] ||
-        { curl -s -o node.tar.xz "https://nodejs.org/dist/$node/node-$node-linux-x64.tar.xz" && tar -xJf node.tar.xz -C host; }
+    mkdir -p "$hosttools" "$work" && cd "$hosttools"
+    [ -d "node-$node-linux-x64" ] ||
+        { curl -s -o node.tar.xz "https://nodejs.org/dist/$node/node-$node-linux-x64.tar.xz" && tar -xJf node.tar.xz; }
     [ "$(cbindgen --version 2>/dev/null)" = "cbindgen $cbindgen" ] ||
-        cargo install --locked --force --version "$cbindgen" cbindgen
+        cargo install --locked --force --root "$hosttools/cbindgen-$cbindgen" --version "$cbindgen" cbindgen
 }
 
 # Clears a vendored crate's file checksums, for a crate a patch changes.
 unpin() {
-    sed -i 's/\("files":{\)[^}]*/\1/' "$src/third_party/rust/$1/.cargo-checksum.json"
+    [ ! -f "$src/third_party/rust/$1/.cargo-checksum.json" ] ||
+        sed -i 's/\("files":{\)[^}]*/\1/' "$src/third_party/rust/$1/.cargo-checksum.json"
 }
 
 # The Rust targets, named: rustc lists triplets rust.configure cannot all map.
@@ -127,10 +144,10 @@ fetch_source() {
     tar -xJf "firefox-$version.source.tar.xz"
     for p in $alpine_patches; do
         curl -s -o "alpine-patches/$p.patch" \
-            "https://gitlab.alpinelinux.org/alpine/aports/-/raw/$aports/community/firefox/$p.patch"
+            "https://gitlab.alpinelinux.org/alpine/aports/-/raw/$aports/community/$aport/$p.patch"
         (cd "$src" && patch -p1 -s -N < "$work/alpine-patches/$p.patch")
     done
-    for crate in audio_thread_priority libc cc glslopt; do unpin "$crate"; done
+    for crate in $unpinned; do unpin "$crate"; done
     rust_target
     host_once_flag
 }
@@ -187,6 +204,9 @@ ac_add_options --target=riscv64-alpine-linux-musl
 ac_add_options --with-sysroot=$sysroot
 mk_add_options MOZ_OBJDIR=$work/obj-rio
 MOZ
+    for lib in $own_libraries; do
+        sed -i "/--with-system-$lib\$/d" "$work/mozconfig-rio"
+    done
 }
 
 environment() {

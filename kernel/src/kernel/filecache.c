@@ -7,6 +7,7 @@
 #include "arch/riscv/timer.h"
 #include "core/errno.h"
 #include "core/filecache.h"
+#include "kernel/areas.h"
 #include "kernel/fdobjects.h"
 #include "kernel/mem.h"
 #include "kernel/sched.h"
@@ -39,6 +40,44 @@ void filecache_sizes(uint64_t *held, uint64_t *idle) {
     *idle = cache.idle_bytes;
 }
 
+/* **A file no run of frames was found for** (2026-12-26). The cache keeps a
+ * file as one run, because everybody reads it as bytes that follow each
+ * other; after hours of use the free memory is in pieces, and a 239 MiB
+ * library found no run with 6.5 GiB free and the caches empty. Such a file's
+ * frames are an area's, wherever they are, and the kernel reads them through
+ * its window for areas, where they follow each other again. Only the frame
+ * behind a byte differs (`filecache_frame`). */
+#define SPREAD_FILES 8u
+
+static struct spread_file {
+    const uint8_t *bytes; /* in the window; NULL: free */
+    struct area *area;
+    uint32_t pages;
+} spread[SPREAD_FILES];
+
+static uint64_t files_spread;
+
+/* The spread file `at` lies in, or NULL: then it is in a run of its own. */
+static struct spread_file *spread_of(const uint8_t *at) {
+    for (uint32_t i = 0; i < SPREAD_FILES; i++) {
+        if (spread[i].bytes != NULL && at >= spread[i].bytes &&
+            at < spread[i].bytes + (uint64_t)spread[i].pages * PAGE_BYTES) {
+            return &spread[i];
+        }
+    }
+    return NULL;
+}
+
+phys_t filecache_frame(const uint8_t *at) {
+    const struct spread_file *s = spread_of(at);
+    phys_t frame = 0;
+    uint64_t run = 0;
+    if (s == NULL) {
+        return mmu_virt_to_phys(at);
+    }
+    return area_phys(s->area, (uint64_t)(at - s->bytes), &frame, &run) == KERR_OK ? frame : 0;
+}
+
 /* How many page frames hold `size` bytes of a file: at least one. */
 static uint32_t pages_of(uint32_t size) {
     return size == 0 ? 1u : (uint32_t)(((uint64_t)size + PAGE_BYTES - 1u) / PAGE_BYTES);
@@ -47,7 +86,11 @@ static uint32_t pages_of(uint32_t size) {
 /* Gives a file's frames back: each goes when its last user does, and a
  * program that still maps one keeps it (`mem_free_pages` counts holders). */
 static void free_contents(const uint8_t *bytes, uint32_t size) {
-    if (bytes != NULL) {
+    struct spread_file *s = bytes != NULL ? spread_of(bytes) : NULL;
+    if (s != NULL) {
+        (void)area_delete(s->area); /* each frame goes when its last program lets it go */
+        *s = (struct spread_file){0};
+    } else if (bytes != NULL) {
         (void)mem_free_pages(mmu_virt_to_phys(bytes), pages_of(size));
     }
 }
@@ -126,17 +169,41 @@ static struct filecache_entry *begin_entry(uint64_t volume, uint64_t ino) {
  * them** (`uspace.c` puts these very frames into a private mapping, and
  * copies one only when it is written). The harts are told the frames hold
  * new code, since a mapping may run them. */
+/* Frames for `pages` pages anywhere, as an area the kernel sees whole: for a
+ * file no run was found for. NULL when there is no place left to note one,
+ * no memory, or no room in the window. */
+static uint8_t *spread_frames(uint32_t pages) {
+    const struct area_request want = {.name = "a mapped file", .bytes = (uint64_t)pages * PAGE_BYTES,
+                                      .lock = AREA_FULL_LOCK, .cache = AREA_CACHED};
+    struct spread_file *slot = NULL;
+    void *seen = NULL;
+    for (uint32_t i = 0; i < SPREAD_FILES && slot == NULL; i++) {
+        slot = spread[i].bytes == NULL ? &spread[i] : NULL;
+    }
+    if (slot == NULL || area_create(&want, &slot->area) != KERR_OK) {
+        return NULL;
+    }
+    if (area_map_kernel(slot->area, &seen) != KERR_OK) {
+        (void)area_delete(slot->area);
+        return NULL;
+    }
+    slot->bytes = seen;
+    slot->pages = pages;
+    files_spread++;
+    return seen;
+}
+
 static int read_into_frames(const char *path, uint32_t size, uint8_t **out) {
     phys_t run = 0;
     uint8_t *bytes;
     int rc = mem_alloc_user_run(pages_of(size), &run);
-    if (rc != KERR_OK) {
+    bytes = rc == KERR_OK ? mmu_phys_to_virt(run) : (rc == KERR_NOMEM ? spread_frames(pages_of(size)) : NULL);
+    if (bytes == NULL) {
         return rc;
     }
-    bytes = mmu_phys_to_virt(run);
     rc = xfsmount_read_file_into(path, bytes, size);
     if (rc != KERR_OK) {
-        (void)mem_free_pages(run, pages_of(size));
+        free_contents(bytes, size);
         return rc;
     }
     for (uint64_t i = size; i < (uint64_t)pages_of(size) * PAGE_BYTES; i++) {
@@ -239,11 +306,11 @@ uint32_t filecache_report(char *out, uint32_t room) {
         "files: %u\nin_use: %u\nbytes: %llu\nidle_bytes: %llu\nhits: %llu\nmisses: %llu\n"
         "evictions: %llu\nforgotten: %llu\nwaited_for_a_read: %llu\nread_unshared: %llu\n"
         "outdated_by_size: %llu\npages_mapped_shared: %llu\npages_mapped_copied: %llu\n"
-        "runs_made_room_for: %llu\n",
+        "runs_made_room_for: %llu\nfiles_spread: %llu\n",
         files, held, (unsigned long long)cache.bytes, (unsigned long long)cache.idle_bytes,
         (unsigned long long)cache.hits, (unsigned long long)cache.misses,
         (unsigned long long)cache.evictions, (unsigned long long)cache.forgotten,
         (unsigned long long)waits, (unsigned long long)unshared, (unsigned long long)refused_changes,
         (unsigned long long)uspace_file_pages_shared(), (unsigned long long)uspace_file_pages(),
-        (unsigned long long)mem_runs_made_room_for());
+        (unsigned long long)mem_runs_made_room_for(), (unsigned long long)files_spread);
 }

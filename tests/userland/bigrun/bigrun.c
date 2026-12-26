@@ -6,6 +6,11 @@
  * needs a run of that length (the kernel keeps a mapped file as one), which
  * is there only once the other file's clean pages are given up.
  *
+ * `bigrun <directory> own` breaks memory up with the program's own pages
+ * instead: nearly all free memory mapped and touched, then every other
+ * 256 KiB given back. Nothing can be given up to make a run then: the file
+ * must be kept in frames that do not follow each other.
+ *
  * Exit 0 when the mapping works and reads what was written. */
 #include <fcntl.h>
 #include <stdio.h>
@@ -53,7 +58,11 @@ static int write_target(void) {
             return -1;
         }
     }
-    return fd < 0 || fsync(fd) != 0 || close(fd) != 0 ? -1 : 0;
+    if (fd < 0 || fsync(fd) != 0 || close(fd) != 0) {
+        perror("bigrun: writing the large file");
+        return -1;
+    }
+    return 0;
 }
 
 /* Pages to the two files in turn until little is free. The count written. */
@@ -77,12 +86,36 @@ static int fragment_memory(void) {
     int gone = open(path_gone, O_CREAT | O_TRUNC | O_WRONLY, 0600);
     long long pages = kept < 0 || gone < 0 ? -1 : write_in_turn(kept, gone);
     if (pages < 0 || fsync(kept) != 0 || fsync(gone) != 0) {
+        perror("bigrun: writing the two files");
         return -1;
     }
     close(gone);
     unlink(path_gone);
     close(kept);
     printf("bigrun: %lld pages to each file, MemFree %llu kB after one was removed\n", pages,
+           proc_value("/proc/meminfo", "MemFree:"));
+    return 0;
+}
+
+#define BLOCK (256u << 10)
+
+/* Nearly all free memory as this program's own, then every other block of
+ * it given back: what is free afterwards is in 256 KiB pieces. */
+static int fragment_with_own_memory(void) {
+    unsigned long long free_kb = proc_value("/proc/meminfo", "MemFree:");
+    size_t bytes = free_kb > LEAVE_FREE_KB ? (size_t)(free_kb - LEAVE_FREE_KB) * 1024u / (2u * BLOCK) * (2u * BLOCK) : 0;
+    char *all = bytes != 0 ? mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
+    if (all == MAP_FAILED) {
+        perror("bigrun: the program's own memory");
+        return -1;
+    }
+    for (size_t at = 0; at < bytes; at += PAGE) {
+        all[at] = 1;
+    }
+    for (size_t at = 0; at < bytes; at += 2u * BLOCK) {
+        munmap(all + at, BLOCK);
+    }
+    printf("bigrun: %zu MiB of its own touched, every other 256 KiB given back, MemFree %llu kB\n", bytes >> 20,
            proc_value("/proc/meminfo", "MemFree:"));
     return 0;
 }
@@ -106,15 +139,17 @@ static int map_and_check(void) {
 int main(int argc, char **argv) {
     const char *dir = argc > 1 ? argv[1] : "/root";
     unsigned long long before = proc_value("/proc/filecache", "runs_made_room_for:");
-    int rc;
+    unsigned long long spread = proc_value("/proc/filecache", "files_spread:");
+    int own = argc > 2 && strcmp(argv[2], "own") == 0, rc;
     snprintf(path_kept, sizeof path_kept, "%s/.bigrun.kept", dir);
     snprintf(path_gone, sizeof path_gone, "%s/.bigrun.gone", dir);
     snprintf(path_target, sizeof path_target, "%s/.bigrun.target", dir);
-    rc = write_target() != 0 || fragment_memory() != 0 ? 2 : map_and_check();
+    rc = write_target() != 0 || (own ? fragment_with_own_memory() : fragment_memory()) != 0 ? 2 : map_and_check();
     unlink(path_kept);
     unlink(path_gone);
     unlink(path_target);
-    printf("bigrun: %s (runs_made_room_for %llu -> %llu)\n", rc == 0 ? "ok" : "FAILED", before,
-           proc_value("/proc/filecache", "runs_made_room_for:"));
+    printf("bigrun: %s (runs_made_room_for %llu -> %llu, files_spread %llu -> %llu)\n", rc == 0 ? "ok" : "FAILED",
+           before, proc_value("/proc/filecache", "runs_made_room_for:"), spread,
+           proc_value("/proc/filecache", "files_spread:"));
     return rc;
 }

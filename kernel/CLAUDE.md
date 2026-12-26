@@ -674,6 +674,17 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   (`runs_made_room_for`). `tests/userland/bigrun` makes the state in a few minutes (two files written a page
   in turn, one removed) and fails on the kernel before. **It makes room, it does not end the need for a run**:
   programs' own pages cannot be given up, and a file kept as pages of its own would need none.
+- **A file with no run to lie in lies in an area** (2026-12-26). Making room among the caches was not enough:
+  after hours of programs coming and going, 6.5 GiB were free, the caches empty, and no run of 239 MiB. Such a
+  file's frames are an area's, anywhere (`spread_frames` in `kernel/filecache.c`), read by the kernel through
+  its window for areas (now its whole gigabyte), and the frame behind a byte is asked of the cache
+  (`filecache_frame`), **never taken by `mmu_virt_to_phys`**. `/proc/filecache` counts `files_spread`;
+  `bigrun <dir> own` makes the state with the program's own memory (every other 256 KiB given back) and fails
+  on the kernel before. At most eight such files at once; a ninth is refused as before.
+- **Where a spinning thread is** (2026-12-26): KDL's `thread <tid>` now says which region of its process the
+  program counter and the return address lie in and how far into the region's file (`region of=pc … in_file=`),
+  since `/proc/<pid>/maps` stops at 4 KiB. With the library's symbols that names the function; it is how a
+  browser's hang was found to be its own assembler walking a chain that had become a cycle.
 - **A cached block is checksummed once** (2026-12-25, plan K5.6): `xfs_crc_ok` asks `bcache_was_checked` and notes a
   pass with `bcache_note_checked`; the note is the slot's and goes when the block is read from the device again or
   claimed zeroed. Only this filesystem writes the cache, so damage that arrives from the device is still seen at the

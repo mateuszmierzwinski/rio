@@ -84,6 +84,20 @@ static int cmd_threads(int argc, char **argv, void *ctx) {
     return 0;
 }
 
+/* The region of its process a user address lies in, and how far into the
+ * region's file that is: with the file's symbols, the function a thread that
+ * spins is in. (A process's `/proc` maps stop at 4 KiB, long before a large
+ * library's line.) Nothing for an address in no region. */
+static void where_in_its_process(uint32_t pid, const char *what, uint64_t address) {
+    const struct uproc *p = pid != 0 ? uspace_by_pid(pid) : NULL;
+    const struct vma *v = p != NULL && address != 0 ? vma_find(&p->vmas, (virt_t)address) : NULL;
+    if (v != NULL) {
+        RECORD("region of=%s start=0x%llx end=0x%llx file_offset=0x%llx in_file=0x%llx file=%u", what,
+               (unsigned long long)v->start, (unsigned long long)v->end, (unsigned long long)v->offset,
+               (unsigned long long)(v->offset + (address - v->start)), v->file != NULL ? 1u : 0u);
+    }
+}
+
 static int cmd_thread(int argc, char **argv, void *ctx) {
     struct sched_thread_info t;
     uint64_t tid = 0;
@@ -104,6 +118,8 @@ static int cmd_thread(int argc, char **argv, void *ctx) {
                    r + 1u, (unsigned long long)x[1], r + 2u, (unsigned long long)x[2], r + 3u,
                    (unsigned long long)x[3]);
         }
+        where_in_its_process(t.pid, "pc", t.user != NULL ? t.user->sepc : 0);
+        where_in_its_process(t.pid, "ra", t.user != NULL ? t.user->x[1] : 0);
         return backtrace_of_thread(tid);
     }
     return refuse("no-such-thread");

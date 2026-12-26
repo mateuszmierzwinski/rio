@@ -1,6 +1,6 @@
 diff -u -r a/widget/headless/HeadlessClipboard.cpp b/widget/headless/HeadlessClipboard.cpp
---- a/widget/headless/HeadlessClipboard.cpp	2026-12-25 21:05:28.548868187 -0500
-+++ b/widget/headless/HeadlessClipboard.cpp	2026-12-25 21:12:22.864355115 -0500
+--- a/widget/headless/HeadlessClipboard.cpp	2026-12-26 04:45:48.135847626 -0500
++++ b/widget/headless/HeadlessClipboard.cpp	2026-12-26 04:45:48.137767919 -0500
 @@ -8,6 +8,12 @@
  #include "nsComponentManagerUtils.h"
  #include "nsCOMPtr.h"
@@ -76,17 +76,17 @@ diff -u -r a/widget/headless/HeadlessClipboard.cpp b/widget/headless/HeadlessCli
    }
  
    return NS_OK;
-@@ -69,6 +123,9 @@
- mozilla::Result<nsCOMPtr<nsISupports>, nsresult>
+@@ -70,6 +124,9 @@
  HeadlessClipboard::GetNativeClipboardData(const nsACString& aFlavor,
-                                           ClipboardType aWhichClipboard) {
+                                           ClipboardType aWhichClipboard,
+                                           uint64_t aThreshold) {
 +  if (aWhichClipboard == kGlobalClipboard) {
 +    TakeFromRio();
 +  }
    MOZ_DIAGNOSTIC_ASSERT(
        nsIClipboard::IsClipboardTypeSupported(aWhichClipboard));
  
-@@ -109,6 +166,9 @@
+@@ -114,6 +171,9 @@
  mozilla::Result<int32_t, nsresult>
  HeadlessClipboard::GetNativeClipboardSequenceNumber(
      ClipboardType aWhichClipboard) {
@@ -96,7 +96,7 @@ diff -u -r a/widget/headless/HeadlessClipboard.cpp b/widget/headless/HeadlessCli
    MOZ_DIAGNOSTIC_ASSERT(
        nsIClipboard::IsClipboardTypeSupported(aWhichClipboard));
    auto& clipboard = mClipboards[aWhichClipboard];
-@@ -120,6 +180,9 @@
+@@ -125,6 +185,9 @@
  mozilla::Result<bool, nsresult>
  HeadlessClipboard::HasNativeClipboardDataMatchingFlavors(
      const nsTArray<nsCString>& aFlavorList, ClipboardType aWhichClipboard) {
@@ -107,9 +107,9 @@ diff -u -r a/widget/headless/HeadlessClipboard.cpp b/widget/headless/HeadlessCli
        nsIClipboard::IsClipboardTypeSupported(aWhichClipboard));
  
 diff -u -r a/widget/headless/HeadlessClipboard.h b/widget/headless/HeadlessClipboard.h
---- a/widget/headless/HeadlessClipboard.h	2026-12-25 21:05:28.548919271 -0500
-+++ b/widget/headless/HeadlessClipboard.h	2026-12-25 21:12:22.868703365 -0500
-@@ -37,6 +37,10 @@
+--- a/widget/headless/HeadlessClipboard.h	2026-12-26 04:45:48.135894731 -0500
++++ b/widget/headless/HeadlessClipboard.h	2026-12-26 04:45:48.139395861 -0500
+@@ -38,6 +38,10 @@
   private:
    UniquePtr<HeadlessClipboardData>
        mClipboards[nsIClipboard::kClipboardTypeCount];
@@ -121,8 +121,8 @@ diff -u -r a/widget/headless/HeadlessClipboard.h b/widget/headless/HeadlessClipb
  
  }  // namespace widget
 diff -u -r a/widget/headless/HeadlessCompositorWidget.cpp b/widget/headless/HeadlessCompositorWidget.cpp
---- a/widget/headless/HeadlessCompositorWidget.cpp	2026-06-01 12:12:50.000000000 -0400
-+++ b/widget/headless/HeadlessCompositorWidget.cpp	2026-12-25 21:12:22.873131631 -0500
+--- a/widget/headless/HeadlessCompositorWidget.cpp	2026-12-26 04:45:48.135930857 -0500
++++ b/widget/headless/HeadlessCompositorWidget.cpp	2026-12-26 04:45:48.141015777 -0500
 @@ -5,6 +5,8 @@
  #include "mozilla/widget/PlatformWidgetTypes.h"
  #include "HeadlessCompositorWidget.h"
@@ -183,8 +183,8 @@ diff -u -r a/widget/headless/HeadlessCompositorWidget.cpp b/widget/headless/Head
    return reinterpret_cast<uintptr_t>(mWidget);
  }
 diff -u -r a/widget/headless/HeadlessCompositorWidget.h b/widget/headless/HeadlessCompositorWidget.h
---- a/widget/headless/HeadlessCompositorWidget.h	2026-06-01 12:12:49.000000000 -0400
-+++ b/widget/headless/HeadlessCompositorWidget.h	2026-12-25 21:12:22.879420314 -0500
+--- a/widget/headless/HeadlessCompositorWidget.h	2026-12-26 04:45:48.135965028 -0500
++++ b/widget/headless/HeadlessCompositorWidget.h	2026-12-26 04:45:48.142646438 -0500
 @@ -8,6 +8,9 @@
  #include "mozilla/widget/CompositorWidget.h"
  
@@ -222,8 +222,8 @@ diff -u -r a/widget/headless/HeadlessCompositorWidget.h b/widget/headless/Headle
    // See GtkCompositorWidget for the justification for this mutex.
    DataMutex<LayoutDeviceIntSize> mClientSize;
 diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget.cpp
---- a/widget/headless/HeadlessWidget.cpp	2026-06-01 12:12:49.000000000 -0400
-+++ b/widget/headless/HeadlessWidget.cpp	2026-12-25 21:12:22.883889332 -0500
+--- a/widget/headless/HeadlessWidget.cpp	2026-12-26 04:45:48.136000454 -0500
++++ b/widget/headless/HeadlessWidget.cpp	2026-12-26 04:45:48.144286836 -0500
 @@ -21,6 +21,20 @@
  #include "mozilla/widget/Screen.h"
  #include "nsIScreen.h"
@@ -769,8 +769,8 @@ diff -u -r a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget
    if (mCompositorWidget) {
      mCompositorWidget->NotifyClientSizeChanged(mBounds.Size());
 diff -u -r a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
---- a/widget/headless/HeadlessWidget.h	2026-06-01 12:12:49.000000000 -0400
-+++ b/widget/headless/HeadlessWidget.h	2026-12-25 21:12:22.888366622 -0500
+--- a/widget/headless/HeadlessWidget.h	2026-12-26 04:45:48.136069477 -0500
++++ b/widget/headless/HeadlessWidget.h	2026-12-26 04:45:48.145899653 -0500
 @@ -34,6 +34,9 @@
  #  define MOZ_HEADLESS_SCROLL_DELTA_MODE -1
  #endif
@@ -825,8 +825,8 @@ diff -u -r a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
    bool mVisible;
    bool mDestroyed;
 diff -u -r a/widget/headless/moz.build b/widget/headless/moz.build
---- a/widget/headless/moz.build	2026-06-01 12:12:49.000000000 -0400
-+++ b/widget/headless/moz.build	2026-12-25 21:12:22.894331003 -0500
+--- a/widget/headless/moz.build	2026-12-26 04:45:48.136108384 -0500
++++ b/widget/headless/moz.build	2026-12-26 04:45:48.147511217 -0500
 @@ -27,6 +27,13 @@
      "HeadlessWidget.cpp",
  ]

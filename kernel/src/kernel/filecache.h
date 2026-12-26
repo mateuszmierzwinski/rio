@@ -27,6 +27,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "core/types.h"
+
 /* The whole file at `path`, at most `limit` bytes (KERR_FBIG beyond). The
  * bytes are shared and must not be written; give them back with
  * `filecache_done`. May sleep: for the disk, or for whoever reads the same
@@ -48,6 +50,11 @@ uint32_t filecache_shrink(uint32_t pages);
  * frames (page-aligned, the last page's rest zero) and so may be mapped
  * into a program as they are. False for bytes read for one caller alone. */
 bool filecache_frames(const uint8_t *bytes);
+
+/* The page frame behind `at`, a byte of such bytes: what a mapping maps.
+ * **Not `mmu_virt_to_phys`**: a file no run was found for lies in scattered
+ * frames, seen through the kernel's window for areas. */
+phys_t filecache_frame(const uint8_t *at);
 
 void filecache_enable(bool on);
 

@@ -16,6 +16,7 @@
 #include "kernel/mem.h"
 #include "kernel/random.h"
 #include "kernel/fdobjects.h"
+#include "kernel/filecache.h"
 #include "kernel/file.h"
 #include "kernel/klock.h"
 #include "kernel/sched.h"
@@ -3860,9 +3861,9 @@ uint64_t uspace_file_pages_shared(void) {
  * rest of a last page zero, and the harts were told of it when it was read
  * (`kernel/filecache.c`). */
 static int map_cache_frame(struct uproc *p, const struct vma *r, virt_t page, const uint8_t *from) {
-    phys_t frame = mmu_virt_to_phys(from);
+    phys_t frame = filecache_frame(from);
     uint64_t bits = prot_bits(r->prot);
-    int rc = mem_share_page(frame);
+    int rc = frame != 0 ? mem_share_page(frame) : KERR_FAULT;
     if (rc != KERR_OK) {
         return rc;
     }

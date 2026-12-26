@@ -72,13 +72,3 @@ pref("browser.places.speculativeConnect.enabled", false);
 
 // No accessibility engine: nothing on RIO asks it anything.
 pref("accessibility.force_disabled", 1);
-
-// JavaScript without the baseline interpreter, the tier between the plain
-// interpreter and the baseline compiler. With it and the baseline compiler
-// both on, YouTube's page stays half drawn and its player never gets a
-// frame; with it off and both compilers on it plays every time (and so it
-// does with the compilers off, at twice the processor time). The fault is in
-// this build of Firefox 151 for riscv64, not in the kernel: the same binary
-// does the same on Linux on this board, and Alpine's own build of the same
-// source does not have it (docs/ui/firefox-port.md has what was ruled out).
-pref("javascript.options.blinterp", false);
