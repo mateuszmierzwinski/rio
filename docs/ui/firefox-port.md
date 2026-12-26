@@ -529,12 +529,20 @@ and the desktop:
   hung* until a reboot, once ("pvr: starting the GPU anew: no job ends" every minute, and every later start
   stalled at its first GL call). *The first start on a new profile compiles shaders for many seconds.* Pop-ups,
   resizing and a second window were only tried briefly.
-- **YouTube's film stalls after its first second, on this path and with software drawing alike**
-  (2026-12-26, also on the kernel of the day before): the player's state machine goes from DECODING to
-  BUFFERING "due to out of decoded audio" and waits for audio data, with no connection carrying any. Not the
-  GPU, not the codec (the local file above is the same one), not the board's network (it takes 25 MB/s from the
-  next machine while the film "plays", nothing dropped). Open. **A film that stays at 0:00 is no test of
-  drawing**: look at the time under the picture before measuring anything.
+- **YouTube stalls because of the audio output, with either way of drawing** (2026-12-26, profiled:
+  `docs/ui/youtube-playback-profile-2026-12-26.html`). With the normal audio output a 19 s clip took 59 s and
+  gave up (the media clock follows the audio device, which does not take audio at real time, and stands still
+  for seconds); with a null audio device (`media.cubeb.force_null_context`) the same clip plays at 0.99x real
+  time, every frame presented. The network is not it (the clip is one request of 551 KB in 0.44 s), nor
+  decoding (12 ms of CPU a 320x240 frame), nor the kernel's table of TCP connections (27 of them at most).
+  Software drawing manages about 5 frames a second during video. Open: where in the audio path (Firefox's
+  audio thread, RIO's libpulse, soundd) the time goes. **A film that stays at 0:00 is no test of drawing**: look
+  at the time under the picture before measuring anything.
+- **The white square in the middle of YouTube's player is its buffering spinner**, which software drawing fills
+  in as a rectangle; the GPU path draws the arc.
+- **H.264 from YouTube**: this build answers "not supported" to Media Source for most `avc1` profiles (it says
+  OK for the baseline one), so switching VP9 off (`media.mediasource.vp9.enabled`; the
+  `media.mediasource.webm.enabled` of older notes no longer exists) does not yet make YouTube send MP4.
 - **Pings from a laptop on Wi-Fi are no measure of the board**: during a film it lost 100% of them while the
   wired workstation lost none in the same seconds.
 

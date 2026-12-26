@@ -33,7 +33,12 @@
  * SSH logins had its SYN dropped or its session reset (2026-12-16,
  * docs/STABILITY.md K8). A slot carries its own buffers (~65 KB), so 64 is ~4 MB
  * of the board's 8 GiB; lookups scan the table, which is why not more. */
-#define TCP_MAX_CONNS   64u
+/* **Sized for a browser** (2026-12-26). It was 64: one page of a browser
+ * opens some sixty connections beside the system's own listeners, the table
+ * filled, and whatever came next was refused: a player's fetch of its audio
+ * (a film that stayed at its first second), a login. `table_full` and
+ * `most_in_use` in /proc/net/stack say how near it comes. */
+#define TCP_MAX_CONNS   256u
 #define TCP_HELD_SEGMENTS 4u
 /* How many SACK blocks fit in a segment's options: the area is 40 bytes, a
  * block is eight, and the option's header plus the two NOPs that keep it
@@ -234,6 +239,8 @@ struct tcp_stats {
     uint32_t window_updates;   /* ACKs sent because a read reopened the window */
     uint32_t acks_unsent;      /* ACKs the interface would not take */
     uint32_t time_wait_recycled; /* TIME_WAIT slots given up because the table was full */
+    uint32_t table_full;         /* connections refused because it was, with nothing to give up */
+    uint32_t most_in_use;        /* the most connections the table has held at once */
     uint32_t fin_wait_2_expired; /* ownerless FIN_WAIT_2 connections given up after TCP_FIN_WAIT_2_MS */
     /* The last segment that met no connection, and the last timeout
      * retransmission: a reset a peer reads as "connection reset" is one

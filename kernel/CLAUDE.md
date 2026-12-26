@@ -651,6 +651,9 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   it composes. The port (`namedarea_set_gpu_export`) is set with the GPU's nodes; ENOTTY without.
   `tests/gpu/gl/eglscanout <frames> <w> <h> <pages> <area>` draws into a part and reads it back through the
   area: 8.6 ms a frame at 1280x640, 1.1 ms to make fresh, 5 ms to copy out.
+- **The table of TCP connections holds 256** (2026-12-26; it was 64). `/proc/net/stack` says `tcp_most_in_use` and
+  `tcp_table_full`: a browser's page was seen to hold 27 at once, so 64 was not what stalled YouTube, but one
+  more window would have met it.
 - **KDL's `threads` shows each thread's class and virtual clock** (`rt=`, `vruntime_ms=`, 2026-12-26): who the
   fair class will run next, when something seems starved.
 - **The report of a dying program names the thread and the mapping at the fault** (2026-12-26): "in thread 396

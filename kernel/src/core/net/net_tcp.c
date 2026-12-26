@@ -68,14 +68,24 @@ static struct tcp_conn *recycle_time_wait(struct tcp_stack *s) {
     return oldest;
 }
 
+static void note_how_many_are_used(struct tcp_stack *s) {
+    uint32_t used = 0;
+    for (uint32_t i = 0; i < TCP_MAX_CONNS; i++) {
+        used += s->conns[i].used ? 1u : 0u;
+    }
+    s->stats.most_in_use = used > s->stats.most_in_use ? used : s->stats.most_in_use;
+}
+
 struct tcp_conn *tcp_alloc(struct tcp_stack *s) {
     struct tcp_conn *c = free_slot(s);
     c = c != NULL ? c : recycle_time_wait(s);
     if (c == NULL) {
+        s->stats.table_full++;
         return NULL;
     }
     net_zero(c, sizeof *c);
     c->used = true;
+    note_how_many_are_used(s);
     c->stack = s;
     c->state = TCP_CLOSED;
     c->families = TCP_FAMILY_V4;

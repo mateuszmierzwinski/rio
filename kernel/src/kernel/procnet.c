@@ -252,6 +252,8 @@ static uint32_t stack_file(char *out, uint32_t room) {
     put_counter(&t, "tcp_drop_bad_reset", c->drop_bad_reset);
     put_counter(&t, "tcp_acks_unsent", c->acks_unsent);
     put_counter(&t, "tcp_time_wait_recycled", c->time_wait_recycled);
+    put_counter(&t, "tcp_table_full", c->table_full);
+    put_counter(&t, "tcp_most_in_use", c->most_in_use);
     put_counter(&t, "tcp_fin_wait_2_expired", c->fin_wait_2_expired);
     put_seen(&t, "tcp_last_no_socket", &c->last_no_socket);
     put_seen(&t, "tcp_last_retransmit", &c->last_retransmit);
