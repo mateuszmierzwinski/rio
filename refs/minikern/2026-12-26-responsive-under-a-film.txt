@@ -57,5 +57,9 @@ a minute; a frame is 16.7 ms):
 
 So the pointer is where the mouse is within a few milliseconds of a frame's start, sixty times a second,
 whatever else the frame does, and 2 frames of 7,214 began late. Left: what the mouse and keyboard add before
-displayd (USB polled every 8 ms), and a live theme's wallpaper, which is still made in the frame every ten
-minutes when a theme is set.
+displayd (USB polled every 8 ms).
+
+A live theme's picture for a new step of the clock is made by the looking thread too (it was made in the
+frame every ten minutes, and the minute was read from a file in the frame every second, theme or none). With
+the winter theme set and the pretended minute moved from 600 to 1260: the picture changed, and across the
+step the longest look was 10.94 ms and the longest composing 16.10 ms (the whole screen, once).

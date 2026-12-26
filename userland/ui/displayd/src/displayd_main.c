@@ -978,6 +978,12 @@ static void show_wallpaper(void) {
 /* The minute of the day by the clock the panel shows. A number in
  * /run/rio-theme-minute stands in for it: a way to see a theme at another
  * time of day (nothing writes that file but a person trying things). */
+/* The theme the desktop follows, for the looking thread, and the picture
+ * that thread made for a new step of the clock: taken by the frame's thread
+ * (NULL: none waiting). An exchange each way, no lock. */
+static _Atomic int wanted_theme;
+static _Atomic(struct theme_picture *) picture_made;
+
 static uint32_t minute_of_the_day(void) {
     time_t t = time(NULL);
     struct tm tm;
@@ -1031,22 +1037,58 @@ static void take_wallpaper(const char *path) {
  * day made anew when the clock has moved a step on, or at once when
  * `afresh` (the theme was just chosen), and its shade and darkness taken by
  * the glass and passed to the programs. Looked at once a second. */
-static void follow_theme(bool afresh) {
-    uint32_t minute = minute_of_the_day(), step = minute / THEME_STEP_MINUTES;
-    struct theme_look look = theme_look_at(d.theme, minute);
-    struct canvas wallpaper = {0}, blurred = {0};
-    if (d.theme == THEME_NONE || (!afresh && step == d.theme_step)) {
-        return;
+/* A live theme's picture, made: by the frame's thread when the theme was
+ * just chosen, by the looking thread when the clock moved a step on. */
+struct theme_picture {
+    enum theme theme;
+    uint32_t step;
+    struct theme_look look;
+    struct canvas wallpaper, blurred;
+};
+
+/* The picture of `theme` at `minute`, or NULL without memory. */
+static struct theme_picture *make_theme_picture(enum theme theme, uint32_t minute, int32_t width, int32_t height) {
+    struct theme_picture *p = calloc(1, sizeof *p);
+    if (p == NULL) {
+        return NULL;
     }
-    d.theme_step = step;
-    if (wallpaper_live(&look, d.back.width, d.back.height, &wallpaper, &blurred) != 0) {
+    p->theme = theme, p->step = minute / THEME_STEP_MINUTES, p->look = theme_look_at(theme, minute);
+    if (wallpaper_live(&p->look, width, height, &p->wallpaper, &p->blurred) != 0) {
+        free(p);
+        return NULL;
+    }
+    return p;
+}
+
+static void drop_theme_picture(struct theme_picture *p) {
+    if (p != NULL) {
+        free(p->wallpaper.px), free(p->blurred.px);
+        free(p);
+    }
+}
+
+/* The picture becomes the desktop's, if it is still of the theme chosen. */
+static void put_theme_picture(struct theme_picture *p) {
+    if (p == NULL || p->theme != d.theme) {
+        drop_theme_picture(p);
         return;
     }
     free(d.wallpaper.px), free(d.blurred.px);
-    d.wallpaper = wallpaper, d.blurred = blurred;
+    d.wallpaper = p->wallpaper, d.blurred = p->blurred, d.theme_step = p->step;
     snprintf(d.wallpaper_path, sizeof d.wallpaper_path, "%s", THEMED);
-    take_look(&look);
+    take_look(&p->look);
     show_wallpaper();
+    free(p);
+}
+
+/* The theme just chosen (or the zone just changed) shown at once: made
+ * here, in the frame, as the user is waiting for it. Every later step's
+ * picture comes from the looking thread (`take_the_look`). */
+static void follow_theme(bool afresh) {
+    atomic_store(&wanted_theme, (int)d.theme);
+    if (afresh && d.theme != THEME_NONE) {
+        put_theme_picture(make_theme_picture(d.theme, minute_of_the_day(), d.back.width, d.back.height));
+    }
 }
 
 /* The time zone changed (System Settings wrote /etc/localtime anew): the
@@ -1169,6 +1211,23 @@ static void look_at_the_files(struct looked *l) {
     l->zone_changed = stat("/etc/localtime", &st) == 0 ? st.st_mtime : 0;
 }
 
+/* A live theme's picture for the step the clock is at, made when the theme
+ * or the step is not the one last made, and left for the frame's thread.
+ * One the frame's thread did not take is dropped for the newer. */
+static void a_picture_for_this_step(void) {
+    static int made_theme = THEME_NONE;
+    static uint32_t made_step = UINT32_MAX;
+    int theme = atomic_load(&wanted_theme);
+    uint32_t minute = minute_of_the_day();
+    if (theme == THEME_NONE || (theme == made_theme && minute / THEME_STEP_MINUTES == made_step)) {
+        made_theme = theme == THEME_NONE ? THEME_NONE : made_theme;
+        return;
+    }
+    made_theme = theme, made_step = minute / THEME_STEP_MINUTES;
+    drop_theme_picture(atomic_exchange(&picture_made, make_theme_picture((enum theme)theme, minute, d.back.width,
+                                                                         d.back.height)));
+}
+
 /* The looking thread: started once at the desktop's start, it runs for as
  * long as displayd does and is never joined (the process ends under it). Its
  * meters and panel state are its own; only `look` is shared. */
@@ -1181,6 +1240,7 @@ static void *keep_looking(void *unused) {
     for (;;) {
         sysmeter_sample(&meters, &shadow, now());
         look_at_the_files(&l);
+        a_picture_for_this_step();
         memcpy(l.meter, shadow.meter, sizeof l.meter);
         l.net_up = shadow.net_up, l.sound_on = shadow.sound_on;
         memcpy(l.net_text, shadow.net_text, sizeof l.net_text);
@@ -1232,7 +1292,7 @@ static bool take_the_look(const struct looked *l) {
     if (l->zone_changed != d.zone_changed) {
         take_zone();
     }
-    follow_theme(false);
+    put_theme_picture(atomic_exchange(&picture_made, NULL));
     return icons_changed;
 }
 
