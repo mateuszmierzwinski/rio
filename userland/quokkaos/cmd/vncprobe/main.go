@@ -17,17 +17,20 @@ import (
 )
 
 var (
-	addr     = flag.String("addr", "", "the server, host:port (required)")
-	passPath = flag.String("passfile", "", "file holding the password, mode 0600 (required)")
-	wait     = flag.Duration("wait", 90*time.Second, "how long to keep trying to connect")
-	save     = flag.String("save", "", "also write the screen to this new PNG file (a screenshot through the server)")
-	drag     = flag.String("drag", "", "x0,y0,x1,y1: drag with the left button, before -save (an interactive server)")
-	click    = flag.String("click", "", "x,y: a left click, before -drag and -type")
-	double   = flag.Bool("double", false, "make -click a double click")
-	move     = flag.String("move", "", "x,y: put the pointer there with no button down (a hover), after -click")
-	wheel    = flag.String("wheel", "", "x,y,n: n notches of the wheel there, down when positive, after -click")
-	typed    = flag.String("type", "", "text to type (ASCII), after -click and -drag")
-	key      = flag.String("key", "", "a key to press last: Escape, Return, BackSpace, Tab, F4, Super, Up, Down, Page_Up, Page_Down, Control+<a-z>, Control+Shift+<a-z>, Alt+<name> or Super+<name>")
+	addr       = flag.String("addr", "", "the server, host:port (required)")
+	passPath   = flag.String("passfile", "", "file holding the password, mode 0600 (required)")
+	wait       = flag.Duration("wait", 90*time.Second, "how long to keep trying to connect")
+	save       = flag.String("save", "", "also write the screen to this new PNG file (a screenshot through the server)")
+	drag       = flag.String("drag", "", "x0,y0,x1,y1: drag with the left button, before -save (an interactive server)")
+	click      = flag.String("click", "", "x,y: a left click, before -drag and -type")
+	double     = flag.Bool("double", false, "make -click a double click")
+	move       = flag.String("move", "", "x,y: put the pointer there with no button down (a hover), after -click")
+	wheel      = flag.String("wheel", "", "x,y,n: n notches of the wheel there, down when positive, after -click")
+	typed      = flag.String("type", "", "text to type (ASCII), after -click and -drag")
+	keyLatency = flag.Int("keylatency", 0, "press this many letters, one at a time, and time each until the framebuffer's rows change (run on the board, the typing window focused); 0: not")
+	fbPath     = flag.String("fb", "/dev/fb0", "with -keylatency: the framebuffer device")
+	fbRows     = flag.String("rows", "172,196,5120,200,850", "with -keylatency: first row, last row, bytes a row, first and last column of what is watched (32-bit pixels)")
+	key        = flag.String("key", "", "a key to press last: Escape, Return, BackSpace, Tab, F4, Super, Up, Down, Page_Up, Page_Down, Control+<a-z>, Control+Shift+<a-z>, Alt+<name> or Super+<name>")
 )
 
 func init() {
@@ -70,6 +73,9 @@ func probe() error {
 	if err := act(pw); err != nil {
 		return err
 	}
+	if *keyLatency > 0 {
+		return measureKeys(pw)
+	}
 	if *save == "" {
 		return nil
 	}
@@ -88,6 +94,24 @@ func act(pw []byte) error {
 	}
 	fmt.Printf("vncprobe: sent %d input events\n", len(events))
 	return nil
+}
+
+// measureKeys runs -keylatency: keys through the server, the framebuffer
+// read directly.
+func measureKeys(pw []byte) error {
+	var first, last, stride, left, right int
+	n, err := fmt.Sscanf(*fbRows, "%d,%d,%d,%d,%d", &first, &last, &stride, &left, &right)
+	if err != nil || n != 5 || last <= first || stride <= 0 || right <= left || right*4 > stride {
+		return errRows
+	}
+	fb, err := os.Open(*fbPath) // #nosec G304 -- the device the operator names
+	if err != nil {
+		return err
+	}
+	defer fb.Close() //nolint:errcheck // read-only
+	k := keyToPixel{fb: fb, offset: int64(first)*int64(stride) + int64(left)*4, stride: int64(stride), rows: last - first,
+		bytes: (right - left) * 4, send: sendKeyThrough(*addr, pw)}
+	return k.run(*keyLatency)
 }
 
 // screenshot captures the screen again and writes it to path.

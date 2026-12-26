@@ -6,6 +6,64 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-26 — 1.1.1798287297
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 99 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 1 open issue(s), 0 hotspot(s) to review, quality gate ERROR (analysis of 2026-12-26T07:07:03-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The second run of the same change, after the one thing the first run's follow-up found was fixed.
+
+- **Fixed since the entry below:** Binnacle's one open issue, `gomod:BN9401` (critical): gin v1.13.0 had come
+  out since the last scan. `go.mod` here and in `fssd` name v1.13.0 now (`go mod tidy` moved validator,
+  go-json, mimetype, x/arch and protobuf with it and dropped cloudwego/iasm and yaml.v3); the 282 host tests
+  pass, the new `statsd` is on the board, and the Go gate passes with it. This table's Binnacle line was read
+  before the scan that followed the fix: scanned again by hand afterwards, 0 open issues, gate OK.
+- **New code: no finding**, as below. govulncheck finds nothing in the moved modules.
+- **Older, unchanged:** gosec's 9 medium and 1 low and gitleaks' test fixture.
+
+## 2026-12-26 — 1.1.1798286810
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 99 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-24T19:40:10-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The change measured: `cmd/vncprobe` got `-keylatency` (`latency.go`: a key sent through the server, the
+framebuffer device read until its rows change), for timing a key to the pixel on the board.
+
+- **New code: no finding.** `cmd/vncprobe/latency.go`, `main.go` and their tests appear in no scanner's report.
+  Two lines carry a `#nosec` with its reason: G304 on the framebuffer device the operator names, G115 on a
+  letter's keysym. The race detector is clean over 99 targets.
+- **Older, unchanged:** gosec's 9 medium and 1 low and gitleaks' test fixture, the same counts as the entries
+  below.
+- The table's Binnacle line names an analysis of 2026-12-24: the script read the last analysis it found. Scanned
+  by hand after this run, the gate was **not** OK: one new issue, not in this change's code (`gomod:BN9401`, a
+  newer gin). It is fixed in the entry above.
+
 ## 2026-12-25 — 1.1.1798252729
 
 | Check | Result |

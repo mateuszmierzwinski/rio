@@ -63,3 +63,20 @@ A live theme's picture for a new step of the clock is made by the looking thread
 frame every ten minutes, and the minute was read from a file in the frame every second, theme or none). With
 the winter theme set and the pretended minute moved from 600 to 1260: the picture changed, and across the
 step the longest look was 10.94 ms and the longest composing 16.10 ms (the whole screen, once).
+
+After the last of these changes, a minute with the film in Firefox behind a terminal:
+    3605 frames in 60.1 s (60.0 a second), 1 late; composing took 1.48 ms a frame on average, 16.89 ms at most
+    the longest input and the cursor took: 6.63 ms
+    the longest the once-a-second look took: 0.67 ms
+    the longest the panel took: 8.48 ms
+    the longest composing and showing took: 9.19 ms
+
+A key to the pixel (vncprobe -keylatency 40, run on the board: a letter and BackSpace in turn sent through vncd
+into the terminal, /dev/fb0 read until the typed line's rows change). The key goes in at the end of a VNC login
+of about 90 ms, so the time from before the login is far too long and the time from after the key was handed
+over is too short by what the desktop did meanwhile; the second is the one that moves with the load:
+    idle:                 at most average 95.6 ms, worst 109.8 ms; at least average 1.6 ms, worst  3.9 ms
+    the film behind it:   at most average 72.2 ms, worst 138.1 ms; at least average 2.4 ms, worst 19.5 ms
+What it says: under the film the letter is on the screen within a frame or so of the key reaching the desktop
+(19.5 ms at worst of forty). What it does not say: an absolute key-to-pixel time, which needs a key that does not
+come through a login (a USB keyboard and a camera, or a test input of displayd's own).

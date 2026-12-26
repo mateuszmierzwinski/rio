@@ -11,6 +11,8 @@ import (
 var (
 	// errScript is a -click or -drag that is not numbers.
 	errScript = errors.New("vncprobe: -click is x,y, -drag x0,y0,x1,y1 and -wheel x,y,n (n notches, not 0, at most 100)")
+	// errRows is a -rows that is not five numbers that make a rectangle.
+	errRows = errors.New("vncprobe: -rows is first,last,bytes-a-row,left,right: last after first, right after left, inside a row")
 	// errType is -type text that is not printable ASCII (its keysyms are the
 	// characters themselves only there).
 	errType = errors.New("vncprobe: -type takes printable ASCII")

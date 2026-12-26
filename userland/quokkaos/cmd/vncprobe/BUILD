@@ -4,6 +4,7 @@ load("@io_bazel_rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 go_library(
     name = "vncprobe_lib",
     srcs = [
+        "latency.go",
         "main.go",
         "script.go",
     ],
@@ -26,6 +27,9 @@ go_binary(
 
 go_test(
     name = "vncprobe_test",
-    srcs = ["script_test.go"],
+    srcs = [
+        "latency_test.go",
+        "script_test.go",
+    ],
     embed = [":vncprobe_lib"],
 )
