@@ -414,7 +414,7 @@ over its content, the arrow over its tab row, over the desktop and while a windo
 | The file chooser | GTK's, which has no window here | the desktop's files window (rio-files) asked to choose | medium |
 | The clipboard | `HeadlessClipboard`: inside Firefox only | the desktop's (there is none yet) | medium |
 | Fonts | fontconfig and FreeType, Alpine's, with Alpine's font files | the desktop's fonts through the same two libraries: only their configuration | small |
-| Sound | PulseAudio's client library to soundd | as it is: soundd speaks that protocol | none |
+| Sound | RIO's own libpulse to soundd (cubeb's pulse backend, in the parent process) | done 2026-12-25: the sound area's policy (`areas.d/10-audio.conf`) did not name `/opt/rio/firefox/firefox`, so every stream failed with "couldn't init pulse's context" and pages played silently | none |
 | Drawing | WebRender in software (SWGL), every pixel on the processors | the GPU through the OS (plan E4.16's last condition): WebRender wants OpenGL ES 3, RIO has Vulkan | the largest single gain, and the largest piece of work |
 | Video | software decoders (libvpx, dav1d, ffvpx) | the JH7110's hardware decoder has no driver in RIO | large |
 | Between its processes | unix sockets with descriptors passed, memfd shared memory | as it is: the kernel has both, and ports and areas would mean rewriting Firefox's IPC | none |
