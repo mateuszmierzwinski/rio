@@ -45,7 +45,17 @@ a minute; a frame is 16.7 ms):
     the longest the panel took: 8.69 ms
     the longest composing and showing took: 13.05 ms
 
+  That 41 ms was not a theme (none is set on the board): the frame's thread took a mutex the looking thread
+  held when it lost its processor. With no lock between them (a count that is odd while the look is written),
+  two minutes of the film:
+    7214 frames in 120.2 s (60.0 a second), 2 late; composing took 1.46 ms a frame on average, 24.05 ms at most
+    the longest input and the cursor took: 6.16 ms
+    the longest programs' requests took: 7.72 ms
+    the longest the once-a-second look took: 6.71 ms
+    the longest the panel took: 11.77 ms
+    the longest composing and showing took: 11.18 ms
+
 So the pointer is where the mouse is within a few milliseconds of a frame's start, sixty times a second,
-whatever else the frame does, and 4 frames of 3,615 began late. Left: a live theme's wallpaper is made anew in
-the frame every few minutes (one frame of 40 ms); and what the mouse and keyboard add before displayd (USB
-polled every 8 ms).
+whatever else the frame does, and 2 frames of 7,214 began late. Left: what the mouse and keyboard add before
+displayd (USB polled every 8 ms), and a live theme's wallpaper, which is still made in the frame every ten
+minutes when a theme is set.

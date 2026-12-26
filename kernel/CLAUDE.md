@@ -623,7 +623,8 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   a register write) is placed right after the input is read, before the panel and the composing. `kill -USR1`
   makes displayd log its frames' figures and start counting again, with the longest each part took
   (`refs/minikern/2026-12-26-responsive-under-a-film.txt`). **Priority protects a thread from other threads,
-  not from what it asks the kernel for.**
+  not from what it asks the kernel for**, nor from a lock an ordinary thread holds: the first hand-over was a
+  mutex, and the frame waited 41 ms for the looking thread to get a processor back. It is a counted copy now.
 - **The desktop's threads are real-time** (2026-12-25): the `usbhid` kernel thread at 40, displayd round-robin at 20
   with `SCHED_RESET_ON_FORK` (0x40000000 with the policy in `sched_setscheduler`; without it a thread's class is its
   children's too, as on Linux, and everything displayd launched would run ahead of everything). musl's

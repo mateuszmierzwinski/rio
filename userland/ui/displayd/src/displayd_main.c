@@ -11,6 +11,7 @@
 #include <linux/futex.h>
 #include <limits.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -1148,11 +1149,16 @@ struct looked {
     char net_text[PANEL_STATUS_TEXT], sound_text[PANEL_STATUS_TEXT];
 };
 
+/* **No lock between the two threads.** The looking thread is of the
+ * ordinary class and may lose its processor at any moment; a mutex it held
+ * then kept the frame's thread waiting for as long as a browser kept the
+ * processors (41 ms, once in a minute: priority inversion). `made` is odd
+ * while `latest` is written, and the frame's thread takes a copy only when
+ * it read the same even count before and after: otherwise next frame. */
 static struct {
-    pthread_mutex_t lock; /* guards latest and made; held for a copy only */
+    _Atomic uint64_t made;
     struct looked latest;
-    uint64_t made;
-} look = {.lock = PTHREAD_MUTEX_INITIALIZER};
+} look;
 
 static void look_at_the_files(struct looked *l) {
     struct stat st = {0};
@@ -1179,9 +1185,9 @@ static void *keep_looking(void *unused) {
         l.net_up = shadow.net_up, l.sound_on = shadow.sound_on;
         memcpy(l.net_text, shadow.net_text, sizeof l.net_text);
         memcpy(l.sound_text, shadow.sound_text, sizeof l.sound_text);
-        pthread_mutex_lock(&look.lock);
-        look.latest = l, look.made++;
-        pthread_mutex_unlock(&look.lock);
+        atomic_fetch_add(&look.made, 1);
+        memcpy(&look.latest, &l, sizeof l);
+        atomic_fetch_add(&look.made, 1);
         sleep(1);
     }
     return NULL;
@@ -1198,12 +1204,16 @@ static void start_looking(void) {
 
 /* The last look, if there is one the frame's thread has not had: true then. */
 static bool a_new_look(struct looked *l) {
-    bool is_new;
-    pthread_mutex_lock(&look.lock);
-    is_new = look.made != d.looks_taken;
-    *l = look.latest, d.looks_taken = look.made;
-    pthread_mutex_unlock(&look.lock);
-    return is_new;
+    uint64_t made = atomic_load(&look.made);
+    if ((made & 1u) != 0 || made == d.looks_taken) {
+        return false;
+    }
+    memcpy(l, &look.latest, sizeof *l);
+    if (atomic_load(&look.made) != made) {
+        return false; /* written meanwhile: the next frame takes it */
+    }
+    d.looks_taken = made;
+    return true;
 }
 
 /* What a look found, taken into the desktop: the meters as they are, and the
