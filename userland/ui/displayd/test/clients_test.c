@@ -70,7 +70,7 @@ static void test_hostile_creates_are_refused(void) {
         {5, 4000, 10, 0, 4000},                           /* past the side limit */
         {6, 100, 100, 2, 100},                            /* unaligned */
         {0, 100, 100, 0, 100},                            /* no handle */
-        {8, 2048, 2048, 0, 2048},                         /* 16 MiB: past the area */
+        {8, 2048, 2048, WINDOW_SURFACE_BYTES / 2u + 4096u, 2048}, /* 16 MiB from past the middle: past the area */
     };
     fresh();
     for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {

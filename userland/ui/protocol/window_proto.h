@@ -29,7 +29,7 @@
 #define WINDOW_MAGIC 0x574f4952u /* "RIOW" */
 #define WINDOW_VERSION 1u
 #define WINDOW_SLOTS 4u
-#define WINDOW_SURFACE_BYTES (8u << 20)
+#define WINDOW_SURFACE_BYTES (32u << 20) /* a 1080p window twice (it is resized into a new part), a second window, pop-ups */
 #define WINDOW_RING 64u
 #define WINDOW_TITLE_MAX 48u
 #define WINDOW_SIDE_MAX 2048

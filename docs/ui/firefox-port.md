@@ -338,7 +338,7 @@ query for both, or `WidgetUtils::DOMWindowToWidget` is handed nothing and says n
 | Piece | What it does |
 |---|---|
 | `REQ_POPUP` in `window_proto.h`, `create_popup` in displayd's `clients.c` | a bare window (no tab, no frame) placed by its program from its own window's top left, on top; keys meant for it go to its window; no task in the panel |
-| `rio_window_open_popup()` | its pixels come from the half of the connection's surface the one open window is not in, handed out until the last pop-up closes; a process with two windows open has no pop-ups yet |
+| `rio_window_open_popup()` | its pixels come from a free part of the connection's surface. Since 2026-12-26 the surface is 32 MiB (it was 8) and every open window and pop-up has a part of its own, found first-fit (`room_of`): a second browser window has pop-ups and can be resized (`refs/ui/2026-12-26-firefox-second-window-popup.png`), and a 1080p window fits. Before, a window had one half and its pop-ups or next size the other |
 | `OpenRioPopup`, `RioOwner`, `RollUpPopups` in the widget's patch | opened at `Show(true)`, closed at `Show(false)`, closed and opened again when moved or resized; a press in the window that is not in a pop-up rolls the open ones up (`nsIRollupListener`), which is the widget code's job on every platform |
 
 With it: the desktop's light or dark goes to Firefox as `ui.systemUsesDarkTheme` (`FollowRioLook`, at a window's
