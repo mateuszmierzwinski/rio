@@ -124,3 +124,16 @@ before, the test hangs the board in its first run; on this one, 600 rounds pass.
 
 Left: the worst key under the disk writers is 72 ms. Holds of 5 ms remain in a write's filesystem step and
 one of 9.6 ms in the removal of a 400 MB file (its pages given back in one hold).
+
+The sound server under load (2026-12-26, later still). `pulseasync 10` (a ten-second tone through libpulse's
+asynchronous API to soundd), idle and with six busy shell loops started first:
+
+                                        stream time   requests   wall time
+    idle                                 9.98 s        146        11.3 s
+    six busy loops, the kernel before    0.00 s          2        50 s, 135 s (two runs)
+    six busy loops, the floor kept       9.98 s        146        11.3 s
+
+KDL's threads on the kernel before, with nothing running: soundd vruntime_ms=10862, every other thread 400 to
+800. The scheduler's floor was the least clock among the runnable threads of the moment; it only moves forward
+now (fair_floor_next). Firefox's media clock follows the audio device, so this is what stalled YouTube
+(docs/ui/youtube-playback-profile-2026-12-26.html).

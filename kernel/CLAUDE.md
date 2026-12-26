@@ -637,6 +637,14 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   segment's memory past its file part is left to the first touch (`minikern.eagerbss` is the way it was): a Go
   program's 32 MiB of `.bss` was 8,282 pages zeroed at every start, 69 ms with the lock, 17 ms now. **A page two
   segments meet on that came from the cache is copied before the second writes into it** (`own_copy_of`).
+- **The fair class's floor only moves forward** (2026-12-26, `fair_floor_next`, `min_vruntime` in `sched.c`). A
+  thread's virtual clock is the processor time it has had; the floor a woken or new thread is placed by was the
+  least clock among the threads runnable at that moment, which goes back when only something young runs. A daemon
+  with ten seconds on its clock (soundd) then got no turn until each newly started busy program had used ten
+  seconds itself: under six busy loops a tone through libpulse played nothing (its ten seconds took fifty and
+  more), and YouTube's clock, which follows the audio device, stood still. Kept as the greatest minimum ever seen,
+  it follows whoever runs alone, and sleepers are lifted to it when they wake: the same tone now plays in real time
+  under the same load. **KDL's `threads` shows `vruntime_ms`: one far above the rest is this.**
 - **A new thread is not a thread that woke** (2026-12-26, `fair_start_vruntime`). It starts at its creator's
   virtual clock, at least a slice behind the head of the queue. With a waker's credit, a loop that starts programs
   kept the head of the queue for its newborns: a terminal's key took 0.2 s to show and an ordinary thread woke

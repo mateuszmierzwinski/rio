@@ -56,6 +56,10 @@ uint64_t fair_slice_ns(uint32_t weight, uint32_t total_weight, uint64_t target_n
     return share < min_ns ? min_ns : share;
 }
 
+uint64_t fair_floor_next(uint64_t floor, uint64_t least, bool any) {
+    return any && least > floor ? least : floor;
+}
+
 uint64_t fair_start_vruntime(uint64_t creator, uint64_t minimum, uint64_t debit_ns) {
     uint64_t behind_the_head = minimum + debit_ns;
     return creator > behind_the_head ? creator : behind_the_head;

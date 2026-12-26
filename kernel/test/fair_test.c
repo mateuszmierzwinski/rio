@@ -129,7 +129,24 @@ static void test_a_new_thread_starts_where_its_creator_is(void) {
     KTEST_CHECK(minimum < fair_start_vruntime(minimum, minimum, slice));
 }
 
+/* The floor never goes back: a young thread running alone does not put a
+ * daemon's ten seconds "ahead" of everything started next. */
+static void test_the_floor_only_moves_forward(void) {
+    uint64_t floor = 0, credit = 6000000ull, slice = 1500000ull;
+    floor = fair_floor_next(floor, 10000000000ull, true); /* the daemon runs alone: the floor follows it */
+    KTEST_CHECK(floor == 10000000000ull);
+    floor = fair_floor_next(floor, 500000000ull, true);   /* then only a young shell runs */
+    KTEST_CHECK(floor == 10000000000ull);
+    floor = fair_floor_next(floor, 0, false);             /* then nothing does */
+    KTEST_CHECK(floor == 10000000000ull);
+    /* What the shell starts is placed by the floor, and the daemon, waking, is ahead of it. */
+    KTEST_CHECK(fair_start_vruntime(500000000ull, floor, slice) == floor + slice);
+    KTEST_CHECK(fair_wake_vruntime(10000000000ull, floor, credit) < fair_start_vruntime(500000000ull, floor, slice));
+    KTEST_CHECK(fair_floor_next(floor, floor + 7u, true) == floor + 7u);
+}
+
 int main(void) {
+    KTEST_RUN(test_the_floor_only_moves_forward);
     KTEST_RUN(test_a_new_thread_starts_where_its_creator_is);
     KTEST_RUN(test_nice_is_clamped_not_refused);
     KTEST_RUN(test_one_nice_level_is_about_ten_percent);
