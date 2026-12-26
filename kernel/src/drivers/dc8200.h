@@ -60,8 +60,16 @@ struct dc8200_overlay {
     phys_t image;
     uint32_t stride, width, height;
     uint32_t x, y, out_width, out_height;
+    /* Not 0: the image is NV12 video (BT.709, limited range), its luma at
+     * `image` and its interleaved chroma here, both `stride` bytes a line.
+     * The controller converts and scales as it scans: nothing is copied. */
+    phys_t chroma;
 };
 int dc8200_overlay_show(const struct dc8200_overlay *o);
+
+/* The next picture of a video already shown with `dc8200_overlay_show`:
+ * only the two addresses change, taken at the next frame. */
+void dc8200_overlay_next(phys_t luma, phys_t chroma);
 
 /* Takes overlay 0 off the screen. */
 void dc8200_overlay_hide(void);

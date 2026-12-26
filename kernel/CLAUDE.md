@@ -497,8 +497,18 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     ring topped up. Frames: the decoder keeps its own packed ones (with offset tables and motion vectors), and
     writes each picture to be shown unpacked as NV12 into a second set, which is given back by a query once used.
     All of it is one-run memory from the contiguous pool: 50 MiB for 1080p with six frames of each kind.
-  - Not there yet: an interface for programs, the unit's interrupt, more than 8 frames, H.265, a stream that
-    changes size, two commands in flight (the queue takes two), giving a frame to a display plane.
+  - **It plays** (`echo "play <file>" > /proc/vpu`): each shown frame goes to the display controller's scaling
+    plane as it is, NV12 (`dc8200_overlay_show` with `chroma`, `dc8200_overlay_next` for the addresses of each
+    later one; the plane converts with a BT.709 table derived in `display_yuv709_table` and scales to the
+    screen), at the stream's rate, through a port the composition root gives (`vpu_pictures_set_screen`). Nothing
+    is copied and no pixel passes a processor. Both films, two minutes each: every frame on time (3,600 in
+    119.995 s; 7,200 in 120.012 s), none late, none under six busy loops either, the machine 96% idle at 1080p60.
+    **A played frame is held for two pictures** before the decoder gets it back (the controller may still scan
+    it), so the unit is given two more shown frames than the stream needs: with only what it needs it ran out
+    after 15 frames and a picture command never ended.
+    **Nobody has looked at the monitor yet**: the plane is not in the framebuffer, so no screenshot shows it.
+  - Not there yet: an interface for programs, the unit's interrupt, more than 8 shown frames, H.265, a stream that
+    changes size, two commands in flight (the queue takes two), sound with it.
   - **`minikern.contig=` in `/boot/cmdline.txt` did not change the pool** (64 MiB still, 2026-12-26): not looked at.
 - **The freezer** (`sched_freeze_all`, plan S1.3): every program's thread pauses on its way back to user mode, where it holds
   nothing (`THREAD_FROZEN`); `sched_first_unfrozen` says who is not there yet, `sched_thaw_all` lets go. Invisible to parents;

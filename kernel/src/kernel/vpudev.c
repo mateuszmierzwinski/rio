@@ -180,25 +180,33 @@ static bool begins(const char *text, uint32_t n, const char *word) {
 
 /* "probe <path>": the firmware started, then the start of a raw H.264 stream
  * given to a session, which says what it found. "decode <path>": the same,
- * and every picture of it decoded and timed. */
-static int probe(const char *text, uint32_t n, bool decode) {
+ * and every picture of it decoded and timed. "play <path>": decoded and put
+ * on the screen at the film's pace. */
+static int probe(const char *text, uint32_t n) {
     char path[PROCFS_WRITE_MAX];
-    uint32_t len = 0;
-    for (uint32_t i = decode ? sizeof "decode " - 1u : sizeof "probe " - 1u; i < n && text[i] != '\n' && text[i] != ' '; i++) {
+    uint32_t len = 0, i = 0;
+    bool decode = text[0] == 'd', play = text[1] == 'l';
+    while (i < n && text[i] != ' ') {
+        i++; /* past the word */
+    }
+    for (i++; i < n && text[i] != '\n' && text[i] != ' '; i++) {
         path[len++] = text[i];
     }
     path[len] = '\0';
-    return vpudev_boot() != KERR_OK ? KERR_IO : decode ? vpu_pictures_run(path, 0) : vpu_session_probe(path);
+    if (vpudev_boot() != KERR_OK) {
+        return KERR_IO;
+    }
+    return decode || play ? vpu_pictures_run(path, 0, play) : vpu_session_probe(path);
 }
 
-/* "on", "boot", "probe <path>" or "decode <path>", from root. */
+/* "on", "boot", "probe <path>", "decode <path>" or "play <path>", from root. */
 static int32_t written(const char *text, uint32_t n) {
     int rc;
     if (uspace_euid() != 0u) {
         return KERR_PERM;
     }
-    if (begins(text, n, "probe ") || begins(text, n, "decode ")) {
-        rc = probe(text, n, text[0] == 'd');
+    if (begins(text, n, "probe ") || begins(text, n, "decode ") || begins(text, n, "play ")) {
+        rc = probe(text, n);
     } else if (begins(text, n, "boot")) {
         rc = vpudev_boot();
     } else if (begins(text, n, "on")) {

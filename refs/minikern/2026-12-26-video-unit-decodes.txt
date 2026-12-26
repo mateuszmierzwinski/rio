@@ -46,3 +46,16 @@ Memory: ContigFree 15,056 kB of 65,536 with everything allocated (firmware 3 MiB
 18, shown frames 18, motion 4, tables 0.7, task 15).
 
 The Go gate passes on this kernel (39 of 39).
+
+Played onto the display controller's plane (later the same day; `echo "play <file>" > /proc/vpu`, screen 1280x720,
+the plane scaling 1920x1080 NV12 to it and converting BT.709 as it scans):
+
+                                    frames   wall        late   decode errors   underflow   vsyncs lost
+    30 fps film, idle board         3600     119.995 s   0      0               no          0
+    60 fps film, idle board         7200     120.012 s   0      0               no          0
+    30 fps film, six busy loops     3600     120.041 s   0      0               no          0
+
+/proc/stat over the 60 fps run (the desktop and every service running): user 710, system 1,219, idle 46,534
+ticks: 96% idle. The first try stalled after 15 frames (run: rc -110, run_no_frame: 1): two shown frames are
+held for the screen, and the unit had been given only the six the stream needs.
+Not yet confirmed by eye: the plane is not part of the framebuffer a screenshot reads.

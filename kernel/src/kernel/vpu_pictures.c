@@ -8,11 +8,13 @@
 #include "core/errno.h"
 #include "core/vpubuf.h"
 #include "kernel/dmamem.h"
+#include "kernel/sched.h"
 #include "kernel/vpu_cmd.h"
 #include "kernel/vpu_session.h"
 #include "lib/kfmt.h"
 
 #define FRAMES_MAX 8u /* one "set frames" command's worth: more needs a second */
+#define FRAMES_HELD 2u /* shown frames the screen may still be scanning */
 #define PICTURE_LIMIT_NS 3000000000ull
 #define BYTES_AS_THEY_ARE 0xfu
 
@@ -63,10 +65,21 @@ enum {
 
 static struct {
     struct vpubuf_sizes size;
-    uint32_t count;
+    uint32_t count;       /* frames the decoder keeps for itself: what the stream needs */
+    uint32_t shown_count; /* frames for showing: two more, held while the screen scans them */
     struct dma_mem kept, shown, motion, tables, task;
 } frames;
 static struct vpu_run run = {.rc = KERR_NODEV};
+static const struct vpu_screen *screen;
+static struct {
+    bool on;
+    uint64_t from, interval_ns;
+    uint32_t held[FRAMES_HELD]; /* the frames last put up: the controller may still scan them */
+} playing;
+
+void vpu_pictures_set_screen(const struct vpu_screen *to) {
+    screen = to;
+}
 static const uint32_t sum_at[VPU_SUMS] = {0u, 30u, 100u, 1000u};
 
 static int unit_memory(const char *name, uint32_t bytes, struct dma_mem *m) {
@@ -93,29 +106,30 @@ static int make_the_frames(const struct vpu_stream *s) {
     int rc;
     vpubuf_sizes_h264(s->width, s->height, &frames.size);
     frames.count = s->frames_needed;
-    if (frames.count == 0 || frames.count > FRAMES_MAX) {
+    frames.shown_count = frames.count + FRAMES_HELD;
+    if (frames.count == 0 || frames.shown_count > FRAMES_MAX) {
         return KERR_NOTSUP;
     }
     rc = unit_memory("vpu-kept", frames.count * (z->packed_luma + z->packed_chroma), &frames.kept);
-    rc = rc != KERR_OK ? rc : unit_memory("vpu-shown", frames.count * z->shown, &frames.shown);
+    rc = rc != KERR_OK ? rc : unit_memory("vpu-shown", frames.shown_count * z->shown, &frames.shown);
     rc = rc != KERR_OK ? rc : unit_memory("vpu-motion", frames.count * z->motion, &frames.motion);
     rc = rc != KERR_OK ? rc : unit_memory("vpu-tables", frames.count * (z->luma_table + z->chroma_table), &frames.tables);
     return rc != KERR_OK ? rc : unit_memory("vpu-task", vpubuf_task_bytes(s->vlc_bytes, s->param_bytes), &frames.task);
 }
 
 /* What both kinds of frame are told the same way. */
-static void describe_frames(const struct vpu_stream *s, uint32_t info) {
+static void describe_frames(const struct vpu_stream *s, uint32_t info, uint32_t count) {
     vpu_wr(A_PICTURE_SIZE, (s->width << 16) | s->height);
     vpu_wr(A_FRAME_INFO, info | FRAME_PIXEL_ORDER | frames.size.stride);
     vpu_wr(A_OPTION, FRAMES_FIRST_AND_LAST);
-    vpu_wr(A_FRAME_NUMBERS, (0u << 8) | (frames.count - 1u));
+    vpu_wr(A_FRAME_NUMBERS, (0u << 8) | (count - 1u));
 }
 
 /* The frames the unit writes pictures into as they are shown: NV12. */
 static int register_shown_frames(const struct vpu_stream *s) {
     const struct vpubuf_sizes *z = &frames.size;
-    describe_frames(s, FRAME_FOR_SHOWING | FRAME_CHROMA_TOGETHER);
-    for (uint32_t i = 0; i < frames.count; i++) {
+    describe_frames(s, FRAME_FOR_SHOWING | FRAME_CHROMA_TOGETHER, frames.shown_count);
+    for (uint32_t i = 0; i < frames.shown_count; i++) {
         uint32_t luma = at(&frames.shown, i * z->shown);
         vpu_wr(A_LUMA0 + 16u * i, luma);
         vpu_wr(A_CHROMA0 + 16u * i, luma + z->shown_luma);
@@ -132,7 +146,7 @@ static int register_kept_frames(const struct vpu_stream *s) {
     const struct vpubuf_sizes *z = &frames.size;
     vpu_wr(A_TASK_BASE, at(&frames.task, 0));
     vpu_wr(A_TASK_SIZE, vpubuf_task_bytes(s->vlc_bytes, s->param_bytes));
-    describe_frames(s, 0);
+    describe_frames(s, 0, frames.count);
     for (uint32_t i = 0; i < frames.count; i++) {
         uint32_t luma = at(&frames.kept, i * (z->packed_luma + z->packed_chroma));
         uint32_t tables = at(&frames.tables, i * (z->luma_table + z->chroma_table));
@@ -192,18 +206,54 @@ static uint32_t sum_of_frame(uint32_t index, uint32_t rows) {
     return h;
 }
 
-/* A frame came out for showing: summed when it is one of the chosen, and
- * given back to the decoder. */
+static void give_back(uint32_t index) {
+    vpu_wr(A_GIVE_BACK, 1u << index);
+    vpu_wr(A_KEEP_SHOWN, 0);
+    (void)vpu_query(vpu_session_instance(), QUERY_SHOWN);
+}
+
+/* The frame on the screen at its time: the wait for it, then the plane
+ * told where the picture is. How late it was is counted. */
+static void put_up(uint32_t index, uint32_t rows) {
+    uint64_t luma = dma_address(&frames.shown, (uint64_t)index * frames.size.shown);
+    uint64_t due, now;
+    if (run.shown == 0) {
+        playing.from = timer_ns(); /* the film's clock starts with its first frame */
+    }
+    due = playing.from + (uint64_t)run.shown * playing.interval_ns;
+    (void)sched_sleep_until(due);
+    now = timer_ns();
+    if (run.shown == 0) {
+        (void)screen->show(luma, luma + frames.size.shown_luma, frames.size.stride, frames.size.stride, rows);
+    } else {
+        screen->next(luma, luma + frames.size.shown_luma);
+    }
+    if (now > due + playing.interval_ns) {
+        uint32_t ms = (uint32_t)((now - due) / 1000000ull);
+        run.late++, run.late_worst_ms = ms > run.late_worst_ms ? ms : run.late_worst_ms;
+    }
+}
+
+/* A frame came out for showing: summed when it is one of the chosen; played,
+ * it goes up and the one put up two before it is given back to the decoder
+ * (the controller may scan the last for a frame more); not played, it is
+ * given back at once. */
 static void take_a_shown_frame(uint32_t index, uint32_t rows) {
-    for (uint32_t i = 0; i < VPU_SUMS; i++) {
+    uint32_t back = index;
+    for (uint32_t i = 0; i < VPU_SUMS && !playing.on; i++) {
         if (run.shown == sum_at[i]) {
             run.sum_at[i] = run.shown, run.sum[i] = sum_of_frame(index, rows);
         }
     }
+    if (playing.on) {
+        put_up(index, rows);
+        back = playing.held[run.shown % FRAMES_HELD];
+        playing.held[run.shown % FRAMES_HELD] = index;
+    }
     run.shown++;
-    vpu_wr(A_GIVE_BACK, 1u << index);
-    vpu_wr(A_KEEP_SHOWN, 0);
-    (void)vpu_query(vpu_session_instance(), QUERY_SHOWN);
+    if (!playing.on || run.shown > FRAMES_HELD) {
+        give_back(back);
+    }
 }
 
 /* The result of the picture command that just ended. False at the stream's end. */
@@ -245,17 +295,27 @@ static int decode_them_all(const struct vpu_stream *s, uint32_t limit) {
     return rc;
 }
 
-int vpu_pictures_run(const char *path, uint32_t limit) {
+/* A played run's clock: H.264 gives its rate in fields, two a frame. */
+static void start_playing(const struct vpu_stream *s, bool play) {
+    playing.on = play && screen != NULL;
+    playing.interval_ns = s->rate_num != 0 && s->rate_den != 0 ? 2000000000ull * s->rate_den / s->rate_num : 33333333ull;
+}
+
+int vpu_pictures_run(const char *path, uint32_t limit, bool play) {
     struct vpu_stream s;
     uint64_t from;
     run = (struct vpu_run){0};
     run.rc = vpu_session_open(path);
     vpu_session_stream(&s);
+    start_playing(&s, play);
     run.rc = run.rc != KERR_OK ? run.rc : make_the_frames(&s);
     run.rc = run.rc != KERR_OK ? run.rc : register_the_frames(&s);
     from = timer_ns();
     run.rc = run.rc != KERR_OK ? run.rc : decode_them_all(&s, limit);
     run.wall_ms = (uint32_t)((timer_ns() - from) / 1000000ull);
+    if (playing.on) {
+        screen->hide();
+    }
     vpu_session_close();
     kprintf("vpu: %s: rc %d, %u pictures decoded, %u shown in %u ms\n", path, run.rc, run.decoded, run.shown, run.wall_ms);
     return run.rc;
@@ -268,9 +328,11 @@ uint32_t vpu_pictures_status(char *out, uint32_t room) {
     }
     n = kfmt_snprintf(out, room,
                       "run: rc %d (fail 0x%x)\nrun_decoded: %u\nrun_shown: %u\nrun_errors: %u\nrun_no_frame: %u\n"
-                      "run_wall_ms: %u\nrun_unit_ms: %u\nrun_worst_us: %u\nrun_shown_per_second: %u\n",
+                      "run_wall_ms: %u\nrun_unit_ms: %u\nrun_worst_us: %u\nrun_shown_per_second: %u\n"
+                      "run_played: %s\nrun_late: %u (worst %u ms)\n",
                       run.rc, run.fail, run.decoded, run.shown, run.errors, run.no_frame, run.wall_ms, run.unit_ms,
-                      run.worst_us, run.wall_ms != 0 ? run.shown * 1000u / run.wall_ms : 0u);
+                      run.worst_us, run.wall_ms != 0 ? (uint32_t)((uint64_t)run.shown * 1000u / run.wall_ms) : 0u,
+                      playing.on ? "yes" : "no", run.late, run.late_worst_ms);
     for (uint32_t i = 0; i < VPU_SUMS && n < room; i++) {
         n += kfmt_snprintf(out + n, room - n, "run_sum_%u: 0x%x\n", sum_at[i], run.sum[i]);
     }

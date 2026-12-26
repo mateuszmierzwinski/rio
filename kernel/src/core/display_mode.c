@@ -259,6 +259,25 @@ uint32_t display_scale_factor(uint32_t src, uint32_t dst) {
     return (uint32_t)((((uint64_t)src - 1u) << 16) / (dst - 1u));
 }
 
+/* 1024 * (1023 / 876): full-range luma from 64..940. */
+#define LUMA_GAIN 1196
+/* 1024 * (1023 / 896) * the standard's weight, rounded: chroma from 64..960. */
+#define CR_TO_R 1841  /* 1.5748 */
+#define CB_TO_G (-219) /* 0.1873 */
+#define CR_TO_G (-547) /* 0.4681 */
+#define CB_TO_B 2169  /* 1.8556 */
+
+void display_yuv709_table(int32_t out[YUV_TABLE_WORDS]) {
+    const int32_t weights[9] = {LUMA_GAIN, 0, CR_TO_R, LUMA_GAIN, CB_TO_G, CR_TO_G, LUMA_GAIN, CB_TO_B, 0};
+    for (uint32_t i = 0; i < 9u; i++) {
+        out[i] = weights[i];
+    }
+    for (uint32_t row = 0; row < 3u; row++) { /* what makes black black and grey grey */
+        out[9u + row] = -(weights[row * 3u] * 64 + (weights[row * 3u + 1u] + weights[row * 3u + 2u]) * 512);
+    }
+    out[12] = 64, out[13] = 940, out[14] = 64, out[15] = 960;
+}
+
 /* The weight on tap 4 at `phase`: half at phase 0, all of it at the last. */
 static uint32_t far_tap_weight(uint32_t phase) {
     return SCALER_ONE / 2u + phase * (SCALER_ONE / 2u) / (SCALER_PHASES - 1u);

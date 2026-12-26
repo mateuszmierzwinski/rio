@@ -109,6 +109,16 @@ uint32_t display_scale_factor(uint32_t src, uint32_t dst);
 #define SCALER_KERNEL_WORDS 128u
 void display_scaler_kernel(uint32_t out[SCALER_KERNEL_WORDS]);
 
+/* ── YUV pictures on a plane ────────────────────────────────────────────── */
+
+/* What the controller's YUV-to-RGB stage is loaded with for BT.709 video in
+ * the limited range (HD film): nine weights in 1/1024 (R, G, B rows over Y,
+ * Cb, Cr), three constants, then the bounds Y and chroma are clamped to.
+ * The stage works on ten-bit samples: black is 64, grey chroma 512. Derived
+ * here from the standard (Kr 0.2126, Kb 0.0722), not taken from a table. */
+#define YUV_TABLE_WORDS 16u
+void display_yuv709_table(int32_t out[YUV_TABLE_WORDS]);
+
 /* A test image for an overlay: `side`×`side` ARGB8888, opaque, in four
  * quadrants (red, green, blue, white), so a scaled or misplaced copy is
  * told apart from a right one by eye. */

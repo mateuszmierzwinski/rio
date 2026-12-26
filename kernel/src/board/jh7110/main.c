@@ -118,6 +118,7 @@
 #include "kernel/wallclock.h"
 #include "drivers/temp_jh7110.h"
 #include "drivers/xhci.h"
+#include "kernel/vpu_pictures.h"
 #include "kernel/vpudev.h"
 #include "drivers/wdt_jh7110.h"
 #include "drivers/pwm_jh7110.h"
@@ -3063,7 +3064,7 @@ static bool count_the_fetches(const char *step, uint32_t width, uint32_t height,
  * the registers read back, the underflow flag, then the counters. */
 static bool overlay_step(const char *step, uint32_t side, uint32_t out, const struct fb_mode *screen) {
     uint32_t r[DC8200_OVERLAY_READBACK];
-    struct dc8200_overlay o = {mmu_virt_to_phys(overlay_image), OVERLAY_SIDE * 4u, side, side, 64u, 64u, out, out};
+    struct dc8200_overlay o = {mmu_virt_to_phys(overlay_image), OVERLAY_SIDE * 4u, side, side, 64u, 64u, out, out, 0};
     int rc = out != 0u ? dc8200_overlay_show(&o) : KERR_OK;
     if (out == 0u) {
         dc8200_overlay_hide();
@@ -3097,7 +3098,7 @@ static void try_the_overlay(const struct fb_mode *screen) {
  * controller's fetches of it over ten frames — the board suite's evidence,
  * since no monitor sees it. */
 static int show_program_overlay(phys_t image, const struct fb_overlay *o) {
-    struct dc8200_overlay d = {image, o->stride, o->width, o->height, o->x, o->y, o->out_width, o->out_height};
+    struct dc8200_overlay d = {image, o->stride, o->width, o->height, o->x, o->y, o->out_width, o->out_height, 0};
     struct fb_mode screen;
     phys_t base;
     (void)ccache_flush_range(image, (uint64_t)o->stride * o->height);
@@ -3500,6 +3501,29 @@ static uint32_t display_status(char *out, uint32_t room) {
     return at;
 }
 
+/* The video unit's frames on the display controller's scaling plane: the
+ * largest picture of the film's shape the screen holds, centred. */
+static int video_show(uint64_t luma, uint64_t chroma, uint32_t stride, uint32_t width, uint32_t height) {
+    struct fb_mode mode;
+    phys_t base = 0;
+    struct dc8200_overlay o = {.image = luma, .chroma = chroma, .stride = stride, .width = width, .height = height};
+    if (fbdev_memory(&base, &mode) != KERR_OK) {
+        return KERR_NODEV;
+    }
+    o.out_width = mode.width, o.out_height = (uint32_t)((uint64_t)mode.width * height / width);
+    if (o.out_height > mode.height) {
+        o.out_height = mode.height, o.out_width = (uint32_t)((uint64_t)mode.height * width / height);
+    }
+    o.x = (mode.width - o.out_width) / 2u, o.y = (mode.height - o.out_height) / 2u;
+    return dc8200_overlay_show(&o);
+}
+
+static void video_next(uint64_t luma, uint64_t chroma) {
+    dc8200_overlay_next(luma, chroma);
+}
+
+static const struct vpu_screen video_screen = {video_show, video_next, dc8200_overlay_hide};
+
 /* `/proc/display`, which root may write "unplug" or "plug" to (a test of what
  * a cable does), `/proc/displaypause`, and the programs on the display paused
  * while the monitor is away (E2.13). */
@@ -3528,6 +3552,7 @@ static void bring_up_display(uint64_t dtb) {
     install_the_display_files();
     if (tree) {
         vpudev_install(&fdt);
+        vpu_pictures_set_screen(&video_screen);
     }
     start_the_freezer_test_if_asked();
     install_hibernation();

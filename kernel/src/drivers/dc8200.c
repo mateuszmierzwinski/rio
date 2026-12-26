@@ -136,6 +136,15 @@ void dc8200_cursor_read(uint32_t *config, uint32_t *address, uint32_t *location)
 #define OVL_SCALE_CONFIG 0x1c00u
 #define OVL_WATER_MARK 0x1dc0u
 #define OVL_CONFIG_EX 0x2540u
+#define OVL_U_STRIDE 0x18c0u
+#define OVL_V_STRIDE 0x1900u
+#define OVL_YUV_COEF0 0x1ec0u /* five words of weights, 0x40 apart, then three constants */
+#define OVL_Y_CLAMP 0x22c0u
+#define OVL_UV_CLAMP 0x2300u
+#define OVL_FORMAT_NV12 (17u << 16)
+#define OVL_COLOR_709 (1u << 5)
+#define OVL_PATH_RGB (1u << 29)
+#define OVL_PATH_YUV (1u << 30)
 #define OVL_ENABLE (1u << 24)
 #define OVL_COMMIT (1u << 31)
 #define OVL_FORMAT_ARGB8888 (6u << 16)
@@ -186,9 +195,46 @@ static void program_the_scaler(const struct dc8200_overlay *o) {
 }
 
 static bool overlay_fits(const struct dc8200_overlay *o) {
-    return (o->image >> 32) == 0 && o->width != 0 && o->height != 0 && o->out_width != 0 &&
+    uint32_t bytes_a_pixel = o->chroma != 0 ? 1u : 4u;
+    return (o->image >> 32) == 0 && (o->chroma >> 32) == 0 && o->width != 0 && o->height != 0 && o->out_width != 0 &&
            o->out_height != 0 && o->x + o->out_width <= PLANE_XY_MAX && o->y + o->out_height <= PLANE_XY_MAX &&
-           o->stride >= o->width * 4u;
+           o->stride >= o->width * bytes_a_pixel;
+}
+
+/* The YUV-to-RGB stage for HD video: weights two to a word, then the last
+ * weight, the constants and the clamps. */
+static void load_the_colour_table(void) {
+    int32_t t[YUV_TABLE_WORDS];
+    display_yuv709_table(t);
+    for (uint32_t i = 0; i < 4u; i++) {
+        put(OVL_YUV_COEF0 + 0x40u * i, ((uint32_t)t[2u * i] & 0xffffu) | ((uint32_t)t[2u * i + 1u] << 16));
+    }
+    for (uint32_t i = 0; i < 4u; i++) {
+        put(OVL_YUV_COEF0 + 0x40u * (4u + i), (uint32_t)t[8u + i]);
+    }
+    put(OVL_Y_CLAMP, (uint32_t)t[12] | ((uint32_t)t[13] << 16));
+    put(OVL_UV_CLAMP, (uint32_t)t[14] | ((uint32_t)t[15] << 16));
+}
+
+/* What the overlay's config says of the image: ARGB, or NV12 through the
+ * colour stage. */
+static uint32_t overlay_format(const struct dc8200_overlay *o) {
+    if (o->chroma == 0) {
+        return OVL_FORMAT_ARGB8888;
+    }
+    load_the_colour_table();
+    put(OVL_U_STRIDE, o->stride);
+    put(OVL_V_STRIDE, o->stride);
+    return OVL_FORMAT_NV12 | OVL_COLOR_709 | OVL_PATH_YUV;
+}
+
+void dc8200_overlay_next(phys_t luma, phys_t chroma) {
+    if (regs != NULL) {
+        put(OVL_CONFIG, get(OVL_CONFIG) & ~OVL_COMMIT);
+        put(OVL_ADDRESS, (uint32_t)luma);
+        put(OVL_U_ADDRESS, (uint32_t)chroma);
+        put(OVL_CONFIG, get(OVL_CONFIG) | OVL_COMMIT);
+    }
 }
 
 int dc8200_overlay_show(const struct dc8200_overlay *o) {
@@ -200,7 +246,7 @@ int dc8200_overlay_show(const struct dc8200_overlay *o) {
     }
     hold_updates(true);
     put(OVL_ADDRESS, (uint32_t)o->image);
-    put(OVL_U_ADDRESS, 0u);
+    put(OVL_U_ADDRESS, (uint32_t)o->chroma);
     put(OVL_V_ADDRESS, 0u);
     put(OVL_STRIDE, o->stride);
     put(OVL_SIZE, o->width | (o->height << 15));
@@ -212,7 +258,7 @@ int dc8200_overlay_show(const struct dc8200_overlay *o) {
     put(OVL_DST_GLOBAL, OVL_ALPHA_FULL);
     put(OVL_BLEND_CONFIG, OVL_BLEND_OPAQUE);
     put(OVL_CONFIG_EX, OVL_Z_ABOVE_PRIMARY); /* display 0 */
-    put(OVL_CONFIG, OVL_ENABLE | OVL_FORMAT_ARGB8888);
+    put(OVL_CONFIG, OVL_ENABLE | overlay_format(o));
     hold_updates(false);
     return KERR_OK;
 }

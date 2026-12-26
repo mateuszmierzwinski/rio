@@ -210,6 +210,27 @@ static void test_the_scaler_kernel_is_linear_and_sums_to_one(void) {
 
 /* Ends land on ends: 128 → 256 steps 127/255 of a pixel; one pixel or none
  * is no scaling, and the arithmetic does not overflow at 4K. */
+/* One pixel through the table, as the controller computes it: ten-bit in,
+ * a value in 1/1024 of ten-bit out. */
+static int32_t through(const int32_t t[YUV_TABLE_WORDS], uint32_t row, int32_t y, int32_t cb, int32_t cr) {
+    return (t[row * 3u] * y + t[row * 3u + 1u] * cb + t[row * 3u + 2u] * cr + t[9u + row]) / 1024;
+}
+
+static void test_the_709_table_keeps_black_white_and_grey(void) {
+    int32_t t[YUV_TABLE_WORDS];
+    display_yuv709_table(t);
+    for (uint32_t row = 0; row < 3u; row++) {
+        KTEST_CHECK(through(t, row, 64, 512, 512) == 0);       /* black */
+        KTEST_CHECK(through(t, row, 940, 512, 512) == 1023);   /* white */
+        KTEST_CHECK(through(t, row, 502, 512, 512) == 511);    /* mid grey: no tint */
+    }
+    /* pure red in BT.709: Y 0.2126, Cb -0.1146, Cr 0.5 of the range */
+    KTEST_CHECK(through(t, 0, 250, 409, 960) >= 1018 && through(t, 0, 250, 409, 960) <= 1026);
+    KTEST_CHECK(through(t, 1, 250, 409, 960) >= -6 && through(t, 1, 250, 409, 960) <= 6);
+    KTEST_CHECK(through(t, 2, 250, 409, 960) >= -6 && through(t, 2, 250, 409, 960) <= 6);
+    KTEST_CHECK(t[12] == 64 && t[13] == 940 && t[14] == 64 && t[15] == 960);
+}
+
 static void test_scale_factors(void) {
     KTEST_CHECK(display_scale_factor(128, 256) == (127u << 16) / 255u);
     KTEST_CHECK(display_scale_factor(256, 256) == 1u << 16);
@@ -250,6 +271,7 @@ static void test_a_rate_from_nothing_is_zero(void) {
 }
 
 int main(void) {
+    KTEST_RUN(test_the_709_table_keeps_black_white_and_grey);
     KTEST_RUN(test_the_modes_refresh_at_60_hz);
     KTEST_RUN(test_a_measured_rate);
     KTEST_RUN(test_a_rate_from_nothing_is_zero);
