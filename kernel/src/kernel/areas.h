@@ -12,7 +12,9 @@
 #include "core/area.h"
 #include "core/fdt.h"
 
-#define AREAS_POOL_MIB 64u      /* the default; `minikern.contig=<MiB>`, 0 for none */
+#define AREAS_POOL_MIB 128u     /* the default (Matt 2026-12-26: a 1080p film in the video unit takes 56 MiB of
+                                * it); `minikern.contig=<MiB>` in the firmware's bootargs, 0 for none. The
+                                * pool is taken before `/boot/cmdline.txt` is read: the option there is too late */
 #define AREAS_POOL_MIB_MAX 1024u
 
 /* Sets the pool aside and makes areas work. Right after the memory map, while

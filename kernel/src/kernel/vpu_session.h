@@ -1,7 +1,7 @@
 /* vpu_session — one decoding session on the video unit: an instance of the
  * firmware with its working memory and a buffer for the stream. For now it
- * reads the header of a raw H.264 stream and says what the unit found
- * (`echo "probe <file>" > /proc/vpu`); pictures come next. */
+ * stream is pushed into it by whoever has the bytes (a program through
+ * `/dev/video-decoder`, the `/proc/vpu` instrument from a file). */
 #ifndef MINIKERN_KERNEL_VPU_SESSION_H
 #define MINIKERN_KERNEL_VPU_SESSION_H
 
@@ -21,14 +21,26 @@ struct vpu_stream {
     uint32_t took_ms;                /* the header command, issued to answered */
 };
 
-/* The firmware must be running (vpudev_boot). Creates the session, reads
- * `path` (a raw H.264 stream, Annex B: start codes), gives its start to the
- * unit and has it parse the header. One session at a time. */
-int vpu_session_open(const char *path);
+/* The firmware must be running (vpudev_boot). Creates the session: an
+ * instance with its working memory and an empty stream buffer. One at a
+ * time: KERR_BUSY while another is open. */
+int vpu_session_start(void);
 
-/* More of the file into the stream's buffer, as much as there is room for,
- * and the unit told; at the file's end the unit is told that too. */
-int vpu_session_feed(void);
+/* More of a raw H.264 stream (Annex B: start codes) into the buffer: how
+ * many of the bytes there was room for. */
+uint32_t vpu_session_push(const uint8_t *bytes, uint32_t n);
+
+/* How many bytes have been pushed in all, and whether the stream was ended. */
+uint64_t vpu_session_pushed(void);
+void vpu_session_end_of_stream(void);
+bool vpu_session_ended(void);
+
+/* Tells the unit how far the stream now goes (after a push, once the header
+ * is read; before that the header command says it). */
+int vpu_session_tell(void);
+
+/* Has the unit parse the header from what was pushed so far. */
+int vpu_session_header(void);
 
 /* The unit's read pointer (an address it reported), kept for the room. */
 void vpu_session_read_at(uint32_t address);
@@ -39,15 +51,12 @@ void vpu_session_stream_args(uint32_t *read, uint32_t *write, uint32_t *option);
 /* The session's instance word for commands (vpu_cmd.h). */
 uint32_t vpu_session_instance(void);
 
-/* Ends the session: the instance destroyed, the file let go. */
+/* Ends the session: the instance destroyed. */
 void vpu_session_close(void);
-
-/* Open, then close: what the header says. */
-int vpu_session_probe(const char *path);
 
 void vpu_session_stream(struct vpu_stream *out);
 
-/* The probe's result as text, for `/proc/vpu`. */
+/* The last header's answers as text, for `/proc/vpu`. */
 uint32_t vpu_session_status(char *out, uint32_t room);
 
 #endif

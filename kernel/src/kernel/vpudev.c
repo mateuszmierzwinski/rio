@@ -178,8 +178,8 @@ static bool begins(const char *text, uint32_t n, const char *word) {
     return word[i] == '\0';
 }
 
-/* "probe <path>": the firmware started, then the start of a raw H.264 stream
- * given to a session, which says what it found. "decode <path>": the same,
+/* "probe <path>": the firmware started, then a raw H.264 stream given to a
+ * session up to its first shown frame, which says what the header held. "decode <path>": the same,
  * and every picture of it decoded and timed. "play <path>": decoded and put
  * on the screen at the film's pace. */
 static int probe(const char *text, uint32_t n) {
@@ -196,7 +196,7 @@ static int probe(const char *text, uint32_t n) {
     if (vpudev_boot() != KERR_OK) {
         return KERR_IO;
     }
-    return decode || play ? vpu_pictures_run(path, 0, play) : vpu_session_probe(path);
+    return vpu_pictures_run(path, decode || play ? 0u : 1u, play);
 }
 
 /* "on", "boot", "probe <path>", "decode <path>" or "play <path>", from root. */

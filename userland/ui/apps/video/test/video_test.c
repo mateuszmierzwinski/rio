@@ -32,6 +32,35 @@ static void test_what_a_late_decoder_leaves_out(void) {
     CHECK(video_skip(1600000000) == VIDEO_SKIP_TO_WHOLE);
 }
 
+/* Pictures go in in the stream's order and their times come out in the
+ * order they are shown. */
+static void test_times_come_out_earliest_first(void) {
+    struct video_times t = {.n = 0};
+    int64_t pts = 0;
+    CHECK(!video_times_take(&t, &pts));
+    CHECK(video_times_put(&t, 0) && video_times_put(&t, 133) && video_times_put(&t, 66) && video_times_put(&t, 33));
+    CHECK(video_times_take(&t, &pts) && pts == 0);
+    CHECK(video_times_take(&t, &pts) && pts == 33);
+    CHECK(video_times_put(&t, 100));
+    CHECK(video_times_take(&t, &pts) && pts == 66);
+    CHECK(video_times_take(&t, &pts) && pts == 100);
+    CHECK(video_times_take(&t, &pts) && pts == 133);
+    CHECK(!video_times_take(&t, &pts));
+    for (uint32_t i = 0; i < VIDEO_TIMES; i++) {
+        CHECK(video_times_put(&t, (int64_t)i));
+    }
+    CHECK(!video_times_put(&t, 7)); /* full */
+}
+
+static void test_the_file_is_read_two_seconds_ahead(void) {
+    CHECK(video_may_read_on(0, 0));
+    CHECK(video_may_read_on(1900000000, 0));
+    CHECK(video_may_read_on(2000000000, 0));
+    CHECK(!video_may_read_on(2100000000, 0));
+    CHECK(video_may_read_on(2100000000, 200000000)); /* the clock moved on */
+    CHECK(video_may_read_on(-5, 1000));              /* a packet behind the clock is read at once */
+}
+
 static void test_a_film_fits_its_window(void) {
     struct video_rect r = video_fit(1920, 1080, 1152, 700);
     CHECK(r.w == 1152 && r.h == 648 && r.x == 0 && r.y == 26);
@@ -60,6 +89,8 @@ static void test_a_stage_is_summed(void) {
 int main(void) {
     test_when_a_picture_is_due();
     test_what_a_late_decoder_leaves_out();
+    test_times_come_out_earliest_first();
+    test_the_file_is_read_two_seconds_ahead();
     test_a_film_fits_its_window();
     test_a_stage_is_summed();
     return failures != 0;

@@ -118,6 +118,7 @@
 #include "kernel/wallclock.h"
 #include "drivers/temp_jh7110.h"
 #include "drivers/xhci.h"
+#include "kernel/vpu_node.h"
 #include "kernel/vpu_pictures.h"
 #include "kernel/vpudev.h"
 #include "drivers/wdt_jh7110.h"
@@ -3553,6 +3554,7 @@ static void bring_up_display(uint64_t dtb) {
     if (tree) {
         vpudev_install(&fdt);
         vpu_pictures_set_screen(&video_screen);
+        (void)vpu_node_install(&video);
     }
     start_the_freezer_test_if_asked();
     install_hibernation();

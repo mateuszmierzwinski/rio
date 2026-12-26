@@ -10,9 +10,7 @@
 #include "core/vpubuf.h"
 #include "kernel/sched.h"
 #include "kernel/dmamem.h"
-#include "kernel/mem.h"
 #include "kernel/vpu_cmd.h"
-#include "kernel/xfsmount.h"
 #include "lib/kfmt.h"
 
 #define WORK_BYTES (1784u * 1024u)        /* an instance's working memory, the firmware's figure */
@@ -68,9 +66,9 @@ enum {
 static const uint32_t instance = (VPU_CODEC_AVC << 16) | 0u; /* one session, number 0, H.264 */
 static struct dma_mem work, stream_mem;
 static bool created;
-static uint8_t *file;                 /* the whole stream, read once */
-static uint32_t file_bytes, fed;      /* its size; how much of it is in the buffer so far */
-static uint32_t read_at, write_at;    /* offsets into the stream's buffer */
+static uint32_t read_at, write_at; /* offsets into the stream's buffer */
+static uint64_t pushed;            /* bytes taken in all */
+static bool ended;                 /* nothing more will be pushed */
 static struct vpu_stream stream = {.rc = KERR_NODEV};
 
 /* One run below 4 GiB past the caches, or nothing. */
@@ -111,37 +109,35 @@ static uint32_t stream_base(void) {
 }
 
 static uint32_t stream_option(void) {
-    return STREAM_ENDS_WHERE_WRITTEN | (fed == file_bytes ? STREAM_HAS_ENDED : 0u);
+    return STREAM_ENDS_WHERE_WRITTEN | (ended ? STREAM_HAS_ENDED : 0u);
 }
 
-/* As much more of the file as the buffer has room for, round its end. */
-static void fill_the_stream(void) {
+uint32_t vpu_session_push(const uint8_t *bytes, uint32_t n) {
     uint32_t room = vpubuf_ring_room(STREAM_BYTES, read_at, write_at);
-    uint32_t n = file_bytes - fed < room ? file_bytes - fed : room;
-    uint32_t first = n < STREAM_BYTES - write_at ? n : STREAM_BYTES - write_at;
-    memcpy((uint8_t *)stream_mem.cpu + write_at, file + fed, first);
-    memcpy(stream_mem.cpu, file + fed + first, n - first);
+    uint32_t take = n < room ? n : room;
+    uint32_t first = take < STREAM_BYTES - write_at ? take : STREAM_BYTES - write_at;
+    memcpy((uint8_t *)stream_mem.cpu + write_at, bytes, first);
+    memcpy(stream_mem.cpu, bytes + first, take - first);
     dma_publish();
-    write_at = vpubuf_ring_advance(STREAM_BYTES, write_at, n);
-    fed += n;
+    write_at = vpubuf_ring_advance(STREAM_BYTES, write_at, take);
+    pushed += take;
+    return take;
 }
 
-static int read_the_file(const char *path) {
-    int rc = xfsmount_read_file(path, 64u * 1024u * 1024u, &file, &file_bytes);
-    if (rc != KERR_OK) {
-        kprintf("vpu: %s could not be read (rc %d)\n", path, rc);
-    }
-    fed = read_at = write_at = 0;
-    return rc;
+uint64_t vpu_session_pushed(void) {
+    return pushed;
 }
 
-int vpu_session_feed(void) {
-    uint32_t before = fed;
+void vpu_session_end_of_stream(void) {
+    ended = true;
+}
+
+bool vpu_session_ended(void) {
+    return ended;
+}
+
+int vpu_session_tell(void) {
     int rc;
-    fill_the_stream();
-    if (fed == before && fed != file_bytes) {
-        return KERR_OK; /* no room: nothing new to tell */
-    }
     vpu_wr(A_STREAM_OPTION, stream_option());
     vpu_wr(A_WRITE_POINTER, stream_base() + write_at);
     rc = vpu_command(instance, COMMAND_MORE_STREAM);
@@ -214,16 +210,17 @@ static int ask_what_it_found(void) {
     return rc;
 }
 
-int vpu_session_open(const char *path) {
-    stream = (struct vpu_stream){0};
-    stream.rc = created ? KERR_BUSY : create_the_instance();
-    stream.rc = stream.rc != KERR_OK ? stream.rc : read_the_file(path);
-    if (stream.rc == KERR_OK) {
-        fill_the_stream();
-        stream.rc = read_the_header();
-    }
+int vpu_session_start(void) {
+    int rc = created ? KERR_BUSY : create_the_instance();
+    stream = (struct vpu_stream){.rc = rc};
+    read_at = write_at = 0, pushed = 0, ended = false;
+    return rc;
+}
+
+int vpu_session_header(void) {
+    stream.rc = read_the_header();
     stream.rc = stream.rc != KERR_OK ? stream.rc : ask_what_it_found();
-    kprintf("vpu: header of %s: rc %d, %ux%u, %u frames needed, %u ms\n", path, stream.rc, stream.width, stream.height,
+    kprintf("vpu: header: rc %d, %ux%u, %u frames needed, %u ms\n", stream.rc, stream.width, stream.height,
             stream.frames_needed, stream.took_ms);
     return stream.rc;
 }
@@ -246,14 +243,6 @@ static void destroy_the_instance(void) {
 
 void vpu_session_close(void) {
     destroy_the_instance();
-    kfree(file);
-    file = NULL, file_bytes = fed = 0;
-}
-
-int vpu_session_probe(const char *path) {
-    int rc = vpu_session_open(path);
-    vpu_session_close();
-    return rc;
 }
 
 void vpu_session_stream(struct vpu_stream *out) {

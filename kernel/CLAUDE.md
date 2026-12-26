@@ -187,7 +187,7 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   - **`--define=minikern_hardened=1`** builds a kernel without any of it: no break-in, no table, and a panic names its cause
     and no address (`test/hardened_qemu_test.sh`).
 - **Areas** (`core/area.h`, `kernel/areas.h`, `docs/kernel/areas.md`): the memory drivers share with programs and devices.
-  `minikern.contig=<MiB>` is the pool for contiguous ones (64; 0 for none), `/proc/meminfo` and KDL's `areas` show them,
+  `minikern.contig=<MiB>` is the pool for contiguous ones (128; 0 for none), `/proc/meminfo` and KDL's `areas` show them,
   and a driver gives programs its areas by `file_ops.map_area`. `tests/userland/areas` needs `minikern.testdev`.
 - **Ports** (X1.3, `kernel/ports.h`, `core/portq.h`, `docs/kernel/ports.md`): message queues that carry descriptors.
   `/dev/port-new` gives a private port; `port <name> owner=… send=…` in the areas policy gives `/dev/port/<name>`, whose
@@ -507,9 +507,19 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     it), so the unit is given two more shown frames than the stream needs: with only what it needs it ran out
     after 15 frames and a picture command never ended.
     **Nobody has looked at the monitor yet**: the plane is not in the framebuffer, so no screenshot shows it.
-  - Not there yet: an interface for programs, the unit's interrupt, more than 8 shown frames, H.265, a stream that
-    changes size, two commands in flight (the queue takes two), sound with it.
-  - **`minikern.contig=` in `/boot/cmdline.txt` did not change the pool** (64 MiB still, 2026-12-26): not looked at.
+  - **For programs: `/dev/video-decoder`** (`kernel/vpu_node.h`; root and `video`, one holder): `write` a raw
+    H.264 stream, `VPU_IOC_NEXT` for the next frame to show, `VPU_IOC_SHOW` to put it on the plane now (the player
+    decides when, by its sound), `VPU_IOC_DROP` for one that came too late, `VPU_IOC_END`. Not V4L2. `rio-video
+    -hw` plays through it: 1080p60 with sound, 2,676 of 2,677 frames shown in 45 s, none dropped.
+    Three things it taught: **a picture command the unit has not finished is not asked again** (it says "more
+    stream first" and keeps the command; asked again the queue of two fills and results come out of step);
+    **a device that answers "again" to a blocking `write` must say when it is ready** (`chardev_wake`): the kernel
+    sleeps the writer until then, and a reader slept on while its film stood; and the header is tried after
+    16 KiB, since a film that opens on black sends less than 256 KiB in two seconds.
+  - Not there yet: the unit's interrupt, more than 8 shown frames, H.265, a stream that changes size, two commands
+    in flight (the queue takes two), a place on the screen other than the whole of it, seeking.
+  - **`minikern.contig=` in `/boot/cmdline.txt` does nothing**: the pool is taken (`areas_start`) before that file
+    is read. It works from the firmware's bootargs. The default is 128 MiB since 2026-12-26 (Matt), it was 64.
 - **The freezer** (`sched_freeze_all`, plan S1.3): every program's thread pauses on its way back to user mode, where it holds
   nothing (`THREAD_FROZEN`); `sched_first_unfrozen` says who is not there yet, `sched_thaw_all` lets go. Invisible to parents;
   SIGCONT does not thaw and a thaw does not continue a stopped thread; SIGKILL ends a frozen program. Hibernation and the

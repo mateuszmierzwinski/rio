@@ -1,0 +1,23 @@
+rio-video -hw (2026-12-26): Big Buck Bunny played from the MP4 with sound, the pictures through the video unit
+(/dev/video-decoder) to the display controller's plane. Screen 1280x720, kernel and player of this commit.
+
+bbb_sunflower_1080p_60fps_normal.mp4, 45 s:
+    rio-video:   1.0 s, film at   0.63 s: decoded  37, shown  36, dropped   0 this second
+    rio-video:   2.0 s, film at   1.63 s: decoded  60, shown  60, dropped   0 this second
+    ... 44 of the 45 seconds at 59 to 61 pictures
+    rio-video: played for 45.0 s; 2677 pictures decoded, 2676 shown, 0 dropped
+    reading the file          6195 times, avg  0.23 ms
+    decoding a picture        2677 times, avg  8.39 ms (the call into the unit, waits included), worst 372.75 ms (the first)
+    showing a picture         2677 times, avg  1.21 ms
+    decoding sound            1941 times, avg  0.42 ms
+    writing sound             1941 times, avg 23.43 ms, 45.49 s in all (real time)
+
+Beside the software path on the same film at 30 fps (refs/ui/2026-12-26-rio-video-software-baseline.txt):
+23 pictures a second decoded with all four processors and 65 ms more to convert each; here every picture of the
+60 fps film, with the processors nearly idle.
+
+What went wrong on the way, in order: frames stalled for seconds (a picture command asked again while the unit
+still had it); the reader slept in write() for good (the device never said its buffer had room); pictures and
+sound starved each other (the file read until one buffer was full: now two seconds ahead of the clock); the
+start took 8 s (the header waited for 256 KiB of a film that opens on black).
+Not yet confirmed by eye.

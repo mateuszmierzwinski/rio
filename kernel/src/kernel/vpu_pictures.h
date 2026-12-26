@@ -38,6 +38,42 @@ struct vpu_screen {
 };
 void vpu_pictures_set_screen(const struct vpu_screen *screen);
 
+/* ── a session's pictures, a step at a time (the device, and the runs below) ── */
+
+/* What one picture command gave. */
+struct vpu_step {
+    bool frame;      /* a frame came out for showing: `index` */
+    uint32_t index;
+    bool ended;      /* the stream is over: nothing more will come */
+};
+
+/* After the session's header: the frame buffers made and registered. */
+int vpu_pictures_begin(void);
+
+/* How long one step may wait for the unit before it says KERR_AGAIN with the
+ * picture still being decoded (0: three seconds, then it is an error). A
+ * device's caller must get back to its writer; a measuring run waits. */
+void vpu_pictures_be_patient_for(uint64_t ns);
+
+/* One picture command and its result. KERR_AGAIN when the unit wants more
+ * of the stream before it can go on, or needs longer than the patience. */
+int vpu_pictures_step(struct vpu_step *out);
+
+/* A shown frame on the screen (KERR_NODEV without one); the frame put up
+ * two before it goes back to the decoder. */
+int vpu_pictures_put_up(uint32_t index);
+
+/* A shown frame back to the decoder unseen. */
+void vpu_pictures_give_back(uint32_t index);
+
+/* The frames' geometry, for whoever shows them. */
+void vpu_pictures_geometry(uint32_t *width, uint32_t *height, uint32_t *stride, uint32_t *count);
+
+/* The screen let go, nothing held any more. */
+void vpu_pictures_end(void);
+
+/* ── the measuring runs of `/proc/vpu` ─────────────────────────────────── */
+
 /* Decodes `path` to its end, or `limit` shown frames (0: all). With `play`
  * each shown frame is put on the screen at its time, by the stream's rate;
  * without, they are decoded as fast as the unit goes. */

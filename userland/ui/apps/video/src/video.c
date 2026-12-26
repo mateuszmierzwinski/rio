@@ -16,6 +16,32 @@ enum video_skip video_skip(int64_t behind_ns) {
     return behind_ns > VIDEO_BEHIND_NS ? VIDEO_SKIP_UNUSED : VIDEO_SKIP_NONE;
 }
 
+bool video_may_read_on(int64_t packet_ns, int64_t clock_ns) {
+    return packet_ns - clock_ns <= VIDEO_AHEAD_NS;
+}
+
+bool video_times_put(struct video_times *t, int64_t pts_ns) {
+    uint32_t at = t->n;
+    if (t->n == VIDEO_TIMES) {
+        return false;
+    }
+    while (at > 0 && t->pts_ns[at - 1u] < pts_ns) { /* kept latest first: the earliest is the last */
+        t->pts_ns[at] = t->pts_ns[at - 1u];
+        at--;
+    }
+    t->pts_ns[at] = pts_ns;
+    t->n++;
+    return true;
+}
+
+bool video_times_take(struct video_times *t, int64_t *pts_ns) {
+    if (t->n == 0) {
+        return false;
+    }
+    *pts_ns = t->pts_ns[--t->n];
+    return true;
+}
+
 struct video_rect video_fit(int32_t film_w, int32_t film_h, int32_t room_w, int32_t room_h) {
     struct video_rect r = {0, 0, 0, 0};
     if (film_w <= 0 || film_h <= 0 || room_w <= 1 || room_h <= 1) {

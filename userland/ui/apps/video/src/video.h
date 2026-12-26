@@ -30,6 +30,27 @@ enum video_skip { VIDEO_SKIP_NONE, VIDEO_SKIP_UNUSED, VIDEO_SKIP_TO_WHOLE };
 /* By how far the last decoded picture was behind the clock. */
 enum video_skip video_skip(int64_t behind_ns);
 
+#define VIDEO_AHEAD_NS 2000000000ll /* the file is read this far ahead of the film's clock, and no further */
+
+/* Whether a packet with this time may be read on now. Reading by time and
+ * not by room keeps pictures and sound level: a reader that fills one
+ * decoder's buffer and then waits for it starves the other, and when the
+ * other is the sound, the clock the first waits for. */
+bool video_may_read_on(int64_t packet_ns, int64_t clock_ns);
+
+/* The times of the pictures given to a decoder that hands them back in the
+ * order they are shown: the next one out is the earliest time still in. */
+#define VIDEO_TIMES 128u
+struct video_times {
+    int64_t pts_ns[VIDEO_TIMES];
+    uint32_t n;
+};
+
+/* False when it is full (the time is lost: the picture is shown by the one before it). */
+bool video_times_put(struct video_times *t, int64_t pts_ns);
+/* The earliest, taken out; false when there is none. */
+bool video_times_take(struct video_times *t, int64_t *pts_ns);
+
 struct video_rect {
     int32_t x, y, w, h;
 };

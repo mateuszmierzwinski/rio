@@ -7,8 +7,9 @@ outside the browser. It times every stage and prints a line a second and a table
 rio-video [-seconds n] [-width w] [-threads n] [-noaudio] [-novideo] [-nodraw] <file>
 ```
 
-| Option | What it leaves |
+| Option | What it does |
 |---|---|
+| `-hw` | the pictures to the video unit (`/dev/video-decoder`): FFmpeg only takes the file apart, the unit decodes, each frame goes from it to a display plane at the time the sound's clock says. No window, no conversion |
 | `-novideo` | the sound alone, through libpulse to soundd |
 | `-noaudio` | the pictures by the system's clock |
 | `-nodraw` | pictures decoded and counted, neither converted nor shown: what the decoder alone can do |
@@ -34,4 +35,9 @@ rio-video [-seconds n] [-width w] [-threads n] [-noaudio] [-novideo] [-nodraw] <
 - The areas policy admits it to the sound and window areas (`userland/rootfs/etc/rio/areas.d`); after swapping
   the binary, `areactl -dir /etc/rio/areas.d`.
 
-The software baseline is `refs/ui/2026-12-26-rio-video-software-baseline.txt`.
+The software baseline is `refs/ui/2026-12-26-rio-video-software-baseline.txt`; with `-hw`,
+`refs/ui/2026-12-26-rio-video-hardware.txt`.
+
+**The file is read by time, not by room** (`video_may_read_on`): two seconds ahead of the film's clock for both
+streams. Read until a decoder's buffer was full, the pictures' ten seconds starved the sound's six, and the sound
+is the clock the pictures wait for. With `-hw` the sound starts when the unit's first picture is there.

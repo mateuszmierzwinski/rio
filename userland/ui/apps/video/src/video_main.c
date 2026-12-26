@@ -6,13 +6,17 @@
  * **times every stage**: reading, decoding, converting, showing, and the
  * sound's own two. A line a second says how it goes; a table ends the run.
  *
- *   rio-video [-seconds n] [-width w] [-threads n] [-noaudio] [-novideo] [-nodraw] <file>
+ *   rio-video [-hw] [-seconds n] [-width w] [-threads n] [-noaudio] [-novideo] [-nodraw] <file>
  *
+ * -hw gives the pictures to the video unit (/dev/video-decoder): FFmpeg only
+ * takes the file apart, the unit decodes, and each frame goes from it to
+ * the screen at the time the sound's clock says, through no processor.
  * -novideo plays the sound alone, -noaudio the pictures by the system's
  * clock, -nodraw decodes pictures without converting or showing them (what
  * the decoder alone can do). */
 #define _GNU_SOURCE
 #include <libavcodec/avcodec.h>
+#include <libavcodec/bsf.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libswresample/swresample.h>
@@ -24,7 +28,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <time.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "canvas.h"
 #include "ui.h"
@@ -33,6 +40,16 @@
 #define PACKETS 256u /* packets waiting for a decoder: some seconds of sound while the pictures are behind */
 #define PICTURES 6u /* converted pictures waiting for their time */
 #define SOUND_RATE 48000
+
+/* /dev/video-decoder, as kernel/src/kernel/vpu_node.h has it. */
+#define UNIT_PATH "/dev/video-decoder"
+struct unit_frame {
+    uint32_t index, width, height, stride, rate_num, rate_den, ended, reserved;
+};
+#define UNIT_NEXT 0x80205601u
+#define UNIT_SHOW 0x40045602u
+#define UNIT_DROP 0x40045603u
+#define UNIT_END 0x00005604u
 
 struct packets {
     pthread_mutex_t mu; /* protects everything below */
@@ -54,7 +71,7 @@ static struct {
     const char *path;
     double seconds;
     int32_t width, threads;
-    bool audio, video, draw;
+    bool audio, video, draw, hw;
     /* the file and its decoders */
     AVFormatContext *file;
     AVCodecContext *vdec, *adec;
@@ -62,6 +79,10 @@ static struct {
     struct SwsContext *sws;
     struct SwrContext *swr;
     pa_simple *sound;
+    /* the video unit */
+    int unit;
+    AVBSFContext *annexb;      /* the file's H.264 as the unit takes it: start codes */
+    struct video_times times;  /* of the pictures the unit holds; protected by mu */
     /* the window */
     struct ui ui;
     struct ui_window win;
@@ -74,6 +95,7 @@ static struct {
     uint32_t pic_head, pic_count;
     struct video_stage stage[STAGES];
     _Atomic bool stop, video_done;
+    _Atomic bool first_picture; /* the unit has given one: the sound may start */
     _Atomic int64_t sound_clock_ns, sound_clock_at; /* the film's time by the sound, and when that was said */
     _Atomic uint64_t decoded, shown, dropped;
     int64_t started; /* the system clock when playing began: the film's clock until sound plays */
@@ -89,6 +111,8 @@ static int64_t now_ns(void) {
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (int64_t)t.tv_sec * 1000000000ll + t.tv_nsec;
 }
+
+static int64_t film_clock(void);
 
 static void took(int stage, int64_t since) {
     pthread_mutex_lock(&p.mu);
@@ -135,6 +159,37 @@ static void end_packets(struct packets *q) {
     pthread_mutex_unlock(&q->mu);
 }
 
+/* A video packet to the unit: made into start-code form, written whole
+ * (the unit's buffer fills when the film is ahead: wait for it), its time
+ * kept for when the picture comes back out. */
+static void give_to_the_unit(AVPacket *pkt) {
+    int64_t pts = av_rescale_q(pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts, p.file->streams[p.vstream]->time_base,
+                               (AVRational){1, 1000000000});
+    if (av_bsf_send_packet(p.annexb, pkt) != 0) {
+        return;
+    }
+    while (av_bsf_receive_packet(p.annexb, pkt) == 0) {
+        for (int at = 0; at < pkt->size && !atomic_load(&p.stop);) {
+            ssize_t n = write(p.unit, pkt->data + at, (size_t)(pkt->size - at));
+            n > 0 ? (void)(at += (int)n) : (void)nanosleep(&(struct timespec){0, 2000000}, NULL);
+        }
+        av_packet_unref(pkt);
+    }
+    pthread_mutex_lock(&p.mu);
+    (void)video_times_put(&p.times, pts);
+    pthread_mutex_unlock(&p.mu);
+}
+
+/* The reader goes no further ahead of the film than two seconds (video.h). */
+static void wait_for_the_clock(const AVPacket *pkt) {
+    int64_t at = pkt->dts != AV_NOPTS_VALUE ? pkt->dts : pkt->pts;
+    int64_t ns = at == AV_NOPTS_VALUE ? 0
+                                      : av_rescale_q(at, p.file->streams[pkt->stream_index]->time_base, (AVRational){1, 1000000000});
+    while (!video_may_read_on(ns, film_clock()) && !atomic_load(&p.stop)) {
+        nanosleep(&(struct timespec){0, 5000000}, NULL);
+    }
+}
+
 /* The reader's thread: every packet to its decoder's queue, until the file
  * ends or the player stops. Ends both queues. */
 static void *read_the_file(void *unused) {
@@ -147,13 +202,20 @@ static void *read_the_file(void *unused) {
             break;
         }
         took(READ, t);
-        if (pkt->stream_index == p.vstream && p.video) {
+        wait_for_the_clock(pkt);
+        if (pkt->stream_index == p.vstream && p.video && p.hw) {
+            give_to_the_unit(pkt);
+            av_packet_free(&pkt);
+        } else if (pkt->stream_index == p.vstream && p.video) {
             put_packet(&p.vq, pkt);
         } else if (pkt->stream_index == p.astream && p.audio) {
             put_packet(&p.aq, pkt);
         } else {
             av_packet_free(&pkt);
         }
+    }
+    if (p.hw) {
+        (void)ioctl(p.unit, UNIT_END);
     }
     end_packets(&p.vq), end_packets(&p.aq);
     return NULL;
@@ -165,6 +227,9 @@ static void *read_the_file(void *unused) {
  * from the start until then (and for a film played without sound). */
 static int64_t film_clock(void) {
     int64_t at = atomic_load(&p.sound_clock_at);
+    if (p.audio && at == 0 && p.hw) {
+        return 0; /* the sound waits for the unit's first picture: the film has not begun */
+    }
     return p.audio && at != 0 ? atomic_load(&p.sound_clock_ns) + (now_ns() - at) : now_ns() - p.started;
 }
 
@@ -243,6 +308,50 @@ static void *decode_video(void *unused) {
     return NULL;
 }
 
+/* A frame out of the unit: at its time on the screen, or given back unseen
+ * when its time has long passed and the next is as good as there. */
+static void show_the_units_frame(const struct unit_frame *f) {
+    int64_t pts = 0, t;
+    pthread_mutex_lock(&p.mu);
+    (void)video_times_take(&p.times, &pts);
+    pthread_mutex_unlock(&p.mu);
+    while (video_due(pts, film_clock(), true) == VIDEO_WAIT && !atomic_load(&p.stop)) {
+        nanosleep(&(struct timespec){0, 1000000}, NULL);
+    }
+    t = now_ns();
+    if (video_due(pts, film_clock(), true) == VIDEO_DROP) {
+        (void)ioctl(p.unit, UNIT_DROP, &f->index);
+        atomic_fetch_add(&p.dropped, 1);
+        return;
+    }
+    (void)ioctl(p.unit, UNIT_SHOW, &f->index);
+    took(SHOW, t);
+    atomic_fetch_add(&p.shown, 1);
+}
+
+/* The unit's thread: a frame asked for, shown, and again, until the stream
+ * is over. "Again" means the unit waits for more of the stream. */
+static void *decode_in_the_unit(void *unused) {
+    (void)unused;
+    while (!atomic_load(&p.stop)) {
+        struct unit_frame f = {0};
+        int64_t t = now_ns();
+        if (ioctl(p.unit, UNIT_NEXT, &f) != 0) {
+            nanosleep(&(struct timespec){0, 2000000}, NULL);
+            continue;
+        }
+        if (f.ended != 0) {
+            break;
+        }
+        took(VIDEO_DECODE, t);
+        atomic_fetch_add(&p.decoded, 1);
+        atomic_store(&p.first_picture, true);
+        show_the_units_frame(&f);
+    }
+    atomic_store(&p.video_done, true);
+    return NULL;
+}
+
 /* ── sound ─────────────────────────────────────────────────────────────── */
 
 /* One decoded frame of sound as 16-bit stereo to soundd; the film's clock is
@@ -261,11 +370,21 @@ static void play_sound(const AVFrame *f, int64_t *written) {
     atomic_store(&p.sound_clock_at, now_ns());
 }
 
+/* With the unit decoding, the sound starts when its first picture is there
+ * (its frame memory takes seconds to make): five seconds at most. */
+static void wait_for_the_first_picture(void) {
+    int64_t until = now_ns() + 5000000000ll;
+    while (p.hw && p.video && !atomic_load(&p.first_picture) && !atomic_load(&p.stop) && now_ns() < until) {
+        nanosleep(&(struct timespec){0, 5000000}, NULL);
+    }
+}
+
 static void *decode_audio(void *unused) {
     AVFrame *f = av_frame_alloc();
     AVPacket *pkt;
     int64_t written = 0;
     (void)unused;
+    wait_for_the_first_picture();
     while ((pkt = take_packet(&p.aq)) != NULL) {
         int64_t t = now_ns();
         bool sent = avcodec_send_packet(p.adec, pkt) == 0;
@@ -314,8 +433,25 @@ static bool open_the_sound(void) {
     return p.sound != NULL;
 }
 
+/* The video unit, and the filter that gives it the file's H.264 with start codes. */
+static bool open_the_unit(void) {
+    const AVBitStreamFilter *filter = av_bsf_get_by_name("h264_mp4toannexb");
+    p.unit = open(UNIT_PATH, O_RDWR);
+    if (p.unit < 0 || filter == NULL || av_bsf_alloc(filter, &p.annexb) != 0) {
+        fprintf(stderr, "rio-video: %s: %s\n", UNIT_PATH, p.unit < 0 ? strerror(errno) : "no filter for its stream");
+        return false;
+    }
+    avcodec_parameters_copy(p.annexb->par_in, p.file->streams[p.vstream]->codecpar);
+    p.annexb->time_base_in = p.file->streams[p.vstream]->time_base;
+    p.draw = false; /* the unit's frames go to the screen by themselves */
+    return av_bsf_init(p.annexb) == 0;
+}
+
 /* The pictures' decoder, the window and the converter to its size. */
 static bool open_the_pictures(void) {
+    if (p.hw) {
+        return open_the_unit();
+    }
     p.vdec = a_decoder(p.vstream, p.threads);
     if (p.vdec == NULL) {
         return false;
@@ -445,6 +581,8 @@ static bool options(int argc, char **argv) {
             p.width = atoi(argv[++i]);
         } else if (strcmp(argv[i], "-threads") == 0 && i + 1 < argc) {
             p.threads = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "-hw") == 0) {
+            p.hw = true;
         } else if (strcmp(argv[i], "-noaudio") == 0) {
             p.audio = false;
         } else if (strcmp(argv[i], "-novideo") == 0) {
@@ -462,19 +600,19 @@ int main(int argc, char **argv) {
     pthread_t reader, pictures, sound;
     char line[160];
     if (!options(argc, argv)) {
-        fprintf(stderr, "usage: rio-video [-seconds n] [-width w] [-threads n] [-noaudio] [-novideo] [-nodraw] <file>\n");
+        fprintf(stderr, "usage: rio-video [-hw] [-seconds n] [-width w] [-threads n] [-noaudio] [-novideo] [-nodraw] <file>\n");
         return 2;
     }
     if (!open_the_file()) {
         return 1;
     }
-    if (p.video) {
+    if (p.video && !p.hw) {
         printf("rio-video: %dx%d %s, shown at %dx%d, %d decoder threads\n", p.vdec->width, p.vdec->height,
                avcodec_get_name(p.vdec->codec_id), p.at.w, p.at.h, p.threads);
     }
     p.started = now_ns();
     pthread_create(&reader, NULL, read_the_file, NULL);
-    p.video ? pthread_create(&pictures, NULL, decode_video, NULL) : 0;
+    p.video ? pthread_create(&pictures, NULL, p.hw ? decode_in_the_unit : decode_video, NULL) : 0;
     p.audio ? pthread_create(&sound, NULL, decode_audio, NULL) : 0;
     play();
     wake_everyone();
@@ -483,6 +621,9 @@ int main(int argc, char **argv) {
     p.audio ? pthread_join(sound, NULL) : 0;
     if (p.video && p.draw) {
         ui_window_close(&p.ui, &p.win), ui_disconnect(&p.ui);
+    }
+    if (p.hw) {
+        close(p.unit); /* the picture leaves the screen */
     }
     for (int i = 0; i < STAGES; i++) {
         video_stage_line(&p.stage[i], line, sizeof line);

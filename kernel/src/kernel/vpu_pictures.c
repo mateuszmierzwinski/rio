@@ -8,6 +8,8 @@
 #include "core/errno.h"
 #include "core/vpubuf.h"
 #include "kernel/dmamem.h"
+#include "kernel/mem.h"
+#include "kernel/xfsmount.h"
 #include "kernel/sched.h"
 #include "kernel/vpu_cmd.h"
 #include "kernel/vpu_session.h"
@@ -70,12 +72,16 @@ static struct {
     struct dma_mem kept, shown, motion, tables, task;
 } frames;
 static struct vpu_run run = {.rc = KERR_NODEV};
+static struct {
+    bool asked;           /* a picture command is with the unit, not yet answered */
+    uint64_t patience_ns; /* how long one wait for it may be */
+} picture = {.patience_ns = PICTURE_LIMIT_NS};
 static const struct vpu_screen *screen;
 static struct {
-    bool on;
-    uint64_t from, interval_ns;
-    uint32_t held[FRAMES_HELD]; /* the frames last put up: the controller may still scan them */
-} playing;
+    uint32_t up;                /* frames put up so far */
+    uint32_t held[FRAMES_HELD]; /* the last ones: the controller may still scan them */
+    uint32_t rows;              /* a frame's rows that are picture */
+} showing;
 
 void vpu_pictures_set_screen(const struct vpu_screen *to) {
     screen = to;
@@ -165,11 +171,9 @@ static int register_the_frames(const struct vpu_stream *s) {
     return rc != KERR_OK ? rc : vpu_cmd_taken(&run.fail);
 }
 
-/* One picture asked of the unit; how long until it said done, or
- * KERR_AGAIN when it wants more of the stream first. */
-static int decode_one(void) {
-    uint32_t read, write, option, raised = 0;
-    uint64_t from = timer_ns(), took;
+/* A picture command's arguments, and the command. */
+static int ask_for_a_picture(void) {
+    uint32_t read, write, option;
     int rc;
     vpu_session_stream_args(&read, &write, &option);
     vpu_wr(A_READ_POINTER, read);
@@ -182,13 +186,32 @@ static int decode_one(void) {
     vpu_wr(A_CHANGE_MASK, CHANGES_WATCHED);
     vpu_wr(A_FORCE_LATENCY, 0);
     rc = vpu_command(vpu_session_instance(), COMMAND_PICTURE);
-    rc = rc != KERR_OK ? rc : vpu_cmd_taken(&run.fail);
-    rc = rc != KERR_OK ? rc : vpu_wait_reason(VPU_INT_PICTURE | VPU_INT_STREAM_EMPTY, PICTURE_LIMIT_NS, &raised);
+    return rc != KERR_OK ? rc : vpu_cmd_taken(&run.fail);
+}
+
+/* One picture out of the unit: asked for unless one is asked for already,
+ * then waited for. KERR_AGAIN when the unit wants more of the stream first,
+ * or has not finished within `patience_ns`: **the command is still its to
+ * finish, and is not asked again** (asked again, the queue of two fills and
+ * results come out of step: a played film stalled for seconds). */
+static int decode_one(void) {
+    uint32_t raised = 0;
+    uint64_t from = timer_ns(), took;
+    int rc = picture.asked ? KERR_OK : ask_for_a_picture();
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    picture.asked = true;
+    rc = vpu_wait_reason(VPU_INT_PICTURE | VPU_INT_STREAM_EMPTY, picture.patience_ns, &raised);
     took = (timer_ns() - from) / 1000ull;
     run.unit_ms += (uint32_t)(took / 1000ull);
     run.worst_us = took > run.worst_us ? (uint32_t)took : run.worst_us;
+    if ((raised & VPU_INT_PICTURE) == 0) {
+        return rc == KERR_OK || picture.patience_ns < PICTURE_LIMIT_NS ? KERR_AGAIN : rc;
+    }
+    picture.asked = false;
     vpu_wr(R_RET_PICTURES_DONE, vpu_rd(R_RET_PICTURES_DONE) & ~1u);
-    return rc == KERR_OK && (raised & VPU_INT_PICTURE) == 0 ? KERR_AGAIN : rc;
+    return KERR_OK;
 }
 
 /* A sample of a shown frame: every sixteenth byte of its luma and chroma,
@@ -206,117 +229,174 @@ static uint32_t sum_of_frame(uint32_t index, uint32_t rows) {
     return h;
 }
 
-static void give_back(uint32_t index) {
+void vpu_pictures_give_back(uint32_t index) {
     vpu_wr(A_GIVE_BACK, 1u << index);
     vpu_wr(A_KEEP_SHOWN, 0);
     (void)vpu_query(vpu_session_instance(), QUERY_SHOWN);
 }
 
-/* The frame on the screen at its time: the wait for it, then the plane
- * told where the picture is. How late it was is counted. */
-static void put_up(uint32_t index, uint32_t rows) {
+int vpu_pictures_put_up(uint32_t index) {
     uint64_t luma = dma_address(&frames.shown, (uint64_t)index * frames.size.shown);
-    uint64_t due, now;
-    if (run.shown == 0) {
-        playing.from = timer_ns(); /* the film's clock starts with its first frame */
+    uint32_t back = showing.held[showing.up % FRAMES_HELD];
+    if (screen == NULL || index >= frames.shown_count) {
+        return screen == NULL ? KERR_NODEV : KERR_INVAL;
     }
-    due = playing.from + (uint64_t)run.shown * playing.interval_ns;
-    (void)sched_sleep_until(due);
-    now = timer_ns();
-    if (run.shown == 0) {
-        (void)screen->show(luma, luma + frames.size.shown_luma, frames.size.stride, frames.size.stride, rows);
+    if (showing.up == 0) {
+        (void)screen->show(luma, luma + frames.size.shown_luma, frames.size.stride, frames.size.stride, showing.rows);
     } else {
         screen->next(luma, luma + frames.size.shown_luma);
     }
-    if (now > due + playing.interval_ns) {
-        uint32_t ms = (uint32_t)((now - due) / 1000000ull);
-        run.late++, run.late_worst_ms = ms > run.late_worst_ms ? ms : run.late_worst_ms;
+    showing.held[showing.up % FRAMES_HELD] = index;
+    if (++showing.up > FRAMES_HELD) {
+        vpu_pictures_give_back(back);
     }
+    return KERR_OK;
 }
 
-/* A frame came out for showing: summed when it is one of the chosen; played,
- * it goes up and the one put up two before it is given back to the decoder
- * (the controller may scan the last for a frame more); not played, it is
- * given back at once. */
-static void take_a_shown_frame(uint32_t index, uint32_t rows) {
-    uint32_t back = index;
-    for (uint32_t i = 0; i < VPU_SUMS && !playing.on; i++) {
-        if (run.shown == sum_at[i]) {
-            run.sum_at[i] = run.shown, run.sum[i] = sum_of_frame(index, rows);
-        }
-    }
-    if (playing.on) {
-        put_up(index, rows);
-        back = playing.held[run.shown % FRAMES_HELD];
-        playing.held[run.shown % FRAMES_HELD] = index;
-    }
-    run.shown++;
-    if (!playing.on || run.shown > FRAMES_HELD) {
-        give_back(back);
-    }
+void vpu_pictures_geometry(uint32_t *width, uint32_t *height, uint32_t *stride, uint32_t *count) {
+    *width = frames.size.stride, *height = showing.rows, *stride = frames.size.stride, *count = frames.shown_count;
 }
 
-/* The result of the picture command that just ended. False at the stream's end. */
-static bool take_the_result(uint32_t rows) {
+void vpu_pictures_end(void) {
+    if (showing.up != 0 && screen != NULL) {
+        screen->hide();
+    }
+    showing.up = 0;
+}
+
+void vpu_pictures_be_patient_for(uint64_t ns) {
+    picture.patience_ns = ns != 0 && ns < PICTURE_LIMIT_NS ? ns : PICTURE_LIMIT_NS;
+}
+
+int vpu_pictures_begin(void) {
+    struct vpu_stream s;
+    int rc;
+    vpu_session_stream(&s);
+    picture.asked = false;
+    showing.up = 0, showing.rows = s.height - s.crop_bottom - s.crop_top;
+    rc = s.rc != KERR_OK ? s.rc : make_the_frames(&s);
+    return rc != KERR_OK ? rc : register_the_frames(&s);
+}
+
+/* The result of the picture command that just ended. */
+static int take_the_result(struct vpu_step *out) {
     uint32_t decoded, display;
     vpu_wr(A_REPORT_BASE, 0);
     vpu_wr(A_REPORT_SIZE, 0);
     vpu_wr(A_REPORT_PARAM, BYTES_AS_THEY_ARE);
     if (vpu_query(vpu_session_instance(), QUERY_RESULT) != KERR_OK || vpu_cmd_taken(&run.fail) != KERR_OK) {
-        return false;
+        return KERR_IO;
     }
     decoded = vpu_rd(R_DECODED_INDEX), display = vpu_rd(R_DISPLAY_INDEX);
     run.errors += vpu_rd(R_DECODED_OK) != 1u ? 1u : 0u;
     run.decoded += decoded < FRAMES_MAX ? 1u : 0u;
     run.no_frame += decoded == INDEX_NO_FRAME ? 1u : 0u;
-    if (display < FRAMES_MAX) {
-        take_a_shown_frame(display, rows);
-    }
+    out->frame = display < frames.shown_count, out->index = display, out->ended = display == INDEX_END;
     if (vpu_query(vpu_session_instance(), QUERY_READ_POINTER) == KERR_OK) {
         vpu_session_read_at(vpu_rd(R_READ_POINTER));
     }
-    return display != INDEX_END;
+    return KERR_OK;
+}
+
+int vpu_pictures_step(struct vpu_step *out) {
+    int rc = decode_one();
+    *out = (struct vpu_step){0};
+    return rc != KERR_OK ? rc : take_the_result(out);
+}
+
+/* ── the measuring runs ────────────────────────────────────────────────── */
+
+static struct {
+    uint8_t *bytes;
+    uint32_t size, fed;
+    bool play;
+    uint64_t from, interval_ns;
+} film;
+
+/* More of the file to the session, and the unit told. */
+static int feed_the_film(bool tell) {
+    uint32_t n = vpu_session_push(film.bytes + film.fed, film.size - film.fed);
+    bool last = film.fed != film.size && film.fed + n == film.size;
+    film.fed += n;
+    if (last) {
+        vpu_session_end_of_stream();
+    }
+    return tell && (n != 0 || last) ? vpu_session_tell() : KERR_OK;
+}
+
+/* The frame at its time by the stream's rate; how late it went up is counted. */
+static void play_a_frame(uint32_t index) {
+    uint64_t due, now;
+    if (run.shown == 0) {
+        film.from = timer_ns(); /* the film's clock starts with its first frame */
+    }
+    due = film.from + (uint64_t)run.shown * film.interval_ns;
+    (void)sched_sleep_until(due);
+    now = timer_ns();
+    (void)vpu_pictures_put_up(index);
+    if (now > due + film.interval_ns) {
+        uint32_t ms = (uint32_t)((now - due) / 1000000ull);
+        run.late++, run.late_worst_ms = ms > run.late_worst_ms ? ms : run.late_worst_ms;
+    }
+}
+
+/* A frame of a run: played, or summed when it is one of the chosen and given back. */
+static void take_a_frame(uint32_t index) {
+    if (film.play) {
+        play_a_frame(index);
+    } else {
+        for (uint32_t i = 0; i < VPU_SUMS; i++) {
+            if (run.shown == sum_at[i]) {
+                run.sum_at[i] = run.shown, run.sum[i] = sum_of_frame(index, showing.rows);
+            }
+        }
+        vpu_pictures_give_back(index);
+    }
+    run.shown++;
 }
 
 /* Pictures until the stream ends, the limit is reached or a command fails. */
-static int decode_them_all(const struct vpu_stream *s, uint32_t limit) {
-    uint32_t rows = s->height - s->crop_bottom - s->crop_top;
-    bool more = true;
+static int decode_them_all(uint32_t limit) {
+    struct vpu_step step = {0};
     int rc = KERR_OK;
-    while (more && rc == KERR_OK && (limit == 0 || run.shown < limit)) {
-        rc = vpu_session_feed();
-        rc = rc != KERR_OK ? rc : decode_one();
+    while (!step.ended && rc == KERR_OK && (limit == 0 || run.shown < limit)) {
+        rc = feed_the_film(true);
+        rc = rc != KERR_OK ? rc : vpu_pictures_step(&step);
         if (rc == KERR_AGAIN) {
             rc = KERR_OK; /* it asked for more of the stream: the next turn feeds it */
-        } else if (rc == KERR_OK) {
-            more = take_the_result(rows);
+        } else if (rc == KERR_OK && step.frame) {
+            take_a_frame(step.index);
         }
     }
     return rc;
 }
 
-/* A played run's clock: H.264 gives its rate in fields, two a frame. */
-static void start_playing(const struct vpu_stream *s, bool play) {
-    playing.on = play && screen != NULL;
-    playing.interval_ns = s->rate_num != 0 && s->rate_den != 0 ? 2000000000ull * s->rate_den / s->rate_num : 33333333ull;
+/* The file read, a session started on its beginning, its header and frames. */
+static int open_the_film(const char *path, bool play) {
+    struct vpu_stream s;
+    int rc = xfsmount_read_file(path, 64u * 1024u * 1024u, &film.bytes, &film.size);
+    film.fed = 0, film.play = play && screen != NULL;
+    vpu_pictures_be_patient_for(0);
+    rc = rc != KERR_OK ? rc : vpu_session_start();
+    rc = rc != KERR_OK ? rc : feed_the_film(false);
+    rc = rc != KERR_OK ? rc : vpu_session_header();
+    rc = rc != KERR_OK ? rc : vpu_pictures_begin();
+    vpu_session_stream(&s); /* H.264 gives its rate in fields, two a frame */
+    film.interval_ns = s.rate_num != 0 && s.rate_den != 0 ? 2000000000ull * s.rate_den / s.rate_num : 33333333ull;
+    return rc;
 }
 
 int vpu_pictures_run(const char *path, uint32_t limit, bool play) {
-    struct vpu_stream s;
     uint64_t from;
     run = (struct vpu_run){0};
-    run.rc = vpu_session_open(path);
-    vpu_session_stream(&s);
-    start_playing(&s, play);
-    run.rc = run.rc != KERR_OK ? run.rc : make_the_frames(&s);
-    run.rc = run.rc != KERR_OK ? run.rc : register_the_frames(&s);
+    run.rc = open_the_film(path, play);
     from = timer_ns();
-    run.rc = run.rc != KERR_OK ? run.rc : decode_them_all(&s, limit);
+    run.rc = run.rc != KERR_OK ? run.rc : decode_them_all(limit);
     run.wall_ms = (uint32_t)((timer_ns() - from) / 1000000ull);
-    if (playing.on) {
-        screen->hide();
-    }
+    vpu_pictures_end();
     vpu_session_close();
+    kfree(film.bytes);
+    film.bytes = NULL;
     kprintf("vpu: %s: rc %d, %u pictures decoded, %u shown in %u ms\n", path, run.rc, run.decoded, run.shown, run.wall_ms);
     return run.rc;
 }
@@ -332,7 +412,7 @@ uint32_t vpu_pictures_status(char *out, uint32_t room) {
                       "run_played: %s\nrun_late: %u (worst %u ms)\n",
                       run.rc, run.fail, run.decoded, run.shown, run.errors, run.no_frame, run.wall_ms, run.unit_ms,
                       run.worst_us, run.wall_ms != 0 ? (uint32_t)((uint64_t)run.shown * 1000u / run.wall_ms) : 0u,
-                      playing.on ? "yes" : "no", run.late, run.late_worst_ms);
+                      film.play ? "yes" : "no", run.late, run.late_worst_ms);
     for (uint32_t i = 0; i < VPU_SUMS && n < room; i++) {
         n += kfmt_snprintf(out + n, room - n, "run_sum_%u: 0x%x\n", sum_at[i], run.sum[i]);
     }
