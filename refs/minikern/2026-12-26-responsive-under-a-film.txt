@@ -80,3 +80,16 @@ over is too short by what the desktop did meanwhile; the second is the one that 
 What it says: under the film the letter is on the screen within a frame or so of the key reaching the desktop
 (19.5 ms at worst of forty). What it does not say: an absolute key-to-pixel time, which needs a key that does not
 come through a login (a USB keyboard and a camera, or a test input of displayd's own).
+
+A key to the picture, timed by displayd itself (its figures' last line): from a press read to the end of the
+frame in which that window's program had drawn again and the drawing was composed and shown. Forty keys typed
+into the terminal (through vncd, so the times do not have the login in them: displayd's clock starts at the key):
+    idle:                              40 keys, 17.55 ms on average, 18.78 ms at most
+    a 60 fps film in Firefox behind:   40 keys, 19.02 ms on average, 22.64 ms at most   (load average 6.2)
+A frame for the program to draw and the next to show it, loaded or not. What is before displayd is not in it:
+the keyboard's polling (8 ms) and the kernel's thread for it (real-time 40).
+
+(A first version of this figure said 91 ms and 834 ms under the film: it counted a key only in a frame where
+the terminal was the last window to have drawn, and the browser draws all the time. Each window's own count
+is read now. And a second run under the film was spoiled by the monitor being changed for another during it
+(the operator's doing), which pauses the desktop's programs: /proc/displaypause said pauses 1, resumes 1.)

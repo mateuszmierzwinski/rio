@@ -62,6 +62,8 @@ struct stats {
     uint64_t frames, rects, slow, drag_frames, lifted_frames;
     double busy_total, busy_max, demo, cursor, drag_busy, lifted_busy;
     double worst[5]; /* the longest each part of a frame took: see `part_names` */
+    uint64_t keys;   /* key presses whose window drew again: see `key_shown` */
+    double key_total, key_worst;
 };
 
 enum frame_part { PART_INPUT, PART_PROGRAMS, PART_EACH_SECOND, PART_PANEL, PART_COMPOSING };
@@ -77,6 +79,9 @@ static struct {
     struct panel_state panel_state;
     struct sysmeter meters;
     uint64_t looks_taken; /* of the looking thread's: `a_new_look` */
+    uint32_t key_waits_for; /* the window a timed key press went to; 0: none is timed */
+    uint64_t key_damages;   /* that window's damage count when it was pressed */
+    double key_at;          /* when it was read */
     struct stats stats;
     struct canvas_font font;
     uint8_t *font_bytes; /* the font's file, kept: the font reads it as it draws */
@@ -572,6 +577,34 @@ static bool begin_move(void *ctx, uint32_t window) {
     return wm_begin_drag(&d.wm, &d.scene, window);
 }
 
+/* **A key to the picture**, timed here: from the moment a press was read
+ * to the end of the frame in which its window's program had drawn again and
+ * that drawing was composed and shown. Only the first press is timed while
+ * one is waited for. What it leaves out is before displayd: the keyboard's
+ * own polling and the kernel's thread for it. */
+static void key_taken(bool down) {
+    if (down && d.key_waits_for == 0 && d.wm.focus != 0) {
+        d.key_waits_for = d.wm.focus, d.key_at = now(), d.key_damages = clients_damages_of(&d.clients, d.wm.focus);
+    }
+}
+
+/* At a frame's end: the window the key went to has drawn since, and this
+ * frame showed it. A key that draws nothing (a modifier) is given up after
+ * a second. */
+static void key_shown(void) {
+    double took = now() - d.key_at;
+    if (d.key_waits_for == 0) {
+        return;
+    }
+    if (clients_damages_of(&d.clients, d.key_waits_for) != d.key_damages) {
+        d.stats.keys++, d.stats.key_total += took;
+        d.stats.key_worst = took > d.stats.key_worst ? took : d.stats.key_worst;
+        d.key_waits_for = 0;
+    } else if (took > 1.0) {
+        d.key_waits_for = 0;
+    }
+}
+
 /* Keys go to the focused window: a program's, or the demo's. */
 static void on_key(void *ctx, uint32_t keysym, bool down) {
     uint32_t slot, handle;
@@ -581,6 +614,7 @@ static void on_key(void *ctx, uint32_t keysym, bool down) {
     }
     if (clients_owner(&d.clients, d.wm.focus, &slot, &handle)) {
         clients_key(&d.clients, d.wm.focus, keysym, down);
+        key_taken(down);
     } else if (d.has_wayland && wls_owner(&d.wayland, d.wm.focus)) {
         wls_key(&d.wayland, keysym, down);
     } else if (down && d.has_demo) {
@@ -1398,6 +1432,7 @@ static void frame(double t, int minute) {
     d.stats.demo += mark - from;
     d.stats.rects += scene_compose(&d.scene, show, &d.screen);
     part_took(PART_COMPOSING, &mark);
+    key_shown();
     if (d.lifted == 0) {
         screen_lift_drop(&d.screen); /* a dropped window is composed by now */
     }
@@ -1437,6 +1472,9 @@ static void report(double took) {
     for (uint32_t i = 0; i < 5u; i++) {
         printf("displayd: the longest %s took: %.2f ms\n", part_names[i], d.stats.worst[i] * 1e3);
     }
+    printf("displayd: a key to its window's next picture: %llu keys, %.2f ms on average, %.2f ms at most\n",
+           (unsigned long long)d.stats.keys, d.stats.key_total * 1e3 / (double)(d.stats.keys ? d.stats.keys : 1),
+           d.stats.key_worst * 1e3);
 }
 
 #ifndef SCHED_RESET_ON_FORK

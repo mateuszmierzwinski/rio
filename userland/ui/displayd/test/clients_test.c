@@ -259,6 +259,10 @@ static void test_a_windows_pointer_shape(void) {
     clients_poll(&c);
     CHECK(scene_place(&s, w->scene_id, &at) == 0);
     CHECK(clients_pointer_shape(&c, w->scene_id, at.y + 60) == POINTER_ARROW); /* nothing asked yet */
+    CHECK(clients_damages_of(&c, w->scene_id) == 0 && clients_damages_of(&c, w->scene_id + 1000u) == 0);
+    request((struct window_request){.kind = REQ_DAMAGE, .handle = 7, .x = 0, .y = 0, .w = 10, .h = 10});
+    clients_poll(&c);
+    CHECK(clients_damages_of(&c, w->scene_id) == 1); /* its program drew: who times a key sees it */
     request(shape);
     clients_poll(&c);
     CHECK(clients_pointer_shape(&c, w->scene_id, at.y + 60) == POINTER_TEXT);

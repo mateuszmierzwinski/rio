@@ -29,6 +29,7 @@ struct client_window {
     bool popup;                /* a pop-up of another window (REQ_POPUP): bare, with no tab to draw or press */
     uint32_t popup_of;         /* that window's handle: keys meant for a pop-up are its window's */
     uint32_t pointer;          /* a window_pointer: the shape over its content (REQ_CURSOR) */
+    uint64_t damages;          /* how often its program said its pixels changed */
 };
 
 struct client {
@@ -46,6 +47,7 @@ struct clients_ports {
 struct clients {
     struct window_control *control; /* NULL: no programs' windows */
     struct client client[WINDOW_SLOTS];
+
     struct scene *scene;
     const struct canvas_font *font;
     struct clients_ports ports;
@@ -80,6 +82,11 @@ void clients_pointer(struct clients *c, uint32_t id, int32_t x, int32_t y, uint3
  * `id`: what its program asked for over its content, the arrow over its tab
  * row and over anything that is no program's window. */
 uint32_t clients_pointer_shape(const struct clients *c, uint32_t id, int32_t y);
+
+/* How often scene window `id`'s program has said its pixels changed (0 for
+ * a window that is no program's): who times a key to its picture reads it
+ * at the key and again at each frame's end. */
+uint64_t clients_damages_of(const struct clients *c, uint32_t id);
 
 /* Program window `id` zoomed to `area` or put back where and as large as it
  * was: moved at once and its program asked for the size (EV_CONFIGURE), which

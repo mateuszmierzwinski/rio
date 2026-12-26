@@ -133,6 +133,18 @@ static void close_window(struct clients *c, struct client_window *w) {
 
 static void damage(struct clients *c, struct client_window *w, const struct window_request *r) {
     scene_window_changed(c->scene, w->scene_id, (struct canvas_rect){r->x, r->y, r->w, r->h});
+    w->damages++;
+}
+
+uint64_t clients_damages_of(const struct clients *c, uint32_t id) {
+    for (uint32_t i = 0; i < WINDOW_SLOTS; i++) {
+        for (uint32_t k = 0; k < CLIENT_WINDOWS_MAX; k++) {
+            if (c->client[i].win[k].handle != 0 && c->client[i].win[k].scene_id == id) {
+                return c->client[i].win[k].damages;
+            }
+        }
+    }
+    return 0;
 }
 
 /* A resize: the same checks as a create, on the program's own window. */
