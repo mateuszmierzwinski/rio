@@ -1,0 +1,22 @@
+What a display server's thread feels while a browser plays a film (2026-12-26, plan K4.2)
+
+Firefox 153.9.0esr in the desktop's window, every JIT tier on, playing a 60-frames-a-second film from YouTube
+(software decoding and drawing on all four harts; load average 5.4), kernel of 9a04d71. tests/userland/lateness
+wakes every 10 ms and makes one system call, and says how late each was.
+
+  # /tmp/lateness 60          (an ordinary thread)
+  wake: n 5578 avg_us 757 worst_us 10173 over_5ms 9 over_20ms 0 over_50ms 0 over_100ms 0
+  call: n 5578 avg_us 472 worst_us 7580 over_5ms 4 over_20ms 0 over_50ms 0 over_100ms 0
+
+  # /tmp/lateness 60 20       (round-robin at 20, displayd's class)
+  wake: n 5913 avg_us 147 worst_us 4298 over_5ms 0 over_20ms 0 over_50ms 0 over_100ms 0
+  call: n 5913 avg_us 85 worst_us 4620 over_5ms 0 over_20ms 0 over_50ms 0 over_100ms 0
+
+  /proc/klock:      worst_hold_us 11270 (since the boot, the browser's start included), worst_wait_us 22338
+  /proc/klocklong:  empty (no hold over 5 ms while the film played)
+
+The same measurement before this work (2026-12-25, refs/minikern/2026-12-25-lock-holds-under-a-browser.txt):
+the longest hold 2,874 ms, a woken thread waiting up to 6.2 s. A frame is 16.7 ms: the pointer's and the
+keys' thread (usbhid, real-time 40) and displayd (round-robin 20) now run within a third of one.
+
+Not measured here: the time from a key or a mouse movement to the pixel, which also has displayd's drawing in it.

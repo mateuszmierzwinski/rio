@@ -417,6 +417,10 @@ to **153.9.0esr**, the extended-support release that has the fixes: it plays wit
 six headless and in the desktop's window (`refs/ui/2026-12-26-firefox-153-youtube.png`), and `rio.js` no
 longer turns the baseline interpreter off. What the move took is in the checklist below; the 151 install is
 kept on the board as `/opt/rio/firefox.prev-151`.
+What it costs, like for like (the same watch page headless, a profile warmed by one run, every process's CPU
+time over 200 s): 153 with every tier on 241 s, 151 with the baseline interpreter off 285 s. And what the
+desktop feels while 153 plays a 60-frames-a-second film in its window: a thread of displayd's class wakes
+0.15 ms late on average and 4.3 ms at worst (`refs/minikern/2026-12-26-responsive-under-a-film.txt`).
 
 **What the fault is not (2026-12-26).** The network delivers: in a failing run the player's one streaming request
 (`POST …/videoplayback`, `application/vnd.yt-ump`, chunked) is answered 200 and 549 KiB of it reach the parent
