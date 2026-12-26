@@ -382,6 +382,7 @@ What the difference between the two builds is, is not found. Ruled out, each by 
 | Alpine's allocator (`LD_PRELOAD` of its `libscudo.so`) | fails alike |
 | off-thread baseline compilation off (`offthread_compilation_strategy` 0), JIT hints off, the fork server off, WebAssembly off | fails alike |
 | `--enable-update-channel=release`, `--enable-packed-relative-relocs` and `--enable-ffmpeg` added (with clang 21), a whole build | fails alike |
+| `--enable-official-branding` added to those (an experiment on the board only, never installed: the branding is Mozilla's trademark) | plays once in three: **the fault is not there every time** |
 | the baseline interpreter off, both compilers on | **plays** |
 | both compilers off, the baseline interpreter on | plays |
 
@@ -390,8 +391,13 @@ And SpiderMonkey's own tests do not show it: the recipe builds the JS shell now 
 and again with the default thresholds, end as they do in the plain interpreter (one differs, a nested `eval`
 that runs out of stack sooner). The media log says where the page stops: the player makes its `SourceBuffer` and
 no `appendBuffer` ever follows, so its own script never gets, or never accepts, the media it asked for. What is
-left that differs between the builds: `--with-system-icu` (with Alpine's ICU 76 patch), the official branding,
-and the Rust toolchain. A newer Firefox is still the first
+left that differs between the builds: `--with-system-icu` (with Alpine's ICU 76 patch) and the Rust toolchain.
+**What the last row says matters more than which option it was**: a build that plays once and fails twice has
+a fault that depends on timing, not a wrong instruction that is always there, and the two branding
+directories differ in nothing a page can see (update preferences, the name "Nightly"). So "Alpine's plays four
+of four" and "ours fails" may be two rates of one race, moved by how fast each build runs, and the baseline
+interpreter off may only be a third rate; it has played in every run so far (three headless, and each windowed
+and sound run since). A newer Firefox is still the first
 thing to try; the next is a build with those options.
 
 A long 60-frames-a-second film stopped after about a minute with YouTube's own "Something went wrong" while
