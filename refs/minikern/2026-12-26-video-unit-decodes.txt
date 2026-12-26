@@ -1,0 +1,48 @@
+The video unit decodes (2026-12-26, RIO's own driver for the JH7110's WAVE511, firmware revision 230786).
+Big Buck Bunny, the first two minutes of each film as a raw H.264 stream (ffmpeg -c:v copy -bsf:v h264_mp4toannexb):
+bbb30.h264 37,163,047 bytes (1080p at 30), bbb60.h264 51,912,395 bytes (1080p at 60). High profile, 1920x1088 in
+memory (8 rows cropped), 6 frames needed, reorder delay 3.
+
+# echo "decode /root/video-test/bbb30.h264" > /proc/vpu; cat /proc/vpu
+stream: rc 0 (fail 0x0, error 0x0)
+stream_size: 1920x1088
+stream_crop: left 0 right 0 top 0 bottom 8
+stream_frames_needed: 6
+stream_reorder_delay: 3
+stream_rate: 60/1
+stream_bits: 8/8
+stream_profile: 100
+stream_task_bytes: vlc 6789444 param 985464
+stream_header_ms: 1
+run: rc 0 (fail 0x0)
+run_decoded: 3600
+run_shown: 3600
+run_errors: 0
+run_no_frame: 0
+run_wall_ms: 36918
+run_unit_ms: 18221        (5.06 ms a picture from the command to "done", polled every 0.5 ms)
+run_worst_us: 12500
+run_shown_per_second: 97
+run_sum_0: 0xfce46345
+run_sum_30: 0xb2d31174
+run_sum_100: 0x2e5b358b
+run_sum_1000: 0xbf93fede
+
+# the 60 fps film
+run_decoded: 7200   run_shown: 7200   run_errors: 0   run_wall_ms: 73612   run_unit_ms: 36293
+run_shown_per_second: 97
+
+The sums are FNV-1a over every sixteenth byte of each row of a shown frame's luma (1080 rows) and chroma (540).
+The same walk over FFmpeg's decode of the same stream on the laptop (frames 0, 30, 100, 1000 as NV12):
+    frame 0: 0xfce46345   frame 30: 0xb2d31174   frame 100: 0x2e5b358b   frame 1000: 0xbf93fede
+Bit for bit the same.
+
+Beside it (refs/ui/2026-12-26-rio-video-software-baseline.txt): FFmpeg on the board's four processors decodes
+23 pictures a second of the same film and leaves nothing for anything else; the unit does 97 with one thread
+mostly asleep. Half of the run's wall time is this first loop's own (a poll every half millisecond, three queries
+a picture, the checksums, copying the stream into uncached memory), not the unit's.
+
+Memory: ContigFree 15,056 kB of 65,536 with everything allocated (firmware 3 MiB, work 1.8, stream 4, kept frames
+18, shown frames 18, motion 4, tables 0.7, task 15).
+
+The Go gate passes on this kernel (39 of 39).

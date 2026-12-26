@@ -481,7 +481,25 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   `/lib/firmware/wave511/wave511_dec_fw.bin` (Chips&Media's, fetched from StarFive's buildroot, never in this
   repository) into 3 MiB of one run past the caches and below 4 GiB (the unit's address registers are 32 bits
   and it does not look in the caches), starts it and asks who it is: revision 230786, started in 1 ms. **Not
-  switched on by the boot.** `cat /proc/vpu`. Decoding is not there yet.
+  switched on by the boot.** `cat /proc/vpu`.
+  - **It decodes** (`kernel/vpu_cmd.h` the commands, `vpu_session.h` an instance and its stream, `vpu_pictures.h`
+    the frames and the loop, `core/vpubuf.h` the sizes, host-tested). `echo "probe <file>" > /proc/vpu` reads a raw
+    H.264 stream's header (Annex B); `echo "decode <file>"` decodes it to its end and says how fast, with checksums
+    of four shown frames. Big Buck Bunny at 1080p: 3,600 pictures of the 30 fps film and 7,200 of the 60 fps one,
+    no errors, **97 pictures a second** (about 5 ms a picture inside the unit; FFmpeg on all four processors: 23),
+    and the four frames are bit for bit a software decoder's (`refs/minikern/2026-12-26-video-unit-decodes.txt`).
+  - A command is: its arguments into the registers from 0x100, the command word, a request for the unit's
+    attention, wait until "not busy", read whether it was taken. **The same offset means different things to
+    different commands**: each file names its own. The header and each picture are queued commands: they end with a
+    reason raised (`vpu_wait_reason`), which is polled every half millisecond for now (no interrupt handler yet),
+    and their result is asked for with a query.
+  - The stream goes into a 4 MiB ring past the caches; the unit's read pointer is asked after each picture and the
+    ring topped up. Frames: the decoder keeps its own packed ones (with offset tables and motion vectors), and
+    writes each picture to be shown unpacked as NV12 into a second set, which is given back by a query once used.
+    All of it is one-run memory from the contiguous pool: 50 MiB for 1080p with six frames of each kind.
+  - Not there yet: an interface for programs, the unit's interrupt, more than 8 frames, H.265, a stream that
+    changes size, two commands in flight (the queue takes two), giving a frame to a display plane.
+  - **`minikern.contig=` in `/boot/cmdline.txt` did not change the pool** (64 MiB still, 2026-12-26): not looked at.
 - **The freezer** (`sched_freeze_all`, plan S1.3): every program's thread pauses on its way back to user mode, where it holds
   nothing (`THREAD_FROZEN`); `sched_first_unfrozen` says who is not there yet, `sched_thaw_all` lets go. Invisible to parents;
   SIGCONT does not thaw and a thaw does not continue a stopped thread; SIGKILL ends a frozen program. Hibernation and the

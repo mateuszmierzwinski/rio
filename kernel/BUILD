@@ -659,6 +659,24 @@ cc_test(
     ],
 )
 
+# What the video unit's firmware wants in memory for a stream, and its ring.
+cc_library(
+    name = "vpubuf",
+    srcs = ["src/core/vpubuf.c"],
+    hdrs = ["src/core/vpubuf.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "vpubuf_test",
+    size = "small",
+    srcs = ["test/vpubuf_test.c"],
+    deps = [
+        ":ktest",
+        ":vpubuf",
+    ],
+)
+
 # The line discipline: what turns bytes from a wire into the lines a program
 # expects from a terminal. Pure and host-tested, because every mistake in it
 # is a plausible behaviour that needs a human's fingers to notice — a
@@ -2702,6 +2720,9 @@ cc_library(
         "src/kernel/pvr_target.c",
         "src/kernel/pvr_vmctx.c",
         "src/kernel/pvrdev.c",
+        "src/kernel/vpu_cmd.c",
+        "src/kernel/vpu_pictures.c",
+        "src/kernel/vpu_session.c",
         "src/kernel/vpudev.c",
         "src/kernel/fbdev.c",
         "src/kernel/fdobjects.c",
@@ -2787,6 +2808,9 @@ cc_library(
         "src/kernel/pvr_target.h",
         "src/kernel/pvr_vmctx.h",
         "src/kernel/pvrdev.h",
+        "src/kernel/vpu_cmd.h",
+        "src/kernel/vpu_pictures.h",
+        "src/kernel/vpu_session.h",
         "src/kernel/vpudev.h",
         "src/kernel/fbdev.h",
         "src/kernel/labels.h",
@@ -2832,6 +2856,7 @@ cc_library(
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
         ":drivers_vpu",
+        ":vpubuf",
         ":areapolicy",
         ":pcmcheck",
         ":portq",
