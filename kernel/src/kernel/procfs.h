@@ -145,4 +145,9 @@ uint32_t procfs_uid_of(uint32_t pid);
  * the pid, or false when path is not a live process's. */
 bool procfs_translate(const char *path, char *out, uint32_t *pid);
 
+/* How many files are registered, and how many registrations a full table
+ * refused (0 on a sound boot). */
+uint32_t procfs_files(void);
+uint32_t procfs_refused(void);
+
 #endif

@@ -643,6 +643,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   14 ms late; placed at the head itself, they still starved every steadily running thread.
   `refs/minikern/2026-12-26-responsive-under-a-film.txt` has the loads and the figures.
 - **A flush does not read a whole file to find its dirty pages** (2026-12-26): `dirty_from` in the page cache.
+- **A full table took a device with it, and said so where nobody read** (2026-12-26). `/proc` held 72 files; the
+  instruments of a few days filled it, the display card's first file was the one refused, and `/dev/dri/card1`
+  was not installed (one line in the boot log). 160 now; `procfs_refused()` counts, and the boot prints it
+  before init runs. **After adding a `/proc` file, look for that line**, and `ls /dev/dri` shows three nodes.
 - **The desktop's threads are real-time** (2026-12-25): the `usbhid` kernel thread at 40, displayd round-robin at 20
   with `SCHED_RESET_ON_FORK` (0x40000000 with the policy in `sched_setscheduler`; without it a thread's class is its
   children's too, as on Linux, and everything displayd launched would run ahead of everything). musl's

@@ -33,3 +33,20 @@ Reading a frame back is 39 ms at Firefox's window size at 720p and 92 ms at 1080
 the GPU and copied each frame into its window's shared memory would show 20 frames a second at best, less
 than the software renderer does now. So Firefox on the GPU waits for windows that are GPU buffers, shown
 with no copy: E2.3 (the compositor) before E2.4's Firefox part, as the plan had it.
+
+2026-12-26: straight into a buffer the display shows (tests/gpu/gl/eglscanout.c). A dumb buffer of
+/dev/dri/card1, its dma-buf made an EGL image (EGL_LINUX_DMA_BUF_EXT, XRGB8888), the image a texture, the
+texture a framebuffer object's colour target; drawn, glFinish, and the pixels read in the card's mapping:
+
+    eglscanout: 60 frame(s) of 256 x 256 into the display's buffer, 7.21 ms each
+    eglscanout: first ff333333, last row ff333333, middle ff3f4080
+    eglscanout: 60 frame(s) of 1280 x 640 into the display's buffer, 8.62 ms each
+    eglscanout: 60 frame(s) of 1920 x 1000 into the display's buffer, 12.75 ms each
+
+No copy: 8.6 ms where the read-back made a window-sized frame 48.8 ms, so sixty a second fit. What a window
+drawn by the GPU still needs: the desktop showing such a buffer (a plane of the display controller, or its
+compositor reading it), and Firefox's WebRender drawing into one.
+
+On the way: /dev/dri/card1 had been missing since the /proc table (72 files) filled up; the display card's
+first /proc file was the one refused, late in the boot, and the card went with it. 160 now, and the boot says
+when a file is refused.

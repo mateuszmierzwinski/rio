@@ -6008,7 +6008,18 @@ static bool run_init_from_disk(const char *path) {
  * was the default and could not be read, so a card made before init moved to
  * /sbin still boots. A path named on the command line (returned in `buf`)
  * gets no fallback: the operator asked for that one program. */
+/* Said before init runs, when every driver has registered its files: a
+ * `/proc` file the full table refused takes what was installed after it
+ * along (the display card went that way, unseen, for days). */
+static void say_what_procfs_refused(void) {
+    if (procfs_refused() != 0) {
+        kprintf("procfs: **the table is full (%u files): %u refused; raise PROCFS_MAX_FILES**\n", procfs_files(),
+                procfs_refused());
+    }
+}
+
 static void run_init(void) {
+    say_what_procfs_refused();
     char buf[128];
     const char *path = init_path(buf, sizeof buf);
     if (run_init_from_disk(path) || path == buf) {

@@ -15,3 +15,17 @@ export LD_LIBRARY_PATH=/opt/rio/gl/lib PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 \
 ```
 
 The reference is `refs/minikern/2026-12-25-gl-through-zink.txt`.
+
+## Straight into a buffer the display shows
+
+`eglscanout.c` draws the same triangle into a dumb buffer of the display card (`/dev/dri/card1`), shared with the
+GPU as a dma-buf (`EGL_EXT_image_dma_buf_import`) and bound as a framebuffer object's colour target. Nothing is
+read back through GL: the picture is looked at in the card's own mapping.
+
+```sh
+./eglscanout               # one frame of 256 x 256: three pixels; exit 0 when the picture is right
+./eglscanout 60 1280 640   # sixty, timed, at a window's size
+```
+
+It is the path a window drawn by the GPU takes (plan E2.3, E2.4): 8.6 ms a frame at 1280 x 640, where the
+read-back made it 48.8 ms.

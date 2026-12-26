@@ -5,10 +5,14 @@
 
 #include "core/errno.h"
 
-/* How many `/proc` files there may be. Small on purpose: this is for state a
- * person or a script reads, and a long list is a sign something belongs in a
- * real filesystem instead. */
-#define PROCFS_MAX_FILES 72u
+/* How many `/proc` files there may be: state a person or a script reads.
+ *
+ * **A full table is counted, and the boot says so** (2026-12-26, `main.c`). It was 72,
+ * the instruments of a few days filled it, and the file refused was the
+ * first of the display card's, late in the boot: `/dev/dri/card1` was gone
+ * with it, with one line in a boot log nobody was reading.
+ * `procfs_refused()` counts them. */
+#define PROCFS_MAX_FILES 160u
 
 struct entry {
     const char *path;
@@ -18,7 +22,15 @@ struct entry {
 };
 
 static struct entry files[PROCFS_MAX_FILES];
-static uint32_t count;
+static uint32_t count, refused;
+
+uint32_t procfs_refused(void) {
+    return refused;
+}
+
+uint32_t procfs_files(void) {
+    return count;
+}
 
 static bool same(const char *a, const char *b) {
     uint32_t i = 0;
@@ -44,6 +56,7 @@ static int add_entry(const char *path, procfs_fn fn, bool link) {
         }
     }
     if (count == PROCFS_MAX_FILES) {
+        refused++;
         return KERR_NOSPC;
     }
     files[count] = (struct entry){path, fn, link, NULL};
