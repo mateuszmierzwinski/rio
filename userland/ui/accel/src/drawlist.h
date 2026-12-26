@@ -1,0 +1,82 @@
+/* drawlist — what the accelerant is asked to draw, as a list (plan E2.15).
+ *
+ * The desktop's 2D interface, the BeOS way: whoever draws says *what* (a
+ * fill, a gradient, a rounded shape, a soft shadow, a picture, a glyph, a
+ * clip), and the display server's one renderer puts it on the hardware.
+ * Every item becomes one quad for one shader, so a whole frame is a few
+ * draw calls. This half is pure: it builds the quads and the batches (runs
+ * of quads that share a texture and a clip) and touches no GPU, so it is
+ * tested on the host; `accel_vk.h` renders a list.
+ *
+ * Coordinates are pixels, the origin top left. Colours are 0xAARRGGBB, not
+ * premultiplied, as the canvas's. */
+#ifndef RIO_ACCEL_DRAWLIST_H
+#define RIO_ACCEL_DRAWLIST_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define ACCEL_NO_TEXTURE 0u /* texture 0 is the renderer's own white pixel */
+
+/* How a quad's colour is made. */
+enum accel_kind {
+    ACCEL_SOLID = 0,   /* the colour, or a gradient between two, top to bottom */
+    ACCEL_PICTURE = 1, /* the texture, times the colour */
+    ACCEL_GLYPH = 2,   /* the colour, its alpha times the texture's red: text from an atlas */
+};
+
+struct accel_rect {
+    float x, y, w, h;
+};
+
+/* One quad as the shader takes it: 80 bytes, sixteen-byte rows. */
+struct accel_quad {
+    float rect[4];   /* x, y, w, h of the shape */
+    float uv[4];     /* u0, v0, u1, v1 across the shape */
+    float color[4];  /* r, g, b, a at the top */
+    float color2[4]; /* and at the bottom */
+    float shape[4];  /* corner radius; edge softness in pixels; kind; how far the quad reaches past the shape */
+};
+
+/* Quads drawn together: one texture, one clip. */
+struct accel_batch {
+    uint32_t first, count;
+    uint32_t texture;
+    int32_t clip_x, clip_y, clip_w, clip_h;
+};
+
+struct accel_list {
+    struct accel_quad *quads;
+    uint32_t n, room;
+    struct accel_batch *batches;
+    uint32_t nb, roomb;
+    int32_t width, height;                 /* the target's */
+    int32_t clip_x, clip_y, clip_w, clip_h; /* the clip new items get */
+    uint32_t dropped;                      /* items that found no room */
+};
+
+/* An empty list over the caller's storage, for a target of that size. */
+void accel_list_init(struct accel_list *l, struct accel_quad *quads, uint32_t room, struct accel_batch *batches,
+                     uint32_t roomb, int32_t width, int32_t height);
+
+/* Empties it; the clip is the whole target again. */
+void accel_list_reset(struct accel_list *l);
+
+/* What follows is drawn inside this rectangle only (cut to the target). */
+void accel_clip(struct accel_list *l, int32_t x, int32_t y, int32_t w, int32_t h);
+void accel_clip_none(struct accel_list *l);
+
+void accel_fill(struct accel_list *l, struct accel_rect r, uint32_t color);
+/* `top` at the top edge, `bottom` at the bottom. */
+void accel_gradient(struct accel_list *l, struct accel_rect r, uint32_t top, uint32_t bottom);
+/* A filled shape with round corners, its edge one pixel soft. */
+void accel_round(struct accel_list *l, struct accel_rect r, float radius, uint32_t color);
+/* The shadow of such a shape: the same outline, `blur` pixels soft, reaching `blur` past it. */
+void accel_shadow(struct accel_list *l, struct accel_rect r, float radius, float blur, uint32_t color);
+/* A texture's part (u, v from 0 to 1) into the rectangle, with round corners if asked, times `tint`. */
+void accel_picture(struct accel_list *l, struct accel_rect r, uint32_t texture, struct accel_rect uv, float radius,
+                   uint32_t tint);
+/* A glyph from an atlas (its coverage in the red channel), in `color`. */
+void accel_glyph(struct accel_list *l, struct accel_rect r, uint32_t atlas, struct accel_rect uv, uint32_t color);
+
+#endif

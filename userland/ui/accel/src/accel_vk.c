@@ -1,0 +1,533 @@
+#define _GNU_SOURCE
+#include "accel_vk.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "harness.h"
+#include "userland/ui/accel/accel_frag.h"
+#include "userland/ui/accel/accel_vert.h"
+
+#define IMAGES_MAX 4u
+#define IMAGES_WANTED 3u
+#define MODES_MAX 8u
+#define WAIT_NS 1000000000ull
+
+/* The entry points the harness does not load. */
+struct more_fns {
+    PFN_vkGetPhysicalDeviceDisplayPropertiesKHR displays;
+    PFN_vkGetDisplayModePropertiesKHR modes;
+    PFN_vkCreateDisplayPlaneSurfaceKHR create_surface;
+    PFN_vkGetPhysicalDeviceSurfaceSupportKHR surface_support;
+    PFN_vkGetPhysicalDeviceSurfaceFormatsKHR surface_formats;
+    PFN_vkCreateSwapchainKHR create_swapchain;
+    PFN_vkGetSwapchainImagesKHR swapchain_images;
+    PFN_vkAcquireNextImageKHR acquire;
+    PFN_vkQueuePresentKHR present;
+    PFN_vkCreateSemaphore create_semaphore;
+    PFN_vkResetFences reset_fences;
+    PFN_vkCmdSetScissor set_scissor;
+    PFN_vkQueueWaitIdle wait_idle;
+};
+
+struct accel {
+    struct gh_vk vk;
+    struct more_fns k;
+    bool offscreen;
+    VkExtent2D extent;
+    VkSurfaceKHR surface;
+    VkSurfaceFormatKHR format;
+    VkSwapchainKHR swapchain;
+    uint32_t nimages;
+    struct gh_image own[IMAGES_MAX]; /* offscreen's */
+    VkImage images[IMAGES_MAX];
+    VkImageView views[IMAGES_MAX];
+    VkFramebuffer framebuffers[IMAGES_MAX];
+    VkRenderPass pass;
+    VkDescriptorSetLayout picture_layout, quads_layout;
+    VkDescriptorPool pool;
+    VkPipelineLayout layout;
+    VkPipeline pipeline;
+    VkCommandPool commands;
+    /* per picture: its quads, its commands, and the fence of its last frame */
+    struct gh_buffer quads[IMAGES_MAX];
+    VkDescriptorSet quad_sets[IMAGES_MAX];
+    VkCommandBuffer cmds[IMAGES_MAX];
+    VkFence fences[IMAGES_MAX];
+    VkSemaphore acquired[IMAGES_MAX], rendered[IMAGES_MAX];
+    uint32_t slot; /* which pair of semaphores the next frame uses */
+    uint32_t last; /* the picture the last frame drew into */
+    struct gh_texture textures[ACCEL_TEXTURES_MAX];
+    uint32_t ntextures;
+};
+
+static double now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+}
+
+static bool load_more(struct accel *a) {
+    struct more_fns *k = &a->k;
+    PFN_vkGetInstanceProcAddr inst = a->vk.fn.vkGetInstanceProcAddr;
+    PFN_vkGetDeviceProcAddr dev = a->vk.fn.vkGetDeviceProcAddr;
+    k->displays = (void *)inst(a->vk.instance, "vkGetPhysicalDeviceDisplayPropertiesKHR");
+    k->modes = (void *)inst(a->vk.instance, "vkGetDisplayModePropertiesKHR");
+    k->create_surface = (void *)inst(a->vk.instance, "vkCreateDisplayPlaneSurfaceKHR");
+    k->surface_support = (void *)inst(a->vk.instance, "vkGetPhysicalDeviceSurfaceSupportKHR");
+    k->surface_formats = (void *)inst(a->vk.instance, "vkGetPhysicalDeviceSurfaceFormatsKHR");
+    k->create_swapchain = (void *)dev(a->vk.device, "vkCreateSwapchainKHR");
+    k->swapchain_images = (void *)dev(a->vk.device, "vkGetSwapchainImagesKHR");
+    k->acquire = (void *)dev(a->vk.device, "vkAcquireNextImageKHR");
+    k->present = (void *)dev(a->vk.device, "vkQueuePresentKHR");
+    k->create_semaphore = (void *)dev(a->vk.device, "vkCreateSemaphore");
+    k->reset_fences = (void *)dev(a->vk.device, "vkResetFences");
+    k->set_scissor = (void *)dev(a->vk.device, "vkCmdSetScissor");
+    k->wait_idle = (void *)dev(a->vk.device, "vkQueueWaitIdle");
+    return k->create_semaphore && k->reset_fences && k->set_scissor && k->wait_idle &&
+           (a->offscreen || (k->displays && k->modes && k->create_surface && k->surface_support && k->surface_formats &&
+                             k->create_swapchain && k->swapchain_images && k->acquire && k->present));
+}
+
+static VkResult open_vulkan(struct accel *a) {
+    static const char *const instance_ext[] = {"VK_KHR_surface", "VK_KHR_display"};
+    static const char *const device_ext[] = {"VK_KHR_swapchain"};
+    struct gh_vk_options opts = {.application = "rio-accelerant", .need_graphics = 1};
+    VkResult r;
+    if (!a->offscreen) {
+        opts.instance_extensions = instance_ext, opts.instance_extension_count = 2;
+        opts.device_extensions = device_ext, opts.device_extension_count = 1;
+    }
+    gh_vk_options_from_env(&opts);
+    r = gh_vk_open(&a->vk, &opts, stderr);
+    return r != VK_SUCCESS ? r : load_more(a) ? VK_SUCCESS : VK_ERROR_EXTENSION_NOT_PRESENT;
+}
+
+/* ── the pictures drawn into ───────────────────────────────────────────── */
+
+/* A surface on the display's plane 0 for `mode`, its format (B8G8R8A8 when
+ * offered) and a swapchain of the card's buffers, one picture a vsync. */
+static VkResult swapchain_for(struct accel *a, const VkDisplayModePropertiesKHR *mode) {
+    VkDisplaySurfaceCreateInfoKHR surface = {.sType = VK_STRUCTURE_TYPE_DISPLAY_SURFACE_CREATE_INFO_KHR,
+                                             .displayMode = mode->displayMode,
+                                             .transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
+                                             .alphaMode = VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR,
+                                             .imageExtent = mode->parameters.visibleRegion};
+    VkSurfaceFormatKHR formats[16];
+    uint32_t n = 16;
+    VkBool32 ok = VK_FALSE;
+    VkResult r = a->k.create_surface(a->vk.instance, &surface, NULL, &a->surface);
+    r = r != VK_SUCCESS ? r : a->k.surface_support(a->vk.physical, a->vk.queue_family, a->surface, &ok);
+    r = r != VK_SUCCESS ? r : a->k.surface_formats(a->vk.physical, a->surface, &n, formats);
+    if ((r != VK_SUCCESS && r != VK_INCOMPLETE) || n == 0 || !ok) {
+        return r != VK_SUCCESS && r != VK_INCOMPLETE ? r : VK_ERROR_FORMAT_NOT_SUPPORTED;
+    }
+    a->format = formats[0];
+    for (uint32_t i = 0; i < n; i++) {
+        a->format = formats[i].format == VK_FORMAT_B8G8R8A8_UNORM ? formats[i] : a->format;
+    }
+    a->extent = mode->parameters.visibleRegion;
+    return a->k.create_swapchain(a->vk.device,
+                                 &(VkSwapchainCreateInfoKHR){.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+                                                             .surface = a->surface,
+                                                             .minImageCount = IMAGES_WANTED,
+                                                             .imageFormat = a->format.format,
+                                                             .imageColorSpace = a->format.colorSpace,
+                                                             .imageExtent = a->extent,
+                                                             .imageArrayLayers = 1,
+                                                             .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+                                                             .preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
+                                                             .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+                                                             .presentMode = VK_PRESENT_MODE_FIFO_KHR,
+                                                             .clipped = VK_TRUE},
+                                 NULL, &a->swapchain);
+}
+
+/* The first display, and the first of its modes the card takes. */
+static VkResult on_the_display(struct accel *a) {
+    VkDisplayPropertiesKHR display;
+    VkDisplayModePropertiesKHR modes[MODES_MAX];
+    uint32_t one = 1, nmodes = MODES_MAX;
+    VkResult r = a->k.displays(a->vk.physical, &one, &display);
+    if ((r != VK_SUCCESS && r != VK_INCOMPLETE) || one == 0) {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    r = a->k.modes(a->vk.physical, display.display, &nmodes, modes);
+    r = r == VK_INCOMPLETE ? VK_SUCCESS : r;
+    for (uint32_t i = 0; r == VK_SUCCESS && i < nmodes; i++) {
+        r = swapchain_for(a, &modes[i]);
+        if (r != VK_ERROR_INITIALIZATION_FAILED || i + 1u == nmodes) {
+            break; /* taken, or refused for another reason than "not this mode" */
+        }
+        r = VK_SUCCESS;
+    }
+    a->nimages = IMAGES_MAX;
+    r = r != VK_SUCCESS ? r : a->k.swapchain_images(a->vk.device, a->swapchain, &a->nimages, a->images);
+    return r == VK_INCOMPLETE ? VK_SUCCESS : r;
+}
+
+static VkResult own_pictures(struct accel *a, uint32_t width, uint32_t height) {
+    VkResult r = VK_SUCCESS;
+    a->extent = (VkExtent2D){width, height};
+    a->format = (VkSurfaceFormatKHR){VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
+    a->nimages = IMAGES_WANTED;
+    for (uint32_t i = 0; i < a->nimages && r == VK_SUCCESS; i++) {
+        r = gh_image_create(&a->vk, width, height, a->format.format,
+                            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &a->own[i]);
+        a->images[i] = a->own[i].image;
+    }
+    return r;
+}
+
+static VkResult make_pass(struct accel *a) {
+    VkAttachmentDescription colour = {.format = a->format.format,
+                                      .samples = VK_SAMPLE_COUNT_1_BIT,
+                                      .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                      .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+                                      .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                                      .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+                                      .finalLayout = a->offscreen ? VK_IMAGE_LAYOUT_GENERAL
+                                                                  : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR};
+    VkAttachmentReference ref = {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription sub = {.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS, .colorAttachmentCount = 1,
+                                .pColorAttachments = &ref};
+    VkRenderPassCreateInfo info = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = 1,
+                                   .pAttachments = &colour, .subpassCount = 1, .pSubpasses = &sub};
+    return a->vk.fn.vkCreateRenderPass(a->vk.device, &info, NULL, &a->pass);
+}
+
+static VkResult make_targets(struct accel *a) {
+    VkResult r = VK_SUCCESS;
+    for (uint32_t i = 0; i < a->nimages && r == VK_SUCCESS; i++) {
+        VkImageViewCreateInfo view = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = a->images[i],
+                                      .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = a->format.format,
+                                      .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        VkFramebufferCreateInfo fb = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = a->pass,
+                                      .attachmentCount = 1, .pAttachments = &a->views[i], .width = a->extent.width,
+                                      .height = a->extent.height, .layers = 1};
+        r = a->vk.fn.vkCreateImageView(a->vk.device, &view, NULL, &a->views[i]);
+        r = r != VK_SUCCESS ? r : a->vk.fn.vkCreateFramebuffer(a->vk.device, &fb, NULL, &a->framebuffers[i]);
+    }
+    return r;
+}
+
+/* ── the pipeline ──────────────────────────────────────────────────────── */
+
+static VkResult set_layout(struct accel *a, VkDescriptorType type, VkShaderStageFlags stage, VkDescriptorSetLayout *out) {
+    VkDescriptorSetLayoutBinding bind = {.binding = 0, .descriptorCount = 1, .descriptorType = type, .stageFlags = stage};
+    VkDescriptorSetLayoutCreateInfo info = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                                            .bindingCount = 1, .pBindings = &bind};
+    return a->vk.fn.vkCreateDescriptorSetLayout(a->vk.device, &info, NULL, out);
+}
+
+/* Set 0 is a picture for the fragment shader (as the harness's textures
+ * are laid out), set 1 the frame's quads for the vertex shader. */
+static VkResult make_layouts(struct accel *a) {
+    VkPushConstantRange size = {VK_SHADER_STAGE_VERTEX_BIT, 0, 2 * sizeof(float)};
+    VkDescriptorSetLayout sets[2];
+    VkPipelineLayoutCreateInfo info = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 2,
+                                       .pSetLayouts = sets, .pushConstantRangeCount = 1, .pPushConstantRanges = &size};
+    VkResult r = set_layout(a, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT,
+                            &a->picture_layout);
+    r = r != VK_SUCCESS ? r : set_layout(a, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_VERTEX_BIT,
+                                         &a->quads_layout);
+    sets[0] = a->picture_layout, sets[1] = a->quads_layout;
+    return r != VK_SUCCESS ? r : a->vk.fn.vkCreatePipelineLayout(a->vk.device, &info, NULL, &a->layout);
+}
+
+static VkShaderModule module(struct accel *a, const uint32_t *code, size_t size) {
+    VkShaderModuleCreateInfo info = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = size,
+                                     .pCode = code};
+    VkShaderModule m = VK_NULL_HANDLE;
+    (void)a->vk.fn.vkCreateShaderModule(a->vk.device, &info, NULL, &m);
+    return m;
+}
+
+/* Two triangles a quad from the vertex number, no vertex input; the clip is
+ * the one thing set per draw; premultiplied colour over what is there.
+ * Runs to 30 lines: it is one description of one object, each line a field
+ * the next structure points at (Rule 11, Single derivation). */
+static VkResult make_pipeline(struct accel *a) {
+    VkPipelineShaderStageCreateInfo stages[2] = {
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
+         .module = module(a, accel_vert_spv, accel_vert_spv_size), .pName = "main"},
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+         .module = module(a, accel_frag_spv, accel_frag_spv_size), .pName = "main"}};
+    VkPipelineVertexInputStateCreateInfo input = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo assembly = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+    VkViewport vp = {0, 0, (float)a->extent.width, (float)a->extent.height, 0, 1};
+    VkPipelineViewportStateCreateInfo viewport = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+                                                  .viewportCount = 1, .pViewports = &vp, .scissorCount = 1};
+    VkPipelineRasterizationStateCreateInfo raster = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                                                     .polygonMode = VK_POLYGON_MODE_FILL, .lineWidth = 1.0f};
+    VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+                                               .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+    VkPipelineColorBlendAttachmentState over = {.blendEnable = VK_TRUE, .colorWriteMask = 0xf,
+                                                .srcColorBlendFactor = VK_BLEND_FACTOR_ONE,
+                                                .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                                                .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+                                                .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA};
+    VkPipelineColorBlendStateCreateInfo blend = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+                                                 .attachmentCount = 1, .pAttachments = &over};
+    VkDynamicState clip = VK_DYNAMIC_STATE_SCISSOR;
+    VkPipelineDynamicStateCreateInfo dynamic = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+                                                .dynamicStateCount = 1, .pDynamicStates = &clip};
+    VkGraphicsPipelineCreateInfo info = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2,
+                                         .pStages = stages, .pVertexInputState = &input,
+                                         .pInputAssemblyState = &assembly, .pViewportState = &viewport,
+                                         .pRasterizationState = &raster, .pMultisampleState = &ms,
+                                         .pColorBlendState = &blend, .pDynamicState = &dynamic, .layout = a->layout,
+                                         .renderPass = a->pass};
+    return a->vk.fn.vkCreateGraphicsPipelines(a->vk.device, VK_NULL_HANDLE, 1, &info, NULL, &a->pipeline);
+}
+
+/* ── what each picture has of its own ──────────────────────────────────── */
+
+/* A picture's quads: a buffer the vertex shader reads, and the set that names it. */
+static VkResult make_quads(struct accel *a, uint32_t i) {
+    VkDescriptorSetAllocateInfo alloc = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                         .descriptorPool = a->pool, .descriptorSetCount = 1,
+                                         .pSetLayouts = &a->quads_layout};
+    VkDescriptorBufferInfo range = {.range = VK_WHOLE_SIZE};
+    VkWriteDescriptorSet write = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .descriptorCount = 1,
+                                  .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &range};
+    VkResult r = gh_buffer_create(&a->vk, ACCEL_QUADS_MAX * sizeof(struct accel_quad),
+                                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &a->quads[i]);
+    r = r != VK_SUCCESS ? r : a->vk.fn.vkAllocateDescriptorSets(a->vk.device, &alloc, &a->quad_sets[i]);
+    if (r == VK_SUCCESS) {
+        range.buffer = a->quads[i].buffer, write.dstSet = a->quad_sets[i];
+        a->vk.fn.vkUpdateDescriptorSets(a->vk.device, 1, &write, 0, NULL);
+    }
+    return r;
+}
+
+/* Its command buffer, the fence of its last frame (signalled: there was
+ * none), and a pair of semaphores. */
+static VkResult make_frame(struct accel *a, uint32_t i) {
+    VkCommandBufferAllocateInfo alloc = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+                                         .commandPool = a->commands, .commandBufferCount = 1};
+    VkFenceCreateInfo fence = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT};
+    VkSemaphoreCreateInfo sem = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    VkResult r = a->vk.fn.vkAllocateCommandBuffers(a->vk.device, &alloc, &a->cmds[i]);
+    r = r != VK_SUCCESS ? r : a->vk.fn.vkCreateFence(a->vk.device, &fence, NULL, &a->fences[i]);
+    r = r != VK_SUCCESS ? r : a->k.create_semaphore(a->vk.device, &sem, NULL, &a->acquired[i]);
+    r = r != VK_SUCCESS ? r : a->k.create_semaphore(a->vk.device, &sem, NULL, &a->rendered[i]);
+    return r != VK_SUCCESS ? r : make_quads(a, i);
+}
+
+static VkResult make_frames(struct accel *a) {
+    VkCommandPoolCreateInfo pool = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+                                    .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+                                    .queueFamilyIndex = a->vk.queue_family};
+    VkDescriptorPoolSize size = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, IMAGES_MAX};
+    VkDescriptorPoolCreateInfo sets = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = IMAGES_MAX,
+                                       .poolSizeCount = 1, .pPoolSizes = &size};
+    VkResult r = a->vk.fn.vkCreateCommandPool(a->vk.device, &pool, NULL, &a->commands);
+    r = r != VK_SUCCESS ? r : a->vk.fn.vkCreateDescriptorPool(a->vk.device, &sets, NULL, &a->pool);
+    for (uint32_t i = 0; i < a->nimages && r == VK_SUCCESS; i++) {
+        r = make_frame(a, i);
+    }
+    return r;
+}
+
+/* ── opening ───────────────────────────────────────────────────────────── */
+
+uint32_t accel_texture(struct accel *a, uint32_t width, uint32_t height, const uint8_t *bgra) {
+    uint8_t *rgba = a->ntextures < ACCEL_TEXTURES_MAX ? malloc((size_t)width * height * 4u) : NULL;
+    VkResult r;
+    if (rgba == NULL) {
+        return 0;
+    }
+    for (size_t i = 0; i < (size_t)width * height; i++) { /* the harness uploads R, G, B, A */
+        rgba[4u * i] = bgra[4u * i + 2u], rgba[4u * i + 1u] = bgra[4u * i + 1u];
+        rgba[4u * i + 2u] = bgra[4u * i], rgba[4u * i + 3u] = bgra[4u * i + 3u];
+    }
+    r = gh_texture_create(&a->vk, width, height, rgba, &a->textures[a->ntextures]);
+    free(rgba);
+    return r == VK_SUCCESS ? a->ntextures++ : 0u;
+}
+
+/* Texture 0: one white pixel, what a plain colour is multiplied with. */
+static VkResult make_white(struct accel *a) {
+    static const uint8_t white[4] = {255, 255, 255, 255};
+    a->ntextures = 0;
+    (void)accel_texture(a, 1, 1, white);
+    return a->ntextures == 1 ? VK_SUCCESS : VK_ERROR_OUT_OF_DEVICE_MEMORY;
+}
+
+static VkResult set_up(struct accel *a, uint32_t width, uint32_t height, const char **step) {
+    VkResult r;
+    *step = "opening Vulkan", r = open_vulkan(a);
+    if (r == VK_SUCCESS) {
+        *step = "the pictures to draw into", r = a->offscreen ? own_pictures(a, width, height) : on_the_display(a);
+    }
+    if (r == VK_SUCCESS) {
+        *step = "the render pass and targets", r = make_pass(a), r = r != VK_SUCCESS ? r : make_targets(a);
+    }
+    if (r == VK_SUCCESS) {
+        *step = "the pipeline", r = make_layouts(a), r = r != VK_SUCCESS ? r : make_pipeline(a);
+    }
+    if (r == VK_SUCCESS) {
+        *step = "the frames", r = make_frames(a), r = r != VK_SUCCESS ? r : make_white(a);
+    }
+    return r;
+}
+
+struct accel *accel_open(bool offscreen, uint32_t width, uint32_t height) {
+    struct accel *a = calloc(1, sizeof *a);
+    const char *step = "memory";
+    VkResult r = VK_ERROR_OUT_OF_HOST_MEMORY;
+    if (a != NULL) {
+        a->offscreen = offscreen;
+        r = set_up(a, width, height, &step);
+    }
+    if (r != VK_SUCCESS) {
+        fprintf(stderr, "accelerant: %s: %s\n", step, gh_vk_result_name(r));
+        free(a); /* what Vulkan made is left to the process's end: a renderer that cannot open ends the program */
+        return NULL;
+    }
+    return a;
+}
+
+void accel_close(struct accel *a) {
+    if (a != NULL) {
+        (void)accel_finish(a);
+        gh_vk_close(&a->vk);
+        free(a);
+    }
+}
+
+void accel_size(const struct accel *a, uint32_t *width, uint32_t *height) {
+    *width = a->extent.width, *height = a->extent.height;
+}
+
+/* ── a frame ───────────────────────────────────────────────────────────── */
+
+static void clear_value(uint32_t color, VkClearValue *out) {
+    out->color.float32[0] = (float)((color >> 16) & 0xffu) / 255.0f;
+    out->color.float32[1] = (float)((color >> 8) & 0xffu) / 255.0f;
+    out->color.float32[2] = (float)(color & 0xffu) / 255.0f;
+    out->color.float32[3] = (float)(color >> 24) / 255.0f;
+}
+
+/* One draw a batch: its clip, its picture, its run of quads. */
+static void record_batches(struct accel *a, VkCommandBuffer cmd, const struct accel_list *list) {
+    for (uint32_t b = 0; b < list->nb; b++) {
+        const struct accel_batch *batch = &list->batches[b];
+        uint32_t texture = batch->texture < a->ntextures ? batch->texture : 0u;
+        VkRect2D clip = {{batch->clip_x, batch->clip_y}, {(uint32_t)batch->clip_w, (uint32_t)batch->clip_h}};
+        a->k.set_scissor(cmd, 0, 1, &clip);
+        a->vk.fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a->layout, 0, 1,
+                                         &a->textures[texture].set, 0, NULL);
+        a->vk.fn.vkCmdDraw(cmd, 6, batch->count, 0, batch->first);
+    }
+}
+
+/* Picture i's quads into its buffer and its commands recorded anew. */
+static VkResult record(struct accel *a, uint32_t i, const struct accel_list *list, uint32_t clear) {
+    VkCommandBuffer cmd = a->cmds[i];
+    VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                      .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    VkClearValue cleared;
+    VkRenderPassBeginInfo pass = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = a->pass,
+                                  .framebuffer = a->framebuffers[i], .renderArea = {{0, 0}, a->extent},
+                                  .clearValueCount = 1, .pClearValues = &cleared};
+    float size[2] = {(float)a->extent.width, (float)a->extent.height};
+    VkResult r;
+    clear_value(clear, &cleared);
+    memcpy(a->quads[i].map, list->quads, (size_t)list->n * sizeof(struct accel_quad));
+    r = gh_buffer_flush(&a->vk, &a->quads[i]);
+    r = r != VK_SUCCESS ? r : a->vk.fn.vkBeginCommandBuffer(cmd, &begin);
+    a->vk.fn.vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
+    a->vk.fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a->pipeline);
+    a->vk.fn.vkCmdPushConstants(cmd, a->layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof size, size);
+    a->vk.fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a->layout, 1, 1, &a->quad_sets[i], 0, NULL);
+    record_batches(a, cmd, list);
+    a->vk.fn.vkCmdEndRenderPass(cmd);
+    return r != VK_SUCCESS ? r : a->vk.fn.vkEndCommandBuffer(cmd);
+}
+
+/* Which picture to draw into, free of its last frame: the swapchain's next,
+ * or the next of its own in turn. */
+static VkResult next_picture(struct accel *a, uint32_t *i) {
+    VkResult r = VK_SUCCESS;
+    *i = a->slot;
+    if (!a->offscreen) {
+        r = a->k.acquire(a->vk.device, a->swapchain, WAIT_NS, a->acquired[a->slot], VK_NULL_HANDLE, i);
+    }
+    r = r != VK_SUCCESS ? r : a->vk.fn.vkWaitForFences(a->vk.device, 1, &a->fences[*i], VK_TRUE, WAIT_NS);
+    return r != VK_SUCCESS ? r : a->k.reset_fences(a->vk.device, 1, &a->fences[*i]);
+}
+
+static VkResult hand_over(struct accel *a, uint32_t i) {
+    VkPipelineStageFlags stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    uint32_t sems = a->offscreen ? 0u : 1u;
+    VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .waitSemaphoreCount = sems,
+                           .pWaitSemaphores = &a->acquired[a->slot], .pWaitDstStageMask = &stage,
+                           .commandBufferCount = 1, .pCommandBuffers = &a->cmds[i], .signalSemaphoreCount = sems,
+                           .pSignalSemaphores = &a->rendered[a->slot]};
+    VkPresentInfoKHR present = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1,
+                                .pWaitSemaphores = &a->rendered[a->slot], .swapchainCount = 1,
+                                .pSwapchains = &a->swapchain, .pImageIndices = &i};
+    VkResult r = a->vk.fn.vkQueueSubmit(a->vk.queue, 1, &submit, a->fences[i]);
+    return r != VK_SUCCESS || a->offscreen ? r : a->k.present(a->vk.queue, &present);
+}
+
+int accel_frame(struct accel *a, const struct accel_list *list, uint32_t clear, struct accel_times *times) {
+    uint32_t i = 0;
+    double t0 = now_ms(), t1, t2;
+    VkResult r = list->n <= ACCEL_QUADS_MAX ? next_picture(a, &i) : VK_ERROR_TOO_MANY_OBJECTS;
+    t1 = now_ms();
+    r = r != VK_SUCCESS ? r : record(a, i, list, clear);
+    t2 = now_ms();
+    r = r != VK_SUCCESS ? r : hand_over(a, i);
+    a->last = i;
+    a->slot = (a->slot + 1u) % a->nimages;
+    if (times != NULL) {
+        times->waited = t1 - t0, times->listed = t2 - t1, times->handed = now_ms() - t2;
+    }
+    return (int)r;
+}
+
+int accel_finish(struct accel *a) {
+    return (int)a->k.wait_idle(a->vk.queue);
+}
+
+/* ── looking at a picture ──────────────────────────────────────────────── */
+
+struct snapshot {
+    struct accel *a;
+    struct gh_buffer pixels;
+};
+
+static void copy_out(struct gh_vk *vk, VkCommandBuffer cmd, void *user) {
+    struct snapshot *s = user;
+    VkBufferImageCopy all = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                             .imageExtent = {s->a->extent.width, s->a->extent.height, 1}};
+    vk->fn.vkCmdCopyImageToBuffer(cmd, s->a->images[s->a->last], VK_IMAGE_LAYOUT_GENERAL, s->pixels.buffer, 1, &all);
+}
+
+int accel_snapshot(struct accel *a, const char *path) {
+    struct snapshot s = {.a = a};
+    size_t bytes = (size_t)a->extent.width * a->extent.height * 4u;
+    uint8_t *px;
+    int rc = -1;
+    if (!a->offscreen || accel_finish(a) != 0 ||
+        gh_buffer_create(&a->vk, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &s.pixels) != VK_SUCCESS) {
+        return -1;
+    }
+    if (gh_submit_once(&a->vk, copy_out, &s, 5000) == VK_SUCCESS && gh_buffer_invalidate(&a->vk, &s.pixels) == VK_SUCCESS) {
+        px = s.pixels.map;
+        for (size_t i = 0; i < bytes; i += 4u) { /* B, G, R, A in memory: the file wants R first */
+            uint8_t b = px[i];
+            px[i] = px[i + 2u], px[i + 2u] = b;
+        }
+        rc = gh_ppm_save(path, a->extent.width, a->extent.height, (size_t)a->extent.width * 4u, px);
+    }
+    gh_buffer_destroy(&a->vk, &s.pixels);
+    return rc;
+}

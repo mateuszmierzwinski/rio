@@ -31,7 +31,10 @@ cc_library(
     copts = HARNESS_COPTS,
     includes = ["."],
     linkopts = ["-ldl"],
-    visibility = ["//tests/gpu:__subpackages__"],
+    visibility = [
+        "//tests/gpu:__subpackages__",
+        "//userland/ui/accel:__pkg__",  # the accelerant renders on it (plan E2.15)
+    ],
     deps = ["@vulkan_headers"],
 )
 

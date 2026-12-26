@@ -1,0 +1,112 @@
+#include "drawlist.h"
+
+void accel_list_init(struct accel_list *l, struct accel_quad *quads, uint32_t room, struct accel_batch *batches,
+                     uint32_t roomb, int32_t width, int32_t height) {
+    l->quads = quads, l->room = room;
+    l->batches = batches, l->roomb = roomb;
+    l->width = width, l->height = height;
+    accel_list_reset(l);
+}
+
+void accel_list_reset(struct accel_list *l) {
+    l->n = l->nb = l->dropped = 0;
+    accel_clip_none(l);
+}
+
+static int32_t at_least(int32_t v, int32_t low) {
+    return v < low ? low : v;
+}
+
+void accel_clip(struct accel_list *l, int32_t x, int32_t y, int32_t w, int32_t h) {
+    int32_t x1 = x + w < l->width ? x + w : l->width, y1 = y + h < l->height ? y + h : l->height;
+    l->clip_x = at_least(x, 0), l->clip_y = at_least(y, 0);
+    l->clip_w = at_least(x1 - l->clip_x, 0), l->clip_h = at_least(y1 - l->clip_y, 0);
+}
+
+void accel_clip_none(struct accel_list *l) {
+    l->clip_x = l->clip_y = 0, l->clip_w = l->width, l->clip_h = l->height;
+}
+
+static bool continues(const struct accel_list *l, const struct accel_batch *b, uint32_t texture) {
+    return b->texture == texture && b->clip_x == l->clip_x && b->clip_y == l->clip_y && b->clip_w == l->clip_w &&
+           b->clip_h == l->clip_h;
+}
+
+/* The batch the next quad joins: the last one when texture and clip are
+ * its, a new one otherwise. NULL without room. */
+static struct accel_batch *batch_for(struct accel_list *l, uint32_t texture) {
+    struct accel_batch *b = l->nb != 0 ? &l->batches[l->nb - 1u] : 0;
+    if (b != 0 && continues(l, b, texture)) {
+        return b;
+    }
+    if (l->nb == l->roomb) {
+        return 0;
+    }
+    b = &l->batches[l->nb++];
+    *b = (struct accel_batch){l->n, 0, texture, l->clip_x, l->clip_y, l->clip_w, l->clip_h};
+    return b;
+}
+
+static void unpack(uint32_t color, float out[4]) {
+    out[0] = (float)((color >> 16) & 0xffu) / 255.0f;
+    out[1] = (float)((color >> 8) & 0xffu) / 255.0f;
+    out[2] = (float)(color & 0xffu) / 255.0f;
+    out[3] = (float)(color >> 24) / 255.0f;
+}
+
+/* What every item is: a rectangle, where in the texture, two colours and a shape. */
+struct item {
+    struct accel_rect r, uv;
+    uint32_t top, bottom, texture;
+    float radius, soft, reach;
+    enum accel_kind kind;
+};
+
+/* Nothing is added for an empty clip or an empty shape: it would draw nothing. */
+static void add(struct accel_list *l, const struct item *it) {
+    struct accel_batch *b;
+    struct accel_quad *q;
+    if (l->clip_w == 0 || l->clip_h == 0 || it->r.w <= 0.0f || it->r.h <= 0.0f) {
+        return;
+    }
+    b = l->n < l->room ? batch_for(l, it->texture) : 0;
+    if (b == 0) {
+        l->dropped++;
+        return;
+    }
+    q = &l->quads[l->n++];
+    b->count++;
+    *q = (struct accel_quad){.rect = {it->r.x, it->r.y, it->r.w, it->r.h},
+                             .uv = {it->uv.x, it->uv.y, it->uv.x + it->uv.w, it->uv.y + it->uv.h},
+                             .shape = {it->radius, it->soft, (float)it->kind, it->reach}};
+    unpack(it->top, q->color);
+    unpack(it->bottom, q->color2);
+}
+
+void accel_fill(struct accel_list *l, struct accel_rect r, uint32_t color) {
+    add(l, &(struct item){.r = r, .top = color, .bottom = color, .kind = ACCEL_SOLID});
+}
+
+void accel_gradient(struct accel_list *l, struct accel_rect r, uint32_t top, uint32_t bottom) {
+    add(l, &(struct item){.r = r, .top = top, .bottom = bottom, .kind = ACCEL_SOLID});
+}
+
+void accel_round(struct accel_list *l, struct accel_rect r, float radius, uint32_t color) {
+    add(l, &(struct item){.r = r, .top = color, .bottom = color, .radius = radius, .soft = 1.0f, .reach = 1.0f,
+                          .kind = ACCEL_SOLID});
+}
+
+void accel_shadow(struct accel_list *l, struct accel_rect r, float radius, float blur, uint32_t color) {
+    add(l, &(struct item){.r = r, .top = color, .bottom = color, .radius = radius, .soft = blur, .reach = blur,
+                          .kind = ACCEL_SOLID});
+}
+
+void accel_picture(struct accel_list *l, struct accel_rect r, uint32_t texture, struct accel_rect uv, float radius,
+                   uint32_t tint) {
+    add(l, &(struct item){.r = r, .uv = uv, .top = tint, .bottom = tint, .texture = texture, .radius = radius,
+                          .soft = radius > 0.0f ? 1.0f : 0.0f, .kind = ACCEL_PICTURE});
+}
+
+void accel_glyph(struct accel_list *l, struct accel_rect r, uint32_t atlas, struct accel_rect uv, uint32_t color) {
+    add(l, &(struct item){.r = r, .uv = uv, .top = color, .bottom = color, .texture = atlas, .kind = ACCEL_GLYPH});
+}

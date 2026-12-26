@@ -1,0 +1,57 @@
+/* accel_vk — the accelerant's renderer: a draw list (drawlist.h) put on the
+ * GPU with Vulkan, into the display's own buffers (plan E2.15).
+ *
+ * One pipeline, one shader pair: a frame is the list's quads copied into a
+ * buffer the vertex shader reads, and one draw per batch. The pictures it is
+ * drawn into are the display card's (Mesa's VK_KHR_display swapchain hands
+ * out the card's buffers: nothing is copied to show them), or images of its
+ * own with `offscreen`, which draws the same on any kernel and as fast as
+ * the GPU goes: what a frame costs. */
+#ifndef RIO_ACCEL_VK_H
+#define RIO_ACCEL_VK_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "drawlist.h"
+
+#define ACCEL_QUADS_MAX 4096u
+#define ACCEL_BATCHES_MAX 256u
+#define ACCEL_TEXTURES_MAX 64u
+
+struct accel; /* the renderer */
+
+/* Opens Vulkan and the screen (the first display's first mode that works),
+ * or `width` x `height` images of its own. NULL when it cannot, the step
+ * that failed on stderr. */
+struct accel *accel_open(bool offscreen, uint32_t width, uint32_t height);
+void accel_close(struct accel *a);
+
+/* The size of what is drawn into. */
+void accel_size(const struct accel *a, uint32_t *width, uint32_t *height);
+
+/* A picture for the list's items: `width` x `height` pixels, four bytes each
+ * in memory order B, G, R, A (the canvas's 0xAARRGGBB words). Its number,
+ * or 0 when there is no room or no memory. */
+uint32_t accel_texture(struct accel *a, uint32_t width, uint32_t height, const uint8_t *bgra);
+
+/* Where a frame's time went, in milliseconds. */
+struct accel_times {
+    double waited;  /* for the picture to draw into to be free (the vsync, on a display) */
+    double listed;  /* the quads copied and the commands recorded */
+    double handed;  /* submitted and presented */
+};
+
+/* One frame: cleared to `clear` (0xAARRGGBB), the list drawn, shown. 0, or
+ * the VkResult that stopped it. */
+int accel_frame(struct accel *a, const struct accel_list *list, uint32_t clear, struct accel_times *times);
+
+/* The picture last drawn, as a PPM file. Offscreen only (a display's
+ * picture is the card's): for looking at, and for comparing with the
+ * software canvas's. 0, or -1. */
+int accel_snapshot(struct accel *a, const char *path);
+
+/* Waits for everything handed to the GPU to be drawn. */
+int accel_finish(struct accel *a);
+
+#endif
