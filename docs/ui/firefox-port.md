@@ -396,6 +396,12 @@ thing to try; the next is a build with those options.
 A long 60-frames-a-second film stopped after about a minute with YouTube's own "Something went wrong" while
 the compilers were off (not tried again since); a short one plays to its end.
 
+**Fonts for other scripts (2026-12-25).** The board had Inter and Go's fonts only, so Chinese, Arabic and the
+like were boxes. `build_firefox.sh fonts` fetches Alpine's Noto packages and keeps Noto Sans regular and bold
+for CJK, Arabic, Hebrew, Devanagari, Bengali, Tamil, Thai, Georgian and Armenian (19 files, 40 MiB, never
+committed); they go to the board's `/usr/share/fonts/noto`, where fontconfig already looks
+(`refs/ui/2026-12-25-firefox-fonts.png`).
+
 **The pointer's shape (2026-12-25).** `SetCursor` in the widget's patch asks the desktop for the arrow, the
 text bar (`eCursor_select`, `eCursor_vertical_text`) or the hand (`eCursor_hyperlink`) by `REQ_CURSOR`
 (`rio_window_pointer`, sent only when it changes); displayd shows the shape of the window under the pointer

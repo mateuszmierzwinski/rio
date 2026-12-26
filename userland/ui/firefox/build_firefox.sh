@@ -99,6 +99,26 @@ if "glslopt_once_flag" not in s:
 PY
 }
 
+# Fonts for the scripts Inter has no letters of (Chinese, Japanese, Korean,
+# Arabic, Hebrew, Indic, Thai, Georgian, Armenian): Noto Sans, regular and
+# bold only, from Alpine's packages (SIL Open Font License; fetched, never
+# committed). 737 files and 176 MiB come; 19 files and 40 MiB are kept, as
+# every font file is opened at a program's start. The step prints where they
+# are; they go to the board's /usr/share/fonts/noto.
+fetch_fonts() {
+    repo=https://dl-cdn.alpinelinux.org/alpine/$alpine
+    cd "$ports/alpine" && rm -rf fonts-root "$work/fonts"
+    tool/sbin/apk.static --arch riscv64 --root "$ports/alpine/fonts-root" --initdb --usermode --no-scripts \
+        --allow-untrusted -X "$repo/main" -X "$repo/community" add --no-cache font-noto-cjk font-noto-arabic \
+        font-noto-hebrew font-noto-devanagari font-noto-thai font-noto-bengali font-noto-tamil font-noto-georgian \
+        font-noto-armenian >/dev/null
+    mkdir -p "$work/fonts/noto"
+    for f in fonts-root/usr/share/fonts/noto/NotoSans*-Regular.* fonts-root/usr/share/fonts/noto/NotoSans*-Bold.*; do
+        case $f in *UI-* | *Looped* | *Condensed*) ;; *) cp "$f" "$work/fonts/noto/" ;; esac
+    done
+    echo "$work/fonts/noto"
+}
+
 fetch_source() {
     mkdir -p "$work/alpine-patches" && cd "$work"
     [ -f "firefox-$version.source.tar.xz" ] || curl -s -C - -o "firefox-$version.source.tar.xz" \
@@ -189,6 +209,7 @@ mach() {
 step=${1:-all}
 case $step in
 fetch | all) fetch_sysroot && fetch_tools && fetch_source ;;
+fonts) fetch_fonts ;;
 esac
 case $step in
 configure | all) rio_windows && mozconfig && environment && mach configure ;;
