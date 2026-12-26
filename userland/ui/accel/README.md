@@ -45,6 +45,54 @@ desktop is several layers deep. What follows for the design:
   processors copy plain pixels faster than this GPU shades them; the GPU's worth here is blur and blending done
   beside the processors, and programs that draw 3D.
 
+## Where the GPU's time goes (validated 2026-12-26, Matt: "can that low FPS be the firmware blob?")
+
+One full-screen quad at 1280x720, offscreen, by what the fragment shader does and whether the pipeline blends
+(`ACCEL_NO_BLEND=1`, `ACCEL_NO_COLOR=1` and `-windows 99+n` / `-size w h` are the demo's switches for this):
+
+| Fragment shader | Blending | Not blending |
+|---|---|---|
+| a constant colour | 7.0 ms | 9.3 ms |
+| an interpolated colour | 13.3 ms | 9.6 ms |
+| a texture times a colour | 15.0 ms | 11.4 ms |
+| the rounded-edge arithmetic | 22.3 ms | 18.0 ms |
+
+| Opaque layers over each other, not blending | Interpolated colour | Constant colour | No colour written at all |
+|---|---|---|---|
+| 1 | 14.7 ms | 9.3 ms | 10.2 ms |
+| 2 | 28.3 ms | 17.7 ms | |
+| 5 | 69 ms | 42 ms | |
+| 9 | 123 ms | 75 ms | 84 ms |
+
+| Size, one opaque layer | 320x180 | 640x360 | 1280x720 | 1920x1080 |
+|---|---|---|---|---|
+| a frame | 2.5 ms | 4.2 ms | 14.7 ms | 32 ms |
+
+What that says:
+
+- **RIO's kernel is not it.** The same program built on the Linux oracle (7.3.9, the same Mesa and firmware) on
+  the same board: 53.5, 37.9 and 10.8 frames a second for the three scenes above; RIO: 53.2, 37.8, 10.8. The
+  GPU's core clock is 409.6 MHz on both (PLL2 / 3).
+- **Most of the time is before shading.** With no colour written a full-screen layer still takes about 9 ms:
+  the rasterising and visibility stage. Shading adds about 4.5 ms a layer for an interpolated colour.
+- **Hidden opaque pixels are not culled**: nine opaque layers cost nine times one, in both stages. A tile-based
+  deferred renderer exists to avoid exactly that. Mesa takes the pass type from the shader alone
+  (`pvr_fragment_state_save`: opaque unless it discards, reads the framebuffer or writes depth), so these draws are
+  submitted as opaque; why the hardware still processes every layer is **not found yet**.
+- Lower precision in the shader (`mediump`) changes nothing measurable.
+- The firmware is told one power unit (`default_dusts_num_init` = the core's one cluster), which is all this
+  core has (Imagination's configuration for 36.V.54.182: one cluster, one raster pipe, four ISP pipes, 16x16
+  tiles). The host-side power-up of the raster units (`RGX_CR_POWER_EVENT`, the oracle's patch 0008 and RIO's
+  `pvr_start.c`) is a community patch whose own constants are called guesses; Imagination's start-up code for this
+  core does not use that register (its firmware powers them). Whether everything is powered is **not verified**.
+- Others on the same open stack report the like (secondary reports, not measured here): a glmark2 score of 26 at
+  800x600 in a desktop window, where Imagination's proprietary driver is reported at 450 to 530 on this chip; and
+  a kernel patch that runs the core at 594 MHz, where mainline and RIO run it at 410.
+
+Open, in the order they would pay: the core clock (up to 1.45 times, a value to be taken from StarFive's tree);
+why opaque overdraw is processed (Mesa or the power-up); what the proprietary stack does on this board for the
+same scene (the ceiling).
+
 ## The same work on a processor (the software canvas, one U74 core, the same day)
 
 | Operation | A processor | The GPU | Faster here |

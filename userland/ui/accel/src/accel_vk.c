@@ -247,6 +247,8 @@ static VkShaderModule module(struct accel *a, const uint32_t *code, size_t size)
 
 /* Two triangles a quad from the vertex number, no vertex input; the clip is
  * the one thing set per draw; premultiplied colour over what is there.
+ * `ACCEL_NO_BLEND` and `ACCEL_NO_COLOR` in the environment switch blending
+ * and colour writes off: for measuring what each costs (README), not for use.
  * Runs to 30 lines: it is one description of one object, each line a field
  * the next structure points at (Rule 11, Single derivation). */
 static VkResult make_pipeline(struct accel *a) {
@@ -266,7 +268,8 @@ static VkResult make_pipeline(struct accel *a) {
                                                      .polygonMode = VK_POLYGON_MODE_FILL, .lineWidth = 1.0f};
     VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
                                                .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
-    VkPipelineColorBlendAttachmentState over = {.blendEnable = VK_TRUE, .colorWriteMask = 0xf,
+    VkPipelineColorBlendAttachmentState over = {.blendEnable = getenv("ACCEL_NO_BLEND") == NULL,
+                                                .colorWriteMask = getenv("ACCEL_NO_COLOR") == NULL ? 0xf : 0,
                                                 .srcColorBlendFactor = VK_BLEND_FACTOR_ONE,
                                                 .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
                                                 .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,

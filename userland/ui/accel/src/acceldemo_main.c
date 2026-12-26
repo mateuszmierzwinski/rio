@@ -4,7 +4,7 @@
  * a picture for a body and a tab, a translucent panel, rows of small
  * glyph-sized quads, all moving, every frame listed anew.
  *
- *   acceldemo [-offscreen] [-windows n] [-seconds n] [-ppm file]
+ *   acceldemo [-offscreen] [-size w h] [-windows n] [-seconds n] [-ppm file]
  *
  * On the display a frame is a vsync, so the rate says whether one was
  * missed; -offscreen draws as fast as the GPU goes: what a frame costs. */
@@ -59,7 +59,10 @@ static void scene(struct accel_list *l, uint32_t w, uint32_t h, uint32_t windows
     static const uint32_t accents[4] = {0xffe9b44cu, 0xff4c8fe9u, 0xff5cc26au, 0xffd9534fu};
     accel_list_reset(l);
     accel_gradient(l, (struct accel_rect){0, 0, (float)w, (float)h}, 0xff24406eu, 0xff0c1424u);
-    if (windows == 99u) { /* -windows 99: the wallpaper alone, what a screen of plain pixels costs */
+    if (windows >= 99u) { /* -windows 99: the wallpaper alone, what a screen of plain pixels costs; 100 + n: n more over it */
+        for (uint32_t i = 99u; i < windows; i++) {
+            accel_gradient(l, (struct accel_rect){0, 0, (float)w, (float)h}, 0xff24406eu + i * 0x030303u, 0xff0c1424u);
+        }
         return;
     }
     for (uint32_t i = 0; i < windows; i++) {
@@ -83,10 +86,11 @@ struct options {
     uint32_t windows;
     double seconds;
     const char *ppm; /* -ppm: the last frame into this file (offscreen) */
+    uint32_t width, height; /* -size w h: offscreen's */
 };
 
 static struct options options(int argc, char **argv) {
-    struct options o = {false, 4u, 10.0, NULL};
+    struct options o = {false, 4u, 10.0, NULL, 1280u, 720u};
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-offscreen") == 0) {
             o.offscreen = true;
@@ -94,6 +98,8 @@ static struct options options(int argc, char **argv) {
             o.windows = (uint32_t)atoi(argv[++i]);
         } else if (strcmp(argv[i], "-seconds") == 0 && i + 1 < argc) {
             o.seconds = atof(argv[++i]);
+        } else if (strcmp(argv[i], "-size") == 0 && i + 2 < argc) {
+            o.width = (uint32_t)atoi(argv[++i]), o.height = (uint32_t)atoi(argv[++i]);
         } else if (strcmp(argv[i], "-ppm") == 0 && i + 1 < argc) {
             o.ppm = argv[++i];
         }
@@ -131,7 +137,7 @@ static int run(struct accel *a, const struct options *o, const uint32_t *bodies)
 
 int main(int argc, char **argv) {
     struct options o = options(argc, argv);
-    struct accel *a = accel_open(o.offscreen, 1280, 720);
+    struct accel *a = accel_open(o.offscreen, o.width, o.height);
     uint32_t bodies[4];
     int rc;
     if (a == NULL) {
