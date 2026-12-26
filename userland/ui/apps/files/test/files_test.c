@@ -86,7 +86,31 @@ static void test_sizes(void) {
     CHECK(strlen(out) < FILES_SIZE_TEXT && strstr(out, "TB") != NULL);
 }
 
+/* Choosing for another program: the modes' words, the name typed, and what
+ * is given back; nothing for a name that is no name. */
+static void test_choosing(void) {
+    char name[FILES_NAME] = "a", out[FILES_PATH];
+    CHECK(files_choose_of("open") == CHOOSE_OPEN && files_choose_of("save") == CHOOSE_SAVE);
+    CHECK(files_choose_of("folder") == CHOOSE_FOLDER && files_choose_of("") == CHOOSE_NOTHING);
+    CHECK(files_choose_of("delete") == CHOOSE_NOTHING);
+    CHECK(files_name_key(name, 'b') && strcmp(name, "ab") == 0);
+    CHECK(files_name_key(name, '/') && strcmp(name, "ab") == 0); /* taken, not added */
+    CHECK(!files_name_key(name, 0xff0du) && strcmp(name, "ab") == 0);
+    CHECK(files_name_key(name, 0xff08u) && files_name_key(name, 0xff08u) && name[0] == '\0');
+    CHECK(files_name_key(name, 0xff08u) && name[0] == '\0'); /* nothing left to take */
+    for (uint32_t i = 0; i < 2u * FILES_NAME; i++) {
+        (void)files_name_key(name, 'x');
+    }
+    CHECK(strlen(name) == FILES_NAME - 1u);
+    CHECK(files_choice(CHOOSE_FOLDER, "/root", "", out) && strcmp(out, "/root") == 0);
+    CHECK(files_choice(CHOOSE_SAVE, "/root", "page.html", out) && strcmp(out, "/root/page.html") == 0);
+    CHECK(files_choice(CHOOSE_OPEN, "/", "f", out) && strcmp(out, "/f") == 0);
+    CHECK(!files_choice(CHOOSE_SAVE, "/root", "", out) && out[0] == '\0');
+    CHECK(!files_choice(CHOOSE_SAVE, "/root", "..", out) && !files_choice(CHOOSE_NOTHING, "/root", "f", out));
+}
+
 int main(void) {
+    test_choosing();
     test_folders_first_then_names();
     test_paths();
     test_the_grid();

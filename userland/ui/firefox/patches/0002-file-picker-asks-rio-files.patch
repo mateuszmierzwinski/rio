@@ -1,0 +1,140 @@
+diff -u -r a/widget/gtk/nsFilePicker.cpp b/widget/gtk/nsFilePicker.cpp
+--- a/widget/gtk/nsFilePicker.cpp	2026-12-26 07:55:19.211775153 -0500
++++ b/widget/gtk/nsFilePicker.cpp	2026-12-26 07:55:19.214455872 -0500
+@@ -4,6 +4,8 @@
+ 
+ #include <dlfcn.h>
+ #include <gtk/gtk.h>
++#include <spawn.h>
++#include <sys/wait.h>
+ #include <sys/types.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
+@@ -28,6 +30,7 @@
+ #include "nsEnumeratorUtils.h"
+ #include "nsNetUtil.h"
+ #include "nsReadableUtils.h"
++#include "nsThreadUtils.h"
+ #include "MozContainer.h"
+ #include "WidgetUtilsGtk.h"
+ 
+@@ -408,9 +411,11 @@
+     return NS_OK;
+   }
+ 
+-  // Don't attempt to open a real file-picker in headless mode.
+   if (gfxPlatform::IsHeadless()) {
+-    return NS_ERROR_NOT_AVAILABLE;
++    mIsOpen = true;
++    mCallback = aCallback;
++    OpenRioChooser();
++    return NS_OK;
+   }
+ 
+   mIsOpen = true;
+@@ -945,6 +950,91 @@
+   NS_RELEASE_THIS();
+ }
+ 
++extern char** environ;
++
++// Runs rio-files as a chooser and returns the one line it prints: the path
++// chosen, or nothing when its window was closed.
++static nsCString RunRioChooser(const char* aMode, const nsCString& aName,
++                               const nsCString& aDirectory) {
++  nsCString chosen;
++  int fds[2];
++  if (pipe(fds) != 0) {
++    return chosen;
++  }
++  posix_spawn_file_actions_t actions;
++  posix_spawn_file_actions_init(&actions);
++  posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
++  posix_spawn_file_actions_addclose(&actions, fds[0]);
++  posix_spawn_file_actions_addclose(&actions, fds[1]);
++  const char* argv[] = {"/usr/bin/rio-files", "-choose",        aMode,
++                        "-name",              aName.get(),      aDirectory.get(),
++                        nullptr};
++  pid_t pid = -1;
++  int spawned = posix_spawn(&pid, argv[0], &actions, nullptr,
++                            const_cast<char* const*>(argv), environ);
++  posix_spawn_file_actions_destroy(&actions);
++  close(fds[1]);
++  char buffer[1024];
++  ssize_t got;
++  while (spawned == 0 && (got = read(fds[0], buffer, sizeof(buffer))) > 0) {
++    chosen.Append(buffer, static_cast<size_t>(got));
++  }
++  close(fds[0]);
++  if (spawned == 0) {
++    int status = 0;
++    waitpid(pid, &status, 0);
++  }
++  chosen.Trim("\r\n", false, true);
++  return chosen;
++}
++
++void nsFilePicker::OpenRioChooser() {
++  const char* mode = mMode == nsIFilePicker::modeSave        ? "save"
++                     : mMode == nsIFilePicker::modeGetFolder ? "folder"
++                                                             : "open";
++  nsAutoCString directory("/root");
++  if (nsCOMPtr<nsIFile> defaultPath = GetDefaultPath()) {
++    defaultPath->GetNativePath(directory);
++  }
++  NS_ADDREF_THIS();
++  nsresult rv = NS_DispatchBackgroundTask(
++      NS_NewRunnableFunction(
++          "nsFilePicker::RioChooser",
++          [self = this, mode, name = NS_ConvertUTF16toUTF8(mDefault),
++           directory = nsCString(directory)] {
++            nsCString path = RunRioChooser(mode, name, directory);
++            NS_DispatchToMainThread(NS_NewRunnableFunction(
++                "nsFilePicker::RioChosen",
++                [self, path] { self->DoneRioChooser(path); }));
++          }),
++      NS_DISPATCH_EVENT_MAY_BLOCK);
++  if (NS_FAILED(rv)) {
++    DoneRioChooser(""_ns);
++  }
++}
++
++void nsFilePicker::DoneRioChooser(const nsCString& aPath) {
++  mFiles.Clear();
++  mFileURL.Truncate();
++  nsCOMPtr<nsIFile> file;
++  if (!aPath.IsEmpty() &&
++      NS_SUCCEEDED(NS_NewNativeLocalFile(aPath, getter_AddRefs(file)))) {
++    if (mMode == nsIFilePicker::modeGetFolder) {
++      NS_GetURLSpecFromDir(file, mFileURL);
++    } else {
++      NS_GetURLSpecFromActualFile(file, mFileURL);
++    }
++    if (mMode == nsIFilePicker::modeOpenMultiple) {
++      mFiles.AppendElement(file);
++    }
++  }
++  mIsOpen = false;
++  DoneCommon(mFileURL.IsEmpty() ? nsIFilePicker::returnCancel
++                                : nsIFilePicker::returnOK,
++             std::move(mCallback));
++  NS_RELEASE_THIS();
++}
++
+ void nsFilePicker::DoneCommon(ResultCode aResult,
+                               nsCOMPtr<nsIFilePickerShownCallback> aCallback) {
+   if (aResult == ResultCode::returnOK) {
+diff -u -r a/widget/gtk/nsFilePicker.h b/widget/gtk/nsFilePicker.h
+--- a/widget/gtk/nsFilePicker.h	2026-12-26 07:55:19.211862407 -0500
++++ b/widget/gtk/nsFilePicker.h	2026-12-26 07:55:19.214564976 -0500
+@@ -67,6 +67,10 @@
+ 
+   void DoneCommon(ResultCode, nsCOMPtr<nsIFilePickerShownCallback>);
+ 
++  // RIO: with no GTK display the desktop's Files window chooses.
++  void OpenRioChooser();
++  void DoneRioChooser(const nsCString& aPath);
++
+   RefPtr<nsWindow> mParentWidget;
+   nsCOMPtr<nsIFilePickerShownCallback> mCallback;
+   nsCOMArray<nsIFile> mFiles;

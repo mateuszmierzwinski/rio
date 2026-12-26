@@ -78,4 +78,21 @@ const char *files_forward(struct files_history *h);
 #define FILES_SIZE_TEXT 28u
 void files_size_text(uint64_t bytes, char *out);
 
+/* Files asked to choose for another program (`rio-files -choose ...`): a
+ * file to open, a name to save under, or a folder. */
+enum files_choose { CHOOSE_NOTHING, CHOOSE_OPEN, CHOOSE_SAVE, CHOOSE_FOLDER };
+
+/* The mode a word names ("open", "save", "folder"), or CHOOSE_NOTHING. */
+enum files_choose files_choose_of(const char *word);
+
+/* A key typed into the name to save under (room FILES_NAME): a printable
+ * character but '/' is added while it fits, BackSpace takes the last away.
+ * True when the key was the name's, changed or not. */
+bool files_name_key(char *name, uint32_t keysym);
+
+/* What choosing now would give, into out (FILES_PATH): the folder itself, the
+ * folder's file `name` (the one selected to open, or typed to save under).
+ * False when there is nothing to give yet: no name, or one that cannot be. */
+bool files_choice(enum files_choose mode, const char *dir, const char *name, char *out);
+
 #endif

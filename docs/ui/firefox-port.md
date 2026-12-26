@@ -466,7 +466,7 @@ over its content, the arrow over its tab row, over the desktop and while a windo
 | GTK 3, GDK, Pango, Cairo, ATK, gdk-pixbuf, GIO, GLib | linked for font and theme lookups and the file chooser; 12 libraries a process | a build without `widget/gtk` (Firefox has no such configuration: a toolkit of our own in `widget/`) | high in start time and memory, large |
 | X11 and xcb (13 libraries) | linked because `widget/gtk` names them; never called | gone with the row above | with it |
 | D-Bus | linked; no bus on RIO, every call fails | tried 2026-12-26: `--disable-dbus --disable-necko-wifi` builds and plays YouTube, `libxul.so` needs 51 libraries instead of 52, and `libdbus` is still mapped in every process through GTK's own dependencies; nothing gained until GTK goes, so the shipped build keeps the flag as it was | none by itself |
-| The file chooser | GTK's, which has no window here | the desktop's files window (rio-files) asked to choose | medium |
+| The file chooser | the desktop's Files window, asked to choose (`rio-files -choose`) | done 2026-12-26: opening a file, saving under a name, choosing a folder; several files at once and the page's file-type filters are not there | small |
 | The clipboard | the desktop's, text (`userland/ui/protocol/clipboard.h`) | done 2026-12-25; HTML and pictures stay inside Firefox | small |
 | Fonts | fontconfig and FreeType, Alpine's, with Alpine's font files | the desktop's fonts through the same two libraries: only their configuration | small |
 | Sound | RIO's own libpulse to soundd (cubeb's pulse backend, in the parent process) | done 2026-12-25: the sound area's policy (`areas.d/10-audio.conf`) did not name `/opt/rio/firefox/firefox`, so every stream failed with "couldn't init pulse's context" and pages played silently | none |
@@ -476,6 +476,18 @@ over its content, the arrow over its tab row, over the desktop and while a windo
 | Starting processes | its fork server (on since 2026-12-25) | as it is | done |
 | Storage | SQLite on files: a journal made and removed a transaction, `fsync` | as it is; the cost is the kernel's to cut (K5.7) | |
 | The sandbox | seccomp filters | as it is: the kernel has them | none |
+
+**The file chooser is the desktop's Files (2026-12-26).** Firefox's GTK picker refuses to open without a display
+(`NS_ERROR_NOT_AVAILABLE`), so "Browse..." on a page, Save Page As and every other chooser did nothing. With no
+display, `nsFilePicker::Open` now starts `/usr/bin/rio-files -choose open|save|folder -name <default> <folder>` on
+a background thread and reads its one line of output, the path chosen (nothing, and exit 1, when its window is
+closed or Escape is pressed); the answer goes back on the main thread through the picker's usual `DoneCommon`.
+`patches/0002-file-picker-asks-rio-files.patch` is the whole change, in `widget/gtk/nsFilePicker.{cpp,h}`. In
+Files a file is chosen by a double click, Return or the foot's button, and the name to save under is typed.
+Checked on the board: a page's file input reads the chosen file (name and size), and Control+S saves the page
+under the typed name (`refs/ui/2026-12-26-firefox-file-chooser.png`). **A replaced `/usr/bin/rio-files` needs
+`areactl -dir /etc/rio/areas.d`** before it may open a window ("Permission denied" otherwise). Not there:
+choosing several files at once (one is given), and the page's filters (every file is shown).
 
 ## 5. Checklist for a new Firefox release
 

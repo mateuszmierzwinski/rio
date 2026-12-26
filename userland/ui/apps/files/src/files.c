@@ -117,3 +117,36 @@ void files_size_text(uint64_t bytes, char *out) {
         snprintf(out, FILES_SIZE_TEXT, "%llu.%llu %s", (unsigned long long)whole, (unsigned long long)tenth, unit[u]);
     }
 }
+
+enum files_choose files_choose_of(const char *word) {
+    static const char *const words[] = {"", "open", "save", "folder"};
+    for (uint32_t i = 1; i < 4u; i++) {
+        if (strcmp(word, words[i]) == 0) {
+            return (enum files_choose)i;
+        }
+    }
+    return CHOOSE_NOTHING;
+}
+
+bool files_name_key(char *name, uint32_t keysym) {
+    size_t n = strlen(name);
+    if (keysym == 0xff08u) { /* BackSpace */
+        name[n > 0 ? n - 1 : 0] = '\0';
+        return true;
+    }
+    if (keysym < 0x20u || keysym > 0x7eu) {
+        return false;
+    }
+    if (keysym != '/' && n + 1 < FILES_NAME) {
+        name[n] = (char)keysym, name[n + 1] = '\0';
+    }
+    return true;
+}
+
+bool files_choice(enum files_choose mode, const char *dir, const char *name, char *out) {
+    out[0] = '\0';
+    if (mode == CHOOSE_FOLDER) {
+        return snprintf(out, FILES_PATH, "%s", dir) < (int)FILES_PATH;
+    }
+    return mode != CHOOSE_NOTHING && files_join(dir, name, out);
+}

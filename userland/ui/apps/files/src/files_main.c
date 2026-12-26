@@ -4,7 +4,14 @@
  * A double click (or Return) opens a folder here and a file in the editor, in
  * a Terminal; BackSpace goes up; the wheel scrolls.
  *
- *   rio-files [folder] */
+ *   rio-files [folder]
+ *   rio-files -choose open|save|folder [-name <name>] [folder]
+ *
+ * Asked to choose, it is another program's file chooser (the browser's): the
+ * path chosen is its one line of output and its exit is 0; closed or Escape,
+ * it prints nothing and exits 1. A file is chosen by a double click, Return
+ * or the foot's button; a name to save under is typed (and BackSpace is the
+ * name's then: the bar's arrow goes up). */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <signal.h>
@@ -66,7 +73,15 @@ static struct {
     int32_t clicked;    /* the entry pressed last, for the double click */
     double clicked_at;
     uint32_t buttons;
+    enum files_choose choose; /* asked to choose for another program, and what */
+    char name[FILES_NAME];    /* the name to save under */
+    bool chose;               /* the choice is printed: the program ends */
+    bool gave_up;             /* Escape while choosing: it ends with nothing printed */
 } f;
+
+#define BUTTON_W 120 /* the foot's button, when choosing */
+static const char *const choose_titles[] = {"Files", "Open a file", "Save as", "Choose a folder"};
+static const char *const choose_buttons[] = {"", "Open", "Save", "Choose"};
 
 static double now(void) {
     struct timespec t;
@@ -193,11 +208,28 @@ static void draw_grid(void) {
     }
 }
 
+/* The foot when choosing: what is being chosen, and the button that takes it. */
+static void draw_choice(struct canvas *c) {
+    char text[FILES_NAME + 40];
+    if (f.choose == CHOOSE_SAVE) {
+        snprintf(text, sizeof text, "Save as: %s_", f.name);
+    } else {
+        snprintf(text, sizeof text, "%s", f.choose == CHOOSE_OPEN ? "Choose a file to open" : "Choose this folder");
+    }
+    say_cut(c, 12, 16, 12.0f, text, WIDTH - BUTTON_W - 24, INK);
+    canvas_fill_over(c, (struct canvas_rect){WIDTH - BUTTON_W - 4, 3, BUTTON_W, FOOT_H - 5}, LIT);
+    canvas_text(c, &f.font, WIDTH - BUTTON_W + 34, 16, 12.0f, choose_buttons[f.choose], INK);
+}
+
 static void draw_foot(void) {
     struct canvas c = part((struct canvas_rect){0, HEIGHT - FOOT_H, WIDTH, FOOT_H});
     char text[200], size[FILES_SIZE_TEXT] = "";
     canvas_fill(&c, (struct canvas_rect){0, 0, WIDTH, FOOT_H}, PAPER);
     canvas_fill_over(&c, (struct canvas_rect){0, 0, WIDTH, 1}, 0x3013171bu);
+    if (f.choose != CHOOSE_NOTHING) {
+        draw_choice(&c);
+        return;
+    }
     if (f.selected >= 0 && !f.list.e[f.selected].dir) {
         files_size_text(f.list.e[f.selected].bytes, size);
     }
@@ -242,6 +274,31 @@ static void edit(const char *path) {
     }
 }
 
+/* The choice asked for is made, if there is one to make yet: its path is
+ * the program's one line of output. To open, the selected file; to save,
+ * the name typed; a folder, the one shown. */
+static void choose(void) {
+    char path[FILES_PATH];
+    bool a_file = f.selected >= 0 && !f.list.e[f.selected].dir;
+    const char *name = f.choose == CHOOSE_OPEN ? (a_file ? f.list.e[f.selected].name : "") : f.name;
+    if (files_choice(f.choose, f.path, name, path)) {
+        printf("%s\n", path);
+        (void)fflush(stdout);
+        f.chose = true;
+    }
+}
+
+/* A file activated while choosing: to open, it is the choice; to save, its
+ * name is taken as the name to save under (the button then replaces it). */
+static void choose_file(int32_t i) {
+    f.selected = i;
+    if (f.choose == CHOOSE_OPEN) {
+        choose();
+    } else if (f.choose == CHOOSE_SAVE) {
+        snprintf(f.name, sizeof f.name, "%s", f.list.e[i].name);
+    }
+}
+
 static void open_entry(int32_t i) {
     char path[FILES_PATH];
     if (i < 0 || (uint32_t)i >= f.list.n || !files_join(f.path, f.list.e[i].name, path)) {
@@ -249,6 +306,8 @@ static void open_entry(int32_t i) {
     }
     if (f.list.e[i].dir) {
         show(path, true);
+    } else if (f.choose != CHOOSE_NOTHING) {
+        choose_file(i);
     } else {
         edit(path);
     }
@@ -298,6 +357,10 @@ static void on_pointer(const struct window_event *ev) {
                                            f.grid.scroll + ((fresh & WHEEL_DOWN) != 0 ? SCROLL_STEP : -SCROLL_STEP));
     } else if ((fresh & 1u) == 0) {
         return; /* motion, or a release: nothing to draw */
+    } else if (ev->y >= HEIGHT - FOOT_H) {
+        if (f.choose != CHOOSE_NOTHING && ev->x >= WIDTH - BUTTON_W - 4) {
+            choose();
+        }
     } else if (ev->y < UI_CONTENT_TOP + BAR_H) {
         press_bar(ev->x);
     } else if (ev->x < SIDE_W) {
@@ -308,11 +371,36 @@ static void on_pointer(const struct window_event *ev) {
     draw();
 }
 
+/* Return: into the selected folder; else, when choosing, the choice; else
+ * the selected file is opened. */
+static void on_return(void) {
+    bool a_folder = f.selected >= 0 && f.list.e[f.selected].dir;
+    if (f.choose != CHOOSE_NOTHING && !a_folder) {
+        choose();
+    } else {
+        open_entry(f.selected);
+    }
+}
+
+/* A key that is the chooser's own: Escape gives up, and what is typed is
+ * the name to save under. */
+static bool chooser_key(uint32_t keysym) {
+    if (f.choose != CHOOSE_NOTHING && keysym == 0xff1bu) {
+        f.gave_up = true;
+        return true;
+    }
+    return f.choose == CHOOSE_SAVE && files_name_key(f.name, keysym);
+}
+
 static void on_key(uint32_t keysym) {
     int32_t columns = files_columns(&f.grid), n = (int32_t)f.list.n, to = f.selected;
+    if (chooser_key(keysym)) {
+        draw();
+        return;
+    }
     switch (keysym) {
     case 0xff08u: go_up(); break;
-    case 0xff0du: open_entry(f.selected); break;
+    case 0xff0du: on_return(); break;
     case 0xff51u: to = f.selected - 1; break;
     case 0xff53u: to = f.selected + 1; break;
     case 0xff52u: to = f.selected - columns; break;
@@ -345,7 +433,7 @@ static void take_size(int32_t width, int32_t height) {
 
 static void run(void) {
     struct window_event ev;
-    for (;;) {
+    while (!f.chose && !f.gave_up) {
         int got = ui_next_event(&f.ui, &ev, 1000);
         if (got < 0 || (got == 1 && ev.kind == EV_CLOSE)) {
             return;
@@ -362,14 +450,31 @@ static void run(void) {
     }
 }
 
+/* The command line: `-choose <mode>` and `-name <name>` in any order, and
+ * the folder to start in, which is returned ("/root" when none is named). */
+static const char *arguments(int argc, char **argv) {
+    const char *start = "/root";
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-choose") == 0 && i + 1 < argc) {
+            f.choose = files_choose_of(argv[++i]);
+        } else if (strcmp(argv[i], "-name") == 0 && i + 1 < argc) {
+            snprintf(f.name, sizeof f.name, "%s", argv[++i]);
+        } else {
+            start = argv[i];
+        }
+    }
+    return start;
+}
+
 int main(int argc, char **argv) {
-    const char *start = argc > 1 ? argv[1] : "/root";
+    const char *start = arguments(argc, argv);
+    bool asked = f.choose != CHOOSE_NOTHING;
     (void)signal(SIGCHLD, SIG_IGN); /* editors started are not waited for */
     if (!load_font("/usr/share/fonts/inter/Inter-Medium.ttf")) {
         fprintf(stderr, "rio-files: no font\n");
         return 1;
     }
-    if (ui_connect(&f.ui) != 0 || ui_window_open(&f.ui, &f.win, START_WIDTH, START_HEIGHT, "Files") != 0) {
+    if (ui_connect(&f.ui) != 0 || ui_window_open(&f.ui, &f.win, START_WIDTH, START_HEIGHT, choose_titles[f.choose]) != 0) {
         fprintf(stderr, "rio-files: %s\n", strerror(errno));
         return 1;
     }
@@ -383,5 +488,5 @@ int main(int argc, char **argv) {
     run();
     ui_window_close(&f.ui, &f.win);
     ui_disconnect(&f.ui);
-    return 0;
+    return asked && !f.chose ? 1 : 0;
 }
