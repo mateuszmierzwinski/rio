@@ -446,7 +446,7 @@ over its content, the arrow over its tab row, over the desktop and while a windo
 | The screen's size | the start script reads `/proc/display` | done 2026-12-25 | |
 | GTK 3, GDK, Pango, Cairo, ATK, gdk-pixbuf, GIO, GLib | linked for font and theme lookups and the file chooser; 12 libraries a process | a build without `widget/gtk` (Firefox has no such configuration: a toolkit of our own in `widget/`) | high in start time and memory, large |
 | X11 and xcb (13 libraries) | linked because `widget/gtk` names them; never called | gone with the row above | with it |
-| D-Bus | linked; no bus on RIO, every call fails | gone with `--disable-dbus` | small: one configure flag to try |
+| D-Bus | linked; no bus on RIO, every call fails | tried 2026-12-26: `--disable-dbus --disable-necko-wifi` builds and plays YouTube, `libxul.so` needs 51 libraries instead of 52, and `libdbus` is still mapped in every process through GTK's own dependencies; nothing gained until GTK goes, so the shipped build keeps the flag as it was | none by itself |
 | The file chooser | GTK's, which has no window here | the desktop's files window (rio-files) asked to choose | medium |
 | The clipboard | the desktop's, text (`userland/ui/protocol/clipboard.h`) | done 2026-12-25; HTML and pictures stay inside Firefox | small |
 | Fonts | fontconfig and FreeType, Alpine's, with Alpine's font files | the desktop's fonts through the same two libraries: only their configuration | small |
