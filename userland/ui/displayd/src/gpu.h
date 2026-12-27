@@ -51,6 +51,7 @@ struct gpu {
     /* Where its frames' time went, in seconds, summed: keeping the pictures
      * in step, drawing (the list, the commands, the GPU), and reading back. */
     double spent_pictures, spent_drawing, spent_reading;
+    double spent_listing, spent_recording, spent_handing, spent_waiting; /* parts of drawing, in milliseconds */
 };
 
 /* One line of where the frames' time went, for the server's report. */

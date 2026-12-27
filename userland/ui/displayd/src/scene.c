@@ -291,11 +291,30 @@ struct canvas *scene_surface(struct scene *s, uint32_t id) {
 
 /* Where window slot `slot` is in the order, or the count when it is not. */
 
+/* One more part of w drawn: joined to a part it overlaps, kept apart
+ * otherwise, and joined to the last when there is no room for another. */
+static void note_changed(struct window *w, struct canvas_rect part) {
+    if (rect_empty(part)) {
+        return;
+    }
+    for (uint32_t i = 0; i < w->nchanged; i++) {
+        if (rect_overlaps(w->changed[i], part)) {
+            w->changed[i] = rect_union(w->changed[i], part);
+            return;
+        }
+    }
+    if (w->nchanged < SCENE_CHANGED_MAX) {
+        w->changed[w->nchanged++] = part;
+    } else {
+        w->changed[SCENE_CHANGED_MAX - 1u] = rect_union(w->changed[SCENE_CHANGED_MAX - 1u], part);
+    }
+}
+
 void scene_window_changed(struct scene *s, uint32_t id, struct canvas_rect inside) {
     struct window *w = find(s, id);
     if (w != NULL) {
         inside = rect_intersect(inside, (struct canvas_rect){0, 0, w->at.w, w->at.h});
-        w->changed = rect_empty(w->changed) ? inside : rect_empty(inside) ? w->changed : rect_union(w->changed, inside);
+        note_changed(w, inside);
         scene_damage_from(s, (struct canvas_rect){w->at.x + inside.x, w->at.y + inside.y, inside.w, inside.h},
                           (int32_t)position_of(s, (uint32_t)slot_of(s, w)));
     }
@@ -707,7 +726,7 @@ void scene_patches_only(struct scene *s, bool on) {
 
 void scene_taken(struct scene *s, uint32_t slot) {
     if (slot < SCENE_WINDOWS_MAX) {
-        s->window[slot].changed = (struct canvas_rect){0, 0, 0, 0};
+        s->window[slot].nchanged = 0;
     }
 }
 

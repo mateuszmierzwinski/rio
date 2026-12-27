@@ -111,7 +111,6 @@ static void window_of(const struct scene *s, const struct scene_pictures *p, uin
 void scene_list(const struct scene *s, const struct scene_pictures *p, struct canvas_rect inside,
                 struct accel_list *l) {
     struct accel_rect screen = {0, 0, (float)s->back.width, (float)s->back.height};
-    accel_list_reset(l);
     accel_clip(l, inside.x, inside.y, inside.w, inside.h);
     if (p->wallpaper != 0u) {
         accel_part(l, screen, ALL, p->wallpaper, screen, true);

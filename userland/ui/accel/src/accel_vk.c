@@ -51,6 +51,9 @@ struct accel {
     uint32_t onto_stride;
     VkDeviceMemory onto_memory;
     VkRect2D area;            /* onto: the part the next frame draws in */
+    bool covers;              /* onto: the next frame draws all of `area`: nothing to load */
+    VkRenderPass pass_fresh;  /* onto: as `pass`, loading nothing */
+    VkFramebuffer framebuffer_fresh;
     VkExtent2D extent;
     VkSurfaceKHR surface;
     VkSurfaceFormatKHR format;
@@ -305,7 +308,7 @@ static VkResult make_depth(struct accel *a) {
     return r != VK_SUCCESS ? r : a->vk.fn.vkCreateImageView(a->vk.device, &view, NULL, &a->depth_view);
 }
 
-static VkResult make_pass(struct accel *a) {
+static VkResult make_pass_as(struct accel *a, bool load, VkRenderPass *out) {
     VkAttachmentDescription depth = {.format = VK_FORMAT_D32_SFLOAT, .samples = VK_SAMPLE_COUNT_1_BIT,
                                      .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
                                      .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
@@ -315,7 +318,8 @@ static VkResult make_pass(struct accel *a) {
     VkAttachmentDescription both[2];
     VkAttachmentDescription colour = {.format = a->format.format,
                                       .samples = VK_SAMPLE_COUNT_1_BIT,
-                                      .loadOp = a->onto ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                      .loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD
+                                                : a->onto ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_CLEAR,
                                       .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
                                       .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                                       .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
@@ -330,7 +334,13 @@ static VkResult make_pass(struct accel *a) {
                                    .pSubpasses = &sub};
     both[0] = colour, both[1] = depth;
     sub.pDepthStencilAttachment = &depth_ref;
-    return a->vk.fn.vkCreateRenderPass(a->vk.device, &info, NULL, &a->pass);
+    return a->vk.fn.vkCreateRenderPass(a->vk.device, &info, NULL, out);
+}
+
+/* The render pass; onto memory, one that loads what is there and one that does not. */
+static VkResult make_pass(struct accel *a) {
+    VkResult r = make_pass_as(a, a->onto, &a->pass);
+    return r != VK_SUCCESS || !a->onto ? r : make_pass_as(a, false, &a->pass_fresh);
 }
 
 static VkResult make_targets(struct accel *a) {
@@ -346,6 +356,10 @@ static VkResult make_targets(struct accel *a) {
         r = a->vk.fn.vkCreateImageView(a->vk.device, &view, NULL, &a->views[i]);
         both[0] = a->views[i], both[1] = a->depth_view;
         r = r != VK_SUCCESS ? r : a->vk.fn.vkCreateFramebuffer(a->vk.device, &fb, NULL, &a->framebuffers[i]);
+        if (r == VK_SUCCESS && a->onto) {
+            fb.renderPass = a->pass_fresh;
+            r = a->vk.fn.vkCreateFramebuffer(a->vk.device, &fb, NULL, &a->framebuffer_fresh);
+        }
     }
     return r;
 }
@@ -757,8 +771,10 @@ static VkResult record(struct accel *a, uint32_t i, const struct accel_list *lis
     VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                       .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     VkClearValue cleared[2] = {{.color = {{0}}}, {.depthStencil = {1.0f, 0}}};
-    VkRenderPassBeginInfo pass = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = a->pass,
-                                  .framebuffer = a->framebuffers[i],
+    bool fresh = a->onto && a->covers;
+    VkRenderPassBeginInfo pass = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+                                  .renderPass = fresh ? a->pass_fresh : a->pass,
+                                  .framebuffer = fresh ? a->framebuffer_fresh : a->framebuffers[i],
                                   .renderArea = a->onto ? a->area : (VkRect2D){{0, 0}, a->extent},
                                   .clearValueCount = 2u, .pClearValues = cleared};
     float size[2] = {(float)a->extent.width, (float)a->extent.height};
@@ -820,12 +836,13 @@ int accel_frame(struct accel *a, const struct accel_list *list, uint32_t clear, 
 }
 
 int accel_frame_in(struct accel *a, const struct accel_list *list, int32_t x, int32_t y, int32_t w, int32_t h,
-                   struct accel_times *times) {
+                   bool covers, struct accel_times *times) {
     if (!a->onto || x < 0 || y < 0 || w <= 0 || h <= 0 || (uint32_t)(x + w) > a->extent.width ||
         (uint32_t)(y + h) > a->extent.height) {
         return (int)VK_ERROR_UNKNOWN;
     }
     a->area = (VkRect2D){{x, y}, {(uint32_t)w, (uint32_t)h}};
+    a->covers = covers;
     return accel_frame(a, list, 0, times);
 }
 

@@ -25,11 +25,11 @@ static void test_the_wallpaper_is_solid_and_the_panel_a_layer(void) {
     struct scene_pictures p = {.wallpaper = 1, .panel = 2};
     fresh();
     s.panel = &panel, s.panel_at = (struct canvas_rect){W - 40, 0, 40, H};
-    scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    accel_list_reset(&l), scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
     CHECK(l.n == 2 && accel_quad_solid(&quads[0]) && quads[0].rect[2] == W && quads[0].rect[3] == H);
     CHECK(!accel_quad_solid(&quads[1]) && quads[1].rect[0] == W - 40 && quads[1].rect[2] == 40);
     p.wallpaper = 0;
-    scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    accel_list_reset(&l), scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
     CHECK(l.n == 1); /* no picture, no quad */
 }
 
@@ -44,14 +44,14 @@ static void test_a_window_is_its_layers_bottom_up(void) {
         slot++;
     }
     p.window[slot].shadow = 3, p.window[slot].glass = 4, p.window[slot].surface = 5;
-    scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    accel_list_reset(&l), scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
     CHECK(l.n == 4);
     CHECK(quads[1].rect[0] == 50 - s.window[slot].shadow_pad && quads[1].rect[2] == 100 + 2 * s.window[slot].shadow_pad);
     CHECK(quads[2].rect[0] == 50 && quads[2].rect[1] == 40 && quads[2].rect[2] == 100 && quads[2].rect[3] == 80);
     CHECK(quads[3].rect[0] == 50 && !accel_quad_solid(&quads[3]));
     CHECK(batches[1].texture == 3 && batches[2].texture == 4 && batches[3].texture == 5);
     scene_hide(&s, id, true);
-    scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    accel_list_reset(&l), scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
     CHECK(l.n == 1); /* hidden: on a plane of its own, not composed */
 }
 
@@ -68,7 +68,7 @@ static void test_an_opaque_surface_is_solid(void) {
         slot++;
     }
     p.window[slot].surface = 7;
-    scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    accel_list_reset(&l), scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
     CHECK(l.n == 2 && accel_quad_solid(&quads[1]) && quads[1].rect[2] == 100 && quads[1].uv[2] == 1.0f);
 }
 
@@ -83,18 +83,29 @@ static void test_glass_made_by_the_renderer(void) {
         slot++;
     }
     p.window[slot].glass = 4;
-    scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    accel_list_reset(&l), scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
     CHECK(l.n == 1); /* no patch yet: no glass, and never the whole one */
     CHECK(scene_prepare(&s) > 0 && s.window[slot].patch.px != NULL && s.window[slot].patch.width <= 64);
     p.window[slot].patch = 8, p.window[slot].shape = 9;
-    scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    accel_list_reset(&l), scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
     CHECK(l.n >= 2 && accel_quad_paints(&quads[1]) == ACCEL_PAINTS_GLASS && batches[1].texture == 8 &&
           batches[1].mask == 9);
     CHECK(quads[1].rect[0] == 50 && quads[1].rect[2] == 100);
     scene_patches_only(&s, false);
 }
 
+/* Two damaged parts: the scene twice, each clipped to its part. */
+static void test_each_damaged_part_has_its_own_clip(void) {
+    struct scene_pictures p = {.wallpaper = 1};
+    fresh();
+    accel_list_reset(&l);
+    scene_list(&s, &p, (struct canvas_rect){0, 0, 32, 32}, &l);
+    scene_list(&s, &p, (struct canvas_rect){200, 100, 64, 32}, &l);
+    CHECK(l.n == 2 && l.nb == 2 && batches[0].clip_w == 32 && batches[1].clip_x == 200 && batches[1].clip_w == 64);
+}
+
 int main(void) {
+    RUN(test_each_damaged_part_has_its_own_clip);
     RUN(test_glass_made_by_the_renderer);
     RUN(test_the_wallpaper_is_solid_and_the_panel_a_layer);
     RUN(test_a_window_is_its_layers_bottom_up);

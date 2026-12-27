@@ -83,11 +83,13 @@ struct accel_times {
  * the VkResult that stopped it. */
 int accel_frame(struct accel *a, const struct accel_list *list, uint32_t clear, struct accel_times *times);
 
-/* A frame of a renderer opened onto memory: the list drawn over what is
- * there, inside the rectangle only (the picture outside it is not touched;
- * the list should be clipped to it). */
+/* A frame of a renderer opened onto memory: the list drawn inside the
+ * rectangle only (the picture outside it is not touched; the list should be
+ * clipped to it). `covers`: the list draws every pixel of the rectangle, so
+ * what is there need not be loaded first, which is a pass over the
+ * rectangle saved; without it the list is drawn over what is there. */
 int accel_frame_in(struct accel *a, const struct accel_list *list, int32_t x, int32_t y, int32_t w, int32_t h,
-                   struct accel_times *times);
+                   bool covers, struct accel_times *times);
 
 /* The picture last drawn, as a PPM file. Offscreen only (a display's
  * picture is the card's): for looking at, and for comparing with the

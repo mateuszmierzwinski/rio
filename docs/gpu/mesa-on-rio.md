@@ -36,6 +36,7 @@ proportion to its draws has found another place like patch 0005's.
 | 0003 pvr: no coverage code in the shader of a plainly single-sampled pipeline | `src/imagination/pco/pco_nir.c`, `pco_nir_pvfio.c`, `pco_data.h`, `pco_internal.h`, `src/imagination/vulkan/pvr_arch_pipeline.c` (after 0001) | Every shader worked out on every pixel whether alpha to coverage is on and whether its sample is in the sample mask. For a pipeline made with one sample, its mask bit set, no alpha to coverage and none of them dynamic, the alpha-to-coverage lowering is not run and the sample check is not added. A shader of an interpolated colour: 24 instruction groups to 17 | `PVR_NO_PLAIN_COVERAGE=1` |
 | 0004 pvr: no helper-invocation guard on the output of a shader that ends no fragment | `src/imagination/pco/pco_nir_pvfio.c` (after 0003) | With early tests every colour store was guarded: the framebuffer read back and kept where the invocation is a helper. For a shader with no discard in a plain-coverage pipeline the only helpers are pixels the primitive does not cover, and the hardware does not write those. An interpolated colour: 17 instruction groups to 8; gears' shader 85 to 64 | `PVR_HELPER_GUARD=1` |
 | 0005 pvr: one spill and one scratch allocation a stage for a command buffer | `src/imagination/vulkan/pvr_arch_cmd_buffer.c`, `pvr_cmd_buffer.h` | **Processor time, not GPU time.** At every draw after a descriptor set or a pipeline was bound, each stage's spill and scratch memory was allocated anew (384 KiB for a vertex shader with a 48-byte constant array): new kernel buffers made, mapped into the GPU and freed, about 2 ms a draw. A command buffer's draws now share one allocation a stage | `PVR_INSTANCE_MEMORY_PER_DRAW=1` |
+| 0006 pvr: small buffers given back are kept and handed out again | `src/imagination/vulkan/pvr_bo.c`, `pvr_bo.h`, `pvr_arch_device.c` | **Processor time.** Every frame created and destroyed two kernel buffers (its control stream, and a suballocator's backing that a large allocation had evicted). Freed plain buffers up to 1 MiB are kept mapped, eight at most, and reused by size | `PVR_NO_KEPT_BUFFERS=1` |
 
 Each control restores Mesa's behaviour in a running program, so a suspected regression is checked in one run.
 
@@ -54,6 +55,9 @@ Each control restores Mesa's behaviour in a running program, so a suspected regr
 With 0005 (core at 614 MHz): 45 draws, each after a descriptor set was bound, take 2.4 ms to record instead of 91;
 the accelerant's four windows go from 34 to 87 frames a second and its eight from 18 to 68. gears and teapot draw
 three and one draws a frame and gain a few percent (89 to 92, 94 to 93).
+
+With 0006 (core at 614 MHz): kernel buffers created over the same two test runs 2,655 -> 601; recording a frame
+of nine draws 3.1 ms -> 1.8 ms; gears 95.5 FPS and teapot 96.7 on an idle desktop.
 
 "Unpatched" is the same libraries with the first three controls set; all but the last column are with the GPU's
 core at 409.6 MHz. The last is the kernel's change of the same day (`minikern.pvrclk=3` is the old clock), not
@@ -106,6 +110,8 @@ are the patches to suspect first for a wrong picture.
    - **0005**: look in `pvr_setup_descriptor_mappings` whether `PVR_BUFFER_TYPE_SPILL_INFO` and
      `PVR_BUFFER_TYPE_SCRATCH_INFO` still allocate for every call. Check with `/proc/drmcalls`: request 0x41 must
      not grow with the number of draws.
+   - **0006**: look in `pvr_bo.c` whether `pvr_bo_free` still destroys at once and `pvr_bo_suballoc` still caches
+     one buffer. Check with `/proc/drmcalls`: request 0x41 a frame should be near zero for a steady scene.
    - **0002**: look in `zink_screen.c` whether the device is still created with every supported feature
      (`pEnabledFeatures = &screen->info.feats.features`) and whether `have_EXT_color_write_enable` still decides
      the dynamic state. Carry the two assignments to a place that runs after the driver is identified and before

@@ -52,7 +52,8 @@ what the two lit scenes share.
 
 | Where | gears at 1280x720 | at 640x360 | teapot at 1280x720 | at 640x360 |
 |---|---|---|---|---|
-| the board: zink over PowerVR BXE-4-32 at 614 MHz, Mesa 26.3.2 with RIO's patches | 88.9 FPS | 136.7 FPS | 93.8 FPS | 127.2 FPS |
+| the board: zink over PowerVR BXE-4-32 at 614 MHz, Mesa 26.3.2 with RIO's six patches | 95.5 FPS | | 96.7 FPS | |
+| the same with the first four patches | 88.9 FPS | 136.7 FPS | 93.8 FPS | 127.2 FPS |
 | the same with the core at 409.6 MHz (`minikern.pvrclk=3`) | 71.0 FPS | 122.2 FPS | 74.0 FPS | 106.4 FPS |
 | the same with the patches' controls set (Mesa as released) | 35.9 FPS | 82.0 FPS | 37.1 FPS | 67.0 FPS |
 | the laptop: Intel UHD 620 | 1,995 FPS | | 1,922 FPS | |

@@ -18,6 +18,7 @@
 
 #define SCENE_WINDOWS_MAX 32u
 #define SCENE_DAMAGE_MAX 16u
+#define SCENE_CHANGED_MAX 4u
 
 struct window {
     uint32_t id;           /* 0: the slot is free */
@@ -44,11 +45,12 @@ struct window {
      * click on the margin reaches what is below. Empty: all of it. */
     struct canvas_rect inner;
     /* For a composer that keeps copies of the layers (gpu.h): the stamps go
-     * up each time the shadow or the glass is drawn anew, and `changed` is
-     * the part of the surface and the frame (in the window) drawn since
+     * up each time the shadow or the glass is drawn anew, and `changed` are
+     * the parts of the surface and the frame (in the window) drawn since
      * scene_taken. scene_compose reads none of them. */
     uint32_t shadow_stamp, glass_stamp;
-    struct canvas_rect changed;
+    struct canvas_rect changed[SCENE_CHANGED_MAX]; /* apart: two small parts far from each other are not one large one */
+    uint32_t nchanged;
     /* With scene_patches_only: the lens before it is scaled to the window (the
      * patch cut from below, blurred and frosted, 64 pixels on its long side),
      * which that composer scales, veils and shapes itself; `glass` is then
@@ -193,7 +195,7 @@ void scene_composed(struct scene *s);
  * anew for scene_compose. */
 void scene_patches_only(struct scene *s, bool on);
 
-/* Window `slot`'s `changed` part is copied: it starts empty again. */
+/* Window `slot`'s `changed` parts are copied: it has none again. */
 void scene_taken(struct scene *s, uint32_t slot);
 
 /* Where window w hides everything below it: its glass between its corner

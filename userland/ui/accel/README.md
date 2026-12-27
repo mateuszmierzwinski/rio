@@ -247,7 +247,8 @@ pixels (shadows, round corners, the panel).
 ## The desktop composed by it (E2.16, 2026-12-26)
 
 `displayd -g` composes its scene with the accelerant (`userland/ui/displayd/src/gpu.h`, `scene_list.h`,
-`back_area.h`). Off by default until GTK programs, Firefox and a dragged window have been tried under it.
+`back_area.h`). Off by default: it is twice as fast where much is composed and still slower where a small part
+is redrawn often (below), and Firefox and a dragged window have not been tried under it.
 
 - **Layers.** The scene's layers (wallpaper, each window's shadow, contents and frame, the panel) are pictures of
   the renderer's, uploaded where the scene says they changed (stamps, the part a program drew, damage no window
@@ -283,6 +284,20 @@ in 8,085 of 792,000 pixels, each by one level of 255, and nowhere by more. The r
 second with 1.6 ms a frame; its first GPU frame takes half a second (the renderer and its pipelines are made
 then).
 
-Open: GTK programs (bare windows), Firefox (an opaque GPU-drawn surface), a dragged window and hibernation
-have not been tried under `-g`; programs' surfaces are still uploaded (a named area's part as a GPU buffer would
+**Where it is still the slower way: a small part redrawn often.** GTK's widget factory (a bare window whose
+spinners turn; started under `-g`, its picture right) reports 236,000 changed pixels a frame:
+
+| GTK widget factory, 30 s | on a processor | `-g` at first | `-g` now |
+|---|---|---|---|
+| a frame, on average | 3.9 ms | 10.3 ms | 8.6 ms |
+| frames late of 1,807 | 1 | 904 | 30 |
+
+A GPU frame has costs a processor's has not: the changed pixels uploaded (3.8 ms), the commands recorded and
+handed over (1.5 + 1.1 ms) and the wait for the GPU (4.0 ms, of which the upload's copy is 1). What brought it
+from 904 late frames to 30: the changed parts kept apart and each drawn with a clip of its own; no load of what
+is there when the frame redraws all of its rectangle (`accel_frame_in`'s `covers`: 6.3 ms of waiting to 4.0);
+and Mesa keeping its small buffers (patch 0006: recording 2.7 ms to 1.5). What would end it: the program's
+surface as a GPU buffer (no upload), and its opaque region drawn solid.
+
+Open: Firefox (an opaque GPU-drawn surface), a dragged window and hibernation have not been tried under `-g`; programs' surfaces are still uploaded (a named area's part as a GPU buffer would
 end that); the display card showing the GPU's picture itself would end the last copy (`show`).

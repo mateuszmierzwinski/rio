@@ -194,7 +194,7 @@ static int draw_onto(int dmabuf, double *ms) {
     accel_fill(&list, (struct accel_rect){0, 0, ONTO_W, ONTO_H}, 0xff00ff00u);
     from = now_s();
     for (uint32_t i = 0; rc == 0 && i < 20u; i++) {
-        rc = accel_frame_in(a, &list, 64, 64, 128, 128, NULL) != 0 || accel_finish(a) != 0;
+        rc = accel_frame_in(a, &list, 64, 64, 128, 128, (i & 1u) != 0, NULL) != 0 || accel_finish(a) != 0;
     }
     *ms = (now_s() - from) * 1e3 / 20.0;
     accel_close(a);

@@ -33,8 +33,10 @@ struct scene_pictures {
     } window[SCENE_WINDOWS_MAX]; /* by window slot */
 };
 
-/* The scene into `l`, which is emptied first, clipped to `inside` (the part
- * of the screen that will be looked at: what is damaged). */
+/* The scene added to `l`, clipped to `inside`: a part of the screen that
+ * will be looked at (a damaged rectangle). Called once for each such part,
+ * on a list the caller emptied: the parts are apart, so what is drawn for
+ * one hides nothing of another. */
 void scene_list(const struct scene *s, const struct scene_pictures *p, struct canvas_rect inside,
                 struct accel_list *l);
 

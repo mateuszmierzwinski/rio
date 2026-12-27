@@ -28,6 +28,9 @@ void gpu_report(const struct gpu *g) {
            (unsigned long long)g->frames, g->spent_pictures * 1e3 / frames, (double)g->uploads / frames,
            (double)g->uploaded_pixels / frames, (double)g->made / frames, g->spent_drawing * 1e3 / frames,
            g->spent_reading * 1e3 / frames);
+    printf("displayd: of the drawing: %.2f ms recording the commands, %.2f ms handing them over, %.2f ms waiting for "
+           "the GPU\n",
+           g->spent_recording / frames, g->spent_handing / frames, g->spent_waiting / frames);
 }
 
 void gpu_report_windows(const struct gpu *g, const struct scene *s) {
@@ -137,10 +140,13 @@ static void keep_stamped(struct gpu *g, struct gpu_picture *p, const struct canv
     p->stamp = stamp;
 }
 
-/* A layer drawn into in parts (a surface, a frame): the part the scene says changed. */
-static void keep_drawn(struct gpu *g, struct gpu_picture *p, const struct canvas *c, struct canvas_rect changed) {
-    if (has_picture(g, p, c)) {
-        upload(g, p, c, changed);
+/* A layer drawn into in parts (a surface, a frame): the parts the scene says changed. */
+static void keep_drawn(struct gpu *g, struct gpu_picture *p, const struct canvas *c, const struct window *w) {
+    if (!has_picture(g, p, c)) {
+        return;
+    }
+    for (uint32_t i = 0; i < w->nchanged; i++) {
+        upload(g, p, c, w->changed[i]);
     }
 }
 
@@ -226,8 +232,8 @@ static void keep_window(struct gpu *g, uint32_t slot, struct scene *s) {
     bool there = w->id != 0u;
     keep_stamped(g, &g->window[slot].shadow, there ? &w->shadow : NULL, w->shadow_stamp);
     keep_glass(g, slot, s);
-    keep_drawn(g, &g->window[slot].surface, there ? &w->surface : NULL, w->changed);
-    keep_drawn(g, &g->window[slot].frame, there ? &w->frame : NULL, w->changed);
+    keep_drawn(g, &g->window[slot].surface, there ? &w->surface : NULL, w);
+    keep_drawn(g, &g->window[slot].frame, there ? &w->frame : NULL, w);
     scene_taken(s, slot);
 }
 
@@ -277,10 +283,16 @@ static struct canvas_rect whole_tiles(struct canvas_rect r, const struct scene *
 }
 
 /* The frame drawn inside `in`: straight into the back buffer, or into the renderer's picture. */
-static int draw(struct gpu *g, const struct accel_list *list, struct canvas_rect in) {
-    int rc = g->back != NULL ? accel_frame_in(g->renderer, list, in.x, in.y, in.w, in.h, NULL)
-                             : accel_frame(g->renderer, list, 0xff000000u, NULL);
-    return rc != 0 ? rc : accel_finish(g->renderer);
+static int draw(struct gpu *g, const struct accel_list *list, struct canvas_rect in, bool covers) {
+    struct accel_times t = {0, 0, 0};
+    double from;
+    int rc = g->back != NULL ? accel_frame_in(g->renderer, list, in.x, in.y, in.w, in.h, covers, &t)
+                             : accel_frame(g->renderer, list, 0xff000000u, &t);
+    g->spent_recording += t.listed, g->spent_handing += t.handed + t.waited;
+    from = now();
+    rc = rc != 0 ? rc : accel_finish(g->renderer);
+    g->spent_waiting += (now() - from) * 1e3;
+    return rc;
 }
 
 /* What was drawn inside `in`, where the scene's back buffer is read: made fresh there, or copied there. */
@@ -293,10 +305,32 @@ static int into_the_back_buffer(struct gpu *g, struct scene *s, struct canvas_re
     return read_damage(g, s, n);
 }
 
+/* The scene as a list for the damaged parts, which lie in `in`. When they
+ * fill most of it, all of `in` is drawn and nothing of what is there need be
+ * loaded (true); when they are small parts far apart, each is drawn with a
+ * clip of its own over what is there (false). */
+static bool list_the_damage(const struct scene *s, const struct scene_pictures *p, uint32_t n, struct canvas_rect in,
+                            struct accel_list *l) {
+    int64_t parts = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        parts += (int64_t)s->damage[i].w * s->damage[i].h;
+    }
+    accel_list_reset(l);
+    if (parts * 3 >= (int64_t)in.w * in.h * 2) {
+        scene_list(s, p, in, l);
+        return true;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        scene_list(s, p, s->damage[i], l);
+    }
+    return false;
+}
+
 int32_t gpu_compose(struct gpu *g, struct scene *s, void (*show)(void *ctx, struct canvas_rect r), void *ctx) {
     static struct scene_pictures pictures;
     struct accel_list list;
     struct canvas_rect in;
+    bool covers;
     double from, drawn;
     uint32_t n;
     if (!renderer_of(g, s)) {
@@ -312,8 +346,8 @@ int32_t gpu_compose(struct gpu *g, struct scene *s, void (*show)(void *ctx, stru
     accel_list_init(&list, quads, ACCEL_QUADS_MAX, batches, ACCEL_BATCHES_MAX, s->back.width, s->back.height);
     pictures_of(g, s, &pictures);
     g->spent_pictures += now() - from, from = now();
-    scene_list(s, &pictures, in, &list);
-    if (draw(g, &list, in) != 0) {
+    covers = list_the_damage(s, &pictures, n, in, &list);
+    if (draw(g, &list, in, covers) != 0) {
         return -1;
     }
     drawn = now();
