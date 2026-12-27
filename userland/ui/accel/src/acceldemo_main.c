@@ -9,6 +9,9 @@
  * On the display a frame is a vsync, so the rate says whether one was
  * missed; -offscreen draws as fast as the GPU goes: what a frame costs. */
 #define _GNU_SOURCE
+#include <sys/mman.h>
+#include <sys/ioctl.h>
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -97,10 +100,11 @@ struct options {
     const char *ppm; /* -ppm: the last frame into this file (offscreen) */
     uint32_t width, height; /* -size w h: offscreen's */
     bool check; /* -check: the renderer proved by pixels read back, no benchmark */
+    const char *onto; /* -onto <named area>: drawing into the kernel's memory proved by reading it there */
 };
 
 static struct options options(int argc, char **argv) {
-    struct options o = {false, 4u, 10.0, NULL, 1280u, 720u, false};
+    struct options o = {false, 4u, 10.0, NULL, 1280u, 720u, false, NULL};
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-offscreen") == 0) {
             o.offscreen = true;
@@ -114,6 +118,8 @@ static struct options options(int argc, char **argv) {
             o.ppm = argv[++i];
         } else if (strcmp(argv[i], "-check") == 0) {
             o.check = true, o.offscreen = true;
+        } else if (strcmp(argv[i], "-onto") == 0 && i + 1 < argc) {
+            o.onto = argv[++i];
         }
     }
     return o;
@@ -163,6 +169,65 @@ static int check(struct accel *a) {
     return bad;
 }
 
+/* -onto: the renderer drawing into a named area of the kernel's (minikern:
+ * `echo "area NAME size=16M rw=/path/of/acceldemo" > /dev/area-policy`), as
+ * a display server's back buffer would be. The area is filled by this
+ * program, given to the GPU, drawn into in one rectangle, made fresh and
+ * read where it lies: the rectangle must be the GPU's, the rest what was
+ * there. No copy is made of anything. */
+struct area_range {
+    uint64_t offset, bytes;
+};
+#define AREA_GPU_PART 0x40104101u
+#define AREA_FRESH 0x40104102u
+#define ONTO_W 640u
+#define ONTO_H 480u
+#define ONTO_WAS 0xff102030u
+
+static int draw_onto(int dmabuf, double *ms) {
+    struct accel *a = accel_open_onto(dmabuf, ONTO_W, ONTO_H, ONTO_W * 4u);
+    struct accel_list list;
+    double from;
+    int rc = a == NULL;
+    accel_list_init(&list, quads, ACCEL_QUADS_MAX, batches, ACCEL_BATCHES_MAX, (int32_t)ONTO_W, (int32_t)ONTO_H);
+    accel_clip(&list, 64, 64, 128, 128);
+    accel_fill(&list, (struct accel_rect){0, 0, ONTO_W, ONTO_H}, 0xff00ff00u);
+    from = now_s();
+    for (uint32_t i = 0; rc == 0 && i < 20u; i++) {
+        rc = accel_frame_in(a, &list, 64, 64, 128, 128, NULL) != 0 || accel_finish(a) != 0;
+    }
+    *ms = (now_s() - from) * 1e3 / 20.0;
+    accel_close(a);
+    return rc;
+}
+
+static int onto(const char *name) {
+    struct area_range all = {0, (uint64_t)ONTO_W * ONTO_H * 4u};
+    char path[160];
+    uint32_t *px;
+    double ms = 0;
+    int area, dmabuf, bad;
+    snprintf(path, sizeof path, "/dev/area/%s", name);
+    area = open(path, O_RDWR | O_CLOEXEC);
+    px = area >= 0 ? mmap(NULL, all.bytes, PROT_READ | PROT_WRITE, MAP_SHARED, area, 0) : MAP_FAILED;
+    if (px == MAP_FAILED) {
+        fprintf(stderr, "acceldemo: %s cannot be opened and mapped\n", path);
+        return 77;
+    }
+    for (uint32_t i = 0; i < ONTO_W * ONTO_H; i++) {
+        px[i] = ONTO_WAS;
+    }
+    dmabuf = ioctl(area, AREA_GPU_PART, &all);
+    bad = dmabuf < 0 || draw_onto(dmabuf, &ms) != 0 || ioctl(area, AREA_FRESH, &all) != 0;
+    bad = bad || px[100u * ONTO_W + 100u] != 0xff00ff00u || px[64u * ONTO_W + 64u] != 0xff00ff00u;
+    bad = bad || px[10u * ONTO_W + 10u] != ONTO_WAS || px[300u * ONTO_W + 300u] != ONTO_WAS ||
+          px[63u * ONTO_W + 100u] != ONTO_WAS || px[192u * ONTO_W + 100u] != ONTO_WAS;
+    printf("acceldemo: onto %s: %s (inside %08x, beside %08x, far %08x; %.2f ms a frame)\n", name,
+           bad ? "FAILED" : "the rectangle is the GPU's and the rest is as it was", px[100u * ONTO_W + 100u],
+           px[63u * ONTO_W + 100u], px[300u * ONTO_W + 300u], ms);
+    return bad;
+}
+
 /* Frames for the seconds asked; the sums of where their time went. */
 static int run(struct accel *a, const struct options *o, const uint32_t *bodies) {
     struct accel_list list;
@@ -193,9 +258,12 @@ static int run(struct accel *a, const struct options *o, const uint32_t *bodies)
 
 int main(int argc, char **argv) {
     struct options o = options(argc, argv);
-    struct accel *a = accel_open(o.offscreen, o.width, o.height);
+    struct accel *a = o.onto != NULL ? NULL : accel_open(o.offscreen, o.width, o.height);
     uint32_t bodies[4];
     int rc;
+    if (o.onto != NULL) {
+        return onto(o.onto);
+    }
     if (a == NULL) {
         return 77; /* no GPU here: skipped, as the ladder says it */
     }

@@ -5,9 +5,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "harness.h"
 #include "userland/ui/accel/accel_frag.h"
+#include "userland/ui/accel/accel_glass_frag.h"
+#include "userland/ui/accel/accel_glass_solid_frag.h"
 #include "userland/ui/accel/accel_layer_frag.h"
 #include "userland/ui/accel/accel_solid_frag.h"
 #include "userland/ui/accel/accel_solid_picture_frag.h"
@@ -35,6 +38,7 @@ struct more_fns {
     PFN_vkQueueWaitIdle wait_idle;
 };
 
+#define PIPELINES (ACCEL_PAINTS_SOLID_GLASS + 1)
 #define UPLOADS_MAX 512u                       /* parts of pictures a frame may upload */
 #define STAGING_BYTES (16u * 1024u * 1024u)    /* their pixels: four 720p screens */
 
@@ -42,6 +46,11 @@ struct accel {
     struct gh_vk vk;
     struct more_fns k;
     bool offscreen;
+    bool onto;                /* drawn into memory imported from a descriptor (accel_open_onto): kept, never cleared */
+    int onto_fd;
+    uint32_t onto_stride;
+    VkDeviceMemory onto_memory;
+    VkRect2D area;            /* onto: the part the next frame draws in */
     VkExtent2D extent;
     VkSurfaceKHR surface;
     VkSurfaceFormatKHR format;
@@ -59,10 +68,7 @@ struct accel {
     VkDescriptorSetLayout picture_layout, quads_layout;
     VkDescriptorPool pool;
     VkPipelineLayout layout;
-    VkPipeline pipeline;      /* blended over what is there, in the list's order */
-    VkPipeline layer;         /* blended as `pipeline`, for layers alone: their own short shader */
-    VkPipeline solid;         /* solid fills: no blending, depth written */
-    VkPipeline solid_picture; /* the same for the solid parts of opaque pictures */
+    VkPipeline pipelines[PIPELINES]; /* one a shader, by drawlist.h's accel_paints: the solid ones write depth and do not blend */
     VkCommandPool commands;
     /* per picture: its quads, its commands, and the fence of its last frame */
     struct gh_buffer quads[IMAGES_MAX];
@@ -116,11 +122,16 @@ static bool load_more(struct accel *a) {
 static VkResult open_vulkan(struct accel *a) {
     static const char *const instance_ext[] = {"VK_KHR_surface", "VK_KHR_display"};
     static const char *const device_ext[] = {"VK_KHR_swapchain"};
+    static const char *const import_ext[] = {"VK_KHR_external_memory_fd", "VK_EXT_external_memory_dma_buf",
+                                             "VK_KHR_image_format_list", "VK_EXT_image_drm_format_modifier"};
     struct gh_vk_options opts = {.application = "rio-accelerant", .need_graphics = 1};
     VkResult r;
     if (!a->offscreen) {
         opts.instance_extensions = instance_ext, opts.instance_extension_count = 2;
         opts.device_extensions = device_ext, opts.device_extension_count = 1;
+    }
+    if (a->onto) {
+        opts.device_extensions = import_ext, opts.device_extension_count = 4;
     }
     gh_vk_options_from_env(&opts);
     r = gh_vk_open(&a->vk, &opts, stderr);
@@ -203,6 +214,72 @@ static VkResult own_pictures(struct accel *a, uint32_t width, uint32_t height) {
     return r;
 }
 
+/* The one picture of a renderer opened onto somebody's memory: an image
+ * whose pixels are that memory, rows `onto_stride` apart, no format tricks
+ * (the linear layout, modifier 0). The descriptor is duplicated: Vulkan
+ * takes the copy. */
+static VkResult image_onto(struct accel *a) {
+    VkSubresourceLayout rows = {.offset = 0, .rowPitch = a->onto_stride};
+    VkImageDrmFormatModifierExplicitCreateInfoEXT linear = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,
+        .drmFormatModifier = 0, .drmFormatModifierPlaneCount = 1, .pPlaneLayouts = &rows};
+    VkExternalMemoryImageCreateInfo external = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
+                                                .pNext = &linear,
+                                                .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+    VkImageCreateInfo info = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = &external,
+                              .imageType = VK_IMAGE_TYPE_2D, .format = a->format.format,
+                              .extent = {a->extent.width, a->extent.height, 1}, .mipLevels = 1, .arrayLayers = 1,
+                              .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT,
+                              .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
+    return a->vk.fn.vkCreateImage(a->vk.device, &info, NULL, &a->images[0]);
+}
+
+/* Its memory: the descriptor's, imported and bound. */
+static VkResult memory_onto(struct accel *a) {
+    VkImportMemoryFdInfoKHR from = {.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
+                                    .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, .fd = dup(a->onto_fd)};
+    VkMemoryAllocateInfo alloc = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &from};
+    VkMemoryRequirements need;
+    VkResult r;
+    a->vk.fn.vkGetImageMemoryRequirements(a->vk.device, a->images[0], &need);
+    alloc.allocationSize = need.size;
+    while (alloc.memoryTypeIndex < 31u && (need.memoryTypeBits & (1u << alloc.memoryTypeIndex)) == 0u) {
+        alloc.memoryTypeIndex++;
+    }
+    r = from.fd >= 0 ? a->vk.fn.vkAllocateMemory(a->vk.device, &alloc, NULL, &a->onto_memory)
+                     : VK_ERROR_INVALID_EXTERNAL_HANDLE;
+    if (r != VK_SUCCESS && from.fd >= 0) {
+        close(from.fd); /* Vulkan takes it only when the import worked */
+    }
+    return r != VK_SUCCESS ? r : a->vk.fn.vkBindImageMemory(a->vk.device, a->images[0], a->onto_memory, 0);
+}
+
+/* The layout the render pass finds and leaves it in. What the memory holds
+ * stays: this driver's layouts are book-keeping, and the first frame's load
+ * is the proof (acceldemo -onto). */
+static void settle_onto(struct gh_vk *vk, VkCommandBuffer cmd, void *user) {
+    struct accel *a = user;
+    VkImageMemoryBarrier b = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                              .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT,
+                              .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                              .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                              .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = a->images[0],
+                              .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    vk->fn.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0,
+                                NULL, 0, NULL, 1, &b);
+}
+
+static VkResult picture_onto(struct accel *a, uint32_t width, uint32_t height) {
+    VkResult r;
+    a->extent = (VkExtent2D){width, height};
+    a->area = (VkRect2D){{0, 0}, a->extent};
+    a->format = (VkSurfaceFormatKHR){VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
+    a->nimages = 1;
+    r = image_onto(a);
+    r = r != VK_SUCCESS ? r : memory_onto(a);
+    return r != VK_SUCCESS ? r : gh_submit_once(&a->vk, settle_onto, a, 5000u);
+}
+
 /* The depth picture: it lives in the GPU's tile memory while a frame is
  * drawn and is never kept (cleared at the start, not stored at the end). */
 static VkResult make_depth(struct accel *a) {
@@ -238,10 +315,11 @@ static VkResult make_pass(struct accel *a) {
     VkAttachmentDescription both[2];
     VkAttachmentDescription colour = {.format = a->format.format,
                                       .samples = VK_SAMPLE_COUNT_1_BIT,
-                                      .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                      .loadOp = a->onto ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
                                       .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
                                       .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                                       .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+                                      .initialLayout = a->onto ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED,
                                       .finalLayout = a->offscreen ? VK_IMAGE_LAYOUT_GENERAL
                                                                   : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR};
     VkAttachmentReference ref = {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
@@ -282,17 +360,18 @@ static VkResult set_layout(struct accel *a, VkDescriptorType type, VkShaderStage
 }
 
 /* Set 0 is a picture for the fragment shader (as the harness's textures
- * are laid out), set 1 the frame's quads for the vertex shader. */
+ * are laid out), set 1 the frame's quads for the vertex shader, set 2 a
+ * second picture, which only glass has. */
 static VkResult make_layouts(struct accel *a) {
     VkPushConstantRange size = {VK_SHADER_STAGE_VERTEX_BIT, 0, 2 * sizeof(float)};
-    VkDescriptorSetLayout sets[2];
-    VkPipelineLayoutCreateInfo info = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 2,
+    VkDescriptorSetLayout sets[3];
+    VkPipelineLayoutCreateInfo info = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 3,
                                        .pSetLayouts = sets, .pushConstantRangeCount = 1, .pPushConstantRanges = &size};
     VkResult r = set_layout(a, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT,
                             &a->picture_layout);
     r = r != VK_SUCCESS ? r : set_layout(a, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_VERTEX_BIT,
                                          &a->quads_layout);
-    sets[0] = a->picture_layout, sets[1] = a->quads_layout;
+    sets[0] = a->picture_layout, sets[1] = a->quads_layout, sets[2] = a->picture_layout; /* 2: glass's shape */
     return r != VK_SUCCESS ? r : a->vk.fn.vkCreatePipelineLayout(a->vk.device, &info, NULL, &a->layout);
 }
 
@@ -310,25 +389,25 @@ static VkShaderModule module(struct accel *a, const uint32_t *code, size_t size)
  * and colour writes off: for measuring what each costs (README), not for use.
  * Runs to 30 lines: it is one description of one object, each line a field
  * the next structure points at (Rule 11, Single derivation). */
-/* Which of the three fragment shaders a pipeline runs. */
-enum paints { PAINTS_BLENDED, PAINTS_LAYER, PAINTS_SOLID, PAINTS_SOLID_PICTURE };
-
-static VkShaderModule fragment_module(struct accel *a, enum paints paints) {
-    if (paints == PAINTS_SOLID) {
-        return module(a, accel_solid_frag_spv, accel_solid_frag_spv_size);
-    }
-    if (paints == PAINTS_LAYER) {
-        return module(a, accel_layer_frag_spv, accel_layer_frag_spv_size);
-    }
-    return paints == PAINTS_SOLID_PICTURE ? module(a, accel_solid_picture_frag_spv, accel_solid_picture_frag_spv_size)
-                                          : module(a, accel_frag_spv, accel_frag_spv_size);
+/* The fragment shader of each kind of paint. */
+static VkShaderModule fragment_module(struct accel *a, enum accel_paints paints) {
+    static const struct {
+        const uint32_t *code;
+        const size_t *size;
+    } of[PIPELINES] = {[ACCEL_PAINTS_SHAPES] = {accel_frag_spv, &accel_frag_spv_size},
+                       [ACCEL_PAINTS_LAYER] = {accel_layer_frag_spv, &accel_layer_frag_spv_size},
+                       [ACCEL_PAINTS_GLASS] = {accel_glass_frag_spv, &accel_glass_frag_spv_size},
+                       [ACCEL_PAINTS_SOLID] = {accel_solid_frag_spv, &accel_solid_frag_spv_size},
+                       [ACCEL_PAINTS_SOLID_PICTURE] = {accel_solid_picture_frag_spv, &accel_solid_picture_frag_spv_size},
+                       [ACCEL_PAINTS_SOLID_GLASS] = {accel_glass_solid_frag_spv, &accel_glass_solid_frag_spv_size}};
+    return module(a, of[paints].code, *of[paints].size);
 }
 
 /* One of the pipelines: for solid quads (their own short shaders, no
  * blending, depth written) or for the rest (blended, depth only tested).
  * All test depth, which is the quad's place in the list. */
-static VkResult make_pipeline(struct accel *a, enum paints paints, VkPipeline *out) {
-    bool solid = paints == PAINTS_SOLID || paints == PAINTS_SOLID_PICTURE;
+static VkResult make_pipeline(struct accel *a, enum accel_paints paints, VkPipeline *out) {
+    bool solid = paints >= ACCEL_PAINTS_SOLID;
     VkPipelineShaderStageCreateInfo stages[2] = {
         {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
          .module = module(a, accel_vert_spv, accel_vert_spv_size), .pName = "main"},
@@ -429,15 +508,25 @@ static uint32_t free_texture_number(const struct accel *a) {
     return a->ntextures;
 }
 
-uint32_t accel_texture(struct accel *a, uint32_t width, uint32_t height, const uint8_t *bgra) {
+/* A picture sampled with `filter`. */
+static uint32_t new_texture(struct accel *a, uint32_t width, uint32_t height, const uint8_t *bgra, VkFilter filter) {
     uint32_t i = free_texture_number(a);
     if (i >= ACCEL_TEXTURES_MAX || width == 0u || height == 0u ||
-        gh_texture_create_as(&a->vk, width, height, VK_FORMAT_B8G8R8A8_UNORM, bgra, &a->textures[i]) != VK_SUCCESS) {
+        gh_texture_create_filtered(&a->vk, width, height, VK_FORMAT_B8G8R8A8_UNORM, filter, bgra, &a->textures[i]) !=
+            VK_SUCCESS) {
         return 0;
     }
     a->texture_used[i] = true;
     a->ntextures = i >= a->ntextures ? i + 1u : a->ntextures;
     return i;
+}
+
+uint32_t accel_texture(struct accel *a, uint32_t width, uint32_t height, const uint8_t *bgra) {
+    return new_texture(a, width, height, bgra, VK_FILTER_NEAREST);
+}
+
+uint32_t accel_texture_smooth(struct accel *a, uint32_t width, uint32_t height, const uint8_t *bgra) {
+    return new_texture(a, width, height, bgra, VK_FILTER_LINEAR);
 }
 
 /* A mapped buffer of at least `bytes`, made anew when the one there is smaller. */
@@ -520,7 +609,8 @@ static VkResult set_up(struct accel *a, uint32_t width, uint32_t height, const c
     VkResult r;
     *step = "opening Vulkan", r = open_vulkan(a);
     if (r == VK_SUCCESS) {
-        *step = "the pictures to draw into", r = a->offscreen ? own_pictures(a, width, height) : on_the_display(a);
+        *step = "the pictures to draw into";
+        r = a->onto ? picture_onto(a, width, height) : a->offscreen ? own_pictures(a, width, height) : on_the_display(a);
     }
     if (r == VK_SUCCESS) {
         a->one_pass = getenv("ACCEL_ONE_PASS") != NULL;
@@ -528,10 +618,10 @@ static VkResult set_up(struct accel *a, uint32_t width, uint32_t height, const c
         r = r != VK_SUCCESS ? r : make_pass(a), r = r != VK_SUCCESS ? r : make_targets(a);
     }
     if (r == VK_SUCCESS) {
-        *step = "the pipeline", r = make_layouts(a), r = r != VK_SUCCESS ? r : make_pipeline(a, PAINTS_BLENDED, &a->pipeline);
-        r = r != VK_SUCCESS ? r : make_pipeline(a, PAINTS_LAYER, &a->layer);
-        r = r != VK_SUCCESS ? r : make_pipeline(a, PAINTS_SOLID, &a->solid);
-        r = r != VK_SUCCESS ? r : make_pipeline(a, PAINTS_SOLID_PICTURE, &a->solid_picture);
+        *step = "the pipelines", r = make_layouts(a);
+        for (uint32_t p = 0; p < PIPELINES && r == VK_SUCCESS; p++) {
+            r = make_pipeline(a, (enum accel_paints)p, &a->pipelines[p]);
+        }
     }
     if (r == VK_SUCCESS) {
         *step = "the frames", r = make_frames(a), r = r != VK_SUCCESS ? r : make_white(a);
@@ -539,20 +629,33 @@ static VkResult set_up(struct accel *a, uint32_t width, uint32_t height, const c
     return r;
 }
 
-struct accel *accel_open(bool offscreen, uint32_t width, uint32_t height) {
-    struct accel *a = calloc(1, sizeof *a);
+/* The renderer `a` (its mode set) brought up, or freed with the step that failed said. */
+static struct accel *opened(struct accel *a, uint32_t width, uint32_t height) {
     const char *step = "memory";
-    VkResult r = VK_ERROR_OUT_OF_HOST_MEMORY;
-    if (a != NULL) {
-        a->offscreen = offscreen;
-        r = set_up(a, width, height, &step);
-    }
+    VkResult r = a != NULL ? set_up(a, width, height, &step) : VK_ERROR_OUT_OF_HOST_MEMORY;
     if (r != VK_SUCCESS) {
         fprintf(stderr, "accelerant: %s: %s\n", step, gh_vk_result_name(r));
         free(a); /* what Vulkan made is left to the process's end: a renderer that cannot open ends the program */
         return NULL;
     }
     return a;
+}
+
+struct accel *accel_open(bool offscreen, uint32_t width, uint32_t height) {
+    struct accel *a = calloc(1, sizeof *a);
+    if (a != NULL) {
+        a->offscreen = offscreen;
+    }
+    return opened(a, width, height);
+}
+
+struct accel *accel_open_onto(int dmabuf, uint32_t width, uint32_t height, uint32_t stride) {
+    struct accel *a = calloc(1, sizeof *a);
+    if (a != NULL) {
+        a->offscreen = a->onto = true;
+        a->onto_fd = dmabuf, a->onto_stride = stride;
+    }
+    return opened(a, width, height);
 }
 
 void accel_close(struct accel *a) {
@@ -590,32 +693,38 @@ static void draw_run(struct accel *a, VkCommandBuffer cmd, uint32_t first, uint3
     }
 }
 
-/* The batch's clip and texture for the draws that follow. */
-static void bind_batch(struct accel *a, VkCommandBuffer cmd, const struct accel_batch *batch) {
-    uint32_t texture = batch->texture < a->ntextures && a->texture_used[batch->texture] ? batch->texture : 0u;
-    VkRect2D clip = {{batch->clip_x, batch->clip_y}, {(uint32_t)batch->clip_w, (uint32_t)batch->clip_h}};
-    a->k.set_scissor(cmd, 0, 1, &clip);
-    a->vk.fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a->layout, 0, 1, &a->textures[texture].set,
-                                     0, NULL);
+/* A picture's number, or the white pixel's for one that is not there. */
+static uint32_t picture(const struct accel *a, uint32_t number) {
+    return number < a->ntextures && a->texture_used[number] ? number : 0u;
 }
 
-/* The batch's runs that are solid, or those that are not: solid ones last
- * quad first, the others in the list's order. */
+/* The batch's clip and pictures for the draws that follow. */
+static void bind_batch(struct accel *a, VkCommandBuffer cmd, const struct accel_batch *batch) {
+    VkRect2D clip = {{batch->clip_x, batch->clip_y}, {(uint32_t)batch->clip_w, (uint32_t)batch->clip_h}};
+    a->k.set_scissor(cmd, 0, 1, &clip);
+    a->vk.fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a->layout, 0, 1,
+                                     &a->textures[picture(a, batch->texture)].set, 0, NULL);
+    if (batch->mask != 0u) {
+        a->vk.fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a->layout, 2, 1,
+                                         &a->textures[picture(a, batch->mask)].set, 0, NULL);
+    }
+}
+
+/* The batch's runs that are solid, or those that are not, each by its own
+ * shader: solid ones last quad first, the others in the list's order. */
 static void record_runs(struct accel *a, VkCommandBuffer cmd, const struct accel_list *list,
                         const struct accel_batch *batch, bool solid) {
     uint32_t end = batch->first + batch->count;
     bool bound = false;
     for (uint32_t from = batch->first; from < end;) {
         uint32_t to = accel_run_end(list, batch, from);
-        if (accel_quad_solid(&list->quads[from]) == solid) {
+        enum accel_paints paints = accel_quad_paints(&list->quads[from]);
+        if ((paints >= ACCEL_PAINTS_SOLID) == solid) {
             if (!bound) { /* only for a batch that draws */
                 bind_batch(a, cmd, batch);
                 bound = true;
             }
-            if (!solid) { /* a run of layers has its own short shader */
-                a->vk.fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                           accel_quad_layer(&list->quads[from]) ? a->layer : a->pipeline);
-            }
+            a->vk.fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a->pipelines[paints]);
             draw_run(a, cmd, from, to - from, solid);
         }
         from = to;
@@ -628,16 +737,13 @@ static void record_runs(struct accel *a, VkCommandBuffer cmd, const struct accel
  * what a solid quad above it hides is shed the same way. */
 static void record_batches(struct accel *a, VkCommandBuffer cmd, const struct accel_list *list) {
     for (uint32_t b = list->nb; !a->one_pass && b > 0u; b--) {
-        const struct accel_batch *batch = &list->batches[b - 1u];
-        a->vk.fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                   batch->texture == ACCEL_NO_TEXTURE ? a->solid : a->solid_picture);
-        record_runs(a, cmd, list, batch, true);
+        record_runs(a, cmd, list, &list->batches[b - 1u], true);
     }
-    a->vk.fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a->pipeline);
     for (uint32_t b = 0; b < list->nb; b++) {
         const struct accel_batch *batch = &list->batches[b];
-        if (a->one_pass) {
+        if (a->one_pass) { /* the control: every quad by the long shader, blended, in the list's order */
             bind_batch(a, cmd, batch);
+            a->vk.fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a->pipelines[ACCEL_PAINTS_SHAPES]);
             draw_run(a, cmd, batch->first, batch->count, false);
         } else {
             record_runs(a, cmd, list, batch, false);
@@ -652,7 +758,8 @@ static VkResult record(struct accel *a, uint32_t i, const struct accel_list *lis
                                       .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     VkClearValue cleared[2] = {{.color = {{0}}}, {.depthStencil = {1.0f, 0}}};
     VkRenderPassBeginInfo pass = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = a->pass,
-                                  .framebuffer = a->framebuffers[i], .renderArea = {{0, 0}, a->extent},
+                                  .framebuffer = a->framebuffers[i],
+                                  .renderArea = a->onto ? a->area : (VkRect2D){{0, 0}, a->extent},
                                   .clearValueCount = 2u, .pClearValues = cleared};
     float size[2] = {(float)a->extent.width, (float)a->extent.height};
     VkResult r;
@@ -710,6 +817,16 @@ int accel_frame(struct accel *a, const struct accel_list *list, uint32_t clear, 
         times->waited = t1 - t0, times->listed = t2 - t1, times->handed = now_ms() - t2;
     }
     return (int)r;
+}
+
+int accel_frame_in(struct accel *a, const struct accel_list *list, int32_t x, int32_t y, int32_t w, int32_t h,
+                   struct accel_times *times) {
+    if (!a->onto || x < 0 || y < 0 || w <= 0 || h <= 0 || (uint32_t)(x + w) > a->extent.width ||
+        (uint32_t)(y + h) > a->extent.height) {
+        return (int)VK_ERROR_UNKNOWN;
+    }
+    a->area = (VkRect2D){{x, y}, {(uint32_t)w, (uint32_t)h}};
+    return accel_frame(a, list, 0, times);
 }
 
 int accel_finish(struct accel *a) {

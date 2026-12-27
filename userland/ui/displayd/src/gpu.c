@@ -5,7 +5,11 @@
 #include <string.h>
 #include <time.h>
 
+#include <unistd.h>
+
 #include "accel_vk.h"
+#include "effects.h"
+#include "back_area.h"
 #include "rects.h"
 
 static struct accel_quad quads[ACCEL_QUADS_MAX];
@@ -20,15 +24,54 @@ static double now(void) {
 void gpu_report(const struct gpu *g) {
     double frames = (double)(g->frames != 0u ? g->frames : 1u);
     printf("displayd: the GPU's frames: %llu; a frame: %.2f ms keeping pictures in step (%.1f parts, %.0f pixels, "
-           "%.2f pictures made), %.2f ms drawing, %.2f ms reading back\n",
+           "%.2f pictures made), %.2f ms drawing, %.2f ms making it readable\n",
            (unsigned long long)g->frames, g->spent_pictures * 1e3 / frames, (double)g->uploads / frames,
            (double)g->uploaded_pixels / frames, (double)g->made / frames, g->spent_drawing * 1e3 / frames,
            g->spent_reading * 1e3 / frames);
 }
 
-bool gpu_open(struct gpu *g, const struct scene *s) {
+void gpu_report_windows(const struct gpu *g, const struct scene *s) {
+    for (uint32_t i = 0; i < s->windows; i++) {
+        uint32_t slot = s->order[i];
+        const struct window *w = &s->window[slot];
+        printf("displayd: window %u at %d,%d %dx%d: %s%s%s%s tab %d, surface %dx%d (picture %u, %dx%d), glass %u, "
+               "patch %u (%dx%d), shape %u, shadow %u, frame %u, band %dx%d, middle pixel %08x\n",
+               w->id, w->at.x, w->at.y, w->at.w, w->at.h, w->external ? "external " : "", w->opaque ? "opaque " : "",
+               w->bare ? "bare " : "", scene_shaped_by_server(w, s->radius) ? "shaped" : "", w->tab.height,
+               w->surface.width, w->surface.height, g->window[slot].surface.number, g->window[slot].surface.width,
+               g->window[slot].surface.height, g->window[slot].glass.number, g->window[slot].patch.number,
+               w->patch.width, w->patch.height, g->window[slot].shape.number, g->window[slot].shadow.number,
+               g->window[slot].frame.number, scene_opaque_band(s, w).w, scene_opaque_band(s, w).h,
+               w->surface.px != NULL ? w->surface.px[(w->at.h / 2) * w->surface.stride + w->at.w / 2] : 0u);
+    }
+}
+
+void gpu_open(struct gpu *g, const struct back_area *back) {
     memset(g, 0, sizeof *g);
-    g->renderer = accel_open(true, (uint32_t)s->back.width, (uint32_t)s->back.height);
+    g->back = back;
+}
+
+/* The renderer, opened at the first frame: onto the back buffer's area when
+ * there is one (the area is given to the GPU here, with all a processor
+ * drew into it so far), with pictures of its own otherwise. */
+static bool renderer_of(struct gpu *g, const struct scene *s) {
+    int dmabuf = g->back != NULL ? back_area_for_gpu(g->back) : -1;
+    if (g->tried) {
+        return g->renderer != NULL;
+    }
+    g->tried = true;
+    (void)setenv("PVR_I_WANT_A_BROKEN_VULKAN_DRIVER", "1", 0); /* Mesa's word for this GPU's driver; RIO ships it patched and tested */
+    if (dmabuf >= 0) {
+        g->renderer = accel_open_onto(dmabuf, (uint32_t)s->back.width, (uint32_t)s->back.height,
+                                      (uint32_t)s->back.stride * 4u);
+        close(dmabuf);
+    }
+    if (g->renderer == NULL) {
+        g->back = NULL;
+        g->renderer = accel_open(true, (uint32_t)s->back.width, (uint32_t)s->back.height);
+    }
+    fprintf(stderr, "displayd: the GPU draws %s\n", g->renderer == NULL ? "nothing: no renderer" : g->back != NULL
+                ? "straight into the back buffer" : "into a picture of its own, read back");
     return g->renderer != NULL;
 }
 
@@ -115,11 +158,74 @@ static void keep_under_damage(struct gpu *g, struct gpu_picture *p, const struct
     }
 }
 
+/* The lens's patch: a small picture, sampled smoothly, uploaded whole each
+ * time the scene made it anew (it is some thousands of pixels). */
+static void keep_patch(struct gpu *g, struct gpu_picture *p, const struct canvas *c, uint32_t stamp) {
+    if (c == NULL || c->px == NULL) {
+        drop(g, p);
+        return;
+    }
+    if (p->number != 0u && p->width == c->width && p->height == c->height) {
+        if (p->stamp != stamp) {
+            upload(g, p, c, (struct canvas_rect){0, 0, c->width, c->height});
+        }
+        p->stamp = stamp;
+        return;
+    }
+    drop(g, p);
+    p->number = accel_texture_smooth(g->renderer, (uint32_t)c->width, (uint32_t)c->height, (const uint8_t *)c->px);
+    p->width = c->width, p->height = c->height, p->stamp = stamp;
+    g->made++, g->uploaded_pixels += (uint64_t)c->width * (uint64_t)c->height;
+}
+
+static bool same_tab(const struct canvas_tab *a, const struct canvas_tab *b) {
+    return a->width == b->width && a->height == b->height && a->flare == b->flare && a->corner == b->corner;
+}
+
+/* The window's shape as a picture of its size whose alpha is its outline:
+ * drawn (as scene_compose cuts a glass) when the window's size, tab or
+ * corners change, which is seldom. */
+static void keep_shape(struct gpu *g, uint32_t slot, const struct window *w, int32_t radius) {
+    struct gpu_picture *p = &g->window[slot].shape;
+    struct canvas all = {NULL, w->at.w, w->at.h, w->at.w};
+    if (p->number != 0u && p->width == w->at.w && p->height == w->at.h &&
+        same_tab(&g->window[slot].shaped_for, &w->tab) && g->window[slot].shaped_radius == radius) {
+        return;
+    }
+    drop(g, p);
+    all.px = malloc((size_t)all.width * (size_t)all.height * sizeof *all.px);
+    if (all.px == NULL) {
+        return;
+    }
+    canvas_fill(&all, (struct canvas_rect){0, 0, all.width, all.height}, 0xffffffffu);
+    if (w->tab.height > 0) {
+        canvas_tab_shape(&all, &w->tab, radius);
+    } else {
+        canvas_round_corners(&all, radius);
+    }
+    make(g, p, &all);
+    g->window[slot].shaped_for = w->tab, g->window[slot].shaped_radius = radius;
+    free(all.px);
+}
+
+/* A window's glass: the whole one of scene_compose's, or what the renderer makes it from. */
+static void keep_glass(struct gpu *g, uint32_t slot, const struct scene *s) {
+    const struct window *w = &s->window[slot];
+    bool lens = w->id != 0u && !w->bare;
+    keep_stamped(g, &g->window[slot].glass, lens && !s->patches_only ? &w->glass : NULL, w->glass_stamp);
+    keep_patch(g, &g->window[slot].patch, lens && s->patches_only ? &w->patch : NULL, w->glass_stamp);
+    if (lens && s->patches_only) {
+        keep_shape(g, slot, w, s->radius);
+    } else {
+        drop(g, &g->window[slot].shape);
+    }
+}
+
 static void keep_window(struct gpu *g, uint32_t slot, struct scene *s) {
     const struct window *w = &s->window[slot];
     bool there = w->id != 0u;
     keep_stamped(g, &g->window[slot].shadow, there ? &w->shadow : NULL, w->shadow_stamp);
-    keep_stamped(g, &g->window[slot].glass, there ? &w->glass : NULL, w->glass_stamp);
+    keep_glass(g, slot, s);
     keep_drawn(g, &g->window[slot].surface, there ? &w->surface : NULL, w->changed);
     keep_drawn(g, &g->window[slot].frame, there ? &w->frame : NULL, w->changed);
     scene_taken(s, slot);
@@ -134,6 +240,8 @@ static void pictures_of(struct gpu *g, struct scene *s, struct scene_pictures *o
         keep_window(g, slot, s);
         out->window[slot].shadow = g->window[slot].shadow.number;
         out->window[slot].glass = g->window[slot].glass.number;
+        out->window[slot].patch = g->window[slot].patch.number;
+        out->window[slot].shape = g->window[slot].shape.number;
         out->window[slot].surface = g->window[slot].surface.number;
         out->window[slot].frame = g->window[slot].frame.number;
     }
@@ -161,27 +269,58 @@ static struct canvas_rect all_damage(const struct scene *s, uint32_t n) {
     return all;
 }
 
+/* `r` grown to whole tiles of 32 pixels and kept on the screen: what the GPU is asked to draw in. */
+static struct canvas_rect whole_tiles(struct canvas_rect r, const struct scene *s) {
+    int32_t x0 = r.x & ~31, y0 = r.y & ~31, x1 = (r.x + r.w + 31) & ~31, y1 = (r.y + r.h + 31) & ~31;
+    x1 = x1 > s->back.width ? s->back.width : x1, y1 = y1 > s->back.height ? s->back.height : y1;
+    return (struct canvas_rect){x0, y0, x1 - x0, y1 - y0};
+}
+
+/* The frame drawn inside `in`: straight into the back buffer, or into the renderer's picture. */
+static int draw(struct gpu *g, const struct accel_list *list, struct canvas_rect in) {
+    int rc = g->back != NULL ? accel_frame_in(g->renderer, list, in.x, in.y, in.w, in.h, NULL)
+                             : accel_frame(g->renderer, list, 0xff000000u, NULL);
+    return rc != 0 ? rc : accel_finish(g->renderer);
+}
+
+/* What was drawn inside `in`, where the scene's back buffer is read: made fresh there, or copied there. */
+static int into_the_back_buffer(struct gpu *g, struct scene *s, struct canvas_rect in, uint32_t n) {
+    if (g->back != NULL) {
+        back_area_fresh(g->back, (uint64_t)in.y * (uint64_t)s->back.stride * 4u,
+                        (uint64_t)in.h * (uint64_t)s->back.stride * 4u);
+        return 0;
+    }
+    return read_damage(g, s, n);
+}
+
 int32_t gpu_compose(struct gpu *g, struct scene *s, void (*show)(void *ctx, struct canvas_rect r), void *ctx) {
     static struct scene_pictures pictures;
     struct accel_list list;
-    uint32_t n = scene_prepare(s);
-    double from = now(), drawn, read;
+    struct canvas_rect in;
+    double from, drawn;
+    uint32_t n;
+    if (!renderer_of(g, s)) {
+        return -1;
+    }
+    scene_patches_only(s, getenv("DISPLAYD_GPU_WHOLE_GLASS") == NULL); /* the control: glass made on a processor */
+    n = scene_prepare(s);
     if (n == 0u) {
         return 0;
     }
+    from = now();
+    in = whole_tiles(all_damage(s, n), s);
     accel_list_init(&list, quads, ACCEL_QUADS_MAX, batches, ACCEL_BATCHES_MAX, s->back.width, s->back.height);
     pictures_of(g, s, &pictures);
     g->spent_pictures += now() - from, from = now();
-    scene_list(s, &pictures, all_damage(s, n), &list);
-    if (accel_frame(g->renderer, &list, 0xff000000u, &(struct accel_times){0}) != 0 || accel_finish(g->renderer) != 0) {
+    scene_list(s, &pictures, in, &list);
+    if (draw(g, &list, in) != 0) {
         return -1;
     }
     drawn = now();
-    if (read_damage(g, s, n) != 0) {
+    if (into_the_back_buffer(g, s, in, n) != 0) {
         return -1;
     }
-    read = now();
-    g->spent_drawing += drawn - from, g->spent_reading += read - drawn;
+    g->spent_drawing += drawn - from, g->spent_reading += now() - drawn;
     for (uint32_t i = 0; i < n; i++) {
         show(ctx, s->damage[i]);
     }

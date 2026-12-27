@@ -319,6 +319,11 @@ VkResult gh_texture_create(struct gh_vk *ctx, uint32_t width, uint32_t height, c
 VkResult gh_texture_create_as(struct gh_vk *ctx, uint32_t width, uint32_t height, VkFormat format,
 			      const uint8_t *pixels, struct gh_texture *out);
 
+// gh_texture_create_filtered is the same with the sampler's filter chosen
+// (VK_FILTER_LINEAR: a small picture stretched smoothly over a large shape).
+VkResult gh_texture_create_filtered(struct gh_vk *ctx, uint32_t width, uint32_t height, VkFormat format,
+				    VkFilter filter, const uint8_t *pixels, struct gh_texture *out);
+
 // gh_part is a part of a texture and where its pixels start in a staging
 // buffer (rows tightly packed).
 struct gh_part {

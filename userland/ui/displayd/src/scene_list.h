@@ -24,7 +24,12 @@
 struct scene_pictures {
     uint32_t wallpaper, panel;
     struct {
-        uint32_t shadow, glass, surface, frame;
+        uint32_t shadow, surface, frame;
+        /* The window's glass: whole, as scene_compose keeps it; or, with
+         * scene_patches_only, its patch (sampled smoothly) and its shape (the
+         * window's size, its alpha the window's outline), from which the
+         * renderer makes the glass itself. */
+        uint32_t glass, patch, shape;
     } window[SCENE_WINDOWS_MAX]; /* by window slot */
 };
 

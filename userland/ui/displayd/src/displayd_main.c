@@ -39,6 +39,7 @@
 #include "desktop.h"
 #include "core/bootlogo.h"
 #include "desktop_settings.h"
+#include "back_area.h"
 #include "gpu.h"
 #include "scene.h"
 #include "screen.h"
@@ -126,6 +127,7 @@ static struct {
     bool has_wayland;
     struct gpu gpu;         /* the accelerant composing the scene (-g, plan E2.16) */
     bool gpu_on;
+    struct back_area back_area; /* the back buffer's named area, when it has one (-g) */
 } d;
 
 #define DEFAULT_FONT "/usr/share/fonts/inter/Inter-Medium.ttf"
@@ -947,6 +949,16 @@ static void update_panel(void) {
     scene_damage_from(&d.scene, d.scene.panel_at, d.scene.panel_under ? -1 : (int32_t)SCENE_WINDOWS_MAX);
 }
 
+/* The back buffer: in its named area when the GPU is to compose and the area
+ * is there (the GPU then draws straight into it), ordinary memory otherwise. */
+static bool make_back_buffer(const struct options *o, int32_t w, int32_t h) {
+    if (o->gpu && back_area_open(&d.back_area, w, h)) {
+        d.back = (struct canvas){d.back_area.px, w, h, w};
+        return true;
+    }
+    return make_screen_canvas(&d.back, w, h);
+}
+
 /* The screen, the scene over its wallpaper, the font, the panel and the demo
  * windows. 0, or -1. */
 static int bring_up_desktop(const struct options *o) {
@@ -956,13 +968,13 @@ static int bring_up_desktop(const struct options *o) {
         return -1;
     }
     w = d.screen.fb.width, h = d.screen.fb.height;
-    if (!make_screen_canvas(&d.back, w, h) || wallpaper_own(w, h, &d.wallpaper, &d.blurred) != 0) {
+    if (!make_back_buffer(o, w, h) || wallpaper_own(w, h, &d.wallpaper, &d.blurred) != 0) {
         return -1;
     }
     scene_init(&d.scene, d.back, &d.wallpaper);
-    d.gpu_on = o->gpu && gpu_open(&d.gpu, &d.scene);
-    fprintf(stderr, "displayd: composing %s\n",
-            d.gpu_on ? "on the GPU (the accelerant)" : o->gpu ? "on a processor: no GPU to open" : "on a processor");
+    d.gpu_on = o->gpu;
+    gpu_open(&d.gpu, d.back_area.px != NULL ? &d.back_area : NULL);
+    fprintf(stderr, "displayd: composing %s\n", d.gpu_on ? "on the GPU (the accelerant)" : "on a processor");
     d.scene.clock = now;
     d.scene.veil = DESKTOP_WINDOW_VEIL;
     d.scene.panel_at = desktop_panel_at(w, h);
@@ -1437,6 +1449,7 @@ static void compose_the_frame(void) {
     if (shown < 0 && d.gpu_on) {
         fprintf(stderr, "displayd: the GPU's frame failed; composing on a processor from here\n");
         d.gpu_on = false;
+        scene_patches_only(&d.scene, false); /* scene_compose wants its glass whole */
     }
     d.stats.rects += shown >= 0 ? (uint32_t)shown : scene_compose(&d.scene, show, &d.screen);
 }
@@ -1480,6 +1493,7 @@ static void wait_until(double when) {
 static void report(double took) {
     if (d.gpu_on) {
         gpu_report(&d.gpu);
+        gpu_report_windows(&d.gpu, &d.scene);
     }
     printf("displayd: %llu frames in %.1f s (%.1f a second), %llu late; composing took %.2f ms a frame on average, "
            "%.2f ms at most; %llu rectangles\n",

@@ -51,6 +51,8 @@ cc_library(
 cc_binary(
     name = "displayd",
     srcs = [
+        "src/back_area.c",
+        "src/back_area.h",
         "src/client_areas.c",
         "src/client_areas.h",
         "src/cursor.c",

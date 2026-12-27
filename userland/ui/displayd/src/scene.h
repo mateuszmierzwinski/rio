@@ -49,6 +49,11 @@ struct window {
      * scene_taken. scene_compose reads none of them. */
     uint32_t shadow_stamp, glass_stamp;
     struct canvas_rect changed;
+    /* With scene_patches_only: the lens before it is scaled to the window (the
+     * patch cut from below, blurred and frosted, 64 pixels on its long side),
+     * which that composer scales, veils and shapes itself; `glass` is then
+     * not made. px NULL until the first. */
+    struct canvas patch;
 };
 
 struct scene {
@@ -58,6 +63,7 @@ struct scene {
     struct canvas_rect panel_at;
     bool panel_under;            /* the panel lies on the wallpaper, under every window (scene_set_panel_under) */
     struct canvas_glass glass;
+    bool patches_only;           /* scene_patches_only */
     int32_t radius;              /* windows' corners */
     /* Laid over the glass of every tabbed window, so a light window is light
      * wherever its program's pixels are clear (0: none). Premultiplied. */
@@ -179,6 +185,13 @@ uint32_t scene_compose(struct scene *s, void (*show)(void *ctx, struct canvas_re
  * once they are shown. */
 uint32_t scene_prepare(struct scene *s);
 void scene_composed(struct scene *s);
+
+/* For a composer that makes the glass from the patch itself (the GPU's): the
+ * scene stops scaling, veiling and shaping each patch to its window on a
+ * processor, which was most of what a lens cost, and keeps the patch
+ * (`window.patch`, stamped by glass_stamp). Off again, every glass is made
+ * anew for scene_compose. */
+void scene_patches_only(struct scene *s, bool on);
 
 /* Window `slot`'s `changed` part is copied: it starts empty again. */
 void scene_taken(struct scene *s, uint32_t slot);

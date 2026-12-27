@@ -87,6 +87,7 @@ static void free_window(struct window *w) {
     free(w->glass.px);
     free(w->shadow.px);
     free(w->frame.px);
+    free(w->patch.px);
     memset(w, 0, sizeof *w);
 }
 
@@ -447,10 +448,57 @@ static bool hidden_by_its_body(const struct window *w, struct canvas_rect clip, 
            clip.y >= top && clip.y + clip.h <= foot;
 }
 
-static void draw_window(const struct target *t, struct canvas_rect clip, const struct window *w, int32_t radius) {
+/* One channel pair of a patch's pixel between two neighbours, `f` of 256 of the way. */
+static uint32_t between(uint32_t a, uint32_t b, uint32_t f) {
+    uint32_t odd = ((a >> 8 & 0xff00ffu) * (256u - f) + (b >> 8 & 0xff00ffu) * f) & 0xff00ff00u;
+    uint32_t even = (((a & 0xff00ffu) * (256u - f) + (b & 0xff00ffu) * f) >> 8) & 0xff00ffu;
+    return odd | even;
+}
+
+/* The patch's colour at (u, v), in 256ths of its pixels, between the four pixels around: as a stretch reads it. */
+static uint32_t patch_at(const struct canvas *patch, int32_t u, int32_t v) {
+    int32_t x = u < 0 ? 0 : u >> 8, y = v < 0 ? 0 : v >> 8;
+    int32_t x1 = x + 1 < patch->width ? x + 1 : patch->width - 1, y1 = y + 1 < patch->height ? y + 1 : patch->height - 1;
+    uint32_t fx = u < 0 ? 0u : (uint32_t)u & 255u, fy = v < 0 ? 0u : (uint32_t)v & 255u;
+    const uint32_t *row = patch->px + (size_t)(y < patch->height ? y : patch->height - 1) * (size_t)patch->stride;
+    const uint32_t *below = patch->px + (size_t)y1 * (size_t)patch->stride;
+    x = x < patch->width ? x : patch->width - 1;
+    return between(between(row[x], row[x1], fx), between(below[x], below[x1], fx), fy);
+}
+
+/* With patches only, no window has its glass whole, and the lens of a window
+ * above needs the glass of the windows below it where its own patch is cut:
+ * that part, some thousands of pixels, is made here from the lower window's
+ * patch as the composer makes it (stretched, its veil over it under a tab).
+ * The window's outline is not cut: what is made is blurred into a lens. */
+static void draw_glass_from_patch(const struct scene *s, const struct target *t, struct canvas_rect clip,
+                                  const struct window *w) {
+    static uint32_t made_px[CANVAS_GLASS_PATCH_MAX * CANVAS_GLASS_PATCH_MAX];
+    struct canvas_rect part = rect_intersect(clip, w->at);
+    struct canvas made = {made_px, part.w, part.h, part.w};
+    canvas_color veil = w->tab.height > 0 ? s->veil : 0u;
+    if (rect_empty(part) || w->patch.px == NULL || part.w * part.h > CANVAS_GLASS_PATCH_MAX * CANVAS_GLASS_PATCH_MAX) {
+        return;
+    }
+    for (int32_t y = 0; y < part.h; y++) {
+        int32_t v = ((part.y + y - w->at.y) * 512 + 256) * w->patch.height / (2 * w->at.h) - 128;
+        for (int32_t x = 0; x < part.w; x++) {
+            int32_t u = ((part.x + x - w->at.x) * 512 + 256) * w->patch.width / (2 * w->at.w) - 128;
+            made_px[y * part.w + x] = canvas_over(veil, patch_at(&w->patch, u, v));
+        }
+    }
+    draw_clipped(t, clip, &made, part.x, part.y);
+}
+
+static void draw_window(const struct scene *s, const struct target *t, struct canvas_rect clip, const struct window *w) {
+    int32_t radius = s->radius;
     if (!hidden_by_its_body(w, clip, radius)) {
         draw_clipped(t, clip, &w->shadow, w->at.x - w->shadow_pad, w->at.y - w->shadow_pad);
-        draw_clipped(t, clip, &w->glass, w->at.x, w->at.y);
+        if (s->patches_only) {
+            draw_glass_from_patch(s, t, clip, w);
+        } else {
+            draw_clipped(t, clip, &w->glass, w->at.x, w->at.y);
+        }
     }
     if (shaped_by_server(w, radius)) {
         draw_program_surface(t, clip, w, radius);
@@ -488,7 +536,7 @@ static void draw_windows(const struct scene *s, const struct target *t, struct c
     for (uint32_t i = from; i < upto; i++) {
         const struct window *w = &s->window[s->order[i]];
         if (!w->hidden && rect_overlaps(footprint(w), clip)) {
-            draw_window(t, clip, w, s->radius);
+            draw_window(s, t, clip, w);
         }
     }
 }
@@ -524,6 +572,31 @@ static bool wholly_on_screen(const struct scene *s, struct canvas_rect r) {
     return !rect_empty(r) && on.w == r.w && on.h == r.h;
 }
 
+/* The finished patch scaled to the window, veiled under a tab, and cut to the window's shape. */
+static void glass_from(const struct scene *s, struct window *w, const struct canvas *patch) {
+    canvas_scale(&w->glass, (struct canvas_rect){0, 0, w->at.w, w->at.h}, patch,
+                 (struct canvas_rect){0, 0, patch->width, patch->height});
+    if (w->tab.height > 0) {
+        canvas_fill_over(&w->glass, (struct canvas_rect){0, 0, w->at.w, w->at.h}, s->veil);
+        canvas_tab_shape(&w->glass, &w->tab, s->radius);
+    } else {
+        canvas_round_corners(&w->glass, s->radius);
+    }
+}
+
+/* The finished patch kept as it is, for a composer that makes the glass from it. */
+static void keep_the_patch(struct window *w, const struct canvas *patch) {
+    size_t n = (size_t)patch->width * (size_t)patch->height;
+    if (w->patch.px == NULL || w->patch.width != patch->width || w->patch.height != patch->height) {
+        free(w->patch.px);
+        w->patch = (struct canvas){malloc(n * sizeof *w->patch.px), patch->width, patch->height, patch->width};
+    }
+    for (int32_t y = 0; w->patch.px != NULL && y < patch->height; y++) {
+        memcpy(w->patch.px + (size_t)y * (size_t)patch->width, patch->px + (size_t)y * (size_t)patch->stride,
+               (size_t)patch->width * sizeof *w->patch.px);
+    }
+}
+
 /* Window at order index k made glass again: its patch composed from what is
  * below it only (at patch size: 64 x 64 at most here), made glass, scaled to
  * the window and its corners rounded. Its whole rectangle is then damaged:
@@ -537,13 +610,10 @@ static void refresh_glass(struct scene *s, uint32_t k) {
     canvas_fill(&patch, (struct canvas_rect){0, 0, cut.w, cut.h}, 0);
     compose_region(s, &t, cut, k);
     (void)canvas_glass_finish(&patch, w->at, &s->glass);
-    canvas_scale(&w->glass, (struct canvas_rect){0, 0, w->at.w, w->at.h}, &patch,
-                 (struct canvas_rect){0, 0, cut.w, cut.h});
-    if (w->tab.height > 0) {
-        canvas_fill_over(&w->glass, (struct canvas_rect){0, 0, w->at.w, w->at.h}, s->veil);
-        canvas_tab_shape(&w->glass, &w->tab, s->radius);
+    if (s->patches_only) {
+        keep_the_patch(w, &patch);
     } else {
-        canvas_round_corners(&w->glass, s->radius);
+        glass_from(s, w, &patch);
     }
     w->glass_stale = false;
     w->glass_stamp++;
@@ -623,6 +693,18 @@ bool scene_shaped_by_server(const struct window *w, int32_t r) {
     return shaped_by_server(w, r);
 }
 
+void scene_patches_only(struct scene *s, bool on) {
+    if (s->patches_only == on) {
+        return;
+    }
+    s->patches_only = on;
+    for (uint32_t k = 0; k < s->windows; k++) {
+        struct window *w = &s->window[s->order[k]];
+        w->glass_stale = !w->bare; /* what is kept is the other kind */
+        scene_damage_from(s, footprint(w), (int32_t)k - 1);
+    }
+}
+
 void scene_taken(struct scene *s, uint32_t slot) {
     if (slot < SCENE_WINDOWS_MAX) {
         s->window[slot].changed = (struct canvas_rect){0, 0, 0, 0};
@@ -643,6 +725,7 @@ void scene_composed(struct scene *s) {
 uint32_t scene_compose(struct scene *s, void (*show)(void *ctx, struct canvas_rect r), void *ctx) {
     double from = clock_of(s);
     uint32_t n;
+    scene_patches_only(s, false); /* composing here needs every glass whole */
     refresh_glasses(s);
     s->spent_glass += clock_of(s) - from;
     n = s->damaged;

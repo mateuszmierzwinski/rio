@@ -25,6 +25,8 @@ enum accel_kind {
     ACCEL_GLYPH = 2,   /* the colour, its alpha times the texture's red: text from an atlas */
     ACCEL_PICTURE_SOLID = 3, /* the texture as it is, known to have no see-through pixel: a solid quad */
     ACCEL_LAYER = 4,   /* the texture's pixels premultiplied by their alpha, as a compositor keeps its layers */
+    ACCEL_GLASS = 5,   /* a small picture stretched over the shape, a veil over it, cut by a second picture's alpha */
+    ACCEL_GLASS_SOLID = 6, /* the same where the second picture is known opaque and the first has no see-through pixel */
 };
 
 struct accel_rect {
@@ -40,10 +42,22 @@ struct accel_quad {
     float shape[4];  /* corner radius; edge softness in pixels; kind; how far the quad reaches past the shape */
 };
 
-/* Quads drawn together: one texture, one clip. */
+/* Which of the renderer's shaders paints a quad: runs of quads alike in it
+ * are one draw. From ACCEL_PAINTS_SOLID on, the quad is solid. */
+enum accel_paints {
+    ACCEL_PAINTS_SHAPES,  /* fills with soft or round edges, pictures, glyphs: the long shader */
+    ACCEL_PAINTS_LAYER,
+    ACCEL_PAINTS_GLASS,
+    ACCEL_PAINTS_SOLID,   /* a plain opaque fill or gradient */
+    ACCEL_PAINTS_SOLID_PICTURE,
+    ACCEL_PAINTS_SOLID_GLASS,
+};
+
+/* Quads drawn together: one texture (two for glass), one clip. */
 struct accel_batch {
     uint32_t first, count;
     uint32_t texture;
+    uint32_t mask; /* the second picture of glass quads; 0: none */
     int32_t clip_x, clip_y, clip_w, clip_h;
 };
 
@@ -64,12 +78,11 @@ struct accel_list {
  * part of an opaque picture. */
 bool accel_quad_solid(const struct accel_quad *q);
 
-/* Whether a quad is a layer (accel_layer, or a part that is not solid). */
-bool accel_quad_layer(const struct accel_quad *q);
+/* Which shader paints the quad. */
+enum accel_paints accel_quad_paints(const struct accel_quad *q);
 
 /* Where the run of the batch's quads that starts at `from` ends: the first
- * quad after it that is not alike in being solid and in being a layer, or
- * the batch's end. A run is drawn by one shader. */
+ * quad after it that another shader paints, or the batch's end. */
 uint32_t accel_run_end(const struct accel_list *l, const struct accel_batch *b, uint32_t from);
 
 /* An empty list over the caller's storage, for a target of that size. */
@@ -108,6 +121,15 @@ void accel_layer(struct accel_list *l, struct accel_rect r, uint32_t texture, st
  * compositor draws of a window when only some of its rectangle is its own. */
 void accel_part(struct accel_list *l, struct accel_rect whole, struct accel_rect uv, uint32_t texture,
                 struct accel_rect part, bool solid);
+/* Glass, the lens of a window: `patch`, a small picture of what lies under
+ * the window, blurred (sampled smoothly: accel_texture_smooth), stretched
+ * over `whole`; `veil` (0xAARRGGBB, premultiplied) laid over it; and the
+ * result cut by the alpha of `mask`, a picture of the window's shape at the
+ * window's size. Only `part` of the window is drawn. `solid`: the caller
+ * knows that part opaque (the patch has no see-through pixel and the mask is
+ * full there), so it hides what is under it and needs no mask. */
+void accel_glass(struct accel_list *l, struct accel_rect whole, struct accel_rect part, uint32_t patch,
+                 uint32_t mask, uint32_t veil, bool solid);
 /* A glyph from an atlas (its coverage in the red channel), in `color`. */
 void accel_glyph(struct accel_list *l, struct accel_rect r, uint32_t atlas, struct accel_rect uv, uint32_t color);
 

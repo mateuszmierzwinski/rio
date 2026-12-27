@@ -27,23 +27,23 @@ void accel_clip_none(struct accel_list *l) {
     l->clip_x = l->clip_y = 0, l->clip_w = l->width, l->clip_h = l->height;
 }
 
-static bool continues(const struct accel_list *l, const struct accel_batch *b, uint32_t texture) {
-    return b->texture == texture && b->clip_x == l->clip_x && b->clip_y == l->clip_y && b->clip_w == l->clip_w &&
+static bool continues(const struct accel_list *l, const struct accel_batch *b, uint32_t texture, uint32_t mask) {
+    return b->texture == texture && b->mask == mask && b->clip_x == l->clip_x && b->clip_y == l->clip_y && b->clip_w == l->clip_w &&
            b->clip_h == l->clip_h;
 }
 
 /* The batch the next quad joins: the last one when texture and clip are
  * its, a new one otherwise. NULL without room. */
-static struct accel_batch *batch_for(struct accel_list *l, uint32_t texture) {
+static struct accel_batch *batch_for(struct accel_list *l, uint32_t texture, uint32_t mask) {
     struct accel_batch *b = l->nb != 0 ? &l->batches[l->nb - 1u] : 0;
-    if (b != 0 && continues(l, b, texture)) {
+    if (b != 0 && continues(l, b, texture, mask)) {
         return b;
     }
     if (l->nb == l->roomb) {
         return 0;
     }
     b = &l->batches[l->nb++];
-    *b = (struct accel_batch){l->n, 0, texture, l->clip_x, l->clip_y, l->clip_w, l->clip_h};
+    *b = (struct accel_batch){l->n, 0, texture, mask, l->clip_x, l->clip_y, l->clip_w, l->clip_h};
     return b;
 }
 
@@ -57,7 +57,7 @@ static void unpack(uint32_t color, float out[4]) {
 /* What every item is: a rectangle, where in the texture, two colours and a shape. */
 struct item {
     struct accel_rect r, uv;
-    uint32_t top, bottom, texture;
+    uint32_t top, bottom, texture, mask;
     float radius, soft, reach;
     enum accel_kind kind;
 };
@@ -69,7 +69,7 @@ static void add(struct accel_list *l, const struct item *it) {
     if (l->clip_w == 0 || l->clip_h == 0 || it->r.w <= 0.0f || it->r.h <= 0.0f) {
         return;
     }
-    b = l->n < l->room ? batch_for(l, it->texture) : 0;
+    b = l->n < l->room ? batch_for(l, it->texture, it->mask) : 0;
     if (b == 0) {
         l->dropped++;
         return;
@@ -112,16 +112,42 @@ void accel_layer(struct accel_list *l, struct accel_rect r, uint32_t texture, st
     add(l, &(struct item){.r = r, .uv = uv, .top = tint, .bottom = tint, .texture = texture, .kind = ACCEL_LAYER});
 }
 
+void accel_glass(struct accel_list *l, struct accel_rect whole, struct accel_rect part, uint32_t patch,
+                 uint32_t mask, uint32_t veil, bool solid) {
+    struct accel_rect its = {(part.x - whole.x) / whole.w, (part.y - whole.y) / whole.h, part.w / whole.w,
+                             part.h / whole.h};
+    add(l, &(struct item){.r = part, .uv = its, .top = veil, .bottom = veil, .texture = patch,
+                          .mask = solid ? 0u : mask, .kind = solid ? ACCEL_GLASS_SOLID : ACCEL_GLASS});
+}
+
 void accel_glyph(struct accel_list *l, struct accel_rect r, uint32_t atlas, struct accel_rect uv, uint32_t color) {
     add(l, &(struct item){.r = r, .uv = uv, .top = color, .bottom = color, .texture = atlas, .kind = ACCEL_GLYPH});
 }
 
-bool accel_quad_solid(const struct accel_quad *q) {
-    bool plain = q->shape[2] < 0.5f || (q->shape[2] > 2.5f && q->shape[2] < 3.5f); /* a fill, or an opaque picture */
-    return plain && q->shape[0] == 0.0f && q->shape[1] == 0.0f && q->color[3] >= 1.0f && q->color2[3] >= 1.0f;
+enum accel_paints accel_quad_paints(const struct accel_quad *q) {
+    static const enum accel_paints of_kind[] = {
+        [ACCEL_SOLID] = ACCEL_PAINTS_SHAPES,         [ACCEL_PICTURE] = ACCEL_PAINTS_SHAPES,
+        [ACCEL_GLYPH] = ACCEL_PAINTS_SHAPES,         [ACCEL_PICTURE_SOLID] = ACCEL_PAINTS_SOLID_PICTURE,
+        [ACCEL_LAYER] = ACCEL_PAINTS_LAYER,          [ACCEL_GLASS] = ACCEL_PAINTS_GLASS,
+        [ACCEL_GLASS_SOLID] = ACCEL_PAINTS_SOLID_GLASS};
+    uint32_t kind = (uint32_t)(q->shape[2] + 0.5f);
+    bool square_and_opaque = q->shape[0] == 0.0f && q->shape[1] == 0.0f && q->color[3] >= 1.0f && q->color2[3] >= 1.0f;
+    if (kind > ACCEL_GLASS_SOLID) {
+        return ACCEL_PAINTS_SHAPES;
+    }
+    if (kind == ACCEL_SOLID) {
+        return square_and_opaque ? ACCEL_PAINTS_SOLID : ACCEL_PAINTS_SHAPES;
+    }
+    if (kind == ACCEL_PICTURE_SOLID && !square_and_opaque) {
+        return ACCEL_PAINTS_SHAPES; /* a tinted or shaped one is a picture like any other */
+    }
+    return of_kind[kind];
 }
 
-/* `part` of the picture that fills `r` with `uv`: a solid quad with the texture's matching part. */
+bool accel_quad_solid(const struct accel_quad *q) {
+    return accel_quad_paints(q) >= ACCEL_PAINTS_SOLID;
+}
+
 void accel_part(struct accel_list *l, struct accel_rect r, struct accel_rect uv, uint32_t texture,
                 struct accel_rect part, bool solid) {
     struct accel_rect its = {uv.x + (part.x - r.x) / r.w * uv.w, uv.y + (part.y - r.y) / r.h * uv.h,
@@ -151,14 +177,10 @@ void accel_picture_opaque(struct accel_list *l, struct accel_rect r, uint32_t te
     solid_part(l, r, uv, texture, (struct accel_rect){r.x + r.w - in, r.y + in, in, r.h - 2.0f * in});
 }
 
-bool accel_quad_layer(const struct accel_quad *q) {
-    return q->shape[2] > 3.5f;
-}
-
 uint32_t accel_run_end(const struct accel_list *l, const struct accel_batch *b, uint32_t from) {
     uint32_t end = b->first + b->count, at = from;
-    bool solid = accel_quad_solid(&l->quads[from]), layer = accel_quad_layer(&l->quads[from]);
-    while (at < end && accel_quad_solid(&l->quads[at]) == solid && accel_quad_layer(&l->quads[at]) == layer) {
+    enum accel_paints paints = accel_quad_paints(&l->quads[from]);
+    while (at < end && accel_quad_paints(&l->quads[at]) == paints) {
         at++;
     }
     return at;

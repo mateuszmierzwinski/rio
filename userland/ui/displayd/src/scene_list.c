@@ -45,28 +45,65 @@ static void surface_of(struct accel_list *l, uint32_t picture, const struct wind
 /* A window's glass: all of it a layer, or, where the scene knows its middle
  * band opaque, that band solid (it hides the window's own shadow and all
  * below it) between a layer above and a layer below. */
-static void glass_of(const struct scene *s, struct accel_list *l, uint32_t picture, const struct window *w) {
+/* The three parts of a window's glass: above its opaque band, the band, and below it. Without a band, all is the first. */
+struct glass_parts {
+    struct accel_rect above, band, below;
+    bool has_band;
+};
+
+static struct glass_parts parts_of(const struct scene *s, const struct window *w) {
     struct canvas_rect band = scene_opaque_band(s, w);
     struct accel_rect whole = as_accel(w->at);
-    if (picture == 0u || w->glass.px == NULL) {
-        return;
+    struct glass_parts p = {.above = whole, .has_band = band.w > 0 && band.h > 0};
+    if (p.has_band) {
+        p.above.h = (float)(band.y - w->at.y);
+        p.band = as_accel(band);
+        p.below = (struct accel_rect){whole.x, (float)(band.y + band.h), whole.w,
+                                      (float)(w->at.y + w->at.h - band.y - band.h)};
     }
-    if (band.w <= 0 || band.h <= 0) {
-        accel_layer(l, whole, picture, ALL, 255);
-        return;
+    return p;
+}
+
+/* A window's glass kept whole (scene_compose's): a layer, its opaque band solid. */
+static void whole_glass(struct accel_list *l, uint32_t picture, const struct window *w, const struct glass_parts *p) {
+    struct accel_rect whole = as_accel(w->at);
+    accel_part(l, whole, ALL, picture, p->above, false);
+    if (p->has_band) {
+        accel_part(l, whole, ALL, picture, p->band, true);
+        accel_part(l, whole, ALL, picture, p->below, false);
     }
-    accel_part(l, whole, ALL, picture, (struct accel_rect){whole.x, whole.y, whole.w, (float)(band.y - w->at.y)}, false);
-    accel_part(l, whole, ALL, picture, as_accel(band), true);
-    accel_part(l, whole, ALL, picture,
-               (struct accel_rect){whole.x, (float)(band.y + band.h), whole.w, (float)(w->at.y + w->at.h - band.y - band.h)},
-               false);
+}
+
+/* A window's glass made by the renderer from its patch and its shape, a veil over it under a tab. */
+static void made_glass(const struct scene *s, struct accel_list *l, const struct window *w, uint32_t patch,
+                       uint32_t shape, const struct glass_parts *p) {
+    struct accel_rect whole = as_accel(w->at);
+    uint32_t veil = w->tab.height > 0 ? s->veil : 0u;
+    accel_glass(l, whole, p->above, patch, shape, veil, false);
+    if (p->has_band) {
+        accel_glass(l, whole, p->band, patch, shape, veil, true);
+        accel_glass(l, whole, p->below, patch, shape, veil, false);
+    }
+}
+
+/* A window's glass: all of it blended, or, where the scene knows its middle
+ * band opaque, that band solid (it hides the window's own shadow and all
+ * below it) between a part above and a part below. */
+static void glass_of(const struct scene *s, struct accel_list *l, const struct scene_pictures *pic, uint32_t slot) {
+    const struct window *w = &s->window[slot];
+    struct glass_parts p = parts_of(s, w);
+    if (s->patches_only && pic->window[slot].patch != 0u && pic->window[slot].shape != 0u) {
+        made_glass(s, l, w, pic->window[slot].patch, pic->window[slot].shape, &p);
+    } else if (!s->patches_only && pic->window[slot].glass != 0u && w->glass.px != NULL) {
+        whole_glass(l, pic->window[slot].glass, w, &p);
+    }
 }
 
 static void window_of(const struct scene *s, const struct scene_pictures *p, uint32_t slot, struct accel_list *l) {
     const struct window *w = &s->window[slot];
     struct canvas_rect around = scene_footprint(w);
     layer_at(l, p->window[slot].shadow, &w->shadow, around.x, around.y);
-    glass_of(s, l, p->window[slot].glass, w);
+    glass_of(s, l, p, slot);
     surface_of(l, p->window[slot].surface, w, s->radius);
     layer_at(l, p->window[slot].frame, &w->frame, w->at.x, w->at.y);
 }

@@ -122,11 +122,26 @@ static void test_a_layer_is_a_blended_quad_of_its_texture(void) {
     CHECK(quads[0].shape[2] == (float)ACCEL_LAYER && quads[0].color[3] == 1.0f);
     CHECK(quads[1].color[3] > 0.50f && quads[1].color[3] < 0.51f && quads[1].rect[2] == 30);
     accel_picture(&l, (struct accel_rect){0, 0, 8, 8}, 5, (struct accel_rect){0, 0, 1, 1}, 0, 0xffffffffu);
-    CHECK(accel_quad_layer(&quads[0]) && !accel_quad_layer(&quads[2]));
+    CHECK(accel_quad_paints(&quads[0]) == ACCEL_PAINTS_LAYER && accel_quad_paints(&quads[2]) == ACCEL_PAINTS_SHAPES);
     CHECK(l.nb == 1 && accel_run_end(&l, &batches[0], 0) == 2 && accel_run_end(&l, &batches[0], 2) == 3);
 }
 
+/* Glass: the patch stretched over the window, drawn in parts; a solid part needs no mask and hides what is under it. */
+static void test_glass_is_cut_by_a_second_picture_unless_solid(void) {
+    struct accel_list l = fresh();
+    struct accel_rect window = {100, 100, 200, 100};
+    accel_glass(&l, window, (struct accel_rect){100, 100, 200, 20}, 8, 9, 0x40ffffffu, false);
+    accel_glass(&l, window, (struct accel_rect){100, 120, 200, 60}, 8, 9, 0x40ffffffu, true);
+    accel_glass(&l, window, (struct accel_rect){100, 180, 200, 20}, 8, 9, 0x40ffffffu, false);
+    CHECK(l.n == 3 && l.nb == 3 && batches[0].mask == 9 && batches[1].mask == 0 && batches[2].texture == 8);
+    CHECK(accel_quad_paints(&quads[0]) == ACCEL_PAINTS_GLASS && accel_quad_paints(&quads[1]) == ACCEL_PAINTS_SOLID_GLASS);
+    CHECK(!accel_quad_solid(&quads[0]) && accel_quad_solid(&quads[1]));
+    CHECK(quads[1].uv[1] > 0.19f && quads[1].uv[1] < 0.21f && quads[1].uv[3] > 0.79f && quads[1].uv[3] < 0.81f);
+    CHECK(quads[0].color[3] > 0.25f && quads[0].color[3] < 0.26f); /* the veil, as it was given */
+}
+
 int main(void) {
+    test_glass_is_cut_by_a_second_picture_unless_solid();
     test_a_layer_is_a_blended_quad_of_its_texture();
     test_an_opaque_picture_is_solid_but_for_its_corners();
     test_which_quads_are_solid_and_how_runs_end();

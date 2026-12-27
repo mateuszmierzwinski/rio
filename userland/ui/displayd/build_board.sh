@@ -19,6 +19,7 @@ sh "$wl/build_board.sh" "$out/wl" server
 accel=$root/userland/ui/accel
 harness=$root/tests/gpu/harness
 (cd "$root" && bazel build //userland/ui/accel:accel_vert //userland/ui/accel:accel_frag //userland/ui/accel:accel_layer_frag \
+    //userland/ui/accel:accel_glass_frag //userland/ui/accel:accel_glass_solid_frag \
     //userland/ui/accel:accel_solid_frag //userland/ui/accel:accel_solid_picture_frag > /dev/null 2>&1) ||
     { echo "build_board: the accelerant's shaders did not build" >&2; exit 1; }
 mkdir -p "$out/accel"

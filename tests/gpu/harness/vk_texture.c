@@ -67,11 +67,11 @@ static VkResult upload(struct gh_vk *ctx, const struct gh_image *img, const uint
 
 // make_sampler is nearest filtering, clamped at the edges: the result depends
 // least on how a driver rounds a filter.
-static VkResult make_sampler(struct gh_vk *ctx, VkSampler *out)
+static VkResult make_sampler(struct gh_vk *ctx, VkFilter filter, VkSampler *out)
 {
 	VkSamplerCreateInfo info = {
 		.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-		.magFilter = VK_FILTER_NEAREST, .minFilter = VK_FILTER_NEAREST,
+		.magFilter = filter, .minFilter = filter,
 		.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
 		.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
 		.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
@@ -139,6 +139,12 @@ VkResult gh_texture_create(struct gh_vk *ctx, uint32_t width, uint32_t height, c
 VkResult gh_texture_create_as(struct gh_vk *ctx, uint32_t width, uint32_t height, VkFormat format,
 			      const uint8_t *pixels, struct gh_texture *out)
 {
+	return gh_texture_create_filtered(ctx, width, height, format, VK_FILTER_NEAREST, pixels, out);
+}
+
+VkResult gh_texture_create_filtered(struct gh_vk *ctx, uint32_t width, uint32_t height, VkFormat format,
+				    VkFilter filter, const uint8_t *pixels, struct gh_texture *out)
+{
 	VkResult r;
 
 	memset(out, 0, sizeof *out);
@@ -147,7 +153,7 @@ VkResult gh_texture_create_as(struct gh_vk *ctx, uint32_t width, uint32_t height
 	if (r == VK_SUCCESS)
 		r = upload(ctx, &out->image, pixels);
 	if (r == VK_SUCCESS)
-		r = make_sampler(ctx, &out->sampler);
+		r = make_sampler(ctx, filter, &out->sampler);
 	if (r == VK_SUCCESS)
 		r = make_set(ctx, out);
 	if (r != VK_SUCCESS && r != VK_TIMEOUT)

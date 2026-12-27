@@ -244,34 +244,45 @@ pixels (shadows, round corners, the panel).
 
 `acceldemo -check` proves the three by pixels read back, on the laptop and on the board.
 
-## The desktop composed by it: the first step (E2.16, 2026-12-26)
+## The desktop composed by it (E2.16, 2026-12-26)
 
-`displayd -g` composes its scene with the accelerant (`userland/ui/displayd/src/gpu.h`, `scene_list.h`): the
-scene's layers (wallpaper, each window's shadow, glass, contents and frame, the panel) are pictures of the
-renderer's, uploaded where the scene says they changed; a frame is the scene as a draw list, drawn inside the
-damaged area only and read back into displayd's back buffer, which is shown as before. The picture is the
-processor's (looked at over VNC with the four demo windows: tabs, glass, shadows, panel). The opaque middle of a
-window's glass is a solid quad, layers have a short shader of their own (`accel_layer.frag`), and displayd is
-linked dynamically on the board for it. **It is off by default, because it is not yet faster:**
+`displayd -g` composes its scene with the accelerant (`userland/ui/displayd/src/gpu.h`, `scene_list.h`,
+`back_area.h`). Off by default until GTK programs, Firefox and a dragged window have been tried under it.
+
+- **Layers.** The scene's layers (wallpaper, each window's shadow, contents and frame, the panel) are pictures of
+  the renderer's, uploaded where the scene says they changed (stamps, the part a program drew, damage no window
+  made). A frame is the scene as a draw list, drawn inside the damaged area only.
+- **No copy back.** displayd's back buffer lies in a named area (`core.servers.display.back`), the kernel gives
+  the same pages to the GPU, and the renderer draws straight into them (`accel_open_onto`, a render pass that
+  loads what is there and draws in the damaged rectangle); the part drawn is then made fresh for the processor
+  and shown as before, so the framebuffer, vncd and the planes notice nothing. `acceldemo -onto <area>` proves
+  it by pixels: the rectangle is the GPU's and the rest of the buffer is as it was.
+- **The lens.** The scene keeps each window's patch (what lies under it, 64 pixels on the long side, blurred and
+  frosted on a processor, which is cheap) and no longer stretches it to the window; the renderer does
+  (`accel_glass`: the patch sampled smoothly, the veil over it, cut by a picture of the window's shape), the
+  opaque middle as a solid quad. Where the lens of a window above needs the glass of one below, the scene makes
+  those few thousand pixels from the lower patch (`draw_glass_from_patch`).
 
 | The demo desktop (four windows, two animating), a frame | on a processor | `-g` |
 |---|---|---|
-| the lens (glass made again, on a processor in both) | 23.6 ms | 25.5 ms |
-| composing | 20.8 ms | |
-| pictures kept in step (688,000 pixels a frame, mostly glass) | | 10.6 ms |
-| drawing on the GPU | | 14.9 ms |
-| reading the damaged part back | | 26.7 ms |
-| showing | 3.4 ms | (in the above) |
-| in all | 48.8 ms | 83.0 ms |
+| the lens | 23.9 ms | 1.5 ms |
+| composing | 21.2 ms | |
+| pictures kept in step | | 1.2 ms |
+| drawing on the GPU | | 12.9 ms |
+| making the part readable | | 0.7 ms |
+| showing | 3.5 ms | (in the frame) |
+| in all | 49.5 ms (20 frames a second) | 22.4 ms (45 frames a second) |
 
-What the table says to do next, in the order it pays:
+How it got there, each step measured: read back whole 83 ms; only changed layers uploaded and only damage read
+back; a short shader for layers, the frame clipped to the damage and the glass's middle solid (drawing 55 ms to
+15); drawing straight into the back buffer (reading back 27 ms to 0.9); the lens on the GPU (26 ms + 10 ms of
+uploads to 1.5 + 1.2).
 
-1. **No read-back**: the GPU's picture shown by the display card itself (the accelerant already draws to the
-   card's buffers, `acceldemo` without `-offscreen`), with a copy for whoever watches the framebuffer only while
-   somebody does. Reading uncached memory is 27 ms of the frame.
-2. **The lens on the GPU**: the glass is made on a processor from what is below (26 ms) and then uploaded
-   (most of the 10.6 ms). A blur pass in the renderer removes both.
-3. **Programs' surfaces without a copy**: a named area's part as a GPU buffer (plan E2.3) instead of an upload.
+**The picture is the processor's**: with a terminal and the file manager open, a screenshot of each way differs
+in 8,085 of 792,000 pixels, each by one level of 255, and nowhere by more. The real desktop idles at 60 frames a
+second with 1.6 ms a frame; its first GPU frame takes half a second (the renderer and its pipelines are made
+then).
 
-Not as the processor path has it yet: the three round corners of a program's body under a tab show its glass and
-not its pixels.
+Open: GTK programs (bare windows), Firefox (an opaque GPU-drawn surface), a dragged window and hibernation
+have not been tried under `-g`; programs' surfaces are still uploaded (a named area's part as a GPU buffer would
+end that); the display card showing the GPU's picture itself would end the last copy (`show`).

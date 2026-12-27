@@ -5,14 +5,17 @@
  * whole, a shadow or a glass when its stamp moved, a window's surface and
  * frame where its program or the server drew, the wallpaper and the panel
  * where damage that no window made lies over them. A frame is then the
- * scene as a draw list (scene_list.h), drawn by the GPU and read back into
- * the scene's back buffer, which is shown as scene_compose's is: the
- * framebuffer, whoever watches it and the display's planes notice nothing.
+ * scene as a draw list (scene_list.h), drawn by the GPU inside the damaged
+ * part: **straight into the scene's back buffer** when that lies in a named
+ * area (back_area.h: nothing is copied), or into a picture of the
+ * renderer's that is read back there when it does not. The back buffer is
+ * shown as scene_compose's is: the framebuffer, whoever watches it and the
+ * display's planes notice nothing.
  *
  * What a processor still does here: it makes each layer's pixels when they
  * change (the scene's shadows, glass and frames; programs draw their own
- * surfaces), copies changed parts to the GPU and the frame back. What it no
- * longer does is blend them, which was most of a frame.
+ * surfaces) and copies changed parts to the GPU. What it no longer does is
+ * blend them, which was most of a frame.
  */
 #ifndef DISPLAYD_GPU_H
 #define DISPLAYD_GPU_H
@@ -24,6 +27,7 @@
 #include "scene_list.h"
 
 struct accel;
+struct back_area;
 
 /* A picture of the renderer's and the size it was made at. */
 struct gpu_picture {
@@ -34,9 +38,14 @@ struct gpu_picture {
 
 struct gpu {
     struct accel *renderer; /* NULL: not open */
+    const struct back_area *back; /* where the scene's back buffer lies when it is a named area; NULL: read back */
+    bool tried;             /* the renderer was opened, or could not be */
     struct gpu_picture wallpaper, panel;
     struct {
         struct gpu_picture shadow, glass, surface, frame;
+        struct gpu_picture patch, shape; /* what the renderer makes the glass from (scene_patches_only) */
+        struct canvas_tab shaped_for;    /* the tab the shape was drawn for */
+        int32_t shaped_radius;
     } window[SCENE_WINDOWS_MAX];
     uint64_t frames, uploads, made, uploaded_pixels;
     /* Where its frames' time went, in seconds, summed: keeping the pictures
@@ -47,15 +56,20 @@ struct gpu {
 /* One line of where the frames' time went, for the server's report. */
 void gpu_report(const struct gpu *g);
 
-/* Opens the renderer for a picture of the scene's size. False when there is
- * no GPU to open (said on stderr): the caller composes on a processor. */
-bool gpu_open(struct gpu *g, const struct scene *s);
+/* Every window's layers as the GPU has them, a line each: for finding out
+ * why a window looks different from scene_compose's. */
+void gpu_report_windows(const struct gpu *g, const struct scene *s);
+
+/* Says where the renderer will draw: into `back` when the scene's back
+ * buffer lies there (NULL: into a picture of its own, read back). It is
+ * opened at the first frame, when a processor has drawn its last. */
+void gpu_open(struct gpu *g, const struct back_area *back);
 void gpu_close(struct gpu *g);
 
-/* What scene_compose does, on the GPU: the damaged scene drawn, read into
- * its back buffer, each damaged rectangle shown. Returns how many were, or
- * -1 when the renderer failed (nothing shown, the damage kept: compose it
- * on a processor). */
+/* What scene_compose does, on the GPU: the damaged scene drawn into its
+ * back buffer, each damaged rectangle shown. Returns how many were, or -1
+ * when there is no GPU or the renderer failed (nothing shown, the damage
+ * kept: compose it on a processor). */
 int32_t gpu_compose(struct gpu *g, struct scene *s, void (*show)(void *ctx, struct canvas_rect r), void *ctx);
 
 #endif

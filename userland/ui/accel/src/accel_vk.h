@@ -27,6 +27,15 @@ struct accel; /* the renderer */
 struct accel *accel_open(bool offscreen, uint32_t width, uint32_t height);
 void accel_close(struct accel *a);
 
+/* Opens Vulkan to draw into memory that is somebody's already: `dmabuf`, a
+ * buffer of the GPU's kind holding `width` x `height` pixels of four bytes
+ * (B, G, R, A), `stride` bytes a row (a display server's back buffer in a
+ * named area: the kernel's NAMEDAREA_IOC_GPU_PART gives such a descriptor,
+ * which stays the caller's). What is in the memory is kept: a frame draws
+ * over it, inside the area it is given (accel_frame_in), and nothing is
+ * copied back. NULL when it cannot. */
+struct accel *accel_open_onto(int dmabuf, uint32_t width, uint32_t height, uint32_t stride);
+
 /* The size of what is drawn into. */
 void accel_size(const struct accel *a, uint32_t *width, uint32_t *height);
 
@@ -34,6 +43,10 @@ void accel_size(const struct accel *a, uint32_t *width, uint32_t *height);
  * in memory order B, G, R, A (the canvas's 0xAARRGGBB words). Its number,
  * or 0 when there is no room or no memory. */
 uint32_t accel_texture(struct accel *a, uint32_t width, uint32_t height, const uint8_t *bgra);
+
+/* The same, sampled smoothly: for a small picture stretched over a large
+ * shape (a lens's patch). */
+uint32_t accel_texture_smooth(struct accel *a, uint32_t width, uint32_t height, const uint8_t *bgra);
 
 /* A part of a picture uploaded again: the `w` x `h` pixels at (x, y), read
  * from `bgra`, the whole picture's pixels with `stride` bytes a row. The
@@ -69,6 +82,12 @@ struct accel_times {
 /* One frame: cleared to `clear` (0xAARRGGBB), the list drawn, shown. 0, or
  * the VkResult that stopped it. */
 int accel_frame(struct accel *a, const struct accel_list *list, uint32_t clear, struct accel_times *times);
+
+/* A frame of a renderer opened onto memory: the list drawn over what is
+ * there, inside the rectangle only (the picture outside it is not touched;
+ * the list should be clipped to it). */
+int accel_frame_in(struct accel *a, const struct accel_list *list, int32_t x, int32_t y, int32_t w, int32_t h,
+                   struct accel_times *times);
 
 /* The picture last drawn, as a PPM file. Offscreen only (a display's
  * picture is the card's): for looking at, and for comparing with the

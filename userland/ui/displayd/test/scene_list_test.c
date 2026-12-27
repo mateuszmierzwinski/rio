@@ -72,7 +72,30 @@ static void test_an_opaque_surface_is_solid(void) {
     CHECK(l.n == 2 && accel_quad_solid(&quads[1]) && quads[1].rect[2] == 100 && quads[1].uv[2] == 1.0f);
 }
 
+/* With patches only, a window's glass is glass quads of its patch and shape, and nothing of the whole glass. */
+static void test_glass_made_by_the_renderer(void) {
+    struct scene_pictures p = {.wallpaper = 1};
+    uint32_t id, slot = 0;
+    fresh();
+    scene_patches_only(&s, true);
+    id = scene_open(&s, (struct canvas_rect){50, 40, 100, 80});
+    while (slot < SCENE_WINDOWS_MAX && s.window[slot].id != id) {
+        slot++;
+    }
+    p.window[slot].glass = 4;
+    scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    CHECK(l.n == 1); /* no patch yet: no glass, and never the whole one */
+    CHECK(scene_prepare(&s) > 0 && s.window[slot].patch.px != NULL && s.window[slot].patch.width <= 64);
+    p.window[slot].patch = 8, p.window[slot].shape = 9;
+    scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    CHECK(l.n >= 2 && accel_quad_paints(&quads[1]) == ACCEL_PAINTS_GLASS && batches[1].texture == 8 &&
+          batches[1].mask == 9);
+    CHECK(quads[1].rect[0] == 50 && quads[1].rect[2] == 100);
+    scene_patches_only(&s, false);
+}
+
 int main(void) {
+    RUN(test_glass_made_by_the_renderer);
     RUN(test_the_wallpaper_is_solid_and_the_panel_a_layer);
     RUN(test_a_window_is_its_layers_bottom_up);
     RUN(test_an_opaque_surface_is_solid);
