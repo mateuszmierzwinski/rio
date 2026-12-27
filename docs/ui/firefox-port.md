@@ -529,6 +529,24 @@ and the desktop:
   hung* until a reboot, once ("pvr: starting the GPU anew: no job ends" every minute, and every later start
   stalled at its first GL call). *The first start on a new profile compiles shaders for many seconds.* Pop-ups,
   resizing and a second window were only tried briefly.
+- **Back to the bring-up on 2026-12-27, after the display stack and VLC** (Matt: "After this one go back to
+  firefox bringup"). What changed underneath since the entries below: the desktop composes on the GPU by default
+  and takes a GPU-drawn window's memory with no copy; Mesa has nine patches (gears through zink 33 -> 173 FPS);
+  RIO's libpulse answers `pa_stream_get_timing_info` currently (it answered from a periodic refresh, and VLC's
+  clock fell behind without end: **the same symptom as the entry below**, where Firefox's media clock "follows
+  the audio device, which does not take audio at real time"); the video unit's frames can be had as GPU buffers
+  (`VPU_IOC_FRAME_GPU`, `tests/gpu/gl/vpugl.h`, as VLC's module uses them).
+  **First result:** with `RIO_FIREFOX_GPU=1` on the test profile, the local 1080p30 H.264 film with MP3 sound
+  (`file:///root/video-test/bbb_sunflower_1080p_30fps_normal.mp4`) plays in the window with its sound's clock
+  running: the scene 50 s into the film was on the screen 50 s after the address was entered. The processors
+  are 87% busy doing it (FFmpeg decodes on them; VLC with the unit: 32%).
+  **Not yet done again:** the YouTube clip of the entry below, timed (that is the test that failed); the
+  figure is one look at one scene, not a measurement.
+  **Seen once, not reproduced:** at the first start after a boot, "Failed to create EGLConfig for WebRender"
+  and the browser gone; the next clean start drew on the GPU. Starts killed with `kill -9` (my own, comparing
+  drivers) leave the profile asking about Safe Mode and session restore: end a test browser with a plain `kill`.
+  **What it points to next:** H.264 through the video unit for Firefox as for VLC; YouTube timed again, and
+  its MP4 question; drawing on the GPU as the default once a killed browser can no longer leave the GPU hung.
 - **YouTube stalls because of the audio output, with either way of drawing** (2026-12-26, profiled:
   `docs/ui/youtube-playback-profile-2026-12-26.html`). With the normal audio output a 19 s clip took 59 s and
   gave up (the media clock follows the audio device, which does not take audio at real time, and stands still
