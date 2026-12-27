@@ -1,0 +1,223 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1640 1180" width="1640" height="1180" font-family="Inter, Helvetica, Arial, sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs>
+<rect width="1640" height="1180" fill="#f6f7fb"/>
+<text x="14" y="34" font-size="22" font-weight="700" fill="#14213d">RIO: the display and audio stacks, as they stand on 2026-12-27</text>
+<text x="14" y="56" font-size="13" fill="#5c677d">VisionFive 2 (JH7110). Solid: in the tree and running on the board. Dashed: being built now. Arrows follow pixels and sound downwards.</text>
+<rect x="0" y="70" width="1640" height="150" fill="#eef1f8"/>
+<text x="14" y="90" font-size="13" font-weight="700" fill="#5c677d" letter-spacing="1.5">PROGRAMS</text>
+<rect x="0" y="220" width="1640" height="150" fill="#f6f7fb"/>
+<text x="14" y="240" font-size="13" font-weight="700" fill="#5c677d" letter-spacing="1.5">LIBRARIES</text>
+<rect x="0" y="370" width="1640" height="120" fill="#eef1f8"/>
+<text x="14" y="390" font-size="13" font-weight="700" fill="#5c677d" letter-spacing="1.5">SHARED MEMORY</text>
+<rect x="0" y="490" width="1640" height="270" fill="#f6f7fb"/>
+<text x="14" y="510" font-size="13" font-weight="700" fill="#5c677d" letter-spacing="1.5">SERVERS</text>
+<rect x="0" y="760" width="1640" height="190" fill="#eef1f8"/>
+<text x="14" y="780" font-size="13" font-weight="700" fill="#5c677d" letter-spacing="1.5">KERNEL</text>
+<rect x="0" y="950" width="1640" height="230" fill="#f6f7fb"/>
+<text x="14" y="970" font-size="13" font-weight="700" fill="#5c677d" letter-spacing="1.5">HARDWARE</text>
+<line x1="1120" y1="70" x2="1120" y2="1180" stroke="#c5cbe0" stroke-width="2" stroke-dasharray="3 6"/>
+<text x="560" y="90" font-size="16" font-weight="700" fill="#1d4e89" text-anchor="middle">DISPLAY</text>
+<text x="1380" y="90" font-size="16" font-weight="700" fill="#7b2d26" text-anchor="middle">AUDIO</text>
+<rect x="150" y="100" width="290" height="110" rx="9" fill="#e8f1fb" stroke="#33415c" stroke-width="1.6"/>
+<text x="162" y="122" font-size="15" font-weight="700" fill="#14213d">Native programs</text>
+<text x="162" y="142" font-size="12.5" fill="#33415c">rio-terminal, rio-files, rio-settings,</text>
+<text x="162" y="159" font-size="12.5" fill="#33415c">the panel and Menu (inside displayd),</text>
+<text x="162" y="176" font-size="12.5" fill="#33415c">rio-vlc (its window and bar)</text>
+<rect x="460" y="100" width="290" height="110" rx="9" fill="#e8f1fb" stroke="#33415c" stroke-width="1.6"/>
+<text x="472" y="122" font-size="15" font-weight="700" fill="#14213d">GL programs</text>
+<text x="472" y="142" font-size="12.5" fill="#33415c">rio-gears, rio-teapot (in windows),</text>
+<text x="472" y="159" font-size="12.5" fill="#33415c">Firefox (its compositor),</text>
+<text x="472" y="176" font-size="12.5" fill="#33415c">glinfo, eglprobe (no window)</text>
+<rect x="770" y="100" width="330" height="110" rx="9" fill="#e8f1fb" stroke="#33415c" stroke-width="1.6"/>
+<text x="782" y="122" font-size="15" font-weight="700" fill="#14213d">Wayland programs</text>
+<text x="782" y="142" font-size="12.5" fill="#33415c">GTK 3 programs (gtk3-demo,</text>
+<text x="782" y="159" font-size="12.5" fill="#33415c">widget factory); GTK draws its own</text>
+<text x="782" y="176" font-size="12.5" fill="#33415c">title bar: the "compatibility" look</text>
+<rect x="1140" y="100" width="480" height="110" rx="9" fill="#fbeeea" stroke="#7b2d26" stroke-width="1.6"/>
+<text x="1152" y="122" font-size="15" font-weight="700" fill="#14213d">Programs with sound</text>
+<text x="1152" y="142" font-size="12.5" fill="#33415c">rio-vlc (VLC's engine, libvlc), mpv, rio-video,</text>
+<text x="1152" y="159" font-size="12.5" fill="#33415c">Firefox (cubeb's pulse backend), librespot (Spotify),</text>
+<text x="1152" y="176" font-size="12.5" fill="#33415c">streamplay and the test players</text>
+<rect x="150" y="250" width="290" height="110" rx="9" fill="#ffffff" stroke="#33415c" stroke-width="1.6"/>
+<text x="162" y="272" font-size="15" font-weight="700" fill="#14213d">libui + canvas</text>
+<text x="162" y="292" font-size="12.5" fill="#33415c">our small C toolkit: windows, events,</text>
+<text x="162" y="309" font-size="12.5" fill="#33415c">text, shapes, glass; a processor</text>
+<text x="162" y="326" font-size="12.5" fill="#33415c">draws into the window's memory</text>
+<rect x="460" y="250" width="290" height="110" rx="9" fill="#ffffff" stroke="#33415c" stroke-width="1.6"/>
+<text x="472" y="272" font-size="15" font-weight="700" fill="#14213d">EGL / OpenGL ES 3.1 -&gt; zink -&gt; Vulkan</text>
+<text x="472" y="292" font-size="12.5" fill="#33415c">Mesa 26.3.2 built for the board:</text>
+<text x="472" y="309" font-size="12.5" fill="#33415c">zink over the PowerVR Vulkan driver,</text>
+<text x="472" y="326" font-size="12.5" fill="#33415c">with RIO's seven patches</text>
+<rect x="770" y="250" width="330" height="110" rx="9" fill="#ffffff" stroke="#33415c" stroke-width="1.6"/>
+<text x="782" y="272" font-size="15" font-weight="700" fill="#14213d">GTK -&gt; libwayland</text>
+<text x="782" y="292" font-size="12.5" fill="#33415c">libwayland speaks over a RIO port</text>
+<text x="782" y="309" font-size="12.5" fill="#33415c">instead of a unix socket (rio-port.c);</text>
+<text x="782" y="326" font-size="12.5" fill="#33415c">wl_shm buffers are memfds</text>
+<rect x="1140" y="250" width="480" height="110" rx="9" fill="#ffffff" stroke="#7b2d26" stroke-width="1.6"/>
+<text x="1152" y="272" font-size="15" font-weight="700" fill="#14213d">RIO's libpulse (libpulse.so.0)</text>
+<text x="1152" y="292" font-size="12.5" fill="#33415c">PulseAudio's programming interface, our own code:</text>
+<text x="1152" y="309" font-size="12.5" fill="#33415c">contexts, streams, timing, volumes, a main loop.</text>
+<text x="1152" y="326" font-size="12.5" fill="#33415c">No PulseAudio daemon: it talks to soundd directly</text>
+<line x1="295" y1="210" x2="295" y2="250" stroke="#33415c" stroke-width="1.8" marker-end="url(#a)"/>
+<line x1="605" y1="210" x2="605" y2="250" stroke="#33415c" stroke-width="1.8" marker-end="url(#a)"/>
+<line x1="935" y1="210" x2="935" y2="250" stroke="#33415c" stroke-width="1.8" marker-end="url(#a)"/>
+<line x1="1380" y1="210" x2="1380" y2="250" stroke="#7b2d26" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="150" y="395" width="600" height="85" rx="9" fill="#fff7df" stroke="#8a6d1a" stroke-width="1.6"/>
+<text x="162" y="417" font-size="15" font-weight="700" fill="#14213d">Named areas: core.servers.display.windows + .surface.0-3</text>
+<text x="162" y="437" font-size="12.5" fill="#33415c">control area: a request ring and an event ring a program;  surface: a window's pixels (32 MiB a connection).</text>
+<text x="162" y="454" font-size="12.5" fill="#33415c">A GL program gets parts of its surface as GPU buffers and draws two pictures in turn (REQ_SHOW)</text>
+<rect x="770" y="395" width="330" height="85" rx="9" fill="#fff7df" stroke="#8a6d1a" stroke-width="1.6"/>
+<text x="782" y="417" font-size="15" font-weight="700" fill="#14213d">Port core.servers.display.wayland</text>
+<text x="782" y="437" font-size="12.5" fill="#33415c">messages that carry descriptors;</text>
+<text x="782" y="454" font-size="12.5" fill="#33415c">buffers arrive as shared memory</text>
+<rect x="1140" y="395" width="480" height="85" rx="9" fill="#fff7df" stroke="#8a6d1a" stroke-width="1.6"/>
+<text x="1152" y="417" font-size="15" font-weight="700" fill="#14213d">Named area core.servers.audio.playback</text>
+<text x="1152" y="437" font-size="12.5" fill="#33415c">a slot a stream: a ring of frames, its rate, gain and counters.</text>
+<text x="1152" y="454" font-size="12.5" fill="#33415c">Timing is read from shared counters: no round trip</text>
+<line x1="295" y1="360" x2="295" y2="395" stroke="#33415c" stroke-width="1.8" marker-end="url(#a)"/>
+<line x1="605" y1="360" x2="605" y2="395" stroke="#33415c" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="613.0" y="371.5" font-size="11.5" fill="#33415c">drawn by the GPU, no copy</text>
+<line x1="935" y1="360" x2="935" y2="395" stroke="#33415c" stroke-width="1.8" marker-end="url(#a)"/>
+<line x1="1380" y1="360" x2="1380" y2="395" stroke="#7b2d26" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="150" y="510" width="950" height="235" rx="9" fill="#e9f6ec" stroke="#2d6a4f" stroke-width="1.6"/>
+<text x="162" y="532" font-size="15" font-weight="700" fill="#14213d">displayd  (the display server and the desktop)</text>
+<rect x="165" y="545" width="220" height="85" rx="9" fill="#ffffff" stroke="#2d6a4f" stroke-width="1.6"/>
+<text x="177" y="567" font-size="15" font-weight="700" fill="#14213d">clients  /  wl_server</text>
+<text x="177" y="587" font-size="12.5" fill="#33415c">native windows; Wayland</text>
+<text x="177" y="604" font-size="12.5" fill="#33415c">surfaces, seats, clipboard</text>
+<rect x="400" y="545" width="220" height="85" rx="9" fill="#ffffff" stroke="#2d6a4f" stroke-width="1.6"/>
+<text x="412" y="567" font-size="15" font-weight="700" fill="#14213d">wm + desktop</text>
+<text x="412" y="587" font-size="12.5" fill="#33415c">focus, drag, maximize,</text>
+<text x="412" y="604" font-size="12.5" fill="#33415c">panel, Menu, icons, tips</text>
+<rect x="635" y="545" width="220" height="85" rx="9" fill="#ffffff" stroke="#2d6a4f" stroke-width="1.6"/>
+<text x="647" y="567" font-size="15" font-weight="700" fill="#14213d">scene</text>
+<text x="647" y="587" font-size="12.5" fill="#33415c">windows in order, tabs, glass,</text>
+<text x="647" y="604" font-size="12.5" fill="#33415c">shadows, damage rectangles</text>
+<rect x="870" y="545" width="215" height="85" rx="9" fill="#ffffff" stroke="#2d6a4f" stroke-width="1.6"/>
+<text x="882" y="567" font-size="15" font-weight="700" fill="#14213d">input</text>
+<text x="882" y="587" font-size="12.5" fill="#33415c">keys and pointer in,</text>
+<text x="882" y="604" font-size="12.5" fill="#33415c">routed to the focused window</text>
+<rect x="165" y="645" width="455" height="88" rx="9" fill="#ffffff" stroke="#2d6a4f" stroke-width="1.6"/>
+<text x="177" y="667" font-size="15" font-weight="700" fill="#14213d">composing on the GPU: the accelerant (default, -g)</text>
+<text x="177" y="687" font-size="12.5" fill="#33415c">scene -&gt; draw list -&gt; Vulkan: solid parts first, blended after;</text>
+<text x="177" y="704" font-size="12.5" fill="#33415c">windows' memory sampled where it lies (no upload); glass lens on the GPU</text>
+<rect x="635" y="645" width="220" height="88" rx="9" fill="#ffffff" stroke="#2d6a4f" stroke-width="1.6"/>
+<text x="647" y="667" font-size="15" font-weight="700" fill="#14213d">composing on a processor</text>
+<text x="647" y="687" font-size="12.5" fill="#33415c">small plain frames (a key typed),</text>
+<text x="647" y="704" font-size="12.5" fill="#33415c">and the fallback (canvas)</text>
+<rect x="870" y="645" width="215" height="88" rx="9" fill="#ffffff" stroke="#2d6a4f" stroke-width="1.6"/>
+<text x="882" y="667" font-size="15" font-weight="700" fill="#14213d">back buffer -&gt; screen</text>
+<text x="882" y="687" font-size="12.5" fill="#33415c">named area ...display.back;</text>
+<text x="882" y="704" font-size="12.5" fill="#33415c">damaged parts copied to /dev/fb0</text>
+<line x1="450" y1="480" x2="450" y2="510" stroke="#33415c" stroke-width="1.8" marker-end="url(#a)"/>
+<line x1="935" y1="480" x2="935" y2="510" stroke="#33415c" stroke-width="1.8" marker-end="url(#a)"/>
+<line x1="620" y1="689" x2="635" y2="689" stroke="#33415c" stroke-width="1.8" marker-end="url(#a)"/>
+<line x1="855" y1="689" x2="870" y2="689" stroke="#33415c" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="1140" y="510" width="480" height="235" rx="9" fill="#e9f6ec" stroke="#2d6a4f" stroke-width="1.6"/>
+<text x="1152" y="532" font-size="15" font-weight="700" fill="#14213d">soundd  (the sound server)</text>
+<rect x="1155" y="545" width="215" height="85" rx="9" fill="#ffffff" stroke="#2d6a4f" stroke-width="1.6"/>
+<text x="1167" y="567" font-size="15" font-weight="700" fill="#14213d">a stream each</text>
+<text x="1167" y="587" font-size="12.5" fill="#33415c">resample to the device's rate,</text>
+<text x="1167" y="604" font-size="12.5" fill="#33415c">gain (volume, mute)</text>
+<rect x="1385" y="545" width="220" height="85" rx="9" fill="#ffffff" stroke="#2d6a4f" stroke-width="1.6"/>
+<text x="1397" y="567" font-size="15" font-weight="700" fill="#14213d">mix</text>
+<text x="1397" y="587" font-size="12.5" fill="#33415c">all streams summed;</text>
+<text x="1397" y="604" font-size="12.5" fill="#33415c">real-time thread (round-robin 30)</text>
+<rect x="1155" y="645" width="215" height="88" rx="9" fill="#ffffff" stroke="#2d6a4f" stroke-width="1.6"/>
+<text x="1167" y="667" font-size="15" font-weight="700" fill="#14213d">stage</text>
+<text x="1167" y="687" font-size="12.5" fill="#33415c">matrix surround (optional),</text>
+<text x="1167" y="704" font-size="12.5" fill="#33415c">master gain</text>
+<rect x="1385" y="645" width="220" height="88" rx="9" fill="#ffffff" stroke="#2d6a4f" stroke-width="1.6"/>
+<text x="1397" y="667" font-size="15" font-weight="700" fill="#14213d">device</text>
+<text x="1397" y="687" font-size="12.5" fill="#33415c">periods of 480 frames</text>
+<text x="1397" y="704" font-size="12.5" fill="#33415c">written to /dev/pcm0</text>
+<line x1="1380" y1="480" x2="1380" y2="510" stroke="#7b2d26" stroke-width="1.8" marker-end="url(#a)"/>
+<line x1="1370" y1="587" x2="1385" y2="587" stroke="#7b2d26" stroke-width="1.8" marker-end="url(#a)"/>
+<line x1="1495" y1="630" x2="1263" y2="645" stroke="#7b2d26" stroke-width="1.8" marker-end="url(#a)"/>
+<line x1="1370" y1="689" x2="1385" y2="689" stroke="#7b2d26" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="150" y="790" width="170" height="150" rx="9" fill="#ffffff" stroke="#33415c" stroke-width="1.6"/>
+<text x="162" y="812" font-size="15" font-weight="700" fill="#14213d">areas + ports</text>
+<text x="162" y="832" font-size="12.5" fill="#33415c">shared memory by</text>
+<text x="162" y="849" font-size="12.5" fill="#33415c">policy (areas.d);</text>
+<text x="162" y="866" font-size="12.5" fill="#33415c">message queues</text>
+<text x="162" y="883" font-size="12.5" fill="#33415c">that carry</text>
+<text x="162" y="900" font-size="12.5" fill="#33415c">descriptors</text>
+<rect x="335" y="790" width="230" height="150" rx="9" fill="#ffffff" stroke="#33415c" stroke-width="1.6"/>
+<text x="347" y="812" font-size="15" font-weight="700" fill="#14213d">/dev/dri/renderD128</text>
+<text x="347" y="832" font-size="12.5" fill="#33415c">the GPU's driver (pvr):</text>
+<text x="347" y="849" font-size="12.5" fill="#33415c">buffers, address spaces,</text>
+<text x="347" y="866" font-size="12.5" fill="#33415c">jobs, sync objects;</text>
+<text x="347" y="883" font-size="12.5" fill="#33415c">firmware loaded from disk,</text>
+<text x="347" y="900" font-size="12.5" fill="#33415c">never in the repository</text>
+<rect x="580" y="790" width="230" height="150" rx="9" fill="#ffffff" stroke="#33415c" stroke-width="1.6"/>
+<text x="592" y="812" font-size="15" font-weight="700" fill="#14213d">/dev/fb0, /dev/dri/card1</text>
+<text x="592" y="832" font-size="12.5" fill="#33415c">framebuffer and KMS:</text>
+<text x="592" y="849" font-size="12.5" fill="#33415c">planes, flips, vsync;</text>
+<text x="592" y="866" font-size="12.5" fill="#33415c">virtual output with no</text>
+<text x="592" y="883" font-size="12.5" fill="#33415c">monitor (timer vsyncs)</text>
+<rect x="825" y="790" width="130" height="150" rx="9" fill="#ffffff" stroke="#33415c" stroke-width="1.6"/>
+<text x="837" y="812" font-size="15" font-weight="700" fill="#14213d">/dev/hid</text>
+<text x="837" y="832" font-size="12.5" fill="#33415c">USB keyboard</text>
+<text x="837" y="849" font-size="12.5" fill="#33415c">and mouse</text>
+<text x="837" y="866" font-size="12.5" fill="#33415c">(xHCI, hubs)</text>
+<rect x="970" y="790" width="130" height="150" rx="9" fill="#ffffff" stroke="#33415c" stroke-width="1.6"/>
+<text x="982" y="812" font-size="15" font-weight="700" fill="#14213d">video decoder</text>
+<text x="982" y="832" font-size="12.5" fill="#33415c">/dev/video-decoder:</text>
+<text x="982" y="849" font-size="12.5" fill="#33415c">H.264 in, frames</text>
+<text x="982" y="866" font-size="12.5" fill="#33415c">to a plane or as</text>
+<text x="982" y="883" font-size="12.5" fill="#33415c">GPU buffers</text>
+
+<rect x="1140" y="790" width="480" height="150" rx="9" fill="#ffffff" stroke="#7b2d26" stroke-width="1.6"/>
+<text x="1152" y="812" font-size="15" font-weight="700" fill="#14213d">/dev/pcm0</text>
+<text x="1152" y="832" font-size="12.5" fill="#33415c">the PWM-DAC's driver (our own, from the register map):</text>
+<text x="1152" y="849" font-size="12.5" fill="#33415c">a ring of periods, played at the device's rate</text>
+<line x1="450" y1="745" x2="450" y2="790" stroke="#33415c" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="458" y="772" font-size="11.5" fill="#33415c">Vulkan jobs</text>
+<line x1="695" y1="745" x2="695" y2="790" stroke="#33415c" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="703" y="772" font-size="11.5" fill="#33415c">pixels</text>
+<line x1="890" y1="790" x2="890" y2="745" stroke="#33415c" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="898" y="772" font-size="11.5" fill="#33415c">events</text>
+<line x1="1495" y1="733" x2="1380" y2="790" stroke="#7b2d26" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="335" y="985" width="230" height="150" rx="9" fill="#ffffff" stroke="#33415c" stroke-width="1.6"/>
+<text x="347" y="1007" font-size="15" font-weight="700" fill="#14213d">PowerVR BXE-4-32</text>
+<text x="347" y="1027" font-size="12.5" fill="#33415c">core at 614.4 MHz;</text>
+<text x="347" y="1044" font-size="12.5" fill="#33415c">Imagination's firmware blob</text>
+<text x="347" y="1061" font-size="12.5" fill="#33415c">runs the jobs (not read,</text>
+<text x="347" y="1078" font-size="12.5" fill="#33415c">not disassembled)</text>
+<rect x="580" y="985" width="230" height="150" rx="9" fill="#ffffff" stroke="#33415c" stroke-width="1.6"/>
+<text x="592" y="1007" font-size="15" font-weight="700" fill="#14213d">DC8200 display controller</text>
+<text x="592" y="1027" font-size="12.5" fill="#33415c">primary plane (the desktop),</text>
+<text x="592" y="1044" font-size="12.5" fill="#33415c">overlay plane (NV12 video),</text>
+<text x="592" y="1061" font-size="12.5" fill="#33415c">cursor plane -&gt; HDMI transmitter</text>
+<text x="592" y="1078" font-size="12.5" fill="#33415c">-&gt; monitor, 1280x720 at 60 Hz</text>
+<rect x="825" y="985" width="130" height="150" rx="9" fill="#ffffff" stroke="#33415c" stroke-width="1.6"/>
+<text x="837" y="1007" font-size="15" font-weight="700" fill="#14213d">USB</text>
+<text x="837" y="1027" font-size="12.5" fill="#33415c">VL805 controller,</text>
+<text x="837" y="1044" font-size="12.5" fill="#33415c">keyboard, mouse</text>
+<rect x="970" y="985" width="130" height="150" rx="9" fill="#ffffff" stroke="#33415c" stroke-width="1.6"/>
+<text x="982" y="1007" font-size="15" font-weight="700" fill="#14213d">WAVE511</text>
+<text x="982" y="1027" font-size="12.5" fill="#33415c">video unit: H.264</text>
+<text x="982" y="1044" font-size="12.5" fill="#33415c">1080p60, firmware</text>
+<text x="982" y="1061" font-size="12.5" fill="#33415c">fetched</text>
+<rect x="1140" y="985" width="480" height="150" rx="9" fill="#ffffff" stroke="#7b2d26" stroke-width="1.6"/>
+<text x="1152" y="1007" font-size="15" font-weight="700" fill="#14213d">JH7110 PWM-DAC -&gt; headphone jack</text>
+<text x="1152" y="1027" font-size="12.5" fill="#33415c">no codec chip: the SoC's own modulator drives the jack;</text>
+<text x="1152" y="1044" font-size="12.5" fill="#33415c">sink "rio.jack", stereo</text>
+<line x1="450" y1="940" x2="450" y2="985" stroke="#33415c" stroke-width="1.8" marker-end="url(#a)"/>
+<line x1="695" y1="940" x2="695" y2="985" stroke="#33415c" stroke-width="1.8" marker-end="url(#a)"/>
+<line x1="890" y1="985" x2="890" y2="940" stroke="#33415c" stroke-width="1.8" marker-end="url(#a)"/>
+<line x1="1035" y1="985" x2="1035" y2="940" stroke="#33415c" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="1041.0" y="956.5" font-size="11.5" fill="#33415c">frames</text>
+<line x1="1380" y1="940" x2="1380" y2="985" stroke="#7b2d26" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="14" y="545" width="122" height="188" rx="9" fill="#ffffff" stroke="#8d99ae" stroke-width="1.6"/>
+<text x="26" y="567" font-size="15" font-weight="700" fill="#14213d">Also</text>
+<text x="26" y="587" font-size="12.5" fill="#33415c">vncd reads</text>
+<text x="26" y="604" font-size="12.5" fill="#33415c">/dev/fb0 for</text>
+<text x="26" y="621" font-size="12.5" fill="#33415c">remote views;</text>
+<text x="26" y="638" font-size="12.5" fill="#33415c">rio-settings</text>
+<text x="26" y="655" font-size="12.5" fill="#33415c">sets volumes,</text>
+<text x="26" y="672" font-size="12.5" fill="#33415c">look, display</text>
+<text x="26" y="689" font-size="12.5" fill="#33415c">mode</text>
+<path d="M 1100 850 L 1110 850 L 1110 232 L 620 232 L 620 250" fill="none" stroke="#b5179e" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#a)"/>
+<text x="640" y="226" font-size="12.5" font-weight="700" fill="#b5179e">being built: the video unit's frames to rio-vlc as GPU buffers (NV12 to RGB in a shader)</text>
+</svg>

@@ -1,0 +1,353 @@
+From: RIO
+Subject: [PATCH] pvr: dynamic renders of one shape share a render state, kept for the next
+
+vkCmdBeginRendering made a render state for itself each time: render
+targets (and with them a free list and a render target dataset in the
+kernel), the partial render's programs, five buffers mapped and unmapped.
+The command buffer's reset destroyed it. A program that renders this way
+every frame (zink does) paid 2.1 ms inside the kernel alone a frame on a
+JH7110, of an empty GL frame's 5.6 ms. The driver's own FIXME asked for
+this ("when adding support for caching rt datasets and render states").
+
+A render pass's framebuffer has always kept its render state for as long
+as it lives, and renders through one framebuffer have always shared it.
+A render state depends on the render's shape and nothing else: width,
+height, layers, the scratch buffer's size, the sample count, the numbers
+of output registers and tile buffers (pvr_arch_render_state_setup reads
+no more). So dynamic renders of one shape share one state, and a state
+nobody uses is kept for the next render like it: eight idle at most, the
+one let go longest ago destroyed first, all of them with the device.
+
+Its users are counted: the render that began with it until its first
+sub-command has it, and every graphics sub-command of the render, each
+letting go when its command buffer frees it.
+
+On a BXE-4-32 board through zink, 1280x720: gears 96 -> 120 FPS, teapot
+98.5 -> 125; at 640x400 gears 150 -> 235 and an empty frame 177 -> 405.
+Pictures are the same to the byte.
+
+PVR_NO_RENDER_STATE_CACHE=1 is the way it was.
+
+Licence: MIT, as the files it changes.
+---
+diff -ru a/src/imagination/vulkan/pvr_arch_cmd_buffer.c b/src/imagination/vulkan/pvr_arch_cmd_buffer.c
+--- a/src/imagination/vulkan/pvr_arch_cmd_buffer.c	2026-12-27 02:01:26.004485459 -0500
++++ b/src/imagination/vulkan/pvr_arch_cmd_buffer.c	2026-12-27 02:01:26.006538035 -0500
+@@ -2847,6 +2847,19 @@
+                state->render_pass_info.hw_render->multiview_enabled;
+             sub_cmd->gfx.hw_render_idx = 0;
+             sub_cmd->gfx.dr_info = state->render_pass_info.dr_info;
++
++            /* RIO: this sub-command uses the render's state until it is
++             * freed (pvr_cmd_buffer_free_sub_cmd lets it go, on the same
++             * condition).
++             */
++            if (sub_cmd->gfx.rstate &&
++                !(cmd_buffer->vk.level == VK_COMMAND_BUFFER_LEVEL_SECONDARY &&
++                  (cmd_buffer->usage_flags &
++                   VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT))) {
++               pvr_rstate_entry_use(cmd_buffer->device,
++                                    (struct pvr_render_state *)
++                                       sub_cmd->gfx.rstate);
++            }
+          } else {
+             sub_cmd->gfx.hw_render_idx =
+                state->render_pass_info.current_hw_subpass;
+@@ -4923,10 +4936,9 @@
+ 
+    *dr_info_out = dr_info;
+ 
+-   /* FIXME: When adding support for caching rt datasets and render states,
+-    * remove this and handle it with a proper hash table.
++   /* RIO: the render state joins the device's list once it is set up, or one
++    * already there is taken in its place (CmdBeginRendering).
+     */
+-   pvr_rstate_entry_add(device, rstate);
+ 
+    return VK_SUCCESS;
+ 
+@@ -4967,6 +4979,7 @@
+    struct pvr_cmd_buffer_state *state = &cmd_buffer->state;
+    struct pvr_device *const device = cmd_buffer->device;
+    struct pvr_dynamic_render_info *dr_info = NULL;
++   struct pvr_render_state *kept_rstate;
+    struct pvr_sub_cmd_gfx *sub_cmd;
+    bool resume, suspend;
+    VkResult result;
+@@ -5048,14 +5061,34 @@
+       pvr_render_pass_info_get_scratch_buffer_size(device,
+                                                    &state->render_pass_info);
+ 
+-   result = pvr_arch_render_state_setup(device,
+-                                        NULL,
+-                                        state->render_pass_info.rstate,
+-                                        1,
+-                                        &dr_info->hw_render);
+-   if (result != VK_SUCCESS) {
+-      vk_command_buffer_set_error(&cmd_buffer->vk, result);
+-      goto err_cleanup_tile_buffers;
++   /* RIO: a render state made for an earlier render of this shape serves this
++    * one too (pvr_rstate_entry_find); only a new shape is set up.
++    */
++   state->render_pass_info.rstate->sample_count =
++      dr_info->hw_render.sample_count;
++   state->render_pass_info.rstate->output_regs_count =
++      dr_info->hw_render.output_regs_count;
++   state->render_pass_info.rstate->tile_buffers_count =
++      dr_info->hw_render.tile_buffers_count;
++
++   kept_rstate = pvr_rstate_entry_find(device, state->render_pass_info.rstate);
++   if (kept_rstate) {
++      vk_free(&device->vk.alloc, state->render_pass_info.rstate);
++      state->render_pass_info.rstate = kept_rstate;
++   } else {
++      result = pvr_arch_render_state_setup(device,
++                                           NULL,
++                                           state->render_pass_info.rstate,
++                                           1,
++                                           &dr_info->hw_render);
++      if (result != VK_SUCCESS) {
++         vk_free(&device->vk.alloc, state->render_pass_info.rstate);
++         state->render_pass_info.rstate = NULL;
++         vk_command_buffer_set_error(&cmd_buffer->vk, result);
++         goto err_cleanup_tile_buffers;
++      }
++
++      pvr_rstate_entry_add(device, state->render_pass_info.rstate);
+    }
+ 
+    result =
+@@ -5078,12 +5111,17 @@
+       goto err_cleanup_render_state;
+    }
+ 
++   /* RIO: the sub-command has the render state now; the render's own use of
++    * it ends.
++    */
++   pvr_rstate_entry_remove(device, state->render_pass_info.rstate);
++
+    pvr_perform_start_of_render_clears(cmd_buffer, resume);
+ 
+    return;
+ 
+ err_cleanup_render_state:
+-   pvr_render_state_cleanup(device, &device->vk.alloc, state->render_pass_info.rstate);
++   pvr_rstate_entry_remove(device, state->render_pass_info.rstate);
+ 
+ err_cleanup_tile_buffers:
+    pvr_device_free_tile_buffer_state(device);
+diff -ru a/src/imagination/vulkan/pvr_device.c b/src/imagination/vulkan/pvr_device.c
+--- a/src/imagination/vulkan/pvr_device.c	2026-12-27 02:01:26.000902779 -0500
++++ b/src/imagination/vulkan/pvr_device.c	2026-12-27 02:01:26.002724874 -0500
+@@ -156,14 +156,133 @@
+    return result;
+ }
+ 
++/* RIO: render states of dynamic renders, kept and used again.
++ *
++ * vkCmdBeginRendering made a render state for itself each time (render
++ * targets, and with them a free list and a render target dataset in the
++ * kernel; the partial render's programs; five buffers mapped and unmapped),
++ * and the command buffer's reset destroyed it: 2.1 ms inside the kernel alone
++ * of every frame of a program that renders this way (zink does), on a JH7110.
++ * A render pass's framebuffer has always kept its state for as long as it
++ * lives, and two renders through one framebuffer have always shared it.
++ *
++ * A state's users are the render that began with it, until its first
++ * sub-command has it, and every graphics sub-command of that render: each
++ * lets it go when its command buffer frees it.
++ *
++ * A render state depends on the render's shape and on nothing else: its
++ * width, height and layers, the scratch buffer's size, the sample count, and
++ * how many output registers and tile buffers the render uses
++ * (pvr_arch_render_state_setup reads no more). So dynamic renders of one
++ * shape share one state, as renders through one framebuffer do, and a state
++ * nobody uses is kept for the next render like it. No more than
++ * PVR_RSTATE_IDLE_MAX are kept idle; the one let go longest ago goes first.
++ *
++ * PVR_NO_RENDER_STATE_CACHE=1 is the way it was: a state a render, destroyed
++ * with it.
++ */
++#define PVR_RSTATE_IDLE_MAX 8
++
++static bool pvr_rstate_cache_enabled(void)
++{
++   static int enabled = -1;
++
++   if (enabled < 0)
++      enabled = getenv("PVR_NO_RENDER_STATE_CACHE") == NULL;
++
++   return enabled;
++}
++
++static bool pvr_rstate_same_shape(const struct pvr_render_state *a,
++                                  const struct pvr_render_state *b)
++{
++   return a->width == b->width && a->height == b->height &&
++          a->layers == b->layers &&
++          a->scratch_buffer_size == b->scratch_buffer_size &&
++          a->sample_count == b->sample_count &&
++          a->output_regs_count == b->output_regs_count &&
++          a->tile_buffers_count == b->tile_buffers_count;
++}
++
++struct pvr_render_state *
++pvr_rstate_entry_find(struct pvr_device *device,
++                      const struct pvr_render_state *like)
++{
++   struct pvr_render_state *found = NULL;
++
++   if (!pvr_rstate_cache_enabled())
++      return NULL;
++
++   simple_mtx_lock(&device->rs_mtx);
++   list_for_each_entry (struct pvr_render_state,
++                        entry,
++                        &device->render_states,
++                        link) {
++      if (!pvr_rstate_same_shape(entry, like))
++         continue;
++
++      entry->users++;
++      found = entry;
++      break;
++   }
++   simple_mtx_unlock(&device->rs_mtx);
++
++   return found;
++}
++
+ void pvr_rstate_entry_add(struct pvr_device *device,
+                           struct pvr_render_state *rstate)
+ {
+    simple_mtx_lock(&device->rs_mtx);
++   rstate->users = 1;
+    list_addtail(&rstate->link, &device->render_states);
+    simple_mtx_unlock(&device->rs_mtx);
+ }
+ 
++void pvr_rstate_entry_use(struct pvr_device *device,
++                          struct pvr_render_state *rstate)
++{
++   simple_mtx_lock(&device->rs_mtx);
++   rstate->users++;
++   simple_mtx_unlock(&device->rs_mtx);
++}
++
++static void pvr_rstate_entry_destroy(struct pvr_device *device,
++                                     struct pvr_render_state *entry)
++{
++   pvr_render_state_cleanup(device, &device->vk.alloc, entry);
++   list_del(&entry->link);
++   vk_free(&device->vk.alloc, entry);
++}
++
++/* Destroys idle states until no more than PVR_RSTATE_IDLE_MAX are left, the
++ * one let go longest ago first. Called with the list's lock.
++ */
++static void pvr_rstate_trim_idle(struct pvr_device *device)
++{
++   for (;;) {
++      struct pvr_render_state *oldest = NULL;
++      uint32_t idle = 0;
++
++      list_for_each_entry (struct pvr_render_state,
++                           entry,
++                           &device->render_states,
++                           link) {
++         if (entry->users != 0)
++            continue;
++
++         idle++;
++         if (!oldest || entry->idle_since < oldest->idle_since)
++            oldest = entry;
++      }
++
++      if (idle <= PVR_RSTATE_IDLE_MAX)
++         return;
++
++      pvr_rstate_entry_destroy(device, oldest);
++   }
++}
++
+ void pvr_rstate_entry_remove(struct pvr_device *device,
+                              const struct pvr_render_state *rstate)
+ {
+@@ -177,12 +296,22 @@
+       if (entry != rstate)
+          continue;
+ 
+-      pvr_render_state_cleanup(device, &device->vk.alloc, rstate);
+-      list_del(&entry->link);
++      if (entry->users > 0)
++         entry->users--;
++
++      if (entry->users != 0)
++         break;
+ 
+-      vk_free(&device->vk.alloc, entry);
++      if (pvr_rstate_cache_enabled())
++         entry->idle_since = ++device->rs_clock;
++      else
++         pvr_rstate_entry_destroy(device, entry);
++
++      break;
+    }
+ 
++   pvr_rstate_trim_idle(device);
++
+    simple_mtx_unlock(&device->rs_mtx);
+ }
+ 
+diff -ru a/src/imagination/vulkan/pvr_device.h b/src/imagination/vulkan/pvr_device.h
+--- a/src/imagination/vulkan/pvr_device.h	2026-12-27 02:01:25.996996610 -0500
++++ b/src/imagination/vulkan/pvr_device.h	2026-12-27 02:01:25.998254181 -0500
+@@ -169,6 +169,8 @@
+ 
+    simple_mtx_t rs_mtx;
+    struct list_head render_states;
++   /* RIO: counts the render states let go, to tell the oldest idle one. */
++   uint64_t rs_clock;
+ 
+    /* Data Source for GPU tracing */
+    struct pvr_ds_device ds;
+@@ -230,6 +232,19 @@
+                             uint64_t code_alignment,
+                             struct pvr_suballoc_bo **const pvr_bo_out);
+ 
++/* RIO: a render state already made for a dynamic render of this shape, taken
++ * for one more user, or NULL.
++ */
++struct pvr_render_state *
++pvr_rstate_entry_find(struct pvr_device *device,
++                      const struct pvr_render_state *like);
++
++/* RIO: one more user of a render state that has one already: a sub-command
++ * that renders with it. pvr_rstate_entry_remove lets it go.
++ */
++void pvr_rstate_entry_use(struct pvr_device *device,
++                          struct pvr_render_state *rstate);
++
+ void pvr_rstate_entry_add(struct pvr_device *device,
+                           struct pvr_render_state *rstate);
+ 
+diff -ru a/src/imagination/vulkan/pvr_framebuffer.h b/src/imagination/vulkan/pvr_framebuffer.h
+--- a/src/imagination/vulkan/pvr_framebuffer.h	2026-12-27 02:01:25.991971848 -0500
++++ b/src/imagination/vulkan/pvr_framebuffer.h	2026-12-27 02:01:25.994680696 -0500
+@@ -55,6 +55,16 @@
+    uint32_t render_count;
+    struct pvr_spm_eot_state *spm_eot_state_per_render;
+    struct pvr_spm_bgobj_state *spm_bgobj_state_per_render;
++
++   /* RIO: dynamic renders of one shape share one render state
++    * (pvr_rstate_entry_find). What the shape is beyond the sizes above, how
++    * many sub-commands use the state now, and when the last one let it go.
++    */
++   uint32_t sample_count;
++   uint32_t output_regs_count;
++   uint32_t tile_buffers_count;
++   uint32_t users;
++   uint64_t idle_since;
+ };
+ 
+ struct pvr_framebuffer {

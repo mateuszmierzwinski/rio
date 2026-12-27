@@ -29,6 +29,7 @@ switch, and what to do with it when Mesa is updated.
 | 0004 pvr: no helper-invocation guard on the output of a shader that ends no fragment | RIO | The framebuffer read and select that kept helper invocations from writing, for shaders that cannot make one | E2.15 |
 | 0005 pvr: one spill and one scratch allocation a stage for a command buffer | RIO | Kernel buffers made, mapped and freed at every draw that followed a bind: 2 ms of the processor a draw | E2.15 |
 | 0006 pvr: small buffers given back are kept and handed out again | RIO | Two kernel buffers created and destroyed every frame | E2.15 |
+| 0007 pvr: dynamic renders of one shape share a render state, kept for the next | RIO | A free list, a render target dataset and five buffers made and destroyed in the kernel every frame that renders dynamically (zink) | E2.15 |
 
 ## gtk3/3.24.52
 

@@ -37,6 +37,7 @@ proportion to its draws has found another place like patch 0005's.
 | 0004 pvr: no helper-invocation guard on the output of a shader that ends no fragment | `src/imagination/pco/pco_nir_pvfio.c` (after 0003) | With early tests every colour store was guarded: the framebuffer read back and kept where the invocation is a helper. For a shader with no discard in a plain-coverage pipeline the only helpers are pixels the primitive does not cover, and the hardware does not write those. An interpolated colour: 17 instruction groups to 8; gears' shader 85 to 64 | `PVR_HELPER_GUARD=1` |
 | 0005 pvr: one spill and one scratch allocation a stage for a command buffer | `src/imagination/vulkan/pvr_arch_cmd_buffer.c`, `pvr_cmd_buffer.h` | **Processor time, not GPU time.** At every draw after a descriptor set or a pipeline was bound, each stage's spill and scratch memory was allocated anew (384 KiB for a vertex shader with a 48-byte constant array): new kernel buffers made, mapped into the GPU and freed, about 2 ms a draw. A command buffer's draws now share one allocation a stage | `PVR_INSTANCE_MEMORY_PER_DRAW=1` |
 | 0006 pvr: small buffers given back are kept and handed out again | `src/imagination/vulkan/pvr_bo.c`, `pvr_bo.h`, `pvr_arch_device.c` | **Processor time.** Every frame created and destroyed two kernel buffers (its control stream, and a suballocator's backing that a large allocation had evicted). Freed plain buffers up to 1 MiB are kept mapped, eight at most, and reused by size | `PVR_NO_KEPT_BUFFERS=1` |
+| 0007 pvr: dynamic renders of one shape share a render state, kept for the next | `src/imagination/vulkan/pvr_device.c`, `pvr_device.h`, `pvr_framebuffer.h`, `pvr_arch_cmd_buffer.c` | **Processor time, the largest so far.** Every `vkCmdBeginRendering` (zink renders so) built a render state and the command buffer's reset destroyed it: a free list, a render target dataset and five buffers in the kernel a frame. A state depends on the render's shape only, so renders of one shape share one, as renders through one framebuffer always have, and eight idle ones are kept | `PVR_NO_RENDER_STATE_CACHE=1` |
 
 Each control restores Mesa's behaviour in a running program, so a suspected regression is checked in one run.
 
@@ -59,6 +60,10 @@ three and one draws a frame and gain a few percent (89 to 92, 94 to 93).
 With 0006 (core at 614 MHz): kernel buffers created over the same two test runs 2,655 -> 601; recording a frame
 of nine draws 3.1 ms -> 1.8 ms; gears 95.5 FPS and teapot 96.7 on an idle desktop.
 
+With 0007 (2026-12-27): gears 96 -> 120 FPS and teapot 98.5 -> 125 at 1280x720; gears 150 -> 235 and an empty
+frame 177 -> 405 at 640x400 (a frame's fixed cost 5.6 ms -> 2.5 ms). The still pictures are the same to the
+byte, the ladder's checksums are the oracle's.
+
 "Unpatched" is the same libraries with the first three controls set; all but the last column are with the GPU's
 core at 409.6 MHz. The last is the kernel's change of the same day (`minikern.pvrclk=3` is the old clock), not
 Mesa's. Four windows gained from none of these: their time was the processor's, which 0005 cured.
@@ -78,20 +83,14 @@ out behind a switch, and every picture above was compared with and without it. T
 and one-pixel lines. Mesa's own internal shaders have never had the guard. That is evidence, not proof: a
 picture with stray pixels along edges is this patch's signature (`PVR_HELPER_GUARD=1`).
 
-**Khronos' tests with all six patches (2026-12-27):** the 16,943 cases of `refs/linux-oracle/deqp`
+**Khronos' tests with the patches (2026-12-27, with six and again with all seven):** the 16,943 cases of `refs/linux-oracle/deqp`
 (`tools/linux/run_cts_minikern.sh .cache/b5/deqp`): 12,299 Pass, 4,644 NotSupported, **none differing from
-Linux's result with Mesa as released**, in 28 minutes, the core at 614.4 MHz and the desktop composed on the GPU
+Linux's result with Mesa as released**, in 28 minutes each time, the core at 614.4 MHz and the desktop composed on the GPU
 throughout (`refs/minikern/2026-12-27-deqp-with-mesa-patches.txt`). That list is the part of the suite the oracle
 ran, not all of Vulkan's; for a wrong picture outside it 0004 and then 0001 are still the patches to suspect
 first. **Run it again after every change to a patch.**
 
 ## Known cost left in Mesa (not patched yet)
-
-- **A render state built anew for every `vkCmdBeginRendering`** (found 2026-12-27, the largest known). zink
-  renders with dynamic rendering, and the driver then makes and destroys a free list, a render-target dataset
-  and five buffers each frame: 2.1 ms inside the kernel alone of an empty GL frame's 5.6 ms, of which the GPU is
-  busy for 1.0. The driver's own FIXME names the cure (a cache of render states;
-  `pvr_dynamic_render_info_create`). Figures and method: `tests/gpu/gl/README.md`.
 
 - **What is left around every fragment shader** after 0004 (eight groups for an interpolated colour): six groups
   of branches around the iteration that do nothing visible (`imadd32`, `br.next` twice, before and after
@@ -122,6 +121,11 @@ first. **Run it again after every change to a patch.**
      not grow with the number of draws.
    - **0006**: look in `pvr_bo.c` whether `pvr_bo_free` still destroys at once and `pvr_bo_suballoc` still caches
      one buffer. Check with `/proc/drmcalls`: request 0x41 a frame should be near zero for a steady scene.
+   - **0007**: look in `pvr_arch_cmd_buffer.c` whether `CmdBeginRendering` still calls
+     `pvr_arch_render_state_setup` for every render and `pvr_cmd_buffer_free_sub_cmd` still destroys the state
+     (upstream's FIXME there asks for a cache: if they wrote one, drop the patch). Check with `/proc/drmcalls`
+     before and after a GL run: requests 0x49 and 0x4b (a free list and a render target dataset created) must not
+     grow with the frames.
    - **0002**: look in `zink_screen.c` whether the device is still created with every supported feature
      (`pEnabledFeatures = &screen->info.feats.features`) and whether `have_EXT_color_write_enable` still decides
      the dynamic state. Carry the two assignments to a place that runs after the driver is identified and before

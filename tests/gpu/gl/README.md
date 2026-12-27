@@ -52,7 +52,8 @@ what the two lit scenes share.
 
 | Where | gears at 1280x720 | at 640x360 | teapot at 1280x720 | at 640x360 |
 |---|---|---|---|---|
-| the board: zink over PowerVR BXE-4-32 at 614 MHz, Mesa 26.3.2 with RIO's six patches | 95.5 FPS | | 96.7 FPS | |
+| the board: zink over PowerVR BXE-4-32 at 614 MHz, Mesa 26.3.2 with RIO's seven patches (2026-12-27) | **120.2 FPS** | | **125.0 FPS** | |
+| the same with six patches | 95.5 FPS | | 96.7 FPS | |
 | the same with the first four patches | 88.9 FPS | 136.7 FPS | 93.8 FPS | 127.2 FPS |
 | the same with the core at 409.6 MHz (`minikern.pvrclk=3`) | 71.0 FPS | 122.2 FPS | 74.0 FPS | 106.4 FPS |
 | the same with the patches' controls set (Mesa as released) | 35.9 FPS | 82.0 FPS | 37.1 FPS | 67.0 FPS |
@@ -93,14 +94,15 @@ Before a frame ends the depth buffer is said to be done with (`glInvalidateFrame
 says by itself; `GLBENCH_KEEP_DEPTH=1` leaves that out). It is worth 1% here: gears 96.0 against 95.0 FPS at
 1280x720, teapot 98.5 against 97.0.
 
-**Where an empty frame's time goes** (640x400, `-empty`: 177 FPS, 5.6 ms a frame). The GPU is busy for 1.0 ms
-of it (one geometry job of 0.18 ms and two fragment jobs of 0.42 ms, `/proc/gpujobs`). The rest is the
-processor's: every frame the Vulkan driver makes and destroys the render target's data (a free list, a
-render-target dataset and five buffers, each mapped and unmapped: 2.1 ms inside the kernel alone, by
-`/proc/drmcalls` before and after), because it builds the whole render state anew for each
-`vkCmdBeginRendering` (its own FIXME in `pvr_dynamic_render_info_create`: "when adding support for caching rt
-datasets and render states"). RIO's renderer uses a framebuffer object of Vulkan's older kind, which the driver
-keeps, and clears a 720p picture 586 times a second. Keeping those states is the next Mesa patch.
+**Where an empty frame's time went, and patch 0007** (640x400, `-empty`). With six patches: 177 FPS, 5.6 ms
+a frame, of which the GPU was busy for 1.0 ms (one geometry job of 0.18 ms and two fragment jobs of 0.42 ms,
+`/proc/gpujobs`). The rest was the processor's: every frame the Vulkan driver made and destroyed the render
+target's data (a free list, a render-target dataset and five buffers, each mapped and unmapped: 2.1 ms inside
+the kernel alone, by `/proc/drmcalls` before and after), because it built the whole render state anew for each
+`vkCmdBeginRendering`. Patch 0007 keeps render states (`docs/gpu/mesa-on-rio.md`): an empty frame 405 FPS
+(2.5 ms), gears at this size 235 (it was 150), and the 1280x720 figures in the table above. RIO's renderer uses
+a framebuffer object of Vulkan's older kind, which the driver always kept, and clears a 720p picture 586 times
+a second: what is left between 405 and that is zink's own work a frame and the second fragment job.
 
 The board's pictures are the laptop's (`-ppm`). **A timing run saves its picture and somebody looks at it**:
 on 2026-12-26 a firmware setting made "nine layers in 1.1 ms", and the pictures were one flat colour.
