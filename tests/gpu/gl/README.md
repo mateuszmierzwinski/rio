@@ -142,6 +142,17 @@ With nine patches the same three, measured again:
 Clearing a 720p picture is 1.1 ms of the painting by itself, and the processor's 1.7 to 1.9 ms a frame is zink,
 the driver and the kernel's requests: between them they are half of a gears frame now.
 
+**With ten patches (the same day): the processor's part is gone.** It was the driver compiling two shader
+programs for every render (Mesa patch 0010, `docs/gpu/mesa-on-rio.md`):
+
+| a frame | in all | the GPU sorting geometry | the GPU painting | the rest (the processor) |
+|---|---|---|---|---|
+| gears, 241 FPS | 4.15 ms | 0.35 ms | 3.5 ms | 0.3 ms |
+| teapot, 229 FPS | 4.36 ms | 1.33 ms | 2.6 ms | 0.4 ms |
+| cleared and nothing drawn, 631 FPS | 1.58 ms | 0.19 ms | 1.1 ms | 0.3 ms |
+
+A frame is the GPU's now: what is left to gain is in the painting (the shaders' length and the clear).
+
 `/proc/gpujobs` counts two fragment jobs a frame. One is the picture; the other is the stand-by command for a
 partial render that goes with every geometry job (as on Linux: Mesa hands in geometry, that command and the
 fragment job together), which the firmware finishes with the geometry without painting. Its time is the
