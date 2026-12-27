@@ -329,3 +329,16 @@ are, and its opaque region drawn solid.
 
 Open: Firefox under `-g`; a hibernation through a power-off; Wayland clients' buffers shared instead of uploaded;
 the display card showing the GPU's picture itself, which would end the last copy (`show`).
+
+## A descriptor a frame (2026-12-27)
+
+displayd asked the kernel for the back buffer's GPU descriptor at every GPU frame and closed it only the first
+time (`renderer_of` in `displayd/src/gpu.c`: the ask stood above the "already opened" test). Its table of 1,024
+was full within seconds of the first GPU frame of a boot, and from then on **no program's surface could be
+shared**: each share asks for a descriptor too, the ask failed, and displayd quietly went back to uploading every
+changed pixel (800,000 a frame and 25 ms of it with a film in Firefox). So the "surfaces drawn from where they
+lie" of the entry above held only for the first seconds after a start, on the day it was measured too.
+Found with displayd's own figures (`kill -USR1`: "0 taken") and `/proc/<pid>/fd` (996 of `/dmabuf`).
+Fixed: asked once. displayd now also says why a surface is not shared (four times at most), and holds 28
+descriptors with a GPU-drawn window showing. **A fallback that works is a failure nobody sees: it gets a line
+in the log.**

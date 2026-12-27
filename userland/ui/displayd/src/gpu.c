@@ -1,5 +1,6 @@
 #include "gpu.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,11 +66,16 @@ void gpu_share_surfaces(struct gpu *g, gpu_area_of area_of, void *ctx) {
  * there is one (the area is given to the GPU here, with all a processor
  * drew into it so far), with pictures of its own otherwise. */
 static bool renderer_of(struct gpu *g, const struct scene *s) {
-    int dmabuf = g->back != NULL ? back_area_for_gpu(g->back) : -1;
+    int dmabuf;
     if (g->tried) {
         return g->renderer != NULL;
     }
     g->tried = true;
+    /* Asked for once, here. It was asked for above the test, at every frame, and closed only the first
+     * time: a descriptor a frame, the table of 1,024 full within seconds of the first GPU frame, and from
+     * then on no program's surface could be shared (each asks for a descriptor too) and every changed
+     * pixel was uploaded instead (2026-12-27). */
+    dmabuf = g->back != NULL ? back_area_for_gpu(g->back) : -1;
     (void)setenv("PVR_I_WANT_A_BROKEN_VULKAN_DRIVER", "1", 0); /* Mesa's word for this GPU's driver; RIO ships it patched and tested */
     if (dmabuf >= 0) {
         g->renderer = accel_open_onto(dmabuf, (uint32_t)s->back.width, (uint32_t)s->back.height,
@@ -170,18 +176,32 @@ static void freshen(struct gpu *g, const struct gpu_picture *p, const struct can
     }
 }
 
+/* Why a program's surface is uploaded instead of drawn from where it lies: said a few times, not every
+ * frame (an upload is milliseconds a frame, and nothing else tells that it is happening). */
+static void say_not_shared(struct gpu *g, const struct canvas *c, const char *why) {
+    if (g->not_shared_said < 4u) {
+        g->not_shared_said++;
+        printf("displayd: a surface of %dx%d (rows of %d) is not shared with the GPU: %s\n", c->width, c->height,
+               c->stride, why);
+    }
+}
+
 /* The surface as a picture that is its area's memory; false when it lies in none or the import fails. */
 static bool share(struct gpu *g, struct gpu_picture *p, const struct canvas *c) {
     uint64_t offset = 0, inside = 0, bytes = (uint64_t)c->stride * 4u * (uint64_t)c->height;
     int fd = g->area_of != NULL && g->back != NULL ? g->area_of(g->area_ctx, c->px, &offset) : -1;
     int dmabuf = fd >= 0 ? named_area_for_gpu(fd, offset, bytes, &inside) : -1;
     if (dmabuf < 0) {
+        say_not_shared(g, c, fd < 0 ? "it lies in no named area" : strerror(errno));
         return false;
     }
     drop(g, p);
     p->number = accel_texture_onto(g->renderer, dmabuf, (uint32_t)c->width, (uint32_t)c->height, inside,
                                    (uint32_t)c->stride * 4u);
     close(dmabuf);
+    if (p->number == 0u) {
+        say_not_shared(g, c, "the renderer did not take its memory");
+    }
     p->width = c->width, p->height = c->height;
     p->shared = p->number != 0u ? c->px : NULL, p->shared_fd = fd, p->shared_offset = offset;
     g->shared += p->number != 0u;

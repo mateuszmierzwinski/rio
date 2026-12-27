@@ -54,6 +54,7 @@ struct gpu {
     void *area_ctx;
     uint64_t small_frames;  /* frames a processor composed, being small and plain (scene_small_and_plain) */
     uint64_t shared, freshened; /* surfaces taken as they lie, and parts of them written out of the caches */
+    uint32_t not_shared_said;   /* times a surface that could not be shared was reported */
     bool tried;             /* the renderer was opened, or could not be */
     struct gpu_picture wallpaper, panel;
     struct {
