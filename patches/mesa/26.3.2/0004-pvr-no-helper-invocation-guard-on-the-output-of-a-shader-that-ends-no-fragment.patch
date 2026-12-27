@@ -1,0 +1,91 @@
+From: RIO
+Subject: [PATCH] pvr: no helper-invocation guard on the output of a shader that ends no fragment
+
+With early fragment tests every store to a colour output is guarded: the
+framebuffer is read back and kept where the invocation is a helper. For a
+shader that ends no fragment (no discard or demote), in a pipeline with one
+sample a pixel and its sample mask bit set (0003's plain coverage), the only
+helper invocations are the pixels a primitive does not cover, and the
+hardware does not write those; Mesa's internal shaders have never had the
+guard. On a BXE-4-32 every picture tried is the same to the byte with and
+without it: RIO's ladder (the checksums of the proprietary-free reference
+run on Linux), gears and a teapot of 6,400 triangles at several angles, and
+rectangles and one-pixel lines.
+
+Without the guard such a shader loses a framebuffer read, a test and a
+select on every pixel: an interpolated colour goes from 17 instruction
+groups to 8.
+
+PVR_HELPER_GUARD=1 keeps the guard.
+
+Applies after 0003.
+
+Licence: MIT, as the file it changes.
+---
+diff -ru a/src/imagination/pco/pco_nir_pvfio.c b/src/imagination/pco/pco_nir_pvfio.c
+--- a/src/imagination/pco/pco_nir_pvfio.c	2026-12-26 22:16:08.128258316 -0500
++++ b/src/imagination/pco/pco_nir_pvfio.c	2026-12-26 22:16:08.130011321 -0500
+@@ -21,6 +21,7 @@
+ #include "pco_builder.h"
+ #include "pco_internal.h"
+ #include "util/macros.h"
++#include "util/u_debug.h"
+ #include "util/u_dynarray.h"
+ 
+ #include <assert.h>
+@@ -616,11 +617,55 @@
+  * is_helper_invocation) to disable the writes by selecting between the previous
+  * framebuffer values and the ones being written instead.
+  */
++/* RIO: whether anything in the shader can end a fragment or turn it into a
++ * helper invocation.
++ */
++static bool fs_ends_fragments(nir_shader *shader)
++{
++   nir_foreach_function_impl (impl, shader) {
++      nir_foreach_block (block, impl) {
++         nir_foreach_instr (instr, block) {
++            if (instr->type != nir_instr_type_intrinsic)
++               continue;
++
++            switch (nir_instr_as_intrinsic(instr)->intrinsic) {
++            case nir_intrinsic_terminate:
++            case nir_intrinsic_terminate_if:
++            case nir_intrinsic_demote:
++            case nir_intrinsic_demote_if:
++            case nir_intrinsic_demote_samples:
++               return true;
++
++            default:
++               break;
++            }
++         }
++      }
++   }
++
++   return false;
++}
++
+ static bool handle_early_frag(nir_shader *shader, struct pfo_state *state)
+ {
+    if (!state->stores.size)
+       return false;
+ 
++   /* RIO: the guard below reads the framebuffer back and keeps it where the
++    * invocation is a helper. For a shader that ends no fragment, in a
++    * pipeline with one sample a pixel and its mask bit set, the only helpers
++    * are the pixels the primitive does not cover, and the hardware does not
++    * write those: on a BXE-4-32 every picture tried is the same to the byte
++    * with and without the guard (docs/gpu/mesa-on-rio.md in RIO), as it must
++    * be for the internal shaders, which have never had it. Without it the
++    * shader loses the read, the test and the choice on every pixel.
++    *
++    * PVR_HELPER_GUARD=1 keeps the guard.
++    */
++   if (state->fs->uses.plain_coverage && !fs_ends_fragments(shader) &&
++       !debug_get_bool_option("PVR_HELPER_GUARD", false))
++      return false;
++
+    nir_builder b = nir_builder_create(nir_shader_get_entrypoint(shader));
+    b.cursor = nir_before_instr(
+       &(*(nir_intrinsic_instr **)util_dynarray_begin(&state->stores))->instr);

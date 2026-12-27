@@ -212,3 +212,7 @@ pixel costs about 0.6 ns for each instruction group of its shader, which is the 
 
 With the third Mesa patch (no coverage code for a plainly single-sampled pipeline) one opaque layer is 189 frames
 a second and nine are 178; four windows stay at 33, their time being in blended pixels.
+
+With the fourth (no helper guard) and the core at 614 MHz: one opaque layer 413 frames a second, nine 407. **Four
+windows are still 34 and eight 18**, whatever Mesa or the clock does: that scene's time is somewhere else, to be
+found next.

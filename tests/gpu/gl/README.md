@@ -52,12 +52,13 @@ what the two lit scenes share.
 
 | Where | gears at 1280x720 | at 640x360 | teapot at 1280x720 | at 640x360 |
 |---|---|---|---|---|
-| the board: zink over PowerVR BXE-4-32, Mesa 26.3.2 with RIO's patches | 53.8 FPS | 101 FPS (two patches) | 60.6 FPS | 93 FPS (two patches) |
+| the board: zink over PowerVR BXE-4-32 at 614 MHz, Mesa 26.3.2 with RIO's patches | 88.9 FPS | 136.7 FPS | 93.8 FPS | 127.2 FPS |
+| the same with the core at 409.6 MHz (`minikern.pvrclk=3`) | 71.0 FPS | 122.2 FPS | 74.0 FPS | 106.4 FPS |
 | the same with the patches' controls set (Mesa as released) | 35.9 FPS | 82.0 FPS | 37.1 FPS | 67.0 FPS |
 | the laptop: Intel UHD 620 | 1,995 FPS | | 1,922 FPS | |
 
 A frame ends with `glFinish` since 2026-12-26 (it read a pixel back before, which cost every frame a copy:
-gears 32.6 and teapot 33.6 FPS that morning are with that, on Mesa as released; `GLBENCH_READBACK=1`). `-empty`
+gears 32.6 and teapot 33.6 FPS that morning are with that, on Mesa as released; `GLBENCH_READBACK=1`). `-angle d` draws every frame at one angle, so that two runs' pictures can be compared to the byte. `-empty`
 clears the picture and draws nothing: 155 FPS, which is what a frame costs the processor through zink before its
 first triangle. Why the patches help and what is left: `docs/gpu/mesa-on-rio.md`.
 
