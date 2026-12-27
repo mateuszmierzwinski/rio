@@ -12,6 +12,11 @@
 
 #include "core/fdt.h"
 
+/* What PLL2 is divided by for the core's clock, before the first power-on: 2
+ * to 7 (anything else: the default, 2). Never 1: PLL2 itself is twice what
+ * anybody runs this core at. */
+void pvr_power_core_divider(uint32_t divider);
+
 /* Everything on: the registers answer afterwards. A step that fails is said,
  * and what was switched on before it goes off again (but for the power
  * domain). KERR_NODEV on a machine that is not a JH7110. The power domain's

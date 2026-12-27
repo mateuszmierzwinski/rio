@@ -103,6 +103,7 @@
 #include "kernel/spidev.h"
 #include "kernel/watchdog.h"
 #include "kernel/procfiles.h"
+#include "drivers/pvr/pvr_power.h"
 #include "kernel/pvrdev.h"
 #include "core/boardspec.h"
 #include "kernel/random.h"
@@ -6873,6 +6874,7 @@ static void offer_the_gpu(uint64_t dtb) {
         namedarea_set_gpu_export(area_as_gpu_buffer);
         kprintf("drm: rc %d\n", drmdev_install());
         if (fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) == KERR_OK) {
+            pvr_power_core_divider((uint32_t)cmdline_number(boot_cmdline, "minikern.pvrclk", 0));
             kprintf("pvr: node rc %d\n", pvrdev_install(&fdt, cmdline_has(boot_cmdline, "minikern.pvrkdl")));
             if (procfs_add("/proc/gpujobs", pvr_sched_times) != KERR_OK ||
                 procfs_add_writer("/proc/gpujobs", pvr_sched_times_reset) != KERR_OK) {

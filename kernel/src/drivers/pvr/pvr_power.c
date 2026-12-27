@@ -23,7 +23,18 @@
 #define RST_GPU_DOMA 22u
 
 #define GPU_ROOT_PLL2 0u
-#define CORE_DIVIDER 3u
+/* The core's clock is PLL2 (1228.8 MHz on this board) divided by this: by 2
+ * since 2026-12-26, 614.4 MHz (Matt's decision; StarFive's own platform code
+ * runs the core at 594 MHz, on a PLL2 of 1188). By 3, 409.6 MHz, is what
+ * mainline Linux and RIO ran it at until then: `minikern.pvrclk=3`. */
+#define CORE_DIVIDER_DEFAULT 2u
+#define CORE_DIVIDER_MOST 7u
+
+static uint32_t core_divider = CORE_DIVIDER_DEFAULT;
+
+void pvr_power_core_divider(uint32_t divider) {
+    core_divider = divider >= 2u && divider <= CORE_DIVIDER_MOST ? divider : CORE_DIVIDER_DEFAULT;
+}
 #define CLOCK_ON (1u << CRG_CLOCK_ENABLE_BIT)
 
 static const uint32_t gates[] = {CLK_GPU_SYS, CLK_GPU_AXI, CLK_GPU_APB, CLK_GPU_CORE_CLK, CLK_GPU_RTC};
@@ -78,7 +89,7 @@ uint64_t pvr_core_hz(void) {
 
 static int clocks_on(void) {
     int rc = crg_select_parent(CRG_SYS, CLK_GPU_ROOT, GPU_ROOT_PLL2);
-    rc = rc != KERR_OK ? rc : crg_set_divider(CRG_SYS, CLK_GPU_CORE, CORE_DIVIDER);
+    rc = rc != KERR_OK ? rc : crg_set_divider(CRG_SYS, CLK_GPU_CORE, core_divider);
     for (uint32_t i = 0; rc == KERR_OK && i < GATES; i++) {
         rc = crg_enable_clock(CRG_SYS, gates[i]);
     }
@@ -114,7 +125,7 @@ int pvr_power_on(const struct fdt *fdt, void (*wait_until)(uint64_t ns)) {
         return KERR_OK;
     }
     klog_kept("pvr: core at %llu kHz (PLL2 %llu kHz / %u)\n", (unsigned long long)(pvr_core_hz() / 1000u),
-            (unsigned long long)(crg_pll2_hz() / 1000u), CORE_DIVIDER);
+            (unsigned long long)(crg_pll2_hz() / 1000u), core_divider);
     return KERR_OK;
 }
 

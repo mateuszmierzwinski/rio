@@ -728,6 +728,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   hands in two fragment jobs a frame. Its last line is the core's clock as the GPU's own timer counts it
   (409,600 kHz measured: the clock tree is right). The questions about this GPU's speed start here
   (`userland/ui/accel/README.md`).
+- **The GPU's core runs at 614.4 MHz** (Matt's decision, 2026-12-26): PLL2 (1228.8 MHz) divided by 2
+  (`pvr_power.c`, `pvr_power_core_divider`); it was divided by 3, 409.6 MHz, as mainline Linux has it, and
+  `minikern.pvrclk=3` is that again. StarFive's own platform code names 594 MHz on a PLL2 of 1188. No voltage is
+  touched. The firmware is told the clock (`core_clock_speed`), `/proc/gpujobs` measures 614,400 kHz from the GPU's
+  own timer, the ladder's checksums are the oracle's, pictures are the same to the byte as at 409.6, 52 C after
+  a minute of drawing. **The Linux oracle still runs at 409.6**: a timing compared with it is compared at
+  `minikern.pvrclk=3`.
 - **KDL's `threads` shows each thread's class and virtual clock** (`rt=`, `vruntime_ms=`, 2026-12-26): who the
   fair class will run next, when something seems starved.
 - **The report of a dying program names the thread and the mapping at the fault** (2026-12-26): "in thread 396
