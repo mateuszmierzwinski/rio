@@ -204,3 +204,8 @@ as fine as 1/65536 of the range, the hardware keeps them apart.
 The experiment switches the earlier sections name (`ACCEL_NO_BLEND`, `ACCEL_NO_COLOR`, `ACCEL_DEPTH`) are gone:
 depth is always on, and blending is per quad. `-windows 96` draws nothing; the layers of `-windows 100` and up are
 opaque now.
+
+Later the same day the cause was also removed in Mesa itself (`patches/mesa/26.3.2`, `docs/gpu/mesa-on-rio.md`):
+a shader that cannot discard is given early tests by the driver, so the first bullet above is no longer needed for
+other programs, and Zink's GL gained from it (gears 36 to 50 FPS). And the model that fits every figure here: a
+pixel costs about 0.6 ns for each instruction group of its shader, which is the core's four pixels a clock.

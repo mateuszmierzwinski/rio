@@ -7,11 +7,24 @@ copy of the signed source on every build.
 **Licence.** These patches change the third-party code they apply to and are under that code's licence:
 - for Linux, GPL-2.0;
 - inside `drivers/gpu/drm/imagination`, GPL-2.0-only OR MIT, per file;
-- for GTK (`gtk3/`), LGPL-2.1-or-later (its section below).
+- for GTK (`gtk3/`), LGPL-2.1-or-later (its section below);
+- for Mesa (`mesa/`), MIT.
 
 The Linux patches build the **Linux oracle** only. Nothing in them is copied into minikern (MIT) unless the file it
 comes from offers MIT, and then it keeps its copyright line (`docs/gpu/GPU_BRINGUP_TASKS.md` §1, ground
 rule 2).
+
+## mesa/26.3.2
+
+Applied by `tools/toolchain/build_userland_musl.sh` (`apply_mesa_patches`, the `mesa` and `mesagl` stages) to a
+fresh copy of Mesa's release tarball, in name order; the stages' names carry a hash of these files. **Licence: MIT,
+as the files they change.** `docs/gpu/mesa-on-rio.md` says what each is for, how it was measured, its control
+switch, and what to do with it when Mesa is updated.
+
+| Patch | Author | What | Plan |
+|---|---|---|---|
+| 0001 pvr: test depth before the fragment shader when it cannot matter | RIO | A fragment shader that cannot end a fragment or change its depth is treated as having declared early tests, so its draws are no longer punch-through and hidden pixels are not shaded | E2.15 |
+| 0002 zink: no robust buffer access and no dynamic colour write enable on pvr | RIO | Two device features Zink enabled that the PowerVR driver pays for in every fragment shader | E2.15 |
 
 ## gtk3/3.24.52
 

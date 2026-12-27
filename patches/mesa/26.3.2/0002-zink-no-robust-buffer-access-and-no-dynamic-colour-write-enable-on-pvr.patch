@@ -1,0 +1,53 @@
+From: RIO
+Subject: [PATCH] zink: on the open PowerVR driver, no robust buffer access and no dynamic colour write enable
+
+Both are device features zink enables whenever the driver has them, and on
+Mesa's PowerVR driver both are paid for in every fragment shader, on a GPU
+whose fill rate is its four pixels a clock divided by the shader's length:
+
+- robustBufferAccess makes the driver compile a bounds check around every
+  read of a uniform buffer. GL needs it only for robust contexts, which are
+  then not offered (the cap is derived from the field cleared here).
+- with VK_EXT_color_write_enable as dynamic state the driver makes every
+  fragment shader read the framebuffer and choose per channel between it
+  and its own result. A shader that reads the framebuffer is submitted as
+  translucent, so nothing it covers is culled. Without the extension zink
+  puts the mask into the pipeline.
+
+ZINK_PVR_ROBUST_BUFFER_ACCESS=1 and ZINK_PVR_COLOR_WRITE_ENABLE=1 keep them.
+
+Licence: MIT, as the file it changes.
+---
+--- a/src/gallium/drivers/zink/zink_screen.c	2026-12-26 21:46:42.913557693 -0500
++++ b/src/gallium/drivers/zink/zink_screen.c	2026-12-26 21:46:42.915686057 -0500
+@@ -3304,6 +3304,30 @@
+    screen->info.mesh_feats.primitiveFragmentShadingRateMeshShader = false;
+    /* if this is used anywhere it should just be enabled with driconf */
+    screen->info.view2d_feats.sampler2DViewOf3D = false;
++
++   /* RIO: the open PowerVR driver compiles a bounds check around every read
++    * of a uniform or storage buffer once robustBufferAccess is enabled on the
++    * device, and its GPU pays for every instruction of a fragment shader on
++    * every pixel. GL needs the feature only for robust contexts, which are
++    * then not offered (the cap is derived from this field).
++    * ZINK_PVR_ROBUST_BUFFER_ACCESS=1 keeps it.
++    */
++   if (zink_driverid(screen) == VK_DRIVER_ID_IMAGINATION_OPEN_SOURCE_MESA &&
++       !debug_get_bool_option("ZINK_PVR_ROBUST_BUFFER_ACCESS", false)) {
++      screen->info.feats.features.robustBufferAccess = VK_FALSE;
++      screen->driver_compiler_workarounds.lower_robustImageAccess2 = false;
++   }
++
++   /* RIO: with colour write enables as dynamic state that driver makes every
++    * fragment shader read the framebuffer and choose, channel by channel,
++    * between it and its own result; a shader that reads the framebuffer is
++    * drawn as translucent, so nothing it covers is ever culled. Without the
++    * extension the mask is part of the pipeline, where it costs nothing.
++    * ZINK_PVR_COLOR_WRITE_ENABLE=1 keeps it.
++    */
++   if (zink_driverid(screen) == VK_DRIVER_ID_IMAGINATION_OPEN_SOURCE_MESA &&
++       !debug_get_bool_option("ZINK_PVR_COLOR_WRITE_ENABLE", false))
++      screen->info.have_EXT_color_write_enable = false;
+ }
+ 
+ static void

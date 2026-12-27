@@ -1,0 +1,128 @@
+From: RIO
+Subject: [PATCH] pvr: test depth before the fragment shader when it cannot matter
+
+Without early_fragment_tests every fragment shader is given a discard for
+helper invocations (pco_nir_pfo, lower_isp_fb) and its draws are then
+submitted as punch-through. For those the hardware runs the shader on every
+fragment of every primitive before it knows which are visible: there is no
+hidden surface removal, and a fragment that fails the depth test has
+already been shaded. On a BXE-4-32 nine opaque full-screen layers cost nine
+times one, with or without a depth buffer.
+
+A shader that cannot end a fragment (no discard or demote), writes neither
+depth, stencil nor a sample mask, has no side effects in memory, and whose
+pipeline uses neither alpha to coverage nor a depth copy into a colour
+output behaves the same whether the tests run before or after it, so it is
+treated as if it had declared early tests.
+
+PVR_NO_AUTO_EARLY_TESTS=1 turns this off.
+
+Licence: MIT, as the file it changes.
+---
+--- a/src/imagination/vulkan/pvr_arch_pipeline.c	2026-12-26 21:46:42.909295119 -0500
++++ b/src/imagination/vulkan/pvr_arch_pipeline.c	2026-12-26 21:46:42.911572650 -0500
+@@ -56,6 +56,7 @@
+ #include "pvr_usc.h"
+ 
+ #include "util/log.h"
++#include "util/u_debug.h"
+ #include "util/macros.h"
+ #include "util/ralloc.h"
+ #include "util/shader_stats.h"
+@@ -2677,6 +2678,84 @@
+    }
+ }
+ 
++/* RIO: whether anything in the shader can end a fragment (a discard, or a
++ * demotion to a helper invocation).
++ */
++static bool pvr_fs_kills_fragments(nir_shader *nir)
++{
++   nir_foreach_function_impl (impl, nir) {
++      nir_foreach_block (block, impl) {
++         nir_foreach_instr (instr, block) {
++            if (instr->type != nir_instr_type_intrinsic)
++               continue;
++
++            switch (nir_instr_as_intrinsic(instr)->intrinsic) {
++            case nir_intrinsic_terminate:
++            case nir_intrinsic_terminate_if:
++            case nir_intrinsic_demote:
++            case nir_intrinsic_demote_if:
++            case nir_intrinsic_demote_samples:
++               return true;
++
++            default:
++               break;
++            }
++         }
++      }
++   }
++
++   return false;
++}
++
++/* RIO: whether the depth and stencil tests may run before the fragment shader
++ * although it does not ask for that with early_fragment_tests.
++ *
++ * Without early tests every fragment shader is given a discard for helper
++ * invocations (pco_nir_pfo) and is then submitted as punch-through, for which
++ * the hardware has to run the shader on every fragment of every primitive
++ * before it knows which are visible: no hidden surface removal, and a
++ * fragment that fails the depth test has already been shaded. When nothing
++ * the shader or the pipeline does can change whether a fragment survives or
++ * what depth it has, and the shader has no side effects, testing early
++ * cannot be told from testing late, so it is done.
++ *
++ * PVR_NO_AUTO_EARLY_TESTS=1 turns this off.
++ */
++static bool
++pvr_fs_can_test_early(nir_shader *nir,
++                      const pco_data *data,
++                      const struct vk_graphics_pipeline_state *state)
++{
++   const uint64_t changes_survival = BITFIELD64_BIT(FRAG_RESULT_DEPTH) |
++                                     BITFIELD64_BIT(FRAG_RESULT_STENCIL) |
++                                     BITFIELD64_BIT(FRAG_RESULT_SAMPLE_MASK);
++
++   if (debug_get_bool_option("PVR_NO_AUTO_EARLY_TESTS", false))
++      return false;
++
++   if (nir->info.fs.uses_discard || nir->info.writes_memory)
++      return false;
++
++   if (nir->info.outputs_written & changes_survival)
++      return false;
++
++   nir_foreach_shader_out_variable (var, nir) {
++      if (var->data.location == FRAG_RESULT_DEPTH ||
++          var->data.location == FRAG_RESULT_STENCIL ||
++          var->data.location == FRAG_RESULT_SAMPLE_MASK)
++         return false;
++   }
++
++   if (data->fs.uses.alpha_to_coverage ||
++       BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_MS_ALPHA_TO_COVERAGE_ENABLE))
++      return false;
++
++   if (data->fs.z_replicate != ~0u)
++      return false;
++
++   return !pvr_fs_kills_fragments(nir);
++}
++
+ static void
+ pvr_preprocess_shader_data(pco_data *data,
+                            nir_shader *nir,
+@@ -2730,6 +2809,11 @@
+       if (state->ms)
+          nir->info.fs.uses_sample_shading |= state->ms->sample_shading_enable;
+ 
++      /* RIO: see pvr_fs_can_test_early. */
++      if (!nir->info.fs.early_fragment_tests &&
++          pvr_fs_can_test_early(nir, data, state))
++         nir->info.fs.early_fragment_tests = true;
++
+       /* TODO: push consts, dynamic state, etc. */
+       break;
+    }

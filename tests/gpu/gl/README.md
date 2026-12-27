@@ -52,11 +52,14 @@ what the two lit scenes share.
 
 | Where | gears at 1280x720 | at 640x360 | teapot at 1280x720 | at 640x360 |
 |---|---|---|---|---|
-| the board: zink over PowerVR BXE-4-32, Mesa 26.3.2 | 32.6 FPS | 66.2 FPS | 33.6 FPS | 56.2 FPS |
-| the laptop: Intel UHD 620 | 1,871 FPS | | 2,183 FPS | |
+| the board: zink over PowerVR BXE-4-32, Mesa 26.3.2 with RIO's patches | 50.5 FPS | 101.1 FPS | 57.9 FPS | 92.6 FPS |
+| the same with the patches' controls set (Mesa as released) | 35.9 FPS | 82.0 FPS | 37.1 FPS | 67.0 FPS |
+| the laptop: Intel UHD 620 | 1,995 FPS | | 1,922 FPS | |
 
-Four times the triangles cost the board nothing at 720p (the teapot is as fast as the gears): its time goes
-into the pixels and into a fixed cost a frame, not into geometry.
+A frame ends with `glFinish` since 2026-12-26 (it read a pixel back before, which cost every frame a copy:
+gears 32.6 and teapot 33.6 FPS that morning are with that, on Mesa as released; `GLBENCH_READBACK=1`). `-empty`
+clears the picture and draws nothing: 155 FPS, which is what a frame costs the processor through zink before its
+first triangle. Why the patches help and what is left: `docs/gpu/mesa-on-rio.md`.
 
 The board's pictures are the laptop's (`-ppm`). **A timing run saves its picture and somebody looks at it**:
 on 2026-12-26 a firmware setting made "nine layers in 1.1 ms", and the pictures were one flat colour.

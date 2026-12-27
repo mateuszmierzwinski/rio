@@ -91,11 +91,12 @@ struct glscene_options {
     int width, height;
     double seconds;
     const char *ppm;
+    int empty; /* -empty: the picture is cleared and nothing drawn: what a frame costs before its first triangle */
 };
 
-/* [-size w h] [-seconds n] [-ppm file]; 1280x720 for 20 seconds without. */
+/* [-size w h] [-seconds n] [-ppm file] [-empty]; 1280x720 for 20 seconds without. */
 static inline struct glscene_options glscene_options(int argc, char **argv) {
-    struct glscene_options o = {1280, 720, 20, NULL};
+    struct glscene_options o = {1280, 720, 20, NULL, 0};
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-size") == 0 && i + 2 < argc) {
             o.width = atoi(argv[++i]), o.height = atoi(argv[++i]);
@@ -103,6 +104,8 @@ static inline struct glscene_options glscene_options(int argc, char **argv) {
             o.seconds = atof(argv[++i]);
         } else if (strcmp(argv[i], "-ppm") == 0 && i + 1 < argc) {
             o.ppm = argv[++i];
+        } else if (strcmp(argv[i], "-empty") == 0) {
+            o.empty = 1;
         }
     }
     return o;
@@ -153,7 +156,11 @@ static inline int glscene_run(const struct glbench *b, const struct glscene_opti
     struct glbench_count count = {0};
     double from = glbench_now();
     do {
-        draw(scene, (float)((glbench_now() - from) * 70.0));
+        if (o->empty) {
+            glscene_clear();
+        } else {
+            draw(scene, (float)((glbench_now() - from) * 70.0));
+        }
         glbench_frame_done();
     } while (!glbench_count(&count, name, o->seconds));
     return o->ppm != NULL ? glbench_save(b, o->ppm) : 0;

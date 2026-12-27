@@ -130,6 +130,17 @@ mesa_options="-Dvulkan-drivers=imagination -Dgallium-drivers= -Dplatforms= -Dope
 	-Dgles2=disabled -Degl=disabled -Dglx=disabled -Dgbm=disabled -Dvalgrind=disabled -Dlibunwind=disabled
 	-Dvulkan-layers= -Dtools="
 
+# RIO's patches to Mesa (patches/mesa/26.3.2, MIT as Mesa; docs/gpu/mesa-on-rio.md
+# says what each is for and what to do when Mesa is updated). A changed patch is
+# a new stage, so both Mesa builds are made again. The host's four programs
+# (build_mesahost) are built unpatched: no patch touches what they compile.
+mesa_patches_hash=$(cat "$root"/patches/mesa/26.3.2/*.patch | sha256sum | cut -c1-12)
+apply_mesa_patches() {
+	for p in "$root"/patches/mesa/26.3.2/*.patch; do
+		patch -p1 --forward --quiet < "$p" || fail "mesa: $(basename "$p") did not apply"
+	done
+}
+
 # build_mesahost builds the four programs of Mesa's own build that make its
 # internal shaders: they run here, on the build host, and are no part of what
 # the board gets. They need the host's LLVM, clang, libclc and SPIRV-Tools
@@ -151,6 +162,7 @@ build_mesahost() {
 # programs. No LLVM on the board: this driver's own compiler does not use it.
 build_mesa() {
 	unpack mesa-26.3.2.tar.xz mesa
+	apply_mesa_patches
 	# shellcheck disable=SC2086
 	PATH="$hosttools/bin:$PATH" PKG_CONFIG_SYSROOT_DIR="$staging" meson setup build \
 		--cross-file "$base/cross/meson-riscv64-musl.ini" --prefix=/usr --libdir=lib --buildtype=release \
@@ -169,6 +181,7 @@ build_mesa() {
 # compiler runs off that (a store fault at the stack's guard page).
 build_mesagl() {
 	unpack mesa-26.3.2.tar.xz mesa-gl
+	apply_mesa_patches
 	PKG_CONFIG_SYSROOT_DIR="$staging" meson setup build \
 		--cross-file "$base/cross/meson-riscv64-musl.ini" --prefix=/usr --libdir=lib --buildtype=release \
 		-Dvulkan-drivers= -Dgallium-drivers=zink -Dplatforms= -Dopengl=true -Dgles1=disabled -Dgles2=enabled \
@@ -214,6 +227,6 @@ check_libs() {
 fetch_and_check
 mkdir -p "$work" "$staging"
 write_cross_files
-run_stages zlib:1.4 expat:2.11.0 zstd:1.6.0 libdrm:2.4.134 vulkan:1.4.341 vulkantools:1.4.341 mesahost:26.3.2 mesa:26.3.2 mesagl:26.3.2
+run_stages zlib:1.4 expat:2.11.0 zstd:1.6.0 libdrm:2.4.134 vulkan:1.4.341 vulkantools:1.4.341 mesahost:26.3.2 "mesa:26.3.2-rio-$mesa_patches_hash" "mesagl:26.3.2-rio-$mesa_patches_hash"
 check_libs
 log "staging: $staging"

@@ -94,11 +94,21 @@ static inline GLuint glbench_program(const char *vertex, const char *fragment) {
     return p;
 }
 
-/* A frame is done when the GPU has drawn it: one pixel read back makes the
- * driver wait for that, as a swap of buffers would. */
+/* A frame is done when the GPU has drawn it: glFinish waits for that, as a
+ * swap of buffers that waits for the vsync would. (Until 2026-12-26 this read
+ * one pixel back instead, which made every frame pay for a copy out of the
+ * picture and a second wait: `GLBENCH_READBACK=1` is that way.) */
 static inline void glbench_frame_done(void) {
+    static int readback = -1;
     unsigned char px[4];
-    glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    if (readback < 0) {
+        readback = getenv("GLBENCH_READBACK") != NULL;
+    }
+    if (readback) {
+        glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    } else {
+        glFinish();
+    }
 }
 
 /* The counter: every five seconds "N frames in S seconds = F FPS", as
