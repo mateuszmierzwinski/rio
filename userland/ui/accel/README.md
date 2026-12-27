@@ -121,6 +121,9 @@ What that says:
   PartitionMask=0x00000003, ISPCtl=0x80033000)": it narrows the fragment stage to what one dust is given. Mesa
   computes more (ten partitions, four ISP tiles in flight for this core); the firmware's word is the last.
   **This is the best lead left**: whether a partition mask of 3 is right for this core, and who decides it.
+  Decoded with Mesa's register description: skip-initial-headers on, **process-empty-tiles on**, sample
+  position on, pipe number 3; and two pixel partitions (each holds one 16x16 tile's output registers), so the
+  shading cluster works on two tiles at a time where Mesa asked for ten.
 
 Open, in the order they would pay: the core clock (up to 1.45 times, a value to be taken from StarFive's tree);
 why opaque overdraw is processed (Mesa or the power-up); what the proprietary stack does on this board for the
