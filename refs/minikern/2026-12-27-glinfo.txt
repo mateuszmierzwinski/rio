@@ -1,0 +1,38 @@
+# 2026-12-27: glinfo -b on the board after a boot (kernel and Mesa of commit 8e8cf86 with RIO's nine patches, displayd -g).
+display server: displayd
+WARNING: powervr is not a conformant Vulkan implementation, testing use only.
+    process: 268
+    composing: on the GPU (the accelerant: Vulkan, into the back buffer it shares; small plain frames on a processor)
+    desktop: 1280x720
+    Wayland clients served: yes
+display: hdmi, 1280x720 at 60.000 Hz, monitor present
+direct rendering: Yes (the program's own Vulkan driver talks to the kernel; no server in between)
+    render node /dev/dri/renderD128: there
+    display card /dev/dri/card1: there
+    kernel GPU driver: up, core 36.50.54.182 at 614.4 MHz, 0 resets since boot
+    window pictures: GPU buffers shared with the display server (no copy), or none without one
+window system: none (EGL surfaceless; RIO has no X, so no GLX)
+EGL vendor string: Mesa Project
+EGL version string: 1.5
+EGL client APIs: OpenGL OpenGL_ES 
+OpenGL ES vendor string: Mesa
+OpenGL ES renderer string: zink Vulkan 1.2(PowerVR B-Series BXE-4-32 MC1 (IMAGINATION_OPEN_SOURCE_MESA))
+OpenGL ES version string: OpenGL ES 3.1 Mesa 26.3.2
+OpenGL ES shading language version string: OpenGL ES GLSL ES 3.10
+Mesa's coverage of OpenGL ES on this GPU:
+    OpenGL ES 2.0: all of it
+    OpenGL ES 3.0: all of it
+    OpenGL ES 3.1: all of it
+    OpenGL ES 3.2: not all of it
+    shader stages: vertex, fragment, compute
+    extensions: 134 of OpenGL ES; compressed texture formats: 51
+limits:
+    GL_MAX_TEXTURE_SIZE = 4096
+    GL_MAX_RENDERBUFFER_SIZE = 4096
+    GL_MAX_VERTEX_ATTRIBS = 16
+    GL_MAX_TEXTURE_IMAGE_UNITS = 16
+    GL_MAX_DRAW_BUFFERS = 4
+    GL_MAX_SAMPLES = 4
+    GL_MAX_3D_TEXTURE_SIZE = 2048
+    GL_MAX_UNIFORM_BUFFER_BINDINGS = 96
+    GL_MAX_VIEWPORT_DIMS = 4096 x 4096

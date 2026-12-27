@@ -102,6 +102,7 @@ static struct {
     bool has_demo;          /* -d: the painted demo windows are open */
     uint32_t menu;          /* the open Menu's window; 0: closed */
     uint32_t submenu;       /* the window of its open submenu; 0: none */
+    int status_said;        /* what /run/displayd.status says: 0 nothing yet, 1 a processor composes, 2 the GPU */
     struct menu menu_state; /* what is typed, picked out and open in it (menu.h) */
     int32_t menu_x, menu_y; /* where the pointer was when the Menu last followed it: a pointer at rest leaves the keys' choice alone */
     int32_t icon;           /* the desktop icon pressed last; -1: none */
@@ -1527,6 +1528,29 @@ static void input_and_cursor_first(double t) {
 
 /* What changed, composed and shown: by the GPU when it was asked for and is
  * there, and on a processor from the frame it fails at (said once). */
+#define STATUS_PATH "/run/displayd.status"
+
+/* How the desktop is composed, said in a file for whoever asks (glinfo: what
+ * glxinfo's first lines are elsewhere). Written when it changes, which is
+ * once or twice in a run: never a frame's own work. */
+static void say_how_it_composes(bool on_the_gpu) {
+    int said = on_the_gpu ? 2 : 1;
+    FILE *f;
+    if (d.status_said == said) {
+        return;
+    }
+    d.status_said = said;
+    f = fopen(STATUS_PATH, "w");
+    if (f == NULL) {
+        return;
+    }
+    fprintf(f, "pid: %d\ncomposing: %s\nscreen: %dx%d\nwayland: %s\n", (int)getpid(),
+            on_the_gpu ? "on the GPU (the accelerant: Vulkan, into the back buffer it shares; small plain frames on a processor)"
+                       : "on a processor (canvas)",
+            d.back.width, d.back.height, d.has_wayland ? "yes" : "no");
+    fclose(f);
+}
+
 static void compose_the_frame(void) {
     int32_t shown = d.gpu_on ? gpu_compose(&d.gpu, &d.scene, show, &d.screen) : -1;
     if (shown < 0 && d.gpu_on) {
@@ -1534,6 +1558,7 @@ static void compose_the_frame(void) {
         d.gpu_on = false;
         scene_patches_only(&d.scene, false); /* scene_compose wants its glass whole */
     }
+    say_how_it_composes(d.gpu_on);
     d.stats.rects += shown >= 0 ? (uint32_t)shown : scene_compose(&d.scene, show, &d.screen);
 }
 

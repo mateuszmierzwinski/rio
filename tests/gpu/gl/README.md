@@ -41,8 +41,21 @@ eglscanout 60 1280 640 16 test.gpu.picture
 
 ## glinfo and gears: what glxinfo and glxgears are elsewhere (2026-12-26)
 
-RIO has no X server and so no GLX: GL here is OpenGL ES through EGL with no window system. `glinfo [-b]` prints
-who draws (vendor, renderer, version, shading language), the limits and the extensions of EGL and of GL.
+RIO has no X server and so no GLX: GL here is OpenGL ES through EGL with no window system. `glinfo [-b]`
+(`/usr/bin/glinfo` on the board) tells what glxinfo tells, in its order (Matt, 2026-12-27: "glxinfo-like data:
+displayd status, DRI status and instructions coverage by mesa"):
+
+- **the display server**: displayd's process, whether it composes on the GPU or on a processor, the desktop's
+  size and whether it serves Wayland clients (displayd says so in `/run/displayd.status`, written when it
+  changes), and the display (`/proc/display`: output, mode, rate, monitor);
+- **direct rendering**: Yes or No, the two DRM nodes, and the kernel's GPU driver (up, the core and its clock,
+  resets since boot);
+- who draws (vendor, renderer, version, shading language);
+- **Mesa's coverage of OpenGL ES on this GPU**: each version whole or not, the shader stages, and for the
+  version it stops short of, its parts one by one. Today: 2.0, 3.0 and 3.1 whole, vertex, fragment and compute
+  shaders, 134 extensions, and 14 of the 21 extensions OpenGL ES 3.2 was made of (no geometry or tessellation
+  shaders, no texture buffers or cube map arrays, no advanced blend equations);
+- the limits and the extensions of EGL and of GL.
 `gears [-size w h] [-seconds n] [-ppm file]` turns the three lit gears into a picture of its own and counts the
 frames as glxgears does (`N frames in 5.0 seconds = F FPS`); `-ppm` saves the last picture. Both are built with
 the GL stack (`tools/toolchain/build_userland_musl.sh`), and run with the environment at the top of this file.
