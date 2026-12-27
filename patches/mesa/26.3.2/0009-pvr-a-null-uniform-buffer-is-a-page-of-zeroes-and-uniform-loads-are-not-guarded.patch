@@ -1,0 +1,171 @@
+From: RIO
+Subject: [PATCH] pvr: a null uniform buffer is a page of zeroes, and uniform loads are not guarded
+
+With the nullDescriptor feature enabled (zink refuses a driver without it
+and always enables it) every load from a uniform buffer was wrapped in a
+test for a null descriptor: the test worked out in each shader invocation
+from the descriptor's four words, and an if around each component's load.
+A lit fragment shader that reads one vec3 uniform compiled to 64
+instruction groups, some 30 of them this; on a BXE-4-32 a pixel costs what
+its shader is long.
+
+A null uniform buffer's descriptor is now written with the address of the
+device's page of zeroes (null_state.zero_bo: 16 KiB, which is
+maxUniformBufferRange) and size 0. A load from it reads zeroes, as the
+feature demands, with no test. Its size is still asked through the guard
+and is 0. A dynamic offset is not added to a buffer whose size is 0, so
+the read stays in the page. Storage buffers, images and textures are
+guarded as before: a store must be dropped and a texture's size be 0.
+
+Through zink at 1280x720: gears 120 -> 173 FPS, teapot 124 -> 168; the
+gears' fragment shader 64 -> 34 instruction groups. Pictures are the same
+to the byte.
+
+PVR_GUARD_UNIFORM_LOADS=1 guards the loads as before.
+
+Licence: MIT, as the files it changes.
+---
+diff -ru a/src/imagination/pco/pco_internal.h b/src/imagination/pco/pco_internal.h
+--- a/src/imagination/pco/pco_internal.h	2026-12-27 04:49:21.298632018 -0500
++++ b/src/imagination/pco/pco_internal.h	2026-12-27 04:49:21.300928025 -0500
+@@ -1851,6 +1851,12 @@
+    pco_nir_lower_null_descriptor_image = (1 << 3),
+ 
+    pco_nir_lower_null_descriptor_all = BITFIELD_MASK(4),
++
++   /* RIO: loads from uniform buffers too. Not part of "all": the Vulkan
++    * driver points a null uniform buffer at a page of zeroes, so a load from
++    * one reads zeroes with no test (pvr_arch_descriptor_set.c).
++    */
++   pco_nir_lower_null_descriptor_ubo_load = (1 << 4),
+ } pco_nir_lower_null_descriptor_options;
+ 
+ bool pco_nir_lower_null_descriptors(
+diff -ru a/src/imagination/pco/pco_nir.c b/src/imagination/pco/pco_nir.c
+--- a/src/imagination/pco/pco_nir.c	2026-12-27 04:49:21.303050758 -0500
++++ b/src/imagination/pco/pco_nir.c	2026-12-27 04:49:21.304828094 -0500
+@@ -1005,10 +1005,25 @@
+    }
+ 
+    if (data->common.null_descriptor) {
+-      NIR_PASS(_,
+-               nir,
+-               pco_nir_lower_null_descriptors,
+-               pco_nir_lower_null_descriptor_all);
++      /* RIO: loads from uniform buffers are not guarded.
++       *
++       * With the nullDescriptor feature on (zink always asks for it) every
++       * read of a uniform was wrapped in "is this descriptor null?": the
++       * test worked out in each fragment, and an if around each component's
++       * load. A lit fragment shader that reads one vec3 uniform compiled to
++       * 64 instruction groups, some 35 of them this, and on this GPU a
++       * pixel costs what its shader is long. The Vulkan driver writes a
++       * null uniform buffer as the device's page of zeroes instead
++       * (pvr_arch_descriptor_set.c), which reads as the feature demands with
++       * no test. PVR_GUARD_UNIFORM_LOADS=1 guards them as before.
++       */
++      pco_nir_lower_null_descriptor_options guarded =
++         pco_nir_lower_null_descriptor_all;
++
++      if (getenv("PVR_GUARD_UNIFORM_LOADS"))
++         guarded |= pco_nir_lower_null_descriptor_ubo_load;
++
++      NIR_PASS(_, nir, pco_nir_lower_null_descriptors, guarded);
+    }
+ 
+    NIR_PASS(_, nir, pco_nir_lower_vk, data);
+diff -ru a/src/imagination/pco/pco_nir_lower_null_descriptors.c b/src/imagination/pco/pco_nir_lower_null_descriptors.c
+--- a/src/imagination/pco/pco_nir_lower_null_descriptors.c	2026-12-27 04:49:21.294043728 -0500
++++ b/src/imagination/pco/pco_nir_lower_null_descriptors.c	2026-12-27 04:49:21.295863828 -0500
+@@ -35,11 +35,17 @@
+          break;
+ 
+       case nir_intrinsic_get_ubo_size:
+-      case nir_intrinsic_load_ubo:
+          if (!(options & pco_nir_lower_null_descriptor_ubo))
+             return NULL;
+ 
+          break;
++
++      case nir_intrinsic_load_ubo:
++         /* RIO: guarded only when asked for by itself. */
++         if (!(options & pco_nir_lower_null_descriptor_ubo_load))
++            return NULL;
++
++         break;
+ 
+       case nir_intrinsic_get_ssbo_size:
+       case nir_intrinsic_load_ssbo:
+diff -ru a/src/imagination/vulkan/pvr_arch_cmd_buffer.c b/src/imagination/vulkan/pvr_arch_cmd_buffer.c
+--- a/src/imagination/vulkan/pvr_arch_cmd_buffer.c	2026-12-27 04:49:21.310033078 -0500
++++ b/src/imagination/vulkan/pvr_arch_cmd_buffer.c	2026-12-27 04:49:21.311772212 -0500
+@@ -3226,9 +3226,15 @@
+             pipeline_layout->set_layouts[desc_set]);
+ 
+       for (unsigned u = 0; u < set_layout->dynamic_buffer_count; ++u) {
+-         set->dynamic_buffers[u].offset =
++         const uint32_t offset =
+             has_dyn_offs ? pBindDescriptorSetsInfo->pDynamicOffsets[dyn_off++]
+                          : 0;
++
++         /* RIO: a null buffer (size 0) is read at its start whatever the
++          * offset: a null uniform buffer is one page of zeroes.
++          */
++         set->dynamic_buffers[u].offset =
++            set->dynamic_buffers[u].size != 0 ? offset : 0;
+       }
+ 
+       if (pBindDescriptorSetsInfo->stageFlags & VK_SHADER_STAGE_ALL_GRAPHICS) {
+diff -ru a/src/imagination/vulkan/pvr_arch_descriptor_set.c b/src/imagination/vulkan/pvr_arch_descriptor_set.c
+--- a/src/imagination/vulkan/pvr_arch_descriptor_set.c	2026-12-27 04:49:21.306528666 -0500
++++ b/src/imagination/vulkan/pvr_arch_descriptor_set.c	2026-12-27 04:49:21.308241243 -0500
+@@ -19,6 +19,28 @@
+ #include "pvr_physical_device.h"
+ #include "pvr_sampler.h"
+ 
++/* RIO: a null buffer's descriptor. All zeroes, but for a uniform buffer: its
++ * address is the device's page of zeroes (as large as the largest uniform
++ * buffer there may be), so that a shader reads zeroes from it without
++ * testing for null (pco_nir.c); its size stays 0, which is what its size
++ * is asked to be, and what says a dynamic offset is not to be added.
++ */
++static struct pvr_buffer_descriptor
++null_buffer_descriptor(const struct pvr_descriptor_set *set,
++                       const struct pvr_descriptor_set_layout_binding *binding)
++{
++   const struct pvr_device *device =
++      container_of(set->layout->vk.base.device, struct pvr_device, vk);
++   struct pvr_buffer_descriptor desc = { 0 };
++
++   if (binding->type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
++       binding->type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) {
++      desc.addr = device->null_state.zero_bo->vma->dev_addr.addr;
++   }
++
++   return desc;
++}
++
+ static void
+ write_buffer(const struct pvr_descriptor_set *set,
+              const VkDescriptorBufferInfo *buffer_info,
+@@ -29,7 +51,10 @@
+    void *desc_mapping = (uint8_t *)set->mapping + desc_offset;
+ 
+    if (buffer_info->buffer == VK_NULL_HANDLE) {
+-      memset(desc_mapping, 0, sizeof(struct pvr_buffer_descriptor));
++      const struct pvr_buffer_descriptor null_desc =
++         null_buffer_descriptor(set, binding);
++
++      memcpy(desc_mapping, &null_desc, sizeof(null_desc));
+       return;
+    }
+ 
+@@ -61,7 +86,7 @@
+       &set->dynamic_buffers[desc_offset];
+ 
+    if (buffer_info->buffer == VK_NULL_HANDLE) {
+-      memset(desc_mapping, 0, sizeof(*desc_mapping));
++      *desc_mapping = null_buffer_descriptor(set, binding);
+       return;
+    }
+ 

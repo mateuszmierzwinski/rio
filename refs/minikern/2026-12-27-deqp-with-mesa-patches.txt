@@ -14,3 +14,15 @@
 08:13:05 run_cts_minikern: 16943 cases; # up=1 asleep=0 core=36.50.54.182 core_hz=614399999 lost=26007 sent=3902 interrupts=5499 missed=0 from_firmware=0 resets=0 sleeps=0
 08:40:01 run_cts_minikern:    4644 NotSupported   12299 Pass ; # up=1 asleep=0 core=36.50.54.182 core_hz=614399999 lost=381370 sent=59637 interrupts=63864 missed=0 from_firmware=233 resets=0 sleeps=0
 08:40:02 run_cts_minikern: 0 differ from Linux, 0 of them for the worse; /home/mmierzwinski/ExtDrive/RIO/.cache/cts/20261227T081253Z
+
+# With the ninth patch (0009, null uniform buffers; libvulkan_powervr_mesa.so sha256 920710a5bacbfb12b46749caf856b2befdf1b4aa9d2e7890cf326de3bbd1fc50 stripped):
+09:49:15 run_cts_minikern: 16943 cases; # up=1 asleep=0 core=36.50.54.182 core_hz=614399999 lost=266554 sent=29583 interrupts=44686 missed=0 from_firmware=0 resets=0 sleeps=0
+10:16:26 run_cts_minikern:    4644 NotSupported   12299 Pass ; # up=1 asleep=0 core=36.50.54.182 core_hz=614399999 lost=622538 sent=85366 interrupts=103151 missed=0 from_firmware=233 resets=0 sleeps=0
+10:16:26 run_cts_minikern: 0 differ from Linux, 0 of them for the worse; /home/mmierzwinski/ExtDrive/RIO/.cache/cts/20261227T094903Z
+#
+# The oracle's list holds five robustness cases and no null-descriptor ones. Khronos' own, run by name on the board
+# (deqp-vk --deqp-caselist-file: the 792 cases of dEQP-VK.robustness.robustness2.* that name null_descriptor and
+# uniform_buffer: bind and push, plain and dynamic), once with the patch and once with PVR_GUARD_UNIFORM_LOADS=1:
+#   patched: Passed: 216/792 (27.3%);
+#   guarded: Passed: 216/792 (27.3%);
+# and every case ends the same way both ways (the two lists of results are the same file).

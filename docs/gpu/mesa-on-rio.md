@@ -39,6 +39,7 @@ proportion to its draws has found another place like patch 0005's.
 | 0006 pvr: small buffers given back are kept and handed out again | `src/imagination/vulkan/pvr_bo.c`, `pvr_bo.h`, `pvr_arch_device.c` | **Processor time.** Every frame created and destroyed two kernel buffers (its control stream, and a suballocator's backing that a large allocation had evicted). Freed plain buffers up to 1 MiB are kept mapped, eight at most, and reused by size | `PVR_NO_KEPT_BUFFERS=1` |
 | 0007 pvr: dynamic renders of one shape share a render state, kept for the next | `src/imagination/vulkan/pvr_device.c`, `pvr_device.h`, `pvr_framebuffer.h`, `pvr_arch_cmd_buffer.c` | **Processor time, the largest so far.** Every `vkCmdBeginRendering` (zink renders so) built a render state and the command buffer's reset destroyed it: a free list, a render target dataset and five buffers in the kernel a frame. A state depends on the render's shape only, so renders of one shape share one, as renders through one framebuffer always have, and eight idle ones are kept | `PVR_NO_RENDER_STATE_CACHE=1` |
 | 0008 pvr: an image with an explicit plane layout begins at the plane's offset | `src/imagination/vulkan/pvr_image.c`, `pvr_image.h` | **A wrong picture.** An imported image's plane offset (`VkSubresourceLayout.offset`; EGL's `EGL_DMA_BUF_PLANE0_OFFSET_EXT` through zink) was refused by an assert only, so a release build sampled from the memory's start. Needed for a decoder's NV12 chroma plane and for pictures that are parts of larger buffers | none: it is a correction |
+| 0009 pvr: a null uniform buffer is a page of zeroes, and uniform loads are not guarded | `src/imagination/pco/pco_nir.c`, `pco_nir_lower_null_descriptors.c`, `pco_internal.h`, `src/imagination/vulkan/pvr_arch_descriptor_set.c`, `pvr_arch_cmd_buffer.c` | **GPU time a pixel, the largest so far.** zink requires and enables `nullDescriptor`, and every uniform read was then wrapped in a test for a null descriptor worked out in each fragment: 30 of the 64 instruction groups of a lit shader. A null uniform buffer is written as the device's page of zeroes, which reads as the feature demands with no test | `PVR_GUARD_UNIFORM_LOADS=1` |
 
 Each control restores Mesa's behaviour in a running program, so a suspected regression is checked in one run.
 
@@ -65,6 +66,10 @@ With 0007 (2026-12-27): gears 96 -> 120 FPS and teapot 98.5 -> 125 at 1280x720; 
 frame 177 -> 405 at 640x400 (a frame's fixed cost 5.6 ms -> 2.5 ms). The still pictures are the same to the
 byte, the ladder's checksums are the oracle's.
 
+With 0009 (2026-12-27): gears 120 -> 173 FPS and teapot 124 -> 168 at 1280x720; gears 235 -> 277 at 640x400; the
+gears' fragment shader 64 -> 34 instruction groups (720 -> 376 bytes). The still pictures are the same to the
+byte, the ladder's checksums are the oracle's.
+
 "Unpatched" is the same libraries with the first three controls set; all but the last column are with the GPU's
 core at 409.6 MHz. The last is the kernel's change of the same day (`minikern.pvrclk=3` is the old clock), not
 Mesa's. Four windows gained from none of these: their time was the processor's, which 0005 cured.
@@ -84,12 +89,19 @@ out behind a switch, and every picture above was compared with and without it. T
 and one-pixel lines. Mesa's own internal shaders have never had the guard. That is evidence, not proof: a
 picture with stray pixels along edges is this patch's signature (`PVR_HELPER_GUARD=1`).
 
-**Khronos' tests with the patches (2026-12-27, with six and again with all seven):** the 16,943 cases of `refs/linux-oracle/deqp`
-(`tools/linux/run_cts_minikern.sh .cache/b5/deqp`): 12,299 Pass, 4,644 NotSupported, **none differing from
-Linux's result with Mesa as released**, in 28 minutes each time, the core at 614.4 MHz and the desktop composed on the GPU
-throughout (`refs/minikern/2026-12-27-deqp-with-mesa-patches.txt`). That list is the part of the suite the oracle
-ran, not all of Vulkan's; for a wrong picture outside it 0004 and then 0001 are still the patches to suspect
-first. **Run it again after every change to a patch.**
+**Khronos' tests with the patches (2026-12-27, after the sixth, seventh, eighth and ninth):** the 16,943 cases
+of `refs/linux-oracle/deqp` (`tools/linux/run_cts_minikern.sh .cache/b5/deqp`): 12,299 Pass, 4,644 NotSupported,
+**none differing from Linux's result with Mesa as released**, in 28 minutes each time, the core at 614.4 MHz and
+the desktop composed on the GPU throughout (`refs/minikern/2026-12-27-deqp-with-mesa-patches.txt`).
+**What that list is worth: little, for these patches.** It is what the oracle ran: API information and memory
+cases almost entirely (2,220 `api.info.unsupported_image_usage`, the format-property queries, 496
+`memory.zero_initialize_device_memory`), five cases that touch robustness, none that draws with a shader of
+any length. It says the driver still answers and allocates as Linux's does. What says the pictures are right
+is the ladder's seven checksums, the GL probes, the benchmarks' still pictures compared to the byte, and for
+0009 the suite's own null-descriptor cases run by name: the 792 of `dEQP-VK.robustness.robustness2.*` that
+name `null_descriptor` and `uniform_buffer` end the same way, case for case, with the patch and with its control
+(216 pass, 576 are not supported on this device, none fails). **Run it again after every change to a patch,
+and run the cases that exercise what the patch touches.**
 
 ## Known cost left in Mesa (not patched yet)
 
@@ -131,6 +143,12 @@ first. **Run it again after every change to a patch.**
      an error that only an assert reads, and in `pvr_BindImageMemory2` whether the offset is used. Check with
      `vpuframe` (`tests/gpu/gl/README.md`): the chroma of a frame is imported at an offset, and a picture with
      wrong colours is this.
+   - **0009**: look in `pco_nir.c` whether `pco_nir_lower_null_descriptors` is still run with every kind when
+     `nullDescriptor` is on, and in `pvr_arch_descriptor_set.c` whether a null buffer is still written as zeroes
+     (if upstream points it at `null_state.zero_bo` themselves, drop the patch). Check with
+     `PCO_DEBUG_PRINT=fs,stats gears`: the lit shader is 34 instruction groups with the patch and 64 without.
+     **Run Khronos' null-descriptor cases** (`dEQP-VK.robustness.robustness2.*null_descriptor*`), which the
+     oracle's list does not hold.
    - **0002**: look in `zink_screen.c` whether the device is still created with every supported feature
      (`pEnabledFeatures = &screen->info.feats.features`) and whether `have_EXT_color_write_enable` still decides
      the dynamic state. Carry the two assignments to a place that runs after the driver is identified and before

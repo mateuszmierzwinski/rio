@@ -52,7 +52,8 @@ what the two lit scenes share.
 
 | Where | gears at 1280x720 | at 640x360 | teapot at 1280x720 | at 640x360 |
 |---|---|---|---|---|
-| the board: zink over PowerVR BXE-4-32 at 614 MHz, Mesa 26.3.2 with RIO's seven patches (2026-12-27) | **120.2 FPS** | | **125.0 FPS** | |
+| the board: zink over PowerVR BXE-4-32 at 614 MHz, Mesa 26.3.2 with RIO's nine patches (2026-12-27) | **173.3 FPS** | | **168.4 FPS** | |
+| the same with seven patches | 120.2 FPS | | 125.0 FPS | |
 | the same with six patches | 95.5 FPS | | 96.7 FPS | |
 | the same with the first four patches | 88.9 FPS | 136.7 FPS | 93.8 FPS | 127.2 FPS |
 | the same with the core at 409.6 MHz (`minikern.pvrclk=3`) | 71.0 FPS | 122.2 FPS | 74.0 FPS | 106.4 FPS |
@@ -104,8 +105,9 @@ the kernel alone, by `/proc/drmcalls` before and after), because it built the wh
 a framebuffer object of Vulkan's older kind, which the driver always kept, and clears a 720p picture 586 times
 a second: what is left between 405 and that is zink's own work a frame and the second fragment job.
 
-**Where a frame's time goes with the eight patches (1280x720, `/proc/gpujobs`, 2026-12-27).** The GPU is the
-limit now, not the processor:
+**Where a frame's time went with eight patches (1280x720, `/proc/gpujobs`, 2026-12-27).** The GPU was the
+limit, not the processor, which is what pointed at the shaders' length (patch 0009 then took 30 of the lit
+shader's 64 instruction groups away: gears 173 FPS, teapot 168):
 
 | a frame | in all | the GPU sorting geometry | the GPU painting | the rest (the processor: zink, the driver, the kernel) |
 |---|---|---|---|---|
