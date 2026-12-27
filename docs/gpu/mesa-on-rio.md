@@ -29,18 +29,25 @@ one of two things:
 | 0001 pvr: test depth before the fragment shader when it cannot matter | `src/imagination/vulkan/pvr_arch_pipeline.c` | Every shader without `early_fragment_tests` got a helper-invocation discard and was drawn punch-through: shaded on every fragment of every primitive. A shader that cannot end a fragment, writes no depth, stencil or sample mask, has no side effects, and whose pipeline has no alpha to coverage and no depth copy, is now treated as having declared early tests | `PVR_NO_AUTO_EARLY_TESTS=1` |
 | 0002 zink: no robust buffer access and no dynamic colour write enable on pvr | `src/gallium/drivers/zink/zink_screen.c` | Zink enabled `robustBufferAccess` (the driver then compiles a bounds check around every uniform read) and used `VK_EXT_color_write_enable` as dynamic state (the driver then makes every shader read the framebuffer and select per channel, which also makes every draw translucent). Both off for the open PowerVR driver; robust GL contexts are not offered | `ZINK_PVR_ROBUST_BUFFER_ACCESS=1`, `ZINK_PVR_COLOR_WRITE_ENABLE=1` |
 
+| 0003 pvr: no coverage code in the shader of a plainly single-sampled pipeline | `src/imagination/pco/pco_nir.c`, `pco_nir_pvfio.c`, `pco_data.h`, `pco_internal.h`, `src/imagination/vulkan/pvr_arch_pipeline.c` (after 0001) | Every shader worked out on every pixel whether alpha to coverage is on and whether its sample is in the sample mask. For a pipeline made with one sample, its mask bit set, no alpha to coverage and none of them dynamic, the alpha-to-coverage lowering is not run and the sample check is not added. A shader of an interpolated colour: 24 instruction groups to 17 | `PVR_NO_PLAIN_COVERAGE=1` |
+
 Each control restores Mesa's behaviour in a running program, so a suspected regression is checked in one run.
 
 ### Measured (the board, 2026-12-26, frames a second)
 
-| | unpatched | patched |
-|---|---|---|
-| gears 1280x720 | 35.9 | 50.5 |
-| gears 640x360 | 82.0 | 101.1 |
-| teapot 1280x720 | 37.1 | 57.9 |
-| teapot 640x360 | 67.0 | 92.6 |
+| | unpatched | 0001 + 0002 | + 0003 |
+|---|---|---|---|
+| gears 1280x720 | 35.9 | 50.5 | 53.8 |
+| gears 640x360 | 82.0 | 101.1 | |
+| teapot 1280x720 | 37.1 | 57.9 | 60.6 |
+| teapot 640x360 | 67.0 | 92.6 | |
+| the accelerant, one opaque full-screen layer | | 143 | 189 |
+| the accelerant, nine opaque layers | | 138 | 178 |
+| the accelerant, four windows | | 33.6 | 33.1 |
 
-"Unpatched" is the same libraries with the three controls set. gears' fragment shader went from 90 instruction
+"Unpatched" is the same libraries with the first three controls set. The accelerant's pictures are byte for byte
+the same with 0003 on and off. Four windows do not gain: their time is in blended pixels (shadows, corners), not
+in solid ones. gears' fragment shader went from 90 instruction
 groups to 85 with 0001 and the robust change, then lost its framebuffer read with the colour-write change.
 
 ### Correctness checked
@@ -55,9 +62,11 @@ patch to suspect first for a wrong picture (`PVR_NO_AUTO_EARLY_TESTS=1`).
 
 ## Known cost left in Mesa (not patched yet)
 
-- **Boilerplate after every fragment shader** (`pco_nir_pvfio.c`): a sample-mask check with a discard, coverage,
-  and a guarded write of the output: about twenty instruction groups, most of them dead for a single-sampled
-  target with early tests.
+- **What is left around every fragment shader** after 0003 (seventeen groups for an interpolated colour, about
+  five of them the program): the helper-invocation mask and a guarded write of the output (the framebuffer read
+  back and chosen where the pixel is a helper), and six groups of branches around the iteration that do nothing.
+  Whether the hardware keeps helper pixels from being written by itself, as it must for Mesa's own internal
+  shaders, which have none of this, is **not known**; if it does, the guard can go for early-test shaders.
 - **Uniform reads through a null-descriptor check**, one memory load a component (`pco_nir_lower_null_descriptors`;
   Zink requires `nullDescriptor`): gears' three colour components are three guarded loads on every pixel.
 - **Register moves the compiler does not fold** (`mbyp` groups): about a third of a long shader.
@@ -73,6 +82,9 @@ patch to suspect first for a wrong picture (`PVR_NO_AUTO_EARLY_TESTS=1`).
    - **0001**: look in the new `pco_nir_pvfio.c` (`lower_isp_fb`) whether a shader without early tests still gets
      `discard_cond` for helper invocations. If upstream no longer does that, or sets early tests itself, drop the
      patch. Otherwise carry it to wherever the fragment shader's data is prepared before `pco_lower_nir`.
+   - **0003**: look in `pco_nir.c` whether `pco_nir_lower_alpha_to_coverage` and `pco_nir_lower_sample_mask_out`
+     are still run for every fragment shader that is not internal. If upstream keys them on the pipeline's state,
+     drop the patch.
    - **0002**: look in `zink_screen.c` whether the device is still created with every supported feature
      (`pEnabledFeatures = &screen->info.feats.features`) and whether `have_EXT_color_write_enable` still decides
      the dynamic state. Carry the two assignments to a place that runs after the driver is identified and before

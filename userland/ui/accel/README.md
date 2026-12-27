@@ -209,3 +209,6 @@ Later the same day the cause was also removed in Mesa itself (`patches/mesa/26.3
 a shader that cannot discard is given early tests by the driver, so the first bullet above is no longer needed for
 other programs, and Zink's GL gained from it (gears 36 to 50 FPS). And the model that fits every figure here: a
 pixel costs about 0.6 ns for each instruction group of its shader, which is the core's four pixels a clock.
+
+With the third Mesa patch (no coverage code for a plainly single-sampled pipeline) one opaque layer is 189 frames
+a second and nine are 178; four windows stay at 33, their time being in blended pixels.

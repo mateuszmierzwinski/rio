@@ -1,0 +1,152 @@
+From: RIO
+Subject: [PATCH] pvr: no coverage code in the shader of a plainly single-sampled pipeline
+
+Every fragment shader is given code that works out, on every pixel, what
+the pipeline already says: an alpha-to-coverage step that first tests
+whether alpha to coverage is on, and a discard for samples outside the
+sample mask. On this hardware the fill rate is its pixels a clock divided
+by the shader's length, and a shader that outputs an interpolated colour
+was 24 instruction groups of which about five were its own.
+
+When the pipeline is made with one sample a pixel, that sample's mask bit
+set, no alpha to coverage and none of the three as dynamic state, both are
+left out: the alpha-to-coverage lowering is not run, and the sample check
+is not added (it would discard exactly the helper invocations, which are
+kept from writing in any case). A shader that writes gl_SampleMask is
+lowered as before.
+
+PVR_NO_PLAIN_COVERAGE=1 turns this off.
+
+Applies after 0001.
+
+Licence: MIT, as the files it changes.
+---
+diff -ru a/src/imagination/pco/pco_data.h b/src/imagination/pco/pco_data.h
+--- a/src/imagination/pco/pco_data.h	2026-12-26 21:57:49.687654456 -0500
++++ b/src/imagination/pco/pco_data.h	2026-12-26 21:57:49.621753915 -0500
+@@ -123,6 +123,10 @@
+       bool sample_locations;
+       bool alpha_to_coverage;
+       bool olchk_skip;
++      /* RIO: one sample a pixel, its sample mask bit set and no alpha to
++       * coverage, none of them dynamic state: known when the pipeline is made.
++       */
++      bool plain_coverage;
+    } uses;
+ 
+    struct {
+diff -ru a/src/imagination/pco/pco_internal.h b/src/imagination/pco/pco_internal.h
+--- a/src/imagination/pco/pco_internal.h	2026-12-26 21:57:49.691726871 -0500
++++ b/src/imagination/pco/pco_internal.h	2026-12-26 21:57:49.637893010 -0500
+@@ -1828,7 +1828,7 @@
+ bool pco_nir_lower_images(nir_shader *shader, pco_data *data, pco_ctx *ctx);
+ bool pco_nir_lower_interpolation(nir_shader *shader, pco_fs_data *fs);
+ bool pco_nir_lower_io(nir_shader *shader, pco_data *data);
+-bool pco_nir_lower_sample_mask_out(nir_shader *shader);
++bool pco_nir_lower_sample_mask_out(nir_shader *shader, bool plain_coverage);
+ bool pco_nir_lower_shared_io_to_global(nir_shader *shader, unsigned usc_slots);
+ bool pco_nir_lower_subgroups(nir_shader *shader);
+ bool pco_nir_lower_tex(nir_shader *shader, pco_data *data, pco_ctx *ctx);
+diff -ru a/src/imagination/pco/pco_nir.c b/src/imagination/pco/pco_nir.c
+--- a/src/imagination/pco/pco_nir.c	2026-12-26 21:57:49.695524670 -0500
++++ b/src/imagination/pco/pco_nir.c	2026-12-26 21:57:49.653349033 -0500
+@@ -1058,7 +1058,10 @@
+    NIR_PASS(_, nir, pco_nir_lower_tex, data, ctx);
+ 
+    if (nir->info.stage == MESA_SHADER_FRAGMENT) {
+-      if (!internal)
++      /* RIO: not for a pipeline known to have alpha to coverage off: the
++       * lowering tests for it at run time, on every pixel.
++       */
++      if (!internal && !data->fs.uses.plain_coverage)
+          NIR_PASS(_, nir, pco_nir_lower_alpha_to_coverage);
+ 
+       NIR_PASS(_, nir, nir_lower_blend, &data->fs.blend_opts);
+@@ -1069,8 +1072,12 @@
+       };
+       NIR_PASS(_, nir, nir_opt_peephole_select, &peep_opts);
+       NIR_PASS(_, nir, pco_nir_lower_interpolation, &data->fs);
+-      if (!internal)
+-         NIR_PASS(_, nir, pco_nir_lower_sample_mask_out);
++      if (!internal) {
++         NIR_PASS(_,
++                  nir,
++                  pco_nir_lower_sample_mask_out,
++                  data->fs.uses.plain_coverage);
++      }
+       NIR_PASS(_, nir, pco_nir_pfo, &data->fs);
+       NIR_PASS(_, nir, nir_lower_is_helper_invocation);
+       NIR_PASS(_, nir, pco_nir_lower_fs_intrinsics);
+diff -ru a/src/imagination/pco/pco_nir_pvfio.c b/src/imagination/pco/pco_nir_pvfio.c
+--- a/src/imagination/pco/pco_nir_pvfio.c	2026-12-26 21:57:49.698425027 -0500
++++ b/src/imagination/pco/pco_nir_pvfio.c	2026-12-26 21:57:49.666424876 -0500
+@@ -499,12 +499,19 @@
+    return true;
+ }
+ 
+-bool pco_nir_lower_sample_mask_out(nir_shader *shader)
++bool pco_nir_lower_sample_mask_out(nir_shader *shader, bool plain_coverage)
+ {
+    bool progress = nir_shader_intrinsics_pass(shader, lower_sample_mask_out, nir_metadata_control_flow, NULL);
+    if (progress)
+       return true;
+ 
++   /* RIO: with one sample a pixel and its mask bit set, the check added below
++    * discards exactly the helper invocations, which are kept from writing
++    * anyway: it would only be instructions on every pixel.
++    */
++   if (plain_coverage)
++      return false;
++
+    /* If the sample check isn't present, then add one ourselves. */
+    nir_builder b = nir_builder_at(
+       nir_before_block(nir_start_block(nir_shader_get_entrypoint(shader))));
+diff -ru a/src/imagination/vulkan/pvr_arch_pipeline.c b/src/imagination/vulkan/pvr_arch_pipeline.c
+--- a/src/imagination/vulkan/pvr_arch_pipeline.c	2026-12-26 21:57:49.702425046 -0500
++++ b/src/imagination/vulkan/pvr_arch_pipeline.c	2026-12-26 21:57:49.682817088 -0500
+@@ -2707,6 +2707,35 @@
+    return false;
+ }
+ 
++/* RIO: whether the pipeline is known, when it is made, to draw one sample a
++ * pixel with that sample's mask bit set and without alpha to coverage. The
++ * compiler then leaves out the code that would find the same out again on
++ * every pixel (pco_nir_lower_alpha_to_coverage, the check
++ * pco_nir_lower_sample_mask_out adds).
++ *
++ * PVR_NO_PLAIN_COVERAGE=1 turns this off.
++ */
++static bool
++pvr_fs_has_plain_coverage(const nir_shader *nir,
++                          const struct vk_graphics_pipeline_state *state)
++{
++   if (debug_get_bool_option("PVR_NO_PLAIN_COVERAGE", false))
++      return false;
++
++   if (!state->ms ||
++       BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_MS_RASTERIZATION_SAMPLES) ||
++       BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_MS_SAMPLE_MASK) ||
++       BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_MS_ALPHA_TO_COVERAGE_ENABLE))
++      return false;
++
++   if (state->ms->rasterization_samples != VK_SAMPLE_COUNT_1_BIT ||
++       !(state->ms->sample_mask & 1) || state->ms->alpha_to_coverage_enable ||
++       state->ms->sample_shading_enable)
++      return false;
++
++   return !nir->info.fs.uses_sample_shading;
++}
++
+ /* RIO: whether the depth and stencil tests may run before the fragment shader
+  * although it does not ask for that with early_fragment_tests.
+  *
+@@ -2809,6 +2838,9 @@
+       if (state->ms)
+          nir->info.fs.uses_sample_shading |= state->ms->sample_shading_enable;
+ 
++      /* RIO: see pvr_fs_has_plain_coverage. */
++      data->fs.uses.plain_coverage = pvr_fs_has_plain_coverage(nir, state);
++
+       /* RIO: see pvr_fs_can_test_early. */
+       if (!nir->info.fs.early_fragment_tests &&
+           pvr_fs_can_test_early(nir, data, state))

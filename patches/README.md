@@ -25,6 +25,7 @@ switch, and what to do with it when Mesa is updated.
 |---|---|---|---|
 | 0001 pvr: test depth before the fragment shader when it cannot matter | RIO | A fragment shader that cannot end a fragment or change its depth is treated as having declared early tests, so its draws are no longer punch-through and hidden pixels are not shaded | E2.15 |
 | 0002 zink: no robust buffer access and no dynamic colour write enable on pvr | RIO | Two device features Zink enabled that the PowerVR driver pays for in every fragment shader | E2.15 |
+| 0003 pvr: no coverage code in the shader of a plainly single-sampled pipeline | RIO | The alpha-to-coverage step and the sample-mask check are left out of shaders whose pipeline is known to need neither | E2.15 |
 
 ## gtk3/3.24.52
 
