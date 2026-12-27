@@ -38,3 +38,20 @@ copy it out is printed too:
 echo "area test.gpu.picture size=16M rw=/usr/bin/eglscanout" > /dev/area-policy
 eglscanout 60 1280 640 16 test.gpu.picture
 ```
+
+## glinfo and gears: what glxinfo and glxgears are elsewhere (2026-12-26)
+
+RIO has no X server and so no GLX: GL here is OpenGL ES through EGL with no window system. `glinfo [-b]` prints
+who draws (vendor, renderer, version, shading language), the limits and the extensions of EGL and of GL.
+`gears [-size w h] [-seconds n] [-ppm file]` turns the three lit gears into a picture of its own and counts the
+frames as glxgears does (`N frames in 5.0 seconds = F FPS`); `-ppm` saves the last picture. Both are built with
+the GL stack (`tools/toolchain/build_userland_musl.sh`), and run with the environment at the top of this file.
+`glbench.h` is what they share. A teapot is still to come.
+
+| Where | gears at 1280x720 | at 640x360 |
+|---|---|---|
+| the board: zink over PowerVR BXE-4-32, Mesa 26.3.2 | 32.4 FPS | 66.2 FPS |
+| the laptop: Intel UHD 620 | 1,871 FPS | |
+
+The board's picture is the laptop's (`gears -ppm`). **A timing run saves its picture and somebody looks at it**:
+on 2026-12-26 a firmware setting made "nine layers in 1.1 ms", and the pictures were one flat colour.

@@ -109,6 +109,19 @@ What that says:
   about 227 at 1080p) suggest a few times faster than this stack, not twenty. Running the same fill under
   StarFive's image with the proprietary driver is the measurement that would say how much there is to win.
 
+- **Letting the firmware power the raster units is not the answer** (tried the same day, as Imagination's own
+  driver configures this core on StarFive's kernel: the firmware's start-up flag `POW_RASCALDUST`, the host's
+  power-event write left out or kept). Frames then "paint" in 1 ms whatever is drawn, and **the pictures are one
+  flat colour**: nothing is drawn. The firmware's trace shows why it also costs 24 ms a frame: whenever the GPU
+  idles it asks the power controller to switch the units off ("Units: 0x01000702"), is refused ("returned ABORT
+  for last request so retrying") some 25 times, and starts again; no switch-on is ever logged. The host write
+  with that mask (core 0 instead of every core bit) changes nothing either, nor does telling the firmware of more
+  dusts (it says "Dusts=1" whatever it is told). The switches were taken out again.
+- In the working mode the firmware says at every frame "Updating Tiles In Flight (Dusts=1,
+  PartitionMask=0x00000003, ISPCtl=0x80033000)": it narrows the fragment stage to what one dust is given. Mesa
+  computes more (ten partitions, four ISP tiles in flight for this core); the firmware's word is the last.
+  **This is the best lead left**: whether a partition mask of 3 is right for this core, and who decides it.
+
 Open, in the order they would pay: the core clock (up to 1.45 times, a value to be taken from StarFive's tree);
 why opaque overdraw is processed (Mesa or the power-up); what the proprietary stack does on this board for the
 same scene (the ceiling).

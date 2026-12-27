@@ -183,6 +183,12 @@ build_mesagl() {
 	"$host-gcc" -O2 -Wall -Wextra -Werror -o "$base/mesa-gl-stage/eglscanout" "$root/tests/gpu/gl/eglscanout.c" \
 		-I"$base/mesa-gl-stage/usr/include" -L"$base/mesa-gl-stage/usr/lib" -lEGL -lGLESv2 \
 		-Wl,-rpath-link,"$base/mesa-gl-stage/usr/lib" -Wl,-rpath-link,"$staging/usr/lib" -Wl,-z,stack-size=2097152
+	for bench in glinfo gears; do # what glxinfo and glxgears are elsewhere (tests/gpu/gl/README.md)
+		"$host-gcc" -O2 -Wall -Wextra -Werror -o "$base/mesa-gl-stage/$bench" "$root/tests/gpu/gl/$bench.c" \
+			-I"$base/mesa-gl-stage/usr/include" -L"$base/mesa-gl-stage/usr/lib" -lEGL -lGLESv2 -lm \
+			-Wl,-rpath-link,"$base/mesa-gl-stage/usr/lib" -Wl,-rpath-link,"$staging/usr/lib" \
+			-Wl,-z,stack-size=2097152
+	done
 }
 
 # check_libs verifies each library is there static and shared, for riscv64.
