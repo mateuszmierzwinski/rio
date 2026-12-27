@@ -745,7 +745,8 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **`/proc/gpujobs`** (2026-12-26, `pvr_sched_times`): for each kind of GPU job how many ended and how long they
   were with the firmware, and for fragment jobs how long after their geometry ended; `echo 0 >` starts anew. A
   full-screen quad at 720p: geometry 0.3 ms, the fragment job 7 ms (nine opaque layers: 0.6 ms and 62 ms). Mesa
-  hands in two fragment jobs a frame. Its last line is the core's clock as the GPU's own timer counts it
+  hands in two fragment jobs a frame: the picture's, and the stand-by command for a partial render that goes with
+  every geometry job and ends with it unpainted (its time is the geometry's: take it off when reading the figures). Its last line is the core's clock as the GPU's own timer counts it
   (409,600 kHz measured: the clock tree is right). The questions about this GPU's speed start here
   (`userland/ui/accel/README.md`).
 - **The GPU's core runs at 614.4 MHz** (Matt's decision, 2026-12-26): PLL2 (1228.8 MHz) divided by 2

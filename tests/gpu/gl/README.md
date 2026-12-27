@@ -104,6 +104,21 @@ the kernel alone, by `/proc/drmcalls` before and after), because it built the wh
 a framebuffer object of Vulkan's older kind, which the driver always kept, and clears a 720p picture 586 times
 a second: what is left between 405 and that is zink's own work a frame and the second fragment job.
 
+**Where a frame's time goes with the eight patches (1280x720, `/proc/gpujobs`, 2026-12-27).** The GPU is the
+limit now, not the processor:
+
+| a frame | in all | the GPU sorting geometry | the GPU painting | the rest (the processor: zink, the driver, the kernel) |
+|---|---|---|---|---|
+| gears, 120 FPS | 8.3 ms | 0.4 ms | 6.0 ms | 1.9 ms |
+| teapot, 124 FPS | 8.1 ms | 1.7 ms | 5.9 ms | 0.5 ms |
+| cleared and nothing drawn, 328 FPS | 3.1 ms | 0.2 ms | 1.1 ms | 1.7 ms |
+
+`/proc/gpujobs` counts two fragment jobs a frame. One is the picture; the other is the stand-by command for a
+partial render that goes with every geometry job (as on Linux: Mesa hands in geometry, that command and the
+fragment job together), which the firmware finishes with the geometry without painting. Its time is the
+geometry's, and is taken off above. So nothing is painted twice. What is left to gain is in the painting: the
+cost of a pixel follows the length of its compiled fragment shader (`docs/gpu/mesa-on-rio.md`, "Known cost left").
+
 The board's pictures are the laptop's (`-ppm`). **A timing run saves its picture and somebody looks at it**:
 on 2026-12-26 a firmware setting made "nine layers in 1.1 ms", and the pictures were one flat colour.
 
