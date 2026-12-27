@@ -47,7 +47,7 @@ static inline GLuint glwindow_target(const struct glbench *b, struct glwindow *g
     int dmabuf = rio_window_picture(g->window, which, &width, &height);
     const EGLAttrib attrs[] = {EGL_WIDTH, width, EGL_HEIGHT, height, EGL_LINUX_DRM_FOURCC_EXT, GLWINDOW_ARGB8888,
                                EGL_DMA_BUF_PLANE0_FD_EXT, dmabuf, EGL_DMA_BUF_PLANE0_OFFSET_EXT, 0,
-                               EGL_DMA_BUF_PLANE0_PITCH_EXT, (EGLAttrib)width * 4, EGL_NONE};
+                               EGL_DMA_BUF_PLANE0_PITCH_EXT, (EGLAttrib)rio_picture_row(width) * 4, EGL_NONE};
     EGLImage image = dmabuf >= 0 ? eglCreateImage(b->display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attrs)
                                  : EGL_NO_IMAGE;
     GLuint texture, target;

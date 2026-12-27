@@ -110,7 +110,7 @@ diff -u -r -N a/gfx/webrender_bindings/RenderCompositor.cpp b/gfx/webrender_bind
 diff -u -r -N a/gfx/webrender_bindings/RenderCompositorRio.cpp b/gfx/webrender_bindings/RenderCompositorRio.cpp
 --- a/gfx/webrender_bindings/RenderCompositorRio.cpp	1969-12-31 19:00:00.000000000 -0500
 +++ b/gfx/webrender_bindings/RenderCompositorRio.cpp	2026-12-26 14:06:09.243805080 -0500
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,169 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -126,6 +126,7 @@ diff -u -r -N a/gfx/webrender_bindings/RenderCompositorRio.cpp b/gfx/webrender_b
 +#include "HeadlessCompositorWidget.h"
 +#include "mozilla/gfx/Logging.h"
 +#include "mozilla/webrender/RenderThread.h"
++#include "rio_window.h"
 +
 +namespace mozilla::wr {
 +
@@ -195,7 +196,7 @@ diff -u -r -N a/gfx/webrender_bindings/RenderCompositorRio.cpp b/gfx/webrender_b
 +                            LOCAL_EGL_DMA_BUF_PLANE0_OFFSET_EXT,
 +                            0,
 +                            LOCAL_EGL_DMA_BUF_PLANE0_PITCH_EXT,
-+                            width * 4,
++                            rio_picture_row(width) * 4,
 +                            LOCAL_EGL_NONE};
 +  Picture& picture = mPictures[aWhich];
 +  const auto& egl = gl::GLContextEGL::Cast(mGL)->mEgl;

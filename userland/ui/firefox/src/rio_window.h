@@ -119,6 +119,11 @@ void rio_use_gpu(void);
  * before the first window, like rio_use_gpu. */
 void rio_pictures_see_through(void);
 int rio_window_picture(struct rio_window *w, int32_t which, int32_t *width, int32_t *height);
+
+/* The row length, in pixels, of a picture of this width: the width, or with
+ * rio_use_gpu the width rounded up to the GPU's unit of two pixels. Whoever
+ * imports a picture into GL gives this, times four, as its pitch. */
+int32_t rio_picture_row(int32_t width);
 bool rio_window_show(struct rio_window *w, int32_t which, int32_t width, int32_t height, const int32_t changed[4]);
 
 #ifdef __cplusplus

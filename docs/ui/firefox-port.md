@@ -496,7 +496,7 @@ and gives it to a paste that asks for `image/png`. It stays inside Firefox: the 
 no other program of the desktop takes a picture. Checked on the board with a page that copies a 40x30 picture and
 reads the paste back: `pasted image/png 40x30`.
 
-**On the GPU (2026-12-26, behind `RIO_FIREFOX_GPU=1`; plan E2.3, E2.4).** WebRender can draw with OpenGL ES
+**On the GPU (2026-12-26, then behind `RIO_FIREFOX_GPU=1`, the default since 2026-12-27; plan E2.3, E2.4).** WebRender can draw with OpenGL ES
 (Zink over the PowerVR Vulkan driver, `/opt/rio/gl/lib`) straight into the window, with no copy between the GPU
 and the desktop:
 
@@ -517,7 +517,7 @@ and the desktop:
   128 KiB and the PowerVR driver's `pvr_queue_transfer` keeps 383 KiB in one frame, on Zink's flush thread. The
   kernel's report of a dying program now names the thread and the mapping at the fault, which is how that was
   found.
-- The start script sets the environment when `RIO_FIREFOX_GPU` is set (`MOZ_WEBRENDER=1`, the Mesa variables,
+- The start script sets the environment unless `RIO_FIREFOX_GPU` is 0 (`MOZ_WEBRENDER=1`, the Mesa variables,
   the library path). **Off by default**: see what is left.
 - **Measured** (the YouTube page of a 60 fps film, 1280x720, a minute): Firefox 37 s of CPU where software
   drawing takes 51 s; displayd 0.4 s where it takes 1.4 s; 2 frames of 1,209 late. A page that changes two boxes
@@ -529,6 +529,20 @@ and the desktop:
   hung* until a reboot, once ("pvr: starting the GPU anew: no job ends" every minute, and every later start
   stalled at its first GL call). *The first start on a new profile compiles shaders for many seconds.* Pop-ups,
   resizing and a second window were only tried briefly.
+- **Drawing on the GPU is the default since 2026-12-27** (`rio-firefox`; `RIO_FIREFOX_GPU=0` is software
+  drawing as it was). What stood in the way, and what was checked the same day:
+  - *A browser killed in the middle of GPU work*: three times `kill -9` of every process 45 s into the
+    YouTube page; each time gears drew at 173 FPS straight after, no job took over 5 ms, and the GPU was
+    not started anew. And a restart, should one come, no longer takes the machine down (`kernel/CLAUDE.md`,
+    "A register of a device whose power is off").
+  - *Pop-ups were drawn sheared*, a pixel a row. The GPU writes a picture's rows in units of two pixels, so a
+    picture of an odd width has rows one pixel longer than its width, and the window client gave the width as
+    the row length to the desktop and to the GL import. `rio_picture_row()` (`rio_window.h`) is the row length
+    of a GPU-drawn picture: its layout in the surface, what the desktop is told, and the pitch every importer
+    gives (Firefox's `RenderCompositorRio`, `tests/gpu/gl/glwindow.h`, rio-vlc). The main menu is right now.
+  - *A second window* (New Window) and *a change of size* (the title bar's button, 1280x744 to 1280x720)
+    draw as they should. Not tried: dragging an edge to an odd width, a pop-up of a pop-up.
+  - The first start on a new profile still compiles shaders for about a minute.
 - **YouTube plays in real time, with the normal sound output, drawn either way** (2026-12-27; the test of the
   2026-12-26 entry below, which took 59 s for a 19 s clip and gave up). Same clip, same harness.
   | Drawing | Runs that played | The clip's 18.9 s took | Processors while playing |

@@ -140,6 +140,21 @@ static struct rio_window *window_of(uint32_t handle) {
     return NULL;
 }
 
+/* The GPU writes a picture's rows in units of two pixels (the PowerVR's
+ * line stride; Mesa's pvr_image.c rounds a render target's width up to it).
+ * A picture of an odd width drawn by the GPU therefore has rows one pixel
+ * longer than its width, and read with the width as its row length it came
+ * out sheared, a pixel a row: Firefox's pop-up menus did (2026-12-27). */
+#define GPU_ROW_UNIT 2
+
+int32_t rio_picture_row(int32_t width) {
+    return c.gpu ? (width + GPU_ROW_UNIT - 1) / GPU_ROW_UNIT * GPU_ROW_UNIT : width;
+}
+
+static uint32_t row_bytes(int32_t width) {
+    return (uint32_t)rio_picture_row(width) * 4u;
+}
+
 static uint32_t whole_pages(uint64_t bytes) {
     return (uint32_t)((bytes + PAGE - 1u) / PAGE * PAGE);
 }
@@ -151,22 +166,22 @@ static uint32_t whole_pages(uint64_t bytes) {
  * (NAMEDAREA_IOC_GPU_PART), and the tab's rows, which nobody draws, end
  * where that page starts. */
 static uint32_t block_of(int32_t width, int32_t height, int32_t tab) {
-    return whole_pages((uint64_t)tab * (uint64_t)width * 4u) + whole_pages((uint64_t)width * (uint64_t)height * 4u);
+    return whole_pages((uint64_t)tab * row_bytes(width)) + whole_pages((uint64_t)row_bytes(width) * (uint64_t)height);
 }
 
 static uint32_t part_bytes(int32_t width, int32_t height, int32_t tab) {
-    return c.gpu ? 2u * block_of(width, height, tab) : whole_pages((uint64_t)width * (uint64_t)(height + tab) * 4u);
+    return c.gpu ? 2u * block_of(width, height, tab) : whole_pages((uint64_t)row_bytes(width) * (uint64_t)(height + tab));
 }
 
 /* Where the content of picture `which` lies, for a part that starts at `at`. */
 static uint32_t content_at(uint32_t at, int32_t width, int32_t height, int32_t tab, int32_t which) {
-    uint32_t rows = (uint32_t)tab * (uint32_t)width * 4u;
+    uint32_t rows = (uint32_t)tab * row_bytes(width);
     return c.gpu ? at + (uint32_t)which * block_of(width, height, tab) + whole_pages(rows) : at + rows;
 }
 
 /* The same picture as the desktop is given it: from its tab's first row. */
 static uint32_t shown_at(uint32_t at, int32_t width, int32_t height, int32_t tab, int32_t which) {
-    return content_at(at, width, height, tab, which) - (uint32_t)tab * (uint32_t)width * 4u;
+    return content_at(at, width, height, tab, which) - (uint32_t)tab * row_bytes(width);
 }
 
 bool rio_dark(void) {
@@ -311,7 +326,7 @@ static uint32_t free_place(void) {
 static bool create(struct rio_window *w, const char *title) {
     struct window_request r = {.kind = REQ_CREATE, .handle = w->handle, .w = w->width, .h = w->height + TAB,
                                .offset = shown_at(w->offset, w->width, w->height, TAB, 0),
-                               .stride = (uint32_t)w->width};
+                               .stride = (uint32_t)rio_picture_row(w->width)};
     struct window_request resizable = {.kind = REQ_RESIZABLE, .handle = w->handle};
     snprintf(r.title, sizeof r.title, "%s", title != NULL ? title : "Firefox");
     memset(c.surface + w->offset / 4u, 0, w->bytes);
@@ -361,7 +376,7 @@ struct rio_window *rio_window_open_popup(struct rio_window *of, int32_t x, int32
     if (w != NULL) {
         struct window_request r = {.kind = REQ_POPUP, .handle = c.next_handle, .x = x, .y = y + TAB, .w = width,
                                    .h = height, .offset = shown_at(at, width, height, 0, 0),
-                                   .stride = (uint32_t)width, .reserved = {of->handle}};
+                                   .stride = (uint32_t)rio_picture_row(width), .reserved = {of->handle}};
         *w = (struct rio_window){.handle = c.next_handle++, .width = width, .height = height, .tab = 0, .offset = at,
                                  .bytes = bytes, .handler = handler, .self = self};
         c.window[place] = w;
@@ -395,7 +410,7 @@ bool rio_window_resize(struct rio_window *w, int32_t width, int32_t height) {
         uint32_t bytes = part_bytes(width, height, TAB), at = w->tab != 0 ? room_of(bytes) : UINT32_MAX; /* a pop-up is not resized */
         struct window_request r = {.kind = REQ_RESIZE, .handle = w->handle, .w = width, .h = height + TAB,
                                    .offset = at != UINT32_MAX ? shown_at(at, width, height, TAB, 0) : 0u,
-                                   .stride = (uint32_t)width};
+                                   .stride = (uint32_t)rio_picture_row(width)};
         if (at != UINT32_MAX) {
             memset(c.surface + at / 4u, 0, bytes);
             ok = put(&r) && answered(w->handle);
@@ -451,7 +466,7 @@ bool rio_window_lock(struct rio_window *w, uint8_t **data, int32_t *width, int32
         return false;
     }
     *data = (uint8_t *)c.surface + content_at(w->offset, w->width, w->height, w->tab, w->shown);
-    *width = w->width, *height = w->height, *stride = w->width * 4;
+    *width = w->width, *height = w->height, *stride = (int32_t)row_bytes(w->width);
     return true;
 }
 
@@ -489,7 +504,7 @@ int rio_window_picture(struct rio_window *w, int32_t which, int32_t *width, int3
     pthread_mutex_lock(&c.lock);
     if (w->open && c.gpu && c.surface_fd >= 0 && (which == 0 || which == 1)) {
         part = (struct area_range){content_at(w->offset, w->width, w->height, w->tab, which),
-                                   whole_pages((uint64_t)w->width * (uint64_t)w->height * 4u)};
+                                   whole_pages((uint64_t)row_bytes(w->width) * (uint64_t)w->height)};
         fd = ioctl(c.surface_fd, AREA_GPU_PART, &part);
         *width = w->width, *height = w->height;
     }
@@ -507,7 +522,7 @@ bool rio_window_show(struct rio_window *w, int32_t which, int32_t width, int32_t
                                          .reserved = {(uint32_t)changed[2], (uint32_t)changed[3],
                                                       w->tab != 0 && !c.see_through ? 1u : 0u},
                                          .offset = shown_at(w->offset, width, height, w->tab, which),
-                                         .stride = (uint32_t)width};
+                                         .stride = (uint32_t)rio_picture_row(width)};
         w->shown = which;
         ok = put(&r);
     }
