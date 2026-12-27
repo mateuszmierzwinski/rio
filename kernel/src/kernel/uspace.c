@@ -12,6 +12,7 @@
 #include "core/area.h"
 #include "core/errno.h"
 #include "core/sigrules.h"
+#include "core/spacelog.h"
 #include "core/ustack.h"
 #include "kernel/mem.h"
 #include "kernel/random.h"
@@ -1130,6 +1131,47 @@ static void report_fault_address(struct uproc *p, uint64_t addr) {
             below != NULL && below->end == addr ? ": right at its end" : "");
 }
 
+#define SPACE_CALLS_SHOWN 40u
+#define SPACE_CALLS_NEAR (2ull << 20) /* a neighbour's call that took more than it named is this close */
+
+/* The address-space calls of the process that came within 2 MiB of the
+ * fault's address, the latest forty: who mapped it, moved it, changed its
+ * rights or took it away (core/spacelog.h). Nothing when no kept call did. */
+static void report_space_calls(uint32_t pid, uint64_t addr) {
+    static struct spacelog_entry about[SPACE_CALLS_SHOWN];
+    uint32_t n = spacelog_near(pid, addr, SPACE_CALLS_NEAR, about, SPACE_CALLS_SHOWN);
+    for (uint32_t i = 0; i < n; i++) {
+        kprintf("uspace:   before it: thread %llu %s(%llx, %llx, %llx) = %llx\n", (unsigned long long)about[i].tid,
+                spacelog_name(about[i].nr), (unsigned long long)about[i].at, (unsigned long long)about[i].bytes,
+                (unsigned long long)about[i].more, (unsigned long long)about[i].result);
+    }
+}
+
+#define LATEST_CALLS_SHOWN 6u
+
+/* The process's latest address-space calls whatever they named, and its
+ * regions next to the address with whether the set is in order: a mapping
+ * that vanished with no call naming it shows as a gap between these two. */
+static void report_space_lately(struct uproc *p, uint64_t addr) {
+    static struct spacelog_entry latest[LATEST_CALLS_SHOWN];
+    uint32_t n = spacelog_latest(p->pid, latest, LATEST_CALLS_SHOWN), out_of_order = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        kprintf("uspace:   lately: thread %llu %s(%llx, %llx, %llx) = %llx\n", (unsigned long long)latest[i].tid,
+                spacelog_name(latest[i].nr), (unsigned long long)latest[i].at, (unsigned long long)latest[i].bytes,
+                (unsigned long long)latest[i].more, (unsigned long long)latest[i].result);
+    }
+    for (uint32_t i = 0; i < p->vmas.n; i++) {
+        const struct vma *v = &p->vmas.v[i];
+        out_of_order += i > 0 && v->start < p->vmas.v[i - 1u].end ? 1u : 0u;
+        if (v->end + SPACE_CALLS_NEAR > addr && v->start < addr + SPACE_CALLS_NEAR) {
+            kprintf("uspace:   region %u: %llx..%llx prot %x flags %x%s\n", i, (unsigned long long)v->start,
+                    (unsigned long long)v->end, v->prot, v->flags, v->file != NULL ? " file" : "");
+        }
+    }
+    kprintf("uspace:   %u regions, %u out of order, %u misplaced mappings, %u unrecorded\n", p->vmas.n, out_of_order,
+            uspace_misplaced_mappings(), unrecorded_regions);
+}
+
 #define FAULT_TEXT 96u
 
 /* Up to FAULT_TEXT printable characters at a user address into out (one
@@ -1184,6 +1226,7 @@ static void report_fatal_fault(void) {
     kprintf("uspace:   in thread %llu \"%s\", sp %016llx\n", (unsigned long long)last_fault.tid, last_fault.thread,
             (unsigned long long)last_fault.sp);
     report_fault_address(p, last_fault.stval);
+    report_space_calls(p->pid, last_fault.stval);
     report_fault_address(p, last_fault.sp);
     report_place("pc", p, last_fault.sepc);
     report_code_at(last_fault.sepc);
@@ -1399,6 +1442,10 @@ static bool on_user_trap(struct trapframe *tf) {
     if (uspace_current() != NULL && !pc_is_the_kernels) {
         report_place("pc", uspace_current(), tf->sepc);
         report_code_at(tf->sepc);
+        report_place("ra", uspace_current(), tf->x[1]);
+        report_fault_address(uspace_current(), tf->stval);
+        report_space_calls(uspace_current()->pid, tf->stval);
+        report_space_lately(uspace_current(), tf->stval);
     }
     /* **What is at the entry stack pointer, now.**
      *
@@ -4942,7 +4989,7 @@ static void clear_the_range(struct uproc *p, bool fixed, virt_t base, uint64_t p
  * going here stopped producing any output at all. */
 /* Lets go of the file a region was reading from.
  *
- * Passed to `vma_remove` everywhere, because **every** way a region
+ * `note_the_file` is passed to `vma_remove` everywhere, because **every** way a region
  * disappears is a reference the kernel stops holding — and the one place
  * that forgets is the one that frees a file's bytes while a mapping is
  * still faulting pages out of them. The core calls it with the region
@@ -4957,10 +5004,47 @@ void uspace_install_hooks(void) {
     vma_set_memory(kzalloc, kfree);
 }
 
-static void drop_the_file(void *ctx, const struct vma *v) {
-    (void)ctx;
-    if (v->file != NULL) {
-        file_put((struct file *)v->file);
+/* The files that regions being removed held, until the removal is over.
+ *
+ * **A file is not let go inside `vma_remove`.** Letting the last reference
+ * go releases the object behind it, and that may sleep (a GPU buffer given
+ * back, a shared file written out). Another thread then maps or unmaps,
+ * the regions move in their array, and the removal went on at its old
+ * index: it deleted the record of whatever region had come to stand there.
+ * That mapping's pages stayed and worked until the next `mmap` was put on
+ * top of it, as the addresses now looked free (2026-12-27: Firefox drawing
+ * on the GPU died one start in three, a thread's stack placed over a buffer
+ * of the main thread's; `docs/ui/firefox-port.md`). The hook only counts
+ * what is owed, on the file itself so that no memory is needed, and the
+ * caller gives it back when the set is whole and the pages are gone. */
+struct files_going {
+    struct file *first;
+};
+
+static void note_the_file(void *ctx, const struct vma *v) {
+    struct files_going *going = ctx;
+    struct file *f = v->file;
+    if (f == NULL) {
+        return;
+    }
+    if (f->going == 0) {
+        f->next_going = going->first;
+        going->first = f;
+    }
+    f->going++;
+}
+
+/* Gives back what `note_the_file` counted. Each file is taken off the list
+ * before it is let go: the release may sleep, and a removal by another
+ * thread meanwhile counts on a file that is on nobody's list afresh. */
+static void let_the_files_go(struct files_going *going) {
+    while (going->first != NULL) {
+        struct file *f = going->first;
+        uint32_t owed = f->going;
+        going->first = f->next_going;
+        f->next_going = NULL;
+        f->going = 0;
+        file_put_many(f, owed);
     }
 }
 
@@ -4977,14 +5061,15 @@ static void drop_every_file(struct uproc *p) {
 
 static int record_the_mapping(struct uproc *p, virt_t base, uint64_t pages, uint32_t prot,
                               uint32_t flags, struct file *file, uint64_t offset) {
-    if (vma_remove(&p->vmas, base, base + pages * PAGE_SIZE, drop_the_file, NULL) == KERR_OK &&
-        vma_insert_backed(&p->vmas, base, base + pages * PAGE_SIZE, prot, flags, file, offset) ==
-            KERR_OK) {
-        return KERR_OK;
+    struct files_going going = {NULL};
+    bool recorded = vma_remove(&p->vmas, base, base + pages * PAGE_SIZE, note_the_file, &going) == KERR_OK &&
+                    vma_insert_backed(&p->vmas, base, base + pages * PAGE_SIZE, prot, flags, file, offset) == KERR_OK;
+    if (!recorded) {
+        unrecorded_regions++;
+        (void)drop_pages(p, base, pages * PAGE_SIZE);
     }
-    unrecorded_regions++;
-    (void)drop_pages(p, base, pages * PAGE_SIZE);
-    return KERR_NOMEM;
+    let_the_files_go(&going);
+    return recorded ? KERR_OK : KERR_NOMEM;
 }
 
 int uspace_map(struct uproc *p, const struct uspace_mapping *m, virt_t *out) {
@@ -5163,17 +5248,21 @@ static bool must_be_whole(struct uproc *p, virt_t at, uint64_t bytes) {
 }
 
 int uspace_unmap(struct uproc *p, virt_t at, uint64_t bytes) {
+    struct files_going going = {NULL};
     uint64_t pages = 0;
+    int rc;
     if ((at & (PAGE_SIZE - 1u)) != 0 || !page_count(bytes, &pages)) {
         return KERR_INVAL;
     }
     if (must_be_whole(p, at, pages * PAGE_SIZE)) {
         return KERR_INVAL;
     }
-    if (vma_remove(&p->vmas, at, at + pages * PAGE_SIZE, drop_the_file, NULL) != KERR_OK) {
-        return KERR_NOMEM;
+    if (vma_remove(&p->vmas, at, at + pages * PAGE_SIZE, note_the_file, &going) != KERR_OK) {
+        return KERR_NOMEM; /* nothing was changed, and nothing noted */
     }
-    return drop_pages(p, at, bytes);
+    rc = drop_pages(p, at, bytes);
+    let_the_files_go(&going); /* after the pages: a released object's frames must be mapped nowhere */
+    return rc;
 }
 
 /* Pages given up because the program said it would not need them. */
@@ -5571,6 +5660,14 @@ static int grow_in_place(struct uproc *p, virt_t at, uint64_t old_bytes, uint64_
  * makes the destination unavailable to anything else that looks for a gap.
  * A caller-chosen destination that overlaps the source is refused by the
  * insert itself, which is `EINVAL` and the right answer. */
+/* The records of a range whose pages have moved away or never came, and
+ * the files they held. */
+static void forget_regions(struct uproc *p, virt_t at, uint64_t bytes) {
+    struct files_going going = {NULL};
+    (void)vma_remove(&p->vmas, at, at + bytes, note_the_file, &going);
+    let_the_files_go(&going);
+}
+
 static int move_mapping(struct uproc *p, virt_t at, uint64_t old_bytes, uint64_t new_bytes,
                         const struct remap_backing *b, virt_t to, virt_t *out) {
     virt_t base = to != 0 ? to : place_mapping(p, 0, new_bytes / PAGE_SIZE, 0u);
@@ -5591,7 +5688,7 @@ static int move_mapping(struct uproc *p, virt_t at, uint64_t old_bytes, uint64_t
     }
     rc = move_frames(p, at, base, old_bytes / PAGE_SIZE);
     if (rc != KERR_OK) {
-        (void)vma_remove(&p->vmas, base, base + new_bytes, drop_the_file, NULL);
+        forget_regions(p, base, new_bytes);
         /* **The destination was already mapped**, at an address the record
          * said was free. That is not a reason to refuse a move; it is the
          * record and the page tables disagreeing, and the move is the only
@@ -5605,7 +5702,7 @@ static int move_mapping(struct uproc *p, virt_t at, uint64_t old_bytes, uint64_t
         }
         return rc;
     }
-    (void)vma_remove(&p->vmas, at, at + old_bytes, drop_the_file, NULL);
+    forget_regions(p, at, old_bytes);
     published_removal(p); /* the old addresses no longer translate anywhere */
     *out = base;
     return KERR_OK;

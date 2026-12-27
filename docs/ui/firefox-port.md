@@ -529,6 +529,27 @@ and the desktop:
   hung* until a reboot, once ("pvr: starting the GPU anew: no job ends" every minute, and every later start
   stalled at its first GL call). *The first start on a new profile compiles shaders for many seconds.* Pop-ups,
   resizing and a second window were only tried briefly.
+- **Firefox on the GPU died one start in three, and it was the kernel** (2026-12-27). The line "Failed to
+  create EGLConfig for WebRender" of the entry below is not the cause: it is printed by every start, Firefox
+  asking first for desktop GL and then for OpenGL ES, which it gets. The starts that died did so in a fault:
+  the JavaScript parser reading a script's text (`js::unicode::CountUTF16CodeUnits`, called from
+  `TokenStreamAnyChars::computeColumnOffsetForUTF8`) in memory that had become a new thread's stack
+  reservation, or a `memcpy` storing past the end of a mapping.
+  - **The cause.** When a mapping of a file was unmapped, the kernel let the file go in the middle of removing
+    the region's record, and letting go can sleep (a shared file written out, a GPU buffer given back).
+    Another thread mapped or unmapped meanwhile, and the removal went on at a stale place: the record of some
+    other, live mapping vanished. The next `mmap` was then put over that mapping. Firefox unmaps shared files
+    and GPU buffers all the time from many threads, and the 2 MiB stacks of the GPU patch made the stolen
+    ranges large. Fixed in the kernel (`kernel/CLAUDE.md`, "A hook called in the middle of a loop").
+  - **How it was found.** The kernel now keeps the last address-space calls of every program and prints, when
+    one dies of a fault, those near the faulting address: the record showed one thread's `mmap` answered with a
+    range that held another thread's live buffer.
+  - **Proof.** `tests/userland/mapguard` loses buffers' bytes on the kernel before and passes five times of
+    five after; Firefox on the GPU started ten times of ten (it was dying by the second or third start).
+  - **What it may also have been.** Any crash of a many-threaded program that unmaps shared files: the
+    unexplained Firefox deaths of the earlier entries were not looked at again.
+  - A test browser's profile gets `toolkit.startup.max_resumed_crashes` -1 in its `user.js`: a start counted as
+    a crash otherwise shows a dialog instead of the browser, and looks like a start that worked.
 - **Back to the bring-up on 2026-12-27, after the display stack and VLC** (Matt: "After this one go back to
   firefox bringup"). What changed underneath since the entries below: the desktop composes on the GPU by default
   and takes a GPU-drawn window's memory with no copy; Mesa has nine patches (gears through zink 33 -> 173 FPS);
@@ -542,7 +563,7 @@ and the desktop:
   are 87% busy doing it (FFmpeg decodes on them; VLC with the unit: 32%).
   **Not yet done again:** the YouTube clip of the entry below, timed (that is the test that failed); the
   figure is one look at one scene, not a measurement.
-  **Seen once, not reproduced:** at the first start after a boot, "Failed to create EGLConfig for WebRender"
+  **Seen once, not reproduced** (explained the same day, the entry above): at the first start after a boot, "Failed to create EGLConfig for WebRender"
   and the browser gone; the next clean start drew on the GPU. Starts killed with `kill -9` (my own, comparing
   drivers) leave the profile asking about Safe Mode and session restore: end a test browser with a plain `kill`.
   **What it points to next:** H.264 through the video unit for Firefox as for VLC; YouTube timed again, and

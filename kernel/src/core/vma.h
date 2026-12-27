@@ -117,7 +117,13 @@ int vma_insert(struct vma_set *s, virt_t start, virt_t end, uint32_t prot, uint3
  * can drop the pages and whatever else the region held — the whole region
  * is passed rather than its range, because what has to be let go of may be
  * recorded in it. KERR_NOMEM if a split needs a slot it lacks (nothing is
- * changed then); unmapped holes are not an error. */
+ * changed then); unmapped holes are not an error.
+ *
+ * **`gone` is called in the middle of the removal and may only take note**:
+ * it must not change the set, nor wait for anything that lets another
+ * thread change it. The loop goes on from where it was, and with the set
+ * changed under it that is another region's place: a hook that let a file
+ * go (which may sleep) made records of live mappings vanish (2026-12-27). */
 int vma_remove(struct vma_set *s, virt_t start, virt_t end,
                void (*gone)(void *ctx, const struct vma *v), void *ctx);
 

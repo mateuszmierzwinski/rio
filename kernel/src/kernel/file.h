@@ -153,6 +153,11 @@ struct file {
      * given back (`file_lost`). */
     struct file *next_lost;
     uint32_t lost_holds;
+    /* References that regions being removed held, counted here until the set
+     * of regions is whole again and they can be given back (`uspace.c`,
+     * `files_going`): giving one back may sleep. */
+    struct file *next_going;
+    uint32_t going;
 };
 
 #define FD_USE_MAX 3u /* files one call acts on at most: two, and one to spare */

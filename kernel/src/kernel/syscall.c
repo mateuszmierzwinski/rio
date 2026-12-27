@@ -31,6 +31,7 @@
 #include "kernel/fdobjects.h"
 #include "kernel/flock.h"
 #include "core/reclock.h"
+#include "core/spacelog.h"
 #include "core/utsname.h"
 #include "kernel/file.h"
 #include "kernel/sched.h"
@@ -2549,9 +2550,25 @@ static void time_the_call(uint64_t nr, uint64_t ns) {
     time_by_nr[nr].max_ns = ns > time_by_nr[nr].max_ns ? ns : time_by_nr[nr].max_ns;
 }
 
+/* An address-space call that has returned, into the log a fault is later set
+ * beside (core/spacelog.h). `call` holds its arguments as they were. */
+static void note_space_call(struct spacelog_entry *call, const struct trapframe *tf) {
+    const struct uproc *me = uspace_current();
+    if (me == NULL) {
+        return;
+    }
+    call->pid = me->pid, call->tid = sched_current_tid();
+    call->result = (int64_t)tf->x[10];
+    spacelog_note(call);
+}
+
 bool syscall_dispatch(struct trapframe *tf) {
     uint64_t nr = tf->x[17], from = timer_ns();
+    struct spacelog_entry call = {.nr = (uint32_t)nr, .at = tf->x[10], .bytes = tf->x[11], .more = tf->x[12]};
     bool mine = run_call(tf);
+    if (spacelog_keeps(nr)) {
+        note_space_call(&call, tf);
+    }
     fd_done();
     time_the_call(nr, timer_ns() - from);
     return mine;

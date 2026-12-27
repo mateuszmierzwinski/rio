@@ -4,7 +4,7 @@
  * through EGL with no window system, and a program's pictures reach the
  * desktop as GPU buffers.
  *
- *   glinfo [-b]      -b: brief, no extension lists
+ *   glinfo [-b] [-c]     -b: brief, no extension lists; -c: the EGL configurations too (glxinfo's visuals)
  *
  * It says, in glxinfo's order: the display server and the display; whether
  * rendering is direct, through which devices, and how the kernel's GPU driver
@@ -149,6 +149,33 @@ static void coverage(const char *list, int brief) {
     }
 }
 
+static EGLint config_value(EGLDisplay d, EGLConfig c, EGLint what) {
+    EGLint v = 0;
+    (void)eglGetConfigAttrib(d, c, what, &v);
+    return v;
+}
+
+/* Every configuration the display offers, a line each: what glxinfo's table of visuals is. A program asks for
+ * one by its sizes and the kind of surface it draws to; there is no window system here, so none is for a window. */
+static void configurations(EGLDisplay d) {
+    static EGLConfig all[256];
+    EGLint n = 0;
+    (void)eglGetConfigs(d, all, 256, &n);
+    printf("EGL configurations (%d):\n     id  r g b a  depth stencil samples  surfaces            renders   caveat\n", n);
+    for (EGLint i = 0; i < n; i++) {
+        EGLint surfaces = config_value(d, all[i], EGL_SURFACE_TYPE), renders = config_value(d, all[i], EGL_RENDERABLE_TYPE);
+        EGLint caveat = config_value(d, all[i], EGL_CONFIG_CAVEAT);
+        printf("    %3d  %d %d %d %d  %5d %7d %7d  %s%s%s  %s%s%s  %s\n", config_value(d, all[i], EGL_CONFIG_ID),
+               config_value(d, all[i], EGL_RED_SIZE), config_value(d, all[i], EGL_GREEN_SIZE),
+               config_value(d, all[i], EGL_BLUE_SIZE), config_value(d, all[i], EGL_ALPHA_SIZE),
+               config_value(d, all[i], EGL_DEPTH_SIZE), config_value(d, all[i], EGL_STENCIL_SIZE),
+               config_value(d, all[i], EGL_SAMPLES), surfaces & EGL_WINDOW_BIT ? "window " : "       ",
+               surfaces & EGL_PBUFFER_BIT ? "pbuffer " : "        ", surfaces & EGL_PIXMAP_BIT ? "pixmap" : "      ",
+               renders & EGL_OPENGL_ES2_BIT ? "es2 " : "    ", renders & EGL_OPENGL_ES3_BIT ? "es3 " : "    ",
+               renders & EGL_OPENGL_BIT ? "gl" : "  ", caveat == EGL_NONE ? "none" : caveat == EGL_SLOW_CONFIG ? "slow" : "non-conformant");
+    }
+}
+
 static void extensions(const char *title, const char *list) {
     int n = 0;
     printf("%s:\n", title);
@@ -188,7 +215,11 @@ static void limits(void) {
 
 int main(int argc, char **argv) {
     struct glbench b;
-    int brief = argc > 1 && strcmp(argv[1], "-b") == 0;
+    int brief = 0, configs = 0;
+    for (int i = 1; i < argc; i++) {
+        brief |= strcmp(argv[i], "-b") == 0;
+        configs |= strcmp(argv[i], "-c") == 0;
+    }
     display_server();
     if (glbench_open(&b, 16, 16) != 0) {
         printf("direct rendering: No (no EGL display or no OpenGL ES 3 context: nothing can draw)\n");
@@ -206,6 +237,9 @@ int main(int argc, char **argv) {
     coverage((const char *)glGetString(GL_EXTENSIONS), brief);
     printf("limits:\n");
     limits();
+    if (configs) {
+        configurations(b.display);
+    }
     if (!brief) {
         extensions("EGL extensions", eglQueryString(b.display, EGL_EXTENSIONS));
         extensions("OpenGL ES extensions", (const char *)glGetString(GL_EXTENSIONS));

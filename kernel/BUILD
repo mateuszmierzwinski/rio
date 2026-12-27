@@ -2587,6 +2587,25 @@ cc_test(
     ],
 )
 
+# The address-space calls programs made lately, for a fault to be set beside
+# (2026-12-27). Pure and host-tested.
+cc_library(
+    name = "spacelog",
+    srcs = ["src/core/spacelog.c"],
+    hdrs = ["src/core/spacelog.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "spacelog_test",
+    size = "small",
+    srcs = ["test/spacelog_test.c"],
+    deps = [
+        ":ktest",
+        ":spacelog",
+    ],
+)
+
 # Whether a monitor is there, from the hot-plug line's readings, a bounce
 # not counted (E2.11). Pure and host-tested.
 cc_library(
@@ -2867,6 +2886,7 @@ cc_library(
         ":portq",
         ":ptyname",
         ":proclabels",
+        ":spacelog",
         ":kms",
         ":kmsatomic",
         ":kmsfb",

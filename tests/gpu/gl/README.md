@@ -41,7 +41,9 @@ eglscanout 60 1280 640 16 test.gpu.picture
 
 ## glinfo and gears: what glxinfo and glxgears are elsewhere (2026-12-26)
 
-RIO has no X server and so no GLX: GL here is OpenGL ES through EGL with no window system. `glinfo [-b]`
+RIO has no X server and so no GLX: GL here is OpenGL ES through EGL with no window system. `glinfo [-b] [-c]`
+(`-b` leaves the extension lists out, `-c` adds the table of EGL configurations, glxinfo's visuals: 36 here, all
+for off-screen surfaces, as there is no window system to have a window configuration for)
 (`/usr/bin/glinfo` on the board) tells what glxinfo tells, in its order (Matt, 2026-12-27: "glxinfo-like data:
 displayd status, DRI status and instructions coverage by mesa"):
 

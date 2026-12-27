@@ -730,6 +730,24 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   kept the head of the queue for its newborns: a terminal's key took 0.2 s to show and an ordinary thread woke
   14 ms late; placed at the head itself, they still starved every steadily running thread.
   `refs/minikern/2026-12-26-responsive-under-a-film.txt` has the loads and the figures.
+- **A hook called in the middle of a loop over a table may only take note** (2026-12-27). `vma_remove` called the
+  "let the file go" hook for each region as it removed it, and letting a file's last reference go releases the object,
+  which may sleep (a shared file written out, a GPU buffer given back). Another thread then mapped or unmapped, the
+  regions moved in their array, and the removal went on at its old index: **the record of an unrelated, live mapping
+  vanished**. Its pages went on working until the next `mmap` was put over it, the addresses looking free. Firefox
+  drawing on the GPU died one start in three (a thread's stack placed over the main thread's buffer of script text, a
+  load fault in `js::unicode::CountUTF16CodeUnits`, or a `memcpy` running off a mapping's end), and anything that
+  unmaps a shared file while another thread maps could lose memory the same way. The hook counts what is owed on the
+  file itself (`files_going`, `note_the_file`) and the caller gives it back when the set is whole and the pages are
+  gone (`let_the_files_go`). `tests/userland/mapguard` fails on the kernel before (buffers lose their bytes within
+  200 unmappings of a shared file) and passes five times of five after; Firefox started ten times of ten.
+- **The address-space calls of a dying program** (2026-12-27, `core/spacelog.h`): the kernel keeps the last 4,096
+  `mmap`, `munmap`, `mremap`, `mprotect`, `madvise` and `brk` calls with their answers, and a fatal fault's report
+  prints those of the process that came within 2 MiB of the faulting address ("before it:"), its last six whatever
+  they named ("lately:"), the region records next to the address and whether the set is in order, with the caller
+  (`ra`) and the mapping the address is in or past. It is what named the fault above in four boots: the record
+  showed a thread's `mmap` answered with a range that held another thread's live mapping, and no call that had
+  taken that mapping away.
 - **A flush does not read a whole file to find its dirty pages** (2026-12-26): `dirty_from` in the page cache.
 - **A part of a named area as a GPU buffer** (2026-12-26, plan E2.3; `core/area.h` `area_part`, `kernel/namedarea.h`).
   `NAMEDAREA_IOC_GPU_PART` on a named area's descriptor gives whole pages of it as a dma-buf (a `pvr_bo` over a
