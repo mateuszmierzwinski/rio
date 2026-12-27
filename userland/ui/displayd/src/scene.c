@@ -281,7 +281,11 @@ int scene_place(const struct scene *s, uint32_t id, struct canvas_rect *at) {
 
 struct canvas *scene_frame(struct scene *s, uint32_t id) {
     struct window *w = find(s, id);
-    return w != NULL && w->frame.px != NULL ? &w->frame : NULL;
+    if (w != NULL && w->frame.px != NULL) {
+        w->frame_stamp++; /* whoever asks is about to draw into it */
+        return &w->frame;
+    }
+    return NULL;
 }
 
 struct canvas *scene_surface(struct scene *s, uint32_t id) {
@@ -710,6 +714,44 @@ struct canvas_rect scene_opaque_band(const struct scene *s, const struct window 
 
 bool scene_shaped_by_server(const struct window *w, int32_t r) {
     return shaped_by_server(w, r);
+}
+
+static bool inside(struct canvas_rect r, struct canvas_rect of) {
+    return r.x >= of.x && r.y >= of.y && r.x + r.w <= of.x + of.w && r.y + r.h <= of.y + of.h;
+}
+
+/* Whether r lies wholly in the opaque band of the topmost window whose footprint it touches. */
+static bool plain_under_one_window(const struct scene *s, struct canvas_rect r) {
+    if (s->panel != NULL && !s->panel_under && rect_overlaps(s->panel_at, r)) {
+        return false;
+    }
+    for (uint32_t i = s->windows; i-- > 0;) {
+        const struct window *w = &s->window[s->order[i]];
+        if (!w->hidden && rect_overlaps(footprint(w), r)) {
+            return inside(r, opaque_band(s, w));
+        }
+    }
+    return false; /* the bare desktop: the wallpaper and what lies on it are the GPU's */
+}
+
+bool scene_small_and_plain(const struct scene *s, int64_t most) {
+    int64_t pixels = 0;
+    for (uint32_t i = 0; i < s->damaged; i++) {
+        pixels += (int64_t)s->damage[i].w * s->damage[i].h;
+        if (pixels > most || !plain_under_one_window(s, s->damage[i])) {
+            return false;
+        }
+    }
+    return s->damaged != 0u;
+}
+
+uint32_t scene_compose_plain(struct scene *s, void (*show)(void *ctx, struct canvas_rect r), void *ctx) {
+    uint32_t n = s->damaged;
+    for (uint32_t i = 0; i < n; i++) {
+        compose_one(s, s->damage[i], show, ctx);
+    }
+    s->damaged = 0;
+    return n;
 }
 
 void scene_patches_only(struct scene *s, bool on) {

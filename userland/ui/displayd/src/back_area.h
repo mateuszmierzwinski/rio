@@ -38,4 +38,13 @@ int back_area_for_gpu(const struct back_area *b);
 /* `bytes` from `offset` were drawn by the GPU: read anew from memory. */
 void back_area_fresh(const struct back_area *b, uint64_t offset, uint64_t bytes);
 
+/* The same two requests on any named area's descriptor: a part of it (from
+ * `offset`, which need not start a page: the part given starts at the page
+ * and `*inside` says how far in the offset lies) as a buffer of the GPU's
+ * kind, or -1; and a range written out of the caches and dropped from them,
+ * which serves a processor about to read what the GPU drew and the GPU
+ * about to read what a processor drew alike. */
+int named_area_for_gpu(int fd, uint64_t offset, uint64_t bytes, uint64_t *inside);
+void named_area_fresh(int fd, uint64_t offset, uint64_t bytes);
+
 #endif

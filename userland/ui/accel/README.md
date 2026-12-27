@@ -247,8 +247,22 @@ pixels (shadows, round corners, the panel).
 ## The desktop composed by it (E2.16, 2026-12-26)
 
 `displayd -g` composes its scene with the accelerant (`userland/ui/displayd/src/gpu.h`, `scene_list.h`,
-`back_area.h`). Off by default: it is twice as fast where much is composed and still slower where a small part
-is redrawn often (below), and Firefox and a dragged window have not been tried under it.
+`back_area.h`). **It is the service's default since 2026-12-27** (`/etc/conf.d/displayd`; `DISPLAYD_ARGS=""` is
+every frame on a processor, as before). A processor still composes when there is no GPU, when a GPU frame fails,
+and the frames that are small and plain (below).
+
+| 1280x720, core at 614 MHz | on a processor | `-g` |
+|---|---|---|
+| the animated demo desktop, a frame | 49.5 ms | 22.4 ms |
+| a window dragged, a frame | 31.0 ms | 17.0 ms |
+| a key typed in the terminal, to its picture | 17.5 ms | 20.3 ms |
+| GTK's widget factory, its spinners turning, a frame | 3.9 ms (1 late of 1,807) | 8.6 ms (30 late) |
+
+Tried under it, each looked at over VNC and compared with a processor's picture where both can be had: the demo,
+the terminal and the file manager (differing by one level of 255 in about 1% of the pixels, nowhere by more,
+before and after typing and after a drag), GTK's widget factory, the menu, a drag by the tab, and a hibernation
+in test mode (a snapshot and back, the desktop drawing on). **Not tried: Firefox, a hibernation through a
+power-off, and a look at the monitor itself.**
 
 - **Layers.** The scene's layers (wallpaper, each window's shadow, contents and frame, the panel) are pictures of
   the renderer's, uploaded where the scene says they changed (stamps, the part a program drew, damage no window
@@ -284,20 +298,29 @@ in 8,085 of 792,000 pixels, each by one level of 255, and nowhere by more. The r
 second with 1.6 ms a frame; its first GPU frame takes half a second (the renderer and its pipelines are made
 then).
 
-**Where it is still the slower way: a small part redrawn often.** GTK's widget factory (a bare window whose
-spinners turn; started under `-g`, its picture right) reports 236,000 changed pixels a frame:
+- **Programs' surfaces where they lie.** A native program's window is pixels in a named area already; the
+  renderer takes that memory as the picture (`accel_texture_onto`, a dma-buf of the pages it lies in, starting
+  anywhere in a page), and what the program drew is written out of the caches where it changed
+  (NAMEDAREA_IOC_FRESH, which serves both directions). Nothing is uploaded. `acceldemo -onto` proves it: a
+  picture filled, drawn, changed by the program and drawn again. Wayland clients' buffers are still uploaded.
+- **Small frames on a processor.** A GPU frame costs some six milliseconds before its first pixel (commands
+  recorded, handed over, waited for). When all the damage is at most 48,000 pixels and lies inside the opaque
+  middle of the topmost window there (`scene_small_and_plain`: a key typed, a cursor blinking), a processor
+  composes it into the same back buffer, exactly (its glass there is made from the patch), and writes it out of
+  the caches for the GPU's next frame. A key to its picture: 26.4 ms before this, 20.3 with it.
+
+**Where it is still the slower way: a part redrawn often that is not small or not plain.** GTK's widget factory
+(a bare window whose spinners turn) reports 236,000 changed pixels a frame, and its buffer is uploaded:
 
 | GTK widget factory, 30 s | on a processor | `-g` at first | `-g` now |
 |---|---|---|---|
 | a frame, on average | 3.9 ms | 10.3 ms | 8.6 ms |
 | frames late of 1,807 | 1 | 904 | 30 |
 
-A GPU frame has costs a processor's has not: the changed pixels uploaded (3.8 ms), the commands recorded and
-handed over (1.5 + 1.1 ms) and the wait for the GPU (4.0 ms, of which the upload's copy is 1). What brought it
-from 904 late frames to 30: the changed parts kept apart and each drawn with a clip of its own; no load of what
-is there when the frame redraws all of its rectangle (`accel_frame_in`'s `covers`: 6.3 ms of waiting to 4.0);
-and Mesa keeping its small buffers (patch 0006: recording 2.7 ms to 1.5). What would end it: the program's
-surface as a GPU buffer (no upload), and its opaque region drawn solid.
+What brought it from 904 late frames to 30: the changed parts kept apart and each drawn with a clip of its own;
+no load of what is there when the frame redraws all of its rectangle (`accel_frame_in`'s `covers`); and Mesa
+keeping its small buffers (patch 0006). What would end it: a Wayland client's buffer shared as native programs'
+are, and its opaque region drawn solid.
 
-Open: Firefox (an opaque GPU-drawn surface), a dragged window and hibernation have not been tried under `-g`; programs' surfaces are still uploaded (a named area's part as a GPU buffer would
-end that); the display card showing the GPU's picture itself would end the last copy (`show`).
+Open: Firefox under `-g`; a hibernation through a power-off; Wayland clients' buffers shared instead of uploaded;
+the display card showing the GPU's picture itself, which would end the last copy (`show`).

@@ -31,16 +31,28 @@ bool back_area_open(struct back_area *b, int32_t width, int32_t height) {
     return true;
 }
 
+int named_area_for_gpu(int fd, uint64_t offset, uint64_t bytes, uint64_t *inside) {
+    struct area_range pages = {offset & ~(uint64_t)(PAGE - 1u), 0};
+    pages.bytes = ((offset + bytes + PAGE - 1u) & ~(uint64_t)(PAGE - 1u)) - pages.offset;
+    *inside = offset - pages.offset;
+    return fd >= 0 ? ioctl(fd, AREA_GPU_PART, &pages) : -1;
+}
+
+void named_area_fresh(int fd, uint64_t offset, uint64_t bytes) {
+    struct area_range pages = {offset & ~(uint64_t)(PAGE - 1u), 0};
+    pages.bytes = ((offset + bytes + PAGE - 1u) & ~(uint64_t)(PAGE - 1u)) - pages.offset;
+    if (fd >= 0 && bytes != 0u) {
+        (void)ioctl(fd, AREA_FRESH, &pages);
+    }
+}
+
 int back_area_for_gpu(const struct back_area *b) {
-    struct area_range all = {0, b->bytes};
-    return b->fd >= 0 ? ioctl(b->fd, AREA_GPU_PART, &all) : -1;
+    uint64_t inside = 0;
+    return named_area_for_gpu(b->fd, 0, b->bytes, &inside);
 }
 
 void back_area_fresh(const struct back_area *b, uint64_t offset, uint64_t bytes) {
-    struct area_range r = {offset & ~(uint64_t)(PAGE - 1u), 0};
-    r.bytes = ((offset + bytes + PAGE - 1u) & ~(uint64_t)(PAGE - 1u)) - r.offset;
-    if (b->fd >= 0 && r.offset < b->bytes) {
-        r.bytes = r.bytes > b->bytes - r.offset ? b->bytes - r.offset : r.bytes;
-        (void)ioctl(b->fd, AREA_FRESH, &r);
+    if (offset < b->bytes) {
+        named_area_fresh(b->fd, offset, bytes > b->bytes - offset ? b->bytes - offset : bytes);
     }
 }

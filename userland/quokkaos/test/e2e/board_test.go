@@ -280,7 +280,7 @@ func (b *board) checkCommands(t *testing.T) {
 		"statsd":      "supervise-daemon statsd --start " + pid("statsd") + "--respawn-policy always --respawn-delay 500ms..5s --respawn-max 10 --respawn-period 60s -- /bin/statsd -addr :8088",
 		"timesyncd":   "supervise-daemon timesyncd --start " + pid("timesyncd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/timesyncd -retry 5s",
 		"soundd":      "supervise-daemon soundd --start " + pid("soundd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/soundd -x -D",
-		"displayd":    "supervise-daemon displayd --start " + pid("displayd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/displayd",
+		"displayd":    "supervise-daemon displayd --start " + pid("displayd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/displayd -g",
 		"binnacle":    "supervise-daemon binnacle --start " + pid("binnacle") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /bin/binnacle -quiet -data /var/lib/binnacle -journal-mode delete -http-addr :8131 -grpc-addr :8132",
 		"hostname":    "hostname -F /etc/hostname",
 		"areactl":     "areactl -dir /etc/rio/areas.d",

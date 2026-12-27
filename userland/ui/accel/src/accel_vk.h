@@ -48,6 +48,15 @@ uint32_t accel_texture(struct accel *a, uint32_t width, uint32_t height, const u
  * shape (a lens's patch). */
 uint32_t accel_texture_smooth(struct accel *a, uint32_t width, uint32_t height, const uint8_t *bgra);
 
+/* A picture that is somebody's memory (a renderer opened onto memory only):
+ * `dmabuf`, a buffer of the GPU's kind, holds its pixels from byte `offset`
+ * on, `stride` bytes a row. Nothing is uploaded, then or later: the GPU
+ * reads the memory as it is when a frame is drawn, so whoever writes it
+ * with a processor writes it out of the caches first (the kernel's
+ * NAMEDAREA_IOC_FRESH). The descriptor stays the caller's. Its number, or 0. */
+uint32_t accel_texture_onto(struct accel *a, int dmabuf, uint32_t width, uint32_t height, uint64_t offset,
+                            uint32_t stride);
+
 /* A part of a picture uploaded again: the `w` x `h` pixels at (x, y), read
  * from `bgra`, the whole picture's pixels with `stride` bytes a row. The
  * pixels are copied now; the GPU takes them at the start of the next frame,

@@ -49,7 +49,6 @@ struct accel {
     bool onto;                /* drawn into memory imported from a descriptor (accel_open_onto): kept, never cleared */
     int onto_fd;
     uint32_t onto_stride;
-    VkDeviceMemory onto_memory;
     VkRect2D area;            /* onto: the part the next frame draws in */
     bool covers;              /* onto: the next frame draws all of `area`: nothing to load */
     VkRenderPass pass_fresh;  /* onto: as `pass`, loading nothing */
@@ -217,46 +216,6 @@ static VkResult own_pictures(struct accel *a, uint32_t width, uint32_t height) {
     return r;
 }
 
-/* The one picture of a renderer opened onto somebody's memory: an image
- * whose pixels are that memory, rows `onto_stride` apart, no format tricks
- * (the linear layout, modifier 0). The descriptor is duplicated: Vulkan
- * takes the copy. */
-static VkResult image_onto(struct accel *a) {
-    VkSubresourceLayout rows = {.offset = 0, .rowPitch = a->onto_stride};
-    VkImageDrmFormatModifierExplicitCreateInfoEXT linear = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,
-        .drmFormatModifier = 0, .drmFormatModifierPlaneCount = 1, .pPlaneLayouts = &rows};
-    VkExternalMemoryImageCreateInfo external = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
-                                                .pNext = &linear,
-                                                .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
-    VkImageCreateInfo info = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = &external,
-                              .imageType = VK_IMAGE_TYPE_2D, .format = a->format.format,
-                              .extent = {a->extent.width, a->extent.height, 1}, .mipLevels = 1, .arrayLayers = 1,
-                              .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT,
-                              .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
-    return a->vk.fn.vkCreateImage(a->vk.device, &info, NULL, &a->images[0]);
-}
-
-/* Its memory: the descriptor's, imported and bound. */
-static VkResult memory_onto(struct accel *a) {
-    VkImportMemoryFdInfoKHR from = {.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
-                                    .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, .fd = dup(a->onto_fd)};
-    VkMemoryAllocateInfo alloc = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &from};
-    VkMemoryRequirements need;
-    VkResult r;
-    a->vk.fn.vkGetImageMemoryRequirements(a->vk.device, a->images[0], &need);
-    alloc.allocationSize = need.size;
-    while (alloc.memoryTypeIndex < 31u && (need.memoryTypeBits & (1u << alloc.memoryTypeIndex)) == 0u) {
-        alloc.memoryTypeIndex++;
-    }
-    r = from.fd >= 0 ? a->vk.fn.vkAllocateMemory(a->vk.device, &alloc, NULL, &a->onto_memory)
-                     : VK_ERROR_INVALID_EXTERNAL_HANDLE;
-    if (r != VK_SUCCESS && from.fd >= 0) {
-        close(from.fd); /* Vulkan takes it only when the import worked */
-    }
-    return r != VK_SUCCESS ? r : a->vk.fn.vkBindImageMemory(a->vk.device, a->images[0], a->onto_memory, 0);
-}
-
 /* The layout the render pass finds and leaves it in. What the memory holds
  * stays: this driver's layouts are book-keeping, and the first frame's load
  * is the proof (acceldemo -onto). */
@@ -272,14 +231,17 @@ static void settle_onto(struct gh_vk *vk, VkCommandBuffer cmd, void *user) {
                                 NULL, 0, NULL, 1, &b);
 }
 
+/* The one picture of a renderer opened onto somebody's memory: an image whose pixels are that memory. */
 static VkResult picture_onto(struct accel *a, uint32_t width, uint32_t height) {
+    struct gh_layout at = {width, height, 0, a->onto_stride};
     VkResult r;
     a->extent = (VkExtent2D){width, height};
     a->area = (VkRect2D){{0, 0}, a->extent};
     a->format = (VkSurfaceFormatKHR){VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
     a->nimages = 1;
-    r = image_onto(a);
-    r = r != VK_SUCCESS ? r : memory_onto(a);
+    r = gh_image_import(&a->vk, a->onto_fd, &at, a->format.format,
+                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &a->own[0]);
+    a->images[0] = a->own[0].image;
     return r != VK_SUCCESS ? r : gh_submit_once(&a->vk, settle_onto, a, 5000u);
 }
 
@@ -537,6 +499,19 @@ static uint32_t new_texture(struct accel *a, uint32_t width, uint32_t height, co
 
 uint32_t accel_texture(struct accel *a, uint32_t width, uint32_t height, const uint8_t *bgra) {
     return new_texture(a, width, height, bgra, VK_FILTER_NEAREST);
+}
+
+uint32_t accel_texture_onto(struct accel *a, int dmabuf, uint32_t width, uint32_t height, uint64_t offset,
+                            uint32_t stride) {
+    struct gh_layout at = {width, height, offset, stride};
+    uint32_t i = free_texture_number(a);
+    if (!a->onto || i >= ACCEL_TEXTURES_MAX || width == 0u || height == 0u ||
+        gh_texture_import(&a->vk, dmabuf, &at, VK_FORMAT_B8G8R8A8_UNORM, VK_FILTER_NEAREST, &a->textures[i]) != VK_SUCCESS) {
+        return 0;
+    }
+    a->texture_used[i] = true;
+    a->ntextures = i >= a->ntextures ? i + 1u : a->ntextures;
+    return i;
 }
 
 uint32_t accel_texture_smooth(struct accel *a, uint32_t width, uint32_t height, const uint8_t *bgra) {

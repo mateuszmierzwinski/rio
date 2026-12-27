@@ -161,6 +161,34 @@ VkResult gh_texture_create_filtered(struct gh_vk *ctx, uint32_t width, uint32_t 
 	return r;
 }
 
+// record_readable makes an imported image readable by fragment shaders. What
+// its memory holds is kept: the layout is this side's book-keeping.
+static void record_readable(struct gh_vk *ctx, VkCommandBuffer cmd, void *user)
+{
+	const struct gh_image *img = user;
+
+	transition(ctx, cmd, img->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0,
+		   VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+}
+
+VkResult gh_texture_import(struct gh_vk *ctx, int dmabuf, const struct gh_layout *at, VkFormat format,
+			   VkFilter filter, struct gh_texture *out)
+{
+	VkResult r;
+
+	memset(out, 0, sizeof *out);
+	r = gh_image_import(ctx, dmabuf, at, format, VK_IMAGE_USAGE_SAMPLED_BIT, &out->image);
+	if (r == VK_SUCCESS)
+		r = gh_submit_once(ctx, record_readable, &out->image, 10000u);
+	if (r == VK_SUCCESS)
+		r = make_sampler(ctx, filter, &out->sampler);
+	if (r == VK_SUCCESS)
+		r = make_set(ctx, out);
+	if (r != VK_SUCCESS && r != VK_TIMEOUT)
+		gh_texture_destroy(ctx, out);
+	return r;
+}
+
 void gh_texture_destroy(struct gh_vk *ctx, struct gh_texture *t)
 {
 	if (t->pool)

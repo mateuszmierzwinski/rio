@@ -315,7 +315,26 @@ static void test_a_window_is_lowered(void) {
     CHECK(scene_zoom_area(&s).w == W && scene_zoom_area(&s).h == H && scene_zoom_area(&s).x == 0);
 }
 
+/* A little damage inside a window's opaque middle is plain; the same at its edge, on the desktop, or a lot of it, is not. */
+static void test_a_small_change_inside_a_window_is_plain(void) {
+    uint32_t id;
+    fresh();
+    id = scene_open(&s, (struct canvas_rect){40, 30, 200, 140});
+    (void)compose(); /* its glass is made: opaque in its middle */
+    CHECK(!scene_small_and_plain(&s, 10000)); /* nothing damaged */
+    scene_window_changed(&s, id, (struct canvas_rect){50, 60, 40, 20});
+    CHECK(scene_small_and_plain(&s, 10000));
+    CHECK(!scene_small_and_plain(&s, 100)); /* too many pixels */
+    scene_window_changed(&s, id, (struct canvas_rect){0, 0, 20, 8});
+    CHECK(!scene_small_and_plain(&s, 10000)); /* its corner: the outline's */
+    (void)compose();
+    scene_damage(&s, (struct canvas_rect){0, 0, 10, 10});
+    CHECK(!scene_small_and_plain(&s, 10000)); /* the bare desktop */
+    (void)compose();
+}
+
 int main(void) {
+    RUN(test_a_small_change_inside_a_window_is_plain);
     RUN(test_a_window_is_lowered);
     RUN(test_the_panel_under_or_over_the_windows);
     RUN(test_a_programs_surface_is_rounded_at_the_foot);

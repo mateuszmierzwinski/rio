@@ -34,11 +34,26 @@ struct gpu_picture {
     uint32_t number; /* 0: none */
     int32_t width, height;
     uint32_t stamp;  /* the scene's stamp of the layer when it was last uploaded whole */
+    /* A program's surface that lies in a named area is not uploaded: the
+     * picture is the area's memory (accel_texture_onto), and what the program
+     * drew is written out of the caches where it changed. These say which
+     * memory: the pixels' address, the area's descriptor and the offset in it. */
+    const uint32_t *shared;
+    int shared_fd;
+    uint64_t shared_offset;
 };
+
+/* Answers the named area a program's pixels lie in: its descriptor and the
+ * offset of `px` in it, or -1 when they are ordinary memory. */
+typedef int (*gpu_area_of)(void *ctx, const uint32_t *px, uint64_t *offset);
 
 struct gpu {
     struct accel *renderer; /* NULL: not open */
     const struct back_area *back; /* where the scene's back buffer lies when it is a named area; NULL: read back */
+    gpu_area_of area_of;    /* where programs' surfaces lie; NULL: all are uploaded */
+    void *area_ctx;
+    uint64_t small_frames;  /* frames a processor composed, being small and plain (scene_small_and_plain) */
+    uint64_t shared, freshened; /* surfaces taken as they lie, and parts of them written out of the caches */
     bool tried;             /* the renderer was opened, or could not be */
     struct gpu_picture wallpaper, panel;
     struct {
@@ -65,6 +80,11 @@ void gpu_report_windows(const struct gpu *g, const struct scene *s);
  * buffer lies there (NULL: into a picture of its own, read back). It is
  * opened at the first frame, when a processor has drawn its last. */
 void gpu_open(struct gpu *g, const struct back_area *back);
+
+/* Programs' surfaces that `area_of` finds in a named area are drawn from
+ * there, with no upload. Only when the GPU draws into the back buffer: the
+ * renderer imports memory in that mode alone. */
+void gpu_share_surfaces(struct gpu *g, gpu_area_of area_of, void *ctx);
 void gpu_close(struct gpu *g);
 
 /* What scene_compose does, on the GPU: the damaged scene drawn into its

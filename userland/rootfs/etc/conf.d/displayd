@@ -1,4 +1,7 @@
-# displayd's options. -d also shows the four painted demo windows the desktop
-# was first measured with; -L lifts a dragged window onto the overlay plane;
-# -P keeps off the display's cursor plane.
-DISPLAYD_ARGS=""
+# displayd's options. -g composes the desktop on the GPU (the accelerant, plan
+# E2.16; a processor composes when there is no GPU, and takes the frames that
+# are small enough to be faster there): the default since 2026-12-27; without
+# it every frame is composed on a processor, as before. -d also shows the four
+# painted demo windows the desktop was first measured with; -L lifts a dragged
+# window onto the overlay plane; -P keeps off the display's cursor plane.
+DISPLAYD_ARGS="-g"

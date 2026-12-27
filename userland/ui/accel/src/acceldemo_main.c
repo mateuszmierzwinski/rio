@@ -201,6 +201,51 @@ static int draw_onto(int dmabuf, double *ms) {
     return rc;
 }
 
+/* The second half of -onto: a picture that is the area's memory too, 128 x 64
+ * pixels starting in the middle of a page. It is filled by this program,
+ * drawn by the GPU into the back buffer, changed by this program and drawn
+ * again: each time the back buffer must hold what the memory held, and
+ * nothing was uploaded. */
+#define SHARED_AT (8u * 1024u * 1024u + 3u * 4096u + 256u)
+#define SHARED_W 128u
+#define SHARED_H 64u
+
+static void fill_shared(int area, uint32_t *shared, uint32_t color) {
+    struct area_range pages = {SHARED_AT & ~4095u, 12u * 4096u};
+    for (uint32_t i = 0; i < SHARED_W * SHARED_H; i++) {
+        shared[i] = color;
+    }
+    (void)ioctl(area, AREA_FRESH, &pages); /* out of the caches: the GPU reads memory */
+}
+
+static int shared_picture(int area, int back_dmabuf, uint32_t *back) {
+    struct area_range pages = {SHARED_AT & ~4095u, 12u * 4096u}, all = {0, (uint64_t)ONTO_W * ONTO_H * 4u};
+    uint32_t *shared = (uint32_t *)((uint8_t *)back + SHARED_AT);
+    struct accel_rect at = {0, 0, SHARED_W, SHARED_H};
+    struct accel_list list;
+    struct accel *a;
+    uint32_t picture, first, second;
+    int dmabuf, bad;
+    fill_shared(area, shared, 0xff3366ccu);
+    dmabuf = ioctl(area, AREA_GPU_PART, &pages);
+    a = dmabuf >= 0 ? accel_open_onto(back_dmabuf, ONTO_W, ONTO_H, ONTO_W * 4u) : NULL;
+    picture = a != NULL ? accel_texture_onto(a, dmabuf, SHARED_W, SHARED_H, SHARED_AT & 4095u, SHARED_W * 4u) : 0u;
+    accel_list_init(&list, quads, ACCEL_QUADS_MAX, batches, ACCEL_BATCHES_MAX, (int32_t)ONTO_W, (int32_t)ONTO_H);
+    accel_clip(&list, 0, 0, (int32_t)SHARED_W, (int32_t)SHARED_H);
+    accel_picture_opaque(&list, at, picture, (struct accel_rect){0, 0, 1, 1}, 0);
+    bad = picture == 0u || accel_frame_in(a, &list, 0, 0, SHARED_W, SHARED_H, true, NULL) != 0 || accel_finish(a) != 0;
+    (void)ioctl(area, AREA_FRESH, &all);
+    first = back[10u * ONTO_W + 10u];
+    fill_shared(area, shared, 0xffcc6633u);
+    bad = bad || accel_frame_in(a, &list, 0, 0, SHARED_W, SHARED_H, true, NULL) != 0 || accel_finish(a) != 0;
+    (void)ioctl(area, AREA_FRESH, &all);
+    second = back[10u * ONTO_W + 10u];
+    bad = bad || first != 0xff3366ccu || second != 0xffcc6633u || back[70u * ONTO_W + 10u] == second;
+    printf("acceldemo: a picture that is the area's memory: %s (first %08x, after the program changed it %08x)\n",
+           bad ? "FAILED" : "drawn as it was, and as it became, with nothing uploaded", first, second);
+    return bad;
+}
+
 static int onto(const char *name) {
     struct area_range all = {0, (uint64_t)ONTO_W * ONTO_H * 4u};
     char path[160];
@@ -209,7 +254,7 @@ static int onto(const char *name) {
     int area, dmabuf, bad;
     snprintf(path, sizeof path, "/dev/area/%s", name);
     area = open(path, O_RDWR | O_CLOEXEC);
-    px = area >= 0 ? mmap(NULL, all.bytes, PROT_READ | PROT_WRITE, MAP_SHARED, area, 0) : MAP_FAILED;
+    px = area >= 0 ? mmap(NULL, 16u * 1024u * 1024u, PROT_READ | PROT_WRITE, MAP_SHARED, area, 0) : MAP_FAILED;
     if (px == MAP_FAILED) {
         fprintf(stderr, "acceldemo: %s cannot be opened and mapped\n", path);
         return 77;
@@ -225,7 +270,7 @@ static int onto(const char *name) {
     printf("acceldemo: onto %s: %s (inside %08x, beside %08x, far %08x; %.2f ms a frame)\n", name,
            bad ? "FAILED" : "the rectangle is the GPU's and the rest is as it was", px[100u * ONTO_W + 100u],
            px[63u * ONTO_W + 100u], px[300u * ONTO_W + 300u], ms);
-    return bad;
+    return bad || shared_picture(area, dmabuf, px);
 }
 
 /* Frames for the seconds asked; the sums of where their time went. */

@@ -49,6 +49,7 @@ struct window {
      * the parts of the surface and the frame (in the window) drawn since
      * scene_taken. scene_compose reads none of them. */
     uint32_t shadow_stamp, glass_stamp;
+    uint32_t frame_stamp; /* up each time the frame is handed out to be drawn into (scene_frame) */
     struct canvas_rect changed[SCENE_CHANGED_MAX]; /* apart: two small parts far from each other are not one large one */
     uint32_t nchanged;
     /* With scene_patches_only: the lens before it is scaled to the window (the
@@ -194,6 +195,19 @@ void scene_composed(struct scene *s);
  * (`window.patch`, stamped by glass_stamp). Off again, every glass is made
  * anew for scene_compose. */
 void scene_patches_only(struct scene *s, bool on);
+
+/* Whether what is damaged is little and plain enough for a processor to
+ * compose exactly while scene_patches_only is on: at most `most` pixels in
+ * all, and every damaged rectangle wholly inside the opaque band of the
+ * topmost window it touches, with nothing above it there (so nothing of a
+ * window's outline, shadow or lens is in it). A key typed into a terminal
+ * is such a frame; a frame on the GPU costs milliseconds before its first
+ * pixel, which so small a one does not need. */
+bool scene_small_and_plain(const struct scene *s, int64_t most);
+
+/* Such a frame composed here, into the back buffer, as scene_compose does
+ * but leaving the glass as it is kept; the damage is forgotten. */
+uint32_t scene_compose_plain(struct scene *s, void (*show)(void *ctx, struct canvas_rect r), void *ctx);
 
 /* Window `slot`'s `changed` parts are copied: it has none again. */
 void scene_taken(struct scene *s, uint32_t slot);

@@ -949,6 +949,19 @@ static void update_panel(void) {
     scene_damage_from(&d.scene, d.scene.panel_at, d.scene.panel_under ? -1 : (int32_t)SCENE_WINDOWS_MAX);
 }
 
+/* gpu.h's question: which connection's surface area do these pixels lie in? */
+static int surface_area_of(void *unused, const uint32_t *px, uint64_t *offset) {
+    (void)unused;
+    for (uint32_t i = 0; i < WINDOW_SLOTS; i++) {
+        const uint32_t *base = d.areas.surface[i];
+        if (base != NULL && d.areas.surface_fd[i] >= 0 && px >= base && px < base + WINDOW_SURFACE_BYTES / 4u) {
+            *offset = (uint64_t)(px - base) * 4u;
+            return d.areas.surface_fd[i];
+        }
+    }
+    return -1;
+}
+
 /* The back buffer: in its named area when the GPU is to compose and the area
  * is there (the GPU then draws straight into it), ordinary memory otherwise. */
 static bool make_back_buffer(const struct options *o, int32_t w, int32_t h) {
@@ -974,6 +987,7 @@ static int bring_up_desktop(const struct options *o) {
     scene_init(&d.scene, d.back, &d.wallpaper);
     d.gpu_on = o->gpu;
     gpu_open(&d.gpu, d.back_area.px != NULL ? &d.back_area : NULL);
+    gpu_share_surfaces(&d.gpu, surface_area_of, NULL);
     fprintf(stderr, "displayd: composing %s\n", d.gpu_on ? "on the GPU (the accelerant)" : "on a processor");
     d.scene.clock = now;
     d.scene.veil = DESKTOP_WINDOW_VEIL;

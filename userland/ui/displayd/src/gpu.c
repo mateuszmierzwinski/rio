@@ -28,6 +28,9 @@ void gpu_report(const struct gpu *g) {
            (unsigned long long)g->frames, g->spent_pictures * 1e3 / frames, (double)g->uploads / frames,
            (double)g->uploaded_pixels / frames, (double)g->made / frames, g->spent_drawing * 1e3 / frames,
            g->spent_reading * 1e3 / frames);
+    printf("displayd: frames small and plain enough for a processor: %llu\n", (unsigned long long)g->small_frames);
+    printf("displayd: programs' surfaces drawn from where they lie: %llu taken, %llu parts written out of the caches\n",
+           (unsigned long long)g->shared, (unsigned long long)g->freshened);
     printf("displayd: of the drawing: %.2f ms recording the commands, %.2f ms handing them over, %.2f ms waiting for "
            "the GPU\n",
            g->spent_recording / frames, g->spent_handing / frames, g->spent_waiting / frames);
@@ -54,6 +57,10 @@ void gpu_open(struct gpu *g, const struct back_area *back) {
     g->back = back;
 }
 
+void gpu_share_surfaces(struct gpu *g, gpu_area_of area_of, void *ctx) {
+    g->area_of = area_of, g->area_ctx = ctx;
+}
+
 /* The renderer, opened at the first frame: onto the back buffer's area when
  * there is one (the area is given to the GPU here, with all a processor
  * drew into it so far), with pictures of its own otherwise. */
@@ -70,10 +77,11 @@ static bool renderer_of(struct gpu *g, const struct scene *s) {
         close(dmabuf);
     }
     if (g->renderer == NULL) {
-        g->back = NULL;
-        g->renderer = accel_open(true, (uint32_t)s->back.width, (uint32_t)s->back.height);
+        g->back = NULL; /* reading every frame back is slower than a processor composing it: only when asked */
+        g->renderer = getenv("DISPLAYD_GPU_READ_BACK") != NULL
+                          ? accel_open(true, (uint32_t)s->back.width, (uint32_t)s->back.height) : NULL;
     }
-    fprintf(stderr, "displayd: the GPU draws %s\n", g->renderer == NULL ? "nothing: no renderer" : g->back != NULL
+    fprintf(stderr, "displayd: the GPU draws %s\n", g->renderer == NULL ? "nothing: no back buffer it can share, or no renderer" : g->back != NULL
                 ? "straight into the back buffer" : "into a picture of its own, read back");
     return g->renderer != NULL;
 }
@@ -148,6 +156,55 @@ static void keep_drawn(struct gpu *g, struct gpu_picture *p, const struct canvas
     for (uint32_t i = 0; i < w->nchanged; i++) {
         upload(g, p, c, w->changed[i]);
     }
+}
+
+/* The parts of a shared surface its program drew: written out of the caches, for the GPU to read. */
+static void freshen(struct gpu *g, const struct gpu_picture *p, const struct canvas *c, const struct window *w) {
+    for (uint32_t i = 0; i < w->nchanged; i++) {
+        struct canvas_rect part = rect_intersect(w->changed[i], (struct canvas_rect){0, 0, c->width, c->height});
+        if (!rect_empty(part)) {
+            named_area_fresh(p->shared_fd, p->shared_offset + (uint64_t)part.y * (uint64_t)c->stride * 4u,
+                             (uint64_t)part.h * (uint64_t)c->stride * 4u);
+            g->freshened++;
+        }
+    }
+}
+
+/* The surface as a picture that is its area's memory; false when it lies in none or the import fails. */
+static bool share(struct gpu *g, struct gpu_picture *p, const struct canvas *c) {
+    uint64_t offset = 0, inside = 0, bytes = (uint64_t)c->stride * 4u * (uint64_t)c->height;
+    int fd = g->area_of != NULL && g->back != NULL ? g->area_of(g->area_ctx, c->px, &offset) : -1;
+    int dmabuf = fd >= 0 ? named_area_for_gpu(fd, offset, bytes, &inside) : -1;
+    if (dmabuf < 0) {
+        return false;
+    }
+    drop(g, p);
+    p->number = accel_texture_onto(g->renderer, dmabuf, (uint32_t)c->width, (uint32_t)c->height, inside,
+                                   (uint32_t)c->stride * 4u);
+    close(dmabuf);
+    p->width = c->width, p->height = c->height;
+    p->shared = p->number != 0u ? c->px : NULL, p->shared_fd = fd, p->shared_offset = offset;
+    g->shared += p->number != 0u;
+    return p->number != 0u;
+}
+
+/* A program's surface: shared where it lies in a named area (the same
+ * pixels as before: only what changed is written out of the caches; other
+ * pixels or another size: shared anew), uploaded like any drawn layer
+ * otherwise. */
+static void keep_surface(struct gpu *g, struct gpu_picture *p, const struct canvas *c, const struct window *w) {
+    bool there = c != NULL && c->px != NULL && c->width > 0 && c->height > 0;
+    if (there && p->number != 0u && p->shared == c->px && p->width == c->width && p->height == c->height) {
+        freshen(g, p, c, w);
+        return;
+    }
+    if (there && w->external && share(g, p, c)) {
+        return;
+    }
+    if (p->shared != NULL) {
+        drop(g, p); /* it lies elsewhere now: an uploaded picture from here */
+    }
+    keep_drawn(g, p, c, w);
 }
 
 /* A layer nobody stamps (the wallpaper, the panel), at (x, y): where damage no window made lies over it. */
@@ -232,8 +289,8 @@ static void keep_window(struct gpu *g, uint32_t slot, struct scene *s) {
     bool there = w->id != 0u;
     keep_stamped(g, &g->window[slot].shadow, there ? &w->shadow : NULL, w->shadow_stamp);
     keep_glass(g, slot, s);
-    keep_drawn(g, &g->window[slot].surface, there ? &w->surface : NULL, w);
-    keep_drawn(g, &g->window[slot].frame, there ? &w->frame : NULL, w);
+    keep_surface(g, &g->window[slot].surface, there ? &w->surface : NULL, w);
+    keep_stamped(g, &g->window[slot].frame, there ? &w->frame : NULL, w->frame_stamp);
     scene_taken(s, slot);
 }
 
@@ -326,6 +383,35 @@ static bool list_the_damage(const struct scene *s, const struct scene_pictures *
     return false;
 }
 
+/* A frame a processor composes faster than the GPU is asked: a key in a
+ * terminal is a few thousand pixels inside one window, and a GPU frame costs
+ * some six milliseconds before its first pixel (the commands, the hand-over,
+ * the wait). The scene says when a frame is that small and that plain. */
+#define SMALL_FRAME_PIXELS 48000
+
+struct small_show {
+    struct gpu *g;
+    const struct scene *s;
+    void (*show)(void *ctx, struct canvas_rect r);
+    void *ctx;
+};
+
+/* A rectangle a processor just composed into the back buffer, which the GPU
+ * shares: written out of the caches, so that what the GPU loads and draws
+ * over later is this and nothing older, then shown. */
+static void out_of_the_caches_and_shown(void *ctx, struct canvas_rect r) {
+    const struct small_show *to = ctx;
+    back_area_fresh(to->g->back, (uint64_t)r.y * (uint64_t)to->s->back.stride * 4u,
+                    (uint64_t)r.h * (uint64_t)to->s->back.stride * 4u);
+    to->show(to->ctx, r);
+}
+
+static int32_t small_frame(struct gpu *g, struct scene *s, void (*show)(void *ctx, struct canvas_rect r), void *ctx) {
+    struct small_show to = {g, s, show, ctx};
+    g->small_frames++;
+    return (int32_t)scene_compose_plain(s, out_of_the_caches_and_shown, &to);
+}
+
 int32_t gpu_compose(struct gpu *g, struct scene *s, void (*show)(void *ctx, struct canvas_rect r), void *ctx) {
     static struct scene_pictures pictures;
     struct accel_list list;
@@ -342,6 +428,9 @@ int32_t gpu_compose(struct gpu *g, struct scene *s, void (*show)(void *ctx, stru
         return 0;
     }
     from = now();
+    if (g->back != NULL && scene_small_and_plain(s, SMALL_FRAME_PIXELS) && getenv("DISPLAYD_GPU_EVERY_FRAME") == NULL) {
+        return small_frame(g, s, show, ctx);
+    }
     in = whole_tiles(all_damage(s, n), s);
     accel_list_init(&list, quads, ACCEL_QUADS_MAX, batches, ACCEL_BATCHES_MAX, s->back.width, s->back.height);
     pictures_of(g, s, &pictures);

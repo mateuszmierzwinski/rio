@@ -2,6 +2,7 @@
 //
 // Images, render targets and readback for the GPU test ladder (harness.h).
 #include <string.h>
+#include <unistd.h>
 
 #include "harness.h"
 
@@ -67,6 +68,54 @@ VkResult gh_image_create(struct gh_vk *ctx, uint32_t width, uint32_t height, VkF
 	r = ctx->fn.vkCreateImage(ctx->device, &info, NULL, &out->image);
 	if (r == VK_SUCCESS)
 		r = bind_image_memory(ctx, out);
+	if (r == VK_SUCCESS)
+		r = make_view(ctx, out);
+	if (r != VK_SUCCESS)
+		gh_image_destroy(ctx, out);
+	return r;
+}
+
+// import_memory makes the image's memory the descriptor's (a duplicate of it:
+// Vulkan takes the duplicate when the import works) and binds it.
+static VkResult import_memory(struct gh_vk *ctx, struct gh_image *img, int dmabuf)
+{
+	VkImportMemoryFdInfoKHR from = {.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
+		.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, .fd = dup(dmabuf)};
+	VkMemoryAllocateInfo alloc = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &from};
+	VkMemoryRequirements need;
+	VkResult r;
+	int type;
+
+	ctx->fn.vkGetImageMemoryRequirements(ctx->device, img->image, &need);
+	type = image_memory_type(ctx, need.memoryTypeBits);
+	alloc.allocationSize = need.size;
+	alloc.memoryTypeIndex = (uint32_t)(type < 0 ? 0 : type);
+	r = from.fd >= 0 && type >= 0 ? ctx->fn.vkAllocateMemory(ctx->device, &alloc, NULL, &img->memory)
+				      : VK_ERROR_INVALID_EXTERNAL_HANDLE;
+	if (r != VK_SUCCESS && from.fd >= 0)
+		close(from.fd);
+	return r == VK_SUCCESS ? ctx->fn.vkBindImageMemory(ctx->device, img->image, img->memory, 0) : r;
+}
+
+VkResult gh_image_import(struct gh_vk *ctx, int dmabuf, const struct gh_layout *at, VkFormat format,
+			 VkImageUsageFlags usage, struct gh_image *out)
+{
+	VkSubresourceLayout rows = {.offset = at->offset, .rowPitch = at->row_pitch};
+	VkImageDrmFormatModifierExplicitCreateInfoEXT linear = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,
+		.drmFormatModifier = 0, .drmFormatModifierPlaneCount = 1, .pPlaneLayouts = &rows};
+	VkExternalMemoryImageCreateInfo external = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
+		.pNext = &linear, .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+	VkImageCreateInfo info = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = &external,
+		.imageType = VK_IMAGE_TYPE_2D, .format = format, .extent = {at->width, at->height, 1},
+		.mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+		.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT, .usage = usage};
+	VkResult r;
+
+	*out = (struct gh_image){.width = at->width, .height = at->height, .format = format};
+	r = ctx->fn.vkCreateImage(ctx->device, &info, NULL, &out->image);
+	if (r == VK_SUCCESS)
+		r = import_memory(ctx, out, dmabuf);
 	if (r == VK_SUCCESS)
 		r = make_view(ctx, out);
 	if (r != VK_SUCCESS)

@@ -248,6 +248,22 @@ struct gh_image {
 VkResult gh_image_create(struct gh_vk *ctx, uint32_t width, uint32_t height, VkFormat format,
 			 VkImageUsageFlags usage, struct gh_image *out);
 
+// gh_layout says where an imported picture lies in its memory: its size, the
+// byte its first row starts at and the bytes from one row to the next.
+struct gh_layout {
+	uint32_t width, height;
+	VkDeviceSize offset, row_pitch;
+};
+
+// gh_image_import makes an image whose pixels are the memory behind a dma-buf
+// descriptor (which stays the caller's), rows as `at` says, no other format
+// tricks (the linear layout). The device must have been opened with
+// VK_KHR_external_memory_fd, VK_EXT_external_memory_dma_buf,
+// VK_KHR_image_format_list and VK_EXT_image_drm_format_modifier. Layout
+// starts UNDEFINED; what the memory holds is the caller's to keep in mind.
+VkResult gh_image_import(struct gh_vk *ctx, int dmabuf, const struct gh_layout *at, VkFormat format,
+			 VkImageUsageFlags usage, struct gh_image *out);
+
 // gh_image_destroy frees the image; safe on a zeroed one.
 void gh_image_destroy(struct gh_vk *ctx, struct gh_image *img);
 
@@ -323,6 +339,12 @@ VkResult gh_texture_create_as(struct gh_vk *ctx, uint32_t width, uint32_t height
 // (VK_FILTER_LINEAR: a small picture stretched smoothly over a large shape).
 VkResult gh_texture_create_filtered(struct gh_vk *ctx, uint32_t width, uint32_t height, VkFormat format,
 				    VkFilter filter, const uint8_t *pixels, struct gh_texture *out);
+
+// gh_texture_import makes a texture of memory that is somebody's (a dma-buf
+// descriptor, laid out as `at` says): nothing is uploaded, and a shader reads
+// what the memory holds when it runs. Extensions as for gh_image_import.
+VkResult gh_texture_import(struct gh_vk *ctx, int dmabuf, const struct gh_layout *at, VkFormat format,
+			   VkFilter filter, struct gh_texture *out);
 
 // gh_part is a part of a texture and where its pixels start in a staging
 // buffer (rows tightly packed).
