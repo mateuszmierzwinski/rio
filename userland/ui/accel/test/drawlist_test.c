@@ -113,7 +113,18 @@ static void test_an_opaque_picture_is_solid_but_for_its_corners(void) {
     CHECK(l.n == 2 && !accel_quad_solid(&quads[1])); /* too small for a middle: the round whole alone */
 }
 
+/* A layer is blended (never solid), carries its alpha, and joins a batch by its texture. */
+static void test_a_layer_is_a_blended_quad_of_its_texture(void) {
+    struct accel_list l = fresh();
+    accel_layer(&l, (struct accel_rect){10, 20, 30, 40}, 5, (struct accel_rect){0, 0, 1, 1}, 255);
+    accel_layer(&l, (struct accel_rect){10, 20, 30, 40}, 5, (struct accel_rect){0, 0, 1, 1}, 128);
+    CHECK(l.n == 2 && l.nb == 1 && batches[0].texture == 5 && !accel_quad_solid(&quads[0]));
+    CHECK(quads[0].shape[2] == (float)ACCEL_LAYER && quads[0].color[3] == 1.0f);
+    CHECK(quads[1].color[3] > 0.50f && quads[1].color[3] < 0.51f && quads[1].rect[2] == 30);
+}
+
 int main(void) {
+    test_a_layer_is_a_blended_quad_of_its_texture();
     test_an_opaque_picture_is_solid_but_for_its_corners();
     test_which_quads_are_solid_and_how_runs_end();
     test_quads_join_a_batch_until_something_changes();

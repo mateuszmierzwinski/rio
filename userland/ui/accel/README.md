@@ -232,3 +232,14 @@ quad a draw starts at by the draw's first instance.
 
 What a frame of four windows still spends is 9 ms "handing over": the wait for the GPU, which is its blended
 pixels (shadows, round corners, the panel).
+
+## What the display server needs of it (E2.16, begun 2026-12-26)
+
+- **Layers** (`accel_layer`): a texture whose pixels are premultiplied by their alpha, laid over what is there.
+  displayd keeps every part of a window so (its shadow, its glass, what its program drew, its frame), so the GPU
+  can take over the blending of them without any of them being made differently.
+- **A picture's part uploaded again** (`accel_texture_update`), and a picture given back (`accel_texture_free`);
+  192 pictures at most. Pictures are B8G8R8A8 as the canvas's words lie in memory: nothing is converted.
+- **A frame read into memory** (`accel_read`): for a framebuffer of the server's own and for whoever watches.
+
+`acceldemo -check` proves the three by pixels read back, on the laptop and on the board.

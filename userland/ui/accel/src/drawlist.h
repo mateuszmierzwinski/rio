@@ -24,6 +24,7 @@ enum accel_kind {
     ACCEL_PICTURE = 1, /* the texture, times the colour */
     ACCEL_GLYPH = 2,   /* the colour, its alpha times the texture's red: text from an atlas */
     ACCEL_PICTURE_SOLID = 3, /* the texture as it is, known to have no see-through pixel: a solid quad */
+    ACCEL_LAYER = 4,   /* the texture's pixels premultiplied by their alpha, as a compositor keeps its layers */
 };
 
 struct accel_rect {
@@ -93,6 +94,10 @@ void accel_picture(struct accel_list *l, struct accel_rect r, uint32_t texture, 
  * renderer draws first and which hide what is under them for nothing; only
  * the round corners are left to blending. `radius` 0: one solid quad. */
 void accel_picture_opaque(struct accel_list *l, struct accel_rect r, uint32_t texture, struct accel_rect uv, float radius);
+/* A layer: a texture whose pixels are already multiplied by their alpha (a
+ * window's shadow, its glass, what its program drew), laid over what is
+ * there, all of it at `alpha` (255: as it is). */
+void accel_layer(struct accel_list *l, struct accel_rect r, uint32_t texture, struct accel_rect uv, uint32_t alpha);
 /* A glyph from an atlas (its coverage in the red channel), in `color`. */
 void accel_glyph(struct accel_list *l, struct accel_rect r, uint32_t atlas, struct accel_rect uv, uint32_t color);
 

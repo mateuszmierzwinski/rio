@@ -96,10 +96,11 @@ struct options {
     double seconds;
     const char *ppm; /* -ppm: the last frame into this file (offscreen) */
     uint32_t width, height; /* -size w h: offscreen's */
+    bool check; /* -check: the renderer proved by pixels read back, no benchmark */
 };
 
 static struct options options(int argc, char **argv) {
-    struct options o = {false, 4u, 10.0, NULL, 1280u, 720u};
+    struct options o = {false, 4u, 10.0, NULL, 1280u, 720u, false};
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-offscreen") == 0) {
             o.offscreen = true;
@@ -111,9 +112,55 @@ static struct options options(int argc, char **argv) {
             o.width = (uint32_t)atoi(argv[++i]), o.height = (uint32_t)atoi(argv[++i]);
         } else if (strcmp(argv[i], "-ppm") == 0 && i + 1 < argc) {
             o.ppm = argv[++i];
+        } else if (strcmp(argv[i], "-check") == 0) {
+            o.check = true, o.offscreen = true;
         }
     }
     return o;
+}
+
+/* -check: what a display server needs of the renderer, proved by pixels read
+ * back. A premultiplied layer over a plain ground, a part of it uploaded
+ * again, the frame read into memory, a picture's number given back and
+ * handed out again. */
+#define CHECK_SIDE 64u
+
+static bool near(const uint8_t *px, uint8_t b, uint8_t g, uint8_t r) {
+    return abs(px[0] - b) <= 2 && abs(px[1] - g) <= 2 && abs(px[2] - r) <= 2;
+}
+
+/* One frame of a blue ground under the layer, and two of its pixels: inside the part that changes, and outside. */
+static int ground_and_layer(struct accel *a, uint32_t layer, uint8_t *frame, uint32_t w, uint32_t h) {
+    struct accel_list list;
+    accel_list_init(&list, quads, ACCEL_QUADS_MAX, batches, ACCEL_BATCHES_MAX, (int32_t)w, (int32_t)h);
+    accel_fill(&list, (struct accel_rect){0, 0, (float)w, (float)h}, 0xff0000ffu);
+    accel_layer(&list, (struct accel_rect){0, 0, CHECK_SIDE, CHECK_SIDE}, layer, (struct accel_rect){0, 0, 1, 1}, 255);
+    return accel_frame(a, &list, 0xff000000u, &(struct accel_times){0}) != 0 || accel_read(a, frame, w * 4u) != 0;
+}
+
+static int check(struct accel *a) {
+    static uint8_t veil[CHECK_SIDE * CHECK_SIDE * 4u], green[CHECK_SIDE * CHECK_SIDE * 4u];
+    uint32_t w, h, layer, again;
+    uint8_t *frame;
+    int bad;
+    accel_size(a, &w, &h);
+    frame = malloc((size_t)w * h * 4u);
+    for (uint32_t i = 0; i < CHECK_SIDE * CHECK_SIDE; i++) { /* half-clear grey, and opaque green, both premultiplied */
+        veil[4u * i] = veil[4u * i + 1u] = veil[4u * i + 2u] = 64, veil[4u * i + 3u] = 128;
+        green[4u * i] = green[4u * i + 2u] = 0, green[4u * i + 1u] = green[4u * i + 3u] = 255;
+    }
+    layer = accel_texture(a, CHECK_SIDE, CHECK_SIDE, veil);
+    bad = frame == NULL || layer == 0u || ground_and_layer(a, layer, frame, w, h);
+    bad = bad || !near(frame + (10u * w + 10u) * 4u, 191, 64, 64) || !near(frame + (10u * w + 200u) * 4u, 255, 0, 0);
+    bad = bad || accel_texture_update(a, layer, 0, 0, 32, 32, green, CHECK_SIDE * 4u) != 0;
+    bad = bad || ground_and_layer(a, layer, frame, w, h);
+    bad = bad || !near(frame + (10u * w + 10u) * 4u, 0, 255, 0) || !near(frame + (40u * w + 40u) * 4u, 191, 64, 64);
+    accel_texture_free(a, layer);
+    again = accel_texture(a, 8, 8, green);
+    bad = bad || again != layer;
+    printf("acceldemo: check: %s\n", bad ? "FAILED" : "a layer blended, a part uploaded again, the frame read back, a number reused");
+    free(frame);
+    return bad;
 }
 
 /* Frames for the seconds asked; the sums of where their time went. */
@@ -155,7 +202,7 @@ int main(int argc, char **argv) {
     for (uint32_t i = 0; i < 4u; i++) {
         bodies[i] = body_texture(a, i * 5u);
     }
-    rc = run(a, &o, bodies);
+    rc = o.check ? check(a) : run(a, &o, bodies);
     if (rc == 0 && o.ppm != NULL && accel_snapshot(a, o.ppm) != 0) {
         fprintf(stderr, "acceldemo: no snapshot in %s\n", o.ppm);
     }

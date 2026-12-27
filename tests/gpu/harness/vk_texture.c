@@ -47,7 +47,7 @@ static void record_upload(struct gh_vk *ctx, VkCommandBuffer cmd, void *user)
 }
 
 // upload stages the pixels and submits the copy.
-static VkResult upload(struct gh_vk *ctx, const struct gh_image *img, const uint8_t *rgba)
+static VkResult upload(struct gh_vk *ctx, const struct gh_image *img, const uint8_t *pixels)
 {
 	const VkDeviceSize bytes = (VkDeviceSize)img->width * img->height * 4u;
 	struct gh_buffer staging;
@@ -56,7 +56,7 @@ static VkResult upload(struct gh_vk *ctx, const struct gh_image *img, const uint
 
 	if (r != VK_SUCCESS)
 		return r;
-	memcpy(staging.map, rgba, (size_t)bytes);
+	memcpy(staging.map, pixels, (size_t)bytes);
 	r = gh_buffer_flush(ctx, &staging);
 	if (r == VK_SUCCESS)
 		r = gh_submit_once(ctx, record_upload, &u, 10000u);
@@ -110,16 +110,63 @@ static VkResult make_set(struct gh_vk *ctx, struct gh_texture *t)
 	return r;
 }
 
+// gh_region is what one update of a part records.
+struct gh_region {
+	const struct gh_image *image;
+	const struct gh_buffer *staging;
+	uint32_t x, y, width, height;
+};
+
+// record_update copies the staging buffer's rows into a part of an image that
+// shaders read, and makes it readable again.
+static void record_update(struct gh_vk *ctx, VkCommandBuffer cmd, void *user)
+{
+	const struct gh_region *u = user;
+	VkBufferImageCopy region = {
+		.imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .layerCount = 1},
+		.imageOffset = {(int32_t)u->x, (int32_t)u->y, 0},
+		.imageExtent = {u->width, u->height, 1},
+	};
+
+	transition(ctx, cmd, u->image->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+		   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+		   VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+	ctx->fn.vkCmdCopyBufferToImage(cmd, u->staging->buffer, u->image->image,
+				       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+	transition(ctx, cmd, u->image->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+		   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+		   VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+}
+
+VkResult gh_texture_update(struct gh_vk *ctx, const struct gh_texture *t, const struct gh_buffer *staging,
+			   uint32_t x, uint32_t y, uint32_t width, uint32_t height)
+{
+	struct gh_region u = {&t->image, staging, x, y, width, height};
+	VkResult r;
+
+	if (width == 0 || height == 0 || x + width > t->image.width || y + height > t->image.height ||
+	    staging->size < (VkDeviceSize)width * height * 4u)
+		return VK_ERROR_UNKNOWN;
+	r = gh_buffer_flush(ctx, staging);
+	return r != VK_SUCCESS ? r : gh_submit_once(ctx, record_update, &u, 10000u);
+}
+
 VkResult gh_texture_create(struct gh_vk *ctx, uint32_t width, uint32_t height, const uint8_t *rgba,
 			   struct gh_texture *out)
+{
+	return gh_texture_create_as(ctx, width, height, VK_FORMAT_R8G8B8A8_UNORM, rgba, out);
+}
+
+VkResult gh_texture_create_as(struct gh_vk *ctx, uint32_t width, uint32_t height, VkFormat format,
+			      const uint8_t *pixels, struct gh_texture *out)
 {
 	VkResult r;
 
 	memset(out, 0, sizeof *out);
-	r = gh_image_create(ctx, width, height, VK_FORMAT_R8G8B8A8_UNORM,
+	r = gh_image_create(ctx, width, height, format,
 			    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &out->image);
 	if (r == VK_SUCCESS)
-		r = upload(ctx, &out->image, rgba);
+		r = upload(ctx, &out->image, pixels);
 	if (r == VK_SUCCESS)
 		r = make_sampler(ctx, &out->sampler);
 	if (r == VK_SUCCESS)

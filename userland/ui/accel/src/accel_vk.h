@@ -17,7 +17,7 @@
 
 #define ACCEL_QUADS_MAX 4096u
 #define ACCEL_BATCHES_MAX 256u
-#define ACCEL_TEXTURES_MAX 64u
+#define ACCEL_TEXTURES_MAX 192u
 
 struct accel; /* the renderer */
 
@@ -34,6 +34,22 @@ void accel_size(const struct accel *a, uint32_t *width, uint32_t *height);
  * in memory order B, G, R, A (the canvas's 0xAARRGGBB words). Its number,
  * or 0 when there is no room or no memory. */
 uint32_t accel_texture(struct accel *a, uint32_t width, uint32_t height, const uint8_t *bgra);
+
+/* A part of a picture uploaded again: the `w` x `h` pixels at (x, y), read
+ * from `bgra`, the whole picture's pixels with `stride` bytes a row. Waits
+ * until the GPU has them. 0, or -1 (no such picture, a part outside it, no
+ * memory). */
+int accel_texture_update(struct accel *a, uint32_t texture, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                         const uint8_t *bgra, uint32_t stride);
+
+/* A picture given back, once nothing drawn with it is still on its way; its
+ * number may be handed out again. */
+void accel_texture_free(struct accel *a, uint32_t texture);
+
+/* The picture last drawn, into `bgra` (`stride` bytes a row, the size of
+ * accel_size): what a display server shows through a framebuffer of its own,
+ * or hands to whoever watches. Offscreen only. 0, or -1. */
+int accel_read(struct accel *a, uint8_t *bgra, uint32_t stride);
 
 /* Where a frame's time went, in milliseconds. */
 struct accel_times {

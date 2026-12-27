@@ -26,10 +26,14 @@ void main()
 	vec2 q = abs(from_centre) - (half_radius_soft.xy - vec2(radius));
 	float outside = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
 	float cover = soft > 0.0 ? smoothstep(0.0, 1.0, clamp(0.5 - outside / soft, 0.0, 1.0)) : 1.0;
+	if (kind > 3.5) { // a layer: premultiplied already
+		pixel = texture(tex, uv) * (color.a * cover);
+		return;
+	}
 	vec4 c = color;
-	if (kind > 1.5)
-		c.a *= texture(tex, uv).r;
-	else if (kind > 0.5)
-		c *= texture(tex, uv);
+	if (kind > 2.5 || kind < 1.5)
+		c *= texture(tex, uv); // a picture (kind 0 never comes here with a texture of its own: the white pixel)
+	else
+		c.a *= texture(tex, uv).r; // a glyph
 	pixel = vec4(c.rgb * c.a, c.a) * cover;
 }

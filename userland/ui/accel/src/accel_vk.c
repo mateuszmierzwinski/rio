@@ -68,7 +68,10 @@ struct accel {
     uint32_t slot; /* which pair of semaphores the next frame uses */
     uint32_t last; /* the picture the last frame drew into */
     struct gh_texture textures[ACCEL_TEXTURES_MAX];
-    uint32_t ntextures;
+    bool texture_used[ACCEL_TEXTURES_MAX];
+    uint32_t ntextures;       /* one past the highest number ever handed out */
+    struct gh_buffer staging; /* what a picture's part is uploaded through; grows */
+    struct gh_buffer readback; /* what accel_read copies the picture out through */
 };
 
 static double now_ms(void) {
@@ -402,19 +405,56 @@ static VkResult make_frames(struct accel *a) {
 
 /* ── opening ───────────────────────────────────────────────────────────── */
 
+/* A number for a new picture: a freed one, or the next. ACCEL_TEXTURES_MAX when there is none. */
+static uint32_t free_texture_number(const struct accel *a) {
+    for (uint32_t i = 1; i < a->ntextures; i++) {
+        if (!a->texture_used[i]) {
+            return i;
+        }
+    }
+    return a->ntextures;
+}
+
 uint32_t accel_texture(struct accel *a, uint32_t width, uint32_t height, const uint8_t *bgra) {
-    uint8_t *rgba = a->ntextures < ACCEL_TEXTURES_MAX ? malloc((size_t)width * height * 4u) : NULL;
-    VkResult r;
-    if (rgba == NULL) {
+    uint32_t i = free_texture_number(a);
+    if (i >= ACCEL_TEXTURES_MAX || width == 0u || height == 0u ||
+        gh_texture_create_as(&a->vk, width, height, VK_FORMAT_B8G8R8A8_UNORM, bgra, &a->textures[i]) != VK_SUCCESS) {
         return 0;
     }
-    for (size_t i = 0; i < (size_t)width * height; i++) { /* the harness uploads R, G, B, A */
-        rgba[4u * i] = bgra[4u * i + 2u], rgba[4u * i + 1u] = bgra[4u * i + 1u];
-        rgba[4u * i + 2u] = bgra[4u * i], rgba[4u * i + 3u] = bgra[4u * i + 3u];
+    a->texture_used[i] = true;
+    a->ntextures = i >= a->ntextures ? i + 1u : a->ntextures;
+    return i;
+}
+
+/* A mapped buffer of at least `bytes`, made anew when the one there is smaller. */
+static VkResult room_in(struct accel *a, struct gh_buffer *b, VkDeviceSize bytes, VkBufferUsageFlags usage) {
+    if (b->size >= bytes) {
+        return VK_SUCCESS;
     }
-    r = gh_texture_create(&a->vk, width, height, rgba, &a->textures[a->ntextures]);
-    free(rgba);
-    return r == VK_SUCCESS ? a->ntextures++ : 0u;
+    gh_buffer_destroy(&a->vk, b);
+    return gh_buffer_create(&a->vk, bytes, usage, b);
+}
+
+int accel_texture_update(struct accel *a, uint32_t texture, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                         const uint8_t *bgra, uint32_t stride) {
+    uint8_t *to;
+    if (texture == 0u || texture >= a->ntextures || !a->texture_used[texture] ||
+        room_in(a, &a->staging, (VkDeviceSize)w * h * 4u, VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != VK_SUCCESS) {
+        return -1;
+    }
+    to = a->staging.map;
+    for (uint32_t row = 0; row < h; row++) {
+        memcpy(to + (size_t)row * w * 4u, bgra + (size_t)(y + row) * stride + (size_t)x * 4u, (size_t)w * 4u);
+    }
+    return gh_texture_update(&a->vk, &a->textures[texture], &a->staging, x, y, w, h) == VK_SUCCESS ? 0 : -1;
+}
+
+void accel_texture_free(struct accel *a, uint32_t texture) {
+    if (texture == 0u || texture >= a->ntextures || !a->texture_used[texture] || accel_finish(a) != 0) {
+        return;
+    }
+    gh_texture_destroy(&a->vk, &a->textures[texture]);
+    a->texture_used[texture] = false;
 }
 
 /* Texture 0: one white pixel, what a plain colour is multiplied with. */
@@ -500,7 +540,7 @@ static void draw_run(struct accel *a, VkCommandBuffer cmd, uint32_t first, uint3
 
 /* The batch's clip and texture for the draws that follow. */
 static void bind_batch(struct accel *a, VkCommandBuffer cmd, const struct accel_batch *batch) {
-    uint32_t texture = batch->texture < a->ntextures ? batch->texture : 0u;
+    uint32_t texture = batch->texture < a->ntextures && a->texture_used[batch->texture] ? batch->texture : 0u;
     VkRect2D clip = {{batch->clip_x, batch->clip_y}, {(uint32_t)batch->clip_w, (uint32_t)batch->clip_h}};
     a->k.set_scissor(cmd, 0, 1, &clip);
     a->vk.fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a->layout, 0, 1, &a->textures[texture].set,
@@ -630,6 +670,23 @@ static void copy_out(struct gh_vk *vk, VkCommandBuffer cmd, void *user) {
     VkBufferImageCopy all = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                              .imageExtent = {s->a->extent.width, s->a->extent.height, 1}};
     vk->fn.vkCmdCopyImageToBuffer(cmd, s->a->images[s->a->last], VK_IMAGE_LAYOUT_GENERAL, s->pixels.buffer, 1, &all);
+}
+
+int accel_read(struct accel *a, uint8_t *bgra, uint32_t stride) {
+    struct snapshot s = {.a = a};
+    size_t row = (size_t)a->extent.width * 4u;
+    if (!a->offscreen || accel_finish(a) != 0 ||
+        room_in(a, &a->readback, (VkDeviceSize)row * a->extent.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT) != VK_SUCCESS) {
+        return -1;
+    }
+    s.pixels = a->readback;
+    if (gh_submit_once(&a->vk, copy_out, &s, 5000) != VK_SUCCESS || gh_buffer_invalidate(&a->vk, &a->readback) != VK_SUCCESS) {
+        return -1;
+    }
+    for (uint32_t y = 0; y < a->extent.height; y++) {
+        memcpy(bgra + (size_t)y * stride, (const uint8_t *)a->readback.map + (size_t)y * row, row);
+    }
+    return 0;
 }
 
 int accel_snapshot(struct accel *a, const char *path) {

@@ -107,12 +107,17 @@ void accel_picture(struct accel_list *l, struct accel_rect r, uint32_t texture, 
                           .soft = radius > 0.0f ? 1.0f : 0.0f, .kind = ACCEL_PICTURE});
 }
 
+void accel_layer(struct accel_list *l, struct accel_rect r, uint32_t texture, struct accel_rect uv, uint32_t alpha) {
+    uint32_t tint = (alpha > 255u ? 255u : alpha) << 24 | 0xffffffu;
+    add(l, &(struct item){.r = r, .uv = uv, .top = tint, .bottom = tint, .texture = texture, .kind = ACCEL_LAYER});
+}
+
 void accel_glyph(struct accel_list *l, struct accel_rect r, uint32_t atlas, struct accel_rect uv, uint32_t color) {
     add(l, &(struct item){.r = r, .uv = uv, .top = color, .bottom = color, .texture = atlas, .kind = ACCEL_GLYPH});
 }
 
 bool accel_quad_solid(const struct accel_quad *q) {
-    bool plain = q->shape[2] < 0.5f || q->shape[2] > 2.5f; /* a fill, or an opaque picture */
+    bool plain = q->shape[2] < 0.5f || (q->shape[2] > 2.5f && q->shape[2] < 3.5f); /* a fill, or an opaque picture */
     return plain && q->shape[0] == 0.0f && q->shape[1] == 0.0f && q->color[3] >= 1.0f && q->color2[3] >= 1.0f;
 }
 
