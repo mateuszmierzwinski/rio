@@ -98,6 +98,17 @@ What that says:
 - Mesa lists this core as "unsupported, not under active development"; the firmware in Imagination's repository
   for it is the one in use (same bytes).
 
+- **It is per pixel, not per tile**: lines that touch all 3,600 tiles but cover a sixteenth of the pixels
+  (`-windows 98`) take 3.4 ms, the same pixels in one block (`-windows 97`) 2.0 ms, the whole screen 14.2 ms.
+  About 12 ns a pixel a layer: five of the core's clocks, where it is rated at four pixels a clock.
+- **The core clock is what the clock tree says**: the GPU's own timer, read by the kernel while jobs run
+  (`core_clock_measured` in `/proc/gpujobs`), gives 409,600 kHz.
+- Mesa's tiles-in-flight arithmetic comes out sane for this core on paper (`PVR_DEBUG=info`: 10,240 bytes of
+  shared registers, 5,120 of partitions, one phantom; four ISP tiles in flight, two when paired).
+- **Not known: what the silicon does under Imagination's own driver.** Reports of it on this board (glmark2
+  about 227 at 1080p) suggest a few times faster than this stack, not twenty. Running the same fill under
+  StarFive's image with the proprietary driver is the measurement that would say how much there is to win.
+
 Open, in the order they would pay: the core clock (up to 1.45 times, a value to be taken from StarFive's tree);
 why opaque overdraw is processed (Mesa or the power-up); what the proprietary stack does on this board for the
 same scene (the ceiling).

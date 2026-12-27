@@ -7,6 +7,7 @@
 #include "core/console.h"
 #include "core/errno.h"
 #include "drivers/pvr/pvr_gpu.h"
+#include "drivers/pvr/pvr_regs.h"
 #include "kernel/mem.h"
 #include "kernel/sched.h"
 #include "lib/kfmt.h"
@@ -109,11 +110,31 @@ static struct {
 } painting; /* a fragment job, from its geometry's end (or its own start) to its end */
 static uint64_t geometry_ended_ns;
 
+/* The GPU's own timer (it counts once every 256 of the core's clocks),
+ * read when a job ends, while the GPU is certainly awake: the first and the
+ * last reading since the figures were started anew give **the rate the
+ * core really runs at**, whatever the clock tree says. */
+#define GPU_TIMER 0x0160u
+#define GPU_TIMER_VALUE 0x0000ffffffffffffull
+#define GPU_TIMER_CLOCKS 256u
+static struct {
+    uint64_t first, first_ns, last, last_ns;
+} core_clock;
+
+static void read_the_gpus_timer(uint64_t now) {
+    uint64_t t = pvr_read64(GPU_TIMER) & GPU_TIMER_VALUE;
+    if (core_clock.first_ns == 0 || t < core_clock.last) { /* the first, or the GPU slept and its timer began again */
+        core_clock.first = t, core_clock.first_ns = now;
+    }
+    core_clock.last = t, core_clock.last_ns = now;
+}
+
 static void time_it(const struct pvr_job *j) {
     uint64_t now = timer_ns(), took = now - j->given_ns, since;
     uint32_t kind = (uint32_t)j->type < JOB_KINDS ? (uint32_t)j->type : JOB_KINDS - 1u;
     times[kind].n++, times[kind].total_ns += took;
     times[kind].worst_ns = took > times[kind].worst_ns ? took : times[kind].worst_ns;
+    read_the_gpus_timer(now);
     if (j->type == PVR_JOB_GEOMETRY) {
         geometry_ended_ns = now;
     } else if (j->type == PVR_JOB_FRAGMENT) {
@@ -138,6 +159,12 @@ uint32_t pvr_sched_times(char *out, uint32_t room) {
                             (unsigned long long)(painting.n != 0 ? painting.total_ns / painting.n / 1000u : 0u),
                             (unsigned long long)(painting.worst_ns / 1000u));
     }
+    if (at < room && core_clock.last_ns > core_clock.first_ns) {
+        at += kfmt_snprintf(out + at, room - at, "core_clock_measured: %llu kHz (the GPU's timer over %llu ms)\n",
+                            (unsigned long long)((core_clock.last - core_clock.first) * GPU_TIMER_CLOCKS * 1000000ull /
+                                                 (core_clock.last_ns - core_clock.first_ns)),
+                            (unsigned long long)((core_clock.last_ns - core_clock.first_ns) / 1000000ull));
+    }
     return at < room ? (uint32_t)at : room;
 }
 
@@ -147,6 +174,7 @@ int32_t pvr_sched_times_reset(const char *text, uint32_t n) {
         times[k].n = times[k].total_ns = times[k].worst_ns = 0;
     }
     painting.n = painting.total_ns = painting.worst_ns = 0;
+    core_clock.first_ns = core_clock.last_ns = 0;
     return (int32_t)n;
 }
 

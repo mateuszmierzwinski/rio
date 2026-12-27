@@ -58,6 +58,15 @@ static void window(struct accel_list *l, struct accel_rect at, uint32_t body, ui
 static void scene(struct accel_list *l, uint32_t w, uint32_t h, uint32_t windows, const uint32_t *bodies, double t) {
     static const uint32_t accents[4] = {0xffe9b44cu, 0xff4c8fe9u, 0xff5cc26au, 0xffd9534fu};
     accel_list_reset(l);
+    if (windows == 98u || windows == 97u) { /* -windows 98: a line a tile row (every tile, a sixteenth of the pixels); 97: one block of a sixteenth of the tiles */
+        for (uint32_t y = 8u; windows == 98u && y < h; y += 16u) {
+            accel_fill(l, (struct accel_rect){0, (float)y, (float)w, 1.0f}, 0xff24406eu);
+        }
+        if (windows == 97u) {
+            accel_fill(l, (struct accel_rect){0, 0, (float)(w / 4u), (float)(h / 4u)}, 0xff24406eu);
+        }
+        return;
+    }
     accel_gradient(l, (struct accel_rect){0, 0, (float)w, (float)h}, 0xff24406eu, 0xff0c1424u);
     if (windows >= 99u) { /* -windows 99: the wallpaper alone, what a screen of plain pixels costs; 100 + n: n more over it */
         for (uint32_t i = 99u; i < windows; i++) {

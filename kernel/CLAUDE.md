@@ -713,7 +713,8 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **`/proc/gpujobs`** (2026-12-26, `pvr_sched_times`): for each kind of GPU job how many ended and how long they
   were with the firmware, and for fragment jobs how long after their geometry ended; `echo 0 >` starts anew. A
   full-screen quad at 720p: geometry 0.3 ms, the fragment job 7 ms (nine opaque layers: 0.6 ms and 62 ms). Mesa
-  hands in two fragment jobs a frame. The questions about this GPU's speed start here
+  hands in two fragment jobs a frame. Its last line is the core's clock as the GPU's own timer counts it
+  (409,600 kHz measured: the clock tree is right). The questions about this GPU's speed start here
   (`userland/ui/accel/README.md`).
 - **KDL's `threads` shows each thread's class and virtual clock** (`rt=`, `vruntime_ms=`, 2026-12-26): who the
   fair class will run next, when something seems starved.
