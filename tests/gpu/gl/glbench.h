@@ -1,7 +1,8 @@
 /* glbench — what RIO's GL benchmarks share (glinfo, gears, teapot): a GLES
  * context with no window system (EGL surfaceless: what GL on RIO is, there
  * is no X and so no GLX), a picture of its own to draw into, shaders, and
- * the frames-a-second counter that glxgears made the custom. */
+ * the frames-a-second counter that glxgears made the custom. The older tests
+ * here (eglprobe, eglscanout) take their context and shaders from it too. */
 #ifndef RIO_GLBENCH_H
 #define RIO_GLBENCH_H
 
@@ -27,21 +28,25 @@ static inline double glbench_now(void) {
     return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
 }
 
-/* 0, or -1 with the step that failed on stderr. */
-static inline int glbench_open(struct glbench *b, int width, int height) {
+/* A GLES 3 context on a display that is initialised; EGL_NO_CONTEXT without. */
+static inline EGLContext glbench_context(EGLDisplay d) {
     static const EGLint want[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_NONE};
     static const EGLint version[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE};
     EGLConfig config;
     EGLint n = 0;
-    b->display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
-    if (b->display == EGL_NO_DISPLAY || !eglInitialize(b->display, NULL, NULL) ||
-        !eglChooseConfig(b->display, want, &config, 1, &n) || n < 1 || !eglBindAPI(EGL_OPENGL_ES_API)) {
-        fprintf(stderr, "glbench: no EGL display or configuration (0x%x)\n", eglGetError());
-        return -1;
+    if (!eglChooseConfig(d, want, &config, 1, &n) || n < 1 || !eglBindAPI(EGL_OPENGL_ES_API)) {
+        return EGL_NO_CONTEXT;
     }
-    b->context = eglCreateContext(b->display, config, EGL_NO_CONTEXT, version);
+    return eglCreateContext(d, config, EGL_NO_CONTEXT, version);
+}
+
+/* 0, or -1 with the step that failed on stderr. */
+static inline int glbench_open(struct glbench *b, int width, int height) {
+    b->display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
+    b->context = b->display != EGL_NO_DISPLAY && eglInitialize(b->display, NULL, NULL) ? glbench_context(b->display)
+                                                                                       : EGL_NO_CONTEXT;
     if (b->context == EGL_NO_CONTEXT || !eglMakeCurrent(b->display, EGL_NO_SURFACE, EGL_NO_SURFACE, b->context)) {
-        fprintf(stderr, "glbench: no GLES 3 context (0x%x)\n", eglGetError());
+        fprintf(stderr, "glbench: no EGL display or GLES 3 context (0x%x)\n", eglGetError());
         return -1;
     }
     b->width = width, b->height = height;
@@ -74,6 +79,7 @@ static inline GLuint glbench_shader(GLenum kind, const char *text) {
     if (!ok) {
         glGetShaderInfoLog(s, sizeof log, NULL, log);
         fprintf(stderr, "glbench: shader: %s\n", log);
+        return 0;
     }
     return s;
 }

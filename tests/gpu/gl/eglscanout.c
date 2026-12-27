@@ -21,6 +21,8 @@
  * the buffer; exit 0 when the picture is the one drawn. This is the path a
  * window whose content the GPU draws would take (plan E2.3, E2.4). */
 #define _GNU_SOURCE
+#include "glbench.h"
+
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -160,17 +162,6 @@ static void time_the_reading(const struct shown *s, int frames) {
     printf("eglscanout: made fresh in %.2f ms, fresh and copied out in %.2f ms\n", fresh, (now_ms() - began) / frames);
 }
 
-static EGLContext a_context(EGLDisplay d) {
-    static const EGLint want[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_NONE};
-    static const EGLint version[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE};
-    EGLConfig config;
-    EGLint n = 0;
-    if (!eglChooseConfig(d, want, &config, 1, &n) || n < 1 || !eglBindAPI(EGL_OPENGL_ES_API)) {
-        return EGL_NO_CONTEXT;
-    }
-    return eglCreateContext(d, config, EGL_NO_CONTEXT, version);
-}
-
 /* The buffer as the colour target of the framebuffer object drawn into. */
 static int draw_into(EGLDisplay d, const struct shown *s) {
     const EGLAttrib attrs[] = {EGL_WIDTH, (EGLAttrib)s->width, EGL_HEIGHT, (EGLAttrib)s->height,
@@ -193,17 +184,8 @@ static int draw_into(EGLDisplay d, const struct shown *s) {
     return glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE;
 }
 
-static GLuint a_shader(GLenum kind, const char *text) {
-    GLuint s = glCreateShader(kind);
-    GLint ok = 0;
-    glShaderSource(s, 1, &text, NULL);
-    glCompileShader(s);
-    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-    return ok ? s : 0;
-}
-
 static int a_triangle(void) {
-    GLuint p = glCreateProgram(), v = a_shader(GL_VERTEX_SHADER, vertex_text), f = a_shader(GL_FRAGMENT_SHADER, fragment_text);
+    GLuint p = glCreateProgram(), v = glbench_shader(GL_VERTEX_SHADER, vertex_text), f = glbench_shader(GL_FRAGMENT_SHADER, fragment_text);
     GLuint buffer;
     GLint ok = 0;
     glAttachShader(p, v), glAttachShader(p, f);
@@ -244,7 +226,7 @@ int main(int argc, char **argv) {
     if (d == EGL_NO_DISPLAY || !eglInitialize(d, NULL, NULL)) {
         return fail("the display");
     }
-    c = a_context(d);
+    c = glbench_context(d);
     if (c == EGL_NO_CONTEXT || !eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, c)) {
         return fail("the context");
     }

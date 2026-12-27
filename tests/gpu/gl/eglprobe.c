@@ -7,6 +7,8 @@
  * of the picture is the clear colour. `eglprobe <frames> [width height]`
  * draws that many, of that size (256 x 256 without), and says how long a
  * frame took with the read-back and without. */
+#include "glbench.h"
+
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -33,29 +35,9 @@ static int fail(const char *what) {
     return 1;
 }
 
-static EGLContext a_context(EGLDisplay d) {
-    static const EGLint want[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_NONE};
-    static const EGLint version[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE};
-    EGLConfig config;
-    EGLint n = 0;
-    if (!eglChooseConfig(d, want, &config, 1, &n) || n < 1 || !eglBindAPI(EGL_OPENGL_ES_API)) {
-        return EGL_NO_CONTEXT;
-    }
-    return eglCreateContext(d, config, EGL_NO_CONTEXT, version);
-}
-
-static GLuint a_shader(GLenum kind, const char *text) {
-    GLuint s = glCreateShader(kind);
-    GLint ok = 0;
-    glShaderSource(s, 1, &text, NULL);
-    glCompileShader(s);
-    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-    return ok ? s : 0;
-}
-
 /* The program, the triangle's corners and a texture to draw into. */
 static int set_the_scene(void) {
-    GLuint p = glCreateProgram(), v = a_shader(GL_VERTEX_SHADER, vertex_text), f = a_shader(GL_FRAGMENT_SHADER, fragment_text);
+    GLuint p = glCreateProgram(), v = glbench_shader(GL_VERTEX_SHADER, vertex_text), f = glbench_shader(GL_FRAGMENT_SHADER, fragment_text);
     GLuint buffer, target, texture;
     GLint ok = 0;
     glAttachShader(p, v), glAttachShader(p, f);
@@ -115,7 +97,7 @@ int main(int argc, char **argv) {
     if (argc > 3 && atoi(argv[2]) > 0 && atoi(argv[3]) > 0 && atoi(argv[2]) * atoi(argv[3]) <= MOST_PIXELS) {
         width = atoi(argv[2]), height = atoi(argv[3]);
     }
-    c = a_context(d);
+    c = glbench_context(d);
     if (c == EGL_NO_CONTEXT || !eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, c)) {
         return fail("the context");
     }
