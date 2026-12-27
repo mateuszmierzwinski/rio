@@ -115,6 +115,17 @@ pa_volume_t pa_sw_volume_multiply(pa_volume_t a, pa_volume_t b) {
     return r > PA_VOLUME_MAX ? PA_VOLUME_MAX : (pa_volume_t)r;
 }
 
+pa_cvolume *pa_sw_cvolume_multiply_scalar(pa_cvolume *dest, const pa_cvolume *a, pa_volume_t b) {
+    if (dest == NULL || !pa_cvolume_valid(a) || !PA_VOLUME_IS_VALID(b)) {
+        return NULL;
+    }
+    dest->channels = a->channels;
+    for (unsigned i = 0; i < a->channels; i++) {
+        dest->values[i] = pa_sw_volume_multiply(a->values[i], b);
+    }
+    return dest;
+}
+
 pa_volume_t pa_sw_volume_from_dB(double f) {
     return isinf(f) && f < 0 ? PA_VOLUME_MUTED : pa_sw_volume_from_linear(pow(10.0, f / 20.0));
 }

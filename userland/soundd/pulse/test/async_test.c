@@ -239,6 +239,12 @@ static void test_introspection_and_volume(void) {
     CHECK(successes == 2 && slot_gain() == 0.0f);
     wait_op(pa_context_set_sink_input_volume(ctx, 999, &half, context_success, NULL));
     CHECK(successes == 2 && pa_context_errno(ctx) == PA_ERR_NOENTITY);
+    wait_op(pa_context_move_sink_input_by_name(ctx, pa_stream_get_index(s), "rio.jack", context_success, NULL));
+    wait_op(pa_context_move_sink_input_by_index(ctx, pa_stream_get_index(s), 0, context_success, NULL));
+    CHECK(successes == 4); /* the one sink there is: a move to it succeeds and moves nothing */
+    wait_op(pa_context_move_sink_input_by_name(ctx, pa_stream_get_index(s), "elsewhere", context_success, NULL));
+    wait_op(pa_context_move_sink_input_by_index(ctx, 999, 0, context_success, NULL));
+    CHECK(successes == 4 && pa_context_errno(ctx) == PA_ERR_NOENTITY);
     pa_stream_disconnect(s);
     pa_stream_unref(s);
     pa_threaded_mainloop_unlock(ml);
@@ -288,6 +294,9 @@ static void test_a_write_past_maxlength_is_refused(void) {
     CHECK(pa_stream_write(s, big, sizeof big, NULL, 0, PA_SEEK_RELATIVE) < 0 &&
           pa_context_errno(ctx) == PA_ERR_TOOLARGE);
     CHECK(pa_stream_write(s, big, 40000, NULL, 0, PA_SEEK_RELATIVE) == 0);
+    CHECK(pa_stream_get_timing_info(s)->write_index == 40000);
+    CHECK(pa_stream_write(s, big, 4000, NULL, 0, PA_SEEK_RELATIVE) == 0);
+    CHECK(pa_stream_get_timing_info(s)->write_index == 44000); /* current at every ask: the loop has not run in between */
     pa_stream_disconnect(s);
     pa_stream_unref(s);
     pa_threaded_mainloop_unlock(ml);

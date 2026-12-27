@@ -147,6 +147,24 @@ uint64_t clients_damages_of(const struct clients *c, uint32_t id) {
     return 0;
 }
 
+/* A window that grew past the screen's right side or its foot is moved back
+ * onto the screen, as far as keeping its top left on it allows: a player
+ * that takes its film's size where it happened to open would otherwise hang
+ * over the edge with its controls out of reach. */
+static void keep_on_screen(struct scene *s, uint32_t id) {
+    struct canvas_rect at;
+    int32_t x, y;
+    if (scene_place(s, id, &at) != 0) {
+        return;
+    }
+    x = at.x + at.w > s->back.width ? s->back.width - at.w : at.x;
+    y = at.y + at.h > s->back.height ? s->back.height - at.h : at.y;
+    x = x < 0 ? 0 : x, y = y < 0 ? 0 : y;
+    if (x != at.x || y != at.y) {
+        scene_move(s, id, x, y);
+    }
+}
+
 /* A resize: the same checks as a create, on the program's own window. */
 static bool resize(struct clients *c, uint32_t i, struct client_window *w, const struct window_request *r) {
     struct client *cl = &c->client[i];
@@ -158,6 +176,7 @@ static bool resize(struct clients *c, uint32_t i, struct client_window *w, const
     if (scene_resize(c->scene, w->scene_id, surface) != 0) {
         return false;
     }
+    keep_on_screen(c->scene, w->scene_id);
     draw_frame(c, w);
     return true;
 }

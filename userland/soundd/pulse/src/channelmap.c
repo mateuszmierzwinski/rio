@@ -135,3 +135,14 @@ char *pa_channel_map_snprint(char *s, size_t l, const pa_channel_map *map) {
     }
     return s;
 }
+
+const char *pa_channel_map_to_name(const pa_channel_map *map) {
+    pa_channel_map stereo;
+    if (!pa_channel_map_valid(map)) {
+        return NULL;
+    }
+    if (map->channels == 1 && map->map[0] == PA_CHANNEL_POSITION_MONO) {
+        return "mono";
+    }
+    return pa_channel_map_equal(map, pa_channel_map_init_stereo(&stereo)) ? "stereo" : NULL;
+}

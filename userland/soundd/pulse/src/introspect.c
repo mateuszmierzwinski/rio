@@ -153,6 +153,10 @@ pa_operation *pa_context_get_source_info_by_name(pa_context *c, const char *name
     return ask(c, &sources_kind, (union operation_cb){.source_info = cb}, userdata, name != NULL ? name : "", 0);
 }
 
+pa_operation *pa_context_get_source_info_by_index(pa_context *c, uint32_t idx, pa_source_info_cb_t cb, void *userdata) {
+    return ask(c, &sources_kind, (union operation_cb){.source_info = cb}, userdata, "", idx);
+}
+
 pa_operation *pa_context_get_source_info_list(pa_context *c, pa_source_info_cb_t cb, void *userdata) {
     return ask(c, &sources_kind, (union operation_cb){.source_info = cb}, userdata, NULL, 0);
 }
@@ -272,4 +276,23 @@ pa_operation *pa_context_set_sink_input_mute(pa_context *c, uint32_t idx, int mu
         o->flag = mute != 0;
     }
     return o;
+}
+
+/* The move asked for is to the one sink there is: nothing to do but say whether both ends exist. */
+static bool move_to_the_sink(pa_operation *o) {
+    pa_stream *s = sink_input(o->context, o->index);
+    return finish_change(o, o->name != NULL && names_the_sink(o) ? s : NULL);
+}
+
+static const struct operation_kind move_kind = {.run = move_to_the_sink};
+
+pa_operation *pa_context_move_sink_input_by_name(pa_context *c, uint32_t idx, const char *sink_name,
+                                                 pa_context_success_cb_t cb, void *userdata) {
+    return ask(c, &move_kind, (union operation_cb){.context_success = cb}, userdata, sink_name != NULL ? sink_name : "",
+               idx);
+}
+
+pa_operation *pa_context_move_sink_input_by_index(pa_context *c, uint32_t idx, uint32_t sink_idx,
+                                                  pa_context_success_cb_t cb, void *userdata) {
+    return pa_context_move_sink_input_by_name(c, idx, sink_idx == 0u ? RIO_SINK_NAME : "(no such sink)", cb, userdata);
 }

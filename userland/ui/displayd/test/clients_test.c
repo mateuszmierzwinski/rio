@@ -163,6 +163,26 @@ static void test_a_window_is_resized(void) {
     CHECK(last_event().kind == EV_RESIZED && last_event().ok == 0 && s.window[s.order[0]].at.w == 400);
 }
 
+/* A window that grows past the screen's foot or side is moved back onto it; one that still fits stays. */
+static void test_a_grown_window_stays_on_the_screen(void) {
+    struct window_request r = create_of(7, 200, 100, 0, 200);
+    struct canvas_rect at;
+    uint32_t id;
+    fresh();
+    request(r);
+    clients_poll(&c);
+    id = s.window[s.order[0]].id;
+    scene_move(&s, id, s.back.width - 260, s.back.height - 150);
+    r.kind = REQ_RESIZE, r.w = 240, r.h = 120, r.offset = 1u << 20, r.stride = 240;
+    request(r);
+    clients_poll(&c);
+    CHECK(scene_place(&s, id, &at) == 0 && at.x == s.back.width - 260 && at.y == s.back.height - 150); /* it fits: not moved */
+    r.w = 400, r.h = 300, r.offset = 2u << 20, r.stride = 400;
+    request(r);
+    clients_poll(&c);
+    CHECK(scene_place(&s, id, &at) == 0 && at.x + at.w == s.back.width && at.y + at.h == s.back.height);
+}
+
 /* A connection's states: one just claimed (its owner's pid not written yet)
  * is left alone, whatever the liveness check would say of pid 0; one whose
  * program said goodbye is closed and freed, its pid cleared before it is
@@ -404,6 +424,7 @@ int main(void) {
     RUN(test_a_dead_programs_windows_are_closed);
     RUN(test_input_reaches_the_window);
     RUN(test_a_window_is_resized);
+    RUN(test_a_grown_window_stays_on_the_screen);
     RUN(test_small_tabs_are_set_and_pressed);
     RUN(test_hostile_tabs_are_refused);
     RUN(test_a_small_tabs_close_box);

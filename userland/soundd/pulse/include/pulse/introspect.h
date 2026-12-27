@@ -136,7 +136,16 @@ pa_operation *pa_context_get_source_info_by_name(pa_context *c, const char *name
                                                  void *userdata);
 pa_operation *pa_context_get_source_info_list(pa_context *c, pa_source_info_cb_t cb, void *userdata);
 /* A sink input is one of this context's playback streams. */
+/* There is no source: asked for by index as by name, the answer is PA_ERR_NOENTITY. */
+pa_operation *pa_context_get_source_info_by_index(pa_context *c, uint32_t idx, pa_source_info_cb_t cb, void *userdata);
 pa_operation *pa_context_get_sink_input_info(pa_context *c, uint32_t idx, pa_sink_input_info_cb_t cb, void *userdata);
+/* A sink input moved to a sink: there is one sink, so it succeeds when the
+ * sink named (or numbered 0) is that one and the sink input is this
+ * context's, and is PA_ERR_NOENTITY otherwise. Nothing moves. */
+pa_operation *pa_context_move_sink_input_by_name(pa_context *c, uint32_t idx, const char *sink_name,
+                                                 pa_context_success_cb_t cb, void *userdata);
+pa_operation *pa_context_move_sink_input_by_index(pa_context *c, uint32_t idx, uint32_t sink_idx,
+                                                  pa_context_success_cb_t cb, void *userdata);
 pa_operation *pa_context_get_sink_input_info_list(pa_context *c, pa_sink_input_info_cb_t cb, void *userdata);
 pa_operation *pa_context_set_sink_input_volume(pa_context *c, uint32_t idx, const pa_cvolume *volume,
                                                pa_context_success_cb_t cb, void *userdata);

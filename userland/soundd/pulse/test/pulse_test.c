@@ -1,8 +1,10 @@
 #include <math.h>
 #include <string.h>
 
+#include <pulse/channelmap.h>
 #include <pulse/error.h>
 #include <pulse/simple.h>
+#include <pulse/volume.h>
 
 #include "check.h"
 #include "convert.h"
@@ -73,7 +75,22 @@ static void test_the_simple_api_refuses(void) {
     pa_simple_free(NULL);
 }
 
+/* What VLC's output asks beyond the rest: a volume times a scalar, a map's name. */
+static void test_scaled_volumes_and_map_names(void) {
+    pa_cvolume v, out;
+    pa_channel_map map;
+    pa_cvolume_set(&v, 2, PA_VOLUME_NORM / 2u);
+    CHECK(pa_sw_cvolume_multiply_scalar(&out, &v, PA_VOLUME_NORM) == &out && out.channels == 2 && out.values[1] == PA_VOLUME_NORM / 2u);
+    CHECK(pa_sw_cvolume_multiply_scalar(&v, &v, PA_VOLUME_NORM / 2u) == &v && v.values[0] == PA_VOLUME_NORM / 4u);
+    CHECK(pa_sw_cvolume_multiply_scalar(&out, pa_cvolume_init(&v), PA_VOLUME_NORM) == NULL);
+    CHECK(strcmp(pa_channel_map_to_name(pa_channel_map_init_stereo(&map)), "stereo") == 0);
+    CHECK(strcmp(pa_channel_map_to_name(pa_channel_map_init_mono(&map)), "mono") == 0);
+    CHECK(pa_channel_map_to_name(pa_channel_map_init_auto(&map, 6, PA_CHANNEL_MAP_DEFAULT)) == NULL);
+    CHECK(pa_channel_map_to_name(pa_channel_map_init(&map)) == NULL);
+}
+
 int main(void) {
+    RUN(test_scaled_volumes_and_map_names);
     RUN(test_sizes_and_specs);
     RUN(test_every_format_converts);
     RUN(test_frames_keep_the_first_channels);

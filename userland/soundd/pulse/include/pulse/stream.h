@@ -27,6 +27,7 @@ typedef void (*pa_free_cb_t)(void *p);
 
 #define PA_STREAM_EVENT_REQUEST_CORK "request-cork"
 #define PA_STREAM_EVENT_REQUEST_UNCORK "request-uncork"
+#define PA_STREAM_EVENT_FORMAT_LOST "format-lost"
 
 pa_stream *pa_stream_new(pa_context *c, const char *name, const pa_sample_spec *ss, const pa_channel_map *map);
 pa_stream *pa_stream_new_with_proplist(pa_context *c, const char *name, const pa_sample_spec *ss,

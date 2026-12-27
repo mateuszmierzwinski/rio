@@ -44,6 +44,8 @@ pa_cvolume *pa_cvolume_scale(pa_cvolume *v, pa_volume_t max);
 pa_volume_t pa_sw_volume_from_linear(double v);
 double pa_sw_volume_to_linear(pa_volume_t v);
 pa_volume_t pa_sw_volume_multiply(pa_volume_t a, pa_volume_t b);
+/* Every channel of `a` multiplied by `b`, into `dest` (which may be `a`). */
+pa_cvolume *pa_sw_cvolume_multiply_scalar(pa_cvolume *dest, const pa_cvolume *a, pa_volume_t b);
 pa_volume_t pa_sw_volume_from_dB(double f);
 double pa_sw_volume_to_dB(pa_volume_t v);
 char *pa_cvolume_snprint(char *s, size_t l, const pa_cvolume *c);

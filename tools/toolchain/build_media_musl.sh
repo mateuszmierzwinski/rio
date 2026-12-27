@@ -7,7 +7,7 @@
 # comes from there): RIO's libpulse (userland/soundd/pulse), then freetype,
 # fribidi and harfbuzz (GTK's text stack too, E4.9), libass, FFmpeg,
 # libplacebo and mpv, which plays through libpulse onto soundd (E3.4's
-# done-when). FFmpeg and mpv are built LGPL (no --enable-gpl, -Dgpl=false):
+# done-when), and VLC's engine for rio-vlc (E4.14). FFmpeg and mpv are built LGPL (no --enable-gpl, -Dgpl=false):
 # nothing GPL goes onto the board. These are third-party programs built from
 # fetched sources; none of their code enters the repository.
 #
@@ -16,6 +16,7 @@
 #   freetype 2.15.0  Werner Lemberg     E306 7470 7856 409F F194 8010 BE6C 3AAC 63AD 8E3F
 #   libass 0.17.5    Oneric             5EE6 3F2A 71BF 132C FE35 67E1 DFFE 615F 2824 C720
 #   FFmpeg 9.1       FFmpeg release key FCF9 86EA 15E6 E293 A564 4F10 B432 2F04 D676 58D8
+#   VLC 3.0.24       VideoLAN Release Signing Key 2026  A341 FD76 84DB C1FF D69B C25A 1D77 C0AE 835B 911E (2026-12-27)
 # fribidi, harfbuzz, fast_float, libplacebo, mpv and libffi publish no signatures: their
 # release archives from GitHub over HTTPS, pinned.
 set -eu
@@ -33,6 +34,7 @@ fast_float-9.0.1.tar.gz d17f29096a4a05562eff5f9480deac1173ba860c39c44e46e974de75
 libplacebo-7.387.0.tar.gz f9e62d3774a9c4cfd198ec3abaa88294aaade2e31c04d5ab02bcf4abc98b1df5 https://github.com/haasn/libplacebo/archive/refs/tags/v7.387.0.tar.gz
 mpv-0.42.0.tar.gz bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz
 libffi-3.8.3.tar.gz ec4eced49619165c5a18a66b00a0a501250e74eb1b0e7b6547c8beabf95a98e2 https://github.com/libffi/libffi/releases/download/v3.8.3/libffi-3.8.3.tar.gz
+vlc-3.0.24.tar.xz e7cab503d1d7d5849b89d2cf0e1ee60d0ef6d012407791b644b9cfc0cc225fdf https://download.videolan.org/pub/videolan/vlc/3.0.24/vlc-3.0.24.tar.xz
 PINS
 }
 
@@ -110,6 +112,43 @@ build_mpv() {
 		-Dzlib=enabled -Diconv=enabled -Dgl=disabled -Dmanpage-build=disabled -Dhtml-build=disabled -Dpdf-build=disabled
 }
 
+# VLC's engine for rio-vlc (plan E4.14): libvlccore, libvlc and their plugins,
+# nothing else. No `vlc` program, no interface of VLC's (Qt, skins, Lua,
+# ncurses), no network or disc access modules: the window and its controls
+# are ours (userland/ui/apps/vlc), files are read from the disk, FFmpeg
+# (above) takes containers and codecs apart, and the sound goes through
+# RIO's libpulse onto soundd. libvlc and libvlccore are LGPL-2.1-or-later;
+# rio-vlc uses them through libvlc's public interface. Installed apart from
+# the staging tree, into $base/vlc-stage, which build_board.sh of rio-vlc
+# links against and whose usr/lib goes onto the board.
+vlc_off="a52 aa alsa aom archive aribb25 aribsub asdcp avahi bluray bpg caca chromaprint chromecast crystalhd css
+	daala dav1d dbus dc1394 dca decklink dsm dv1394 dvbpsi dvdnav dvdread evas faad fdkaac flac fluidlite fluidsynth
+	fontconfig freerdp freetype fribidi gles2 gme gnutls goom gst-decode harfbuzz jack jpeg kate kwallet libass
+	libcddb libgcrypt libmpeg2 libplacebo librist libva libxml2 linsys lirc live555 lua mad matroska microdns mmal
+	mod mpc mpg123 mtp ncurses nfs notify ogg oggspots omxil opencv opus oss png postproc projectm qt realrtsp
+	samplerate screen sdl-image secret sftp shine shout sid skins2 smb2 smbclient sndio sout soxr spatialaudio speex
+	srt svg svgdec taglib telx theora tiger tremor twolame udev update-check upnp v4l2 vcd vdpau vlc vlm vnc vorbis
+	vpl vpx vsxu wayland x262 x264 x26410b x265 xcb xvideo zvbi addonmanagermodules nls openapv amf-enhancer amf-frc
+	amf-scaler"
+
+build_vlc() {
+	unpack vlc-3.0.24.tar.xz vlc
+	off=""
+	for feature in $vlc_off; do off="$off --disable-$feature"; done
+	# shellcheck disable=SC2086 # $off is a list of switches
+	PKG_CONFIG_LIBDIR="$staging/usr/lib/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$staging" ./configure --host=$host \
+		--build="$(gcc -dumpmachine)" --prefix=/usr --with-sysroot="$staging" --enable-shared --disable-static \
+		--disable-rpath --enable-avcodec --enable-avformat --enable-swscale --enable-pulse --enable-run-as-root $off \
+		CC="$host-gcc --sysroot=$staging" CXX="$host-g++ --sysroot=$staging" CFLAGS="-O2" CXXFLAGS="-O2" BUILDCC=gcc \
+		> configure.log 2>&1 || { tail -20 configure.log; fail "vlc configure"; }
+	make -j "$jobs" LDFLAGS="-Wl,-rpath-link,$PWD/src/.libs" > build.log 2>&1 ||
+		{ grep -E 'error' build.log | head -20; fail "vlc build"; }
+	rm -rf "$base/vlc-stage"
+	make install DESTDIR="$base/vlc-stage" > install.log 2>&1 || { tail -20 install.log; fail "vlc install"; }
+	[ -f "$base/vlc-stage/usr/lib/vlc/plugins/codec/libavcodec_plugin.so" ] || fail "vlc: no FFmpeg decoder was built"
+	[ -f "$base/vlc-stage/usr/lib/vlc/plugins/audio_output/libpulse_plugin.so" ] || fail "vlc: no sound output was built"
+}
+
 # libffi (MIT): libwayland calls its handlers through it (E4.8), glib too (E4.9).
 build_libffi() {
 	unpack libffi-3.8.3.tar.gz libffi
@@ -134,6 +173,6 @@ check_media() {
 fetch_and_check
 mkdir -p "$work" "$staging"
 run_stages "pulse:$(pulse_version)" freetype:2.15.0 fribidi:1.0.18 harfbuzz:15.2.0 libass:0.17.5 ffmpeg:9.1 \
-	fastfloat:9.0.1 libplacebo:7.387.0 mpv:0.42.0 libffi:3.8.3
+	fastfloat:9.0.1 libplacebo:7.387.0 mpv:0.42.0 libffi:3.8.3 vlc:3.0.24
 check_media
 log "staging: $staging"

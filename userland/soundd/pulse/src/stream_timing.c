@@ -15,7 +15,8 @@ static pa_usec_t frames_usec(const pa_stream *s, uint64_t frames) {
     return frames * PA_USEC_PER_SEC / s->spec.rate;
 }
 
-void stream_refresh_timing(pa_stream *s) {
+/* The stream's counters as they are this moment, into its timing info. */
+static void read_timing(pa_stream *s) {
     pa_timing_info *t = &s->timing;
     uint32_t unplayed = stream_unplayed_frames(s);
     memset(t, 0, sizeof *t);
@@ -26,14 +27,26 @@ void stream_refresh_timing(pa_stream *s) {
     t->read_index = s->written_bytes - (int64_t)unplayed * (int64_t)s->frame;
     t->configured_sink_usec = pa_bytes_to_usec(s->attr.tlength, &s->spec);
     t->since_underrun = s->since_underrun;
+}
+
+void stream_refresh_timing(pa_stream *s) {
+    read_timing(s);
     s->last_timing = pa_rtclock_now();
 }
 
+/* Current at every ask, as pa_stream_get_time is. A program that takes the
+ * write index from here and the time from there (VLC: the latency is one
+ * less the other) must be reading the same moment: answered from the last
+ * periodic refresh, the write index stood still while the time ran on, the
+ * latency fell without end, and VLC padded with silence and then flushed
+ * (2026-12-27). The periodic refresh still says when the latency callback
+ * is due; this leaves its clock alone. */
 const pa_timing_info *pa_stream_get_timing_info(pa_stream *s) {
     if (s->state != PA_STREAM_READY) {
         context_fail(s->context, PA_ERR_NODATA);
         return NULL;
     }
+    read_timing(s);
     return &s->timing;
 }
 

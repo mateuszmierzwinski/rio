@@ -102,6 +102,9 @@ int pa_channel_map_can_balance(const pa_channel_map *map);
 int pa_channel_map_can_fade(const pa_channel_map *map);
 const char *pa_channel_position_to_string(pa_channel_position_t pos);
 char *pa_channel_map_snprint(char *s, size_t l, const pa_channel_map *map);
+/* The map's well-known name ("mono", "stereo"), or NULL when it has none
+ * here: soundd's sink is stereo, and nothing else is named. */
+const char *pa_channel_map_to_name(const pa_channel_map *map);
 
 #ifdef __cplusplus
 }
