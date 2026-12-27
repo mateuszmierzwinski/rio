@@ -1,0 +1,636 @@
+diff -u -r -N a/dom/media/platforms/moz.build b/dom/media/platforms/moz.build
+--- a/dom/media/platforms/moz.build	2026-12-27 16:28:01.836259758 -0500
++++ b/dom/media/platforms/moz.build	2026-12-27 16:28:01.838497158 -0500
+@@ -70,6 +70,11 @@
+     "agnostic/AOMDecoder.cpp",
+     "agnostic/DAV1DDecoder.cpp",
+ ]
++
++# RIO: H.264 on the board's video unit.
++SOURCES += [
++    "rio/RioVideoUnitDecoderModule.cpp",
++]
+ if CONFIG["MOZ_SYSTEM_AV1"]:
+     CXXFLAGS += CONFIG["MOZ_SYSTEM_LIBAOM_CFLAGS"]
+     CXXFLAGS += CONFIG["MOZ_SYSTEM_LIBDAV1D_CFLAGS"]
+diff -u -r -N a/dom/media/platforms/PDMFactory.cpp b/dom/media/platforms/PDMFactory.cpp
+--- a/dom/media/platforms/PDMFactory.cpp	2026-12-27 16:28:01.836188867 -0500
++++ b/dom/media/platforms/PDMFactory.cpp	2026-12-27 16:28:01.838388673 -0500
+@@ -6,6 +6,7 @@
+ 
+ #include "AOMDecoder.h"
+ #include "AgnosticDecoderModule.h"
++#include "rio/RioVideoUnitDecoderModule.h"
+ #include "AudioTrimmer.h"
+ #include "BlankDecoderModule.h"
+ #include "DecoderDoctorDiagnostics.h"
+@@ -561,6 +562,8 @@
+     StartupPDM(AppleDecoderModule::Create());
+   }
+ #endif
++  // RIO: the board's video unit before any decoder in software.
++  StartupPDM(RioVideoUnitDecoderModule::Create());
+   StartupPDM(FFVPXRuntimeLinker::CreateDecoder());
+ #ifdef MOZ_FFMPEG
+   if (StaticPrefs::media_ffmpeg_enabled() &&
+diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp b/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp
+--- a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp	1969-12-31 19:00:00.000000000 -0500
++++ b/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp	2026-12-27 16:28:01.838752205 -0500
+@@ -0,0 +1,536 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#include "RioVideoUnitDecoderModule.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <unistd.h>
++
++#include "ImageContainer.h"
++#include "MP4Decoder.h"
++#include "MediaInfo.h"
++#include "VideoUtils.h"
++#include "mozilla/Atomics.h"
++#include "mozilla/Logging.h"
++#include "mozilla/ScopeExit.h"
++#include "mozilla/StaticMutex.h"
++#include "mozilla/TaskQueue.h"
++#include "mozilla/TimeStamp.h"
++#include "nsTArray.h"
++#include "prenv.h"
++
++namespace mozilla {
++
++extern LazyLogModule sPDMLog;
++#define RIO_LOG(str, ...) \
++  MOZ_LOG(sPDMLog, LogLevel::Debug, ("RioVideoUnit: " str, ##__VA_ARGS__))
++
++// minikern's kernel/src/kernel/vpu_node.h.
++static const char kDevice[] = "/dev/video-decoder";
++struct VpuFrameInfo {
++  uint32_t index, width, height, stride, rateNum, rateDen, ended, reserved;
++};
++struct VpuFrameAt {
++  uint32_t index, chromaAt, bytes, reserved;
++  uint64_t offset;
++};
++static const unsigned long kVpuNext = 0x80205601u;
++static const unsigned long kVpuDrop = 0x40045603u;
++static const unsigned long kVpuEnd = 0x00005604u;
++static const unsigned long kVpuFrameAt = 0xc0185606u;
++
++// The unit's largest picture as the kernel sets it up today.
++static const int32_t kWidthMost = 1920;
++static const int32_t kHeightMost = 1088;
++// Frames the unit may have for showing: what a mapping is tried for.
++static const uint32_t kFramesMost = 16;
++// A picture waits this often, 2 ms each, for room in the unit.
++static const int kRoomWaits = 500;
++// At the stream's end the last frames are waited for this often, 2 ms each.
++static const int kEndWaits = 1000;
++// A new decoder waits this often, 10 ms each, for the one before it to let
++// the device go.
++static const int kHolderWaits = 50;
++// Pictures kept inside the unit before a frame is asked of it. A frame
++// comes out only when the pictures shown after it but decoded before it are
++// in, and asked with too little of the stream the unit waits some 40 ms for
++// more: a picture given and a frame asked each time made a frame take 110 ms
++// after every start, and the player called the film late and started anew.
++static const size_t kPicturesAhead = 6;
++// A decoder not given a picture for this long is idle: a page's stand-by
++// video (an advert kept ready). It gives the unit up to a decoder that asks.
++static const double kIdleMs = 1000.0;
++
++class RioVideoUnitDecoder;
++// The decoder that has the device, for another to ask it of.
++static StaticMutex sHolderMutex;
++static RioVideoUnitDecoder* sHolder MOZ_GUARDED_BY(sHolderMutex) = nullptr;
++
++class RioVideoUnitDecoder final : public MediaDataDecoder {
++ public:
++  NS_INLINE_DECL_THREADSAFE_REFCOUNTING(RioVideoUnitDecoder, final);
++
++  RioVideoUnitDecoder(const CreateDecoderParams& aParams, int aDevice)
++      : mInfo(aParams.VideoConfig()),
++        mTaskQueue(TaskQueue::Create(
++            GetMediaThreadPool(MediaThreadType::PLATFORM_DECODER),
++            "RioVideoUnitDecoder")),
++        mImageContainer(aParams.mImageContainer),
++        mImageAllocator(aParams.mKnowsCompositor),
++        mDevice(aDevice),
++        mLastGiven(TimeStamp::Now()) {
++    StaticMutexAutoLock lock(sHolderMutex);
++    sHolder = this;
++  }
++
++  // For a decoder being made while this one has the device: gives it up
++  // when this one is idle. Whether it did. Any thread.
++  static bool AskTheIdleHolder() {
++    StaticMutexAutoLock lock(sHolderMutex);
++    if (!sHolder) {
++      return false;
++    }
++    MutexAutoLock device(sHolder->mDeviceMutex);
++    if ((TimeStamp::Now() - sHolder->mLastGiven).ToMilliseconds() < kIdleMs) {
++      return false;
++    }
++    RIO_LOG("an idle decoder gives the unit up");
++    sHolder->Close();
++    sHolder->mGaveUp = true;
++    sHolder = nullptr;
++    return true;
++  }
++
++  RefPtr<InitPromise> Init() override {
++    return InitPromise::CreateAndResolve(TrackInfo::kVideoTrack, __func__);
++  }
++
++  RefPtr<DecodePromise> Decode(MediaRawData* aSample) override {
++    return InvokeAsync<MediaRawData*>(mTaskQueue, this, __func__,
++                                      &RioVideoUnitDecoder::DoDecode, aSample);
++  }
++
++  RefPtr<DecodePromise> Drain() override {
++    return InvokeAsync(mTaskQueue, this, __func__,
++                       &RioVideoUnitDecoder::DoDrain);
++  }
++
++  RefPtr<FlushPromise> Flush() override {
++    RefPtr<RioVideoUnitDecoder> self = this;
++    return InvokeAsync(mTaskQueue, __func__, [self]() {
++      MutexAutoLock device(self->mDeviceMutex);
++      if (!self->mGaveUp) {
++        self->BeginAnew();
++      }
++      return FlushPromise::CreateAndResolve(true, __func__);
++    });
++  }
++
++  RefPtr<ShutdownPromise> Shutdown() override {
++    RefPtr<RioVideoUnitDecoder> self = this;
++    return InvokeAsync(mTaskQueue, __func__, [self]() {
++      {
++        StaticMutexAutoLock lock(sHolderMutex);
++        MutexAutoLock device(self->mDeviceMutex);
++        self->Close();
++        if (sHolder == self) {
++          sHolder = nullptr;
++        }
++      }
++      return self->mTaskQueue->BeginShutdown();
++    });
++  }
++
++  nsCString GetDescriptionName() const override {
++    return "rio video unit decoder"_ns;
++  }
++  nsCString GetCodecName() const override { return "h264"_ns; }
++  bool IsHardwareAccelerated(nsACString& aFailureReason) const override {
++    return true;
++  }
++  // The unit takes a stream with start codes and the parameter sets in it.
++  ConversionRequired NeedsConversion() const override {
++    return ConversionRequired::kNeedAnnexB;
++  }
++
++ private:
++  ~RioVideoUnitDecoder() {
++    StaticMutexAutoLock lock(sHolderMutex);
++    MutexAutoLock device(mDeviceMutex);
++    Close();
++    if (sHolder == this) {
++      sHolder = nullptr;
++    }
++  }
++
++  // What Firefox said of a picture given to the unit. Frames come out in
++  // the order they are shown and the unit says nothing of their times, so
++  // these are kept sorted and each frame takes the earliest.
++  struct Given {
++    media::TimeUnit mTime, mDuration, mTimecode;
++    int64_t mOffset;
++    bool mKeyframe;
++  };
++
++  void Close() {
++    if (mFrames != MAP_FAILED) {
++      munmap(mFrames, mFramesBytes);
++      mFrames = MAP_FAILED;
++    }
++    if (mDevice >= 0) {
++      close(mDevice);
++      mDevice = -1;
++    }
++  }
++
++  // A new stream for the unit: after a seek, or after its end was told.
++  // The device has no "forget what you have": it is closed and opened.
++  void BeginAnew() {
++    TimeStamp from = TimeStamp::Now();
++    Close();
++    mDevice = open(kDevice, O_RDWR | O_NONBLOCK | O_CLOEXEC);
++    mGiven.Clear();
++    mEnded = false;
++    mPicturesGiven = 0;
++    RIO_LOG("the stream begun anew in %.1f ms (device %d)",
++            (TimeStamp::Now() - from).ToMilliseconds(), mDevice);
++  }
++
++  void Remember(const MediaRawData* aSample) {
++    Given given{aSample->mTime, aSample->mDuration, aSample->mTimecode,
++                aSample->mOffset, aSample->mKeyframe};
++    size_t at = mGiven.Length();
++    while (at > 0 && mGiven[at - 1].mTime > given.mTime) {
++      at--;
++    }
++    mGiven.InsertElementAt(at, given);
++  }
++
++  // The frames' memory, mapped at the first frame: as many frames as the
++  // unit has (the mapping is refused past its memory's end).
++  bool MapFrames(uint32_t aFrameBytes) {
++    for (uint32_t count = kFramesMost; mFrames == MAP_FAILED && count > 0;
++         count--) {
++      mFramesBytes = size_t(aFrameBytes) * count;
++      mFrames = mmap(nullptr, mFramesBytes, PROT_READ, MAP_SHARED, mDevice, 0);
++    }
++    return mFrames != MAP_FAILED;
++  }
++
++  // Every second byte of eight, from the first, as four: an interleaved
++  // chroma row's one kind.
++  static uint32_t EvenBytes(uint64_t aEight) {
++    uint64_t t = aEight & 0x00ff00ff00ff00ffull;
++    t = (t | (t >> 8)) & 0x0000ffff0000ffffull;
++    return uint32_t(t | (t >> 16));
++  }
++
++  // The unit's frame (NV12, rows of its stride) into mPlanes as three
++  // planes with no padding, in one pass over the unit's memory: luma a row
++  // a copy, chroma split eight bytes at a time. Firefox's own split of an
++  // interleaved plane goes byte by byte and over the memory twice; with it
++  // a 1080p frame took 17 ms to make, more than the unit takes to decode.
++  bool CopyOut(const uint8_t* aFrame, uint32_t aChromaAt,
++               const VpuFrameInfo& aInfo, uint32_t aChromaWidth,
++               uint32_t aChromaHeight) {
++    const size_t lumaBytes = size_t(aInfo.width) * aInfo.height;
++    const size_t chromaBytes = size_t(aChromaWidth) * aChromaHeight;
++    if (!mPlanes.SetLength(lumaBytes + 2 * chromaBytes + 8, fallible)) {
++      return false;
++    }
++    uint8_t* luma = mPlanes.Elements();
++    uint8_t* cb = luma + lumaBytes;
++    uint8_t* cr = cb + chromaBytes;
++    for (uint32_t y = 0; y < aInfo.height; y++) {
++      memcpy(luma + size_t(y) * aInfo.width, aFrame + size_t(y) * aInfo.stride,
++             aInfo.width);
++    }
++    for (uint32_t y = 0; y < aChromaHeight; y++) {
++      const uint8_t* row = aFrame + aChromaAt + size_t(y) * aInfo.stride;
++      uint8_t* u = cb + size_t(y) * aChromaWidth;
++      uint8_t* v = cr + size_t(y) * aChromaWidth;
++      uint32_t x = 0;
++      for (; x + 4 <= aChromaWidth; x += 4) {
++        uint64_t eight;
++        memcpy(&eight, row + 2 * x, sizeof(eight));
++        uint32_t us = EvenBytes(eight), vs = EvenBytes(eight >> 8);
++        memcpy(u + x, &us, sizeof(us));
++        memcpy(v + x, &vs, sizeof(vs));
++      }
++      for (; x < aChromaWidth; x++) {
++        u[x] = row[2 * x];
++        v[x] = row[2 * x + 1];
++      }
++    }
++    return true;
++  }
++
++  // One frame of the unit's as a picture of Firefox's own (copied: the
++  // unit has few frames and gets this one back at once).
++  MediaResult TakeFrame(const VpuFrameInfo& aInfo, DecodedData& aResults) {
++    VpuFrameAt at{};
++    uint32_t index = aInfo.index;
++    TimeStamp from = TimeStamp::Now();
++    auto spent = MakeScopeExit([&] {
++      mSpentCopying += (TimeStamp::Now() - from).ToMilliseconds();
++      mFramesOut++;
++    });
++    at.index = index;
++    if (ioctl(mDevice, kVpuFrameAt, &at) != 0 || !MapFrames(at.bytes) ||
++        at.offset + at.bytes > mFramesBytes) {
++      ioctl(mDevice, kVpuDrop, &index);
++      return MediaResult(NS_ERROR_DOM_MEDIA_DECODE_ERR,
++                         RESULT_DETAIL("the unit's frame cannot be read"));
++    }
++    const uint8_t* frame = static_cast<uint8_t*>(mFrames) + at.offset;
++    const uint32_t chromaWidth = (aInfo.width + 1) / 2;
++    const uint32_t chromaHeight = (aInfo.height + 1) / 2;
++    if (!CopyOut(frame, at.chromaAt, aInfo, chromaWidth, chromaHeight)) {
++      ioctl(mDevice, kVpuDrop, &index);
++      return MediaResult(NS_ERROR_OUT_OF_MEMORY, __func__);
++    }
++    ioctl(mDevice, kVpuDrop, &index);
++    uint8_t* planes = mPlanes.Elements();
++    const size_t lumaBytes = size_t(aInfo.width) * aInfo.height;
++    const size_t chromaBytes = size_t(chromaWidth) * chromaHeight;
++    VideoData::YCbCrBuffer b;
++    b.mPlanes[0] = {planes, aInfo.width, aInfo.height, aInfo.width, 0};
++    b.mPlanes[1] = {planes + lumaBytes, chromaWidth, chromaHeight, chromaWidth,
++                    0};
++    b.mPlanes[2] = {planes + lumaBytes + chromaBytes, chromaWidth,
++                    chromaHeight, chromaWidth, 0};
++    b.mChromaSubsampling = gfx::ChromaSubsampling::HALF_WIDTH_AND_HEIGHT;
++    b.mYUVColorSpace = mInfo.mColorSpace.valueOr(
++        DefaultColorSpace({int32_t(aInfo.width), int32_t(aInfo.height)}));
++    b.mColorRange = mInfo.mColorRange;
++
++    Given given{};
++    if (!mGiven.IsEmpty()) {
++      given = mGiven[0];
++      mGiven.RemoveElementAt(0);
++    }
++    Result<already_AddRefed<VideoData>, MediaResult> r =
++        VideoData::CreateAndCopyData(
++            mInfo, mImageContainer, given.mOffset, given.mTime,
++            given.mDuration, b, given.mKeyframe, given.mTimecode,
++            mInfo.ScaledImageRect(aInfo.width, aInfo.height), mImageAllocator);
++    if (r.isErr()) {
++      return r.unwrapErr();
++    }
++    aResults.AppendElement(r.unwrap());
++    return NS_OK;
++  }
++
++  // Up to aMost frames the unit has ready; none is not an error.
++  MediaResult TakeFrames(DecodedData& aResults, int aMost) {
++    for (int taken = 0; taken < aMost && !mEnded; taken++) {
++      VpuFrameInfo info{};
++      TimeStamp asked = TimeStamp::Now();
++      int answer = ioctl(mDevice, kVpuNext, &info);
++      mSpentAsking += (TimeStamp::Now() - asked).ToMilliseconds();
++      if (answer != 0) {
++        return errno == EAGAIN
++                   ? MediaResult(NS_OK)
++                   : MediaResult(NS_ERROR_DOM_MEDIA_DECODE_ERR,
++                                 RESULT_DETAIL("the unit: %s", strerror(errno)));
++      }
++      if (info.ended) {
++        mEnded = true;
++        break;
++      }
++      MediaResult rv = TakeFrame(info, aResults);
++      if (NS_FAILED(rv)) {
++        return rv;
++      }
++    }
++    return NS_OK;
++  }
++
++  // A picture into the unit, whole (the device takes a write whole or not
++  // at all); while it has no room, frames are taken out of it.
++  MediaResult Give(const MediaRawData* aSample, DecodedData& aResults) {
++    for (int waits = 0; waits < kRoomWaits; waits++) {
++      ssize_t wrote = write(mDevice, aSample->Data(), aSample->Size());
++      if (wrote > 0) {
++        return NS_OK;
++      }
++      if (wrote < 0 && errno != EAGAIN) {
++        return MediaResult(NS_ERROR_DOM_MEDIA_DECODE_ERR,
++                           RESULT_DETAIL("the unit took no picture: %s",
++                                         strerror(errno)));
++      }
++      MediaResult rv = TakeFrames(aResults, 4);
++      if (NS_FAILED(rv)) {
++        return rv;
++      }
++      usleep(2000);
++    }
++    return MediaResult(NS_ERROR_DOM_MEDIA_DECODE_ERR,
++                       RESULT_DETAIL("the unit had no room for a picture"));
++  }
++
++  RefPtr<DecodePromise> DoDecode(MediaRawData* aSample) {
++    DecodedData results;
++    MutexAutoLock device(mDeviceMutex);
++    mLastGiven = TimeStamp::Now();
++    if (mGaveUp) {
++      // The unit went to another decoder while this one stood by. Firefox
++      // makes a new decoder for the video and begins at a key frame: the
++      // unit's if it is free by then, FFmpeg's if not.
++      return DecodePromise::CreateAndReject(
++          MediaResult(NS_ERROR_DOM_MEDIA_NEED_NEW_DECODER,
++                      RESULT_DETAIL("the video unit was given to another")),
++          __func__);
++    }
++    if (mEnded || mDevice < 0) {
++      BeginAnew();
++    }
++    if (mDevice < 0) {
++      return DecodePromise::CreateAndReject(
++          MediaResult(NS_ERROR_DOM_MEDIA_DECODE_ERR,
++                      RESULT_DETAIL("the video unit is not to be had")),
++          __func__);
++    }
++    TimeStamp from = TimeStamp::Now();
++    Remember(aSample);
++    MediaResult rv = Give(aSample, results);
++    TimeStamp given = TimeStamp::Now();
++    // A frame is asked for only with pictures ahead in the unit, and two
++    // when more than that are (after the unit held some back).
++    if (NS_SUCCEEDED(rv) && mGiven.Length() > kPicturesAhead) {
++      rv = TakeFrames(results, mGiven.Length() > kPicturesAhead + 2 ? 2 : 1);
++    }
++    mPicturesGiven++;
++    double took = (TimeStamp::Now() - from).ToMilliseconds();
++    if (mFramesOut >= 60) {
++      RIO_LOG("60 frames: %.1f ms a frame asking the unit, %.1f ms making "
++              "the picture; %.0f ms since the 60 before",
++              mSpentAsking / mFramesOut, mSpentCopying / mFramesOut,
++              (TimeStamp::Now() - mSixtyFrom).ToMilliseconds());
++      mSpentAsking = mSpentCopying = 0.0;
++      mFramesOut = 0;
++      mSixtyFrom = TimeStamp::Now();
++    }
++    if (took > 50.0 || mPicturesGiven <= 4) {
++      RIO_LOG("picture %u of %zu bytes%s: %.1f ms giving, %.1f ms in all, %zu "
++              "frames out, %zu times waiting",
++              mPicturesGiven, aSample->Size(), aSample->mKeyframe ? " (key)" : "",
++              (given - from).ToMilliseconds(), took, results.Length(),
++              mGiven.Length());
++    }
++    if (NS_FAILED(rv)) {
++      return DecodePromise::CreateAndReject(rv, __func__);
++    }
++    return DecodePromise::CreateAndResolve(std::move(results), __func__);
++  }
++
++  RefPtr<DecodePromise> DoDrain() {
++    DecodedData results;
++    MutexAutoLock device(mDeviceMutex);
++    if (mDevice >= 0 && !mEnded) {
++      ioctl(mDevice, kVpuEnd);
++      for (int waits = 0; waits < kEndWaits && !mEnded; waits++) {
++        size_t before = results.Length();
++        MediaResult rv = TakeFrames(results, 4);
++        if (NS_FAILED(rv)) {
++          return DecodePromise::CreateAndReject(rv, __func__);
++        }
++        if (results.Length() == before && !mEnded) {
++          usleep(2000);
++        }
++      }
++      mEnded = true;
++    }
++    return DecodePromise::CreateAndResolve(std::move(results), __func__);
++  }
++
++  const VideoInfo mInfo;
++  const RefPtr<TaskQueue> mTaskQueue;
++  const RefPtr<layers::ImageContainer> mImageContainer;
++  const RefPtr<layers::KnowsCompositor> mImageAllocator;
++  // mDevice, the mapping and mGaveUp: the decoder's own thread, and the
++  // thread of another decoder being made (AskTheIdleHolder).
++  Mutex mDeviceMutex{"RioVideoUnitDecoder::mDeviceMutex"};
++  int mDevice;
++  bool mGaveUp = false;
++  TimeStamp mLastGiven;
++  void* mFrames = MAP_FAILED;
++  size_t mFramesBytes = 0;
++  bool mEnded = false;
++  uint32_t mPicturesGiven = 0;
++  // What a frame costs, told every sixty at the debug level.
++  double mSpentAsking = 0.0, mSpentCopying = 0.0;
++  uint32_t mFramesOut = 0;
++  TimeStamp mSixtyFrom = TimeStamp::Now();
++  nsTArray<Given> mGiven;
++  nsTArray<uint8_t> mPlanes;  // a frame as three planes, on its way to Firefox
++};
++
++/* static */
++already_AddRefed<PlatformDecoderModule> RioVideoUnitDecoderModule::Create() {
++  if (!PR_GetEnv("MOZ_RIO") || PR_GetEnv("RIO_FIREFOX_NO_VIDEO_UNIT") ||
++      access(kDevice, R_OK | W_OK) != 0) {
++    return nullptr;
++  }
++  RefPtr<PlatformDecoderModule> pdm = new RioVideoUnitDecoderModule();
++  return pdm.forget();
++}
++
++media::DecodeSupportSet RioVideoUnitDecoderModule::SupportsMimeType(
++    const nsACString& aMimeType, DecoderDoctorDiagnostics* aDiagnostics) const {
++  if (MP4Decoder::IsH264(aMimeType)) {
++    return media::DecodeSupport::HardwareDecode;
++  }
++  return media::DecodeSupportSet{};
++}
++
++media::DecodeSupportSet RioVideoUnitDecoderModule::Supports(
++    const SupportDecoderParams& aParams,
++    DecoderDoctorDiagnostics* aDiagnostics) const {
++  const TrackInfo& config = aParams.mConfig;
++  const VideoInfo* video = config.GetAsVideoInfo();
++  if (aParams.mMediaEngineId || !video ||
++      !MP4Decoder::IsH264(config.mMimeType) ||
++      video->mColorDepth != gfx::ColorDepth::COLOR_8 ||
++      video->mImage.width > kWidthMost || video->mImage.height > kHeightMost) {
++    return media::DecodeSupportSet{};
++  }
++  return media::DecodeSupport::HardwareDecode;
++}
++
++already_AddRefed<MediaDataDecoder>
++RioVideoUnitDecoderModule::CreateVideoDecoder(
++    const CreateDecoderParams& aParams) {
++  if (Supports(SupportDecoderParams(aParams), nullptr).isEmpty()) {
++    return nullptr;
++  }
++  // The device has one holder. Opened here, so that a second video at the
++  // same time finds no decoder in this module and goes to the next one. A
++  // page that ends one video and begins another (an advert, then the film)
++  // makes the new decoder a moment before the old one is shut down: the
++  // device is waited for that long, or the film was FFmpeg's.
++  int device = -1;
++  for (int waits = 0; device < 0 && waits < kHolderWaits; waits++) {
++    device = open(kDevice, O_RDWR | O_NONBLOCK | O_CLOEXEC);
++    if (device < 0 && errno != EBUSY) {
++      break;
++    }
++    if (device < 0 && !RioVideoUnitDecoder::AskTheIdleHolder()) {
++      usleep(10000);
++    }
++  }
++  if (device < 0) {
++    RIO_LOG("the device is not to be had: %s", strerror(errno));
++    return nullptr;
++  }
++  RefPtr<MediaDataDecoder> decoder = new RioVideoUnitDecoder(aParams, device);
++  return decoder.forget();
++}
++
++#undef RIO_LOG
++
++}  // namespace mozilla
+diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.h b/dom/media/platforms/rio/RioVideoUnitDecoderModule.h
+--- a/dom/media/platforms/rio/RioVideoUnitDecoderModule.h	1969-12-31 19:00:00.000000000 -0500
++++ b/dom/media/platforms/rio/RioVideoUnitDecoderModule.h	2026-12-27 16:28:01.838828907 -0500
+@@ -0,0 +1,44 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#ifndef RioVideoUnitDecoderModule_h_
++#define RioVideoUnitDecoderModule_h_
++
++#include "PlatformDecoderModule.h"
++
++namespace mozilla {
++
++// RIO: H.264 on the board's video unit (the JH7110's WAVE511, minikern's
++// /dev/video-decoder). The unit decodes 1080p at some hundred frames a
++// second; FFmpeg on the four processors cannot hold 720p. The device has
++// one holder: a second video at the same time is FFmpeg's.
++class RioVideoUnitDecoderModule final : public PlatformDecoderModule {
++ public:
++  const char* Name() const override { return "RIO video unit"; }
++
++  // The module when Firefox runs as RIO's and the device is there, else null.
++  static already_AddRefed<PlatformDecoderModule> Create();
++
++  media::DecodeSupportSet SupportsMimeType(
++      const nsACString& aMimeType,
++      DecoderDoctorDiagnostics* aDiagnostics) const override;
++  media::DecodeSupportSet Supports(
++      const SupportDecoderParams& aParams,
++      DecoderDoctorDiagnostics* aDiagnostics) const override;
++
++ protected:
++  RioVideoUnitDecoderModule() = default;
++  virtual ~RioVideoUnitDecoderModule() = default;
++
++  already_AddRefed<MediaDataDecoder> CreateVideoDecoder(
++      const CreateDecoderParams& aParams) override;
++  already_AddRefed<MediaDataDecoder> CreateAudioDecoder(
++      const CreateDecoderParams& aParams) override {
++    return nullptr;
++  }
++};
++
++}  // namespace mozilla
++
++#endif  // RioVideoUnitDecoderModule_h_
+diff -u -r -N a/security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp b/security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp
+--- a/security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp	2026-12-27 16:28:01.836357208 -0500
++++ b/security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp	2026-12-27 16:28:01.838662239 -0500
+@@ -1018,6 +1018,9 @@
+     }
+   }
+ 
++  // RIO: the board's video unit, for dom/media/platforms/rio.
++  policy->AddPath(rdwr, "/dev/video-decoder");
++
+   // VA-API needs GPU access and GL context creation (but not display
+   // server access, as of bug 1769499).
+   AddGLDependencies(policy.get());

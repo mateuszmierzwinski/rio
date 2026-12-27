@@ -529,6 +529,31 @@ and the desktop:
   hung* until a reboot, once ("pvr: starting the GPU anew: no job ends" every minute, and every later start
   stalled at its first GL call). *The first start on a new profile compiles shaders for many seconds.* Pop-ups,
   resizing and a second window were only tried briefly.
+- **H.264 on the board's video unit, inside Firefox** (2026-12-27, `patches/0006-h264-on-the-boards-video-unit.patch`;
+  Matt: "We have all the ingredients. Please cook this one").
+  - *What it is.* A decoder module of RIO's (`dom/media/platforms/rio/RioVideoUnitDecoderModule`), first in the
+    decoder process's list when Firefox runs as RIO's and `/dev/video-decoder` is there
+    (`RIO_FIREFOX_NO_VIDEO_UNIT=1` leaves it out). It takes H.264 up to 1920x1088 as Annex B (Firefox converts),
+    writes a picture a call, keeps six pictures ahead inside the unit before it asks for frames (asked with
+    less, the unit waits 40 ms for more stream each time), reads each frame through the device's mapping
+    (`VPU_IOC_FRAME_AT`, kernel of the same day), hands it to Firefox as an ordinary planar picture and gives
+    it back at once. The decoder process's sandbox is told of the device; its `ioctl` filter already lets the
+    type `'V'` through.
+  - *One holder.* The device has one, and a page keeps a second decoder ready (YouTube's adverts). A decoder not
+    given a picture for a second gives the unit up to one that asks, and tells Firefox to make it anew if it
+    is used again (`NS_ERROR_DOM_MEDIA_NEED_NEW_DECODER`): the unit's if free then, FFmpeg's if not.
+  - *Measured.* An LTT video on YouTube: 283 to 299 frames shown in every ten seconds for a minute, no skip, no
+    restart, 7 ms a frame in the decoder (it was 87% of a processor in software, and the stream fell to
+    144p). The local 1080p film: its clock in real time and 30 frames a second for stretches, where software
+    showed two; but a 1080p frame costs 26 ms (8.5 in the unit, 17.5 making Firefox's picture, of which 7 is
+    the read and the rest Firefox's own shared buffer for each frame), which is a 30-frame budget with
+    nothing to spare: at a start it is over, the player calls the video late, skips to a key frame and the
+    stream begins anew (some eight times in two minutes).
+  - *What is next.* Frames handed on as GPU buffers with no copy (Firefox has `DMABufSurfaceYUV` for this, the
+    kernel `VPU_IOC_FRAME_GPU`): it takes away the 17 ms and the compositor's upload of every frame; the
+    compositor is the busiest part now (126% of a processor, a third of the frames discarded there).
+  - *A mistake to avoid:* a playlist's address with no video id plays YouTube's one-minute placeholder, not
+    the playlist. The LTT figures of the entry below are that placeholder's; the ones here are a real video's.
 - **A real video on YouTube: the decoder is what cannot keep up** (2026-12-27; Matt: an LTT video "looks like
   5 FPS with tearing"). Two minutes of an LTT playlist's video on the kept profile, drawn on the GPU:
   - Firefox's decoder process takes **87% of a processor for 480p H.264** (page 67%, browser 45%, desktop 5%;
