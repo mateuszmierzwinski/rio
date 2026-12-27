@@ -46,12 +46,17 @@ who draws (vendor, renderer, version, shading language), the limits and the exte
 `gears [-size w h] [-seconds n] [-ppm file]` turns the three lit gears into a picture of its own and counts the
 frames as glxgears does (`N frames in 5.0 seconds = F FPS`); `-ppm` saves the last picture. Both are built with
 the GL stack (`tools/toolchain/build_userland_musl.sh`), and run with the environment at the top of this file.
-`glbench.h` is what they share. A teapot is still to come.
+`teapot` takes the same options and turns the Utah teapot (32 Bezier patches cut into 6,400 triangles; the
+patches are freeglut's, `teapot_data.h`, its notice kept). `glbench.h` is what all of them share, `glscene.h`
+what the two lit scenes share.
 
-| Where | gears at 1280x720 | at 640x360 |
-|---|---|---|
-| the board: zink over PowerVR BXE-4-32, Mesa 26.3.2 | 32.4 FPS | 66.2 FPS |
-| the laptop: Intel UHD 620 | 1,871 FPS | |
+| Where | gears at 1280x720 | at 640x360 | teapot at 1280x720 | at 640x360 |
+|---|---|---|---|---|
+| the board: zink over PowerVR BXE-4-32, Mesa 26.3.2 | 32.6 FPS | 66.2 FPS | 33.6 FPS | 56.2 FPS |
+| the laptop: Intel UHD 620 | 1,871 FPS | | 2,183 FPS | |
 
-The board's picture is the laptop's (`gears -ppm`). **A timing run saves its picture and somebody looks at it**:
+Four times the triangles cost the board nothing at 720p (the teapot is as fast as the gears): its time goes
+into the pixels and into a fixed cost a frame, not into geometry.
+
+The board's pictures are the laptop's (`-ppm`). **A timing run saves its picture and somebody looks at it**:
 on 2026-12-26 a firmware setting made "nine layers in 1.1 ms", and the pictures were one flat colour.
