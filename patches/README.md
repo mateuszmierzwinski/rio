@@ -27,6 +27,7 @@ switch, and what to do with it when Mesa is updated.
 | 0002 zink: no robust buffer access and no dynamic colour write enable on pvr | RIO | Two device features Zink enabled that the PowerVR driver pays for in every fragment shader | E2.15 |
 | 0003 pvr: no coverage code in the shader of a plainly single-sampled pipeline | RIO | The alpha-to-coverage step and the sample-mask check are left out of shaders whose pipeline is known to need neither | E2.15 |
 | 0004 pvr: no helper-invocation guard on the output of a shader that ends no fragment | RIO | The framebuffer read and select that kept helper invocations from writing, for shaders that cannot make one | E2.15 |
+| 0005 pvr: one spill and one scratch allocation a stage for a command buffer | RIO | Kernel buffers made, mapped and freed at every draw that followed a bind: 2 ms of the processor a draw | E2.15 |
 
 ## gtk3/3.24.52
 

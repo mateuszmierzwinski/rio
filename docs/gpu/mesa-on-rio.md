@@ -19,6 +19,10 @@ one of two things:
    test before it shades (punch-through, translucent);
 2. **instructions in the shader that the program did not ask for.**
 
+And a third, on the processor's side: the board's U74s are slow, and a system call a draw is a millisecond.
+`/proc/drmcalls` counts every DRM request with its time; a frame that makes buffer objects (request 0x41) in
+proportion to its draws has found another place like patch 0005's.
+
 `PCO_DEBUG_PRINT=fs,stats` (and `nir`) on the board prints every fragment shader as compiled and its
 `inst group count`: that number is the price of a pixel. Look there first.
 
@@ -31,6 +35,7 @@ one of two things:
 
 | 0003 pvr: no coverage code in the shader of a plainly single-sampled pipeline | `src/imagination/pco/pco_nir.c`, `pco_nir_pvfio.c`, `pco_data.h`, `pco_internal.h`, `src/imagination/vulkan/pvr_arch_pipeline.c` (after 0001) | Every shader worked out on every pixel whether alpha to coverage is on and whether its sample is in the sample mask. For a pipeline made with one sample, its mask bit set, no alpha to coverage and none of them dynamic, the alpha-to-coverage lowering is not run and the sample check is not added. A shader of an interpolated colour: 24 instruction groups to 17 | `PVR_NO_PLAIN_COVERAGE=1` |
 | 0004 pvr: no helper-invocation guard on the output of a shader that ends no fragment | `src/imagination/pco/pco_nir_pvfio.c` (after 0003) | With early tests every colour store was guarded: the framebuffer read back and kept where the invocation is a helper. For a shader with no discard in a plain-coverage pipeline the only helpers are pixels the primitive does not cover, and the hardware does not write those. An interpolated colour: 17 instruction groups to 8; gears' shader 85 to 64 | `PVR_HELPER_GUARD=1` |
+| 0005 pvr: one spill and one scratch allocation a stage for a command buffer | `src/imagination/vulkan/pvr_arch_cmd_buffer.c`, `pvr_cmd_buffer.h` | **Processor time, not GPU time.** At every draw after a descriptor set or a pipeline was bound, each stage's spill and scratch memory was allocated anew (384 KiB for a vertex shader with a 48-byte constant array): new kernel buffers made, mapped into the GPU and freed, about 2 ms a draw. A command buffer's draws now share one allocation a stage | `PVR_INSTANCE_MEMORY_PER_DRAW=1` |
 
 Each control restores Mesa's behaviour in a running program, so a suspected regression is checked in one run.
 
@@ -46,10 +51,13 @@ Each control restores Mesa's behaviour in a running program, so a suspected regr
 | the accelerant, nine opaque layers | | 138 | 178 | 329 | 407 |
 | the accelerant, four windows | | 33.6 | 33.1 | 33.6 | 34.0 |
 
+With 0005 (core at 614 MHz): 45 draws, each after a descriptor set was bound, take 2.4 ms to record instead of 91;
+the accelerant's four windows go from 34 to 87 frames a second and its eight from 18 to 68. gears and teapot draw
+three and one draws a frame and gain a few percent (89 to 92, 94 to 93).
+
 "Unpatched" is the same libraries with the first three controls set; all but the last column are with the GPU's
 core at 409.6 MHz. The last is the kernel's change of the same day (`minikern.pvrclk=3` is the old clock), not
-Mesa's. Four windows gain from neither: their time is not in the GPU's solid pixels, and at 30 ms a frame whatever
-the clock it is probably not in the GPU at all (**not yet found**).
+Mesa's. Four windows gained from none of these: their time was the processor's, which 0005 cured.
 
 ### Correctness checked
 
@@ -95,6 +103,9 @@ are the patches to suspect first for a wrong picture.
    - **0004**: look at `handle_early_frag` in `pco_nir_pvfio.c`. If the guard is still there for every store,
      carry the patch; after any change in how helper invocations are handled, repeat the comparison above before
      trusting it.
+   - **0005**: look in `pvr_setup_descriptor_mappings` whether `PVR_BUFFER_TYPE_SPILL_INFO` and
+     `PVR_BUFFER_TYPE_SCRATCH_INFO` still allocate for every call. Check with `/proc/drmcalls`: request 0x41 must
+     not grow with the number of draws.
    - **0002**: look in `zink_screen.c` whether the device is still created with every supported feature
      (`pEnabledFeatures = &screen->info.feats.features`) and whether `have_EXT_color_write_enable` still decides
      the dynamic state. Carry the two assignments to a place that runs after the driver is identified and before

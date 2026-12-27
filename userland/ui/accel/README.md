@@ -216,3 +216,19 @@ a second and nine are 178; four windows stay at 33, their time being in blended 
 With the fourth (no helper guard) and the core at 614 MHz: one opaque layer 413 frames a second, nine 407. **Four
 windows are still 34 and eight 18**, whatever Mesa or the clock does: that scene's time is somewhere else, to be
 found next.
+
+**Found: the windows' time was the processor's** (2026-12-26). Recording four windows took 29 ms, and it was not
+the list or the copying: in Mesa's driver every draw that followed a bind of a pipeline or a texture set made new
+kernel buffers for its shaders' scratch memory (this vertex shader's `corners[6]` array is 48 bytes of it for each
+of 8,192 instances: 384 KiB a draw). Mesa patch 0005 shares one allocation a stage. A push constant changed between
+draws costs the same way and is not patched, so the renderer sets its one push constant once a frame and says which
+quad a draw starts at by the draw's first instance.
+
+| 1280x720, offscreen, core at 614 MHz | before 0005 | with it |
+|---|---|---|
+| four windows | 34 | 87 |
+| eight windows | 18 | 68 |
+| recording four windows | 29 ms | 2.0 ms |
+
+What a frame of four windows still spends is 9 ms "handing over": the wait for the GPU, which is its blended
+pixels (shadows, round corners, the panel).

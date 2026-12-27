@@ -1,0 +1,141 @@
+From: RIO
+Subject: [PATCH] pvr: one spill and one scratch allocation a stage for a command buffer
+
+The memory a stage's shaders keep spilled temporaries or scratch data in
+(a block for each instance the hardware can run at once) was allocated
+anew at every draw whose descriptors or pipeline had been bound since the
+draw before. A vertex shader with a constant array of 48 bytes needs
+384 KiB of it on a BXE-4-32, more than the suballocator's 128 KiB buffers
+hold, so every such draw created buffer objects of its own, mapped them
+into the GPU and freed them again: about two milliseconds of a JH7110's
+processor a draw. Forty-five draws, each after a descriptor set was bound,
+took 91 ms to record.
+
+The blocks belong to hardware instances, not to draws, and the jobs of one
+stage run one after another, so the draws of a command buffer now share
+one allocation a stage for each kind; it is replaced when a shader needs
+larger blocks, and compute is left as it was. The same forty-five draws:
+2.4 ms.
+
+PVR_INSTANCE_MEMORY_PER_DRAW=1 is the way it was.
+
+Licence: MIT, as the files it changes.
+---
+diff -ru a/src/imagination/vulkan/pvr_arch_cmd_buffer.c b/src/imagination/vulkan/pvr_arch_cmd_buffer.c
+--- a/src/imagination/vulkan/pvr_arch_cmd_buffer.c	2026-12-26 22:38:37.392788973 -0500
++++ b/src/imagination/vulkan/pvr_arch_cmd_buffer.c	2026-12-26 22:38:37.397349302 -0500
+@@ -66,6 +66,7 @@
+ #include "pvr_winsys.h"
+ #include "pdsc/pdsc_isa_pack.h"
+ #include "pdsc/pdsc_precomp_programs.h"
++#include "util/u_debug.h"
+ #include "util/bitscan.h"
+ #include "util/bitset.h"
+ #include "util/compiler.h"
+@@ -215,6 +216,9 @@
+       pvr_bo_suballoc_free(suballoc_bo);
+    }
+ 
++   memset(cmd_buffer->spill_memory, 0, sizeof(cmd_buffer->spill_memory));
++   memset(cmd_buffer->scratch_memory, 0, sizeof(cmd_buffer->scratch_memory));
++
+    /* At the end of any graphics job, all of these get moved elsewhere */
+    assert(list_is_empty(&cmd_buffer->deferred_clears));
+ 
+@@ -5735,6 +5739,46 @@
+    return VK_SUCCESS;
+ }
+ 
++/* RIO: the memory a stage's shaders keep spilled temporaries or scratch data
++ * in: a block for each instance the hardware can run at once.
++ *
++ * It was allocated anew at every draw whose descriptors or pipeline had been
++ * bound since the draw before. For a vertex shader with a constant array of
++ * 48 bytes that is 384 KiB a draw on a BXE-4-32, more than the suballocator's
++ * buffers hold, so each such draw made buffer objects of its own, mapped them
++ * into the GPU and gave them back: two milliseconds of this board's processor
++ * a draw. The blocks belong to instances, not to draws, and the jobs of one
++ * stage run one after another, so the draws of a command buffer share one
++ * allocation a stage (`kept`), which is replaced when a shader needs larger
++ * blocks. Compute is left as it was.
++ *
++ * PVR_INSTANCE_MEMORY_PER_DRAW=1 is the way it was.
++ */
++static VkResult
++pvr_cmd_buffer_instance_memory(struct pvr_cmd_buffer *const cmd_buffer,
++                               struct pvr_suballoc_bo **const kept,
++                               enum pvr_stage_allocation stage,
++                               size_t size,
++                               struct pvr_suballoc_bo **const pvr_bo_out)
++{
++   const bool shared =
++      stage != PVR_STAGE_ALLOCATION_COMPUTE &&
++      !debug_get_bool_option("PVR_INSTANCE_MEMORY_PER_DRAW", false);
++   VkResult result;
++
++   if (shared && kept[stage] && kept[stage]->size >= size) {
++      *pvr_bo_out = kept[stage];
++      return VK_SUCCESS;
++   }
++
++   result =
++      pvr_arch_cmd_buffer_upload_general(cmd_buffer, NULL, size, pvr_bo_out);
++   if (result == VK_SUCCESS && shared)
++      kept[stage] = *pvr_bo_out;
++
++   return result;
++}
++
+ static VkResult pvr_setup_descriptor_mappings(
+    struct pvr_cmd_buffer *const cmd_buffer,
+    enum pvr_stage_allocation stage,
+@@ -6103,10 +6147,11 @@
+             size_t total_spill_mem_size =
+                spill_block_size * rogue_get_total_instance_count(dev_info);
+             struct pvr_suballoc_bo *spill_buffer_bo;
+-            result = pvr_arch_cmd_buffer_upload_general(cmd_buffer,
+-                                                        NULL,
+-                                                        total_spill_mem_size,
+-                                                        &spill_buffer_bo);
++            result = pvr_cmd_buffer_instance_memory(cmd_buffer,
++                                                    cmd_buffer->spill_memory,
++                                                    stage,
++                                                    total_spill_mem_size,
++                                                    &spill_buffer_bo);
+ 
+             if (result != VK_SUCCESS)
+                return result;
+@@ -6140,10 +6185,11 @@
+             size_t total_scratch_mem_size =
+                scratch_block_size * rogue_get_total_instance_count(dev_info);
+             struct pvr_suballoc_bo *scratch_buffer_bo;
+-            result = pvr_arch_cmd_buffer_upload_general(cmd_buffer,
+-                                                        NULL,
+-                                                        total_scratch_mem_size,
+-                                                        &scratch_buffer_bo);
++            result = pvr_cmd_buffer_instance_memory(cmd_buffer,
++                                                    cmd_buffer->scratch_memory,
++                                                    stage,
++                                                    total_scratch_mem_size,
++                                                    &scratch_buffer_bo);
+ 
+             if (result != VK_SUCCESS)
+                return result;
+diff -ru a/src/imagination/vulkan/pvr_cmd_buffer.h b/src/imagination/vulkan/pvr_cmd_buffer.h
+--- a/src/imagination/vulkan/pvr_cmd_buffer.h	2026-12-26 22:38:37.395062675 -0500
++++ b/src/imagination/vulkan/pvr_cmd_buffer.h	2026-12-26 22:38:37.397665689 -0500
+@@ -607,6 +607,14 @@
+    /* List of pvr_bo structs associated with this cmd buffer. */
+    struct list_head bo_list;
+ 
++   /* RIO: the spill memory and the scratch memory of the vertex and of the
++    * fragment stage, each made at the first draw that needs it and used by
++    * every later one of this command buffer (pvr_cmd_buffer_instance_memory).
++    * Owned by bo_list.
++    */
++   struct pvr_suballoc_bo *spill_memory[PVR_STAGE_ALLOCATION_COUNT];
++   struct pvr_suballoc_bo *scratch_memory[PVR_STAGE_ALLOCATION_COUNT];
++
+    struct list_head sub_cmds;
+ 
+    /* U-trace integration */

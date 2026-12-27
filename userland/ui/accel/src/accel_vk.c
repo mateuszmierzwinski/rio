@@ -270,7 +270,7 @@ static VkResult set_layout(struct accel *a, VkDescriptorType type, VkShaderStage
 /* Set 0 is a picture for the fragment shader (as the harness's textures
  * are laid out), set 1 the frame's quads for the vertex shader. */
 static VkResult make_layouts(struct accel *a) {
-    VkPushConstantRange size = {VK_SHADER_STAGE_VERTEX_BIT, 0, 2 * sizeof(float) + 2 * sizeof(int32_t)};
+    VkPushConstantRange size = {VK_SHADER_STAGE_VERTEX_BIT, 0, 2 * sizeof(float)};
     VkDescriptorSetLayout sets[2];
     VkPipelineLayoutCreateInfo info = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 2,
                                        .pSetLayouts = sets, .pushConstantRangeCount = 1, .pPushConstantRanges = &size};
@@ -485,11 +485,17 @@ static void clear_value(uint32_t color, VkClearValue *out) {
 }
 
 /* One draw a batch: its clip, its picture, its run of quads. */
-/* `count` quads from `first` as one draw, in the list's order or last first. */
+/* `count` quads from `first`: in the list's order as one draw, or last
+ * first as a draw each (a draw is microseconds; what would turn one draw
+ * around is a push constant, which is not: see accel.vert). */
 static void draw_run(struct accel *a, VkCommandBuffer cmd, uint32_t first, uint32_t count, bool last_first) {
-    int32_t walk[2] = {last_first ? (int32_t)(first + count - 1u) : (int32_t)first, last_first ? -1 : 1};
-    a->vk.fn.vkCmdPushConstants(cmd, a->layout, VK_SHADER_STAGE_VERTEX_BIT, 2 * sizeof(float), sizeof walk, walk);
-    a->vk.fn.vkCmdDraw(cmd, 6, count, 0, 0);
+    if (!last_first) {
+        a->vk.fn.vkCmdDraw(cmd, 6, count, 0, first);
+        return;
+    }
+    for (uint32_t i = count; i > 0u; i--) {
+        a->vk.fn.vkCmdDraw(cmd, 6, 1, 0, first + i - 1u);
+    }
 }
 
 /* The batch's clip and texture for the draws that follow. */

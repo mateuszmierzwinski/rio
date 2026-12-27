@@ -10,9 +10,10 @@ struct Quad {
 	vec4 shape;  // radius, softness, kind, reach
 };
 layout(set = 1, binding = 0, std430) readonly buffer Quads { Quad q[]; } quads;
-// `walk`: the quad of instance i is walk.x + i * walk.y, so a run of quads
-// can be drawn last first (the solid pass: nearest first).
-layout(push_constant) uniform Target { vec2 size; ivec2 walk; } target;
+// Set once a frame. Which quad a draw starts at is its first instance: a push
+// constant changed between draws costs Mesa's PowerVR driver about 2 ms of
+// the processor at the next draw (README, "solid first").
+layout(push_constant) uniform Target { vec2 size; } target;
 
 layout(location = 0) out vec2 from_centre; // of the shape, in pixels
 layout(location = 1) out vec2 uv;
@@ -24,7 +25,7 @@ const vec2 corners[6] = vec2[](vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 0), v
 
 void main()
 {
-	int index = target.walk.x + gl_InstanceIndex * target.walk.y;
+	int index = gl_InstanceIndex;
 	Quad q = quads.q[index];
 	vec2 c = corners[gl_VertexIndex];
 	vec2 p = q.rect.xy - q.shape.w + c * (q.rect.zw + 2.0 * q.shape.w);
