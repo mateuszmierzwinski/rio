@@ -529,6 +529,36 @@ and the desktop:
   hung* until a reboot, once ("pvr: starting the GPU anew: no job ends" every minute, and every later start
   stalled at its first GL call). *The first start on a new profile compiles shaders for many seconds.* Pop-ups,
   resizing and a second window were only tried briefly.
+- **YouTube plays in real time, with the normal sound output, drawn either way** (2026-12-27; the test of the
+  2026-12-26 entry below, which took 59 s for a 19 s clip and gave up). Same clip, same harness.
+  | Drawing | Runs that played | The clip's 18.9 s took | Processors while playing |
+  |---|---|---|---|
+  | Software | 3 of 3 | 18.9 s (1.00x, no second without progress) | 2.8 (parent 1.9, page 0.7, decoder 0.2) |
+  | GPU, before the fix below | 0 of 6 within 80 s on a kept profile | - | one, spinning |
+  | GPU, with the fix | 6 of 6, and a seventh for the picture | 18.3 to 20.1 s (0.94x to 1.00x) | 1.7 (parent 0.65, page 0.63, decoder 0.25, displayd 0.13, soundd 0.08) |
+  `refs/ui/2026-12-27-firefox-youtube-on-the-gpu.png`. Three things were in the way, in the order found:
+  - **The sound's clock** was cured by the libpulse change made for VLC (`pa_stream_get_timing_info` current
+    at every ask): nothing else changed between yesterday's 59 s and today's 18.9 s with software drawing.
+  - **The page's main thread spun in SpiderMonkey's riscv64 assembler** (`Assembler::jumpChainTargetAt` under
+    `branchOffsetHelper`, found with the kernel debugger's `thread <tid>`), on the GPU path nearly every time
+    and with software drawing not once in three (the page runs other code when it has WebGL). It is the walk
+    the 2026-12-26 entry took for a cycle and thought fixed by 153. **It is not a cycle, it is quadratic.**
+    An unbound label's uses are a chain from its first use to its last, and a cache keeps the last. When the
+    kept one could not reach a new use (a short branch reaches 4 KiB), 153 walked the chain from the label's
+    *first* use to find the end, linked the new use there, and **did not update the cache**: so every later
+    use of that label walked the whole chain again. A function with tens of thousands of branches to one
+    label took minutes. `patches/0004-riscv64-label-uses-appended-from-the-last.patch`: the end is looked for
+    from the kept use (it is the end, or its veneer is), the new use is remembered, a kept use that already
+    leads to its veneer is not written over (153 could drop a veneer out of the chain that way, and a short
+    branch needs it when the label is bound), a walk longer than the buffer has instructions fails the
+    compilation instead of going on, and so does an end that cannot reach the new use (153 left that use out
+    of the chain without a word). Upstream has since rewritten all of this (no label cache, labels chained
+    from the latest use): **the patch is for 153 and goes when a release with the rewrite is taken.** A page
+    process's stderr goes nowhere, so a message from the assembler was never seen: the debugger was the
+    instrument.
+  - **A run that looks slow may be the clip played twice**: YouTube starts it again, and the last clock
+    reading is then of the second pass. Read the player's states (`COMPLETED`, `SEEKING`) with the clock.
+  - On a new profile the GPU path still spends its first minute compiling shaders: measure on a kept one.
 - **Firefox on the GPU died one start in three, and it was the kernel** (2026-12-27). The line "Failed to
   create EGLConfig for WebRender" of the entry below is not the cause: it is printed by every start, Firefox
   asking first for desktop GL and then for OpenGL ES, which it gets. The starts that died did so in a fault:
@@ -561,7 +591,7 @@ and the desktop:
   (`file:///root/video-test/bbb_sunflower_1080p_30fps_normal.mp4`) plays in the window with its sound's clock
   running: the scene 50 s into the film was on the screen 50 s after the address was entered. The processors
   are 87% busy doing it (FFmpeg decodes on them; VLC with the unit: 32%).
-  **Not yet done again:** the YouTube clip of the entry below, timed (that is the test that failed); the
+  **Not yet done again** (done the same day, the first entry above): the YouTube clip of the entry below, timed (that is the test that failed); the
   figure is one look at one scene, not a measurement.
   **Seen once, not reproduced** (explained the same day, the entry above): at the first start after a boot, "Failed to create EGLConfig for WebRender"
   and the browser gone; the next clean start drew on the GPU. Starts killed with `kill -9` (my own, comparing
@@ -605,7 +635,10 @@ than 153 wants (3.125), so NSS and NSPR are built from Firefox's own copies (`RI
    the Rust version it asks for (`python/mozboot/mozboot/util.py`, `MINIMUM_RUST_VERSION`).
 3. Run the recipe (a new version gets a directory of its own; remove the old one's when it is no longer wanted). A failure in
    `configure` or early in the build is most likely one of stage 1's rows again, in a new place.
-4. If `patches/0001-...` does not apply: the files it changes are `widget/headless/Headless{Widget,
+4. `patches/0004-...` (the riscv64 assembler's label chain) is for 153's code: a release with upstream's
+   rewrite (no `label_cache_` in `js/src/jit/riscv64/Assembler-riscv64.h`) does not need it, and it will not
+   apply there: remove it then, and run the YouTube test of section 4 on the GPU path six times.
+   If `patches/0001-...` does not apply: the files it changes are `widget/headless/Headless{Widget,
    CompositorWidget}.{h,cpp}` and `moz.build`. Apply by hand against section 4's table (what each hook does),
    then make the patch again with `diff -u` of the two trees. While trying a change to the widget by hand,
    `build_firefox.sh rebuild` builds the tree as it stands (the `build` step refuses a tree its patch neither
