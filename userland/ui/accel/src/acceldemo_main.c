@@ -213,7 +213,7 @@ static int draw_onto(int dmabuf, double *ms) {
 static void fill_shared(int area, uint32_t *shared, uint32_t color) {
     struct area_range pages = {SHARED_AT & ~4095u, 12u * 4096u};
     for (uint32_t i = 0; i < SHARED_W * SHARED_H; i++) {
-        shared[i] = color;
+        shared[i] = color ^ (i % SHARED_W) ^ (i / SHARED_W) << 8; /* each place its own: a picture taken from the wrong byte shows */
     }
     (void)ioctl(area, AREA_FRESH, &pages); /* out of the caches: the GPU reads memory */
 }
@@ -235,11 +235,12 @@ static int shared_picture(int area, int back_dmabuf, uint32_t *back) {
     accel_picture_opaque(&list, at, picture, (struct accel_rect){0, 0, 1, 1}, 0);
     bad = picture == 0u || accel_frame_in(a, &list, 0, 0, SHARED_W, SHARED_H, true, NULL) != 0 || accel_finish(a) != 0;
     (void)ioctl(area, AREA_FRESH, &all);
-    first = back[10u * ONTO_W + 10u];
+    first = back[10u * ONTO_W + 10u] ^ 10u ^ 10u << 8;
+    bad = bad || back[0] != 0xff3366ccu || back[63u * ONTO_W + 127u] != (0xff3366ccu ^ 127u ^ 63u << 8);
     fill_shared(area, shared, 0xffcc6633u);
     bad = bad || accel_frame_in(a, &list, 0, 0, SHARED_W, SHARED_H, true, NULL) != 0 || accel_finish(a) != 0;
     (void)ioctl(area, AREA_FRESH, &all);
-    second = back[10u * ONTO_W + 10u];
+    second = back[10u * ONTO_W + 10u] ^ 10u ^ 10u << 8;
     bad = bad || first != 0xff3366ccu || second != 0xffcc6633u || back[70u * ONTO_W + 10u] == second;
     printf("acceldemo: a picture that is the area's memory: %s (first %08x, after the program changed it %08x)\n",
            bad ? "FAILED" : "drawn as it was, and as it became, with nothing uploaded", first, second);

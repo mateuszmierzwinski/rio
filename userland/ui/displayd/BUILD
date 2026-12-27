@@ -19,6 +19,7 @@ cc_library(
         "src/demo.c",
         "src/desktop.c",
         "src/launch.c",
+        "src/menu.c",
         "src/rects.c",
         "src/scene.c",
         "src/scene_list.c",
@@ -31,6 +32,7 @@ cc_library(
         "src/demo.h",
         "src/desktop.h",
         "src/launch.h",
+        "src/menu.h",
         "src/rects.h",
         "src/scene.h",
         "src/scene_list.h",
@@ -196,4 +198,5 @@ cc_library(
     "wm_test",
     "sysmeter_test",
     "desktop_test",
+    "menu_test",
 ]]

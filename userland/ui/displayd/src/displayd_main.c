@@ -30,6 +30,7 @@
 #include "hid.h"
 #include "input.h"
 #include "launch.h"
+#include "menu.h"
 #include "picture.h"
 #include "wallpaper.h"
 #include "look.h"
@@ -100,12 +101,14 @@ static struct {
     bool lifting;           /* -L: dragged windows are lifted at all */
     bool has_demo;          /* -d: the painted demo windows are open */
     uint32_t menu;          /* the open Menu's window; 0: closed */
+    uint32_t submenu;       /* the window of its open submenu; 0: none */
+    struct menu menu_state; /* what is typed, picked out and open in it (menu.h) */
+    int32_t menu_x, menu_y; /* where the pointer was when the Menu last followed it: a pointer at rest leaves the keys' choice alone */
     int32_t icon;           /* the desktop icon pressed last; -1: none */
     bool alt;               /* an Alt key is held */
     bool super, super_used; /* a Windows key is held; another key was pressed with it */
     bool leaving;           /* the farewell is on the screen (farewell) */
     uint32_t leaving_step;  /* the farewell bar's step last drawn */
-    int32_t menu_lit, menu_power_lit; /* the open menu's row and power icon under the pointer; -1: none */
     uint32_t tip;           /* a status icon's tip, open; 0: none */
     uint32_t notice;        /* a notice, open; 0: none */
     double notice_until;    /* when it is taken down */
@@ -374,6 +377,7 @@ static void start(const struct launch_entry *e) {
     posix_spawnattr_t attr;
     sigset_t defaults;
     pid_t pid;
+    int failed;
     if (e->argv[0] == NULL || posix_spawnattr_init(&attr) != 0) {
         return;
     }
@@ -382,7 +386,8 @@ static void start(const struct launch_entry *e) {
     (void)posix_spawnattr_setsigdefault(&attr, &defaults);
     (void)posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGDEF);
     keep_our_files_to_ourselves();
-    (void)posix_spawn(&pid, e->argv[0], NULL, &attr, (char *const *)e->argv, environ);
+    failed = posix_spawn(&pid, e->argv[0], NULL, &attr, (char *const *)e->argv, environ);
+    fprintf(stderr, "displayd: %s: %s\n", e->argv[0], failed != 0 ? strerror(failed) : "started");
     (void)posix_spawnattr_destroy(&attr);
     d.verdict_at = e->hibernates ? now() + HIBERNATE_VERDICT_S : d.verdict_at;
 }
@@ -432,60 +437,124 @@ static void notices(void) {
     }
 }
 
+static void close_submenu(void) {
+    if (d.submenu != 0) {
+        scene_close(&d.scene, d.submenu);
+        d.submenu = 0;
+    }
+}
+
 static void close_menu(void) {
+    close_submenu();
     if (d.menu != 0) {
         scene_close(&d.scene, d.menu);
         d.menu = 0;
     }
 }
 
-static void open_menu(void) {
-    uint32_t rows = 0;
-    const struct launch_entry *e = launch_menu(&rows);
-    struct canvas_rect at = launch_menu_place(desktop_menu_tab_at(), d.back.height, rows);
-    d.menu = scene_open(&d.scene, at);
-    if (d.menu != 0) {
-        d.menu_lit = d.menu_power_lit = -1;
-        launch_menu_draw(scene_surface(&d.scene, d.menu), d.panel_state.font, e, rows, -1, -1);
-        scene_window_changed(&d.scene, d.menu, (struct canvas_rect){0, 0, at.w, at.h});
+/* Sheet `*id` at `at` with its picture: opened, or opened anew when it is to
+ * stand elsewhere or be another size (what was typed changed its rows). */
+static void show_sheet(uint32_t *id, struct canvas_rect at, void (*draw)(struct canvas *, const struct canvas_font *,
+                                                                         const struct menu *)) {
+    struct canvas_rect now_at;
+    if (*id != 0 && (scene_place(&d.scene, *id, &now_at) != 0 || memcmp(&now_at, &at, sizeof at) != 0)) {
+        scene_close(&d.scene, *id);
+        *id = 0;
+    }
+    *id = *id != 0 ? *id : scene_open(&d.scene, at);
+    if (*id != 0) {
+        draw(scene_surface(&d.scene, *id), d.panel_state.font, &d.menu_state);
+        scene_window_changed(&d.scene, *id, (struct canvas_rect){0, 0, at.w, at.h});
     }
 }
 
-/* The open menu follows the pointer: the row or the power icon under it is
- * picked out (and the icon named), drawn again only when that changes. */
-static void menu_follows_the_pointer(void) {
-    uint32_t rows = 0;
-    const struct launch_entry *e = launch_menu(&rows);
+/* The Menu's sheet and its open submenu's as the Menu stands. */
+static void show_menu(void) {
+    struct canvas_rect at = menu_place(&d.menu_state, desktop_menu_tab_at(), d.back.height);
+    struct canvas_rect sub = menu_sub_place(&d.menu_state, at, d.back.height);
+    uint32_t was = d.menu;
+    show_sheet(&d.menu, at, menu_draw);
+    if (sub.w == 0 || d.menu != was) {
+        close_submenu(); /* none is open, or the sheet under it was opened anew and lies over it */
+    }
+    if (sub.w != 0 && d.menu != 0) {
+        show_sheet(&d.submenu, sub, menu_sub_draw);
+    }
+}
+
+static void open_menu(void) {
+    menu_reset(&d.menu_state);
+    d.menu_x = d.wm.x, d.menu_y = d.wm.y;
+    show_menu();
+}
+
+/* The pointer is at screen (x, y) with the menu open: what is under it is
+ * picked out and a submenu's row opens it, drawn again only when that
+ * changes. A pointer that has not moved changes nothing: what the keys
+ * picked out stays. */
+static void menu_pointed_at(int32_t x, int32_t y) {
+    uint32_t over = d.menu != 0 ? wm_window_at(&d.scene, x, y) : 0;
     struct canvas_rect at;
-    bool inside = d.menu != 0 && wm_window_at(&d.scene, d.wm.x, d.wm.y) == d.menu && scene_place(&d.scene, d.menu, &at) == 0;
-    int32_t row = inside ? launch_menu_row_at(rows, d.wm.x - at.x, d.wm.y - at.y) : -1;
-    int32_t power = inside ? launch_menu_power_at(rows, d.wm.x - at.x, d.wm.y - at.y) : -1;
-    if (d.menu == 0 || (row == d.menu_lit && power == d.menu_power_lit) || scene_place(&d.scene, d.menu, &at) != 0) {
+    bool changed;
+    if (d.menu == 0 || (x == d.menu_x && y == d.menu_y)) {
         return;
     }
-    d.menu_lit = row, d.menu_power_lit = power;
-    launch_menu_draw(scene_surface(&d.scene, d.menu), d.panel_state.font, e, rows, row, power);
-    scene_window_changed(&d.scene, d.menu, (struct canvas_rect){0, 0, at.w, at.h});
+    d.menu_x = x, d.menu_y = y;
+    if (over != 0 && over == d.submenu && scene_place(&d.scene, over, &at) == 0) {
+        changed = menu_point_sub(&d.menu_state, x - at.x, y - at.y);
+    } else if (over == d.menu && scene_place(&d.scene, over, &at) == 0) {
+        changed = menu_point(&d.menu_state, x - at.x, y - at.y);
+    } else {
+        changed = menu_point_away(&d.menu_state);
+    }
+    if (changed) {
+        show_menu();
+    }
 }
 
-/* A press with the menu open: on a row, that program is started; anywhere,
- * the menu closes. True when the press was in the menu (and so is spent). */
+/* A press with the menu open: on a program, it is started and the menu
+ * closes; elsewhere on its sheets (the search field, a submenu's row) it
+ * stays; anywhere else it closes. True when the press was on a sheet (and
+ * so is spent). */
 static bool menu_press(int32_t x, int32_t y) {
-    uint32_t rows = 0;
-    const struct launch_entry *e = launch_menu(&rows);
-    struct canvas_rect at;
-    bool inside = wm_window_at(&d.scene, x, y) == d.menu && scene_place(&d.scene, d.menu, &at) == 0;
-    int32_t row = inside ? launch_menu_row_at(rows, x - at.x, y - at.y) : -1;
-    int32_t power = inside ? launch_menu_power_at(rows, x - at.x, y - at.y) : -1;
-    uint32_t powers = 0;
-    const struct launch_entry *p = launch_power(&powers);
-    close_menu();
-    if (row >= 0) {
-        start(&e[row]);
-    } else if (power >= 0 && (uint32_t)power < powers) {
-        start(&p[power]);
+    uint32_t over = wm_window_at(&d.scene, x, y);
+    bool on_sub = over != 0 && over == d.submenu, inside = on_sub || over == d.menu;
+    const struct launch_entry *e;
+    d.menu_x = -1; /* the press is where the pointer is, whatever the keys chose since */
+    menu_pointed_at(x, y);
+    e = inside ? menu_pressed(&d.menu_state, on_sub) : NULL;
+    if (e != NULL || !inside) {
+        close_menu();
+    }
+    if (e != NULL) {
+        start(e);
     }
     return inside;
+}
+
+/* A key that went down while the Menu is open: it types into the search
+ * field, moves among the rows, starts what is picked out or closes the
+ * Menu. True when the key was the Menu's. */
+static bool menu_takes_key(uint32_t keysym) {
+    const struct launch_entry *e;
+    switch (menu_key(&d.menu_state, keysym)) {
+    case MENU_KEY_NOT_OURS:
+        return false;
+    case MENU_KEY_CHANGED:
+        show_menu();
+        break;
+    case MENU_KEY_START:
+        e = menu_chosen(&d.menu_state);
+        close_menu();
+        start(e);
+        break;
+    case MENU_KEY_CLOSE:
+        close_menu();
+        break;
+    default:
+        break;
+    }
+    return true;
 }
 
 /* A press on the bare desktop: on an icon twice within DOUBLE_CLICK_S, its
@@ -615,7 +684,7 @@ static void key_shown(void) {
 static void on_key(void *ctx, uint32_t keysym, bool down) {
     uint32_t slot, handle;
     (void)ctx;
-    if (desktop_key(keysym, down)) {
+    if (desktop_key(keysym, down) || (down && d.menu != 0 && menu_takes_key(keysym))) {
         return;
     }
     if (clients_owner(&d.clients, d.wm.focus, &slot, &handle)) {
@@ -721,7 +790,7 @@ static void keys_follow_the_top(void) {
         return;
     }
     d.keys_top = top;
-    if ((top != d.menu && top != d.tip && top != d.notice) || top == 0) {
+    if ((top != d.menu && top != d.submenu && top != d.tip && top != d.notice) || top == 0) {
         d.wm.focus = top;
         if (d.has_wayland) {
             wls_focus(&d.wayland, top);
@@ -1386,7 +1455,7 @@ static void take_what_came(double t, int minute) {
         wls_poll(&d.wayland);
     }
     part_took(PART_PROGRAMS, &from);
-    menu_follows_the_pointer();
+    menu_pointed_at(d.wm.x, d.wm.y);
     note_hover();
     show_tip_when_rested();
     notices();

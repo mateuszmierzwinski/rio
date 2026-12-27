@@ -119,14 +119,6 @@ static void test_power_entries_and_the_refusal(void) {
     uint32_t n = 0;
     const struct launch_entry *e = launch_power(&n);
     char words[LAUNCH_NOTICE] = "untouched";
-    uint32_t rows = 0;
-    struct canvas_rect place;
-    (void)launch_menu(&rows);
-    place = launch_menu_place(desktop_menu_tab_at(), 720, rows);
-    CHECK(launch_menu_power_at(rows, 20, place.h - 30) == 0 && launch_menu_power_at(rows, place.w / 2, place.h - 30) == 1);
-    CHECK(launch_menu_power_at(rows, place.w - 20, place.h - 30) == 2 && launch_menu_power_at(rows, -3, place.h - 30) == -1);
-    CHECK(launch_menu_power_at(rows, 20, 30) == -1 && launch_menu_row_at(rows, 20, 30) == 0); /* a row, not the foot */
-    CHECK(launch_menu_row_at(rows, 20, place.h - 30) == -1);                                  /* the foot, not a row */
     CHECK(n >= 3 && strcmp(e[n - 3].label, "Hibernate") == 0 && e[n - 3].hibernates && e[n - 3].icon == ICON_SLEEP);
     CHECK(strcmp(e[n - 2].label, "Restart") == 0 && strcmp(e[n - 2].argv[0], "/sbin/reboot") == 0 && e[n - 2].argv[1] == NULL);
     CHECK(strcmp(e[n - 1].label, "Shut down") == 0 && strcmp(e[n - 1].argv[1], "-poweroff") == 0 && !e[n - 1].hibernates);

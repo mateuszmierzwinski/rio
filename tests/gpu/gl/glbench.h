@@ -40,8 +40,13 @@ static inline EGLContext glbench_context(EGLDisplay d) {
     return eglCreateContext(d, config, EGL_NO_CONTEXT, version);
 }
 
-/* 0, or -1 with the step that failed on stderr. */
+/* 0, or -1 with the step that failed on stderr. What GL on RIO needs said
+ * in the environment is said here when nobody has (zink over the PowerVR
+ * driver, no window system), so that the Menu can start these programs. */
 static inline int glbench_open(struct glbench *b, int width, int height) {
+    (void)setenv("PVR_I_WANT_A_BROKEN_VULKAN_DRIVER", "1", 0);
+    (void)setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 0);
+    (void)setenv("EGL_PLATFORM", "surfaceless", 0);
     b->display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
     b->context = b->display != EGL_NO_DISPLAY && eglInitialize(b->display, NULL, NULL) ? glbench_context(b->display)
                                                                                        : EGL_NO_CONTEXT;

@@ -76,8 +76,12 @@ VkResult gh_image_create(struct gh_vk *ctx, uint32_t width, uint32_t height, VkF
 }
 
 // import_memory makes the image's memory the descriptor's (a duplicate of it:
-// Vulkan takes the duplicate when the import works) and binds it.
-static VkResult import_memory(struct gh_vk *ctx, struct gh_image *img, int dmabuf)
+// Vulkan takes the duplicate when the import works) and binds the image
+// `offset` bytes into it. The offset is
+// given at the bind and not as the plane's (VkSubresourceLayout.offset), which
+// Mesa's PowerVR driver reads the row pitch of and nothing else: a picture that
+// began inside a page was sampled from the page's start (2026-12-27).
+static VkResult import_memory(struct gh_vk *ctx, struct gh_image *img, int dmabuf, VkDeviceSize offset)
 {
 	VkImportMemoryFdInfoKHR from = {.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
 		.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, .fd = dup(dmabuf)};
@@ -88,19 +92,19 @@ static VkResult import_memory(struct gh_vk *ctx, struct gh_image *img, int dmabu
 
 	ctx->fn.vkGetImageMemoryRequirements(ctx->device, img->image, &need);
 	type = image_memory_type(ctx, need.memoryTypeBits);
-	alloc.allocationSize = need.size;
+	alloc.allocationSize = need.size + offset;
 	alloc.memoryTypeIndex = (uint32_t)(type < 0 ? 0 : type);
 	r = from.fd >= 0 && type >= 0 ? ctx->fn.vkAllocateMemory(ctx->device, &alloc, NULL, &img->memory)
 				      : VK_ERROR_INVALID_EXTERNAL_HANDLE;
 	if (r != VK_SUCCESS && from.fd >= 0)
 		close(from.fd);
-	return r == VK_SUCCESS ? ctx->fn.vkBindImageMemory(ctx->device, img->image, img->memory, 0) : r;
+	return r == VK_SUCCESS ? ctx->fn.vkBindImageMemory(ctx->device, img->image, img->memory, offset) : r;
 }
 
 VkResult gh_image_import(struct gh_vk *ctx, int dmabuf, const struct gh_layout *at, VkFormat format,
 			 VkImageUsageFlags usage, struct gh_image *out)
 {
-	VkSubresourceLayout rows = {.offset = at->offset, .rowPitch = at->row_pitch};
+	VkSubresourceLayout rows = {.rowPitch = at->row_pitch};
 	VkImageDrmFormatModifierExplicitCreateInfoEXT linear = {
 		.sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,
 		.drmFormatModifier = 0, .drmFormatModifierPlaneCount = 1, .pPlaneLayouts = &rows};
@@ -115,7 +119,7 @@ VkResult gh_image_import(struct gh_vk *ctx, int dmabuf, const struct gh_layout *
 	*out = (struct gh_image){.width = at->width, .height = at->height, .format = format};
 	r = ctx->fn.vkCreateImage(ctx->device, &info, NULL, &out->image);
 	if (r == VK_SUCCESS)
-		r = import_memory(ctx, out, dmabuf);
+		r = import_memory(ctx, out, dmabuf, at->offset);
 	if (r == VK_SUCCESS)
 		r = make_view(ctx, out);
 	if (r != VK_SUCCESS)

@@ -74,6 +74,8 @@ same memory as its picture of the window (both pictures stay imported: `surface_
 so no pixel of it passes a processor. The scene keeps 12 pixels of margin from the window's borders (Matt,
 2026-12-27: every window has them): the pictures carry alpha, the margin is left clear and the window's glass
 shows there. `-size w h` is the scene's size (640x400 without), `-seconds 0` runs until the window is closed.
+The Menu's "Graphics" submenu starts both that way: they are linked with the GL libraries' place
+(`/opt/rio/gl/lib`) and say what GL on RIO needs in the environment themselves when nobody has (`glbench_open`).
 
 ```sh
 export LD_LIBRARY_PATH=/opt/rio/gl/lib PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 \

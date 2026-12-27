@@ -303,6 +303,11 @@ then).
   anywhere in a page), and what the program drew is written out of the caches where it changed
   (NAMEDAREA_IOC_FRESH, which serves both directions). Nothing is uploaded. `acceldemo -onto` proves it: a
   picture filled, drawn, changed by the program and drawn again. Wayland clients' buffers are still uploaded.
+  **A picture that begins inside a page is bound at its byte offset** (`import_memory`, `vkBindImageMemory`'s
+  offset): Mesa's PowerVR driver reads the row pitch of an explicit plane layout and not its offset, so the
+  picture was taken from the page's start and shown shifted sideways (a 664-pixel-wide window's content lies
+  2,304 bytes into a page; found 2026-12-27 with gears' window). The self-test's picture has a value of its own
+  at every place since then: one colour all over could not show it.
 - **Small frames on a processor.** A GPU frame costs some six milliseconds before its first pixel (commands
   recorded, handed over, waited for). When all the damage is at most 48,000 pixels and lies inside the opaque
   middle of the topmost window there (`scene_small_and_plain`: a key typed, a cursor blinking), a processor

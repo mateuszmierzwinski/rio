@@ -6,11 +6,10 @@
  * its full path and its arguments; displayd starts it and forgets it, and
  * the program opens its own window like any other (it must be named in the
  * areas policy to be let in). Pure: the lists, where things are on the
- * screen, and the menu's picture. */
+ * screen. The Menu's layout and picture are menu.h's. */
 #ifndef DISPLAYD_LAUNCH_H
 #define DISPLAYD_LAUNCH_H
 
-#include <stdbool.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -20,9 +19,6 @@
 #include "text.h"
 
 #define LAUNCH_ARGS_MAX 4u
-#define MENU_WIDTH 230
-#define MENU_ROW 44
-#define MENU_PAD 8
 
 struct launch_entry {
     enum icon icon;
@@ -40,12 +36,20 @@ struct launch_entry {
  * the text says nothing of one. */
 bool launch_refusal(const char *proc_hibernate, char *out);
 
-/* The desktop's icons, top to bottom, and the Menu's rows. */
+/* The desktop's icons, top to bottom, and the Menu's own rows (the programs
+ * it shows before its submenus). */
 const struct launch_entry *launch_desktop(uint32_t *count);
 const struct launch_entry *launch_menu(uint32_t *count);
 
+/* The Menu's submenus (Matt, 2026-12-27), in the order it shows them. */
+enum launch_category { LAUNCH_ACCESSORIES, LAUNCH_GRAPHICS, LAUNCH_SYSTEM, LAUNCH_CATEGORIES };
+
+const char *launch_category_name(enum launch_category c);
+enum icon launch_category_icon(enum launch_category c);
+const struct launch_entry *launch_category(enum launch_category c, uint32_t *count);
+
 /* The icon of a window titled `title`: that of the Menu's entry whose name
- * the title begins with ("Terminal", "Files: /etc"), else the plain
+ * (or one of its submenus') the title begins with ("Terminal", "Files: /etc"), else the plain
  * program's. A title is a program's word: it picks a picture, nothing more. */
 enum icon launch_icon_for(const char *title);
 
@@ -56,28 +60,11 @@ struct canvas_rect launch_icon_box(int32_t height, uint32_t i);
 /* The desktop icon at screen (x, y), or -1. */
 int32_t launch_icon_at(int32_t height, int32_t x, int32_t y);
 
-/* Where the menu opens: beside the panel, level with its Menu button, wholly
- * on the screen. */
-struct canvas_rect launch_menu_place(struct canvas_rect tab_at, int32_t screen_height, uint32_t rows);
-
 /* The mixer the panel's sound icon opens. */
 const struct launch_entry *launch_mixer(void);
 
 /* The machine's own actions (hibernate, restart, shut down): icons in a row
  * at the menu's foot, each with its name under it, not rows of it. */
 const struct launch_entry *launch_power(uint32_t *count);
-
-/* Which of them is at (x, y) in the menu's own coordinates, or -1. */
-int32_t launch_menu_power_at(uint32_t rows, int32_t x, int32_t y);
-
-/* The menu's row at (x, y) in the menu's own coordinates, or -1. */
-int32_t launch_menu_row_at(uint32_t rows, int32_t x, int32_t y);
-
-/* The menu drawn into its window's surface: light glass, a row an entry,
- * the row under the pointer (`lit`, -1: none) picked out; at its foot the
- * power icons, each named under it, the one under the pointer (`power_lit`,
- * -1: none) picked out. */
-void launch_menu_draw(struct canvas *surface, const struct canvas_font *font, const struct launch_entry *e,
-                      uint32_t rows, int32_t lit, int32_t power_lit);
 
 #endif
