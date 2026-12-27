@@ -748,6 +748,16 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   (`ra`) and the mapping the address is in or past. It is what named the fault above in four boots: the record
   showed a thread's `mmap` answered with a range that held another thread's live mapping, and no call that had
   taken that mapping away.
+- **A register of a device whose power is off is never read, and an instrument is code on that path too**
+  (2026-12-27). `/proc/gpujobs` measures the core's clock from the GPU's own timer, read "when a job ends, while the
+  GPU is certainly awake". A job also ends when a restart gives up what was in flight, and the restart has switched
+  the GPU's power off by then: the read was never answered and the bus stopped for every hart, the console and
+  the debugger with it (the last line was "pvr: starting the GPU anew"). A restart with nothing in flight had no
+  job to end, so every test of restarting passed. The timer is read only when the GPU is up, awake and not busy
+  (`read_the_gpus_timer`). Proof: with gears and the desktop drawing, `echo reset > /dev/rio-gpu` three times and
+  `echo hang` once: the board went down at the first on the kernel before, and now loses the jobs in flight
+  ("job N of context M is lost"), starts the GPU anew and both programs draw on. **Test a recovery path while
+  the thing it recovers is busy.**
 - **A flush does not read a whole file to find its dirty pages** (2026-12-26): `dirty_from` in the page cache.
 - **A part of a named area as a GPU buffer** (2026-12-26, plan E2.3; `core/area.h` `area_part`, `kernel/namedarea.h`).
   `NAMEDAREA_IOC_GPU_PART` on a named area's descriptor gives whole pages of it as a dma-buf (a `pvr_bo` over a

@@ -111,9 +111,16 @@ static struct {
 static uint64_t geometry_ended_ns;
 
 /* The GPU's own timer (it counts once every 256 of the core's clocks),
- * read when a job ends, while the GPU is certainly awake: the first and the
- * last reading since the figures were started anew give **the rate the
- * core really runs at**, whatever the clock tree says. */
+ * read when a job ends: the first and the last reading since the figures
+ * were started anew give **the rate the core really runs at**, whatever the
+ * clock tree says.
+ *
+ * **Only from a GPU that is up, awake and not being started anew.** A job
+ * also "ends" when a restart gives up what was in flight, and by then the
+ * GPU's power is off: a register read from it is never answered, and the
+ * bus stops for every hart with it, the console included. A restart with
+ * jobs in flight took the whole machine down that way (2026-12-27); one
+ * with none in flight had nothing to end, and passed every test. */
 #define GPU_TIMER 0x0160u
 #define GPU_TIMER_VALUE 0x0000ffffffffffffull
 #define GPU_TIMER_CLOCKS 256u
@@ -122,7 +129,12 @@ static struct {
 } core_clock;
 
 static void read_the_gpus_timer(uint64_t now) {
-    uint64_t t = pvr_read64(GPU_TIMER) & GPU_TIMER_VALUE;
+    const struct pvr_gpu *g = pvr_gpu();
+    uint64_t t;
+    if (!g->up || g->asleep || g->busy) {
+        return;
+    }
+    t = pvr_read64(GPU_TIMER) & GPU_TIMER_VALUE;
     if (core_clock.first_ns == 0 || t < core_clock.last) { /* the first, or the GPU slept and its timer began again */
         core_clock.first = t, core_clock.first_ns = now;
     }
