@@ -195,6 +195,37 @@ static int32_t ioctl_frame_gpu(virt_t arg) {
     return rc != KERR_OK ? rc : gpu_export(part);
 }
 
+/* Where a frame lies in the device's mapping (vpu_node.h). */
+static int32_t ioctl_frame_at(virt_t arg) {
+    struct vpu_frame_at at;
+    struct area *frames = NULL;
+    if (uspace_copy_in(&at, arg, sizeof at) != KERR_OK) {
+        return KERR_FAULT;
+    }
+    if (!node.header_read ||
+        vpu_pictures_frame_memory(at.index, &frames, &at.offset, &at.bytes, &at.chroma_at) != KERR_OK) {
+        return KERR_INVAL;
+    }
+    at.reserved = 0;
+    vpu_pictures_frame_for_cpu(at.index); /* the caller reads it next */
+    return uspace_copy_out(arg, &at, sizeof at) != KERR_OK ? KERR_FAULT : 0;
+}
+
+/* The frames' memory for a mapping of the device: one area, the mapping's
+ * offset the place in it. None before the stream's header said how large
+ * the frames are. The mapping holds the area, so it outlives the session. */
+static struct area *node_map_area(struct file *f, uint64_t offset, uint64_t *inside) {
+    struct area *frames = NULL;
+    uint64_t first = 0;
+    uint32_t bytes = 0, chroma_at = 0;
+    (void)f;
+    if (!node.header_read || vpu_pictures_frame_memory(0, &frames, &first, &bytes, &chroma_at) != KERR_OK) {
+        return NULL;
+    }
+    *inside = offset;
+    return frames;
+}
+
 static int32_t ioctl_end(void) {
     enter();
     vpu_session_end_of_stream();
@@ -218,6 +249,8 @@ static int32_t node_ioctl(struct file *f, uint32_t request, virt_t arg) {
         return ioctl_end();
     case VPU_IOC_FRAME_GPU:
         return ioctl_frame_gpu(arg);
+    case VPU_IOC_FRAME_AT:
+        return ioctl_frame_at(arg);
     default:
         return KERR_NOTTY;
     }
@@ -238,6 +271,7 @@ static const struct file_ops node_ops = {
     .write = node_write,
     .ioctl = node_ioctl,
     .release = node_release,
+    .map_area = node_map_area,
 };
 
 int vpu_node_install(const struct device_owner *owner) {

@@ -73,6 +73,11 @@ void vpu_pictures_give_back(uint32_t index);
 struct area;
 int vpu_pictures_frame_memory(uint32_t index, struct area **area, uint64_t *offset, uint32_t *bytes, uint32_t *chroma_at);
 
+/* Before a processor reads shown frame `index`: its range is dropped from
+ * the caches, so that what is read is what the unit wrote and not what a
+ * processor remembers of the frame that lay there before. */
+void vpu_pictures_frame_for_cpu(uint32_t index);
+
 /* Whether a picture command is with the unit, asked and not yet answered
  * (it may be waiting for more of the stream). */
 bool vpu_pictures_waiting(void);

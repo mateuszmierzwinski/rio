@@ -68,6 +68,23 @@ struct vpu_frame_gpu {
 };
 #define VPU_IOC_FRAME_GPU 0xc0105605u /* _IOWR('V', 5, struct vpu_frame_gpu) */
 
+/* A frame for a processor to read (2026-12-27, for a program that copies
+ * its frames out: Firefox's decoder module): `mmap` of the device, shared
+ * and read-only, is the frames' memory, and this says where in it frame
+ * `index` lies and where its chroma begins. NV12, rows of the stride that
+ * VPU_IOC_NEXT told. The call drops the frame from the processors' caches:
+ * ask it again for each frame, also one whose place was told before, or the
+ * bytes read are an earlier frame's. Copy it out and give it back
+ * (VPU_IOC_DROP). */
+struct vpu_frame_at {
+    uint32_t index;     /* in: the frame */
+    uint32_t chroma_at; /* out: where its chroma begins, from the frame's start */
+    uint32_t bytes;     /* out: the frame's length */
+    uint32_t reserved;
+    uint64_t offset;    /* out: where the frame begins in the mapping */
+};
+#define VPU_IOC_FRAME_AT 0xc0185606u /* _IOWR('V', 6, struct vpu_frame_at) */
+
 /* How a part of an area becomes a GPU buffer's descriptor: set with the
  * GPU's nodes, by the composition root (namedarea.h has the same port). */
 struct area;

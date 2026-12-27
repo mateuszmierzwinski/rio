@@ -528,6 +528,16 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     a shader, and the program gives the frame back with DROP once the GPU has read it. `tests/gpu/gl/vpuframe`
     proves it against a software decoder (2.6 levels a channel) and times it (41.7 frames a second into
     960x540). ENOTTY without `minikern.pvr`.
+  - **A frame for a processor: `VPU_IOC_FRAME_AT` and `mmap` of the device** (2026-12-27, for Firefox's
+    decoder process, which cannot draw with the GPU itself). The mapping (shared, read-only) is the shown
+    frames' memory, and the call says where a frame lies in it; the program copies it out and gives it back.
+    **The shown frames are ordinary cached memory since then**: past the caches a 1080p frame took 34 ms to
+    copy (every load a trip to DRAM), now 7 ms. The unit does not look in the caches, so the zeroes the memory
+    is given with are written out before the unit starts (`shown_memory`), and a frame's range is dropped from
+    the caches before a processor reads it (`vpu_pictures_frame_for_cpu`: the call does it, and so does the
+    kernel's own checksum). No processor writes a frame. `tests/userland/vpucopy`: frame 300 the same bytes
+    either way, the four reference sums unchanged, 62 frames a second decoded and copied at 1080p; VLC's GPU
+    frames as before.
   - **What the unit wants of whoever feeds it** (2026-12-27, found with VLC's module):
     it has eight frames for showing, two more than this stream needs, and with every spare one out with the
     program it decodes nothing; its commands then pile up and it refuses them ("reason 0x1", in the log), for

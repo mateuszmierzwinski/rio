@@ -88,8 +88,8 @@ void vpu_pictures_set_screen(const struct vpu_screen *to) {
 }
 static const uint32_t sum_at[VPU_SUMS] = {0u, 30u, 100u, 1000u};
 
-static int unit_memory(const char *name, uint32_t bytes, struct dma_mem *m) {
-    const struct dma_request want = {.name = name, .bytes = bytes, .one_run = true};
+static int unit_memory_of(const char *name, uint32_t bytes, struct dma_mem *m, bool cached) {
+    const struct dma_request want = {.name = name, .bytes = bytes, .one_run = true, .snoops = cached};
     int rc;
     dma_free(m);
     rc = dma_alloc(&want, m);
@@ -99,6 +99,27 @@ static int unit_memory(const char *name, uint32_t bytes, struct dma_mem *m) {
     }
     if (rc != KERR_OK) {
         kprintf("vpu: no %u KiB in one run below 4 GiB for %s (minikern.contig=)\n", bytes / 1024u, name);
+    }
+    return rc;
+}
+
+/* Memory only the unit and other devices touch: past the caches. */
+static int unit_memory(const char *name, uint32_t bytes, struct dma_mem *m) {
+    return unit_memory_of(name, bytes, m, false);
+}
+
+/* The shown frames: **ordinary, cached memory**, because a program may read
+ * them with a processor (VPU_IOC_FRAME_AT), and reading memory past the
+ * caches is a trip to DRAM for every load: 34 ms to copy one 1080p frame
+ * out, more than the frame lasts (2026-12-27). The unit does not look in the
+ * caches, so the two rules of such memory are kept here: what the processor
+ * wrote (the zeroes it was given with) is written out before the unit
+ * starts, and a frame's range is dropped from the caches before a processor
+ * reads it (`vpu_pictures_frame_for_cpu`). No processor writes a frame. */
+static int shown_memory(uint32_t bytes) {
+    int rc = unit_memory_of("vpu-shown", bytes, &frames.shown, true);
+    if (rc == KERR_OK) {
+        area_sync_for_device(frames.shown.area, 0, frames.shown.bytes);
     }
     return rc;
 }
@@ -117,7 +138,7 @@ static int make_the_frames(const struct vpu_stream *s) {
         return KERR_NOTSUP;
     }
     rc = unit_memory("vpu-kept", frames.count * (z->packed_luma + z->packed_chroma), &frames.kept);
-    rc = rc != KERR_OK ? rc : unit_memory("vpu-shown", frames.shown_count * z->shown, &frames.shown);
+    rc = rc != KERR_OK ? rc : shown_memory(frames.shown_count * z->shown);
     rc = rc != KERR_OK ? rc : unit_memory("vpu-motion", frames.count * z->motion, &frames.motion);
     rc = rc != KERR_OK ? rc : unit_memory("vpu-tables", frames.count * (z->luma_table + z->chroma_table), &frames.tables);
     return rc != KERR_OK ? rc : unit_memory("vpu-task", vpubuf_task_bytes(s->vlc_bytes, s->param_bytes), &frames.task);
@@ -220,6 +241,7 @@ static int decode_one(void) {
 static uint32_t sum_of_frame(uint32_t index, uint32_t rows) {
     const uint8_t *p = (const uint8_t *)frames.shown.cpu + (uint64_t)index * frames.size.shown;
     uint32_t h = 2166136261u;
+    vpu_pictures_frame_for_cpu(index);
     for (uint32_t y = 0; y < rows + rows / 2u; y++) {
         const uint8_t *row = y < rows ? p + (uint64_t)y * frames.size.stride
                                       : p + frames.size.shown_luma + (uint64_t)(y - rows) * frames.size.stride;
@@ -262,6 +284,12 @@ int vpu_pictures_frame_memory(uint32_t index, struct area **area, uint64_t *offs
     *offset = (uint64_t)index * frames.size.shown;
     *bytes = frames.size.shown, *chroma_at = frames.size.shown_luma;
     return KERR_OK;
+}
+
+void vpu_pictures_frame_for_cpu(uint32_t index) {
+    if (frames.shown.area != NULL && index < frames.shown_count) {
+        area_sync_for_cpu(frames.shown.area, (uint64_t)index * frames.size.shown, frames.size.shown);
+    }
 }
 
 bool vpu_pictures_waiting(void) {
