@@ -2562,9 +2562,26 @@ static void note_space_call(struct spacelog_entry *call, const struct trapframe 
     spacelog_note(call);
 }
 
+#define SPACE_KINDS_SHOWN 48u
+
+uint32_t syscall_space_file(char *out, uint32_t room) {
+    static struct spacelog_count kinds[SPACE_KINDS_SHOWN];
+    uint32_t n = spacelog_counts(kinds, SPACE_KINDS_SHOWN);
+    uint32_t at = (uint32_t)kfmt_snprintf(out, room, "# of the last %u address-space calls: times pid call bytes\n",
+                                          SPACELOG_ENTRIES);
+    for (uint32_t i = 0; i < n && at < room; i++) {
+        size_t wrote = kfmt_snprintf(out + at, room - at, "%u %u %s %llu%s\n", kinds[i].times, kinds[i].pid,
+                                     spacelog_name(kinds[i].nr), (unsigned long long)kinds[i].bytes,
+                                     kinds[i].of_a_file ? " of-a-file" : "");
+        at += wrote < room - at ? (uint32_t)wrote : room - at;
+    }
+    return at;
+}
+
 bool syscall_dispatch(struct trapframe *tf) {
     uint64_t nr = tf->x[17], from = timer_ns();
-    struct spacelog_entry call = {.nr = (uint32_t)nr, .at = tf->x[10], .bytes = tf->x[11], .more = tf->x[12]};
+    struct spacelog_entry call = {.nr = (uint32_t)nr, .at = tf->x[10], .bytes = tf->x[11], .more = tf->x[12],
+                                  .fd = (tf->x[13] & MAP_ANONYMOUS) != 0 ? -1 : (int32_t)tf->x[14]};
     bool mine = run_call(tf);
     if (spacelog_keeps(nr)) {
         note_space_call(&call, tf);

@@ -5,7 +5,8 @@
 #include "ktest.h"
 
 static void note(uint32_t pid, uint32_t nr, uint64_t at, uint64_t bytes, uint64_t more, int64_t result) {
-    struct spacelog_entry e = {.pid = pid, .nr = nr, .tid = pid, .at = at, .bytes = bytes, .more = more, .result = result};
+    struct spacelog_entry e = {.pid = pid, .nr = nr, .tid = pid, .at = at, .bytes = bytes, .more = more, .result = result,
+                               .fd = -1};
     spacelog_note(&e);
 }
 
@@ -79,6 +80,30 @@ static void test_the_latest_of_a_process_whatever_they_named(void) {
     KTEST_CHECK(spacelog_latest(8, out, 2) == 1u && spacelog_latest(9, out, 2) == 0u);
 }
 
+static void test_kinds_are_counted_the_commonest_first(void) {
+    struct spacelog_count out[2];
+    spacelog_clear();
+    note(7, SPACELOG_MMAP, 0, 0x21000, 3, 0x10000);
+    note(7, SPACELOG_MUNMAP, 0x10000, 0x21000, 0, 0);
+    note(7, SPACELOG_MMAP, 0, 0x21000, 3, 0x10000);
+    note(7, SPACELOG_MMAP, 0, 0x5000, 3, -12);
+    note(8, SPACELOG_MMAP, 0, 0x21000, 3, 0x10000);
+    KTEST_CHECK(spacelog_counts(out, 2) == 2u);
+    KTEST_CHECK(out[0].pid == 7u && out[0].nr == SPACELOG_MMAP && out[0].bytes == 0x21000u && out[0].times == 2u);
+    KTEST_CHECK(out[1].times == 1u);
+}
+
+static void test_a_mapping_of_a_file_is_a_kind_of_its_own(void) {
+    struct spacelog_count out[4];
+    struct spacelog_entry of_a_device = {.pid = 7, .nr = SPACELOG_MMAP, .bytes = 0x9000, .result = 0x20000, .fd = 5};
+    spacelog_clear();
+    note(7, SPACELOG_MMAP, 0, 0x9000, 3, 0x10000);
+    spacelog_note(&of_a_device);
+    spacelog_note(&of_a_device);
+    KTEST_CHECK(spacelog_counts(out, 4) == 2u);
+    KTEST_CHECK(out[0].of_a_file && out[0].times == 2u && !out[1].of_a_file);
+}
+
 static void test_the_ring_forgets_the_oldest(void) {
     struct spacelog_entry out[4];
     spacelog_clear();
@@ -98,6 +123,8 @@ int main(void) {
     KTEST_RUN(test_the_latest_are_given_oldest_first);
     KTEST_RUN(test_a_neighbour_is_found_within_the_margin);
     KTEST_RUN(test_the_latest_of_a_process_whatever_they_named);
+    KTEST_RUN(test_kinds_are_counted_the_commonest_first);
+    KTEST_RUN(test_a_mapping_of_a_file_is_a_kind_of_its_own);
     KTEST_RUN(test_the_ring_forgets_the_oldest);
     return ktest_failures();
 }

@@ -1,0 +1,395 @@
+From: RIO
+Subject: [PATCH] pvr: the end-of-tile and load programs of a render are kept for the next
+
+Two shader programs were generated for every render: the end-of-tile
+program (pvr_usc_eot, which writes the targets out) and the program that
+clears or loads the attachments (pvr_uscgen_loadop). Each is a NIR shader
+built, lowered, compiled by pco and encoded, from a few words that say the
+render's shape: which targets, their formats, the PBE state words, where
+the pixels go. A program that draws frames gives the same words every
+frame, and both were built again every frame: 881 and 885 times in 881
+frames of gears through zink, with the compiler's allocations (NIR's
+linear and gc allocators) the largest thing in the driver's processor time.
+
+Both are now kept in pvr_usc.c by exactly the words their generators read,
+for the life of the process, 512 at most; the upload of a program into the
+job's memory is still each render's own. A shader is not changed once
+built, so a kept one may be read by several threads; the caller is told
+not to free it. PVR_NO_KEPT_PROGRAMS=1 builds and frees them as before.
+
+On a VisionFive 2 (BXE-4-32, 1280x720, through zink): gears 174 -> 241
+frames a second, a lit teapot 171 -> 229. Still pictures at fixed angles
+are the same to the byte with the programs kept, built every frame, and
+with the driver before the patch.
+---
+diff -ru a/src/imagination/vulkan/pvr_arch_cmd_buffer.c b/src/imagination/vulkan/pvr_arch_cmd_buffer.c
+--- a/src/imagination/vulkan/pvr_arch_cmd_buffer.c	2026-12-27 14:35:14.813954627 -0500
++++ b/src/imagination/vulkan/pvr_arch_cmd_buffer.c	2026-12-27 14:35:14.815998569 -0500
+@@ -618,8 +618,12 @@
+          props.msaa_samples = 1;
+    }
+ 
+-   eot =
+-      pvr_usc_eot(device->pdevice->pco_ctx, &props, &device->pdevice->dev_info);
++   /* RIO: kept for the next render onto the same targets (pvr_usc.c). */
++   bool eot_kept;
++   eot = pvr_usc_eot_kept(device->pdevice->pco_ctx,
++                          &props,
++                          &device->pdevice->dev_info,
++                          &eot_kept);
+    usc_temp_count = pco_shader_data(eot)->common.temps;
+ 
+    result = pvr_cmd_buffer_upload_usc(cmd_buffer,
+@@ -628,7 +632,8 @@
+                                       4,
+                                       &usc_eot_program);
+ 
+-   ralloc_free(eot);
++   if (!eot_kept)
++      ralloc_free(eot);
+ 
+    if (result != VK_SUCCESS)
+       return result;
+diff -ru a/src/imagination/vulkan/pvr_arch_mrt.c b/src/imagination/vulkan/pvr_arch_mrt.c
+--- a/src/imagination/vulkan/pvr_arch_mrt.c	2026-12-27 14:35:14.810511452 -0500
++++ b/src/imagination/vulkan/pvr_arch_mrt.c	2026-12-27 14:35:14.812244743 -0500
+@@ -646,7 +646,13 @@
+    const struct pvr_device_info *dev_info = &device->pdevice->dev_info;
+    const uint32_t cache_line_size = pvr_get_slc_cache_line_size(dev_info);
+ 
+-   pco_shader *loadop = pvr_uscgen_loadop(device->pdevice->pco_ctx, load_op);
++   /* RIO: the program is kept for the next render of this shape (pvr_usc.c);
++    * only its upload is this load op's own.
++    */
++   bool loadop_kept;
++   pco_shader *loadop = pvr_uscgen_loadop_kept(device->pdevice->pco_ctx,
++                                               load_op,
++                                               &loadop_kept);
+ 
+    VkResult result = pvr_gpu_upload_usc(device,
+                                         pco_shader_binary_data(loadop),
+@@ -655,7 +661,8 @@
+                                         &load_op->usc_frag_prog_bo);
+ 
+    if (result != VK_SUCCESS) {
+-      ralloc_free(loadop);
++      if (!loadop_kept)
++         ralloc_free(loadop);
+       return result;
+    }
+ 
+@@ -671,7 +678,8 @@
+                                                  msaa);
+ 
+    load_op->temps_count = pco_shader_data(loadop)->common.temps;
+-   ralloc_free(loadop);
++   if (!loadop_kept)
++      ralloc_free(loadop);
+ 
+    if (result != VK_SUCCESS)
+       goto err_free_usc_frag_prog_bo;
+diff -ru a/src/imagination/vulkan/pvr_usc.c b/src/imagination/vulkan/pvr_usc.c
+--- a/src/imagination/vulkan/pvr_usc.c	2026-12-27 14:35:14.801359885 -0500
++++ b/src/imagination/vulkan/pvr_usc.c	2026-12-27 14:35:14.803323057 -0500
+@@ -27,6 +27,7 @@
+ #include "pvr_sampler.h"
+ #include "pvr_usc.h"
+ #include "util/macros.h"
++#include "util/simple_mtx.h"
+ 
+ #define PVR_MAX_SAMPLE_COUNT 8
+ 
+@@ -1281,6 +1282,263 @@
+    return build_shader(ctx, b.shader, &data);
+ }
+ 
++/* RIO: programs kept.
++ *
++ * The end-of-tile program and the program that clears or loads a render's
++ * attachments are generated from a few words that say the render's shape:
++ * which targets, their formats, where their pixels go. A program that draws
++ * frames gives the same words every frame, and each was built again every
++ * frame all the same: a NIR shader made, lowered, compiled and encoded,
++ * twice a frame (881 and 885 times in 881 frames of a gears test), with the
++ * compiler's allocations the largest thing in the driver's processor time.
++ *
++ * They are kept here by those words, for as long as the process lives: a
++ * program has a handful of shapes (a browser, whose end-of-tile programs
++ * carry each target's address, some hundreds). Nothing is ever taken out:
++ * a kept shader is handed out with no count of its users. A shader is never changed once built, so
++ * one may be read by several threads; whoever gets a kept one must not free
++ * it (\p kept says). Past PVR_USC_KEPT_MAX shapes, or a key longer than
++ * PVR_USC_KEY_WORDS_MAX, programs are built and freed as before, and
++ * PVR_NO_KEPT_PROGRAMS=1 is that for all of them.
++ */
++#define PVR_USC_KEPT_MAX 512
++#define PVR_USC_KEY_WORDS_MAX 128
++
++enum pvr_usc_kept_kind {
++   PVR_USC_KEPT_EOT = 1,
++   PVR_USC_KEPT_LOADOP = 2,
++};
++
++struct pvr_usc_key {
++   unsigned words;
++   uint32_t word[PVR_USC_KEY_WORDS_MAX];
++};
++
++struct pvr_usc_kept {
++   pco_ctx *ctx;
++   struct pvr_usc_key key;
++   pco_shader *shader;
++   uint32_t out[3];
++};
++
++static struct pvr_usc_kept pvr_usc_kept[PVR_USC_KEPT_MAX];
++static unsigned pvr_usc_kept_count;
++static simple_mtx_t pvr_usc_kept_lock = SIMPLE_MTX_INITIALIZER;
++
++static bool pvr_usc_keeps_programs(void)
++{
++   static int keeps = -1;
++
++   if (keeps < 0)
++      keeps = getenv("PVR_NO_KEPT_PROGRAMS") == NULL;
++
++   return keeps != 0;
++}
++
++/* Adds a word to a key; a key that has no room is marked too long. */
++static void pvr_usc_key_add(struct pvr_usc_key *key, uint32_t word)
++{
++   if (key->words < PVR_USC_KEY_WORDS_MAX)
++      key->word[key->words] = word;
++
++   key->words++;
++}
++
++static bool pvr_usc_key_usable(const struct pvr_usc_key *key)
++{
++   return pvr_usc_keeps_programs() && key->words <= PVR_USC_KEY_WORDS_MAX;
++}
++
++/* With the lock held. */
++static struct pvr_usc_kept *pvr_usc_kept_find(pco_ctx *ctx,
++                                              const struct pvr_usc_key *key)
++{
++   for (unsigned u = 0; u < pvr_usc_kept_count; ++u) {
++      struct pvr_usc_kept *kept = &pvr_usc_kept[u];
++
++      if (kept->ctx == ctx && kept->key.words == key->words &&
++          !memcmp(kept->key.word, key->word, key->words * sizeof(uint32_t)))
++         return kept;
++   }
++
++   return NULL;
++}
++
++/* The kept program for the key and what it told its caller, or NULL. */
++static pco_shader *pvr_usc_kept_get(pco_ctx *ctx,
++                                    const struct pvr_usc_key *key,
++                                    uint32_t out[static 3])
++{
++   pco_shader *shader = NULL;
++
++   simple_mtx_lock(&pvr_usc_kept_lock);
++   struct pvr_usc_kept *kept = pvr_usc_kept_find(ctx, key);
++   if (kept) {
++      shader = kept->shader;
++      memcpy(out, kept->out, sizeof(kept->out));
++   }
++   simple_mtx_unlock(&pvr_usc_kept_lock);
++
++   return shader;
++}
++
++/* Keeps a newly built program; false when it is not kept (no room, or
++ * another thread kept one for the same key meanwhile) and so its caller's.
++ */
++static bool pvr_usc_kept_put(pco_ctx *ctx,
++                             const struct pvr_usc_key *key,
++                             pco_shader *shader,
++                             const uint32_t out[static 3])
++{
++   bool kept = false;
++
++   simple_mtx_lock(&pvr_usc_kept_lock);
++   if (pvr_usc_kept_count < PVR_USC_KEPT_MAX && !pvr_usc_kept_find(ctx, key)) {
++      struct pvr_usc_kept *entry = &pvr_usc_kept[pvr_usc_kept_count++];
++
++      entry->ctx = ctx;
++      entry->key = *key;
++      entry->shader = shader;
++      memcpy(entry->out, out, sizeof(entry->out));
++      kept = true;
++   }
++   simple_mtx_unlock(&pvr_usc_kept_lock);
++
++   return kept;
++}
++
++/* Everything pvr_usc_eot() reads of its properties. */
++static void pvr_usc_eot_key(const struct pvr_eot_props *props,
++                            struct pvr_usc_key *key)
++{
++   key->words = 0;
++   pvr_usc_key_add(key, PVR_USC_KEPT_EOT);
++   pvr_usc_key_add(key, props->emit_count);
++   pvr_usc_key_add(key, props->shared_words);
++   pvr_usc_key_add(key, props->msaa_samples);
++   pvr_usc_key_add(key, props->num_output_regs);
++
++   for (unsigned u = 0; u < props->emit_count; ++u) {
++      if (props->shared_words) {
++         pvr_usc_key_add(key, props->state_regs[u]);
++      } else {
++         unsigned state_off = u * ROGUE_NUM_PBESTATE_STATE_WORDS;
++
++         pvr_usc_key_add(key, props->state_words[state_off]);
++         pvr_usc_key_add(key, props->state_words[state_off + 1]);
++      }
++
++      pvr_usc_key_add(key, (uint32_t)props->tile_buffer_addrs[u]);
++      pvr_usc_key_add(key, (uint32_t)(props->tile_buffer_addrs[u] >> 32));
++   }
++}
++
++pco_shader *pvr_usc_eot_kept(pco_ctx *ctx,
++                             struct pvr_eot_props *props,
++                             const struct pvr_device_info *dev_info,
++                             bool *kept)
++{
++   struct pvr_usc_key key;
++   uint32_t out[3] = { 0 };
++   pco_shader *shader;
++
++   pvr_usc_eot_key(props, &key);
++   *kept = false;
++
++   if (!pvr_usc_key_usable(&key))
++      return pvr_usc_eot(ctx, props, dev_info);
++
++   shader = pvr_usc_kept_get(ctx, &key, out);
++   if (shader) {
++      *kept = true;
++      return shader;
++   }
++
++   shader = pvr_usc_eot(ctx, props, dev_info);
++   *kept = pvr_usc_kept_put(ctx, &key, shader, out);
++
++   return shader;
++}
++
++/* One target's part of a load program's key: what pvr_uscgen_loadop() reads
++ * of where the target's pixels go.
++ */
++static void pvr_usc_loadop_key_target(const struct pvr_load_op *load_op,
++                                      unsigned idx,
++                                      struct pvr_usc_key *key)
++{
++   const struct usc_mrt_resource *mrt_resource =
++      &load_op->clears_loads_state.mrt_setup->mrt_resources[idx];
++   bool tile_buffer = mrt_resource->type != USC_MRT_RESOURCE_TYPE_OUTPUT_REG;
++
++   pvr_usc_key_add(key, idx);
++   pvr_usc_key_add(key, load_op->clears_loads_state.dest_vk_format[idx]);
++   pvr_usc_key_add(key, tile_buffer);
++   pvr_usc_key_add(key, mrt_resource->intermediate_size);
++   pvr_usc_key_add(key,
++                   tile_buffer ? mrt_resource->mem.tile_buffer
++                               : mrt_resource->reg.output_reg);
++   pvr_usc_key_add(key, tile_buffer ? mrt_resource->mem.offset_dw : 0);
++}
++
++/* Everything pvr_uscgen_loadop() reads of the load op. */
++static void pvr_usc_loadop_key(const struct pvr_load_op *load_op,
++                               struct pvr_usc_key *key)
++{
++   unsigned rt_mask = load_op->clears_loads_state.rt_clear_mask |
++                      load_op->clears_loads_state.rt_load_mask;
++   int32_t depth_idx = load_op->clears_loads_state.depth_clear_to_reg;
++
++   key->words = 0;
++   pvr_usc_key_add(key, PVR_USC_KEPT_LOADOP);
++   pvr_usc_key_add(key, load_op->clears_loads_state.rt_clear_mask);
++   pvr_usc_key_add(key, load_op->clears_loads_state.rt_load_mask);
++   pvr_usc_key_add(key, load_op->clears_loads_state.rt_2d_view_3d_mask);
++   pvr_usc_key_add(key, load_op->clears_loads_state.unresolved_msaa_mask);
++   pvr_usc_key_add(key, (uint32_t)depth_idx);
++
++   u_foreach_bit (rt_idx, rt_mask)
++      pvr_usc_loadop_key_target(load_op, rt_idx, key);
++
++   if (depth_idx != PVR_NO_DEPTH_CLEAR_TO_REG)
++      pvr_usc_loadop_key_target(load_op, depth_idx, key);
++}
++
++pco_shader *pvr_uscgen_loadop_kept(pco_ctx *ctx,
++                                   struct pvr_load_op *load_op,
++                                   bool *kept)
++{
++   struct pvr_usc_key key;
++   uint32_t out[3] = { 0 };
++   pco_shader *shader;
++
++   pvr_usc_loadop_key(load_op, &key);
++   *kept = false;
++
++   if (!pvr_usc_key_usable(&key))
++      return pvr_uscgen_loadop(ctx, load_op);
++
++   shader = pvr_usc_kept_get(ctx, &key, out);
++   if (shader) {
++      /* What pvr_uscgen_loadop() writes into the load op. */
++      if (out[0])
++         load_op->num_tile_buffers = out[0];
++      load_op->const_shareds_count = out[1];
++      load_op->shareds_count = out[2];
++      *kept = true;
++      return shader;
++   }
++
++   load_op->num_tile_buffers = 0;
++   shader = pvr_uscgen_loadop(ctx, load_op);
++   out[0] = load_op->num_tile_buffers;
++   out[1] = load_op->const_shareds_count;
++   out[2] = load_op->shareds_count;
++   *kept = pvr_usc_kept_put(ctx, &key, shader, out);
++
++   return shader;
++}
++
+ pco_shader *pvr_uscgen_clear_attach(pco_ctx *ctx,
+                                     struct pvr_clear_attach_props *props)
+ {
+diff -ru a/src/imagination/vulkan/pvr_usc.h b/src/imagination/vulkan/pvr_usc.h
+--- a/src/imagination/vulkan/pvr_usc.h	2026-12-27 14:35:14.806877455 -0500
++++ b/src/imagination/vulkan/pvr_usc.h	2026-12-27 14:35:14.808743824 -0500
+@@ -43,6 +43,14 @@
+                         struct pvr_eot_props *props,
+                         const struct pvr_device_info *dev_info);
+ 
++/* RIO: the same program, kept for the next render of the same shape when
++ * \p kept comes back true: the caller then must not free it.
++ */
++pco_shader *pvr_usc_eot_kept(pco_ctx *ctx,
++                             struct pvr_eot_props *props,
++                             const struct pvr_device_info *dev_info,
++                             bool *kept);
++
+ /* Transfer queue shader generation. */
+ struct pvr_tq_props {};
+ 
+@@ -159,6 +167,11 @@
+ 
+ pco_shader *pvr_uscgen_loadop(pco_ctx *ctx, struct pvr_load_op *load_op);
+ 
++/* RIO: as pvr_usc_eot_kept(). */
++pco_shader *pvr_uscgen_loadop_kept(pco_ctx *ctx,
++                                   struct pvr_load_op *load_op,
++                                   bool *kept);
++
+ /* Clear attachment shader generation. */
+ struct pvr_clear_attach_props {
+    unsigned dword_count;

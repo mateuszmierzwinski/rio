@@ -32,6 +32,7 @@ switch, and what to do with it when Mesa is updated.
 | 0007 pvr: dynamic renders of one shape share a render state, kept for the next | RIO | A free list, a render target dataset and five buffers made and destroyed in the kernel every frame that renders dynamically (zink) | E2.15 |
 | 0008 pvr: an image with an explicit plane layout begins at the plane's offset | RIO | An imported plane's offset was ignored in release builds: a shifted picture, or the wrong plane | E2.15, E3.9 |
 | 0009 pvr: a null uniform buffer is a page of zeroes, and uniform loads are not guarded | RIO | Every uniform read tested for a null descriptor in every fragment (zink enables the feature): half of a simple shader's length | E2.15 |
+| 0010 pvr: the end-of-tile and load programs of a render are kept for the next | RIO | Two shader programs compiled from scratch for every render, every frame: gears 174 -> 241 frames a second | E2.15 |
 
 ## gtk3/3.24.52
 

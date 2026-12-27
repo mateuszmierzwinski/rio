@@ -40,6 +40,7 @@ proportion to its draws has found another place like patch 0005's.
 | 0007 pvr: dynamic renders of one shape share a render state, kept for the next | `src/imagination/vulkan/pvr_device.c`, `pvr_device.h`, `pvr_framebuffer.h`, `pvr_arch_cmd_buffer.c` | **Processor time, the largest so far.** Every `vkCmdBeginRendering` (zink renders so) built a render state and the command buffer's reset destroyed it: a free list, a render target dataset and five buffers in the kernel a frame. A state depends on the render's shape only, so renders of one shape share one, as renders through one framebuffer always have, and eight idle ones are kept | `PVR_NO_RENDER_STATE_CACHE=1` |
 | 0008 pvr: an image with an explicit plane layout begins at the plane's offset | `src/imagination/vulkan/pvr_image.c`, `pvr_image.h` | **A wrong picture.** An imported image's plane offset (`VkSubresourceLayout.offset`; EGL's `EGL_DMA_BUF_PLANE0_OFFSET_EXT` through zink) was refused by an assert only, so a release build sampled from the memory's start. Needed for a decoder's NV12 chroma plane and for pictures that are parts of larger buffers | none: it is a correction |
 | 0009 pvr: a null uniform buffer is a page of zeroes, and uniform loads are not guarded | `src/imagination/pco/pco_nir.c`, `pco_nir_lower_null_descriptors.c`, `pco_internal.h`, `src/imagination/vulkan/pvr_arch_descriptor_set.c`, `pvr_arch_cmd_buffer.c` | **GPU time a pixel, the largest so far.** zink requires and enables `nullDescriptor`, and every uniform read was then wrapped in a test for a null descriptor worked out in each fragment: 30 of the 64 instruction groups of a lit shader. A null uniform buffer is written as the device's page of zeroes, which reads as the feature demands with no test | `PVR_GUARD_UNIFORM_LOADS=1` |
+| 0010 pvr: the end-of-tile and load programs of a render are kept for the next | `src/imagination/vulkan/pvr_usc.c`, `pvr_usc.h`, `pvr_arch_mrt.c`, `pvr_arch_cmd_buffer.c` | **Processor time, and the largest single gain.** Two shader programs were generated for every render: the end-of-tile program and the one that clears or loads the attachments. Each was a NIR shader built, lowered, compiled and encoded from a few words that say the render's shape, the same words every frame (881 and 885 builds in 881 frames of gears). They are kept by exactly the words their generators read, 512 at most, for the life of the process; only the upload into the job's memory is each render's own. | `PVR_NO_KEPT_PROGRAMS=1` |
 
 Each control restores Mesa's behaviour in a running program, so a suspected regression is checked in one run.
 
@@ -70,6 +71,13 @@ With 0009 (2026-12-27): gears 120 -> 173 FPS and teapot 124 -> 168 at 1280x720; 
 gears' fragment shader 64 -> 34 instruction groups (720 -> 376 bytes). The still pictures are the same to the
 byte, the ladder's checksums are the oracle's.
 
+With 0010 (2026-12-27): gears 174 -> 241 FPS and teapot 171 -> 229 at 1280x720; gears 277 -> 512 at 640x400;
+gears in a window on the desktop 129 -> 235. The still pictures at two angles are the same to the byte with the
+programs kept, built every frame, and with the driver before; the ladder is 7 of 7. **How it was found:** the
+kernel's `/proc/spacecalls` showed thirteen `mmap`/`munmap` pairs a frame of 36 KiB and 8 KiB; a preload
+library that counts `malloc` by size and caller named NIR's allocators inside the driver; a counter in each
+generator said which two ran every frame.
+
 "Unpatched" is the same libraries with the first three controls set; all but the last column are with the GPU's
 core at 409.6 MHz. The last is the kernel's change of the same day (`minikern.pvrclk=3` is the old clock), not
 Mesa's. Four windows gained from none of these: their time was the processor's, which 0005 cured.
@@ -88,6 +96,12 @@ out behind a switch, and every picture above was compared with and without it. T
 6,400 triangles' edges at several angles, the ladder's seven tests against a reference made by Linux, rectangles
 and one-pixel lines. Mesa's own internal shaders have never had the guard. That is evidence, not proof: a
 picture with stray pixels along edges is this patch's signature (`PVR_HELPER_GUARD=1`).
+
+**Khronos' cases for 0010 (2026-12-27), by name on the board, with the programs kept and with
+`PVR_NO_KEPT_PROGRAMS=1`:** 519 cases of clears within a render pass, load and store operations and attachment
+clearing: 393 pass and 126 are not supported both ways, none fails, and every case ends the same way
+(`refs/minikern/2026-12-27-mesa-0010-kept-programs.txt`). This build of the suite has no top-level render-pass
+group and its draw groups want data files the board does not hold; the oracle's list was not run again for it.
 
 **Khronos' tests with the patches (2026-12-27, after the sixth, seventh, eighth and ninth):** the 16,943 cases
 of `refs/linux-oracle/deqp` (`tools/linux/run_cts_minikern.sh .cache/b5/deqp`): 12,299 Pass, 4,644 NotSupported,
@@ -149,6 +163,12 @@ and run the cases that exercise what the patch touches.**
      `PCO_DEBUG_PRINT=fs,stats gears`: the lit shader is 34 instruction groups with the patch and 64 without.
      **Run Khronos' null-descriptor cases** (`dEQP-VK.robustness.robustness2.*null_descriptor*`), which the
      oracle's list does not hold.
+   - **0010**: look in `pvr_arch_cmd_buffer.c` (`pvr_sub_cmd_gfx_per_job_fragment_programs_create_and_upload`) and
+     `pvr_arch_mrt.c` (`pvr_arch_load_op_shader_generate`) whether `pvr_usc_eot` and `pvr_uscgen_loadop` are still
+     called for every render. **The keys must list everything the two generators read**: read both again and
+     compare with `pvr_usc_eot_key` and `pvr_usc_loadop_key`; a field they read that the key lacks gives a render
+     another shape's program. Check with gears: 241 frames a second kept, 174 with `PVR_NO_KEPT_PROGRAMS=1`, and
+     Khronos' render-pass and attachment-load cases the same both ways.
    - **0002**: look in `zink_screen.c` whether the device is still created with every supported feature
      (`pEnabledFeatures = &screen->info.feats.features`) and whether `have_EXT_color_write_enable` still decides
      the dynamic state. Carry the two assignments to a place that runs after the driver is identified and before

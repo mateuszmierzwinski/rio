@@ -25,6 +25,7 @@ struct spacelog_entry {
     uint64_t tid;
     uint64_t at, bytes, more; /* the call's first three arguments */
     int64_t result;
+    int32_t fd; /* mmap's descriptor: negative for memory with no file behind it */
 };
 
 /* Whether a call of this number is one the log keeps. */
@@ -47,6 +48,22 @@ uint32_t spacelog_near(uint32_t pid, uint64_t addr, uint64_t margin, struct spac
  * many were written to `out`. What the process did to its address space
  * just before something went wrong with it. */
 uint32_t spacelog_latest(uint32_t pid, struct spacelog_entry *out, uint32_t most);
+
+/* How often the kept calls asked for the same thing: one line for each
+ * (process, call, length) seen, with how many of the kept calls were that.
+ * A program that maps and unmaps the same lengths every frame shows here as
+ * its largest counts. */
+struct spacelog_count {
+    uint32_t pid, nr;
+    uint64_t bytes;
+    uint32_t times;
+    int of_a_file; /* an mmap of a descriptor: a device's or a file's memory, not the allocator's */
+};
+
+/* The kinds among the kept calls that succeeded, the commonest first: how
+ * many were written to `out`. Kinds past `most` are left out, the rarest
+ * of those met first. */
+uint32_t spacelog_counts(struct spacelog_count *out, uint32_t most);
 
 /* The call's name, for a report. */
 const char *spacelog_name(uint32_t nr);

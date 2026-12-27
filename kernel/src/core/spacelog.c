@@ -95,6 +95,56 @@ uint32_t spacelog_latest(uint32_t pid, struct spacelog_entry *out, uint32_t most
     return latest_of(pid, 1, 0, 0, out, most);
 }
 
+/* The length a call asked for: mremap's is its new one. */
+static uint64_t asked_bytes(const struct spacelog_entry *e) {
+    return e->nr == SPACELOG_MREMAP ? e->more : e->nr == SPACELOG_BRK ? 0u : e->bytes;
+}
+
+static int of_a_file(const struct spacelog_entry *e) {
+    return e->nr == SPACELOG_MMAP && e->fd >= 0;
+}
+
+/* Counts e in the kind it is of, a new one when there is room. */
+static uint32_t count_in(struct spacelog_count *out, uint32_t kinds, uint32_t most, const struct spacelog_entry *e) {
+    for (uint32_t i = 0; i < kinds; i++) {
+        if (out[i].pid == e->pid && out[i].nr == e->nr && out[i].bytes == asked_bytes(e) &&
+            out[i].of_a_file == of_a_file(e)) {
+            out[i].times++;
+            return kinds;
+        }
+    }
+    if (kinds < most) {
+        out[kinds] = (struct spacelog_count){.pid = e->pid, .nr = e->nr, .bytes = asked_bytes(e), .times = 1,
+                                             .of_a_file = of_a_file(e)};
+        return kinds + 1u;
+    }
+    return kinds;
+}
+
+static void commonest_first(struct spacelog_count *out, uint32_t kinds) {
+    for (uint32_t i = 1; i < kinds; i++) {
+        struct spacelog_count moved = out[i];
+        uint32_t at = i;
+        for (; at > 0 && out[at - 1u].times < moved.times; at--) {
+            out[at] = out[at - 1u];
+        }
+        out[at] = moved;
+    }
+}
+
+uint32_t spacelog_counts(struct spacelog_count *out, uint32_t most) {
+    uint64_t kept = noted < SPACELOG_ENTRIES ? noted : SPACELOG_ENTRIES;
+    uint32_t kinds = 0;
+    for (uint64_t back = 1; back <= kept; back++) {
+        const struct spacelog_entry *e = &ring[(noted - back) % SPACELOG_ENTRIES];
+        if (e->result >= 0) {
+            kinds = count_in(out, kinds, most, e);
+        }
+    }
+    commonest_first(out, kinds);
+    return kinds;
+}
+
 void spacelog_clear(void) {
     noted = 0;
 }

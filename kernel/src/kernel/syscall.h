@@ -277,6 +277,10 @@ const char *syscall_name(uint64_t nr);
  * all a /proc file holds, hence the short form). */
 uint32_t syscall_times_file(char *out, uint32_t room);
 
+/* /proc/spacecalls: what the last address-space calls asked for, counted by process, call and length
+ * (core/spacelog.h): a program that maps the same lengths every frame shows as the largest counts. */
+uint32_t syscall_space_file(char *out, uint32_t room);
+
 /* Argument accessors. The generic convention: the number in `a7`, arguments
  * in `a0`..`a5`, the result in `a0`. Named so a handler reads as the
  * syscall it implements rather than as register arithmetic. */

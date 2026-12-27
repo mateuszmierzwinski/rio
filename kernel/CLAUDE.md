@@ -741,6 +741,12 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   file itself (`files_going`, `note_the_file`) and the caller gives it back when the set is whole and the pages are
   gone (`let_the_files_go`). `tests/userland/mapguard` fails on the kernel before (buffers lose their bytes within
   200 unmappings of a shared file) and passes five times of five after; Firefox started ten times of ten.
+- **`/proc/spacecalls`** (2026-12-27): the same log counted by process, call and length, the commonest first
+  (`times pid call bytes`, with `of-a-file` for a mapping of a descriptor). A program that maps and unmaps the same
+  lengths every frame shows as its largest counts: gears showed 7 pairs of 36,864 bytes and 5 of 8,192 a frame,
+  which were musl's allocator giving emptied groups back, which were Mesa's shader compiler run every frame
+  (`docs/gpu/mesa-on-rio.md`, patch 0010). The kernel's own part of that was small (7 us a `mmap` under the
+  lock); what such a count is good for is the question it raises about the program.
 - **The address-space calls of a dying program** (2026-12-27, `core/spacelog.h`): the kernel keeps the last 4,096
   `mmap`, `munmap`, `mremap`, `mprotect`, `madvise` and `brk` calls with their answers, and a fatal fault's report
   prints those of the process that came within 2 MiB of the faulting address ("before it:"), its last six whatever

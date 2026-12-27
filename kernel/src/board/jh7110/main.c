@@ -3818,6 +3818,7 @@ static void bring_up_proc(void) {
     (void)procfs_add("/proc/filepages", filepages_report);
     (void)procfs_add("/proc/klockphases", klock_phases_file);
     (void)procfs_add("/proc/syscalls", syscall_times_file);
+    (void)procfs_add("/proc/spacecalls", syscall_space_file);
     (void)procfs_add("/proc/slowopens", slowopen_file);
     (void)procfs_add_writer("/proc/slowopens", slowopens_reset);
     (void)procfs_add("/proc/klocksites", klock_sites_file);
