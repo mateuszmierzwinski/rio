@@ -51,14 +51,14 @@ static void window(struct accel_list *l, struct accel_rect at, uint32_t body, ui
     for (uint32_t g = 0; g < 14u; g++) {
         accel_fill(l, (struct accel_rect){tab.x + 14.0f + 9.0f * (float)g, tab.y + 9.0f, 6.0f, 10.0f}, 0xe0ffffffu);
     }
-    accel_picture(l, at, body, (struct accel_rect){0, 0, 1, 1}, 10.0f, 0xffffffffu);
+    accel_picture_opaque(l, at, body, (struct accel_rect){0, 0, 1, 1}, 10.0f);
 }
 
 /* The whole desktop at time t. */
 static void scene(struct accel_list *l, uint32_t w, uint32_t h, uint32_t windows, const uint32_t *bodies, double t) {
     static const uint32_t accents[4] = {0xffe9b44cu, 0xff4c8fe9u, 0xff5cc26au, 0xffd9534fu};
     accel_list_reset(l);
-    if (windows == 98u || windows == 97u) { /* -windows 98: a line a tile row (every tile, a sixteenth of the pixels); 97: one block of a sixteenth of the tiles */
+    if (windows >= 96u && windows <= 98u) { /* -windows 96: nothing at all, what a cleared picture costs; 98: a line a tile row (every tile, a sixteenth of the pixels); 97: one block of a sixteenth of the tiles */
         for (uint32_t y = 8u; windows == 98u && y < h; y += 16u) {
             accel_fill(l, (struct accel_rect){0, (float)y, (float)w, 1.0f}, 0xff24406eu);
         }
@@ -70,7 +70,7 @@ static void scene(struct accel_list *l, uint32_t w, uint32_t h, uint32_t windows
     accel_gradient(l, (struct accel_rect){0, 0, (float)w, (float)h}, 0xff24406eu, 0xff0c1424u);
     if (windows >= 99u) { /* -windows 99: the wallpaper alone, what a screen of plain pixels costs; 100 + n: n more over it */
         for (uint32_t i = 99u; i < windows; i++) {
-            accel_gradient(l, (struct accel_rect){0, 0, (float)w, (float)h}, 0xff24406eu + i * 0x030303u, 0xff0c1424u);
+            accel_gradient(l, (struct accel_rect){0, 0, (float)w, (float)h}, 0xff000000u | ((0x24406eu + i * 0x030303u) & 0xffffffu), 0xff0c1424u);
         }
         return;
     }

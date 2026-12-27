@@ -73,6 +73,8 @@ What that says:
 - **RIO's kernel is not it.** The same program built on the Linux oracle (7.3.9, the same Mesa and firmware) on
   the same board: 53.5, 37.9 and 10.8 frames a second for the three scenes above; RIO: 53.2, 37.8, 10.8. The
   GPU's core clock is 409.6 MHz on both (PLL2 / 3).
+- *(The next two points were read wrongly; "Solid first" below has what was found the same day: the time **is**
+  shading, of every pixel of every quad, because Mesa submitted every draw as one that may discard.)*
 - **Most of the time is before shading.** With no colour written a full-screen layer still takes about 9 ms:
   the rasterising and visibility stage. Shading adds about 4.5 ms a layer for an interpolated colour.
 - **Hidden opaque pixels are not culled**: nine opaque layers cost nine times one, in both stages. A tile-based
@@ -150,3 +152,55 @@ programs that draw 3D. One interface above them all: the draw list.
 Not yet: text (a glyph atlas), pictures in the canvas's byte order without a copy at upload, a window's surface
 as a texture without a copy, linear filtering, drawing only the damage, and the display server on it.
 `tests/gpu/display/turning.c` still has its own copy of the display's set-up; it should use this one.
+
+## Solid first: why it was slow, and what the renderer does about it (2026-12-26)
+
+**The cause.** Mesa's PowerVR shader compiler (`pco_nir_pvfio.c`, `lower_isp_fb`) gives every fragment shader a
+discard for helper invocations unless the shader declares `layout(early_fragment_tests) in;`. A shader that may
+discard is submitted as "punch-through", and for those the GPU must run the shader on every pixel of every quad
+before it knows which are seen: no hidden-surface removal, and a pixel that fails the depth test has already been
+paid for. The measurements above (nine layers cost nine, with or without depth, in any order) were that.
+Blending is a second cause: Mesa does it in the shader by reading the framebuffer, which makes the draw
+"translucent", so a blended quad is shaded wherever it is not behind something written to depth.
+
+**What the renderer does** (`accel_vk.c` `record_batches`, `drawlist.h` `accel_quad_solid`):
+
+- every shader declares early tests;
+- **solid quads** (a plain opaque fill or gradient with square corners; the square parts of an opaque picture,
+  `accel_picture_opaque`) are drawn first, nearest first, with depth written and no blending, by two short shaders
+  (`accel_solid.frag`, `accel_solid_picture.frag`);
+- everything else is blended after, in the list's order, with depth tested and not written: what a solid quad
+  above it hides is shed before it is shaded;
+- depth is the quad's place in the list (later is nearer, nearer is smaller, compare "less");
+- an opaque picture with round corners (a window) is the round whole, blended, under a column and two strips
+  that are solid: only its corners are blended.
+
+`ACCEL_ONE_PASS=1` draws every quad blended in the list's order, as before (the control; the pictures are the same).
+
+| 1280x720, offscreen | before | solid first |
+|---|---|---|
+| nothing drawn (`-windows 96`) | | 586 frames a second |
+| one opaque layer (`-windows 99`) | 53 | 143 |
+| nine opaque layers (`-windows 107`) | 6.2 | 137 |
+| the wallpaper and the panel (`-windows 0`) | 38 | 67 |
+| four windows | 10.8 | 33.2 |
+| eight windows | 6.3 | 17.8 |
+
+**What a pixel still costs.** A cleared picture is stored in 1.3 ms, and a pixel that fails the depth test costs
+next to nothing (eight hidden layers: 0.3 ms more), so the tile store and the visibility stage are fast: the
+rating is believable. A shaded pixel costs 7 ns with the shortest shader (a constant: 9 ms a full picture before
+this change, 7 now) and 15 ns with the full one. `PCO_DEBUG_PRINT=fs` shows why: the full shader is 139
+instruction groups, a third of them register moves the compiler does not fold away, and **every** shader carries
+about twenty groups Mesa adds after it (a sample-mask check with its own discard, coverage, the output's packing
+and a guarded write). That boilerplate is the floor now, and it is Mesa's to fix: for a single-sampled target with
+early tests most of it is dead.
+
+**Still slow:** soft shadows and anything see-through are blended over all they cover (where four windows' 30 ms probably go: not measured apart), and zink's GL pays a full-picture pass every frame (gears and teapot at 33 FPS).
+
+Two wrong turns worth knowing: the test scene's layers were see-through for a while (their colours overflowed
+into the alpha byte), which looked like "binding the blended pipeline costs the pass"; and a pixel's depth can be
+as fine as 1/65536 of the range, the hardware keeps them apart.
+
+The experiment switches the earlier sections name (`ACCEL_NO_BLEND`, `ACCEL_NO_COLOR`, `ACCEL_DEPTH`) are gone:
+depth is always on, and blending is per quad. `-windows 96` draws nothing; the layers of `-windows 100` and up are
+opaque now.

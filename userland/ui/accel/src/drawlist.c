@@ -110,3 +110,42 @@ void accel_picture(struct accel_list *l, struct accel_rect r, uint32_t texture, 
 void accel_glyph(struct accel_list *l, struct accel_rect r, uint32_t atlas, struct accel_rect uv, uint32_t color) {
     add(l, &(struct item){.r = r, .uv = uv, .top = color, .bottom = color, .texture = atlas, .kind = ACCEL_GLYPH});
 }
+
+bool accel_quad_solid(const struct accel_quad *q) {
+    bool plain = q->shape[2] < 0.5f || q->shape[2] > 2.5f; /* a fill, or an opaque picture */
+    return plain && q->shape[0] == 0.0f && q->shape[1] == 0.0f && q->color[3] >= 1.0f && q->color2[3] >= 1.0f;
+}
+
+/* `part` of the picture that fills `r` with `uv`: a solid quad with the texture's matching part. */
+static void solid_part(struct accel_list *l, struct accel_rect r, struct accel_rect uv, uint32_t texture,
+                       struct accel_rect part) {
+    struct accel_rect its = {uv.x + (part.x - r.x) / r.w * uv.w, uv.y + (part.y - r.y) / r.h * uv.h,
+                             part.w / r.w * uv.w, part.h / r.h * uv.h};
+    add(l, &(struct item){.r = part, .uv = its, .top = 0xffffffffu, .bottom = 0xffffffffu, .texture = texture,
+                          .kind = ACCEL_PICTURE_SOLID});
+}
+
+void accel_picture_opaque(struct accel_list *l, struct accel_rect r, uint32_t texture, struct accel_rect uv,
+                          float radius) {
+    float in = (float)(int32_t)(radius + 0.999f); /* whole pixels: the solid parts end on pixel edges */
+    if (radius <= 0.0f) {
+        solid_part(l, r, uv, texture, r);
+        return;
+    }
+    accel_picture(l, r, texture, uv, radius, 0xffffffffu); /* the round whole, under its own middle */
+    if (r.w <= 2.0f * in || r.h <= 2.0f * in) {
+        return;
+    }
+    solid_part(l, r, uv, texture, (struct accel_rect){r.x + in, r.y, r.w - 2.0f * in, r.h});
+    solid_part(l, r, uv, texture, (struct accel_rect){r.x, r.y + in, in, r.h - 2.0f * in});
+    solid_part(l, r, uv, texture, (struct accel_rect){r.x + r.w - in, r.y + in, in, r.h - 2.0f * in});
+}
+
+uint32_t accel_run_end(const struct accel_list *l, const struct accel_batch *b, uint32_t from) {
+    uint32_t end = b->first + b->count, at = from;
+    bool solid = accel_quad_solid(&l->quads[from]);
+    while (at < end && accel_quad_solid(&l->quads[at]) == solid) {
+        at++;
+    }
+    return at;
+}

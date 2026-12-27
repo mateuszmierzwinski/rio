@@ -10,7 +10,9 @@ struct Quad {
 	vec4 shape;  // radius, softness, kind, reach
 };
 layout(set = 1, binding = 0, std430) readonly buffer Quads { Quad q[]; } quads;
-layout(push_constant) uniform Target { vec2 size; } target;
+// `walk`: the quad of instance i is walk.x + i * walk.y, so a run of quads
+// can be drawn last first (the solid pass: nearest first).
+layout(push_constant) uniform Target { vec2 size; ivec2 walk; } target;
 
 layout(location = 0) out vec2 from_centre; // of the shape, in pixels
 layout(location = 1) out vec2 uv;
@@ -22,7 +24,8 @@ const vec2 corners[6] = vec2[](vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 0), v
 
 void main()
 {
-	Quad q = quads.q[gl_InstanceIndex];
+	int index = target.walk.x + gl_InstanceIndex * target.walk.y;
+	Quad q = quads.q[index];
 	vec2 c = corners[gl_VertexIndex];
 	vec2 p = q.rect.xy - q.shape.w + c * (q.rect.zw + 2.0 * q.shape.w);
 	vec2 along = (p - q.rect.xy) / q.rect.zw;
@@ -31,7 +34,7 @@ void main()
 	color = mix(q.color, q.color2, clamp(along.y, 0.0, 1.0));
 	half_radius_soft = vec4(0.5 * q.rect.zw, q.shape.x, q.shape.y);
 	kind = q.shape.z;
-	// Depth is the quad's place in the list: later is nearer. With a depth
+	// Depth is the quad's place in the list: later is nearer, and nearer is the smaller number. With a depth
 	// buffer the hardware sheds what a later opaque quad hides before shading it.
-	gl_Position = vec4(p / target.size * 2.0 - 1.0, float(gl_InstanceIndex + 1) / 8192.0, 1.0);
+	gl_Position = vec4(p / target.size * 2.0 - 1.0, 1.0 - float(index + 1) / 65536.0, 1.0);
 }

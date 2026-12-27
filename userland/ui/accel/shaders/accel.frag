@@ -3,6 +3,11 @@
 // shape covers (its distance to the outline, softened over `soft` pixels: one
 // for a clean edge, many for a shadow), times the colour, the picture or the
 // glyph. Premultiplied out; the pipeline blends one over one-minus-alpha.
+// The depth and stencil tests come before this shader, always: it neither
+// discards nor writes depth. Mesa's PowerVR driver takes a shader without
+// this line for one that may discard, and the GPU then shades every pixel of
+// every quad before it knows which are seen (README, "early tests").
+layout(early_fragment_tests) in;
 layout(location = 0) in vec2 from_centre;
 layout(location = 1) in vec2 uv;
 layout(location = 2) in vec4 color;

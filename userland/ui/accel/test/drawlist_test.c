@@ -79,7 +79,43 @@ static void test_a_full_list_counts_what_it_drops(void) {
     CHECK(l.nb == 4 && l.n == 4 && l.dropped == 2);
 }
 
+/* Solid: a plain opaque fill or gradient. Anything soft, round, see-through or textured is not. */
+static void test_which_quads_are_solid_and_how_runs_end(void) {
+    struct accel_list l = fresh();
+    accel_fill(&l, (struct accel_rect){0, 0, 10, 10}, 0xff102030u);
+    accel_gradient(&l, (struct accel_rect){0, 0, 10, 10}, 0xff102030u, 0xff405060u);
+    accel_fill(&l, (struct accel_rect){0, 0, 10, 10}, 0x80102030u);
+    accel_round(&l, (struct accel_rect){0, 0, 10, 10}, 3, 0xffffffffu);
+    accel_gradient(&l, (struct accel_rect){0, 0, 10, 10}, 0xff102030u, 0x00405060u);
+    accel_fill(&l, (struct accel_rect){0, 0, 10, 10}, 0xff000000u);
+    CHECK(accel_quad_solid(&quads[0]) && accel_quad_solid(&quads[1]) && !accel_quad_solid(&quads[2]));
+    CHECK(!accel_quad_solid(&quads[3]) && !accel_quad_solid(&quads[4]) && accel_quad_solid(&quads[5]));
+    CHECK(l.nb == 1 && accel_run_end(&l, &batches[0], 0) == 2 && accel_run_end(&l, &batches[0], 2) == 5);
+    CHECK(accel_run_end(&l, &batches[0], 5) == 6);
+    accel_picture(&l, (struct accel_rect){0, 0, 64, 64}, 7, (struct accel_rect){0, 0, 1, 1}, 0, 0xffffffffu);
+    CHECK(!accel_quad_solid(&quads[6]) && accel_run_end(&l, &batches[1], 6) == 7);
+}
+
+/* An opaque picture with round corners: the round whole, then a column and two strips that are solid. */
+static void test_an_opaque_picture_is_solid_but_for_its_corners(void) {
+    struct accel_list l = fresh();
+    accel_picture_opaque(&l, (struct accel_rect){100, 50, 200, 100}, 7, (struct accel_rect){0, 0, 1, 1}, 10);
+    CHECK(l.n == 4 && l.nb == 1 && !accel_quad_solid(&quads[0]) && accel_quad_solid(&quads[1]));
+    CHECK(quads[1].rect[0] == 110 && quads[1].rect[1] == 50 && quads[1].rect[2] == 180 && quads[1].rect[3] == 100);
+    CHECK(quads[1].uv[0] > 0.049f && quads[1].uv[0] < 0.051f && quads[1].uv[2] > 0.949f && quads[1].uv[2] < 0.951f);
+    CHECK(quads[2].rect[0] == 100 && quads[2].rect[1] == 60 && quads[2].rect[2] == 10 && quads[2].rect[3] == 80);
+    CHECK(quads[3].rect[0] == 290 && quads[3].uv[1] > 0.099f && quads[3].uv[3] < 0.901f);
+    CHECK(accel_run_end(&l, &batches[0], 0) == 1 && accel_run_end(&l, &batches[0], 1) == 4);
+    accel_list_reset(&l);
+    accel_picture_opaque(&l, (struct accel_rect){0, 0, 64, 64}, 7, (struct accel_rect){0, 0, 1, 1}, 0);
+    CHECK(l.n == 1 && accel_quad_solid(&quads[0]) && quads[0].uv[2] == 1.0f);
+    accel_picture_opaque(&l, (struct accel_rect){0, 0, 16, 16}, 7, (struct accel_rect){0, 0, 1, 1}, 10);
+    CHECK(l.n == 2 && !accel_quad_solid(&quads[1])); /* too small for a middle: the round whole alone */
+}
+
 int main(void) {
+    test_an_opaque_picture_is_solid_but_for_its_corners();
+    test_which_quads_are_solid_and_how_runs_end();
     test_quads_join_a_batch_until_something_changes();
     test_a_quad_carries_what_the_shader_reads();
     test_clips_and_empty_things();

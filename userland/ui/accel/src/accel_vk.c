@@ -8,6 +8,8 @@
 
 #include "harness.h"
 #include "userland/ui/accel/accel_frag.h"
+#include "userland/ui/accel/accel_solid_frag.h"
+#include "userland/ui/accel/accel_solid_picture_frag.h"
 #include "userland/ui/accel/accel_vert.h"
 
 #define IMAGES_MAX 4u
@@ -46,14 +48,16 @@ struct accel {
     VkImageView views[IMAGES_MAX];
     VkFramebuffer framebuffers[IMAGES_MAX];
     VkRenderPass pass;
-    bool depth_on;            /* ACCEL_DEPTH: quads carry their order as depth (an experiment, README) */
+    bool one_pass;            /* ACCEL_ONE_PASS: every quad blended in the list's order, as it was (the control) */
     VkImage depth;
     VkDeviceMemory depth_memory;
     VkImageView depth_view;
     VkDescriptorSetLayout picture_layout, quads_layout;
     VkDescriptorPool pool;
     VkPipelineLayout layout;
-    VkPipeline pipeline;
+    VkPipeline pipeline;      /* blended over what is there, in the list's order */
+    VkPipeline solid;         /* solid fills: no blending, depth written */
+    VkPipeline solid_picture; /* the same for the solid parts of opaque pictures */
     VkCommandPool commands;
     /* per picture: its quads, its commands, and the fence of its last frame */
     struct gh_buffer quads[IMAGES_MAX];
@@ -230,10 +234,10 @@ static VkResult make_pass(struct accel *a) {
     VkSubpassDescription sub = {.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS, .colorAttachmentCount = 1,
                                 .pColorAttachments = &ref};
     VkRenderPassCreateInfo info = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
-                                   .attachmentCount = a->depth_on ? 2u : 1u, .pAttachments = both, .subpassCount = 1,
+                                   .attachmentCount = 2u, .pAttachments = both, .subpassCount = 1,
                                    .pSubpasses = &sub};
     both[0] = colour, both[1] = depth;
-    sub.pDepthStencilAttachment = a->depth_on ? &depth_ref : NULL;
+    sub.pDepthStencilAttachment = &depth_ref;
     return a->vk.fn.vkCreateRenderPass(a->vk.device, &info, NULL, &a->pass);
 }
 
@@ -245,7 +249,7 @@ static VkResult make_targets(struct accel *a) {
                                       .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
         VkImageView both[2];
         VkFramebufferCreateInfo fb = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = a->pass,
-                                      .attachmentCount = a->depth_on ? 2u : 1u, .pAttachments = both,
+                                      .attachmentCount = 2u, .pAttachments = both,
                                       .width = a->extent.width, .height = a->extent.height, .layers = 1};
         r = a->vk.fn.vkCreateImageView(a->vk.device, &view, NULL, &a->views[i]);
         both[0] = a->views[i], both[1] = a->depth_view;
@@ -266,7 +270,7 @@ static VkResult set_layout(struct accel *a, VkDescriptorType type, VkShaderStage
 /* Set 0 is a picture for the fragment shader (as the harness's textures
  * are laid out), set 1 the frame's quads for the vertex shader. */
 static VkResult make_layouts(struct accel *a) {
-    VkPushConstantRange size = {VK_SHADER_STAGE_VERTEX_BIT, 0, 2 * sizeof(float)};
+    VkPushConstantRange size = {VK_SHADER_STAGE_VERTEX_BIT, 0, 2 * sizeof(float) + 2 * sizeof(int32_t)};
     VkDescriptorSetLayout sets[2];
     VkPipelineLayoutCreateInfo info = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 2,
                                        .pSetLayouts = sets, .pushConstantRangeCount = 1, .pPushConstantRanges = &size};
@@ -292,12 +296,27 @@ static VkShaderModule module(struct accel *a, const uint32_t *code, size_t size)
  * and colour writes off: for measuring what each costs (README), not for use.
  * Runs to 30 lines: it is one description of one object, each line a field
  * the next structure points at (Rule 11, Single derivation). */
-static VkResult make_pipeline(struct accel *a) {
+/* Which of the three fragment shaders a pipeline runs. */
+enum paints { PAINTS_BLENDED, PAINTS_SOLID, PAINTS_SOLID_PICTURE };
+
+static VkShaderModule fragment_module(struct accel *a, enum paints paints) {
+    if (paints == PAINTS_SOLID) {
+        return module(a, accel_solid_frag_spv, accel_solid_frag_spv_size);
+    }
+    return paints == PAINTS_SOLID_PICTURE ? module(a, accel_solid_picture_frag_spv, accel_solid_picture_frag_spv_size)
+                                          : module(a, accel_frag_spv, accel_frag_spv_size);
+}
+
+/* One of the pipelines: for solid quads (their own short shaders, no
+ * blending, depth written) or for the rest (blended, depth only tested).
+ * All test depth, which is the quad's place in the list. */
+static VkResult make_pipeline(struct accel *a, enum paints paints, VkPipeline *out) {
+    bool solid = paints != PAINTS_BLENDED;
     VkPipelineShaderStageCreateInfo stages[2] = {
         {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
          .module = module(a, accel_vert_spv, accel_vert_spv_size), .pName = "main"},
         {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-         .module = module(a, accel_frag_spv, accel_frag_spv_size), .pName = "main"}};
+         .module = fragment_module(a, paints), .pName = "main"}};
     VkPipelineVertexInputStateCreateInfo input = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     VkPipelineInputAssemblyStateCreateInfo assembly = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
@@ -309,8 +328,7 @@ static VkResult make_pipeline(struct accel *a) {
                                                      .polygonMode = VK_POLYGON_MODE_FILL, .lineWidth = 1.0f};
     VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
                                                .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
-    VkPipelineColorBlendAttachmentState over = {.blendEnable = getenv("ACCEL_NO_BLEND") == NULL,
-                                                .colorWriteMask = getenv("ACCEL_NO_COLOR") == NULL ? 0xf : 0,
+    VkPipelineColorBlendAttachmentState over = {.blendEnable = !solid, .colorWriteMask = 0xf,
                                                 .srcColorBlendFactor = VK_BLEND_FACTOR_ONE,
                                                 .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
                                                 .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
@@ -318,8 +336,8 @@ static VkResult make_pipeline(struct accel *a) {
     VkPipelineColorBlendStateCreateInfo blend = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
                                                  .attachmentCount = 1, .pAttachments = &over};
     VkPipelineDepthStencilStateCreateInfo order = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-                                                   .depthTestEnable = a->depth_on, .depthWriteEnable = a->depth_on,
-                                                   .depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL};
+                                                   .depthTestEnable = VK_TRUE, .depthWriteEnable = solid,
+                                                   .depthCompareOp = VK_COMPARE_OP_LESS};
     VkDynamicState clip = VK_DYNAMIC_STATE_SCISSOR;
     VkPipelineDynamicStateCreateInfo dynamic = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
                                                 .dynamicStateCount = 1, .pDynamicStates = &clip};
@@ -330,7 +348,7 @@ static VkResult make_pipeline(struct accel *a) {
                                          .pColorBlendState = &blend, .pDepthStencilState = &order,
                                          .pDynamicState = &dynamic, .layout = a->layout,
                                          .renderPass = a->pass};
-    return a->vk.fn.vkCreateGraphicsPipelines(a->vk.device, VK_NULL_HANDLE, 1, &info, NULL, &a->pipeline);
+    return a->vk.fn.vkCreateGraphicsPipelines(a->vk.device, VK_NULL_HANDLE, 1, &info, NULL, out);
 }
 
 /* ── what each picture has of its own ──────────────────────────────────── */
@@ -414,12 +432,14 @@ static VkResult set_up(struct accel *a, uint32_t width, uint32_t height, const c
         *step = "the pictures to draw into", r = a->offscreen ? own_pictures(a, width, height) : on_the_display(a);
     }
     if (r == VK_SUCCESS) {
-        a->depth_on = getenv("ACCEL_DEPTH") != NULL;
-        *step = "the render pass and targets", r = a->depth_on ? make_depth(a) : VK_SUCCESS;
+        a->one_pass = getenv("ACCEL_ONE_PASS") != NULL;
+        *step = "the render pass and targets", r = make_depth(a);
         r = r != VK_SUCCESS ? r : make_pass(a), r = r != VK_SUCCESS ? r : make_targets(a);
     }
     if (r == VK_SUCCESS) {
-        *step = "the pipeline", r = make_layouts(a), r = r != VK_SUCCESS ? r : make_pipeline(a);
+        *step = "the pipeline", r = make_layouts(a), r = r != VK_SUCCESS ? r : make_pipeline(a, PAINTS_BLENDED, &a->pipeline);
+        r = r != VK_SUCCESS ? r : make_pipeline(a, PAINTS_SOLID, &a->solid);
+        r = r != VK_SUCCESS ? r : make_pipeline(a, PAINTS_SOLID_PICTURE, &a->solid_picture);
     }
     if (r == VK_SUCCESS) {
         *step = "the frames", r = make_frames(a), r = r != VK_SUCCESS ? r : make_white(a);
@@ -465,15 +485,61 @@ static void clear_value(uint32_t color, VkClearValue *out) {
 }
 
 /* One draw a batch: its clip, its picture, its run of quads. */
+/* `count` quads from `first` as one draw, in the list's order or last first. */
+static void draw_run(struct accel *a, VkCommandBuffer cmd, uint32_t first, uint32_t count, bool last_first) {
+    int32_t walk[2] = {last_first ? (int32_t)(first + count - 1u) : (int32_t)first, last_first ? -1 : 1};
+    a->vk.fn.vkCmdPushConstants(cmd, a->layout, VK_SHADER_STAGE_VERTEX_BIT, 2 * sizeof(float), sizeof walk, walk);
+    a->vk.fn.vkCmdDraw(cmd, 6, count, 0, 0);
+}
+
+/* The batch's clip and texture for the draws that follow. */
+static void bind_batch(struct accel *a, VkCommandBuffer cmd, const struct accel_batch *batch) {
+    uint32_t texture = batch->texture < a->ntextures ? batch->texture : 0u;
+    VkRect2D clip = {{batch->clip_x, batch->clip_y}, {(uint32_t)batch->clip_w, (uint32_t)batch->clip_h}};
+    a->k.set_scissor(cmd, 0, 1, &clip);
+    a->vk.fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a->layout, 0, 1, &a->textures[texture].set,
+                                     0, NULL);
+}
+
+/* The batch's runs that are solid, or those that are not: solid ones last
+ * quad first, the others in the list's order. */
+static void record_runs(struct accel *a, VkCommandBuffer cmd, const struct accel_list *list,
+                        const struct accel_batch *batch, bool solid) {
+    uint32_t end = batch->first + batch->count;
+    bool bound = false;
+    for (uint32_t from = batch->first; from < end;) {
+        uint32_t to = accel_run_end(list, batch, from);
+        if (accel_quad_solid(&list->quads[from]) == solid) {
+            if (!bound) { /* only for a batch that draws */
+                bind_batch(a, cmd, batch);
+                bound = true;
+            }
+            draw_run(a, cmd, from, to - from, solid);
+        }
+        from = to;
+    }
+}
+
+/* Solid first, the last batch first: what is drawn later in the list is
+ * nearer, and a pixel a nearer solid quad has taken is shed by the depth
+ * test before it costs a shader. Then everything else, blended, in order;
+ * what a solid quad above it hides is shed the same way. */
 static void record_batches(struct accel *a, VkCommandBuffer cmd, const struct accel_list *list) {
+    for (uint32_t b = list->nb; !a->one_pass && b > 0u; b--) {
+        const struct accel_batch *batch = &list->batches[b - 1u];
+        a->vk.fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                   batch->texture == ACCEL_NO_TEXTURE ? a->solid : a->solid_picture);
+        record_runs(a, cmd, list, batch, true);
+    }
+    a->vk.fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a->pipeline);
     for (uint32_t b = 0; b < list->nb; b++) {
         const struct accel_batch *batch = &list->batches[b];
-        uint32_t texture = batch->texture < a->ntextures ? batch->texture : 0u;
-        VkRect2D clip = {{batch->clip_x, batch->clip_y}, {(uint32_t)batch->clip_w, (uint32_t)batch->clip_h}};
-        a->k.set_scissor(cmd, 0, 1, &clip);
-        a->vk.fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a->layout, 0, 1,
-                                         &a->textures[texture].set, 0, NULL);
-        a->vk.fn.vkCmdDraw(cmd, 6, batch->count, 0, batch->first);
+        if (a->one_pass) {
+            bind_batch(a, cmd, batch);
+            draw_run(a, cmd, batch->first, batch->count, false);
+        } else {
+            record_runs(a, cmd, list, batch, false);
+        }
     }
 }
 
@@ -482,10 +548,10 @@ static VkResult record(struct accel *a, uint32_t i, const struct accel_list *lis
     VkCommandBuffer cmd = a->cmds[i];
     VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                       .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    VkClearValue cleared[2] = {{.color = {{0}}}, {.depthStencil = {0.0f, 0}}};
+    VkClearValue cleared[2] = {{.color = {{0}}}, {.depthStencil = {1.0f, 0}}};
     VkRenderPassBeginInfo pass = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = a->pass,
                                   .framebuffer = a->framebuffers[i], .renderArea = {{0, 0}, a->extent},
-                                  .clearValueCount = a->depth_on ? 2u : 1u, .pClearValues = cleared};
+                                  .clearValueCount = 2u, .pClearValues = cleared};
     float size[2] = {(float)a->extent.width, (float)a->extent.height};
     VkResult r;
     clear_value(clear, &cleared[0]);
@@ -493,7 +559,6 @@ static VkResult record(struct accel *a, uint32_t i, const struct accel_list *lis
     r = gh_buffer_flush(&a->vk, &a->quads[i]);
     r = r != VK_SUCCESS ? r : a->vk.fn.vkBeginCommandBuffer(cmd, &begin);
     a->vk.fn.vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
-    a->vk.fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a->pipeline);
     a->vk.fn.vkCmdPushConstants(cmd, a->layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof size, size);
     a->vk.fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a->layout, 1, 1, &a->quad_sets[i], 0, NULL);
     record_batches(a, cmd, list);

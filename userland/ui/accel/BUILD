@@ -41,6 +41,18 @@ spirv_header(
     stage = "frag",
 )
 
+spirv_header(
+    name = "accel_solid_frag",
+    src = "shaders/accel_solid.frag",
+    stage = "frag",
+)
+
+spirv_header(
+    name = "accel_solid_picture_frag",
+    src = "shaders/accel_solid_picture.frag",
+    stage = "frag",
+)
+
 # The renderer: a list put on the GPU with Vulkan, on the ladder's harness
 # (a loader opened at run time: nothing links libvulkan).
 cc_library(
@@ -48,6 +60,8 @@ cc_library(
     srcs = [
         "src/accel_vk.c",
         ":accel_frag",
+        ":accel_solid_frag",
+        ":accel_solid_picture_frag",
         ":accel_vert",
     ],
     hdrs = ["src/accel_vk.h"],

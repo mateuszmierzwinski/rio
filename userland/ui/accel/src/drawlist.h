@@ -23,6 +23,7 @@ enum accel_kind {
     ACCEL_SOLID = 0,   /* the colour, or a gradient between two, top to bottom */
     ACCEL_PICTURE = 1, /* the texture, times the colour */
     ACCEL_GLYPH = 2,   /* the colour, its alpha times the texture's red: text from an atlas */
+    ACCEL_PICTURE_SOLID = 3, /* the texture as it is, known to have no see-through pixel: a solid quad */
 };
 
 struct accel_rect {
@@ -55,6 +56,17 @@ struct accel_list {
     uint32_t dropped;                      /* items that found no room */
 };
 
+/* Whether a quad hides everything under it and needs no blending: a plain
+ * fill or gradient with square corners, hard edges and no see-through
+ * colour. The renderer draws these first, nearest first, so that the
+ * hardware sheds what they hide (README, "solid first"). So is a square
+ * part of an opaque picture. */
+bool accel_quad_solid(const struct accel_quad *q);
+
+/* Where the run of the batch's quads that starts at `from` ends: the first
+ * quad after it that is not alike in that, or the batch's end. */
+uint32_t accel_run_end(const struct accel_list *l, const struct accel_batch *b, uint32_t from);
+
 /* An empty list over the caller's storage, for a target of that size. */
 void accel_list_init(struct accel_list *l, struct accel_quad *quads, uint32_t room, struct accel_batch *batches,
                      uint32_t roomb, int32_t width, int32_t height);
@@ -76,6 +88,11 @@ void accel_shadow(struct accel_list *l, struct accel_rect r, float radius, float
 /* A texture's part (u, v from 0 to 1) into the rectangle, with round corners if asked, times `tint`. */
 void accel_picture(struct accel_list *l, struct accel_rect r, uint32_t texture, struct accel_rect uv, float radius,
                    uint32_t tint);
+/* The same for a texture the caller knows has no see-through pixel (a
+ * window's contents): its square middle becomes solid quads, which the
+ * renderer draws first and which hide what is under them for nothing; only
+ * the round corners are left to blending. `radius` 0: one solid quad. */
+void accel_picture_opaque(struct accel_list *l, struct accel_rect r, uint32_t texture, struct accel_rect uv, float radius);
 /* A glyph from an atlas (its coverage in the red channel), in `color`. */
 void accel_glyph(struct accel_list *l, struct accel_rect r, uint32_t atlas, struct accel_rect uv, uint32_t color);
 
