@@ -44,8 +44,17 @@ struct pvr_job {
      * one step, so that it can paint in between when the pages run out. */
     struct pvr_job *pair;
     struct pvr_dep *deps;
+    uint64_t given_ns; /* when the firmware got it */
     struct pvr_job *next;
 };
+
+/* `/proc/gpujobs`: for each kind of job how many ended, how long they were
+ * with the firmware in all and at worst; and for fragments how long after
+ * their geometry had ended (the painting itself). `echo 0 >` starts anew.
+ * How a frame's time divides between sorting triangles into tiles and
+ * painting them is the first question about a slow frame. */
+uint32_t pvr_sched_times(char *out, uint32_t room);
+int32_t pvr_sched_times_reset(const char *text, uint32_t n);
 
 void pvr_sched_start(void); /* its thread; once */
 

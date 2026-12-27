@@ -46,6 +46,10 @@ struct accel {
     VkImageView views[IMAGES_MAX];
     VkFramebuffer framebuffers[IMAGES_MAX];
     VkRenderPass pass;
+    bool depth_on;            /* ACCEL_DEPTH: quads carry their order as depth (an experiment, README) */
+    VkImage depth;
+    VkDeviceMemory depth_memory;
+    VkImageView depth_view;
     VkDescriptorSetLayout picture_layout, quads_layout;
     VkDescriptorPool pool;
     VkPipelineLayout layout;
@@ -181,7 +185,39 @@ static VkResult own_pictures(struct accel *a, uint32_t width, uint32_t height) {
     return r;
 }
 
+/* The depth picture: it lives in the GPU's tile memory while a frame is
+ * drawn and is never kept (cleared at the start, not stored at the end). */
+static VkResult make_depth(struct accel *a) {
+    VkImageCreateInfo info = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
+                              .format = VK_FORMAT_D32_SFLOAT, .extent = {a->extent.width, a->extent.height, 1},
+                              .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+                              .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT};
+    VkImageViewCreateInfo view = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                                  .format = VK_FORMAT_D32_SFLOAT,
+                                  .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1}};
+    VkMemoryRequirements need;
+    VkMemoryAllocateInfo alloc = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    VkResult r = a->vk.fn.vkCreateImage(a->vk.device, &info, NULL, &a->depth);
+    if (r != VK_SUCCESS) {
+        return r;
+    }
+    a->vk.fn.vkGetImageMemoryRequirements(a->vk.device, a->depth, &need);
+    alloc.allocationSize = need.size;
+    alloc.memoryTypeIndex = (uint32_t)gh_find_memory_type(&a->vk.memory, need.memoryTypeBits, 0);
+    r = a->vk.fn.vkAllocateMemory(a->vk.device, &alloc, NULL, &a->depth_memory);
+    r = r != VK_SUCCESS ? r : a->vk.fn.vkBindImageMemory(a->vk.device, a->depth, a->depth_memory, 0);
+    view.image = a->depth;
+    return r != VK_SUCCESS ? r : a->vk.fn.vkCreateImageView(a->vk.device, &view, NULL, &a->depth_view);
+}
+
 static VkResult make_pass(struct accel *a) {
+    VkAttachmentDescription depth = {.format = VK_FORMAT_D32_SFLOAT, .samples = VK_SAMPLE_COUNT_1_BIT,
+                                     .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+                                     .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                                     .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+                                     .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    VkAttachmentReference depth_ref = {1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    VkAttachmentDescription both[2];
     VkAttachmentDescription colour = {.format = a->format.format,
                                       .samples = VK_SAMPLE_COUNT_1_BIT,
                                       .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
@@ -193,8 +229,11 @@ static VkResult make_pass(struct accel *a) {
     VkAttachmentReference ref = {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     VkSubpassDescription sub = {.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS, .colorAttachmentCount = 1,
                                 .pColorAttachments = &ref};
-    VkRenderPassCreateInfo info = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = 1,
-                                   .pAttachments = &colour, .subpassCount = 1, .pSubpasses = &sub};
+    VkRenderPassCreateInfo info = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+                                   .attachmentCount = a->depth_on ? 2u : 1u, .pAttachments = both, .subpassCount = 1,
+                                   .pSubpasses = &sub};
+    both[0] = colour, both[1] = depth;
+    sub.pDepthStencilAttachment = a->depth_on ? &depth_ref : NULL;
     return a->vk.fn.vkCreateRenderPass(a->vk.device, &info, NULL, &a->pass);
 }
 
@@ -204,10 +243,12 @@ static VkResult make_targets(struct accel *a) {
         VkImageViewCreateInfo view = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = a->images[i],
                                       .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = a->format.format,
                                       .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        VkImageView both[2];
         VkFramebufferCreateInfo fb = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = a->pass,
-                                      .attachmentCount = 1, .pAttachments = &a->views[i], .width = a->extent.width,
-                                      .height = a->extent.height, .layers = 1};
+                                      .attachmentCount = a->depth_on ? 2u : 1u, .pAttachments = both,
+                                      .width = a->extent.width, .height = a->extent.height, .layers = 1};
         r = a->vk.fn.vkCreateImageView(a->vk.device, &view, NULL, &a->views[i]);
+        both[0] = a->views[i], both[1] = a->depth_view;
         r = r != VK_SUCCESS ? r : a->vk.fn.vkCreateFramebuffer(a->vk.device, &fb, NULL, &a->framebuffers[i]);
     }
     return r;
@@ -276,6 +317,9 @@ static VkResult make_pipeline(struct accel *a) {
                                                 .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA};
     VkPipelineColorBlendStateCreateInfo blend = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
                                                  .attachmentCount = 1, .pAttachments = &over};
+    VkPipelineDepthStencilStateCreateInfo order = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+                                                   .depthTestEnable = a->depth_on, .depthWriteEnable = a->depth_on,
+                                                   .depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL};
     VkDynamicState clip = VK_DYNAMIC_STATE_SCISSOR;
     VkPipelineDynamicStateCreateInfo dynamic = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
                                                 .dynamicStateCount = 1, .pDynamicStates = &clip};
@@ -283,7 +327,8 @@ static VkResult make_pipeline(struct accel *a) {
                                          .pStages = stages, .pVertexInputState = &input,
                                          .pInputAssemblyState = &assembly, .pViewportState = &viewport,
                                          .pRasterizationState = &raster, .pMultisampleState = &ms,
-                                         .pColorBlendState = &blend, .pDynamicState = &dynamic, .layout = a->layout,
+                                         .pColorBlendState = &blend, .pDepthStencilState = &order,
+                                         .pDynamicState = &dynamic, .layout = a->layout,
                                          .renderPass = a->pass};
     return a->vk.fn.vkCreateGraphicsPipelines(a->vk.device, VK_NULL_HANDLE, 1, &info, NULL, &a->pipeline);
 }
@@ -369,7 +414,9 @@ static VkResult set_up(struct accel *a, uint32_t width, uint32_t height, const c
         *step = "the pictures to draw into", r = a->offscreen ? own_pictures(a, width, height) : on_the_display(a);
     }
     if (r == VK_SUCCESS) {
-        *step = "the render pass and targets", r = make_pass(a), r = r != VK_SUCCESS ? r : make_targets(a);
+        a->depth_on = getenv("ACCEL_DEPTH") != NULL;
+        *step = "the render pass and targets", r = a->depth_on ? make_depth(a) : VK_SUCCESS;
+        r = r != VK_SUCCESS ? r : make_pass(a), r = r != VK_SUCCESS ? r : make_targets(a);
     }
     if (r == VK_SUCCESS) {
         *step = "the pipeline", r = make_layouts(a), r = r != VK_SUCCESS ? r : make_pipeline(a);
@@ -435,13 +482,13 @@ static VkResult record(struct accel *a, uint32_t i, const struct accel_list *lis
     VkCommandBuffer cmd = a->cmds[i];
     VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                       .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    VkClearValue cleared;
+    VkClearValue cleared[2] = {{.color = {{0}}}, {.depthStencil = {0.0f, 0}}};
     VkRenderPassBeginInfo pass = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = a->pass,
                                   .framebuffer = a->framebuffers[i], .renderArea = {{0, 0}, a->extent},
-                                  .clearValueCount = 1, .pClearValues = &cleared};
+                                  .clearValueCount = a->depth_on ? 2u : 1u, .pClearValues = cleared};
     float size[2] = {(float)a->extent.width, (float)a->extent.height};
     VkResult r;
-    clear_value(clear, &cleared);
+    clear_value(clear, &cleared[0]);
     memcpy(a->quads[i].map, list->quads, (size_t)list->n * sizeof(struct accel_quad));
     r = gh_buffer_flush(&a->vk, &a->quads[i]);
     r = r != VK_SUCCESS ? r : a->vk.fn.vkBeginCommandBuffer(cmd, &begin);

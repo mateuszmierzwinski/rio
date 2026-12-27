@@ -89,6 +89,15 @@ What that says:
   800x600 in a desktop window, where Imagination's proprietary driver is reported at 450 to 530 on this chip; and
   a kernel patch that runs the core at 594 MHz, where mainline and RIO run it at 410.
 
+- **A depth buffer with each quad's order as its depth changes nothing** (`ACCEL_DEPTH=1`: 1, 2 and 9 opaque
+  layers cost what they cost without it), so it is not that the hardware lacks an order to cull by.
+- **It is the fragment job, not the sorting into tiles** (`/proc/gpujobs`): geometry 0.3 ms for one layer and 0.6 ms
+  for nine; the fragment job 7 ms and 62 ms.
+- Rated: 4 pixels a clock (Imagination's figures for BXE-4-32), 1.6 gigapixels a second at 409.6 MHz. Measured:
+  about 0.11 through the visibility stage, 0.07 with a trivial shader: a fifteenth to a twentieth.
+- Mesa lists this core as "unsupported, not under active development"; the firmware in Imagination's repository
+  for it is the one in use (same bytes).
+
 Open, in the order they would pay: the core clock (up to 1.45 times, a value to be taken from StarFive's tree);
 why opaque overdraw is processed (Mesa or the power-up); what the proprietary stack does on this board for the
 same scene (the ceiling).

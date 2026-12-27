@@ -31,5 +31,7 @@ void main()
 	color = mix(q.color, q.color2, clamp(along.y, 0.0, 1.0));
 	half_radius_soft = vec4(0.5 * q.rect.zw, q.shape.x, q.shape.y);
 	kind = q.shape.z;
-	gl_Position = vec4(p / target.size * 2.0 - 1.0, 0.0, 1.0);
+	// Depth is the quad's place in the list: later is nearer. With a depth
+	// buffer the hardware sheds what a later opaque quad hides before shading it.
+	gl_Position = vec4(p / target.size * 2.0 - 1.0, float(gl_InstanceIndex + 1) / 8192.0, 1.0);
 }

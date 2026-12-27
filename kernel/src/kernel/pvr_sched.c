@@ -9,6 +9,7 @@
 #include "drivers/pvr/pvr_gpu.h"
 #include "kernel/mem.h"
 #include "kernel/sched.h"
+#include "lib/kfmt.h"
 #include "pvr_rogue_fwif_client.h"
 
 #define WAITS_IN_ONE ROGUE_FWIF_CCB_CMD_MAX_UFOS
@@ -98,8 +99,62 @@ void pvr_sched_progress(void) {
 
 /* ── done ───────────────────────────────────────────────────────────────── */
 
+/* How long jobs were with the firmware, by kind (pvr_sched_times). */
+#define JOB_KINDS 4u
+static struct {
+    uint64_t n, total_ns, worst_ns;
+} times[JOB_KINDS];
+static struct {
+    uint64_t n, total_ns, worst_ns;
+} painting; /* a fragment job, from its geometry's end (or its own start) to its end */
+static uint64_t geometry_ended_ns;
+
+static void time_it(const struct pvr_job *j) {
+    uint64_t now = timer_ns(), took = now - j->given_ns, since;
+    uint32_t kind = (uint32_t)j->type < JOB_KINDS ? (uint32_t)j->type : JOB_KINDS - 1u;
+    times[kind].n++, times[kind].total_ns += took;
+    times[kind].worst_ns = took > times[kind].worst_ns ? took : times[kind].worst_ns;
+    if (j->type == PVR_JOB_GEOMETRY) {
+        geometry_ended_ns = now;
+    } else if (j->type == PVR_JOB_FRAGMENT) {
+        since = now - (geometry_ended_ns > j->given_ns ? geometry_ended_ns : j->given_ns);
+        painting.n++, painting.total_ns += since;
+        painting.worst_ns = since > painting.worst_ns ? since : painting.worst_ns;
+    }
+}
+
+uint32_t pvr_sched_times(char *out, uint32_t room) {
+    static const char *const names[JOB_KINDS] = {"geometry", "fragment", "compute", "transfer"};
+    size_t at = 0;
+    for (uint32_t k = 0; k < JOB_KINDS && at < room; k++) {
+        at += kfmt_snprintf(out + at, room - at, "%s: %llu jobs, %llu us in all, avg %llu us, worst %llu us\n", names[k],
+                            (unsigned long long)times[k].n, (unsigned long long)(times[k].total_ns / 1000u),
+                            (unsigned long long)(times[k].n != 0 ? times[k].total_ns / times[k].n / 1000u : 0u),
+                            (unsigned long long)(times[k].worst_ns / 1000u));
+    }
+    if (at < room) {
+        at += kfmt_snprintf(out + at, room - at, "painting_after_geometry: %llu jobs, avg %llu us, worst %llu us\n",
+                            (unsigned long long)painting.n,
+                            (unsigned long long)(painting.n != 0 ? painting.total_ns / painting.n / 1000u : 0u),
+                            (unsigned long long)(painting.worst_ns / 1000u));
+    }
+    return at < room ? (uint32_t)at : room;
+}
+
+int32_t pvr_sched_times_reset(const char *text, uint32_t n) {
+    (void)text;
+    for (uint32_t k = 0; k < JOB_KINDS; k++) {
+        times[k].n = times[k].total_ns = times[k].worst_ns = 0;
+    }
+    painting.n = painting.total_ns = painting.worst_ns = 0;
+    return (int32_t)n;
+}
+
 /* Whoever waits for j goes on. */
 static void end(struct pvr_job *j) {
+    if (j->state == PVR_JOB_IN_FIRMWARE) {
+        time_it(j);
+    }
     if (j->pair != NULL) {
         j->pair->pair = NULL;
         j->pair = NULL;
@@ -206,6 +261,7 @@ static void put_job(struct pvr_job *j) {
     done = (struct rogue_fwif_ufo){.addr = q->timeline.address, .value = j->number};
     pvr_cccb_put(&q->ring, ROGUE_FWIF_CCB_CMD_TYPE_UPDATE, &done, sizeof done, 0);
     j->state = PVR_JOB_IN_FIRMWARE;
+    j->given_ns = timer_ns();
     if (running++ == 0) {
         pvr_sched_progress();
     }

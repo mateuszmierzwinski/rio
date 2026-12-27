@@ -118,6 +118,7 @@
 #include "kernel/wallclock.h"
 #include "drivers/temp_jh7110.h"
 #include "drivers/xhci.h"
+#include "kernel/pvr_sched.h"
 #include "kernel/vpu_node.h"
 #include "kernel/vpu_pictures.h"
 #include "kernel/vpudev.h"
@@ -6848,6 +6849,10 @@ static void offer_the_gpu(uint64_t dtb) {
         kprintf("drm: rc %d\n", drmdev_install());
         if (fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) == KERR_OK) {
             kprintf("pvr: node rc %d\n", pvrdev_install(&fdt, cmdline_has(boot_cmdline, "minikern.pvrkdl")));
+            if (procfs_add("/proc/gpujobs", pvr_sched_times) != KERR_OK ||
+                procfs_add_writer("/proc/gpujobs", pvr_sched_times_reset) != KERR_OK) {
+                kprintf("pvr: /proc/gpujobs could not be registered\n");
+            }
         }
     }
 }

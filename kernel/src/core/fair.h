@@ -69,24 +69,6 @@ uint64_t fair_slice_ns(uint32_t weight, uint32_t total_weight, uint64_t target_n
  */
 uint64_t fair_wake_vruntime(uint64_t own, uint64_t minimum, uint64_t credit_ns);
 
-/* **The floor of the virtual clocks only moves forward** (2026-12-26).
- *
- * A thread's virtual clock is the processor time it has had, by weight, and
- * the floor is what a woken or new thread is placed by. It was the least
- * clock among the threads runnable at that moment, which goes *back* when
- * the only thing running is young: a shell with half a second on its clock
- * starts six programs near half a second, and a daemon that has run for ten
- * seconds since the boot (the sound server) is ten seconds "ahead" of them
- * all: it gets no turn until each newcomer has used ten seconds itself. A
- * film's sound stopped, and its picture with it, whenever anything else was
- * busy. Kept as the greatest such minimum ever seen, the floor follows
- * whoever runs alone, sleepers are lifted to it when they wake, and nobody
- * is left with a lifetime's clock against a newcomer's.
- *
- * `least` is the least clock among runnable threads now, `any` whether there
- * is one. */
-uint64_t fair_floor_next(uint64_t floor, uint64_t least, bool any);
-
 /* Where a **new** thread's virtual clock starts: at its creator's, or at
  * a slice past the minimum when the creator is behind that (or there is
  * none: 0).

@@ -684,14 +684,15 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   segment's memory past its file part is left to the first touch (`minikern.eagerbss` is the way it was): a Go
   program's 32 MiB of `.bss` was 8,282 pages zeroed at every start, 69 ms with the lock, 17 ms now. **A page two
   segments meet on that came from the cache is copied before the second writes into it** (`own_copy_of`).
-- **The fair class's floor only moves forward** (2026-12-26, `fair_floor_next`, `min_vruntime` in `sched.c`). A
-  thread's virtual clock is the processor time it has had; the floor a woken or new thread is placed by was the
-  least clock among the threads runnable at that moment, which goes back when only something young runs. A daemon
-  with ten seconds on its clock (soundd) then got no turn until each newly started busy program had used ten
-  seconds itself: under six busy loops a tone through libpulse played nothing (its ten seconds took fifty and
-  more), and YouTube's clock, which follows the audio device, stood still. Kept as the greatest minimum ever seen,
-  it follows whoever runs alone, and sleepers are lifted to it when they wake: the same tone now plays in real time
-  under the same load. **KDL's `threads` shows `vruntime_ms`: one far above the rest is this.**
+- **A sound server's place is the real-time class, not a change to the fair floor** (2026-12-26). soundd, a
+  daemon with ten seconds on its clock, got no turn while newly started busy programs ran (the fair floor is the
+  least clock among the runnable threads of the moment and falls back when something young runs): a tone under six
+  busy loops played nothing and YouTube's clock stood. Making the floor only move forward cured that **and stopped
+  YouTube from ever starting in Firefox** (the page's second track never arrived; kernel with only that change 0
+  of 2 starts, the kernel before it plays: bisected the same day), so it was taken out again. soundd's mixing thread
+  is round-robin 30 instead, and the tone plays in real time under the same load. **A long-running fair-class
+  daemon is still behind young programs**: that unfairness is open, and whatever fixes it is tested with a
+  browser as well as with a tone. KDL's `threads` shows `vruntime_ms`: one far above the rest is this.
 - **A new thread is not a thread that woke** (2026-12-26, `fair_start_vruntime`). It starts at its creator's
   virtual clock, at least a slice behind the head of the queue. With a waker's credit, a loop that starts programs
   kept the head of the queue for its newborns: a terminal's key took 0.2 s to show and an ordinary thread woke
@@ -709,6 +710,11 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
 - **The table of TCP connections holds 256** (2026-12-26; it was 64). `/proc/net/stack` says `tcp_most_in_use` and
   `tcp_table_full`: a browser's page was seen to hold 27 at once, so 64 was not what stalled YouTube, but one
   more window would have met it.
+- **`/proc/gpujobs`** (2026-12-26, `pvr_sched_times`): for each kind of GPU job how many ended and how long they
+  were with the firmware, and for fragment jobs how long after their geometry ended; `echo 0 >` starts anew. A
+  full-screen quad at 720p: geometry 0.3 ms, the fragment job 7 ms (nine opaque layers: 0.6 ms and 62 ms). Mesa
+  hands in two fragment jobs a frame. The questions about this GPU's speed start here
+  (`userland/ui/accel/README.md`).
 - **KDL's `threads` shows each thread's class and virtual clock** (`rt=`, `vruntime_ms=`, 2026-12-26): who the
   fair class will run next, when something seems starved.
 - **The report of a dying program names the thread and the mapping at the fault** (2026-12-26): "in thread 396

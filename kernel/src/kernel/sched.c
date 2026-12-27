@@ -1884,10 +1884,6 @@ static uint32_t waiting_count(void) {
  * do. A waking thread is placed relative to this, which is what stops it
  * either monopolising the processor to catch up or being handed a fresh
  * claim every time it sleeps. */
-/* The fair class's floor (`fair_floor_next`): the least clock among the
- * runnable threads, and never less than it has been. */
-static uint64_t fair_floor;
-
 static uint64_t min_vruntime(void) {
     uint64_t least = 0;
     bool any = false;
@@ -1900,8 +1896,7 @@ static uint64_t min_vruntime(void) {
             any = true;
         }
     }
-    fair_floor = fair_floor_next(fair_floor, least, any);
-    return fair_floor;
+    return any ? least : 0;
 }
 
 /* What the runnable threads weigh between them, which is the denominator of
