@@ -66,6 +66,17 @@ int vpu_pictures_put_up(uint32_t index);
 /* A shown frame back to the decoder unseen. */
 void vpu_pictures_give_back(uint32_t index);
 
+/* Shown frame `index` as memory, for whoever gives it to the GPU: the area
+ * all shown frames lie in, where this one begins in it, how long it is, and
+ * where in it its chroma begins (NV12: the luma first). KERR_INVAL for a
+ * frame there is none of. */
+struct area;
+int vpu_pictures_frame_memory(uint32_t index, struct area **area, uint64_t *offset, uint32_t *bytes, uint32_t *chroma_at);
+
+/* Whether a picture command is with the unit, asked and not yet answered
+ * (it may be waiting for more of the stream). */
+bool vpu_pictures_waiting(void);
+
 /* The frames' geometry, for whoever shows them. */
 void vpu_pictures_geometry(uint32_t *width, uint32_t *height, uint32_t *stride, uint32_t *count);
 

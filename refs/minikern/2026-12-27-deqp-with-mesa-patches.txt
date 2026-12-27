@@ -9,3 +9,8 @@
 07:01:15 run_cts_minikern: 16943 cases; # up=1 asleep=0 core=36.50.54.182 core_hz=614399999 lost=250444 sent=31636 interrupts=42594 missed=0 from_firmware=0 resets=0 sleeps=0
 07:28:24 run_cts_minikern:    4644 NotSupported   12299 Pass ; # up=1 asleep=0 core=36.50.54.182 core_hz=614399999 lost=608034 sent=87658 interrupts=101317 missed=0 from_firmware=234 resets=0 sleeps=0
 07:28:24 run_cts_minikern: 0 differ from Linux, 0 of them for the worse; /home/mmierzwinski/ExtDrive/RIO/.cache/cts/20261227T070103Z
+
+# With the eighth patch (0008, an imported plane's offset), kernel with VPU_IOC_FRAME_GPU:
+08:13:05 run_cts_minikern: 16943 cases; # up=1 asleep=0 core=36.50.54.182 core_hz=614399999 lost=26007 sent=3902 interrupts=5499 missed=0 from_firmware=0 resets=0 sleeps=0
+08:40:01 run_cts_minikern:    4644 NotSupported   12299 Pass ; # up=1 asleep=0 core=36.50.54.182 core_hz=614399999 lost=381370 sent=59637 interrupts=63864 missed=0 from_firmware=233 resets=0 sleeps=0
+08:40:02 run_cts_minikern: 0 differ from Linux, 0 of them for the worse; /home/mmierzwinski/ExtDrive/RIO/.cache/cts/20261227T081253Z

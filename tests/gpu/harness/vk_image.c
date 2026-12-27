@@ -79,8 +79,10 @@ VkResult gh_image_create(struct gh_vk *ctx, uint32_t width, uint32_t height, VkF
 // Vulkan takes the duplicate when the import works) and binds the image
 // `offset` bytes into it. The offset is
 // given at the bind and not as the plane's (VkSubresourceLayout.offset), which
-// Mesa's PowerVR driver reads the row pitch of and nothing else: a picture that
-// began inside a page was sampled from the page's start (2026-12-27).
+// Mesa's PowerVR driver as released reads the row pitch of and nothing else: a
+// picture that began inside a page was sampled from the page's start
+// (2026-12-27; RIO's patch 0008 makes the driver take the plane's offset, and
+// this way works with and without it).
 static VkResult import_memory(struct gh_vk *ctx, struct gh_image *img, int dmabuf, VkDeviceSize offset)
 {
 	VkImportMemoryFdInfoKHR from = {.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,

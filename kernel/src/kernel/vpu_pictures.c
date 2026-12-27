@@ -193,7 +193,8 @@ static int ask_for_a_picture(void) {
  * then waited for. KERR_AGAIN when the unit wants more of the stream first,
  * or has not finished within `patience_ns`: **the command is still its to
  * finish, and is not asked again** (asked again, the queue of two fills and
- * results come out of step: a played film stalled for seconds). */
+ * results come out of step: a played film stalled for seconds).
+ */
 static int decode_one(void) {
     uint32_t raised = 0;
     uint64_t from = timer_ns(), took;
@@ -251,6 +252,20 @@ int vpu_pictures_put_up(uint32_t index) {
         vpu_pictures_give_back(back);
     }
     return KERR_OK;
+}
+
+int vpu_pictures_frame_memory(uint32_t index, struct area **area, uint64_t *offset, uint32_t *bytes, uint32_t *chroma_at) {
+    if (frames.shown.area == NULL || index >= frames.shown_count) {
+        return KERR_INVAL;
+    }
+    *area = frames.shown.area;
+    *offset = (uint64_t)index * frames.size.shown;
+    *bytes = frames.size.shown, *chroma_at = frames.size.shown_luma;
+    return KERR_OK;
+}
+
+bool vpu_pictures_waiting(void) {
+    return picture.asked;
 }
 
 void vpu_pictures_geometry(uint32_t *width, uint32_t *height, uint32_t *stride, uint32_t *count) {

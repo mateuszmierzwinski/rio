@@ -21,49 +21,71 @@ closes. The picture keeps 12 pixels of the window's glass around it, as every wi
 
 ## How it is made
 
-- `src/controls.c` is the bar: where things are, what a place means, how a film fits a window, the clock's
-  text, the bar's picture. Pure; `bazel test //userland/ui/apps/vlc/...`.
-- `src/vlc_main.c` is the player. VLC decodes each picture into memory of ours, already scaled to the window
-  (libvlc's picture callbacks, BGRA), and it is copied into the window when VLC says it is due. VLC's thread
-  only says what size the film wants; our thread makes the window that size, because libui waits for the
-  desktop's answer on the events it reads.
-- VLC itself: stage `vlc` of `tools/toolchain/build_media_musl.sh` (pinned by sha256; VideoLAN's signature
+- **VLC itself**: stage `vlc` of `tools/toolchain/build_media_musl.sh` (pinned by sha256; VideoLAN's signature
   checked when the pin was taken) into `.cache/b5/vlc-stage`. Only what RIO needs is switched on: 227 plugins,
-  6.6 MB stripped. libvlc and libvlccore are LGPL-2.1-or-later and are used through libvlc's public interface;
+  6.6 MB stripped. libvlc and libvlccore are LGPL-2.1-or-later and are used through their public interfaces;
   nothing of VLC is in this repository.
-- `sh build_board.sh` builds `out/rio-vlc`.
+- **`plugin/rio_vpu.c`** is a VLC "video decoder" module of ours (MIT): H.264 on the JH7110's video unit. VLC
+  gives it a picture at a time; it writes each to `/dev/video-decoder` as Annex B in one call, and for each
+  frame the unit puts out it queues a 16x16 stand-in picture that names the frame (`src/vpu_token.h`). VLC keeps
+  time, order and sound around the stand-ins as around any pictures. Its priority is above FFmpeg's: without
+  the unit, or for anything but H.264, VLC falls back to FFmpeg by itself.
+- **`src/vlc_main.c`** is the player. One thread, the renderer, owns a GL context and the window's pictures
+  (a window the GPU draws: `rio_window`, displayd's `REQ_SHOW`). When VLC says a stand-in is due, the renderer
+  samples the unit's frame where it lies (`tests/gpu/gl/vpugl.h`: the kernel's `VPU_IOC_FRAME_GPU`, luma and
+  chroma as two textures, NV12 to RGB in a shader) into the window's picture: **no pixel of the film passes a
+  processor**. A film FFmpeg decodes arrives as memory and is uploaded as a texture. The bar and the file's
+  name are drawn by canvas into a sheet the size of the window's content, uploaded when they change, and laid
+  over the picture.
+- **`src/controls.c`** is the bar: where things are, what a place means, how a film fits a window, the clock's
+  text, the bar's picture. Pure; `bazel test //userland/ui/apps/vlc/...`.
+- `sh build_board.sh` builds `out/rio-vlc` and `out/librio_vpu_plugin.so`.
 
 ## On the board
 
 - `/usr/bin/rio-vlc`; `/usr/lib/libvlc.so.5`, `/usr/lib/libvlccore.so.9`, `/usr/lib/vlc/libvlc_pulse.so.0`
-  and `/usr/lib/vlc/plugins/` from the stage; FFmpeg 9.1 and libpulse are the ones mpv uses, in `/usr/lib`.
+  and `/usr/lib/vlc/plugins/` from the stage, with `librio_vpu_plugin.so` in `plugins/codec/`; FFmpeg 9.1 and
+  libpulse are the ones mpv uses, in `/usr/lib`; EGL and GLES in `/opt/rio/gl/lib`.
 - The areas policy admits it to the window and sound areas; after swapping the binary,
   `areactl -dir /etc/rio/areas.d`.
 
-## What it does today, measured (2026-12-27, Big Buck Bunny 1080p30, H.264 with MP2 sound)
+## Measured (2026-12-27, Big Buck Bunny 1080p30, H.264 with MP3 sound, shown at 960x540)
 
-It plays, with sound, in a 960x540 picture, seeks and pauses; the film's MP3 track as a file of its own plays in
-the small window a song gets (its name, the bar). **A processor decodes, and 1080p is more than
-this board's four can do in time**: 90% of all of them busy, and VLC still drops pictures it decoded too late
-(385 in 40 s). The pictures it shows are whole. Two of VLC's settings are fixed for that:
+| | a processor decodes (FFmpeg) | the video unit decodes |
+|---|---|---|
+| frames a second | under 30: VLC drops what comes late (385 in 40 s) | 30.0 (150 frames every 5.0 s) |
+| pictures VLC calls too late, in 30 s | hundreds | 6 |
+| the four processors | 90% busy | 68% idle |
+| a frame inside the decoder | all four processors' time | 8 ms in the unit |
 
-| Setting | Why |
-|---|---|
-| `--avcodec-skiploopfilter=4` | the loop filter costs a late decoder more time than it has |
-| `--no-avcodec-hurry-up` | "hurrying" skips pictures the next ones are built from: the screen showed wreckage until the next key picture |
+It plays with sound, pauses, and seeks (to 6:10: the picture is right and runs on). The film's MP3 track as a
+file of its own plays in the small window a song gets.
 
-What it taught RIO's libpulse (`userland/soundd/pulse`): VLC needed five calls and six names it did not have
-(`pa_sw_cvolume_multiply_scalar`, `pa_channel_map_to_name`, `pa_context_move_sink_input_by_name` and `_by_index`,
-`pa_context_get_source_info_by_index`; a stream event and five property names), and it showed that
-`pa_stream_get_timing_info` must be current at every ask: answered from the last periodic refresh, the latency
-VLC reckons (the write index less the time played) fell without end, and VLC padded with silence, flushed, and
-dropped pictures for being "5 seconds late".
+## What it took, in the order it was found
+
+1. **RIO's libpulse** lacked five calls and six names VLC uses, and answered `pa_stream_get_timing_info` from
+   its last periodic refresh: the latency VLC reckons from it fell without end, and VLC padded with silence,
+   flushed and dropped pictures as "5 seconds late". Current at every ask now.
+2. **A processor is too slow for 1080p here**, and VLC's "hurry up" then skips pictures the next ones are built
+   from. The software path keeps `--avcodec-skiploopfilter=4 --no-avcodec-hurry-up`: fewer pictures, whole.
+3. **The unit's frames were not reachable**: they went to a display plane only. `VPU_IOC_FRAME_GPU` gives a
+   frame as a GPU buffer. Mesa's PowerVR driver ignored an imported plane's offset (patch 0008), which the
+   chroma plane needs.
+4. **The unit decodes what it has as whole pictures**: a write is a whole picture now, taken whole or not at
+   all (`kernel/CLAUDE.md`).
+5. **VLC lets pictures go without a word** (before a seek's target; late). The module hears it through the
+   picture's context, and a frame goes back to the unit when VLC drops its stand-in unshown. A frame the player
+   has claimed for the screen stays out until the next one is due.
+6. **The unit has few frames to spare** (two beyond what the stream needs, eight in all): the module gives it a
+   picture only while fewer than three frames are out. Without that it ran dry after 19 frames, all of them in
+   VLC's queue, and then refused every command. And asked "another frame?" when it has nothing to decode, the
+   unit answers only after 40 ms: the module asks once for each picture it gave.
 
 ## Not there yet
 
-- **The video unit.** The JH7110's decoder does 1080p60 with the machine 96% idle (`rio-video -hw`), but it
-  shows its frames on a display plane and gives no program their pixels. VLC needs them in its window: the
-  unit's frames as memory the desktop's GPU can sample (NV12, converted in a shader) is the step that makes
-  1080p play here.
+- 1080p60 in a window: converting a frame on the GPU takes about 10 ms at 960x540 and 40 ms at 1920x1080, and
+  the desktop composes on the same GPU. `rio-video -hw` shows 1080p60 on the display's own plane.
+- H.265 (the unit has it; the kernel's driver does not yet), a stream whose size changes.
 - Opening a file from inside the program, or from Files; a place in the Menu (it needs a file to start).
-- Resizing the window, full screen, subtitles, a playlist, the audio-only window showing more than the name.
+- Resizing the window, full screen, subtitles, a playlist.
+- After a seek VLC calls some pictures late while it catches up (90 in the first seconds).

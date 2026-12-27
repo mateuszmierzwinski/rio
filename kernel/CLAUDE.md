@@ -517,6 +517,26 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     **a device that answers "again" to a blocking `write` must say when it is ready** (`chardev_wake`): the kernel
     sleeps the writer until then, and a reader slept on while its film stood; and the header is tried after
     16 KiB, since a film that opens on black sends less than 256 KiB in two seconds.
+  - **A write to the device is whole pictures, taken whole or not at all** (2026-12-27). The unit is told the
+    stream ends where it was written to and decodes what it has: a picture that arrived in two writes, with the
+    unit run dry between them, came out broken, and every picture built on it (a test that wrote 64 KiB at a
+    time: frame 250 was 23 levels a channel from a software decoder's). EAGAIN when there is no room for all of
+    a call, EFBIG for one larger than the 4 MiB buffer.
+  - **A frame as a GPU buffer: `VPU_IOC_FRAME_GPU`** (2026-12-27, for VLC in a window). The frame's whole pages
+    as a dma-buf (a part of the frames' area, as `NAMEDAREA_IOC_GPU_PART` gives a window's), with where the
+    frame begins in it and where its chroma begins; GL samples luma and chroma as two textures and converts in
+    a shader, and the program gives the frame back with DROP once the GPU has read it. `tests/gpu/gl/vpuframe`
+    proves it against a software decoder (2.6 levels a channel) and times it (41.7 frames a second into
+    960x540). ENOTTY without `minikern.pvr`.
+  - **What the unit wants of whoever feeds it** (2026-12-27, found with VLC's module):
+    it has eight frames for showing, two more than this stream needs, and with every spare one out with the
+    program it decodes nothing; its commands then pile up and it refuses them ("reason 0x1", in the log), for
+    good. A program keeps at most three frames out. Asked for a frame when it has nothing left to decode, it
+    answers only after its own "stream empty" some 40 ms later, which must be waited out (leaving sooner broke
+    the sequence): a program asks once for each picture it wrote. The device tells the unit of new stream only
+    when a picture command is waiting for it; the next command names the stream's end anyway.
+  - **A reboot hung once with the unit in that refusing state** (2026-12-27: the console's last line was
+    "reboot: restarting", the relay brought the board back). Not reproduced, not understood.
   - Not there yet: the unit's interrupt, more than 8 shown frames, H.265, a stream that changes size, two commands
     in flight (the queue takes two), a place on the screen other than the whole of it, seeking.
   - **`minikern.contig=` in `/boot/cmdline.txt` does nothing**: the pool is taken (`areas_start`) before that file

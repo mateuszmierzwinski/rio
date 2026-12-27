@@ -106,3 +106,31 @@ a second: what is left between 405 and that is zink's own work a frame and the s
 
 The board's pictures are the laptop's (`-ppm`). **A timing run saves its picture and somebody looks at it**:
 on 2026-12-26 a firmware setting made "nine layers in 1.1 ms", and the pictures were one flat colour.
+
+## A film frame from the video unit to a picture, through the GPU alone (2026-12-27)
+
+`vpuframe <raw H.264 file> [frame] [-ppm file] [-time n] [-size w h]` is the test of the kernel's
+`VPU_IOC_FRAME_GPU` (`kernel/src/kernel/vpu_node.h`) and of `vpugl.h`, which rio-vlc uses: the unit
+(`/dev/video-decoder`) decodes, the kernel gives the frame's memory as a GPU buffer, its luma is imported as an
+R8 texture and its chroma as a GR88 one at its offset in the same buffer (Mesa patch 0008 makes that offset
+count), and a fragment shader converts (BT.709, video range) into a picture. No pixel passes a processor.
+
+| Big Buck Bunny 1080p30, on the board | |
+|---|---|
+| frames 300 and 1000 against a software decoder's (FFmpeg, same matrix), mean difference a channel of 255 | 2.6 and 2.8 |
+| a frame decoded, converted to 960x540, finished and given back | 23.8 ms: 42.1 a second |
+| the same converted to 1920x1080 | 53.6 ms: 18.7 a second |
+| of that the GPU's fragment work, by `/proc/gpujobs` | about 10 ms at 960x540, 40 ms at 1920x1080 |
+
+Two things it found:
+
+- **The unit decodes what it has been given as whole pictures.** Fed 64 KiB at a time, it ran dry in the middle
+  of pictures and decoded the halves: frame 250 was 23 levels from the software decoder's, frame 300 fifty, and
+  the pictures looked washed over. The device now takes a write whole or not at all, and a program writes one
+  picture (access unit) a call; `picture_end` here finds where one ends in a raw stream.
+- **A frame's textures are made once.** Its memory is the same for the whole stream; importing every frame anew
+  cost 62 ms a frame.
+
+What is left: the shader's cost a pixel (about 20 ns, against 8 for a plain quad), and 1080p60 needs the display
+plane (`rio-video -hw`), which converts in the display controller.
+

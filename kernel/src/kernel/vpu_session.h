@@ -30,6 +30,11 @@ int vpu_session_start(void);
  * many of the bytes there was room for. */
 uint32_t vpu_session_push(const uint8_t *bytes, uint32_t n);
 
+/* How many more bytes the stream's buffer takes now, and how many it holds
+ * at most (a write larger than that can never be taken whole). */
+uint32_t vpu_session_room(void);
+uint32_t vpu_session_most(void);
+
 /* How many bytes have been pushed in all, and whether the stream was ended. */
 uint64_t vpu_session_pushed(void);
 void vpu_session_end_of_stream(void);

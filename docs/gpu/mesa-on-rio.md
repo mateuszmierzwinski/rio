@@ -38,6 +38,7 @@ proportion to its draws has found another place like patch 0005's.
 | 0005 pvr: one spill and one scratch allocation a stage for a command buffer | `src/imagination/vulkan/pvr_arch_cmd_buffer.c`, `pvr_cmd_buffer.h` | **Processor time, not GPU time.** At every draw after a descriptor set or a pipeline was bound, each stage's spill and scratch memory was allocated anew (384 KiB for a vertex shader with a 48-byte constant array): new kernel buffers made, mapped into the GPU and freed, about 2 ms a draw. A command buffer's draws now share one allocation a stage | `PVR_INSTANCE_MEMORY_PER_DRAW=1` |
 | 0006 pvr: small buffers given back are kept and handed out again | `src/imagination/vulkan/pvr_bo.c`, `pvr_bo.h`, `pvr_arch_device.c` | **Processor time.** Every frame created and destroyed two kernel buffers (its control stream, and a suballocator's backing that a large allocation had evicted). Freed plain buffers up to 1 MiB are kept mapped, eight at most, and reused by size | `PVR_NO_KEPT_BUFFERS=1` |
 | 0007 pvr: dynamic renders of one shape share a render state, kept for the next | `src/imagination/vulkan/pvr_device.c`, `pvr_device.h`, `pvr_framebuffer.h`, `pvr_arch_cmd_buffer.c` | **Processor time, the largest so far.** Every `vkCmdBeginRendering` (zink renders so) built a render state and the command buffer's reset destroyed it: a free list, a render target dataset and five buffers in the kernel a frame. A state depends on the render's shape only, so renders of one shape share one, as renders through one framebuffer always have, and eight idle ones are kept | `PVR_NO_RENDER_STATE_CACHE=1` |
+| 0008 pvr: an image with an explicit plane layout begins at the plane's offset | `src/imagination/vulkan/pvr_image.c`, `pvr_image.h` | **A wrong picture.** An imported image's plane offset (`VkSubresourceLayout.offset`; EGL's `EGL_DMA_BUF_PLANE0_OFFSET_EXT` through zink) was refused by an assert only, so a release build sampled from the memory's start. Needed for a decoder's NV12 chroma plane and for pictures that are parts of larger buffers | none: it is a correction |
 
 Each control restores Mesa's behaviour in a running program, so a suspected regression is checked in one run.
 
@@ -126,6 +127,10 @@ first. **Run it again after every change to a patch.**
      (upstream's FIXME there asks for a cache: if they wrote one, drop the patch). Check with `/proc/drmcalls`
      before and after a GL run: requests 0x49 and 0x4b (a free list and a render target dataset created) must not
      grow with the frames.
+   - **0008**: look in `pvr_pick_modifier` whether a non-zero `pPlaneLayouts[0].offset` is still answered with
+     an error that only an assert reads, and in `pvr_BindImageMemory2` whether the offset is used. Check with
+     `vpuframe` (`tests/gpu/gl/README.md`): the chroma of a frame is imported at an offset, and a picture with
+     wrong colours is this.
    - **0002**: look in `zink_screen.c` whether the device is still created with every supported feature
      (`pEnabledFeatures = &screen->info.feats.features`) and whether `have_EXT_color_write_enable` still decides
      the dynamic state. Carry the two assignments to a place that runs after the driver is identified and before

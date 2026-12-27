@@ -2,17 +2,36 @@
  * `video` group, one holder at a time). Not V4L2: the few calls a player
  * needs, and frames that go to the screen without passing through it.
  *
- *   write()        more of a raw H.264 stream (Annex B). A short count when
- *                  the unit's buffer fills; with it full, a blocking
- *                  descriptor waits for room (another thread's NEXT makes
- *                  it) and a non-blocking one says EAGAIN.
+ *   write()        more of a raw H.264 stream (Annex B): **whole pictures
+ *                  (access units), each call taken whole or not at all**.
+ *                  The unit decodes what it has been given as whole
+ *                  pictures: one that arrived in two calls can come out
+ *                  broken. With no room for all of a call, a blocking
+ *                  descriptor waits for it (another thread's NEXT makes
+ *                  it) and a non-blocking one says EAGAIN; a call larger
+ *                  than the unit's buffer (4 MiB) is EFBIG.
  *   VPU_IOC_NEXT   decodes until a frame comes out for showing and says
  *                  which. EAGAIN: the unit wants more of the stream first.
+ *                  **Asked when the unit has nothing left to decode, it
+ *                  answers only after some 40 ms** (the unit's own "stream
+ *                  empty", which must be heard out): a program asks once
+ *                  for each picture it wrote, not "anything else?" after
+ *                  every frame.
  *                  `ended` set: the stream is over.
  *   VPU_IOC_SHOW   that frame on the screen now: the display controller
  *                  scans it as it is (NV12), scaled to the screen. The
  *                  decoder gets it back two frames later.
- *   VPU_IOC_DROP   that frame back to the decoder unseen (it came too late).
+ *   VPU_IOC_DROP   that frame back to the decoder unseen (it came too late),
+ *                  or once the program is done with its memory (below).
+ *   VPU_IOC_FRAME_GPU  that frame's memory as a buffer of the GPU's kind (a
+ *                  dma-buf, the call's result): whole pages around it, with
+ *                  where the frame begins in them and where its chroma
+ *                  begins in the frame (NV12, `stride` bytes a row, the
+ *                  luma first). GL or Vulkan samples it as it lies: no
+ *                  pixel passes a processor. For a program that shows the
+ *                  film in a window of its own (VLC) and not on the plane;
+ *                  it gives the frame back with DROP when the GPU has read
+ *                  it. ENOTTY without the GPU's nodes.
  *   VPU_IOC_END    nothing more will be written.
  *   close()        the picture leaves the screen, the session ends.
  *
@@ -40,6 +59,19 @@ struct vpu_frame_info {
 #define VPU_IOC_SHOW 0x40045602u /* _IOW('V', 2, uint32_t) */
 #define VPU_IOC_DROP 0x40045603u /* _IOW('V', 3, uint32_t) */
 #define VPU_IOC_END 0x00005604u  /* _IO('V', 4) */
+
+struct vpu_frame_gpu {
+    uint32_t index;     /* in: the frame */
+    uint32_t inside;    /* out: where the frame begins in the buffer */
+    uint32_t chroma_at; /* out: where its chroma begins, from the frame's start */
+    uint32_t reserved;
+};
+#define VPU_IOC_FRAME_GPU 0xc0105605u /* _IOWR('V', 5, struct vpu_frame_gpu) */
+
+/* How a part of an area becomes a GPU buffer's descriptor: set with the
+ * GPU's nodes, by the composition root (namedarea.h has the same port). */
+struct area;
+void vpu_node_set_gpu_export(int32_t (*export)(struct area *part));
 
 /* Registers the node. Once, from the composition root. */
 int vpu_node_install(const struct device_owner *owner);

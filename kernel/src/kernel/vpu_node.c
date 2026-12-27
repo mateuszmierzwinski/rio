@@ -5,6 +5,7 @@
 
 #include "arch/riscv/timer.h"
 #include "core/console.h"
+#include "core/area.h"
 #include "core/errno.h"
 #include "kernel/chardev.h"
 #include "kernel/sched.h"
@@ -58,13 +59,27 @@ static int32_t node_open(struct file *f) {
     return KERR_OK;
 }
 
+/* **A write is taken whole or not at all.** The unit is told the stream ends
+ * where it was written to, and decodes what it has as whole pictures: a
+ * picture that reached it in two parts, with the unit running dry between
+ * them, came out broken, and every picture built on it after (found
+ * 2026-12-27 with a test that wrote 64 KiB at a time: frame 250 of a film
+ * was 23 levels a channel from a software decoder's, and 2 when the unit
+ * was never let run dry). So a program writes whole pictures (access
+ * units) in one call each, and a call with no room for all of it takes
+ * none ("again"); one larger than the buffer can never be taken (EFBIG). */
 static int32_t node_write(struct file *f, const void *buf, uint32_t n) {
-    uint32_t took;
+    uint32_t took = 0;
     (void)f;
+    if (n > vpu_session_most()) {
+        return KERR_FBIG;
+    }
     enter();
-    took = vpu_session_push(buf, n);
-    if (took != 0 && node.header_read) {
-        (void)vpu_session_tell();
+    if (n <= vpu_session_room()) {
+        took = vpu_session_push(buf, n);
+    }
+    if (took != 0 && node.header_read && vpu_pictures_waiting()) {
+        (void)vpu_session_tell(); /* a command that waits for the stream goes on; the next command is told where the stream ends anyway */
     }
     leave();
     return took != 0 ? (int32_t)took : KERR_AGAIN;
@@ -145,6 +160,41 @@ static int32_t ioctl_frame(virt_t arg, bool show) {
     return rc;
 }
 
+static int32_t (*gpu_export)(struct area *part);
+
+void vpu_node_set_gpu_export(int32_t (*export)(struct area *part)) {
+    gpu_export = export;
+}
+
+/* A frame as a GPU buffer: the whole pages it lies in, as a part of the
+ * frames' area (the part holds the area: the memory outlives the session
+ * for as long as the program keeps the descriptor). The unit writes past
+ * the caches, so there is nothing to write out first. */
+static int32_t ioctl_frame_gpu(virt_t arg) {
+    struct vpu_frame_gpu g;
+    struct area *frames = NULL, *part = NULL;
+    uint64_t offset = 0, from;
+    uint32_t bytes = 0;
+    int rc;
+    if (gpu_export == NULL) {
+        return KERR_NOTTY;
+    }
+    if (uspace_copy_in(&g, arg, sizeof g) != KERR_OK) {
+        return KERR_FAULT;
+    }
+    if (!node.header_read || vpu_pictures_frame_memory(g.index, &frames, &offset, &bytes, &g.chroma_at) != KERR_OK) {
+        return KERR_INVAL;
+    }
+    from = offset & ~(uint64_t)(PAGE_SIZE - 1u);
+    g.inside = (uint32_t)(offset - from), g.reserved = 0;
+    if (uspace_copy_out(arg, &g, sizeof g) != KERR_OK) {
+        return KERR_FAULT;
+    }
+    rc = area_part(frames, from, (g.inside + (uint64_t)bytes + PAGE_SIZE - 1u) & ~(uint64_t)(PAGE_SIZE - 1u), "video_frame", 0,
+                   &part);
+    return rc != KERR_OK ? rc : gpu_export(part);
+}
+
 static int32_t ioctl_end(void) {
     enter();
     vpu_session_end_of_stream();
@@ -166,6 +216,8 @@ static int32_t node_ioctl(struct file *f, uint32_t request, virt_t arg) {
         return ioctl_frame(arg, false);
     case VPU_IOC_END:
         return ioctl_end();
+    case VPU_IOC_FRAME_GPU:
+        return ioctl_frame_gpu(arg);
     default:
         return KERR_NOTTY;
     }

@@ -6872,6 +6872,7 @@ static void offer_the_gpu(uint64_t dtb) {
     struct fdt fdt;
     if (cmdline_has(boot_cmdline, "minikern.pvr")) {
         namedarea_set_gpu_export(area_as_gpu_buffer);
+        vpu_node_set_gpu_export(area_as_gpu_buffer);
         kprintf("drm: rc %d\n", drmdev_install());
         if (fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) == KERR_OK) {
             pvr_power_core_divider((uint32_t)cmdline_number(boot_cmdline, "minikern.pvrclk", 0));

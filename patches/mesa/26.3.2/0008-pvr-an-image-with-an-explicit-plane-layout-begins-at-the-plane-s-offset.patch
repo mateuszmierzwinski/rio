@@ -1,0 +1,83 @@
+From: RIO
+Subject: [PATCH] pvr: an image with an explicit plane layout begins at the plane's offset
+
+An image made with VK_EXT_image_drm_format_modifier's explicit layout
+names where its plane begins in the memory bound to it
+(VkSubresourceLayout.offset). The driver refused a non-zero offset, but
+only by an assert: a release build made the image and sampled it from the
+memory's start. A picture that is a part of a larger buffer (a window's
+pixels in a shared area, the chroma plane of a decoder's NV12 frame, an
+EGL dma-buf import with EGL_DMA_BUF_PLANE0_OFFSET_EXT, which zink passes
+on as this offset) came out shifted, or as the wrong plane.
+
+The offset is kept with the image and added where the image is bound.
+
+Found with a GL window whose picture began 2,304 bytes into a page; needed
+for the video unit's frames, whose chroma is imported at an offset.
+
+Licence: MIT, as the files it changes.
+---
+diff -ru a/src/imagination/vulkan/pvr_image.c b/src/imagination/vulkan/pvr_image.c
+--- a/src/imagination/vulkan/pvr_image.c	2026-12-27 03:13:17.576761183 -0500
++++ b/src/imagination/vulkan/pvr_image.c	2026-12-27 03:13:17.579328232 -0500
+@@ -241,8 +241,10 @@
+              explicit_mod->drmFormatModifierPlaneCount == 1);
+       *modifier = explicit_mod->drmFormatModifier;
+ 
+-      if (explicit_mod->pPlaneLayouts[0].offset != 0)
+-         return VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT;
++      /* RIO: an offset is taken (pvr_image_init keeps it, the bind adds it).
++       * It was refused here, and the refusal only asserted: a release build
++       * made the image and sampled it from the memory's start.
++       */
+ 
+       if (explicit_mod->pPlaneLayouts[0].rowPitch %
+           (bpp * pbe_stride_align) != 0) {
+@@ -317,6 +319,21 @@
+       assert(image->vk.drm_format_mod == DRM_FORMAT_MOD_LINEAR);
+    }
+ 
++   /* RIO: a plane that does not begin where its memory does: a picture that
++    * is a part of a larger buffer (a window's pixels in a shared area, the
++    * chroma of a decoder's NV12 frame).
++    */
++   image->explicit_offset = 0;
++   if (pCreateInfo->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT) {
++      const VkImageDrmFormatModifierExplicitCreateInfoEXT *explicit_mod =
++         vk_find_struct_const(
++            pCreateInfo->pNext,
++            IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT);
++
++      if (explicit_mod && explicit_mod->drmFormatModifierPlaneCount == 1)
++         image->explicit_offset = explicit_mod->pPlaneLayouts[0].offset;
++   }
++
+    pvr_image_init_memlayout(image);
+    pvr_image_init_physical_extent(image, pCreateInfo, pbe_stride_align);
+    pvr_image_setup_mip_levels(image);
+@@ -370,7 +387,9 @@
+    for (i = 0; i < bindInfoCount; i++) {
+       VK_FROM_HANDLE(pvr_device_memory, mem, pBindInfos[i].memory);
+       VK_FROM_HANDLE(pvr_image, image, pBindInfos[i].image);
+-      VkDeviceSize offset = pBindInfos[i].memoryOffset;
++      /* RIO: with the explicit plane layout's offset (pvr_image_init). */
++      VkDeviceSize offset =
++         pBindInfos[i].memoryOffset + image->explicit_offset;
+       VkResult result;
+ 
+ #if defined(PVR_USE_WSI_PLATFORM)
+diff -ru a/src/imagination/vulkan/pvr_image.h b/src/imagination/vulkan/pvr_image.h
+--- a/src/imagination/vulkan/pvr_image.h	2026-12-27 03:13:17.582551820 -0500
++++ b/src/imagination/vulkan/pvr_image.h	2026-12-27 03:13:17.584917356 -0500
+@@ -64,6 +64,11 @@
+    VkDeviceSize alignment;
+    VkDeviceSize total_size;
+ 
++   /* RIO: where an image made with an explicit plane layout begins in the
++    * memory bound to it (VkSubresourceLayout.offset of its one plane).
++    */
++   VkDeviceSize explicit_offset;
++
+    uint8_t plane_count;
+    struct pvr_image_plane planes[PVR_MAX_PLANE_COUNT];
+ };

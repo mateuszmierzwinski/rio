@@ -124,6 +124,14 @@ uint32_t vpu_session_push(const uint8_t *bytes, uint32_t n) {
     return take;
 }
 
+uint32_t vpu_session_room(void) {
+    return vpubuf_ring_room(STREAM_BYTES, read_at, write_at);
+}
+
+uint32_t vpu_session_most(void) {
+    return vpubuf_ring_room(STREAM_BYTES, 0, 0); /* an empty buffer's room */
+}
+
 uint64_t vpu_session_pushed(void) {
     return pushed;
 }
