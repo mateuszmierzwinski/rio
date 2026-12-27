@@ -115,6 +115,17 @@ shader's 64 instruction groups away: gears 173 FPS, teapot 168):
 | teapot, 124 FPS | 8.1 ms | 1.7 ms | 5.9 ms | 0.5 ms |
 | cleared and nothing drawn, 328 FPS | 3.1 ms | 0.2 ms | 1.1 ms | 1.7 ms |
 
+With nine patches the same three, measured again:
+
+| a frame | in all | the GPU sorting geometry | the GPU painting | the rest (the processor) |
+|---|---|---|---|---|
+| gears, 173 FPS | 5.8 ms | 0.4 ms | 3.6 ms | 1.9 ms |
+| teapot, 169 FPS | 5.9 ms | 1.3 ms | 3.9 ms | 0.7 ms |
+| cleared and nothing drawn, 328 FPS | 3.1 ms | 0.2 ms | 1.1 ms | 1.7 ms |
+
+Clearing a 720p picture is 1.1 ms of the painting by itself, and the processor's 1.7 to 1.9 ms a frame is zink,
+the driver and the kernel's requests: between them they are half of a gears frame now.
+
 `/proc/gpujobs` counts two fragment jobs a frame. One is the picture; the other is the stand-by command for a
 partial render that goes with every geometry job (as on Linux: Mesa hands in geometry, that command and the
 fragment job together), which the firmware finishes with the geometry without painting. Its time is the
