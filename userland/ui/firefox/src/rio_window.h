@@ -112,6 +112,12 @@ void rio_window_unlock(struct rio_window *w, int32_t x, int32_t y, int32_t width
  * show's rectangle and the one before's. False, and nothing shown, when the
  * window has another size by now. */
 void rio_use_gpu(void);
+
+/* The pictures' fourth byte is alpha (premultiplied ARGB8888) from here on,
+ * not padding: where a program leaves it 0 the window's own glass shows, as
+ * around a picture kept a margin away from the window's borders. Called
+ * before the first window, like rio_use_gpu. */
+void rio_pictures_see_through(void);
 int rio_window_picture(struct rio_window *w, int32_t which, int32_t *width, int32_t *height);
 bool rio_window_show(struct rio_window *w, int32_t which, int32_t width, int32_t height, const int32_t changed[4]);
 

@@ -1,0 +1,6 @@
+# 2026-12-27: Khronos' tests (the 16943 cases of refs/linux-oracle/deqp, tools/linux/run_cts_minikern.sh) with Mesa 26.3.2 and RIO's six
+# patches (patches/mesa/26.3.2, libvulkan_powervr_mesa.so sha256 d205cdcab5a6001ef443418c7fd1855ed858d136a350d4a0eb8925ca4e65b92f), the core at 614.4 MHz,
+# kernel of commit 76e72cd, and the desktop composed on the GPU (displayd -g) the whole time. Linux took 50 minutes, at 409.6 MHz.
+05:17:31 run_cts_minikern: 16943 cases; # up=1 asleep=0 core=36.50.54.182 core_hz=614399999 lost=0 sent=911 interrupts=1077 missed=0 from_firmware=0 resets=0 sleeps=0
+05:45:19 run_cts_minikern:    4644 NotSupported   12299 Pass ; # up=1 asleep=0 core=36.50.54.182 core_hz=614399999 lost=356221 sent=56907 interrupts=59813 missed=0 from_firmware=234 resets=0 sleeps=0
+05:45:19 run_cts_minikern: 0 differ from Linux, 0 of them for the worse; /home/mmierzwinski/ExtDrive/RIO/.cache/cts/20261227T051719Z

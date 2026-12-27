@@ -63,5 +63,42 @@ gears 32.6 and teapot 33.6 FPS that morning are with that, on Mesa as released; 
 clears the picture and draws nothing: 155 FPS, which is what a frame costs the processor through zink before its
 first triangle. Why the patches help and what is left: `docs/gpu/mesa-on-rio.md`.
 
+### In a window on the desktop (2026-12-27)
+
+`gears -window` and `teapot -window` (installed as `/usr/bin/rio-gears` and `/usr/bin/rio-teapot`, the names the
+window areas' policy knows) turn in a window of RIO's desktop and count their frames the same way: what running
+glxgears is elsewhere. `glwindow.h`: the window keeps two pictures in its connection's surface (displayd's
+`REQ_SHOW`, through `userland/ui/firefox/src/rio_window.h`), the kernel gives each as a GPU buffer, GL draws the
+one the desktop does not show and shows it when it is finished. The desktop, composing on the GPU, takes the
+same memory as its picture of the window (both pictures stay imported: `surface_before` in displayd's `gpu.h`),
+so no pixel of it passes a processor. The scene keeps 12 pixels of margin from the window's borders (Matt,
+2026-12-27: every window has them): the pictures carry alpha, the margin is left clear and the window's glass
+shows there. `-size w h` is the scene's size (640x400 without), `-seconds 0` runs until the window is closed.
+
+```sh
+export LD_LIBRARY_PATH=/opt/rio/gl/lib PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 \
+       MESA_LOADER_DRIVER_OVERRIDE=zink EGL_PLATFORM=surfaceless
+rio-gears -window &
+rio-teapot -window -size 420 300 &
+```
+
+On the board: gears alone in its 640x400 window 99.5 FPS with the desktop composing every picture of it (the
+same scene offscreen: 150); gears and the teapot in two windows at once 75 to 85 FPS each. The desktop is late
+with one frame in five meanwhile (440 of 2,182): the programs draw as fast as they can and share the one GPU
+with it. There is no pacing to the display's rate yet.
+
+Before a frame ends the depth buffer is said to be done with (`glInvalidateFramebuffer`, as a window's swap
+says by itself; `GLBENCH_KEEP_DEPTH=1` leaves that out). It is worth 1% here: gears 96.0 against 95.0 FPS at
+1280x720, teapot 98.5 against 97.0.
+
+**Where an empty frame's time goes** (640x400, `-empty`: 177 FPS, 5.6 ms a frame). The GPU is busy for 1.0 ms
+of it (one geometry job of 0.18 ms and two fragment jobs of 0.42 ms, `/proc/gpujobs`). The rest is the
+processor's: every frame the Vulkan driver makes and destroys the render target's data (a free list, a
+render-target dataset and five buffers, each mapped and unmapped: 2.1 ms inside the kernel alone, by
+`/proc/drmcalls` before and after), because it builds the whole render state anew for each
+`vkCmdBeginRendering` (its own FIXME in `pvr_dynamic_render_info_create`: "when adding support for caching rt
+datasets and render states"). RIO's renderer uses a framebuffer object of Vulkan's older kind, which the driver
+keeps, and clears a 720p picture 586 times a second. Keeping those states is the next Mesa patch.
+
 The board's pictures are the laptop's (`-ppm`). **A timing run saves its picture and somebody looks at it**:
 on 2026-12-26 a firmware setting made "nine layers in 1.1 ms", and the pictures were one flat colour.

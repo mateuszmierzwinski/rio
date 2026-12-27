@@ -188,21 +188,37 @@ static bool share(struct gpu *g, struct gpu_picture *p, const struct canvas *c) 
     return p->number != 0u;
 }
 
+static bool is_shared_at(const struct gpu_picture *p, const struct canvas *c) {
+    return p->number != 0u && p->shared == c->px && p->width == c->width && p->height == c->height;
+}
+
+static void swap_pictures(struct gpu_picture *a, struct gpu_picture *b) {
+    struct gpu_picture was = *a;
+    *a = *b, *b = was;
+}
+
 /* A program's surface: shared where it lies in a named area (the same
  * pixels as before: only what changed is written out of the caches; other
  * pixels or another size: shared anew), uploaded like any drawn layer
  * otherwise. */
-static void keep_surface(struct gpu *g, struct gpu_picture *p, const struct canvas *c, const struct window *w) {
+static void keep_surface(struct gpu *g, struct gpu_picture *p, struct gpu_picture *before, const struct canvas *c,
+                         const struct window *w) {
     bool there = c != NULL && c->px != NULL && c->width > 0 && c->height > 0;
-    if (there && p->number != 0u && p->shared == c->px && p->width == c->width && p->height == c->height) {
+    if (there && is_shared_at(before, c)) {
+        swap_pictures(p, before); /* the program shows its two pictures in turn (REQ_SHOW) */
+    }
+    if (there && is_shared_at(p, c)) {
         freshen(g, p, c, w);
         return;
     }
+    drop(g, before);
+    if (p->shared != NULL && there) {
+        swap_pictures(p, before); /* kept: its program may show it again */
+    } else if (p->shared != NULL) {
+        drop(g, p);
+    }
     if (there && w->external && share(g, p, c)) {
         return;
-    }
-    if (p->shared != NULL) {
-        drop(g, p); /* it lies elsewhere now: an uploaded picture from here */
     }
     keep_drawn(g, p, c, w);
 }
@@ -289,7 +305,7 @@ static void keep_window(struct gpu *g, uint32_t slot, struct scene *s) {
     bool there = w->id != 0u;
     keep_stamped(g, &g->window[slot].shadow, there ? &w->shadow : NULL, w->shadow_stamp);
     keep_glass(g, slot, s);
-    keep_surface(g, &g->window[slot].surface, there ? &w->surface : NULL, w);
+    keep_surface(g, &g->window[slot].surface, &g->window[slot].surface_before, there ? &w->surface : NULL, w);
     keep_stamped(g, &g->window[slot].frame, there ? &w->frame : NULL, w->frame_stamp);
     scene_taken(s, slot);
 }

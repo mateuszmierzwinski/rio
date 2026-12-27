@@ -46,6 +46,7 @@ static struct {
     uint32_t *surface;
     int surface_fd; /* the surface area's descriptor: the kernel gives parts of it to the GPU */
     bool gpu;       /* windows keep two pictures the GPU draws into (rio_use_gpu) */
+    bool see_through; /* those pictures carry alpha (rio_pictures_see_through) */
     uint32_t server;
     uint32_t next_handle;
     uint32_t answer_for; /* the handle whose answer arrived */
@@ -476,6 +477,12 @@ void rio_use_gpu(void) {
     pthread_mutex_unlock(&c.lock);
 }
 
+void rio_pictures_see_through(void) {
+    pthread_mutex_lock(&c.lock);
+    c.see_through = true;
+    pthread_mutex_unlock(&c.lock);
+}
+
 int rio_window_picture(struct rio_window *w, int32_t which, int32_t *width, int32_t *height) {
     struct area_range part;
     int fd = -1;
@@ -497,7 +504,8 @@ bool rio_window_show(struct rio_window *w, int32_t which, int32_t width, int32_t
     if (ok) {
         const struct window_request r = {.kind = REQ_SHOW, .handle = w->handle, .x = changed[0],
                                          .y = changed[1] + w->tab, .w = width, .h = height + w->tab,
-                                         .reserved = {(uint32_t)changed[2], (uint32_t)changed[3], w->tab != 0 ? 1u : 0u},
+                                         .reserved = {(uint32_t)changed[2], (uint32_t)changed[3],
+                                                      w->tab != 0 && !c.see_through ? 1u : 0u},
                                          .offset = shown_at(w->offset, width, height, w->tab, which),
                                          .stride = (uint32_t)width};
         w->shown = which;

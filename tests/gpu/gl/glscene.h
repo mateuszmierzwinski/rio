@@ -7,6 +7,7 @@
 #include <math.h>
 
 #include "glbench.h"
+#include "glwindow.h"
 
 #define PI 3.14159265358979323846f
 #define MOST_VERTICES 24000
@@ -94,14 +95,19 @@ struct glscene_options {
     float angle; /* -angle d: every frame at d degrees, so that two runs draw the same picture */
     int still;
     int empty; /* -empty: the picture is cleared and nothing drawn: what a frame costs before its first triangle */
+    int window; /* -window: drawn into a window on the desktop (glwindow.h), until the time is up or it is closed */
 };
 
-/* [-size w h] [-seconds n] [-ppm file] [-empty] [-angle d]; 1280x720 for 20 seconds without. */
+static struct glwindow glscene_window; /* the window of -window */
+
+/* [-size w h] [-seconds n] [-ppm file] [-empty] [-angle d] [-window]; 1280x720 for 20 seconds without
+ * (a window: 640x400, and -seconds 0 is until it is closed). */
 static inline struct glscene_options glscene_options(int argc, char **argv) {
-    struct glscene_options o = {1280, 720, 20, NULL, 0, 0, 0};
+    struct glscene_options o = {1280, 720, 20, NULL, 0, 0, 0, 0};
+    int sized = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-size") == 0 && i + 2 < argc) {
-            o.width = atoi(argv[++i]), o.height = atoi(argv[++i]);
+            o.width = atoi(argv[++i]), o.height = atoi(argv[++i]), sized = 1;
         } else if (strcmp(argv[i], "-seconds") == 0 && i + 1 < argc) {
             o.seconds = atof(argv[++i]);
         } else if (strcmp(argv[i], "-ppm") == 0 && i + 1 < argc) {
@@ -110,7 +116,12 @@ static inline struct glscene_options glscene_options(int argc, char **argv) {
             o.angle = (float)atof(argv[++i]), o.still = 1;
         } else if (strcmp(argv[i], "-empty") == 0) {
             o.empty = 1;
+        } else if (strcmp(argv[i], "-window") == 0) {
+            o.window = 1;
         }
+    }
+    if (o.window && !sized) {
+        o.width = 640, o.height = 400;
     }
     return o;
 }
@@ -119,7 +130,8 @@ static inline struct glscene_options glscene_options(int argc, char **argv) {
  * view that is as wide as the picture; says who draws. 0, or -1. */
 static inline int glscene_begin(struct glscene *s, struct glbench *b, const struct glscene_options *o, const char *name) {
     float project[16];
-    if (glbench_open(b, o->width, o->height) != 0 || glbench_target(b) != 0) {
+    if (glbench_open(b, o->width, o->height) != 0 ||
+        (o->window ? glwindow_open(b, &glscene_window, name) : glbench_target(b)) != 0) {
         return -1;
     }
     printf("%s: %s, %s, %dx%d\n", name, (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION),
@@ -130,6 +142,10 @@ static inline int glscene_begin(struct glscene *s, struct glbench *b, const stru
     s->projection = glGetUniformLocation(s->program, "projection");
     s->colour = glGetUniformLocation(s->program, "colour");
     frustum(project, 1.0f, (float)o->height / (float)o->width, 5.0f, 60.0f);
+    if (o->window) {
+        project[5] = -project[5]; /* a window's first row is its top; GL's is the bottom */
+        glFrontFace(GL_CW);       /* and a mirrored triangle turns the other way */
+    }
     glUniformMatrix4fv(s->projection, 1, GL_FALSE, project);
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
@@ -138,6 +154,10 @@ static inline int glscene_begin(struct glscene *s, struct glbench *b, const stru
 }
 
 static inline void glscene_clear(void) {
+    if (glscene_window.window != NULL) {
+        glwindow_clear(&glscene_window);
+        return;
+    }
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 }
@@ -165,8 +185,15 @@ static inline int glscene_run(const struct glbench *b, const struct glscene_opti
         } else {
             draw(scene, o->still ? o->angle : (float)((glbench_now() - from) * 70.0));
         }
-        glbench_frame_done();
-    } while (!glbench_count(&count, name, o->seconds));
+        if (o->window) {
+            glwindow_show(b, &glscene_window);
+        } else {
+            glbench_frame_done();
+        }
+    } while (!glbench_count(&count, name, o->seconds) && !glscene_window.closed);
+    if (o->window) {
+        rio_window_close(glscene_window.window);
+    }
     return o->ppm != NULL ? glbench_save(b, o->ppm) : 0;
 }
 

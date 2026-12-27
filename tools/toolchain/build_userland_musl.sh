@@ -198,6 +198,7 @@ build_mesagl() {
 		-Wl,-rpath-link,"$base/mesa-gl-stage/usr/lib" -Wl,-rpath-link,"$staging/usr/lib" -Wl,-z,stack-size=2097152
 	for bench in glinfo gears teapot; do # what glxinfo and glxgears are elsewhere (tests/gpu/gl/README.md)
 		"$host-gcc" -O2 -Wall -Wextra -Werror -o "$base/mesa-gl-stage/$bench" "$root/tests/gpu/gl/$bench.c" \
+			"$root/userland/ui/firefox/src/rio_window.c" -I"$root/userland/ui/firefox/src" -I"$root/userland/ui/protocol" \
 			-I"$base/mesa-gl-stage/usr/include" -L"$base/mesa-gl-stage/usr/lib" -lEGL -lGLESv2 -lm \
 			-Wl,-rpath-link,"$base/mesa-gl-stage/usr/lib" -Wl,-rpath-link,"$staging/usr/lib" \
 			-Wl,-z,stack-size=2097152

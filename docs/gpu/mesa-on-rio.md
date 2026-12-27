@@ -78,10 +78,20 @@ out behind a switch, and every picture above was compared with and without it. T
 and one-pixel lines. Mesa's own internal shaders have never had the guard. That is evidence, not proof: a
 picture with stray pixels along edges is this patch's signature (`PVR_HELPER_GUARD=1`).
 
-Not run yet: Khronos' conformance suites (`.cache/b5/deqp`) with the patches. Until they have been, 0004 and then 0001
-are the patches to suspect first for a wrong picture.
+**Khronos' tests with all six patches (2026-12-27):** the 16,943 cases of `refs/linux-oracle/deqp`
+(`tools/linux/run_cts_minikern.sh .cache/b5/deqp`): 12,299 Pass, 4,644 NotSupported, **none differing from
+Linux's result with Mesa as released**, in 28 minutes, the core at 614.4 MHz and the desktop composed on the GPU
+throughout (`refs/minikern/2026-12-27-deqp-with-mesa-patches.txt`). That list is the part of the suite the oracle
+ran, not all of Vulkan's; for a wrong picture outside it 0004 and then 0001 are still the patches to suspect
+first. **Run it again after every change to a patch.**
 
 ## Known cost left in Mesa (not patched yet)
+
+- **A render state built anew for every `vkCmdBeginRendering`** (found 2026-12-27, the largest known). zink
+  renders with dynamic rendering, and the driver then makes and destroys a free list, a render-target dataset
+  and five buffers each frame: 2.1 ms inside the kernel alone of an empty GL frame's 5.6 ms, of which the GPU is
+  busy for 1.0. The driver's own FIXME names the cure (a cache of render states;
+  `pvr_dynamic_render_info_create`). Figures and method: `tests/gpu/gl/README.md`.
 
 - **What is left around every fragment shader** after 0004 (eight groups for an interpolated colour): six groups
   of branches around the iteration that do nothing visible (`imadd32`, `br.next` twice, before and after

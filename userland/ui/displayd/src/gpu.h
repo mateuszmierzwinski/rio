@@ -58,6 +58,7 @@ struct gpu {
     struct gpu_picture wallpaper, panel;
     struct {
         struct gpu_picture shadow, glass, surface, frame;
+        struct gpu_picture surface_before; /* the shared picture shown before this one: a program that draws on the GPU shows two in turn */
         struct gpu_picture patch, shape; /* what the renderer makes the glass from (scene_patches_only) */
         struct canvas_tab shaped_for;    /* the tab the shape was drawn for */
         int32_t shaped_radius;

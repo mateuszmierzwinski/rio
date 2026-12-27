@@ -94,6 +94,21 @@ static inline GLuint glbench_program(const char *vertex, const char *fragment) {
     return p;
 }
 
+/* The depth buffer is not wanted after the frame: said before the frame ends,
+ * so that the GPU need not write it out. A swap of a window's buffers says
+ * the same by itself (glxgears never pays for it); a framebuffer object's
+ * depth is kept unless this is said. `GLBENCH_KEEP_DEPTH=1` leaves it out. */
+static inline void glbench_depth_is_done(void) {
+    static const GLenum depth[] = {GL_DEPTH_ATTACHMENT};
+    static int keep = -1;
+    if (keep < 0) {
+        keep = getenv("GLBENCH_KEEP_DEPTH") != NULL;
+    }
+    if (!keep) {
+        glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, depth);
+    }
+}
+
 /* A frame is done when the GPU has drawn it: glFinish waits for that, as a
  * swap of buffers that waits for the vsync would. (Until 2026-12-26 this read
  * one pixel back instead, which made every frame pay for a copy out of the
@@ -104,6 +119,7 @@ static inline void glbench_frame_done(void) {
     if (readback < 0) {
         readback = getenv("GLBENCH_READBACK") != NULL;
     }
+    glbench_depth_is_done();
     if (readback) {
         glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
     } else {
