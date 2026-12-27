@@ -29,6 +29,16 @@ int display_vsync_start(const struct display_timing *t);
  * (false). Nothing before the start. */
 void display_vsync_hold(bool hold);
 
+/* A vsync of the virtual output, made by a timer while no monitor shows the
+ * picture (kernel/virtualvsync.h): counted as the controller's are, and a
+ * flip in waiting is taken by it. Only while the interrupt is held (the
+ * controller is stopped then, and nothing else writes the book); with the
+ * kernel lock. */
+void display_vsync_virtual(uint64_t now_ns);
+
+/* How long the mode's frame lasts; 0 before the start. */
+uint64_t display_vsync_period_ns(void);
+
 /* The counts so far. */
 void display_vsync_book(struct vsync_book *out);
 

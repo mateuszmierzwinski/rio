@@ -50,6 +50,11 @@ uint32_t vsync_book_vsync(struct vsync_book *b, uint64_t now_ns, bool pending) {
     return periods;
 }
 
+uint64_t vsync_book_next_virtual(uint64_t last_ns, uint64_t now_ns, uint64_t period_ns) {
+    uint64_t due = last_ns + period_ns;
+    return last_ns == 0u || due <= now_ns ? now_ns + period_ns : due;
+}
+
 void vsync_book_flip(struct vsync_book *b) {
     b->flips++;
     b->flip_waiting = true;

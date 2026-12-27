@@ -43,6 +43,11 @@ void vsync_book_restart(struct vsync_book *b);
  * lost; 0 for the first, or a time that went backwards). */
 uint32_t vsync_book_vsync(struct vsync_book *b, uint64_t now_ns, bool pending);
 
+/* When a vsync made by a timer is due after the one at `last_ns`: a period
+ * later, or a period from `now_ns` when that is already past (after a pause
+ * the missed ones are not made up in a burst) or when there was none yet. */
+uint64_t vsync_book_next_virtual(uint64_t last_ns, uint64_t now_ns, uint64_t period_ns);
+
 /* A flip committed now, to be judged at the next vsync. */
 void vsync_book_flip(struct vsync_book *b);
 

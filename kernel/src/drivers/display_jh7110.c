@@ -92,6 +92,8 @@ struct scanout {
     phys_t fb;
     uint64_t bytes;
     uint32_t stride;
+    phys_t shown;          /* the picture programs last asked for: the console's, or a card client's */
+    uint32_t shown_stride;
     const struct display_timing *mode;
     uint64_t refreshes;
     uint64_t last_refresh_us;
@@ -125,12 +127,25 @@ void display_jh7110_pixel_clock_from_divider(bool on) {
     pixel_clock_from_divider = on;
 }
 
+/* `minikern.unplugdark` and `minikern.nomonitor`: set before the display
+ * starts, read only after. */
+static bool dark_without_monitor;
+static bool monitor_ignored;
+
+void display_jh7110_dark_without_monitor(bool on) {
+    dark_without_monitor = on;
+}
+
+void display_jh7110_ignore_the_monitor(bool on) {
+    monitor_ignored = on;
+}
+
 /* Whether the hot-plug line is high: a monitor pulls it up. The pad reads
  * with the display's clocks gated, so a frozen display can watch it. */
 static bool monitor_on_the_line(void) {
     bool hpd = false;
     (void)gpio_jh7110_read(0, PIN_HPD, &hpd);
-    return hpd;
+    return hpd && !monitor_ignored;
 }
 
 /* Step 1: what the board says before anything is touched. Answers whether
@@ -480,6 +495,18 @@ static int freeze(void) {
     return pixel_clocks_gated() && !a_vsync_comes() ? KERR_OK : KERR_IO;
 }
 
+/* The scanout starts on the console's picture; a card client's, shown while
+ * no monitor was there, takes its place at the first vsync. */
+static void show_what_was_asked_for(void) {
+    if (display.shown != 0 && display.shown != display.fb) {
+        (void)dc8200_flip_with_stride(display.shown, display.shown_stride);
+    }
+}
+
+bool display_jh7110_virtual(void) {
+    return display.up && display.frozen && !dark_without_monitor;
+}
+
 /* Shows again: the pixel clocks on the divider, as the start leaves them,
  * then the transmitter, its clock and the picture. */
 static int thaw(void) {
@@ -488,6 +515,7 @@ static int thaw(void) {
     rc = rc != KERR_OK ? rc : show_on_the_monitor(RATE_PERIODS_ON_THAW);
     display.frozen = rc != KERR_OK;
     if (!display.frozen) {
+        show_what_was_asked_for();
         display_vsync_hold(false);
     }
     return rc;
@@ -497,10 +525,13 @@ static int thaw(void) {
  * plugged in. */
 static int wait_for_a_monitor(void) {
     int rc = freeze();
+    (void)display_vsync_start(display.mode); /* armed for the monitor that may come, */
+    display_vsync_hold(true);                /* and held: the timer makes the vsyncs till then */
     display.up = true;
     status.result = rc;
-    kprintf("display: no monitor; frozen, pixel clocks %s, until one is plugged in\n",
-            rc == KERR_OK ? "gated" : "NOT all gated");
+    kprintf("display: no monitor; frozen, pixel clocks %s, until one is plugged in: %s\n",
+            rc == KERR_OK ? "gated" : "NOT all gated",
+            dark_without_monitor ? "dark" : "the virtual output stands in");
     return KERR_OK;
 }
 
@@ -533,8 +564,9 @@ static void on_plug(void) {
 static void on_unplug(void) {
     int rc = freeze();
     display.unplugs++;
-    kprintf("display: the monitor was unplugged; frozen, pixel clocks %s\n",
-            rc == KERR_OK ? "gated" : "NOT all gated");
+    kprintf("display: the monitor was unplugged; frozen, pixel clocks %s: %s\n",
+            rc == KERR_OK ? "gated" : "NOT all gated",
+            dark_without_monitor ? "dark" : "the virtual output stands in");
     tell_the_listener(false);
 }
 
@@ -603,6 +635,7 @@ int display_jh7110_set_mode(const struct fdt *fdt, phys_t fb, uint32_t width, ui
     }
     (void)freeze();
     display.fb = fb, display.bytes = (uint64_t)stride * height, display.stride = stride, display.mode = t;
+    display.shown = fb, display.shown_stride = stride;
     status.width = width, status.height = height;
     rc = power_and_clock(fdt, t);
     if (rc != KERR_OK) {
@@ -655,7 +688,7 @@ int display_jh7110_start(const struct fdt *fdt, phys_t fb, uint32_t width, uint3
         return KERR_NOTSUP;
     }
     status = (struct display_status){.tried = true, .width = width, .height = height};
-    display = (struct scanout){.fb = fb, .bytes = bytes, .stride = stride, .mode = t};
+    display = (struct scanout){.fb = fb, .bytes = bytes, .stride = stride, .shown = fb, .shown_stride = stride, .mode = t};
     hotplug_init(&display.monitor, report_the_starting_state(fdt));
     (void)ccache_init(fdt);
     rc = power_and_clock(fdt, t);
@@ -752,6 +785,8 @@ uint32_t display_jh7110_status(char *out, uint32_t room) {
     (void)kfmt_snprintf(mode, sizeof mode, "%ux%u", status.width, status.height);
     at = status_line(out, room, "state",
                      display.frozen ? "frozen" : display.up ? "up" : status.tried ? "failed" : "off");
+    at += status_line(out + at, room - at, "output",
+                      display_jh7110_virtual() ? "virtual" : display.up && !display.frozen ? "hdmi" : "none");
     if (!status.tried) {
         return at;
     }
@@ -764,9 +799,9 @@ uint32_t display_jh7110_status(char *out, uint32_t room) {
                       display.up && !display.frozen && dc8200_underflow() ? "yes" : "no");
     at += hotplug_status(out + at, room - at);
     at += status_line(out + at, room - at, "showing",
-                      !display.up || display.frozen               ? "nothing"
-                      : dc8200_fb_address() == (uint32_t)display.fb ? "the console"
-                                                                    : "a program's picture");
+                      !display.up || (display.frozen && !display_jh7110_virtual()) ? "nothing"
+                      : display.shown == display.fb                                 ? "the console"
+                                                                                    : "a program's picture");
     return at + vsync_status(out + at, room - at);
 }
 
@@ -788,8 +823,8 @@ static void list_the_modes(struct kms_card *out, const struct display_timing *fi
 void display_jh7110_kms_card(struct kms_card *out) {
     const struct display_timing *preferred = monitor_edid.valid ? display_mode_for_monitor(&monitor_edid.info) : NULL;
     *out = (struct kms_card){0};
-    out->connected = display.monitor.present;
-    out->lit = display.up && !display.frozen;
+    out->connected = display.monitor.present || display_jh7110_virtual();
+    out->lit = display.up && (!display.frozen || display_jh7110_virtual());
     out->enabled = out->lit;
     out->plane_fb = out->lit ? KMS_ID_CONSOLE_FB : 0u;
     if (display.mode != NULL) {
@@ -805,9 +840,21 @@ void display_jh7110_kms_card(struct kms_card *out) {
     }
 }
 
+/* The virtual output's flip: nothing to write; the same pictures refused as
+ * the controller refuses. */
+static int remember_only(phys_t fb) {
+    return (fb >> 32) != 0 ? KERR_RANGE : KERR_OK;
+}
+
 int display_jh7110_show(phys_t fb, uint32_t stride) {
-    int rc = !display.up || display.frozen ? KERR_NODEV : dc8200_flip_with_stride(fb, stride);
+    int rc = KERR_NODEV;
+    if (display_jh7110_virtual()) {
+        rc = remember_only(fb);
+    } else if (display.up && !display.frozen) {
+        rc = dc8200_flip_with_stride(fb, stride);
+    }
     if (rc == KERR_OK) {
+        display.shown = fb, display.shown_stride = stride;
         display_vsync_note_flip();
     }
     return rc;

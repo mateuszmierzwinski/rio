@@ -57,7 +57,16 @@ static void test_time_going_back_is_not_a_frame(void) {
     KTEST_CHECK(b.lost == 0u);
 }
 
+/* A timer's vsyncs keep the mode's beat, and a pause is not made up for. */
+static void test_virtual_vsyncs_keep_the_beat(void) {
+    KTEST_CHECK(vsync_book_next_virtual(0u, 5000u, P) == 5000u + P);
+    KTEST_CHECK(vsync_book_next_virtual(1000u, 1000u + P / 2u, P) == 1000u + P);
+    KTEST_CHECK(vsync_book_next_virtual(1000u, 1000u + P, P) == 1000u + 2u * P);
+    KTEST_CHECK(vsync_book_next_virtual(1000u, 1000u + 90u * P + 7u, P) == 1000u + 91u * P + 7u);
+}
+
 int main(void) {
+    test_virtual_vsyncs_keep_the_beat();
     KTEST_RUN(test_steady_vsyncs_lose_nothing);
     KTEST_RUN(test_a_missing_vsync_is_counted_lost);
     KTEST_RUN(test_a_flip_is_taken_or_late);

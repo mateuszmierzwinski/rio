@@ -22,6 +22,16 @@
  * What only a person can confirm — a picture on the monitor — is reported
  * as such. Without a monitor the display is started frozen, and the
  * hot-plug watcher shows the picture when one is plugged in (E2.11).
+ *
+ * **The virtual output** (Matt, 2026-12-26): frozen is a state of the
+ * hardware, not of the display. With no monitor the display card stays lit
+ * and connected in the mode it has, a shown picture is remembered instead
+ * of written to the controller, vsyncs come from a timer
+ * (kernel/virtualvsync.h) and programs draw on, so a desktop seen over the
+ * network needs no monitor, at boot or after the cable is pulled. A monitor
+ * plugged in is shown the picture of that moment.
+ * `display_jh7110_dark_without_monitor(true)` is the way it was: dark, and
+ * the card unlit.
  */
 #ifndef MINIKERN_DRIVERS_DISPLAY_JH7110_H
 #define MINIKERN_DRIVERS_DISPLAY_JH7110_H
@@ -49,6 +59,18 @@ int display_jh7110_start(const struct fdt *fdt, phys_t fb, uint32_t width, uint3
  * divider instead of the transmitter's PLL. Call before the start. */
 void display_jh7110_pixel_clock_from_divider(bool on);
 
+/* `minikern.unplugdark`: no virtual output; without a monitor the card is
+ * unlit and takes no picture, as before 2026-12-26. Call before the start. */
+void display_jh7110_dark_without_monitor(bool on);
+
+/* `minikern.nomonitor`: the hot-plug line is read as low whatever it says, to
+ * prove a boot with nothing plugged in. Call before the start. */
+void display_jh7110_ignore_the_monitor(bool on);
+
+/* Whether the virtual output stands in now: up, shown on no monitor, and not
+ * told to stay dark. */
+bool display_jh7110_virtual(void);
+
 /* Writes the framebuffer back from the L2 so the controller sees what was
  * drawn. Called from the housekeeping beat while HDMI is up. */
 void display_jh7110_refresh(void);
@@ -74,7 +96,9 @@ void display_jh7110_set_monitor_listener(void (*listener)(bool present));
 int display_jh7110_pretend(bool present);
 
 /* Shows the picture at `fb` (below 4 GiB, the mode's size) from the next
- * vsync (E2.9). KERR_NODEV while the display is not up or frozen. */
+ * vsync (E2.9); on the virtual output, remembered for the monitor that may
+ * come and taken at the next timer's vsync. KERR_NODEV while the display is
+ * not up, or dark. */
 int display_jh7110_show(phys_t fb, uint32_t stride);
 
 /* The console's picture (/dev/fb0), to show it again. */

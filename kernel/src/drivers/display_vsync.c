@@ -104,11 +104,22 @@ void display_vsync_hold(bool hold) {
     held = hold;
     if (hold) {
         plic_route_everywhere(DC8200_VSYNC_SOURCE, false);
+        vsync_book_restart(&book); /* a timer's vsyncs may follow: the gap before them is not a loss either */
         return;
     }
     vsync_book_restart(&book);
     dc8200_vsync_interrupt(true);
     plic_route_everywhere(DC8200_VSYNC_SOURCE, true);
+}
+
+void display_vsync_virtual(uint64_t now_ns) {
+    if (armed && held) {
+        (void)vsync_book_vsync(&book, now_ns, false);
+    }
+}
+
+uint64_t display_vsync_period_ns(void) {
+    return book.period_ns;
 }
 
 void display_vsync_note_flip(void) {

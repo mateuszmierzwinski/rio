@@ -2729,6 +2729,7 @@ cc_library(
         "src/kernel/fdobjects.c",
         "src/kernel/labels.c",
         "src/kernel/displaypause.c",
+        "src/kernel/virtualvsync.c",
         "src/kernel/memfd.c",
         "src/kernel/i2cdev.c",
         "src/kernel/freezetest.c",
@@ -2817,6 +2818,7 @@ cc_library(
         "src/kernel/fbdev.h",
         "src/kernel/labels.h",
         "src/kernel/displaypause.h",
+        "src/kernel/virtualvsync.h",
         "src/kernel/i2cdev.h",
         "src/kernel/freezetest.h",
         "src/kernel/irqthread.h",
@@ -2857,6 +2859,7 @@ cc_library(
     strip_include_prefix = "src",
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
+        ":vsync_book",
         ":drivers_vpu",
         ":vpubuf",
         ":areapolicy",

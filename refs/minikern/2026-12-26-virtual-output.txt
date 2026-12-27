@@ -1,0 +1,27 @@
+The virtual output: a display with no monitor (Matt, 2026-12-26)
+==================================================================
+
+Board: VisionFive 2, 1280x720 (minikern.hdmi=1280x720), kernel of this commit. Read over ssh; pictures over vncd.
+
+1. With the monitor attached, as before
+   state: up / output: hdmi / monitor: present / showing: the console / virtual_vsyncs: 0 / paused: no
+
+2. "echo unplug > /proc/display" (what pulling the cable does)
+   state: frozen / output: virtual / pixel_clocks: gated / showing: the console / paused: no
+   virtual vsyncs in 5 s: 303
+   vncd's picture: the desktop, its clock right, the live wallpaper moving between two pictures.
+   A display-card client (acceldemo -windows 96, pictures flipped through /dev/dri/card1):
+     242 frames in 4.00 s: 60.5 a second; flips: 243, flips_taken: 243, flips_late: 0
+   and the console is shown again when it ends.
+
+3. "echo plug > /proc/display"
+   state: up / output: hdmi / refresh_mhz: 60000 / underflow: no / failed_thaws: 0
+   real vsyncs in 3 s: 183; the timer makes none any more (its count stands).
+
+4. A boot with nothing plugged in (minikern.nomonitor: the hot-plug line read as low)
+   state: frozen / output: virtual / monitor: absent / showing: the console / paused: no
+   displayd running; vncd's picture is the desktop (1280x720, 1,371 colours in a 64x36 sample).
+   vsyncs: 8663, all the timer's, 6 counted lost in the boot (the thread woke more than a frame late).
+
+Not checked by anybody's eyes: the monitor's own picture after step 3 (the controller reports no underflow
+and 60.000 Hz). Not done: pulling the real cable (the line is pretended low in 2 and 4).

@@ -31,7 +31,8 @@ disagree, the datasheet and a measurement decide. Successor to `arm_minikern` (3
 | P5 Network | **Done** over virtio-net and the board's GMAC (DHCP lease + DNS answer on silicon); IPv4/TCP stack carried over from ARM. |
 | P9 Display | **VFB and HDMI scanout on silicon (2026-10-31)**, ROADMAP §10, `docs/DISPLAY.md`. `/dev/fb0` (`minikern.vfb=WxH`): fbdev `ioctl`s, `MAP_SHARED` of the device's own frames (`file_ops.map_page`, `VMA_SHARED`: shared on `fork`, never swapped); musl programs (`musl_binary`). `minikern.hdmi=1920x1080\|1280x720`: VOUT domain, clocks, Innosilicon TX PLLs, DC8200 primary plane, 60 frames/s counted by vsync, L2 flushed 10×/s. **Since 2026-12-20 (E2.5, E2.11) the display is on by default** (1920x1080;
 `minikern.hdmi=off` turns it off), the pixel clock is the transmitter's PLL (59.999–60.000 Hz; `minikern.hdmiclk=divider` is the old
-62.06 Hz control), and without a monitor it is frozen — controller stopped, pixel clocks gated, transmitter down — until the hot-plug
+62.06 Hz control), and without a monitor the hardware is frozen — controller stopped, pixel clocks gated, transmitter down — while the
+virtual output stands in (2026-12-26, below), until the hot-plug
 line says one came (`minikern.hdmicycle=N` proves freeze and thaw; `/proc/display` says the state). A monitor (Acer HA220Q) is plugged in;
 **a picture on it is not yet confirmed by eye.** |
 | P6 Board hardware | Clocks, resets, both pin controllers, GPIO driven and read through jumper wires, own UART. Temperature sensor (`sfctemp`, `/proc/thermal`) and frequency scaling work; the governor runs on the sensor (thermal by default, `minikern.governor=ondemand`); **voltage scaling waits for a PMIC register map** (ROADMAP §4). |
@@ -574,7 +575,18 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   (each call's count, total, worst, sleeps included), `/proc/sleeps` (a timed sleep's lateness: the tick's part and the
   run queue's), `/proc/klocksites` with `minikern.klocksites` (lock holds by site and system call, longest included;
   `nm` names the caller; `echo 0 >` starts it again), `/proc/slowopens` (paths that took over 0.5 ms to open).
-- **Pausing on unplug** (E2.13, `kernel/displaypause.h`): when the monitor goes, processes labelled `display` or `desktop` are
+- **The virtual output** (Matt, 2026-12-26; `drivers/display_jh7110.h`, `kernel/virtualvsync.h`): the board needs no
+  monitor, at boot or after the cable is pulled. "Frozen" is a state of the hardware only (controller stopped, pixel
+  clocks gated, transmitter down). With no monitor the display card stays connected and lit in its mode, a picture
+  shown through it is remembered instead of written to the controller (and shown to a monitor that comes later), the
+  `virtual_vsync` kernel thread makes the vsyncs at the mode's rate (303 in 5 s; a card client flips at 60.5 a second,
+  every flip taken), and **nobody is paused**: displayd draws on into `/dev/fb0` and vncd shows it. `/proc/display`
+  says `output: virtual`, `hdmi` or `none`, and `virtual_vsyncs`. `minikern.nomonitor` reads the hot-plug line as low
+  (a boot with nothing plugged in, proved with it); **`minikern.unplugdark` is the way it was**: the card unlit and the
+  programs on the display paused (the next entry, which now needs that option, as `tests/userland/displaypause` does).
+  The timer's vsyncs are as late as a kernel thread's wake is (a few counted lost in a boot); the mode with no
+  monitor is `minikern.hdmi`'s, or 1920x1080 without. `refs/minikern/2026-12-26-virtual-output.txt`.
+- **Pausing on unplug** (E2.13, `kernel/displaypause.h`; only with `minikern.unplugdark` since 2026-12-26): when the monitor goes, processes labelled `display` or `desktop` are
   paused with `sched_freeze_process`, the freezer with a reason of its own: hibernation's thaw leaves them paused. On plug
   they are resumed and sent SIGWINCH. Root can write `unplug` or `plug` to `/proc/display` to run the same path without the
   cable; `/proc/displaypause` shows the state. `tests/userland/displaypause` (run with `hibernate` to hibernate while away).

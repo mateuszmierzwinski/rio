@@ -68,6 +68,7 @@
 #include "drivers/inno_hdmi.h"
 #include "kernel/drmdev.h"
 #include "kernel/displaypause.h"
+#include "kernel/virtualvsync.h"
 #include "kernel/kmsdev.h"
 #include "kernel/fbdev.h"
 #include "kernel/pollwait.h"
@@ -3221,6 +3222,8 @@ static bool start_hdmi(const struct fdt *fdt) {
     inno_hdmi_use_hdmi_mode(cmdline_equals(boot_cmdline, "minikern.hdmimode", "hdmi"));
     display_jh7110_pixel_clock_from_divider(
         cmdline_equals(boot_cmdline, "minikern.hdmiclk", "divider"));
+    display_jh7110_dark_without_monitor(cmdline_has(boot_cmdline, "minikern.unplugdark"));
+    display_jh7110_ignore_the_monitor(cmdline_has(boot_cmdline, "minikern.nomonitor"));
     if (!cmdline_has(boot_cmdline, "minikern.nologo")) {
         show_the_boot_screen(base, &fb);
     }
@@ -3247,11 +3250,17 @@ static void install_the_display_card(const struct device_owner *video) {
 /* What hibernating asks of the board: the vsync handler writes memory, so it
  * is held through the snapshot; the machine goes off or reboots by SBI. */
 static void quiet_for_the_snapshot(void) {
+    virtualvsync_quiet(true);
     display_vsync_hold(true);
 }
 
+/* The interrupt is let go only for a display a monitor shows: the virtual
+ * output's is held for as long as it stands in. */
 static void wake_after_the_snapshot(void) {
-    display_vsync_hold(false);
+    if (!display_jh7110_virtual()) {
+        display_vsync_hold(false);
+    }
+    virtualvsync_quiet(false);
 }
 
 static uint64_t booted_on; /* the boot hart's id */
@@ -3498,7 +3507,8 @@ static uint32_t display_status(char *out, uint32_t room) {
         used += kfmt_snprintf(modes + used, sizeof modes - used, "%s%ux%u", i == 0 ? "" : " ", m[i].hactive, m[i].vactive);
     }
     if (at + 96u < room) {
-        at += (uint32_t)kfmt_snprintf(out + at, room - at, "modes: %s\npreferred: %s\n", modes, monitor_prefers);
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "modes: %s\npreferred: %s\nvirtual_vsyncs: %llu\n", modes,
+                                      monitor_prefers, (unsigned long long)virtualvsync_made());
     }
     return at;
 }
@@ -3526,6 +3536,18 @@ static void video_next(uint64_t luma, uint64_t chroma) {
 
 static const struct vpu_screen video_screen = {video_show, video_next, dc8200_overlay_hide};
 
+/* The display's listener. Programs on the display are paused while the
+ * monitor is away only with `minikern.unplugdark` (E2.13, as it was): by
+ * default the virtual output stands in and they draw on. */
+static void monitor_came_or_went(bool present) {
+    if (cmdline_has(boot_cmdline, "minikern.unplugdark")) {
+        displaypause_monitor(present);
+    }
+}
+
+static const struct virtualvsync_ports timer_vsyncs = {display_jh7110_virtual, display_vsync_period_ns,
+                                                       display_vsync_virtual};
+
 /* `/proc/display`, which root may write "unplug" or "plug" to (a test of what
  * a cable does), `/proc/displaypause`, and the programs on the display paused
  * while the monitor is away (E2.13). */
@@ -3537,7 +3559,10 @@ static void install_the_display_files(void) {
         kprintf("display: /proc/display or /proc/displaypause could not be registered\n");
     }
     displaypause_set_pretend(display_jh7110_pretend);
-    display_jh7110_set_monitor_listener(displaypause_monitor);
+    display_jh7110_set_monitor_listener(monitor_came_or_went);
+    if (virtualvsync_start(&timer_vsyncs) != KERR_OK) {
+        kprintf("display: the virtual output's vsync thread could not be started\n");
+    }
 }
 
 /* The display stack: the framebuffer, then — when asked — HDMI.
