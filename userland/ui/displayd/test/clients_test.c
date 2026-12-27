@@ -163,6 +163,33 @@ static void test_a_window_is_resized(void) {
     CHECK(last_event().kind == EV_RESIZED && last_event().ok == 0 && s.window[s.order[0]].at.w == 400);
 }
 
+static uint32_t events_sent(void) {
+    return atomic_load(&control->slot[0].events_written);
+}
+
+/* A shown picture is answered once, after the frame that took it was composed, and not before; one
+ * that cannot be taken is answered at once, as nothing will be composed for it. */
+static void test_a_shown_picture_is_answered_after_its_frame(void) {
+    struct window_request r = create_of(7, 300, 200, 0, 300);
+    uint32_t before;
+    fresh();
+    request(r);
+    clients_poll(&c);
+    r.kind = REQ_SHOW, r.offset = 1u << 20;
+    request(r);
+    before = events_sent();
+    clients_poll(&c);
+    CHECK(events_sent() == before);
+    clients_frame_composed(&c);
+    CHECK(events_sent() == before + 1u && last_event().kind == EV_SHOWN && last_event().handle == 7);
+    clients_frame_composed(&c);
+    CHECK(events_sent() == before + 1u);
+    r.offset = WINDOW_SURFACE_BYTES - 100u;
+    request(r);
+    clients_poll(&c);
+    CHECK(events_sent() == before + 2u && last_event().kind == EV_SHOWN);
+}
+
 /* A window that grows past the screen's foot or side is moved back onto it; one that still fits stays. */
 static void test_a_grown_window_stays_on_the_screen(void) {
     struct window_request r = create_of(7, 200, 100, 0, 200);
@@ -424,6 +451,7 @@ int main(void) {
     RUN(test_a_dead_programs_windows_are_closed);
     RUN(test_input_reaches_the_window);
     RUN(test_a_window_is_resized);
+    RUN(test_a_shown_picture_is_answered_after_its_frame);
     RUN(test_a_grown_window_stays_on_the_screen);
     RUN(test_small_tabs_are_set_and_pressed);
     RUN(test_hostile_tabs_are_refused);

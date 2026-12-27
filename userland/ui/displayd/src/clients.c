@@ -210,13 +210,27 @@ static void show(struct clients *c, uint32_t i, struct client_window *w, const s
     struct client *cl = &c->client[i];
     struct canvas_rect changed;
     if (cl->surface == NULL || !fits(r)) {
+        send_event(c, i, (struct window_event){.kind = EV_SHOWN, .handle = w->handle}); /* nothing will be composed */
         return;
     }
+    w->show_unanswered = true; /* whatever becomes of it: its program waits for the word */
     changed = changed_of(r);
     freshen(c, i, w, r, changed);
     if (scene_show(c->scene, w->scene_id, (struct canvas){cl->surface + r->offset / 4u, r->w, r->h, (int32_t)r->stride},
                    r->reserved[2] == 1u, changed) == 0) {
         w->damages++;
+    }
+}
+
+void clients_frame_composed(struct clients *c) {
+    for (uint32_t i = 0; c->control != NULL && i < WINDOW_SLOTS; i++) {
+        for (uint32_t k = 0; k < CLIENT_WINDOWS_MAX; k++) {
+            struct client_window *w = &c->client[i].win[k];
+            if (w->handle != 0 && w->show_unanswered) {
+                w->show_unanswered = false;
+                send_event(c, i, (struct window_event){.kind = EV_SHOWN, .handle = w->handle});
+            }
+        }
     }
 }
 

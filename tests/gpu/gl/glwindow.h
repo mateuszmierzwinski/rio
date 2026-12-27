@@ -71,6 +71,7 @@ static inline int glwindow_open(const struct glbench *b, struct glwindow *g, con
     GLuint depth;
     memset(g, 0, sizeof *g);
     rio_use_gpu();
+    rio_shows_at_once(); /* gears and the teapot count frames: they are not held to the desktop's sixty */
     rio_pictures_see_through();
     g->window = rio_window_open(b->width + 2 * GLWINDOW_MARGIN, b->height + 2 * GLWINDOW_MARGIN, title, glwindow_event, g);
     if (g->window == NULL) {

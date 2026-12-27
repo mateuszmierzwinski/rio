@@ -1575,6 +1575,7 @@ static void frame(double t, int minute) {
     mark = now();
     d.stats.demo += mark - from;
     compose_the_frame();
+    clients_frame_composed(&d.clients);
     part_took(PART_COMPOSING, &mark);
     key_shown();
     if (d.lifted == 0) {

@@ -45,9 +45,11 @@ pref("media.mediasource.vp9.enabled", false);
 pref("media.hardware-video-decoding.enabled", false);
 pref("media.ffmpeg.vaapi.enabled", false);
 
-// Painting: thirty frames a second, not sixty. In software the second
-// thirty are never reached, only attempted.
-pref("layout.frame_rate", 30);
+// Painting: sixty frames a second, the display's own, since the GPU draws
+// (2026-12-27). It was thirty while drawing was software, where the second
+// thirty were only attempted; a sixty-frame video then had every second
+// frame thrown away by the compositor before it was shown.
+pref("layout.frame_rate", 60);
 pref("ui.prefersReducedMotion", 1);
 pref("toolkit.cosmeticAnimations.enabled", false);
 pref("general.smoothScroll", false);

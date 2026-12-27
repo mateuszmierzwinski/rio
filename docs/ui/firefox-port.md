@@ -529,6 +529,22 @@ and the desktop:
   hung* until a reboot, once ("pvr: starting the GPU anew: no job ends" every minute, and every later start
   stalled at its first GL call). *The first start on a new profile compiles shaders for many seconds.* Pop-ups,
   resizing and a second window were only tried briefly.
+- **A real video on YouTube: the decoder is what cannot keep up** (2026-12-27; Matt: an LTT video "looks like
+  5 FPS with tearing"). Two minutes of an LTT playlist's video on the kept profile, drawn on the GPU:
+  - Firefox's decoder process takes **87% of a processor for 480p H.264** (page 67%, browser 45%, desktop 5%;
+    2.1 of 4 processors in all). FFmpeg in software on these cores is good for about 480p30 and nothing above:
+    at the 720p or 1080p a normal window starts with, frames come late ("video starts being late" 131 to 203
+    times in two minutes, some 740 frames "discarded by compositor"), playback stops to buffer, and YouTube
+    lowers the stream to 240p and 144p by itself. Not the drawing, and not the processors together: one thread.
+  - **The cure is the board's video unit inside Firefox** (1080p at 97 frames a second; VLC uses it). Not built.
+  - *Tearing* was a second fault, the desktop's and the window client's. Since the desktop takes a GPU-drawn
+    window's pictures where they lie, nothing kept a program from drawing its next frame into the picture the
+    desktop was still reading. The desktop now says when it has composed a shown picture (`EV_SHOWN`, after
+    each frame), and `rio_window_show` returns only then (a tenth of a second at most): the program is paced to
+    the desktop's sixty frames and never draws under a read. Benchmarks that count frames ask not to wait
+    (`rio_shows_at_once`). **Not yet looked at by eye on the monitor.**
+  - `layout.frame_rate` is 60 again in `rio.js` (it was 30 from the days of software drawing). By itself it
+    changed little here: the frames are lost before the compositor.
 - **YouTube sends H.264 since 2026-12-27** (Matt, 2026-12-26: "We need to force YT to serve MP4").
   - *This build plays every kind but AV1.* `userland/ui/firefox/test/media_support.html` asks Media Source,
     the video element and `mediaCapabilities`: yes to H.264 baseline, main and high, H.265, AAC, VP9 and

@@ -30,6 +30,7 @@ struct rio_window {
     uint32_t bytes;        /* of the surface it has from there: nobody else's while it is open */
     int32_t tab;           /* rows of the desktop's tab above the content: TAB, or 0 for a pop-up */
     int32_t shown;         /* which of its two pictures the desktop shows (0 without the GPU) */
+    bool show_unanswered;  /* a picture shown that the desktop has not said it took (EV_SHOWN) */
     bool open;
     enum rio_pointer pointer; /* the shape last asked for: asked again only when it changes */
     rio_handler handler;
@@ -47,6 +48,7 @@ static struct {
     int surface_fd; /* the surface area's descriptor: the kernel gives parts of it to the GPU */
     bool gpu;       /* windows keep two pictures the GPU draws into (rio_use_gpu) */
     bool see_through; /* those pictures carry alpha (rio_pictures_see_through) */
+    bool shows_at_once; /* a show does not wait for the desktop to take the picture (rio_shows_at_once) */
     uint32_t server;
     uint32_t next_handle;
     uint32_t answer_for; /* the handle whose answer arrived */
@@ -210,6 +212,11 @@ static uint32_t addressees(const struct window_event *e, struct rio_window **to)
     if (e->kind == EV_CREATED || e->kind == EV_RESIZED) {
         c.answer_for = e->handle;
         c.answer_ok = e->ok != 0;
+        pthread_cond_broadcast(&c.answered);
+    } else if (e->kind == EV_SHOWN) {
+        if (window_of(e->handle) != NULL) {
+            window_of(e->handle)->show_unanswered = false;
+        }
         pthread_cond_broadcast(&c.answered);
     } else if (e->kind == EV_LOOK) {
         for (uint32_t i = 0; i < WINDOWS; i++) {
@@ -492,6 +499,29 @@ void rio_use_gpu(void) {
     pthread_mutex_unlock(&c.lock);
 }
 
+void rio_shows_at_once(void) {
+    pthread_mutex_lock(&c.lock);
+    c.shows_at_once = true;
+    pthread_mutex_unlock(&c.lock);
+}
+
+#define SHOWN_WAIT_NS 100000000l /* a desktop that never answers costs a frame this long, not the program */
+
+/* With the lock held: until the desktop says it has taken the picture just
+ * shown (EV_SHOWN), so that the next frame is not drawn into the picture
+ * it was still reading: that showed as a frame torn between two. */
+static void wait_until_taken(struct rio_window *w) {
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_nsec += SHOWN_WAIT_NS;
+    until.tv_sec += until.tv_nsec / 1000000000l, until.tv_nsec %= 1000000000l;
+    while (w->open && w->show_unanswered) {
+        if (pthread_cond_timedwait(&c.answered, &c.lock, &until) == ETIMEDOUT) {
+            w->show_unanswered = false;
+        }
+    }
+}
+
 void rio_pictures_see_through(void) {
     pthread_mutex_lock(&c.lock);
     c.see_through = true;
@@ -524,7 +554,11 @@ bool rio_window_show(struct rio_window *w, int32_t which, int32_t width, int32_t
                                          .offset = shown_at(w->offset, width, height, w->tab, which),
                                          .stride = (uint32_t)rio_picture_row(width)};
         w->shown = which;
+        w->show_unanswered = true;
         ok = put(&r);
+        if (ok && !c.shows_at_once) {
+            wait_until_taken(w);
+        }
     }
     pthread_mutex_unlock(&c.lock);
     return ok;

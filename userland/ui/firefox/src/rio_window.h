@@ -120,6 +120,14 @@ void rio_use_gpu(void);
 void rio_pictures_see_through(void);
 int rio_window_picture(struct rio_window *w, int32_t which, int32_t *width, int32_t *height);
 
+/* rio_window_show returns once the desktop has composed the picture and
+ * reads the other one no more (a tenth of a second at most): the program's
+ * next frame goes into that other one, and drawn sooner it would tear the
+ * frame on the screen. It also paces the program to the desktop's frames.
+ * A benchmark that counts frames and does not mind a torn one calls this
+ * before its first window: its shows then return at once. */
+void rio_shows_at_once(void);
+
 /* The row length, in pixels, of a picture of this width: the width, or with
  * rio_use_gpu the width rounded up to the GPU's unit of two pixels. Whoever
  * imports a picture into GL gives this, times four, as its pitch. */
