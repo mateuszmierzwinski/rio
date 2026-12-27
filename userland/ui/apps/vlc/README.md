@@ -42,7 +42,8 @@ closes. The picture keeps 12 pixels of the window's glass around it, as every wi
 
 ## What it does today, measured (2026-12-27, Big Buck Bunny 1080p30, H.264 with MP2 sound)
 
-It plays, with sound, in a 960x540 picture, seeks and pauses. **A processor decodes, and 1080p is more than
+It plays, with sound, in a 960x540 picture, seeks and pauses; the film's MP3 track as a file of its own plays in
+the small window a song gets (its name, the bar). **A processor decodes, and 1080p is more than
 this board's four can do in time**: 90% of all of them busy, and VLC still drops pictures it decoded too late
 (385 in 40 s). The pictures it shows are whole. Two of VLC's settings are fixed for that:
 
