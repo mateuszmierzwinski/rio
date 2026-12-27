@@ -35,6 +35,13 @@ pref("browser.newtabpage.activity-stream.telemetry", false);
 // offers VP9, which libvpx decodes at a third of the cost. No decoder in
 // hardware has a driver here, so nothing probes for one.
 pref("media.av1.enabled", false);
+// H.264, not VP9, from a site that offers both through Media Source
+// (YouTube): H.264 is what the board's video unit decodes, and in software
+// it costs the decoder a little less (18% of a processor against 25% for a
+// 240p clip; the page's whole cost is the same). Firefox admitted VP9
+// whatever this said while it has no hardware decoding of its own; patch
+// 0005 lets it decide.
+pref("media.mediasource.vp9.enabled", false);
 pref("media.hardware-video-decoding.enabled", false);
 pref("media.ffmpeg.vaapi.enabled", false);
 

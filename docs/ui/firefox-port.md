@@ -529,6 +529,21 @@ and the desktop:
   hung* until a reboot, once ("pvr: starting the GPU anew: no job ends" every minute, and every later start
   stalled at its first GL call). *The first start on a new profile compiles shaders for many seconds.* Pop-ups,
   resizing and a second window were only tried briefly.
+- **YouTube sends H.264 since 2026-12-27** (Matt, 2026-12-26: "We need to force YT to serve MP4").
+  - *This build plays every kind but AV1.* `userland/ui/firefox/test/media_support.html` asks Media Source,
+    the video element and `mediaCapabilities`: yes to H.264 baseline, main and high, H.265, AAC, VP9 and
+    Opus, no to AV1 (switched off in `rio.js`). The note below that Media Source refused most `avc1`
+    profiles no longer holds.
+  - *Why YouTube sent VP9 all the same.* `media.mediasource.vp9.enabled` is the preference that takes VP9
+    out of Media Source, and Firefox ignores it while it believes there is no hardware video decoding
+    (`IsVP9Forced` in `dom/media/mediasource/MediaSource.cpp`); `media.hardware-video-decoding.force-enabled`
+    does not change that belief in a headless build. `patches/0005-media-source-vp9-preference-decides.patch`
+    lets the preference decide when Firefox runs as RIO's (`MOZ_RIO`), and `rio.js` sets it to false.
+  - *Result.* The test clip arrives as `video/avc` (two runs of two with no test preferences) and plays in
+    real time. It is not cheaper as a whole (1.5 processors while playing, as with VP9); the decoder's
+    process takes 18% of a processor against 25%. The reason to want it is the video unit, which decodes
+    H.264 and not VP9: **that is the next step, and nothing of it is built in Firefox yet.**
+  - A first sample said "half the processor time": it fell in a quiet ten seconds. Two more runs corrected it.
 - **Drawing on the GPU is the default since 2026-12-27** (`rio-firefox`; `RIO_FIREFOX_GPU=0` is software
   drawing as it was). What stood in the way, and what was checked the same day:
   - *A browser killed in the middle of GPU work*: three times `kill -9` of every process 45 s into the
@@ -623,7 +638,7 @@ and the desktop:
   at the time under the picture before measuring anything.
 - **The white square in the middle of YouTube's player is its buffering spinner**, which software drawing fills
   in as a rectangle; the GPU path draws the arc.
-- **H.264 from YouTube**: this build answers "not supported" to Media Source for most `avc1` profiles (it says
+- **H.264 from YouTube** (overtaken on 2026-12-27, the entry above): this build answers "not supported" to Media Source for most `avc1` profiles (it says
   OK for the baseline one), so switching VP9 off (`media.mediasource.vp9.enabled`; the
   `media.mediasource.webm.enabled` of older notes no longer exists) does not yet make YouTube send MP4.
 - **Pings from a laptop on Wi-Fi are no measure of the board**: during a film it lost 100% of them while the

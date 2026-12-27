@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><title>What this build plays</title>
+<style>body{font:15px sans-serif;margin:16px} td{padding:1px 12px 1px 0} .y{color:#060;font-weight:bold} .n{color:#a00}</style>
+<h3>Media Source and element support in this build</h3><table id="t"></table>
+<script>
+const kinds = [
+  ['H.264 baseline 3.0', 'video/mp4; codecs="avc1.42E01E"'],
+  ['H.264 main 3.1', 'video/mp4; codecs="avc1.4D401F"'],
+  ['H.264 high 4.0 (YouTube 1080p)', 'video/mp4; codecs="avc1.640028"'],
+  ['H.264 high 3.1 (YouTube 720p)', 'video/mp4; codecs="avc1.64001F"'],
+  ['H.264 main 3.0 (YouTube 360p)', 'video/mp4; codecs="avc1.4D401E"'],
+  ['H.265 main', 'video/mp4; codecs="hvc1.1.6.L93.B0"'],
+  ['AAC', 'audio/mp4; codecs="mp4a.40.2"'],
+  ['VP9', 'video/webm; codecs="vp09.00.10.08"'],
+  ['VP9 short name', 'video/webm; codecs="vp9"'],
+  ['AV1', 'video/mp4; codecs="av01.0.05M.08"'],
+  ['Opus', 'audio/webm; codecs="opus"'],
+];
+const v = document.createElement('video'), t = document.getElementById('t');
+t.innerHTML = '<tr><th align=left>kind</th><th align=left>Media Source</th><th align=left>video element</th></tr>';
+for (const [name, type] of kinds) {
+  const m = window.MediaSource ? MediaSource.isTypeSupported(type) : null, e = v.canPlayType(type);
+  t.innerHTML += `<tr><td>${name}</td><td class="${m ? 'y' : 'n'}">${m === null ? 'no MediaSource' : m ? 'yes' : 'NO'}</td><td class="${e ? 'y' : 'n'}">${e || 'no'}</td></tr>`;
+}
+if (navigator.mediaCapabilities) {
+  const ask = (name, contentType, w, h) => navigator.mediaCapabilities.decodingInfo({type: 'media-source', video: {contentType, width: w, height: h, bitrate: 4000000, framerate: 30}})
+    .then(r => { t.innerHTML += `<tr><td>${name} ${w}x${h}, asked of mediaCapabilities</td><td class="${r.supported ? 'y' : 'n'}">${r.supported ? 'supported' : 'NOT supported'}</td><td>smooth ${r.smooth}, power efficient ${r.powerEfficient}</td></tr>`; })
+    .catch(e => { t.innerHTML += `<tr><td>${name}</td><td class=n>${e}</td><td></td></tr>`; });
+  ask('H.264 high 4.0', 'video/mp4; codecs="avc1.640028"', 1920, 1080).then(() => ask('H.264 main 3.0', 'video/mp4; codecs="avc1.4D401E"', 640, 360)).then(() => ask('VP9', 'video/webm; codecs="vp09.00.10.08"', 1920, 1080));
+}
+</script>

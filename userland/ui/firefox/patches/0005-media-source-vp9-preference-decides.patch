@@ -1,0 +1,24 @@
+diff -u -r -N a/dom/media/mediasource/MediaSource.cpp b/dom/media/mediasource/MediaSource.cpp
+--- a/dom/media/mediasource/MediaSource.cpp	2026-12-27 13:51:00.519534214 -0500
++++ b/dom/media/mediasource/MediaSource.cpp	2026-12-27 13:51:00.521804046 -0500
+@@ -32,6 +32,7 @@
+ #include "nsPIDOMWindow.h"
+ #include "nsString.h"
+ #include "nsThreadUtils.h"
++#include "prenv.h"
+ 
+ struct JSContext;
+ class JSObject;
+@@ -71,7 +72,11 @@
+ #ifdef MOZ_WIDGET_ANDROID
+   return !mp4supported || !hwsupported || gfx::gfxVars::UseVP9HwDecode();
+ #else
+-  return !mp4supported || !hwsupported;
++  // RIO: with MP4 playable, media.mediasource.vp9.enabled decides. Without
++  // hardware decoding VP9 was admitted whatever the preference said, so a
++  // site that prefers VP9 could not be made to send H.264, which is what
++  // the board's video unit decodes.
++  return !mp4supported || (!hwsupported && !PR_GetEnv("MOZ_RIO"));
+ #endif
+ }
+ 
