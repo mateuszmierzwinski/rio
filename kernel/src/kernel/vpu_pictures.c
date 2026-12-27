@@ -16,6 +16,12 @@
 #include "lib/kfmt.h"
 
 #define FRAMES_MAX 8u /* one "set frames" command's worth: more needs a second */
+/* Shown frames beyond what the stream needs. A player that shows on the
+ * plane holds two (FRAMES_HELD); a browser has several on their way to its
+ * compositor at once and had the unit run dry with two. Told to the unit in
+ * batches of FRAMES_MAX (2026-12-27). */
+#define FRAMES_SPARE 8u
+#define SHOWN_MAX 16u
 #define FRAMES_HELD 2u /* shown frames the screen may still be scanning */
 #define PICTURE_LIMIT_NS 3000000000ull
 #define BYTES_AS_THEY_ARE 0xfu
@@ -56,7 +62,8 @@ enum {
     R_READ_POINTER = 0x011c,
 };
 
-#define FRAMES_FIRST_AND_LAST ((1u << 4) | (1u << 3))
+#define FRAMES_LAST_BATCH (1u << 4)
+#define FRAMES_FIRST_BATCH (1u << 3)
 #define FRAME_FOR_SHOWING (1u << 28)  /* the unit writes it as it is shown, unpacked */
 #define FRAME_PIXEL_ORDER (1u << 23)
 #define FRAME_CHROMA_TOGETHER (1u << 16) /* NV12: Cb and Cr interleaved */
@@ -133,8 +140,8 @@ static int make_the_frames(const struct vpu_stream *s) {
     int rc;
     vpubuf_sizes_h264(s->width, s->height, &frames.size);
     frames.count = s->frames_needed;
-    frames.shown_count = frames.count + FRAMES_HELD;
-    if (frames.count == 0 || frames.shown_count > FRAMES_MAX) {
+    frames.shown_count = frames.count + FRAMES_SPARE;
+    if (frames.count == 0 || frames.count > FRAMES_MAX || frames.shown_count > SHOWN_MAX) {
         return KERR_NOTSUP;
     }
     rc = unit_memory("vpu-kept", frames.count * (z->packed_luma + z->packed_chroma), &frames.kept);
@@ -145,26 +152,42 @@ static int make_the_frames(const struct vpu_stream *s) {
 }
 
 /* What both kinds of frame are told the same way. */
-static void describe_frames(const struct vpu_stream *s, uint32_t info, uint32_t count) {
+static void describe_batch(const struct vpu_stream *s, uint32_t info, uint32_t first, uint32_t last, uint32_t count) {
     vpu_wr(A_PICTURE_SIZE, (s->width << 16) | s->height);
     vpu_wr(A_FRAME_INFO, info | FRAME_PIXEL_ORDER | frames.size.stride);
-    vpu_wr(A_OPTION, FRAMES_FIRST_AND_LAST);
-    vpu_wr(A_FRAME_NUMBERS, (0u << 8) | (count - 1u));
+    vpu_wr(A_OPTION, (last + 1u == count ? FRAMES_LAST_BATCH : 0u) | (first == 0 ? FRAMES_FIRST_BATCH : 0u));
+    vpu_wr(A_FRAME_NUMBERS, (first << 8) | last);
+}
+
+static void describe_frames(const struct vpu_stream *s, uint32_t info, uint32_t count) {
+    describe_batch(s, info, 0, count - 1u, count);
 }
 
 /* The frames the unit writes pictures into as they are shown: NV12. */
-static int register_shown_frames(const struct vpu_stream *s) {
+static int register_shown_batch(const struct vpu_stream *s, uint32_t first, uint32_t last) {
     const struct vpubuf_sizes *z = &frames.size;
-    describe_frames(s, FRAME_FOR_SHOWING | FRAME_CHROMA_TOGETHER, frames.shown_count);
-    for (uint32_t i = 0; i < frames.shown_count; i++) {
-        uint32_t luma = at(&frames.shown, i * z->shown);
-        vpu_wr(A_LUMA0 + 16u * i, luma);
-        vpu_wr(A_CHROMA0 + 16u * i, luma + z->shown_luma);
-        vpu_wr(A_THIRD0 + 16u * i, luma + z->shown_luma + z->shown_luma / 4u);
-        vpu_wr(A_FOURTH0 + 16u * i, 0);
-        vpu_wr(A_MOTION0 + 4u * i, 0);
+    describe_batch(s, FRAME_FOR_SHOWING | FRAME_CHROMA_TOGETHER, first, last, frames.shown_count);
+    for (uint32_t i = first; i <= last; i++) {
+        uint32_t luma = at(&frames.shown, i * z->shown), slot = i - first;
+        vpu_wr(A_LUMA0 + 16u * slot, luma);
+        vpu_wr(A_CHROMA0 + 16u * slot, luma + z->shown_luma);
+        vpu_wr(A_THIRD0 + 16u * slot, luma + z->shown_luma + z->shown_luma / 4u);
+        vpu_wr(A_FOURTH0 + 16u * slot, 0);
+        vpu_wr(A_MOTION0 + 4u * slot, 0);
     }
     return vpu_command(vpu_session_instance(), COMMAND_SET_FRAMES);
+}
+
+/* The shown frames, a command's worth at a time: each batch says the
+ * frames' numbers it holds and whether it is the first and the last. */
+static int register_shown_frames(const struct vpu_stream *s) {
+    int rc = KERR_OK;
+    for (uint32_t first = 0; rc == KERR_OK && first < frames.shown_count; first += FRAMES_MAX) {
+        uint32_t last = first + FRAMES_MAX <= frames.shown_count ? first + FRAMES_MAX - 1u : frames.shown_count - 1u;
+        rc = register_shown_batch(s, first, last);
+        rc = rc == KERR_OK && last + 1u < frames.shown_count ? vpu_cmd_taken(&run.fail) : rc;
+    }
+    return rc;
 }
 
 /* The frames the decoder keeps for itself, packed, each with its tables and

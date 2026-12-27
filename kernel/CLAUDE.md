@@ -538,6 +538,11 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     kernel's own checksum). No processor writes a frame. `tests/userland/vpucopy`: frame 300 the same bytes
     either way, the four reference sums unchanged, 62 frames a second decoded and copied at 1080p; VLC's GPU
     frames as before.
+  - **Fourteen shown frames, not eight** (2026-12-27): the stream's six and eight to spare (`FRAMES_SPARE`), told
+    to the unit in two "set frames" commands of eight (`register_shown_frames`: each batch names its frames'
+    numbers and whether it is the first and the last). A browser has several frames on their way to its
+    compositor at once; with two to spare the unit ran dry. 44 MiB of the contiguous pool at 1080p instead
+    of 25. Frame 300 read from the second batch is the same bytes; the four sums are unchanged.
   - **What the unit wants of whoever feeds it** (2026-12-27, found with VLC's module):
     it has eight frames for showing, two more than this stream needs, and with every spare one out with the
     program it decodes nothing; its commands then pile up and it refuses them ("reason 0x1", in the log), for
