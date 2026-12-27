@@ -36,7 +36,7 @@ struct vpu_frame_at {
 #define VPU_IOC_DROP 0x40045603u
 #define VPU_IOC_END 0x00005604u
 #define VPU_IOC_FRAME_AT 0xc0185606u
-#define FRAMES_MOST 16u
+#define FRAMES_MOST 32u
 
 static int device = -1;
 static const uint8_t *film;

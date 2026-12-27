@@ -35,8 +35,8 @@ diff -u -r -N a/gfx/thebes/gfxPlatform.cpp b/gfx/thebes/gfxPlatform.cpp
                           "Acceleration blocked by headless mode",
                           "FEATURE_FAILURE_COMP_HEADLESSMODE"_ns);
 diff -u -r -N a/gfx/thebes/gfxPlatformGtk.cpp b/gfx/thebes/gfxPlatformGtk.cpp
---- a/gfx/thebes/gfxPlatformGtk.cpp	2026-12-26 14:06:09.233256822 -0500
-+++ b/gfx/thebes/gfxPlatformGtk.cpp	2026-12-26 14:06:09.236270747 -0500
+--- a/gfx/thebes/gfxPlatformGtk.cpp	2026-12-27 18:10:36.602688797 -0500
++++ b/gfx/thebes/gfxPlatformGtk.cpp	2026-12-27 18:10:36.604327727 -0500
 @@ -40,6 +40,7 @@
  #include "nsUnicharUtils.h"
  #include "nsUnicodeProperties.h"
@@ -45,7 +45,7 @@ diff -u -r -N a/gfx/thebes/gfxPlatformGtk.cpp b/gfx/thebes/gfxPlatformGtk.cpp
  #include "VsyncSource.h"
  #include "mozilla/WidgetUtilsGtk.h"
  
-@@ -105,6 +106,18 @@
+@@ -105,6 +106,23 @@
    mIsX11Display = gfxPlatform::IsHeadless() ? false : GdkIsX11Display();
    if (XRE_IsParentProcess()) {
      InitX11EGLConfig();
@@ -60,6 +60,11 @@ diff -u -r -N a/gfx/thebes/gfxPlatformGtk.cpp b/gfx/thebes/gfxPlatformGtk.cpp
 +        pthread_attr_destroy(&roomy);
 +      }
 +      gfxVars::SetUseEGL(true);
++      // RIO: the video unit's frames reach the compositor as GPU buffers,
++      // and the table of their formats tells the other processes when it
++      // is made: here, on the main thread, not by the compositor's first
++      // frame on its own thread.
++      (void)GetGlobalDMABufFormats();
 +    }
      if (IsWaylandDisplay() || gfxConfig::IsEnabled(Feature::X11_EGL)) {
        gfxVars::SetUseEGL(true);

@@ -20,8 +20,8 @@
  * plane holds two (FRAMES_HELD); a browser has several on their way to its
  * compositor at once and had the unit run dry with two. Told to the unit in
  * batches of FRAMES_MAX (2026-12-27). */
-#define FRAMES_SPARE 8u
-#define SHOWN_MAX 16u
+#define FRAMES_SPARE 12u
+#define SHOWN_MAX 24u
 #define FRAMES_HELD 2u /* shown frames the screen may still be scanning */
 #define PICTURE_LIMIT_NS 3000000000ull
 #define BYTES_AS_THEY_ARE 0xfu

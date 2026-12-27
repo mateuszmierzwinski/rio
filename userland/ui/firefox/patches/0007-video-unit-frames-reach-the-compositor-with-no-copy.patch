@@ -1,0 +1,182 @@
+diff -u -r -N a/gfx/layers/opengl/DMABUFTextureHostOGL.cpp b/gfx/layers/opengl/DMABUFTextureHostOGL.cpp
+--- a/gfx/layers/opengl/DMABUFTextureHostOGL.cpp	2026-12-27 18:10:07.664831088 -0500
++++ b/gfx/layers/opengl/DMABUFTextureHostOGL.cpp	2026-12-27 18:10:07.666565531 -0500
+@@ -25,6 +25,9 @@
+ 
+ DMABUFTextureHostOGL::~DMABUFTextureHostOGL() {
+   MOZ_COUNT_DTOR(DMABUFTextureHostOGL);
++  if (mSurface && mSurface->UsesAreCounted()) {
++    mSurface->GlobalRefRelease();  // RIO: this host's use of a kept surface
++  }
+ }
+ 
+ gfx::SurfaceFormat DMABUFTextureHostOGL::GetFormat() const {
+diff -u -r -N a/gfx/webrender_bindings/RenderDMABUFTextureHost.cpp b/gfx/webrender_bindings/RenderDMABUFTextureHost.cpp
+--- a/gfx/webrender_bindings/RenderDMABUFTextureHost.cpp	2026-12-27 18:10:07.672552522 -0500
++++ b/gfx/webrender_bindings/RenderDMABUFTextureHost.cpp	2026-12-27 18:10:07.674208285 -0500
+@@ -18,6 +18,7 @@
+ RenderDMABUFTextureHost::~RenderDMABUFTextureHost() {
+   MOZ_COUNT_DTOR_INHERITED(RenderDMABUFTextureHost, RenderTextureHost);
+   DeleteTextureHandle();
++  DMABufSurface::ForgetKeptUnused();
+ }
+ 
+ wr::WrExternalImage RenderDMABUFTextureHost::Lock(uint8_t aChannelIndex,
+@@ -80,6 +81,9 @@
+ void RenderDMABUFTextureHost::Unlock() {}
+ 
+ void RenderDMABUFTextureHost::DeleteTextureHandle() {
++  if (mSurface->IsKept()) {
++    return;  // RIO: its textures are for the next picture in the same frame
++  }
+   mSurface->ReleaseTextures();
+ }
+ 
+diff -u -r -N a/widget/gtk/DMABufSurface.cpp b/widget/gtk/DMABufSurface.cpp
+--- a/widget/gtk/DMABufSurface.cpp	2026-12-27 18:10:07.648031823 -0500
++++ b/widget/gtk/DMABufSurface.cpp	2026-12-27 18:10:07.649770457 -0500
+@@ -3,6 +3,9 @@
+  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+ 
+ #include "DMABufSurface.h"
++#include "prenv.h"
++#include "mozilla/StaticMutex.h"
++#include "mozilla/TimeStamp.h"
+ #include "DMABufDevice.h"
+ #include "DMABufFormats.h"
+ 
+@@ -487,15 +490,96 @@
+ DMABufSurface::~DMABufSurface() {
+   MOZ_COUNT_DTOR(DMABufSurface);
+   FenceDelete();
+-  GlobalRefRelease();
++  if (!mUsesCounted) {
++    GlobalRefRelease();
++  }
+   GlobalRefCountDelete();
+ }
+ 
++// RIO: the surfaces the compositor keeps (DMABufSurface.h, IsKept).
++struct KeptSurfaces {
++  struct Kept {
++    RefPtr<DMABufSurface> mSurface;
++    TimeStamp mUsed;
++  };
++  static const size_t kMost = 32;
++  static constexpr double kUnusedMs = 3000.0;
++
++  // The kept surface a description names, with one more use counted.
++  static already_AddRefed<DMABufSurface> Of(
++      const SurfaceDescriptorDMABuf& aDesc) {
++    StaticMutexAutoLock lock(sLock);
++    for (auto& kept : sKept) {
++      if (kept.mSurface->GetUID() == aDesc.uid() &&
++          kept.mSurface->GetPID() == aDesc.pid()) {
++        kept.mUsed = TimeStamp::Now();
++        kept.mSurface->GlobalRefAdd();
++        return do_AddRef(kept.mSurface);
++      }
++    }
++    return nullptr;
++  }
++
++  static bool MayBeKept(const SurfaceDescriptorDMABuf& aDesc) {
++    static const bool sOnRio = PR_GetEnv("MOZ_RIO") != nullptr;
++    return sOnRio && aDesc.bufferType() == DMABufSurface::SURFACE_YUV &&
++           aDesc.pid() != 0 && aDesc.refCount().Length() > 0;
++  }
++
++  static void Keep(DMABufSurface* aSurface) {
++    StaticMutexAutoLock lock(sLock);
++    aSurface->mUsesCounted = true;
++    if (sKept.Length() < kMost) {
++      aSurface->mKept = true;
++      sKept.AppendElement(Kept{aSurface, TimeStamp::Now()});
++    }
++  }
++
++  static void TakeUnused(nsTArray<RefPtr<DMABufSurface>>& aGone) {
++    StaticMutexAutoLock lock(sLock);
++    TimeStamp now = TimeStamp::Now();
++    for (size_t i = sKept.Length(); i-- > 0;) {
++      if ((now - sKept[i].mUsed).ToMilliseconds() > kUnusedMs) {
++        aGone.AppendElement(sKept[i].mSurface);
++        sKept.RemoveElementAt(i);
++      }
++    }
++  }
++
++  static StaticMutex sLock;
++  MOZ_RUNINIT static nsTArray<Kept> sKept;
++};
++StaticMutex KeptSurfaces::sLock;
++MOZ_RUNINIT nsTArray<KeptSurfaces::Kept> KeptSurfaces::sKept;
++
++/* static */
++void DMABufSurface::ForgetKeptUnused() {
++  nsTArray<RefPtr<DMABufSurface>> gone;
++  KeptSurfaces::TakeUnused(gone);
++  for (auto& surface : gone) {
++    surface->mKept = false;
++    surface->ReleaseTextures();
++  }
++}
++
+ already_AddRefed<DMABufSurface> DMABufSurface::CreateDMABufSurface(
+     const mozilla::layers::SurfaceDescriptor& aDesc) {
+   const SurfaceDescriptorDMABuf& desc = aDesc.get_SurfaceDescriptorDMABuf();
+   RefPtr<DMABufSurface> surf;
+ 
++  if (KeptSurfaces::MayBeKept(desc)) {
++    surf = KeptSurfaces::Of(desc);
++    if (surf) {
++      return surf.forget();
++    }
++    surf = new DMABufSurfaceYUV();
++    if (!surf->Create(desc)) {
++      return nullptr;
++    }
++    KeptSurfaces::Keep(surf);
++    return surf.forget();
++  }
++
+   switch (desc.bufferType()) {
+     case SURFACE_RGBA:
+       surf = new DMABufSurfaceRGBA();
+diff -u -r -N a/widget/gtk/DMABufSurface.h b/widget/gtk/DMABufSurface.h
+--- a/widget/gtk/DMABufSurface.h	2026-12-27 18:10:07.655724117 -0500
++++ b/widget/gtk/DMABufSurface.h	2026-12-27 18:10:07.657415487 -0500
+@@ -7,6 +7,7 @@
+ 
+ #include <functional>
+ #include <stdint.h>
++#include "mozilla/Atomics.h"
+ #include "mozilla/widget/va_drmcommon.h"
+ #include "GLTypes.h"
+ #include "ImageContainer.h"
+@@ -193,6 +194,15 @@
+     return mUID == aSurface->mUID && mPID == aSurface->mPID;
+   }
+ 
++  // RIO: a surface the compositor keeps between the pictures that name it
++  // (a video unit's frame: the same memory shown again and again), so that
++  // its GL import is made once. Each texture host that shows it counts one
++  // use on the global count, which the surface's own end then leaves alone.
++  bool IsKept() const { return mKept; }
++  bool UsesAreCounted() const { return mUsesCounted; }
++  // On the render thread: lets go of kept surfaces nobody named lately.
++  static void ForgetKeptUnused();
++
+   bool CanRecycle() const { return mCanRecycle && mPID; }
+   void DisableRecycle() { mCanRecycle = false; }
+ 
+@@ -325,6 +335,9 @@
+   // mUID/mPID is set when DMABuf is created and/or exported to different
+   // process. Allows to identify surfaces created by different process.
+   uint32_t mUID;
++  mozilla::Atomic<bool> mKept{false};
++  bool mUsesCounted = false;
++  friend struct KeptSurfaces;
+   uint32_t mPID;
+ 
+   // Internal DMABuf flag, it's not exported (Serialized).

@@ -538,21 +538,24 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     kernel's own checksum). No processor writes a frame. `tests/userland/vpucopy`: frame 300 the same bytes
     either way, the four reference sums unchanged, 62 frames a second decoded and copied at 1080p; VLC's GPU
     frames as before.
-  - **Fourteen shown frames, not eight** (2026-12-27): the stream's six and eight to spare (`FRAMES_SPARE`), told
-    to the unit in two "set frames" commands of eight (`register_shown_frames`: each batch names its frames'
-    numbers and whether it is the first and the last). A browser has several frames on their way to its
-    compositor at once; with two to spare the unit ran dry. 44 MiB of the contiguous pool at 1080p instead
-    of 25. Frame 300 read from the second batch is the same bytes; the four sums are unchanged.
+  - **Eighteen shown frames, not eight** (2026-12-27): the stream's six and twelve to spare (`FRAMES_SPARE`), told
+    to the unit in "set frames" commands of eight (`register_shown_frames`: each batch names its frames'
+    numbers and whether it is the first and the last; three batches at 1080p). A browser that takes frames
+    as GPU buffers holds nine or ten all the time (its queue, and those its compositor lets go of only as
+    newer ones come); with eight to spare, and a limit of seven out, its film stopped. 56 MiB of the
+    contiguous pool at 1080p instead of 25, which leaves 28 MiB of the 128 free while a 1080p stream is open.
+    Frame 300 (in the second batch) is the same bytes; the four sums are unchanged; `vpucopy` copies 300
+    further frames at 55 a second.
   - **What the unit wants of whoever feeds it** (2026-12-27, found with VLC's module):
-    it has eight frames for showing, two more than this stream needs, and with every spare one out with the
+    it keeps about five of its frames for showing busy itself, and with every other one out with the
     program it decodes nothing; its commands then pile up and it refuses them ("reason 0x1", in the log), for
-    good. A program keeps at most three frames out. Asked for a frame when it has nothing left to decode, it
+    good. A program keeps at most thirteen of the eighteen out (it was three of eight). Asked for a frame when it has nothing left to decode, it
     answers only after its own "stream empty" some 40 ms later, which must be waited out (leaving sooner broke
     the sequence): a program asks once for each picture it wrote. The device tells the unit of new stream only
     when a picture command is waiting for it; the next command names the stream's end anyway.
   - **A reboot hung once with the unit in that refusing state** (2026-12-27: the console's last line was
     "reboot: restarting", the relay brought the board back). Not reproduced, not understood.
-  - Not there yet: the unit's interrupt, more than 8 shown frames, H.265, a stream that changes size, two commands
+  - Not there yet: the unit's interrupt, H.265, a stream that changes size, two commands
     in flight (the queue takes two), a place on the screen other than the whole of it, seeking.
   - **`minikern.contig=` in `/boot/cmdline.txt` does nothing**: the pool is taken (`areas_start`) before that file
     is read. It works from the firmware's bootargs. The default is 128 MiB since 2026-12-26 (Matt), it was 64.

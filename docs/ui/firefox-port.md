@@ -529,6 +529,49 @@ and the desktop:
   hung* until a reboot, once ("pvr: starting the GPU anew: no job ends" every minute, and every later start
   stalled at its first GL call). *The first start on a new profile compiles shaders for many seconds.* Pop-ups,
   resizing and a second window were only tried briefly.
+- **The video unit's frames reach the compositor with no copy** (2026-12-27,
+  `patches/0007-video-unit-frames-reach-the-compositor-with-no-copy.patch` and the decoder in 0006). The
+  first version copied each frame out of the unit's memory and split its chroma (17.5 ms a 1080p frame), and
+  the compositor uploaded it again. Now a frame is a `DMABufSurfaceYUV` over the unit's own memory
+  (`VPU_IOC_FRAME_GPU`: luma as R8, chroma as GR88, two planes of one buffer) and goes to WebRender as it lies.
+  - **What it cost before and after, 1080p:** making the picture 17.5 ms a frame, now 0.2; the browser's
+    parent process (its compositor) 126% of a processor, now 55 to 69%. YouTube, which measured that and
+    served 240p, now serves 480p and 720p to the same page (the LTT video, two minutes: no skipped key
+    frames; the decoder begun anew only where YouTube changed the size).
+  - **One surface a frame of the unit, kept on both sides.** Importing a buffer into GL is dear on this GPU,
+    and Firefox makes a new surface, and a new import, for every picture it is sent. The decoder makes one
+    surface for each of the unit's frames and uses it for every picture that lands there
+    (`RioVideoUnitDecoder::SurfaceOf`); the compositor keeps the surface it built from the first description
+    with that number and answers later ones with it (`KeptSurfaces` in `DMABufSurface.cpp`, only under
+    `MOZ_RIO` and only for surfaces that carry a use count), so each frame of the unit is imported once.
+    A kept surface nobody named for three seconds is let go on the render thread.
+  - **A frame goes back to the unit when no process uses it.** Firefox's own count across processes says so
+    (`IsGlobalRefSet`, as its VA-API pool does it); each texture host that shows a kept surface counts one use.
+  - **What went wrong on the way, each found on the board:**
+    - *The parent process died at the first frame*: Firefox's table of GPU-buffer formats tells the other
+      processes when it is first made, which must be on the main thread; on Linux that is start-up, here it
+      was the compositor's first video frame ("not on worker thread"). It is made at start-up now (0003).
+      Found by printing the stack at the failing assertion (`MozWalkTheStack`), since the kernel's report
+      of a dying program gives one address.
+    - *The film stopped for seconds and the decoder was made anew*: while the unit had no room for a
+      picture the decoder took frames out of it and kept them until the picture was in. A frame is the
+      unit's memory and comes back only after Firefox has shown it, so frames held by the decoder were
+      room that could never come. A frame taken now goes to Firefox at once and the picture waits for the
+      next call (`GiveTheWaiting`).
+    - *The same with all frames out*: Firefox holds nine or ten frames all the time (its queue of three, and
+      those its compositor lets go of only as newer ones arrive), so a limit of seven, then eleven, was a
+      limit at the edge. The unit has eighteen frames now (kernel, `FRAMES_SPARE`) and thirteen may be out.
+    - *It could not catch up once behind*: Firefox asks for one frame at a time, and a call's way to the
+      decoder's process and back is about 10 ms here, the unit's part 9 more. The decoder asks the unit
+      for the next frame after it has answered, so the next call is answered at once (`FetchAhead`).
+  - **With software drawing** (`RIO_FIREFOX_GPU=0`) the compositor has no GL, and frames are copied as
+    before; `RIO_FIREFOX_VIDEO_COPIES=1` is the same on the GPU path, as the control.
+  - **Still open.** A local film (`file://`, 1080p) falls behind in two stretches of every run, around 20 to
+    40 s and 110 to 120 s after the start, with the copy as without: the decoder stands idle there and
+    Firefox takes 300 to 500 ms to bring it each picture, so it is how Firefox reads a local file through
+    its parent process, not the video path (in between: 302 frames in every ten seconds). YouTube, whose
+    data is in memory, does not show it. The compositor still reports about every second frame "discarded"
+    while 30 arrive: its own frame rate is the next thing to measure. Nobody has judged the picture by eye.
 - **H.264 on the board's video unit, inside Firefox** (2026-12-27, `patches/0006-h264-on-the-boards-video-unit.patch`;
   Matt: "We have all the ingredients. Please cook this one").
   - *What it is.* A decoder module of RIO's (`dom/media/platforms/rio/RioVideoUnitDecoderModule`), first in the

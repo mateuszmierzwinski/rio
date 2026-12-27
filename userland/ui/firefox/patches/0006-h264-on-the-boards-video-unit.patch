@@ -1,7 +1,7 @@
 diff -u -r -N a/dom/media/platforms/moz.build b/dom/media/platforms/moz.build
---- a/dom/media/platforms/moz.build	2026-12-27 16:28:01.836259758 -0500
-+++ b/dom/media/platforms/moz.build	2026-12-27 16:28:01.838497158 -0500
-@@ -70,6 +70,11 @@
+--- a/dom/media/platforms/moz.build	2026-12-27 18:10:07.612348314 -0500
++++ b/dom/media/platforms/moz.build	2026-12-27 18:10:07.617281661 -0500
+@@ -70,6 +70,16 @@
      "agnostic/AOMDecoder.cpp",
      "agnostic/DAV1DDecoder.cpp",
  ]
@@ -10,12 +10,17 @@ diff -u -r -N a/dom/media/platforms/moz.build b/dom/media/platforms/moz.build
 +SOURCES += [
 +    "rio/RioVideoUnitDecoderModule.cpp",
 +]
++LOCAL_INCLUDES += [
++    "/media/mozva",
++]
++if CONFIG["MOZ_WIDGET_TOOLKIT"] == "gtk":
++    SOURCES["rio/RioVideoUnitDecoderModule.cpp"].flags += CONFIG["MOZ_GTK3_CFLAGS"]
  if CONFIG["MOZ_SYSTEM_AV1"]:
      CXXFLAGS += CONFIG["MOZ_SYSTEM_LIBAOM_CFLAGS"]
      CXXFLAGS += CONFIG["MOZ_SYSTEM_LIBDAV1D_CFLAGS"]
 diff -u -r -N a/dom/media/platforms/PDMFactory.cpp b/dom/media/platforms/PDMFactory.cpp
---- a/dom/media/platforms/PDMFactory.cpp	2026-12-27 16:28:01.836188867 -0500
-+++ b/dom/media/platforms/PDMFactory.cpp	2026-12-27 16:28:01.838388673 -0500
+--- a/dom/media/platforms/PDMFactory.cpp	2026-12-27 18:10:07.625491648 -0500
++++ b/dom/media/platforms/PDMFactory.cpp	2026-12-27 18:10:07.627636924 -0500
 @@ -6,6 +6,7 @@
  
  #include "AOMDecoder.h"
@@ -35,8 +40,8 @@ diff -u -r -N a/dom/media/platforms/PDMFactory.cpp b/dom/media/platforms/PDMFact
    if (StaticPrefs::media_ffmpeg_enabled() &&
 diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp b/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp
 --- a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ b/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp	2026-12-27 16:28:01.838752205 -0500
-@@ -0,0 +1,536 @@
++++ b/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp	2026-12-27 18:11:24.067454382 -0500
+@@ -0,0 +1,753 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -58,6 +63,9 @@ diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp b/dom/medi
 +#include "mozilla/ScopeExit.h"
 +#include "mozilla/StaticMutex.h"
 +#include "mozilla/TaskQueue.h"
++#include "mozilla/layers/DMABUFSurfaceImage.h"
++#include "mozilla/widget/DMABufSurface.h"
++#include "mozilla/widget/va_drmcommon.h"
 +#include "mozilla/TimeStamp.h"
 +#include "nsTArray.h"
 +#include "prenv.h"
@@ -81,6 +89,24 @@ diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp b/dom/medi
 +static const unsigned long kVpuDrop = 0x40045603u;
 +static const unsigned long kVpuEnd = 0x00005604u;
 +static const unsigned long kVpuFrameAt = 0xc0185606u;
++struct VpuFrameGpu {
++  uint32_t index, inside, chromaAt, reserved;
++};
++static const unsigned long kVpuFrameGpu = 0xc0105605u;
++// drm_fourcc.h's, for the two planes of an NV12 frame as GL takes them.
++static const uint32_t kDrmR8 = 0x20203852u;
++static const uint32_t kDrmGR88 = 0x38385247u;
++static const uint64_t kDrmModifierNone = 0x00ffffffffffffffull;
++// The unit's frames at most, and how many may be out of it with Firefox at
++// once. It has eighteen for a stream that needs six, and keeps about five
++// busy itself (the one it writes and those waiting their turn to be shown);
++// with none left it decodes nothing. Firefox holds nine or ten all the time
++// (its queue of three and those its compositor has not let go of yet, which
++// it lets go of only as newer ones come): a limit at that number is a film
++// that stops, as eleven did.
++static const uint32_t kUnitFrames = 32;
++static const size_t kFramesOutMost = 13;
++static const size_t kReadyMost = 1;
 +
 +// The unit's largest picture as the kernel sets it up today.
 +static const int32_t kWidthMost = 1920;
@@ -216,6 +242,11 @@ diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp b/dom/medi
 +  };
 +
 +  void Close() {
++    mReady.Clear();
++    for (auto& surface : mSurfaces) {
++      surface = nullptr;
++    }
++    mOut.Clear();
 +    if (mFrames != MAP_FAILED) {
 +      munmap(mFrames, mFramesBytes);
 +      mFrames = MAP_FAILED;
@@ -233,7 +264,9 @@ diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp b/dom/medi
 +    Close();
 +    mDevice = open(kDevice, O_RDWR | O_NONBLOCK | O_CLOEXEC);
 +    mGiven.Clear();
++    mWaiting.Clear();
 +    mEnded = false;
++    mEndTold = false;
 +    mPicturesGiven = 0;
 +    RIO_LOG("the stream begun anew in %.1f ms (device %d)",
 +            (TimeStamp::Now() - from).ToMilliseconds(), mDevice);
@@ -252,12 +285,94 @@ diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp b/dom/medi
 +  // The frames' memory, mapped at the first frame: as many frames as the
 +  // unit has (the mapping is refused past its memory's end).
 +  bool MapFrames(uint32_t aFrameBytes) {
-+    for (uint32_t count = kFramesMost; mFrames == MAP_FAILED && count > 0;
++    for (uint32_t count = kUnitFrames; mFrames == MAP_FAILED && count > 0;
 +         count--) {
 +      mFramesBytes = size_t(aFrameBytes) * count;
 +      mFrames = mmap(nullptr, mFramesBytes, PROT_READ, MAP_SHARED, mDevice, 0);
 +    }
 +    return mFrames != MAP_FAILED;
++  }
++
++  // Frame aInfo.index as a surface that is the unit's own memory: made once
++  // for a frame's place and kept, so that the compositor, which keeps its
++  // GL import of a surface by the surface's number, imports each of the
++  // unit's frames once and not every picture anew. Null when the kernel has
++  // no GPU buffers to give (then frames are copied).
++  RefPtr<DMABufSurfaceYUV> SurfaceOf(const VpuFrameInfo& aInfo) {
++    if (aInfo.index >= kUnitFrames) {
++      return nullptr;
++    }
++    if (mSurfaces[aInfo.index]) {
++      return mSurfaces[aInfo.index];
++    }
++    VpuFrameGpu gpu{};
++    gpu.index = aInfo.index;
++    int fd = ioctl(mDevice, kVpuFrameGpu, &gpu);
++    if (fd < 0 || aInfo.stride == 0) {
++      return nullptr;
++    }
++    VADRMPRIMESurfaceDescriptor desc{};
++    desc.fourcc = VA_FOURCC_NV12;
++    desc.width = aInfo.stride;
++    desc.height = gpu.chromaAt / aInfo.stride;
++    desc.num_objects = 1;
++    desc.objects[0].fd = fd;
++    desc.objects[0].size = gpu.inside + gpu.chromaAt + gpu.chromaAt / 2;
++    desc.objects[0].drm_format_modifier = kDrmModifierNone;
++    desc.num_layers = 2;
++    desc.layers[0].drm_format = kDrmR8;
++    desc.layers[0].num_planes = 1;
++    desc.layers[0].offset[0] = gpu.inside;
++    desc.layers[0].pitch[0] = aInfo.stride;
++    desc.layers[1].drm_format = kDrmGR88;
++    desc.layers[1].num_planes = 1;
++    desc.layers[1].offset[0] = gpu.inside + gpu.chromaAt;
++    desc.layers[1].pitch[0] = aInfo.stride;
++    RefPtr<DMABufSurfaceYUV> surface = DMABufSurfaceYUV::CreateYUVSurface(
++        desc, int(aInfo.width), int(aInfo.height));
++    close(fd);  // the surface has its own
++    if (!surface) {
++      return nullptr;
++    }
++    surface->GlobalRefCountCreate();
++    surface->SetYUVColorSpace(mInfo.mColorSpace.valueOr(
++        DefaultColorSpace({int32_t(aInfo.width), int32_t(aInfo.height)})));
++    surface->SetColorRange(mInfo.mColorRange);
++    mSurfaces[aInfo.index] = surface;
++    return surface;
++  }
++
++  // The frames out with Firefox that nobody uses any more go back to the
++  // unit: a surface says whether any process still holds it.
++  void TakeBackTheUnused() {
++    for (size_t i = mOut.Length(); i-- > 0;) {
++      uint32_t index = mOut[i];
++      if (!mSurfaces[index] || !mSurfaces[index]->IsGlobalRefSet()) {
++        ioctl(mDevice, kVpuDrop, &index);
++        mOut.RemoveElementAt(i);
++      }
++    }
++  }
++
++  // One frame of the unit's handed to Firefox as it lies, with no copy;
++  // false when that cannot be (the caller copies it then).
++  bool HandOn(const VpuFrameInfo& aInfo, const Given& aGiven,
++              DecodedData& aResults) {
++    RefPtr<DMABufSurfaceYUV> surface = mCopies ? nullptr : SurfaceOf(aInfo);
++    if (!surface) {
++      mCopies = true;
++      return false;
++    }
++    RefPtr<layers::Image> image = new layers::DMABUFSurfaceImage(surface);
++    RefPtr<VideoData> v = VideoData::CreateFromImage(
++        mInfo.mDisplay, aGiven.mOffset, aGiven.mTime, aGiven.mDuration, image,
++        aGiven.mKeyframe, aGiven.mTimecode);
++    if (!v) {
++      return false;
++    }
++    mOut.AppendElement(aInfo.index);
++    aResults.AppendElement(std::move(v));
++    return true;
 +  }
 +
 +  // Every second byte of eight, from the first, as four: an interleaved
@@ -318,6 +433,16 @@ diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp b/dom/medi
 +      mSpentCopying += (TimeStamp::Now() - from).ToMilliseconds();
 +      mFramesOut++;
 +    });
++    Given handed{};
++    if (!mGiven.IsEmpty()) {
++      handed = mGiven[0];
++    }
++    if (HandOn(aInfo, handed, aResults)) {
++      if (!mGiven.IsEmpty()) {
++        mGiven.RemoveElementAt(0);
++      }
++      return NS_OK;
++    }
 +    at.index = index;
 +    if (ioctl(mDevice, kVpuFrameAt, &at) != 0 || !MapFrames(at.bytes) ||
 +        at.offset + at.bytes > mFramesBytes) {
@@ -366,11 +491,17 @@ diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp b/dom/medi
 +
 +  // Up to aMost frames the unit has ready; none is not an error.
 +  MediaResult TakeFrames(DecodedData& aResults, int aMost) {
-+    for (int taken = 0; taken < aMost && !mEnded; taken++) {
++    TakeBackTheUnused();
++    for (int taken = 0;
++         taken < aMost && !mEnded && mOut.Length() < kFramesOutMost; taken++) {
 +      VpuFrameInfo info{};
 +      TimeStamp asked = TimeStamp::Now();
 +      int answer = ioctl(mDevice, kVpuNext, &info);
 +      mSpentAsking += (TimeStamp::Now() - asked).ToMilliseconds();
++      if (answer != 0 && errno == EAGAIN) {
++        mNotReady++;
++        mSpentNotReady += (TimeStamp::Now() - asked).ToMilliseconds();
++      }
 +      if (answer != 0) {
 +        return errno == EAGAIN
 +                   ? MediaResult(NS_OK)
@@ -389,27 +520,47 @@ diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp b/dom/medi
 +    return NS_OK;
 +  }
 +
-+  // A picture into the unit, whole (the device takes a write whole or not
-+  // at all); while it has no room, frames are taken out of it.
-+  MediaResult Give(const MediaRawData* aSample, DecodedData& aResults) {
-+    for (int waits = 0; waits < kRoomWaits; waits++) {
-+      ssize_t wrote = write(mDevice, aSample->Data(), aSample->Size());
++  // The pictures waiting into the unit, each whole (the device takes a
++  // write whole or not at all). While the unit has no room a frame is taken
++  // out of it, and **a frame taken goes to Firefox at once**, the pictures
++  // left waiting for the next call: a frame is the unit's own memory and
++  // only comes back to it once Firefox has shown it, so frames held here
++  // while waiting for room were room that could never come (the film
++  // stopped for seconds and the decoder was made anew, 2026-12-27).
++  MediaResult GiveTheWaiting(DecodedData& aResults) {
++    for (int waits = 0; waits < kRoomWaits && !mWaiting.IsEmpty();) {
++      ssize_t wrote =
++          write(mDevice, mWaiting[0]->Data(), mWaiting[0]->Size());
 +      if (wrote > 0) {
-+        return NS_OK;
++        mWaiting.RemoveElementAt(0);
++        continue;
 +      }
 +      if (wrote < 0 && errno != EAGAIN) {
 +        return MediaResult(NS_ERROR_DOM_MEDIA_DECODE_ERR,
 +                           RESULT_DETAIL("the unit took no picture: %s",
 +                                         strerror(errno)));
 +      }
-+      MediaResult rv = TakeFrames(aResults, 4);
++      if (!aResults.IsEmpty()) {
++        return NS_OK;
++      }
++      MediaResult rv = TakeFrames(aResults, 1);
 +      if (NS_FAILED(rv)) {
 +        return rv;
 +      }
-+      usleep(2000);
++      if (aResults.IsEmpty()) {
++        usleep(2000);
++        waits++;
++      }
 +    }
-+    return MediaResult(NS_ERROR_DOM_MEDIA_DECODE_ERR,
-+                       RESULT_DETAIL("the unit had no room for a picture"));
++    return mWaiting.IsEmpty() || !aResults.IsEmpty()
++               ? MediaResult(NS_OK)
++               : MediaResult(NS_ERROR_DOM_MEDIA_DECODE_ERR,
++                             RESULT_DETAIL("the unit had no room for a picture"));
++  }
++
++  MediaResult Give(MediaRawData* aSample, DecodedData& aResults) {
++    mWaiting.AppendElement(aSample);
++    return GiveTheWaiting(aResults);
 +  }
 +
 +  RefPtr<DecodePromise> DoDecode(MediaRawData* aSample) {
@@ -425,7 +576,7 @@ diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp b/dom/medi
 +                      RESULT_DETAIL("the video unit was given to another")),
 +          __func__);
 +    }
-+    if (mEnded || mDevice < 0) {
++    if (mEnded || mEndTold || mDevice < 0) {
 +      BeginAnew();
 +    }
 +    if (mDevice < 0) {
@@ -436,20 +587,35 @@ diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp b/dom/medi
 +    }
 +    TimeStamp from = TimeStamp::Now();
 +    Remember(aSample);
++    results = std::move(mReady);
++    mReady.Clear();
 +    MediaResult rv = Give(aSample, results);
 +    TimeStamp given = TimeStamp::Now();
 +    // A frame is asked for only with pictures ahead in the unit, and two
 +    // when more than that are (after the unit held some back).
-+    if (NS_SUCCEEDED(rv) && mGiven.Length() > kPicturesAhead) {
-+      rv = TakeFrames(results, mGiven.Length() > kPicturesAhead + 2 ? 2 : 1);
++    size_t ahead = mGiven.Length() - mWaiting.Length();
++    if (NS_SUCCEEDED(rv) && results.IsEmpty() && ahead > kPicturesAhead) {
++      rv = TakeFrames(results, ahead > kPicturesAhead + 2 ? 2 : 1);
 +    }
 +    mPicturesGiven++;
++    mCalls++;
++    mCallsEmpty += results.IsEmpty() ? 1 : 0;
++    mCallsAtTheLimit += mOut.Length() >= kFramesOutMost ? 1 : 0;
 +    double took = (TimeStamp::Now() - from).ToMilliseconds();
++    mSpentInCalls += took;
 +    if (mFramesOut >= 60) {
-+      RIO_LOG("60 frames: %.1f ms a frame asking the unit, %.1f ms making "
-+              "the picture; %.0f ms since the 60 before",
-+              mSpentAsking / mFramesOut, mSpentCopying / mFramesOut,
-+              (TimeStamp::Now() - mSixtyFrom).ToMilliseconds());
++      RIO_LOG("60 frames%s: %.1f ms a frame asking the unit, %.1f ms making "
++              "the picture; %.0f ms since the 60 before; %zu out; %u calls "
++              "(%u gave no frame, %u with every frame out) %.0f ms inside; "
++              "the unit not ready %u times, %.0f ms; %zu ahead, %zu waiting",
++              mCopies ? " (copied)" : "", mSpentAsking / mFramesOut,
++              mSpentCopying / mFramesOut,
++              (TimeStamp::Now() - mSixtyFrom).ToMilliseconds(), mOut.Length(),
++              mCalls, mCallsEmpty, mCallsAtTheLimit, mSpentInCalls, mNotReady,
++              mSpentNotReady, mGiven.Length() - mWaiting.Length(),
++              mWaiting.Length());
++      mCalls = mCallsEmpty = mCallsAtTheLimit = mNotReady = 0;
++      mSpentInCalls = mSpentNotReady = 0.0;
 +      mSpentAsking = mSpentCopying = 0.0;
 +      mFramesOut = 0;
 +      mSixtyFrom = TimeStamp::Now();
@@ -464,19 +630,59 @@ diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp b/dom/medi
 +    if (NS_FAILED(rv)) {
 +      return DecodePromise::CreateAndReject(rv, __func__);
 +    }
++    FetchAheadLater();
 +    return DecodePromise::CreateAndResolve(std::move(results), __func__);
++  }
++
++  // The next frame is asked of the unit after a call is answered, not when
++  // the next call comes: Firefox asks for one frame at a time and waits for
++  // it, and a call's way here and back is some 19 ms on this board, which
++  // with the unit's 9 left nothing of a 33 ms frame to catch up with.
++  void FetchAheadLater() {
++    RefPtr<RioVideoUnitDecoder> self = this;
++    (void)mTaskQueue->Dispatch(NS_NewRunnableFunction(
++        "RioVideoUnitDecoder::FetchAhead", [self]() { self->FetchAhead(); }));
++  }
++
++  void FetchAhead() {
++    MutexAutoLock device(mDeviceMutex);
++    size_t ahead = mGiven.Length() - mWaiting.Length();
++    if (mDevice < 0 || mGaveUp || mEnded || mEndTold ||
++        mReady.Length() >= kReadyMost || ahead < kPicturesAhead) {
++      return;  // the unit keeps five pictures ahead of the frame it gives
++    }
++    (void)TakeFrames(mReady, 1);  // a failure is met by the next call
 +  }
 +
 +  RefPtr<DecodePromise> DoDrain() {
 +    DecodedData results;
 +    MutexAutoLock device(mDeviceMutex);
++    results = std::move(mReady);
++    mReady.Clear();
 +    if (mDevice >= 0 && !mEnded) {
-+      ioctl(mDevice, kVpuEnd);
++      MediaResult waiting = GiveTheWaiting(results);
++      if (NS_FAILED(waiting)) {
++        return DecodePromise::CreateAndReject(waiting, __func__);
++      }
++      if (!mWaiting.IsEmpty()) {
++        // Firefox drains again until nothing comes.
++        return DecodePromise::CreateAndResolve(std::move(results), __func__);
++      }
++      if (!mEndTold) {
++        ioctl(mDevice, kVpuEnd);
++        mEndTold = true;
++      }
 +      for (int waits = 0; waits < kEndWaits && !mEnded; waits++) {
 +        size_t before = results.Length();
 +        MediaResult rv = TakeFrames(results, 4);
 +        if (NS_FAILED(rv)) {
 +          return DecodePromise::CreateAndReject(rv, __func__);
++        }
++        if (!mEnded && !results.IsEmpty() &&
++            mOut.Length() >= kFramesOutMost) {
++          // As many frames out as may be: these go to Firefox, which shows
++          // them, gives them back and drains again for the rest.
++          return DecodePromise::CreateAndResolve(std::move(results), __func__);
 +        }
 +        if (results.Length() == before && !mEnded) {
 +          usleep(2000);
@@ -500,6 +706,9 @@ diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp b/dom/medi
 +  void* mFrames = MAP_FAILED;
 +  size_t mFramesBytes = 0;
 +  bool mEnded = false;
++  uint32_t mCalls = 0, mCallsEmpty = 0, mCallsAtTheLimit = 0, mNotReady = 0;
++  double mSpentInCalls = 0.0, mSpentNotReady = 0.0;
++  bool mEndTold = false;  // the unit was told the stream ends; frames may remain
 +  uint32_t mPicturesGiven = 0;
 +  // What a frame costs, told every sixty at the debug level.
 +  double mSpentAsking = 0.0, mSpentCopying = 0.0;
@@ -507,6 +716,19 @@ diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp b/dom/medi
 +  TimeStamp mSixtyFrom = TimeStamp::Now();
 +  nsTArray<Given> mGiven;
 +  nsTArray<uint8_t> mPlanes;  // a frame as three planes, on its way to Firefox
++  // The unit's frames as surfaces, made as each is first met, and the ones
++  // out with Firefox now. mCopies: no GPU buffers to be had, frames copied.
++  RefPtr<DMABufSurfaceYUV> mSurfaces[kUnitFrames];
++  nsTArray<uint32_t> mOut;
++  // Pictures Firefox gave that the unit had no room for yet, in order.
++  nsTArray<RefPtr<MediaRawData>> mWaiting;
++  // Frames taken from the unit ahead of the call that will carry them.
++  DecodedData mReady;
++  // Frames are copied when asked for (RIO_FIREFOX_VIDEO_COPIES, the control)
++  // and when Firefox draws with the processor: its compositor then has no
++  // GL to take a GPU buffer with.
++  bool mCopies = PR_GetEnv("RIO_FIREFOX_VIDEO_COPIES") != nullptr ||
++                 PR_GetEnv("RIO_FIREFOX_GPU") == nullptr;
 +};
 +
 +/* static */
@@ -575,7 +797,7 @@ diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.cpp b/dom/medi
 +}  // namespace mozilla
 diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.h b/dom/media/platforms/rio/RioVideoUnitDecoderModule.h
 --- a/dom/media/platforms/rio/RioVideoUnitDecoderModule.h	1969-12-31 19:00:00.000000000 -0500
-+++ b/dom/media/platforms/rio/RioVideoUnitDecoderModule.h	2026-12-27 16:28:01.838828907 -0500
++++ b/dom/media/platforms/rio/RioVideoUnitDecoderModule.h	2026-12-27 18:10:07.639970468 -0500
 @@ -0,0 +1,44 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -622,8 +844,8 @@ diff -u -r -N a/dom/media/platforms/rio/RioVideoUnitDecoderModule.h b/dom/media/
 +
 +#endif  // RioVideoUnitDecoderModule_h_
 diff -u -r -N a/security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp b/security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp
---- a/security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp	2026-12-27 16:28:01.836357208 -0500
-+++ b/security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp	2026-12-27 16:28:01.838662239 -0500
+--- a/security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp	2026-12-27 18:10:07.634032485 -0500
++++ b/security/sandbox/linux/broker/SandboxBrokerPolicyFactory.cpp	2026-12-27 18:10:07.636010521 -0500
 @@ -1018,6 +1018,9 @@
      }
    }

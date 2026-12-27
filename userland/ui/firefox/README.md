@@ -7,7 +7,7 @@ The record of the port, and the procedure for a new Firefox release, is `docs/ui
 |---|---|---|
 | `src/rio_window.{c,h}` | displayd's window protocol for one process: windows, frames, input. Free of Gecko | MIT (ours) |
 | `test/rio_window_demo.c` | that client by itself: a window drawn as Firefox's compositor draws, its events printed | MIT (ours) |
-| `patches/*.patch` | changes to Firefox's own files: the headless widget shown in a RIO window (`widget/headless`, 0001), the file picker (0002), WebRender on the GPU (0003), a fix to SpiderMonkey's riscv64 assembler, for 153 only (0004: `docs/ui/firefox-port.md`, "YouTube plays in real time"), the VP9 preference deciding for Media Source (0005), and H.264 decoded on the board's video unit (0006) | MPL-2.0, as the files they change |
+| `patches/*.patch` | changes to Firefox's own files: the headless widget shown in a RIO window (`widget/headless`, 0001), the file picker (0002), WebRender on the GPU (0003), a fix to SpiderMonkey's riscv64 assembler, for 153 only (0004: `docs/ui/firefox-port.md`, "YouTube plays in real time"), the VP9 preference deciding for Media Source (0005), H.264 decoded on the board's video unit (0006), and that unit's frames given to the compositor as GPU buffers, with no copy (0007) | MPL-2.0, as the files they change |
 | `rio.js` | RIO's defaults for Firefox's settings, installed as `browser/defaults/preferences/rio.js` | MIT (ours) |
 | `rio.cfg`, `autoconfig.js` | the browser's tabs as the desktop window's own small tabs: a script Firefox runs at start (`rio.cfg` beside the program, `autoconfig.js` in `defaults/pref/`) | MIT (ours) |
 | `rio-firefox` | the start script, installed beside the program; the desktop's Menu runs it | MIT (ours) |
