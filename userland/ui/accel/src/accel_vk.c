@@ -8,6 +8,7 @@
 
 #include "harness.h"
 #include "userland/ui/accel/accel_frag.h"
+#include "userland/ui/accel/accel_layer_frag.h"
 #include "userland/ui/accel/accel_solid_frag.h"
 #include "userland/ui/accel/accel_solid_picture_frag.h"
 #include "userland/ui/accel/accel_vert.h"
@@ -34,6 +35,9 @@ struct more_fns {
     PFN_vkQueueWaitIdle wait_idle;
 };
 
+#define UPLOADS_MAX 512u                       /* parts of pictures a frame may upload */
+#define STAGING_BYTES (16u * 1024u * 1024u)    /* their pixels: four 720p screens */
+
 struct accel {
     struct gh_vk vk;
     struct more_fns k;
@@ -56,6 +60,7 @@ struct accel {
     VkDescriptorPool pool;
     VkPipelineLayout layout;
     VkPipeline pipeline;      /* blended over what is there, in the list's order */
+    VkPipeline layer;         /* blended as `pipeline`, for layers alone: their own short shader */
     VkPipeline solid;         /* solid fills: no blending, depth written */
     VkPipeline solid_picture; /* the same for the solid parts of opaque pictures */
     VkCommandPool commands;
@@ -70,7 +75,13 @@ struct accel {
     struct gh_texture textures[ACCEL_TEXTURES_MAX];
     bool texture_used[ACCEL_TEXTURES_MAX];
     uint32_t ntextures;       /* one past the highest number ever handed out */
-    struct gh_buffer staging; /* what a picture's part is uploaded through; grows */
+    struct gh_buffer staging; /* the pixels of the parts waiting to be uploaded, one after another */
+    struct upload {
+        uint32_t texture;
+        struct gh_part part;
+    } uploads[UPLOADS_MAX];   /* the parts the next frame's commands upload first */
+    uint32_t nuploads;
+    VkDeviceSize staged;      /* bytes of `staging` in use */
     struct gh_buffer readback; /* what accel_read copies the picture out through */
 };
 
@@ -300,11 +311,14 @@ static VkShaderModule module(struct accel *a, const uint32_t *code, size_t size)
  * Runs to 30 lines: it is one description of one object, each line a field
  * the next structure points at (Rule 11, Single derivation). */
 /* Which of the three fragment shaders a pipeline runs. */
-enum paints { PAINTS_BLENDED, PAINTS_SOLID, PAINTS_SOLID_PICTURE };
+enum paints { PAINTS_BLENDED, PAINTS_LAYER, PAINTS_SOLID, PAINTS_SOLID_PICTURE };
 
 static VkShaderModule fragment_module(struct accel *a, enum paints paints) {
     if (paints == PAINTS_SOLID) {
         return module(a, accel_solid_frag_spv, accel_solid_frag_spv_size);
+    }
+    if (paints == PAINTS_LAYER) {
+        return module(a, accel_layer_frag_spv, accel_layer_frag_spv_size);
     }
     return paints == PAINTS_SOLID_PICTURE ? module(a, accel_solid_picture_frag_spv, accel_solid_picture_frag_spv_size)
                                           : module(a, accel_frag_spv, accel_frag_spv_size);
@@ -314,7 +328,7 @@ static VkShaderModule fragment_module(struct accel *a, enum paints paints) {
  * blending, depth written) or for the rest (blended, depth only tested).
  * All test depth, which is the quad's place in the list. */
 static VkResult make_pipeline(struct accel *a, enum paints paints, VkPipeline *out) {
-    bool solid = paints != PAINTS_BLENDED;
+    bool solid = paints == PAINTS_SOLID || paints == PAINTS_SOLID_PICTURE;
     VkPipelineShaderStageCreateInfo stages[2] = {
         {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
          .module = module(a, accel_vert_spv, accel_vert_spv_size), .pName = "main"},
@@ -435,22 +449,59 @@ static VkResult room_in(struct accel *a, struct gh_buffer *b, VkDeviceSize bytes
     return gh_buffer_create(&a->vk, bytes, usage, b);
 }
 
+/* The waiting uploads into a command buffer being recorded, before its render pass. */
+static void record_uploads(struct accel *a, VkCommandBuffer cmd) {
+    for (uint32_t i = 0; i < a->nuploads; i++) {
+        gh_record_texture_update(&a->vk, cmd, &a->textures[a->uploads[i].texture], &a->staging, &a->uploads[i].part);
+    }
+    a->nuploads = 0, a->staged = 0;
+}
+
+static void upload_alone(struct gh_vk *vk, VkCommandBuffer cmd, void *user) {
+    record_uploads(user, cmd);
+}
+
+/* Room for one more part of `bytes`: the staging buffer there, the GPU done
+ * with what the last frame staged, and when the waiting parts fill either
+ * limit, those uploaded now in commands of their own. */
+static bool room_to_stage(struct accel *a, VkDeviceSize bytes) {
+    if (bytes > STAGING_BYTES || room_in(a, &a->staging, STAGING_BYTES, VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != VK_SUCCESS) {
+        return false;
+    }
+    if (a->nuploads == 0u && accel_finish(a) != 0) {
+        return false;
+    }
+    if (a->nuploads == UPLOADS_MAX || a->staged + bytes > STAGING_BYTES) {
+        return gh_buffer_flush(&a->vk, &a->staging) == VK_SUCCESS &&
+               gh_submit_once(&a->vk, upload_alone, a, 10000u) == VK_SUCCESS;
+    }
+    return true;
+}
+
 int accel_texture_update(struct accel *a, uint32_t texture, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                          const uint8_t *bgra, uint32_t stride) {
+    VkDeviceSize bytes = (VkDeviceSize)w * h * 4u;
     uint8_t *to;
-    if (texture == 0u || texture >= a->ntextures || !a->texture_used[texture] ||
-        room_in(a, &a->staging, (VkDeviceSize)w * h * 4u, VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != VK_SUCCESS) {
+    if (texture == 0u || texture >= a->ntextures || !a->texture_used[texture] || w == 0u || h == 0u ||
+        x + w > a->textures[texture].image.width || y + h > a->textures[texture].image.height ||
+        !room_to_stage(a, bytes)) {
         return -1;
     }
-    to = a->staging.map;
+    to = (uint8_t *)a->staging.map + a->staged;
     for (uint32_t row = 0; row < h; row++) {
         memcpy(to + (size_t)row * w * 4u, bgra + (size_t)(y + row) * stride + (size_t)x * 4u, (size_t)w * 4u);
     }
-    return gh_texture_update(&a->vk, &a->textures[texture], &a->staging, x, y, w, h) == VK_SUCCESS ? 0 : -1;
+    a->uploads[a->nuploads++] = (struct upload){texture, {a->staged, x, y, w, h}};
+    a->staged += bytes;
+    return 0;
 }
 
 void accel_texture_free(struct accel *a, uint32_t texture) {
     if (texture == 0u || texture >= a->ntextures || !a->texture_used[texture] || accel_finish(a) != 0) {
+        return;
+    }
+    if (a->nuploads != 0u && /* none may wait for a picture that is gone */
+        (gh_buffer_flush(&a->vk, &a->staging) != VK_SUCCESS || gh_submit_once(&a->vk, upload_alone, a, 10000u) != VK_SUCCESS)) {
         return;
     }
     gh_texture_destroy(&a->vk, &a->textures[texture]);
@@ -478,6 +529,7 @@ static VkResult set_up(struct accel *a, uint32_t width, uint32_t height, const c
     }
     if (r == VK_SUCCESS) {
         *step = "the pipeline", r = make_layouts(a), r = r != VK_SUCCESS ? r : make_pipeline(a, PAINTS_BLENDED, &a->pipeline);
+        r = r != VK_SUCCESS ? r : make_pipeline(a, PAINTS_LAYER, &a->layer);
         r = r != VK_SUCCESS ? r : make_pipeline(a, PAINTS_SOLID, &a->solid);
         r = r != VK_SUCCESS ? r : make_pipeline(a, PAINTS_SOLID_PICTURE, &a->solid_picture);
     }
@@ -560,6 +612,10 @@ static void record_runs(struct accel *a, VkCommandBuffer cmd, const struct accel
                 bind_batch(a, cmd, batch);
                 bound = true;
             }
+            if (!solid) { /* a run of layers has its own short shader */
+                a->vk.fn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                           accel_quad_layer(&list->quads[from]) ? a->layer : a->pipeline);
+            }
             draw_run(a, cmd, from, to - from, solid);
         }
         from = to;
@@ -603,7 +659,9 @@ static VkResult record(struct accel *a, uint32_t i, const struct accel_list *lis
     clear_value(clear, &cleared[0]);
     memcpy(a->quads[i].map, list->quads, (size_t)list->n * sizeof(struct accel_quad));
     r = gh_buffer_flush(&a->vk, &a->quads[i]);
+    r = r != VK_SUCCESS || a->nuploads == 0u ? r : gh_buffer_flush(&a->vk, &a->staging);
     r = r != VK_SUCCESS ? r : a->vk.fn.vkBeginCommandBuffer(cmd, &begin);
+    record_uploads(a, cmd);
     a->vk.fn.vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
     a->vk.fn.vkCmdPushConstants(cmd, a->layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof size, size);
     a->vk.fn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a->layout, 1, 1, &a->quad_sets[i], 0, NULL);
@@ -672,21 +730,62 @@ static void copy_out(struct gh_vk *vk, VkCommandBuffer cmd, void *user) {
     vk->fn.vkCmdCopyImageToBuffer(cmd, s->a->images[s->a->last], VK_IMAGE_LAYOUT_GENERAL, s->pixels.buffer, 1, &all);
 }
 
-int accel_read(struct accel *a, uint8_t *bgra, uint32_t stride) {
-    struct snapshot s = {.a = a};
+/* What a read of parts records: each part to the place in the buffer its pixels have in the whole picture. */
+struct parts_out {
+    struct accel *a;
+    const int32_t (*parts)[4];
+    uint32_t n;
+};
+
+static void copy_parts_out(struct gh_vk *vk, VkCommandBuffer cmd, void *user) {
+    const struct parts_out *o = user;
+    VkBufferImageCopy regions[ACCEL_READ_PARTS];
+    for (uint32_t i = 0; i < o->n; i++) {
+        const int32_t *p = o->parts[i];
+        regions[i] = (VkBufferImageCopy){
+            .bufferOffset = ((VkDeviceSize)p[1] * o->a->extent.width + (VkDeviceSize)p[0]) * 4u,
+            .bufferRowLength = o->a->extent.width,
+            .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+            .imageOffset = {p[0], p[1], 0},
+            .imageExtent = {(uint32_t)p[2], (uint32_t)p[3], 1}};
+    }
+    vk->fn.vkCmdCopyImageToBuffer(cmd, o->a->images[o->a->last], VK_IMAGE_LAYOUT_GENERAL, o->a->readback.buffer, o->n,
+                                  regions);
+}
+
+static bool inside_the_picture(const struct accel *a, const int32_t p[4]) {
+    return p[0] >= 0 && p[1] >= 0 && p[2] > 0 && p[3] > 0 && (uint32_t)(p[0] + p[2]) <= a->extent.width &&
+           (uint32_t)(p[1] + p[3]) <= a->extent.height;
+}
+
+int accel_read_parts(struct accel *a, uint8_t *bgra, uint32_t stride, const int32_t (*parts)[4], uint32_t n) {
+    struct parts_out o = {a, parts, n};
     size_t row = (size_t)a->extent.width * 4u;
-    if (!a->offscreen || accel_finish(a) != 0 ||
+    if (!a->offscreen || n == 0u || n > ACCEL_READ_PARTS || accel_finish(a) != 0 ||
         room_in(a, &a->readback, (VkDeviceSize)row * a->extent.height, VK_BUFFER_USAGE_TRANSFER_DST_BIT) != VK_SUCCESS) {
         return -1;
     }
-    s.pixels = a->readback;
-    if (gh_submit_once(&a->vk, copy_out, &s, 5000) != VK_SUCCESS || gh_buffer_invalidate(&a->vk, &a->readback) != VK_SUCCESS) {
+    for (uint32_t i = 0; i < n; i++) {
+        if (!inside_the_picture(a, parts[i])) {
+            return -1;
+        }
+    }
+    if (gh_submit_once(&a->vk, copy_parts_out, &o, 5000) != VK_SUCCESS || gh_buffer_invalidate(&a->vk, &a->readback) != VK_SUCCESS) {
         return -1;
     }
-    for (uint32_t y = 0; y < a->extent.height; y++) {
-        memcpy(bgra + (size_t)y * stride, (const uint8_t *)a->readback.map + (size_t)y * row, row);
+    for (uint32_t i = 0; i < n; i++) {
+        for (int32_t y = parts[i][1]; y < parts[i][1] + parts[i][3]; y++) {
+            size_t at = (size_t)parts[i][0] * 4u;
+            memcpy(bgra + (size_t)y * stride + at, (const uint8_t *)a->readback.map + (size_t)y * row + at,
+                   (size_t)parts[i][2] * 4u);
+        }
     }
     return 0;
+}
+
+int accel_read(struct accel *a, uint8_t *bgra, uint32_t stride) {
+    const int32_t all[1][4] = {{0, 0, (int32_t)a->extent.width, (int32_t)a->extent.height}};
+    return accel_read_parts(a, bgra, stride, all, 1);
 }
 
 int accel_snapshot(struct accel *a, const char *path) {

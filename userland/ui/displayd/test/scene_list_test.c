@@ -1,0 +1,80 @@
+#include "scene_list.h"
+
+#include <stdlib.h>
+
+#include "check.h"
+
+#define W 320
+#define H 200
+
+static uint32_t back_px[W * H], paper_px[W * H], panel_px[40 * H];
+static struct canvas back = {back_px, W, H, W}, paper = {paper_px, W, H, W}, panel = {panel_px, 40, H, 40};
+static struct scene s;
+static struct accel_quad quads[64];
+static struct accel_batch batches[32];
+static struct accel_list l;
+
+static void fresh(void) {
+    scene_close_all(&s);
+    scene_init(&s, back, &paper);
+    accel_list_init(&l, quads, 64, batches, 32, W, H);
+}
+
+/* The wallpaper is one solid quad over the whole screen; a panel on top is a layer after it. */
+static void test_the_wallpaper_is_solid_and_the_panel_a_layer(void) {
+    struct scene_pictures p = {.wallpaper = 1, .panel = 2};
+    fresh();
+    s.panel = &panel, s.panel_at = (struct canvas_rect){W - 40, 0, 40, H};
+    scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    CHECK(l.n == 2 && accel_quad_solid(&quads[0]) && quads[0].rect[2] == W && quads[0].rect[3] == H);
+    CHECK(!accel_quad_solid(&quads[1]) && quads[1].rect[0] == W - 40 && quads[1].rect[2] == 40);
+    p.wallpaper = 0;
+    scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    CHECK(l.n == 1); /* no picture, no quad */
+}
+
+/* A window of the server's own: its shadow around it, its glass, its surface, bottom up. */
+static void test_a_window_is_its_layers_bottom_up(void) {
+    struct scene_pictures p = {.wallpaper = 1};
+    uint32_t id, slot = 0;
+    fresh();
+    id = scene_open(&s, (struct canvas_rect){50, 40, 100, 80});
+    CHECK(id != 0);
+    while (slot < SCENE_WINDOWS_MAX && s.window[slot].id != id) {
+        slot++;
+    }
+    p.window[slot].shadow = 3, p.window[slot].glass = 4, p.window[slot].surface = 5;
+    scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    CHECK(l.n == 4);
+    CHECK(quads[1].rect[0] == 50 - s.window[slot].shadow_pad && quads[1].rect[2] == 100 + 2 * s.window[slot].shadow_pad);
+    CHECK(quads[2].rect[0] == 50 && quads[2].rect[1] == 40 && quads[2].rect[2] == 100 && quads[2].rect[3] == 80);
+    CHECK(quads[3].rect[0] == 50 && !accel_quad_solid(&quads[3]));
+    CHECK(batches[1].texture == 3 && batches[2].texture == 4 && batches[3].texture == 5);
+    scene_hide(&s, id, true);
+    scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    CHECK(l.n == 1); /* hidden: on a plane of its own, not composed */
+}
+
+/* An opaque program's surface is a solid quad: what is under it is shed. */
+static void test_an_opaque_surface_is_solid(void) {
+    static uint32_t px[100 * 80];
+    struct scene_pictures p = {.wallpaper = 1};
+    struct canvas surface = {px, 100, 80, 100};
+    uint32_t id, slot = 0;
+    fresh();
+    id = scene_open_on(&s, (struct canvas_rect){10, 10, 100, 80}, surface, false);
+    CHECK(id != 0 && scene_show(&s, id, surface, true, (struct canvas_rect){0, 0, 100, 80}) == 0);
+    while (slot < SCENE_WINDOWS_MAX && s.window[slot].id != id) {
+        slot++;
+    }
+    p.window[slot].surface = 7;
+    scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    CHECK(l.n == 2 && accel_quad_solid(&quads[1]) && quads[1].rect[2] == 100 && quads[1].uv[2] == 1.0f);
+}
+
+int main(void) {
+    RUN(test_the_wallpaper_is_solid_and_the_panel_a_layer);
+    RUN(test_a_window_is_its_layers_bottom_up);
+    RUN(test_an_opaque_surface_is_solid);
+    return check_failures != 0;
+}

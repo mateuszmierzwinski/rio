@@ -39,6 +39,7 @@
 #include "desktop.h"
 #include "core/bootlogo.h"
 #include "desktop_settings.h"
+#include "gpu.h"
 #include "scene.h"
 #include "screen.h"
 #include "rio-transport.h"
@@ -56,6 +57,7 @@ struct options {
      * plane blends by its pixels' alpha. */
     bool lift;
     bool demo; /* -d: the four painted demo windows */
+    bool gpu;  /* -g: the desktop composed by the accelerant (E2.16), on a processor when it cannot be */
 };
 
 struct stats {
@@ -122,6 +124,8 @@ static struct {
     off_t settings_size;
     struct wls wayland;     /* Wayland clients' windows (plan E4.8) */
     bool has_wayland;
+    struct gpu gpu;         /* the accelerant composing the scene (-g, plan E2.16) */
+    bool gpu_on;
 } d;
 
 #define DEFAULT_FONT "/usr/share/fonts/inter/Inter-Medium.ttf"
@@ -772,7 +776,7 @@ static void follow_the_drag(void) {
 }
 
 static void usage(void) {
-    fprintf(stderr, "usage: displayd [-f framebuffer] [-s seconds] [-r frames a second] [-t font.ttf] [-k keymap.xkb] [-P] [-L] [-d]\n"
+    fprintf(stderr, "usage: displayd [-f framebuffer] [-s seconds] [-r frames a second] [-t font.ttf] [-k keymap.xkb] [-P] [-L] [-d] [-g]\n"
                     "  RIO's display server: the desktop, programs' windows and Wayland clients' on the framebuffer.\n"
                     "  defaults: -f /dev/fb0 -s 0 (for ever) -r 60 -t " DEFAULT_FONT " -k " DEFAULT_KEYMAP "\n");
 }
@@ -786,8 +790,8 @@ static double number(const char *text) {
 
 static int parse(int argc, char **argv, struct options *o) {
     int c;
-    *o = (struct options){"/dev/fb0", DEFAULT_FONT, DEFAULT_KEYMAP, 0.0, 60, false, false, false};
-    while ((c = getopt(argc, argv, "f:s:r:t:k:PLdh")) != -1) {
+    *o = (struct options){"/dev/fb0", DEFAULT_FONT, DEFAULT_KEYMAP, 0.0, 60, false, false, false, false};
+    while ((c = getopt(argc, argv, "f:s:r:t:k:PLdgh")) != -1) {
         switch (c) {
         case 'f': o->fb = optarg; break;
         case 't': o->font = optarg; break;
@@ -795,6 +799,7 @@ static int parse(int argc, char **argv, struct options *o) {
         case 'P': o->no_planes = true; break;
         case 'L': o->lift = true; break;
         case 'd': o->demo = true; break;
+        case 'g': o->gpu = true; break;
         case 's': o->seconds = number(optarg); break;
         case 'r': o->rate = (int)number(optarg); break;
         default: return -1;
@@ -955,6 +960,9 @@ static int bring_up_desktop(const struct options *o) {
         return -1;
     }
     scene_init(&d.scene, d.back, &d.wallpaper);
+    d.gpu_on = o->gpu && gpu_open(&d.gpu, &d.scene);
+    fprintf(stderr, "displayd: composing %s\n",
+            d.gpu_on ? "on the GPU (the accelerant)" : o->gpu ? "on a processor: no GPU to open" : "on a processor");
     d.scene.clock = now;
     d.scene.veil = DESKTOP_WINDOW_VEIL;
     d.scene.panel_at = desktop_panel_at(w, h);
@@ -1422,6 +1430,17 @@ static void input_and_cursor_first(double t) {
     d.stats.cursor += from - began;
 }
 
+/* What changed, composed and shown: by the GPU when it was asked for and is
+ * there, and on a processor from the frame it fails at (said once). */
+static void compose_the_frame(void) {
+    int32_t shown = d.gpu_on ? gpu_compose(&d.gpu, &d.scene, show, &d.screen) : -1;
+    if (shown < 0 && d.gpu_on) {
+        fprintf(stderr, "displayd: the GPU's frame failed; composing on a processor from here\n");
+        d.gpu_on = false;
+    }
+    d.stats.rects += shown >= 0 ? (uint32_t)shown : scene_compose(&d.scene, show, &d.screen);
+}
+
 /* One frame at time t: the cursor where the pointer is, what came in taken,
  * what changed composed and shown. */
 static void frame(double t, int minute) {
@@ -1434,7 +1453,7 @@ static void frame(double t, int minute) {
     }
     mark = now();
     d.stats.demo += mark - from;
-    d.stats.rects += scene_compose(&d.scene, show, &d.screen);
+    compose_the_frame();
     part_took(PART_COMPOSING, &mark);
     key_shown();
     if (d.lifted == 0) {
@@ -1459,6 +1478,9 @@ static void wait_until(double when) {
 }
 
 static void report(double took) {
+    if (d.gpu_on) {
+        gpu_report(&d.gpu);
+    }
     printf("displayd: %llu frames in %.1f s (%.1f a second), %llu late; composing took %.2f ms a frame on average, "
            "%.2f ms at most; %llu rectangles\n",
            (unsigned long long)d.stats.frames, took, (double)d.stats.frames / took, (unsigned long long)d.stats.slow,

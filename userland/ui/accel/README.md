@@ -243,3 +243,35 @@ pixels (shadows, round corners, the panel).
 - **A frame read into memory** (`accel_read`): for a framebuffer of the server's own and for whoever watches.
 
 `acceldemo -check` proves the three by pixels read back, on the laptop and on the board.
+
+## The desktop composed by it: the first step (E2.16, 2026-12-26)
+
+`displayd -g` composes its scene with the accelerant (`userland/ui/displayd/src/gpu.h`, `scene_list.h`): the
+scene's layers (wallpaper, each window's shadow, glass, contents and frame, the panel) are pictures of the
+renderer's, uploaded where the scene says they changed; a frame is the scene as a draw list, drawn inside the
+damaged area only and read back into displayd's back buffer, which is shown as before. The picture is the
+processor's (looked at over VNC with the four demo windows: tabs, glass, shadows, panel). The opaque middle of a
+window's glass is a solid quad, layers have a short shader of their own (`accel_layer.frag`), and displayd is
+linked dynamically on the board for it. **It is off by default, because it is not yet faster:**
+
+| The demo desktop (four windows, two animating), a frame | on a processor | `-g` |
+|---|---|---|
+| the lens (glass made again, on a processor in both) | 23.6 ms | 25.5 ms |
+| composing | 20.8 ms | |
+| pictures kept in step (688,000 pixels a frame, mostly glass) | | 10.6 ms |
+| drawing on the GPU | | 14.9 ms |
+| reading the damaged part back | | 26.7 ms |
+| showing | 3.4 ms | (in the above) |
+| in all | 48.8 ms | 83.0 ms |
+
+What the table says to do next, in the order it pays:
+
+1. **No read-back**: the GPU's picture shown by the display card itself (the accelerant already draws to the
+   card's buffers, `acceldemo` without `-offscreen`), with a copy for whoever watches the framebuffer only while
+   somebody does. Reading uncached memory is 27 ms of the frame.
+2. **The lens on the GPU**: the glass is made on a processor from what is below (26 ms) and then uploaded
+   (most of the 10.6 ms). A blur pass in the renderer removes both.
+3. **Programs' surfaces without a copy**: a named area's part as a GPU buffer (plan E2.3) instead of an upload.
+
+Not as the processor path has it yet: the three round corners of a program's body under a tab show its glass and
+not its pixels.

@@ -55,6 +55,10 @@ static struct canvas_rect footprint(const struct window *w) {
     return rect_grow(w->at, w->shadow_pad);
 }
 
+struct canvas_rect scene_footprint(const struct window *w) {
+    return footprint(w);
+}
+
 /* ── windows ──────────────────────────────────────────────────────────────── */
 
 static struct window *find(struct scene *s, uint32_t id) {
@@ -89,6 +93,7 @@ static void free_window(struct window *w) {
 /* The shadow drawn into its canvas, of the window's shape: a rounded
  * rectangle, or the tab and the body. */
 static bool draw_shadow(const struct scene *s, struct window *w) {
+    w->shadow_stamp++;
     canvas_fill(&w->shadow, (struct canvas_rect){0, 0, w->shadow.width, w->shadow.height}, 0);
     if (w->tab.height == 0) {
         return canvas_shadow(&w->shadow, (struct canvas_rect){SHADOW_PAD, SHADOW_PAD + 6, w->at.w, w->at.h}, s->radius,
@@ -289,6 +294,7 @@ void scene_window_changed(struct scene *s, uint32_t id, struct canvas_rect insid
     struct window *w = find(s, id);
     if (w != NULL) {
         inside = rect_intersect(inside, (struct canvas_rect){0, 0, w->at.w, w->at.h});
+        w->changed = rect_empty(w->changed) ? inside : rect_empty(inside) ? w->changed : rect_union(w->changed, inside);
         scene_damage_from(s, (struct canvas_rect){w->at.x + inside.x, w->at.y + inside.y, inside.w, inside.h},
                           (int32_t)position_of(s, (uint32_t)slot_of(s, w)));
     }
@@ -540,6 +546,7 @@ static void refresh_glass(struct scene *s, uint32_t k) {
         canvas_round_corners(&w->glass, s->radius);
     }
     w->glass_stale = false;
+    w->glass_stamp++;
     w->glass_opaque = wholly_on_screen(s, cut);
     scene_damage_from(s, w->at, (int32_t)k);
 }
@@ -606,6 +613,31 @@ struct canvas_rect scene_zoom_area(const struct scene *s) {
 void scene_set_panel_under(struct scene *s, bool under) {
     s->panel_under = under;
     scene_damage(s, s->panel_at);
+}
+
+struct canvas_rect scene_opaque_band(const struct scene *s, const struct window *w) {
+    return opaque_band(s, w);
+}
+
+bool scene_shaped_by_server(const struct window *w, int32_t r) {
+    return shaped_by_server(w, r);
+}
+
+void scene_taken(struct scene *s, uint32_t slot) {
+    if (slot < SCENE_WINDOWS_MAX) {
+        s->window[slot].changed = (struct canvas_rect){0, 0, 0, 0};
+    }
+}
+
+uint32_t scene_prepare(struct scene *s) {
+    double from = clock_of(s);
+    refresh_glasses(s);
+    s->spent_glass += clock_of(s) - from;
+    return s->damaged;
+}
+
+void scene_composed(struct scene *s) {
+    s->damaged = 0;
 }
 
 uint32_t scene_compose(struct scene *s, void (*show)(void *ctx, struct canvas_rect r), void *ctx) {

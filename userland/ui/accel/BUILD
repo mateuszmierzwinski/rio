@@ -42,6 +42,12 @@ spirv_header(
 )
 
 spirv_header(
+    name = "accel_layer_frag",
+    src = "shaders/accel_layer.frag",
+    stage = "frag",
+)
+
+spirv_header(
     name = "accel_solid_frag",
     src = "shaders/accel_solid.frag",
     stage = "frag",
@@ -60,6 +66,7 @@ cc_library(
     srcs = [
         "src/accel_vk.c",
         ":accel_frag",
+        ":accel_layer_frag",
         ":accel_solid_frag",
         ":accel_solid_picture_frag",
         ":accel_vert",

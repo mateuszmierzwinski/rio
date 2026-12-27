@@ -43,6 +43,12 @@ struct window {
      * transparent shadow margin): only there does it take the pointer, so a
      * click on the margin reaches what is below. Empty: all of it. */
     struct canvas_rect inner;
+    /* For a composer that keeps copies of the layers (gpu.h): the stamps go
+     * up each time the shadow or the glass is drawn anew, and `changed` is
+     * the part of the surface and the frame (in the window) drawn since
+     * scene_taken. scene_compose reads none of them. */
+    uint32_t shadow_stamp, glass_stamp;
+    struct canvas_rect changed;
 };
 
 struct scene {
@@ -166,5 +172,26 @@ void scene_set_panel_under(struct scene *s, bool under);
 /* Composes every damaged rectangle into `back`, then hands each to `show`
  * and clears the damage. Returns how many there were. */
 uint32_t scene_compose(struct scene *s, void (*show)(void *ctx, struct canvas_rect r), void *ctx);
+
+/* For a composer that is not scene_compose (the GPU's, scene_list.h): every
+ * stale glass is made again, as scene_compose does first, and the number of
+ * damaged rectangles (`damage[]`) is returned; scene_composed forgets them
+ * once they are shown. */
+uint32_t scene_prepare(struct scene *s);
+void scene_composed(struct scene *s);
+
+/* Window `slot`'s `changed` part is copied: it starts empty again. */
+void scene_taken(struct scene *s, uint32_t slot);
+
+/* Where window w hides everything below it: its glass between its corner
+ * rows, when that is opaque; empty otherwise. */
+struct canvas_rect scene_opaque_band(const struct scene *s, const struct window *w);
+
+/* A window with its shadow around it, on the screen. */
+struct canvas_rect scene_footprint(const struct window *w);
+
+/* Whether w's surface is a program's under a tab whose shape the server
+ * gives it (corners of radius r): drawn in its body only. */
+bool scene_shaped_by_server(const struct window *w, int32_t r);
 
 #endif

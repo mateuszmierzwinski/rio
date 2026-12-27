@@ -21,6 +21,7 @@ cc_library(
         "src/launch.c",
         "src/rects.c",
         "src/scene.c",
+        "src/scene_list.c",
         "src/sysmeter.c",
         "src/wm.c",
     ],
@@ -32,6 +33,7 @@ cc_library(
         "src/launch.h",
         "src/rects.h",
         "src/scene.h",
+        "src/scene_list.h",
         "src/sysmeter.h",
         "src/wm.h",
     ],
@@ -39,6 +41,7 @@ cc_library(
     linkopts = ["-lm"],
     strip_include_prefix = "src",
     deps = [
+        "//userland/ui/accel:drawlist",
         "//userland/ui/canvas",
         "//userland/ui/protocol",
         "//userland/ui/protocol:desktop_settings",
@@ -53,6 +56,8 @@ cc_binary(
         "src/cursor.c",
         "src/cursor.h",
         "src/displayd_main.c",
+        "src/gpu.c",
+        "src/gpu.h",
         "src/hid_dev.c",
         "src/input.c",
         "src/screen.h",
@@ -61,6 +66,7 @@ cc_binary(
     copts = _COPTS,
     deps = [
         "//kernel:bootlogo",
+        "//userland/ui/accel:accel_vk",
         ":core",
         ":hid",
         ":wayland",
@@ -183,6 +189,7 @@ cc_library(
 ) for name in [
     "rects_test",
     "scene_test",
+    "scene_list_test",
     "clients_test",
     "wm_test",
     "sysmeter_test",

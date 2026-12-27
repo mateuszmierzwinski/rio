@@ -319,13 +319,20 @@ VkResult gh_texture_create(struct gh_vk *ctx, uint32_t width, uint32_t height, c
 VkResult gh_texture_create_as(struct gh_vk *ctx, uint32_t width, uint32_t height, VkFormat format,
 			      const uint8_t *pixels, struct gh_texture *out);
 
-// gh_texture_update uploads a part of the texture again: width x height
-// pixels at (x, y), taken from the start of staging (a mapped buffer with
-// TRANSFER_SRC usage the caller keeps and has filled, rows tightly packed).
-// Waits for the copy. VK_ERROR_UNKNOWN for a part outside the texture or a
-// buffer too small.
-VkResult gh_texture_update(struct gh_vk *ctx, const struct gh_texture *t, const struct gh_buffer *staging,
-			   uint32_t x, uint32_t y, uint32_t width, uint32_t height);
+// gh_part is a part of a texture and where its pixels start in a staging
+// buffer (rows tightly packed).
+struct gh_part {
+	VkDeviceSize offset;
+	uint32_t x, y, width, height;
+};
+
+// gh_record_texture_update records, into a command buffer the caller is
+// recording outside any render pass, the upload of a part of a texture that
+// shaders read: its pixels are taken from staging (TRANSFER_SRC usage,
+// filled and flushed by the caller before the commands run) and the texture
+// is readable again after. The caller checks that the part lies inside.
+void gh_record_texture_update(struct gh_vk *ctx, VkCommandBuffer cmd, const struct gh_texture *t,
+			      const struct gh_buffer *staging, const struct gh_part *part);
 
 // gh_texture_destroy frees the texture; safe on a zeroed one.
 void gh_texture_destroy(struct gh_vk *ctx, struct gh_texture *t);

@@ -1,0 +1,36 @@
+/* scene_list — the desktop's picture as a draw list for the accelerant (plan
+ * E2.16): the same layers scene_compose blends on a processor, bottom up,
+ * as quads the GPU blends.
+ *
+ * Every layer the scene keeps (the wallpaper, a window's shadow, its glass,
+ * what its program drew, its frame, the panel) is a picture of the
+ * renderer's, premultiplied as the scene keeps it; this says where each
+ * goes. Opaque ones (the wallpaper, a GPU-drawn or XRGB window's body, the
+ * middle of a glass cut wholly from the screen) are solid quads, which the
+ * renderer draws first and which hide what is under them for nothing. Pure: no GPU here, tested on the host.
+ *
+ * Not yet as scene_compose has it: the three round corners of a program's
+ * body under a tab show its glass and not its own pixels (scene_compose
+ * cuts those pixels to the glass's shape on a processor). */
+#ifndef DISPLAYD_SCENE_LIST_H
+#define DISPLAYD_SCENE_LIST_H
+
+#include <stdint.h>
+
+#include "drawlist.h"
+#include "scene.h"
+
+/* The renderer's picture for each of the scene's canvases; 0: none. */
+struct scene_pictures {
+    uint32_t wallpaper, panel;
+    struct {
+        uint32_t shadow, glass, surface, frame;
+    } window[SCENE_WINDOWS_MAX]; /* by window slot */
+};
+
+/* The scene into `l`, which is emptied first, clipped to `inside` (the part
+ * of the screen that will be looked at: what is damaged). */
+void scene_list(const struct scene *s, const struct scene_pictures *p, struct canvas_rect inside,
+                struct accel_list *l);
+
+#endif

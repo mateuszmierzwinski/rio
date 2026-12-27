@@ -121,6 +121,9 @@ static void test_a_layer_is_a_blended_quad_of_its_texture(void) {
     CHECK(l.n == 2 && l.nb == 1 && batches[0].texture == 5 && !accel_quad_solid(&quads[0]));
     CHECK(quads[0].shape[2] == (float)ACCEL_LAYER && quads[0].color[3] == 1.0f);
     CHECK(quads[1].color[3] > 0.50f && quads[1].color[3] < 0.51f && quads[1].rect[2] == 30);
+    accel_picture(&l, (struct accel_rect){0, 0, 8, 8}, 5, (struct accel_rect){0, 0, 1, 1}, 0, 0xffffffffu);
+    CHECK(accel_quad_layer(&quads[0]) && !accel_quad_layer(&quads[2]));
+    CHECK(l.nb == 1 && accel_run_end(&l, &batches[0], 0) == 2 && accel_run_end(&l, &batches[0], 2) == 3);
 }
 
 int main(void) {

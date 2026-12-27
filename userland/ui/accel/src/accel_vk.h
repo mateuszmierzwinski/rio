@@ -36,9 +36,11 @@ void accel_size(const struct accel *a, uint32_t *width, uint32_t *height);
 uint32_t accel_texture(struct accel *a, uint32_t width, uint32_t height, const uint8_t *bgra);
 
 /* A part of a picture uploaded again: the `w` x `h` pixels at (x, y), read
- * from `bgra`, the whole picture's pixels with `stride` bytes a row. Waits
- * until the GPU has them. 0, or -1 (no such picture, a part outside it, no
- * memory). */
+ * from `bgra`, the whole picture's pixels with `stride` bytes a row. The
+ * pixels are copied now; the GPU takes them at the start of the next frame,
+ * all of a frame's parts in its one command buffer (a part that finds no
+ * room makes a frame of its own first). 0, or -1 (no such picture, a part
+ * outside it, no memory). */
 int accel_texture_update(struct accel *a, uint32_t texture, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                          const uint8_t *bgra, uint32_t stride);
 
@@ -50,6 +52,12 @@ void accel_texture_free(struct accel *a, uint32_t texture);
  * accel_size): what a display server shows through a framebuffer of its own,
  * or hands to whoever watches. Offscreen only. 0, or -1. */
 int accel_read(struct accel *a, uint8_t *bgra, uint32_t stride);
+
+/* The same for `n` rectangles of it only (x, y, w, h each, inside the
+ * picture): the GPU copies out, and the processor reads, no more than they
+ * hold. At most ACCEL_READ_PARTS. */
+#define ACCEL_READ_PARTS 16u
+int accel_read_parts(struct accel *a, uint8_t *bgra, uint32_t stride, const int32_t (*parts)[4], uint32_t n);
 
 /* Where a frame's time went, in milliseconds. */
 struct accel_times {

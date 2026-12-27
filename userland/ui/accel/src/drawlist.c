@@ -122,12 +122,17 @@ bool accel_quad_solid(const struct accel_quad *q) {
 }
 
 /* `part` of the picture that fills `r` with `uv`: a solid quad with the texture's matching part. */
-static void solid_part(struct accel_list *l, struct accel_rect r, struct accel_rect uv, uint32_t texture,
-                       struct accel_rect part) {
+void accel_part(struct accel_list *l, struct accel_rect r, struct accel_rect uv, uint32_t texture,
+                struct accel_rect part, bool solid) {
     struct accel_rect its = {uv.x + (part.x - r.x) / r.w * uv.w, uv.y + (part.y - r.y) / r.h * uv.h,
                              part.w / r.w * uv.w, part.h / r.h * uv.h};
     add(l, &(struct item){.r = part, .uv = its, .top = 0xffffffffu, .bottom = 0xffffffffu, .texture = texture,
-                          .kind = ACCEL_PICTURE_SOLID});
+                          .kind = solid ? ACCEL_PICTURE_SOLID : ACCEL_LAYER});
+}
+
+static void solid_part(struct accel_list *l, struct accel_rect r, struct accel_rect uv, uint32_t texture,
+                       struct accel_rect part) {
+    accel_part(l, r, uv, texture, part, true);
 }
 
 void accel_picture_opaque(struct accel_list *l, struct accel_rect r, uint32_t texture, struct accel_rect uv,
@@ -146,10 +151,14 @@ void accel_picture_opaque(struct accel_list *l, struct accel_rect r, uint32_t te
     solid_part(l, r, uv, texture, (struct accel_rect){r.x + r.w - in, r.y + in, in, r.h - 2.0f * in});
 }
 
+bool accel_quad_layer(const struct accel_quad *q) {
+    return q->shape[2] > 3.5f;
+}
+
 uint32_t accel_run_end(const struct accel_list *l, const struct accel_batch *b, uint32_t from) {
     uint32_t end = b->first + b->count, at = from;
-    bool solid = accel_quad_solid(&l->quads[from]);
-    while (at < end && accel_quad_solid(&l->quads[at]) == solid) {
+    bool solid = accel_quad_solid(&l->quads[from]), layer = accel_quad_layer(&l->quads[from]);
+    while (at < end && accel_quad_solid(&l->quads[at]) == solid && accel_quad_layer(&l->quads[at]) == layer) {
         at++;
     }
     return at;
