@@ -432,6 +432,24 @@ static void note_unmarked(uint64_t caller) {
     }
 }
 
+/* **An entry made from inside another** would wait for itself once the mark is a lock that is not
+ * taken twice. Each is counted with the entry it is (where its mark was laid down): the list of
+ * entries to be split into "the caller's part" and "what is done with the lock held". */
+static uint64_t nested_entries;
+static struct {
+    uint64_t entry, times;
+} nested[UNMARKED_CALLERS];
+
+static void note_nested(uint64_t entry) {
+    nested_entries++;
+    for (uint32_t i = 0; i < UNMARKED_CALLERS; i++) {
+        if (nested[i].entry == entry || nested[i].entry == 0u) {
+            nested[i].entry = entry, nested[i].times++;
+            return;
+        }
+    }
+}
+
 static uint32_t calls_out_report(char *out, uint32_t room);
 
 uint32_t sched_lock_report(char *out, uint32_t room) {
@@ -441,16 +459,28 @@ uint32_t sched_lock_report(char *out, uint32_t room) {
         at += (uint32_t)kfmt_snprintf(out + at, room - at, "unmarked: %llx %llu\n", (unsigned long long)unmarked[i].caller,
                                       (unsigned long long)unmarked[i].times);
     }
-    return at < room ? at + calls_out_report(out + at, room - at) : room;
+    at += at < room ? calls_out_report(out + at, room - at) : 0u;
+    at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "nested_entries: %llu\n", (unsigned long long)nested_entries)
+                    : 0u;
+    for (uint32_t i = 0; i < UNMARKED_CALLERS && nested[i].entry != 0u && at < room; i++) {
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "nested: %llx %llu\n", (unsigned long long)nested[i].entry,
+                                      (unsigned long long)nested[i].times);
+    }
+    return at < room ? at : room;
 }
 
 /* An entry of the scheduler marks itself for as long as it runs: SCHED_ENTRY at its top, undone at
  * every way out of it. Where a thread is switched away from in the middle of one, the mark stays the
  * thread's: laid down before the switch and taken up again on whichever hart resumes it
  * (`switch_keeping_the_mark`). This is the shape the scheduler's lock will have. */
+static uint32_t enter_mark(void) __attribute__((noinline));
+
 static uint32_t enter_mark(void) {
     uint32_t hart = smp_hart_index();
     if (hart < SMP_MAX_HARTS) {
+        if (sched_entered[hart] != 0u) {
+            note_nested((uint64_t)(uintptr_t)__builtin_return_address(0));
+        }
         sched_entered[hart]++;
     }
     return 0;
