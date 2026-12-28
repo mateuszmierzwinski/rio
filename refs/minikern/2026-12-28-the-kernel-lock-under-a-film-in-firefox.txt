@@ -52,3 +52,23 @@ The display server while the film plays (after 0be98c6): a composing frame is 15
 is waiting for the GPU behind the browser's own jobs (its fragment jobs average 6.4 ms), 3.6 ms keeping
 pictures in step and, for the rectangles that wait for the beam, 5.0 ms. That is why 507 of 601 frames
 begin after their time though 59.9 a second are shown.
+
+The way back to user mode, step by step (kernel with step tags in on_user_return; the film, 20 s, the lock
+held 12.8 s in 524,000 takes; 489,000 returns):
+
+  step                                              us in all    a return
+  the ended-thread check (0x2020)                     195,276     0.40 us
+  the preemption, with the yields it makes (0x2021)   627,649     1.0 us (a yield's switch is in it)
+  the fatal-signal look (0x2022)                      200,265     0.41 us
+  the signal delivery (0x2035)                        133,670     0.27 us
+  arming the timer (0x2038)                           743,918     1.52 us
+  the trap's own way out (0x2039)                     334,895     0.68 us
+  together                                          2,235,673     17% of the held time
+
+Beside it in the same window: ioctl 1,550,180 (69,761 calls, 22 us each), untagged 1,054,677, a thread being
+resumed 908,882 (78,527 times, 11.6 us each) and 661,551 after its address space was loaded, futex 859,642,
+read 531,258, epoll_pwait 511,700, sendmsg 456,823, recvmsg 418,966.
+
+No one step is the lock's time: arming the timer on every return is the largest piece of the way back and
+6% of the whole. Shortening pieces can give back a fifth; the rest is that one thread is in the kernel at
+a time.

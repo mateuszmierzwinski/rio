@@ -619,9 +619,11 @@ static void on_user_return(struct trapframe *tf) {
     /* A thread its process's exit ended while it held a lock finished its
      * kernel work and leaves here, before user mode (`sched_hold`). */
     sched_leave_if_ended();
+    klock_tag(KLOCK_TAG_STEP + 0x21u); /* the way back, step by step, for /proc/klockphases: after the ended-thread check */
     if (sched_take_preempt_request()) {
         sched_yield_now();
     }
+    klock_tag(KLOCK_TAG_STEP + 0x22u); /* after the preemption */
     /* A signal raised by something other than a fault — `tgkill`, which is
      * how a runtime preempts a goroutine — is delivered **here**, on the way
      * out, rather than where it was raised. A signal raised inside a syscall
@@ -636,6 +638,7 @@ static void on_user_return(struct trapframe *tf) {
     }
     /* Paused here by the freezer, holding nothing: after a fatal signal was
      * looked for, so SIGKILL ends a frozen program (`sched_freeze_all`). */
+    klock_tag(KLOCK_TAG_STEP + 0x23u); /* after the fatal-signal look */
     sched_freeze_if_asked();
     /* A frame delivery could not write ends the process now, not at the
      * next trap: the thread's stack is unusable, and with dynamic ticks the
@@ -643,13 +646,16 @@ static void on_user_return(struct trapframe *tf) {
     if (!signal_deliver(tf) && ended_by_a_signal()) {
         return;
     }
+    klock_tag(KLOCK_TAG_STEP + 0x37u); /* after the signal delivery */
     signal_finish_return(tf);
+    klock_tag(KLOCK_TAG_STEP + 0x38u); /* after the signal's return was finished: the timer's arming is next */
     /* **On the way back to user mode, say when to be interrupted next.**
      * Every trap can change the answer — a syscall that blocked, a signal
      * that woke something, a thread that ended — and this is the one place
      * every one of them passes through. `timer_arm_at` skips the firmware
      * call when the answer has not changed, which it usually has not. */
     sched_arm_timer();
+    klock_tag(KLOCK_TAG_STEP + 0x39u); /* armed: what is left is the trap's own way out */
 }
 
 /* A fault on an address that **is** mapped, which means this hart's TLB had
