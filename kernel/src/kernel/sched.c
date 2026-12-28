@@ -283,6 +283,42 @@ static uint64_t expecting_bits[SLOTBITS_WORDS(SCHED_MAX_THREADS)]; /* begun a wa
  * time the kernel lock was held. **It errs one way only**: a slot may still hold what its thread
  * slept for last, and the thread's own record then decides; a thread asleep for X always has X here. */
 static uint64_t sleeps_for[SCHED_MAX_THREADS];
+
+/* **How many threads sleep, by what they sleep for** (a count a bucket of the key's hash), kept
+ * where states change: a wake whose bucket is empty has nobody to wake and looks at no thread.
+ * Most wakes are such (a socket's wake of a peer that is not waiting, the pollers' old key). A
+ * shared bucket only means the look is made. `counted_in` is the bucket a slot is counted in, and
+ * one more: 0 for none. */
+#define SLEEP_BUCKETS 1024u
+static uint16_t sleepers_in[SLEEP_BUCKETS];
+static uint16_t counted_in[SCHED_MAX_THREADS];
+static uint64_t wakes_asked, wakes_with_nobody;
+
+static uint32_t sleep_bucket(uint64_t key) {
+    return (uint32_t)((key * 0x9e3779b97f4a7c15ull) >> 54) & (SLEEP_BUCKETS - 1u);
+}
+
+static void count_the_sleeper(uint32_t slot, uint8_t state) {
+    if (counted_in[slot] != 0u) {
+        sleepers_in[counted_in[slot] - 1u]--;
+        counted_in[slot] = 0;
+    }
+    if (state == THREAD_BLOCKED) {
+        uint32_t b = sleep_bucket(sleeps_for[slot]);
+        sleepers_in[b]++;
+        counted_in[slot] = (uint16_t)(b + 1u);
+    }
+}
+
+/* Whether anybody may be asleep for `key`: false is certain. */
+static bool somebody_sleeps_for(uint64_t key) {
+    wakes_asked++;
+    if (sleepers_in[sleep_bucket(key)] != 0u) {
+        return true;
+    }
+    wakes_with_nobody++;
+    return false;
+}
 static uint64_t every_slot[SLOTBITS_WORDS(SCHED_MAX_THREADS)];
 static bool walk_every_slot;
 
@@ -718,6 +754,7 @@ static void set_state(uint32_t slot, uint8_t state) {
     }
     arming_changes++;
     keep_the_sets(slot, state);
+    count_the_sleeper(slot, state);
     if (states[slot] == THREAD_RUNNABLE) {
         waiting--;
     }
@@ -3273,6 +3310,7 @@ uint32_t sched_futex_move_user(virt_t from, virt_t to, uint32_t count) {
         if (sleeps_for[i] == (uint64_t)from && waits_on_futex(&threads[i], space, from)) {
             threads[i].futex_addr = to;
             sleeps_for[i] = (uint64_t)to;
+            count_the_sleeper(i, THREAD_BLOCKED); /* counted where it sleeps now */
             begin_interest(&threads[i], space, to); /* counted where it waits now */
             moved++;
         }
@@ -3479,6 +3517,7 @@ bool sched_sleep_until(uint64_t deadline_ns) {
     note_deadline(t, deadline_ns);
     t->woken = false;
     t->deadline_woke_ns = 0;
+    sleeps_for[slot_of(t)] = 0; /* nothing: only its deadline wakes it */
     set_state(slot_of(t), THREAD_BLOCKED);
     /* Ask for an interrupt at the deadline rather than waiting for the next
      * tick. Without this a 20-microsecond sleep costs up to 10 milliseconds,
@@ -3515,6 +3554,9 @@ static uint32_t futex_wake_in(uint64_t space, virt_t addr, uint32_t count, uint3
     trace("wakes", me()->current, addr);
     if (addr == 0) {
         return 0; /* no futex lives at address 0; a sleeper's slot does */
+    }
+    if (!somebody_sleeps_for((uint64_t)addr)) {
+        return 0;
     }
     for (uint32_t i = next_of(blocked_bits, 0); i < SCHED_MAX_THREADS && woke < count; i = next_of(blocked_bits, i + 1u)) {
         if (sleeps_for[i] != (uint64_t)addr) {
@@ -3650,8 +3692,10 @@ static void mark_who_has_begun(const void *chan) {
 }
 
 static uint32_t waits_report(char *out, uint32_t room) {
-    return (uint32_t)kfmt_snprintf(out, room, "waits_begun_then_marked_by_a_wake: %llu\nwaits_that_did_not_sleep: %llu\n"
+    return (uint32_t)kfmt_snprintf(out, room, "wakes_asked: %llu\nwakes_with_nobody_asleep: %llu\n"
+                                              "waits_begun_then_marked_by_a_wake: %llu\nwaits_that_did_not_sleep: %llu\n"
                                               "waits_whose_begin_was_overtaken: %llu\n",
+                                   (unsigned long long)wakes_asked, (unsigned long long)wakes_with_nobody,
                                    (unsigned long long)begun_marked, (unsigned long long)waits_met_by_a_wake,
                                    (unsigned long long)begins_overtaken);
 }
@@ -3662,7 +3706,8 @@ uint32_t sched_wake_on(const void *chan, uint32_t max) {
     if (chan == NULL) {
         return 0;
     }
-    for (uint32_t i = next_of(blocked_bits, 0); i < SCHED_MAX_THREADS && woke < max; i = next_of(blocked_bits, i + 1u)) {
+    for (uint32_t i = somebody_sleeps_for((uint64_t)(uintptr_t)chan) ? next_of(blocked_bits, 0) : SCHED_MAX_THREADS;
+         i < SCHED_MAX_THREADS && woke < max; i = next_of(blocked_bits, i + 1u)) {
         struct waitmark m;
         if (sleeps_for[i] != (uint64_t)(uintptr_t)chan) {
             continue;
