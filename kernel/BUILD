@@ -2424,6 +2424,24 @@ cc_library(
     strip_include_prefix = "src",
 )
 
+# A sleep in three steps that loses no wake (plan K4.2, stage 2b).
+cc_library(
+    name = "waitmark",
+    srcs = ["src/core/waitmark.c"],
+    hdrs = ["src/core/waitmark.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "waitmark_test",
+    size = "small",
+    srcs = ["test/waitmark_test.c"],
+    deps = [
+        ":ktest",
+        ":waitmark",
+    ],
+)
+
 cc_test(
     name = "slotbits_test",
     size = "small",
@@ -2929,6 +2947,7 @@ cc_library(
         ":pathres",
         ":deadlines",
         ":slotbits",
+        ":waitmark",
         ":filecache",
         ":pagecache",
         ":reclock",

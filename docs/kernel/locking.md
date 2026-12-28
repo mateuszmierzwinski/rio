@@ -206,6 +206,14 @@ judged as section 6 says. None changes what a program sees.
   and `wait4` get the two-call form (`sched_wait_begin(chan)`, look, `sched_wait_block(deadline)`). Still
   inside the big lock: the test is that nothing changes, and a host model of begin, look, wake, block in
   every order that loses nothing.
+  **Built so far (2026-12-28):** the protocol, `core/waitmark.h`, with a host test that runs one sleeper
+  and one waker in every order of their steps (and a control that looks before it begins, which does lose
+  a wake); `sched_wait_begin`, `sched_wait_block` and `sched_wait_cancel` on it, and `sched_wait_on` as the
+  two in one call. A wake marks whoever has begun on its channel (`expecting_bits`) as well as waking who
+  sleeps. Under a film and the gate nothing changes, as it should while every look is under the kernel
+  lock: 0 waits marked before their sleep (`/proc/schedlock`), 610 frames in 20 s. Still to do in 2b: the
+  timed sleep and the futex wait on the same mark, and the two-call form in `irqwait`, `pollwait`,
+  `signal_wait` and `wait4`.
 - **2c. The idle hart leaves the big lock alone.** An idle hart looks for a thread, arms its timer and
   sets `idle` under the scheduler lock only. It takes the big lock when it has a thread to resume that
   needs it (2d decides when that is) and for the page zeroing it does while idle, which keeps its own

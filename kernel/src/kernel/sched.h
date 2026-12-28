@@ -375,6 +375,15 @@ uint32_t sched_futex_wake_keyed(uint64_t space, virt_t key, uint32_t count, uint
  * KERR_TIMEDOUT when the deadline passed.
  */
 int sched_wait_on(const void *chan, uint64_t deadline_ns);
+
+/* **The same wait in three steps** (plan K4.2, stage 2b; core/waitmark.h): `sched_wait_begin(chan)`,
+ * the caller's look at what it waits for, then `sched_wait_block(deadline_ns)` (answers as
+ * `sched_wait_on`; at once and KERR_OK when a wake on the channel came since the begin) or, when
+ * the look found there is nothing to wait for, `sched_wait_cancel()`. For a caller whose look is
+ * not made under the lock the waker holds: no wake between the look and the sleep is lost. */
+void sched_wait_begin(const void *chan);
+int sched_wait_block(uint64_t deadline_ns);
+void sched_wait_cancel(void);
 uint32_t sched_wake_on(const void *chan, uint32_t max);
 
 /* Sleeps until a deadline with nothing able to wake it early — the tick

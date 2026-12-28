@@ -1,5 +1,6 @@
 #include "core/deadlines.h"
 #include "core/slotbits.h"
+#include "core/waitmark.h"
 #include "lib/kfmt.h"
 #include "kernel/file.h"
 #include "kernel/sched.h"
@@ -117,6 +118,7 @@ struct thread {
     uint64_t futex_deadline;
     uint64_t deadline_woke_ns; /* when the tick found its deadline passed; 0: not woken by it */
     bool woken;
+    bool expecting; /* between `sched_wait_begin` and its sleep (core/waitmark.h) */
     /* Ended by another thread's `exit_group` (`sched_end_siblings`): it must
      * leave, never block or be resumed — **unless it holds something** (see
      * `holds`), and then it finishes first. See `leave_if_told_to_end`. */
@@ -272,6 +274,7 @@ static uint64_t count_drifts;
 static uint64_t runnable_bits[SLOTBITS_WORDS(SCHED_MAX_THREADS)];
 static uint64_t wanting_bits[SLOTBITS_WORDS(SCHED_MAX_THREADS)];
 static uint64_t blocked_bits[SLOTBITS_WORDS(SCHED_MAX_THREADS)];
+static uint64_t expecting_bits[SLOTBITS_WORDS(SCHED_MAX_THREADS)]; /* begun a wait, not yet asleep */
 static uint64_t every_slot[SLOTBITS_WORDS(SCHED_MAX_THREADS)];
 static bool walk_every_slot;
 
@@ -378,6 +381,9 @@ static void keep_its_home(uint32_t slot, uint8_t state) {
 static void keep_the_sets(uint32_t slot, uint8_t state) {
     keep_its_home(slot, state);
     slotbits_drop(runnable_bits, slot), slotbits_drop(wanting_bits, slot), slotbits_drop(blocked_bits, slot);
+    if (state == THREAD_FREE) {
+        slotbits_drop(expecting_bits, slot);
+    }
     if (state == THREAD_RUNNABLE) {
         slotbits_put(runnable_bits, slot);
     }
@@ -454,6 +460,7 @@ static void note_nested(uint64_t entry, uint64_t inside) {
 static uint32_t calls_out_report(char *out, uint32_t room);
 static uint32_t lock_report(char *out, uint32_t room);
 static uint32_t hart_writes_report(char *out, uint32_t room);
+static uint32_t waits_report(char *out, uint32_t room);
 
 uint32_t sched_lock_report(char *out, uint32_t room) {
     uint32_t at = (uint32_t)kfmt_snprintf(out, room, "marked_changes: %llu\nunmarked_changes: %llu\n",
@@ -465,6 +472,7 @@ uint32_t sched_lock_report(char *out, uint32_t room) {
     at += at < room ? calls_out_report(out + at, room - at) : 0u;
     at += at < room ? lock_report(out + at, room - at) : 0u;
     at += at < room ? hart_writes_report(out + at, room - at) : 0u;
+    at += at < room ? waits_report(out + at, room - at) : 0u;
     at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "nested_entries: %llu\n", (unsigned long long)nested_entries)
                     : 0u;
     for (uint32_t i = 0; i < UNMARKED_CALLERS && nested[i].entry != 0u && at < room; i++) {
@@ -3441,19 +3449,82 @@ int sched_wait_on(const void *chan, uint64_t deadline_ns) {
     return wait_on_held(chan, deadline_ns);
 }
 
+/* **A wait in three steps** (plan K4.2, stage 2b; core/waitmark.h, whose test tries every order):
+ * `sched_wait_begin(chan)`, the caller's look at its condition, `sched_wait_block(deadline)`. A wake
+ * on the channel between the begin and the sleep is kept by the mark and the sleep does not
+ * happen. `sched_wait_on` is the two in one call, for callers whose look is made under the kernel
+ * lock: for them nothing changes. The thread's three fields are the mark, held as one here. */
+static uint64_t waits_met_by_a_wake, begun_marked;
+
+static struct waitmark mark_of(const struct thread *t) {
+    return (struct waitmark){.chan = t->wait_chan, .expecting = t->expecting, .woken = t->woken};
+}
+
+static void keep_mark(struct thread *t, const struct waitmark *m) {
+    t->wait_chan = m->chan, t->expecting = m->expecting, t->woken = m->woken;
+    if (m->expecting) {
+        slotbits_put(expecting_bits, slot_of(t));
+    } else {
+        slotbits_drop(expecting_bits, slot_of(t));
+    }
+}
+
+static void begin_held(struct thread *t, const void *chan) {
+    struct waitmark m = mark_of(t);
+    waitmark_begin(&m, chan);
+    keep_mark(t, &m);
+}
+
+void sched_wait_begin(const void *chan) {
+    SCHED_ENTRY;
+    struct thread *t = running_thread();
+    if (t != NULL && chan != NULL) {
+        begin_held(t, chan);
+    }
+}
+
+void sched_wait_cancel(void) {
+    SCHED_ENTRY;
+    struct thread *t = running_thread();
+    if (t != NULL) {
+        struct waitmark m = mark_of(t);
+        waitmark_cancel(&m);
+        keep_mark(t, &m);
+    }
+}
+
+static int block_held(struct thread *t, uint64_t deadline_ns);
+
+int sched_wait_block(uint64_t deadline_ns) {
+    SCHED_ENTRY;
+    struct thread *t = running_thread();
+    return t != NULL && t->expecting ? block_held(t, deadline_ns) : KERR_INVAL;
+}
+
 static int wait_on_held(const void *chan, uint64_t deadline_ns) {
     struct thread *t = running_thread();
     if (t == NULL || chan == NULL) {
         return KERR_INVAL;
     }
+    begin_held(t, chan);
+    return block_held(t, deadline_ns);
+}
+
+static int block_held(struct thread *t, uint64_t deadline_ns) {
+    struct waitmark m = mark_of(t);
+    bool sleeps = waitmark_must_block(&m);
+    keep_mark(t, &m);
+    if (!sleeps) {
+        waits_met_by_a_wake++;
+        return KERR_OK;
+    }
     if (leave_if_told_to_end(t)) {
+        t->wait_chan = NULL;
         return KERR_TIMEDOUT;
     }
     t->futex_addr = 0;
-    t->wait_chan = chan;
     t->futex_deadline = deadline_ns;
     note_deadline(t, deadline_ns);
-    t->woken = false;
     set_state(slot_of(t), THREAD_BLOCKED);
     if (deadline_ns != 0) {
         timer_wake_at(deadline_ns);
@@ -3463,6 +3534,23 @@ static int wait_on_held(const void *chan, uint64_t deadline_ns) {
     return t->woken ? KERR_OK : KERR_TIMEDOUT;
 }
 
+/* A wake as it meets the threads that have begun a wait on the channel and not yet slept: their
+ * sleep will not happen. They are not counted as woken: a waker that wakes one wakes a sleeper too. */
+
+static void mark_who_has_begun(const void *chan) {
+    for (uint32_t i = next_of(expecting_bits, 0); i < SCHED_MAX_THREADS; i = next_of(expecting_bits, i + 1u)) {
+        struct waitmark m = mark_of(&threads[i]);
+        (void)waitmark_wake(&m, chan, false);
+        begun_marked += m.woken && !threads[i].woken ? 1u : 0u;
+        keep_mark(&threads[i], &m);
+    }
+}
+
+static uint32_t waits_report(char *out, uint32_t room) {
+    return (uint32_t)kfmt_snprintf(out, room, "waits_begun_then_marked_by_a_wake: %llu\nwaits_that_did_not_sleep: %llu\n",
+                                   (unsigned long long)begun_marked, (unsigned long long)waits_met_by_a_wake);
+}
+
 uint32_t sched_wake_on(const void *chan, uint32_t max) {
     SCHED_ENTRY;
     uint32_t woke = 0;
@@ -3470,13 +3558,14 @@ uint32_t sched_wake_on(const void *chan, uint32_t max) {
         return 0;
     }
     for (uint32_t i = next_of(blocked_bits, 0); i < SCHED_MAX_THREADS && woke < max; i = next_of(blocked_bits, i + 1u)) {
-        if (states[i] == THREAD_BLOCKED && threads[i].wait_chan == chan) {
+        struct waitmark m = mark_of(&threads[i]);
+        if (states[i] == THREAD_BLOCKED && waitmark_wake(&m, chan, true)) {
             place_on_runqueue(i);
-            threads[i].woken = true;
-            threads[i].wait_chan = NULL;
+            keep_mark(&threads[i], &m);
             woke++;
         }
     }
+    mark_who_has_begun(chan);
     if (woke > 0) {
         poke_idle_harts();
     }
