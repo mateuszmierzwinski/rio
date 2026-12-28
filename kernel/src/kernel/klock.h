@@ -118,6 +118,12 @@ void klock_set_raw_putc(void (*putc)(char));
  * in hex. Safe with interrupts off and any lock held; dropped when another hart is printing. */
 void klock_raw_report(const char *label, const uint64_t *values, uint32_t count);
 
+/* The lock-order check: `holds` answers whether this hart holds a lock that must be taken inside the
+ * kernel lock (the scheduler's). A wait for the kernel lock begun while it does is counted
+ * (`klock_order_breaches`) and said on the raw console. */
+void klock_set_inner_lock_check(bool (*holds)(void));
+uint32_t klock_order_breaches(void);
+
 /* The debugger's two looks (kernel/kdl.h): `asked` by every hart that wants
  * the lock, before it waits and as it does; `stuck` again and again by one
  * that has waited KLOCK_STUCK_NS. `asked` says whether the hart stood still

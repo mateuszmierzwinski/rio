@@ -306,12 +306,28 @@ judged as section 6 says. None changes what a program sees.
   With `switchfree` and `wakefree` both on: eight stress programs 24 rounds of 24 and 20 of 20, a film at
   605 frames in 20 s, warm page loads 28 s. **Neither makes the film or a page faster**: what the big lock
   is held for under a browser is system calls (stage 3) and the way back to user mode (stage 1).
-  Not built of 2e: the vsync interrupt's wake of the flip watcher from outside the big lock, and a timer
-  interrupt that takes no big lock when it has nothing of the big lock's to do.
+  **Two things this step named are left out, on purpose** (2026-12-28):
+  - *The vsync interrupt's wake of the flip watcher.* The watcher does not want the vsync's moment: the
+    controller clears its commit bit a little after it, so the watcher sleeps to 150 us past the next vsync
+    by the clock (`next_look`), and a wake at the interrupt would find the flip not yet taken. Every flip is
+    taken on time as it is (60.0 a second, none late).
+  - *A timer interrupt that takes no big lock.* Its scheduler part is under the scheduler's lock already;
+    what would be saved is the wait for the big lock before a due sleeper is made runnable. The woken thread
+    then waits for the same lock to run (a kernel thread always; a program's thread to finish its call and
+    its way back), so the sleeper would be runnable sooner and running no sooner.
+  **What stage 2 as built shows:** the scheduler no longer needs the big lock, and nothing got faster,
+  because every thread still needs it for the rest of its system call and its return to user mode. The
+  held time under a browser is system calls and that return (`refs/minikern/2026-12-28-what-a-wake-costs.txt`):
+  the gain is in stage 3 (calls that need only their object's lock) and stage 1 (a return that takes none),
+  and `switchfree` and `wakefree` stay off until one of those makes them pay.
   **Found on the way, not from this work:** under the exit-heavy stress loop the board leaves a quarter to
   two fifths of one-a-second pings unanswered, on this morning's kernel (101 of 260) as on today's (71 of
-  260 by default, 79 with both switches). Something keeps the network's beat off for seconds under that
-  load; not looked into yet.
+  260 by default, 79 with both switches). Looked into the same day: it is not the lock (the longest hold under the
+  stress is 11 ms, the longest wait 22 ms), the replies that come take 0.4 ms, the driver and the stack
+  count no drop, and pings from the board outward lose none. The loss also showed with the board idle
+  (9 of 40) and not at all a little later (0 of 30), while the bridge that carries the board's console
+  lost 9 of 20 of its own. So the requests are lost before the board counts them: the link, not the
+  kernel, as far as these counters can say.
 
 Order: 2a, 2b, 2c, 2d, 2e. 2a to 2c change no one's wait for the big lock by much and are there to make
 2d small; 2d and 2e are where the held time should fall (the switch, the wakes, the idle looks: about a

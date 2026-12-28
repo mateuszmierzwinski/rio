@@ -388,6 +388,35 @@ void klock_raw_report(const char *label, const uint64_t *values, uint32_t count)
     __atomic_store_n(&stuck_printing, false, __ATOMIC_RELEASE);
 }
 
+/* **The order of the two locks, checked where it would hurt**: the kernel lock first, the
+ * scheduler's inside it. A hart that begins to wait for the kernel lock while it holds the
+ * scheduler's is one half of a deadlock (the holder of the kernel lock may be waiting for the
+ * scheduler's): counted, and said on the raw console the first three times, before the wait. The
+ * first boot with the scheduler's lock stopped this way, in silence. */
+static bool (*holds_an_inner_lock)(void);
+static uint32_t order_breaches;
+
+void klock_set_inner_lock_check(bool (*holds)(void)) {
+    holds_an_inner_lock = holds;
+}
+
+uint32_t klock_order_breaches(void) {
+    return __atomic_load_n(&order_breaches, __ATOMIC_RELAXED);
+}
+
+static void note_a_wait_out_of_order(void) {
+    uint64_t v[2];
+    if (holds_an_inner_lock == NULL || !holds_an_inner_lock()) {
+        return;
+    }
+    if (__atomic_fetch_add(&order_breaches, 1u, __ATOMIC_RELAXED) >= 3u) {
+        return;
+    }
+    v[0] = smp_this_hart();
+    v[1] = (uint64_t)(uintptr_t)__builtin_return_address(0);
+    klock_raw_report("LOCK ORDER: a hart waits for the kernel lock holding the scheduler's; hart, from:", v, 2);
+}
+
 /* `spin_lock_counting`, with the stuck report: a ticket taken, then the wait,
  * watched against the clock. Uncontended, it is one load and no clock read. */
 static void spin_lock_reporting(uint64_t *waited_cycles) {
@@ -398,6 +427,7 @@ static void spin_lock_reporting(uint64_t *waited_cycles) {
     if (__atomic_load_n(&the_lock.serving, __ATOMIC_ACQUIRE) == ticket) {
         return;
     }
+    note_a_wait_out_of_order();
     __asm__ volatile("rdcycle %0" : "=r"(began));
     since = began;
     while (__atomic_load_n(&the_lock.serving, __ATOMIC_ACQUIRE) != ticket) {

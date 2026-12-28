@@ -631,6 +631,9 @@ uint32_t sched_lock_report(char *out, uint32_t room);
  * its entries are still marked and counted). Before any thread runs. */
 void sched_one_lock_only(bool on);
 
+/* Whether this hart holds the scheduler's lock: what the kernel lock's order check asks. */
+bool sched_holds_its_lock(void);
+
 /* `minikern.switchfree` (plan K4.2, stage 2d): a thread that blocks lets the kernel lock go before it
  * switches away and takes it again when it is resumed, and a hart between two threads holds none.
  * Only with the scheduler's lock on. Before any thread runs. */
