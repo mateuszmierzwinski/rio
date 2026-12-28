@@ -1,5 +1,6 @@
 #include "engine.h"
 
+#include <stdbool.h>
 #include <string.h>
 
 #include "check.h"
@@ -102,6 +103,51 @@ static void test_the_mix_goes_through_the_chain(void) {
     chain_destroy(&c);
 }
 
+/* With nothing playing the chain rests after ENGINE_QUIET_BEFORE_REST silent periods, the device gets
+ * zeroes, and the first sound wakes the chain again. The stage counts its calls. */
+static unsigned stage_calls;
+static bool is_playing;
+
+static void counting_process(void *self, float *samples, uint32_t frames) {
+    (void)self, (void)samples, (void)frames;
+    stage_calls++;
+}
+
+static int counting_configure(void *self, uint32_t rate, uint32_t channels) {
+    (void)self, (void)rate, (void)channels;
+    return 0;
+}
+
+static size_t sometimes_pull(void *self, float *out, size_t frames) {
+    (void)self;
+    for (size_t i = 0; i < 2u * frames; i++) {
+        out[i] = is_playing ? 0.25f : 0.0f;
+    }
+    return frames;
+}
+
+static void test_the_chain_rests_in_silence(void) {
+    static const int64_t counts[] = {0};
+    struct fake f = {.counts = counts};
+    struct soundd_device d = device_of(&f);
+    struct chain c = {0};
+    struct soundd_stage counting = {.name = "counting", .process = counting_process, .configure = counting_configure};
+    struct soundd_source s = {.pull = sometimes_pull, .gain = 1.0f};
+    stage_calls = 0, is_playing = false;
+    CHECK(chain_add(&c, &counting) == 0 && engine_init(&e, &d, &c) == 0 && engine_add_source(&e, &s) == 0);
+    for (unsigned i = 0; i < ENGINE_QUIET_BEFORE_REST + 50u; i++) {
+        engine_fill_period(&e);
+    }
+    CHECK(stage_calls == ENGINE_QUIET_BEFORE_REST && e.stats.silent_periods == 50);
+    is_playing = true;
+    f.ring[e.stats.periods % PERIODS][0] = 77; /* must be written over */
+    engine_fill_period(&e);
+    CHECK(stage_calls == ENGINE_QUIET_BEFORE_REST + 1u && e.stats.silent_periods == 50);
+    is_playing = false;
+    engine_fill_period(&e); /* one silent period is not a rest yet */
+    CHECK(stage_calls == ENGINE_QUIET_BEFORE_REST + 2u);
+}
+
 static void test_devices_it_cannot_drive_are_refused(void) {
     struct fake f = {0};
     struct soundd_device d = device_of(&f);
@@ -117,6 +163,7 @@ int main(void) {
     RUN(test_an_underrun_is_counted_and_passed);
     RUN(test_a_failed_device_stops_the_run);
     RUN(test_the_mix_goes_through_the_chain);
+    RUN(test_the_chain_rests_in_silence);
     RUN(test_devices_it_cannot_drive_are_refused);
     return check_failures != 0;
 }

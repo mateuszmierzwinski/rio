@@ -1,5 +1,9 @@
 #include "engine.h"
 
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
 #include "frames.h"
 #include "mix.h"
 
@@ -29,12 +33,25 @@ static void mix_source(struct engine *e, struct soundd_source *s, size_t frames)
     mix_add(e->mix, e->scratch, 2u * frames, s->gain);
 }
 
+/* Whether this period's mix is silence after enough of it for the chain to rest (engine.h). */
+static bool chain_may_rest(struct engine *e, size_t frames) {
+    e->quiet_for = mix_peak(e->mix, 2u * frames) == 0.0f ? e->quiet_for + 1u : 0u;
+    return e->quiet_for > ENGINE_QUIET_BEFORE_REST;
+}
+
 void engine_fill_period(struct engine *e) {
     const size_t frames = e->device->period_frames;
     float peak;
     mix_clear(e->mix, 2u * frames);
     for (uint32_t i = 0; i < e->sources; i++) {
         mix_source(e, e->source[i], frames);
+    }
+    if (chain_may_rest(e, frames)) {
+        memset(e->device->period(e->device->self, e->stats.periods), 0, 2u * frames * sizeof(int16_t));
+        e->quiet_for = ENGINE_QUIET_BEFORE_REST + 1u; /* held there: it must not wrap in a long silence */
+        e->stats.silent_periods++;
+        e->stats.periods++;
+        return;
     }
     chain_process(e->chain, e->mix, (uint32_t)frames);
     peak = mix_peak(e->mix, 2u * frames);

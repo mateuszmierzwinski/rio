@@ -19,6 +19,7 @@ struct engine_stats {
     uint64_t played;    /* the device's count */
     uint64_t underruns; /* periods the device played before they were written */
     uint64_t short_sources; /* pulls that came back short */
+    uint64_t silent_periods; /* written as zeroes without the mix going through the chain */
     float peak;         /* the loudest sample of the mix, after the chain */
     /* With a clock (engine.clock): when the first underruns came (seconds
      * into the run), the slowest a period took to fill, and the longest the
@@ -38,6 +39,7 @@ struct engine {
     void (*between)(void *ctx);
     void *between_ctx;
     double (*clock)(void); /* seconds; NULL: the times above are not kept */
+    uint32_t quiet_for; /* periods in a row whose mix, before the chain, was all zeroes */
     double started;
     float mix[2u * ENGINE_PERIOD_MAX], scratch[2u * ENGINE_PERIOD_MAX];
 };
@@ -49,7 +51,14 @@ int engine_init(struct engine *e, struct soundd_device *device, struct chain *ch
 /* -1 when ENGINE_SOURCES_MAX are there already. */
 int engine_add_source(struct engine *e, struct soundd_source *s);
 
-/* Writes the next period: mix, chain, s16, into the device's ring. */
+/* How many silent periods the chain still gets after the last sound (a second at 10 ms a period):
+ * whatever a stage keeps of the past (a filter's tail) has died away by then. */
+#define ENGINE_QUIET_BEFORE_REST 100u
+
+/* Writes the next period: mix, chain, s16, into the device's ring. **With nothing playing the chain
+ * rests**: once the mix has been all zeroes for ENGINE_QUIET_BEFORE_REST periods, a period is
+ * written as zeroes and no stage runs, until a source has something again. The daemon runs all day
+ * and plays seldom; the chain on silence was a sixteenth of a processor, for ever. */
 void engine_fill_period(struct engine *e);
 
 /* Fills the ring, starts the device, and keeps it fed for `periods` periods
