@@ -13,3 +13,16 @@ The same window at the same place, drawn from its list and (kill -USR2 displayd)
                                                             436 of 921,600 pixels more than 24 off
   said only: pixels displayd made by replaying the list     0.043 levels, 229 pixels more than 24 off
 (the panel's meters move between two screenshots and are counted in both)
+
+Measured again 2026-12-28 on the kernel whose cycle counter runs (it stood still on 2026-12-27 when the
+table above was taken, kernel/CLAUDE.md "Stopping every counter"), the same program and options:
+
+                              the program's redraw     displayd composing     displayd's late frames
+  drawn (no RIO_SAY)          7.25, 7.42 ms            2.94, 2.99 ms a frame  46, 48 of 483
+  said and drawn (RIO_SAY=1)  7.09 ms                  3.31 ms                91 of 483
+  said only (RIO_SAY=2)       0.29, 0.29 ms            0.96, 0.92 ms          22, 21 of 483
+
+The figures stand. Said and drawn is late twice as often as drawn, here as in the first table; the two
+runs of 2026-12-27 that showed no difference (98 and 99 against 100 and 101) had a second window open, and
+the note of that day that the first difference "was that run's load" was wrong. Not looked into: said and
+drawn is the step on the way to said only, which is late half as often as drawn.
