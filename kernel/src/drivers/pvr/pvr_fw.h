@@ -101,4 +101,11 @@ void *pvr_fw_cpu(const struct pvr_fw *fw, enum pvr_fw_part p);
 /* A part's name, for the debugger. */
 const char *pvr_fw_part_name(enum pvr_fw_part p);
 
+/* Flags for probing the firmware as a black box, as the published interface names them, from the
+ * firmware's next start: `config` is OR-ed into the system's configuration flags (0, the default:
+ * what the driver tells it by itself); pvr_fw_os_flags replaces the OS's configuration flags, which
+ * by default switch contexts for transfer, geometry and fragment work (0 is Linux's way). */
+void pvr_fw_probe_flags(uint32_t config);
+void pvr_fw_os_flags(uint32_t os_config);
+
 #endif

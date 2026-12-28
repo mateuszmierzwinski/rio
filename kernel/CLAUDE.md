@@ -571,6 +571,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     giving counts and no times. Only the counters the firmware describes as its own are named now
     (`firmware_counters`). **Every measurement of 2026-12-27 after the misaligned counters went in was
     taken on that kernel.** A check for next time: `worst_hold_us` in `/proc/klock` is not single digits.
+  - **The GPU's firmware switches contexts** (2026-12-28, found by probing it as a black box, which Matt
+    allowed that day; its licence forbids taking it apart). The driver sets the OS configuration flags
+    `CTXSWITCH_TDM|GEOM|FRAG` (`pvr_fw.c`), which Linux leaves 0: without them a high priority changed
+    nothing, the firmware finishing what it had begun. `minikern.pvroscfg=<hex>` gives the word
+    (0: Linux's way) and `minikern.pvrcfg=<hex>` is OR-ed into the system's flags, both from
+    `pvr_rogue_fwif.h`: the way to try a flag and measure. `fw_diff.py` against the oracle now differs in
+    that one word.
   - **`vsync_last_us` in `/proc/display`** (2026-12-28): when the last vsync was, on the clock programs read
     as CLOCK_MONOTONIC. With `refresh_mhz` a program knows where the beam is; displayd copies a finished
     rectangle into the scanned frame only when the beam is not in it (`userland/ui/displayd/src/beam.h`).

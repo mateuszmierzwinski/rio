@@ -72,3 +72,18 @@ read 531,258, epoll_pwait 511,700, sendmsg 456,823, recvmsg 418,966.
 No one step is the lock's time: arming the timer on every return is the largest piece of the way back and
 6% of the whole. Shortening pieces can give back a fifth; the rest is that one thread is in the kernel at
 a time.
+
+The GPU's firmware probed as a black box, 2026-12-28 (Matt allowed it that day; nothing was taken apart).
+The OS configuration flags of the published interface, CTXSWITCH for transfer, geometry and fragment work
+(0x7), which Linux leaves 0, by `minikern.pvroscfg`:
+
+                                             flags 0 (Linux's way)    flags 0x7
+  gears into its own picture, 1280x720       240.2 FPS                239.9 FPS
+  gears flat out in a window (vblank_mode=0) 242.6 FPS                191.6 FPS
+  the desktop meanwhile                      47.7 frames a second     58.0 frames a second
+  the desktop's composing                    20.2 ms a frame          16.7 ms
+  stills (gears, teapot at two angles)       the same checksums       the same
+  the ladder, 519 Khronos cases              7 of 7; 393 / 126 / 0    the same, 0 resets
+
+With the flags the firmware lets the desktop's high-priority work in between a busy program's; without them
+a priority changed nothing. They are the driver's default from here on.

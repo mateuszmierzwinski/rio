@@ -166,6 +166,30 @@ static void tell_the_trace(const struct pvr_fw *fw) {
     /* Linux leaves its own pointers in `trace_buffer`; they are nobody's else. */
 }
 
+/* **For probing the firmware as a black box** (Matt, 2026-12-28: allowed; its licence forbids taking it
+ * apart, and nothing here does): flags from the published interface (`pvr_rogue_fwif.h`, the
+ * ROGUE_FWIF_INICFG_* and ROGUE_FWIF_INICFG_OS_* words) that the driver does not set by itself, given
+ * at boot and told to the firmware as it starts, so that what it then does can be measured. The
+ * system's flags are Linux's unless asked. */
+static uint32_t probe_config;
+/* **The firmware switches contexts**, for the transfer, geometry and fragment work: without these
+ * three flags it finishes whatever it began before it looks at priorities, and the desktop's
+ * high-priority frame waited behind a busy program's jobs. Linux leaves the word 0 (so
+ * `tools/linux/fw_diff.py` shows this one word differing from the oracle); found by probing on
+ * 2026-12-28: gears flat out in a window, the desktop 47.7 frames a second without and 58.0 with,
+ * gears 242 and 192; stills, ladder and 519 Khronos cases the same, no reset.
+ * `minikern.pvroscfg=0` is Linux's way. */
+static uint32_t probe_os_config = ROGUE_FWIF_INICFG_OS_CTXSWITCH_TDM_EN | ROGUE_FWIF_INICFG_OS_CTXSWITCH_GEOM_EN |
+                                  ROGUE_FWIF_INICFG_OS_CTXSWITCH_FRAG_EN;
+
+void pvr_fw_probe_flags(uint32_t config) {
+    probe_config = config;
+}
+
+void pvr_fw_os_flags(uint32_t os_config) {
+    probe_os_config = os_config;
+}
+
 static void tell_the_settings(const struct pvr_fw *fw, const struct pvr_fw_machine *m) {
     struct rogue_fwif_sysdata *sys = pvr_fw_cpu(fw, PVR_FW_SYSDATA);
     struct rogue_fwif_runtime_cfg *run = pvr_fw_cpu(fw, PVR_FW_RUNTIME_CFG);
@@ -175,6 +199,8 @@ static void tell_the_settings(const struct pvr_fw *fw, const struct pvr_fw_machi
     sys->config_flags = m->core->features.slc_size_in_kilobytes < SLC_KIB_FOR_OVERLAP
                             ? (u32)ROGUE_FWIF_INICFG_DISABLE_DM_OVERLAP
                             : 0;
+    sys->config_flags |= probe_config;
+    os->fw_os_config_flags = probe_os_config;
     run->core_clock_speed = m->core_hz;
     run->active_pm_latency_persistant = true;
     run->default_dusts_num_init = (u32)m->core->features.num_clusters;

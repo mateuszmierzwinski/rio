@@ -6904,6 +6904,15 @@ static void offer_the_gpu(uint64_t dtb) {
         kprintf("drm: rc %d\n", drmdev_install());
         if (fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) == KERR_OK) {
             pvr_power_core_divider((uint32_t)cmdline_number(boot_cmdline, "minikern.pvrclk", 0));
+            pvr_fw_probe_flags((uint32_t)cmdline_number(boot_cmdline, "minikern.pvrcfg", 0));
+            if (cmdline_has(boot_cmdline, "minikern.pvroscfg")) {
+                pvr_fw_os_flags((uint32_t)cmdline_number(boot_cmdline, "minikern.pvroscfg", 0));
+            }
+            if (cmdline_has(boot_cmdline, "minikern.pvrcfg") || cmdline_has(boot_cmdline, "minikern.pvroscfg")) {
+                kprintf("pvr: the firmware's flags from the command line: config |= 0x%x, OS config %s\n",
+                        (uint32_t)cmdline_number(boot_cmdline, "minikern.pvrcfg", 0),
+                        cmdline_has(boot_cmdline, "minikern.pvroscfg") ? "as given" : "the default");
+            }
             kprintf("pvr: node rc %d\n", pvrdev_install(&fdt, cmdline_has(boot_cmdline, "minikern.pvrkdl")));
             if (procfs_add("/proc/gpujobs", pvr_sched_times) != KERR_OK ||
                 procfs_add_writer("/proc/gpujobs", pvr_sched_times_reset) != KERR_OK) {

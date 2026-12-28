@@ -18,3 +18,15 @@ the beam, 1.33 ms each. /proc/display: refresh_mhz 59999, vsyncs_lost 0.
 
 Not yet judged by eye. The vsync is taken to come as the blank begins; if it comes as the picture begins, a
 rectangle that reaches the top of the screen would still tear in its first rows.
+
+Tried and withdrawn the same day: timing each frame so that its work ends as the blank begins (a smoothed
+guess of the frame's length, the frame begun that long before a vsync). Under a film in Firefox a frame's
+work is about 15 ms, 10 of it a wait for the GPU, and varies: the frames ended a few milliseconds into the
+next scan, with the beam at the top of the film's rectangle, and waited longest: the desktop fell to 22.6
+frames a second and the browser to 18 pictures (59.9 and 24.8 with frames begun on their own clock, where a
+rectangle waits 4 to 5 ms on average). Under gears drawing flat out: 29.3 frames a second. Left as it was.
+What ends the waiting is not a better guess but no copy: the finished buffer shown by a flip at the vsync.
+
+With the firmware switching contexts (the kernel's default from this day) and frames on their own clock,
+the film: the desktop 59.8 frames a second, 419 of 460 rectangles waited for the beam 3.8 ms each, the
+browser 24.5 to 25.8 pictures a second.
