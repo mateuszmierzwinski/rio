@@ -92,3 +92,17 @@ The held time in 20 s is the same 12.3 s: the lock is as busy, and does a
 sixth more in it. Timed wakes are as late as before (81 to 115 us on
 average), no deadline lost, the stress loop 8 rounds of 8, warm page loads
 26 and 27 s.
+
+The timer interrupt, the same afternoon
+---------------------------------------
+10.0 us of held time a timer interrupt, 4,400 of them a second under the
+film. Step tags inside it (a build not kept): 6.7 us of the 10 were the
+periodic hooks being asked, every one at every interrupt, when each is next
+due (the network's answer walks its connections), to run nothing nine
+times in ten. The interrupt now asks the answer that timer_housekeeping_due
+keeps a millisecond a hart, and looks at the hooks only when that says one
+is due.
+
+  timer interrupt           10.0 us  ->  5.9 us     (7.4% -> 4.2% of held time)
+  the hooks' rates          unchanged (10 a second and 100 a second, as before)
+  timed wakes               as late as before (113 us on average)

@@ -624,6 +624,14 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   lock hold meanwhile 11 ms, no drop counted by the driver or the stack, none lost from the board outward.
   Before blaming a kernel change for "the board stopped answering", ping the other way and read
   `/proc/net/dwmac`.
+- **Two things every trap did that it need not** (2026-12-28, `refs/minikern/2026-12-28-what-a-wake-costs.txt`).
+  The way back to a program worked the timer's next deadline out afresh each time (1.47 us), because any change
+  of any thread's state anywhere threw the hart's answer away: `arming_changes` now moves only for what can make
+  an armed answer wrong (the threads wanting a hart crossing two, a deadline entered, a class changed), and
+  `sched_arm_timer` returns at once while its answer stands (`the_arming_stands`, a millisecond at most).
+  **Whatever else can make a hart's armed deadline wrong must bump `arming_changes`.** And every timer interrupt
+  asked every beat hook when it is next due (6.7 us of 10): it asks the kept answer first
+  (`housekeeping_if_due`), so **a hook's own "when next" may be read up to a millisecond late**.
 - **The lock order is checked** (2026-12-28): a hart that begins to wait for the kernel lock while it holds the
   scheduler's is counted (`lock_order_breaches` in `/proc/schedlock`) and says `LOCK ORDER:` on the raw console.
 - **The freezer** (`sched_freeze_all`, plan S1.3): every program's thread pauses on its way back to user mode, where it holds

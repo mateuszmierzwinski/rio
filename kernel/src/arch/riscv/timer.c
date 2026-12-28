@@ -463,9 +463,17 @@ bool timer_housekeeping_cost(uint32_t i, struct timer_hook_cost *out) {
 
 /* Runs the hooks that are due and arms for the next one — the arming is
  * what makes the beat survive a kernel with nothing else going on. */
+/* **Asked of the kept answer first** (2026-12-28): every timer interrupt asked every hook when it is
+ * next due (the network's walks its connections), 6.7 us of the 10 a tick held the kernel lock for
+ * under a browser, to find nothing due nine times in ten. `timer_housekeeping_due` keeps the soonest
+ * of them a millisecond a hart, ended at once by a beat that ran or a hook added: a hook is at most
+ * that late. */
 static void housekeeping_if_due(bool may_arm) {
-    uint64_t now = timer_ns(), next;
+    uint64_t now = timer_ns(), next, soonest = timer_housekeeping_due();
     bool ran = false;
+    if (soonest == 0u || now < soonest) {
+        return;
+    }
     for (uint32_t i = 0; i < TICK_HOOKS; i++) {
         ran = run_if_due(&housekeeping[i], now) || ran;
     }
