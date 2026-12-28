@@ -607,6 +607,10 @@ bool sched_return_is_plain(void);
 void sched_every_return_in_full(bool on);
 void sched_return_counts(uint64_t *plain, uint64_t *full);
 
+/* /proc/schedlock (plan K4.2, stage 2a): how many changes of the run state came from an entry that
+ * marks itself as the scheduler's and how many from none, with the callers of those. */
+uint32_t sched_lock_report(char *out, uint32_t room);
+
 /* `minikern.runqueues=4`: a queue of fair threads a hart instead of one queue for all (Matt,
  * 2026-12-28: per-core queues with selective stealing, domains, and push and pull balancing): a woken
  * thread is pushed to a hart with nothing to run, its last one first, and takes its hart from a thread

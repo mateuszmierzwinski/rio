@@ -3872,6 +3872,7 @@ static void bring_up_proc(void) {
     (void)procfs_add("/proc/klocklong", klock_long_file);
     (void)procfs_add("/proc/beats", beats_file);
     (void)procfs_add("/proc/misaligned", misaligned_file);
+    (void)procfs_add("/proc/schedlock", sched_lock_report);
     (void)procfs_add("/proc/futexes", futexes_file);
     klock_count_sites(cmdline_has(boot_cmdline, "minikern.klocksites"));
     (void)procfs_add("/proc/sleeps", sleeps_file);

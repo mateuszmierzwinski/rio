@@ -1,5 +1,6 @@
 #include "core/deadlines.h"
 #include "core/slotbits.h"
+#include "lib/kfmt.h"
 #include "kernel/file.h"
 #include "kernel/sched.h"
 
@@ -408,7 +409,48 @@ void sched_return_counts(uint64_t *plain, uint64_t *full) {
     *plain = plain_returns, *full = full_returns;
 }
 
+/* **Where the run state is changed from, before it has a lock of its own** (plan K4.2, stage 2a). The
+ * scheduler's lock will be taken at the calls that enter the scheduler; `set_state` is where every
+ * change of the run state passes. Until each entry takes the lock, an entry marks itself
+ * (`sched_entered` up, down on the way out) and `set_state` counts the changes that came from no
+ * marked entry, with who called: the list of entries still to be marked. /proc/schedlock shows it;
+ * the list empty under a browser and the gate is what lets the mark become the lock. */
+#define UNMARKED_CALLERS 24u
+static uint32_t sched_entered[SMP_MAX_HARTS];
+static uint64_t marked_changes, unmarked_changes;
+static struct {
+    uint64_t caller, times;
+} unmarked[UNMARKED_CALLERS];
+
+static void note_unmarked(uint64_t caller) {
+    unmarked_changes++;
+    for (uint32_t i = 0; i < UNMARKED_CALLERS; i++) {
+        if (unmarked[i].caller == caller || unmarked[i].caller == 0u) {
+            unmarked[i].caller = caller, unmarked[i].times++;
+            return;
+        }
+    }
+}
+
+uint32_t sched_lock_report(char *out, uint32_t room) {
+    uint32_t at = (uint32_t)kfmt_snprintf(out, room, "marked_changes: %llu\nunmarked_changes: %llu\n",
+                                          (unsigned long long)marked_changes, (unsigned long long)unmarked_changes);
+    for (uint32_t i = 0; i < UNMARKED_CALLERS && unmarked[i].caller != 0u && at < room; i++) {
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "unmarked: %llx %llu\n", (unsigned long long)unmarked[i].caller,
+                                      (unsigned long long)unmarked[i].times);
+    }
+    return at < room ? at : room;
+}
+
+static void set_state(uint32_t slot, uint8_t state) __attribute__((noinline));
+
 static void set_state(uint32_t slot, uint8_t state) {
+    uint32_t hart = smp_hart_index();
+    if (hart < SMP_MAX_HARTS && sched_entered[hart] != 0u) {
+        marked_changes++;
+    } else {
+        note_unmarked((uint64_t)(uintptr_t)__builtin_return_address(0));
+    }
     arming_changes++;
     keep_the_sets(slot, state);
     if (states[slot] == THREAD_RUNNABLE) {
