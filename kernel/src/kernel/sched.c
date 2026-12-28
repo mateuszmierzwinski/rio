@@ -188,6 +188,7 @@ struct thread {
  * rather than picking the next thread itself: a thread that chose its own
  * successor could choose one another hart is already running. */
 struct hartstate {
+    uint64_t armed_at; /* `arming_changes` + 1 when this hart last armed its timer; 0: to be worked out again */
     uint64_t idle_ksp;
     /* Where the thread this hart last resumed continues: the return address
      * its last `context_switch` saved (the frame's first word). Read before
@@ -287,7 +288,73 @@ static uint32_t next_of(const uint64_t *set, uint32_t from) {
     return slotbits_next(members_of(set), SCHED_MAX_THREADS, from);
 }
 
+/* **A queue a hart, as the other way to run the fair class** (Matt, 2026-12-28: both ways built, to be
+ * compared on a browser). With `minikern.runqueues=4` a runnable fair thread has a home hart: the one
+ * it last ran on, unless that hart has two more to run than the least busy one, then that one. A hart
+ * picks from its own home first and takes from all only when its own is empty, so no hart stands idle
+ * while a thread waits. Real-time threads are picked from all, always: their order is absolute.
+ * With one queue (the default) none of this is kept. */
+static uint32_t run_queues = 1;
+static uint64_t home_bits[SMP_MAX_HARTS][SLOTBITS_WORDS(SCHED_MAX_THREADS)];
+static uint8_t home_of[SCHED_MAX_THREADS]; /* its home's hart index + 1 while it is in a home; 0: in none */
+static uint32_t home_len[SMP_MAX_HARTS];
+static uint64_t resumes, migrations, steals;
+
+void sched_set_run_queues(uint32_t queues) {
+    run_queues = queues > 1u ? queues : 1u;
+}
+
+void sched_queue_counts(struct sched_queue_counts *out) {
+    *out = (struct sched_queue_counts){run_queues, resumes, migrations, steals};
+}
+
+static uint64_t placeable(const struct thread *t);
+static struct hartstate harts[SMP_MAX_HARTS]; /* defined below, with what it is */
+
+/* How much hart `h` has to run: its home's threads and the one it runs. */
+static uint32_t load_of(uint32_t h) {
+    return home_len[h] + (harts[h].current != SCHED_NO_THREAD ? 1u : 0u);
+}
+
+/* The home for a thread that becomes runnable: `preferred` when it may run there and that hart is not
+ * two busier than the least busy hart it may run on; else that least busy one. */
+static uint32_t home_for(const struct thread *t, uint32_t preferred) {
+    uint64_t may = placeable(t);
+    uint32_t best = SMP_MAX_HARTS;
+    for (uint32_t h = 0; h < SMP_MAX_HARTS; h++) {
+        if (harts[h].joined && ((may >> h) & 1u) != 0 && (best == SMP_MAX_HARTS || load_of(h) < load_of(best))) {
+            best = h;
+        }
+    }
+    if (best == SMP_MAX_HARTS) {
+        return smp_hart_index() < SMP_MAX_HARTS ? smp_hart_index() : 0u;
+    }
+    if (preferred < SMP_MAX_HARTS && harts[preferred].joined && ((may >> preferred) & 1u) != 0 &&
+        load_of(preferred) <= load_of(best) + 1u) {
+        return preferred;
+    }
+    return best;
+}
+
+/* The slot leaves its home, and enters one when it becomes runnable: where it ran if it was running
+ * (it gives its hart up and waits there), where it last ran if it wakes. */
+static void keep_its_home(uint32_t slot, uint8_t state) {
+    if (home_of[slot] != 0) {
+        slotbits_drop(home_bits[home_of[slot] - 1u], slot);
+        home_len[home_of[slot] - 1u]--;
+        home_of[slot] = 0;
+    }
+    if (run_queues > 1u && state == THREAD_RUNNABLE) {
+        uint32_t preferred = states[slot] == THREAD_RUNNING ? smp_hart_index() : threads[slot].last_hart;
+        uint32_t home = home_for(&threads[slot], preferred);
+        slotbits_put(home_bits[home], slot);
+        home_len[home]++;
+        home_of[slot] = (uint8_t)(home + 1u);
+    }
+}
+
 static void keep_the_sets(uint32_t slot, uint8_t state) {
+    keep_its_home(slot, state);
     slotbits_drop(runnable_bits, slot), slotbits_drop(wanting_bits, slot), slotbits_drop(blocked_bits, slot);
     if (state == THREAD_RUNNABLE) {
         slotbits_put(runnable_bits, slot);
@@ -300,7 +367,28 @@ static void keep_the_sets(uint32_t slot, uint8_t state) {
     }
 }
 
+/* **What a hart's timer was armed for, and whether that still holds** (2026-12-28, plan K4.2 stage 1).
+ * `sched_arm_timer` answers from who wants a hart and with what weight and class, the sleepers'
+ * deadlines, the running thread and its slice's start. Each change of those moves this count: every
+ * `set_state`, every deadline entered, every change of a class. A hart keeps the count it armed at
+ * (`armed_at`, plus one so that 0 is "not armed for anything known"); its own timer interrupt forgets
+ * it. On the way back to a program, a hart whose count still stands need not work the answer out
+ * again: it would be the same. The beat's hooks (network, alarms) are not in it: a hart is always
+ * armed for the next beat, which looks at them. */
+static uint64_t arming_changes;
+static uint64_t plain_returns, full_returns;
+static bool every_return_in_full = true; /* the plain return is asked for (minikern.plainreturn) while it is new */
+
+void sched_every_return_in_full(bool on) {
+    every_return_in_full = on;
+}
+
+void sched_return_counts(uint64_t *plain, uint64_t *full) {
+    *plain = plain_returns, *full = full_returns;
+}
+
 static void set_state(uint32_t slot, uint8_t state) {
+    arming_changes++;
     keep_the_sets(slot, state);
     if (states[slot] == THREAD_RUNNABLE) {
         waiting--;
@@ -1330,10 +1418,31 @@ static uint32_t claim_rt(uint32_t cursor, uint32_t hart) {
 
 /* The fair class's choice: the thread whose virtual clock is furthest
  * behind. */
-static uint32_t claim_fair(uint32_t cursor, uint32_t hart) {
+/* The fair thread of this hart's own home whose virtual clock is furthest behind, or none. */
+static uint32_t claim_from_home(uint32_t cursor, uint32_t hart) {
     uint32_t best = SCHED_NO_THREAD;
     uint64_t least = 0;
     struct slotbits_round round = slotbits_round_from(cursor);
+    for (uint32_t i = slotbits_round_next(home_bits[hart], SCHED_MAX_THREADS, &round); i < SCHED_MAX_THREADS;
+         i = slotbits_round_next(home_bits[hart], SCHED_MAX_THREADS, &round)) {
+        if (!candidate(i, hart) || threads[i].rt_priority != 0) {
+            continue;
+        }
+        if (best == SCHED_NO_THREAD || threads[i].vruntime < least) {
+            best = i;
+            least = threads[i].vruntime;
+        }
+    }
+    return best;
+}
+
+static uint32_t claim_fair(uint32_t cursor, uint32_t hart) {
+    uint32_t best = run_queues > 1u ? claim_from_home(cursor, hart) : SCHED_NO_THREAD;
+    uint64_t least = 0;
+    struct slotbits_round round = slotbits_round_from(cursor);
+    if (best != SCHED_NO_THREAD) {
+        return best;
+    }
     for (uint32_t i = next_runnable(&round); i != SCHED_NO_THREAD; i = next_runnable(&round)) {
         if (!candidate(i, hart) || threads[i].rt_priority != 0) {
             continue;
@@ -1362,6 +1471,9 @@ static uint32_t claim_runnable(void) {
     }
     if (best != SCHED_NO_THREAD) {
         cursor = (best + 1u) % SCHED_MAX_THREADS;
+        steals += home_of[best] != 0 && home_of[best] - 1u != me_index ? 1u : 0u;
+        resumes++;
+        migrations += threads[best].last_hart != SMP_MAX_HARTS && threads[best].last_hart != me_index ? 1u : 0u;
         set_state(best, THREAD_RUNNING);
     }
     return best;
@@ -1656,6 +1768,7 @@ bool sched_set_policy_of(uint64_t tid, const struct sched_policy *want) {
     if (t == running_thread()) {
         return sched_set_rt(want->rt_priority, round_robin);
     }
+    arming_changes++;
     t->rt_priority = want->rt_priority;
     t->rt_round_robin = round_robin;
     return true;
@@ -1683,6 +1796,9 @@ bool sched_set_affinity_of(uint64_t tid, uint64_t mask) {
         return false;
     }
     t->harts = mask & smp_running_mask();
+    if (run_queues > 1u && states[slot_of(t)] == THREAD_RUNNABLE) {
+        set_state(slot_of(t), THREAD_RUNNABLE); /* into a home it may run in */
+    }
     leave_if_not_allowed(t);
     return true;
 }
@@ -1694,6 +1810,9 @@ bool sched_set_affinity(uint64_t mask) {
         return false;
     }
     t->harts = mask & exists;
+    if (run_queues > 1u && states[slot_of(t)] == THREAD_RUNNABLE) {
+        set_state(slot_of(t), THREAD_RUNNABLE); /* into a home it may run in */
+    }
     /* **Moved now, not at its next slice.** If this hart is no longer
      * allowed, the thread must leave it — otherwise a thread can pin itself
      * away from the hart it is running on and carry on running there, which
@@ -1883,6 +2002,7 @@ bool sched_set_rt(uint32_t priority, bool round_robin) {
     if (t == NULL || priority > SCHED_RT_PRIORITY_MAX) {
         return false;
     }
+    arming_changes++;
     t->rt_priority = priority;
     t->rt_round_robin = round_robin;
     if (priority == 0) {
@@ -2036,6 +2156,7 @@ static void note_deadline(const struct thread *t, uint64_t deadline_ns) {
     if (deadline_ns == 0 || slot >= SCHED_MAX_THREADS) {
         return;
     }
+    arming_changes++;
     deadline_bits[slot / 64u] |= 1ull << (slot % 64u);
     if (deadlines_by == SCHED_DEADLINES_BY_HEAP) {
         deadline_heap_set(&sleeper_heap, slot, deadline_ns);
@@ -3522,6 +3643,7 @@ void sched_arm_timer(void) {
     if (!dynticks_wanted) {
         return;
     }
+    h->armed_at = arming_changes + 1u; /* before the answer is worked out: a change during it is seen next time */
     when = next_deadline(h);
     h->untimed = false;
     /* **What this hart decided to arm for, when a sleeper is waiting.**
@@ -3613,6 +3735,7 @@ void sched_tick(void) {
     uint64_t now = timer_ns();
     struct hartstate *h = me();
     bool expired = false;
+    h->armed_at = 0; /* what it was armed for has come: armed anew on the way out */
     ticks_seen++;
     note_past_arm_fired(h);
     /* **The slice ends here, not on a periodic clock.** Without a tick
@@ -3676,6 +3799,21 @@ static bool preempt_involuntarily = true;
 
 void sched_set_preemption(bool on) {
     preempt_involuntarily = on;
+}
+
+/* **Whether the way back to a program has nothing to do here**: nobody asked this thread to end, to
+ * freeze or to give the hart up, and the hart's timer is armed for what still holds. With the signals'
+ * own "nothing to deliver" (`signal_return_is_plain`), `on_user_return` then leaves at once. Asked with
+ * the kernel lock held, as everything it reads is written. Only with `minikern.plainreturn`: the Go
+ * gate failed once in four boots with it on (an editor over ssh that never showed what was typed) and
+ * that is not explained, so every return goes the whole way until it is. */
+bool sched_return_is_plain(void) {
+    const struct hartstate *h = me();
+    const struct thread *t = running_thread();
+    bool plain = !every_return_in_full && t != NULL && !h->preempt_pending && !t->told_to_end && !t->freeze &&
+                 (!dynticks_wanted || h->armed_at == arming_changes + 1u);
+    plain_returns += plain ? 1u : 0u, full_returns += plain ? 0u : 1u;
+    return plain;
 }
 
 bool sched_take_preempt_request(void) {

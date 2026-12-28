@@ -123,6 +123,17 @@ set that races it is seen on the next pass; a poke (IPI) follows a set for a thr
 This alone takes the 17% and, more to the point, takes the lock's hand-over out of every system call's
 tail. Control: `minikern.lockedreturn`.
 
+**Built, 2026-12-28, a first form, and switched off:** `on_user_return` leaves at once when nobody wants
+the thread ended, frozen or off its hart, no signal waits for it, and the hart's timer is armed for what
+still holds (a count of everything the arming depends on, `arming_changes`); all still with the lock held.
+Under the film three returns in ten went that way and the arming's share fell from 0.67 to 0.52 s in 20;
+the lock's held time did not move (12.9 s). **The Go gate then failed once in four boots** (NanoG over
+ssh never showed what was typed; three more boots and three runs without a boot passed), which may be
+this or may be chance, and is not explained. So it is asked for with `minikern.plainreturn` and every
+return goes the whole way by default; three boots of the gate pass that way. Before it is the default
+again: the stress programs of section 6 with it on, and the failing case found or shown to happen
+without it.
+
 ### Stage 2: the scheduler lock
 
 `claim_runnable`, `set_state`, the queues of stage 0, `place_on_runqueue`, the heap and the idle handshake
@@ -161,6 +172,12 @@ browser's held time and the place where a mistake costs data.
 
 ## 5. What is deliberately not in it
 
+- **Measured, 2026-12-28, at Matt's word ("two variants ... I need numbers")**: one queue against a queue
+  a hart (`minikern.runqueues=4`), two boots each, `refs/minikern/2026-12-28-one-run-queue-against-four.txt`.
+  The film in Firefox: the video unit gives out 31 frames a second with one queue and 17 to 25 with four;
+  a woken thread waits 120 µs for a hart against 190; threads change hart at 42% of resumes against 28%.
+  A page to its screenshot: 34 s either way. One queue stays the default; the other stays behind its
+  option, a simple form of it (it balances only at a wake).
 - No per-CPU run queues, no work stealing, **to begin with**: four harts and one queue keep the fairness the
   fair class was tuned for and leave no hart idle while a thread waits elsewhere. **If one queue is not
   enough** (the scheduler lock itself shows as waited for once stage 2 is in), **the next step is a second

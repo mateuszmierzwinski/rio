@@ -588,6 +588,20 @@ void signal_restore_mask_later(uint64_t original) {
     }
 }
 
+/* Whether the way back to a program has nothing to do with signals for this thread: none it could be
+ * given or ended by, no call to restart, no mask to put back. Then `signal_is_fatal`, `signal_deliver`
+ * and `signal_finish_return` would each look and leave. */
+bool signal_return_is_plain(void) {
+    const struct thread_signals *me = mine();
+    if (me == NULL) {
+        return true;
+    }
+    if (me->restart || me->restore_mask || (me->forced != 0 && (me->pending & bit_of(me->forced)) != 0)) {
+        return false;
+    }
+    return signal_deliverable_for(me, uspace_current()) == 0;
+}
+
 void signal_finish_return(struct trapframe *tf) {
     struct thread_signals *me = mine();
     if (me != NULL) {

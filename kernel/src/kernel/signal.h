@@ -220,6 +220,10 @@ void signal_finish_return(struct trapframe *tf);
  * which one. For the caller that has to end it. */
 bool signal_is_fatal(uint32_t *signo);
 
+/* Whether the way back to a program has nothing to do with signals for the
+ * running thread: asked first, so that the usual return looks once and goes. */
+bool signal_return_is_plain(void);
+
 /* `rt_sigreturn`: restore the frame a handler was entered with. Does not
  * return a value to user space — it replaces the whole register set. */
 int signal_return(struct trapframe *tf);

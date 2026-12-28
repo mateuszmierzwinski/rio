@@ -2741,6 +2741,22 @@ static uint32_t klock_file(char *out, uint32_t room) {
         at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "count_drifts: %llu\n",
                                                    (unsigned long long)sched_count_drifts())
                         : 0u;
+        {
+            struct sched_queue_counts q;
+            sched_queue_counts(&q);
+            at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at,
+                                                       "run_queues: %u\nresumes: %llu\nmigrations: %llu\nsteals: %llu\n",
+                                                       q.queues, (unsigned long long)q.resumes,
+                                                       (unsigned long long)q.migrations, (unsigned long long)q.steals)
+                            : 0u;
+        }
+        {
+            uint64_t plain, full;
+            sched_return_counts(&plain, &full);
+            at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "plain_returns: %llu\nfull_returns: %llu\n",
+                                                       (unsigned long long)plain, (unsigned long long)full)
+                            : 0u;
+        }
     }
     {
         uint64_t reads, sets, left;
@@ -6278,6 +6294,8 @@ static void run_user_programs(void) {
     /* Every thread stays on the hart it first ran on. */
     sched_pin_threads(cmdline_has(boot_cmdline, "minikern.nomigrate"));
     sched_walk_every_slot(cmdline_has(boot_cmdline, "minikern.schedscan"));
+    sched_every_return_in_full(!cmdline_has(boot_cmdline, "minikern.plainreturn"));
+    sched_set_run_queues((uint32_t)cmdline_number(boot_cmdline, "minikern.runqueues", 1));
     /* `minikern.cooperative` stops the tick taking a hart from a running
      * thread: threads still switch, but only where they chose to. */
     sched_set_preemption(!cmdline_has(boot_cmdline, "minikern.cooperative"));

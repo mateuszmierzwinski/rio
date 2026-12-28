@@ -600,6 +600,24 @@ uint32_t sched_bad_resumes(void);
  * passes between them. */
 void sched_pin_threads(bool on);
 
+/* The way back to a program (plan K4.2 stage 1): whether the scheduler has nothing to do on it for the
+ * running thread; every return goes the whole way unless `minikern.plainreturn` is given (it is new,
+ * and not yet trusted); and how many returns went each way. */
+bool sched_return_is_plain(void);
+void sched_every_return_in_full(bool on);
+void sched_return_counts(uint64_t *plain, uint64_t *full);
+
+/* `minikern.runqueues=4`: a queue of fair threads a hart (a thread waits where it last ran; a hart
+ * takes from the others only when its own is empty) instead of one queue for all; and the counts that
+ * tell the two apart: threads resumed, those resumed on another hart than they last ran on, and those
+ * a hart took from another's queue. */
+struct sched_queue_counts {
+    uint32_t queues;
+    uint64_t resumes, migrations, steals;
+};
+void sched_set_run_queues(uint32_t queues);
+void sched_queue_counts(struct sched_queue_counts *out);
+
 /* `minikern.schedscan`: the pick of a thread, the least virtual clock and the wakes walk every slot of
  * the thread table, as before 2026-12-28, instead of the sets of the runnable and the blocked. The
  * control for plan K4.2's stage 0. */

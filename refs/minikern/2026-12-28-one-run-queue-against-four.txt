@@ -1,0 +1,38 @@
+One run queue against a queue a hart, on a browser, 2026-12-28 (Matt: "Introduce two variants ... single queue
+and 4 queues. Test and compare. On real workload like Firefox. I need numbers.")
+
+Board: VisionFive 2 (four U74 harts), minikern with the sets of bits and the plain return of plan K4.2,
+Firefox 153.9.0esr drawing on the GPU. One kernel, the variant chosen at boot: the default (one queue: any
+hart picks the fair thread furthest behind among all), or minikern.runqueues=4 (a runnable fair thread waits
+in the queue of the hart it last ran on, unless that hart has two more to run than the least busy; a hart
+picks from its own queue and takes from the others only when its own is empty; real-time threads are picked
+from all in both). Two boots of each, the same script (tests: the film from a fresh profile, figures over
+20 s from 45 s in; then https://www.onet.pl loaded headless to a screenshot three times, fresh profiles).
+
+The local 1080p30 film                      one queue            four queues
+  frames the video unit gave out in 20 s    620, 619             343, 502
+  pictures the window showed in 20 s        360, 360             240, 240   (counted in steps of 120)
+  the desktop's frames a second             60.1, 60.0           60.0, 60.0
+  threads resumed in 20 s                   334,026; 350,649     238,480; 286,655
+  ... on another hart than last time        42%, 43%             28%, 28%
+  ... taken from another hart's queue       none                 48,763; 54,871
+  a woken thread waits for a hart, average  120, 123 us          187, 198 us
+  the kernel lock held / waited for         13.3 / 29.0 s        12.0 / 23.5 s
+                                            13.4 / 29.5 s        12.9 / 24.7 s
+
+The page, seconds to the screenshot         36, 33, 34           46*, 33, 34
+                                            35, 34, 33           35, 34, 34
+  resumes on another hart                   40 to 42%            26 to 28%
+  (* the site served another page that time: a screenshot of 2.9 MB where the others are 0.78 MB)
+
+Reading: a queue a hart moves threads a third less often and makes the film worse: the decoder got out 17
+to 25 frames a second where one queue gets 31, and a woken thread waits half as long again for a hart. A
+film in a browser is a chain of short handovers between a dozen threads; what it wants is the next thread
+on any free hart at once, and a thread kept waiting for "its" hart while it is woken loses more than a warm
+cache gives back. A page's load is the same either way, to the second.
+
+What this is not: the last word on queues a hart. This one balances only when a thread wakes, and takes
+from another queue only when its own is empty; a version that sends a woken thread to an idle hart first
+and evens the queues out from time to time would move the film's figures. The one queue stays the default;
+the other stays in the kernel behind its option, with its counters in /proc/klock (run_queues, resumes,
+migrations, steals).
