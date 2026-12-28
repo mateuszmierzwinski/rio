@@ -236,6 +236,14 @@ browser's held time and the place where a mistake costs data.
     is every other's neighbour; the queues are grouped by domain all the same, so that a machine with two
     clusters would steal inside a cluster first;
   - a lock a queue, once stage 2 has made the scheduler's lock: the queue's lock is that lock split by hart.
+  **Built and measured the same day, in two forms** (push to an idle hart at a wake, pull from the longest
+  queue when empty, domains; then without the tick's balance and with a woken thread taking its hart from
+  one well ahead of it, as Matt's note asked): the film in Firefox gets 300 and 347 frames out of the
+  decoder in 20 s where the one queue gets 628, the page loads in the same 36 s. **A queue a hart cannot pay
+  here before stage 2**: its gains are a pick without a shared lock and a warm cache, and today every pick,
+  wake and switch is under the one kernel lock either way, so what the queues add is only the wait for
+  "its" hart. They stay behind `minikern.runqueues=4` and are measured again once the scheduler has a lock
+  of its own (figures: `refs/minikern/2026-12-28-one-run-queue-against-four.txt`).
 - **Measured, 2026-12-28, at Matt's word ("two variants ... I need numbers")**: one queue against a queue
   a hart (`minikern.runqueues=4`), two boots each, `refs/minikern/2026-12-28-one-run-queue-against-four.txt`.
   The film in Firefox: the video unit gives out 31 frames a second with one queue and 17 to 25 with four;

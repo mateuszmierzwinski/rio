@@ -36,3 +36,38 @@ from another queue only when its own is empty; a version that sends a woken thre
 and evens the queues out from time to time would move the film's figures. The one queue stays the default;
 the other stays in the kernel behind its option, with its counters in /proc/klock (run_queues, resumes,
 migrations, steals).
+
+The queues a hart, twice more, the same day (Matt: "per-core queues with selective work-stealing, cluster/
+domain awareness, and push/pull load balancing"; then his note on why, asking for a wake that keeps a thread
+on its hart, stealing only on demand and no balancing by a timer). Same script, one boot each, against the
+one queue on the same kernel:
+
+                                          one queue    queues a hart, v2          queues a hart, v3
+                                                       push at a wake to an       v2 without the tick's
+                                                       idle hart (the last one    balance, and a woken
+                                                       first), pull from the      thread takes its hart
+                                                       longest queue when         from one more than a
+                                                       empty, balance at the      millisecond ahead of it
+                                                       tick, domains
+  frames the video unit gave out in 20 s  628          300                        347
+  pictures the window showed in 20 s      360          120                        120
+  the desktop's frames a second           59.9         60.0                       60.0
+  resumes on another hart                 44%          29%                        26%
+  ... taken from another queue            none         46,037                     47,813
+  ... pushed at a wake / wake-preempted   -            53,010 / -                 55,469 / 77,066
+  a woken thread waits for a hart         129 us       187 us                     179 us
+  the kernel lock held / waited, 20 s     13.4 / 28.7  12.4 / 24.3                12.7 / 25.6 s
+  the page, seconds to the screenshot     36, 36, 36   38, 35, 36                 40, 37, 36
+
+Three forms of a queue a hart now, and each halves the film where the one queue plays it whole, with a
+page's load the same or a little worse. What the queues are for is not what limits this kernel today: a
+hart that picks from its own queue without a lock, and a thread that keeps its cache, save time only where
+picking and cache misses cost time; here every pick, wake and switch is made under the one kernel lock
+either way (held 12 to 13 s in 20, the queues do not change it), and a thread that waits for "its" hart
+while another could run it is latency added to a chain of short handovers. The queues can show what they are
+worth after the scheduler has a lock of its own (stage 2 of docs/kernel/locking.md); until then the one
+queue is the faster kernel on a browser, by the figures above.
+
+Not as the note supposes on this machine: the film is decoded by the video unit, not by software threads;
+there is no run-queue lock apart from the kernel lock; and the interrupts already go to one hart (the PLIC
+sends each source to the boot hart, the display's vsync excepted).

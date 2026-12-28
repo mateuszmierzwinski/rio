@@ -607,13 +607,17 @@ bool sched_return_is_plain(void);
 void sched_every_return_in_full(bool on);
 void sched_return_counts(uint64_t *plain, uint64_t *full);
 
-/* `minikern.runqueues=4`: a queue of fair threads a hart (a thread waits where it last ran; a hart
- * takes from the others only when its own is empty) instead of one queue for all; and the counts that
+/* `minikern.runqueues=4`: a queue of fair threads a hart instead of one queue for all (Matt,
+ * 2026-12-28: per-core queues with selective stealing, domains, and push and pull balancing): a woken
+ * thread is pushed to a hart with nothing to run, its last one first, and takes its hart from a thread
+ * well ahead of it; a hart with an empty queue pulls from the longest; nothing is balanced by a timer; and the counts that
  * tell the two apart: threads resumed, those resumed on another hart than they last ran on, and those
  * a hart took from another's queue. */
 struct sched_queue_counts {
     uint32_t queues;
     uint64_t resumes, migrations, steals;
+    uint64_t pushes;        /* woken threads sent to another hart than their last, to run sooner */
+    uint64_t wake_preempts; /* harts asked to give way to a thread woken into their queue */
 };
 void sched_set_run_queues(uint32_t queues);
 void sched_queue_counts(struct sched_queue_counts *out);

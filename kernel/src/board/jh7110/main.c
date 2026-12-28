@@ -2745,9 +2745,11 @@ static uint32_t klock_file(char *out, uint32_t room) {
             struct sched_queue_counts q;
             sched_queue_counts(&q);
             at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at,
-                                                       "run_queues: %u\nresumes: %llu\nmigrations: %llu\nsteals: %llu\n",
+                                                       "run_queues: %u\nresumes: %llu\nmigrations: %llu\nsteals: %llu\n"
+                                                       "pushes: %llu\nwake_preempts: %llu\n",
                                                        q.queues, (unsigned long long)q.resumes,
-                                                       (unsigned long long)q.migrations, (unsigned long long)q.steals)
+                                                       (unsigned long long)q.migrations, (unsigned long long)q.steals,
+                                                       (unsigned long long)q.pushes, (unsigned long long)q.wake_preempts)
                             : 0u;
         }
         {

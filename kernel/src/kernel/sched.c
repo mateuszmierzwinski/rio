@@ -298,14 +298,18 @@ static uint32_t run_queues = 1;
 static uint64_t home_bits[SMP_MAX_HARTS][SLOTBITS_WORDS(SCHED_MAX_THREADS)];
 static uint8_t home_of[SCHED_MAX_THREADS]; /* its home's hart index + 1 while it is in a home; 0: in none */
 static uint32_t home_len[SMP_MAX_HARTS];
-static uint64_t resumes, migrations, steals;
+static uint64_t resumes, migrations, steals, pushes, wake_preempts;
+/* **Domains**: harts that share a cache are each other's neighbours, and a thread is moved inside a
+ * domain before it is moved out of one. The JH7110 has one (four like harts under one second-level
+ * cache), so this is all zeroes here; the queues look at it all the same. */
+static uint8_t domain_of[SMP_MAX_HARTS];
 
 void sched_set_run_queues(uint32_t queues) {
     run_queues = queues > 1u ? queues : 1u;
 }
 
 void sched_queue_counts(struct sched_queue_counts *out) {
-    *out = (struct sched_queue_counts){run_queues, resumes, migrations, steals};
+    *out = (struct sched_queue_counts){run_queues, resumes, migrations, steals, pushes, wake_preempts};
 }
 
 static uint64_t placeable(const struct thread *t);
@@ -316,23 +320,40 @@ static uint32_t load_of(uint32_t h) {
     return home_len[h] + (harts[h].current != SCHED_NO_THREAD ? 1u : 0u);
 }
 
-/* The home for a thread that becomes runnable: `preferred` when it may run there and that hart is not
- * two busier than the least busy hart it may run on; else that least busy one. */
+/* Whether hart `a` is a better place than hart `b` for a thread whose last hart was `preferred`: less
+ * to run; then the same domain as the preferred one; then the lower index. */
+static bool better_place(uint32_t a, uint32_t b, uint32_t preferred) {
+    bool near_a = preferred < SMP_MAX_HARTS && domain_of[a] == domain_of[preferred];
+    bool near_b = preferred < SMP_MAX_HARTS && domain_of[b] == domain_of[preferred];
+    if (load_of(a) != load_of(b)) {
+        return load_of(a) < load_of(b);
+    }
+    return near_a && !near_b;
+}
+
+/* The home for a thread that becomes runnable, **pushed to where it can run soonest**: its last hart
+ * when that one has nothing to run (its cache is warm); else a hart with nothing to run, one of its
+ * last hart's domain first; else its last hart, unless that one has two more to run than the least
+ * busy, then that least busy one. Only harts it may run on. */
 static uint32_t home_for(const struct thread *t, uint32_t preferred) {
     uint64_t may = placeable(t);
     uint32_t best = SMP_MAX_HARTS;
+    bool can_stay = preferred < SMP_MAX_HARTS && harts[preferred].joined && ((may >> preferred) & 1u) != 0;
+    if (can_stay && load_of(preferred) == 0u) {
+        return preferred;
+    }
     for (uint32_t h = 0; h < SMP_MAX_HARTS; h++) {
-        if (harts[h].joined && ((may >> h) & 1u) != 0 && (best == SMP_MAX_HARTS || load_of(h) < load_of(best))) {
+        if (harts[h].joined && ((may >> h) & 1u) != 0 && (best == SMP_MAX_HARTS || better_place(h, best, preferred))) {
             best = h;
         }
     }
     if (best == SMP_MAX_HARTS) {
         return smp_hart_index() < SMP_MAX_HARTS ? smp_hart_index() : 0u;
     }
-    if (preferred < SMP_MAX_HARTS && harts[preferred].joined && ((may >> preferred) & 1u) != 0 &&
-        load_of(preferred) <= load_of(best) + 1u) {
+    if (can_stay && load_of(best) != 0u && load_of(preferred) <= load_of(best) + 1u) {
         return preferred;
     }
+    pushes += can_stay ? 1u : 0u;
     return best;
 }
 
@@ -1319,11 +1340,33 @@ static void preempt_for_rt(uint32_t slot) {
     }
 }
 
+#define WAKE_PREEMPT_NS 1000000ull /* how far behind the running thread a woken one must be to take its hart */
+
+/* **A woken thread takes its home hart from a thread that is well ahead of it** (queues a hart only).
+ * With one queue a woken thread runs when any of the four harts' threads gives way; in its home's
+ * queue it would wait for that one hart's thread to end its slice, behind whatever computes there.
+ * So the hart is asked to give way now, when the running thread's virtual clock is more than a
+ * millisecond ahead of the woken one's. Fair threads only: real-time ones have their own rule. */
+static void preempt_at_its_home(uint32_t slot) {
+    uint32_t home = home_of[slot] != 0 ? home_of[slot] - 1u : SMP_MAX_HARTS;
+    uint32_t running = home < SMP_MAX_HARTS ? harts[home].current : SCHED_NO_THREAD;
+    if (run_queues <= 1u || running == SCHED_NO_THREAD || threads[slot].rt_priority != 0 ||
+        threads[running].rt_priority != 0) {
+        return;
+    }
+    if (threads[slot].vruntime + WAKE_PREEMPT_NS < threads[running].vruntime) {
+        harts[home].preempt_pending = true;
+        poke_one_hart(home);
+        wake_preempts++;
+    }
+}
+
 static void place_on_runqueue(uint32_t slot) {
     set_state(slot, THREAD_RUNNABLE);
     threads[slot].vruntime = fair_wake_vruntime(threads[slot].vruntime, min_vruntime(),
                                                 SCHED_WAKE_CREDIT_NS);
     preempt_for_rt(slot);
+    preempt_at_its_home(slot);
 }
 
 /* What the thread just ran, charged to its virtual clock.
@@ -1418,13 +1461,14 @@ static uint32_t claim_rt(uint32_t cursor, uint32_t hart) {
 
 /* The fair class's choice: the thread whose virtual clock is furthest
  * behind. */
-/* The fair thread of this hart's own home whose virtual clock is furthest behind, or none. */
-static uint32_t claim_from_home(uint32_t cursor, uint32_t hart) {
+/* The fair thread of hart `home`'s queue that hart `hart` may run and whose virtual clock is furthest
+ * behind, or none. */
+static uint32_t claim_from_home_of(uint32_t cursor, uint32_t home, uint32_t hart) {
     uint32_t best = SCHED_NO_THREAD;
     uint64_t least = 0;
     struct slotbits_round round = slotbits_round_from(cursor);
-    for (uint32_t i = slotbits_round_next(home_bits[hart], SCHED_MAX_THREADS, &round); i < SCHED_MAX_THREADS;
-         i = slotbits_round_next(home_bits[hart], SCHED_MAX_THREADS, &round)) {
+    for (uint32_t i = slotbits_round_next(home_bits[home], SCHED_MAX_THREADS, &round); i < SCHED_MAX_THREADS;
+         i = slotbits_round_next(home_bits[home], SCHED_MAX_THREADS, &round)) {
         if (!candidate(i, hart) || threads[i].rt_priority != 0) {
             continue;
         }
@@ -1436,10 +1480,30 @@ static uint32_t claim_from_home(uint32_t cursor, uint32_t hart) {
     return best;
 }
 
+/* The same of this hart's own queue. */
+static uint32_t claim_from_home(uint32_t cursor, uint32_t hart) {
+    return claim_from_home_of(cursor, hart, hart);
+}
+
+/* **Pulled, selectively**: for a hart whose own queue is empty, the thread furthest behind in the
+ * longest other queue it may take from, a queue of its own domain before another's; or none. */
+static uint32_t claim_from_the_longest(uint32_t cursor, uint32_t hart) {
+    uint32_t from = SMP_MAX_HARTS;
+    for (uint32_t h = 0; h < SMP_MAX_HARTS; h++) {
+        bool nearer = from != SMP_MAX_HARTS && domain_of[h] == domain_of[hart] && domain_of[from] != domain_of[hart];
+        if (h != hart && home_len[h] != 0u &&
+            (from == SMP_MAX_HARTS || home_len[h] > home_len[from] || (home_len[h] == home_len[from] && nearer))) {
+            from = h;
+        }
+    }
+    return from != SMP_MAX_HARTS ? claim_from_home_of(cursor, from, hart) : SCHED_NO_THREAD;
+}
+
 static uint32_t claim_fair(uint32_t cursor, uint32_t hart) {
     uint32_t best = run_queues > 1u ? claim_from_home(cursor, hart) : SCHED_NO_THREAD;
     uint64_t least = 0;
     struct slotbits_round round = slotbits_round_from(cursor);
+    best = best == SCHED_NO_THREAD && run_queues > 1u ? claim_from_the_longest(cursor, hart) : best;
     if (best != SCHED_NO_THREAD) {
         return best;
     }
