@@ -672,8 +672,16 @@ and the desktop:
     is an occasional stall of seconds: **in six runs of 130 s after a boot, two had one, of five seconds, both
     54 to 58 s after the first frame** (one of those two had a second of two seconds at 84 s); the other four
     gave 30 frames a second throughout. The same second in both says a cause that keeps time, by the film or
-    by the browser's start; which is not settled. **Next:** a boot with `minikern.klocksites` to see what
-    holds the kernel in that second, and the same runs with the short film to tell film from clock.
+    by the browser's start; which is not settled. **A boot with `minikern.klocksites`**, three more runs:
+    two clean, one with a stall of eight seconds 85 s in. `/proc/klocklong` stayed empty and the hold times
+    of `/proc/klocksites` and `/proc/klockphases` read 0 beside their counts, at run time and from the boot:
+    **the lock's timing is not working on this kernel** and said nothing either way (to be repaired before
+    it is used again). `/proc/sleeps` does work: over that boot no timed sleep woke more than 0.21 s late
+    and none waited more than 0.11 s for a processor after it, so **the kernel did not stand still for
+    seconds**: the stall is the browser's processes waiting, on each other or on something they asked for.
+    In nine runs after a boot, three had one stall (at 54, 54 and 85 s): not the same second after all.
+    **Next:** the player's state changes and the reader's requests around a stall, with the kernel's
+    counter as the clock, on a board just booted.
 - **H.264 on the board's video unit, inside Firefox** (2026-12-27, `patches/0006-h264-on-the-boards-video-unit.patch`;
   Matt: "We have all the ingredients. Please cook this one").
   - *What it is.* A decoder module of RIO's (`dom/media/platforms/rio/RioVideoUnitDecoderModule`), first in the
