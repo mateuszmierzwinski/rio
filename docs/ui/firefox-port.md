@@ -645,6 +645,13 @@ and the desktop:
     debugger, which stops every hart at each sample. So 17 to 21 pictures a second of this film in the
     window's own count looks smooth to the eye; tearing he did not mention. **This is the limit, more than anything in the browser**: less under the lock (the
     return to user and the resume of a thread are a third of it), or more than one lock.
+  - **A page is held by the same lock, entirely** (2026-12-28, the same file): while `https://www.onet.pl`
+    loads from a fresh profile the kernel lock is held 60 of 60 seconds and waited for 108 hart-seconds;
+    Firefox is charged two processors' worth of time, most of it spinning for the lock. Preloading another
+    allocator (mimalloc) changes nothing two runs can show, so **the allocator, the HTML engine and the
+    script engine are not where a page's time goes on this kernel**: the way back to user mode and the
+    resuming of threads are two fifths of the lock's held time, then ioctl, futex, mmap and file calls.
+    Tuning the browser's engines comes after the kernel lets more than one thread in.
   - **Still open.** A local film (`file://`, 1080p) falls behind in two stretches of every run, around 20 to
     40 s and 110 to 120 s after the start, with the copy as without: the decoder stands idle there and
     Firefox takes 300 to 500 ms to bring it each picture, so it is how Firefox reads a local file through

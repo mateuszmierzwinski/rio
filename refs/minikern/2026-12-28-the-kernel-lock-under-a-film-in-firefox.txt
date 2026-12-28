@@ -31,3 +31,24 @@ thread and its compositor thread: the main thread was runnable or running in 35 
 compositor in 17 of 36, and of those samples most lay in the C library's system-call return (__cp_end,
 __syscall_cp_asm), not in the browser's code: threads that have work and wait their turn in the kernel.
 The window showed 17 to 21 pictures a second of a film that the video unit hands out at 30.
+
+The same question for a page: https://www.onet.pl from a fresh profile, the first 60 s (two runs each)
+
+                                   C library's allocator        libmimalloc preloaded
+  processor seconds used, 60 s     124.6, 119.5                 90.7, 126.0
+  the lock held                    60.5 s, 61.2 s of 60         51.3 s, 61.8 s
+  the lock waited for              107.4, 109.9 hart-seconds    90.8, 112.8
+  mmap / munmap / mprotect         119k / 84k / 24k             95k / 69k / 17k (88k / 64k / 26k)
+  futex                            263k, 360k                   192k, 226k
+
+While a page loads **the kernel lock is held the whole time**, and of the two processors' worth of time
+Firefox is charged most is spent waiting for it (the waiters spin). The allocator makes no difference
+that two runs can show. In the first 40 s of one more run the held time by tag: returning to user (0x2035)
+2.6 s, the return to user (0x2020) 2.0 s, a thread being resumed 1.9 s, untagged 1.3 s, ioctl 1.2 s,
+resume with the address space loaded 0.9 s, 0x2044 0.9 s, futex 0.8 s, mmap 0.8 s, read 0.6 s, openat
+0.5 s, munmap 0.4 s. The way back to user mode and the resuming of threads are two fifths of it.
+
+The display server while the film plays (after 0be98c6): a composing frame is 15.0 ms, of which 10.1 ms
+is waiting for the GPU behind the browser's own jobs (its fragment jobs average 6.4 ms), 3.6 ms keeping
+pictures in step and, for the rectangles that wait for the beam, 5.0 ms. That is why 507 of 601 frames
+begin after their time though 59.9 a second are shown.
