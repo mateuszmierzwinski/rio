@@ -679,7 +679,10 @@ and the desktop:
     been stopped on every hart since the day before, by the code that counts unaligned accesses
     (`kernel/CLAUDE.md`, "Stopping every counter"; repaired 2026-12-28). That also means the kernel no
     longer let other harts in during a long hold, so **every figure above from 2026-12-27 on was taken on a
-    kernel that held its lock longer than it should**, and the stalls are to be measured again. `/proc/sleeps` does work: over that boot no timed sleep woke more than 0.21 s late
+    kernel that held its lock longer than it should**. **Measured again on the repaired kernel:** four runs
+    of 130 s, 30 frames a second throughout, the worst a dip of two seconds in one run and of one second in
+    another (both 82 to 83 s in), no stall of five seconds or more, where three runs of nine had one before.
+    Four runs are few; the dip at the same second is still to be explained. `/proc/sleeps` does work: over that boot no timed sleep woke more than 0.21 s late
     and none waited more than 0.11 s for a processor after it, so **the kernel did not stand still for
     seconds**: the stall is the browser's processes waiting, on each other or on something they asked for.
     In nine runs after a boot, three had one stall (at 54, 54 and 85 s): not the same second after all.

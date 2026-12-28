@@ -107,6 +107,12 @@ same scene offscreen: 150); gears and the teapot in two windows at once 75 to 85
 with one frame in five meanwhile (440 of 2,182): the programs draw as fast as they can and share the one GPU
 with it. There is no pacing to the display's rate yet.
 
+**2026-12-28, thirteen patches, on the kernel whose cycle counter runs again** (it stood still for a day,
+`kernel/CLAUDE.md`): `glinfo -b` as above (composing on the GPU, direct rendering, 614.4 MHz, 0 resets);
+gears 238.6 and the teapot 226.7 FPS into their own pictures at 1280x720; in a window, one after the other,
+205.6 and 192.3 FPS, the desktop at 60.0 frames a second meanwhile but late with 510 of 1,294 of them,
+composing 15.4 ms a frame: the benchmark takes the GPU as fast as it can and there is still no pacing.
+
 Before a frame ends the depth buffer is said to be done with (`glInvalidateFramebuffer`, as a window's swap
 says by itself; `GLBENCH_KEEP_DEPTH=1` leaves that out). It is worth 1% here: gears 96.0 against 95.0 FPS at
 1280x720, teapot 98.5 against 97.0.
