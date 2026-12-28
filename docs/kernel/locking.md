@@ -154,8 +154,15 @@ browser's held time and the place where a mistake costs data.
 
 ## 5. What is deliberately not in it
 
-- No per-CPU run queues, no work stealing: four harts and one queue are enough, and one queue keeps the
-  fairness the fair class was tuned for.
+- No per-CPU run queues, no work stealing, **to begin with**: four harts and one queue keep the fairness the
+  fair class was tuned for and leave no hart idle while a thread waits elsewhere. **If one queue is not
+  enough** (the scheduler lock itself shows as waited for once stage 2 is in), **the next step is a second
+  queue, two harts to each** (Matt, 2026-12-28: "introduce 2nd queue and organize 2 cores per queue"): two
+  streams, each with its own lock, a thread kept in the one it last ran in and moved only when the other
+  stream's harts would stand idle. The run queue is kept behind a narrow interface from stage 0 on so that
+  this is a change of that one piece. Mainstream schedulers go further (a queue a core, balancing between
+  them) for dozens of cores and for cache warmth; pinning needs none of it, a thread's mask of harts is
+  looked at when a hart picks, as it is now.
 - No change to who may sleep where, to `sched_hold`, or to the device and filesystem locks above the big
   lock (`irqwait_device`, the rwlocks).
 - No lock-free structures beyond single words.
