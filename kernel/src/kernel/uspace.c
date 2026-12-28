@@ -2459,8 +2459,12 @@ void uspace_wait_for_vfork(struct uproc *child) {
     }
 }
 
+void uspace_expect_child(struct uproc *parent) {
+    sched_wait_begin(parent);
+}
+
 void uspace_wait_for_child(struct uproc *parent) {
-    (void)sched_wait_on(parent, timer_ns() + 1000000000ull);
+    (void)sched_wait_block(parent, timer_ns() + 1000000000ull);
 
 }
 

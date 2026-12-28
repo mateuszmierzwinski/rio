@@ -211,9 +211,15 @@ judged as section 6 says. None changes what a program sees.
   a wake); `sched_wait_begin`, `sched_wait_block` and `sched_wait_cancel` on it, and `sched_wait_on` as the
   two in one call. A wake marks whoever has begun on its channel (`expecting_bits`) as well as waking who
   sleeps. Under a film and the gate nothing changes, as it should while every look is under the kernel
-  lock: 0 waits marked before their sleep (`/proc/schedlock`), 610 frames in 20 s. Still to do in 2b: the
-  timed sleep and the futex wait on the same mark, and the two-call form in `irqwait`, `pollwait`,
-  `signal_wait` and `wait4`.
+  lock: 0 waits marked before their sleep (`/proc/schedlock`), 610 frames in 20 s. **The callers** (same day): `poll`, `select` and
+  `epoll_pwait` begin when their look begins (`pollwait_look`) and a change of what the look has met
+  marks a waiter still looking; `signal_wait` begins before it looks at what is pending; `wait4` and
+  `waitid` before they look for a child to reap (`uspace_expect_child`). `sched_wait_block(chan, …)`
+  takes its channel: a thread that waited for something else during its look has lost its begin and
+  waits as before. Film 616 frames in 20 s, Go gate 39 of 39; 22 waiters were marked while they
+  looked in a boot (their looks then found what they waited for). Still to do in 2b: `irqwait`'s sleep
+  port (its callers look under locks of their own), and the futex wait, whose look is the futex word
+  (it goes with stage 3's buckets). A timed sleep has no waker and nothing to lose.
 - **2c. The idle hart leaves the big lock alone.** An idle hart looks for a thread, arms its timer and
   sets `idle` under the scheduler lock only. It takes the big lock when it has a thread to resume that
   needs it (2d decides when that is) and for the page zeroing it does while idle, which keeps its own

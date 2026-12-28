@@ -349,24 +349,36 @@ uint64_t signal_pending_blocked(void) {
     return me != NULL && p != NULL ? (me->pending | p->shared_pending) & me->blocked : 0;
 }
 
+/* The look of `signal_wait`: the signal taken (its number), KERR_INTR for another the thread must
+ * take, KERR_AGAIN past the deadline, or 0: nothing yet. */
+static int looked_for(struct thread_signals *me, const struct uproc *p, uint64_t set, uint64_t deadline_ns,
+                      struct user_siginfo *info) {
+    uint32_t signo = lowest((me->pending | p->shared_pending) & set);
+    if (signo != 0) {
+        *info = info_of(signo, take(me, signo));
+        return (int)signo;
+    }
+    if (signal_deliverable_for(me, p) != 0) {
+        return KERR_INTR;
+    }
+    return deadline_ns != 0 && timer_ns() >= deadline_ns ? KERR_AGAIN : 0;
+}
+
 int signal_wait(uint64_t set, uint64_t deadline_ns, struct user_siginfo *info) {
     struct thread_signals *me = mine();
     const struct uproc *p = uspace_current();
     set &= ~UNBLOCKABLE;
     while (me != NULL && p != NULL) {
-        uint32_t signo = lowest((me->pending | p->shared_pending) & set);
-        if (signo != 0) {
-            *info = info_of(signo, take(me, signo));
-            return (int)signo;
-        }
-        if (signal_deliverable_for(me, p) != 0) {
-            return KERR_INTR;
-        }
-        if (deadline_ns != 0 && timer_ns() >= deadline_ns) {
-            return KERR_AGAIN;
-        }
+        int found;
         me->waiting = set;
-        (void)sched_wait_on(&me->waiting, deadline_ns);
+        sched_wait_begin(&me->waiting); /* before the look: a signal sent from here on is not slept through */
+        found = looked_for(me, p, set, deadline_ns, info);
+        if (found != 0) {
+            me->waiting = 0;
+            sched_wait_cancel();
+            return found;
+        }
+        (void)sched_wait_block(&me->waiting, deadline_ns);
         me->waiting = 0;
     }
     return KERR_SRCH;

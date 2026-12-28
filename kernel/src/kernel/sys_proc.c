@@ -925,6 +925,7 @@ static int64_t sys_wait4(struct trapframe *tf) {
     }
     began = timer_ns();
     for (;;) {
+        uspace_expect_child(me);
         child = want > 0 ? uspace_by_pid((uint32_t)want) : uspace_reapable_child(me->pid);
         /* **The lookup's own answer, kept before the guard below can change
          * it.** That guard nulls `child` for a child that is not yet a
@@ -1056,6 +1057,7 @@ static int64_t sys_waitid(struct trapframe *tf) {
         return KERR_INVAL;
     }
     for (;;) {
+        uspace_expect_child(me);
         child = idtype == P_PID ? uspace_by_pid(id) : uspace_reapable_child(me->pid);
         if (child != NULL && child->parent_pid != me->pid) {
             return KERR_CHILD;

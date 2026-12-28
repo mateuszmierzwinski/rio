@@ -3454,7 +3454,7 @@ int sched_wait_on(const void *chan, uint64_t deadline_ns) {
  * on the channel between the begin and the sleep is kept by the mark and the sleep does not
  * happen. `sched_wait_on` is the two in one call, for callers whose look is made under the kernel
  * lock: for them nothing changes. The thread's three fields are the mark, held as one here. */
-static uint64_t waits_met_by_a_wake, begun_marked;
+static uint64_t waits_met_by_a_wake, begun_marked, begins_overtaken;
 
 static struct waitmark mark_of(const struct thread *t) {
     return (struct waitmark){.chan = t->wait_chan, .expecting = t->expecting, .woken = t->woken};
@@ -3495,10 +3495,20 @@ void sched_wait_cancel(void) {
 
 static int block_held(struct thread *t, uint64_t deadline_ns);
 
-int sched_wait_block(uint64_t deadline_ns) {
+/* The sleep of a begun wait. A thread whose begin is no longer standing (it waited for something
+ * else during its look, which began anew) waits as `sched_wait_on` does: its look was under the
+ * kernel lock all the same, and it will look again. */
+int sched_wait_block(const void *chan, uint64_t deadline_ns) {
     SCHED_ENTRY;
     struct thread *t = running_thread();
-    return t != NULL && t->expecting ? block_held(t, deadline_ns) : KERR_INVAL;
+    if (t == NULL || chan == NULL) {
+        return KERR_INVAL;
+    }
+    if (!t->expecting || t->wait_chan != chan) {
+        begins_overtaken++;
+        begin_held(t, chan);
+    }
+    return block_held(t, deadline_ns);
 }
 
 static int wait_on_held(const void *chan, uint64_t deadline_ns) {
@@ -3547,8 +3557,10 @@ static void mark_who_has_begun(const void *chan) {
 }
 
 static uint32_t waits_report(char *out, uint32_t room) {
-    return (uint32_t)kfmt_snprintf(out, room, "waits_begun_then_marked_by_a_wake: %llu\nwaits_that_did_not_sleep: %llu\n",
-                                   (unsigned long long)begun_marked, (unsigned long long)waits_met_by_a_wake);
+    return (uint32_t)kfmt_snprintf(out, room, "waits_begun_then_marked_by_a_wake: %llu\nwaits_that_did_not_sleep: %llu\n"
+                                              "waits_whose_begin_was_overtaken: %llu\n",
+                                   (unsigned long long)begun_marked, (unsigned long long)waits_met_by_a_wake,
+                                   (unsigned long long)begins_overtaken);
 }
 
 uint32_t sched_wake_on(const void *chan, uint32_t max) {

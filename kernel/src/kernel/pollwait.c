@@ -12,6 +12,7 @@ struct pollwaiter {
     uint64_t filter[FILTER_WORDS];
     uint64_t tid;   /* whose it is; 0: free */
     bool asleep;
+    bool begun; /* its look has begun and it has not slept since: a change marks it */
     bool everything; /* the filter cannot be trusted: any change wakes */
 };
 
@@ -64,6 +65,8 @@ void pollwait_look(struct pollwaiter *w) {
         looking->everything = true; /* its look is not over: what it meets from now is lost */
     }
     looking = w;
+    w->begun = true;
+    sched_wait_begin(w); /* a change from here on is not slept through (plan K4.2, 2b) */
 }
 
 bool pollwait_looked(struct pollwaiter *w) {
@@ -84,13 +87,17 @@ void pollwait_met(const struct file *f) {
 
 void pollwait_sleep(struct pollwaiter *w, uint64_t deadline_ns) {
     w->asleep = true;
-    (void)sched_wait_on(w, deadline_ns);
+    w->begun = false;
+    (void)sched_wait_block(w, deadline_ns); /* at once when a change came since the look began */
     w->asleep = false;
 }
 
 void pollwait_end(struct pollwaiter *w) {
     if (looking == w) {
         looking = NULL;
+    }
+    if (w->begun) {
+        sched_wait_cancel();
     }
     w->tid = 0;
 }
@@ -101,12 +108,12 @@ void pollwait_changed(const struct file *f) {
     for (uint32_t i = 0; i < top; i++) {
         struct pollwaiter *w = &waiters[i];
         bool all = everyone || f == NULL || w->everything;
-        if (w->tid == 0 || !w->asleep || (!all && (w->filter[bit / 64u] >> (bit % 64u) & 1u) == 0)) {
+        if (w->tid == 0 || (!w->asleep && !w->begun) || (!all && (w->filter[bit / 64u] >> (bit % 64u) & 1u) == 0)) {
             continue;
         }
-        woken++;
-        unfiltered += all ? 1u : 0u;
-        (void)sched_wake_on(w, 1u);
+        woken += w->asleep ? 1u : 0u;
+        unfiltered += all && w->asleep ? 1u : 0u;
+        (void)sched_wake_on(w, 1u); /* a waiter still looking is marked: its sleep will not happen */
     }
 }
 

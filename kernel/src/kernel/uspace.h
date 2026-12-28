@@ -430,6 +430,10 @@ void uspace_wait_for_vfork(struct uproc *child);
 /* Suspends the calling thread until one of its children finishes. */
 void uspace_wait_for_child(struct uproc *parent);
 
+/* Before a reaper's look for a child that can be reaped (plan K4.2, 2b): a child that becomes so
+ * between the look and `uspace_wait_for_child` ends that wait at once. */
+void uspace_expect_child(struct uproc *parent);
+
 /* How many live children a process has, so `wait4` can tell "none finished"
  * from "none exist". */
 uint32_t uspace_count_children(uint32_t parent_pid);

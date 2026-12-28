@@ -382,7 +382,7 @@ int sched_wait_on(const void *chan, uint64_t deadline_ns);
  * the look found there is nothing to wait for, `sched_wait_cancel()`. For a caller whose look is
  * not made under the lock the waker holds: no wake between the look and the sleep is lost. */
 void sched_wait_begin(const void *chan);
-int sched_wait_block(uint64_t deadline_ns);
+int sched_wait_block(const void *chan, uint64_t deadline_ns);
 void sched_wait_cancel(void);
 uint32_t sched_wake_on(const void *chan, uint32_t max);
 
