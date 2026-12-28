@@ -669,8 +669,11 @@ and the desktop:
     five seconds once, about a minute in. So **the log is not the cause** (a stall happens without it and a
     logged run can be clean), and **the regular stalls of the evening before were the board's state after
     hours of tests** (its load stood near 4 with nothing running), not something every run has. What is left
-    is an occasional stall of seconds. **Next:** more runs for a rate, and a boot with `minikern.klocksites`
-    to see what holds the kernel when one happens.
+    is an occasional stall of seconds: **in six runs of 130 s after a boot, two had one, of five seconds, both
+    54 to 58 s after the first frame** (one of those two had a second of two seconds at 84 s); the other four
+    gave 30 frames a second throughout. The same second in both says a cause that keeps time, by the film or
+    by the browser's start; which is not settled. **Next:** a boot with `minikern.klocksites` to see what
+    holds the kernel in that second, and the same runs with the short film to tell film from clock.
 - **H.264 on the board's video unit, inside Firefox** (2026-12-27, `patches/0006-h264-on-the-boards-video-unit.patch`;
   Matt: "We have all the ingredients. Please cook this one").
   - *What it is.* A decoder module of RIO's (`dom/media/platforms/rio/RioVideoUnitDecoderModule`), first in the
