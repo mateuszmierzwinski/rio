@@ -16,6 +16,7 @@
 #include <stddef.h>
 
 #include "core/console.h"
+#include "core/bytes.h"
 #include "core/errno.h"
 #include "core/access.h"
 #include "core/caps.h"
@@ -1688,18 +1689,19 @@ static uint32_t pipe_used(const struct pipe *pp) {
 static int32_t pipe_read(struct file *f, void *buf, uint32_t n) {
     struct pipe *pp = f->priv;
     uint8_t *to = buf;
-    uint32_t took = 0;
+    uint32_t took = 0, first;
     if (pipe_used(pp) == 0) {
         /* **End of file only when the writer has gone.** An empty pipe with
          * a live writer is "not yet", which is `EAGAIN` — reporting 0 there
          * would tell the reader the conversation was over. */
         return pp->writer_open ? KERR_AGAIN : 0;
     }
-    while (took < n && pp->count > 0) {
-        to[took++] = pp->data[pp->head];
-        pp->head = (pp->head + 1u) % PIPE_BYTES;
-        pp->count--;
-    }
+    took = n < pp->count ? n : pp->count;
+    first = took < PIPE_BYTES - pp->head ? took : PIPE_BYTES - pp->head;
+    memcpy(to, pp->data + pp->head, first); /* two runs, not a byte at a time: to the ring's end, then its start */
+    memcpy(to + first, pp->data, took - first);
+    pp->head = (pp->head + took) % PIPE_BYTES;
+    pp->count -= took;
     file_readiness_changed(f);
     announce(pp->writer); /* room to write again */
     return (int32_t)took;
@@ -1708,16 +1710,18 @@ static int32_t pipe_read(struct file *f, void *buf, uint32_t n) {
 static int32_t pipe_write(struct file *f, const void *buf, uint32_t n) {
     struct pipe *pp = f->priv;
     const uint8_t *from = buf;
-    uint32_t put = 0;
+    uint32_t put = 0, at, first;
     if (!pp->reader_open) {
         /* Writing to a pipe nobody will read. Linux also raises SIGPIPE;
          * the error alone is what a runtime checks. */
         return KERR_PIPE;
     }
-    while (put < n && pp->count < PIPE_BYTES) {
-        pp->data[(pp->head + pp->count) % PIPE_BYTES] = from[put++];
-        pp->count++;
-    }
+    put = n < PIPE_BYTES - pp->count ? n : PIPE_BYTES - pp->count;
+    at = (pp->head + pp->count) % PIPE_BYTES;
+    first = put < PIPE_BYTES - at ? put : PIPE_BYTES - at;
+    memcpy(pp->data + at, from, first);
+    memcpy(pp->data, from + first, put - first);
+    pp->count += put;
     if (put == 0) {
         return KERR_AGAIN; /* full: a short write of zero is a would-block */
     }

@@ -1,0 +1,53 @@
+What a wake costs under the kernel lock, 2026-12-28
+===================================================
+
+Board: VisionFive 2, kernel 05f6175 and after. Load: Big Buck Bunny 1080p30 in
+Firefox (GPU drawing, the hardware decoder), 45 s to settle, then 20 s of
+/proc/klockphases: the kernel lock's held time by what the holder was doing.
+
+Before (12.4 s held of 20 s):
+  return to user, its steps   19.7%
+  sendmsg                      9.9%   13,766 times  89.5 us each
+  futex                        8.2%  130,554 times   7.9 us each
+  recvmsg                      6.9%   29,074 times  29.4 us each
+  the scheduling loop          6.8%
+  ioctl                        6.5%   56,135 times  14.4 us each
+  untagged                     6.1%
+  timer interrupt              5.7%   76,324 times   9.2 us each
+  read                         5.2%   56,485 times  11.5 us each
+  pread                        4.5%
+  epoll_pwait                  3.4%
+  write                        2.8%
+
+Where sendmsg's 89 us went (step tags inside it, a build not kept): not the
+copy (0.6 us a piece) and not the files that travel with it, but
+socket_wake(peer): 20.8 us each, four a call, 9.2% of all held time. A wake
+looked at every blocked thread's own record to compare what it sleeps for:
+a cache miss a thread, a hundred and fifty sleepers under a browser, and a
+socket's wake is three such scans (the socket, the pollers it met, the old
+poller key).
+
+Change 1: unix sockets and pipes copy their bytes in two runs (to the ring's
+end, then from its start) instead of a byte at a time. sendmsg 89.5 -> 83.6 us:
+right, and not where the time was.
+
+Change 2: what each slot's thread sleeps for is kept in an array of its own
+(sleeps_for, 8 bytes a slot), written where a thread goes to sleep; a wake
+compares there first and reads a thread's record only on a match.
+
+After both (12.0 s held of 20 s, with more calls made in the same time):
+  futex          7.0%  140,316 times   6.0 us each   (7.9)
+  timer irq      6.7%   81,336 times   9.9 us each
+  sendmsg        6.1%   13,507 times  54.3 us each   (89.5)
+  ioctl          5.9%   65,135 times  10.9 us each   (14.4)
+  read           4.7%   57,256 times   9.8 us each   (11.5)
+  recvmsg        4.6%   28,540 times  19.5 us each   (29.4)
+  epoll_pwait    3.9%   68,671 times   6.8 us each
+  write          2.4%    9,883 times  28.9 us each   (35.4)
+
+The film itself is at its full rate either way (605 to 616 decoder frames in
+20 s of a 30 fps film), so it no longer measures the lock: a page load does.
+
+Still there: a socket wake is three scans of the blocked threads' array, and
+sendmsg is 54 us. A table from what is slept for to who sleeps would make a
+wake cost what it wakes.

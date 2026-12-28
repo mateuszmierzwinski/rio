@@ -275,6 +275,14 @@ static uint64_t runnable_bits[SLOTBITS_WORDS(SCHED_MAX_THREADS)];
 static uint64_t wanting_bits[SLOTBITS_WORDS(SCHED_MAX_THREADS)];
 static uint64_t blocked_bits[SLOTBITS_WORDS(SCHED_MAX_THREADS)];
 static uint64_t expecting_bits[SLOTBITS_WORDS(SCHED_MAX_THREADS)]; /* begun a wait, not yet asleep */
+
+/* **What each slot's thread sleeps for, in an array of its own**: a channel's address or a futex's,
+ * written where a thread goes to sleep on one (and where a futex wait is moved). A wake looks here
+ * before it looks at a thread: reading every blocked thread's record for each wake was a cache miss
+ * a thread, 21 us a socket wake with a browser's hundred and fifty sleepers and a tenth of all the
+ * time the kernel lock was held. **It errs one way only**: a slot may still hold what its thread
+ * slept for last, and the thread's own record then decides; a thread asleep for X always has X here. */
+static uint64_t sleeps_for[SCHED_MAX_THREADS];
 static uint64_t every_slot[SLOTBITS_WORDS(SCHED_MAX_THREADS)];
 static bool walk_every_slot;
 
@@ -3262,8 +3270,9 @@ uint32_t sched_futex_move_user(virt_t from, virt_t to, uint32_t count) {
     uint64_t space = space_of(running_thread());
     uint32_t moved = 0;
     for (uint32_t i = 0; i < SCHED_MAX_THREADS && moved < count; i++) {
-        if (waits_on_futex(&threads[i], space, from)) {
+        if (sleeps_for[i] == (uint64_t)from && waits_on_futex(&threads[i], space, from)) {
             threads[i].futex_addr = to;
+            sleeps_for[i] = (uint64_t)to;
             begin_interest(&threads[i], space, to); /* counted where it waits now */
             moved++;
         }
@@ -3389,6 +3398,7 @@ static bool futex_wait_in(uint64_t space, virt_t addr, uint64_t deadline_ns, uin
     t->futex_addr = addr;
     t->futex_space = space;
     t->futex_bits = bits;
+    sleeps_for[slot_of(t)] = (uint64_t)addr;
     t->wait_chan = NULL;
     t->futex_deadline = deadline_ns;
     note_deadline(t, deadline_ns);
@@ -3507,6 +3517,9 @@ static uint32_t futex_wake_in(uint64_t space, virt_t addr, uint32_t count, uint3
         return 0; /* no futex lives at address 0; a sleeper's slot does */
     }
     for (uint32_t i = next_of(blocked_bits, 0); i < SCHED_MAX_THREADS && woke < count; i = next_of(blocked_bits, i + 1u)) {
+        if (sleeps_for[i] != (uint64_t)addr) {
+            continue;
+        }
         if (waits_on_futex(&threads[i], space, addr) && (threads[i].futex_bits & bits) != 0) {
             place_on_runqueue(i);
             threads[i].woken = true;
@@ -3614,6 +3627,7 @@ static int block_held(struct thread *t, uint64_t deadline_ns) {
     t->futex_addr = 0;
     t->futex_deadline = deadline_ns;
     note_deadline(t, deadline_ns);
+    sleeps_for[slot_of(t)] = (uint64_t)(uintptr_t)t->wait_chan;
     set_state(slot_of(t), THREAD_BLOCKED);
     if (deadline_ns != 0) {
         timer_wake_at(deadline_ns);
@@ -3649,7 +3663,11 @@ uint32_t sched_wake_on(const void *chan, uint32_t max) {
         return 0;
     }
     for (uint32_t i = next_of(blocked_bits, 0); i < SCHED_MAX_THREADS && woke < max; i = next_of(blocked_bits, i + 1u)) {
-        struct waitmark m = mark_of(&threads[i]);
+        struct waitmark m;
+        if (sleeps_for[i] != (uint64_t)(uintptr_t)chan) {
+            continue;
+        }
+        m = mark_of(&threads[i]);
         if (states[i] == THREAD_BLOCKED && waitmark_wake(&m, chan, true)) {
             place_on_runqueue(i);
             keep_mark(&threads[i], &m);

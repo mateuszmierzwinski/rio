@@ -28,6 +28,7 @@
  */
 #include "kernel/socket.h"
 
+#include "core/bytes.h"
 #include "core/errno.h"
 #include "kernel/mem.h"
 #include "kernel/file.h"
@@ -217,13 +218,15 @@ void unix_name_release(uint16_t index) {
 
 /* ── the rings ──────────────────────────────────────────────────────────── */
 
+/* Bytes into and out of the ring in at most two runs each (to the ring's end, then from its start):
+ * a byte at a time was most of what a browser's `sendmsg` cost, under the kernel lock. */
 static uint32_t half_write(struct pipe_half *h, const uint8_t *src, uint32_t n) {
     uint32_t room = STREAM_BYTES - h->count;
     uint32_t take = n < room ? n : room;
-    for (uint32_t i = 0; i < take; i++) {
-        h->data[h->tail] = src[i];
-        h->tail = (h->tail + 1u) % STREAM_BYTES;
-    }
+    uint32_t first = take < STREAM_BYTES - h->tail ? take : STREAM_BYTES - h->tail;
+    memcpy(h->data + h->tail, src, first);
+    memcpy(h->data, src + first, take - first);
+    h->tail = (h->tail + take) % STREAM_BYTES;
     h->count += take;
     h->written += take;
     return take;
@@ -231,10 +234,10 @@ static uint32_t half_write(struct pipe_half *h, const uint8_t *src, uint32_t n) 
 
 static uint32_t half_read(struct pipe_half *h, uint8_t *dst, uint32_t n) {
     uint32_t take = n < h->count ? n : h->count;
-    for (uint32_t i = 0; i < take; i++) {
-        dst[i] = h->data[h->head];
-        h->head = (h->head + 1u) % STREAM_BYTES;
-    }
+    uint32_t first = take < STREAM_BYTES - h->head ? take : STREAM_BYTES - h->head;
+    memcpy(dst, h->data + h->head, first);
+    memcpy(dst + first, h->data, take - first);
+    h->head = (h->head + take) % STREAM_BYTES;
     h->count -= take;
     h->taken += take;
     return take;
@@ -457,9 +460,7 @@ static int32_t post_datagram(struct sock *from, struct sock *target, const uint8
         return KERR_AGAIN;
     }
     slot = (u->queue_head + u->queue_count) % DGRAM_QUEUE;
-    for (uint32_t i = 0; i < n; i++) {
-        u->queue[slot].data[i] = buf[i];
-    }
+    memcpy(u->queue[slot].data, buf, n);
     u->queue[slot].len = n;
     u->queue[slot].from = from->bound ? from->local.unix_name : 0u;
     u->queue[slot].rights = *rights; /* the datagram's now */
@@ -565,9 +566,7 @@ static int32_t take_datagram(struct sock *s, uint8_t *buf, uint32_t n, struct so
     struct unix_sock *u = un(s);
     struct dgram *d = &u->queue[u->queue_head];
     uint32_t take = n < d->len ? n : d->len;
-    for (uint32_t i = 0; i < take; i++) {
-        buf[i] = d->data[i];
-    }
+    memcpy(buf, d->data, take);
     if (from != NULL) {
         *from = (struct sock_addr){.unix_name = d->from};
     }
