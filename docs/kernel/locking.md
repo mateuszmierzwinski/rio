@@ -172,6 +172,13 @@ judged as section 6 says. None changes what a program sees.
   order "big, then scheduler". What the scheduler calls out to from inside (the reaper's wake and SIGCHLD,
   `file_lost`, `kobject_*`, `kprintf`, the beat hooks' "when next") is moved to after the lock is let go:
   queued on the hart and done on its way out.
+  **Built so far (2026-12-28):** the mark the lock will replace. `set_state`, through which every change
+  of the run state passes, counts the changes that come from an entry marked as the scheduler's
+  (`SCHED_ENTRY`: a scoped mark, laid down before a switch and taken up by the resumed thread on whatever
+  hart) and those that come from none, with their callers (`/proc/schedlock`). 31 entries are marked: under
+  a film in Firefox 1.09 million changes in 40 s, none unmarked; after the Go gate's boot, none. Still to
+  do in 2a: the reads of the run state and the harts' fields, the calls out from inside, and the mark made
+  a lock.
 - **2b. Sleepers that cannot lose a wake without the big lock.** Every sleep becomes "enter the wait,
   check, block": `sched_wait_on`, `sched_sleep_until` and the futex wait mark the thread as waiting on its
   channel under the scheduler lock *before* the caller's last look at its condition, and a wake that
