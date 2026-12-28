@@ -562,6 +562,8 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     answers only after its own "stream empty" some 40 ms later, which must be waited out (leaving sooner broke
     the sequence): a program asks once for each picture it wrote. The device tells the unit of new stream only
     when a picture command is waiting for it; the next command names the stream's end anyway.
+  - **`node_frames_given` in `/proc/vpu`** (2026-12-28): the frames handed to programs since the boot. Read
+    once a second it is a film's rate that asks nothing of the player, whose own log is a write to a file.
   - **A reboot hung once with the unit in that refusing state** (2026-12-27: the console's last line was
     "reboot: restarting", the relay brought the board back). Not reproduced, not understood.
   - Not there yet: the unit's interrupt, H.265, a stream that changes size, two commands

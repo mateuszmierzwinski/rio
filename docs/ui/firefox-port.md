@@ -662,8 +662,15 @@ and the desktop:
     pictures a second in the window's own figures with dips but no way to tell a three-second stall from
     them, so whether the stall exists without the logging is **not known**. The kernel's lock-hold timing
     read zero when switched on at run time (`echo 1 > /proc/klocksites`: counts, no times), so it was no
-    help. **Next:** a measure of the film that writes no file (the video unit's own count of frames given
-    out, read once a second), and a boot with `minikern.klocksites` for the holds.
+    help.
+    **With a measure that writes no file** (2026-12-28: `node_frames_given` in `/proc/vpu`, read once a
+    second), on a board just booted: three runs of 130 s, the unit gave out 30 frames a second throughout in
+    two of them (one with the full log to a file, one with none), and in the third, with no log, stood for
+    five seconds once, about a minute in. So **the log is not the cause** (a stall happens without it and a
+    logged run can be clean), and **the regular stalls of the evening before were the board's state after
+    hours of tests** (its load stood near 4 with nothing running), not something every run has. What is left
+    is an occasional stall of seconds. **Next:** more runs for a rate, and a boot with `minikern.klocksites`
+    to see what holds the kernel when one happens.
 - **H.264 on the board's video unit, inside Firefox** (2026-12-27, `patches/0006-h264-on-the-boards-video-unit.patch`;
   Matt: "We have all the ingredients. Please cook this one").
   - *What it is.* A decoder module of RIO's (`dom/media/platforms/rio/RioVideoUnitDecoderModule`), first in the

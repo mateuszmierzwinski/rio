@@ -1,5 +1,6 @@
 #include "kernel/vpudev.h"
 #include "kernel/vpu_cmd.h"
+#include "kernel/vpu_node.h"
 #include "kernel/vpu_pictures.h"
 #include "kernel/vpu_session.h"
 
@@ -165,6 +166,9 @@ static uint32_t status(char *out, uint32_t room) {
     }
     if (at < room) {
         at += vpu_pictures_status(out + at, room - (uint32_t)at);
+    }
+    if (at < room) {
+        at += vpu_node_status(out + at, room - (uint32_t)at);
     }
     return at < room ? (uint32_t)at : room;
 }

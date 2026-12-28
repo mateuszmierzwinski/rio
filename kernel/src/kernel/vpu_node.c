@@ -13,6 +13,7 @@
 #include "kernel/vpu_pictures.h"
 #include "kernel/vpu_session.h"
 #include "kernel/vpudev.h"
+#include "lib/kfmt.h"
 
 #define HEADER_WANTS_BYTES (16u * 1024u) /* pushed before the header is tried, unless the stream ended: a film that
                                          * opens on black sends less than 256 KiB in its first two seconds */
@@ -97,6 +98,10 @@ static int read_the_header(void) {
     return rc;
 }
 
+/* Frames handed to programs since the boot: read once a second it is a film's rate that asks nothing
+ * of the player (a player's own log is a write to a file, and can be what stalls it). */
+static uint32_t frames_given;
+
 static void describe(const struct vpu_step *step, struct vpu_frame_info *info) {
     struct vpu_stream s;
     uint32_t count;
@@ -118,8 +123,14 @@ static int next_frame(struct vpu_frame_info *info) {
     }
     if (rc == KERR_OK) {
         describe(&step, info);
+        frames_given += step.frame ? 1u : 0u;
     }
     return rc;
+}
+
+uint32_t vpu_node_status(char *out, uint32_t room) {
+    size_t n = kfmt_snprintf(out, room, "node_frames_given: %u\n", frames_given);
+    return n < room ? (uint32_t)n : room;
 }
 
 /* **A writer that found the buffer full sleeps in `write` until it is told

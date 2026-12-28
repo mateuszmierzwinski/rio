@@ -93,4 +93,8 @@ void vpu_node_set_gpu_export(int32_t (*export)(struct area *part));
 /* Registers the node. Once, from the composition root. */
 int vpu_node_install(const struct device_owner *owner);
 
+/* One line for /proc/vpu: `node_frames_given`, the frames handed to programs
+ * since the boot. Returns what it wrote. */
+uint32_t vpu_node_status(char *out, uint32_t room);
+
 #endif
