@@ -624,6 +624,11 @@ uint32_t sched_lock_report(char *out, uint32_t room);
  * its entries are still marked and counted). Before any thread runs. */
 void sched_one_lock_only(bool on);
 
+/* `minikern.switchfree` (plan K4.2, stage 2d): a thread that blocks lets the kernel lock go before it
+ * switches away and takes it again when it is resumed, and a hart between two threads holds none.
+ * Only with the scheduler's lock on. Before any thread runs. */
+void sched_switch_without_the_kernel_lock(bool on);
+
 /* `minikern.runqueues=4`: a queue of fair threads a hart instead of one queue for all (Matt,
  * 2026-12-28: per-core queues with selective stealing, domains, and push and pull balancing): a woken
  * thread is pushed to a hart with nothing to run, its last one first, and takes its hart from a thread

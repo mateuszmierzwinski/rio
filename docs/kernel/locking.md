@@ -254,9 +254,36 @@ judged as section 6 says. None changes what a program sees.
   switch into a thread, a thread leaves holding it, and whoever arrives lets it go or, a thread back
   inside its entry, keeps it. That nobody claims a thread whose stack a hart still stands on no longer
   rests on the big lock. Nothing else changes yet: film 612 frames in 20 s, the scheduler's lock waited
-  for 15,014 times (60 us the longest), gate 39 of 39. Not built: the big lock let go at a block and
-  taken again at a resume, which needs the loop's own work (the address space, the timer's arming, the
-  threads it gives up) to stand without the big lock first.
+  for 15,014 times (60 us the longest), gate 39 of 39. **Its second part, behind `minikern.switchfree` (same day):** a thread lets the big lock go before it
+  switches away (`yield_to_scheduler`) and takes it again when it is resumed (`back_under_the_kernel_lock`,
+  which also arms the hart's timer: the loop did that for it under the lock), and a hart between two threads
+  holds no big lock (`run_without_the_kernel_lock`). One turn of the loop is one hold of the scheduler's lock
+  (`run_one`: the claim, the hart's `current`, the address space, the switch, and the accounting of the
+  thread that came back). What is not the scheduler's takes the big lock for itself: a thread that ended
+  (`finish_the_ended`), one that is not simply resumed (`look_at_it`), an idle hart's arming and zeroing
+  (`idle_once`). Rules that came with it:
+  - **The loop never waits for the big lock with a process's table loaded** (`loop_takes_the_lock` unloads
+    first), and whoever frees a table waits for the harts that still have it (`waited_for_it_to_unload`):
+    a hart between two threads is no longer kept out by the freeing hart's hold of the big lock.
+  - **Which table a hart has is recorded before it is loaded, with a fence**, and `sched_harts_with_space`
+    fences before it reads: a hart that takes a mapping away either sees the record or made its change
+    before the load.
+  - **The tick's scheduler part is one entry**: it reads and changes what harts without the big lock
+    change. Without it the counts' check found 432 false drifts in five minutes and "put them right".
+  - **An idle hart asks whether a thread waits that it may run**, not whether any waits: a thread pinned
+    to a busy hart kept the three others turning in the loop with interrupts off, and the board answered
+    nothing (the first two trials).
+  - **The process's exit is not made from inside an entry** (`sched_exit_thread` in three parts): the
+    exit stress showed five entries nested in it, the lock held with interrupts off across all of
+    `uspace_exit`.
+  - A hart stuck two seconds on the scheduler's lock says so on the raw console (`SCHED LOCK STUCK`).
+  Each hart changes over by itself (`loop_free`) when the option is read, and a thread goes by the hart
+  it leaves and the hart that resumes it. Measured with the switch on: warm loads of onet.pl 27 and 27 s
+  (26 to 28 without), the big lock held 10 s of each as before; eight stress programs (exits, races,
+  threads, futexes, polls, descriptors passed, vfork) 50 rounds of 50 in twenty minutes, no drift, nothing
+  stuck. **It does not make a page faster by itself**: a resumed thread queues for the big lock once more,
+  where before the hold was passed to it. The gain needs a return to user mode that takes no lock
+  (stage 1's plain return, built and off) and 2e.
 - **2e. Wakes from outside the big lock.** With 2b and 2d a wake needs the scheduler lock only: the
   futex wake that finds somebody, the lockless vsync interrupt's wake of the flip watcher, a timer
   interrupt's wakes of sleepers whose time has come (the tick's scheduler part runs under the scheduler

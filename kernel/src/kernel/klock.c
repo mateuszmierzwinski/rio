@@ -372,6 +372,22 @@ static void report_stuck_holder(void) {
     __atomic_store_n(&stuck_printing, false, __ATOMIC_RELEASE);
 }
 
+/* A line on the raw console from another lock's stuck waiter (the scheduler's): the label and its
+ * numbers in hex. One hart at a time, as the report above; any number of them. */
+void klock_raw_report(const char *label, const uint64_t *values, uint32_t count) {
+    if (__atomic_exchange_n(&stuck_printing, true, __ATOMIC_ACQUIRE)) {
+        return;
+    }
+    raw_puts("\r\n");
+    raw_puts(label);
+    for (uint32_t i = 0; i < count; i++) {
+        raw_puts(" ");
+        raw_hex(values[i]);
+    }
+    raw_puts("\r\n");
+    __atomic_store_n(&stuck_printing, false, __ATOMIC_RELEASE);
+}
+
 /* `spin_lock_counting`, with the stuck report: a ticket taken, then the wait,
  * watched against the clock. Uncontended, it is one load and no clock read. */
 static void spin_lock_reporting(uint64_t *waited_cycles) {

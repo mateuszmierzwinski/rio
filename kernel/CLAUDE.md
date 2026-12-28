@@ -600,6 +600,18 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   under a browser and after a boot). `minikern.onelock` is the control. A kernel that hangs at boot is
   booted with it through U-Boot (`fatload nvme 0:1 0x82000000 minikern.bin`, the saved bootargs plus the
   option, `booti`).
+- **`minikern.switchfree`: no kernel lock across a thread switch** (2026-12-28, plan K4.2 stage 2d, off by default;
+  `docs/kernel/locking.md` has the rules). A thread gives the kernel lock up before it switches away and takes it
+  back when resumed; a hart between threads holds none, and one turn of its loop is one hold of the scheduler's
+  lock, handed across the switch. **What this asks of new code:** scheduler state read from a timer interrupt or
+  any path that holds only the kernel lock is read inside an entry (`SCHED_ENTRY`); nothing long, and nothing
+  that sleeps or frees, is called from inside one; a hart never waits for the kernel lock with a process's
+  table loaded. `/proc/schedlock` says the mode (`lock:`) and counts `resumes_that_took_the_kernel_lock`,
+  `loop_kernel_lock_takes`, `unload_waits`; `SCHED LOCK STUCK` on the console is a hart that waited two seconds
+  for the scheduler's lock. A trial boot without touching the board's files: `tools/hil/uboot_trial.py <image> "<options>"`
+  (U-Boot, `fatload nvme 0:1 0x82000000 minikern.bin`, bootargs plus the option, `booti`). The stress
+  for it: `exitrace`, `racestress`, `closing_test`, `futex_test`, `pollwait_test`, `pthread_test`,
+  `unixfd_test`, `vforkexit` in a loop.
 - **The freezer** (`sched_freeze_all`, plan S1.3): every program's thread pauses on its way back to user mode, where it holds
   nothing (`THREAD_FROZEN`); `sched_first_unfrozen` says who is not there yet, `sched_thaw_all` lets go. Invisible to parents;
   SIGCONT does not thaw and a thaw does not continue a stopped thread; SIGKILL ends a frozen program. Hibernation and the

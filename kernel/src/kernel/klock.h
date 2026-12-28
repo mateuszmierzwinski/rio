@@ -114,6 +114,10 @@ void klock_tag(uint64_t what);
  * no lock (the board's UART); the firmware's console when none is given. */
 void klock_set_raw_putc(void (*putc)(char));
 
+/* One line on that console for a waiter of another lock that is stuck: `label`, then `count` numbers
+ * in hex. Safe with interrupts off and any lock held; dropped when another hart is printing. */
+void klock_raw_report(const char *label, const uint64_t *values, uint32_t count);
+
 /* The debugger's two looks (kernel/kdl.h): `asked` by every hart that wants
  * the lock, before it waits and as it does; `stuck` again and again by one
  * that has waited KLOCK_STUCK_NS. `asked` says whether the hart stood still
