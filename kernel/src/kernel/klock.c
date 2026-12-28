@@ -631,6 +631,10 @@ void klock_state(uint32_t *next, uint32_t *serving, uint64_t *owner) {
     *owner = __atomic_load_n(&owner_plus_one, __ATOMIC_RELAXED);
 }
 
+/* What an idle hart pays to have the lock back after its wait, whether or not it then finds a thread
+ * (plan K4.2, stage 2c: the figure that step is to remove). */
+static uint64_t idle_retakes, idle_retake_cycles;
+
 void klock_idle_wait(void) {
     bool held = klock_held();
     klock_exit(held);
@@ -639,6 +643,14 @@ void klock_idle_wait(void) {
      * interrupt, or it would sleep through the moment work appeared. */
     trap_wait_for_interrupt();
     if (held) {
+        uint64_t began = cycles_now();
         (void)klock_enter();
+        idle_retakes++;
+        idle_retake_cycles += cycles_now() - began; /* under the lock: the count is the holder's */
     }
+}
+
+void klock_idle_retakes(uint64_t *times, uint64_t *cycles) {
+    *times = idle_retakes;
+    *cycles = idle_retake_cycles;
 }

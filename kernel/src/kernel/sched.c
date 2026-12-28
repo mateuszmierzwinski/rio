@@ -461,6 +461,7 @@ static uint32_t calls_out_report(char *out, uint32_t room);
 static uint32_t lock_report(char *out, uint32_t room);
 static uint32_t hart_writes_report(char *out, uint32_t room);
 static uint32_t waits_report(char *out, uint32_t room);
+static uint32_t idle_report(char *out, uint32_t room);
 
 uint32_t sched_lock_report(char *out, uint32_t room) {
     uint32_t at = (uint32_t)kfmt_snprintf(out, room, "marked_changes: %llu\nunmarked_changes: %llu\n",
@@ -473,6 +474,7 @@ uint32_t sched_lock_report(char *out, uint32_t room) {
     at += at < room ? lock_report(out + at, room - at) : 0u;
     at += at < room ? hart_writes_report(out + at, room - at) : 0u;
     at += at < room ? waits_report(out + at, room - at) : 0u;
+    at += at < room ? idle_report(out + at, room - at) : 0u;
     at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "nested_entries: %llu\n", (unsigned long long)nested_entries)
                     : 0u;
     for (uint32_t i = 0; i < UNMARKED_CALLERS && nested[i].entry != 0u && at < room; i++) {
@@ -2942,8 +2944,22 @@ void sched_hart_unparked(void) {
     __atomic_and_fetch(&parked_harts, ~(1ull << smp_hart_index()), __ATOMIC_ACQ_REL);
 }
 
+/* **What an idle hart's wake finds** (plan K4.2, stage 2c): how many looks after an idle wait, and how
+ * many found no thread: those took the kernel lock for nothing. */
+static uint64_t idle_looks, idle_looks_empty;
+
+static uint32_t idle_report(char *out, uint32_t room) {
+    uint64_t times = 0, cycles = 0;
+    klock_idle_retakes(&times, &cycles);
+    return (uint32_t)kfmt_snprintf(out, room, "idle_looks: %llu\nidle_looks_empty: %llu\nidle_lock_retakes: %llu\n"
+                                              "idle_lock_retake_cycles: %llu\n",
+                                   (unsigned long long)idle_looks, (unsigned long long)idle_looks_empty,
+                                   (unsigned long long)times, (unsigned long long)cycles);
+}
+
 void sched_run(void) {
     struct hartstate *h;
+    bool was_idle = false;
     bool took = klock_enter();
     h = me();
     h->joined = true;
@@ -2956,6 +2972,9 @@ void sched_run(void) {
     while (!process_over) {
         park_if_asked(h, took);
         uint32_t t = claim_runnable();
+        idle_looks_empty += was_idle && t == SCHED_NO_THREAD ? 1u : 0u;
+        idle_looks += was_idle ? 1u : 0u;
+        was_idle = false;
         if (t == SCHED_NO_THREAD) {
             /* Arm this hart for the earliest deadline anything is waiting
              * on, before idling. `timer_wake_at` arms the hart that *asks*,
@@ -2993,6 +3012,7 @@ void sched_run(void) {
             }
             HART_WRITE();
             h->idle = false;
+            was_idle = true;
             continue;
         }
         if (threads[t].told_to_end && threads[t].holds == 0) {

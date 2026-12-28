@@ -225,6 +225,11 @@ judged as section 6 says. None changes what a program sees.
   needs it (2d decides when that is) and for the page zeroing it does while idle, which keeps its own
   claim. Expected: most of the untagged 8% of held time, and a wake that reaches an idle hart without
   waiting for whoever is in the kernel.
+  **Measured before building (2026-12-28, `idle_looks` in `/proc/schedlock`):** under a film in Firefox
+  the idle harts took the big lock back 9,801 times in 20 s, 5,261 of them to find no thread, and waited
+  0.25 s for it in all (of 28 s that all harts waited); on an idle desktop 41,248 times, 32,292 for
+  nothing, 0.48 s. The harts are seldom idle under the load that matters, so this step's part of the
+  wait is about 1%: it is worth building for the idle desktop and for 2d's sake, not for the film.
 - **2d. A switch carries no big lock.** A thread that blocks lets the big lock go before it switches and
   takes it again when it is resumed inside the kernel; a thread resumed to go straight back to user mode
   takes none. The scheduler lock is handed across the switch instead (taken by the thread that leaves,
