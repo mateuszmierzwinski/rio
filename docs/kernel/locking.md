@@ -158,6 +158,51 @@ callbacks are replaced by values their owners post.
 
 Control: `minikern.onelock` (the scheduler lock is the big lock, as today).
 
+#### Stage 2 in steps (2026-12-28, for review before any of it is deployed)
+
+Each step is a kernel that works by itself, lands behind `minikern.onelock` with its figures, and is
+judged as section 6 says. None changes what a program sees.
+
+- **2a. The lock exists and is taken inside the big one.** A spinlock `sched_lock` (interrupts off while
+  held, never recursive, owner recorded, a stuck detector as the big lock has) round every place that
+  reads or writes the run state: `set_state`, the sets and counts, `claim_runnable`, `place_on_runqueue`,
+  the heap, each hart's `current`, `idle`, `untimed` and `preempt_pending`, `futex_interest`. Still always
+  inside the big lock, so nothing can yet go wrong that could not before; what it proves is the list of
+  places (a debug build asserts the lock on every access through `set_state` and the hart fields) and the
+  order "big, then scheduler". What the scheduler calls out to from inside (the reaper's wake and SIGCHLD,
+  `file_lost`, `kobject_*`, `kprintf`, the beat hooks' "when next") is moved to after the lock is let go:
+  queued on the hart and done on its way out.
+- **2b. Sleepers that cannot lose a wake without the big lock.** Every sleep becomes "enter the wait,
+  check, block": `sched_wait_on`, `sched_sleep_until` and the futex wait mark the thread as waiting on its
+  channel under the scheduler lock *before* the caller's last look at its condition, and a wake that
+  finds a thread marked but not yet blocked sets its `woken` mark, which the block sees and returns from
+  at once. The callers' loops (`while (!cond) wait`) stay as they are; `irqwait`, `pollwait`, `signal_wait`
+  and `wait4` get the two-call form (`sched_wait_begin(chan)`, look, `sched_wait_block(deadline)`). Still
+  inside the big lock: the test is that nothing changes, and a host model of begin, look, wake, block in
+  every order that loses nothing.
+- **2c. The idle hart leaves the big lock alone.** An idle hart looks for a thread, arms its timer and
+  sets `idle` under the scheduler lock only. It takes the big lock when it has a thread to resume that
+  needs it (2d decides when that is) and for the page zeroing it does while idle, which keeps its own
+  claim. Expected: most of the untagged 8% of held time, and a wake that reaches an idle hart without
+  waiting for whoever is in the kernel.
+- **2d. A switch carries no big lock.** A thread that blocks lets the big lock go before it switches and
+  takes it again when it is resumed inside the kernel; a thread resumed to go straight back to user mode
+  takes none. The scheduler lock is handed across the switch instead (taken by the thread that leaves,
+  let go by the one that arrives, as Linux's run-queue lock is). Kernel threads take the big lock round
+  their work. `klock_let_others_in`, `sched_hold` and the exit paths keep their meaning: exit still holds
+  the big lock for all it does, and asks "is it on a hart?", "does it hold a lock?", "is its space alive?"
+  under the scheduler lock, where those answers are now made. This is the step the K1, K13, K15, K17 and
+  K18 history is about: it gets `exitrace`, `racestress`, `vforkexit`, `closing` and `raise-race` in a
+  loop for hours on the board before the gate, with `minikern.onelock` as the other arm.
+- **2e. Wakes from outside the big lock.** With 2b and 2d a wake needs the scheduler lock only: the
+  futex wake that finds somebody, the lockless vsync interrupt's wake of the flip watcher, a timer
+  interrupt's wakes of sleepers whose time has come (the tick's scheduler part runs under the scheduler
+  lock; the beat's hooks keep the big one).
+
+Order: 2a, 2b, 2c, 2d, 2e. 2a to 2c change no one's wait for the big lock by much and are there to make
+2d small; 2d and 2e are where the held time should fall (the switch, the wakes, the idle looks: about a
+third of it under a film).
+
 ### Stage 3: the plumbing
 
 With stages 1 and 2, a system call that touches only one object needs only that object's lock and the
