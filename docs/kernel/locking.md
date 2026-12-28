@@ -1,7 +1,8 @@
 # More than one thread in the kernel: a design for splitting the kernel lock
 
-Status: **proposed** (2026-12-28). Plan row K4.2. No code of it exists yet; nothing here is built until Matt
-has read it. It reverses an earlier decision, on new measurements, at his word (below).
+Status: **approved by Matt in the conversation, 2026-12-28** ("Approved."), as the note stood in commit
+c2ea5e8; a change to the design waits for him again. Plan row K4.2. Nothing of it was built before that. It
+reverses an earlier decision, on new measurements, at his word (below).
 
 ## 1. Why now
 
