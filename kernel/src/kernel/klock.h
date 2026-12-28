@@ -55,6 +55,9 @@ void klock_idle_wait(void);
 /* How often an idle hart took the lock back after its wait, and the cycles it waited for it. */
 void klock_idle_retakes(uint64_t *times, uint64_t *cycles);
 
+/* The lock taken back by a hart that waited idle without it, counted as `klock_idle_wait`'s is. */
+void klock_retake_after_idle(void);
+
 /* Times a hart won the lock while another hart was still recorded as its
  * owner. Anything but zero means the one lock this kernel relies on is not
  * exclusive, and every "the lock prevents that" argument is void. */

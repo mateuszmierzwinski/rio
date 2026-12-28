@@ -232,6 +232,14 @@ judged as section 6 says. None changes what a program sees.
   0.25 s for it in all (of 28 s that all harts waited); on an idle desktop 41,248 times, 32,292 for
   nothing, 0.48 s. The harts are seldom idle under the load that matters, so this step's part of the
   wait is about 1%: it is worth building for the idle desktop and for 2d's sake, not for the film.
+  **Built (2026-12-28), its first part:** an idle hart whose wait an interrupt ended asks, under the
+  scheduler's lock alone, whether a thread waits to run, whether its timer is still armed and whether
+  the harts are asked to park (`nothing_to_do`), and goes back to waiting when there is nothing, up to
+  16 times in a row (`idle_until_there_is_work`). Film: 7,483 retakes in 20 s (9,801), 2,619 for nothing
+  (5,261), 0.18 s waited (0.25); idle desktop 35,722 (41,248). The scheduler's lock is waited for, for
+  the first time: 14,765 times in two minutes, 54 us the longest, never stuck. What still takes the big
+  lock for nothing is a hart woken by its own tick: arming the timer asks the beat's hooks, which are the
+  big lock's. Not built: the look for a thread and the arming themselves under the scheduler's lock.
 - **2d. A switch carries no big lock.** A thread that blocks lets the big lock go before it switches and
   takes it again when it is resumed inside the kernel; a thread resumed to go straight back to user mode
   takes none. The scheduler lock is handed across the switch instead (taken by the thread that leaves,

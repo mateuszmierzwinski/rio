@@ -643,11 +643,15 @@ void klock_idle_wait(void) {
      * interrupt, or it would sleep through the moment work appeared. */
     trap_wait_for_interrupt();
     if (held) {
-        uint64_t began = cycles_now();
-        (void)klock_enter();
-        idle_retakes++;
-        idle_retake_cycles += cycles_now() - began; /* under the lock: the count is the holder's */
+        klock_retake_after_idle();
     }
+}
+
+void klock_retake_after_idle(void) {
+    uint64_t began = cycles_now();
+    (void)klock_enter();
+    idle_retakes++;
+    idle_retake_cycles += cycles_now() - began; /* under the lock: the count is the holder's */
 }
 
 void klock_idle_retakes(uint64_t *times, uint64_t *cycles) {

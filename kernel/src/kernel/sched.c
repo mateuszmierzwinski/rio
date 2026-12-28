@@ -2946,15 +2946,50 @@ void sched_hart_unparked(void) {
 
 /* **What an idle hart's wake finds** (plan K4.2, stage 2c): how many looks after an idle wait, and how
  * many found no thread: those took the kernel lock for nothing. */
-static uint64_t idle_looks, idle_looks_empty;
+static uint64_t idle_looks, idle_looks_empty, idle_stays;
 
 static uint32_t idle_report(char *out, uint32_t room) {
     uint64_t times = 0, cycles = 0;
     klock_idle_retakes(&times, &cycles);
-    return (uint32_t)kfmt_snprintf(out, room, "idle_looks: %llu\nidle_looks_empty: %llu\nidle_lock_retakes: %llu\n"
-                                              "idle_lock_retake_cycles: %llu\n",
+    return (uint32_t)kfmt_snprintf(out, room, "idle_looks: %llu\nidle_looks_empty: %llu\nidle_stays: %llu\n"
+                                              "idle_lock_retakes: %llu\nidle_lock_retake_cycles: %llu\n",
                                    (unsigned long long)idle_looks, (unsigned long long)idle_looks_empty,
+                                   (unsigned long long)__atomic_load_n(&idle_stays, __ATOMIC_RELAXED),
                                    (unsigned long long)times, (unsigned long long)cycles);
+}
+
+/* Whether an idle hart that an interrupt woke has nothing to take the kernel lock for: no thread
+ * waits to run, its timer is still armed (a tick clears `armed_at`, and arming asks the beat's
+ * hooks, which are the kernel lock's), and nobody asked the harts to park or stop. Asked under the
+ * scheduler's lock alone. */
+static bool nothing_to_do(const struct hartstate *h) {
+    SCHED_ENTRY;
+    bool armed = h->armed_at != 0 || h->untimed;
+    return waiting_count() == 0 && armed && !process_over && !__atomic_load_n(&parking, __ATOMIC_ACQUIRE);
+}
+
+/* **An idle hart leaves the kernel lock alone until it has something to do** (plan K4.2, stage 2c).
+ * Its wait ended by an interrupt that brought it no work (a poke for a thread another hart took,
+ * a device's interrupt) goes back to waiting; every `IDLE_STAYS_MOST`th time it takes the lock all
+ * the same, so that whatever this look does not know of (pages to zero ahead) is not left for long.
+ * `minikern.onelock`: the lock is taken back after every wait, as before. */
+#define IDLE_STAYS_MOST 16u
+
+static void idle_until_there_is_work(struct hartstate *h) {
+    bool held = klock_held();
+    uint32_t stayed = 0;
+    if (!held || !sched_lock_on) {
+        klock_idle_wait();
+        return;
+    }
+    klock_exit(true);
+    trap_wait_for_interrupt();
+    while (stayed < IDLE_STAYS_MOST && nothing_to_do(h)) {
+        stayed++;
+        __atomic_fetch_add(&idle_stays, 1u, __ATOMIC_RELAXED);
+        trap_wait_for_interrupt();
+    }
+    klock_retake_after_idle();
 }
 
 void sched_run(void) {
@@ -3006,7 +3041,7 @@ void sched_run(void) {
                  * `/proc/stat` divides into its `cpu` line, so a figure
                  * taken any other way would be a number nobody measured. */
                 uint64_t entered = timer_ns();
-                klock_idle_wait();
+                idle_until_there_is_work(h);
                 idle_ns += timer_ns() - entered;
                 h->idle_ns += timer_ns() - entered;
             }
