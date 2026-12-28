@@ -436,15 +436,16 @@ static void note_unmarked(uint64_t caller) {
  * taken twice. Each is counted with the entry it is (where its mark was laid down): the list of
  * entries to be split into "the caller's part" and "what is done with the lock held". */
 static uint64_t nested_entries;
+static uint64_t outermost[SMP_MAX_HARTS]; /* the entry that holds each hart's mark */
 static struct {
-    uint64_t entry, times;
+    uint64_t entry, inside, times;
 } nested[UNMARKED_CALLERS];
 
-static void note_nested(uint64_t entry) {
+static void note_nested(uint64_t entry, uint64_t inside) {
     nested_entries++;
     for (uint32_t i = 0; i < UNMARKED_CALLERS; i++) {
-        if (nested[i].entry == entry || nested[i].entry == 0u) {
-            nested[i].entry = entry, nested[i].times++;
+        if ((nested[i].entry == entry && nested[i].inside == inside) || nested[i].entry == 0u) {
+            nested[i].entry = entry, nested[i].inside = inside, nested[i].times++;
             return;
         }
     }
@@ -463,7 +464,8 @@ uint32_t sched_lock_report(char *out, uint32_t room) {
     at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "nested_entries: %llu\n", (unsigned long long)nested_entries)
                     : 0u;
     for (uint32_t i = 0; i < UNMARKED_CALLERS && nested[i].entry != 0u && at < room; i++) {
-        at += (uint32_t)kfmt_snprintf(out + at, room - at, "nested: %llx %llu\n", (unsigned long long)nested[i].entry,
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "nested: %llx inside %llx %llu\n",
+                                      (unsigned long long)nested[i].entry, (unsigned long long)nested[i].inside,
                                       (unsigned long long)nested[i].times);
     }
     return at < room ? at : room;
@@ -479,7 +481,9 @@ static uint32_t enter_mark(void) {
     uint32_t hart = smp_hart_index();
     if (hart < SMP_MAX_HARTS) {
         if (sched_entered[hart] != 0u) {
-            note_nested((uint64_t)(uintptr_t)__builtin_return_address(0));
+            note_nested((uint64_t)(uintptr_t)__builtin_return_address(0), outermost[hart]);
+        } else {
+            outermost[hart] = (uint64_t)(uintptr_t)__builtin_return_address(0);
         }
         sched_entered[hart]++;
     }
@@ -501,13 +505,14 @@ void context_switch(uint64_t *save_sp, uint64_t load_sp);
 static void switch_keeping_the_mark(uint64_t *save_sp, uint64_t load_sp) {
     uint32_t hart = smp_hart_index();
     uint32_t mine = hart < SMP_MAX_HARTS ? sched_entered[hart] : 0u;
+    uint64_t entry = hart < SMP_MAX_HARTS ? outermost[hart] : 0u;
     if (hart < SMP_MAX_HARTS) {
         sched_entered[hart] = 0;
     }
     context_switch(save_sp, load_sp);
     hart = smp_hart_index();
     if (hart < SMP_MAX_HARTS) {
-        sched_entered[hart] = mine;
+        sched_entered[hart] = mine, outermost[hart] = entry;
     }
 }
 
@@ -723,7 +728,9 @@ static bool is_kernel_thread(uint32_t slot) {
     return states[slot] != THREAD_FREE && threads[slot].entry != NULL;
 }
 
-int sched_init(struct uproc *proc, const struct trapframe *frame, uint64_t sp, uint64_t *tid) {
+/* The table emptied of every program's thread, and the harts running none: the scheduler's own part of
+ * a new start (the first thread is spawned after it, an entry of its own). */
+static void forget_every_program(void) {
     SCHED_ENTRY;
     klock_set_holder_detail(describe_resumed);
     for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
@@ -746,6 +753,10 @@ int sched_init(struct uproc *proc, const struct trapframe *frame, uint64_t sp, u
     sleeps = 0;
     late_total = 0;
     worst_late = 0;
+}
+
+int sched_init(struct uproc *proc, const struct trapframe *frame, uint64_t sp, uint64_t *tid) {
+    forget_every_program();
     /* The first thread is an ordinary one. It used to be the stack
      * `uspace_run` was called on, which made it the only thread that could
      * not be scheduled by another hart — and with four harts that
@@ -972,12 +983,19 @@ static int spawn(struct uproc *proc, const struct trapframe *frame, uint64_t sp,
 static void yield_to_scheduler(void);
 
 /* What a kernel thread does first, on its own stack. */
-static void kernel_thread_start(void) {
+/* A kernel thread whose work returned: ended, and off its stack for good. An entry of its own, so
+ * that the thread's whole life is not one (the mark was held for as long as the thread ran, and hid
+ * whatever it did). */
+static void end_kernel_thread(struct thread *t) {
     SCHED_ENTRY;
-    struct thread *t = running_thread();
-    t->entry(t->entry_arg);
     set_state(slot_of(t), THREAD_DYING); /* the loop frees the slot once off this stack */
     yield_to_scheduler();
+}
+
+static void kernel_thread_start(void) {
+    struct thread *t = running_thread();
+    t->entry(t->entry_arg);
+    end_kernel_thread(t);
 }
 
 int sched_start_kernel_thread(const char *name, void (*fn)(void *), void *arg, uint32_t priority) {
@@ -1015,6 +1033,10 @@ int sched_start_kernel_thread(const char *name, void (*fn)(void *), void *arg, u
 static uint32_t refused_dying_spawns; /* threads not made because their process was exiting (K15) */
 static uint32_t dead_space_refusals; /* threads not resumed because their tables were gone (K18) */
 static void abandon(struct thread *t);
+static int wait_on_held(const void *chan, uint64_t deadline_ns);
+static void yield_held(void);
+static bool set_affinity_held(uint64_t mask);
+static void abandon_held(struct thread *t);
 static bool on_a_hart(uint32_t slot);
 
 /* Whether `p`'s address space still exists, for a thread about to be
@@ -1221,8 +1243,8 @@ static void lose_its_files(struct thread *t) {
     }
 }
 
-static void abandon(struct thread *t) {
-    SCHED_ENTRY;
+/* With the mark held already (`abandon` for who does not hold it). */
+static void abandon_held(struct thread *t) {
     phys_t stack = t->kstack;
     bool owned = t->owns_stack;
     lose_its_files(t);
@@ -1233,6 +1255,11 @@ static void abandon(struct thread *t) {
     set_state(slot_of(t), THREAD_FREE);
     t->kstack = stack;
     t->owns_stack = owned;
+}
+
+static void abandon(struct thread *t) {
+    SCHED_ENTRY;
+    abandon_held(t);
 }
 
 uint32_t sched_end_siblings(const struct uproc *proc) {
@@ -1265,7 +1292,7 @@ uint32_t sched_end_siblings(const struct uproc *proc) {
              * (`siblings_left`). */
             threads[i].told_to_end = true;
         } else {
-            abandon(&threads[i]);
+            abandon_held(&threads[i]);
         }
         ended++;
     }
@@ -1405,7 +1432,7 @@ uint32_t sched_await_siblings(const struct uproc *proc) {
          * released. Blocking with a deadline is what makes the hart idle,
          * and an idle hart releases the lock. That is the one path that
          * lets the sibling in. */
-        (void)sched_wait_on(&sibling_channel, timer_ns() + SIBLING_LOOK_AGAIN_NS);
+        (void)wait_on_held(&sibling_channel, timer_ns() + SIBLING_LOOK_AGAIN_NS);
         if (me_thread != NULL && was != THREAD_RUNNING) {
             set_state(slot_of(me_thread), was);
         }
@@ -1427,7 +1454,7 @@ void sched_pause_in_exit(void) {
     SCHED_ENTRY;
     struct thread *me_thread = running_thread();
     enum thread_state was = me_thread != NULL ? states[slot_of(me_thread)] : THREAD_FREE;
-    (void)sched_wait_on(&sibling_channel, timer_ns() + SIBLING_LOOK_AGAIN_NS);
+    (void)wait_on_held(&sibling_channel, timer_ns() + SIBLING_LOOK_AGAIN_NS);
     if (me_thread != NULL && was != THREAD_RUNNING) {
         set_state(slot_of(me_thread), was);
     }
@@ -2011,7 +2038,7 @@ bool sched_set_affinity_of(uint64_t tid, uint64_t mask) {
     struct thread *t = thread_named(tid);
     uint64_t usable = mask & smp_running_mask() & ~isolated;
     if (t == NULL || t == running_thread()) {
-        return t != NULL && sched_set_affinity(mask);
+        return t != NULL && set_affinity_held(mask);
     }
     if (usable == 0) {
         return false;
@@ -2024,8 +2051,7 @@ bool sched_set_affinity_of(uint64_t tid, uint64_t mask) {
     return true;
 }
 
-bool sched_set_affinity(uint64_t mask) {
-    SCHED_ENTRY;
+static bool set_affinity_held(uint64_t mask) {
     struct thread *t = running_thread();
     uint64_t exists = smp_running_mask(); /* a hart nobody runs on is a wait for ever */
     if (t == NULL || (mask & exists & ~isolated) == 0) {
@@ -2040,9 +2066,14 @@ bool sched_set_affinity(uint64_t mask) {
      * away from the hart it is running on and carry on running there, which
      * makes the call look as though it did nothing. */
     if (!may_run_here(t, smp_hart_index())) {
-        sched_yield_now();
+        yield_held();
     }
     return true;
+}
+
+bool sched_set_affinity(uint64_t mask) {
+    SCHED_ENTRY;
+    return set_affinity_held(mask);
 }
 
 /* The running thread's scheduling class and priority. */
@@ -2871,6 +2902,10 @@ void sched_run(void) {
 
 void sched_yield_now(void) {
     SCHED_ENTRY;
+    yield_held();
+}
+
+static void yield_held(void) {
     struct thread *t = running_thread();
     if (t == NULL) {
         return;
@@ -3038,7 +3073,6 @@ virt_t sched_take_clear_tid(void) {
  * `THREAD_DYING` too and must still block (it waits for its siblings that
  * way), which is why the mark is `told_to_end` and not the state. */
 static bool leave_if_told_to_end(struct thread *t) {
-    SCHED_ENTRY;
     if (!t->told_to_end || t->holds != 0) {
         return false; /* not ended, or ended but finishing what it holds */
     }
@@ -3104,6 +3138,7 @@ bool sched_current_is_ended(void) {
 }
 
 void sched_leave_if_ended(void) {
+    SCHED_ENTRY;
     struct thread *t = running_thread();
     if (t != NULL) {
         (void)leave_if_told_to_end(t);
@@ -3255,6 +3290,10 @@ static uint32_t futex_wake_in(uint64_t space, virt_t addr, uint32_t count, uint3
 
 int sched_wait_on(const void *chan, uint64_t deadline_ns) {
     SCHED_ENTRY;
+    return wait_on_held(chan, deadline_ns);
+}
+
+static int wait_on_held(const void *chan, uint64_t deadline_ns) {
     struct thread *t = running_thread();
     if (t == NULL || chan == NULL) {
         return KERR_INVAL;
@@ -3458,7 +3497,7 @@ void sched_exit_proc(struct uproc *p, bool is_root) {
             threads[i].told_to_end = true;
             make_it_leave(i);
         } else {
-            abandon(&threads[i]);
+            abandon_held(&threads[i]);
         }
     }
     if (t != NULL && t->proc == p) {

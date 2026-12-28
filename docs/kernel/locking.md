@@ -184,7 +184,12 @@ judged as section 6 says. None changes what a program sees.
   reaper's wake comes back into the scheduler (a signal to the parent): it is made after the scheduler's
   own part now (`off_its_hart`, then `let_go_of` tells), 0 times with the mark held. The other three stay
   inside: `kobject_register` and `kobject_unregister` are a table's own code and call nothing of the
-  scheduler or of waiting, and `file_lost` only puts a file on a list. Still to do in 2a: the reads of the
+  scheduler or of waiting, and `file_lost` only puts a file on a list. **No entry is made from inside another**
+  (`nested` in `/proc/schedlock`: 320,000 in 40 s of a film at first, 0 now, and 0 after the gate's boot).
+  Five entries were split into a marked wrapper and a part that assumes the mark (`abandon_held`,
+  `wait_on_held`, `yield_held`, `set_affinity_held`, `forget_every_program`), and a kernel thread's start
+  held the mark for the thread's whole life, which hid whatever such a thread did: only its end is an
+  entry now. Still to do in 2a: the reads of the
   run state and the harts' fields, and the mark made a lock.
 - **2b. Sleepers that cannot lose a wake without the big lock.** Every sleep becomes "enter the wait,
   check, block": `sched_wait_on`, `sched_sleep_until` and the futex wait mark the thread as waiting on its
