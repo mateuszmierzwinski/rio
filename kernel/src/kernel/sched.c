@@ -2584,7 +2584,9 @@ static void wake_the_reaper(struct uproc *p) {
     }
 }
 
-static void let_go_of(struct hartstate *h, uint32_t t) {
+/* The scheduler's own part of letting a thread go: a thread that ended gives its slot back, and the
+ * hart runs nothing. Whether it had ended. */
+static bool off_its_hart(struct hartstate *h, uint32_t t) {
     SCHED_ENTRY;
     bool ended = states[t] == THREAD_DYING;
     if (ended) {
@@ -2594,7 +2596,14 @@ static void let_go_of(struct hartstate *h, uint32_t t) {
         kobject_unregister(&threads[t].object);
     }
     h->current = SCHED_NO_THREAD;
-    if (ended) {
+    return ended;
+}
+
+/* **What is told to others comes after the scheduler's own part** (plan K4.2, 2a): the siblings that
+ * wait for this thread's end, and its process's parent (a signal, which comes back into the
+ * scheduler). With a lock of its own the scheduler may not call those from inside it. */
+static void let_go_of(struct hartstate *h, uint32_t t) {
+    if (off_its_hart(h, t)) {
         sibling_wakes += sched_wake_on(&sibling_channel, SCHED_MAX_THREADS);
         wake_the_reaper(threads[t].proc);
     }

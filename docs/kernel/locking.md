@@ -180,8 +180,12 @@ judged as section 6 says. None changes what a program sees.
   Firefox, 40 s): with the mark held only the rare ones of a thread's birth and end (`kobject_register`
   639, `kobject_unregister` 1,063, `uspace_became_reapable` 53, `file_lost` 8); the frequent ones (the
   address space loaded and let go at a resume, 383,000; the zeroing ahead, 346,000; the beat's "when
-  next", 3.3 million) are made outside it already. Still to do in 2a: those four moved to after the mark
-  is laid down, the reads of the run state and the harts' fields, and the mark made a lock.
+  next", 3.3 million) are made outside it already. Of the four, only the
+  reaper's wake comes back into the scheduler (a signal to the parent): it is made after the scheduler's
+  own part now (`off_its_hart`, then `let_go_of` tells), 0 times with the mark held. The other three stay
+  inside: `kobject_register` and `kobject_unregister` are a table's own code and call nothing of the
+  scheduler or of waiting, and `file_lost` only puts a file on a list. Still to do in 2a: the reads of the
+  run state and the harts' fields, and the mark made a lock.
 - **2b. Sleepers that cannot lose a wake without the big lock.** Every sleep becomes "enter the wait,
   check, block": `sched_wait_on`, `sched_sleep_until` and the futex wait mark the thread as waiting on its
   channel under the scheduler lock *before* the caller's last look at its condition, and a wake that
