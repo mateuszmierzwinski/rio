@@ -63,6 +63,8 @@ cc_binary(
         "src/cursor.c",
         "src/cursor.h",
         "src/displayd_main.c",
+        "src/flip.c",
+        "src/flip.h",
         "src/gpu.c",
         "src/gpu.h",
         "src/hid_dev.c",
