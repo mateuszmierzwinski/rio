@@ -453,6 +453,7 @@ static void note_nested(uint64_t entry, uint64_t inside) {
 
 static uint32_t calls_out_report(char *out, uint32_t room);
 static uint32_t lock_report(char *out, uint32_t room);
+static uint32_t hart_writes_report(char *out, uint32_t room);
 
 uint32_t sched_lock_report(char *out, uint32_t room) {
     uint32_t at = (uint32_t)kfmt_snprintf(out, room, "marked_changes: %llu\nunmarked_changes: %llu\n",
@@ -463,6 +464,7 @@ uint32_t sched_lock_report(char *out, uint32_t room) {
     }
     at += at < room ? calls_out_report(out + at, room - at) : 0u;
     at += at < room ? lock_report(out + at, room - at) : 0u;
+    at += at < room ? hart_writes_report(out + at, room - at) : 0u;
     at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "nested_entries: %llu\n", (unsigned long long)nested_entries)
                     : 0u;
     for (uint32_t i = 0; i < UNMARKED_CALLERS && nested[i].entry != 0u && at < room; i++) {
@@ -621,6 +623,40 @@ static void calls_out(uint32_t kind) {
 }
 
 #define CALLS_OUT(kind) calls_out(kind)
+
+/* **A hart's scheduling fields written, counted by whether the lock's mark is held** (2a): `current`,
+ * `idle`, `untimed`, `preempt_pending` are read by other harts when they place and wake threads. The
+ * writes made with no mark are listed by their line (/proc/schedlock), the list of what is still to
+ * come under the lock. */
+#define HART_WRITE_SITES 24u
+static struct {
+    uint32_t line;
+    uint64_t marked, unmarked;
+} hart_writes[HART_WRITE_SITES];
+
+static void hart_write(uint32_t line) {
+    uint32_t hart = smp_hart_index();
+    bool marked = hart < SMP_MAX_HARTS && sched_entered[hart] != 0u;
+    for (uint32_t i = 0; i < HART_WRITE_SITES; i++) {
+        if (hart_writes[i].line == line || hart_writes[i].line == 0u) {
+            hart_writes[i].line = line;
+            hart_writes[i].marked += marked ? 1u : 0u, hart_writes[i].unmarked += marked ? 0u : 1u;
+            return;
+        }
+    }
+}
+
+#define HART_WRITE() hart_write(__LINE__)
+
+static uint32_t hart_writes_report(char *out, uint32_t room) {
+    uint32_t at = 0;
+    for (uint32_t i = 0; i < HART_WRITE_SITES && hart_writes[i].line != 0u && at < room; i++) {
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "hart_write line %u: %llu with the mark, %llu without\n",
+                                      hart_writes[i].line, (unsigned long long)hart_writes[i].marked,
+                                      (unsigned long long)hart_writes[i].unmarked);
+    }
+    return at < room ? at : room;
+}
 
 static uint32_t calls_out_report(char *out, uint32_t room) {
     uint32_t at = 0;
@@ -1308,6 +1344,7 @@ static void make_it_leave(uint32_t slot) {
         if (harts[h].current != slot) {
             continue;
         }
+        HART_WRITE();
         harts[h].preempt_pending = true;
         poke_one_hart(h);
         leave_pokes++;
@@ -1612,6 +1649,7 @@ static void preempt_for_rt(uint32_t slot) {
             continue;
         }
         if (threads[running].rt_priority < threads[slot].rt_priority) {
+            HART_WRITE();
             harts[i].preempt_pending = true;
             any = true;
         }
@@ -1636,6 +1674,7 @@ static void preempt_at_its_home(uint32_t slot) {
         return;
     }
     if (threads[slot].vruntime + WAKE_PREEMPT_NS < threads[running].vruntime) {
+        HART_WRITE();
         harts[home].preempt_pending = true;
         poke_one_hart(home);
         wake_preempts++;
@@ -2127,6 +2166,7 @@ static void leave_if_not_allowed(const struct thread *t) {
     for (uint32_t h = 0; h < SMP_MAX_HARTS; h++) {
         if (harts[h].current < SCHED_MAX_THREADS && &threads[harts[h].current] == t &&
             !may_run_here(t, h)) {
+            HART_WRITE();
             harts[h].preempt_pending = true;
             poke_idle_harts();
         }
@@ -2707,6 +2747,7 @@ static void yield_to_scheduler(void) {
     /* The floating-point registers go with the thread. Saved here, where
      * the thread stops running, and restored where it starts again. */
     fp_save(threads[was].fp);
+    HART_WRITE();
     h->current = SCHED_NO_THREAD;
     h->switches++;
     {
@@ -2756,6 +2797,7 @@ static bool off_its_hart(struct hartstate *h, uint32_t t) {
         CALLS_OUT(0); /* kobject_unregister */
         kobject_unregister(&threads[t].object);
     }
+    HART_WRITE();
     h->current = SCHED_NO_THREAD;
     return ended;
 }
@@ -2853,6 +2895,7 @@ static void park_if_asked(struct hartstate *h, bool took) {
         return;
     }
     unload_before_idling(h);
+    HART_WRITE();
     h->idle = false;
     __atomic_or_fetch(&parked_harts, 1ull << i, __ATOMIC_ACQ_REL);
     klock_exit(true);
@@ -2866,6 +2909,7 @@ void sched_park_other_harts(void) {
     __atomic_store_n(&parking, true, __ATOMIC_RELEASE);
     for (uint32_t i = 0; i < SMP_MAX_HARTS; i++) {
         if (i != parking_keeper && harts[i].joined) {
+            HART_WRITE();
             harts[i].preempt_pending = true;
             poke_one_hart(i);
         }
@@ -2923,6 +2967,7 @@ void sched_run(void) {
             if (klock_held() && uspace_zero_ahead()) {
                 continue;
             }
+            HART_WRITE();
             h->idle = true;
             {
                 /* **The one place a hart's idleness has a beginning and an
@@ -2938,6 +2983,7 @@ void sched_run(void) {
                 idle_ns += timer_ns() - entered;
                 h->idle_ns += timer_ns() - entered;
             }
+            HART_WRITE();
             h->idle = false;
             continue;
         }
@@ -2967,6 +3013,7 @@ void sched_run(void) {
             set_state(t, THREAD_BLOCKED);
             continue;
         }
+        HART_WRITE();
         h->current = t;
         klock_tag(0x30000000u + threads[t].tid); /* the hart's tag follows the thread it resumes */
         threads[t].last_hart = smp_hart_index();
@@ -2994,6 +3041,7 @@ void sched_run(void) {
          * longer standing on anything: its slot can be reused now and not
          * before. */
         let_go_of(h, t);
+        HART_WRITE();
         h->preempt_pending = false;
     }
     h->joined = false;
@@ -4014,6 +4062,7 @@ static void stop_the_clock(struct hartstate *h) {
             timer_arm_at(chores);
             return;
         }
+        HART_WRITE();
         h->untimed = true;
         timer_disarm();
         return;
@@ -4041,6 +4090,7 @@ void sched_arm_timer(void) {
     }
     h->armed_at = arming_changes + 1u; /* before the answer is worked out: a change during it is seen next time */
     when = next_deadline(h);
+    HART_WRITE();
     h->untimed = false;
     /* **What this hart decided to arm for, when a sleeper is waiting.**
      *
@@ -4139,6 +4189,7 @@ void sched_tick(void) {
      * counting down, the only thing that knows a thread has had its turn is
      * this comparison against when the turn started. */
     if (h->current != SCHED_NO_THREAD && outranked(h->current)) {
+        HART_WRITE();
         h->preempt_pending = true;
     } else if (h->current != SCHED_NO_THREAD) {
         uint64_t ends = slice_deadline(h);
@@ -4146,6 +4197,7 @@ void sched_tick(void) {
          * used to share a constant, and a per-thread slice is computed. A
          * preemption test that disagreed with the deadline it was armed for
          * would fire early for light threads and late for heavy ones. */
+        HART_WRITE();
         h->preempt_pending = ends != 0 && now >= ends;
     }
     /* **Was this hart's wake the backstop, with work already waiting?**
@@ -4216,6 +4268,7 @@ bool sched_return_is_plain(void) {
 bool sched_take_preempt_request(void) {
     struct hartstate *h = me();
     bool want = h->preempt_pending;
+    HART_WRITE();
     h->preempt_pending = false;
     return want && preempt_involuntarily;
 }
