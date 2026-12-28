@@ -36,6 +36,15 @@ void accel_close(struct accel *a);
  * copied back. NULL when it cannot. */
 struct accel *accel_open_onto(int dmabuf, uint32_t width, uint32_t height, uint32_t stride);
 
+/* The same onto two memories of one size (a display's two buffers, shown in
+ * turn by flips): frames go into them in turn, the first frame into
+ * `first`. Each is two frames old when its turn comes, so a frame draws
+ * what changed in this frame and in the one before (the caller's list and
+ * rectangle say so). accel_drawn_into: which of the two (0 or 1) the last
+ * frame went into. */
+struct accel *accel_open_onto_two(int first, int second, uint32_t width, uint32_t height, uint32_t stride);
+uint32_t accel_drawn_into(const struct accel *a);
+
 /* The size of what is drawn into. */
 void accel_size(const struct accel *a, uint32_t *width, uint32_t *height);
 

@@ -48,11 +48,12 @@ struct accel {
     bool offscreen;
     bool onto;                /* drawn into memory imported from a descriptor (accel_open_onto): kept, never cleared */
     int onto_fd;
+    int onto_fd_second;       /* a second such memory, drawn into at every other frame (accel_open_onto_two); -1: none */
     uint32_t onto_stride;
     VkRect2D area;            /* onto: the part the next frame draws in */
     bool covers;              /* onto: the next frame draws all of `area`: nothing to load */
     VkRenderPass pass_fresh;  /* onto: as `pass`, loading nothing */
-    VkFramebuffer framebuffer_fresh;
+    VkFramebuffer framebuffers_fresh[IMAGES_MAX];
     VkExtent2D extent;
     VkSurfaceKHR surface;
     VkSurfaceFormatKHR format;
@@ -226,17 +227,20 @@ static VkResult own_pictures(struct accel *a, uint32_t width, uint32_t height) {
  * is the proof (acceldemo -onto). */
 static void settle_onto(struct gh_vk *vk, VkCommandBuffer cmd, void *user) {
     struct accel *a = user;
-    VkImageMemoryBarrier b = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-                              .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT,
-                              .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
-                              .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                              .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = a->images[0],
-                              .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-    vk->fn.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0,
-                                NULL, 0, NULL, 1, &b);
+    for (uint32_t i = 0; i < a->nimages; i++) {
+        VkImageMemoryBarrier b = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                                  .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT,
+                                  .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                  .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                  .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = a->images[i],
+                                  .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        vk->fn.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                    0, 0, NULL, 0, NULL, 1, &b);
+    }
 }
 
-/* The one picture of a renderer opened onto somebody's memory: an image whose pixels are that memory. */
+/* The picture of a renderer opened onto somebody's memory: an image whose pixels are that memory; two
+ * of them when it was given two (frames then go into them in turn, the first into the first). */
 static VkResult picture_onto(struct accel *a, uint32_t width, uint32_t height) {
     struct gh_layout at = {width, height, 0, a->onto_stride};
     VkResult r;
@@ -247,6 +251,12 @@ static VkResult picture_onto(struct accel *a, uint32_t width, uint32_t height) {
     r = gh_image_import(&a->vk, a->onto_fd, &at, a->format.format,
                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &a->own[0]);
     a->images[0] = a->own[0].image;
+    if (r == VK_SUCCESS && a->onto_fd_second >= 0) {
+        r = gh_image_import(&a->vk, a->onto_fd_second, &at, a->format.format,
+                            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &a->own[1]);
+        a->images[1] = a->own[1].image;
+        a->nimages = 2;
+    }
     return r != VK_SUCCESS ? r : gh_submit_once(&a->vk, settle_onto, a, 5000u);
 }
 
@@ -325,7 +335,7 @@ static VkResult make_targets(struct accel *a) {
         r = r != VK_SUCCESS ? r : a->vk.fn.vkCreateFramebuffer(a->vk.device, &fb, NULL, &a->framebuffers[i]);
         if (r == VK_SUCCESS && a->onto) {
             fb.renderPass = a->pass_fresh;
-            r = a->vk.fn.vkCreateFramebuffer(a->vk.device, &fb, NULL, &a->framebuffer_fresh);
+            r = a->vk.fn.vkCreateFramebuffer(a->vk.device, &fb, NULL, &a->framebuffers_fresh[i]);
         }
     }
     return r;
@@ -661,9 +671,22 @@ struct accel *accel_open_onto(int dmabuf, uint32_t width, uint32_t height, uint3
     struct accel *a = calloc(1, sizeof *a);
     if (a != NULL) {
         a->offscreen = a->onto = true;
-        a->onto_fd = dmabuf, a->onto_stride = stride;
+        a->onto_fd = dmabuf, a->onto_fd_second = -1, a->onto_stride = stride;
     }
     return opened(a, width, height);
+}
+
+struct accel *accel_open_onto_two(int first, int second, uint32_t width, uint32_t height, uint32_t stride) {
+    struct accel *a = calloc(1, sizeof *a);
+    if (a != NULL) {
+        a->offscreen = a->onto = true;
+        a->onto_fd = first, a->onto_fd_second = second, a->onto_stride = stride;
+    }
+    return opened(a, width, height);
+}
+
+uint32_t accel_drawn_into(const struct accel *a) {
+    return a->last;
 }
 
 void accel_close(struct accel *a) {
@@ -768,7 +791,7 @@ static VkResult record(struct accel *a, uint32_t i, const struct accel_list *lis
     bool fresh = a->onto && a->covers;
     VkRenderPassBeginInfo pass = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
                                   .renderPass = fresh ? a->pass_fresh : a->pass,
-                                  .framebuffer = fresh ? a->framebuffer_fresh : a->framebuffers[i],
+                                  .framebuffer = fresh ? a->framebuffers_fresh[i] : a->framebuffers[i],
                                   .renderArea = a->onto ? a->area : (VkRect2D){{0, 0}, a->extent},
                                   .clearValueCount = 2u, .pClearValues = cleared};
     float size[2] = {(float)a->extent.width, (float)a->extent.height};
