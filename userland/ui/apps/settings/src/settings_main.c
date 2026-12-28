@@ -431,9 +431,12 @@ static void draw_view(void) {
 
 static void draw(void) {
     struct canvas_rect body = {0, UI_CONTENT_TOP, WIDTH, HEIGHT - UI_CONTENT_TOP};
-    canvas_fill(&s.win.canvas, body, PAPER);
-    draw_side();
-    draw_view();
+    do {
+        ui_draw_begin(&s.ui, &s.win);
+        canvas_fill(&s.win.canvas, body, PAPER);
+        draw_side();
+        draw_view();
+    } while (!ui_draw_end(&s.ui, &s.win));
     ui_damage(&s.ui, &s.win, body);
 }
 
@@ -699,7 +702,8 @@ int main(int argc, char **argv) {
     bool mixer = argc > 1 && strcmp(argv[1], "mixer") == 0;
     (void)signal(SIGCHLD, SIG_DFL); /* whoever started us may ignore it; the views wait for the tools they run */
     s.only = mixer ? pane_mixer() : NULL;
-    if (!load_font("/usr/share/fonts/inter/Inter-Medium.ttf")) {
+    if (!load_font("/usr/share/fonts/inter/Inter-Medium.ttf") ||
+        !canvas_font_is(&s.font, "/usr/share/fonts/inter/Inter-Medium.ttf")) {
         fprintf(stderr, "rio-settings: no font\n");
         return 1;
     }

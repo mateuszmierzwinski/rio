@@ -56,6 +56,9 @@ static void round_corner_row(struct canvas *c, struct canvas_rect r, int32_t rad
 }
 
 void canvas_round_corners(struct canvas *c, int32_t radius) {
+    if (canvas_say_cannot(c)) {
+        return;
+    }
     struct canvas_rect r = {0, 0, c->width, c->height};
     int32_t half = (c->width < c->height ? c->width : c->height) / 2;
     radius = radius < 0 ? 0 : radius > half ? half : radius;
@@ -189,6 +192,9 @@ static void cut_corner(struct canvas *c, int32_t x0, int32_t y0, int32_t r, floa
 }
 
 void canvas_tab_shape(struct canvas *c, const struct canvas_tab *t, int32_t radius) {
+    if (canvas_say_cannot(c)) {
+        return;
+    }
     int32_t r = radius < 0 ? 0 : radius;
     r = r > t->width / 2 ? t->width / 2 : r;
     for (int32_t y = 0; y < t->height && y < c->height; y++) {
@@ -240,6 +246,9 @@ static int small_tab_shadow(struct canvas *small, int32_t w, int32_t h, const st
 
 int canvas_tab_shadow(struct canvas *c, int32_t x, int32_t y, int32_t w, int32_t h, const struct canvas_tab *t,
                       int32_t radius, int32_t blur, canvas_color color) {
+    if (canvas_say_cannot(c)) {
+        return 0;
+    }
     struct canvas small = {0};
     int32_t pad = blur / SHADOW_SHRINK + 1;
     int rc;
@@ -257,6 +266,9 @@ int canvas_tab_shadow(struct canvas *c, int32_t x, int32_t y, int32_t w, int32_t
 }
 
 int canvas_shadow(struct canvas *c, struct canvas_rect r, int32_t radius, int32_t blur, canvas_color color) {
+    if (canvas_say_cannot(c)) {
+        return 0;
+    }
     struct canvas small = {0};
     int32_t pad = blur / SHADOW_SHRINK + 1;
     int rc;

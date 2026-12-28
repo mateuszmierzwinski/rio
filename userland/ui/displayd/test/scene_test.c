@@ -161,6 +161,28 @@ static void test_glass_follows_only_what_is_below(void) {
     compose();
 }
 
+/* A window that said its content and drew no pixels is painted from its list when a glass above it
+ * is made from what lies under it, and only then. */
+static void test_a_glass_reads_what_was_said_below(void) {
+    struct canvas_item items[2];
+    struct canvas_list said;
+    uint32_t low, far;
+    fresh();
+    canvas_list_init(&said, items, 2, NULL, 0);
+    canvas_list_fill(&said, (struct canvas_rect){0, 0, 120, 80}, 0xff204060u);
+    low = scene_open(&s, (struct canvas_rect){40, 40, 120, 80});
+    far = scene_open(&s, (struct canvas_rect){240, 150, 60, 40});
+    (void)scene_open(&s, (struct canvas_rect){60, 60, 120, 80}); /* the glass above `low` */
+    compose();
+    scene_say(&s, low, &said, true);
+    scene_say(&s, far, &said, true);
+    CHECK(canvas_get(scene_surface(&s, low), 60, 40) != 0xff204060u);
+    compose();
+    CHECK(canvas_get(scene_surface(&s, low), 60, 40) == 0xff204060u); /* under the glass's patch: painted */
+    CHECK(scene_has_unpainted(&s) && canvas_get(scene_surface(&s, far), 5, 5) != 0xff204060u); /* under no glass: left */
+    scene_say(&s, low, NULL, false), scene_say(&s, far, NULL, false);
+}
+
 /* A hidden window is not composed, and its moves damage nothing; shown again
  * it is composed where it now is. */
 static void test_a_hidden_window(void) {
@@ -348,6 +370,7 @@ int main(void) {
     RUN(test_bad_windows_are_refused);
     RUN(test_a_change_inside_a_window);
     RUN(test_glass_follows_only_what_is_below);
+    RUN(test_a_glass_reads_what_was_said_below);
     RUN(test_a_hidden_window);
     RUN(test_a_tabbed_window_is_veiled_and_shaped);
     RUN(test_a_bare_window_is_only_its_pixels);

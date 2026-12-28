@@ -53,6 +53,7 @@ static int surface_of(struct ui *u) {
     snprintf(path, sizeof path, "%s%u", WINDOW_SURFACE_PREFIX, u->index);
     u->surface = map(path, WINDOW_SURFACE_BYTES);
     u->says = getenv("RIO_SAY") == NULL ? 0u : strcmp(getenv("RIO_SAY"), "2") == 0 ? 2u : 1u;
+    u->only_wanted = u->says == 2u;
     return u->surface != NULL ? 0 : -1;
 }
 
@@ -257,12 +258,15 @@ bool ui_draw_end(struct ui *u, struct ui_window *w) {
     canvas_saying(NULL, NULL);
     if (!sound) {
         q.offset = UINT32_MAX; /* nowhere: the server forgets what was said before */
-        u->says = 1u;          /* and from here on the pixels are drawn */
+        u->says = 1u;          /* and the pixels are drawn: by the caller's next turn if they were not */
     } else {
         memmove(u->said.items + claimed.items, u->said.words, claimed.words_bytes); /* the words follow the items said */
         memcpy((uint8_t *)u->surface + SAID_AT, &claimed, sizeof claimed);
     }
     (void)put(u, &q);
+    if (drawn && u->only_wanted) {
+        u->says = 2u; /* the next redraw may be one that can be said */
+    }
     return sound || drawn;
 }
 

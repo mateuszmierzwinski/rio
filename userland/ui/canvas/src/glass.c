@@ -1,3 +1,4 @@
+#include "list.h"
 #include "effects.h"
 
 /* c moved toward `to` by n / 256 (n 0..256). Shifts, not divides: six
@@ -24,6 +25,9 @@ static uint32_t frost_one(uint32_t p, int32_t whiten, int32_t grey) {
 }
 
 void canvas_frost(struct canvas *c, struct canvas_rect r, uint8_t whiten, uint8_t grey) {
+    if (canvas_say_cannot(c)) {
+        return;
+    }
     r = canvas_clip(c, r);
     for (int32_t y = r.y; y < r.y + r.h; y++) {
         uint32_t *row = c->px + (int64_t)y * c->stride + r.x;
@@ -55,6 +59,9 @@ struct canvas_rect canvas_glass_cut(struct canvas_rect window, const struct canv
 }
 
 int canvas_glass_finish(struct canvas *patch, struct canvas_rect window, const struct canvas_glass *g) {
+    if (canvas_say_cannot(patch)) {
+        return 0;
+    }
     int32_t long_side = patch->width > patch->height ? patch->width : patch->height;
     int32_t window_long = window.w > window.h ? window.w : window.h;
     int32_t radius = window_long > 0 ? (int32_t)((int64_t)g->blur * long_side / window_long) : 1;

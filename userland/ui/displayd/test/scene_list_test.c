@@ -92,9 +92,9 @@ static void test_a_said_window_is_its_list(void) {
     CHECK(!scene_has_unpainted(&s));
     scene_say(&s, id, &said, true);
     CHECK(scene_has_unpainted(&s) && canvas_get(&s.window[slot].surface, 2, 2) != 0xfff0f0f4u);
-    CHECK(scene_paint_said(&s, NULL, 0) == 1 && !scene_has_unpainted(&s));
+    CHECK(scene_paint_said(&s) == 1 && !scene_has_unpainted(&s));
     CHECK(canvas_get(&s.window[slot].surface, 2, 2) == 0xfff0f0f4u && canvas_get(&s.window[slot].surface, 30, 20) == 0xff3478f6u);
-    CHECK(scene_paint_said(&s, NULL, 0) == 0);
+    CHECK(scene_paint_said(&s) == 0);
     scene_say(&s, id, NULL, true);
     CHECK(!scene_has_unpainted(&s)); /* nothing said: nothing owed */
 }

@@ -110,6 +110,9 @@ static void draw_row(uint32_t *d, const uint32_t *s, int32_t n, uint32_t opacity
 
 void canvas_draw(struct canvas *dst, int32_t x, int32_t y, const struct canvas *src, struct canvas_rect from,
                  uint8_t opacity) {
+    if (canvas_say_cannot(dst)) {
+        return;
+    }
     if (opacity == 0 || !overlap(dst, &x, &y, src, &from)) {
         return;
     }
@@ -120,6 +123,9 @@ void canvas_draw(struct canvas *dst, int32_t x, int32_t y, const struct canvas *
 }
 
 void canvas_copy(struct canvas *dst, int32_t x, int32_t y, const struct canvas *src, struct canvas_rect from) {
+    if (canvas_say_cannot(dst)) {
+        return;
+    }
     if (!overlap(dst, &x, &y, src, &from)) {
         return;
     }

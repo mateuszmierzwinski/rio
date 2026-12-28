@@ -1,5 +1,6 @@
 #include <stdlib.h>
 
+#include "list.h"
 #include "effects.h"
 
 #define RADIUS_MAX 255 /* a sum of 511 bytes times the reciprocal stays in 64 bits with room */
@@ -41,6 +42,9 @@ static void box_line(uint32_t *line, int32_t n, int32_t step, int32_t radius, ui
 }
 
 int canvas_blur(struct canvas *c, struct canvas_rect r, int32_t radius, int32_t passes) {
+    if (canvas_say_cannot(c)) {
+        return 0;
+    }
     uint32_t *tmp;
     r = canvas_clip(c, r);
     radius = radius > RADIUS_MAX ? RADIUS_MAX : radius;

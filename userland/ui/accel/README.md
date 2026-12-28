@@ -391,9 +391,12 @@ them and the program rasterises nothing. Two steps are in, both pure and tested 
 
 | 5. Said only | `canvas/src/list.h` (`canvas_saying_only`), `libui/src/ui.c`, `displayd/src/scene.c` (`scene_paint_said`), `gpu.c` | **The program rasterises nothing.** With `RIO_SAY=2` the canvas's calls between `ui_draw_begin` and `ui_draw_end` only add to the list (`canvas_text` still answers where the words end), and the request says so. displayd draws such a window on the GPU always (its small frames too), and makes its pixels itself, by replaying the list, only when a processor is about to read them: composing without the GPU, and the `USR2` control. A redraw that could not be said (too much for the list, a font that is not the system's) makes `ui_draw_end` false: saying only is given up and the caller draws again. **rio-files, 200 redraws (`RIO_FILES_REDRAWS=200 RIO_UI_FIGURES=1`): 7.9 ms each drawn, 7.4 said and drawn, 0.30 said only; displayd composing meanwhile 3.1 ms a frame with its pixels uploaded, 0.9 said only, 49 late frames of 483 against 21.** Its picture from the list against the pixels displayd made from the same list: 0.04 levels a channel on average. |
 
+| 6. What cannot be said | `canvas/src/list.h` (`canvas_say_cannot`), `libui/src/ui.c`, `displayd/src/scene.c` | **A list is the whole of the window or it is not used.** A drawing call a list has no item for (a picture copied or scaled in, a blur, a frost, a shadow, a tab's shape) counts as dropped when it draws into the window being said, so that redraw is shown from pixels: said only, it is made once more, drawn, and the redraw after tries saying only again. rio-settings draws that way: its Desktop pane (wallpaper thumbnails) is pixels, its other panes are lists (Memory, list against pixels: 0.13 levels a channel on average over the screen). **A glass reads what is under it as pixels**: displayd paints a said-only window from its list when it lies under the patch a glass above is made from (`paint_what_lies_under`), and not otherwise. |
+
 Not yet: pictures; 14 draws where one would
 do (a run of words breaks the batch, since glyphs sample the atlas and shapes the white pixel: a white
 pixel in the atlas would join them). A said list is the whole of a window's content, which is how the file manager and the demo redraw; a
 pop-up keeps its pixels; the terminal copies glyph pictures and stays on pixels until pictures are items.
 **Next:** saying on by default once it has been lived with (it is `RIO_SAY=1` or `2` now); settings and
-the panel; pop-ups; pictures as items, which the terminal needs.
+the panel (displayd's own drawing); pop-ups; pictures as items, which the terminal and the settings'
+thumbnails need.

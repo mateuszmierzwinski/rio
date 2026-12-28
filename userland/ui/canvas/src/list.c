@@ -189,6 +189,16 @@ static void placed(struct canvas_list *l, uint32_t from, struct canvas_rect lies
         return saying.only;                           \
     } while (0)
 
+bool canvas_say_cannot(const struct canvas *c) {
+    struct canvas_rect lies;
+    struct canvas_list *said = said_of(c, &lies);
+    if (said == NULL) {
+        return false;
+    }
+    said->dropped++;
+    return saying.only;
+}
+
 bool canvas_say_fill(const struct canvas *c, struct canvas_rect r, canvas_color color) {
     SAY(c, canvas_list_fill(said, r, color));
 }

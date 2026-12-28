@@ -341,13 +341,25 @@ bool scene_has_unpainted(const struct scene *s) {
     return false;
 }
 
-uint32_t scene_paint_said(struct scene *s, const struct canvas_font *const *fonts, uint32_t font_count) {
+void scene_set_fonts(struct scene *s, const struct canvas_font *const *fonts, uint32_t font_count) {
+    s->fonts = fonts, s->font_count = fonts != NULL ? font_count : 0;
+}
+
+/* w's pixels made what it said, if they are behind. Whether they were. */
+static bool paint_what_was_said(struct scene *s, struct window *w) {
+    if (w->id == 0 || !w->unpainted || w->said == NULL || w->surface.px == NULL) {
+        return false;
+    }
+    canvas_list_replay(w->said, &w->surface, s->fonts, s->font_count);
+    w->unpainted = false;
+    return true;
+}
+
+uint32_t scene_paint_said(struct scene *s) {
     uint32_t painted = 0;
     for (uint32_t i = 0; i < SCENE_WINDOWS_MAX; i++) {
         struct window *w = &s->window[i];
-        if (w->id != 0 && w->unpainted && w->said != NULL && w->surface.px != NULL) {
-            canvas_list_replay(w->said, &w->surface, fonts, font_count);
-            w->unpainted = false;
+        if (paint_what_was_said(s, w)) {
             scene_window_changed(s, w->id, (struct canvas_rect){0, 0, w->at.w, w->at.h});
             painted++;
         }
@@ -655,6 +667,18 @@ static void keep_the_patch(struct window *w, const struct canvas *patch) {
  * below it only (at patch size: 64 x 64 at most here), made glass, scaled to
  * the window and its corners rounded. Its whole rectangle is then damaged:
  * the lens magnifies, so a change under the patch moves every pixel. */
+/* The windows below order index k that lie under `cut` and whose pixels are behind what they
+ * said: painted, since a glass patch is composed from pixels. Nothing is damaged: what is shown
+ * of them is their list either way. */
+static void paint_what_lies_under(struct scene *s, struct canvas_rect cut, uint32_t k) {
+    for (uint32_t i = 0; i < k; i++) {
+        struct window *below = &s->window[s->order[i]];
+        if (below->unpainted && rect_overlaps(below->at, cut)) {
+            (void)paint_what_was_said(s, below);
+        }
+    }
+}
+
 static void refresh_glass(struct scene *s, uint32_t k) {
     static uint32_t patch_px[CANVAS_GLASS_PATCH_MAX * CANVAS_GLASS_PATCH_MAX];
     struct window *w = &s->window[s->order[k]];
@@ -662,6 +686,7 @@ static void refresh_glass(struct scene *s, uint32_t k) {
     struct canvas patch = {patch_px, cut.w, cut.h, cut.w};
     const struct target t = {&patch, cut.x, cut.y};
     canvas_fill(&patch, (struct canvas_rect){0, 0, cut.w, cut.h}, 0);
+    paint_what_lies_under(s, cut, k);
     compose_region(s, &t, cut, k);
     (void)canvas_glass_finish(&patch, w->at, &s->glass);
     if (s->patches_only) {

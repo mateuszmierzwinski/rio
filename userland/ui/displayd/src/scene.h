@@ -70,6 +70,8 @@ struct window {
 };
 
 struct scene {
+    const struct canvas_font *const *fonts; /* the system's, for scene_paint_said; NULL: none */
+    uint32_t font_count;
     struct canvas back;          /* the composed picture */
     const struct canvas *wallpaper;
     const struct canvas *panel;  /* drawn on top, at panel_at; NULL: none */
@@ -166,11 +168,16 @@ void scene_say(struct scene *s, uint32_t id, const struct canvas_list *said, boo
 /* Whether any window's pixels are behind what it said. */
 bool scene_has_unpainted(const struct scene *s);
 
+/* The system's fonts by their numbers (text.h), for drawing what was said
+ * into pixels. The array stays the caller's. Without them words are left out. */
+void scene_set_fonts(struct scene *s, const struct canvas_font *const *fonts, uint32_t font_count);
+
 /* Every such window's list drawn into its pixels with the canvas, on this
  * processor: for a composer about to read pixels (composing without the
  * GPU, the control that draws said windows from their pixels). How many
- * were drawn. */
-uint32_t scene_paint_said(struct scene *s, const struct canvas_font *const *fonts, uint32_t font_count);
+ * were drawn. The scene does the same by itself for a window that lies
+ * under the patch a glass above it is made from. */
+uint32_t scene_paint_said(struct scene *s);
 
 /* Moves a window (its size kept); raises one to the top; closes one. */
 void scene_move(struct scene *s, uint32_t id, int32_t x, int32_t y);

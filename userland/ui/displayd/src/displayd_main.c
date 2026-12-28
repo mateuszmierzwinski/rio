@@ -1560,7 +1560,8 @@ static void compose_the_frame(void) {
     }
     say_how_it_composes(d.gpu_on);
     if (shown < 0) {
-        (void)scene_paint_said(&d.scene, gpu_fonts(&d.gpu), CANVAS_FONTS); /* a processor reads pixels: they are made first */
+        scene_set_fonts(&d.scene, gpu_fonts(&d.gpu), CANVAS_FONTS);
+        (void)scene_paint_said(&d.scene); /* a processor reads pixels: they are made first */
     }
     d.stats.rects += shown >= 0 ? (uint32_t)shown : scene_compose(&d.scene, show, &d.screen);
 }

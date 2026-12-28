@@ -1,3 +1,4 @@
+#include "list.h"
 #include "effects.h"
 
 #define FIX 16
@@ -105,9 +106,15 @@ static void scale(struct canvas *dst, struct canvas_rect to, const struct canvas
 }
 
 void canvas_scale(struct canvas *dst, struct canvas_rect to, const struct canvas *src, struct canvas_rect from) {
+    if (canvas_say_cannot(dst)) {
+        return;
+    }
     scale(dst, to, src, from, false);
 }
 
 void canvas_scale_over(struct canvas *dst, struct canvas_rect to, const struct canvas *src, struct canvas_rect from) {
+    if (canvas_say_cannot(dst)) {
+        return;
+    }
     scale(dst, to, src, from, true);
 }

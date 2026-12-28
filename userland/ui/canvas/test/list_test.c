@@ -141,6 +141,28 @@ static void test_said_only_draws_nothing(void) {
     free(window.px), free(elsewhere.px), free(drawn.px);
 }
 
+/* Drawing a list has no item for makes the list say it is not the whole of the window. */
+static void test_what_cannot_be_said_is_counted(void) {
+    struct canvas window = a_canvas(), picture = a_canvas(), elsewhere = a_canvas();
+    struct canvas_item items[8];
+    char words[32];
+    struct canvas_list l;
+    canvas_list_init(&l, items, 8, words, sizeof words);
+    canvas_saying(&l, &window);
+    canvas_copy(&elsewhere, 0, 0, &picture, (struct canvas_rect){0, 0, 8, 8}); /* not the window: nothing to say */
+    CHECK(l.dropped == 0);
+    canvas_copy(&window, 0, 0, &picture, (struct canvas_rect){0, 0, 8, 8});
+    canvas_scale(&window, (struct canvas_rect){0, 0, 16, 16}, &picture, (struct canvas_rect){0, 0, 8, 8});
+    (void)canvas_shadow(&window, (struct canvas_rect){20, 20, 30, 30}, 4, 3, 0x80000000u);
+    CHECK(l.dropped >= 3 && l.count == 0);
+    canvas_saying_only(true);
+    picture.px[0] = 0xff112233u;
+    canvas_copy(&window, 40, 40, &picture, (struct canvas_rect){0, 0, 1, 1}); /* said only: not drawn either */
+    CHECK(canvas_get(&window, 40, 40) != 0xff112233u);
+    canvas_saying(NULL, NULL);
+    free(window.px), free(picture.px), free(elsewhere.px);
+}
+
 /* What finds no room is counted, never written past the end, and the rest stands. */
 static void test_a_full_list_drops_and_says_so(void) {
     struct canvas_item items[2];
@@ -183,6 +205,7 @@ int main(void) {
     RUN(test_a_replayed_list_is_the_drawing);
     RUN(test_drawing_says_its_list);
     RUN(test_said_only_draws_nothing);
+    RUN(test_what_cannot_be_said_is_counted);
     RUN(test_a_full_list_drops_and_says_so);
     RUN(test_a_hostile_list_draws_only_what_is_sound);
     canvas_font_free(&font);

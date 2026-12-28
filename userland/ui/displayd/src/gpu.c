@@ -551,9 +551,10 @@ int32_t gpu_compose(struct gpu *g, struct scene *s, void (*show)(void *ctx, stru
     from = now();
     if (!g->said_ready) {
         ready_for_said(g);
+        scene_set_fonts(s, gpu_fonts(g), CANVAS_FONTS);
     }
     if (g->said_off || g->said.atlas == NULL) {
-        (void)scene_paint_said(s, gpu_fonts(g), CANVAS_FONTS); /* drawn from their pixels: the pixels are made */
+        (void)scene_paint_said(s); /* drawn from their pixels: the pixels are made */
     }
     /* A window whose program drew no pixels is not composed by a processor: its small frames are the GPU's too. */
     if (g->back != NULL && scene_small_and_plain(s, SMALL_FRAME_PIXELS) && !scene_has_unpainted(s) &&

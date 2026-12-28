@@ -88,6 +88,13 @@ void canvas_saying_only(bool only);
  * other calls stops them saying their own (`canvas_say_hush`, +1 before and
  * -1 after). */
 bool canvas_say_fill(const struct canvas *c, struct canvas_rect r, canvas_color color);
+
+/* For a drawing call a list has no item for (a picture copied or scaled in,
+ * a blur, a shadow): if `c` lies in the window being said, the list counts
+ * one more dropped, so that what was said is not taken for the whole of the
+ * window. True when the saying is said only: the call then draws nothing,
+ * and the program's redraw is made again with pixels (ui_draw_end). */
+bool canvas_say_cannot(const struct canvas *c);
 bool canvas_say_fill_over(const struct canvas *c, struct canvas_rect r, canvas_color color);
 bool canvas_say_round_rect(const struct canvas *c, struct canvas_rect r, int32_t radius, canvas_color color);
 bool canvas_say_triangle(const struct canvas *c, const float xy[6], canvas_color color);
