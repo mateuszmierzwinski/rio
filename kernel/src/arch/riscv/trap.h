@@ -103,6 +103,9 @@ void trap_enable_interrupts(void);
  * A pending interrupt that is enabled in `sie` ends `wfi` whatever
  * `sstatus.SIE` says, so this cannot sleep through one. */
 void trap_wait_for_interrupt(void);
+
+/* Pokes (software interrupts) taken in kernel mode and answered without the kernel lock. */
+uint64_t trap_pokes_without_the_lock(void);
 void trap_disable_interrupts(void);
 
 /* Installs a handler for faults the kernel is **expecting** — a self-test

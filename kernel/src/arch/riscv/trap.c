@@ -576,6 +576,27 @@ static bool answer_without_the_lock(struct trapframe *tf) {
     return true;
 }
 
+/* **A poke taken in the kernel asks for no lock** (plan K4.2, stage 2e): its whole handler is to
+ * clear the pending bit, and the question it raises ("what should this hart run?") is the
+ * scheduling loop's, asked under the scheduler's lock once the wait it ended returns. It took the
+ * kernel lock, behind every hart that was in a system call, to do nothing. A poke taken in user mode
+ * goes the long way: the thread's way back may be to leave its hart. */
+static uint64_t pokes_without_the_lock;
+
+uint64_t trap_pokes_without_the_lock(void) {
+    return pokes_without_the_lock;
+}
+
+static bool a_poke_in_the_kernel(const struct trapframe *tf) {
+    if (tf->scause != (SCAUSE_INTERRUPT | IRQ_S_SOFTWARE) || came_from_user(tf)) {
+        return false;
+    }
+    __asm__ volatile("csrc sip, %0" : : "r"(2ull));
+    software_interrupts++;
+    pokes_without_the_lock++;
+    return true;
+}
+
 void trap_handle(struct trapframe *tf) {
     bool served;
     uint32_t claimed;
@@ -584,7 +605,7 @@ void trap_handle(struct trapframe *tf) {
     }
     note_leaving_user(tf);
     note_trap(tf, false);
-    if (answer_without_the_lock(tf)) {
+    if (answer_without_the_lock(tf) || a_poke_in_the_kernel(tf)) {
         note_returning_to_user(tf);
         return;
     }

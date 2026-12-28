@@ -289,6 +289,30 @@ judged as section 6 says. None changes what a program sees.
   interrupt's wakes of sleepers whose time has come (the tick's scheduler part runs under the scheduler
   lock; the beat's hooks keep the big one).
 
+  **Built (2026-12-28):**
+  - *The tick's scheduler part under the scheduler's lock* (`sched_tick` is one entry; see 2d). The timer
+    interrupt itself is still taken under the big lock: its beat hooks and the way back to user mode are
+    the big lock's.
+  - *A futex wait in three steps and a futex wake under the scheduler's lock alone*, behind
+    `minikern.wakefree` (off by default). `sched_futex_expect_user` says what the thread will look at
+    before it reads the word, a wake marks who has said so and not yet slept (`mark_the_expecting`), and the
+    sleep then does not happen (`a_wake_came_first`; a thread whose expectation was overtaken by another
+    wait is treated as woken and looks again). The trap handler's short way then makes a private
+    `FUTEX_WAKE` that finds somebody without the big lock (`sched_futex_wake_user_free`). The requeue is an
+    entry. With it on: 374,000 such wakes in a quarter of an hour of stress and a film, 1,605 waiters marked
+    before their sleep, 2 sleeps not made, no test failed.
+  - *A poke taken in kernel mode asks for no lock* (`a_poke_in_the_kernel`, always on): its handler only
+    clears the pending bit, and the question it raises is the loop's.
+  With `switchfree` and `wakefree` both on: eight stress programs 24 rounds of 24 and 20 of 20, a film at
+  605 frames in 20 s, warm page loads 28 s. **Neither makes the film or a page faster**: what the big lock
+  is held for under a browser is system calls (stage 3) and the way back to user mode (stage 1).
+  Not built of 2e: the vsync interrupt's wake of the flip watcher from outside the big lock, and a timer
+  interrupt that takes no big lock when it has nothing of the big lock's to do.
+  **Found on the way, not from this work:** under the exit-heavy stress loop the board leaves a quarter to
+  two fifths of one-a-second pings unanswered, on this morning's kernel (101 of 260) as on today's (71 of
+  260 by default, 79 with both switches). Something keeps the network's beat off for seconds under that
+  load; not looked into yet.
+
 Order: 2a, 2b, 2c, 2d, 2e. 2a to 2c change no one's wait for the big lock by much and are there to make
 2d small; 2d and 2e are where the held time should fall (the switch, the wakes, the idle looks: about a
 third of it under a film).

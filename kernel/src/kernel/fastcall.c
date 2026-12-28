@@ -126,14 +126,28 @@ uint64_t fastcall_futex_wakes(void) {
  * after a search of every thread (sched.h, K8.3). Seven wakes in ten under a
  * browser are such. Anything else about the call (no private flag, a bad
  * address, an empty bitset) is the long way's to answer. */
+/* The same wake when somebody may be waiting, with `minikern.wakefree`: made under the scheduler's
+ * lock alone (sched.h, plan K4.2 stage 2e). A count that is not a plain small number is the long
+ * way's to judge. */
+static bool wake_of_somebody(struct trapframe *tf, uint32_t bits) {
+    uint32_t woke = 0;
+    if (tf->x[12] > 0x7fffffffu || !sched_futex_wake_user_free(tf->x[10], (uint32_t)tf->x[12], bits, &woke)) {
+        return false;
+    }
+    tf->x[10] = woke;
+    return true;
+}
+
 static bool futex_wake_of_nobody(struct trapframe *tf) {
     uint32_t op = (uint32_t)tf->x[11], cmd = op & ~FUTEX_FLAG_PRIVATE;
     if ((op & FUTEX_FLAG_PRIVATE) == 0 || (cmd != FUTEX_CMD_WAKE && cmd != FUTEX_CMD_WAKE_BITSET)) {
         return false;
     }
-    if ((cmd == FUTEX_CMD_WAKE_BITSET && (uint32_t)tf->x[15] == 0) || !futex_address_valid(tf->x[10]) ||
-        !sched_futex_nobody_waits_user(tf->x[10])) {
+    if ((cmd == FUTEX_CMD_WAKE_BITSET && (uint32_t)tf->x[15] == 0) || !futex_address_valid(tf->x[10])) {
         return false;
+    }
+    if (!sched_futex_nobody_waits_user(tf->x[10])) {
+        return wake_of_somebody(tf, cmd == FUTEX_CMD_WAKE_BITSET ? (uint32_t)tf->x[15] : 0xffffffffu);
     }
     (void)__atomic_add_fetch(&wakes_of_nobody, 1u, __ATOMIC_RELAXED);
     tf->x[10] = 0;

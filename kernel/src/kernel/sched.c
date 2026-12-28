@@ -119,6 +119,7 @@ struct thread {
     uint64_t deadline_woke_ns; /* when the tick found its deadline passed; 0: not woken by it */
     bool woken;
     bool expecting; /* between `sched_wait_begin` and its sleep (core/waitmark.h) */
+    bool futex_expected; /* inside a user futex wait, from before its look at the word to its end */
     /* Ended by another thread's `exit_group` (`sched_end_siblings`): it must
      * leave, never block or be resumed — **unless it holds something** (see
      * `holds`), and then it finishes first. See `leave_if_told_to_end`. */
@@ -3125,8 +3126,9 @@ static uint64_t idle_looks, idle_looks_empty, idle_stays;
 static uint32_t idle_report(char *out, uint32_t room) {
     uint64_t times = 0, cycles = 0;
     klock_idle_retakes(&times, &cycles);
-    return (uint32_t)kfmt_snprintf(out, room, "idle_looks: %llu\nidle_looks_empty: %llu\nidle_stays: %llu\n"
+    return (uint32_t)kfmt_snprintf(out, room, "pokes_answered_without_the_kernel_lock: %llu\nidle_looks: %llu\nidle_looks_empty: %llu\nidle_stays: %llu\n"
                                               "idle_lock_retakes: %llu\nidle_lock_retake_cycles: %llu\n",
+                                   (unsigned long long)trap_pokes_without_the_lock(),
                                    (unsigned long long)idle_looks, (unsigned long long)idle_looks_empty,
                                    (unsigned long long)__atomic_load_n(&idle_stays, __ATOMIC_RELAXED),
                                    (unsigned long long)times, (unsigned long long)cycles);
@@ -3554,18 +3556,69 @@ static void begin_interest(struct thread *t, uint64_t space, virt_t addr) {
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
 }
 
+/* **A futex wait is a wait in three steps too** (plan K4.2, stage 2e): the thread says what it is
+ * about to look at before it reads the futex word, a wake that comes between that look and the sleep
+ * marks it (`mark_the_expecting`), and the sleep then does not happen. That is what lets a wake be
+ * made under the scheduler's lock alone: the waiter's look and sleep are no longer one hold of a lock
+ * the waker also takes. */
 void sched_futex_expect_user(virt_t addr) {
+    SCHED_ENTRY;
     struct thread *t = running_thread();
-    if (t != NULL) {
-        begin_interest(t, space_of(t), addr);
+    if (t == NULL) {
+        return;
     }
+    begin_interest(t, space_of(t), addr);
+    t->futex_addr = addr, t->futex_space = space_of(t), t->futex_bits = FUTEX_ANY_BITS;
+    t->wait_chan = NULL, t->woken = false;
+    t->expecting = true, t->futex_expected = true;
+    slotbits_put(expecting_bits, slot_of(t));
 }
 
 void sched_futex_expect_no_more(void) {
+    SCHED_ENTRY;
     struct thread *t = running_thread();
-    if (t != NULL) {
-        end_interest(t);
+    if (t == NULL) {
+        return;
     }
+    end_interest(t);
+    if (t->futex_expected) {
+        t->expecting = false, t->futex_expected = false;
+        slotbits_drop(expecting_bits, slot_of(t));
+    }
+}
+
+/* At a futex wait's sleep: whether it must not happen. A wake marked the thread since it said what
+ * it would look at, or the thread waited for something else meanwhile and what it said no longer
+ * stands (a wake may have gone by unseen: it looks again, as after any wake). */
+static uint64_t futex_sleeps_not_made, futex_waiters_marked, futex_wakes_without_the_lock;
+
+static bool a_wake_came_first(struct thread *t, uint64_t space, virt_t addr) {
+    bool stands = t->expecting && t->wait_chan == NULL && t->futex_addr == addr && t->futex_space == space;
+    bool came = !stands || t->woken;
+    if (!t->futex_expected) {
+        return false; /* a kernel key's wait: its look and its waker are under the kernel lock */
+    }
+    t->expecting = false;
+    slotbits_drop(expecting_bits, slot_of(t));
+    futex_sleeps_not_made += came ? 1u : 0u;
+    return came;
+}
+
+/* A wake as it meets the threads that are about to sleep on the futex: marked, and counted as
+ * woken (each will answer its caller as a woken waiter does). */
+static uint32_t mark_the_expecting(uint64_t space, virt_t addr, uint32_t count) {
+    uint32_t marked = 0;
+    for (uint32_t i = next_of(expecting_bits, 0); i < SCHED_MAX_THREADS && marked < count;
+         i = next_of(expecting_bits, i + 1u)) {
+        struct thread *t = &threads[i];
+        if (t->futex_expected && t->expecting && !t->woken && t->wait_chan == NULL && t->futex_addr == addr &&
+            t->futex_space == space) {
+            t->woken = true;
+            marked++;
+        }
+    }
+    futex_waiters_marked += marked;
+    return marked;
 }
 
 bool sched_futex_nobody_waits_user(virt_t addr) {
@@ -3601,7 +3654,26 @@ uint32_t sched_futex_wake_keyed(uint64_t space, virt_t key, uint32_t count, uint
     return futex_wake_in(space, key, count, bits);
 }
 
+/* **A private futex wake made with the scheduler's lock alone** (`minikern.wakefree`, plan K4.2 stage
+ * 2e), from the trap handler's short way, before the kernel lock is taken. False: not this way. */
+static bool wake_free;
+
+void sched_wake_without_the_kernel_lock(bool on) {
+    wake_free = on && sched_lock_on;
+}
+
+bool sched_futex_wake_user_free(virt_t addr, uint32_t count, uint32_t bits, uint32_t *woke) {
+    const struct thread *t = running_thread();
+    if (!wake_free || t == NULL || t->proc == NULL) {
+        return false;
+    }
+    *woke = futex_wake_in(space_of(t), addr, count, bits);
+    futex_wakes_without_the_lock++;
+    return true;
+}
+
 uint32_t sched_futex_move_user(virt_t from, virt_t to, uint32_t count) {
+    SCHED_ENTRY;
     uint64_t space = space_of(running_thread());
     uint32_t moved = 0;
     for (uint32_t i = 0; i < SCHED_MAX_THREADS && moved < count; i++) {
@@ -3731,6 +3803,9 @@ static bool futex_wait_in(uint64_t space, virt_t addr, uint64_t deadline_ns, uin
     if (t == NULL || leave_if_told_to_end(t)) {
         return false;
     }
+    if (a_wake_came_first(t, space, addr)) {
+        return true;
+    }
     t->futex_addr = addr;
     t->futex_space = space;
     t->futex_bits = bits;
@@ -3853,8 +3928,9 @@ static uint32_t futex_wake_in(uint64_t space, virt_t addr, uint32_t count, uint3
     if (addr == 0) {
         return 0; /* no futex lives at address 0; a sleeper's slot does */
     }
+    woke = space != 0 ? mark_the_expecting(space, addr, count) : 0u;
     if (!somebody_sleeps_for((uint64_t)addr)) {
-        return 0;
+        return woke;
     }
     for (uint32_t i = next_of(blocked_bits, 0); i < SCHED_MAX_THREADS && woke < count; i = next_of(blocked_bits, i + 1u)) {
         if (sleeps_for[i] != (uint64_t)addr) {
@@ -3990,9 +4066,12 @@ static void mark_who_has_begun(const void *chan) {
 }
 
 static uint32_t waits_report(char *out, uint32_t room) {
-    return (uint32_t)kfmt_snprintf(out, room, "wakes_asked: %llu\nwakes_with_nobody_asleep: %llu\n"
+    return (uint32_t)kfmt_snprintf(out, room, "futex_wakes_without_the_kernel_lock: %llu\nfutex_waiters_marked_before_sleep: %llu\n"
+                                              "futex_sleeps_not_made: %llu\nwakes_asked: %llu\nwakes_with_nobody_asleep: %llu\n"
                                               "waits_begun_then_marked_by_a_wake: %llu\nwaits_that_did_not_sleep: %llu\n"
                                               "waits_whose_begin_was_overtaken: %llu\n",
+                                   (unsigned long long)futex_wakes_without_the_lock,
+                                   (unsigned long long)futex_waiters_marked, (unsigned long long)futex_sleeps_not_made,
                                    (unsigned long long)wakes_asked, (unsigned long long)wakes_with_nobody,
                                    (unsigned long long)begun_marked, (unsigned long long)waits_met_by_a_wake,
                                    (unsigned long long)begins_overtaken);

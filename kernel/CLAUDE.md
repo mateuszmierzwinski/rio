@@ -612,6 +612,15 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   (U-Boot, `fatload nvme 0:1 0x82000000 minikern.bin`, bootargs plus the option, `booti`). The stress
   for it: `exitrace`, `racestress`, `closing_test`, `futex_test`, `pollwait_test`, `pthread_test`,
   `unixfd_test`, `vforkexit` in a loop.
+- **`minikern.wakefree`: a futex wake without the kernel lock** (2026-12-28, plan K4.2 stage 2e, off by default).
+  A private `FUTEX_WAKE` that finds a waiter is made from the trap handler's short way under the scheduler's lock
+  alone. It rests on the futex wait being three steps (`sched_futex_expect_user` before the word is read, the
+  wake's mark, the sleep that then does not happen): **whatever reads a futex word and then sleeps must say so
+  first**, or a wake between the two is lost. `/proc/schedlock`: `futex_wakes_without_the_kernel_lock`,
+  `futex_waiters_marked_before_sleep`, `futex_sleeps_not_made`. A poke (software interrupt) taken in kernel
+  mode takes no kernel lock either, always (`pokes_answered_without_the_kernel_lock`).
+- **Under the exit stress loop a third of pings go unanswered** (2026-12-28; this morning's kernel the same):
+  the stress programs all pass, the network's beat is kept off for seconds. Open.
 - **The freezer** (`sched_freeze_all`, plan S1.3): every program's thread pauses on its way back to user mode, where it holds
   nothing (`THREAD_FROZEN`); `sched_first_unfrozen` says who is not there yet, `sched_thaw_all` lets go. Invisible to parents;
   SIGCONT does not thaw and a thaw does not continue a stopped thread; SIGKILL ends a frozen program. Hibernation and the

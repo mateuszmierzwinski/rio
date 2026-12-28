@@ -423,6 +423,13 @@ void sched_futex_expect_user(virt_t addr);
 void sched_futex_expect_no_more(void);
 bool sched_futex_nobody_waits_user(virt_t addr);
 
+/* `minikern.wakefree` (plan K4.2, stage 2e): a private futex wake that finds somebody is made under
+ * the scheduler's lock alone, from the trap handler's short way. `sched_futex_wake_user_free` answers
+ * false when that is not on (or cannot be: no process), and the wake goes the long way. Only with the
+ * scheduler's lock on; before any thread runs. */
+void sched_wake_without_the_kernel_lock(bool on);
+bool sched_futex_wake_user_free(virt_t addr, uint32_t count, uint32_t bits, uint32_t *woke);
+
 /* Moves up to `count` waiters from the user futex `from` to `to` without
  * waking them (FUTEX_REQUEUE): a condition variable's broadcast hands its
  * waiters to the mutex one at a time instead of waking them all to fight
