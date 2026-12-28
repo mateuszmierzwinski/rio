@@ -193,6 +193,9 @@ struct thread {
  * successor could choose one another hart is already running. */
 struct hartstate {
     uint64_t armed_at; /* `arming_changes` + 1 when this hart last armed its timer; 0: to be worked out again */
+    uint32_t armed_for;    /* the thread it was armed for (its `current` then) */
+    uint64_t armed_slice;  /* and that thread's slice's start */
+    uint64_t armed_ns;     /* when: an answer stands a millisecond at most (the beat's hooks are not in the count) */
     uint64_t idle_ksp;
     /* Where the thread this hart last resumed continues: the return address
      * its last `context_switch` saved (the frame's first word). Read before
@@ -445,13 +448,19 @@ static void keep_the_sets(uint32_t slot, uint8_t state) {
 
 /* **What a hart's timer was armed for, and whether that still holds** (2026-12-28, plan K4.2 stage 1).
  * `sched_arm_timer` answers from who wants a hart and with what weight and class, the sleepers'
- * deadlines, the running thread and its slice's start. Each change of those moves this count: every
- * `set_state`, every deadline entered, every change of a class. A hart keeps the count it armed at
+ * deadlines, the running thread and its slice's start. What can make an armed answer wrong in a way
+ * that matters moves this count: the threads that want a hart becoming two or more, or fewer than two
+ * (a slice begins or ends to exist), a deadline entered, a change of a class. **Not every change of a
+ * state** (it was, and under a browser no hart's answer stood for a microsecond: every way back to a
+ * program worked it out again, a tenth of all the time the kernel lock was held): a slice armed for
+ * yesterday's weights fires a little early or late, and the tick judges it by today's. A hart keeps
+ * the count it armed at
  * (`armed_at`, plus one so that 0 is "not armed for anything known"); its own timer interrupt forgets
  * it. On the way back to a program, a hart whose count still stands need not work the answer out
  * again: it would be the same. The beat's hooks (network, alarms) are not in it: a hart is always
  * armed for the next beat, which looks at them. */
 static uint64_t arming_changes;
+static uint64_t armings_that_stood, armings_worked_out;
 static uint64_t plain_returns, full_returns;
 static bool every_return_in_full = true; /* the plain return is asked for (minikern.plainreturn) while it is new */
 
@@ -663,12 +672,13 @@ static void leave_mark(uint32_t *unused) {
 }
 
 static uint32_t lock_report(char *out, uint32_t room) {
-    return (uint32_t)kfmt_snprintf(out, room, "lock: %s\nlock_order_breaches: %u\nlock_takes: %llu\nlock_contended: %llu\nlock_stuck: %llu\n"
+    return (uint32_t)kfmt_snprintf(out, room, "lock: %s\narmings_that_stood: %llu\narmings_worked_out: %llu\nlock_order_breaches: %u\nlock_takes: %llu\nlock_contended: %llu\nlock_stuck: %llu\n"
                                               "lock_worst_wait_cycles: %llu\nresumes_that_took_the_kernel_lock: %llu\n"
                                               "loop_kernel_lock_takes: %llu\nunload_waits: %llu\n"
                                               "unload_waits_given_up: %llu\n",
                                    !sched_lock_on ? "off (minikern.onelock)" : switch_free ? "on, and no kernel lock across a switch"
                                                                                            : "on",
+                                   (unsigned long long)armings_that_stood, (unsigned long long)armings_worked_out,
                                    klock_order_breaches(), (unsigned long long)lock_takes,
                                    (unsigned long long)lock_contended, (unsigned long long)lock_stuck,
                                    (unsigned long long)lock_worst_wait, (unsigned long long)resumes_that_took_the_lock,
@@ -731,6 +741,8 @@ static void switch_keeping_the_mark(uint64_t *save_sp, uint64_t load_sp) {
 
 static void set_state(uint32_t slot, uint8_t state) __attribute__((noinline));
 
+static void note_who_wants_a_hart(uint32_t slot, uint8_t state);
+
 static void set_state(uint32_t slot, uint8_t state) {
     uint32_t hart = smp_hart_index();
     if (hart < SMP_MAX_HARTS && sched_entered[hart] != 0u) {
@@ -738,9 +750,19 @@ static void set_state(uint32_t slot, uint8_t state) {
     } else {
         note_unmarked((uint64_t)(uintptr_t)__builtin_return_address(0));
     }
-    arming_changes++;
-    keep_the_sets(slot, state);
-    count_the_sleeper(slot, state);
+    {
+        uint32_t wanted_before = wanting;
+        keep_the_sets(slot, state);
+        count_the_sleeper(slot, state);
+        note_who_wants_a_hart(slot, state);
+        arming_changes += (wanted_before < 2u) != (wanting < 2u) ? 1u : 0u;
+    }
+    states[slot] = state;
+    waiting += state == THREAD_RUNNABLE ? 1u : 0u;
+}
+
+/* The counts of who wants a hart, as `slot` leaves its old state for `state`. */
+static void note_who_wants_a_hart(uint32_t slot, uint8_t state) {
     if (states[slot] == THREAD_RUNNABLE) {
         waiting--;
     }
@@ -749,13 +771,11 @@ static void set_state(uint32_t slot, uint8_t state) {
         wanting_weight -= counted_weight[slot];
         counted_weight[slot] = 0;
     }
-    states[slot] = state;
     if (state == THREAD_RUNNABLE || state == THREAD_RUNNING) {
         counted_weight[slot] = threads[slot].weight == 0 ? FAIR_NICE0_WEIGHT : threads[slot].weight;
         wanting++;
         wanting_weight += counted_weight[slot];
     }
-    waiting += state == THREAD_RUNNABLE ? 1u : 0u;
 }
 
 /* Harts the scheduler must not place work on.
@@ -4612,6 +4632,19 @@ static void stop_the_clock(struct hartstate *h) {
  * the comparator is reliably ahead of the clock when it is written. */
 #define TIMER_MIN_AHEAD_NS 50000ull /* 50 us */
 
+/* **The timer is not worked out again while what it was armed for still holds** (2026-12-28): the
+ * same thread in the same slice, nothing that matters changed since (`arming_changes`), and less than
+ * a millisecond ago (the beat's hooks are asked afresh at least that often). The way back to a
+ * program asked every time: 1.3 us under the kernel lock, 1.8 million times in two minutes. */
+#define ARMING_STANDS_NS 1000000ull
+
+static bool the_arming_stands(const struct hartstate *h) {
+    bool stands = h->armed_at == arming_changes + 1u && h->armed_for == h->current &&
+                  h->armed_slice == h->slice_started && timer_ns_recent() - h->armed_ns < ARMING_STANDS_NS;
+    armings_that_stood += stands ? 1u : 0u, armings_worked_out += stands ? 0u : 1u;
+    return stands;
+}
+
 void sched_arm_timer(void) {
     struct hartstate *h = me();
     uint64_t when;
@@ -4623,7 +4656,11 @@ void sched_arm_timer(void) {
     if (!dynticks_wanted) {
         return;
     }
+    if (the_arming_stands(h)) {
+        return;
+    }
     h->armed_at = arming_changes + 1u; /* before the answer is worked out: a change during it is seen next time */
+    h->armed_for = h->current, h->armed_slice = h->slice_started, h->armed_ns = timer_ns_recent();
     when = next_deadline(h);
     h->untimed = false;
     /* **What this hart decided to arm for, when a sleeper is waiting.**

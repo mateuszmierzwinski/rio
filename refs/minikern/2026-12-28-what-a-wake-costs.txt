@@ -70,3 +70,25 @@ After all three (12.1 s held of 20 s, more calls made in the same time):
 The reference page (onet.pl, headless, three loads) after changes 1 and 2:
 42, 36 and 35 s, the kernel lock held 15 to 19 s of each: no faster than
 before (33 to 36 s). A page load is not bound by the lock.
+
+The way back to a program, the same afternoon
+---------------------------------------------
+The return path's steps were a fifth of the held time, and the largest of
+them the timer's arming: 1.47 us, at every trap. A hart's armed answer was
+thrown away by every change of any thread's state anywhere, so under a
+browser it never stood. Now it is thrown away by what can make it wrong in
+a way that matters (the threads that want a hart becoming two or more, or
+fewer than two; a deadline entered; a change of class), and
+sched_arm_timer itself returns at once while the same thread is in the same
+slice, nothing of that changed and less than a millisecond has passed.
+
+  step of the return        before          after
+  the timer's arming        1.47 us         0.66 us
+  the whole return          4.92 us         3.77 us
+  traps served in 20 s      583,839         680,952   (+17%)
+  armings that stood        none            55%
+
+The held time in 20 s is the same 12.3 s: the lock is as busy, and does a
+sixth more in it. Timed wakes are as late as before (81 to 115 us on
+average), no deadline lost, the stress loop 8 rounds of 8, warm page loads
+26 and 27 s.
