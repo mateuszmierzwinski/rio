@@ -72,10 +72,11 @@ static struct canvas_rect all_damage(const struct scene *s, uint32_t n);
 static struct canvas_rect whole_tiles(struct canvas_rect r, const struct scene *s);
 static int draw(struct gpu *g, const struct accel_list *list, struct canvas_rect in, bool covers);
 
-/* DISPLAYD_FLIP: the renderer opened onto the display card's two buffers. False, with the card let
- * go, when it is not asked for or any step fails: the back buffer's way is taken then. */
+/* The renderer opened onto the display card's two buffers: the default since 2026-12-28 (Matt, who
+ * watched a film with it: smooth, no tearing). False, with the card let go, when DISPLAYD_NO_FLIP is
+ * set or any step fails: the back buffer's way, copied to the screen, is taken then. */
 static bool onto_the_displays_buffers(struct gpu *g, const struct scene *s) {
-    if (getenv("DISPLAYD_FLIP") == NULL || !flip_open(&g->flip, s->back.width, s->back.height)) {
+    if (getenv("DISPLAYD_NO_FLIP") != NULL || !flip_open(&g->flip, s->back.width, s->back.height)) {
         return false;
     }
     g->renderer = accel_open_onto_two(g->flip.buffer[0].dmabuf, g->flip.buffer[1].dmabuf, (uint32_t)s->back.width,

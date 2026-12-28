@@ -61,7 +61,7 @@ struct gpu {
     uint64_t shared, freshened; /* surfaces taken as they lie, and parts of them written out of the caches */
     uint32_t not_shared_said;   /* times a surface that could not be shared was reported */
     bool tried;             /* the renderer was opened, or could not be */
-    /* **Frames shown by flips** (DISPLAYD_FLIP, plan E2.15): the renderer draws into the display
+    /* **Frames shown by flips** (plan E2.15; DISPLAYD_NO_FLIP is the control): the renderer draws into the display
      * card's two buffers in turn and each finished frame is flipped to at the vsync; the back
      * buffer and its copy to the screen are not used. A buffer is two frames old when its turn
      * comes, so a frame redraws this frame's damage and the one before's (`drawn_before`). */

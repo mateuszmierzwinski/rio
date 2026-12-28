@@ -4,4 +4,9 @@
 # it every frame is composed on a processor, as before. -d also shows the four
 # painted demo windows the desktop was first measured with; -L lifts a dragged
 # window onto the overlay plane; -P keeps off the display's cursor plane.
+#
+# Frames reach the screen by page flips (the display card's two buffers in
+# turn, each shown at a vsync: no tearing) since 2026-12-28. To go back to
+# drawing into a back buffer and copying it to the screen:
+#   export DISPLAYD_NO_FLIP=1
 DISPLAYD_ARGS="-g"
