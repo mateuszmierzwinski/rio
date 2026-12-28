@@ -820,7 +820,9 @@ static void take_input(void) {
  * plane's position, and nothing is drawn. */
 static void lift(uint32_t id) {
     struct canvas_rect at;
-    if (scene_place(&d.scene, id, &at) != 0 || !screen_lift(&d.screen, &d.back, canvas_clip(&d.back, at), at.x, at.y)) {
+    struct canvas shown = d.back; /* the picture on the screen: the back buffer, or with flips the buffer shown */
+    (void)gpu_shown(&d.gpu, &shown);
+    if (scene_place(&d.scene, id, &at) != 0 || !screen_lift(&d.screen, &shown, canvas_clip(&d.back, at), at.x, at.y)) {
         return;
     }
     scene_hide(&d.scene, id, true);
@@ -896,6 +898,22 @@ static _Atomic uint64_t beam_vsync_us;
 static _Atomic uint32_t beam_refresh_mhz;
 static uint64_t beam_waits, beam_waited_us; /* rectangles that waited for the beam, and for how long in all */
 
+/* **With flips, /dev/fb0 is not what the screen shows**, and vncd (and a screenshot) read /dev/fb0:
+ * once a second the looking thread copies the buffer on the screen into it. Slow memory to read (it
+ * is past the caches) and nothing waits for it: a remote view is a second behind, the monitor is not.
+ * The buffer may be flipped away or drawn into meanwhile: a mirror with a seam for one second. */
+static void mirror_what_is_shown(void) {
+    struct canvas shown;
+    if (!gpu_shown(&d.gpu, &shown) || d.screen.fb.px == NULL) {
+        return;
+    }
+    for (int32_t y = 0; y < shown.height && y < d.screen.fb.height; y++) {
+        memcpy(d.screen.fb.px + (size_t)y * (size_t)d.screen.fb.stride, shown.px + (size_t)y * (size_t)shown.stride,
+               (size_t)(shown.width < d.screen.fb.width ? shown.width : d.screen.fb.width) * 4u);
+    }
+    screen_told_all(&d.screen);
+}
+
 /* /proc/display's two lines about the beam, read by the looking thread. DISPLAYD_NO_BEAM: never
  * (the control: frames are copied whenever they are finished, as before 2026-12-28). */
 static void look_at_the_beam(void) {
@@ -964,6 +982,9 @@ static void show_leaving_rows(uint32_t first, uint32_t count) {
  * leaves as it came. No window, no panel after this (d.leaving). */
 static void farewell(enum desktop_leaving asked) {
     enum desktop_leaving why = d.leaving ? DESKTOP_STAYING : asked;
+    if (why != DESKTOP_STAYING) {
+        gpu_stop_flipping(&d.gpu); /* the leaving screen is drawn into /dev/fb0: that picture back on the screen first */
+    }
     enum bootlogo_status says = why == DESKTOP_RESTARTING ? BOOTLOGO_RESTARTING : BOOTLOGO_SHUTTING_DOWN;
     const struct bootlogo_frame f = {d.back.px, (uint32_t)d.back.width, (uint32_t)d.back.height, (uint32_t)d.back.stride};
     if (why != DESKTOP_STAYING && bootlogo_draw_saying(&f, 0, says)) {
@@ -1457,6 +1478,7 @@ static void *keep_looking(void *unused) {
     sysmeter_init(&meters, &shadow);
     for (;;) {
         sysmeter_sample(&meters, &shadow, now());
+        mirror_what_is_shown();
         look_at_the_beam();
         look_at_the_files(&l);
         a_picture_for_this_step();

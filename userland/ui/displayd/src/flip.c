@@ -106,15 +106,16 @@ static bool make_buffer(struct flip *f, struct flip_buffer *b) {
     return b->map != NULL || refused("mapping it");
 }
 
-/* The first buffer on the screen, in the mode the card runs. */
-static bool show_the_first(struct flip *f) {
+/* Buffer `which` on the screen at once, in the mode the card runs: how the first frame gets there
+ * (a flip asks for something to flip from). */
+static bool show_at_once(struct flip *f, uint32_t which) {
     struct crtc c = {.crtc_id = f->crtc};
     if (ioctl(f->card, GETCRTC, &c) != 0 || c.mode_valid == 0) {
         return refused("the card's mode");
     }
     c.set_connectors_ptr = (uint64_t)(uintptr_t)&f->connector, c.count_connectors = 1;
-    c.fb_id = f->buffer[0].framebuffer, c.x = 0, c.y = 0;
-    return ioctl(f->card, SETCRTC, &c) == 0 || refused("showing the first buffer");
+    c.fb_id = f->buffer[which & 1u].framebuffer, c.x = 0, c.y = 0;
+    return ioctl(f->card, SETCRTC, &c) == 0 || refused("showing the first frame");
 }
 
 bool flip_open(struct flip *f, int32_t width, int32_t height) {
@@ -125,9 +126,8 @@ bool flip_open(struct flip *f, int32_t width, int32_t height) {
     }
     if (!find_the_output(f)) {
         (void)refused("its output");
-    } else if (make_buffer(f, &f->buffer[0]) && make_buffer(f, &f->buffer[1]) && show_the_first(f)) {
-        memset(f->buffer[0].map, 0, (size_t)f->bytes), memset(f->buffer[1].map, 0, (size_t)f->bytes);
-        return true;
+    } else if (make_buffer(f, &f->buffer[0]) && make_buffer(f, &f->buffer[1])) {
+        return true; /* nothing of them is shown until the first frame is drawn (flip_show) */
     }
     flip_close(f);
     return false;
@@ -135,10 +135,18 @@ bool flip_open(struct flip *f, int32_t width, int32_t height) {
 
 bool flip_show(struct flip *f, uint32_t which) {
     struct page_flip p = {.crtc_id = f->crtc, .fb_id = f->buffer[which & 1u].framebuffer, .flags = FLIP_EVENT};
-    if (f->card < 0 || ioctl(f->card, PAGE_FLIP, &p) != 0) {
+    if (f->card < 0) {
         return false;
     }
-    f->waiting = true, f->asked++;
+    if (!f->shown) {
+        f->shown = show_at_once(f, which);
+        f->showing = which & 1u;
+        return f->shown;
+    }
+    if (ioctl(f->card, PAGE_FLIP, &p) != 0) {
+        return false;
+    }
+    f->waiting = true, f->asked++, f->showing = which & 1u;
     return true;
 }
 

@@ -34,6 +34,10 @@ void screen_close(struct screen *s);
 /* The rectangle of `back` (screen-sized) onto the screen. */
 void screen_show(struct screen *s, const struct canvas *back, struct canvas_rect r);
 
+/* All of the frame was written by its owner (a mirror of what the display's own buffers show): told
+ * to the kernel as changed, which is how whoever reads /dev/fb0 learns of it. */
+void screen_told_all(struct screen *s);
+
 /* The cursor's picture (32 x 32 premultiplied), and where its tip is: on the
  * display's cursor plane when it has one (moving it draws nothing), else on
  * the overlay plane. */

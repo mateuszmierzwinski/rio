@@ -30,3 +30,20 @@ What ends the waiting is not a better guess but no copy: the finished buffer sho
 With the firmware switching contexts (the kernel's default from this day) and frames on their own clock,
 the film: the desktop 59.8 frames a second, 419 of 460 rectangles waited for the beam 3.8 ms each, the
 browser 24.5 to 25.8 pictures a second.
+
+Frames shown by flips (plan E2.15), the same day, behind DISPLAYD_FLIP: displayd holds the display card, the
+accelerant draws into its two buffers in turn and each finished frame is flipped to at the vsync; nothing is
+copied to the scanned frame and nothing waits for the beam. A frame redraws what changed in this frame and
+in the one before (each buffer is two frames old). /dev/fb0 is kept as a mirror, once a second, for vncd.
+
+The film in Firefox, 20 s:                 copy, waiting for the beam    flips
+  flips taken / late (the kernel's count)  -                             460 / 0
+  the desktop's frames a second            59.8                          60.0
+  composing a frame                        14.1 ms                       7.7 ms
+  rectangles that waited for the beam      419 of 460, 3.8 ms each       none
+  frames from the video unit               about 620                     611
+  pictures the browser's window showed     24.5 to 25.8 a second         19.5 to 22.5 a second
+
+The Go gate passes with it on. Not the default yet: a window dragged onto the overlay plane, the pointer's
+plane, hibernation and a pulled cable have not been tried with the card held, and the remote view is a second
+behind. Not yet judged by eye.

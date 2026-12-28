@@ -109,6 +109,11 @@ void screen_show(struct screen *s, const struct canvas *back, struct canvas_rect
     }
 }
 
+void screen_told_all(struct screen *s) {
+    struct fb_dirty d = {0, 0, (uint32_t)s->fb.width, (uint32_t)s->fb.height};
+    (void)ioctl(s->fd, MINIKERN_FBIO_DIRTY, &d);
+}
+
 void screen_cursor_picture(struct screen *s, const uint32_t *picture, int32_t tip_x, int32_t tip_y) {
     s->tip_x = tip_x, s->tip_y = tip_y;
     s->cursor_shown = false; /* a new picture is placed again, also where the old one was */

@@ -28,16 +28,19 @@ struct flip {
     uint32_t pitch; /* bytes a row */
     uint64_t bytes;
     struct flip_buffer buffer[2];
+    bool shown;        /* one of the buffers is on the screen (until then the console's picture is) */
+    uint32_t showing;  /* which was shown last */
     bool waiting;      /* a flip was asked for and its event has not been read */
     uint64_t asked, taken, timed_out;
 };
 
-/* Opens the card, makes the two buffers of `width` x `height` (four bytes a pixel) and their
- * framebuffers, and shows the first. False, with everything let go and the reason on stderr, when
+/* Opens the card and makes the two buffers of `width` x `height` (four bytes a pixel) and their
+ * framebuffers; the console's picture stays on the screen until the first flip_show. False, with everything let go and the reason on stderr, when
  * the card is not there, is somebody's, or refuses a step: the caller goes on as before. */
 bool flip_open(struct flip *f, int32_t width, int32_t height);
 
-/* Buffer `which` (0 or 1) is shown from the next vsync on. False when the card refuses. */
+/* Buffer `which` (0 or 1) is shown: the first time at once, in the mode the card runs; after that
+ * from the next vsync on, with an event to wait for. False when the card refuses. */
 bool flip_show(struct flip *f, uint32_t which);
 
 /* Waits until the flip asked for was taken (its event), at most `milliseconds`. True when it was,

@@ -20,9 +20,11 @@
 #ifndef DISPLAYD_GPU_H
 #define DISPLAYD_GPU_H
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "flip.h"
 #include "fromlist.h"
 #include "glyphs.h"
 #include "text.h"
@@ -59,6 +61,15 @@ struct gpu {
     uint64_t shared, freshened; /* surfaces taken as they lie, and parts of them written out of the caches */
     uint32_t not_shared_said;   /* times a surface that could not be shared was reported */
     bool tried;             /* the renderer was opened, or could not be */
+    /* **Frames shown by flips** (DISPLAYD_FLIP, plan E2.15): the renderer draws into the display
+     * card's two buffers in turn and each finished frame is flipped to at the vsync; the back
+     * buffer and its copy to the screen are not used. A buffer is two frames old when its turn
+     * comes, so a frame redraws this frame's damage and the one before's (`drawn_before`). */
+    struct flip flip;
+    bool flipping;
+    bool flipped_once;
+    struct canvas_rect drawn_before;
+    _Atomic uint32_t flip_showing; /* which buffer is on the screen, for the mirror's thread */
     struct gpu_picture wallpaper, panel;
     struct gpu_picture panel_glass; /* the said panel's glass */
     bool panel_listed;              /* the last frame drew the panel from its list: its pixels' picture is behind */
@@ -99,6 +110,15 @@ void gpu_said_lists(struct gpu *g, bool on);
  * are asked for; NULL for one that is not installed. For drawing what
  * programs said, on the GPU or, with scene_paint_said, on a processor. */
 const struct canvas_font *const *gpu_fonts(struct gpu *g);
+
+/* While frames are shown by flips: the buffer on the screen as a canvas a processor may read (slowly:
+ * the memory is past the caches), for a window lifted onto the drag plane and for the mirror kept in
+ * /dev/fb0; false when frames are not flipped (the back buffer is the picture then). */
+bool gpu_shown(struct gpu *g, struct canvas *out);
+
+/* The card let go: the console's picture (/dev/fb0) is on the screen again. Before the leaving
+ * screen is drawn there. */
+void gpu_stop_flipping(struct gpu *g);
 
 /* One line of where the frames' time went, for the server's report. */
 void gpu_report(const struct gpu *g);

@@ -68,6 +68,69 @@ void gpu_share_surfaces(struct gpu *g, gpu_area_of area_of, void *ctx) {
 /* The renderer, opened at the first frame: onto the back buffer's area when
  * there is one (the area is given to the GPU here, with all a processor
  * drew into it so far), with pictures of its own otherwise. */
+static struct canvas_rect all_damage(const struct scene *s, uint32_t n);
+static struct canvas_rect whole_tiles(struct canvas_rect r, const struct scene *s);
+static int draw(struct gpu *g, const struct accel_list *list, struct canvas_rect in, bool covers);
+
+/* DISPLAYD_FLIP: the renderer opened onto the display card's two buffers. False, with the card let
+ * go, when it is not asked for or any step fails: the back buffer's way is taken then. */
+static bool onto_the_displays_buffers(struct gpu *g, const struct scene *s) {
+    if (getenv("DISPLAYD_FLIP") == NULL || !flip_open(&g->flip, s->back.width, s->back.height)) {
+        return false;
+    }
+    g->renderer = accel_open_onto_two(g->flip.buffer[0].dmabuf, g->flip.buffer[1].dmabuf, (uint32_t)s->back.width,
+                                      (uint32_t)s->back.height, g->flip.pitch);
+    if (g->renderer == NULL) {
+        flip_close(&g->flip);
+        return false;
+    }
+    g->flipping = true;
+    return true;
+}
+
+bool gpu_shown(struct gpu *g, struct canvas *out) {
+    uint32_t which = atomic_load(&g->flip_showing) & 1u;
+    if (!g->flipping || !g->flipped_once || g->flip.buffer[which].map == NULL) {
+        return false;
+    }
+    *out = (struct canvas){g->flip.buffer[which].map, g->flip.width, g->flip.height, (int32_t)(g->flip.pitch / 4u)};
+    return true;
+}
+
+void gpu_stop_flipping(struct gpu *g) {
+    if (g->flipping) {
+        (void)accel_finish(g->renderer);
+        flip_close(&g->flip);
+        g->flipping = false, g->flipped_once = false;
+    }
+}
+
+/* One frame by a flip: what changed in this frame and in the one before, drawn whole into the buffer
+ * that is not on the screen (once the flip before was taken, so that buffer is free), and flipped
+ * to. The first frame draws everything. -1 when the GPU or the card refuses. */
+static int32_t flip_frame(struct gpu *g, struct scene *s, struct scene_pictures *pictures, struct accel_list *list,
+                          uint32_t n) {
+    struct canvas_rect whole = {0, 0, s->back.width, s->back.height};
+    struct canvas_rect now_changed = whole_tiles(all_damage(s, n), s);
+    struct canvas_rect in = g->flipped_once ? rect_union(now_changed, g->drawn_before) : whole;
+    double from = now();
+    (void)flip_wait(&g->flip, 50);
+    accel_list_reset(list);
+    scene_list(s, pictures, in, list);
+    if (draw(g, list, in, true) != 0 || !flip_show(&g->flip, accel_drawn_into(g->renderer))) {
+        return -1;
+    }
+    atomic_store(&g->flip_showing, accel_drawn_into(g->renderer));
+    /* What the other buffer lacks when its turn comes: what changed in this frame; after the first
+     * frame, everything (it has never been drawn into). */
+    g->drawn_before = g->flipped_once ? now_changed : whole;
+    g->flipped_once = true;
+    g->spent_drawing += now() - from;
+    scene_composed(s);
+    g->frames++;
+    return (int32_t)n;
+}
+
 static bool renderer_of(struct gpu *g, const struct scene *s) {
     int dmabuf;
     if (g->tried) {
@@ -78,8 +141,12 @@ static bool renderer_of(struct gpu *g, const struct scene *s) {
      * time: a descriptor a frame, the table of 1,024 full within seconds of the first GPU frame, and from
      * then on no program's surface could be shared (each asks for a descriptor too) and every changed
      * pixel was uploaded instead (2026-12-27). */
-    dmabuf = g->back != NULL ? back_area_for_gpu(g->back) : -1;
     (void)setenv("PVR_I_WANT_A_BROKEN_VULKAN_DRIVER", "1", 0); /* Mesa's word for this GPU's driver; RIO ships it patched and tested */
+    if (onto_the_displays_buffers(g, s)) {
+        fprintf(stderr, "displayd: the GPU draws into the display's two buffers, shown by flips\n");
+        return true;
+    }
+    dmabuf = g->back != NULL ? back_area_for_gpu(g->back) : -1;
     if (dmabuf >= 0) {
         g->renderer = accel_open_onto(dmabuf, (uint32_t)s->back.width, (uint32_t)s->back.height,
                                       (uint32_t)s->back.stride * 4u);
@@ -481,7 +548,7 @@ static int draw(struct gpu *g, const struct accel_list *list, struct canvas_rect
     double from;
     int rc;
     send_the_atlas(g); /* glyphs the list just asked for, before the frame that samples them */
-    rc = g->back != NULL ? accel_frame_in(g->renderer, list, in.x, in.y, in.w, in.h, covers, &t)
+    rc = g->back != NULL || g->flipping ? accel_frame_in(g->renderer, list, in.x, in.y, in.w, in.h, covers, &t)
                          : accel_frame(g->renderer, list, 0xff000000u, &t);
     g->spent_recording += t.listed, g->spent_handing += t.handed + t.waited;
     from = now();
@@ -574,7 +641,7 @@ int32_t gpu_compose(struct gpu *g, struct scene *s, void (*show)(void *ctx, stru
         (void)scene_paint_said(s); /* drawn from their pixels: the pixels are made */
     }
     /* A window whose program drew no pixels is not composed by a processor: its small frames are the GPU's too. */
-    if (g->back != NULL && scene_small_and_plain(s, SMALL_FRAME_PIXELS) && !scene_has_unpainted(s) &&
+    if (g->back != NULL && !g->flipping && scene_small_and_plain(s, SMALL_FRAME_PIXELS) && !scene_has_unpainted(s) &&
         getenv("DISPLAYD_GPU_EVERY_FRAME") == NULL) {
         return small_frame(g, s, show, ctx);
     }
@@ -582,6 +649,9 @@ int32_t gpu_compose(struct gpu *g, struct scene *s, void (*show)(void *ctx, stru
     accel_list_init(&list, quads, ACCEL_QUADS_MAX, batches, ACCEL_BATCHES_MAX, s->back.width, s->back.height);
     pictures_of(g, s, &pictures);
     g->spent_pictures += now() - from, from = now();
+    if (g->flipping) {
+        return flip_frame(g, s, &pictures, &list, n);
+    }
     covers = list_the_damage(s, &pictures, n, in, &list);
     if (draw(g, &list, in, covers) != 0) {
         return -1;
