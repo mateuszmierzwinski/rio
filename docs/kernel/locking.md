@@ -218,6 +218,24 @@ browser's held time and the place where a mistake costs data.
 
 ## 5. What is deliberately not in it
 
+- **The direction for the run queues (Matt, 2026-12-28, after the measurement below): "use per-core queues
+  with selective work-stealing, cluster/domain awareness, and push/pull load balancing rather than either a
+  raw global lock or isolated per-core FIFOs."** So the end state is a queue a hart, done properly, and
+  neither of the two variants measured below is it: the one queue is the "raw global" one, and the four
+  queues built that day are close to the isolated kind (they balance only when a thread wakes and take from
+  another queue only when their own is empty), which is why a film got worse with them. What the proper
+  form adds, each piece to be measured on the film and the page against the one queue:
+  - **push at a wake**: a woken thread goes to an idle hart if there is one (its last hart first when that
+    one is idle: its cache is warm), and only otherwise waits in its last hart's queue;
+  - **pull when idle, selectively**: an idle hart takes from the busiest queue, the thread that has waited
+    longest and has not just run there (a thread that ran a moment ago is worth leaving for its hart);
+    never one its mask of harts forbids;
+  - **balance from time to time**: at the tick, a hart whose queue is two shorter than the longest pulls
+    one over, so that a long queue does not stay long while every hart is busy;
+  - **domains**: the JH7110 has one (four like harts under one shared second-level cache), so every hart
+    is every other's neighbour; the queues are grouped by domain all the same, so that a machine with two
+    clusters would steal inside a cluster first;
+  - a lock a queue, once stage 2 has made the scheduler's lock: the queue's lock is that lock split by hart.
 - **Measured, 2026-12-28, at Matt's word ("two variants ... I need numbers")**: one queue against a queue
   a hart (`minikern.runqueues=4`), two boots each, `refs/minikern/2026-12-28-one-run-queue-against-four.txt`.
   The film in Firefox: the video unit gives out 31 frames a second with one queue and 17 to 25 with four;
