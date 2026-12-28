@@ -432,6 +432,8 @@ static void note_unmarked(uint64_t caller) {
     }
 }
 
+static uint32_t calls_out_report(char *out, uint32_t room);
+
 uint32_t sched_lock_report(char *out, uint32_t room) {
     uint32_t at = (uint32_t)kfmt_snprintf(out, room, "marked_changes: %llu\nunmarked_changes: %llu\n",
                                           (unsigned long long)marked_changes, (unsigned long long)unmarked_changes);
@@ -439,7 +441,7 @@ uint32_t sched_lock_report(char *out, uint32_t room) {
         at += (uint32_t)kfmt_snprintf(out + at, room - at, "unmarked: %llx %llu\n", (unsigned long long)unmarked[i].caller,
                                       (unsigned long long)unmarked[i].times);
     }
-    return at < room ? at : room;
+    return at < room ? at + calls_out_report(out + at, room - at) : room;
 }
 
 /* An entry of the scheduler marks itself for as long as it runs: SCHED_ENTRY at its top, undone at
@@ -477,6 +479,33 @@ static void switch_keeping_the_mark(uint64_t *save_sp, uint64_t load_sp) {
     if (hart < SMP_MAX_HARTS) {
         sched_entered[hart] = mine;
     }
+}
+
+/* **The scheduler's calls out to the rest of the kernel, counted by whether a mark is held** (2a):
+ * with a lock of its own the scheduler may call nothing from inside it, so each of these that is
+ * made with the mark held is to be moved to after the mark is laid down. /proc/schedlock lists them. */
+#define OUT_KINDS 10u
+static const char *const out_names[OUT_KINDS] = {"kobject_unregister", "kobject_register", "uspace_by_pid", "file_lost",
+                                                 "uspace_release_address_space", "uspace_adopt_address_space",
+                                                 "uspace_became_reapable", "uspace_zero_ahead", "uspace_exit",
+                                                 "timer_housekeeping_due"};
+static uint64_t out_marked[OUT_KINDS], out_unmarked[OUT_KINDS];
+
+static void calls_out(uint32_t kind) {
+    uint32_t hart = smp_hart_index();
+    bool marked = hart < SMP_MAX_HARTS && sched_entered[hart] != 0u;
+    out_marked[kind] += marked ? 1u : 0u, out_unmarked[kind] += marked ? 0u : 1u;
+}
+
+#define CALLS_OUT(kind) calls_out(kind)
+
+static uint32_t calls_out_report(char *out, uint32_t room) {
+    uint32_t at = 0;
+    for (uint32_t k = 0; k < OUT_KINDS && at < room; k++) {
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "calls_out %s: %llu with the mark, %llu without\n", out_names[k],
+                                      (unsigned long long)out_marked[k], (unsigned long long)out_unmarked[k]);
+    }
+    return at < room ? at : room;
 }
 
 #define SCHED_ENTRY uint32_t sched_entry_mark __attribute__((cleanup(leave_mark), unused)) = enter_mark()
@@ -671,6 +700,7 @@ int sched_init(struct uproc *proc, const struct trapframe *frame, uint64_t sp, u
         if (is_kernel_thread(i)) {
             continue; /* a driver's, from before there was an init */
         }
+        CALLS_OUT(0); /* kobject_unregister */
         kobject_unregister(&threads[i].object);
         end_interest(&threads[i]);
         threads[i] = (struct thread){0};
@@ -809,6 +839,7 @@ static int stack_for_slot(uint32_t slot, phys_t *stack) {
 static void register_thread(struct thread *t) {
     const struct thread *creator = running_thread();
     const char *name = creator != NULL ? creator->object.name : t->proc->name;
+    CALLS_OUT(1); /* kobject_register */
     (void)kobject_register(&t->object, KOBJ_THREAD, t->proc->pid, name);
 }
 
@@ -943,6 +974,7 @@ int sched_start_kernel_thread(const char *name, void (*fn)(void *), void *arg, u
                                     .vruntime = min_vruntime(),
                                     .harts = ~0ull,
                                     .rt_priority = priority};
+    CALLS_OUT(1); /* kobject_register */
     (void)kobject_register(&threads[slot].object, KOBJ_THREAD, 0, name);
     prepare_switch(&threads[slot], kernel_thread_start);
     set_state(slot, THREAD_RUNNABLE);
@@ -979,6 +1011,7 @@ static bool space_is_alive(const struct uproc *p) {
     if (!p->shares_pt) {
         return true;
     }
+    CALLS_OUT(2); /* uspace_by_pid */
     owner = uspace_by_pid(p->parent_pid);
     return owner != NULL && owner->built && owner->pt.root_phys == p->pt.root_phys;
 }
@@ -1152,6 +1185,7 @@ static void make_it_leave(uint32_t slot) {
 /* A thread ends in the middle of a call: somebody else gives its files back. */
 static void lose_its_files(struct thread *t) {
     for (uint32_t i = 0; i < FD_USE_MAX && t->uses[i] != NULL; i++) {
+        CALLS_OUT(3); /* file_lost */
         file_lost(t->uses[i]);
         t->uses[i] = NULL;
     }
@@ -1162,6 +1196,7 @@ static void abandon(struct thread *t) {
     phys_t stack = t->kstack;
     bool owned = t->owns_stack;
     lose_its_files(t);
+    CALLS_OUT(0); /* kobject_unregister */
     kobject_unregister(&t->object);
     end_interest(t);
     *t = (struct thread){0}; /* no stale pointers left in it */
@@ -2402,10 +2437,12 @@ uint32_t sched_bad_resumes(void) {
 static void load_the_space_of(struct hartstate *h, const struct thread *t) {
     bool gone = t->proc != NULL && !space_is_alive(t->proc);
     if (t->proc == NULL || gone) {
+        CALLS_OUT(4); /* uspace_release_address_space */
         uspace_release_address_space();
         h->loaded = NULL;
         kernel_table_resumes += gone ? 1u : 0u;
     } else if (h->loaded != t->proc) {
+        CALLS_OUT(5); /* uspace_adopt_address_space */
         uspace_adopt_address_space(t->proc);
         h->loaded = t->proc;
     }
@@ -2542,6 +2579,7 @@ static void yield_to_scheduler(void) {
  * on its hart and the zombie is not yet reapable. */
 static void wake_the_reaper(struct uproc *p) {
     if (p != NULL && p->zombie && sched_threads_of(p) == 0) {
+        CALLS_OUT(6); /* uspace_became_reapable */
         uspace_became_reapable(p);
     }
 }
@@ -2552,6 +2590,7 @@ static void let_go_of(struct hartstate *h, uint32_t t) {
     if (ended) {
         set_state(t, THREAD_FREE);
         lose_its_files(&threads[t]);
+        CALLS_OUT(0); /* kobject_unregister */
         kobject_unregister(&threads[t].object);
     }
     h->current = SCHED_NO_THREAD;
@@ -2573,6 +2612,7 @@ static void let_go_of(struct hartstate *h, uint32_t t) {
  * one `satp` write when the hart wakes to run that process again. */
 static void unload_before_idling(struct hartstate *h) {
     if (h->loaded != NULL) {
+        CALLS_OUT(4); /* uspace_release_address_space */
         uspace_release_address_space();
         h->loaded = NULL;
     }
@@ -2603,6 +2643,7 @@ uint64_t sched_harts_with_space(const struct uproc *p) {
 void sched_forget_address_space(const struct uproc *p) {
     struct hartstate *h = me();
     if (h->loaded == p) {
+        CALLS_OUT(4); /* uspace_release_address_space */
         uspace_release_address_space();
     }
     for (uint32_t i = 0; i < SMP_MAX_HARTS; i++) {
@@ -2708,6 +2749,7 @@ void sched_run(void) {
             unload_before_idling(h);
             /* After the unload: the lock is released while zeroing, and a
              * process table this hart still had loaded could be freed. */
+            CALLS_OUT(7); /* uspace_zero_ahead */
             if (klock_held() && uspace_zero_ahead()) {
                 continue;
             }
@@ -3328,6 +3370,7 @@ void sched_exit_thread(int64_t status) {
      * `uspace_run` — which may be on a different hart, which is why it is
      * recorded rather than returned. */
     if (sched_live_threads_of(t->proc) == 0) {
+        CALLS_OUT(8); /* uspace_exit */
         uspace_exit(status);
     }
     /* Its kernel stack is still being stood on, so it is freed by
@@ -3650,6 +3693,7 @@ static uint64_t slice_deadline(const struct hartstate *h) {
  */
 static void check_deadline_is_armed(const char *where) {
     uint64_t soonest = earliest_deadline();
+    CALLS_OUT(9); /* timer_housekeeping_due */
     uint64_t chores = timer_housekeeping_due();
     /* The beat counts: a lost one is a polled device that has stopped and a
      * protocol whose timers never fire, which is as silent as a lost sleep. */
@@ -3702,6 +3746,7 @@ static void report_lost_deadline(const char *where, uint64_t soonest) {
  * beat is always somebody's — and `check_deadline_is_armed` says so out loud
  * if this reasoning is ever wrong. */
 static uint64_t housekeeping_deadline(const struct hartstate *h) {
+    CALLS_OUT(9); /* timer_housekeeping_due */
     uint64_t chores = timer_housekeeping_due();
     (void)h;
     if (chores == 0) {
@@ -3783,6 +3828,7 @@ static uint64_t next_deadline(const struct hartstate *h) {
  * than a machine that stopped.
  */
 static void stop_the_clock(struct hartstate *h) {
+    CALLS_OUT(9); /* timer_housekeeping_due */
     uint64_t chores = timer_housekeeping_due();
     if (h->current != SCHED_NO_THREAD) {
         if (chores != 0 && !armed_somewhere(chores)) {

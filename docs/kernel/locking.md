@@ -176,9 +176,12 @@ judged as section 6 says. None changes what a program sees.
   of the run state passes, counts the changes that come from an entry marked as the scheduler's
   (`SCHED_ENTRY`: a scoped mark, laid down before a switch and taken up by the resumed thread on whatever
   hart) and those that come from none, with their callers (`/proc/schedlock`). 31 entries are marked: under
-  a film in Firefox 1.09 million changes in 40 s, none unmarked; after the Go gate's boot, none. Still to
-  do in 2a: the reads of the run state and the harts' fields, the calls out from inside, and the mark made
-  a lock.
+  a film in Firefox 1.09 million changes in 40 s, none unmarked; after the Go gate's boot, none. **The calls out, counted the same way** (a film in
+  Firefox, 40 s): with the mark held only the rare ones of a thread's birth and end (`kobject_register`
+  639, `kobject_unregister` 1,063, `uspace_became_reapable` 53, `file_lost` 8); the frequent ones (the
+  address space loaded and let go at a resume, 383,000; the zeroing ahead, 346,000; the beat's "when
+  next", 3.3 million) are made outside it already. Still to do in 2a: those four moved to after the mark
+  is laid down, the reads of the run state and the harts' fields, and the mark made a lock.
 - **2b. Sleepers that cannot lose a wake without the big lock.** Every sleep becomes "enter the wait,
   check, block": `sched_wait_on`, `sched_sleep_until` and the futex wait mark the thread as waiting on its
   channel under the scheduler lock *before* the caller's last look at its condition, and a wake that
