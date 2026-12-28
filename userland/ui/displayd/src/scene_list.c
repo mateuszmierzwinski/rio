@@ -17,6 +17,25 @@ static void layer_at(struct accel_list *l, uint32_t picture, const struct canvas
     }
 }
 
+/* One round corner of a program's body from its picture: the square of twice the corner's side whose own
+ * round corner is this one (at round_x, round_y), drawn as a rounded layer and cut to the corner. The
+ * three rectangles of the body leave the corners out, and until 2026-12-28 nothing drew them on the GPU:
+ * a corner showed the window's glass. */
+static void corner_of(struct accel_list *l, uint32_t picture, const struct window *w, struct canvas_rect square,
+                      int32_t round_x, int32_t round_y) {
+    const int32_t was[4] = {l->clip_x, l->clip_y, l->clip_w, l->clip_h};
+    struct canvas_rect in = rect_intersect(square, (struct canvas_rect){was[0], was[1], was[2], was[3]});
+    float side = (float)(2 * square.w), width = (float)w->surface.width, height = (float)w->surface.height;
+    struct accel_rect uv = {(float)(round_x - w->at.x) / width, (float)(round_y - w->at.y) / height, side / width,
+                            side / height};
+    if (rect_empty(in)) {
+        return;
+    }
+    accel_clip(l, in.x, in.y, in.w, in.h);
+    accel_layer_round(l, (struct accel_rect){(float)round_x, (float)round_y, side, side}, picture, uv, (float)square.w);
+    accel_clip(l, was[0], was[1], was[2], was[3]);
+}
+
 /* What a program drew, in the body under its tab: the three rectangles
  * scene_compose draws (all but the corners), each with its part of the
  * picture, which may be larger than the window. */
@@ -29,6 +48,9 @@ static void body_of(struct accel_list *l, uint32_t picture, const struct window 
     for (uint32_t i = 0; i < 3u; i++) {
         accel_part(l, whole, ALL, picture, as_accel(parts[i]), w->opaque);
     }
+    corner_of(l, picture, w, (struct canvas_rect){w->at.x + w->at.w - r, top, r, r}, w->at.x + w->at.w - 2 * r, top);
+    corner_of(l, picture, w, (struct canvas_rect){w->at.x, foot, r, r}, w->at.x, foot - r);
+    corner_of(l, picture, w, (struct canvas_rect){w->at.x + w->at.w - r, foot, r, r}, w->at.x + w->at.w - 2 * r, foot - r);
 }
 
 /* The list's clip cut to `part`, the list a program said drawn inside it, and the clip put back. */

@@ -110,7 +110,7 @@ static void test_a_said_bodys_corners_are_round(void) {
     struct accel_from how = {.atlas = &atlas, .atlas_texture = 9};
     struct scene_pictures p = {.wallpaper = 1, .said = &how};
     struct canvas surface = {px, 200, 150, 200};
-    uint32_t id, rounds = 0;
+    uint32_t id, rounds = 0, slot = 0;
     fresh();
     canvas_atlas_init(&atlas, coverage, 64);
     canvas_list_init(&said, items, 2, NULL, 0);
@@ -124,6 +124,19 @@ static void test_a_said_bodys_corners_are_round(void) {
         rounds += quads[i].shape[0] == (float)s.radius && quads[i].rect[2] == (float)(2 * s.radius) ? 1u : 0u;
     }
     CHECK(s.radius > 0 && rounds == 3);
+    /* drawn from its pixels, the corners are its picture's, as rounded layers of the long shader */
+    scene_say(&s, id, NULL, false);
+    while (slot < SCENE_WINDOWS_MAX && s.window[slot].id != id) {
+        slot++;
+    }
+    p.window[slot].surface = 7;
+    rounds = 0;
+    accel_list_reset(&l), scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    for (uint32_t i = 0; i < l.n; i++) {
+        bool corner = quads[i].shape[0] == (float)s.radius && quads[i].shape[2] == (float)ACCEL_LAYER;
+        rounds += corner && accel_quad_paints(&quads[i]) == ACCEL_PAINTS_SHAPES ? 1u : 0u;
+    }
+    CHECK(rounds == 3);
 }
 
 /* An opaque program's surface is a solid quad: what is under it is shed. */

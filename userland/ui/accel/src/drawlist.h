@@ -115,6 +115,9 @@ void accel_picture_opaque(struct accel_list *l, struct accel_rect r, uint32_t te
  * window's shadow, its glass, what its program drew), laid over what is
  * there, all of it at `alpha` (255: as it is). */
 void accel_layer(struct accel_list *l, struct accel_rect r, uint32_t texture, struct accel_rect uv, uint32_t alpha);
+/* A layer with round corners: what a program drew, where its window is round. Cut to one corner
+ * with the clip, it is that corner of the window's content. */
+void accel_layer_round(struct accel_list *l, struct accel_rect r, uint32_t texture, struct accel_rect uv, float radius);
 /* `part` of the picture that would fill `whole` with `uv`: its matching part
  * of the texture, as a solid quad when the texture is known to have no
  * see-through pixel there, as a layer (premultiplied) otherwise. What a

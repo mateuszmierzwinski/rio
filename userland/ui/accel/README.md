@@ -409,5 +409,7 @@ a body were drawn and nothing drew the corner squares between them, so a corner 
 (seen where the content at a corner is not its paper: rio-settings' side list at the bottom left). A said
 window's corners are now drawn from the fills that cover them, each as a rounded square cut to the corner
 (`said_corner`; `refs/ui/2026-12-27-a-said-windows-round-corners.png`); words and small shapes inside a
-corner's 12 pixels are left out. **A window drawn from its pixels on the GPU still has glass-only corners**:
-its picture is premultiplied and the renderer has no rounded layer.
+corner's 12 pixels are left out. **A window drawn from its pixels has its corners too** (2026-12-28): each
+is its picture as a rounded layer cut to the corner (`accel_layer_round`, `corner_of` in displayd's
+`scene_list.c`); a layer with a round edge goes through the long shader, which already multiplied a
+layer by its coverage.

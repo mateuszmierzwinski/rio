@@ -112,6 +112,11 @@ void accel_layer(struct accel_list *l, struct accel_rect r, uint32_t texture, st
     add(l, &(struct item){.r = r, .uv = uv, .top = tint, .bottom = tint, .texture = texture, .kind = ACCEL_LAYER});
 }
 
+void accel_layer_round(struct accel_list *l, struct accel_rect r, uint32_t texture, struct accel_rect uv, float radius) {
+    add(l, &(struct item){.r = r, .uv = uv, .top = 0xffffffffu, .bottom = 0xffffffffu, .texture = texture,
+                          .radius = radius, .soft = 1.0f, .kind = ACCEL_LAYER});
+}
+
 void accel_glass(struct accel_list *l, struct accel_rect whole, struct accel_rect part, uint32_t patch,
                  uint32_t mask, uint32_t veil, bool solid) {
     struct accel_rect its = {(part.x - whole.x) / whole.w, (part.y - whole.y) / whole.h, part.w / whole.w,
@@ -137,6 +142,9 @@ enum accel_paints accel_quad_paints(const struct accel_quad *q) {
     }
     if (kind == ACCEL_SOLID) {
         return square_and_opaque ? ACCEL_PAINTS_SOLID : ACCEL_PAINTS_SHAPES;
+    }
+    if (kind == ACCEL_LAYER && q->shape[1] != 0.0f) {
+        return ACCEL_PAINTS_SHAPES; /* a layer with a round edge: the long shader works the edge out */
     }
     if (kind == ACCEL_PICTURE_SOLID && !square_and_opaque) {
         return ACCEL_PAINTS_SHAPES; /* a tinted or shaped one is a picture like any other */
