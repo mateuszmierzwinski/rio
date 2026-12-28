@@ -132,7 +132,8 @@ ssh never showed what was typed; three more boots and three runs without a boot 
 this or may be chance, and is not explained. So it is asked for with `minikern.plainreturn` and every
 return goes the whole way by default; three boots of the gate pass that way. Before it is the default
 again: the stress programs of section 6 with it on, and the failing case found or shown to happen
-without it.
+without it. (Tried the same day: the gate's 39 checks ten times in a row on one boot with it on, all
+passed, 64% of the returns plain. The failure was on a fresh boot and has not been seen again.)
 
 ### Stage 2: the scheduler lock
 
