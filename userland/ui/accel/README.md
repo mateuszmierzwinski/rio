@@ -397,12 +397,14 @@ them and the program rasterises nothing. Two steps are in, both pure and tested 
 
 | 8. The window's own pixels | `canvas/src/list.h` (`CANVAS_ITEM_PIXELS`), `canvas.c`, `accel/src/fromlist.c`, `displayd/src/scene_list.c`, `gpu.c` | **A picture in a said window.** A picture with nothing see-through, copied or laid into the window (`canvas_copy`, `canvas_draw` at full opacity), is said as "this rectangle is the window's own pixels" and is the one thing a saying program still rasterises. displayd keeps the picture of a window whose list has such an item and draws that rectangle from it, the rest from the list; a replay into the window leaves those pixels where they are. A see-through picture, a scaled one, a blur or a shadow still make the redraw pixels. **rio-settings' Desktop pane (nine thumbnails) is a list now: against its pixel picture 0.095 levels a channel on average over the screen** (`refs/ui/2026-12-27-settings-pictures-in-a-said-window.png`). |
 
+| 9. The panel | `displayd/src/desktop.c` (`desktop_panel_glass`, `desktop_panel_content`), `displayd_main.c` (`say_the_panel`), `scene.c` (`scene_say_panel`), `scene_list.c`, `gpu.c` | **displayd's own panel is a list.** Its glass (the blurred wallpaper, frosted and rounded) is a picture of its own that changes with the wallpaper and the look; the clock, the date, the meters, the taskbar and the status icons are said over it at every change and not rasterised. On a processor (composing without the GPU, the `USR2` control) the scene paints the panel from the glass and the list, as it does a said window. `DISPLAYD_PANEL_PIXELS` is the control. On the board, from its list against from pixels: 0.02 to 0.10 levels a channel over the screen (the clock and the meters move between pictures; `refs/ui/2026-12-28-the-panel-drawn-from-its-list.png`). |
+
 Not yet: 14 draws where one would
 do (a run of words breaks the batch, since glyphs sample the atlas and shapes the white pixel: a white
 pixel in the atlas would join them). A said list is the whole of a window's content, which is how the file manager and the demo redraw; a
 pop-up keeps its pixels; the terminal copies glyph pictures and stays on pixels until pictures are items.
 **Next:** saying on by default once it has been lived with (it is `RIO_SAY=1` or `2` now); settings and
-the panel (displayd's own drawing); pop-ups. **The round corners of a program's body** (found on the way): composing on the GPU, the three rectangles of
+pop-ups; the desktop's icons and the Menu tab, which displayd draws into the wallpaper. **The round corners of a program's body** (found on the way): composing on the GPU, the three rectangles of
 a body were drawn and nothing drew the corner squares between them, so a corner showed the window's glass
 (seen where the content at a corner is not its paper: rio-settings' side list at the bottom left). A said
 window's corners are now drawn from the fills that cover them, each as a rounded square cut to the corner

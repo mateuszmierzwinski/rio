@@ -80,6 +80,13 @@ struct scene {
     const struct canvas *panel;  /* drawn on top, at panel_at; NULL: none */
     struct canvas_rect panel_at;
     bool panel_under;            /* the panel lies on the wallpaper, under every window (scene_set_panel_under) */
+    /* The panel said (scene_say_panel): its glass a picture of its own, its
+     * content a list in the panel's coordinates. `panel` then holds older
+     * pixels (`panel_unpainted`) until scene_paint_said makes them. */
+    const struct canvas *panel_glass;
+    const struct canvas_list *panel_said;
+    uint32_t panel_glass_stamp; /* moves when the glass was drawn again */
+    bool panel_unpainted;
     struct canvas_glass glass;
     bool patches_only;           /* scene_patches_only */
     int32_t radius;              /* windows' corners */
@@ -168,7 +175,12 @@ void scene_window_changed(struct scene *s, uint32_t id, struct canvas_rect insid
  * program drew no pixels for it. */
 void scene_say(struct scene *s, uint32_t id, const struct canvas_list *said, bool unpainted);
 
-/* Whether any window's pixels are behind what it said. */
+/* The panel's content is this list over this glass from now on (both NULL:
+ * its pixels again). `glass_changed`: the glass was drawn again. Both stay
+ * the caller's. The caller damages what changed, as it does for pixels. */
+void scene_say_panel(struct scene *s, const struct canvas *glass, const struct canvas_list *said, bool glass_changed);
+
+/* Whether any window's pixels, or the panel's, are behind what was said. */
 bool scene_has_unpainted(const struct scene *s);
 
 /* The system's fonts by their numbers (text.h), for drawing what was said

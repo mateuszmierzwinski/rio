@@ -410,6 +410,22 @@ static void keep_window(struct gpu *g, uint32_t slot, struct scene *s) {
     scene_taken(s, slot);
 }
 
+/* The panel: said and lists drawn, only its glass is a picture, whole again when it was drawn again;
+ * otherwise its pixels, all of them once after a stretch of being said (they were not kept meanwhile). */
+static void keep_the_panel(struct gpu *g, const struct scene *s, struct scene_pictures *out) {
+    bool listed = s->panel_said != NULL && s->panel_glass != NULL && out->said != NULL;
+    out->panel_glass = 0u;
+    if (listed) {
+        keep_stamped(g, &g->panel_glass, s->panel_glass, s->panel_glass_stamp);
+        out->panel_glass = g->panel_glass.number;
+    } else if (g->panel_listed && has_picture(g, &g->panel, s->panel)) {
+        upload(g, &g->panel, s->panel, (struct canvas_rect){0, 0, s->panel->width, s->panel->height});
+    } else {
+        keep_under_damage(g, &g->panel, s->panel, s->panel_at.x, s->panel_at.y, s);
+    }
+    g->panel_listed = out->panel_glass != 0u;
+}
+
 /* The renderer's numbers for the scene's canvases, after all were kept in step. */
 static void pictures_of(struct gpu *g, struct scene *s, struct scene_pictures *out) {
     if (!g->said_ready) {
@@ -417,7 +433,7 @@ static void pictures_of(struct gpu *g, struct scene *s, struct scene_pictures *o
     }
     out->said = g->said.atlas != NULL && !g->said_off ? &g->said : NULL;
     keep_under_damage(g, &g->wallpaper, s->wallpaper, 0, 0, s);
-    keep_under_damage(g, &g->panel, s->panel, s->panel_at.x, s->panel_at.y, s);
+    keep_the_panel(g, s, out);
     out->wallpaper = g->wallpaper.number, out->panel = g->panel.number;
     for (uint32_t slot = 0; slot < SCENE_WINDOWS_MAX; slot++) {
         keep_window(g, slot, s);

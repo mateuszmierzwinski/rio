@@ -24,6 +24,7 @@
 /* The renderer's picture for each of the scene's canvases; 0: none. */
 struct scene_pictures {
     uint32_t wallpaper, panel;
+    uint32_t panel_glass; /* the said panel's glass; 0: the panel is drawn from `panel`, its pixels */
     struct {
         uint32_t shadow, surface, frame;
         /* The window's glass: whole, as scene_compose keeps it; or, with

@@ -178,6 +178,24 @@ static void window_of(const struct scene *s, const struct scene_pictures *p, uin
     layer_at(l, p->window[slot].frame, &w->frame, w->at.x, w->at.y);
 }
 
+/* The panel: its pixels, or, said, its glass and its list over it, cut to the panel. */
+static void panel_of(const struct scene *s, const struct scene_pictures *p, struct accel_list *l) {
+    const int32_t was[4] = {l->clip_x, l->clip_y, l->clip_w, l->clip_h};
+    struct canvas_rect in = rect_intersect(s->panel_at, (struct canvas_rect){was[0], was[1], was[2], was[3]});
+    if (s->panel_said == NULL || s->panel_glass == NULL || p->said == NULL || p->panel_glass == 0u) {
+        layer_at(l, p->panel, s->panel, s->panel_at.x, s->panel_at.y);
+        return;
+    }
+    layer_at(l, p->panel_glass, s->panel_glass, s->panel_at.x, s->panel_at.y);
+    if (rect_empty(in)) {
+        return;
+    }
+    p->said->x = (float)s->panel_at.x, p->said->y = (float)s->panel_at.y, p->said->pixels = 0u;
+    accel_clip(l, in.x, in.y, in.w, in.h);
+    accel_from_list(l, s->panel_said, p->said);
+    accel_clip(l, was[0], was[1], was[2], was[3]);
+}
+
 void scene_list(const struct scene *s, const struct scene_pictures *p, struct canvas_rect inside,
                 struct accel_list *l) {
     struct accel_rect screen = {0, 0, (float)s->back.width, (float)s->back.height};
@@ -186,7 +204,7 @@ void scene_list(const struct scene *s, const struct scene_pictures *p, struct ca
         accel_part(l, screen, ALL, p->wallpaper, screen, true);
     }
     if (s->panel != NULL && s->panel_under) {
-        layer_at(l, p->panel, s->panel, s->panel_at.x, s->panel_at.y);
+        panel_of(s, p, l);
     }
     for (uint32_t i = 0; i < s->windows; i++) {
         if (!s->window[s->order[i]].hidden) {
@@ -194,6 +212,6 @@ void scene_list(const struct scene *s, const struct scene_pictures *p, struct ca
         }
     }
     if (s->panel != NULL && !s->panel_under) {
-        layer_at(l, p->panel, s->panel, s->panel_at.x, s->panel_at.y);
+        panel_of(s, p, l);
     }
 }

@@ -60,6 +60,8 @@ struct gpu {
     uint32_t not_shared_said;   /* times a surface that could not be shared was reported */
     bool tried;             /* the renderer was opened, or could not be */
     struct gpu_picture wallpaper, panel;
+    struct gpu_picture panel_glass; /* the said panel's glass */
+    bool panel_listed;              /* the last frame drew the panel from its list: its pixels' picture is behind */
     struct {
         struct gpu_picture shadow, glass, surface, frame;
         struct gpu_picture surface_before; /* the shared picture shown before this one: a program that draws on the GPU shows two in turn */

@@ -90,15 +90,23 @@ void screen_close(struct screen *s) {
     s->fd = -1;
 }
 
+#define SHOW_BAND 32 /* rows copied and told to the display at a time */
+
+/* From the top, a band of rows at a time, each told to the display as it is copied (the kernel
+ * writes it out of the caches then): the copy reaches the display row by row and keeps ahead of
+ * the beam when it begins above it (beam.h). Copied whole and told at the end, the rows would all
+ * arrive at once, wherever the beam was by then. */
 void screen_show(struct screen *s, const struct canvas *back, struct canvas_rect r) {
-    struct fb_dirty d;
     r = canvas_clip(&s->fb, r);
-    for (int32_t y = r.y; y < r.y + r.h; y++) {
-        memcpy(s->fb.px + (size_t)y * (size_t)s->fb.stride + (size_t)r.x,
-               back->px + (size_t)y * (size_t)back->stride + (size_t)r.x, (size_t)r.w * 4u);
+    for (int32_t top = r.y; top < r.y + r.h; top += SHOW_BAND) {
+        int32_t rows = r.y + r.h - top < SHOW_BAND ? r.y + r.h - top : SHOW_BAND;
+        struct fb_dirty d = {(uint32_t)r.x, (uint32_t)top, (uint32_t)r.w, (uint32_t)rows};
+        for (int32_t y = top; y < top + rows; y++) {
+            memcpy(s->fb.px + (size_t)y * (size_t)s->fb.stride + (size_t)r.x,
+                   back->px + (size_t)y * (size_t)back->stride + (size_t)r.x, (size_t)r.w * 4u);
+        }
+        (void)ioctl(s->fd, MINIKERN_FBIO_DIRTY, &d);
     }
-    d = (struct fb_dirty){(uint32_t)r.x, (uint32_t)r.y, (uint32_t)r.w, (uint32_t)r.h};
-    (void)ioctl(s->fd, MINIKERN_FBIO_DIRTY, &d);
 }
 
 void screen_cursor_picture(struct screen *s, const uint32_t *picture, int32_t tip_x, int32_t tip_y) {

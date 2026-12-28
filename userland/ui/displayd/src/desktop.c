@@ -129,7 +129,7 @@ uint32_t desktop_panel_close_at(struct canvas_rect at, const struct panel_state 
 
 /* Light glass: the blurred wallpaper under the panel, frosted nearly white,
  * a hairline round it, rounded. */
-static void panel_glass(struct canvas *panel, const struct canvas *blurred, struct canvas_rect at) {
+void desktop_panel_glass(struct canvas *panel, const struct canvas *blurred, struct canvas_rect at) {
     struct canvas_rect all = {0, 0, panel->width, panel->height};
     canvas_fill(panel, all, 0);
     canvas_draw(panel, 0, 0, blurred, at, 255);
@@ -272,13 +272,21 @@ struct canvas_rect desktop_panel_meters(struct canvas *panel, const struct canva
     return strip;
 }
 
-void desktop_panel(struct canvas *panel, const struct canvas *blurred, struct canvas_rect at,
-                   const struct panel_state *st) {
-    panel_glass(panel, blurred, at);
+struct canvas_rect desktop_panel_meters_at(const struct canvas *panel) {
+    return (struct canvas_rect){0, METERS_STRIP_TOP, panel->width, METERS_STRIP_HEIGHT};
+}
+
+void desktop_panel_content(struct canvas *panel, const struct panel_state *st) {
     clock_and_date(panel, st);
     meters(panel, st);
     for (uint32_t i = 0; i < st->tasks && i < PANEL_TASKS_MAX; i++) {
         task_row(panel, st, i);
     }
     status_icons(panel, st, panel->height - STATUS_FOOT);
+}
+
+void desktop_panel(struct canvas *panel, const struct canvas *blurred, struct canvas_rect at,
+                   const struct panel_state *st) {
+    desktop_panel_glass(panel, blurred, at);
+    desktop_panel_content(panel, st);
 }

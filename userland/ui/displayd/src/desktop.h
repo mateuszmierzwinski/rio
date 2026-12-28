@@ -105,6 +105,16 @@ uint32_t desktop_panel_window_at(struct canvas_rect panel_at, const struct panel
 void desktop_panel(struct canvas *panel, const struct canvas *blurred, struct canvas_rect panel_at,
                    const struct panel_state *st);
 
+/* The panel's two halves, for a composer that keeps them apart (the glass a
+ * picture that changes with the wallpaper and the look, the content a list
+ * said anew at every change): `desktop_panel` is the one, then the other.
+ * The content is fills, rounded rectangles, triangles and words only. */
+void desktop_panel_glass(struct canvas *panel, const struct canvas *blurred, struct canvas_rect panel_at);
+void desktop_panel_content(struct canvas *panel, const struct panel_state *st);
+
+/* Where the meters' strip is in the panel. */
+struct canvas_rect desktop_panel_meters_at(const struct canvas *panel);
+
 /* Only the meters' strip of the panel drawn again (its glass, then the four
  * meters), and where that strip is in the panel: what changes every second,
  * a twelfth of the panel, while the rest stands. The same pixels as

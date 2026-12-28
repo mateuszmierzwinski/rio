@@ -14,6 +14,7 @@ _COPTS = [
 cc_library(
     name = "core",
     srcs = [
+        "src/beam.c",
         "src/chrome.c",
         "src/clients.c",
         "src/demo.c",
@@ -27,6 +28,7 @@ cc_library(
         "src/wm.c",
     ],
     hdrs = [
+        "src/beam.h",
         "src/chrome.h",
         "src/clients.h",
         "src/demo.h",
@@ -89,6 +91,17 @@ cc_library(
     ],
     copts = _COPTS,
     strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "beam_test",
+    size = "small",
+    srcs = ["test/beam_test.c"],
+    copts = _COPTS,
+    deps = [
+        ":check",
+        ":core",
+    ],
 )
 
 cc_test(

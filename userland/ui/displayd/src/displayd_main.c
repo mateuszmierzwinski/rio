@@ -22,6 +22,7 @@
 #include <spawn.h>
 #include <unistd.h>
 
+#include "beam.h"
 #include "cursor.h"
 #include "client_areas.h"
 #include "clients.h"
@@ -78,6 +79,9 @@ static const char *const part_names[5] = {"input and the cursor", "programs' req
 static struct {
     struct screen screen;
     struct canvas back, wallpaper, blurred, panel;
+    struct canvas panel_glass;    /* the panel's glass alone, for the GPU: its content is said (panel_said) */
+    struct canvas_list panel_said;
+    bool font_known;              /* the font is one of the system's: what is drawn with it can be said */
     struct scene scene;
     struct demo demo;
     struct panel_state panel_state;
@@ -886,7 +890,42 @@ static double now(void) {
     return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
 }
 
+/* The last vsync and the display's rate, as the looking thread read them from the kernel a second
+ * ago at most (each one word: no lock). 0: not known, and nothing waits for the beam. */
+static _Atomic uint64_t beam_vsync_us;
+static _Atomic uint32_t beam_refresh_mhz;
+static uint64_t beam_waits, beam_waited_us; /* rectangles that waited for the beam, and for how long in all */
+
+/* /proc/display's two lines about the beam, read by the looking thread. DISPLAYD_NO_BEAM: never
+ * (the control: frames are copied whenever they are finished, as before 2026-12-28). */
+static void look_at_the_beam(void) {
+    char line[96];
+    unsigned long long last = 0;
+    unsigned mhz = 0;
+    FILE *f = getenv("DISPLAYD_NO_BEAM") == NULL ? fopen("/proc/display", "r") : NULL;
+    while (f != NULL && fgets(line, sizeof line, f) != NULL) {
+        (void)sscanf(line, "vsync_last_us: %llu", &last);
+        (void)sscanf(line, "refresh_mhz: %u", &mhz);
+    }
+    if (f != NULL) {
+        fclose(f);
+    }
+    atomic_store(&beam_refresh_mhz, mhz);
+    atomic_store(&beam_vsync_us, last);
+}
+
+/* A finished rectangle to the screen, when the beam is not in it (beam.h). */
 static void show(void *ctx, struct canvas_rect r) {
+    struct timespec t;
+    struct beam b = {atomic_load(&beam_vsync_us), atomic_load(&beam_refresh_mhz), d.back.height};
+    uint32_t wait;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    wait = beam_wait_us(&b, (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u, r.y, r.h);
+    if (wait != 0u) {
+        struct timespec nap = {0, (long)wait * 1000L};
+        (void)nanosleep(&nap, NULL);
+        beam_waits++, beam_waited_us += wait;
+    }
     screen_show(ctx, &d.back, r);
 }
 
@@ -1007,6 +1046,41 @@ static void date_of(const struct tm *tm, char *out, size_t room) {
     snprintf(out, room, "%s %s %d, %d", day, month, tm->tm_mday, tm->tm_year + 1900);
 }
 
+#define PANEL_ITEMS 768u
+#define PANEL_WORDS 4096u
+
+/* The panel's content said as a list over the glass kept beside it, and nothing rasterised (plan
+ * E2.17): the GPU draws the glass's picture and the list. False when it cannot be said (no GPU, a
+ * font that is not the system's, more than the list holds): the caller draws pixels. */
+static bool say_the_panel(bool glass_changed) {
+    static struct canvas_item items[PANEL_ITEMS];
+    static char words[PANEL_WORDS];
+    if (!d.gpu_on || !d.font_known || d.panel_glass.px == NULL || getenv("DISPLAYD_PANEL_PIXELS") != NULL) {
+        return false;
+    }
+    canvas_list_init(&d.panel_said, items, PANEL_ITEMS, words, PANEL_WORDS);
+    canvas_saying(&d.panel_said, &d.panel);
+    canvas_saying_only(true);
+    desktop_panel_content(&d.panel, &d.panel_state);
+    canvas_saying(NULL, NULL);
+    if (d.panel_said.dropped != 0) {
+        return false;
+    }
+    scene_say_panel(&d.scene, &d.panel_glass, &d.panel_said, glass_changed);
+    return true;
+}
+
+/* The whole panel: its glass drawn again and its content said, or all of it as pixels. */
+static void draw_the_panel(void) {
+    if (d.gpu_on && d.panel_glass.px != NULL) {
+        desktop_panel_glass(&d.panel_glass, &d.blurred, d.scene.panel_at);
+    }
+    if (!say_the_panel(true)) {
+        scene_say_panel(&d.scene, NULL, NULL, false);
+        desktop_panel(&d.panel, &d.blurred, d.scene.panel_at, &d.panel_state);
+    }
+}
+
 /* The panel redrawn: the time and date now, the meters, the taskbar. */
 static void update_panel(void) {
     time_t t = time(NULL);
@@ -1015,7 +1089,7 @@ static void update_panel(void) {
     d.panel_state.hour = tm.tm_hour, d.panel_state.minute = tm.tm_min;
     date_of(&tm, d.panel_state.date, sizeof d.panel_state.date);
     tasks_now();
-    desktop_panel(&d.panel, &d.blurred, d.scene.panel_at, &d.panel_state);
+    draw_the_panel();
     scene_damage_from(&d.scene, d.scene.panel_at, d.scene.panel_under ? -1 : (int32_t)SCENE_WINDOWS_MAX);
 }
 
@@ -1063,6 +1137,7 @@ static int bring_up_desktop(const struct options *o) {
     d.scene.veil = DESKTOP_WINDOW_VEIL;
     d.scene.panel_at = desktop_panel_at(w, h);
     if (load_font(o->font)) {
+        d.font_known = canvas_font_is(&d.font, o->font);
         d.panel_state.font = &d.font;
         desktop_icons(&d.wallpaper, &d.font);
         desktop_menu_tab(&d.wallpaper, &d.font);
@@ -1070,6 +1145,7 @@ static int bring_up_desktop(const struct options *o) {
         fprintf(stderr, "displayd: no font at %s: no text\n", o->font);
     }
     d.has_demo = o->demo, d.icon = -1, d.tip_over = PANEL_STATUS_NONE;
+    (void)make_screen_canvas(&d.panel_glass, d.scene.panel_at.w, d.scene.panel_at.h); /* without it the panel stays pixels */
     if (!make_screen_canvas(&d.panel, d.scene.panel_at.w, d.scene.panel_at.h) ||
         (d.has_demo && demo_open(&d.demo, &d.scene, d.panel_state.font) != 0)) {
         return -1;
@@ -1381,6 +1457,7 @@ static void *keep_looking(void *unused) {
     sysmeter_init(&meters, &shadow);
     for (;;) {
         sysmeter_sample(&meters, &shadow, now());
+        look_at_the_beam();
         look_at_the_files(&l);
         a_picture_for_this_step();
         memcpy(l.meter, shadow.meter, sizeof l.meter);
@@ -1442,7 +1519,15 @@ static bool take_the_look(const struct looked *l) {
  * composed, not the whole panel (a second of every frame's time, 14 ms and
  * 15 ms under a load, for a few bars). */
 static void update_meters(void) {
-    struct canvas_rect strip = desktop_panel_meters(&d.panel, &d.blurred, d.scene.panel_at, &d.panel_state);
+    struct canvas_rect strip = desktop_panel_meters_at(&d.panel);
+    if (d.scene.panel_said == NULL || !say_the_panel(false)) {
+        if (d.scene.panel_said != NULL) { /* said until now and no longer sayable: all of it as pixels */
+            draw_the_panel();
+            strip = (struct canvas_rect){0, 0, d.panel.width, d.panel.height};
+        } else {
+            strip = desktop_panel_meters(&d.panel, &d.blurred, d.scene.panel_at, &d.panel_state);
+        }
+    }
     strip.x += d.scene.panel_at.x, strip.y += d.scene.panel_at.y;
     scene_damage_from(&d.scene, strip, d.scene.panel_under ? -1 : (int32_t)SCENE_WINDOWS_MAX);
 }
@@ -1624,6 +1709,9 @@ static void report(double took) {
     for (uint32_t i = 0; i < 5u; i++) {
         printf("displayd: the longest %s took: %.2f ms\n", part_names[i], d.stats.worst[i] * 1e3);
     }
+    printf("displayd: rectangles that waited for the beam before they were copied to the screen: %llu, %.2f ms each\n",
+           (unsigned long long)beam_waits, beam_waits != 0 ? (double)beam_waited_us / 1e3 / (double)beam_waits : 0.0);
+    beam_waits = 0, beam_waited_us = 0;
     printf("displayd: a key to its window's next picture: %llu keys, %.2f ms on average, %.2f ms at most\n",
            (unsigned long long)d.stats.keys, d.stats.key_total * 1e3 / (double)(d.stats.keys ? d.stats.keys : 1),
            d.stats.key_worst * 1e3);

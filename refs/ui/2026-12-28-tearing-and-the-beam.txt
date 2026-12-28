@@ -1,0 +1,20 @@
+Tearing, and the copy that waits for the beam, 2026-12-28
+
+Matt, watching the local 1080p film in Firefox on the monitor: "Tearing: only a bit. Barely noticeable, but
+present."
+
+Cause, read from the code: displayd shows a frame by copying its changed rectangles from the back buffer
+into the framebuffer the controller scans (/dev/fb0, screen_fb.c), whenever the frame is finished, and told
+the display of all rows of a rectangle at the end. A rectangle the beam was inside of during that came out
+part old and part new for one scan.
+
+Change: the kernel says when the last vsync was (/proc/display, vsync_last_us); displayd's looking thread
+reads it once a second; a rectangle is copied when the beam is above it or past it, otherwise the copy waits
+until it is past (beam.h), and the copy goes from the top in bands of 32 rows, each told to the display as it
+is copied, so it stays ahead of the beam. DISPLAYD_NO_BEAM is the control.
+
+On the board, idle desktop, six seconds: 361 frames, 60.0 a second, none late; five rectangles waited for
+the beam, 1.33 ms each. /proc/display: refresh_mhz 59999, vsyncs_lost 0.
+
+Not yet judged by eye. The vsync is taken to come as the blank begins; if it comes as the picture begins, a
+rectangle that reaches the top of the screen would still tear in its first rows.

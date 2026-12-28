@@ -571,6 +571,9 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     giving counts and no times. Only the counters the firmware describes as its own are named now
     (`firmware_counters`). **Every measurement of 2026-12-27 after the misaligned counters went in was
     taken on that kernel.** A check for next time: `worst_hold_us` in `/proc/klock` is not single digits.
+  - **`vsync_last_us` in `/proc/display`** (2026-12-28): when the last vsync was, on the clock programs read
+    as CLOCK_MONOTONIC. With `refresh_mhz` a program knows where the beam is; displayd copies a finished
+    rectangle into the scanned frame only when the beam is not in it (`userland/ui/displayd/src/beam.h`).
   - **`node_frames_given` in `/proc/vpu`** (2026-12-28): the frames handed to programs since the boot. Read
     once a second it is a film's rate that asks nothing of the player, whose own log is a write to a file.
   - **A reboot hung once with the unit in that refusing state** (2026-12-27: the console's last line was

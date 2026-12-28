@@ -755,6 +755,15 @@ int display_jh7110_flip_test(phys_t copy, uint32_t flips, uint64_t start_ns) {
     return display_vsync_flip_test(display.fb, copy, flips, start_ns);
 }
 
+/* `vsync_last_us`: when the last vsync was, on the clock programs read as CLOCK_MONOTONIC. With
+ * `refresh_mhz` it says where the beam is at any moment: a display server that copies into the
+ * frame the controller scans starts its copy behind a vsync and keeps ahead of the beam. */
+static uint32_t vsync_last(char *out, uint32_t room, uint64_t last_ns) {
+    char text[24];
+    (void)kfmt_snprintf(text, sizeof text, "%llu", (unsigned long long)(last_ns / 1000u));
+    return status_line(out, room, "vsync_last_us", text);
+}
+
 /* The vsync half of `/proc/display`: frames and flips since the last count
  * was started (the boot, or a flip test). */
 static uint32_t vsync_status(char *out, uint32_t room) {
@@ -767,7 +776,8 @@ static uint32_t vsync_status(char *out, uint32_t room) {
     at += status_number(out + at, room - at, "flips_taken", (uint32_t)b.taken);
     at += status_number(out + at, room - at, "flips_late", (uint32_t)b.late);
     at += status_number(out + at, room - at, "vsync_gap_min_us", (uint32_t)(b.shortest_ns / 1000u));
-    return at + status_number(out + at, room - at, "vsync_gap_max_us", (uint32_t)(b.longest_ns / 1000u));
+    at += status_number(out + at, room - at, "vsync_gap_max_us", (uint32_t)(b.longest_ns / 1000u));
+    return at + vsync_last(out + at, room - at, b.last_ns);
 }
 
 /* The hot-plug half of `/proc/display`. */

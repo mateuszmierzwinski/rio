@@ -333,7 +333,39 @@ void scene_say(struct scene *s, uint32_t id, const struct canvas_list *said, boo
     }
 }
 
+/* All of `from` copied over `to` (the same size), whatever its pixels' alpha. */
+static void canvas_copy_any(struct canvas *to, const struct canvas *from) {
+    for (int32_t y = 0; y < to->height && y < from->height; y++) {
+        memcpy(to->px + (int64_t)y * to->stride, from->px + (int64_t)y * from->stride,
+               (size_t)(to->width < from->width ? to->width : from->width) * sizeof *to->px);
+    }
+}
+
+void scene_say_panel(struct scene *s, const struct canvas *glass, const struct canvas_list *said, bool glass_changed) {
+    bool both = glass != NULL && said != NULL && s->panel != NULL;
+    s->panel_glass = both ? glass : NULL, s->panel_said = both ? said : NULL;
+    s->panel_glass_stamp += both && glass_changed ? 1u : 0u;
+    s->panel_unpainted = both;
+}
+
+/* The panel's pixels made what was said: its glass, then its list over it. Whether they were behind. */
+static bool paint_the_panel(struct scene *s) {
+    struct canvas panel;
+    if (!s->panel_unpainted || s->panel == NULL || s->panel_glass == NULL || s->panel_said == NULL) {
+        return false;
+    }
+    panel = *s->panel;
+    canvas_copy_any(&panel, s->panel_glass);
+    canvas_list_replay(s->panel_said, &panel, s->fonts, s->font_count);
+    s->panel_unpainted = false;
+    scene_damage_from(s, s->panel_at, s->panel_under ? -1 : (int32_t)SCENE_WINDOWS_MAX);
+    return true;
+}
+
 bool scene_has_unpainted(const struct scene *s) {
+    if (s->panel_unpainted) {
+        return true;
+    }
     for (uint32_t i = 0; i < SCENE_WINDOWS_MAX; i++) {
         if (s->window[i].id != 0 && s->window[i].unpainted) {
             return true;
@@ -357,7 +389,7 @@ static bool paint_what_was_said(struct scene *s, struct window *w) {
 }
 
 uint32_t scene_paint_said(struct scene *s) {
-    uint32_t painted = 0;
+    uint32_t painted = paint_the_panel(s) ? 1u : 0u;
     for (uint32_t i = 0; i < SCENE_WINDOWS_MAX; i++) {
         struct window *w = &s->window[i];
         if (paint_what_was_said(s, w)) {
