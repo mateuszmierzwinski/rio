@@ -648,9 +648,22 @@ and the desktop:
     frame asking the unit, no call with every frame out and the unit never "not ready", though no summary
     was printed inside the second run's stall itself. So the seconds pass between the two processes (the picture on its way to the decoder's
     process, or the frame on its way back), or before the decoder's task runs. Everything after is the
-    player's own catching up (frames discarded as late, a skip to the next key frame). **Next:** times at the
-    four ends of the round trip (`RemoteDecoderChild::Decode`, `RemoteDecoderParent::RecvDecode` and their
-    answers), which needs a build with those lines.
+    player's own catching up (frames discarded as late, a skip to the next key frame).
+    **With times at every end of the round trip** (a build with log lines in `RemoteDecoderChild::Decode`,
+    `RemoteDecoderParent::RecvDecode` and their answers; not kept): in a stall **every leg is slow at once**,
+    in both processes (the picture's way over 0.2 to 1.6 s, the decoder's own call up to 1.2 s, the reply's
+    way back up to 4.8 s), so no one step is the cause: both processes stand still together. And **the stalls
+    follow the clock since the browser started, not the film**: the short 480p test film stalls 20 to 40 s
+    after the start as the 1080p one does, which then stalls again at 110 to 130 s. What it is not, each
+    measured: the processors (50 to 110% of 400 in use), files waiting to be written (`Dirty` stays under
+    5 MB), the size of the log (6 MB or 19 MB a run, the same stalls), Firefox's spare process
+    (`dom.ipc.processPrelaunch.enabled` off, the same). **Every one of these runs logs to a file on the root
+    volume, and the lines that time a leg are writes to it**: a run with no `MOZ_LOG` at all shows 15 to 23
+    pictures a second in the window's own figures with dips but no way to tell a three-second stall from
+    them, so whether the stall exists without the logging is **not known**. The kernel's lock-hold timing
+    read zero when switched on at run time (`echo 1 > /proc/klocksites`: counts, no times), so it was no
+    help. **Next:** a measure of the film that writes no file (the video unit's own count of frames given
+    out, read once a second), and a boot with `minikern.klocksites` for the holds.
 - **H.264 on the board's video unit, inside Firefox** (2026-12-27, `patches/0006-h264-on-the-boards-video-unit.patch`;
   Matt: "We have all the ingredients. Please cook this one").
   - *What it is.* A decoder module of RIO's (`dom/media/platforms/rio/RioVideoUnitDecoderModule`), first in the
