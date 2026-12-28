@@ -407,7 +407,7 @@ pop-up keeps its pixels; the terminal copies glyph pictures and stays on pixels 
 the desktop's icons and the Menu tab, which displayd draws once into the wallpaper's picture (nothing a
 frame costs). **Pop-ups are not to be said**: the only program that opens them (`REQ_POPUP`) is Firefox,
 whose menus are pictures its own renderer draws, as its window is; libui's menus are drawn inside the
-window with the canvas and are said with it (an open list's shadow makes that redraw pixels). **The round corners of a program's body** (found on the way): composing on the GPU, the three rectangles of
+window with the canvas's sayable calls and are said with it (`ui_menu.c` uses no shadow, blur or picture). **The round corners of a program's body** (found on the way): composing on the GPU, the three rectangles of
 a body were drawn and nothing drew the corner squares between them, so a corner showed the window's glass
 (seen where the content at a corner is not its paper: rio-settings' side list at the bottom left). A said
 window's corners are now drawn from the fills that cover them, each as a rounded square cut to the corner
