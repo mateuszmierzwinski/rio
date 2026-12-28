@@ -35,7 +35,7 @@ struct ui {
      * the top WINDOW_SAID_BYTES of the surface area, where no window's pixels
      * are put. `says`: RIO_SAY is set, the opt-in while this is new. */
     struct canvas_list said;
-    bool says;
+    uint32_t says; /* 0: no; 1: said and drawn; 2: said only, nothing rasterised here */
 };
 
 struct ui_window {
@@ -83,11 +83,19 @@ void ui_damage(struct ui *u, const struct ui_window *w, struct canvas_rect r);
  * as before, for the server's processor path. Only a redraw of everything
  * under the tab may be said: the list is the whole content. One that did
  * not fit the list's room is not said, and the window is its pixels again.
- * Nothing happens without RIO_SAY in the environment, or for a second
- * window while one is being said. The program's fonts must carry their
- * numbers (text.h: CANVAS_FONT_GO is 0, what a font is loaded with). */
+ * Nothing happens without RIO_SAY in the environment. The program's fonts
+ * must have said which they are (canvas_font_is).
+ *
+ * **RIO_SAY=2: said only.** Nothing is rasterised between the two calls: the
+ * canvas's calls only add to the list, and the display server makes the
+ * pixels itself in the few cases a processor needs them. `ui_draw_end` is
+ * then false when the content could not be said (too much for the list, a
+ * font that is not the system's): nothing was drawn, saying only is given
+ * up for this program, and the caller draws once more, which rasterises:
+ *
+ *     do { ui_draw_begin(u, w); ...draw everything...; } while (!ui_draw_end(u, w)); */
 void ui_draw_begin(struct ui *u, struct ui_window *w);
-void ui_draw_end(struct ui *u, struct ui_window *w);
+bool ui_draw_end(struct ui *u, struct ui_window *w);
 
 /* The next event, waiting up to timeout_ms: 1 with *ev, 0 none came, -1 the
  * server is gone, or was replaced by another (which knows nothing of this

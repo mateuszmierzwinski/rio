@@ -52,7 +52,7 @@ static int surface_of(struct ui *u) {
     char path[96];
     snprintf(path, sizeof path, "%s%u", WINDOW_SURFACE_PREFIX, u->index);
     u->surface = map(path, WINDOW_SURFACE_BYTES);
-    u->says = getenv("RIO_SAY") != NULL;
+    u->says = getenv("RIO_SAY") == NULL ? 0u : strcmp(getenv("RIO_SAY"), "2") == 0 ? 2u : 1u;
     return u->surface != NULL ? 0 : -1;
 }
 
@@ -209,30 +209,61 @@ static struct canvas_item *said_items(const struct ui *u) {
     return (struct canvas_item *)((uint8_t *)u->surface + SAID_AT + sizeof(struct window_said));
 }
 
+/* RIO_UI_FIGURES=1: every 20 redraws, how long one took between ui_draw_begin and ui_draw_end, and in
+ * which way it was made: what saying costs a program, and what saying only saves it. */
+static void redraw_timed(const struct ui *u, bool begins) {
+    static int asked = -1;
+    static struct timespec from;
+    static double spent;
+    static uint32_t redraws;
+    struct timespec now;
+    asked = asked < 0 ? getenv("RIO_UI_FIGURES") != NULL : asked;
+    if (!asked) {
+        return;
+    }
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (begins) {
+        from = now;
+        return;
+    }
+    spent += (double)(now.tv_sec - from.tv_sec) * 1e3 + (double)(now.tv_nsec - from.tv_nsec) / 1e6;
+    if (++redraws == 20u) {
+        fprintf(stderr, "ui: 20 redraws, %.2f ms each (%s), %u items\n", spent / 20.0,
+                u->says == 2u ? "said only" : u->says == 1u ? "said and drawn" : "drawn", u->said.count);
+        redraws = 0, spent = 0.0;
+    }
+}
+
 void ui_draw_begin(struct ui *u, struct ui_window *w) {
     struct canvas_item *items = said_items(u);
-    if (!u->says) {
+    redraw_timed(u, true);
+    if (u->says == 0u) {
         return;
     }
     canvas_list_init(&u->said, items, WINDOW_SAID_ITEMS, (char *)(items + WINDOW_SAID_ITEMS),
                      SAID_AT + WINDOW_SAID_BYTES - (uint32_t)((uint8_t *)(items + WINDOW_SAID_ITEMS) - (uint8_t *)u->surface));
     canvas_saying(&u->said, &w->canvas);
+    canvas_saying_only(u->says == 2u);
 }
 
-void ui_draw_end(struct ui *u, struct ui_window *w) {
+bool ui_draw_end(struct ui *u, struct ui_window *w) {
     struct window_said claimed = {u->said.count, u->said.words_used};
-    struct window_request q = {.kind = REQ_SAY, .handle = w->handle, .offset = SAID_AT};
-    if (!u->says) {
-        return;
+    struct window_request q = {.kind = REQ_SAY, .handle = w->handle, .offset = SAID_AT, .x = u->says == 2u ? 1 : 0};
+    bool sound = u->said.dropped == 0 && claimed.words_bytes <= WINDOW_SAID_WORDS, drawn = u->says != 2u;
+    redraw_timed(u, false);
+    if (u->says == 0u) {
+        return true;
     }
     canvas_saying(NULL, NULL);
-    if (u->said.dropped != 0 || claimed.words_bytes > WINDOW_SAID_WORDS) {
+    if (!sound) {
         q.offset = UINT32_MAX; /* nowhere: the server forgets what was said before */
+        u->says = 1u;          /* and from here on the pixels are drawn */
     } else {
         memmove(u->said.items + claimed.items, u->said.words, claimed.words_bytes); /* the words follow the items said */
         memcpy((uint8_t *)u->surface + SAID_AT, &claimed, sizeof claimed);
     }
     (void)put(u, &q);
+    return sound || drawn;
 }
 
 void ui_damage(struct ui *u, const struct ui_window *w, struct canvas_rect r) {

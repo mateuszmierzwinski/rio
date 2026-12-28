@@ -15,6 +15,7 @@
 
 #include "canvas.h"
 #include "list.h"
+#include "text.h"
 #include "effects.h"
 
 #define SCENE_WINDOWS_MAX 32u
@@ -62,6 +63,10 @@ struct window {
      * it): a composer that draws lists draws the body from this and does
      * not read `surface`. NULL: none. scene_compose reads the pixels. */
     const struct canvas_list *said;
+    /* The program did not draw what it said: `surface` holds something older
+     * until scene_paint_said draws the list into it. A composer that reads
+     * pixels asks for that first. */
+    bool unpainted;
 };
 
 struct scene {
@@ -154,8 +159,18 @@ struct canvas *scene_surface(struct scene *s, uint32_t id);
 void scene_window_changed(struct scene *s, uint32_t id, struct canvas_rect inside);
 
 /* The window's content is this list from now on (NULL: its pixels again);
- * all of it counts as changed. The list stays the caller's. */
-void scene_say(struct scene *s, uint32_t id, const struct canvas_list *said);
+ * all of it counts as changed. The list stays the caller's. `unpainted`: its
+ * program drew no pixels for it. */
+void scene_say(struct scene *s, uint32_t id, const struct canvas_list *said, bool unpainted);
+
+/* Whether any window's pixels are behind what it said. */
+bool scene_has_unpainted(const struct scene *s);
+
+/* Every such window's list drawn into its pixels with the canvas, on this
+ * processor: for a composer about to read pixels (composing without the
+ * GPU, the control that draws said windows from their pixels). How many
+ * were drawn. */
+uint32_t scene_paint_said(struct scene *s, const struct canvas_font *const *fonts, uint32_t font_count);
 
 /* Moves a window (its size kept); raises one to the top; closes one. */
 void scene_move(struct scene *s, uint32_t id, int32_t x, int32_t y);

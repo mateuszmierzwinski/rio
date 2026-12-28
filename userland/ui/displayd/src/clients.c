@@ -129,7 +129,7 @@ static bool create_popup(struct clients *c, uint32_t i, const struct window_requ
 
 /* The window's said list forgotten: its content is its pixels again. */
 static void unsay(struct clients *c, struct client_window *w) {
-    scene_say(c->scene, w->scene_id, NULL);
+    scene_say(c->scene, w->scene_id, NULL, false);
     free(w->said.items), free(w->said.words);
     w->said = (struct canvas_list){0};
 }
@@ -179,7 +179,7 @@ static void say(struct clients *c, uint32_t i, struct client_window *w, const st
         return;
     }
     w->said = said;
-    scene_say(c->scene, w->scene_id, &w->said);
+    scene_say(c->scene, w->scene_id, &w->said, r->x == 1);
 }
 
 static void damage(struct clients *c, struct client_window *w, const struct window_request *r) {

@@ -218,10 +218,15 @@ static void test_a_said_list_is_copied_and_kept(void) {
           (const uint8_t *)said_of_the_window()->items >= (const uint8_t *)surface0 + WINDOW_SURFACE_BYTES);
     memset((uint8_t *)surface0 + at, 0xff, 256); /* the program scribbles over it */
     CHECK(said_of_the_window()->count == 1 && said_of_the_window()->items[0].rect.w == 300);
+    CHECK(!s.window[s.order[0]].unpainted);
+    write_said(at, 1, 0);
+    request((struct window_request){.kind = REQ_SAY, .handle = 7, .offset = at, .x = 1}); /* said only: no pixels drawn */
+    clients_poll(&c);
+    CHECK(said_of_the_window() != NULL && s.window[s.order[0]].unpainted);
     r.kind = REQ_RESIZE, r.w = 320, r.stride = 320, r.offset = 1u << 20;
     request(r);
     clients_poll(&c);
-    CHECK(said_of_the_window() == NULL); /* said for the size it had */
+    CHECK(said_of_the_window() == NULL && !s.window[s.order[0]].unpainted); /* said for the size it had */
 }
 
 /* A list that does not lie in the surface, or claims more than a list may hold, is not taken: the

@@ -324,12 +324,35 @@ void scene_window_changed(struct scene *s, uint32_t id, struct canvas_rect insid
     }
 }
 
-void scene_say(struct scene *s, uint32_t id, const struct canvas_list *said) {
+void scene_say(struct scene *s, uint32_t id, const struct canvas_list *said, bool unpainted) {
     struct window *w = find(s, id);
     if (w != NULL) {
-        w->said = said;
+        w->said = said, w->unpainted = said != NULL && unpainted;
         scene_window_changed(s, id, (struct canvas_rect){0, 0, w->at.w, w->at.h});
     }
+}
+
+bool scene_has_unpainted(const struct scene *s) {
+    for (uint32_t i = 0; i < SCENE_WINDOWS_MAX; i++) {
+        if (s->window[i].id != 0 && s->window[i].unpainted) {
+            return true;
+        }
+    }
+    return false;
+}
+
+uint32_t scene_paint_said(struct scene *s, const struct canvas_font *const *fonts, uint32_t font_count) {
+    uint32_t painted = 0;
+    for (uint32_t i = 0; i < SCENE_WINDOWS_MAX; i++) {
+        struct window *w = &s->window[i];
+        if (w->id != 0 && w->unpainted && w->said != NULL && w->surface.px != NULL) {
+            canvas_list_replay(w->said, &w->surface, fonts, font_count);
+            w->unpainted = false;
+            scene_window_changed(s, w->id, (struct canvas_rect){0, 0, w->at.w, w->at.h});
+            painted++;
+        }
+    }
+    return painted;
 }
 
 static uint32_t position_of(const struct scene *s, uint32_t slot) {

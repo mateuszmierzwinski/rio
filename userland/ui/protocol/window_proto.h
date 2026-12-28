@@ -73,7 +73,10 @@ enum window_request_kind {
      * then its items (80 bytes each, struct canvas_item), then its words. The
      * list is the whole of the content under the tab, and is copied when the
      * request is taken; the display server draws the window from it and reads
-     * its pixels no more on the GPU. A new size wants a new saying. */
+     * its pixels no more on the GPU. A new size wants a new saying. x: 1 when
+     * the program drew no pixels for this content (it only said it): the
+     * display server then draws them itself in the few cases a processor
+     * needs them. */
     REQ_SAY = 11,
     REQ_CURSOR = 9,  /* handle, x: a window_pointer: the pointer's shape while it is over this window's content */
 };

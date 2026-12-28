@@ -76,14 +76,22 @@ void canvas_list_text(struct canvas_list *l, uint32_t font, int32_t x, int32_t y
  * says which of the system's it is by its `number` (text.h). */
 void canvas_saying(struct canvas_list *l, const struct canvas *window);
 
+/* **Said and not drawn**: while this is on, what is drawn into the window
+ * being said is only said; its pixels are left as they are, and the
+ * program rasterises nothing. For a program whose display server draws its
+ * window from the list. Off again with `false`, and when the saying ends. */
+void canvas_saying_only(bool only);
+
 /* For the canvas's drawing calls: what was drawn on `c` said, if `c` lies
- * in the window that is being said. A call that draws with other calls stops
- * them saying their own (`canvas_say_hush`, +1 before and -1 after). */
-void canvas_say_fill(const struct canvas *c, struct canvas_rect r, canvas_color color);
-void canvas_say_fill_over(const struct canvas *c, struct canvas_rect r, canvas_color color);
-void canvas_say_round_rect(const struct canvas *c, struct canvas_rect r, int32_t radius, canvas_color color);
-void canvas_say_triangle(const struct canvas *c, const float xy[6], canvas_color color);
-void canvas_say_text(const struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, float px,
+ * in the window that is being said. True when that is all there is to do
+ * (canvas_saying_only): the call then draws nothing. A call that draws with
+ * other calls stops them saying their own (`canvas_say_hush`, +1 before and
+ * -1 after). */
+bool canvas_say_fill(const struct canvas *c, struct canvas_rect r, canvas_color color);
+bool canvas_say_fill_over(const struct canvas *c, struct canvas_rect r, canvas_color color);
+bool canvas_say_round_rect(const struct canvas *c, struct canvas_rect r, int32_t radius, canvas_color color);
+bool canvas_say_triangle(const struct canvas *c, const float xy[6], canvas_color color);
+bool canvas_say_text(const struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, float px,
                      const char *utf8, canvas_color color);
 void canvas_say_hush(int by);
 

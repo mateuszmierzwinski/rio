@@ -240,12 +240,13 @@ static void draw_foot(void) {
 }
 
 static void draw(void) {
-    ui_draw_begin(&f.ui, &f.win);
-    draw_bar();
-    draw_side();
-    draw_grid();
-    draw_foot();
-    ui_draw_end(&f.ui, &f.win);
+    do {
+        ui_draw_begin(&f.ui, &f.win);
+        draw_bar();
+        draw_side();
+        draw_grid();
+        draw_foot();
+    } while (!ui_draw_end(&f.ui, &f.win));
     ui_damage(&f.ui, &f.win, (struct canvas_rect){0, UI_CONTENT_TOP, WIDTH, HEIGHT - UI_CONTENT_TOP});
 }
 
@@ -488,6 +489,10 @@ int main(int argc, char **argv) {
         show("/", true); /* the folder asked for could not be read */
     }
     draw();
+    /* RIO_FILES_REDRAWS=n: the window drawn n more times at once, for timing a redraw (with RIO_UI_FIGURES). */
+    for (int n = getenv("RIO_FILES_REDRAWS") != NULL ? atoi(getenv("RIO_FILES_REDRAWS")) : 0; n > 0; n--) {
+        draw();
+    }
     run();
     ui_window_close(&f.ui, &f.win);
     ui_disconnect(&f.ui);

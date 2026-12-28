@@ -34,7 +34,9 @@ uint32_t canvas_get(const struct canvas *c, int32_t x, int32_t y) {
 }
 
 void canvas_fill(struct canvas *c, struct canvas_rect r, canvas_color color) {
-    canvas_say_fill(c, r, color);
+    if (canvas_say_fill(c, r, color)) {
+        return;
+    }
     r = canvas_clip(c, r);
     for (int32_t y = r.y; y < r.y + r.h; y++) {
         uint32_t *row = c->px + (int64_t)y * c->stride + r.x;
@@ -63,7 +65,9 @@ uint32_t canvas_over(uint32_t src, uint32_t dst) {
 }
 
 void canvas_fill_over(struct canvas *c, struct canvas_rect r, canvas_color color) {
-    canvas_say_fill_over(c, r, color);
+    if (canvas_say_fill_over(c, r, color)) {
+        return;
+    }
     uint32_t keep = 255u - (color >> 24);
     if (keep == 0) {
         canvas_say_hush(1); /* said above, as a fill over */

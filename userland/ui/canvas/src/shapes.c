@@ -67,7 +67,9 @@ void canvas_round_corners(struct canvas *c, int32_t radius) {
 }
 
 void canvas_round_rect(struct canvas *c, struct canvas_rect r, int32_t radius, canvas_color color) {
-    canvas_say_round_rect(c, r, radius, color);
+    if (canvas_say_round_rect(c, r, radius, color)) {
+        return;
+    }
     struct canvas_rect clip = canvas_clip(c, r);
     int32_t half = (r.w < r.h ? r.w : r.h) / 2;
     radius = radius < 0 ? 0 : radius > half ? half : radius;
@@ -109,7 +111,9 @@ static int32_t ceil_of(float a, float b, float c) {
 }
 
 void canvas_triangle(struct canvas *c, const float t[6], canvas_color color) {
-    canvas_say_triangle(c, t, color);
+    if (canvas_say_triangle(c, t, color)) {
+        return;
+    }
     float wind = side(t[0], t[1], t[2], t[3], t[4], t[5]) < 0.0f ? -1.0f : 1.0f;
     int32_t x0 = floor_of(t[0], t[2], t[4]), y0 = floor_of(t[1], t[3], t[5]);
     struct canvas_rect box = canvas_clip(c, (struct canvas_rect){x0, y0, ceil_of(t[0], t[2], t[4]) - x0,

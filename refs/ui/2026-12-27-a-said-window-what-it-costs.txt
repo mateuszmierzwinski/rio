@@ -1,0 +1,15 @@
+A window said as a list (plan E2.17): what a redraw costs, 2026-12-27
+Board: VisionFive 2, minikern, displayd composing on the GPU, Mesa 26.3.2 with RIO's patches 0001-0013.
+Program: rio-files /usr/share (106 items a redraw), RIO_FILES_REDRAWS=200 RIO_UI_FIGURES=1; displayd's
+figures over the same eight seconds (kill -USR1 before and after).
+
+                              the program's redraw     displayd composing     displayd's late frames
+  drawn (no RIO_SAY)          7.85, 7.90 ms            3.10, 3.09 ms a frame  48, 49 of 483
+  said and drawn (RIO_SAY=1)  7.39 ms                  3.45 ms                96 of 483
+  said only (RIO_SAY=2)       0.29, 0.30 ms            0.87, 0.88 ms          20, 21 of 483
+
+The same window at the same place, drawn from its list and (kill -USR2 displayd) from pixels:
+  said and drawn: the program's own pixels                  0.075 levels a channel on average over the screen,
+                                                            436 of 921,600 pixels more than 24 off
+  said only: pixels displayd made by replaying the list     0.043 levels, 229 pixels more than 24 off
+(the panel's meters move between two screenshots and are counted in both)

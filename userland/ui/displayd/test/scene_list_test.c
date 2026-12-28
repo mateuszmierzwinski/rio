@@ -76,7 +76,7 @@ static void test_a_said_window_is_its_list(void) {
         slot++;
     }
     p.window[slot].surface = 5;
-    scene_say(&s, id, &said);
+    scene_say(&s, id, &said, false);
     accel_list_reset(&l), scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
     CHECK(l.n == 2 && batches[1].texture == 5); /* no means to draw lists: its pixels */
     p.said = &how;
@@ -85,9 +85,18 @@ static void test_a_said_window_is_its_list(void) {
     CHECK(quads[2].rect[0] == 60.0f && quads[2].rect[1] == 50.0f && quads[2].shape[0] == 6.0f);
     CHECK(batches[1].clip_x == 50 && batches[1].clip_w == 70 && batches[1].clip_y == 40 && batches[1].clip_h == 80);
     CHECK(l.clip_x == 0 && l.clip_w == 120); /* the frame's clip stands again */
-    scene_say(&s, id, NULL);
+    scene_say(&s, id, NULL, false);
     accel_list_reset(&l), scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
     CHECK(l.n == 2 && batches[1].texture == 5);
+    /* A window whose program drew nothing: its pixels are made from the list when a processor wants them, once. */
+    CHECK(!scene_has_unpainted(&s));
+    scene_say(&s, id, &said, true);
+    CHECK(scene_has_unpainted(&s) && canvas_get(&s.window[slot].surface, 2, 2) != 0xfff0f0f4u);
+    CHECK(scene_paint_said(&s, NULL, 0) == 1 && !scene_has_unpainted(&s));
+    CHECK(canvas_get(&s.window[slot].surface, 2, 2) == 0xfff0f0f4u && canvas_get(&s.window[slot].surface, 30, 20) == 0xff3478f6u);
+    CHECK(scene_paint_said(&s, NULL, 0) == 0);
+    scene_say(&s, id, NULL, true);
+    CHECK(!scene_has_unpainted(&s)); /* nothing said: nothing owed */
 }
 
 /* An opaque program's surface is a solid quad: what is under it is shed. */

@@ -132,11 +132,17 @@ static struct {
     struct canvas_list *list;
     struct canvas window;
     int hushed;
+    bool only; /* said and not drawn */
 } saying;
 
 void canvas_saying(struct canvas_list *l, const struct canvas *window) {
     saying.list = l;
     saying.window = l != NULL ? *window : (struct canvas){0};
+    saying.only = l != NULL && saying.only;
+}
+
+void canvas_saying_only(bool only) {
+    saying.only = only && saying.list != NULL;
 }
 
 void canvas_say_hush(int by) {
@@ -168,35 +174,38 @@ static void placed(struct canvas_list *l, uint32_t from, struct canvas_rect lies
     }
 }
 
-/* One drawing call said: `add` adds its item to the list that hears `c`, if one does. */
-#define SAY(c, add)                                  \
-    do {                                             \
-        struct canvas_rect lies;                     \
+/* One drawing call said: `add` adds its item to the list that hears `c`, if one does. The call's
+ * answer: whether it was said only. */
+#define SAY(c, add)                                   \
+    do {                                              \
+        struct canvas_rect lies;                      \
         struct canvas_list *said = said_of(c, &lies); \
-        if (said != NULL) {                          \
-            uint32_t from = said->count;             \
-            add;                                     \
-            placed(said, from, lies);                \
-        }                                            \
+        if (said == NULL) {                           \
+            return false;                             \
+        }                                             \
+        uint32_t from = said->count;                  \
+        add;                                          \
+        placed(said, from, lies);                     \
+        return saying.only;                           \
     } while (0)
 
-void canvas_say_fill(const struct canvas *c, struct canvas_rect r, canvas_color color) {
+bool canvas_say_fill(const struct canvas *c, struct canvas_rect r, canvas_color color) {
     SAY(c, canvas_list_fill(said, r, color));
 }
 
-void canvas_say_fill_over(const struct canvas *c, struct canvas_rect r, canvas_color color) {
+bool canvas_say_fill_over(const struct canvas *c, struct canvas_rect r, canvas_color color) {
     SAY(c, canvas_list_fill_over(said, r, color));
 }
 
-void canvas_say_round_rect(const struct canvas *c, struct canvas_rect r, int32_t radius, canvas_color color) {
+bool canvas_say_round_rect(const struct canvas *c, struct canvas_rect r, int32_t radius, canvas_color color) {
     SAY(c, canvas_list_round_rect(said, r, radius, color));
 }
 
-void canvas_say_triangle(const struct canvas *c, const float xy[6], canvas_color color) {
+bool canvas_say_triangle(const struct canvas *c, const float xy[6], canvas_color color) {
     SAY(c, canvas_list_triangle(said, xy, color));
 }
 
-void canvas_say_text(const struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, float px,
+bool canvas_say_text(const struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, float px,
                      const char *utf8, canvas_color color) {
     SAY(c, canvas_list_text(said, f->number, x, y, px, utf8, color));
 }

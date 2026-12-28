@@ -77,6 +77,7 @@ struct gpu {
     uint32_t atlas_picture;
     struct accel_from said;
     bool said_ready;
+    bool fonts_looked_for;
     bool said_off; /* said windows are drawn from their pixels all the same (gpu_said_lists): the control, while it runs */
     uint64_t said_windows; /* windows drawn from their lists, summed over frames */
     uint64_t frames, uploads, made, uploaded_pixels;
@@ -91,6 +92,11 @@ struct gpu {
  * same window both ways, for comparing the two pictures. The caller damages
  * the screen. */
 void gpu_said_lists(struct gpu *g, bool on);
+
+/* The system's fonts by their numbers (text.h), loaded the first time they
+ * are asked for; NULL for one that is not installed. For drawing what
+ * programs said, on the GPU or, with scene_paint_said, on a processor. */
+const struct canvas_font *const *gpu_fonts(struct gpu *g);
 
 /* One line of where the frames' time went, for the server's report. */
 void gpu_report(const struct gpu *g);

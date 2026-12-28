@@ -105,6 +105,42 @@ static void test_drawing_says_its_list(void) {
     free(window.px), free(replayed.px), free(elsewhere.px);
 }
 
+/* Said and not drawn: the list is the same, the calls answer the same, and no pixel of the window is
+ * touched; a canvas that is not the window's is drawn as ever. */
+static void test_said_only_draws_nothing(void) {
+    struct canvas window = a_canvas(), elsewhere = a_canvas(), drawn = a_canvas();
+    struct canvas_item items[16], items2[16];
+    char words[128], words2[128];
+    struct canvas_list l, l2;
+    int32_t end, end2;
+    canvas_list_init(&l, items, 16, words, sizeof words);
+    canvas_list_init(&l2, items2, 16, words2, sizeof words2);
+    canvas_saying(&l2, &drawn);
+    canvas_fill(&drawn, (struct canvas_rect){0, 0, W, H}, canvas_rgba(240, 240, 244, 255));
+    canvas_round_rect(&drawn, (struct canvas_rect){12, 40, 120, 36}, 9, canvas_rgba(52, 120, 246, 255));
+    end2 = canvas_text(&drawn, &font, 24, 63, 15.0f, "Open", canvas_rgba(255, 255, 255, 255));
+    canvas_saying(&l, &window);
+    canvas_saying_only(true);
+    canvas_fill(&window, (struct canvas_rect){0, 0, W, H}, canvas_rgba(240, 240, 244, 255));
+    canvas_round_rect(&window, (struct canvas_rect){12, 40, 120, 36}, 9, canvas_rgba(52, 120, 246, 255));
+    canvas_triangle(&window, corners, canvas_rgba(10, 10, 10, 255));
+    end = canvas_text(&window, &font, 24, 63, 15.0f, "Open", canvas_rgba(255, 255, 255, 255));
+    canvas_fill(&elsewhere, (struct canvas_rect){0, 0, 10, 10}, 0xffffffffu);
+    canvas_saying(NULL, NULL);
+    CHECK(l.count == 4 && l.dropped == 0 && end == end2);
+    CHECK(memcmp(&items[0], &items2[0], sizeof items[0]) == 0 && memcmp(&items[1], &items2[1], sizeof items[1]) == 0);
+    for (int i = 0; i < W * H; i++) {
+        if (window.px[i] != 0u) {
+            CHECK(window.px[i] == 0u);
+            break;
+        }
+    }
+    CHECK(elsewhere.px[0] == 0xffffffffu);
+    canvas_fill(&window, (struct canvas_rect){0, 0, 1, 1}, 0xff010203u); /* the saying over: drawn again */
+    CHECK(window.px[0] == 0xff010203u);
+    free(window.px), free(elsewhere.px), free(drawn.px);
+}
+
 /* What finds no room is counted, never written past the end, and the rest stands. */
 static void test_a_full_list_drops_and_says_so(void) {
     struct canvas_item items[2];
@@ -146,6 +182,7 @@ int main(void) {
     load_the_go_font();
     RUN(test_a_replayed_list_is_the_drawing);
     RUN(test_drawing_says_its_list);
+    RUN(test_said_only_draws_nothing);
     RUN(test_a_full_list_drops_and_says_so);
     RUN(test_a_hostile_list_draws_only_what_is_sound);
     canvas_font_free(&font);

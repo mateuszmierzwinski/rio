@@ -125,14 +125,20 @@ static bool load_font(const char *path, struct canvas_font *font) {
     return ok;
 }
 
+const struct canvas_font *const *gpu_fonts(struct gpu *g) {
+    for (uint32_t i = 0; !g->fonts_looked_for && i < CANVAS_FONTS; i++) {
+        g->font_of[i] = load_font(font_paths[i], &g->fonts[i]) ? &g->fonts[i] : NULL;
+    }
+    g->fonts_looked_for = true;
+    return g->font_of;
+}
+
 /* What drawing said windows needs, made once: the fonts, the atlas and its picture. Without any of
  * them `said.atlas` stays NULL and said windows are drawn from their pixels. DISPLAYD_NO_SAID_LISTS
  * is the control. */
 static void ready_for_said(struct gpu *g) {
     g->said_ready = true;
-    for (uint32_t i = 0; i < CANVAS_FONTS; i++) {
-        g->font_of[i] = load_font(font_paths[i], &g->fonts[i]) ? &g->fonts[i] : NULL;
-    }
+    (void)gpu_fonts(g);
     g->atlas = malloc(sizeof *g->atlas);
     g->atlas_bgra = calloc((size_t)ATLAS_SIDE * ATLAS_SIDE, 4);
     if (g->atlas == NULL || g->atlas_bgra == NULL || getenv("DISPLAYD_NO_SAID_LISTS") != NULL) {
@@ -543,7 +549,15 @@ int32_t gpu_compose(struct gpu *g, struct scene *s, void (*show)(void *ctx, stru
         return 0;
     }
     from = now();
-    if (g->back != NULL && scene_small_and_plain(s, SMALL_FRAME_PIXELS) && getenv("DISPLAYD_GPU_EVERY_FRAME") == NULL) {
+    if (!g->said_ready) {
+        ready_for_said(g);
+    }
+    if (g->said_off || g->said.atlas == NULL) {
+        (void)scene_paint_said(s, gpu_fonts(g), CANVAS_FONTS); /* drawn from their pixels: the pixels are made */
+    }
+    /* A window whose program drew no pixels is not composed by a processor: its small frames are the GPU's too. */
+    if (g->back != NULL && scene_small_and_plain(s, SMALL_FRAME_PIXELS) && !scene_has_unpainted(s) &&
+        getenv("DISPLAYD_GPU_EVERY_FRAME") == NULL) {
         return small_frame(g, s, show, ctx);
     }
     in = whole_tiles(all_damage(s, n), s);
