@@ -131,6 +131,12 @@ struct exclusion_port {
 struct sleep_port {
     void (*wait)(void *self, const void *chan);
     void (*wake_all)(void *self, const void *chan);
+    /* **A wait in three steps** (plan K4.2, stage 2b; core/waitmark.h): `expect` before the caller's
+     * last look at what it waits for, then `wait`, which returns at once when a `wake_all` on the
+     * channel came since; `unexpect` when the look found there is nothing to wait for. Both NULL: the
+     * look and the wait are atomic by whatever lock the port's owner holds across them. */
+    void (*expect)(void *self, const void *chan);
+    void (*unexpect)(void *self);
     /* Who is asking — the current thread — for a lock that lets its own
      * exclusive holder through (`rwlock_mine`). NULL: no identity, and no
      * holder is ever recognised. */

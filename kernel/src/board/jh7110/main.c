@@ -6744,6 +6744,7 @@ static void kmain_high(uint64_t hart, uint64_t dtb) {
      * does, a wait releases the lock and `wfi`s, which is all the boot path
      * can do and all it needs. */
     irqwait_set_sleeper(sched_wait_on, sched_wake_on);
+    irqwait_set_stepwise((struct irqwait_stepwise){sched_wait_begin, sched_wait_block, sched_wait_cancel});
     irqwait_set_identity(sched_current_tid); /* a live repair reads through its own object locks */
     irqwait_set_hold_counter(sched_hold);    /* an exit never ends a thread holding a lock */
     /* **`minikern.mmcpoll` keeps it polled**, so that the same build can be

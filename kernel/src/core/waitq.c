@@ -16,6 +16,13 @@ int waitq_wait(struct waitq *wq, bool (*cond)(void *ctx), void *ctx, uint64_t de
             wq->timeouts++;
             return KERR_TIMEDOUT;
         }
+        if (wq->sleep.expect != NULL) {
+            wq->sleep.expect(wq->sleep.self, wq);
+            if (cond(ctx)) { /* the look that counts: after the expectation */
+                wq->sleep.unexpect(wq->sleep.self);
+                return KERR_OK;
+            }
+        }
         wq->sleeps++;
         wq->sleep.wait(wq->sleep.self, wq);
     }

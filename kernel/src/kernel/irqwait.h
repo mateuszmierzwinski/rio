@@ -56,6 +56,16 @@ struct irqwait {
  *
  * `wait` returns `KERR_INVAL` when there is no thread to sleep, which is
  * how a wait knows to fall back. */
+/* The three steps of a wait that loses no wake without one lock round the look and the sleep
+ * (`sched_wait_begin`, `sched_wait_block`, `sched_wait_cancel`): what the sleep port's `expect`,
+ * `wait` and `unexpect` call once installed. */
+struct irqwait_stepwise {
+    void (*begin)(const void *chan);
+    int (*block)(const void *chan, uint64_t deadline_ns);
+    void (*cancel)(void);
+};
+void irqwait_set_stepwise(struct irqwait_stepwise steps);
+
 void irqwait_set_sleeper(int (*wait)(const void *chan, uint64_t deadline_ns),
                          uint32_t (*wake)(const void *chan, uint32_t max));
 

@@ -25,6 +25,15 @@ static void count_hold(int32_t delta) {
 }
 static uint32_t (*sleeper_wake)(const void *chan, uint32_t max);
 
+/* The scheduler's wait in three steps (plan K4.2, stage 2b), for the sleep port: begin before the
+ * caller's last look, block (at once when a wake came since), cancel when the look found nothing
+ * to wait for. Absent until installed: the port then waits in one step, as before. */
+static struct irqwait_stepwise stepwise;
+
+void irqwait_set_stepwise(struct irqwait_stepwise steps) {
+    stepwise = steps;
+}
+
 void irqwait_set_sleeper(int (*wait)(const void *chan, uint64_t deadline_ns),
                          uint32_t (*wake)(const void *chan, uint32_t max)) {
     sleeper_wait = wait;
@@ -292,9 +301,24 @@ static void pause_with_lock_released(uint64_t deadline) {
  * go for the same interval; the caller (core/rwlock.c) looks again. */
 static void sleep_port_wait(void *self, const void *chan) {
     uint64_t deadline = timer_ns() + DEVICE_RECHECK_NS;
+    int (*sleep)(const void *chan, uint64_t deadline_ns) = stepwise.block != NULL ? stepwise.block : sleeper_wait;
     (void)self;
-    if (sleeper_wait == NULL || sleeper_wait(chan, deadline) == KERR_INVAL) {
+    if (sleep == NULL || sleep(chan, deadline) == KERR_INVAL) {
         pause_with_lock_released(deadline);
+    }
+}
+
+static void sleep_port_expect(void *self, const void *chan) {
+    (void)self;
+    if (stepwise.begin != NULL) {
+        stepwise.begin(chan);
+    }
+}
+
+static void sleep_port_unexpect(void *self) {
+    (void)self;
+    if (stepwise.cancel != NULL) {
+        stepwise.cancel();
     }
 }
 
@@ -336,6 +360,7 @@ static void sleep_port_stuck(void *self, const void *lock) {
 
 struct sleep_port irqwait_sleep_port(void) {
     return (struct sleep_port){.wait = sleep_port_wait, .wake_all = sleep_port_wake_all,
+                               .expect = sleep_port_expect, .unexpect = sleep_port_unexpect,
                                .who = sleep_port_who, .stuck = sleep_port_stuck, .held = sleep_port_held,
                                .self = NULL};
 }

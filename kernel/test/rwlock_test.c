@@ -204,7 +204,61 @@ static void test_the_port_is_told_what_is_held(void) {
     KTEST_CHECK(held_now == 0 && held_peak == 2);
 }
 
+/* **The port's three steps** (plan K4.2, stage 2b), with one thread and a port that plays the holder:
+ * an uncontended take expects nothing; a contended one expects before the look that decides, and
+ * either takes back its expectation (the holder left before that look) or waits. */
+static struct rwlock stepped;
+static int expects, unexpects, step_waits;
+static bool leaves_at_the_expect;
+
+static void step_expect(void *self, const void *chan) {
+    (void)self;
+    expects++;
+    KTEST_CHECK(chan == &stepped);
+    if (leaves_at_the_expect) {
+        rwlock_give_exclusive(&stepped);
+    }
+}
+
+static void step_unexpect(void *self) {
+    (void)self;
+    unexpects++;
+}
+
+static void step_wait(void *self, const void *chan) {
+    (void)self, (void)chan;
+    step_waits++;
+    KTEST_CHECK(expects == unexpects + step_waits); /* never a wait without its expectation */
+    rwlock_give_exclusive(&stepped);
+}
+
+static void stepped_take(bool holder_leaves_at_the_expect, bool exclusive) {
+    rwlock_init(&stepped, (struct sleep_port){.wait = step_wait, .expect = step_expect, .unexpect = step_unexpect});
+    expects = unexpects = step_waits = 0;
+    leaves_at_the_expect = holder_leaves_at_the_expect;
+    rwlock_take_exclusive(&stepped);
+    KTEST_CHECK(expects == 0 && step_waits == 0); /* nobody in the way: no step taken */
+    if (exclusive) {
+        rwlock_take_exclusive(&stepped);
+        rwlock_give_exclusive(&stepped);
+    } else {
+        rwlock_take_shared(&stepped);
+        rwlock_give_shared(&stepped);
+    }
+    KTEST_CHECK(expects == 1);
+    KTEST_CHECK(unexpects == (holder_leaves_at_the_expect ? 1 : 0));
+    KTEST_CHECK(step_waits == (holder_leaves_at_the_expect ? 0 : 1));
+}
+
+static void test_a_take_in_three_steps(void) {
+    stepped_take(true, false);
+    stepped_take(false, false);
+    stepped_take(true, true);
+    stepped_take(false, true);
+}
+
 int main(void) {
+    KTEST_RUN(test_a_take_in_three_steps);
     KTEST_RUN(test_two_readers_are_inside_at_once);
     KTEST_RUN(test_a_writer_excludes_readers);
     KTEST_RUN(test_a_writer_waits_for_the_reader_inside);

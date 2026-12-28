@@ -14,6 +14,19 @@ static void wait_once(struct rwlock *l, uint32_t *waits) {
     }
 }
 
+/* Before the look that decides a wait, and after a look that decided against one. */
+static void expect(struct rwlock *l) {
+    if (l->sleep.expect != NULL) {
+        l->sleep.expect(l->sleep.self, l);
+    }
+}
+
+static void unexpect(struct rwlock *l) {
+    if (l->sleep.unexpect != NULL) {
+        l->sleep.unexpect(l->sleep.self);
+    }
+}
+
 static void wake_everybody(struct rwlock *l) {
     if (l->sleep.wake_all != NULL) {
         l->sleep.wake_all(l->sleep.self, l);
@@ -39,6 +52,11 @@ void rwlock_take_shared(struct rwlock *l) {
         l->shared_waits++;
     }
     while (reader_must_wait(l)) {
+        expect(l);
+        if (!reader_must_wait(l)) {
+            unexpect(l);
+            break;
+        }
         wait_once(l, &waits);
     }
     l->readers++;
@@ -60,6 +78,11 @@ void rwlock_take_exclusive(struct rwlock *l) {
     note_held(l, 1); /* a waiting writer holds readers back already */
     l->writers_waiting++;
     while (l->writer || l->readers != 0u) {
+        expect(l);
+        if (!l->writer && l->readers == 0u) {
+            unexpect(l);
+            break;
+        }
         wait_once(l, &waits);
     }
     l->writers_waiting--;

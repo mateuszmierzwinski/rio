@@ -217,9 +217,11 @@ judged as section 6 says. None changes what a program sees.
   `waitid` before they look for a child to reap (`uspace_expect_child`). `sched_wait_block(chan, …)`
   takes its channel: a thread that waited for something else during its look has lost its begin and
   waits as before. Film 616 frames in 20 s, Go gate 39 of 39; 22 waiters were marked while they
-  looked in a boot (their looks then found what they waited for). Still to do in 2b: `irqwait`'s sleep
-  port (its callers look under locks of their own), and the futex wait, whose look is the futex word
-  (it goes with stage 3's buckets). A timed sleep has no waker and nothing to lose.
+  looked in a boot (their looks then found what they waited for). **The sleep port** (same day) has the three steps
+  as `expect`, `wait`, `unexpect`: the sleeping lock (`core/rwlock.c`) and the wait queue expect only
+  once a first look says they must wait, look again, and wait or take the expectation back, so a take
+  with nobody in the way costs nothing more. Film 609 frames, gate 39 of 39. Left of 2b: the futex wait,
+  whose look is the futex word (it goes with stage 3's buckets). A timed sleep has no waker and nothing to lose.
 - **2c. The idle hart leaves the big lock alone.** An idle hart looks for a thread, arms its timer and
   sets `idle` under the scheduler lock only. It takes the big lock when it has a thread to resume that
   needs it (2d decides when that is) and for the page zeroing it does while idle, which keeps its own
