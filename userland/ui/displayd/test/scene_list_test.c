@@ -99,6 +99,33 @@ static void test_a_said_window_is_its_list(void) {
     CHECK(!scene_has_unpainted(&s)); /* nothing said: nothing owed */
 }
 
+/* A said window under a tab: its body's three rectangles from the list, and each round corner from the
+ * fills that cover it, as a rounded square cut to the corner. */
+static void test_a_said_bodys_corners_are_round(void) {
+    static uint32_t px[200 * 150];
+    static uint8_t coverage[64 * 64];
+    static struct canvas_atlas atlas;
+    struct canvas_item items[2];
+    struct canvas_list said;
+    struct accel_from how = {.atlas = &atlas, .atlas_texture = 9};
+    struct scene_pictures p = {.wallpaper = 1, .said = &how};
+    struct canvas surface = {px, 200, 150, 200};
+    uint32_t id, rounds = 0;
+    fresh();
+    canvas_atlas_init(&atlas, coverage, 64);
+    canvas_list_init(&said, items, 2, NULL, 0);
+    canvas_list_fill(&said, (struct canvas_rect){0, 24, 200, 126}, 0xfff0f0f4u);
+    canvas_list_fill(&said, (struct canvas_rect){150, 100, 10, 10}, 0xff102030u); /* in no corner */
+    id = scene_open_on(&s, (struct canvas_rect){40, 30, 200, 150}, surface, true);
+    scene_set_tab(&s, id, (struct canvas_tab){.width = 80, .height = 24, .flare = 12, .corner = 8});
+    scene_say(&s, id, &said, false);
+    accel_list_reset(&l), scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    for (uint32_t i = 0; i < l.n; i++) {
+        rounds += quads[i].shape[0] == (float)s.radius && quads[i].rect[2] == (float)(2 * s.radius) ? 1u : 0u;
+    }
+    CHECK(s.radius > 0 && rounds == 3);
+}
+
 /* An opaque program's surface is a solid quad: what is under it is shed. */
 static void test_an_opaque_surface_is_solid(void) {
     static uint32_t px[100 * 80];
@@ -155,5 +182,6 @@ int main(void) {
     RUN(test_a_window_is_its_layers_bottom_up);
     RUN(test_a_said_window_is_its_list);
     RUN(test_an_opaque_surface_is_solid);
+    RUN(test_a_said_bodys_corners_are_round);
     return check_failures != 0;
 }

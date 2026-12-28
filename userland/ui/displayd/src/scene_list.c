@@ -42,8 +42,41 @@ static void said_in(struct accel_list *l, const struct window *w, struct accel_f
     accel_clip(l, was[0], was[1], was[2], was[3]);
 }
 
+/* Whether a fill item covers all of `square` (a rectangle of the screen) of the window at (x, y). */
+static bool fills_all_of(const struct canvas_item *item, struct canvas_rect square, int32_t x, int32_t y) {
+    struct canvas_rect r = {item->rect.x + x, item->rect.y + y, item->rect.w, item->rect.h};
+    if (item->kind != CANVAS_ITEM_FILL && item->kind != CANVAS_ITEM_FILL_OVER) {
+        return false;
+    }
+    if (item->clip.w > 0 && item->clip.h > 0) {
+        r = rect_intersect(r, (struct canvas_rect){item->clip.x + x, item->clip.y + y, item->clip.w, item->clip.h});
+    }
+    return r.x <= square.x && r.y <= square.y && r.x + r.w >= square.x + square.w && r.y + r.h >= square.y + square.h;
+}
+
+/* One round corner of a said window's body: `square` is the corner's square, (round_x, round_y) where a
+ * square of twice its side lies whose own round corner is this one. The list has no means to be cut
+ * round, so the corner is drawn from the fills that cover all of it (a window's paper, a side list's
+ * tint), each as that rounded square cut to the corner; words and small shapes in a corner are left out. */
+static void said_corner(struct accel_list *l, const struct window *w, struct canvas_rect square, int32_t round_x,
+                        int32_t round_y) {
+    const int32_t was[4] = {l->clip_x, l->clip_y, l->clip_w, l->clip_h};
+    struct canvas_rect in = rect_intersect(square, (struct canvas_rect){was[0], was[1], was[2], was[3]});
+    struct accel_rect round = {(float)round_x, (float)round_y, (float)(2 * square.w), (float)(2 * square.h)};
+    if (rect_empty(in)) {
+        return;
+    }
+    accel_clip(l, in.x, in.y, in.w, in.h);
+    for (uint32_t i = 0; i < w->said->count; i++) {
+        if (fills_all_of(&w->said->items[i], square, w->at.x, w->at.y)) {
+            accel_round(l, round, (float)square.w, accel_straight(w->said->items[i].color));
+        }
+    }
+    accel_clip(l, was[0], was[1], was[2], was[3]);
+}
+
 /* What a program said it draws, where its pixels would be: in the body under its tab (the same three
- * rectangles), or over the whole window. */
+ * rectangles and, as far as fills go, the three round corners between them), or over the whole window. */
 static void said_of(struct accel_list *l, const struct window *w, struct accel_from *how, int32_t r) {
     int32_t top = w->at.y + w->tab.height, foot = w->at.y + w->at.h - r;
     const struct canvas_rect parts[3] = {{w->at.x, top, w->at.w - r, r},
@@ -56,6 +89,9 @@ static void said_of(struct accel_list *l, const struct window *w, struct accel_f
     for (uint32_t i = 0; i < 3u; i++) {
         said_in(l, w, how, parts[i]);
     }
+    said_corner(l, w, (struct canvas_rect){w->at.x + w->at.w - r, top, r, r}, w->at.x + w->at.w - 2 * r, top);
+    said_corner(l, w, (struct canvas_rect){w->at.x, foot, r, r}, w->at.x, foot - r);
+    said_corner(l, w, (struct canvas_rect){w->at.x + w->at.w - r, foot, r, r}, w->at.x + w->at.w - 2 * r, foot - r);
 }
 
 /* A window's own pixels: shaped into its body, or as they are. */

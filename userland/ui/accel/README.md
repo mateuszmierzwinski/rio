@@ -402,7 +402,10 @@ do (a run of words breaks the batch, since glyphs sample the atlas and shapes th
 pixel in the atlas would join them). A said list is the whole of a window's content, which is how the file manager and the demo redraw; a
 pop-up keeps its pixels; the terminal copies glyph pictures and stays on pixels until pictures are items.
 **Next:** saying on by default once it has been lived with (it is `RIO_SAY=1` or `2` now); settings and
-the panel (displayd's own drawing); pop-ups. **Found on the way, older than this plan row:** composing
-on the GPU, the three round corners of a program's body are its glass only (`body_of` and `said_of` draw the
-three rectangles between them, and nothing draws the corner squares the processor path shapes): seen where a
-window's content at a corner is not its paper (rio-settings' side list at the bottom left).
+the panel (displayd's own drawing); pop-ups. **The round corners of a program's body** (found on the way): composing on the GPU, the three rectangles of
+a body were drawn and nothing drew the corner squares between them, so a corner showed the window's glass
+(seen where the content at a corner is not its paper: rio-settings' side list at the bottom left). A said
+window's corners are now drawn from the fills that cover them, each as a rounded square cut to the corner
+(`said_corner`; `refs/ui/2026-12-27-a-said-windows-round-corners.png`); words and small shapes inside a
+corner's 12 pixels are left out. **A window drawn from its pixels on the GPU still has glass-only corners**:
+its picture is premultiplied and the renderer has no rounded layer.
