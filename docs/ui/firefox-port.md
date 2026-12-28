@@ -632,6 +632,16 @@ and the desktop:
       and takes the browser's window as a GPU buffer.
     - What is left of a frame is the browser's own drawing, about 32 ms with its wait for the GPU, and half
       a tick of the display server, which takes requests at its ticks and could take them as they come.
+  - **What holds a film at 17 to 21 pictures a second: the kernel's one lock** (2026-12-28,
+    `refs/minikern/2026-12-28-the-kernel-lock-under-a-film-in-firefox.txt`). While Firefox plays the local
+    1080p film the lock is held 64% of the time and found taken at 91% of 25,900 takes a second; threads
+    wait 1.33 hart-seconds for it every second. Firefox makes 18,300 system calls a second (futex, ioctl,
+    recvmsg, epoll, ppoll, sendmsg) from a dozen threads in five processes, and a picture's way from the
+    decoder to the screen passes through most of them in turn. Sampled, the browser's main thread and its
+    compositor thread are runnable and standing in a system call's return, not computing. No one call
+    stands out: ioctl, the return to user, futex, thread resumes and the socket calls each hold it about a
+    second in twenty. **This is the limit, more than anything in the browser**: less under the lock (the
+    return to user and the resume of a thread are a third of it), or more than one lock.
   - **Still open.** A local film (`file://`, 1080p) falls behind in two stretches of every run, around 20 to
     40 s and 110 to 120 s after the start, with the copy as without: the decoder stands idle there and
     Firefox takes 300 to 500 ms to bring it each picture, so it is how Firefox reads a local file through

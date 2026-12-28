@@ -1,0 +1,33 @@
+The kernel lock while Firefox plays a film, 2026-12-28
+Board: VisionFive 2, minikern a3d94a7 (the cycle counter runs again), Firefox 153.9.0esr with RIO's patches
+0001-0008 drawing on the GPU, the local 1080p30 H.264 film from a fresh profile, no MOZ_LOG; 50 s after the
+start, over 20 s (/proc/klock, /proc/syscalls read twice; /proc/klockphases since `echo 1 > /proc/klocksites`).
+
+The lock
+  taken                 518,134 times   25,900 a second
+  found held by another 473,355         91% of the takes
+  waited for            26.6 s          1.33 hart-seconds every second (of four harts)
+  held                  12.8 s          64% of the time; 24.8 us a hold
+  calls answered without it 41,477      2,074 a second
+
+System calls: 366,629 (18,331 a second). By count: futex 97,738; ioctl 61,571; recvmsg 29,173; epoll_pwait
+17,250; ppoll 14,664; sendmsg 13,715; read 11,726; write 9,410. ioctl is 294 us a call with its waits
+(the GPU's and the video unit's), sendmsg 63 us, recvmsg 26 us, write 51 us.
+
+Where the held time went (us in the window, by the holder's tag; the first ten):
+  untagged                      1,244,556
+  ioctl                         1,226,940
+  returning to user (0x2035)    1,168,887
+  the return to user (0x2020)   1,066,934
+  futex                           999,116
+  a thread being resumed (...5)   925,005
+  resume, address space loaded    704,429
+  sendmsg                         588,753
+  read                            528,365
+  recvmsg                         513,401
+
+Thirty looks at which threads were running (KDL `threads`), then 36 samples each of the browser's main
+thread and its compositor thread: the main thread was runnable or running in 35 of 36 (running in 9), the
+compositor in 17 of 36, and of those samples most lay in the C library's system-call return (__cp_end,
+__syscall_cp_asm), not in the browser's code: threads that have work and wait their turn in the kernel.
+The window showed 17 to 21 pictures a second of a film that the video unit hands out at 30.
