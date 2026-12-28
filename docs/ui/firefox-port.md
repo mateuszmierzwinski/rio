@@ -639,12 +639,14 @@ and the desktop:
     data is in memory, does not show it. The compositor still reports about every second frame "discarded"
     while 30 arrive: its own frame rate is the next thing to measure. Nobody has judged the picture by eye.
     **Narrowed, 2026-12-27** (`MOZ_LOG=MediaFormatReader:5`, two runs of two minutes): a stall is **one decode
-    round trip that takes seconds**. The reader hands the decoder one picture and waits for its answer; at the
-    same place in the film in both runs (the picture at 112.43 s, then the next) the answer came 7.06 s and
-    3.34 s later, where every other of some 3,500 round trips but two took under 0.3 s. Not the picture's size
-    (the film's large key frames are elsewhere, `ffprobe`), and not inside the decoder's own `Decode`: its
-    summary of the same stretch has 13 ms a frame asking the unit, no call with every frame out and the unit
-    never "not ready". So the seconds pass between the two processes (the picture on its way to the decoder's
+    round trip that takes seconds**. The reader hands the decoder one picture and waits for its answer; in the
+    run that logged the round trips, the answer for the picture at 112.43 s of the film came 7.06 s later and
+    the next one's 3.34 s later, where every other round trip of the run but two took under 0.3 s (the run
+    before it, without those lines, stopped showing frames for 3.5 s at about the same place, near 110.9 s of
+    the film). Not the picture's size (the film's large key frames are elsewhere, `ffprobe`). Probably not
+    inside the decoder's own `Decode` either: its summaries across the first run's stalls have 13 to 16 ms a
+    frame asking the unit, no call with every frame out and the unit never "not ready", though no summary
+    was printed inside the second run's stall itself. So the seconds pass between the two processes (the picture on its way to the decoder's
     process, or the frame on its way back), or before the decoder's task runs. Everything after is the
     player's own catching up (frames discarded as late, a skip to the next key frame). **Next:** times at the
     four ends of the round trip (`RemoteDecoderChild::Decode`, `RemoteDecoderParent::RecvDecode` and their
