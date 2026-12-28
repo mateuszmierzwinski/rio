@@ -393,10 +393,11 @@ them and the program rasterises nothing. Two steps are in, both pure and tested 
 
 | 6. What cannot be said | `canvas/src/list.h` (`canvas_say_cannot`), `libui/src/ui.c`, `displayd/src/scene.c` | **A list is the whole of the window or it is not used.** A drawing call a list has no item for (a picture copied or scaled in, a blur, a frost, a shadow, a tab's shape) counts as dropped when it draws into the window being said, so that redraw is shown from pixels: said only, it is made once more, drawn, and the redraw after tries saying only again. rio-settings draws that way: its Desktop pane (wallpaper thumbnails) is pixels, its other panes are lists (Memory, list against pixels: 0.13 levels a channel on average over the screen). **A glass reads what is under it as pixels**: displayd paints a said-only window from its list when it lies under the patch a glass above is made from (`paint_what_lies_under`), and not otherwise. |
 
+| 7. Words on a grid | `canvas/src/text.h` (`canvas_text_pitched`), `list.c`, `accel/src/fromlist.c`, `apps/terminal/src/term_main.c` | **The terminal says its screen.** A text item may carry a pitch (its `rect.w`): each character begins that many pixels after the last, whatever the font's advances, which is a terminal's grid. With `RIO_SAY=2` and its fonts the system's, rio-terminal says the whole window at every change (a fill for each run of one paper in a row, pitched words for each run of one ink, the bar) and paints no glyph; what cannot be said (an open menu's shadow, more than the list holds) is painted the old way for that redraw. On the board the said terminal and the painted one show the same characters at the same places (`refs/ui/2026-12-27-terminal-said-only.png`; list against pixels 0.04 levels a channel on average over the screen, 62 pixels of the window more than 24 off; with a display server that did not know the pitch and used the font's advances it was 0.25). |
+
 Not yet: pictures; 14 draws where one would
 do (a run of words breaks the batch, since glyphs sample the atlas and shapes the white pixel: a white
 pixel in the atlas would join them). A said list is the whole of a window's content, which is how the file manager and the demo redraw; a
 pop-up keeps its pixels; the terminal copies glyph pictures and stays on pixels until pictures are items.
 **Next:** saying on by default once it has been lived with (it is `RIO_SAY=1` or `2` now); settings and
-the panel (displayd's own drawing); pop-ups; pictures as items, which the terminal and the settings'
-thumbnails need.
+the panel (displayd's own drawing); pop-ups; pictures as items, which the settings' thumbnails need.

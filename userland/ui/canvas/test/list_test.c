@@ -141,6 +141,32 @@ static void test_said_only_draws_nothing(void) {
     free(window.px), free(elsewhere.px), free(drawn.px);
 }
 
+/* Words on a grid: said with their pitch, replayed to the same pixels, each character where the grid puts it. */
+static void test_pitched_words(void) {
+    struct canvas window = a_canvas(), again = a_canvas(), lone = a_canvas();
+    struct canvas_item items[4];
+    char words[32];
+    struct canvas_list l;
+    canvas_list_init(&l, items, 4, words, sizeof words);
+    canvas_saying(&l, &window);
+    CHECK(canvas_text_pitched(&window, &font, 10, 40, 16.0f, 11, "il", 0xff102030u) == 32);
+    canvas_saying(NULL, NULL);
+    CHECK(l.count == 1 && l.dropped == 0 && items[0].rect.w == 11 && items[0].rect.x == 10);
+    canvas_list_replay(&l, &again, fonts, 1);
+    CHECK(memcmp(window.px, again.px, (size_t)W * H * sizeof *window.px) == 0);
+    (void)canvas_text(&lone, &font, 21, 40, 16.0f, "l", 0xff102030u); /* the second character alone, at its cell */
+    for (int y = 0; y < H; y++) {
+        for (int x = 21; x < 32; x++) {
+            if (canvas_get(&lone, x, y) != canvas_get(&window, x, y)) {
+                CHECK(canvas_get(&lone, x, y) == canvas_get(&window, x, y));
+                y = H;
+                break;
+            }
+        }
+    }
+    free(window.px), free(again.px), free(lone.px);
+}
+
 /* Drawing a list has no item for makes the list say it is not the whole of the window. */
 static void test_what_cannot_be_said_is_counted(void) {
     struct canvas window = a_canvas(), picture = a_canvas(), elsewhere = a_canvas();
@@ -206,6 +232,7 @@ int main(void) {
     RUN(test_drawing_says_its_list);
     RUN(test_said_only_draws_nothing);
     RUN(test_what_cannot_be_said_is_counted);
+    RUN(test_pitched_words);
     RUN(test_a_full_list_drops_and_says_so);
     RUN(test_a_hostile_list_draws_only_what_is_sound);
     canvas_font_free(&font);

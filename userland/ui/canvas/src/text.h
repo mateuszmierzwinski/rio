@@ -72,4 +72,10 @@ int32_t canvas_text_width(const struct canvas_font *f, float px, const char *utf
 int32_t canvas_text(struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, float px, const char *utf8,
                     canvas_color color);
 
+/* Words on a grid: each character begins `pitch` pixels after the last,
+ * whatever the font's own advances are (a terminal's cells). Returns the x
+ * after the last character. A pitch of 0 or less is canvas_text. */
+int32_t canvas_text_pitched(struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, float px,
+                            int32_t pitch, const char *utf8, canvas_color color);
+
 #endif

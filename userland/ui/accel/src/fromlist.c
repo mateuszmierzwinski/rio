@@ -45,7 +45,7 @@ static void glyph_at(struct accel_list *out, struct accel_from *how, const struc
     }
 }
 
-/* An item's words, a glyph a quad, the pen moved as the canvas moves it. */
+/* An item's words, a glyph a quad, the pen moved as the canvas moves it: by the font, or by the item's pitch. */
 static void words(struct accel_list *out, const struct canvas_list *in, struct accel_from *how,
                   const struct canvas_item *item) {
     const char *at = in->words + item->text_at;
@@ -61,7 +61,8 @@ static void words(struct accel_list *out, const struct canvas_list *in, struct a
     while (cp != 0) {
         uint32_t next = canvas_utf8_next(&at, &left);
         glyph_at(out, how, item, cp, pen);
-        pen += canvas_glyph_advance(how->fonts[item->value], item->px, cp, next);
+        pen += item->rect.w > 0 ? (float)item->rect.w
+                                : canvas_glyph_advance(how->fonts[item->value], item->px, cp, next);
         cp = next;
     }
 }

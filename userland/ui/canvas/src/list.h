@@ -30,7 +30,8 @@ enum canvas_item_kind {
     CANVAS_ITEM_FILL_OVER,  /* canvas_fill_over */
     CANVAS_ITEM_ROUND_RECT, /* canvas_round_rect; `value` the radius */
     CANVAS_ITEM_TRIANGLE,   /* canvas_triangle; `points` its corners */
-    CANVAS_ITEM_TEXT,       /* canvas_text; `value` the font's number, rect.x and rect.y where it begins */
+    CANVAS_ITEM_TEXT,       /* canvas_text; `value` the font's number, rect.x and rect.y where it begins;
+                             * rect.w above 0: canvas_text_pitched, each character that many pixels after the last */
 };
 
 /* 80 bytes, no pointers: the same in every program. */
@@ -66,6 +67,8 @@ void canvas_list_round_rect(struct canvas_list *l, struct canvas_rect r, int32_t
 void canvas_list_triangle(struct canvas_list *l, const float xy[6], canvas_color color);
 void canvas_list_text(struct canvas_list *l, uint32_t font, int32_t x, int32_t y, float px, const char *utf8,
                       canvas_color color);
+void canvas_list_text_pitched(struct canvas_list *l, uint32_t font, int32_t x, int32_t y, float px, int32_t pitch,
+                              const char *utf8, canvas_color color);
 
 /* **A program that draws as before says its list as it goes.** From this
  * call on, whatever the canvas's own calls draw into `window`'s pixels, or
@@ -100,6 +103,8 @@ bool canvas_say_round_rect(const struct canvas *c, struct canvas_rect r, int32_t
 bool canvas_say_triangle(const struct canvas *c, const float xy[6], canvas_color color);
 bool canvas_say_text(const struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, float px,
                      const char *utf8, canvas_color color);
+bool canvas_say_text_pitched(const struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, float px,
+                             int32_t pitch, const char *utf8, canvas_color color);
 void canvas_say_hush(int by);
 
 /* The list drawn on a canvas, in order, with the fonts the numbers name. */

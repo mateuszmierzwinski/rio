@@ -185,3 +185,20 @@ int32_t canvas_text(struct canvas *c, const struct canvas_font *f, int32_t x, in
     }
     return (int32_t)ceilf(pen);
 }
+
+int32_t canvas_text_pitched(struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, float px,
+                            int32_t pitch, const char *utf8, canvas_color color) {
+    size_t left = strlen(utf8);
+    bool only;
+    if (pitch <= 0) {
+        return canvas_text(c, f, x, y, px, utf8, color);
+    }
+    only = canvas_say_text_pitched(c, f, x, y, px, pitch, utf8, color);
+    for (uint32_t cp = canvas_utf8_next(&utf8, &left); cp != 0; cp = canvas_utf8_next(&utf8, &left)) {
+        if (!only) {
+            draw_glyph(c, f, px, (float)x, y, cp, color);
+        }
+        x += pitch;
+    }
+    return x;
+}

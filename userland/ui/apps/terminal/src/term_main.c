@@ -107,6 +107,7 @@ static struct {
     bool renaming; /* the bar is a field taking the tab's new name */
     char entry[SESSION_NAME];
     char *const *command; /* what a new tab runs */
+    bool fonts_known;     /* both fonts are the system's: the window can be said as a list */
 } t;
 
 /* ── the fonts: each glyph of the screen's drawn once a size ───────────── */
@@ -251,7 +252,7 @@ static void draw_entry(void) {
 /* The bar's row cleared and drawn: the menu, or the name's field; then the
  * menu's open list over the screen. All of the window is told, a list being
  * anywhere on it. */
-static void draw_bar(void) {
+static void paint_bar(void) {
     struct canvas *c = &t.win.canvas;
     canvas_fill(c, (struct canvas_rect){0, UI_CONTENT_TOP, c->width, UI_MENU_HEIGHT}, UI_PAPER);
     if (t.renaming) {
@@ -264,7 +265,7 @@ static void draw_bar(void) {
 
 /* The rows the screen says changed, painted and told to the server; an open
  * list is drawn again over them. */
-static void repaint(void) {
+static void paint_rows(void) {
     uint64_t dirty = vt_take_dirty(screen());
     for (int32_t y = 0; y < t.rows; y++) {
         if ((dirty >> y) & 1u) {
@@ -275,22 +276,148 @@ static void repaint(void) {
         }
     }
     if (dirty != 0 && ui_menu_is_open(&t.menu)) {
-        draw_bar();
+        paint_bar();
     }
 }
 
-/* All of the window drawn afresh: its paper, the showing tab's every row,
- * the bar. */
-static void redraw(void) {
+/* The window's paper under everything: the glass's veil, and the screen's own colour when it has one. */
+static void paint_paper(void) {
     struct canvas_rect body = {0, UI_CONTENT_TOP, t.win.canvas.width, t.win.canvas.height - UI_CONTENT_TOP};
     canvas_fill(&t.win.canvas, body, UI_PAPER);
     if (paper_fill() != UI_PAPER) {
         canvas_round_rect(&t.win.canvas, (struct canvas_rect){PAD / 2, SCREEN_TOP + PAD / 2, body.w - PAD,
                                                              body.h - UI_MENU_HEIGHT - PAD}, 8, paper_fill());
     }
+}
+
+/* All of the window's pixels drawn afresh: its paper, the showing tab's every row, the bar. */
+static void paint_all(void) {
+    paint_paper();
     screen()->dirty = ~0ull;
-    repaint();
-    draw_bar();
+    paint_rows();
+    paint_bar();
+}
+
+/* ── the window said as a list (plan E2.17): nothing rasterised here ───── */
+
+/* Whether the window is said and not painted: asked for (RIO_SAY=2) and both fonts the system's. */
+static bool said_only(void) {
+    return t.ui.only_wanted && t.fonts_known;
+}
+
+/* The colours of the cell at (x, y) of the showing screen. */
+static void colours_at(int32_t x, int32_t y, uint32_t *ink, uint32_t *paper) {
+    const struct vt *v = screen();
+    colours_of(&v->cell[y][x], v->cursor_shown && x == v->x && y == v->y, ink, paper);
+}
+
+/* Row y's papers: one fill for each run of cells of one paper. */
+static void say_row_papers(struct canvas *c, int32_t y) {
+    uint32_t ink, paper = 0, run = 0;
+    for (int32_t x = 0, from = 0; x <= t.cols; x++) {
+        if (x < t.cols) {
+            colours_at(x, y, &ink, &paper);
+        }
+        if (x == t.cols || (x > from && paper != run)) {
+            canvas_fill(c, (struct canvas_rect){PAD + from * t.cw, SCREEN_TOP + PAD + y * t.ch, (x - from) * t.cw, t.ch},
+                        run);
+            from = x;
+        }
+        run = paper;
+    }
+}
+
+/* A run of row y's characters from cell `from`, on the grid, in one ink; nothing for a run of blanks. */
+static void say_run(struct canvas *c, int32_t y, int32_t from, const char *text, uint32_t ink) {
+    for (const char *at = text; *at != '\0'; at++) {
+        if (*at != ' ') {
+            (void)canvas_text_pitched(c, &t.font, PAD + from * t.cw, SCREEN_TOP + PAD + y * t.ch + t.base,
+                                      sizes[t.size], t.cw, text, ink);
+            return;
+        }
+    }
+}
+
+/* Row y's characters: words on the grid for each run of cells of one ink, and the underlines. */
+static void say_row_words(struct canvas *c, int32_t y) {
+    const struct vt *v = screen();
+    char text[2 * VT_COLS_MAX + 1] = "";
+    uint32_t ink = 0, paper, run = 0;
+    for (int32_t x = 0, from = 0, n = 0; x <= t.cols; x++) {
+        if (x < t.cols) {
+            colours_at(x, y, &ink, &paper);
+        }
+        if (x == t.cols || (x > from && ink != run)) {
+            say_run(c, y, from, text, run);
+            from = x, n = 0;
+        }
+        if (x < t.cols) {
+            as_utf8(v->cell[y][x].ch > 32u ? v->cell[y][x].ch : ' ', text + n);
+            n += (int32_t)strlen(text + n), run = ink;
+            if ((v->cell[y][x].attr & VT_UNDERLINE) != 0) {
+                canvas_fill(c, (struct canvas_rect){PAD + x * t.cw, SCREEN_TOP + PAD + y * t.ch + t.base + 2, t.cw, 1}, ink);
+            }
+        }
+    }
+}
+
+/* All of the window's content through the canvas's calls: said, between ui_draw_begin and ui_draw_end. */
+static void say_content(void) {
+    struct canvas *c = &t.win.canvas;
+    paint_paper();
+    for (int32_t y = 0; y < t.rows; y++) {
+        say_row_papers(c, y);
+        say_row_words(c, y);
+    }
+    canvas_fill(c, (struct canvas_rect){0, UI_CONTENT_TOP, c->width, UI_MENU_HEIGHT}, UI_PAPER);
+    if (t.renaming) {
+        draw_entry();
+    } else {
+        ui_menu_draw(&t.menu, c);
+    }
+}
+
+/* The window said whole. What cannot be said (an open menu's shadow) is painted the old way
+ * instead, as pixels the list is told it does not cover. */
+static void say_window(void) {
+    struct canvas *c = &t.win.canvas;
+    (void)vt_take_dirty(screen());
+    ui_draw_begin(&t.ui, &t.win);
+    say_content();
+    if (!ui_draw_end(&t.ui, &t.win)) {
+        ui_draw_begin(&t.ui, &t.win);
+        (void)canvas_say_cannot(c);
+        paint_all();
+        (void)ui_draw_end(&t.ui, &t.win);
+    }
+    ui_damage(&t.ui, &t.win, (struct canvas_rect){0, UI_CONTENT_TOP, c->width, c->height - UI_CONTENT_TOP});
+}
+
+/* The bar drawn again. */
+static void draw_bar(void) {
+    if (said_only()) {
+        say_window();
+    } else {
+        paint_bar();
+    }
+}
+
+/* The rows the screen says changed, shown. */
+static void repaint(void) {
+    if (!said_only()) {
+        paint_rows();
+    } else if (screen()->dirty != 0) {
+        say_window();
+    }
+}
+
+/* All of the window drawn afresh. */
+static void redraw(void) {
+    if (said_only()) {
+        say_window();
+    } else {
+        paint_all();
+    }
 }
 
 /* ── tabs ──────────────────────────────────────────────────────────────── */
@@ -623,6 +750,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "rio-terminal: no font at %s or %s\n", font, UI_FONT);
         return 1;
     }
+    t.fonts_known = canvas_font_is(&t.font, font) && canvas_font_is(&t.ui_font, UI_FONT);
     if (!make_glyphs(USUAL_SIZE) || !open_window() || (first = session_open(command, COLS, ROWS)) == SESSION_NONE) {
         fprintf(stderr, "rio-terminal: %s\n", strerror(errno));
         return 1;

@@ -93,6 +93,13 @@ static void test_words_become_a_quad_a_glyph_from_the_atlas(void) {
     canvas_atlas_taken(&atlas);
     accel_from_list(&out, &in, &how);
     CHECK(out.n == 4 && atlas.count == kept && atlas.changed_to == atlas.changed_from); /* nothing made twice */
+    /* on a grid: each glyph a pitch after the last, at whole pixels, so every "i" is the one kept glyph */
+    canvas_list_init(&in, items, 2, pool, sizeof pool);
+    canvas_list_text_pitched(&in, 0, 10, 30, 16.0f, 9, "iii", 0xff000000u);
+    accel_list_reset(&out);
+    accel_from_list(&out, &in, &how);
+    CHECK(out.n == 3 && quads[1].rect[0] - quads[0].rect[0] == 9.0f && quads[2].rect[0] - quads[1].rect[0] == 9.0f);
+    CHECK(atlas.count == kept + 1);
 }
 
 /* A glyph in the atlas is the coverage the canvas would blend. */

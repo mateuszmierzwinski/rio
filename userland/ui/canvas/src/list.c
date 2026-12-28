@@ -47,13 +47,18 @@ void canvas_list_triangle(struct canvas_list *l, const float xy[6], canvas_color
 
 void canvas_list_text(struct canvas_list *l, uint32_t font, int32_t x, int32_t y, float px, const char *utf8,
                       canvas_color color) {
+    canvas_list_text_pitched(l, font, x, y, px, 0, utf8, color);
+}
+
+void canvas_list_text_pitched(struct canvas_list *l, uint32_t font, int32_t x, int32_t y, float px, int32_t pitch,
+                              const char *utf8, canvas_color color) {
     size_t bytes = strlen(utf8);
     struct canvas_item *item;
     if (font >= CANVAS_FONTS || bytes >= TEXT_MOST || bytes > l->words_room - l->words_used) {
         l->dropped++;
         return;
     }
-    item = next(l, CANVAS_ITEM_TEXT, (struct canvas_rect){x, y, 0, 0}, color);
+    item = next(l, CANVAS_ITEM_TEXT, (struct canvas_rect){x, y, pitch > 0 ? pitch : 0, 0}, color);
     if (item != NULL) {
         item->value = (int32_t)font, item->px = px;
         item->text_at = l->words_used, item->text_bytes = (uint32_t)bytes;
@@ -73,6 +78,11 @@ static void replay_text(const struct canvas_list *l, const struct canvas_item *i
     }
     memcpy(words, l->words + item->text_at, item->text_bytes);
     words[item->text_bytes] = '\0';
+    if (item->rect.w > 0) {
+        (void)canvas_text_pitched(c, fonts[item->value], item->rect.x, item->rect.y, item->px, item->rect.w, words,
+                                  item->color);
+        return;
+    }
     (void)canvas_text(c, fonts[item->value], item->rect.x, item->rect.y, item->px, words, item->color);
 }
 
@@ -218,4 +228,9 @@ bool canvas_say_triangle(const struct canvas *c, const float xy[6], canvas_color
 bool canvas_say_text(const struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, float px,
                      const char *utf8, canvas_color color) {
     SAY(c, canvas_list_text(said, f->number, x, y, px, utf8, color));
+}
+
+bool canvas_say_text_pitched(const struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, float px,
+                             int32_t pitch, const char *utf8, canvas_color color) {
+    SAY(c, canvas_list_text_pitched(said, f->number, x, y, px, pitch, utf8, color));
 }
