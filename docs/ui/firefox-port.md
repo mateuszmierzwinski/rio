@@ -587,6 +587,36 @@ and the desktop:
     own code stops appending media in time: one run ended at 62 s with "waiting for data" on the audio
     track and the page's "Something went wrong". **Next: Firefox's own allocator in place of musl's, then
     the same samples again.**
+  - **The script engine's baseline interpreter read its bytecode at odd addresses, and this processor
+    cannot** (2026-12-27, `patches/0008-riscv64-values-at-any-address-are-read-a-byte-at-a-time.patch`).
+    Matt's guess that YouTube's script was what starved the video led here. SpiderMonkey's RISC-V back end
+    says `SupportsUnalignedAccesses() { return true; }`, and the baseline interpreter loads every 16-, 24- and
+    32-bit operand of the bytecode with one load at `pc + 1`. The RISC-V specification lets a core trap a
+    load that is not aligned; the JH7110's U74 does, and the firmware does the load in its place, about
+    0.6 us each. Found with the engine's own shell on the board (`--enable-js-shell`): with only that tier
+    a counting loop took 6.6 us an iteration, nine times the plain interpreter, all of it in generated
+    code and three quarters of the samples on four instructions.
+    - The back end now has `loadUnalignedBytes` (a value gathered a byte at a time) behind
+      `load16Unaligned*`, `load32Unaligned` and `loadUnalignedValue` for an `Address`, and the baseline
+      interpreter's operand loaders use those.
+    - **Measured in the shell on the board:** that loop of a million, baseline interpreter only,
+      6,600 ms -> 984 ms. 3,000 small functions each run 12 times, all tiers: 3,091 -> 2,258 ms; 40 times:
+      4,057 -> 3,043; 150 times: 7,354 -> 6,034. The optimising tier was never affected (30 million
+      iterations in 0.79 s before and after).
+    - **Counted by the firmware** (`/proc/misaligned`, new in the kernel for this): a loop of 300,000 made
+      2,888,454 emulated loads before and 3 after.
+    - **On YouTube it is now a small cost, not the answer:** 1,000 to 28,000 emulated accesses a second
+      while a video plays (under 2% of a processor) and one burst of 224,000 a second while the page
+      loads (about 13% of one, for ten seconds). The page's process still takes 45 to 95% of a processor:
+      what is left there is the script's own work, and the middle tiers on this back end are still no
+      faster than the plain interpreter until a function has run some hundred times.
+    - **The same answers from every tier** (`userland/ui/firefox/test/tiers_agree.js`: constants of every
+      width, doubles, jumps, switches, many locals and arguments): one line, the same from the plain
+      interpreter, the baseline interpreter, the baseline compiler and the optimising one, and the same
+      as the engine before the patch.
+    - Left: the same helpers for a `BaseIndex` (DataView and typed-array code still trap), the stores
+      (700,000 emulated in a small string and JSON benchmark), and whatever else `/proc/misaligned` shows
+      in the rest of Firefox.
   - **Still open.** A local film (`file://`, 1080p) falls behind in two stretches of every run, around 20 to
     40 s and 110 to 120 s after the start, with the copy as without: the decoder stands idle there and
     Firefox takes 300 to 500 ms to bring it each picture, so it is how Firefox reads a local file through

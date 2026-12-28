@@ -1,0 +1,36 @@
+Unaligned loads on the JH7110's U74, and Firefox's baseline interpreter (2026-12-27)
+Board: VisionFive 2, minikern, OpenSBI 1.6 (SBI 2.0). Firefox 153.9.0esr's JS shell, built with the browser.
+
+1. The tiers of the script engine, a counting loop  s = (s + i * 3) % 1000003
+
+                                          before patch 0008     after
+   all tiers, 30 million iterations           792 ms              790 ms
+   without the optimising tier, 30 million  8,575 ms              -
+   baseline interpreter only, 1 million     6,600 ms              984 ms
+   plain interpreter only, 1 million          739 ms              (the same)
+
+   Sampled through KDL (thread <tid>, 40 samples): every sample in generated code, 31 of 40 on four
+   instructions before; no instruction with more than 3 after.
+
+2. Cold and lukewarm code: 3,000 small functions, each run N times (ms)
+
+   N                                    1      3      12      40     150
+   all tiers, before                  546  1,018   3,091   4,057   7,354
+   all tiers, after                   534    818   2,258   3,043   6,034
+   baseline at 500 calls, before      543  1,016   2,300   6,284  11,985
+   baseline at 500 calls, after       536    817   1,285   2,611   6,814
+   plain interpreter only             518    627   1,124   2,690   8,800
+
+3. What the firmware counted (/proc/misaligned)
+
+   baseline interpreter only, loop of 300,000, shell before:   2,888,454 loads   (1,927 ms)
+   the same, shell after:                                               3 loads   (  297 ms)
+   six such loops of 60,000 at once, shell before:             3,599,485 loads, on all four harts
+   shell after, cold code 12 times, all tiers:                    22,776 loads, 34,913 stores
+   shell after, a small benchmark of objects, JSON, a Map, strings: 543,509 loads, 730,834 stores
+   the desktop idle:                                                    0 a second
+
+4. YouTube (the LTT video, Firefox with the patch), every ten seconds, loads/s and stores/s:
+   435/345  882/523  134,247/90,163  6,931/4,083  4,496/1,886  1,088/633  1,557/1,784  7,161/4,003
+   11,355/4,833  17,965/10,751  13,490/9,115  15,474/8,685
+   The page's content process took 41 to 92% of a processor in the same run, the parent 23 to 102%.

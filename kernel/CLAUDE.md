@@ -768,6 +768,18 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   file itself (`files_going`, `note_the_file`) and the caller gives it back when the set is whole and the pages are
   gone (`let_the_files_go`). `tests/userland/mapguard` fails on the kernel before (buffers lose their bytes within
   200 unmappings of a shared file) and passes five times of five after; Firefox started ten times of ten.
+- **`/proc/misaligned`: loads and stores the firmware did because they were not aligned** (2026-12-27,
+  `arch/riscv/sbifw.h`). The U74 does not do an unaligned access: it traps to OpenSBI, which does it a byte at
+  a time, about 0.6 us where an aligned one takes a cycle, and the kernel sees nothing of it. OpenSBI counts
+  them for each hart (the SBI PMU extension's firmware events 0 and 1; this board's is OpenSBI 1.6, SBI 2.0),
+  and each hart reads its counters at its timer interrupts. `grep ^loads /proc/misaligned` before and after
+  a program is the measure: Firefox's baseline interpreter made 2.9 million in a loop of 300,000 and ran
+  nine times slower than the plain interpreter for it (`docs/ui/firefox-port.md`). **A hart lets go of
+  whatever counters it had before it asks**: the boot hart asks once before it knows its place among the
+  harts, and with two counters of a kind the firmware counted in the first while the second was read. A
+  hart that takes no timer interrupt shows an old figure until it does. The firmware cannot hand these
+  traps to the kernel (that is SBI 3.0's), so which instruction made them is found by sampling the thread
+  (`thread <tid>` in KDL: the samples pile up on the trapping instruction).
 - **`/proc/spacecalls`** (2026-12-27): the same log counted by process, call and length, the commonest first
   (`times pid call bytes`, with `of-a-file` for a mapping of a descriptor). A program that maps and unmaps the same
   lengths every frame shows as its largest counts: gears showed 7 pairs of 36,864 bytes and 5 of 8,192 a frame,

@@ -4,6 +4,7 @@
 
 #include "arch/riscv/cache.h"
 #include "arch/riscv/sbi.h"
+#include "arch/riscv/sbifw.h"
 #include "arch/riscv/smp.h"
 #include "core/errno.h"
 #include "core/console.h"
@@ -563,6 +564,7 @@ void timer_remove_tick_hook(void (*hook)(void)) {
 void timer_on_tick(void) {
     uint32_t me = smp_hart_index();
     per_hart[me].interrupts++;
+    sbifw_note();
     if (timer.handed_over) {
         /* **Acknowledged here, in the one place that owns the pair.** The
          * deadline that fired is spent, so the record of it goes and the

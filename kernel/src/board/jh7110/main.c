@@ -21,6 +21,7 @@
 #include "arch/riscv/plic.h"
 #include "arch/riscv/timer.h"
 #include "arch/riscv/sbi.h"
+#include "arch/riscv/sbifw.h"
 #include "arch/riscv/trap.h"
 #include "board/jh7110/console.h"
 #include "board/jh7110/selftest.h"
@@ -3757,6 +3758,31 @@ static uint32_t beats_file(char *out, uint32_t room) {
     return at;
 }
 
+/* `/proc/misaligned`: the loads and stores the firmware did in each hart's
+ * place because they were not aligned (arch/riscv/sbifw.h), as each hart
+ * last noted them, and their sum. A program that makes them runs at a
+ * crawl there and nothing else says so. */
+static uint32_t misaligned_file(char *out, uint32_t room) {
+    struct sbifw_counts c;
+    struct sbifw_firmware f;
+    uint64_t loads = 0, stores = 0;
+    uint32_t at = 0;
+    sbifw_firmware(&f);
+    sbifw_note(); /* the hart that reads is up to date at least */
+    at += (uint32_t)kfmt_snprintf(out, room, "firmware: sbi %ld.%ld implementer %ld version 0x%lx pmu %ld\n", f.spec >> 24,
+                                  f.spec & 0xffffff, f.implementer, f.version, f.has_pmu);
+    for (uint32_t i = 0; i < smp_hart_count() && at < room; i++) {
+        sbifw_counts_of(i, &c);
+        loads += c.loads, stores += c.stores;
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "hart %u: loads %llu stores %llu state %u notes %llu error %ld\n", i,
+                                      (unsigned long long)c.loads, (unsigned long long)c.stores, c.state,
+                                      (unsigned long long)c.notes, c.refusal);
+    }
+    at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "loads: %llu\nstores: %llu\n",
+                                              (unsigned long long)loads, (unsigned long long)stores) : 0u;
+    return at;
+}
+
 /* `/proc/callerrors`: whether every failing system call is printed on the
  * console (`minikern.errors` at boot), and root's switch for it while the
  * system runs: `echo 1 >` before the program under suspicion is started,
@@ -3827,6 +3853,7 @@ static void bring_up_proc(void) {
     (void)procfs_add_writer("/proc/callerrors", call_errors_switch);
     (void)procfs_add("/proc/klocklong", klock_long_file);
     (void)procfs_add("/proc/beats", beats_file);
+    (void)procfs_add("/proc/misaligned", misaligned_file);
     (void)procfs_add("/proc/futexes", futexes_file);
     klock_count_sites(cmdline_has(boot_cmdline, "minikern.klocksites"));
     (void)procfs_add("/proc/sleeps", sleeps_file);

@@ -1,0 +1,88 @@
+#include "arch/riscv/sbifw.h"
+
+#include "arch/riscv/sbi.h"
+#include "arch/riscv/smp.h"
+
+#define SBI_EXT_PMU 0x504D55 /* "PMU" */
+enum {
+    PMU_NUM_COUNTERS = 0,
+    PMU_COUNTER_CONFIG_MATCHING = 2,
+    PMU_COUNTER_STOP = 4,
+    PMU_COUNTER_FW_READ = 5,
+};
+#define FIRMWARE_EVENT(code) ((long)((0xFul << 16) | (code)))
+#define CLEARED_AND_STARTED 0x6 /* SBI_PMU_CFG_FLAG_CLEAR_VALUE | _AUTO_START */
+#define STOPPED_AND_LET_GO 0x1  /* SBI_PMU_STOP_FLAG_RESET */
+
+enum { LOADS, STORES, KINDS };
+static const long events[KINDS] = {FIRMWARE_EVENT(0), FIRMWARE_EVENT(1)};
+
+enum { NOT_ASKED, COUNTING, REFUSED };
+
+static struct {
+    uint32_t state;
+    long counter[KINDS];
+    long refusal;
+    uint64_t notes;
+    uint64_t seen[KINDS];
+} __attribute__((aligned(64))) harts[SMP_MAX_HARTS];
+
+/* Asks the firmware for a counter of each kind for this hart, cleared and
+ * running. Any of the counters it has will do (it picks one of its own for
+ * a firmware event); a mask that names one it has not is refused. */
+static void ask(uint32_t me) {
+    long counters = sbi_call(SBI_EXT_PMU, PMU_NUM_COUNTERS, 0, 0, 0, 0).value;
+    long any = counters >= 64 ? -1 : (long)((1ul << (counters > 0 ? counters : 0)) - 1ul);
+    /* **Whatever this hart counted with before is let go first.** The boot
+     * hart notes its counters once before it knows its place among the harts
+     * (as place 0) and again after: the firmware then had two counters of
+     * each kind for it, counted in the first, and the second, the one read
+     * from then on, stood at zero (a sixth of a load went uncounted). */
+    (void)sbi_call(SBI_EXT_PMU, PMU_COUNTER_STOP, 0, any, STOPPED_AND_LET_GO, 0);
+    harts[me].state = COUNTING;
+    for (uint32_t k = 0; k < KINDS; k++) {
+        struct sbi_ret r = sbi_call(SBI_EXT_PMU, PMU_COUNTER_CONFIG_MATCHING, 0, any, CLEARED_AND_STARTED, events[k]);
+        if (r.error != 0) {
+            harts[me].state = REFUSED, harts[me].refusal = r.error;
+            return;
+        }
+        harts[me].counter[k] = r.value;
+    }
+}
+
+void sbifw_note(void) {
+    uint32_t me = smp_hart_index();
+    if (me >= SMP_MAX_HARTS) {
+        return;
+    }
+    if (harts[me].state == NOT_ASKED) {
+        ask(me);
+    }
+    for (uint32_t k = 0; k < KINDS && harts[me].state == COUNTING; k++) {
+        struct sbi_ret r = sbi_call(SBI_EXT_PMU, PMU_COUNTER_FW_READ, harts[me].counter[k], 0, 0, 0);
+        if (r.error == 0) {
+            harts[me].seen[k] = (uint64_t)r.value;
+        } else {
+            harts[me].refusal = r.error;
+        }
+    }
+    harts[me].notes++;
+}
+
+void sbifw_counts_of(uint32_t hart_index, struct sbifw_counts *out) {
+    *out = (struct sbifw_counts){0};
+    if (hart_index < SMP_MAX_HARTS) {
+        out->refusal = harts[hart_index].refusal, out->state = harts[hart_index].state;
+        out->notes = harts[hart_index].notes;
+    }
+    if (hart_index < SMP_MAX_HARTS && harts[hart_index].state == COUNTING) {
+        out->counted = true, out->loads = harts[hart_index].seen[LOADS], out->stores = harts[hart_index].seen[STORES];
+    }
+}
+
+void sbifw_firmware(struct sbifw_firmware *out) {
+    out->spec = sbi_call(SBI_EXT_BASE, 0, 0, 0, 0, 0).value;
+    out->implementer = sbi_call(SBI_EXT_BASE, 1, 0, 0, 0, 0).value;
+    out->version = sbi_call(SBI_EXT_BASE, 2, 0, 0, 0, 0).value;
+    out->has_pmu = sbi_call(SBI_EXT_BASE, 3, SBI_EXT_PMU, 0, 0, 0).value;
+}

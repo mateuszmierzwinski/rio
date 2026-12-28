@@ -1,0 +1,129 @@
+diff -u -r -N a/js/src/jit/BaselineCodeGen.cpp b/js/src/jit/BaselineCodeGen.cpp
+--- a/js/src/jit/BaselineCodeGen.cpp	2026-12-27 19:40:06.957713136 -0500
++++ b/js/src/jit/BaselineCodeGen.cpp	2026-12-27 20:18:53.132810088 -0500
+@@ -481,7 +481,8 @@
+ 
+ static void LoadUint16Operand(MacroAssembler& masm, Register dest) {
+   Register pc = LoadBytecodePC(masm, dest);
+-  masm.load16ZeroExtend(Address(pc, sizeof(jsbytecode)), dest);
++  // RIO: an operand is at pc + 1, an odd address as often as not.
++  masm.load16UnalignedZeroExtend(Address(pc, sizeof(jsbytecode)), dest);
+ }
+ 
+ static void LoadConstantCompareOperand(MacroAssembler& masm,
+@@ -499,19 +500,24 @@
+ 
+ static void LoadInt32Operand(MacroAssembler& masm, Register dest) {
+   Register pc = LoadBytecodePC(masm, dest);
+-  masm.load32(Address(pc, sizeof(jsbytecode)), dest);
++  masm.load32Unaligned(Address(pc, sizeof(jsbytecode)), dest);
+ }
+ 
+ static void LoadInt32OperandSignExtendToPtr(MacroAssembler& masm, Register pc,
+                                             Register dest) {
++#ifdef JS_CODEGEN_RISCV64
++  // RIO: load32Unaligned sign-extends there, as this wants.
++  masm.load32Unaligned(Address(pc, sizeof(jsbytecode)), dest);
++#else
+   masm.load32SignExtendToPtr(Address(pc, sizeof(jsbytecode)), dest);
++#endif
+ }
+ 
+ static void LoadUint24Operand(MacroAssembler& masm, size_t offset,
+                               Register dest) {
+   // Load the opcode and operand, then left shift to discard the opcode.
+   Register pc = LoadBytecodePC(masm, dest);
+-  masm.load32(Address(pc, offset), dest);
++  masm.load32Unaligned(Address(pc, offset), dest);
+   masm.rshift32(Imm32(8), dest);
+ }
+ 
+diff -u -r -N a/js/src/jit/riscv64/MacroAssembler-riscv64.cpp b/js/src/jit/riscv64/MacroAssembler-riscv64.cpp
+--- a/js/src/jit/riscv64/MacroAssembler-riscv64.cpp	2026-12-27 19:40:06.960211965 -0500
++++ b/js/src/jit/riscv64/MacroAssembler-riscv64.cpp	2026-12-27 20:18:53.134908748 -0500
+@@ -1628,6 +1628,31 @@
+   return ma_load(dest, address, SizeByte, ZeroExtend);
+ }
+ 
++void MacroAssemblerRiscv64Compat::loadUnalignedBytes(const Address& src,
++                                                     Register dest,
++                                                     uint32_t bytes,
++                                                     bool signExtend) {
++  MOZ_ASSERT(bytes == 2 || bytes == 4 || bytes == 8);
++  UseScratchRegisterScope temps(this);
++  Register byte = temps.Acquire();
++  // The bytes are gathered beside the base when the result is to go where
++  // the base is.
++  Register sum = dest == src.base ? temps.Acquire() : dest;
++  load8ZeroExtend(src, sum);
++  for (uint32_t i = 1; i < bytes; i++) {
++    load8ZeroExtend(Address(src.base, src.offset + int32_t(i)), byte);
++    slli(byte, byte, 8 * i);
++    or_(sum, sum, byte);
++  }
++  if (signExtend && bytes < 8) {
++    slli(sum, sum, 64 - 8 * bytes);
++    srai(sum, sum, 64 - 8 * bytes);
++  }
++  if (sum != dest) {
++    mv(dest, sum);
++  }
++}
++
+ FaultingCodeOffset MacroAssemblerRiscv64Compat::load8ZeroExtend(
+     const BaseIndex& src, Register dest) {
+   return ma_load(dest, src, SizeByte, ZeroExtend);
+diff -u -r -N a/js/src/jit/riscv64/MacroAssembler-riscv64.h b/js/src/jit/riscv64/MacroAssembler-riscv64.h
+--- a/js/src/jit/riscv64/MacroAssembler-riscv64.h	2026-12-27 19:40:06.959683576 -0500
++++ b/js/src/jit/riscv64/MacroAssembler-riscv64.h	2026-12-27 20:18:53.134708592 -0500
+@@ -996,8 +996,18 @@
+   void loadValue(Address src, ValueOperand val);
+   void loadValue(const BaseIndex& src, ValueOperand val);
+ 
++  // RIO: a value that may lie at any address is read a byte at a time. The
++  // specification lets a core trap a load that is not aligned, and the
++  // JH7110's U74 does: the firmware then does the load for it, a few
++  // thousand times dearer than a load. The baseline interpreter reads every
++  // operand of the bytecode this way (BaselineCodeGen.cpp), at pc + 1.
++  // `bytes` of them, least significant first; the result sign-extended from
++  // its top bit or not.
++  void loadUnalignedBytes(const Address& src, Register dest, uint32_t bytes,
++                          bool signExtend);
++
+   void loadUnalignedValue(const Address& src, ValueOperand dest) {
+-    loadValue(src, dest);
++    loadUnalignedBytes(src, dest.valueReg(), 8, false);
+   }
+ 
+   void tagValue(JSValueType type, Register payload, ValueOperand dest);
+@@ -1060,6 +1070,9 @@
+   void load16UnalignedSignExtend(const S& src, Register dest) {
+     load16SignExtend(src, dest);
+   }
++  void load16UnalignedSignExtend(const Address& src, Register dest) {
++    loadUnalignedBytes(src, dest, 2, true);
++  }
+ 
+   FaultingCodeOffset load16ZeroExtend(const Address& address, Register dest);
+   FaultingCodeOffset load16ZeroExtend(const BaseIndex& src, Register dest);
+@@ -1068,6 +1081,9 @@
+   void load16UnalignedZeroExtend(const S& src, Register dest) {
+     load16ZeroExtend(src, dest);
+   }
++  void load16UnalignedZeroExtend(const Address& src, Register dest) {
++    loadUnalignedBytes(src, dest, 2, false);
++  }
+ 
+   FaultingCodeOffset load32(const Address& address, Register dest);
+   FaultingCodeOffset load32(const BaseIndex& address, Register dest);
+@@ -1078,6 +1094,10 @@
+   void load32Unaligned(const S& src, Register dest) {
+     load32(src, dest);
+   }
++  // As load32: the 32 bits sign-extended into the register.
++  void load32Unaligned(const Address& src, Register dest) {
++    loadUnalignedBytes(src, dest, 4, true);
++  }
+ 
+   FaultingCodeOffset load64(const Address& address, Register64 dest) {
+     return loadPtr(address, dest.reg);
