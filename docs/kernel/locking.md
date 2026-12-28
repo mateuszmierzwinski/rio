@@ -36,7 +36,8 @@ Under the film, of 12.8 s held in 20 s (`/proc/klockphases`):
 | | share | what it is |
 |---|---|---|
 | the way back to user mode | 17% | ended-thread check, preemption, signals, freezer, arming the timer (1.5 µs alone) |
-| resuming a thread | 12% | the pick (scans of 512 slots), the address space, the registers: 11.6 µs a resume |
+| the timer interrupt | 7% | 4,000 a second, 11 µs each: the scheduler's tick, the beat's hooks, the firmware's counters |
+| resuming a thread | 5% | the address space, the registers, the timer: 2.4 µs a resume |
 | ioctl | 12% | the GPU's and the video unit's requests, 22 µs each |
 | untagged | 8% | interrupts and the idle loop's looks |
 | futex | 7% | the waits and wakes the short way cannot answer |
@@ -97,6 +98,12 @@ What a split needs anyway, and each a measured gain by itself:
 - the heap's stale entries dropped by the tick, so that asking for the soonest deadline writes nothing.
 
 Control: `minikern.schedscan` (the scans and the arming as they are).
+
+**Built, 2026-12-28 (first piece):** the runnable, the wanting and the blocked are sets of bits kept by
+`set_state` (`core/slotbits.h`, host-tested against the walk), and the pick, the least virtual clock and
+the wakes walk those; the firmware's counters are read at one timer interrupt in 64. Measured: the walks
+were not where the time was (a timer interrupt 11.2 to 9.4 µs, the lock's held time unchanged at 12.9 s in
+20). The sets are what stage 2's queues are made from; as a saving by themselves they are a hundredth.
 
 ### Stage 1: the way back without the lock, when nothing is wanted
 

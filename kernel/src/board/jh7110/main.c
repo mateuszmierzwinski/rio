@@ -6277,6 +6277,7 @@ static void run_user_programs(void) {
     uspace_back_eagerly(cmdline_has(boot_cmdline, "minikern.eager"));
     /* Every thread stays on the hart it first ran on. */
     sched_pin_threads(cmdline_has(boot_cmdline, "minikern.nomigrate"));
+    sched_walk_every_slot(cmdline_has(boot_cmdline, "minikern.schedscan"));
     /* `minikern.cooperative` stops the tick taking a hart from a running
      * thread: threads still switch, but only where they chose to. */
     sched_set_preemption(!cmdline_has(boot_cmdline, "minikern.cooperative"));

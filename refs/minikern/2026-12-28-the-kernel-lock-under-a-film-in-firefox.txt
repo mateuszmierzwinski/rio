@@ -87,3 +87,16 @@ The OS configuration flags of the published interface, CTXSWITCH for transfer, g
 
 With the flags the firmware lets the desktop's high-priority work in between a busy program's; without them
 a priority changed nothing. They are the driver's default from here on.
+
+Stage 0, first piece (plan K4.2), the same film and window:
+
+                                           walks of 512 slots     sets of bits; less at a tick
+  the lock held in 20 s                    12.8 s                 12.9 s
+  a timer interrupt (79,700 in 20 s)       11.2 us                9.4 us
+  resume, after the address space          2.4 us                 2.1 us
+  futex                                    1.00 s                 1.03 s
+
+The walks were not where the time was: a walk of 512 state bytes is eight cache lines. What changed is the
+timer interrupt (the firmware's counters read at one interrupt in 64, two walks gone), 0.14 s of 12.9.
+A correction to the tables above: the tag 8000000000000005 is the timer interrupt (cause 5), not "a thread
+being resumed"; the resuming of a thread is the 0x31000000 rows.

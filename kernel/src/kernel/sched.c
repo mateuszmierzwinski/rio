@@ -1,4 +1,5 @@
 #include "core/deadlines.h"
+#include "core/slotbits.h"
 #include "kernel/file.h"
 #include "kernel/sched.h"
 
@@ -261,7 +262,46 @@ static uint64_t wanting_weight; /* of the wanting */
 static uint32_t counted_weight[SCHED_MAX_THREADS]; /* 0: the slot is not among the wanting */
 static uint64_t count_drifts;
 
+/* **The runnable, the wanting and the blocked as sets of bits** (2026-12-28, plan K4.2 stage 0), kept
+ * by `set_state` with the counts above. The pick of a thread, the least virtual clock and every wake
+ * walked all 512 slots for them with the kernel lock held; a walk of a set visits its members only,
+ * in the same ascending order, so each loop does what it did. `minikern.schedscan` walks every slot
+ * again (the loops still ask each slot's state, so the sets only spare them slots). */
+static uint64_t runnable_bits[SLOTBITS_WORDS(SCHED_MAX_THREADS)];
+static uint64_t wanting_bits[SLOTBITS_WORDS(SCHED_MAX_THREADS)];
+static uint64_t blocked_bits[SLOTBITS_WORDS(SCHED_MAX_THREADS)];
+static uint64_t every_slot[SLOTBITS_WORDS(SCHED_MAX_THREADS)];
+static bool walk_every_slot;
+
+void sched_walk_every_slot(bool on) {
+    slotbits_fill(every_slot, SCHED_MAX_THREADS);
+    walk_every_slot = on;
+}
+
+/* The set to walk for `set`: itself, or every slot under the control. */
+static const uint64_t *members_of(const uint64_t *set) {
+    return walk_every_slot ? every_slot : set;
+}
+
+static uint32_t next_of(const uint64_t *set, uint32_t from) {
+    return slotbits_next(members_of(set), SCHED_MAX_THREADS, from);
+}
+
+static void keep_the_sets(uint32_t slot, uint8_t state) {
+    slotbits_drop(runnable_bits, slot), slotbits_drop(wanting_bits, slot), slotbits_drop(blocked_bits, slot);
+    if (state == THREAD_RUNNABLE) {
+        slotbits_put(runnable_bits, slot);
+    }
+    if (state == THREAD_RUNNABLE || state == THREAD_RUNNING) {
+        slotbits_put(wanting_bits, slot);
+    }
+    if (state == THREAD_BLOCKED) {
+        slotbits_put(blocked_bits, slot);
+    }
+}
+
 static void set_state(uint32_t slot, uint8_t state) {
+    keep_the_sets(slot, state);
     if (states[slot] == THREAD_RUNNABLE) {
         waiting--;
     }
@@ -1265,11 +1305,18 @@ static bool candidate(uint32_t slot, uint32_t hart) {
  * Among equal priorities the cursor decides, which makes it round-robin for
  * `SCHED_RR` (those threads also get a quantum) and arrival-ordered enough
  * for `SCHED_FIFO`, whose threads run until they block. */
+/* The runnable slots in the order a walk from the cursor round the table meets them, or
+ * SCHED_NO_THREAD when the round is done. */
+static uint32_t next_runnable(struct slotbits_round *r) {
+    uint32_t i = slotbits_round_next(members_of(runnable_bits), SCHED_MAX_THREADS, r);
+    return i < SCHED_MAX_THREADS ? i : SCHED_NO_THREAD;
+}
+
 static uint32_t claim_rt(uint32_t cursor, uint32_t hart) {
     uint32_t best = SCHED_NO_THREAD;
     uint32_t top = 0;
-    for (uint32_t step = 0; step < SCHED_MAX_THREADS; step++) {
-        uint32_t i = (cursor + step) % SCHED_MAX_THREADS;
+    struct slotbits_round round = slotbits_round_from(cursor);
+    for (uint32_t i = next_runnable(&round); i != SCHED_NO_THREAD; i = next_runnable(&round)) {
         if (!candidate(i, hart) || threads[i].rt_priority == 0) {
             continue;
         }
@@ -1286,8 +1333,8 @@ static uint32_t claim_rt(uint32_t cursor, uint32_t hart) {
 static uint32_t claim_fair(uint32_t cursor, uint32_t hart) {
     uint32_t best = SCHED_NO_THREAD;
     uint64_t least = 0;
-    for (uint32_t step = 0; step < SCHED_MAX_THREADS; step++) {
-        uint32_t i = (cursor + step) % SCHED_MAX_THREADS;
+    struct slotbits_round round = slotbits_round_from(cursor);
+    for (uint32_t i = next_runnable(&round); i != SCHED_NO_THREAD; i = next_runnable(&round)) {
         if (!candidate(i, hart) || threads[i].rt_priority != 0) {
             continue;
         }
@@ -1887,7 +1934,7 @@ static uint32_t waiting_count(void) {
 static uint64_t min_vruntime(void) {
     uint64_t least = 0;
     bool any = false;
-    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
+    for (uint32_t i = next_of(wanting_bits, 0); i < SCHED_MAX_THREADS; i = next_of(wanting_bits, i + 1u)) {
         if (states[i] != THREAD_RUNNABLE && states[i] != THREAD_RUNNING) {
             continue;
         }
@@ -2820,7 +2867,7 @@ static uint32_t futex_wake_in(uint64_t space, virt_t addr, uint32_t count, uint3
     if (addr == 0) {
         return 0; /* no futex lives at address 0; a sleeper's slot does */
     }
-    for (uint32_t i = 0; i < SCHED_MAX_THREADS && woke < count; i++) {
+    for (uint32_t i = next_of(blocked_bits, 0); i < SCHED_MAX_THREADS && woke < count; i = next_of(blocked_bits, i + 1u)) {
         if (waits_on_futex(&threads[i], space, addr) && (threads[i].futex_bits & bits) != 0) {
             place_on_runqueue(i);
             threads[i].woken = true;
@@ -2864,7 +2911,7 @@ uint32_t sched_wake_on(const void *chan, uint32_t max) {
     if (chan == NULL) {
         return 0;
     }
-    for (uint32_t i = 0; i < SCHED_MAX_THREADS && woke < max; i++) {
+    for (uint32_t i = next_of(blocked_bits, 0); i < SCHED_MAX_THREADS && woke < max; i = next_of(blocked_bits, i + 1u)) {
         if (states[i] == THREAD_BLOCKED && threads[i].wait_chan == chan) {
             place_on_runqueue(i);
             threads[i].woken = true;
@@ -3094,6 +3141,9 @@ void sched_set_accepting(bool on) {
 /* Whether anything could still make progress: a runnable thread, or one
  * blocked with a deadline the clock will reach. */
 static bool something_can_progress(void) {
+    if (wanting != 0 && !walk_every_slot) {
+        return true; /* somebody runs or wants to: the usual answer, without a walk */
+    }
     for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
         if (states[i] == THREAD_RUNNABLE || states[i] == THREAD_RUNNING) {
             return true;
@@ -3238,7 +3288,7 @@ uint32_t sched_ticks_seen(void) {
 /* Whether another runnable real-time thread shares this one's priority —
  * the only thing a round-robin quantum is for. */
 static bool rt_peer_waiting(uint32_t slot) {
-    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
+    for (uint32_t i = next_of(runnable_bits, 0); i < SCHED_MAX_THREADS; i = next_of(runnable_bits, i + 1u)) {
         if (i != slot && states[i] == THREAD_RUNNABLE &&
             threads[i].rt_priority == threads[slot].rt_priority) {
             return true;
@@ -3251,7 +3301,7 @@ static bool rt_peer_waiting(uint32_t slot) {
  * thread is outranked by every real-time thread. */
 static bool outranked(uint32_t slot) {
     uint32_t mine = threads[slot].rt_priority;
-    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
+    for (uint32_t i = next_of(runnable_bits, 0); i < SCHED_MAX_THREADS; i = next_of(runnable_bits, i + 1u)) {
         if (states[i] == THREAD_RUNNABLE && threads[i].rt_priority > mine) {
             return true;
         }

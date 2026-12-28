@@ -25,6 +25,7 @@ static struct {
     long counter[KINDS];
     long refusal;
     uint64_t notes;
+    uint64_t passed; /* timer interrupts since the boot: the counters are read at one in NOTE_EVERY */
     uint64_t seen[KINDS];
 } __attribute__((aligned(64))) harts[SMP_MAX_HARTS];
 
@@ -71,9 +72,17 @@ static void ask(uint32_t me) {
     }
 }
 
+/* A hart's counters are read at its timer interrupts, but not at every one: a read is two calls into
+ * the firmware, and a busy desktop takes four thousand timer interrupts a second. Once in 64 is still
+ * many times a second on a hart that runs anything. */
+#define NOTE_EVERY 64u
+
 void sbifw_note(void) {
     uint32_t me = smp_hart_index();
     if (me >= SMP_MAX_HARTS) {
+        return;
+    }
+    if (harts[me].state == COUNTING && ++harts[me].passed % NOTE_EVERY != 0u) {
         return;
     }
     if (harts[me].state == NOT_ASKED) {

@@ -600,6 +600,11 @@ uint32_t sched_bad_resumes(void);
  * passes between them. */
 void sched_pin_threads(bool on);
 
+/* `minikern.schedscan`: the pick of a thread, the least virtual clock and the wakes walk every slot of
+ * the thread table, as before 2026-12-28, instead of the sets of the runnable and the blocked. The
+ * control for plan K4.2's stage 0. */
+void sched_walk_every_slot(bool on);
+
 /* The running thread's nice value, and setting it. Setting clamps to the
  * permitted range rather than refusing, as POSIX requires, and recomputes
  * the weight the scheduler divides by — so it takes effect at the next

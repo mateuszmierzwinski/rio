@@ -2416,6 +2416,24 @@ cc_library(
     deps = [":core_boot"],
 )
 
+# Which slots of a table are of a kind, a bit each: a walk of the members only (plan K4.2, stage 0).
+cc_library(
+    name = "slotbits",
+    srcs = ["src/core/slotbits.c"],
+    hdrs = ["src/core/slotbits.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "slotbits_test",
+    size = "small",
+    srcs = ["test/slotbits_test.c"],
+    deps = [
+        ":ktest",
+        ":slotbits",
+    ],
+)
+
 # The soonest sleeper's deadline without asking every sleeper: a heap.
 cc_library(
     name = "deadlines",
@@ -2910,6 +2928,7 @@ cc_library(
         ":fbinfo",
         ":pathres",
         ":deadlines",
+        ":slotbits",
         ":filecache",
         ":pagecache",
         ":reclock",
