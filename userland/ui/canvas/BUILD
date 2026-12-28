@@ -19,7 +19,9 @@ cc_library(
         "src/blur.c",
         "src/canvas.c",
         "src/glass.c",
+        "src/glyphs.c",
         "src/icons.c",
+        "src/list.c",
         "src/look.c",
         "src/picture.c",
         "src/scale.c",
@@ -31,7 +33,9 @@ cc_library(
     hdrs = [
         "src/canvas.h",
         "src/effects.h",
+        "src/glyphs.h",
         "src/icons.h",
+        "src/list.h",
         "src/look.h",
         "src/picture.h",
         "src/text.h",
@@ -74,6 +78,18 @@ cc_test(
     name = "text_test",
     size = "small",
     srcs = ["test/text_test.c"],
+    copts = _COPTS,
+    data = ["//third_party/fonts/go:fonts"],
+    deps = [
+        ":canvas",
+        ":check",
+    ],
+)
+
+cc_test(
+    name = "list_test",
+    size = "small",
+    srcs = ["test/list_test.c"],
     copts = _COPTS,
     data = ["//third_party/fonts/go:fonts"],
     deps = [

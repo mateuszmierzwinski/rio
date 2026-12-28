@@ -126,19 +126,32 @@ static void blend_glyph(struct canvas *c, const uint8_t *alpha, int32_t w, int32
     }
 }
 
-/* One glyph at pen position (x, baseline y), its sub-pixel offset kept. */
-static void draw_glyph(struct canvas *c, const struct canvas_font *f, float scale, float x, int32_t y, uint32_t cp,
-                       canvas_color color) {
-    static uint8_t alpha[CANVAS_GLYPH_MAX * CANVAS_GLYPH_MAX]; /* one thread draws: displayd's */
+bool canvas_glyph_coverage(const struct canvas_font *f, uint32_t cp, float px, float shift, uint8_t *alpha,
+                           struct canvas_rect *box) {
+    float scale = stbtt_ScaleForPixelHeight(info_of(f), px);
     int x0, y0, x1, y1;
-    float shift = x - floorf(x);
     stbtt_GetCodepointBitmapBoxSubpixel(info_of(f), (int)cp, scale, scale, shift, 0.0f, &x0, &y0, &x1, &y1);
     if (x1 - x0 <= 0 || y1 - y0 <= 0 || x1 - x0 > CANVAS_GLYPH_MAX || y1 - y0 > CANVAS_GLYPH_MAX) {
-        return; /* a space, or past the glyph box: nothing drawn */
+        return false; /* a space, or past the glyph box: nothing to draw */
     }
     stbtt_MakeCodepointBitmapSubpixel(info_of(f), alpha, x1 - x0, y1 - y0, x1 - x0, scale, scale, shift, 0.0f,
                                       (int)cp);
-    blend_glyph(c, alpha, x1 - x0, y1 - y0, (int32_t)floorf(x) + x0, y + y0, color);
+    *box = (struct canvas_rect){x0, y0, x1 - x0, y1 - y0};
+    return true;
+}
+
+float canvas_glyph_advance(const struct canvas_font *f, float px, uint32_t a, uint32_t b) {
+    return advance(f, stbtt_ScaleForPixelHeight(info_of(f), px), a, b);
+}
+
+/* One glyph at pen position (x, baseline y), its sub-pixel offset kept. */
+static void draw_glyph(struct canvas *c, const struct canvas_font *f, float px, float x, int32_t y, uint32_t cp,
+                       canvas_color color) {
+    static uint8_t alpha[CANVAS_GLYPH_MAX * CANVAS_GLYPH_MAX]; /* one thread draws: displayd's */
+    struct canvas_rect box;
+    if (canvas_glyph_coverage(f, cp, px, x - floorf(x), alpha, &box)) {
+        blend_glyph(c, alpha, box.w, box.h, (int32_t)floorf(x) + box.x, y + box.y, color);
+    }
 }
 
 int32_t canvas_text(struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, float px, const char *utf8,
@@ -148,7 +161,7 @@ int32_t canvas_text(struct canvas *c, const struct canvas_font *f, int32_t x, in
     uint32_t cp = canvas_utf8_next(&utf8, &left);
     while (cp != 0) {
         uint32_t next = canvas_utf8_next(&utf8, &left);
-        draw_glyph(c, f, scale, pen, y, cp, color);
+        draw_glyph(c, f, px, pen, y, cp, color);
         pen += advance(f, scale, cp, next);
         cp = next;
     }

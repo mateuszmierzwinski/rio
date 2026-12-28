@@ -369,3 +369,22 @@ frames a second on the screen, two in three late, 28 to 32 ms to compose one**, 
   busy client was the same 27 to 33 with it, until the import was fixed.
 - **What to take from it:** a client's frame counter says what the client drew, not what reached the
   screen. The display server's figures are the test of the path, and belong beside every windowed run.
+
+## Programs draw through it: the list (E2.17, begun 2026-12-27)
+
+The desktop's own programs (rio-files, the terminal, settings, the panel) still rasterise on a processor:
+libui draws with the canvas into the window's pixels. Their whole vocabulary is small, counted over libui
+and the programs: `canvas_round_rect` 36 times, `canvas_fill` 18, `canvas_text` 16, `canvas_fill_over` 6,
+`canvas_triangle` 4, and a picture here and there. Said as a list, the display server's renderer draws
+them and the program rasterises nothing. Two steps are in, both pure and tested on the host:
+
+| Step | Where | What is proved |
+|---|---|---|
+| 1. The list | `userland/ui/canvas/src/list.h` | Items of one fixed size (56 bytes, no pointers) and a pool for the words: as it will lie in a window's shared memory. `canvas_list_replay` draws a list with the canvas and is the reference: **a replayed list is, pixel for pixel, what the calls drew** (`list_test`). A list is read as untrusted: a kind that is none, words outside the pool, a font that is not the server's are skipped and the rest drawn. |
+| 2. The quads | `src/fromlist.h`, `canvas/src/glyphs.h` | `accel_from_list` turns a list into the renderer's quads: a fill a quad, a rounded rectangle a shape quad, **each glyph a quad over a glyph atlas**, where a glyph is rasterised once and kept by font, code point, size and quarter of a pixel (the canvas rasterises every glyph every time it is drawn). A kept glyph is the coverage the canvas would blend (`fromlist_test`). |
+
+Not yet: a triangle has no shape in the renderer (counted in `left_out`); pictures; and everything on the
+board. **Next:** the atlas as a texture of the renderer and a list drawn by `acceldemo` beside its replay
+(the judge of the GPU's picture); then a window whose surface holds a list, in the protocol and in
+displayd's scene; then libui's drawing calls recording instead of rasterising, one program at a time,
+each judged against its software picture.

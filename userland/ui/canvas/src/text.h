@@ -12,6 +12,7 @@
 #ifndef RIO_CANVAS_TEXT_H
 #define RIO_CANVAS_TEXT_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -36,6 +37,16 @@ void canvas_font_free(struct canvas_font *f);
  * it: U+FFFD for an invalid, overlong, surrogate or truncated sequence (one
  * byte taken), 0 at the end. */
 uint32_t canvas_utf8_next(const char **s, size_t *left);
+
+/* One glyph's coverage (0..255 a pixel, rows of box->w) at `px` pixels a line,
+ * drawn `shift` of a pixel (0 up to 1) to the right, into `alpha`, which holds
+ * CANVAS_GLYPH_MAX squared; `box` its place from the pen on the baseline.
+ * False for what has nothing to draw (a space) or is larger than the box. */
+bool canvas_glyph_coverage(const struct canvas_font *f, uint32_t cp, float px, float shift, uint8_t *alpha,
+                           struct canvas_rect *box);
+
+/* How far the pen moves from code point a to b (b 0: none), in pixels. */
+float canvas_glyph_advance(const struct canvas_font *f, float px, uint32_t a, uint32_t b);
 
 /* How wide the text is at `px` pixels a line, in pixels. */
 int32_t canvas_text_width(const struct canvas_font *f, float px, const char *utf8);

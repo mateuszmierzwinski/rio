@@ -1,0 +1,117 @@
+/* A list replayed is what the calls would have drawn, and a list from a
+ * program that means harm draws what is sound in it and nothing else. */
+#include "list.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "check.h"
+#include "effects.h"
+
+#define W 320
+#define H 200
+
+static uint8_t *ttf;
+static size_t ttf_bytes;
+static struct canvas_font font;
+static const struct canvas_font *fonts[1];
+
+static void load_the_go_font(void) {
+    FILE *f = fopen("third_party/fonts/go/Go-Regular.ttf", "rb");
+    if (f == NULL || fseek(f, 0, SEEK_END) != 0) {
+        fprintf(stderr, "list_test: no Go-Regular.ttf\n");
+        exit(1);
+    }
+    ttf_bytes = (size_t)ftell(f);
+    rewind(f);
+    ttf = malloc(ttf_bytes);
+    ttf_bytes = fread(ttf, 1, ttf_bytes, f);
+    fclose(f);
+    if (canvas_font_load(&font, ttf, ttf_bytes) != 0) {
+        exit(1);
+    }
+    fonts[0] = &font;
+}
+
+static struct canvas a_canvas(void) {
+    struct canvas c = {calloc((size_t)W * H, sizeof(uint32_t)), W, H, W};
+    return c;
+}
+
+static const float corners[6] = {200.5f, 20.0f, 260.0f, 90.25f, 180.0f, 110.0f};
+
+/* A window as a program draws one: a ground, a bar, buttons, an arrow, words. */
+static void test_a_replayed_list_is_the_drawing(void) {
+    struct canvas direct = a_canvas(), replayed = a_canvas();
+    struct canvas_item items[16];
+    char words[256];
+    struct canvas_list l;
+    canvas_list_init(&l, items, 16, words, sizeof words);
+
+    canvas_fill(&direct, (struct canvas_rect){0, 0, W, H}, canvas_rgba(240, 240, 244, 255));
+    canvas_fill_over(&direct, (struct canvas_rect){0, 0, W, 28}, canvas_rgba(20, 60, 160, 128));
+    canvas_round_rect(&direct, (struct canvas_rect){12, 40, 120, 36}, 9, canvas_rgba(52, 120, 246, 255));
+    canvas_round_rect(&direct, (struct canvas_rect){-10, 150, 90, 70}, 40, canvas_rgba(200, 30, 30, 200));
+    canvas_triangle(&direct, corners, canvas_rgba(10, 10, 10, 255));
+    (void)canvas_text(&direct, &font, 24, 63, 15.0f, "Open \xc5\xbb\xc3\xb3\xc5\x82w", canvas_rgba(255, 255, 255, 255));
+    (void)canvas_text(&direct, &font, 150, 180, 22.5f, "RIO", canvas_rgba(0, 0, 0, 180));
+
+    canvas_list_fill(&l, (struct canvas_rect){0, 0, W, H}, canvas_rgba(240, 240, 244, 255));
+    canvas_list_fill_over(&l, (struct canvas_rect){0, 0, W, 28}, canvas_rgba(20, 60, 160, 128));
+    canvas_list_round_rect(&l, (struct canvas_rect){12, 40, 120, 36}, 9, canvas_rgba(52, 120, 246, 255));
+    canvas_list_round_rect(&l, (struct canvas_rect){-10, 150, 90, 70}, 40, canvas_rgba(200, 30, 30, 200));
+    canvas_list_triangle(&l, corners, canvas_rgba(10, 10, 10, 255));
+    canvas_list_text(&l, 0, 24, 63, 15.0f, "Open \xc5\xbb\xc3\xb3\xc5\x82w", canvas_rgba(255, 255, 255, 255));
+    canvas_list_text(&l, 0, 150, 180, 22.5f, "RIO", canvas_rgba(0, 0, 0, 180));
+    canvas_list_replay(&l, &replayed, fonts, 1);
+
+    CHECK(l.count == 7 && l.dropped == 0);
+    CHECK(memcmp(direct.px, replayed.px, (size_t)W * H * sizeof(uint32_t)) == 0);
+    CHECK(canvas_get(&replayed, 60, 55) != canvas_get(&replayed, 5, 100)); /* something was drawn */
+    free(direct.px), free(replayed.px);
+}
+
+/* What finds no room is counted, never written past the end, and the rest stands. */
+static void test_a_full_list_drops_and_says_so(void) {
+    struct canvas_item items[2];
+    char words[4];
+    struct canvas_list l;
+    canvas_list_init(&l, items, 2, words, sizeof words);
+    canvas_list_text(&l, 0, 0, 10, 12.0f, "four", 0xff000000u);
+    canvas_list_text(&l, 0, 0, 10, 12.0f, "x", 0xff000000u); /* no room in the pool */
+    canvas_list_fill(&l, (struct canvas_rect){0, 0, 1, 1}, 0xffffffffu);
+    canvas_list_fill(&l, (struct canvas_rect){0, 0, 1, 1}, 0xffffffffu); /* no room in the list */
+    CHECK(l.count == 2 && l.dropped == 2 && l.words_used == 4);
+}
+
+/* A list as another program might send it: kinds that are none, words outside the pool, fonts that are
+ * not ours, a size that is no number. The sound item among them is drawn; nothing else is touched. */
+static void test_a_hostile_list_draws_only_what_is_sound(void) {
+    struct canvas c = a_canvas(), expected = a_canvas();
+    char words[8] = "abcdefg";
+    struct canvas_item items[7] = {
+        {.kind = 0},
+        {.kind = 99, .rect = {0, 0, W, H}, .color = 0xffffffffu},
+        {.kind = CANVAS_ITEM_TEXT, .rect = {5, 50, 0, 0}, .color = 0xffffffffu, .value = 0, .px = 14.0f, .text_at = 6, .text_bytes = 400},
+        {.kind = CANVAS_ITEM_TEXT, .rect = {5, 50, 0, 0}, .color = 0xffffffffu, .value = 0, .px = 14.0f, .text_at = 0xfffffff0u, .text_bytes = 0x20},
+        {.kind = CANVAS_ITEM_TEXT, .rect = {5, 50, 0, 0}, .color = 0xffffffffu, .value = 7, .px = 14.0f, .text_at = 0, .text_bytes = 3},
+        {.kind = CANVAS_ITEM_TEXT, .rect = {5, 50, 0, 0}, .color = 0xffffffffu, .value = -1, .px = 14.0f, .text_at = 0, .text_bytes = 3},
+        {.kind = CANVAS_ITEM_ROUND_RECT, .rect = {-2000000000, -2000000000, 2000000000, 2000000000}, .color = 0xff102030u, .value = 2000000000},
+    };
+    struct canvas_list l = {.items = items, .count = 7, .room = 7, .words = words, .words_used = 7, .words_room = 8};
+    canvas_round_rect(&expected, items[6].rect, items[6].value, items[6].color);
+    canvas_list_replay(&l, &c, fonts, 1);
+    CHECK(memcmp(c.px, expected.px, (size_t)W * H * sizeof(uint32_t)) == 0);
+    free(c.px), free(expected.px);
+}
+
+int main(void) {
+    load_the_go_font();
+    RUN(test_a_replayed_list_is_the_drawing);
+    RUN(test_a_full_list_drops_and_says_so);
+    RUN(test_a_hostile_list_draws_only_what_is_sound);
+    canvas_font_free(&font);
+    free(ttf);
+    return check_failures != 0;
+}

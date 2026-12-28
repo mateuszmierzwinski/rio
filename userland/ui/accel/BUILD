@@ -20,6 +20,31 @@ cc_library(
     visibility = ["//userland/ui:__subpackages__"],
 )
 
+# A program's list (//userland/ui/canvas, list.h) as the renderer's quads,
+# its words through the glyph atlas (plan E2.17). Pure, host-tested.
+cc_library(
+    name = "fromlist",
+    srcs = ["src/fromlist.c"],
+    hdrs = ["src/fromlist.h"],
+    copts = _COPTS,
+    linkopts = ["-lm"],
+    strip_include_prefix = "src",
+    visibility = ["//userland/ui:__subpackages__"],
+    deps = [
+        "//userland/ui/canvas",
+        ":drawlist",
+    ],
+)
+
+cc_test(
+    name = "fromlist_test",
+    size = "small",
+    srcs = ["test/fromlist_test.c"],
+    copts = _COPTS,
+    data = ["//third_party/fonts/go:fonts"],
+    deps = [":fromlist"],
+)
+
 cc_test(
     name = "drawlist_test",
     size = "small",
@@ -76,7 +101,6 @@ spirv_header(
 cc_library(
     name = "accel_vk",
     srcs = [
-        "src/accel_vk.c",
         ":accel_frag",
         ":accel_glass_frag",
         ":accel_glass_solid_frag",
@@ -84,14 +108,15 @@ cc_library(
         ":accel_solid_frag",
         ":accel_solid_picture_frag",
         ":accel_vert",
+        "src/accel_vk.c",
     ],
     hdrs = ["src/accel_vk.h"],
     copts = _COPTS + ["-Wno-unused-parameter"],
     strip_include_prefix = "src",
     visibility = ["//userland/ui:__subpackages__"],
     deps = [
-        ":drawlist",
         "//tests/gpu/harness",
+        ":drawlist",
     ],
 )
 
