@@ -1,0 +1,178 @@
+# More than one thread in the kernel: a design for splitting the kernel lock
+
+Status: **proposed** (2026-12-28). Plan row K4.2. No code of it exists yet; nothing here is built until Matt
+has read it. It reverses an earlier decision, on new measurements, at his word (below).
+
+## 1. Why now
+
+minikern has one lock. Every trap takes it on the way in and gives it back on the way out
+(`arch/riscv/trap.c`, `handle_with_the_lock`); four harts are safe because one of them is in the kernel at a
+time. `kernel/docs/ROADMAP.md` records "Big kernel lock: not split (operator decision)", from a Go workload
+where 8.1% of the takes waited and a hold was about 6 µs.
+
+A browser is another workload. Measured on 2026-12-28, on the kernel whose cycle counter runs again
+(`refs/minikern/2026-12-28-the-kernel-lock-under-a-film-in-firefox.txt`):
+
+| | a 1080p film in Firefox | a page loading (onet.pl) |
+|---|---|---|
+| the lock held | 64% of the time | all of the time |
+| takes that found it held | 91% of 25,900 a second | 68% of 28,000 a second |
+| waited for it | 1.33 hart-seconds a second | 1.8 hart-seconds a second |
+| system calls | 18,300 a second | 10,700 a second |
+
+No hold is long (25 µs on average, none over 12 ms in a boot). There are simply too many, from a dozen threads
+in five processes that pass one picture, or one page's work, from hand to hand. The window shows 17 to 25
+pictures a second of a film the video unit decodes at 30, and a sampled thread stands runnable in a system
+call's return. Another allocator changes nothing; the browser's engines are not where the time goes.
+
+Matt, 2026-12-28, asked which direction: **"Finer-grained locking"** (more than one thread in the kernel at
+once), ahead of trimming what is under the one lock.
+
+## 2. Where the held time goes
+
+Under the film, of 12.8 s held in 20 s (`/proc/klockphases`):
+
+| | share | what it is |
+|---|---|---|
+| the way back to user mode | 17% | ended-thread check, preemption, signals, freezer, arming the timer (1.5 µs alone) |
+| resuming a thread | 12% | the pick (scans of 512 slots), the address space, the registers: 11.6 µs a resume |
+| ioctl | 12% | the GPU's and the video unit's requests, 22 µs each |
+| untagged | 8% | interrupts and the idle loop's looks |
+| futex | 7% | the waits and wakes the short way cannot answer |
+| read, epoll, sendmsg, recvmsg, write | 15% together | pipes and unix sockets between the processes |
+
+So **three fifths of it is the scheduler's own work and the plumbing between threads**: nothing in it needs a
+filesystem, a device or the network to stand still.
+
+## 3. What stands in the way (from an inventory of the code)
+
+1. **The scheduler is how the big lock is let go.** A thread that blocks keeps the lock across
+   `context_switch`; the next thread gives it back through its own trap's exit, or the hart idles and lets
+   go in `klock_idle_wait`. Ownership is the hart's, not the thread's. Kernel threads hold it all the time
+   they run.
+2. **Every sleeper checks, then blocks, under the big lock**, and `sched_wake_on` wakes only what is already
+   blocked. It loses no wake only because every waker holds the same lock. (The futex short way, K8.3, is
+   the one place that already registers before it checks.)
+3. **The scheduler calls out** in the middle of its own state: `let_go_of` to the reaper and SIGCHLD and back
+   into `sched_wake_on`; `sched_run` to the address spaces and the zeroing; `sched_arm_timer` to the
+   network's and the alarms' "when next" callbacks; `kprintf`.
+4. **The way back is not only scheduling.** Signal delivery writes a frame into user memory after looking at
+   the page tables, which a sibling's `munmap` must not change meanwhile; it changes process-wide pending
+   signals and dispositions that other threads change too; a fatal signal runs the whole exit.
+5. **Exit relies on "nobody else is in the kernel"**: who is on a hart, who holds a lock, whether a space is
+   alive just before a resume. This is where K1, K13, K15, K17 and K18 came from.
+6. **Reads that write**: the soonest deadline pops stale entries from the heap on every return; shared
+   counters are plain `++`; `preempt_pending` is written by other harts and cleared by its own, as a plain
+   bool.
+7. **O(512) under the lock**: the pick (`claim_rt`, `claim_fair`), every wake (`sched_wake_on`,
+   `futex_wake_in`) and `min_vruntime` on every wake walk the whole thread table.
+
+## 4. The design: three locks' worth, in four stages
+
+The end state has the same big lock for everything that is not named below, and beside it:
+
+- **a scheduler lock** (a spinlock, interrupts off while held) for the run state: `states[]`, the counts,
+  vruntime, the deadline heap, each hart's `current`, `idle` and `preempt_pending`, the freezer's marks;
+- **a thread's own attention word** (atomic): "something wants this thread on its way back" (a signal
+  pending for it or its process, told to end, a freeze, a preemption). Zero is the common case and costs one
+  load;
+- **locks of the plumbing** (later): one a futex bucket, one a pipe or unix socket, one an epoll instance.
+
+Lock order, fixed: big lock, then an object's lock, then the scheduler lock. The scheduler lock is innermost:
+nothing is called out of it.
+
+Each stage is switched by a boot option, so the kernel before it is always one reboot away, and each is
+judged by the same figures as section 1 plus the tests of section 6.
+
+### Stage 0: less under the one lock (no new lock)
+
+What a split needs anyway, and each a measured gain by itself:
+
+- the pick and the wakes without walking 512 slots: a run queue by class (an array of real-time levels, the
+  fair threads ordered by vruntime) and wait queues by channel, in place of the scans;
+- `min_vruntime` kept as the queue's head, not found by a walk;
+- the timer armed on the way back only when what it depends on changed (a per-hart "dirty" mark set by a new
+  slice, a deadline entered or left, a beat hook changed), with the lost-deadline detector kept as the judge;
+- the heap's stale entries dropped by the tick, so that asking for the soonest deadline writes nothing.
+
+Control: `minikern.schedscan` (the scans and the arming as they are).
+
+### Stage 1: the way back without the lock, when nothing is wanted
+
+The trap's exit lets the big lock go **before** the way back, and the way back looks at the thread's
+attention word:
+
+- zero, and the hart's timer not dirty: straight to user mode. No lock at all;
+- anything set: the big lock is taken again and today's `on_user_return` runs unchanged.
+
+Every writer of what the way back looks for sets the word: `sched_raise_on_thread` and
+`sched_raise_on_process` (for each thread of the process), `told_to_end`, the freezer, `preempt_pending`
+(which becomes a bit of it). A thread sets its own when it blocks signals or changes dispositions in a way
+that makes a pending signal deliverable. The word is cleared by the way back itself, before it looks, so a
+set that races it is seen on the next pass; a poke (IPI) follows a set for a thread that is running, as
+`make_it_leave` does now.
+
+This alone takes the 17% and, more to the point, takes the lock's hand-over out of every system call's
+tail. Control: `minikern.lockedreturn`.
+
+### Stage 2: the scheduler lock
+
+`claim_runnable`, `set_state`, the queues of stage 0, `place_on_runqueue`, the heap and the idle handshake
+move under the scheduler lock. Then:
+
+- **a switch no longer carries the big lock**: a thread that blocks gives the big lock back before it
+  switches (it holds none across), and takes it again when it runs and still needs it. Kernel threads take
+  it for their work instead of owning it;
+- **a sleeper enters its wait queue before it checks its condition**, and a wake that finds it not yet
+  blocked leaves a "woken" mark the sleeper sees before it switches (the order K8.3 proved for futexes, made
+  the rule for `sched_wait_on`, `sched_sleep_until` and the poll waits). A wake then needs the scheduler
+  lock only;
+- the idle loop looks for work under the scheduler lock alone: an idle hart no longer takes the big lock to
+  find there is nothing to do (most of the "untagged" 8%);
+- exit keeps the big lock for all it does today, and its questions ("on a hart?", "space alive?") are asked
+  under the scheduler lock, where the answers are made.
+
+What the scheduler calls out to (point 3 above) is moved out from under its lock: the reaper's wake and
+SIGCHLD are queued and done by the leaving hart after it lets the scheduler lock go; the "when next"
+callbacks are replaced by values their owners post.
+
+Control: `minikern.onelock` (the scheduler lock is the big lock, as today).
+
+### Stage 3: the plumbing
+
+With stages 1 and 2, a system call that touches only one object needs only that object's lock and the
+scheduler's:
+
+- futex wait and wake by bucket (the short way's counts become the bucket's queue);
+- pipes and unix-socket streams: a lock a pipe or socket pair, readiness told through stage 2's wakes;
+- `epoll_pwait` and `ppoll`: the instance's lock, the look under the objects' locks.
+
+Each is its own step with its own control and its own before-and-after figures. The filesystem, the
+network stack, devices, address spaces and process life stay under the big lock: they are a tenth of a
+browser's held time and the place where a mistake costs data.
+
+## 5. What is deliberately not in it
+
+- No per-CPU run queues, no work stealing: four harts and one queue are enough, and one queue keeps the
+  fairness the fair class was tuned for.
+- No change to who may sleep where, to `sched_hold`, or to the device and filesystem locks above the big
+  lock (`irqwait_device`, the rwlocks).
+- No lock-free structures beyond single words.
+
+## 6. How each stage is judged
+
+- The figures of section 1, same film, same page, before and after, with the stage's control as the other
+  arm on the same boot image.
+- `test/hil/stress.py` (racestress, allocstress, exitrace, the Go mix) and `soak.py`, watching `KLOCK STUCK`,
+  `RWLOCK STUCK`, `sched_lost_deadlines`, `sched_overdue_wakes`, `sched_missed_pokes`, `count_drifts`.
+- `tests/userland`: futex, pthread, signal, fastcalls, pollwait, lateness, vforkexit, closing, mapguard,
+  memory, time; libc-test's `raise-race` in a loop (the test that found the last three races here).
+- The Go gate before every commit, as always; the deep tier is not touched by this.
+- A new host test for the run queue and the wait queues of stage 0 (pure code, against a model), since
+  `sched.c` itself has no host test.
+
+## 7. Order and size
+
+Stage 0, then 1, then 2, then 3's steps one at a time; each lands only with its figures and its controls.
+Stage 0 and 1 are days; stage 2 is the large one (the hand-over, the sleepers' order, exit) and gets its own
+review before it is deployed; stage 3 follows the measurements of what is left.
