@@ -67,6 +67,9 @@ struct window {
      * until scene_paint_said draws the list into it. A composer that reads
      * pixels asks for that first. */
     bool unpainted;
+    /* What was said names the window's own pixels somewhere (a picture): a
+     * composer that draws the list needs the window's picture too. */
+    bool said_pixels;
 };
 
 struct scene {

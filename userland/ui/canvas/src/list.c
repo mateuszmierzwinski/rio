@@ -1,5 +1,6 @@
 #include "list.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "effects.h"
@@ -43,6 +44,19 @@ void canvas_list_triangle(struct canvas_list *l, const float xy[6], canvas_color
     if (item != NULL) {
         memcpy(item->points, xy, sizeof item->points);
     }
+}
+
+void canvas_list_pixels(struct canvas_list *l, struct canvas_rect r) {
+    (void)next(l, CANVAS_ITEM_PIXELS, r, 0);
+}
+
+bool canvas_list_has_pixels(const struct canvas_list *l) {
+    for (uint32_t i = 0; i < l->count; i++) {
+        if (l->items[i].kind == CANVAS_ITEM_PIXELS) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void canvas_list_text(struct canvas_list *l, uint32_t font, int32_t x, int32_t y, float px, const char *utf8,
@@ -120,13 +134,40 @@ static struct canvas_item moved(const struct canvas_item *item, int32_t dx, int3
     return m;
 }
 
+/* The canvas's pixels as they are, row after row with no gaps; NULL without memory. */
+static uint32_t *copy_of(const struct canvas *c) {
+    uint32_t *px = c->width > 0 && c->height > 0 ? malloc((size_t)c->width * (size_t)c->height * sizeof *px) : NULL;
+    for (int32_t y = 0; px != NULL && y < c->height; y++) {
+        memcpy(px + (size_t)y * (size_t)c->width, c->px + (int64_t)y * c->stride, (size_t)c->width * sizeof *px);
+    }
+    return px;
+}
+
+/* A pixels item's turn: what the canvas held in its rectangle before the replay, put back (cut to its clip). */
+static void put_back(struct canvas *c, const uint32_t *before, const struct canvas_item *item) {
+    struct canvas_rect r = canvas_clip(c, item->rect);
+    if (item->clip.w > 0 && item->clip.h > 0) {
+        struct canvas part = {NULL, item->clip.x + item->clip.w, item->clip.y + item->clip.h, 0};
+        struct canvas_rect cut = canvas_clip(&part, r);
+        int32_t x = cut.x > item->clip.x ? cut.x : item->clip.x, y = cut.y > item->clip.y ? cut.y : item->clip.y;
+        r = (struct canvas_rect){x, y, cut.x + cut.w - x, cut.y + cut.h - y};
+    }
+    for (int32_t y = r.y; before != NULL && r.w > 0 && y < r.y + r.h; y++) {
+        memcpy(c->px + (int64_t)y * c->stride + r.x, before + (size_t)y * (size_t)c->width + (size_t)r.x,
+               (size_t)r.w * sizeof *before);
+    }
+}
+
 void canvas_list_replay(const struct canvas_list *l, struct canvas *c, const struct canvas_font *const *fonts,
                         uint32_t font_count) {
+    uint32_t *before = canvas_list_has_pixels(l) ? copy_of(c) : NULL;
     canvas_say_hush(1); /* a replay says nothing */
     for (uint32_t i = 0; i < l->count; i++) {
         const struct canvas_item *item = &l->items[i];
         struct canvas_rect in = canvas_clip(c, item->clip);
-        if (item->clip.w <= 0 || item->clip.h <= 0) {
+        if (item->kind == CANVAS_ITEM_PIXELS) {
+            put_back(c, before, item);
+        } else if (item->clip.w <= 0 || item->clip.h <= 0) {
             replay_item(l, item, c, fonts, font_count);
         } else if (in.w > 0 && in.h > 0) {
             struct canvas part = {c->px + (int64_t)in.y * c->stride + in.x, in.w, in.h, c->stride};
@@ -135,6 +176,7 @@ void canvas_list_replay(const struct canvas_list *l, struct canvas *c, const str
         }
     }
     canvas_say_hush(-1);
+    free(before);
 }
 
 /* The window whose drawing is said, and how deep in calls that draw with other calls. */
@@ -207,6 +249,16 @@ bool canvas_say_cannot(const struct canvas *c) {
     }
     said->dropped++;
     return saying.only;
+}
+
+void canvas_say_pixels(const struct canvas *c, struct canvas_rect r) {
+    struct canvas_rect lies;
+    struct canvas_list *said = said_of(c, &lies);
+    if (said != NULL) {
+        uint32_t from = said->count;
+        canvas_list_pixels(said, r);
+        placed(said, from, lies);
+    }
 }
 
 bool canvas_say_fill(const struct canvas *c, struct canvas_rect r, canvas_color color) {

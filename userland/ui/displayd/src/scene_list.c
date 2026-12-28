@@ -36,6 +36,7 @@ static void said_in(struct accel_list *l, const struct window *w, struct accel_f
     const int32_t was[4] = {l->clip_x, l->clip_y, l->clip_w, l->clip_h};
     struct canvas_rect in = rect_intersect(part, (struct canvas_rect){was[0], was[1], was[2], was[3]});
     how->x = (float)w->at.x, how->y = (float)w->at.y;
+    how->pixels_w = w->surface.width, how->pixels_h = w->surface.height;
     accel_clip(l, in.x, in.y, in.w, in.h);
     accel_from_list(l, w->said, how);
     accel_clip(l, was[0], was[1], was[2], was[3]);
@@ -132,7 +133,8 @@ static void window_of(const struct scene *s, const struct scene_pictures *p, uin
     struct canvas_rect around = scene_footprint(w);
     layer_at(l, p->window[slot].shadow, &w->shadow, around.x, around.y);
     glass_of(s, l, p, slot);
-    if (w->said != NULL && p->said != NULL) {
+    if (w->said != NULL && p->said != NULL && (!w->said_pixels || p->window[slot].surface != 0u)) {
+        p->said->pixels = p->window[slot].surface;
         said_of(l, w, p->said, s->radius);
     } else {
         surface_of(l, p->window[slot].surface, w, s->radius);

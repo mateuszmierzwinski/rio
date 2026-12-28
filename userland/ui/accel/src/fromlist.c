@@ -146,6 +146,18 @@ static void clip_for(struct accel_list *out, const struct accel_from *how, const
     accel_clip(out, (int32_t)x0, (int32_t)y0, x1 > x0 ? (int32_t)(x1 - x0) : 0, y1 > y0 ? (int32_t)(y1 - y0) : 0);
 }
 
+/* The window's own pixels where the item says, from the window's picture: the part of the item that
+ * lies in the picture. */
+static void own_pixels(struct accel_list *out, const struct accel_from *how, const struct canvas_item *item) {
+    const struct canvas whole = {NULL, how->pixels_w, how->pixels_h, 0};
+    struct canvas_rect r = canvas_clip(&whole, item->rect);
+    if (how->pixels != 0u && r.w > 0 && r.h > 0) {
+        struct accel_rect uv = {(float)r.x / (float)how->pixels_w, (float)r.y / (float)how->pixels_h,
+                                (float)r.w / (float)how->pixels_w, (float)r.h / (float)how->pixels_h};
+        accel_picture_opaque(out, placed(how, r), how->pixels, uv, 0.0f);
+    }
+}
+
 void accel_from_list(struct accel_list *out, const struct canvas_list *in, struct accel_from *how) {
     const int32_t outer[4] = {out->clip_x, out->clip_y, out->clip_w, out->clip_h};
     for (uint32_t i = 0; i < in->count; i++) {
@@ -164,6 +176,9 @@ void accel_from_list(struct accel_list *out, const struct canvas_list *in, struc
             break;
         case CANVAS_ITEM_TRIANGLE:
             triangle(out, how, item);
+            break;
+        case CANVAS_ITEM_PIXELS:
+            own_pixels(out, how, item);
             break;
         default: /* a kind this reader does not know: skipped */
             break;

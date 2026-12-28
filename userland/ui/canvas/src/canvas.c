@@ -108,12 +108,28 @@ static void draw_row(uint32_t *d, const uint32_t *s, int32_t n, uint32_t opacity
     }
 }
 
+/* Whether every pixel of `from` in `src` (inside it already) is opaque: such a picture laid over
+ * anything is itself, which is what a list's pixels item says. */
+static bool nothing_see_through(const struct canvas *src, struct canvas_rect from) {
+    for (int32_t y = from.y; y < from.y + from.h; y++) {
+        const uint32_t *row = src->px + (int64_t)y * src->stride + from.x;
+        for (int32_t x = 0; x < from.w; x++) {
+            if ((row[x] >> 24) != 255u) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 void canvas_draw(struct canvas *dst, int32_t x, int32_t y, const struct canvas *src, struct canvas_rect from,
                  uint8_t opacity) {
-    if (canvas_say_cannot(dst)) {
+    if (opacity == 0 || !overlap(dst, &x, &y, src, &from)) {
         return;
     }
-    if (opacity == 0 || !overlap(dst, &x, &y, src, &from)) {
+    if (opacity == 255 && nothing_see_through(src, from)) {
+        canvas_say_pixels(dst, (struct canvas_rect){x, y, from.w, from.h}); /* a picture laid in as it is */
+    } else if (canvas_say_cannot(dst)) {
         return;
     }
     for (int32_t row = 0; row < from.h; row++) {
@@ -123,10 +139,12 @@ void canvas_draw(struct canvas *dst, int32_t x, int32_t y, const struct canvas *
 }
 
 void canvas_copy(struct canvas *dst, int32_t x, int32_t y, const struct canvas *src, struct canvas_rect from) {
-    if (canvas_say_cannot(dst)) {
+    if (!overlap(dst, &x, &y, src, &from)) {
         return;
     }
-    if (!overlap(dst, &x, &y, src, &from)) {
+    if (nothing_see_through(src, from)) {
+        canvas_say_pixels(dst, (struct canvas_rect){x, y, from.w, from.h});
+    } else if (canvas_say_cannot(dst)) {
         return;
     }
     for (int32_t row = 0; row < from.h; row++) {

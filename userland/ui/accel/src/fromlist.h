@@ -24,6 +24,8 @@ struct accel_from {
     struct canvas_atlas *atlas; /* where glyphs are kept */
     uint32_t atlas_texture;     /* the atlas as the renderer knows it */
     float x, y;                 /* where the program's (0, 0) lies on the target */
+    uint32_t pixels;            /* the window's own picture, for its pixels items; 0: none, such items draw nothing */
+    int32_t pixels_w, pixels_h; /* that picture's size */
     uint32_t left_out;          /* what found no shape: glyphs and triangles without room in the atlas, triangles too large to keep */
 };
 

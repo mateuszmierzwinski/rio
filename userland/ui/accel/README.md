@@ -395,9 +395,14 @@ them and the program rasterises nothing. Two steps are in, both pure and tested 
 
 | 7. Words on a grid | `canvas/src/text.h` (`canvas_text_pitched`), `list.c`, `accel/src/fromlist.c`, `apps/terminal/src/term_main.c` | **The terminal says its screen.** A text item may carry a pitch (its `rect.w`): each character begins that many pixels after the last, whatever the font's advances, which is a terminal's grid. With `RIO_SAY=2` and its fonts the system's, rio-terminal says the whole window at every change (a fill for each run of one paper in a row, pitched words for each run of one ink, the bar) and paints no glyph; what cannot be said (an open menu's shadow, more than the list holds) is painted the old way for that redraw. On the board the said terminal and the painted one show the same characters at the same places (`refs/ui/2026-12-27-terminal-said-only.png`; list against pixels 0.04 levels a channel on average over the screen, 62 pixels of the window more than 24 off; with a display server that did not know the pitch and used the font's advances it was 0.25). |
 
-Not yet: pictures; 14 draws where one would
+| 8. The window's own pixels | `canvas/src/list.h` (`CANVAS_ITEM_PIXELS`), `canvas.c`, `accel/src/fromlist.c`, `displayd/src/scene_list.c`, `gpu.c` | **A picture in a said window.** A picture with nothing see-through, copied or laid into the window (`canvas_copy`, `canvas_draw` at full opacity), is said as "this rectangle is the window's own pixels" and is the one thing a saying program still rasterises. displayd keeps the picture of a window whose list has such an item and draws that rectangle from it, the rest from the list; a replay into the window leaves those pixels where they are. A see-through picture, a scaled one, a blur or a shadow still make the redraw pixels. **rio-settings' Desktop pane (nine thumbnails) is a list now: against its pixel picture 0.095 levels a channel on average over the screen** (`refs/ui/2026-12-27-settings-pictures-in-a-said-window.png`). |
+
+Not yet: 14 draws where one would
 do (a run of words breaks the batch, since glyphs sample the atlas and shapes the white pixel: a white
 pixel in the atlas would join them). A said list is the whole of a window's content, which is how the file manager and the demo redraw; a
 pop-up keeps its pixels; the terminal copies glyph pictures and stays on pixels until pictures are items.
 **Next:** saying on by default once it has been lived with (it is `RIO_SAY=1` or `2` now); settings and
-the panel (displayd's own drawing); pop-ups; pictures as items, which the settings' thumbnails need.
+the panel (displayd's own drawing); pop-ups. **Found on the way, older than this plan row:** composing
+on the GPU, the three round corners of a program's body are its glass only (`body_of` and `said_of` draw the
+three rectangles between them, and nothing draws the corner squares the processor path shapes): seen where a
+window's content at a corner is not its paper (rio-settings' side list at the bottom left).

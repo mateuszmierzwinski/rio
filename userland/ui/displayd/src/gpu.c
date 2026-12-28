@@ -401,10 +401,11 @@ static void keep_window(struct gpu *g, uint32_t slot, struct scene *s) {
     bool there = w->id != 0u;
     keep_stamped(g, &g->window[slot].shadow, there ? &w->shadow : NULL, w->shadow_stamp);
     keep_glass(g, slot, s);
-    /* A window drawn from its said list has no picture to keep in step. */
+    /* A window drawn from its said list has no picture to keep in step, unless the list names its pixels. */
     bool said = there && w->said != NULL && g->said.atlas != NULL && !g->said_off;
+    bool pictured = there && (!said || w->said_pixels);
     g->said_windows += said ? 1u : 0u;
-    keep_surface(g, &g->window[slot].surface, &g->window[slot].surface_before, there && !said ? &w->surface : NULL, w);
+    keep_surface(g, &g->window[slot].surface, &g->window[slot].surface_before, pictured ? &w->surface : NULL, w);
     keep_stamped(g, &g->window[slot].frame, there ? &w->frame : NULL, w->frame_stamp);
     scene_taken(s, slot);
 }

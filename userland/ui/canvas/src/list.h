@@ -32,6 +32,8 @@ enum canvas_item_kind {
     CANVAS_ITEM_TRIANGLE,   /* canvas_triangle; `points` its corners */
     CANVAS_ITEM_TEXT,       /* canvas_text; `value` the font's number, rect.x and rect.y where it begins;
                              * rect.w above 0: canvas_text_pitched, each character that many pixels after the last */
+    CANVAS_ITEM_PIXELS,     /* `rect` of the window is its own pixels, none see-through, as the program drew them
+                             * there (a picture copied in): the one thing a saying program still rasterises */
 };
 
 /* 80 bytes, no pointers: the same in every program. */
@@ -65,6 +67,11 @@ void canvas_list_fill(struct canvas_list *l, struct canvas_rect r, canvas_color 
 void canvas_list_fill_over(struct canvas_list *l, struct canvas_rect r, canvas_color color);
 void canvas_list_round_rect(struct canvas_list *l, struct canvas_rect r, int32_t radius, canvas_color color);
 void canvas_list_triangle(struct canvas_list *l, const float xy[6], canvas_color color);
+void canvas_list_pixels(struct canvas_list *l, struct canvas_rect r);
+
+/* Whether any item of the list is the window's own pixels: whoever draws the
+ * list then needs the window's picture as well. */
+bool canvas_list_has_pixels(const struct canvas_list *l);
 void canvas_list_text(struct canvas_list *l, uint32_t font, int32_t x, int32_t y, float px, const char *utf8,
                       canvas_color color);
 void canvas_list_text_pitched(struct canvas_list *l, uint32_t font, int32_t x, int32_t y, float px, int32_t pitch,
@@ -98,6 +105,11 @@ bool canvas_say_fill(const struct canvas *c, struct canvas_rect r, canvas_color 
  * window. True when the saying is said only: the call then draws nothing,
  * and the program's redraw is made again with pixels (ui_draw_end). */
 bool canvas_say_cannot(const struct canvas *c);
+
+/* For a call that puts pixels with nothing see-through into `r` of `c` (a
+ * picture copied in): said as the window's own pixels there, if `c` lies in
+ * the window being said. The call draws them whatever the saying is. */
+void canvas_say_pixels(const struct canvas *c, struct canvas_rect r);
 bool canvas_say_fill_over(const struct canvas *c, struct canvas_rect r, canvas_color color);
 bool canvas_say_round_rect(const struct canvas *c, struct canvas_rect r, int32_t radius, canvas_color color);
 bool canvas_say_triangle(const struct canvas *c, const float xy[6], canvas_color color);
@@ -107,7 +119,10 @@ bool canvas_say_text_pitched(const struct canvas *c, const struct canvas_font *f
                              int32_t pitch, const char *utf8, canvas_color color);
 void canvas_say_hush(int by);
 
-/* The list drawn on a canvas, in order, with the fonts the numbers name. */
+/* The list drawn on a canvas, in order, with the fonts the numbers name.
+ * Where an item says "the window's own pixels", what the canvas held there
+ * before the replay is put back at that item's turn: replayed into the
+ * window it was said for, the pictures its program drew stay. */
 void canvas_list_replay(const struct canvas_list *l, struct canvas *c, const struct canvas_font *const *fonts,
                         uint32_t font_count);
 

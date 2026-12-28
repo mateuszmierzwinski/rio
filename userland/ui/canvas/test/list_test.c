@@ -141,6 +141,32 @@ static void test_said_only_draws_nothing(void) {
     free(window.px), free(elsewhere.px), free(drawn.px);
 }
 
+/* A picture with nothing see-through, copied in, is said as the window's own pixels and drawn even
+ * when the rest is only said; a replay into that window leaves it where it is. */
+static void test_a_picture_is_the_windows_own_pixels(void) {
+    struct canvas window = a_canvas(), picture = a_canvas();
+    struct canvas_item items[4];
+    struct canvas_list l;
+    canvas_fill(&picture, (struct canvas_rect){0, 0, 8, 6}, 0xff336699u);
+    canvas_list_init(&l, items, 4, NULL, 0);
+    canvas_saying(&l, &window);
+    canvas_saying_only(true);
+    canvas_fill(&window, (struct canvas_rect){0, 0, W, H}, 0xfff0f0f4u);
+    canvas_copy(&window, 20, 10, &picture, (struct canvas_rect){0, 0, 8, 6});
+    canvas_draw(&window, 40, 10, &picture, (struct canvas_rect){0, 0, 8, 6}, 255);
+    canvas_saying(NULL, NULL);
+    CHECK(l.count == 3 && l.dropped == 0 && canvas_list_has_pixels(&l));
+    CHECK(items[1].kind == CANVAS_ITEM_PIXELS && items[1].rect.x == 20 && items[1].rect.y == 10 && items[1].rect.w == 8 &&
+          items[1].rect.h == 6);
+    CHECK(canvas_get(&window, 21, 11) == 0xff336699u && canvas_get(&window, 41, 11) == 0xff336699u);
+    CHECK(canvas_get(&window, 2, 2) != 0xfff0f0f4u); /* the fill was only said */
+    canvas_list_replay(&l, &window, fonts, 1);
+    CHECK(canvas_get(&window, 2, 2) == 0xfff0f0f4u && canvas_get(&window, 19, 10) == 0xfff0f0f4u);
+    CHECK(canvas_get(&window, 20, 10) == 0xff336699u && canvas_get(&window, 27, 15) == 0xff336699u);
+    CHECK(canvas_get(&window, 28, 15) == 0xfff0f0f4u && canvas_get(&window, 47, 15) == 0xff336699u);
+    free(window.px), free(picture.px);
+}
+
 /* Words on a grid: said with their pitch, replayed to the same pixels, each character where the grid puts it. */
 static void test_pitched_words(void) {
     struct canvas window = a_canvas(), again = a_canvas(), lone = a_canvas();
@@ -182,9 +208,9 @@ static void test_what_cannot_be_said_is_counted(void) {
     (void)canvas_shadow(&window, (struct canvas_rect){20, 20, 30, 30}, 4, 3, 0x80000000u);
     CHECK(l.dropped >= 3 && l.count == 0);
     canvas_saying_only(true);
-    picture.px[0] = 0xff112233u;
+    picture.px[0] = 0x80112233u; /* see-through: not a picture that is itself whatever lies under it */
     canvas_copy(&window, 40, 40, &picture, (struct canvas_rect){0, 0, 1, 1}); /* said only: not drawn either */
-    CHECK(canvas_get(&window, 40, 40) != 0xff112233u);
+    CHECK(canvas_get(&window, 40, 40) != 0x80112233u);
     canvas_saying(NULL, NULL);
     free(window.px), free(picture.px), free(elsewhere.px);
 }
@@ -233,6 +259,7 @@ int main(void) {
     RUN(test_said_only_draws_nothing);
     RUN(test_what_cannot_be_said_is_counted);
     RUN(test_pitched_words);
+    RUN(test_a_picture_is_the_windows_own_pixels);
     RUN(test_a_full_list_drops_and_says_so);
     RUN(test_a_hostile_list_draws_only_what_is_sound);
     canvas_font_free(&font);

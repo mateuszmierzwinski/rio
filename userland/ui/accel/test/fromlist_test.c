@@ -102,6 +102,29 @@ static void test_words_become_a_quad_a_glyph_from_the_atlas(void) {
     CHECK(atlas.count == kept + 1);
 }
 
+/* The window's own pixels: a quad of the window's picture, the part the item names; nothing without the picture. */
+static void test_own_pixels_come_from_the_windows_picture(void) {
+    struct canvas_item items[2];
+    struct canvas_list in;
+    struct accel_list out;
+    struct accel_from how = how_at(100.0f, 50.0f);
+    canvas_list_init(&in, items, 2, NULL, 0);
+    canvas_list_pixels(&in, (struct canvas_rect){20, 10, 80, 40});
+    accel_list_init(&out, quads, 64, batches, 8, 1280, 720);
+    accel_from_list(&out, &in, &how);
+    CHECK(out.n == 0); /* no picture given */
+    how.pixels = 9, how.pixels_w = 200, how.pixels_h = 100;
+    accel_from_list(&out, &in, &how);
+    CHECK(out.n == 1 && out.nb == 1 && batches[0].texture == 9);
+    CHECK(quads[0].rect[0] == 120.0f && quads[0].rect[1] == 60.0f && quads[0].rect[2] == 80.0f && quads[0].rect[3] == 40.0f);
+    CHECK(quads[0].uv[0] == 0.1f && quads[0].uv[1] == 0.1f);
+    canvas_list_init(&in, items, 2, NULL, 0);
+    canvas_list_pixels(&in, (struct canvas_rect){150, 90, 400, 400}); /* past the picture: cut to it */
+    accel_list_reset(&out);
+    accel_from_list(&out, &in, &how);
+    CHECK(out.n == 1 && quads[0].rect[2] == 50.0f && quads[0].rect[3] == 10.0f);
+}
+
 /* A glyph in the atlas is the coverage the canvas would blend. */
 static void test_a_kept_glyph_is_the_canvass_coverage(void) {
     static uint8_t alpha[CANVAS_GLYPH_MAX * CANVAS_GLYPH_MAX];
@@ -160,6 +183,7 @@ int main(void) {
     test_a_colour_is_made_straight();
     test_shapes_become_quads_where_the_window_is();
     test_words_become_a_quad_a_glyph_from_the_atlas();
+    test_own_pixels_come_from_the_windows_picture();
     test_a_kept_glyph_is_the_canvass_coverage();
     test_an_item_is_cut_to_its_clip();
     test_a_full_atlas_and_a_hostile_list_leave_things_whole();

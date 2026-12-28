@@ -328,6 +328,7 @@ void scene_say(struct scene *s, uint32_t id, const struct canvas_list *said, boo
     struct window *w = find(s, id);
     if (w != NULL) {
         w->said = said, w->unpainted = said != NULL && unpainted;
+        w->said_pixels = said != NULL && canvas_list_has_pixels(said);
         scene_window_changed(s, id, (struct canvas_rect){0, 0, w->at.w, w->at.h});
     }
 }
