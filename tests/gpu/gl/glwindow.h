@@ -65,13 +65,25 @@ static inline GLuint glwindow_target(const struct glbench *b, struct glwindow *g
     return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE ? target : 0;
 }
 
+/* Whether the program draws as fast as it can instead of a picture for each of the desktop's frames:
+ * `vblank_mode=0` in the environment, the word glxgears takes for the same. In step with the desktop
+ * (the default, as glxgears' is) a show waits until the desktop has taken the picture, the count is
+ * the display's rate, and the desktop is not kept from the GPU; free, the count is what the GPU can
+ * do, and the desktop is late with a frame in three meanwhile. */
+static inline int glwindow_runs_free(void) {
+    const char *mode = getenv("vblank_mode");
+    return mode != NULL && strcmp(mode, "0") == 0;
+}
+
 /* A window titled `title` whose content is the benchmark's size, its first
  * picture bound to draw into. 0, or -1 with the reason on stderr. */
 static inline int glwindow_open(const struct glbench *b, struct glwindow *g, const char *title) {
     GLuint depth;
     memset(g, 0, sizeof *g);
     rio_use_gpu();
-    rio_shows_at_once(); /* gears and the teapot count frames: they are not held to the desktop's sixty */
+    if (glwindow_runs_free()) {
+        rio_shows_at_once();
+    }
     rio_pictures_see_through();
     g->window = rio_window_open(b->width + 2 * GLWINDOW_MARGIN, b->height + 2 * GLWINDOW_MARGIN, title, glwindow_event, g);
     if (g->window == NULL) {

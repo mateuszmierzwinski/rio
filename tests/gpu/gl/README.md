@@ -113,6 +113,12 @@ gears 238.6 and the teapot 226.7 FPS into their own pictures at 1280x720; in a w
 205.6 and 192.3 FPS, the desktop at 60.0 frames a second meanwhile but late with 510 of 1,294 of them,
 composing 15.4 ms a frame: the benchmark takes the GPU as fast as it can and there is still no pacing.
 
+**In step with the desktop unless told otherwise** (2026-12-28, `glwindow_runs_free`): in a window the two
+draw a picture for each of the desktop's frames, as glxgears keeps to the display's rate, and
+**`vblank_mode=0`** in the environment (glxgears' own word) lets them draw as fast as the GPU can. In step:
+gears 60.1 and the teapot 60.1 FPS, the desktop late with 61 of 1,296 frames. `vblank_mode=0`: 205.5 and
+196.5 FPS, the desktop late with 450 of 1,293. Into their own pictures (no `-window`) they always run free.
+
 Before a frame ends the depth buffer is said to be done with (`glInvalidateFramebuffer`, as a window's swap
 says by itself; `GLBENCH_KEEP_DEPTH=1` leaves that out). It is worth 1% here: gears 96.0 against 95.0 FPS at
 1280x720, teapot 98.5 against 97.0.
