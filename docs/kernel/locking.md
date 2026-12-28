@@ -189,7 +189,14 @@ judged as section 6 says. None changes what a program sees.
   Five entries were split into a marked wrapper and a part that assumes the mark (`abandon_held`,
   `wait_on_held`, `yield_held`, `set_affinity_held`, `forget_every_program`), and a kernel thread's start
   held the mark for the thread's whole life, which hid whatever such a thread did: only its end is an
-  entry now. Still to do in 2a: the reads of the
+  entry now. **The mark is a lock** (`take_the_lock`,
+  `give_the_lock`): a spinlock with the hart's interrupts off, its owner recorded, taken by the outermost
+  entry, let go before a switch and taken again by the resumed thread, and given up round the kernel
+  lock's hand-over (`let_the_lock_go_once`: the first boot stopped at the first exit that waited for a
+  sibling, one hart with the kernel lock waiting for the scheduler's and the other the reverse).
+  `minikern.onelock` leaves it out. Under a film in Firefox: 150,000 takes a second, none contended, none
+  stuck, 605 and 610 decoder frames in 20 s (620 to 628 before), the kernel lock held 13.0 s of 20 as
+  before. Still to do in 2a: the reads of the
   run state and the harts' fields, and the mark made a lock.
 - **2b. Sleepers that cannot lose a wake without the big lock.** Every sleep becomes "enter the wait,
   check, block": `sched_wait_on`, `sched_sleep_until` and the futex wait mark the thread as waiting on its

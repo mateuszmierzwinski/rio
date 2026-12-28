@@ -452,6 +452,7 @@ static void note_nested(uint64_t entry, uint64_t inside) {
 }
 
 static uint32_t calls_out_report(char *out, uint32_t room);
+static uint32_t lock_report(char *out, uint32_t room);
 
 uint32_t sched_lock_report(char *out, uint32_t room) {
     uint32_t at = (uint32_t)kfmt_snprintf(out, room, "marked_changes: %llu\nunmarked_changes: %llu\n",
@@ -461,6 +462,7 @@ uint32_t sched_lock_report(char *out, uint32_t room) {
                                       (unsigned long long)unmarked[i].times);
     }
     at += at < room ? calls_out_report(out + at, room - at) : 0u;
+    at += at < room ? lock_report(out + at, room - at) : 0u;
     at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "nested_entries: %llu\n", (unsigned long long)nested_entries)
                     : 0u;
     for (uint32_t i = 0; i < UNMARKED_CALLERS && nested[i].entry != 0u && at < room; i++) {
@@ -477,40 +479,126 @@ uint32_t sched_lock_report(char *out, uint32_t room) {
  * (`switch_keeping_the_mark`). This is the shape the scheduler's lock will have. */
 static uint32_t enter_mark(void) __attribute__((noinline));
 
+/* **The scheduler's lock** (plan K4.2, stage 2a; docs/kernel/locking.md). A spinlock round the run
+ * state: taken by the outermost entry of a hart, with the hart's interrupts off for as long as it is
+ * held, never taken twice (an entry inside another only counts), its owner recorded. In this stage
+ * it is always taken inside the kernel lock, so nobody waits for it: `contended` above nothing and
+ * `stuck` above nothing are what the stage is judged by. `minikern.onelock` leaves it out (the mark
+ * alone, as before). A waiter that has spun for two seconds says so once, by the count. */
+#define SCHED_LOCK_STUCK_CYCLES 3000000000ull /* about 2 s of the U74's cycle counter */
+static bool sched_lock_on = true;
+static uint32_t sched_lock_owner; /* a hart's index and one; 0: free */
+static bool irq_was_on[SMP_MAX_HARTS];
+static uint64_t lock_takes, lock_contended, lock_stuck, lock_worst_wait;
+
+void sched_one_lock_only(bool on) {
+    sched_lock_on = !on;
+}
+
+static uint64_t cycles_now(void) {
+    uint64_t now;
+    __asm__ volatile("rdcycle %0" : "=r"(now));
+    return now;
+}
+
+static void wait_for_the_lock(uint32_t hart) {
+    uint64_t began = cycles_now(), waited = 0;
+    uint32_t free = 0;
+    bool said = false;
+    __atomic_fetch_add(&lock_contended, 1u, __ATOMIC_RELAXED);
+    while (!__atomic_compare_exchange_n(&sched_lock_owner, &free, hart + 1u, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+        free = 0;
+        waited = cycles_now() - began;
+        if (!said && waited > SCHED_LOCK_STUCK_CYCLES) {
+            said = true;
+            __atomic_fetch_add(&lock_stuck, 1u, __ATOMIC_RELAXED);
+        }
+    }
+    lock_worst_wait = waited > lock_worst_wait ? waited : lock_worst_wait;
+}
+
+static void take_the_lock(uint32_t hart) {
+    uint64_t was;
+    uint32_t free = 0;
+    __asm__ volatile("csrrci %0, sstatus, 2" : "=r"(was) : : "memory");
+    if (!__atomic_compare_exchange_n(&sched_lock_owner, &free, hart + 1u, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+        wait_for_the_lock(hart);
+    }
+    irq_was_on[hart] = (was & 2u) != 0;
+    lock_takes++;
+}
+
+static void give_the_lock(uint32_t hart) {
+    bool were_on = irq_was_on[hart];
+    __atomic_store_n(&sched_lock_owner, 0u, __ATOMIC_RELEASE);
+    if (were_on) {
+        __asm__ volatile("csrsi sstatus, 2" : : : "memory");
+    }
+}
+
 static uint32_t enter_mark(void) {
     uint32_t hart = smp_hart_index();
-    if (hart < SMP_MAX_HARTS) {
-        if (sched_entered[hart] != 0u) {
-            note_nested((uint64_t)(uintptr_t)__builtin_return_address(0), outermost[hart]);
-        } else {
-            outermost[hart] = (uint64_t)(uintptr_t)__builtin_return_address(0);
-        }
-        sched_entered[hart]++;
+    if (hart >= SMP_MAX_HARTS) {
+        return 0;
     }
+    if (sched_entered[hart] != 0u) {
+        note_nested((uint64_t)(uintptr_t)__builtin_return_address(0), outermost[hart]);
+    } else {
+        if (sched_lock_on) {
+            take_the_lock(hart);
+        }
+        outermost[hart] = (uint64_t)(uintptr_t)__builtin_return_address(0);
+    }
+    sched_entered[hart]++;
     return 0;
+}
+
+static bool holds_the_lock(uint32_t hart) {
+    return __atomic_load_n(&sched_lock_owner, __ATOMIC_RELAXED) == hart + 1u;
 }
 
 static void leave_mark(uint32_t *unused) {
     uint32_t hart = smp_hart_index();
     (void)unused;
-    if (hart < SMP_MAX_HARTS && sched_entered[hart] != 0u) {
-        sched_entered[hart]--;
+    if (hart >= SMP_MAX_HARTS || sched_entered[hart] == 0u) {
+        return;
     }
+    sched_entered[hart]--;
+    if (sched_entered[hart] == 0u && holds_the_lock(hart)) {
+        give_the_lock(hart);
+    }
+}
+
+static uint32_t lock_report(char *out, uint32_t room) {
+    return (uint32_t)kfmt_snprintf(out, room, "lock: %s\nlock_takes: %llu\nlock_contended: %llu\nlock_stuck: %llu\n"
+                                              "lock_worst_wait_cycles: %llu\n",
+                                   sched_lock_on ? "on" : "off (minikern.onelock)", (unsigned long long)lock_takes,
+                                   (unsigned long long)lock_contended, (unsigned long long)lock_stuck,
+                                   (unsigned long long)lock_worst_wait);
 }
 
 void context_switch(uint64_t *save_sp, uint64_t load_sp);
 
 /* A switch, with the mark of whoever switches kept for when it is resumed (on any hart), and the hart
- * handed over unmarked: what runs next is another thread, or the scheduler's loop, with its own. */
+ * handed over unmarked: what runs next is another thread, or the scheduler's loop, with its own.
+ * **The lock is let go before the switch and taken again by the resumed thread**: in this stage the
+ * kernel lock, held across the switch, is what keeps another hart off the thread's stack meanwhile. */
 static void switch_keeping_the_mark(uint64_t *save_sp, uint64_t load_sp) {
     uint32_t hart = smp_hart_index();
     uint32_t mine = hart < SMP_MAX_HARTS ? sched_entered[hart] : 0u;
     uint64_t entry = hart < SMP_MAX_HARTS ? outermost[hart] : 0u;
+    bool held = hart < SMP_MAX_HARTS && mine != 0u && holds_the_lock(hart);
     if (hart < SMP_MAX_HARTS) {
         sched_entered[hart] = 0;
     }
+    if (held) {
+        give_the_lock(hart);
+    }
     context_switch(save_sp, load_sp);
     hart = smp_hart_index();
+    if (held && hart < SMP_MAX_HARTS) {
+        take_the_lock(hart);
+    }
     if (hart < SMP_MAX_HARTS) {
         sched_entered[hart] = mine, outermost[hart] = entry;
     }
@@ -1394,11 +1482,23 @@ void sched_await_report(uint32_t *threads_waited, uint64_t *worst_us) {
  * process's own thread resumed into `sched_wait_on` (2026-12-16 load test,
  * docs/STABILITY.md K17). Waiting for kept siblings (K13), which need the
  * lock to finish, made it common. */
+/* **The scheduler's lock is never held while the kernel lock is waited for**: the hart that has the
+ * kernel lock may be waiting for the scheduler's, and each would wait for the other for ever (the
+ * first boot with the lock stopped so, at the first exit that waited for a sibling). Given up for
+ * the hand-over and taken again after it, by entries that call this with their mark held. */
 static void let_the_lock_go_once(void) {
+    uint32_t hart = smp_hart_index();
+    bool mine = hart < SMP_MAX_HARTS && holds_the_lock(hart);
     bool held = klock_held();
+    if (mine) {
+        give_the_lock(hart);
+    }
     klock_exit(held);
     if (held) {
         (void)klock_enter();
+    }
+    if (mine) {
+        take_the_lock(hart);
     }
     lock_handovers++;
 }

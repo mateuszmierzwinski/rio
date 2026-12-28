@@ -589,6 +589,17 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     in flight (the queue takes two), a place on the screen other than the whole of it, seeking.
   - **`minikern.contig=` in `/boot/cmdline.txt` does nothing**: the pool is taken (`areas_start`) before that file
     is read. It works from the firmware's bootargs. The default is 128 MiB since 2026-12-26 (Matt), it was 64.
+- **The scheduler has a lock of its own, inside the kernel lock** (2026-12-28, plan K4.2 stage 2a,
+  `docs/kernel/locking.md`). Every function of `sched.c` that changes a thread's state begins with `SCHED_ENTRY`:
+  the outermost one on a hart takes the spinlock (interrupts off, owner recorded) and gives it at every way out;
+  a switch gives it and the resumed thread takes it again. **A new function that changes the run state is an
+  entry, and an entry is never called from inside another** (split it: a marked wrapper and a `_held` part);
+  **nothing waits for the kernel lock with it held** (`let_the_lock_go_once` gives it up first), and nothing
+  called from inside it may come back into the scheduler. `/proc/schedlock` counts what breaks those rules:
+  `unmarked_changes`, `nested_entries`, `calls_out … with the mark`, `lock_contended`, `lock_stuck` (all 0
+  under a browser and after a boot). `minikern.onelock` is the control. A kernel that hangs at boot is
+  booted with it through U-Boot (`fatload nvme 0:1 0x82000000 minikern.bin`, the saved bootargs plus the
+  option, `booti`).
 - **The freezer** (`sched_freeze_all`, plan S1.3): every program's thread pauses on its way back to user mode, where it holds
   nothing (`THREAD_FROZEN`); `sched_first_unfrozen` says who is not there yet, `sched_thaw_all` lets go. Invisible to parents;
   SIGCONT does not thaw and a thaw does not continue a stopped thread; SIGKILL ends a frozen program. Hibernation and the

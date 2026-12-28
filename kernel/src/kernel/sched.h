@@ -611,6 +611,10 @@ void sched_return_counts(uint64_t *plain, uint64_t *full);
  * marks itself as the scheduler's and how many from none, with the callers of those. */
 uint32_t sched_lock_report(char *out, uint32_t room);
 
+/* `minikern.onelock`: the scheduler takes no lock of its own (the control for plan K4.2's stage 2a;
+ * its entries are still marked and counted). Before any thread runs. */
+void sched_one_lock_only(bool on);
+
 /* `minikern.runqueues=4`: a queue of fair threads a hart instead of one queue for all (Matt,
  * 2026-12-28: per-core queues with selective stealing, domains, and push and pull balancing): a woken
  * thread is pushed to a hart with nothing to run, its last one first, and takes its hart from a thread
