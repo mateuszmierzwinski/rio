@@ -640,7 +640,10 @@ and the desktop:
     decoder to the screen passes through most of them in turn. Sampled, the browser's main thread and its
     compositor thread are runnable and standing in a system call's return, not computing. No one call
     stands out: ioctl, the return to user, futex, thread resumes and the socket calls each hold it about a
-    second in twenty. **This is the limit, more than anything in the browser**: less under the lock (the
+    second in twenty. **Matt, watching the monitor during that run (2026-12-28): "perfect - not even
+    stuttered for a second"**; the run before it, which he saw too, was the one sampled through the kernel
+    debugger, which stops every hart at each sample. So 17 to 21 pictures a second of this film in the
+    window's own count looks smooth to the eye; tearing he did not mention. **This is the limit, more than anything in the browser**: less under the lock (the
     return to user and the resume of a thread are a third of it), or more than one lock.
   - **Still open.** A local film (`file://`, 1080p) falls behind in two stretches of every run, around 20 to
     40 s and 110 to 120 s after the start, with the copy as without: the decoder stands idle there and
