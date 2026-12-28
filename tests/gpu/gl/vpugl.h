@@ -101,12 +101,30 @@ static inline void vpugl_forget(EGLDisplay d, struct vpugl_frame *f) {
     *f = (struct vpugl_frame){0};
 }
 
-/* The program that converts, in use, its samplers on texture units 0 (luma) and 1 (chroma); 0 when it does not link. */
-static inline GLuint vpugl_program(void) {
+/* What textureSize() says of the luma plane, drawn: the left half its width and the right its height, as
+ * the vertex shader was told on one side of the middle row and as the fragment shader was told on the
+ * other; red the high byte, green the low. Blue is full where the chroma plane is half the luma's width.
+ * A browser places video by this number (WebRender's shaders divide by it), and for an imported buffer
+ * the driver answered half the size until 2026-12-27 (patches/mesa, 0011). */
+static const char *vpugl_size_vertex_text =
+    "#version 300 es\n"
+    "in vec2 position; in vec2 place; out vec2 at; flat out vec2 told; uniform sampler2D luma;\n"
+    "void main() { at = place; told = vec2(textureSize(luma, 0)); gl_Position = vec4(position, 0.0, 1.0); }\n";
+
+static const char *vpugl_size_fragment_text =
+    "#version 300 es\n"
+    "precision highp float; in vec2 at; flat in vec2 told; uniform sampler2D luma; uniform sampler2D chroma; out vec4 o;\n"
+    "void main() { vec2 s = at.y < 0.5 ? told : vec2(textureSize(luma, 0));\n"
+    "  float v = at.x < 0.5 ? s.x : s.y;\n"
+    "  float halved = textureSize(chroma, 0).x * 2 == textureSize(luma, 0).x ? 1.0 : 0.0;\n"
+    "  o = vec4(floor(v / 256.0) / 255.0, mod(v, 256.0) / 255.0, halved, 1.0); }\n";
+
+/* A program of two shader texts, in use, its samplers on texture units 0 (luma) and 1 (chroma); 0 when it does not link. */
+static inline GLuint vpugl_program_of(const char *vertex_text, const char *fragment_text) {
     GLuint p = glCreateProgram();
     GLint ok = 0;
-    glAttachShader(p, glbench_shader(GL_VERTEX_SHADER, vpugl_vertex_text));
-    glAttachShader(p, glbench_shader(GL_FRAGMENT_SHADER, vpugl_fragment_text));
+    glAttachShader(p, glbench_shader(GL_VERTEX_SHADER, vertex_text));
+    glAttachShader(p, glbench_shader(GL_FRAGMENT_SHADER, fragment_text));
     glBindAttribLocation(p, 0, "position");
     glBindAttribLocation(p, 1, "place");
     glLinkProgram(p);
@@ -118,6 +136,16 @@ static inline GLuint vpugl_program(void) {
     glUniform1i(glGetUniformLocation(p, "luma"), 0);
     glUniform1i(glGetUniformLocation(p, "chroma"), 1);
     return p;
+}
+
+/* The program that converts. */
+static inline GLuint vpugl_program(void) {
+    return vpugl_program_of(vpugl_vertex_text, vpugl_fragment_text);
+}
+
+/* The program that draws what textureSize() says. */
+static inline GLuint vpugl_size_program(void) {
+    return vpugl_program_of(vpugl_size_vertex_text, vpugl_size_fragment_text);
 }
 
 static inline void vpugl_bind(const struct vpugl_frame *f) {

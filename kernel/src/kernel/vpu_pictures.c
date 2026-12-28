@@ -5,6 +5,8 @@
 
 #include "arch/riscv/timer.h"
 #include "core/console.h"
+#include "core/area.h"
+#include "core/bytes.h"
 #include "core/errno.h"
 #include "core/vpubuf.h"
 #include "kernel/dmamem.h"
@@ -95,9 +97,26 @@ void vpu_pictures_set_screen(const struct vpu_screen *to) {
 }
 static const uint32_t sum_at[VPU_SUMS] = {0u, 30u, 100u, 1000u};
 
+static uint64_t whole_pages(uint32_t bytes) {
+    return ((uint64_t)bytes + AREA_PAGE - 1u) & ~(uint64_t)(AREA_PAGE - 1u);
+}
+
+/* **Memory of the size wanted is used again.** A stream begun anew at the
+ * size it had (a seek, a browser's skip to a key frame) asked for a second
+ * set while frames of the first were still a program's GPU buffers, which
+ * keep the area: two sets of 1080p do not fit the pool, and the stream was
+ * refused (2026-12-27). What only the unit reads is zeroed as fresh memory
+ * is; the shown frames are left as they are, since a program may still be
+ * showing one, and the unit writes a frame whole before it gives it out. */
 static int unit_memory_of(const char *name, uint32_t bytes, struct dma_mem *m, bool cached) {
     const struct dma_request want = {.name = name, .bytes = bytes, .one_run = true, .snoops = cached};
     int rc;
+    if (m->area != NULL && m->bytes == whole_pages(bytes)) {
+        if (!cached) {
+            memset(m->cpu, 0, m->bytes);
+        }
+        return KERR_OK;
+    }
     dma_free(m);
     rc = dma_alloc(&want, m);
     if (rc == KERR_OK && dma_address(m, m->bytes - 1u) > UINT32_MAX) {
@@ -135,8 +154,36 @@ static uint32_t at(const struct dma_mem *m, uint32_t offset) {
     return (uint32_t)dma_address(m, offset);
 }
 
-static int make_the_frames(const struct vpu_stream *s) {
+/* What the five areas of a stream take. */
+struct frame_bytes {
+    uint32_t kept, shown, motion, tables, task;
+};
+
+static void bytes_of_the_frames(const struct vpu_stream *s, struct frame_bytes *b) {
     const struct vpubuf_sizes *z = &frames.size;
+    b->kept = frames.count * (z->packed_luma + z->packed_chroma);
+    b->shown = frames.shown_count * z->shown;
+    b->motion = frames.count * z->motion;
+    b->tables = frames.count * (z->luma_table + z->chroma_table);
+    b->task = vpubuf_task_bytes(s->vlc_bytes, s->param_bytes);
+}
+
+/* Areas of another size are all let go before any is made, and the makers
+ * below ask for the largest first: each must be one run, and made one at a
+ * time in place of its like, the shown frames of a larger stream found no
+ * run between the smaller stream's other areas with 91 MiB free. */
+static void let_go_the_misfits(const struct frame_bytes *b) {
+    struct dma_mem *const areas[] = {&frames.kept, &frames.shown, &frames.motion, &frames.tables, &frames.task};
+    const uint32_t wanted[] = {b->kept, b->shown, b->motion, b->tables, b->task};
+    for (uint32_t i = 0; i < sizeof areas / sizeof areas[0]; i++) {
+        if (areas[i]->bytes != whole_pages(wanted[i])) {
+            dma_free(areas[i]);
+        }
+    }
+}
+
+static int make_the_frames(const struct vpu_stream *s) {
+    struct frame_bytes b;
     int rc;
     vpubuf_sizes_h264(s->width, s->height, &frames.size);
     frames.count = s->frames_needed;
@@ -144,11 +191,13 @@ static int make_the_frames(const struct vpu_stream *s) {
     if (frames.count == 0 || frames.count > FRAMES_MAX || frames.shown_count > SHOWN_MAX) {
         return KERR_NOTSUP;
     }
-    rc = unit_memory("vpu-kept", frames.count * (z->packed_luma + z->packed_chroma), &frames.kept);
-    rc = rc != KERR_OK ? rc : shown_memory(frames.shown_count * z->shown);
-    rc = rc != KERR_OK ? rc : unit_memory("vpu-motion", frames.count * z->motion, &frames.motion);
-    rc = rc != KERR_OK ? rc : unit_memory("vpu-tables", frames.count * (z->luma_table + z->chroma_table), &frames.tables);
-    return rc != KERR_OK ? rc : unit_memory("vpu-task", vpubuf_task_bytes(s->vlc_bytes, s->param_bytes), &frames.task);
+    bytes_of_the_frames(s, &b);
+    let_go_the_misfits(&b);
+    rc = shown_memory(b.shown);
+    rc = rc != KERR_OK ? rc : unit_memory("vpu-kept", b.kept, &frames.kept);
+    rc = rc != KERR_OK ? rc : unit_memory("vpu-task", b.task, &frames.task);
+    rc = rc != KERR_OK ? rc : unit_memory("vpu-tables", b.tables, &frames.tables);
+    return rc != KERR_OK ? rc : unit_memory("vpu-motion", b.motion, &frames.motion);
 }
 
 /* What both kinds of frame are told the same way. */

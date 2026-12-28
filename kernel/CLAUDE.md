@@ -546,6 +546,15 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     contiguous pool at 1080p instead of 25, which leaves 28 MiB of the 128 free while a 1080p stream is open.
     Frame 300 (in the second batch) is the same bytes; the four sums are unchanged; `vpucopy` copies 300
     further frames at 55 a second.
+  - **A stream begun anew uses the memory it had, and a stream of another size lets all of it go first**
+    (2026-12-27, `unit_memory_of`, `let_go_the_misfits`). Each of the five areas was freed and made again
+    in place of its like. A program's GPU buffers of old frames keep the old shown area alive, so a 1080p
+    stream begun anew (a seek, a browser's skip to a key frame) wanted two sets and was refused; and a
+    1080p stream after a 720p one found no single run for its shown frames between the smaller stream's
+    other areas, with 91 MiB free ("vpu: no 55080 KiB in one run"). Same size: the areas are used again
+    (what only the unit reads zeroed, the shown frames left, since a program may still show one).
+    Another size: all let go, then the largest asked for first. 480p, 240p, 720p, 1080p, 1080p, 720p,
+    1080p in a row through `vpuframe`: every one decodes, the same stream gives the same checksum.
   - **What the unit wants of whoever feeds it** (2026-12-27, found with VLC's module):
     it keeps about five of its frames for showing busy itself, and with every other one out with the
     program it decodes nothing; its commands then pile up and it refuses them ("reason 0x1", in the log), for

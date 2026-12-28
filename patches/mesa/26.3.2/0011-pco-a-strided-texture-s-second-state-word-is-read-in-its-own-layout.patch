@@ -1,0 +1,109 @@
+From: RIO
+Subject: [PATCH] pco: a strided texture's second state word is read in its own layout
+
+textureSize() of a linear image answered half its size: 432x240 for an
+864x480 one. Every image imported from a dma-buf is linear, so anything
+that samples such an image by texel coordinates and divides by
+textureSize() drew it twice too large and showed its top left quarter
+squeezed into the whole (Firefox's WebRender does, for video frames taken
+as GPU buffers).
+
+A texture's state is two words. For TEXTYPE_STRIDE the second is
+TEXSTATE_STRIDE_IMAGE_WORD1, laid out its own way: the row stride in bits
+0..14, where the ordinary TEXSTATE_IMAGE_WORD1 has the level count and the
+array depth, and the level count in bits 60..63, where the ordinary word
+has the base level. pvr_arch_tex_state.c packs it so; the shader library
+(usclib/tex.cl) unpacked every second word as the ordinary one, so a
+one-level strided texture had "base level 1" (its level count) and its
+size was shifted down once, its "depth" was part of its stride, and its
+level count was the low bits of its stride.
+
+The library now tells a strided texture by its type in the first word: no
+base level, no depth, no layers, and the level count from its own bits.
+
+On a VisionFive 2 (BXE-4-32, through zink): textureSize() of an imported
+R8 or GR88 plane is the plane's size at 432x240, 864x480, 1280x720 and
+1920x1080, asked in a vertex and in a fragment shader (RIO's
+tests/gpu/gl/vpuframe, which fails on the driver before). Still pictures,
+the ladder and 519 of Khronos' cases are the same with and without.
+---
+diff -ru a/src/imagination/pco/usclib/tex.cl b/src/imagination/pco/usclib/tex.cl
+--- a/src/imagination/pco/usclib/tex.cl	2026-12-27 19:17:17.881870119 -0500
++++ b/src/imagination/pco/usclib/tex.cl	2026-12-27 19:17:17.883800562 -0500
+@@ -14,12 +14,38 @@
+ #include "util/u_math.h"
+ 
+ 
++/* A strided texture (TEXTYPE_STRIDE: every linear image, so every imported
++ * dma-buf) has a second word of its own layout, STRIDE_IMAGE_WORD1: the row
++ * stride where the ordinary word has the array depth and the level count, and
++ * the level count where the ordinary word has the base level. Read as the
++ * ordinary word, a one-level strided texture had "base level 1" and
++ * textureSize() answered half its size.
++ */
++static bool
++tex_state_is_strided(uint4 tex_state)
++{
++   uint32_t texstate_image_word0[] = {tex_state.x, tex_state.y};
++   struct ROGUE_TEXSTATE_IMAGE_WORD0 texstate_image_struct;
++
++   ROGUE_TEXSTATE_IMAGE_WORD0_unpack(texstate_image_word0, &texstate_image_struct);
++
++   return texstate_image_struct.textype == ROGUE_TEXSTATE_TEXTYPE_STRIDE;
++}
++
+ uint
+ usclib_tex_state_levels(uint4 tex_state)
+ {
+    uint32_t texstate_image_word1[] = {tex_state.z, tex_state.w};
+    struct ROGUE_TEXSTATE_IMAGE_WORD1 texstate_image_struct;
+ 
++   if (tex_state_is_strided(tex_state)) {
++      struct ROGUE_TEXSTATE_STRIDE_IMAGE_WORD1 texstate_stride_struct;
++
++      ROGUE_TEXSTATE_STRIDE_IMAGE_WORD1_unpack(texstate_image_word1, &texstate_stride_struct);
++
++      return texstate_stride_struct.num_mip_levels;
++   }
++
+    ROGUE_TEXSTATE_IMAGE_WORD1_unpack(texstate_image_word1, &texstate_image_struct);
+ 
+    return texstate_image_struct.num_mip_levels;
+@@ -55,6 +81,10 @@
+    uint32_t texstate_image_word1[] = {tex_state.z, tex_state.w};
+    struct ROGUE_TEXSTATE_IMAGE_WORD1 texstate_image_struct;
+ 
++   /* A strided texture has no layers. */
++   if (tex_state_is_strided(tex_state))
++      return 0;
++
+    ROGUE_TEXSTATE_IMAGE_WORD1_unpack(texstate_image_word1, &texstate_image_struct);
+ 
+    return texstate_image_struct.depth;
+@@ -71,11 +101,14 @@
+    ROGUE_TEXSTATE_IMAGE_WORD0_unpack(texstate_image_word0, &texstate_image_struct0);
+    ROGUE_TEXSTATE_IMAGE_WORD1_unpack(texstate_image_word1, &texstate_image_struct1);
+ 
+-   lod += texstate_image_struct1.baselevel;
++   /* A strided texture has neither a base level nor a depth. */
++   bool strided = texstate_image_struct0.textype == ROGUE_TEXSTATE_TEXTYPE_STRIDE;
++
++   lod += strided ? 0 : texstate_image_struct1.baselevel;
+ 
+    uint3 size_comps = (uint3)(texstate_image_struct0.width + 1,
+                               texstate_image_struct0.height + 1,
+-                              texstate_image_struct1.depth + 1);
++                              strided ? 1 : texstate_image_struct1.depth + 1);
+ 
+    if (is_array)
+       --num_comps;
+@@ -99,6 +132,9 @@
+    uint32_t texstate_image_word1[] = {tex_state.z, tex_state.w};
+    struct ROGUE_TEXSTATE_IMAGE_WORD1 texstate_image_struct;
+ 
++   if (tex_state_is_strided(tex_state))
++      return 0;
++
+    ROGUE_TEXSTATE_IMAGE_WORD1_unpack(texstate_image_word1, &texstate_image_struct);
+ 
+    return texstate_image_struct.baselevel;

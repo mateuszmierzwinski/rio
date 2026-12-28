@@ -9,7 +9,9 @@
  * reads that back: its checksum, three pixels, and with -ppm the picture.
  * With -time n it then converts n further frames as they come and says how
  * long each took (decoded, imported, drawn, finished, given back). Exit 0
- * when a frame was converted and the picture is not one flat colour. */
+ * when a frame was converted, the picture is not one flat colour, and
+ * textureSize() of the frame's planes is the frame's size (asked first, with
+ * a program that draws the answer). */
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -117,6 +119,37 @@ static int convert(EGLDisplay d, const struct vpu_frame_info *info) {
     return rc;
 }
 
+/* The number a pixel of the size picture holds, and whether its blue is full. */
+static uint32_t size_at(int x, int y, int *chroma_halved) {
+    unsigned char px[4] = {0};
+    glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    *chroma_halved &= px[2] == 255;
+    return (uint32_t)px[0] * 256u + px[1];
+}
+
+/* 0 when textureSize() of the frame's planes is the frame's size, asked in the vertex shader and in the
+ * fragment shader (vpugl.h, "What textureSize() says"). The frame is not given back. */
+static int sizes_agree(const struct glbench *b, const struct vpu_frame_info *info) {
+    struct vpugl_frame frame = {0};
+    int halved = 1, wrong = 0;
+    GLuint program = vpugl_size_program();
+    if (program == 0 || vpugl_import(b->display, device, info, &frame) != 0) {
+        return 1;
+    }
+    vpugl_bind(&frame);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glFinish();
+    for (int row = 0; row < 2; row++) {
+        int y = row == 0 ? b->height / 4 : b->height - b->height / 4;
+        uint32_t w = size_at(b->width / 4, y, &halved), h = size_at(b->width - b->width / 4, y, &halved);
+        wrong |= w != info->width || h != info->height;
+        printf("vpuframe: textureSize says %ux%u (the frame is %ux%u)\n", w, h, info->width, info->height);
+    }
+    vpugl_forget(b->display, &frame);
+    glDeleteProgram(program);
+    return wrong || !halved ? 1 : 0;
+}
+
 /* The picture's checksum and whether it is more than one colour. */
 static int judge(const struct glbench *b) {
     unsigned char *px = malloc((size_t)b->width * b->height * 4u);
@@ -156,7 +189,7 @@ int main(int argc, char **argv) {
     struct glbench b;
     struct vpu_frame_info info = {0};
     const char *ppm = NULL;
-    int wanted = 30, timed = 0, out_w = 0, out_h = 0, rc;
+    int wanted = 30, timed = 0, out_w = 0, out_h = 0, rc, sizes_wrong;
     for (int i = 2; i < argc; i++) {
         if (strcmp(argv[i], "-ppm") == 0 && i + 1 < argc) {
             ppm = argv[++i];
@@ -187,10 +220,14 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
-    if (glbench_open(&b, out_w > 0 ? out_w : (int)info.width, out_h > 0 ? out_h : (int)info.height) != 0 || glbench_target(&b) != 0 || vpugl_program() == 0) {
+    if (glbench_open(&b, out_w > 0 ? out_w : (int)info.width, out_h > 0 ? out_h : (int)info.height) != 0 || glbench_target(&b) != 0) {
         return 1;
     }
     quad();
+    sizes_wrong = sizes_agree(&b, &info);
+    if (vpugl_program() == 0) {
+        return 1;
+    }
     rc = convert(b.display, &info);
     if (rc != 0) {
         fprintf(stderr, "vpuframe: the frame is not the GPU's (errno %d, EGL 0x%x)\n", errno, eglGetError());
@@ -203,5 +240,5 @@ int main(int argc, char **argv) {
     if (timed > 0) {
         time_frames(b.display, timed);
     }
-    return rc;
+    return rc != 0 || sizes_wrong != 0 ? 1 : 0;
 }

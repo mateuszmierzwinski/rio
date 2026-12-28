@@ -164,6 +164,11 @@ on 2026-12-26 a firmware setting made "nine layers in 1.1 ms", and the pictures 
 
 ## A film frame from the video unit to a picture, through the GPU alone (2026-12-27)
 
+**`vpuframe` also asks `textureSize()` of the frame's planes** (2026-12-27), in the vertex and in the fragment
+shader, with a program that draws the answer, and fails when it is not the frame's size: the driver answered
+half for every imported buffer (`patches/mesa`, 0011), which nothing here noticed because these tests sample
+with coordinates from 0 to 1 and a browser does not.
+
 `vpuframe <raw H.264 file> [frame] [-ppm file] [-time n] [-size w h]` is the test of the kernel's
 `VPU_IOC_FRAME_GPU` (`kernel/src/kernel/vpu_node.h`) and of `vpugl.h`, which rio-vlc uses: the unit
 (`/dev/video-decoder`) decodes, the kernel gives the frame's memory as a GPU buffer, its luma is imported as an

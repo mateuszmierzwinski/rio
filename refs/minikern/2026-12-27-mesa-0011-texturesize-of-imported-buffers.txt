@@ -1,0 +1,28 @@
+Mesa patch 0011 (pco: a strided texture's second state word is read in its own layout), 2026-12-27
+Board: VisionFive 2, BXE-4-32, minikern, Mesa 26.3.2 with RIO's patches, through zink.
+
+textureSize() of the luma (R8) and chroma (GR88) planes of a video unit frame imported as a dma-buf,
+drawn by a probe shader as red = width/2048, green = height/2048, blue = chroma width/2048,
+asked in the vertex shader (row 2) and in the fragment shader (row h-3):
+
+              driver before        driver with 0011     the right answer
+  864x480     36 1e 1b             6c 3c 36             6c 3c 36
+  432x240     1b 0f 0d             36 1e 1b             36 1e 1b
+  1280x720    50 2d 28             9f 5a 50             9f 5a 50
+  1920x1080   78 43 3c             ef 86 78             ef 86 78
+
+tests/gpu/gl/vpuframe (which asks the same, exactly, and fails on a wrong answer):
+  with 0011:      "textureSize says 864x480 (the frame is 864x480)" twice, exit 0; the same at 432x240, 1280x720
+  driver before:  "textureSize says 432x240 (the frame is 864x480)" twice, exit 1
+
+Unchanged with and without the patch:
+  gears at 33 and 120 degrees   1ab4cb37d1  716697c065
+  teapot at 33 and 120 degrees  27536a8c7e  ef63921f01
+  gears 241.3 FPS, teapot 229.1 FPS (1280x720)
+  the ladder: 7 passed, 0 failed, 0 skipped
+  519 chosen Khronos cases: 393 Pass, 126 NotSupported, 0 Fail both ways; the case lists' sha256 aa1cba345a5f both ways
+  (this build of the suite has no texture_functions.query.texturesize cases)
+
+Firefox, a video frame taken as a GPU buffer: before, the whole picture in the top left quarter of the
+video's place and its edges smeared over the rest (864x480 clip and YouTube); after, whole at 864x480 and
+1920x1080 (screenshots taken through vncd, not kept: a film's frames).

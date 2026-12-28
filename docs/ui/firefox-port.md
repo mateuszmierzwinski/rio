@@ -566,6 +566,27 @@ and the desktop:
       for the next frame after it has answered, so the next call is answered at once (`FetchAhead`).
   - **With software drawing** (`RIO_FIREFOX_GPU=0`) the compositor has no GL, and frames are copied as
     before; `RIO_FIREFOX_VIDEO_COPIES=1` is the same on the GPU path, as the control.
+  - **The picture was wrong until the same evening, and the figures above did not show it.** Every frame was
+    drawn into the top left quarter of the video's place, the rest smeared from its edges: the PowerVR driver
+    answered half the size to `textureSize()` for an imported buffer, and WebRender divides by that
+    (`patches/mesa`, 0011, `docs/gpu/mesa-on-rio.md`). All of the runs above counted frames and timed them, and
+    none looked at one; the first screenshot did. **A change to how a picture gets to the screen is not
+    checked until somebody has looked at the picture.** Pictures after the fix, 480p and 1080p, are whole.
+    The same evening the kernel learned to begin a stream anew in the memory it had (kernel/CLAUDE.md, the
+    video unit): a 1080p stream after a 720p one, or begun anew, was refused for want of one run of memory.
+  - **Where the time goes on YouTube now** (2026-12-27, the LTT video, per thread from the kernel debugger's
+    `threads`, and 36 samples of the page's main thread by `thread <tid>`): the decoder's process 4% of a
+    processor, the audio decoder's 8 to 30%; **the page's content process 60 to 110%, its main thread the
+    busiest thread on the board**, and the parent process near 100% of one for the first 40 s of a page.
+    The machine as a whole is at about 150% of 400: it is one thread at a time that is full. Of the main
+    thread's samples while busy, 16 were in the script engine (parser, bytecode emitter, baseline compiler,
+    collector), 15 in the C library and one in compiled script. In the C library: the allocator (musl's,
+    Firefox being built with `--disable-jemalloc`), the JIT's code flushes and protection changes, and
+    128-bit float routines. The kernel's side of those calls is small (`/proc/syscalls`: 10 us a
+    `riscv_flush_icache`, 32 us an `mprotect`, 21 us a `munmap`). When the script falls behind, YouTube's
+    own code stops appending media in time: one run ended at 62 s with "waiting for data" on the audio
+    track and the page's "Something went wrong". **Next: Firefox's own allocator in place of musl's, then
+    the same samples again.**
   - **Still open.** A local film (`file://`, 1080p) falls behind in two stretches of every run, around 20 to
     40 s and 110 to 120 s after the start, with the copy as without: the decoder stands idle there and
     Firefox takes 300 to 500 ms to bring it each picture, so it is how Firefox reads a local file through
