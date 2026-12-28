@@ -249,6 +249,14 @@ judged as section 6 says. None changes what a program sees.
   under the scheduler lock, where those answers are now made. This is the step the K1, K13, K15, K17 and
   K18 history is about: it gets `exitrace`, `racestress`, `vforkexit`, `closing` and `raise-race` in a
   loop for hours on the board before the gate, with `minikern.onelock` as the other arm.
+  **Built (2026-12-28), its first part:** the scheduler's lock is handed across the switch
+  (`switch_keeping_the_mark`, `arrive`, `arrive_for_the_first_time`): the scheduling loop takes it to
+  switch into a thread, a thread leaves holding it, and whoever arrives lets it go or, a thread back
+  inside its entry, keeps it. That nobody claims a thread whose stack a hart still stands on no longer
+  rests on the big lock. Nothing else changes yet: film 612 frames in 20 s, the scheduler's lock waited
+  for 15,014 times (60 us the longest), gate 39 of 39. Not built: the big lock let go at a block and
+  taken again at a resume, which needs the loop's own work (the address space, the timer's arming, the
+  threads it gives up) to stand without the big lock first.
 - **2e. Wakes from outside the big lock.** With 2b and 2d a wake needs the scheduler lock only: the
   futex wake that finds somebody, the lockless vsync interrupt's wake of the flip watcher, a timer
   interrupt's wakes of sleepers whose time has come (the tick's scheduler part runs under the scheduler

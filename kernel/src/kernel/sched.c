@@ -591,29 +591,49 @@ static uint32_t lock_report(char *out, uint32_t room) {
 
 void context_switch(uint64_t *save_sp, uint64_t load_sp);
 
-/* A switch, with the mark of whoever switches kept for when it is resumed (on any hart), and the hart
- * handed over unmarked: what runs next is another thread, or the scheduler's loop, with its own.
- * **The lock is let go before the switch and taken again by the resumed thread**: in this stage the
- * kernel lock, held across the switch, is what keeps another hart off the thread's stack meanwhile. */
-static void switch_keeping_the_mark(uint64_t *save_sp, uint64_t load_sp) {
-    uint32_t hart = smp_hart_index();
-    uint32_t mine = hart < SMP_MAX_HARTS ? sched_entered[hart] : 0u;
-    uint64_t entry = hart < SMP_MAX_HARTS ? outermost[hart] : 0u;
-    bool held = hart < SMP_MAX_HARTS && mine != 0u && holds_the_lock(hart);
-    if (hart < SMP_MAX_HARTS) {
-        sched_entered[hart] = 0;
+/* **The scheduler's lock is handed across a switch** (plan K4.2, stage 2d, its first part): whoever
+ * switches away holds it through the switch (the scheduling loop takes it for that; a thread leaves
+ * from inside an entry, holding it already), and whoever arrives lets it go, or keeps it when it is
+ * a thread arriving back inside its entry. Nobody can claim a thread whose stack a hart still
+ * stands on, and that no longer rests on the kernel lock being held across the switch. */
+static void arrive(uint32_t hart, uint32_t mine, bool were_on) {
+    if (!holds_the_lock(hart)) {
+        if (mine != 0u && sched_lock_on) {
+            take_the_lock(hart); /* left before the lock was there to hand over */
+        }
+        return;
     }
-    if (held) {
+    irq_was_on[hart] = were_on; /* this side's own, not the other's it arrived with */
+    if (mine == 0u) {
         give_the_lock(hart);
     }
-    context_switch(save_sp, load_sp);
-    hart = smp_hart_index();
-    if (held && hart < SMP_MAX_HARTS) {
+}
+
+/* What a thread that runs for the first time does in place of the tail of `switch_keeping_the_mark`:
+ * it arrived with the scheduling loop's hold and has no entry of its own. */
+static void arrive_for_the_first_time(void) {
+    uint32_t hart = smp_hart_index();
+    if (hart < SMP_MAX_HARTS && holds_the_lock(hart)) {
+        give_the_lock(hart);
+    }
+}
+
+/* A switch, with the mark of whoever switches kept for when it is resumed (on any hart), and the hart
+ * handed over unmarked: what runs next is another thread, or the scheduler's loop, with its own. */
+static void switch_keeping_the_mark(uint64_t *save_sp, uint64_t load_sp) {
+    uint32_t hart = smp_hart_index();
+    uint32_t mine = sched_entered[hart];
+    uint64_t entry = outermost[hart];
+    bool were_on;
+    if (sched_lock_on && !holds_the_lock(hart)) {
         take_the_lock(hart);
     }
-    if (hart < SMP_MAX_HARTS) {
-        sched_entered[hart] = mine, outermost[hart] = entry;
-    }
+    were_on = irq_was_on[hart];
+    sched_entered[hart] = 0;
+    context_switch(save_sp, load_sp);
+    hart = smp_hart_index();
+    arrive(hart, mine, were_on);
+    sched_entered[hart] = mine, outermost[hart] = entry;
 }
 
 /* **The scheduler's calls out to the rest of the kernel, counted by whether a mark is held** (2a):
@@ -942,7 +962,9 @@ static void prepare_stack(struct thread *t, const struct trapframe *frame, uint6
  * layout above has an address to name, and it never returns: the thread
  * leaves through `sret`, and comes back only as a trap. */
 static void thread_trampoline(void) {
-    struct trapframe *frame = initial_frame_of(running_thread());
+    struct trapframe *frame;
+    arrive_for_the_first_time();
+    frame = initial_frame_of(running_thread());
     /* The kernel lock, which the scheduling loop was holding when it
      * switched here, must be given up **before** user mode: a hart that
      * entered user code still holding it would shut every other hart out of
@@ -1127,7 +1149,9 @@ static void end_kernel_thread(struct thread *t) {
 }
 
 static void kernel_thread_start(void) {
-    struct thread *t = running_thread();
+    struct thread *t;
+    arrive_for_the_first_time();
+    t = running_thread();
     t->entry(t->entry_arg);
     end_kernel_thread(t);
 }
