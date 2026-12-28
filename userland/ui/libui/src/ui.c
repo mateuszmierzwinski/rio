@@ -6,11 +6,15 @@
 #include <fcntl.h>
 #include <linux/futex.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+
+/* The top of the surface area is the said list's (ui_draw_begin); windows' pixels end below it. */
+#define SAID_AT (WINDOW_SURFACE_BYTES - WINDOW_SAID_BYTES)
 
 #define PAGE 4096u
 #define CREATE_WAIT_MS 1000
@@ -48,6 +52,7 @@ static int surface_of(struct ui *u) {
     char path[96];
     snprintf(path, sizeof path, "%s%u", WINDOW_SURFACE_PREFIX, u->index);
     u->surface = map(path, WINDOW_SURFACE_BYTES);
+    u->says = getenv("RIO_SAY") != NULL;
     return u->surface != NULL ? 0 : -1;
 }
 
@@ -144,7 +149,7 @@ int ui_window_open(struct ui *u, struct ui_window *w, int32_t width, int32_t hei
     uint64_t bytes = (uint64_t)width * (uint64_t)height * 4u;
     struct window_request r = {.kind = REQ_CREATE, .handle = u->next_handle++, .w = width, .h = height,
                                .offset = u->next_offset, .stride = (uint32_t)width};
-    if (width <= 0 || height <= 0 || u->next_offset + bytes > WINDOW_SURFACE_BYTES) {
+    if (width <= 0 || height <= 0 || u->next_offset + bytes > SAID_AT) {
         errno = ENOSPC;
         return -1;
     }
@@ -162,10 +167,10 @@ int ui_window_open(struct ui *u, struct ui_window *w, int32_t width, int32_t hei
  * room after everything. UINT32_MAX when it does not fit there. */
 static uint32_t room_for_resize(const struct ui *u, const struct ui_window *w, uint64_t bytes) {
     uint32_t half = WINDOW_SURFACE_BYTES / 2u;
-    if (u->windows == 1u && bytes <= half) {
+    if (u->windows == 1u && bytes <= half - WINDOW_SAID_BYTES) {
         return w->canvas.px < u->surface + half / 4u ? half : 0u;
     }
-    return u->next_offset + bytes <= WINDOW_SURFACE_BYTES ? u->next_offset : UINT32_MAX;
+    return u->next_offset + bytes <= SAID_AT ? u->next_offset : UINT32_MAX;
 }
 
 int ui_window_resize(struct ui *u, struct ui_window *w, int32_t width, int32_t height) {
@@ -195,6 +200,38 @@ void ui_window_tab(struct ui *u, const struct ui_window *w, uint32_t index, enum
     struct window_request q = {.kind = REQ_TAB, .handle = w->handle, .x = (int32_t)index, .y = (int32_t)state,
                                .w = (int32_t)(colour & 0xffffffu)};
     snprintf(q.title, WINDOW_TAB_LABEL, "%s", label != NULL ? label : "");
+    (void)put(u, &q);
+}
+
+/* Where the list's parts lie in the surface's top: the header, the items, and
+ * past room for every item the words as they are gathered. */
+static struct canvas_item *said_items(const struct ui *u) {
+    return (struct canvas_item *)((uint8_t *)u->surface + SAID_AT + sizeof(struct window_said));
+}
+
+void ui_draw_begin(struct ui *u, struct ui_window *w) {
+    struct canvas_item *items = said_items(u);
+    if (!u->says) {
+        return;
+    }
+    canvas_list_init(&u->said, items, WINDOW_SAID_ITEMS, (char *)(items + WINDOW_SAID_ITEMS),
+                     SAID_AT + WINDOW_SAID_BYTES - (uint32_t)((uint8_t *)(items + WINDOW_SAID_ITEMS) - (uint8_t *)u->surface));
+    canvas_saying(&u->said, &w->canvas);
+}
+
+void ui_draw_end(struct ui *u, struct ui_window *w) {
+    struct window_said claimed = {u->said.count, u->said.words_used};
+    struct window_request q = {.kind = REQ_SAY, .handle = w->handle, .offset = SAID_AT};
+    if (!u->says) {
+        return;
+    }
+    canvas_saying(NULL, NULL);
+    if (u->said.dropped != 0 || claimed.words_bytes > WINDOW_SAID_WORDS) {
+        q.offset = UINT32_MAX; /* nowhere: the server forgets what was said before */
+    } else {
+        memmove(u->said.items + claimed.items, u->said.words, claimed.words_bytes); /* the words follow the items said */
+        memcpy((uint8_t *)u->surface + SAID_AT, &claimed, sizeof claimed);
+    }
     (void)put(u, &q);
 }
 

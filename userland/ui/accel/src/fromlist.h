@@ -24,7 +24,7 @@ struct accel_from {
     struct canvas_atlas *atlas; /* where glyphs are kept */
     uint32_t atlas_texture;     /* the atlas as the renderer knows it */
     float x, y;                 /* where the program's (0, 0) lies on the target */
-    uint32_t left_out;          /* what found no shape: triangles (the renderer has none yet), glyphs without room */
+    uint32_t left_out;          /* what found no shape: glyphs and triangles without room in the atlas, triangles too large to keep */
 };
 
 /* Every item of `in`, in order, added to `out`. As the list's replay does, it

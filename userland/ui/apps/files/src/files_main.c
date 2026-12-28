@@ -240,10 +240,12 @@ static void draw_foot(void) {
 }
 
 static void draw(void) {
+    ui_draw_begin(&f.ui, &f.win);
     draw_bar();
     draw_side();
     draw_grid();
     draw_foot();
+    ui_draw_end(&f.ui, &f.win);
     ui_damage(&f.ui, &f.win, (struct canvas_rect){0, UI_CONTENT_TOP, WIDTH, HEIGHT - UI_CONTENT_TOP});
 }
 
@@ -470,7 +472,8 @@ int main(int argc, char **argv) {
     const char *start = arguments(argc, argv);
     bool asked = f.choose != CHOOSE_NOTHING;
     (void)signal(SIGCHLD, SIG_IGN); /* editors started are not waited for */
-    if (!load_font("/usr/share/fonts/inter/Inter-Medium.ttf")) {
+    if (!load_font("/usr/share/fonts/inter/Inter-Medium.ttf") ||
+        !canvas_font_is(&f.font, "/usr/share/fonts/inter/Inter-Medium.ttf")) {
         fprintf(stderr, "rio-files: no font\n");
         return 1;
     }

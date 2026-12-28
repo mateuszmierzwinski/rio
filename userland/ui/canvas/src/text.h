@@ -26,7 +26,7 @@ struct canvas_font {
     struct stbtt_fontinfo *info; /* stb_truetype's, allocated (it holds pointers: aligned) */
     const uint8_t *data;
     size_t bytes;
-    uint32_t number; /* which of the system's fonts it is, for a list (CANVAS_FONT_*): the loader's caller says */
+    uint32_t number; /* which of the system's fonts it is, for a list (CANVAS_FONT_*): canvas_font_is says; CANVAS_FONTS until then */
 };
 
 /* The system's fonts by number: what a list's words name, and what the
@@ -42,6 +42,12 @@ enum {
 /* 0, or -1 for bytes that are not a TrueType font stb_truetype can read, or no
  * memory. A loaded font is freed with canvas_font_free. */
 int canvas_font_load(struct canvas_font *f, const uint8_t *ttf, size_t bytes);
+
+/* Says which of the system's fonts a loaded font is, by the file it was
+ * loaded from (its name without the directory): what a list's words name it
+ * by. A font from any other file stays unknown, and words drawn with it are
+ * not said (the list counts them dropped). True when it is one of ours. */
+bool canvas_font_is(struct canvas_font *f, const char *path);
 void canvas_font_free(struct canvas_font *f);
 
 /* The next code point of UTF-8 text at *s (at most `left` bytes), *s moved past

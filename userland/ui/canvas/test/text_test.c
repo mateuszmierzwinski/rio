@@ -87,12 +87,22 @@ static void test_drawing_lands_where_it_should(void) {
     canvas_text(&c, &font, 0, 60, 500.0f, "W", 0xffffffffu); /* past the glyph box: skipped */
 }
 
+/* A font is one of the system's by the file it was loaded from, and unknown until that is said. */
+static void test_a_font_says_which_it_is(void) {
+    CHECK(font.number == CANVAS_FONTS);
+    CHECK(canvas_font_is(&font, "/usr/share/fonts/inter/Inter-Medium.ttf") && font.number == CANVAS_FONT_INTER);
+    CHECK(canvas_font_is(&font, "Go-Mono.ttf") && font.number == CANVAS_FONT_GO_MONO);
+    CHECK(!canvas_font_is(&font, "/home/me/Comic.ttf") && font.number == CANVAS_FONTS);
+    CHECK(!canvas_font_is(&font, "/usr/share/fonts/go/") && font.number == CANVAS_FONTS);
+}
+
 int main(void) {
     load_the_go_font();
     RUN(test_utf8_decodes_what_is_valid);
     RUN(test_utf8_refuses_what_is_not);
     RUN(test_fonts_load_or_refuse);
     if (ttf != NULL) {
+        RUN(test_a_font_says_which_it_is);
         RUN(test_widths);
         RUN(test_drawing_lands_where_it_should);
     }

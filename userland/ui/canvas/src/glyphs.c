@@ -97,3 +97,34 @@ const struct canvas_glyph *canvas_atlas_glyph(struct canvas_atlas *a, uint32_t f
     g->kept = true, a->count++;
     return g;
 }
+
+#define SHAPES 0xfffffffeu /* the "font" of shapes that are not glyphs */
+
+bool canvas_atlas_has_shape(struct canvas_atlas *a, uint32_t key, uint16_t key2) {
+    const struct canvas_glyph *g = place_of(a, SHAPES, key, key2, 0);
+    return g != NULL && g->kept;
+}
+
+const struct canvas_glyph *canvas_atlas_shape(struct canvas_atlas *a, uint32_t key, uint16_t key2, int32_t w, int32_t h,
+                                              const uint8_t *coverage) {
+    struct canvas_glyph *g = place_of(a, SHAPES, key, key2, 0);
+    bool fits = w > 0 && h > 0 && w <= CANVAS_GLYPH_MAX && h <= CANVAS_GLYPH_MAX;
+    if (g != NULL && g->kept) {
+        return g;
+    }
+    if (g == NULL || !fits) {
+        a->refused++;
+        return NULL;
+    }
+    *g = (struct canvas_glyph){.font = SHAPES, .cp = key, .px_64ths = key2, .w = (uint16_t)w, .h = (uint16_t)h};
+    if (!room_for(a, w, h, &g->at_x, &g->at_y)) {
+        a->refused++;
+        return NULL;
+    }
+    for (int32_t row = 0; row < h; row++) {
+        memcpy(a->coverage + (size_t)(g->at_y + row) * (size_t)a->side + g->at_x, coverage + row * w, (size_t)w);
+    }
+    note_rows(a, g->at_y, g->at_y + h);
+    g->kept = true, a->count++;
+    return g;
+}

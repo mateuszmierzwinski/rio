@@ -188,6 +188,75 @@ static void test_a_shown_picture_is_answered_as_it_is_taken(void) {
     CHECK(events_sent() == before + 2u && last_event().kind == EV_SHOWN);
 }
 
+/* A list written into the surface at `offset`: a header that claims `items` and `words`, then one sound item. */
+static void write_said(uint32_t offset, uint32_t items, uint32_t words) {
+    struct window_said claimed = {items, words};
+    struct canvas_item fill = {.kind = CANVAS_ITEM_FILL, .rect = {0, 0, 300, 200}, .color = 0xfff0f0f4u};
+    memcpy((uint8_t *)surface0 + offset, &claimed, sizeof claimed);
+    memcpy((uint8_t *)surface0 + offset + sizeof claimed, &fill, sizeof fill);
+}
+
+static const struct canvas_list *said_of_the_window(void) {
+    return s.window[s.order[0]].said;
+}
+
+/* A window's content said as a list: copied out of the program's memory when the request is taken, so
+ * that what the program writes there afterwards changes nothing; forgotten at a new size and at its end. */
+static void test_a_said_list_is_copied_and_kept(void) {
+    struct window_request r = create_of(7, 300, 200, 0, 300);
+    uint32_t at = WINDOW_SURFACE_BYTES - WINDOW_SAID_BYTES;
+    fresh();
+    request(r);
+    clients_poll(&c);
+    CHECK(said_of_the_window() == NULL);
+    write_said(at, 1, 0);
+    request((struct window_request){.kind = REQ_SAY, .handle = 7, .offset = at});
+    clients_poll(&c);
+    CHECK(said_of_the_window() != NULL && said_of_the_window()->count == 1);
+    CHECK(said_of_the_window()->items[0].kind == CANVAS_ITEM_FILL && said_of_the_window()->items[0].rect.w == 300);
+    CHECK((const uint8_t *)said_of_the_window()->items < (const uint8_t *)surface0 ||
+          (const uint8_t *)said_of_the_window()->items >= (const uint8_t *)surface0 + WINDOW_SURFACE_BYTES);
+    memset((uint8_t *)surface0 + at, 0xff, 256); /* the program scribbles over it */
+    CHECK(said_of_the_window()->count == 1 && said_of_the_window()->items[0].rect.w == 300);
+    r.kind = REQ_RESIZE, r.w = 320, r.stride = 320, r.offset = 1u << 20;
+    request(r);
+    clients_poll(&c);
+    CHECK(said_of_the_window() == NULL); /* said for the size it had */
+}
+
+/* A list that does not lie in the surface, or claims more than a list may hold, is not taken: the
+ * window keeps its pixels, and nothing outside the surface is read. A pop-up never says. */
+static void test_hostile_sayings_are_refused(void) {
+    static const struct { uint32_t offset, items, words; } bad[] = {
+        {WINDOW_SURFACE_BYTES - 4u, 1, 0},                      /* its header runs past the area */
+        {WINDOW_SURFACE_BYTES, 1, 0},                           /* past the area altogether */
+        {0xfffffff0u, 1, 0},
+        {4098, 1, 0},                                           /* not on a word */
+        {WINDOW_SURFACE_BYTES - 64u, 1, 0},                     /* its item runs past the area */
+        {1u << 20, WINDOW_SAID_ITEMS + 1u, 0},                  /* more items than a list holds */
+        {1u << 20, 0xffffffffu, 0},
+        {1u << 20, 1, WINDOW_SAID_WORDS + 1u},                  /* more words */
+        {1u << 20, 1, 0xffffffffu},
+        {WINDOW_SURFACE_BYTES - 4096u, 40, WINDOW_SAID_WORDS},  /* each within its limit, together past the area */
+    };
+    fresh();
+    request(create_of(7, 300, 200, 0, 300));
+    clients_poll(&c);
+    for (uint32_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        struct window_said claimed = {bad[i].items, bad[i].words};
+        if ((uint64_t)bad[i].offset + sizeof claimed <= WINDOW_SURFACE_BYTES) {
+            memcpy((uint8_t *)surface0 + bad[i].offset, &claimed, sizeof claimed); /* what it claims, where it lies in the area */
+        }
+        request((struct window_request){.kind = REQ_SAY, .handle = 7, .offset = bad[i].offset});
+        clients_poll(&c);
+        CHECK(said_of_the_window() == NULL);
+    }
+    write_said(1u << 20, 1, 0);
+    request((struct window_request){.kind = REQ_SAY, .handle = 99, .offset = 1u << 20}); /* nobody's window */
+    clients_poll(&c);
+    CHECK(said_of_the_window() == NULL);
+}
+
 /* A window that grows past the screen's foot or side is moved back onto it; one that still fits stays. */
 static void test_a_grown_window_stays_on_the_screen(void) {
     struct window_request r = create_of(7, 200, 100, 0, 200);
@@ -450,6 +519,8 @@ int main(void) {
     RUN(test_input_reaches_the_window);
     RUN(test_a_window_is_resized);
     RUN(test_a_shown_picture_is_answered_as_it_is_taken);
+    RUN(test_a_said_list_is_copied_and_kept);
+    RUN(test_hostile_sayings_are_refused);
     RUN(test_a_grown_window_stays_on_the_screen);
     RUN(test_small_tabs_are_set_and_pressed);
     RUN(test_hostile_tabs_are_refused);

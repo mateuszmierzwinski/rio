@@ -32,8 +32,22 @@ int canvas_font_load(struct canvas_font *f, const uint8_t *ttf, size_t bytes) {
         canvas_font_free(f);
         return -1;
     }
-    f->data = ttf, f->bytes = bytes;
+    f->data = ttf, f->bytes = bytes, f->number = CANVAS_FONTS;
     return 0;
+}
+
+bool canvas_font_is(struct canvas_font *f, const char *path) {
+    static const char *const names[CANVAS_FONTS] = {
+        [CANVAS_FONT_GO] = "Go-Regular.ttf", [CANVAS_FONT_GO_BOLD] = "Go-Bold.ttf",
+        [CANVAS_FONT_GO_MONO] = "Go-Mono.ttf", [CANVAS_FONT_INTER] = "Inter-Medium.ttf"};
+    const char *slash = strrchr(path, '/'), *name = slash != NULL ? slash + 1 : path;
+    f->number = CANVAS_FONTS;
+    for (uint32_t i = 0; i < CANVAS_FONTS; i++) {
+        if (strcmp(name, names[i]) == 0) {
+            f->number = i;
+        }
+    }
+    return f->number != CANVAS_FONTS;
 }
 
 void canvas_font_free(struct canvas_font *f) {

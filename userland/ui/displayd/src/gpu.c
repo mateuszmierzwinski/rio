@@ -30,6 +30,9 @@ void gpu_report(const struct gpu *g) {
            (double)g->uploaded_pixels / frames, (double)g->made / frames, g->spent_drawing * 1e3 / frames,
            g->spent_reading * 1e3 / frames);
     printf("displayd: frames small and plain enough for a processor: %llu\n", (unsigned long long)g->small_frames);
+    printf("displayd: windows drawn from the lists their programs said: %llu (over all frames); %u glyphs and shapes kept, %u found no room\n",
+           (unsigned long long)g->said_windows, g->atlas != NULL ? g->atlas->count : 0u,
+           g->atlas != NULL ? g->atlas->refused : 0u);
     printf("displayd: programs' surfaces drawn from where they lie: %llu taken, %llu parts written out of the caches\n",
            (unsigned long long)g->shared, (unsigned long long)g->freshened);
     printf("displayd: of the drawing: %.2f ms recording the commands, %.2f ms handing them over, %.2f ms waiting for "
@@ -95,6 +98,73 @@ static bool renderer_of(struct gpu *g, const struct scene *s) {
 void gpu_close(struct gpu *g) {
     accel_close(g->renderer);
     memset(g, 0, sizeof *g);
+}
+
+#define ATLAS_SIDE 1024
+
+static const char *const font_paths[CANVAS_FONTS] = {
+    [CANVAS_FONT_GO] = "/usr/share/fonts/go/Go-Regular.ttf",
+    [CANVAS_FONT_GO_BOLD] = "/usr/share/fonts/go/Go-Bold.ttf",
+    [CANVAS_FONT_GO_MONO] = "/usr/share/fonts/go/Go-Mono.ttf",
+    [CANVAS_FONT_INTER] = "/usr/share/fonts/inter/Inter-Medium.ttf",
+};
+
+/* A system font read whole and loaded; false when it is not installed. Its bytes are kept: the font points into them. */
+static bool load_font(const char *path, struct canvas_font *font) {
+    FILE *f = fopen(path, "rb");
+    long bytes = f != NULL && fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    uint8_t *ttf = bytes > 0 ? malloc((size_t)bytes) : NULL;
+    bool ok = ttf != NULL && fseek(f, 0, SEEK_SET) == 0 && fread(ttf, 1, (size_t)bytes, f) == (size_t)bytes &&
+              canvas_font_load(font, ttf, (size_t)bytes) == 0;
+    if (f != NULL) {
+        fclose(f);
+    }
+    if (!ok) {
+        free(ttf);
+    }
+    return ok;
+}
+
+/* What drawing said windows needs, made once: the fonts, the atlas and its picture. Without any of
+ * them `said.atlas` stays NULL and said windows are drawn from their pixels. DISPLAYD_NO_SAID_LISTS
+ * is the control. */
+static void ready_for_said(struct gpu *g) {
+    g->said_ready = true;
+    for (uint32_t i = 0; i < CANVAS_FONTS; i++) {
+        g->font_of[i] = load_font(font_paths[i], &g->fonts[i]) ? &g->fonts[i] : NULL;
+    }
+    g->atlas = malloc(sizeof *g->atlas);
+    g->atlas_bgra = calloc((size_t)ATLAS_SIDE * ATLAS_SIDE, 4);
+    if (g->atlas == NULL || g->atlas_bgra == NULL || getenv("DISPLAYD_NO_SAID_LISTS") != NULL) {
+        return;
+    }
+    canvas_atlas_init(g->atlas, malloc((size_t)ATLAS_SIDE * ATLAS_SIDE), ATLAS_SIDE);
+    g->atlas_picture = accel_texture(g->renderer, ATLAS_SIDE, ATLAS_SIDE, g->atlas_bgra);
+    if (g->atlas->coverage != NULL && g->atlas_picture != 0u) {
+        g->said = (struct accel_from){.fonts = g->font_of, .font_count = CANVAS_FONTS, .atlas = g->atlas,
+                                      .atlas_texture = g->atlas_picture};
+    }
+}
+
+/* The atlas's rows that changed since they were last sent, as the picture the glyph shader samples. */
+static void send_the_atlas(struct gpu *g) {
+    const struct canvas_atlas *a = g->atlas;
+    int32_t from = a != NULL ? a->changed_from : 0, to = a != NULL ? a->changed_to : 0;
+    if (g->said.atlas == NULL || to <= from) {
+        return;
+    }
+    for (size_t i = (size_t)from * ATLAS_SIDE; i < (size_t)to * ATLAS_SIDE; i++) {
+        uint8_t v = a->coverage[i];
+        g->atlas_bgra[i * 4u] = g->atlas_bgra[i * 4u + 1u] = g->atlas_bgra[i * 4u + 2u] = v;
+        g->atlas_bgra[i * 4u + 3u] = 255;
+    }
+    (void)accel_texture_update(g->renderer, g->atlas_picture, 0, (uint32_t)from, ATLAS_SIDE, (uint32_t)(to - from),
+                               g->atlas_bgra, ATLAS_SIDE * 4u);
+    canvas_atlas_taken(g->atlas);
+}
+
+void gpu_said_lists(struct gpu *g, bool on) {
+    g->said_off = !on;
 }
 
 static void drop(struct gpu *g, struct gpu_picture *p) {
@@ -325,13 +395,20 @@ static void keep_window(struct gpu *g, uint32_t slot, struct scene *s) {
     bool there = w->id != 0u;
     keep_stamped(g, &g->window[slot].shadow, there ? &w->shadow : NULL, w->shadow_stamp);
     keep_glass(g, slot, s);
-    keep_surface(g, &g->window[slot].surface, &g->window[slot].surface_before, there ? &w->surface : NULL, w);
+    /* A window drawn from its said list has no picture to keep in step. */
+    bool said = there && w->said != NULL && g->said.atlas != NULL && !g->said_off;
+    g->said_windows += said ? 1u : 0u;
+    keep_surface(g, &g->window[slot].surface, &g->window[slot].surface_before, there && !said ? &w->surface : NULL, w);
     keep_stamped(g, &g->window[slot].frame, there ? &w->frame : NULL, w->frame_stamp);
     scene_taken(s, slot);
 }
 
 /* The renderer's numbers for the scene's canvases, after all were kept in step. */
 static void pictures_of(struct gpu *g, struct scene *s, struct scene_pictures *out) {
+    if (!g->said_ready) {
+        ready_for_said(g);
+    }
+    out->said = g->said.atlas != NULL && !g->said_off ? &g->said : NULL;
     keep_under_damage(g, &g->wallpaper, s->wallpaper, 0, 0, s);
     keep_under_damage(g, &g->panel, s->panel, s->panel_at.x, s->panel_at.y, s);
     out->wallpaper = g->wallpaper.number, out->panel = g->panel.number;
@@ -379,8 +456,10 @@ static struct canvas_rect whole_tiles(struct canvas_rect r, const struct scene *
 static int draw(struct gpu *g, const struct accel_list *list, struct canvas_rect in, bool covers) {
     struct accel_times t = {0, 0, 0};
     double from;
-    int rc = g->back != NULL ? accel_frame_in(g->renderer, list, in.x, in.y, in.w, in.h, covers, &t)
-                             : accel_frame(g->renderer, list, 0xff000000u, &t);
+    int rc;
+    send_the_atlas(g); /* glyphs the list just asked for, before the frame that samples them */
+    rc = g->back != NULL ? accel_frame_in(g->renderer, list, in.x, in.y, in.w, in.h, covers, &t)
+                         : accel_frame(g->renderer, list, 0xff000000u, &t);
     g->spent_recording += t.listed, g->spent_handing += t.handed + t.waited;
     from = now();
     rc = rc != 0 ? rc : accel_finish(g->renderer);

@@ -33,7 +33,7 @@ enum canvas_item_kind {
     CANVAS_ITEM_TEXT,       /* canvas_text; `value` the font's number, rect.x and rect.y where it begins */
 };
 
-/* 72 bytes, no pointers: the same in every program. */
+/* 80 bytes, no pointers: the same in every program. */
 struct canvas_item {
     uint32_t kind;
     struct canvas_rect clip; /* drawn inside this only; of no size: not cut */
@@ -44,6 +44,8 @@ struct canvas_item {
     float points[6];              /* a triangle's corners */
     uint32_t text_at, text_bytes; /* text: where its UTF-8 lies in the pool, without a terminator */
 };
+
+_Static_assert(sizeof(struct canvas_item) == 80u, "an item's layout: programs and the display server share it");
 
 struct canvas_list {
     struct canvas_item *items;

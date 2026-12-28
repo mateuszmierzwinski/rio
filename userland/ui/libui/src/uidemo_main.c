@@ -52,6 +52,7 @@ static void draw(void) {
     struct canvas *c = &d.win.canvas;
     struct canvas_rect content = {10, UI_CONTENT_TOP, c->width - 20, c->height - UI_CONTENT_TOP - 10};
     char text[96];
+    ui_draw_begin(&d.ui, &d.win);
     canvas_fill(c, (struct canvas_rect){0, UI_CONTENT_TOP, c->width, c->height - UI_CONTENT_TOP}, 0);
     canvas_round_rect(c, content, 10, canvas_rgba(255, 255, 255, 90));
     line(c, UI_CONTENT_TOP + 36, "A program's own window", 0xff182030u);
@@ -59,6 +60,7 @@ static void draw(void) {
     line(c, UI_CONTENT_TOP + 76, text, 0xff2a3a60u);
     snprintf(text, sizeof text, "Typed: %s", d.typed);
     line(c, UI_CONTENT_TOP + 112, text, 0xff2a3a60u);
+    ui_draw_end(&d.ui, &d.win);
     ui_damage(&d.ui, &d.win, (struct canvas_rect){0, UI_CONTENT_TOP, c->width, c->height - UI_CONTENT_TOP});
 }
 
@@ -124,7 +126,9 @@ int main(int argc, char **argv) {
         default: fprintf(stderr, "usage: uidemo [-t title] [-f font.ttf] [-H (hang)]\n"); return 2;
         }
     }
-    (void)load_font(font);
+    if (load_font(font)) {
+        (void)canvas_font_is(&d.font, font);
+    }
     if (ui_connect(&d.ui) != 0 || ui_window_open(&d.ui, &d.win, WIDTH, HEIGHT, title) != 0) {
         fprintf(stderr, "uidemo: %s\n", strerror(errno));
         return 1;

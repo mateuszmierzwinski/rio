@@ -1641,6 +1641,29 @@ static void run_ahead_of_programs(void) {
 
 static volatile sig_atomic_t figures_asked;
 
+static volatile sig_atomic_t said_lists_toggled;
+
+static void toggle_said_lists(int signal_number) {
+    (void)signal_number;
+    said_lists_toggled = 1;
+}
+
+/* `kill -USR2 <displayd>`: windows that said their content are drawn from
+ * their pixels instead of their lists, or from the lists again: one window,
+ * one place, both pictures (plan E2.17's judge on the running desktop). */
+static void said_lists_if_toggled(void) {
+    static bool off;
+    if (said_lists_toggled == 0) {
+        return;
+    }
+    said_lists_toggled = 0;
+    off = !off;
+    gpu_said_lists(&d.gpu, !off);
+    scene_damage(&d.scene, (struct canvas_rect){0, 0, d.back.width, d.back.height});
+    printf("displayd: windows that said their content are drawn from their %s\n", off ? "pixels" : "lists");
+    (void)fflush(stdout);
+}
+
 static void ask_for_figures(int signal_number) {
     (void)signal_number;
     figures_asked = 1;
@@ -1678,6 +1701,7 @@ int main(int argc, char **argv) {
     run_ahead_of_programs();
     fade_in();
     (void)signal(SIGUSR1, ask_for_figures);
+    (void)signal(SIGUSR2, toggle_said_lists);
     start = next = since = now();
     while (o.seconds == 0.0 || now() - start < o.seconds) {
         time_t t = time(NULL);
@@ -1687,6 +1711,7 @@ int main(int argc, char **argv) {
         next += 1.0 / o.rate;
         wait_until(next);
         figures_if_asked(&since);
+        said_lists_if_toggled();
     }
     report(now() - start);
     if (d.has_wayland) {

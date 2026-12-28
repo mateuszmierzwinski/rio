@@ -324,6 +324,14 @@ void scene_window_changed(struct scene *s, uint32_t id, struct canvas_rect insid
     }
 }
 
+void scene_say(struct scene *s, uint32_t id, const struct canvas_list *said) {
+    struct window *w = find(s, id);
+    if (w != NULL) {
+        w->said = said;
+        scene_window_changed(s, id, (struct canvas_rect){0, 0, w->at.w, w->at.h});
+    }
+}
+
 static uint32_t position_of(const struct scene *s, uint32_t slot) {
     uint32_t i = 0;
     while (i < s->windows && s->order[i] != slot) {

@@ -68,6 +68,13 @@ enum window_request_kind {
      * one before's. The desktop makes those rows fresh for reading and
      * composes the rectangle. */
     REQ_SHOW = 10,
+    /* handle, offset: the window's content said as a list (canvas/list.h, plan
+     * E2.17): at `offset` of the program's surface lies a struct window_said,
+     * then its items (80 bytes each, struct canvas_item), then its words. The
+     * list is the whole of the content under the tab, and is copied when the
+     * request is taken; the display server draws the window from it and reads
+     * its pixels no more on the GPU. A new size wants a new saying. */
+    REQ_SAY = 11,
     REQ_CURSOR = 9,  /* handle, x: a window_pointer: the pointer's shape while it is over this window's content */
 };
 
@@ -92,6 +99,16 @@ enum window_event_kind {
                       * it no more: the program may draw into that one again */
     EV_LOOK = 7,     /* the look changed (the control's `look`): the program draws itself again in it */
 };
+
+/* What lies where a REQ_SAY points. */
+struct window_said {
+    uint32_t items, words_bytes;
+};
+#define WINDOW_SAID_ITEMS 2048u       /* at most */
+#define WINDOW_SAID_WORDS (64u << 10) /* bytes of words at most */
+#define WINDOW_SAID_ITEM_BYTES 80u    /* sizeof(struct canvas_item) */
+/* Room a program that says keeps at the top of its surface for the list. */
+#define WINDOW_SAID_BYTES (256u << 10)
 
 struct window_request { /* 96 bytes */
     uint32_t kind, handle;

@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #include "drawlist.h"
+#include "fromlist.h"
 #include "scene.h"
 
 /* The renderer's picture for each of the scene's canvases; 0: none. */
@@ -31,6 +32,9 @@ struct scene_pictures {
          * renderer makes the glass itself. */
         uint32_t glass, patch, shape;
     } window[SCENE_WINDOWS_MAX]; /* by window slot */
+    /* How a window's said list becomes quads (its fonts, the glyph atlas and
+     * the atlas's picture); NULL: said windows are drawn from their pixels. */
+    struct accel_from *said;
 };
 
 /* The scene added to `l`, clipped to `inside`: a part of the screen that

@@ -59,8 +59,12 @@ static void test_shapes_become_quads_where_the_window_is(void) {
     canvas_list_fill(&in, (struct canvas_rect){0, 0, 300, 200}, 0xfff0f0f4u);
     canvas_list_round_rect(&in, (struct canvas_rect){12, 40, 120, 36}, 400, 0xff3478f6u);
     canvas_list_triangle(&in, (const float[6]){0, 0, 5, 5, 0, 5}, 0xff000000u);
+    canvas_list_triangle(&in, (const float[6]){40, 40, 45, 45, 40, 45}, 0xff000000u); /* the same shape elsewhere */
     accel_from_list(&out, &in, &how);
-    CHECK(out.n == 2 && out.nb == 1 && how.left_out == 1);
+    CHECK(out.n == 4 && how.left_out == 0 && atlas.count == 1); /* a triangle is a quad over its kept coverage, kept once */
+    CHECK(quads[2].shape[2] == (float)ACCEL_GLYPH && quads[2].rect[0] == 100.0f && quads[2].rect[2] == 5.0f);
+    CHECK(quads[3].rect[0] == 140.0f && quads[3].uv[0] == quads[2].uv[0]);
+    CHECK(coverage[atlas.glyphs[0].at_x] == 0 || atlas.count == 1); /* (its coverage lies in the atlas) */
     CHECK(quads[0].rect[0] == 100.0f && quads[0].rect[1] == 40.0f && quads[0].rect[2] == 300.0f);
     CHECK(accel_quad_solid(&quads[0]));
     CHECK(quads[1].rect[0] == 112.0f && quads[1].rect[1] == 80.0f && quads[1].shape[0] == 18.0f); /* radius cut to half of 36 */

@@ -55,6 +55,41 @@ static void test_a_window_is_its_layers_bottom_up(void) {
     CHECK(l.n == 1); /* hidden: on a plane of its own, not composed */
 }
 
+/* A window that said its content is drawn from the list, where its pixels would be, cut to the window
+ * and to the part of the screen being drawn; without the means to draw lists it is its pixels still. */
+static void test_a_said_window_is_its_list(void) {
+    static uint8_t coverage[64 * 64];
+    static struct canvas_atlas atlas;
+    struct canvas_item items[2] = {
+        {.kind = CANVAS_ITEM_FILL, .rect = {0, 0, 100, 80}, .color = 0xfff0f0f4u},
+        {.kind = CANVAS_ITEM_ROUND_RECT, .rect = {10, 10, 40, 20}, .color = 0xff3478f6u, .value = 6},
+    };
+    char pool[1];
+    struct canvas_list said = {.items = items, .count = 2, .room = 2, .words = pool, .words_room = 1};
+    struct accel_from how = {.atlas = &atlas, .atlas_texture = 9};
+    struct scene_pictures p = {.wallpaper = 1};
+    uint32_t id, slot = 0;
+    fresh();
+    canvas_atlas_init(&atlas, coverage, 64);
+    id = scene_open(&s, (struct canvas_rect){50, 40, 100, 80});
+    while (slot < SCENE_WINDOWS_MAX && s.window[slot].id != id) {
+        slot++;
+    }
+    p.window[slot].surface = 5;
+    scene_say(&s, id, &said);
+    accel_list_reset(&l), scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    CHECK(l.n == 2 && batches[1].texture == 5); /* no means to draw lists: its pixels */
+    p.said = &how;
+    accel_list_reset(&l), scene_list(&s, &p, (struct canvas_rect){0, 0, 120, H}, &l);
+    CHECK(l.n == 3 && quads[1].rect[0] == 50.0f && quads[1].rect[1] == 40.0f && quads[1].rect[2] == 100.0f);
+    CHECK(quads[2].rect[0] == 60.0f && quads[2].rect[1] == 50.0f && quads[2].shape[0] == 6.0f);
+    CHECK(batches[1].clip_x == 50 && batches[1].clip_w == 70 && batches[1].clip_y == 40 && batches[1].clip_h == 80);
+    CHECK(l.clip_x == 0 && l.clip_w == 120); /* the frame's clip stands again */
+    scene_say(&s, id, NULL);
+    accel_list_reset(&l), scene_list(&s, &p, (struct canvas_rect){0, 0, W, H}, &l);
+    CHECK(l.n == 2 && batches[1].texture == 5);
+}
+
 /* An opaque program's surface is a solid quad: what is under it is shed. */
 static void test_an_opaque_surface_is_solid(void) {
     static uint32_t px[100 * 80];
@@ -109,6 +144,7 @@ int main(void) {
     RUN(test_glass_made_by_the_renderer);
     RUN(test_the_wallpaper_is_solid_and_the_panel_a_layer);
     RUN(test_a_window_is_its_layers_bottom_up);
+    RUN(test_a_said_window_is_its_list);
     RUN(test_an_opaque_surface_is_solid);
     return check_failures != 0;
 }

@@ -1,5 +1,7 @@
 #include "scene_list.h"
 
+#include "rects.h"
+
 #include <stddef.h>
 
 static struct accel_rect as_accel(struct canvas_rect r) {
@@ -26,6 +28,32 @@ static void body_of(struct accel_list *l, uint32_t picture, const struct window 
     struct accel_rect whole = {(float)w->at.x, (float)w->at.y, (float)w->surface.width, (float)w->surface.height};
     for (uint32_t i = 0; i < 3u; i++) {
         accel_part(l, whole, ALL, picture, as_accel(parts[i]), w->opaque);
+    }
+}
+
+/* The list's clip cut to `part`, the list a program said drawn inside it, and the clip put back. */
+static void said_in(struct accel_list *l, const struct window *w, struct accel_from *how, struct canvas_rect part) {
+    const int32_t was[4] = {l->clip_x, l->clip_y, l->clip_w, l->clip_h};
+    struct canvas_rect in = rect_intersect(part, (struct canvas_rect){was[0], was[1], was[2], was[3]});
+    how->x = (float)w->at.x, how->y = (float)w->at.y;
+    accel_clip(l, in.x, in.y, in.w, in.h);
+    accel_from_list(l, w->said, how);
+    accel_clip(l, was[0], was[1], was[2], was[3]);
+}
+
+/* What a program said it draws, where its pixels would be: in the body under its tab (the same three
+ * rectangles), or over the whole window. */
+static void said_of(struct accel_list *l, const struct window *w, struct accel_from *how, int32_t r) {
+    int32_t top = w->at.y + w->tab.height, foot = w->at.y + w->at.h - r;
+    const struct canvas_rect parts[3] = {{w->at.x, top, w->at.w - r, r},
+                                         {w->at.x, top + r, w->at.w, foot - top - r},
+                                         {w->at.x + r, foot, w->at.w - 2 * r, r}};
+    if (!scene_shaped_by_server(w, r)) {
+        said_in(l, w, how, w->at);
+        return;
+    }
+    for (uint32_t i = 0; i < 3u; i++) {
+        said_in(l, w, how, parts[i]);
     }
 }
 
@@ -104,7 +132,11 @@ static void window_of(const struct scene *s, const struct scene_pictures *p, uin
     struct canvas_rect around = scene_footprint(w);
     layer_at(l, p->window[slot].shadow, &w->shadow, around.x, around.y);
     glass_of(s, l, p, slot);
-    surface_of(l, p->window[slot].surface, w, s->radius);
+    if (w->said != NULL && p->said != NULL) {
+        said_of(l, w, p->said, s->radius);
+    } else {
+        surface_of(l, p->window[slot].surface, w, s->radius);
+    }
     layer_at(l, p->window[slot].frame, &w->frame, w->at.x, w->at.y);
 }
 

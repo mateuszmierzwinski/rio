@@ -49,7 +49,7 @@ void canvas_list_text(struct canvas_list *l, uint32_t font, int32_t x, int32_t y
                       canvas_color color) {
     size_t bytes = strlen(utf8);
     struct canvas_item *item;
-    if (bytes >= TEXT_MOST || bytes > l->words_room - l->words_used) {
+    if (font >= CANVAS_FONTS || bytes >= TEXT_MOST || bytes > l->words_room - l->words_used) {
         l->dropped++;
         return;
     }

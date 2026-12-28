@@ -23,10 +23,11 @@ harness=$root/tests/gpu/harness
     //userland/ui/accel:accel_solid_frag //userland/ui/accel:accel_solid_picture_frag > /dev/null 2>&1) ||
     { echo "build_board: the accelerant's shaders did not build" >&2; exit 1; }
 mkdir -p "$out/accel"
-for f in "$harness"/output.c "$harness"/result.c "$harness"/vk_*.c "$accel"/src/accel_vk.c "$accel"/src/drawlist.c; do
+for f in "$harness"/output.c "$harness"/result.c "$harness"/vk_*.c "$accel"/src/accel_vk.c "$accel"/src/drawlist.c \
+    "$accel"/src/fromlist.c; do
     case "$f" in */vk_selftest.c) continue ;; esac
     "$cc" -c -std=gnu11 -O3 -mcpu=sifive-u74 -Wall -Wextra -Werror -Wno-unused-parameter \
-        -I"$harness" -I"$accel/src" -I"$root/bazel-bin" -I"$staging/usr/include" \
+        -I"$harness" -I"$accel/src" -I"$root/userland/ui/canvas/src" -I"$root/bazel-bin" -I"$staging/usr/include" \
         -o "$out/accel/$(basename "$f" .c).o" "$f"
 done
 "$cc" -std=gnu11 -O3 -mcpu=sifive-u74 \

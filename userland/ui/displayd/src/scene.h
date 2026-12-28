@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include "canvas.h"
+#include "list.h"
 #include "effects.h"
 
 #define SCENE_WINDOWS_MAX 32u
@@ -57,6 +58,10 @@ struct window {
      * which that composer scales, veils and shapes itself; `glass` is then
      * not made. px NULL until the first. */
     struct canvas patch;
+    /* What its program said it draws (REQ_SAY; whoever took the request owns
+     * it): a composer that draws lists draws the body from this and does
+     * not read `surface`. NULL: none. scene_compose reads the pixels. */
+    const struct canvas_list *said;
 };
 
 struct scene {
@@ -147,6 +152,10 @@ struct canvas *scene_frame(struct scene *s, uint32_t id);
  * what was drawn with scene_window_changed. */
 struct canvas *scene_surface(struct scene *s, uint32_t id);
 void scene_window_changed(struct scene *s, uint32_t id, struct canvas_rect inside);
+
+/* The window's content is this list from now on (NULL: its pixels again);
+ * all of it counts as changed. The list stays the caller's. */
+void scene_say(struct scene *s, uint32_t id, const struct canvas_list *said);
 
 /* Moves a window (its size kept); raises one to the top; closes one. */
 void scene_move(struct scene *s, uint32_t id, int32_t x, int32_t y);

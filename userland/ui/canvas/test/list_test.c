@@ -31,6 +31,7 @@ static void load_the_go_font(void) {
     if (canvas_font_load(&font, ttf, ttf_bytes) != 0) {
         exit(1);
     }
+    (void)canvas_font_is(&font, "third_party/fonts/go/Go-Regular.ttf");
     fonts[0] = &font;
 }
 
@@ -115,6 +116,9 @@ static void test_a_full_list_drops_and_says_so(void) {
     canvas_list_fill(&l, (struct canvas_rect){0, 0, 1, 1}, 0xffffffffu);
     canvas_list_fill(&l, (struct canvas_rect){0, 0, 1, 1}, 0xffffffffu); /* no room in the list */
     CHECK(l.count == 2 && l.dropped == 2 && l.words_used == 4);
+    canvas_list_init(&l, items, 2, words, sizeof words);
+    canvas_list_text(&l, CANVAS_FONTS, 0, 10, 12.0f, "x", 0xff000000u); /* a font that is not the system's is not said */
+    CHECK(l.count == 0 && l.dropped == 1);
 }
 
 /* A list as another program might send it: kinds that are none, words outside the pool, fonts that are

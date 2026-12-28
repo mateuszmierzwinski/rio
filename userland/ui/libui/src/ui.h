@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "canvas.h"
+#include "list.h"
 #include "window_proto.h"
 
 /* A program's paper is its window's frosted glass, which the server draws:
@@ -30,6 +31,11 @@ struct ui {
     uint32_t next_handle;
     uint32_t windows;      /* how many this program opened: one may be resized over and over (ui_window_resize) */
     uint32_t server;       /* the server's pid when this connected: another one is not ours */
+    /* The window's content as a list (ui_draw_begin .. ui_draw_end), kept in
+     * the top WINDOW_SAID_BYTES of the surface area, where no window's pixels
+     * are put. `says`: RIO_SAY is set, the opt-in while this is new. */
+    struct canvas_list said;
+    bool says;
 };
 
 struct ui_window {
@@ -68,6 +74,20 @@ void ui_window_tab(struct ui *u, const struct ui_window *w, uint32_t index, enum
 
 /* These pixels of the window changed. */
 void ui_damage(struct ui *u, const struct ui_window *w, struct canvas_rect r);
+
+/* **Around a redraw of all of a window's content** (plan E2.17): what the
+ * canvas's calls draw into the window between the two is also said as a
+ * list, and at the end the display server is told the list (REQ_SAY). It
+ * then draws the window from the list on the GPU, glyphs from its atlas, and
+ * no longer takes the window's pixels there; the program draws its pixels
+ * as before, for the server's processor path. Only a redraw of everything
+ * under the tab may be said: the list is the whole content. One that did
+ * not fit the list's room is not said, and the window is its pixels again.
+ * Nothing happens without RIO_SAY in the environment, or for a second
+ * window while one is being said. The program's fonts must carry their
+ * numbers (text.h: CANVAS_FONT_GO is 0, what a font is loaded with). */
+void ui_draw_begin(struct ui *u, struct ui_window *w);
+void ui_draw_end(struct ui *u, struct ui_window *w);
 
 /* The next event, waiting up to timeout_ms: 1 with *ev, 0 none came, -1 the
  * server is gone, or was replaced by another (which knows nothing of this

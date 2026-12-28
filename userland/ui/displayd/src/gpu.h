@@ -23,6 +23,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "fromlist.h"
+#include "glyphs.h"
+#include "text.h"
 #include "scene.h"
 #include "scene_list.h"
 
@@ -64,12 +67,30 @@ struct gpu {
         struct canvas_tab shaped_for;    /* the tab the shape was drawn for */
         int32_t shaped_radius;
     } window[SCENE_WINDOWS_MAX];
+    /* For windows that say what they draw (REQ_SAY): the system's fonts by
+     * their numbers, the glyph atlas, its picture, and how a list becomes
+     * quads with them. `said_ready`: the fonts were looked for. */
+    struct canvas_font fonts[CANVAS_FONTS];
+    const struct canvas_font *font_of[CANVAS_FONTS]; /* NULL: not installed */
+    struct canvas_atlas *atlas;
+    uint8_t *atlas_bgra; /* the atlas's coverage as the picture the glyph shader samples */
+    uint32_t atlas_picture;
+    struct accel_from said;
+    bool said_ready;
+    bool said_off; /* said windows are drawn from their pixels all the same (gpu_said_lists): the control, while it runs */
+    uint64_t said_windows; /* windows drawn from their lists, summed over frames */
     uint64_t frames, uploads, made, uploaded_pixels;
     /* Where its frames' time went, in seconds, summed: keeping the pictures
      * in step, drawing (the list, the commands, the GPU), and reading back. */
     double spent_pictures, spent_drawing, spent_reading;
     double spent_listing, spent_recording, spent_handing, spent_waiting; /* parts of drawing, in milliseconds */
 };
+
+/* Whether windows that said their content are drawn from the lists (they
+ * are, by default) or from their pixels, as if nothing had been said: the
+ * same window both ways, for comparing the two pictures. The caller damages
+ * the screen. */
+void gpu_said_lists(struct gpu *g, bool on);
 
 /* One line of where the frames' time went, for the server's report. */
 void gpu_report(const struct gpu *g);

@@ -50,6 +50,16 @@ void canvas_atlas_init(struct canvas_atlas *a, uint8_t *coverage, int32_t side);
 const struct canvas_glyph *canvas_atlas_glyph(struct canvas_atlas *a, uint32_t font_number,
                                               const struct canvas_font *f, uint32_t cp, float px, float shift);
 
+/* A small shape kept the same way: `w` x `h` bytes of coverage under a key
+ * of the caller's (what the shape is, hashed): found if it was kept before,
+ * else copied in. NULL when there is no room. For shapes the renderer has no
+ * quad for (a triangle): rasterised once, then a quad like a glyph. `w` and
+ * `h` at most CANVAS_GLYPH_MAX. */
+const struct canvas_glyph *canvas_atlas_shape(struct canvas_atlas *a, uint32_t key, uint16_t key2, int32_t w, int32_t h,
+                                              const uint8_t *coverage);
+/* Whether a shape of that key is kept (so that it need not be rasterised to ask). */
+bool canvas_atlas_has_shape(struct canvas_atlas *a, uint32_t key, uint16_t key2);
+
 /* The quarter a shift falls in, and that quarter as a shift. */
 uint8_t canvas_shift_step(float shift);
 float canvas_shift_of(uint8_t step);

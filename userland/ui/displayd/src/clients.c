@@ -2,6 +2,7 @@
 
 #include "launch.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "chrome.h"
@@ -126,9 +127,59 @@ static bool create_popup(struct clients *c, uint32_t i, const struct window_requ
     return true;
 }
 
+/* The window's said list forgotten: its content is its pixels again. */
+static void unsay(struct clients *c, struct client_window *w) {
+    scene_say(c->scene, w->scene_id, NULL);
+    free(w->said.items), free(w->said.words);
+    w->said = (struct canvas_list){0};
+}
+
 static void close_window(struct clients *c, struct client_window *w) {
+    unsay(c, w);
     scene_close(c->scene, w->scene_id);
     memset(w, 0, sizeof *w);
+}
+
+/* **A said list is a program's memory until it is copied, and is checked as
+ * it is copied**: where it lies and how much it claims are read once, held
+ * against the surface's end and the protocol's limits, and only then are
+ * its items and words copied to memory of the server's own. What the items
+ * say is checked again by whoever draws them (list.h). False for a list that
+ * does not lie in the surface, claims too much, or finds no memory. */
+static bool copy_said(const struct client *cl, uint32_t offset, struct canvas_list *out) {
+    const uint8_t *surface = (const uint8_t *)cl->surface;
+    struct window_said claimed;
+    uint64_t items_bytes, end;
+    if (surface == NULL || offset % 4u != 0 || (uint64_t)offset + sizeof claimed > WINDOW_SURFACE_BYTES) {
+        return false;
+    }
+    memcpy(&claimed, surface + offset, sizeof claimed);
+    items_bytes = (uint64_t)claimed.items * sizeof(struct canvas_item);
+    end = (uint64_t)offset + sizeof claimed + items_bytes + claimed.words_bytes;
+    if (claimed.items > WINDOW_SAID_ITEMS || claimed.words_bytes > WINDOW_SAID_WORDS || end > WINDOW_SURFACE_BYTES) {
+        return false;
+    }
+    out->items = malloc(items_bytes + 1u), out->words = malloc((size_t)claimed.words_bytes + 1u);
+    if (out->items == NULL || out->words == NULL) {
+        return false;
+    }
+    memcpy(out->items, surface + offset + sizeof claimed, items_bytes);
+    memcpy(out->words, surface + offset + sizeof claimed + items_bytes, claimed.words_bytes);
+    out->count = out->room = claimed.items, out->words_used = out->words_room = claimed.words_bytes;
+    return true;
+}
+
+/* REQ_SAY: the window's content is the list its program wrote at `offset`.
+ * A pop-up keeps its pixels (its list would need its place among windows). */
+static void say(struct clients *c, uint32_t i, struct client_window *w, const struct window_request *r) {
+    struct canvas_list said = {0};
+    unsay(c, w);
+    if (w->popup || !copy_said(&c->client[i], r->offset, &said)) {
+        free(said.items), free(said.words);
+        return;
+    }
+    w->said = said;
+    scene_say(c->scene, w->scene_id, &w->said);
 }
 
 static void damage(struct clients *c, struct client_window *w, const struct window_request *r) {
@@ -176,6 +227,7 @@ static bool resize(struct clients *c, uint32_t i, struct client_window *w, const
     if (scene_resize(c->scene, w->scene_id, surface) != 0) {
         return false;
     }
+    unsay(c, w); /* said for the size it had */
     keep_on_screen(c->scene, w->scene_id);
     draw_frame(c, w);
     return true;
@@ -261,6 +313,8 @@ static void handle(struct clients *c, uint32_t i, const struct window_request *r
         damage(c, w, r);
     } else if (w != NULL && r->kind == REQ_SHOW) {
         show(c, i, w, r);
+    } else if (w != NULL && r->kind == REQ_SAY) {
+        say(c, i, w, r);
     } else if (w != NULL && r->kind == REQ_TITLE) {
         copy_title(w->title, r->title);
         draw_frame(c, w);

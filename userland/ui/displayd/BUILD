@@ -44,6 +44,7 @@ cc_library(
     strip_include_prefix = "src",
     deps = [
         "//userland/ui/accel:drawlist",
+        "//userland/ui/accel:fromlist",
         "//userland/ui/canvas",
         "//userland/ui/protocol",
         "//userland/ui/protocol:desktop_settings",

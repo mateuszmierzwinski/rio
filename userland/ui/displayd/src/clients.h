@@ -6,6 +6,7 @@
 #ifndef DISPLAYD_CLIENTS_H
 #define DISPLAYD_CLIENTS_H
 
+#include "list.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -32,6 +33,7 @@ struct client_window {
     uint64_t damages;          /* how often its program said its pixels changed */
     int32_t shown_h;           /* REQ_SHOW: the height the last one had (0: none yet) */
     int32_t shown_from, shown_to; /* and the rows it said had changed */
+    struct canvas_list said;      /* REQ_SAY: its content as a list, copied out of its program's memory; items NULL: none */
 };
 
 struct client {
