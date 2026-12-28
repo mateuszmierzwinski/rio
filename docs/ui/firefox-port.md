@@ -682,7 +682,12 @@ and the desktop:
     kernel that held its lock longer than it should**. **Measured again on the repaired kernel:** four runs
     of 130 s, 30 frames a second throughout, the worst a dip of two seconds in one run and of one second in
     another (both 82 to 83 s in), no stall of five seconds or more, where three runs of nine had one before.
-    Four runs are few; the dip at the same second is still to be explained. `/proc/sleeps` does work: over that boot no timed sleep woke more than 0.21 s late
+    Four runs are few. **The dip is probably the film's**: the counter's seconds 82 to 83 are about 75 to
+    85 s of the film, and that is its heaviest stretch in the first two minutes (600 kB of video a second
+    from 79 to 84 s, `ffprobe`, where the seconds around it have 60 to 300), so a picture there costs the
+    unit more than the round trip leaves it. The kernel's own player shows every frame of that stretch on
+    time, so it is the browser's one-picture-at-a-time round trip that has no room, not the unit. Not
+    proven: the unit's time for a picture was not read during a dip. `/proc/sleeps` does work: over that boot no timed sleep woke more than 0.21 s late
     and none waited more than 0.11 s for a processor after it, so **the kernel did not stand still for
     seconds**: the stall is the browser's processes waiting, on each other or on something they asked for.
     In nine runs after a boot, three had one stall (at 54, 54 and 85 s): not the same second after all.
