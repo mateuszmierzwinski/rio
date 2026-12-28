@@ -1640,8 +1640,11 @@ static void input_and_cursor_first(double t) {
 /* How the desktop is composed, said in a file for whoever asks (glinfo: what
  * glxinfo's first lines are elsewhere). Written when it changes, which is
  * once or twice in a run: never a frame's own work. */
+#define COMPOSES_BY_FLIPS "on the GPU (the accelerant: Vulkan, into the display's two buffers, shown by page flips)"
+#define COMPOSES_BY_COPY "on the GPU (the accelerant: Vulkan, into the back buffer it shares; small plain frames on a processor)"
+
 static void say_how_it_composes(bool on_the_gpu) {
-    int said = on_the_gpu ? 2 : 1;
+    int said = !on_the_gpu ? 1 : d.gpu.flipping ? 3 : 2;
     FILE *f;
     if (d.status_said == said) {
         return;
@@ -1652,8 +1655,7 @@ static void say_how_it_composes(bool on_the_gpu) {
         return;
     }
     fprintf(f, "pid: %d\ncomposing: %s\nscreen: %dx%d\nwayland: %s\n", (int)getpid(),
-            on_the_gpu ? "on the GPU (the accelerant: Vulkan, into the back buffer it shares; small plain frames on a processor)"
-                       : "on a processor (canvas)",
+            said == 3 ? COMPOSES_BY_FLIPS : said == 2 ? COMPOSES_BY_COPY : "on a processor (canvas)",
             d.back.width, d.back.height, d.has_wayland ? "yes" : "no");
     fclose(f);
 }

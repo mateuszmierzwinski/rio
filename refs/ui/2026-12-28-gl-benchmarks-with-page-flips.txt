@@ -1,0 +1,29 @@
+GL benchmarks with page flips as displayd's default, 2026-12-28
+================================================================
+
+Board: VisionFive 2, 1280x720 at 60.000 Hz, GPU core 36.50.54.182 at 614.4 MHz,
+kernel with the scheduler's own lock on (f274f30 and after), displayd 9681cf9
+plus the status line of this commit. glinfo, rio-gears and rio-teapot are the
+stand-ins for glxinfo, glxgears and a GL teapot (there is no X server on RIO;
+Matt accepted them as the test on 2026-12-28).
+
+glinfo -b:
+  composing: on the GPU (the accelerant: Vulkan, into the display's two
+             buffers, shown by page flips)
+  direct rendering: Yes; render node and display card there; 0 GPU resets
+
+                        frames/s
+  gears,  in a window, paced         59.6
+  gears,  in a window, vblank_mode=0 179.3
+  teapot, in a window, paced         60.1
+  teapot, in a window, vblank_mode=0 179.5
+  gears,  surfaceless                239.4
+  teapot, surfaceless                227.8
+
+For comparison, with the back buffer copied to the screen (earlier the same
+day, firmware context switching on): gears in a window free 191.6, teapot 196,
+paced 60.1; surfaceless 238 to 240 and 227. The free-running window figures
+are about 7% lower with flips: displayd's frame now ends at a vsync. The
+paced figures, which are what a program gets by default, are the display's 60.
+
+Go gate after these: 39 of 39.
