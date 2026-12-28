@@ -1,0 +1,23 @@
+Mesa patch 0013 (pvr: a null texture is one texel of zeroes, and reads of a texture are not guarded), 2026-12-27
+Board: VisionFive 2, BXE-4-32 at 614.4 MHz, minikern, Mesa 26.3.2 with RIO's patches, through zink.
+
+tests/gpu/gl/vpuframe /root/video-test/bbb30.h264 30 -time 240
+(a 1080p video frame decoded, imported, converted by a shader that samples two textures, drawn at 1920x1080, given back)
+
+  reads guarded (the driver before, and PVR_GUARD_TEXTURE_READS=1)   12.02 s   50.1 ms a frame   20.0 a second
+  reads not guarded                                                    9.02 s   37.6 ms a frame   26.6 a second
+  twice each, the same to 0.05 ms
+
+The same with and without:
+  the converted frame's checksum 62dbe344; textureSize 1920x1080 in both shader stages
+  gears at 33 and 120 degrees 1ab4cb37d1 716697c065; teapot 27536a8c7e ef63921f01
+  gears 239.8 FPS, teapot 227.7 FPS (no texture in either)
+  listdemo: 0.172 levels a channel from the software picture
+  the ladder: 7 passed
+  519 chosen Khronos cases: 393 Pass, 126 NotSupported, 0 Fail (sha256 of the case lists aa1cba345a5f both)
+  220 Khronos sampler cases (binding_model.shader_access.primary_cmd_buf.bind/bind2, chosen at random by name):
+      68 Pass, 152 NotSupported, 0 Fail (71811088b1fa both)
+  tests/gpu/gl/nulltex: "no texture 404040, a texture bf8040, none again 404040", exit 0; 0 GPU resets since boot
+
+What it did not change: Firefox showing a film (24.2 pictures a second before and after) and the display
+server's composing under a GL client (13.4 ms a frame): their time is not in the length of their shaders.

@@ -164,6 +164,10 @@ on 2026-12-26 a firmware setting made "nine layers in 1.1 ms", and the pictures 
 
 ## A film frame from the video unit to a picture, through the GPU alone (2026-12-27)
 
+**`nulltex`** (2026-12-27) draws with a sampler that has no texture bound, then with one, then with none
+again: the unbound reads must be the same and the GPU must not fault. It is the check of Mesa patch 0013,
+which takes the "is this texture null?" test out of every sample.
+
 **In a window, read the display server's figures too** (2026-12-27): `kill -USR1 <displayd>` before and
 after a run puts its frames a second, its late frames and its composing time in `/var/log/displayd.log`.
 gears said 234 frames a second in a window while the screen got 27: the display server was copying the

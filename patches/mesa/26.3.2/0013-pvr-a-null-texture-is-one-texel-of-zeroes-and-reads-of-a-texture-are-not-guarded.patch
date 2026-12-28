@@ -1,0 +1,174 @@
+From: RIO
+Subject: [PATCH] pvr: a null texture is one texel of zeroes, and reads of a texture are not guarded
+
+With the nullDescriptor feature on (zink always asks for it) every read
+of a texture was wrapped in "is this descriptor null?": the four words of
+its state tested and joined, and an if around the sample, in every
+fragment. On this GPU a pixel costs what its shader is long.
+
+A null sampled image, alone or with a sampler, is now written as the
+state of one texel of the device's page of zeroes, which reads as
+(0, 0, 0, 0) with no test, as patch 0009 did for uniform buffers.
+write_sampled_image took a null view's fields before it looked; it looks
+first. Reads of a texture are no longer guarded; questions about one (its
+size, its levels, its samples, its lod) still are, and of a null texture
+now answer for that one texel. PVR_GUARD_TEXTURE_READS=1 guards the reads
+as before.
+
+A descriptor that was never written is still what it was: not something
+a program may sample.
+
+On a VisionFive 2 (BXE-4-32, through zink): a 1080p frame converted from
+two textures (RIO's tests/gpu/gl/vpuframe, decode included) 50.1 ms ->
+37.6 ms. Still pictures of gears and the teapot, the video frame's
+checksum and RIO's list picture are the same; a sampler with nothing
+bound reads as before (tests/gpu/gl/nulltex), and the GPU is not reset.
+---
+diff -ru a/src/imagination/pco/pco_internal.h b/src/imagination/pco/pco_internal.h
+--- a/src/imagination/pco/pco_internal.h	2026-12-27 21:41:48.912351808 -0500
++++ b/src/imagination/pco/pco_internal.h	2026-12-27 21:41:48.911998314 -0500
+@@ -1857,6 +1857,10 @@
+     * one reads zeroes with no test (pvr_arch_descriptor_set.c).
+     */
+    pco_nir_lower_null_descriptor_ubo_load = (1 << 4),
++   /* RIO: reads of a texture (samples, fetches, gathers); without it only
++    * the questions about one are guarded (its size, levels, samples, lod).
++    */
++   pco_nir_lower_null_descriptor_texture_read = (1 << 5),
+ } pco_nir_lower_null_descriptor_options;
+ 
+ bool pco_nir_lower_null_descriptors(
+diff -ru a/src/imagination/pco/pco_nir.c b/src/imagination/pco/pco_nir.c
+--- a/src/imagination/pco/pco_nir.c	2026-12-27 21:37:56.841590183 -0500
++++ b/src/imagination/pco/pco_nir.c	2026-12-27 21:41:48.885080351 -0500
+@@ -1023,6 +1023,17 @@
+       if (getenv("PVR_GUARD_UNIFORM_LOADS"))
+          guarded |= pco_nir_lower_null_descriptor_ubo_load;
+ 
++      /* RIO: nor are reads of a texture: a null one is written as a picture
++       * of one texel of the page of zeroes (pvr_arch_descriptor_set.c), and
++       * reads as nothing with no test. The test was the four words of its
++       * state looked at and an if around every sample: a third of what a
++       * frame of two textures at 1080p cost. Questions about a texture (its
++       * size, its levels) keep theirs. PVR_GUARD_TEXTURE_READS=1 guards the
++       * reads as before.
++       */
++      if (getenv("PVR_GUARD_TEXTURE_READS"))
++         guarded |= pco_nir_lower_null_descriptor_texture_read;
++
+       NIR_PASS(_, nir, pco_nir_lower_null_descriptors, guarded);
+    }
+ 
+diff -ru a/src/imagination/pco/pco_nir_lower_null_descriptors.c b/src/imagination/pco/pco_nir_lower_null_descriptors.c
+--- a/src/imagination/pco/pco_nir_lower_null_descriptors.c	2026-12-27 21:37:56.843555599 -0500
++++ b/src/imagination/pco/pco_nir_lower_null_descriptors.c	2026-12-27 21:41:48.885179439 -0500
+@@ -76,6 +76,14 @@
+          return NULL;
+ 
+       nir_tex_instr *tex = nir_instr_as_tex(instr);
++      bool question = tex->op == nir_texop_txs ||
++                      tex->op == nir_texop_query_levels ||
++                      tex->op == nir_texop_texture_samples ||
++                      tex->op == nir_texop_lod;
++
++      if (!question && !(options & pco_nir_lower_null_descriptor_texture_read))
++         return NULL;
++
+       nir_def *deref_def = nir_get_tex_src(tex, nir_tex_src_texture_deref);
+       if (!deref_def)
+          return NULL;
+diff -ru a/src/imagination/vulkan/pvr_arch_descriptor_set.c b/src/imagination/vulkan/pvr_arch_descriptor_set.c
+--- a/src/imagination/vulkan/pvr_arch_descriptor_set.c	2026-12-27 21:37:56.845460770 -0500
++++ b/src/imagination/vulkan/pvr_arch_descriptor_set.c	2026-12-27 21:41:48.887123969 -0500
+@@ -19,6 +19,12 @@
+ #include "pvr_physical_device.h"
+ #include "pvr_sampler.h"
+ 
++static const struct pvr_device *
++device_of(const struct pvr_descriptor_set *set)
++{
++   return container_of(set->layout->vk.base.device, struct pvr_device, vk);
++}
++
+ /* RIO: a null buffer's descriptor. All zeroes, but for a uniform buffer: its
+  * address is the device's page of zeroes (as large as the largest uniform
+  * buffer there may be), so that a shader reads zeroes from it without
+@@ -165,6 +171,12 @@
+                image_view->sampler_words[i];
+          }
+       }
++   } else {
++      /* RIO: a null image is the device's one texel of zeroes, so that a
++       * shader reads nothing from it without asking first whether it is
++       * there (pco_nir.c, "nor are reads of a texture").
++       */
++      image_sampler_desc.image = device_of(set)->null_state.null_image;
+    }
+ 
+    memcpy(desc_mapping, &image_sampler_desc, sizeof(image_sampler_desc));
+@@ -199,6 +211,14 @@
+    const unsigned desc_offset = binding->offset + (elem * binding->stride);
+    void *desc_mapping = (uint8_t *)set->mapping + desc_offset;
+ 
++   /* RIO: as in write_image_sampler. */
++   if (!image_view) {
++      memcpy(desc_mapping,
++             &device_of(set)->null_state.null_image,
++             sizeof(struct pvr_image_descriptor));
++      return;
++   }
++
+    struct pvr_image_descriptor sampled_image_desc =
+       image_view->image_state[PVR_TEXTURE_STATE_SAMPLE];
+ 
+diff -ru a/src/imagination/vulkan/pvr_arch_device.c b/src/imagination/vulkan/pvr_arch_device.c
+--- a/src/imagination/vulkan/pvr_arch_device.c	2026-12-27 21:37:56.845347952 -0500
++++ b/src/imagination/vulkan/pvr_arch_device.c	2026-12-27 21:41:48.887019182 -0500
+@@ -720,8 +720,35 @@
+    if (result != VK_SUCCESS)
+       goto err_free_zero_buffer;
+ 
++   /* RIO: the picture a null sampled image is written as: one texel of the
++    * page of zeroes, read as (0, 0, 0, 0) by whatever samples it.
++    */
++   const struct pvr_texture_state_info null_image_info = {
++      .format = VK_FORMAT_R8G8B8A8_UNORM,
++      .mem_layout = PVR_MEMLAYOUT_LINEAR,
++      .type = VK_IMAGE_VIEW_TYPE_2D,
++      .extent = { .width = 1, .height = 1 },
++      .mip_levels = 1,
++      .sample_count = 1,
++      .stride = 1,
++      .swizzle = { PIPE_SWIZZLE_X,
++                   PIPE_SWIZZLE_Y,
++                   PIPE_SWIZZLE_Z,
++                   PIPE_SWIZZLE_W },
++      .addr = device->null_state.zero_bo->vma->dev_addr,
++   };
++
++   result = pvr_arch_pack_tex_state(device,
++                                    &null_image_info,
++                                    &device->null_state.null_image);
++   if (result != VK_SUCCESS)
++      goto err_free_null_buffer;
++
+    return VK_SUCCESS;
+ 
++err_free_null_buffer:
++   pvr_bo_free(device, device->null_state.null_bo);
++
+ err_free_zero_buffer:
+    pvr_bo_free(device, device->null_state.zero_bo);
+ 
+diff -ru a/src/imagination/vulkan/pvr_device.h b/src/imagination/vulkan/pvr_device.h
+--- a/src/imagination/vulkan/pvr_device.h	2026-12-27 21:37:56.845249059 -0500
++++ b/src/imagination/vulkan/pvr_device.h	2026-12-27 21:41:48.886923015 -0500
+@@ -147,6 +147,8 @@
+    struct {
+       struct pvr_bo *zero_bo;
+       struct pvr_bo *null_bo;
++      /* RIO: a null sampled image as a descriptor: one texel of zero_bo. */
++      struct pvr_image_descriptor null_image;
+    } null_state;
+ 
+    struct pvr_border_color_table *border_color_table;
