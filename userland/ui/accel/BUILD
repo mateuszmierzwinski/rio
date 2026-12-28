@@ -131,3 +131,17 @@ cc_binary(
         ":drawlist",
     ],
 )
+
+# A program's list drawn by the GPU and judged against the software picture
+# of it (plan E2.17). For the board: build_listdemo.sh.
+cc_binary(
+    name = "listdemo",
+    srcs = ["src/listdemo_main.c"],
+    copts = _COPTS,
+    linkopts = ["-lm"],
+    deps = [
+        ":accel_vk",
+        ":drawlist",
+        ":fromlist",
+    ],
+)

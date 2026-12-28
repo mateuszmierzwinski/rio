@@ -39,3 +39,4 @@ __pycache__/
 /.cache/
 /.bazelrc.user
 userland/ui/apps/*/out/
+userland/ui/accel/out/
