@@ -385,8 +385,13 @@ them and the program rasterises nothing. Two steps are in, both pure and tested 
 
 | 3. On the board | `src/listdemo_main.c`, `build_listdemo.sh` | A window's worth of list (a ground, a bar, five rounded rectangles, eight runs of words at four sizes) drawn by the GPU offscreen and read back, beside its replay: **0.17 levels a channel on average, 48 at worst, 302 of 153,600 pixels more than 24 off**, all on glyph and corner edges (`refs/ui/2026-12-27-a-list-on-the-gpu-and-its-software-picture.png`: the GPU's above, the software's below). 16 items became 94 quads in 14 draws, 85 glyphs kept. |
 
+| 4a. Said while drawing | `canvas/src/list.h` (`canvas_saying`), `canvas.c`, `shapes.c`, `text.c` | **A program that draws as before says its list as it goes.** A window is named (`canvas_saying(list, &window)`), and from then on each `canvas_fill`, `canvas_fill_over`, `canvas_round_rect`, `canvas_triangle` and `canvas_text` into its pixels adds its item, as well as drawing. A canvas made over a part of the window (the file manager's rows) needs nothing: where it lies is told from its first pixel, and its items are placed there and cut to it (an item carries its clip; 72 bytes now). A call that draws with other calls says once (a rounded rectangle is not its rows). No call site in libui or the programs changes. The said list replays to the picture that was drawn (`list_test`), and `accel_from_list` cuts each item to its clip inside the frame's (`fromlist_test`). A font carries which of the system's it is (`CANVAS_FONT_*`). |
+
 Not yet: a triangle has no shape in the renderer (counted in `left_out`); pictures; 14 draws where one would
 do (a run of words breaks the batch, since glyphs sample the atlas and shapes the white pixel: a white
-pixel in the atlas would join them). **Next:** a window whose surface holds a list, in the protocol and
-in displayd's scene; then libui's drawing calls recording instead of rasterising, one program at a time,
-each judged against its software picture.
+pixel in the atlas would join them). **Next:** a window whose surface holds a list, in the protocol (a request that says where the list lies)
+and in displayd (the list copied and checked when it is said, drawn by `scene_list` in the window's body
+instead of its picture, the atlas kept in `gpu.c`); libui naming its window before a redraw and saying the
+list after. A said list is the whole of a window's content, which is how the file manager and the demo
+redraw; the terminal copies glyph pictures and stays on pixels until pictures are items. The program
+goes on rasterising until the display server's processor path can do without its pixels.

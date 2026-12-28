@@ -26,6 +26,17 @@ struct canvas_font {
     struct stbtt_fontinfo *info; /* stb_truetype's, allocated (it holds pointers: aligned) */
     const uint8_t *data;
     size_t bytes;
+    uint32_t number; /* which of the system's fonts it is, for a list (CANVAS_FONT_*): the loader's caller says */
+};
+
+/* The system's fonts by number: what a list's words name, and what the
+ * display server loads to draw them. */
+enum {
+    CANVAS_FONT_GO = 0,      /* /usr/share/fonts/go/Go-Regular.ttf: the programs' */
+    CANVAS_FONT_GO_BOLD = 1, /* Go-Bold.ttf */
+    CANVAS_FONT_GO_MONO = 2, /* Go-Mono.ttf: the terminal's */
+    CANVAS_FONT_INTER = 3,   /* /usr/share/fonts/inter/Inter-Medium.ttf: the desktop's */
+    CANVAS_FONTS = 4,
 };
 
 /* 0, or -1 for bytes that are not a TrueType font stb_truetype can read, or no

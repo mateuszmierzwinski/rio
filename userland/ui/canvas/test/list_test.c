@@ -72,6 +72,38 @@ static void test_a_replayed_list_is_the_drawing(void) {
     free(direct.px), free(replayed.px);
 }
 
+/* A program that draws as before says its list as it goes: on the window, on a part of it (cut to
+ * the part, placed where the part lies), a rounded rectangle once and not as its rows, an opaque fill
+ * over as one item; and what is drawn on another canvas is not said. The said list replays to the
+ * picture that was drawn. */
+static void test_drawing_says_its_list(void) {
+    struct canvas window = a_canvas(), replayed = a_canvas(), elsewhere = a_canvas();
+    struct canvas part = {window.px + 60 * W + 40, 200, 90, W};
+    struct canvas_item items[32];
+    char words[256];
+    struct canvas_list l;
+    canvas_list_init(&l, items, 32, words, sizeof words);
+    canvas_saying(&l, &window);
+    canvas_fill(&window, (struct canvas_rect){0, 0, W, H}, canvas_rgba(240, 240, 244, 255));
+    canvas_fill_over(&window, (struct canvas_rect){0, 0, W, 28}, canvas_rgba(20, 60, 160, 255)); /* opaque: one item */
+    canvas_round_rect(&window, (struct canvas_rect){12, 40, 120, 36}, 9, canvas_rgba(52, 120, 246, 200));
+    canvas_fill(&part, (struct canvas_rect){-20, -20, 400, 400}, canvas_rgba(255, 255, 255, 255)); /* cut to the part */
+    canvas_round_rect(&part, (struct canvas_rect){150, 10, 120, 60}, 20, canvas_rgba(200, 30, 30, 255)); /* runs off it */
+    (void)canvas_text(&part, &font, 8, 40, 18.0f, "cut to the part, however long it is", canvas_rgba(0, 0, 0, 255));
+    canvas_triangle(&window, corners, canvas_rgba(10, 10, 10, 255));
+    canvas_fill(&elsewhere, (struct canvas_rect){0, 0, 10, 10}, 0xffffffffu);
+    canvas_saying(NULL, NULL);
+    canvas_fill(&window, (struct canvas_rect){300, 190, 5, 5}, canvas_rgba(240, 240, 244, 255)); /* said to nobody; the same colour */
+
+    CHECK(l.count == 7 && l.dropped == 0);
+    CHECK(items[2].kind == CANVAS_ITEM_ROUND_RECT && items[3].kind == CANVAS_ITEM_FILL);
+    CHECK(items[3].clip.x == 40 && items[3].clip.y == 60 && items[3].clip.w == 200 && items[3].rect.x == 20);
+    CHECK(items[5].kind == CANVAS_ITEM_TEXT && items[5].rect.x == 48 && items[5].rect.y == 100);
+    canvas_list_replay(&l, &replayed, fonts, 1);
+    CHECK(memcmp(window.px, replayed.px, (size_t)W * H * sizeof(uint32_t)) == 0);
+    free(window.px), free(replayed.px), free(elsewhere.px);
+}
+
 /* What finds no room is counted, never written past the end, and the rest stands. */
 static void test_a_full_list_drops_and_says_so(void) {
     struct canvas_item items[2];
@@ -109,6 +141,7 @@ static void test_a_hostile_list_draws_only_what_is_sound(void) {
 int main(void) {
     load_the_go_font();
     RUN(test_a_replayed_list_is_the_drawing);
+    RUN(test_drawing_says_its_list);
     RUN(test_a_full_list_drops_and_says_so);
     RUN(test_a_hostile_list_draws_only_what_is_sound);
     canvas_font_free(&font);

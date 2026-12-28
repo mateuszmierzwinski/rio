@@ -64,9 +64,24 @@ static void words(struct accel_list *out, const struct canvas_list *in, struct a
     }
 }
 
+/* The list's clip for one item: the clip the list had when the conversion began, cut further to the
+ * item's own where it has one. */
+static void clip_for(struct accel_list *out, const struct accel_from *how, const struct canvas_item *item,
+                     const int32_t outer[4]) {
+    int64_t x0 = outer[0], y0 = outer[1], x1 = x0 + outer[2], y1 = y0 + outer[3];
+    if (item->clip.w > 0 && item->clip.h > 0) {
+        int64_t cx = (int64_t)how->x + item->clip.x, cy = (int64_t)how->y + item->clip.y;
+        x0 = cx > x0 ? cx : x0, y0 = cy > y0 ? cy : y0;
+        x1 = cx + item->clip.w < x1 ? cx + item->clip.w : x1, y1 = cy + item->clip.h < y1 ? cy + item->clip.h : y1;
+    }
+    accel_clip(out, (int32_t)x0, (int32_t)y0, x1 > x0 ? (int32_t)(x1 - x0) : 0, y1 > y0 ? (int32_t)(y1 - y0) : 0);
+}
+
 void accel_from_list(struct accel_list *out, const struct canvas_list *in, struct accel_from *how) {
+    const int32_t outer[4] = {out->clip_x, out->clip_y, out->clip_w, out->clip_h};
     for (uint32_t i = 0; i < in->count; i++) {
         const struct canvas_item *item = &in->items[i];
+        clip_for(out, how, item, outer);
         switch (item->kind) {
         case CANVAS_ITEM_FILL:
         case CANVAS_ITEM_FILL_OVER:
@@ -85,4 +100,5 @@ void accel_from_list(struct accel_list *out, const struct canvas_list *in, struc
             break;
         }
     }
+    accel_clip(out, outer[0], outer[1], outer[2], outer[3]);
 }

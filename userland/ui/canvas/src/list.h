@@ -33,9 +33,10 @@ enum canvas_item_kind {
     CANVAS_ITEM_TEXT,       /* canvas_text; `value` the font's number, rect.x and rect.y where it begins */
 };
 
-/* 56 bytes, no pointers: the same in every program. */
+/* 72 bytes, no pointers: the same in every program. */
 struct canvas_item {
     uint32_t kind;
+    struct canvas_rect clip; /* drawn inside this only; of no size: not cut */
     struct canvas_rect rect;
     canvas_color color;
     int32_t value;
@@ -63,6 +64,26 @@ void canvas_list_round_rect(struct canvas_list *l, struct canvas_rect r, int32_t
 void canvas_list_triangle(struct canvas_list *l, const float xy[6], canvas_color color);
 void canvas_list_text(struct canvas_list *l, uint32_t font, int32_t x, int32_t y, float px, const char *utf8,
                       canvas_color color);
+
+/* **A program that draws as before says its list as it goes.** From this
+ * call on, whatever the canvas's own calls draw into `window`'s pixels, or
+ * into any part of them (a canvas made over some rectangle of the window:
+ * where it lies is told from its first pixel), is also added to `l`: placed
+ * where it lies in the window and cut to the canvas it was drawn on. Drawing
+ * elsewhere says nothing. One window at a time; NULL for `l` ends it. A font
+ * says which of the system's it is by its `number` (text.h). */
+void canvas_saying(struct canvas_list *l, const struct canvas *window);
+
+/* For the canvas's drawing calls: what was drawn on `c` said, if `c` lies
+ * in the window that is being said. A call that draws with other calls stops
+ * them saying their own (`canvas_say_hush`, +1 before and -1 after). */
+void canvas_say_fill(const struct canvas *c, struct canvas_rect r, canvas_color color);
+void canvas_say_fill_over(const struct canvas *c, struct canvas_rect r, canvas_color color);
+void canvas_say_round_rect(const struct canvas *c, struct canvas_rect r, int32_t radius, canvas_color color);
+void canvas_say_triangle(const struct canvas *c, const float xy[6], canvas_color color);
+void canvas_say_text(const struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, float px,
+                     const char *utf8, canvas_color color);
+void canvas_say_hush(int by);
 
 /* The list drawn on a canvas, in order, with the fonts the numbers name. */
 void canvas_list_replay(const struct canvas_list *l, struct canvas *c, const struct canvas_font *const *fonts,

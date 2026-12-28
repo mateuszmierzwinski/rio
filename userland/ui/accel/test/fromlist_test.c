@@ -107,6 +107,24 @@ static void test_a_kept_glyph_is_the_canvass_coverage(void) {
     CHECK(differs == 0);
 }
 
+/* An item is cut to its own clip inside the clip the list had, and that clip stands again after. */
+static void test_an_item_is_cut_to_its_clip(void) {
+    struct canvas_item items[2] = {
+        {.kind = CANVAS_ITEM_FILL, .clip = {10, 10, 50, 50}, .rect = {0, 0, 300, 200}, .color = 0xff112233u},
+        {.kind = CANVAS_ITEM_FILL, .rect = {0, 0, 300, 200}, .color = 0xff445566u},
+    };
+    char pool[1];
+    struct canvas_list in = {.items = items, .count = 2, .room = 2, .words = pool, .words_room = 1};
+    struct accel_list out;
+    struct accel_from how = how_at(100.0f, 40.0f);
+    accel_list_init(&out, quads, 64, batches, 8, 1280, 720);
+    accel_clip(&out, 0, 0, 140, 720);
+    accel_from_list(&out, &in, &how);
+    CHECK(out.n == 2 && out.nb == 2);
+    CHECK(batches[0].clip_x == 110 && batches[0].clip_y == 50 && batches[0].clip_w == 30 && batches[0].clip_h == 50);
+    CHECK(batches[1].clip_x == 0 && batches[1].clip_w == 140 && out.clip_w == 140 && out.clip_h == 720);
+}
+
 static void test_a_full_atlas_and_a_hostile_list_leave_things_whole(void) {
     static uint8_t small[16 * 16];
     struct canvas_atlas tiny;
@@ -132,6 +150,7 @@ int main(void) {
     test_shapes_become_quads_where_the_window_is();
     test_words_become_a_quad_a_glyph_from_the_atlas();
     test_a_kept_glyph_is_the_canvass_coverage();
+    test_an_item_is_cut_to_its_clip();
     test_a_full_atlas_and_a_hostile_list_leave_things_whole();
     printf(failures ? "FAILED\n" : "ok\n");
     return failures != 0;

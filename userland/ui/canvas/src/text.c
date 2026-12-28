@@ -1,4 +1,5 @@
 #include "text.h"
+#include "list.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -156,6 +157,7 @@ static void draw_glyph(struct canvas *c, const struct canvas_font *f, float px, 
 
 int32_t canvas_text(struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, float px, const char *utf8,
                     canvas_color color) {
+    canvas_say_text(c, f, x, y, px, utf8, color);
     float scale = stbtt_ScaleForPixelHeight(info_of(f), px), pen = (float)x;
     size_t left = strlen(utf8);
     uint32_t cp = canvas_utf8_next(&utf8, &left);

@@ -76,28 +76,127 @@ static void replay_text(const struct canvas_list *l, const struct canvas_item *i
     (void)canvas_text(c, fonts[item->value], item->rect.x, item->rect.y, item->px, words, item->color);
 }
 
+/* One item on a canvas whose (0, 0) is the item's own. */
+static void replay_item(const struct canvas_list *l, const struct canvas_item *item, struct canvas *c,
+                        const struct canvas_font *const *fonts, uint32_t font_count) {
+    switch (item->kind) {
+    case CANVAS_ITEM_FILL:
+        canvas_fill(c, item->rect, item->color);
+        break;
+    case CANVAS_ITEM_FILL_OVER:
+        canvas_fill_over(c, item->rect, item->color);
+        break;
+    case CANVAS_ITEM_ROUND_RECT:
+        canvas_round_rect(c, item->rect, item->value, item->color);
+        break;
+    case CANVAS_ITEM_TRIANGLE:
+        canvas_triangle(c, item->points, item->color);
+        break;
+    case CANVAS_ITEM_TEXT:
+        replay_text(l, item, c, fonts, font_count);
+        break;
+    default: /* a kind this reader does not know: skipped */
+        break;
+    }
+}
+
+/* The item moved by (-dx, -dy): as it is drawn on the part of the canvas that begins there. */
+static struct canvas_item moved(const struct canvas_item *item, int32_t dx, int32_t dy) {
+    struct canvas_item m = *item;
+    m.rect.x -= dx, m.rect.y -= dy;
+    for (uint32_t k = 0; k < 6u; k += 2u) {
+        m.points[k] -= (float)dx, m.points[k + 1u] -= (float)dy;
+    }
+    return m;
+}
+
 void canvas_list_replay(const struct canvas_list *l, struct canvas *c, const struct canvas_font *const *fonts,
                         uint32_t font_count) {
+    canvas_say_hush(1); /* a replay says nothing */
     for (uint32_t i = 0; i < l->count; i++) {
         const struct canvas_item *item = &l->items[i];
-        switch (item->kind) {
-        case CANVAS_ITEM_FILL:
-            canvas_fill(c, item->rect, item->color);
-            break;
-        case CANVAS_ITEM_FILL_OVER:
-            canvas_fill_over(c, item->rect, item->color);
-            break;
-        case CANVAS_ITEM_ROUND_RECT:
-            canvas_round_rect(c, item->rect, item->value, item->color);
-            break;
-        case CANVAS_ITEM_TRIANGLE:
-            canvas_triangle(c, item->points, item->color);
-            break;
-        case CANVAS_ITEM_TEXT:
-            replay_text(l, item, c, fonts, font_count);
-            break;
-        default: /* a kind this reader does not know: skipped */
-            break;
+        struct canvas_rect in = canvas_clip(c, item->clip);
+        if (item->clip.w <= 0 || item->clip.h <= 0) {
+            replay_item(l, item, c, fonts, font_count);
+        } else if (in.w > 0 && in.h > 0) {
+            struct canvas part = {c->px + (int64_t)in.y * c->stride + in.x, in.w, in.h, c->stride};
+            struct canvas_item m = moved(item, in.x, in.y);
+            replay_item(l, &m, &part, fonts, font_count);
         }
     }
+    canvas_say_hush(-1);
+}
+
+/* The window whose drawing is said, and how deep in calls that draw with other calls. */
+static struct {
+    struct canvas_list *list;
+    struct canvas window;
+    int hushed;
+} saying;
+
+void canvas_saying(struct canvas_list *l, const struct canvas *window) {
+    saying.list = l;
+    saying.window = l != NULL ? *window : (struct canvas){0};
+}
+
+void canvas_say_hush(int by) {
+    saying.hushed += by;
+}
+
+/* The list that hears what is drawn on `c`, with where `c` lies in the window; NULL when none does. */
+static struct canvas_list *said_of(const struct canvas *c, struct canvas_rect *lies) {
+    const struct canvas *w = &saying.window;
+    int64_t from;
+    if (saying.list == NULL || saying.hushed != 0 || c->stride != w->stride || c->px < w->px ||
+        c->px >= w->px + (int64_t)w->height * w->stride) {
+        return NULL;
+    }
+    from = c->px - w->px;
+    *lies = (struct canvas_rect){(int32_t)(from % w->stride), (int32_t)(from / w->stride), c->width, c->height};
+    return saying.list;
+}
+
+/* The items added since `from`, placed where their canvas lies and cut to it. */
+static void placed(struct canvas_list *l, uint32_t from, struct canvas_rect lies) {
+    for (uint32_t i = from; i < l->count; i++) {
+        struct canvas_item *item = &l->items[i];
+        item->clip = lies;
+        item->rect.x += lies.x, item->rect.y += lies.y;
+        for (uint32_t k = 0; k < 6u; k += 2u) {
+            item->points[k] += (float)lies.x, item->points[k + 1u] += (float)lies.y;
+        }
+    }
+}
+
+/* One drawing call said: `add` adds its item to the list that hears `c`, if one does. */
+#define SAY(c, add)                                  \
+    do {                                             \
+        struct canvas_rect lies;                     \
+        struct canvas_list *said = said_of(c, &lies); \
+        if (said != NULL) {                          \
+            uint32_t from = said->count;             \
+            add;                                     \
+            placed(said, from, lies);                \
+        }                                            \
+    } while (0)
+
+void canvas_say_fill(const struct canvas *c, struct canvas_rect r, canvas_color color) {
+    SAY(c, canvas_list_fill(said, r, color));
+}
+
+void canvas_say_fill_over(const struct canvas *c, struct canvas_rect r, canvas_color color) {
+    SAY(c, canvas_list_fill_over(said, r, color));
+}
+
+void canvas_say_round_rect(const struct canvas *c, struct canvas_rect r, int32_t radius, canvas_color color) {
+    SAY(c, canvas_list_round_rect(said, r, radius, color));
+}
+
+void canvas_say_triangle(const struct canvas *c, const float xy[6], canvas_color color) {
+    SAY(c, canvas_list_triangle(said, xy, color));
+}
+
+void canvas_say_text(const struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, float px,
+                     const char *utf8, canvas_color color) {
+    SAY(c, canvas_list_text(said, f->number, x, y, px, utf8, color));
 }
