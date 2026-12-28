@@ -562,10 +562,15 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     answers only after its own "stream empty" some 40 ms later, which must be waited out (leaving sooner broke
     the sequence): a program asks once for each picture it wrote. The device tells the unit of new stream only
     when a picture command is waiting for it; the next command names the stream's end anyway.
-  - **The lock's hold times read 0** (2026-12-28): `/proc/klocksites` and `/proc/klockphases` give counts and
-    0 for every time, `/proc/klocklong` stays empty and `/proc/klock` says 10 us held in 71 million
-    acquisitions, with `minikern.klocksites` at boot as with `echo 1`. Not looked into; until it is, these
-    files say how often, not how long. `/proc/sleeps` works.
+  - **Stopping "every counter" stops the cycle counter** (2026-12-28). The firmware-counter code of the day
+    before (`arch/riscv/sbifw.c`, for `/proc/misaligned`) let go of whatever counters a hart had by naming
+    all of them to the firmware's "stop": the first is the hardware's cycle counter, and `rdcycle` stood
+    still on every hart from then on. The kernel lock times its holds by it, lets others in after half a
+    millisecond of one hold by it (`klock_let_others_in_when_long`) and finds a stuck hart by it: all three
+    were dead for a day, and it showed only as `/proc/klocksites`, `/proc/klockphases` and `/proc/klock`
+    giving counts and no times. Only the counters the firmware describes as its own are named now
+    (`firmware_counters`). **Every measurement of 2026-12-27 after the misaligned counters went in was
+    taken on that kernel.** A check for next time: `worst_hold_us` in `/proc/klock` is not single digits.
   - **`node_frames_given` in `/proc/vpu`** (2026-12-28): the frames handed to programs since the boot. Read
     once a second it is a film's rate that asks nothing of the player, whose own log is a write to a file.
   - **A reboot hung once with the unit in that refusing state** (2026-12-27: the console's last line was

@@ -6,6 +6,7 @@
 #define SBI_EXT_PMU 0x504D55 /* "PMU" */
 enum {
     PMU_NUM_COUNTERS = 0,
+    PMU_COUNTER_GET_INFO = 1,
     PMU_COUNTER_CONFIG_MATCHING = 2,
     PMU_COUNTER_STOP = 4,
     PMU_COUNTER_FW_READ = 5,
@@ -27,12 +28,32 @@ static struct {
     uint64_t seen[KINDS];
 } __attribute__((aligned(64))) harts[SMP_MAX_HARTS];
 
-/* Asks the firmware for a counter of each kind for this hart, cleared and
- * running. Any of the counters it has will do (it picks one of its own for
- * a firmware event); a mask that names one it has not is refused. */
-static void ask(uint32_t me) {
+/* The firmware's own counters, as a mask: those whose description says "firmware" (its top bit).
+ * **The hardware's are never named**: the first of them is the cycle counter, and stopping it stops
+ * `rdcycle`, by which the kernel lock times its holds, lets others in after half a millisecond and
+ * finds a stuck hart. Naming every counter did exactly that on every hart from 2026-12-27 until this
+ * was found the day after (the lock's hold times read 0). */
+static long firmware_counters(void) {
     long counters = sbi_call(SBI_EXT_PMU, PMU_NUM_COUNTERS, 0, 0, 0, 0).value;
-    long any = counters >= 64 ? -1 : (long)((1ul << (counters > 0 ? counters : 0)) - 1ul);
+    long mask = 0;
+    for (long i = 0; i < counters && i < 64; i++) {
+        struct sbi_ret info = sbi_call(SBI_EXT_PMU, PMU_COUNTER_GET_INFO, i, 0, 0, 0);
+        if (info.error == 0 && info.value < 0) {
+            mask |= (long)(1ul << i);
+        }
+    }
+    return mask;
+}
+
+/* Asks the firmware for a counter of each kind for this hart, cleared and
+ * running. Any of the firmware's own will do (it picks one for a firmware
+ * event); a mask that names one it has not is refused. */
+static void ask(uint32_t me) {
+    long any = firmware_counters();
+    if (any == 0) {
+        harts[me].state = REFUSED, harts[me].refusal = -1;
+        return;
+    }
     /* **Whatever this hart counted with before is let go first.** The boot
      * hart notes its counters once before it knows its place among the harts
      * (as place 0) and again after: the firmware then had two counters of

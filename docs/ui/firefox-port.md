@@ -675,8 +675,11 @@ and the desktop:
     by the browser's start; which is not settled. **A boot with `minikern.klocksites`**, three more runs:
     two clean, one with a stall of eight seconds 85 s in. `/proc/klocklong` stayed empty and the hold times
     of `/proc/klocksites` and `/proc/klockphases` read 0 beside their counts, at run time and from the boot:
-    **the lock's timing is not working on this kernel** and said nothing either way (to be repaired before
-    it is used again). `/proc/sleeps` does work: over that boot no timed sleep woke more than 0.21 s late
+    **the lock's timing was not working on that kernel** and said nothing either way: the cycle counter had
+    been stopped on every hart since the day before, by the code that counts unaligned accesses
+    (`kernel/CLAUDE.md`, "Stopping every counter"; repaired 2026-12-28). That also means the kernel no
+    longer let other harts in during a long hold, so **every figure above from 2026-12-27 on was taken on a
+    kernel that held its lock longer than it should**, and the stalls are to be measured again. `/proc/sleeps` does work: over that boot no timed sleep woke more than 0.21 s late
     and none waited more than 0.11 s for a processor after it, so **the kernel did not stand still for
     seconds**: the stall is the browser's processes waiting, on each other or on something they asked for.
     In nine runs after a boot, three had one stall (at 54, 54 and 85 s): not the same second after all.
