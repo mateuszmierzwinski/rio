@@ -638,6 +638,17 @@ and the desktop:
     its parent process, not the video path (in between: 302 frames in every ten seconds). YouTube, whose
     data is in memory, does not show it. The compositor still reports about every second frame "discarded"
     while 30 arrive: its own frame rate is the next thing to measure. Nobody has judged the picture by eye.
+    **Narrowed, 2026-12-27** (`MOZ_LOG=MediaFormatReader:5`, two runs of two minutes): a stall is **one decode
+    round trip that takes seconds**. The reader hands the decoder one picture and waits for its answer; at the
+    same place in the film in both runs (the picture at 112.43 s, then the next) the answer came 7.06 s and
+    3.34 s later, where every other of some 3,500 round trips but two took under 0.3 s. Not the picture's size
+    (the film's large key frames are elsewhere, `ffprobe`), and not inside the decoder's own `Decode`: its
+    summary of the same stretch has 13 ms a frame asking the unit, no call with every frame out and the unit
+    never "not ready". So the seconds pass between the two processes (the picture on its way to the decoder's
+    process, or the frame on its way back), or before the decoder's task runs. Everything after is the
+    player's own catching up (frames discarded as late, a skip to the next key frame). **Next:** times at the
+    four ends of the round trip (`RemoteDecoderChild::Decode`, `RemoteDecoderParent::RecvDecode` and their
+    answers), which needs a build with those lines.
 - **H.264 on the board's video unit, inside Firefox** (2026-12-27, `patches/0006-h264-on-the-boards-video-unit.patch`;
   Matt: "We have all the ingredients. Please cook this one").
   - *What it is.* A decoder module of RIO's (`dom/media/platforms/rio/RioVideoUnitDecoderModule`), first in the
