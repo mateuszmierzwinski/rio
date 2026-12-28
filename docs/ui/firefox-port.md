@@ -617,6 +617,21 @@ and the desktop:
     - Left: the same helpers for a `BaseIndex` (DataView and typed-array code still trap), the stores
       (700,000 emulated in a small string and JSON benchmark), and whatever else `/proc/misaligned` shows
       in the rest of Firefox.
+  - **How many pictures reach the screen, and the wait that held them** (2026-12-27, evening). The
+    compositor "discards" a video frame it never drew, and it discarded a third of them. The window client
+    counts now (`RIO_WINDOW_FIGURES=1`: every 120 pictures shown, how many a second and how long each
+    waited for the desktop's word): **18 to 19 pictures a second during a film, each waiting 26 to 35 ms**
+    for EV_SHOWN, the answer added that morning against tearing. The display server sent it after it had
+    composed the frame; what the program needs to know is only that the picture it showed before is read
+    no more, which is so as soon as the show is taken (requests are taken between two compositions).
+    displayd answers there now (`clients.c`, `show`): **9 to 10 ms a picture, 24 pictures a second.**
+    Waiting before the next drawing instead of after the show was tried first and changed nothing (the
+    browser's render thread has its next frame ready at once), and was taken out again.
+    - Before that the display server itself had to be mended: it was copying every window each frame
+      (`userland/ui/accel/README.md`, the last section); it holds 60 frames a second under the browser now
+      and takes the browser's window as a GPU buffer.
+    - What is left of a frame is the browser's own drawing, about 32 ms with its wait for the GPU, and half
+      a tick of the display server, which takes requests at its ticks and could take them as they come.
   - **Still open.** A local film (`file://`, 1080p) falls behind in two stretches of every run, around 20 to
     40 s and 110 to 120 s after the start, with the copy as without: the decoder stands idle there and
     Firefox takes 300 to 500 ms to bring it each picture, so it is how Firefox reads a local file through

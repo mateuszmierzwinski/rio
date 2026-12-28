@@ -32,7 +32,6 @@ struct client_window {
     uint64_t damages;          /* how often its program said its pixels changed */
     int32_t shown_h;           /* REQ_SHOW: the height the last one had (0: none yet) */
     int32_t shown_from, shown_to; /* and the rows it said had changed */
-    bool show_unanswered;      /* a REQ_SHOW the program has not been told the end of (EV_SHOWN) */
 };
 
 struct client {
@@ -71,13 +70,6 @@ void clients_look(struct clients *c, uint32_t word);
 
 /* Every connection's new requests handled, dead programs' windows closed. */
 void clients_poll(struct clients *c);
-
-/* After a frame has been composed: every program that showed a picture
- * since the last one is told (EV_SHOWN) that the picture is taken and the
- * one before it read no more. A program that draws its next frame into that
- * older picture before this would be drawing under the desktop's reading of
- * it, and the screen showed a frame torn between two (2026-12-27). */
-void clients_frame_composed(struct clients *c);
 
 /* A taskbar row for each program's window, by its title; `top` is the
  * topmost window, whose row is lit. */

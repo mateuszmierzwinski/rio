@@ -205,7 +205,15 @@ static void freshen(struct clients *c, uint32_t i, struct client_window *w, cons
 
 /* The picture at another place of the surface, drawn by the GPU: made fresh
  * for reading first, then its changed part composed. A place that does not
- * fit, or a size that is not the window's, changes nothing. */
+ * fit, or a size that is not the window's, changes nothing.
+ *
+ * **The program is told at once (EV_SHOWN), not after the frame.** What it
+ * waits to hear is that the picture it showed before is no longer read, so
+ * that it may draw into it; and that is so from here on: requests are taken
+ * between two compositions, none is under way, and the next reads the
+ * picture named now. Told after the composing (as it was for some hours of
+ * 2026-12-27) the word took 26 ms on average, and a browser that waits for
+ * it showed 18 pictures a second of a film that came at 30. */
 static void show(struct clients *c, uint32_t i, struct client_window *w, const struct window_request *r) {
     struct client *cl = &c->client[i];
     struct canvas_rect changed;
@@ -213,25 +221,13 @@ static void show(struct clients *c, uint32_t i, struct client_window *w, const s
         send_event(c, i, (struct window_event){.kind = EV_SHOWN, .handle = w->handle}); /* nothing will be composed */
         return;
     }
-    w->show_unanswered = true; /* whatever becomes of it: its program waits for the word */
     changed = changed_of(r);
     freshen(c, i, w, r, changed);
     if (scene_show(c->scene, w->scene_id, (struct canvas){cl->surface + r->offset / 4u, r->w, r->h, (int32_t)r->stride},
                    r->reserved[2] == 1u, changed) == 0) {
         w->damages++;
     }
-}
-
-void clients_frame_composed(struct clients *c) {
-    for (uint32_t i = 0; c->control != NULL && i < WINDOW_SLOTS; i++) {
-        for (uint32_t k = 0; k < CLIENT_WINDOWS_MAX; k++) {
-            struct client_window *w = &c->client[i].win[k];
-            if (w->handle != 0 && w->show_unanswered) {
-                w->show_unanswered = false;
-                send_event(c, i, (struct window_event){.kind = EV_SHOWN, .handle = w->handle});
-            }
-        }
-    }
+    send_event(c, i, (struct window_event){.kind = EV_SHOWN, .handle = w->handle});
 }
 
 /* A small tab set, changed or taken away. Everything is the program's word:

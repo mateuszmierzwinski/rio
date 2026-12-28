@@ -114,7 +114,7 @@ diff -u -r -N a/gfx/webrender_bindings/RenderCompositor.cpp b/gfx/webrender_bind
      return RenderCompositorANGLE::Create(aWidget, aError);
 diff -u -r -N a/gfx/webrender_bindings/RenderCompositorRio.cpp b/gfx/webrender_bindings/RenderCompositorRio.cpp
 --- a/gfx/webrender_bindings/RenderCompositorRio.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ b/gfx/webrender_bindings/RenderCompositorRio.cpp	2026-12-26 14:06:09.243805080 -0500
++++ b/gfx/webrender_bindings/RenderCompositorRio.cpp	2026-12-27 21:11:36.298317589 -0500
 @@ -0,0 +1,169 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this

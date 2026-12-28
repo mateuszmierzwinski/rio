@@ -507,19 +507,47 @@ void rio_shows_at_once(void) {
 
 #define SHOWN_WAIT_NS 100000000l /* a desktop that never answers costs a frame this long, not the program */
 
+/* RIO_WINDOW_FIGURES=1: every 120 pictures shown, how many a second they came,
+ * how long each waited for the desktop's word, and how many were never
+ * answered. A program that shows fewer pictures than it draws frames is
+ * found out here: the wait is in every frame's way. */
+static void note_the_wait(const struct timespec *from, bool unanswered) {
+    static int asked = -1;
+    static uint32_t shows, lost;
+    static double waited, since;
+    struct timespec now;
+    double t;
+    asked = asked < 0 ? getenv("RIO_WINDOW_FIGURES") != NULL : asked;
+    if (!asked) {
+        return;
+    }
+    clock_gettime(CLOCK_REALTIME, &now);
+    t = (double)now.tv_sec + (double)now.tv_nsec / 1e9;
+    waited += t - ((double)from->tv_sec + (double)from->tv_nsec / 1e9), lost += unanswered ? 1u : 0u;
+    since = shows == 0u ? t : since;
+    if (++shows == 120u) {
+        fprintf(stderr, "rio_window: 120 pictures shown at %.1f a second; each waited %.1f ms for the desktop, %u unanswered\n",
+                120.0 / (t - since), waited * 1e3 / 120.0, lost);
+        shows = lost = 0u, waited = 0.0;
+    }
+}
+
 /* With the lock held: until the desktop says it has taken the picture just
  * shown (EV_SHOWN), so that the next frame is not drawn into the picture
  * it was still reading: that showed as a frame torn between two. */
 static void wait_until_taken(struct rio_window *w) {
-    struct timespec until;
+    struct timespec until, from;
+    bool unanswered = false;
     clock_gettime(CLOCK_REALTIME, &until);
+    from = until;
     until.tv_nsec += SHOWN_WAIT_NS;
     until.tv_sec += until.tv_nsec / 1000000000l, until.tv_nsec %= 1000000000l;
     while (w->open && w->show_unanswered) {
         if (pthread_cond_timedwait(&c.answered, &c.lock, &until) == ETIMEDOUT) {
-            w->show_unanswered = false;
+            w->show_unanswered = false, unanswered = true;
         }
     }
+    note_the_wait(&from, unanswered);
 }
 
 void rio_pictures_see_through(void) {
