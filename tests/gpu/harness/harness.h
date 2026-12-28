@@ -138,6 +138,11 @@ struct gh_vk_options {
 	uint32_t device_extension_count;
 	const char *const *instance_extensions; // enabled on the instance; NULL = none
 	uint32_t instance_extension_count;
+	// 1: the queue is asked for at high global priority (VK_KHR_global_priority,
+	// enabled for that attempt beside device_extensions): a display server's, so that a
+	// client that fills the GPU does not hold up the frame everybody sees. A
+	// driver or kernel that refuses gets the queue at its usual priority.
+	int high_priority;
 };
 
 // gh_vk_options_from_env fills options from the environment: RIO_VK_DEVICE is

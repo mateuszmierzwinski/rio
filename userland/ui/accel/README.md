@@ -342,3 +342,30 @@ Found with displayd's own figures (`kill -USR1`: "0 taken") and `/proc/<pid>/fd`
 Fixed: asked once. displayd now also says why a surface is not shared (four times at most), and holds 28
 descriptors with a GPU-drawn window showing. **A fallback that works is a failure nobody sees: it gets a line
 in the log.**
+
+## A window's picture that begins inside a page was copied every frame (2026-12-27)
+
+`glinfo`, gears and the teapot are the goal's tests, and in a window they said 234 and 192 frames a second.
+The display server's own figures for the same runs (`kill -USR1`, twice) said something else: **27 to 30
+frames a second on the screen, two in three late, 28 to 32 ms to compose one**, and in its GPU report
+"programs' surfaces drawn from where they lie: 0 taken", 0.91 pictures made a frame, 23.4 ms a frame
+"keeping pictures in step". Every window's pixels were uploaded, into a new picture, every frame.
+
+- **Why.** The renderer imports a window's part of the shared surface as a GPU buffer
+  (`accel_texture_onto`). The import asked for the image's size as the driver gives it, which is rounded up
+  to a page, plus the picture's offset into its first page; the driver rounds that up again and refuses an
+  import larger than the buffer (`VK_ERROR_INVALID_EXTERNAL_HANDLE`). A picture that does not begin on a
+  page boundary so asked for one page more than the kernel's part has, though every byte it is read from
+  is there. `tests/gpu/harness/vk_image.c` (`size_to_ask`) now asks for no more than the buffer holds
+  when the picture's own bytes lie within it.
+- **The log said "not shared … the renderer did not take its memory" and no more.** The renderer says
+  why now (`say_why_not`: the Vulkan result, the picture's number, whether it draws into the back buffer),
+  four times at most.
+- **After**, the same three runs: gears 221 and the teapot 197 frames a second in a window, **the display
+  server 60.0 a second** (80 to 200 of 600 frames begun late), 13 ms composing, "6 taken", 0.01 pictures
+  made a frame, 1.09 ms keeping pictures in step.
+- **Tried first and kept, but not the cure:** the display server's GPU queue at high priority (Mesa patch
+  0012, `gh_vk_options.high_priority`). Its contexts are priority 2 in the kernel; its frame rate under a
+  busy client was the same 27 to 33 with it, until the import was fixed.
+- **What to take from it:** a client's frame counter says what the client drew, not what reached the
+  screen. The display server's figures are the test of the path, and belong beside every windowed run.

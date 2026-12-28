@@ -174,11 +174,21 @@ static VkResult pick_device(struct gh_vk *ctx, const struct gh_vk_options *opts,
 // create_device makes the logical device with one queue of the picked family,
 // the extensions the options name (none by default) and no features beyond
 // the defaults.
-static VkResult create_device(struct gh_vk *ctx, const struct gh_vk_options *opts)
+// At most this many device extensions with the one for priority beside them.
+#define GH_DEVICE_EXTENSIONS_MOST 15u
+
+static VkResult create_device_at(struct gh_vk *ctx, const struct gh_vk_options *opts, int high)
 {
 	const float priority = 1.0f;
+	const char *extensions[GH_DEVICE_EXTENSIONS_MOST + 1u];
+	uint32_t count = 0;
+	const VkDeviceQueueGlobalPriorityCreateInfoKHR global = {
+		.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR,
+		.globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_KHR,
+	};
 	VkDeviceQueueCreateInfo queue = {
 		.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+		.pNext = high ? &global : NULL,
 		.queueFamilyIndex = ctx->queue_family,
 		.queueCount = 1,
 		.pQueuePriorities = &priority,
@@ -187,11 +197,26 @@ static VkResult create_device(struct gh_vk *ctx, const struct gh_vk_options *opt
 		.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
 		.queueCreateInfoCount = 1,
 		.pQueueCreateInfos = &queue,
-		.enabledExtensionCount = opts->device_extension_count,
-		.ppEnabledExtensionNames = opts->device_extensions,
+		.ppEnabledExtensionNames = extensions,
 	};
 
+	for (; count < opts->device_extension_count && count < GH_DEVICE_EXTENSIONS_MOST; count++)
+		extensions[count] = opts->device_extensions[count];
+	if (high)
+		extensions[count++] = "VK_KHR_global_priority";
+	info.enabledExtensionCount = count;
 	return ctx->fn.vkCreateDevice(ctx->physical, &info, NULL, &ctx->device);
+}
+
+// The device, with its queue at high priority when that is asked and given,
+// and at the usual priority when it is refused.
+static VkResult create_device(struct gh_vk *ctx, const struct gh_vk_options *opts)
+{
+	VkResult r = create_device_at(ctx, opts, opts->high_priority);
+
+	if (r != VK_SUCCESS && opts->high_priority)
+		r = create_device_at(ctx, opts, 0);
+	return r;
 }
 
 // open_steps runs the open sequence; the first failure is returned as is.

@@ -135,6 +135,11 @@ static VkResult open_vulkan(struct accel *a) {
     if (a->onto) {
         opts.device_extensions = import_ext, opts.device_extension_count = 4;
     }
+    /* The display server's jobs go ahead of its clients' on the GPU: a
+     * program that fills the GPU held every frame of the desktop up (30 a
+     * second, two in three late, under gears at 234). ACCEL_USUAL_PRIORITY
+     * is the way it was. */
+    opts.high_priority = getenv("ACCEL_USUAL_PRIORITY") == NULL;
     gh_vk_options_from_env(&opts);
     r = gh_vk_open(&a->vk, &opts, stderr);
     return r != VK_SUCCESS ? r : load_more(a) ? VK_SUCCESS : VK_ERROR_EXTENSION_NOT_PRESENT;
@@ -501,12 +506,26 @@ uint32_t accel_texture(struct accel *a, uint32_t width, uint32_t height, const u
     return new_texture(a, width, height, bgra, VK_FILTER_NEAREST);
 }
 
+/* Why a program's memory was not taken, said a few times: "not shared" in the
+ * display server's log had no reason, and the reason is the whole of it. */
+static void say_why_not(const struct accel *a, uint32_t number, uint32_t width, uint32_t height, VkResult r) {
+    static uint32_t said;
+    if (said++ < 4u) {
+        fprintf(stderr, "accel: %ux%u not taken as a picture: %s (picture number %u of %u, into the back buffer: %s)\n",
+                width, height, gh_vk_result_name(r), number, (uint32_t)ACCEL_TEXTURES_MAX, a->onto ? "yes" : "no");
+    }
+}
+
 uint32_t accel_texture_onto(struct accel *a, int dmabuf, uint32_t width, uint32_t height, uint64_t offset,
                             uint32_t stride) {
     struct gh_layout at = {width, height, offset, stride};
     uint32_t i = free_texture_number(a);
-    if (!a->onto || i >= ACCEL_TEXTURES_MAX || width == 0u || height == 0u ||
-        gh_texture_import(&a->vk, dmabuf, &at, VK_FORMAT_B8G8R8A8_UNORM, VK_FILTER_NEAREST, &a->textures[i]) != VK_SUCCESS) {
+    VkResult r = VK_ERROR_TOO_MANY_OBJECTS;
+    if (a->onto && i < ACCEL_TEXTURES_MAX && width != 0u && height != 0u) {
+        r = gh_texture_import(&a->vk, dmabuf, &at, VK_FORMAT_B8G8R8A8_UNORM, VK_FILTER_NEAREST, &a->textures[i]);
+    }
+    if (r != VK_SUCCESS) {
+        say_why_not(a, i, width, height, r);
         return 0;
     }
     a->texture_used[i] = true;

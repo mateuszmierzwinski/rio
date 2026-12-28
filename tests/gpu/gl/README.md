@@ -164,6 +164,12 @@ on 2026-12-26 a firmware setting made "nine layers in 1.1 ms", and the pictures 
 
 ## A film frame from the video unit to a picture, through the GPU alone (2026-12-27)
 
+**In a window, read the display server's figures too** (2026-12-27): `kill -USR1 <displayd>` before and
+after a run puts its frames a second, its late frames and its composing time in `/var/log/displayd.log`.
+gears said 234 frames a second in a window while the screen got 27: the display server was copying the
+window every frame (`userland/ui/accel/README.md`, the last section). With that mended: gears 221 and
+the teapot 197 in a window, the display server at 60.0.
+
 **`vpuframe` also asks `textureSize()` of the frame's planes** (2026-12-27), in the vertex and in the fragment
 shader, with a program that draws the answer, and fails when it is not the frame's size: the driver answered
 half for every imported buffer (`patches/mesa`, 0011), which nothing here noticed because these tests sample

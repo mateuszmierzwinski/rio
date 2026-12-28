@@ -2,6 +2,7 @@
 //
 // Images, render targets and readback for the GPU test ladder (harness.h).
 #include <string.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 #include "harness.h"
@@ -83,7 +84,24 @@ VkResult gh_image_create(struct gh_vk *ctx, uint32_t width, uint32_t height, VkF
 // picture that began inside a page was sampled from the page's start
 // (2026-12-27; RIO's patch 0008 makes the driver take the plane's offset, and
 // this way works with and without it).
-static VkResult import_memory(struct gh_vk *ctx, struct gh_image *img, int dmabuf, VkDeviceSize offset)
+//
+// **No more is asked for than the buffer holds, when the picture lies within
+// it.** The driver says an image needs its bytes rounded up to a page, and
+// refuses an import whose size, rounded up again, is more than the buffer's.
+// A picture that begins inside a page (a window's, in a surface shared by
+// many) then asked for a page the buffer never had, though every byte it is
+// read from is there: VK_ERROR_INVALID_EXTERNAL_HANDLE, and a display server
+// that copied every window's pixels each frame instead (2026-12-27). `used`
+// is the bytes from the buffer's start to the picture's last.
+static VkDeviceSize size_to_ask(int dmabuf, VkDeviceSize wanted, VkDeviceSize used)
+{
+	off_t has = lseek(dmabuf, 0, SEEK_END);
+
+	return has > 0 && wanted > (VkDeviceSize)has && used <= (VkDeviceSize)has ? (VkDeviceSize)has : wanted;
+}
+
+static VkResult import_memory(struct gh_vk *ctx, struct gh_image *img, int dmabuf, VkDeviceSize offset,
+			      VkDeviceSize used)
 {
 	VkImportMemoryFdInfoKHR from = {.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
 		.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, .fd = dup(dmabuf)};
@@ -94,13 +112,22 @@ static VkResult import_memory(struct gh_vk *ctx, struct gh_image *img, int dmabu
 
 	ctx->fn.vkGetImageMemoryRequirements(ctx->device, img->image, &need);
 	type = image_memory_type(ctx, need.memoryTypeBits);
-	alloc.allocationSize = need.size + offset;
+	alloc.allocationSize = size_to_ask(dmabuf, need.size + offset, used);
 	alloc.memoryTypeIndex = (uint32_t)(type < 0 ? 0 : type);
 	r = from.fd >= 0 && type >= 0 ? ctx->fn.vkAllocateMemory(ctx->device, &alloc, NULL, &img->memory)
 				      : VK_ERROR_INVALID_EXTERNAL_HANDLE;
 	if (r != VK_SUCCESS && from.fd >= 0)
 		close(from.fd);
 	return r == VK_SUCCESS ? ctx->fn.vkBindImageMemory(ctx->device, img->image, img->memory, offset) : r;
+}
+
+// The bytes from a picture's first to its last, in its rows as they lie (four
+// bytes a pixel: the formats imported here).
+static VkDeviceSize picture_bytes(const struct gh_layout *at)
+{
+	VkDeviceSize row = at->row_pitch != 0 ? at->row_pitch : (VkDeviceSize)at->width * 4u;
+
+	return at->height == 0 ? 0 : row * (at->height - 1u) + (VkDeviceSize)at->width * 4u;
 }
 
 VkResult gh_image_import(struct gh_vk *ctx, int dmabuf, const struct gh_layout *at, VkFormat format,
@@ -121,7 +148,7 @@ VkResult gh_image_import(struct gh_vk *ctx, int dmabuf, const struct gh_layout *
 	*out = (struct gh_image){.width = at->width, .height = at->height, .format = format};
 	r = ctx->fn.vkCreateImage(ctx->device, &info, NULL, &out->image);
 	if (r == VK_SUCCESS)
-		r = import_memory(ctx, out, dmabuf, at->offset);
+		r = import_memory(ctx, out, dmabuf, at->offset, at->offset + picture_bytes(at));
 	if (r == VK_SUCCESS)
 		r = make_view(ctx, out);
 	if (r != VK_SUCCESS)

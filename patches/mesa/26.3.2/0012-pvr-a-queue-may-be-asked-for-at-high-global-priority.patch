@@ -1,0 +1,55 @@
+From: RIO
+Subject: [PATCH] pvr: a queue may be asked for at high global priority
+
+VK_KHR_global_priority offered low and medium, and a queue asked for at
+high was refused with VK_ERROR_NOT_PERMITTED before the kernel was asked.
+The kernel interface has a high priority (DRM_PVR_CTX_PRIORITY_HIGH) and
+decides who may have it (CAP_SYS_NICE), and the winsys already translates
+it. High is now offered and passed on; realtime is refused as before.
+
+RIO's display server asks for it for its own queue, so that its frame is
+not behind the jobs of a client that fills the GPU. On a VisionFive 2 its
+contexts show priority 2 in the kernel (they showed 1). Measured alone it
+did not change the display server's frame rate under such a client: what
+held that up was elsewhere (an import refused, RIO's tests/gpu/harness).
+---
+diff -ru a/src/imagination/vulkan/pvr_arch_queue.c b/src/imagination/vulkan/pvr_arch_queue.c
+--- a/src/imagination/vulkan/pvr_arch_queue.c	2026-12-27 20:27:47.663017939 -0500
++++ b/src/imagination/vulkan/pvr_arch_queue.c	2026-12-27 20:27:47.689093671 -0500
+@@ -70,6 +70,8 @@
+       return PVR_WINSYS_CTX_PRIORITY_LOW;
+    case VK_QUEUE_GLOBAL_PRIORITY_MEDIUM:
+       return PVR_WINSYS_CTX_PRIORITY_MEDIUM;
++   case VK_QUEUE_GLOBAL_PRIORITY_HIGH:
++      return PVR_WINSYS_CTX_PRIORITY_HIGH;
+    default:
+       UNREACHABLE("Invalid queue global priority.");
+    }
+@@ -96,10 +98,12 @@
+    const VkQueueGlobalPriority global_priority =
+       gp ? gp->globalPriority : VK_QUEUE_GLOBAL_PRIORITY_MEDIUM;
+ 
+-   if (global_priority == VK_QUEUE_GLOBAL_PRIORITY_REALTIME ||
+-       global_priority == VK_QUEUE_GLOBAL_PRIORITY_HIGH) {
++   /* High is the kernel's to grant (it wants CAP_SYS_NICE, and refuses a
++    * context without); a display server asks for it so that a client that
++    * fills the GPU does not hold up the frame everybody sees.
++    */
++   if (global_priority == VK_QUEUE_GLOBAL_PRIORITY_REALTIME)
+       return VK_ERROR_NOT_PERMITTED;
+-   }
+ 
+    *queue = (struct pvr_queue){ 0 };
+ 
+diff -ru a/src/imagination/vulkan/pvr_physical_device.c b/src/imagination/vulkan/pvr_physical_device.c
+--- a/src/imagination/vulkan/pvr_physical_device.c	2026-12-27 20:27:47.663143279 -0500
++++ b/src/imagination/vulkan/pvr_physical_device.c	2026-12-27 20:27:47.689226432 -0500
+@@ -1373,6 +1373,8 @@
+                VK_QUEUE_GLOBAL_PRIORITY_LOW;
+             pvr_queue_global_family_properties->priorities[priority_index++] =
+                VK_QUEUE_GLOBAL_PRIORITY_MEDIUM;
++            pvr_queue_global_family_properties->priorities[priority_index++] =
++               VK_QUEUE_GLOBAL_PRIORITY_HIGH;
+             pvr_queue_global_family_properties->priorityCount = priority_index;
+             break;
+          }

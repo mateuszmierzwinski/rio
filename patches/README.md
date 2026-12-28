@@ -34,6 +34,7 @@ switch, and what to do with it when Mesa is updated.
 | 0009 pvr: a null uniform buffer is a page of zeroes, and uniform loads are not guarded | RIO | Every uniform read tested for a null descriptor in every fragment (zink enables the feature): half of a simple shader's length | E2.15 |
 | 0010 pvr: the end-of-tile and load programs of a render are kept for the next | RIO | Two shader programs compiled from scratch for every render, every frame: gears 174 -> 241 frames a second | E2.15 |
 | 0011 pco: a strided texture's second state word is read in its own layout | RIO | `textureSize()` of a linear image (every imported dma-buf) answered half its size: the shader library read the strided texture's second state word as the ordinary one, and took its level count for a base level. Firefox drew video frames taken as GPU buffers into a quarter of their place. | none: a wrong answer |
+| 0012 pvr: a queue may be asked for at high global priority | RIO | High priority was refused before the kernel was asked, though the kernel has it and decides who may. The display server asks for it. | none measured by itself |
 
 ## gtk3/3.24.52
 
