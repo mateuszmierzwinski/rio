@@ -127,6 +127,7 @@ static void take_device(uint32_t device, uint8_t *buf) {
     for (uint32_t i = 0; i < c.hid_count; i++) {
         if (handle[i] >= 0) {
             take_interface(device, &c.hid[i], handle[i]);
+            xhci_interrupt_start(handle[i]); /* one plugged in while the poll runs: its reports from now */
         }
     }
     hid.devices++;
@@ -256,16 +257,52 @@ static void list_device(uint32_t device, uint8_t *buf) {
     on_the_bus_device[on_the_bus_count++] = device;
 }
 
+/* **A keyboard or mouse plugged in while the system runs** is taken like
+ * one found at boot (Matt, 2026-12-29: "I cannot plug in keyboard without
+ * restart"): its endpoints, its configuration, the boot protocol, and then
+ * its reports to whoever holds /dev/hid. Any other device is only listed. */
 void hiddev_usb_came(uint32_t device) {
     uint8_t *buf = kmalloc(CONFIG_ROOM);
     if (buf != NULL) {
         list_device(device, buf);
+        if (hid.installed && !hid.restarting) {
+            take_device(device, buf);
+        }
     }
     kfree(buf);
 }
 
+/* The pipes of a device that was pulled out, let go: a keyboard's held keys
+ * come up first (an empty report), so no key stays down for ever in what
+ * was reading it. */
+static void let_go_of(uint32_t device) {
+    static const uint8_t nothing_held[8];
+    bool was_ours = false;
+    for (uint32_t i = 0; i < XHCI_PIPES; i++) {
+        struct hid_pipe *p = &hid.pipe[i];
+        if (p->protocol == 0 || p->device != device) {
+            continue;
+        }
+        if (p->protocol == USBDESC_KEYBOARD) {
+            (void)hidinput_keyboard(p->keyboard, p->device, nothing_held, sizeof nothing_held, &hid.queue);
+        }
+        p->protocol = 0; /* before its state goes: a report still on its way finds nobody */
+        kfree(p->keyboard);
+        *p = (struct hid_pipe){0};
+        was_ours = true;
+    }
+    if (was_ours) {
+        hid.devices -= hid.devices != 0 ? 1u : 0u;
+        kprintf("usbhid: device %u was pulled out\n", device);
+        if (hid.holder != NULL) {
+            chardev_wake(hid.holder);
+        }
+    }
+}
+
 void hiddev_usb_went(uint32_t device) {
     uint32_t i = 0;
+    let_go_of(device);
     while (i < on_the_bus_count && on_the_bus_device[i] != device) {
         i++;
     }
@@ -299,12 +336,12 @@ static void take_every_device(void) {
 int hiddev_install(const struct device_owner *owner, bool log_records) {
     int rc;
     take_every_device();
-    if (hid.devices == 0) {
-        return KERR_NOENT;
-    }
     hid.log = log_records;
+    /* **With no keyboard or mouse at boot too**: /dev/hid and the thread are
+     * there for the one plugged in later, which until 2026-12-29 found
+     * neither and did nothing until a restart. */
     rc = xhci_poll_start();
-    rc = rc != KERR_OK ? rc
+    rc = rc != KERR_OK && rc != KERR_NOENT ? rc
                        : chardev_register(&(struct chardev){.path = HIDDEV_PATH,
                                                             .ops = &hid_ops,
                                                             .owner = *owner,
@@ -329,7 +366,7 @@ int hiddev_restart(void) {
     }
     hid.devices = 0;
     take_every_device();
-    rc = hid.devices == 0 ? KERR_NOENT : xhci_poll_start();
+    rc = xhci_poll_start();
     hid.restarting = false;
-    return rc;
+    return rc == KERR_NOENT ? KERR_OK : rc; /* none there now: one may come */
 }

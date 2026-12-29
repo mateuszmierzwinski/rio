@@ -19,7 +19,7 @@
 #define SEEN_MAX (PARTITION_MAX * 4u)
 #define LAST_MAX 96u
 
-static const char *(*model_of)(const char *kind);
+static const char *(*model_of)(const char *kind, const char *name);
 static bool busy;
 static char last[LAST_MAX];
 static int last_rc;
@@ -36,7 +36,7 @@ void diskctl_set_sync(int (*sync)(void)) {
     sync_all = sync;
 }
 
-void diskctl_set_model_of(const char *(*fn)(const char *kind)) {
+void diskctl_set_model_of(const char *(*fn)(const char *kind, const char *name)) {
     model_of = fn;
 }
 
@@ -110,7 +110,7 @@ static uint32_t disk_line(char *out, uint32_t room, uint32_t d) {
     if (!disk_facts_of(d, &f)) {
         return 0;
     }
-    model = model_of != NULL ? model_of(f.kind) : NULL;
+    model = model_of != NULL ? model_of(f.kind, f.name) : NULL;
     return (uint32_t)kfmt_snprintf(out, room, "disk %s %s %llu %u %s %s %s\n", f.name, f.kind,
                                    (unsigned long long)(f.dev->blocks * f.dev->block_size),
                                    f.dev->block_size, table_name(f.table),

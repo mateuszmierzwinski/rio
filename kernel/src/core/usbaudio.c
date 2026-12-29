@@ -1,0 +1,134 @@
+#include "core/usbaudio.h"
+
+#include <stddef.h>
+
+#include "core/errno.h"
+
+#define DT_CONFIGURATION 2u
+#define DT_INTERFACE 4u
+#define DT_ENDPOINT 5u
+#define DT_CS_INTERFACE 0x24u
+#define DT_CS_ENDPOINT 0x25u
+#define CLASS_AUDIO 1u
+#define SUBCLASS_STREAMING 2u
+#define AS_FORMAT_TYPE 2u /* the class-specific interface descriptor that says the format */
+#define FORMAT_TYPE_I 1u  /* plain samples, a subframe a channel */
+#define EP_ISOCHRONOUS 1u
+#define EP_GENERAL 1u     /* the class-specific endpoint descriptor */
+
+/* What the walk has gathered about the setting it is in. */
+struct setting {
+    bool streaming;  /* an AudioStreaming interface's setting other than 0 */
+    bool format_fits;
+    bool has_endpoint;
+    struct usbaudio_stream s;
+};
+
+static uint32_t le24(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
+}
+
+/* FORMAT_TYPE: bFormatType, bNrChannels, bSubframeSize, bBitResolution,
+ * bSamFreqType (0: a range of two, else that many rates), then the rates. */
+static void take_format(struct setting *g, const uint8_t *d, uint32_t n) {
+    uint32_t listed = n >= 8u ? d[7] : 0u, count = listed == 0 ? 2u : listed;
+    if (n < 8u || d[3] != FORMAT_TYPE_I || 8u + count * 3u > n) {
+        return;
+    }
+    g->s.channels = d[4];
+    g->s.bits = d[6];
+    g->s.any_rate_between = listed == 0;
+    g->s.rates = 0;
+    for (uint32_t i = 0; i < count && g->s.rates < USBAUDIO_RATES; i++) {
+        g->s.rate[g->s.rates++] = le24(d + 8u + i * 3u);
+    }
+    g->format_fits = d[4] == 2u && d[5] == 2u && d[6] == 16u;
+}
+
+static void take_endpoint(struct setting *g, const uint8_t *d, uint32_t n, bool recording) {
+    bool in = n >= 7u && (d[2] & 0x80u) != 0;
+    if (n < 7u || (d[3] & 3u) != EP_ISOCHRONOUS || in != recording) {
+        return;
+    }
+    g->s.endpoint = d[2];
+    g->s.max_packet = (uint16_t)((d[4] | ((uint32_t)d[5] << 8)) & 0x7ffu);
+    g->s.b_interval = d[6];
+    g->has_endpoint = true;
+}
+
+/* One descriptor of the walk taken into the setting it belongs to. */
+static void take(struct setting *g, const uint8_t *d, uint32_t n, bool recording) {
+    if (d[1] == DT_INTERFACE && n >= 9u) {
+        struct usbaudio_stream fresh = {.configuration = g->s.configuration, .interface = d[2], .setting = d[3]};
+        g->streaming = d[5] == CLASS_AUDIO && d[6] == SUBCLASS_STREAMING && d[3] != 0;
+        g->format_fits = g->has_endpoint = false;
+        g->s = fresh;
+    } else if (g->streaming && d[1] == DT_CS_INTERFACE && n >= 3u && d[2] == AS_FORMAT_TYPE) {
+        take_format(g, d, n);
+    } else if (g->streaming && d[1] == DT_ENDPOINT) {
+        take_endpoint(g, d, n, recording);
+    } else if (g->streaming && d[1] == DT_CS_ENDPOINT && n >= 4u && d[2] == EP_GENERAL) {
+        g->s.rate_is_set = (d[3] & 1u) != 0; /* bmAttributes bit 0: sampling frequency control */
+    }
+}
+
+static bool complete(const struct setting *g) {
+    return g->streaming && g->format_fits && g->has_endpoint && g->s.max_packet != 0 && g->s.rates != 0;
+}
+
+int usbaudio_find(const uint8_t *bytes, uint32_t len, bool recording, struct usbaudio_stream *out) {
+    struct setting g = {0};
+    uint32_t total = len >= 9u ? (uint32_t)bytes[2] | ((uint32_t)bytes[3] << 8) : 0u;
+    if (len < 9u || bytes[0] < 9u || bytes[1] != DT_CONFIGURATION || total < 9u) {
+        return KERR_INVAL;
+    }
+    total = total < len ? total : len;
+    g.s.configuration = bytes[5];
+    for (uint32_t at = bytes[0]; at + 2u <= total;) {
+        uint32_t n = bytes[at];
+        if (n < 2u || at + n > total) {
+            break; /* a descriptor that says it is shorter than its header, or runs past the end */
+        }
+        if (bytes[at + 1u] == DT_INTERFACE && complete(&g)) {
+            break; /* the setting before this one was the one */
+        }
+        take(&g, bytes + at, n, recording);
+        at += n;
+    }
+    if (!complete(&g)) {
+        return KERR_NOENT;
+    }
+    *out = g.s;
+    return KERR_OK;
+}
+
+bool usbaudio_takes(const struct usbaudio_stream *s, uint32_t rate) {
+    if (s->any_rate_between) {
+        return s->rates >= 2u && rate >= s->rate[0] && rate <= s->rate[1];
+    }
+    for (uint32_t i = 0; i < s->rates; i++) {
+        if (s->rate[i] == rate) {
+            return true;
+        }
+    }
+    return false;
+}
+
+struct usbaudio_request usbaudio_set_rate(uint8_t endpoint, uint32_t rate) {
+    return (struct usbaudio_request){.type = 0x22u, /* to the device, class, an endpoint */
+                                     .request = 0x01u, /* SET_CUR */
+                                     .value = 0x0100u, /* SAMPLING_FREQ_CONTROL */
+                                     .index = endpoint,
+                                     .length = 3u,
+                                     .data = {(uint8_t)rate, (uint8_t)(rate >> 8), (uint8_t)(rate >> 16)}};
+}
+
+uint32_t usbaudio_packet_frames(uint32_t rate, uint32_t *carry) {
+    uint32_t frames = rate / 1000u;
+    *carry += rate % 1000u;
+    if (*carry >= 1000u) {
+        *carry -= 1000u;
+        frames++;
+    }
+    return frames;
+}

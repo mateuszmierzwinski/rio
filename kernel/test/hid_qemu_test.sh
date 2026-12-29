@@ -47,6 +47,9 @@ devices="-device usb-kbd,bus=usbx.0 -device usb-mouse,bus=usbx.0"
 if [ "${HID_THROUGH_HUB:-}" = 1 ]; then
     devices="-device usb-hub,bus=usbx.0,port=1 -device usb-kbd,bus=usbx.0,port=1.1 -device usb-mouse,bus=usbx.0,port=1.3"
 fi
+if [ "${HID_THROUGH_HUB:-}" = 2 ]; then # a hub in a hub's port, the mouse behind both
+    devices="-device usb-hub,bus=usbx.0,port=1 -device usb-hub,bus=usbx.0,port=1.2 -device usb-kbd,bus=usbx.0,port=1.1 -device usb-mouse,bus=usbx.0,port=1.2.3"
+fi
 QEMU_DRIVER="$driver" \
 QEMU_EXTRA="-device qemu-xhci,id=usbx $devices" \
 MINIKERN_EXTRA="minikern.usb ${MINIKERN_EXTRA:-}" \

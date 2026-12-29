@@ -459,10 +459,11 @@ static void name_the_volumes(void) {
 static struct partition other_parts[WAYS][PARTITION_MAX];
 
 /* **Every disk the kernel knows**, the root's first: what a partitioning
- * tool lists. One for each way of attaching and one that came after the
- * boot (a USB drive). `dev` and `table` point at storage that lives as long
+ * tool lists. One for each way of attaching and LATE_DISKS that came after
+ * the boot's own (USB drives). `dev` and `table` point at storage that lives as long
  * as the kernel does, because presented volumes read through `dev`. */
-#define DISKS (WAYS + 1u)
+#define LATE_DISKS 4u /* as many as the USB disk driver brings (USBDISK_MAX) */
+#define DISKS (WAYS + LATE_DISKS)
 
 struct known_disk {
     struct blockdev *dev;
@@ -550,35 +551,66 @@ static bool never_probed(uint32_t i) {
     return vol_info[i].fstype == NULL;
 }
 
-/* **A disk that came after the boot's own** (a USB drive, plan K10.1): its
- * table read and its volumes presented, listed and not mounted, as every
- * disk but the root's is. One such disk: its device and its table are kept
- * here, because the presented volumes point into them. */
-static struct blockdev late_disk;
-static struct partition late_parts[PARTITION_MAX];
-static uint32_t late_index = DISKS;
+/* **Disks that came after the boot's own** (USB drives, plan K10.1): the
+ * table read and the volumes presented, listed and mounted only when asked
+ * or by the automount. Each one's device and table are kept here, because
+ * the presented volumes point into them; `index` is its place among the
+ * known disks, DISKS while the entry is free. */
+static struct late_disk {
+    struct blockdev dev;
+    struct partition parts[PARTITION_MAX];
+    uint32_t index;
+    bool taken;
+} late[LATE_DISKS];
+
+static struct late_disk *spare_late_disk(void) {
+    for (uint32_t i = 0; i < LATE_DISKS; i++) {
+        if (!late[i].taken) {
+            return &late[i];
+        }
+    }
+    return NULL;
+}
+
+/* A place among the known disks for one that came late: one a disk that
+ * went left free, or the next. DISKS when there is none. */
+static uint32_t place_for_a_late_disk(void) {
+    for (uint32_t d = 0; d < disks_known; d++) {
+        if (!disks[d].there && disks[d].late) {
+            return d;
+        }
+    }
+    return disks_known < DISKS ? disks_known : DISKS;
+}
 
 int disk_add(const struct blockdev *dev, const char *base) {
-    uint32_t found = 0, before = vol_count;
+    uint32_t found = 0, d = place_for_a_late_disk();
+    int mine = 0;
     enum partition_table kind = PARTITION_TABLE_NONE;
+    struct late_disk *l = spare_late_disk();
     int rc = KERR_IO;
-    if (late_index != DISKS || dev == NULL || dev->blocks == 0 || disks_known == DISKS) {
-        return late_index != DISKS ? KERR_BUSY : KERR_INVAL;
+    if (l == NULL || d == DISKS || dev == NULL || dev->blocks == 0) {
+        return dev == NULL || dev->blocks == 0 ? KERR_INVAL : KERR_BUSY;
     }
-    late_disk = *dev;
+    l->dev = *dev;
     for (uint32_t a = 0; rc == KERR_IO && a < DECIDING_READS; a++) {
-        rc = partition_scan_table(&late_disk, late_parts, PARTITION_MAX, &found, &kind);
+        rc = partition_scan_table(&l->dev, l->parts, PARTITION_MAX, &found, &kind);
     }
     if (rc != KERR_OK) {
         return rc;
     }
-    late_index = know_a_disk(&late_disk, late_parts, "usb", kind);
-    disks[late_index].base = base;
-    disks[late_index].late = true;
-    present_disk(&late_disk, late_parts, found, base, late_index);
+    disks[d] = (struct known_disk){.dev = &l->dev, .table = l->parts, .base = base, .kind = "usb",
+                                   .table_kind = kind, .there = true, .late = true};
+    disks_known += d == disks_known ? 1u : 0u;
+    l->index = d;
+    l->taken = true;
+    present_disk(&l->dev, l->parts, found, base, d);
     probe_volumes_that(never_probed);
     name_the_volumes();
-    return (int)(vol_count - before);
+    for (uint32_t v = 0; v < vol_count; v++) {
+        mine += vol_used[v] && vol_disk[v] == d ? 1 : 0; /* counted, not measured: a volume may fill a hole */
+    }
+    return mine;
 }
 
 uint32_t disk_count(void) {
@@ -706,9 +738,8 @@ int disk_reread(uint32_t d, bool (*in_use)(uint32_t vol)) {
     return KERR_OK;
 }
 
-int disk_remove_late(bool (*in_use)(uint32_t vol)) {
-    uint32_t d = late_index;
-    if (d == DISKS) {
+int disk_remove(uint32_t d, bool (*in_use)(uint32_t vol)) {
+    if (d >= disks_known || !disks[d].there || !disks[d].late) {
         return KERR_NOENT;
     }
     for (uint32_t v = 0; v < vol_count; v++) {
@@ -721,9 +752,10 @@ int disk_remove_late(bool (*in_use)(uint32_t vol)) {
             drop_volume(v - 1u);
         }
     }
-    disks[d].there = false;
-    disks_known = d; /* the late disk is always the last known */
-    late_index = DISKS;
+    disks[d].there = false; /* its place stays, free for the next that comes */
+    for (uint32_t i = 0; i < LATE_DISKS; i++) {
+        late[i].taken = late[i].taken && late[i].index != d;
+    }
     name_the_volumes();
     return KERR_OK;
 }

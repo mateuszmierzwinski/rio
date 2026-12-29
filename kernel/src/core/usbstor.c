@@ -153,14 +153,18 @@ bool usbstor_sense(const uint8_t *in, uint32_t bytes, uint8_t *key, uint8_t *cod
     return true;
 }
 
-/* `bytes` bytes of the device's as text: what is not printable made '?', the blanks at the end cut. */
+/* `bytes` bytes of the device's as text: what is not printable made '?', the
+ * blanks at the end cut. A field with nothing printable in it (an adapter
+ * that fills its product with zeros, as a Sabrent one does) is no text. */
 static void text_of(char *to, const uint8_t *from, uint32_t bytes) {
-    uint32_t end = 0;
+    uint32_t end = 0, printable = 0;
     for (uint32_t i = 0; i < bytes; i++) {
-        to[i] = from[i] >= 0x20u && from[i] < 0x7fu ? (char)from[i] : '?';
+        bool ok = from[i] >= 0x20u && from[i] < 0x7fu;
+        to[i] = ok ? (char)from[i] : '?';
         end = to[i] != ' ' ? i + 1u : end;
+        printable += ok && from[i] != ' ' ? 1u : 0u;
     }
-    to[end] = '\0';
+    to[printable != 0 ? end : 0] = '\0';
 }
 
 bool usbstor_identity(const uint8_t *in, uint32_t bytes, char maker[9], char product[17], bool *removable) {

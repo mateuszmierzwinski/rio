@@ -39,8 +39,17 @@
 struct usbhub_descriptor {
     uint8_t ports;        /* bNbrPorts, at most USBHUB_PORTS_MAX kept */
     uint32_t power_on_ms; /* bPwrOn2PwrGood, in milliseconds */
-    uint8_t think_time;   /* the TT think time, wHubCharacteristics bits 5-6 */
+    uint8_t think_time;   /* the TT think time, wHubCharacteristics bits 5-6; 0 for a SuperSpeed hub */
+    bool super;           /* a SuperSpeed hub's descriptor (type 0x2a): no translator, its own port status bits */
 };
+
+/* The descriptor types to ask a hub for: a SuperSpeed hub answers only the second. */
+#define USBHUB_DESCRIPTOR 0x29u
+#define USBHUB_DESCRIPTOR_SUPER 0x2au
+#define USBHUB_REQUEST_SET_DEPTH 12u /* SuperSpeed hubs: how many hubs are above it */
+#define USBHUB_FEATURE_C_PORT_LINK_STATE 25u
+#define USBHUB_FEATURE_C_BH_PORT_RESET 29u
+#define USBHUB_SUPER_LINK_MASK (0xfu << 5) /* a SuperSpeed port's link state: 0 is U0, running */
 
 /* A hub descriptor (type 0x29), `len` bytes. False when it is not one: too
  * short, the wrong type, a length past `len`, or no port. More ports than a

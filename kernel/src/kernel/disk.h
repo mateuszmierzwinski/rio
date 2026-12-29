@@ -65,8 +65,9 @@ const struct blockdev *disk_volume(uint32_t i);
  * is read and its volumes join the list after those there, named `base`
  * and the partition's number (`sda1`), or `base` alone for a disk with no
  * table. Listed and mountable by name, never mounted here. How many volumes
- * it gave, or a negative error: KERR_BUSY when one such disk is there
- * already, the read's error when its table could not be read. */
+ * it gave, or a negative error: KERR_BUSY when there is no room for another
+ * such disk (four at once), the read's error when its table could not be
+ * read. */
 int disk_add(const struct blockdev *dev, const char *base);
 
 /* **The disks themselves**, for a tool that partitions and formats (plan
@@ -112,9 +113,10 @@ void disk_reprobe(uint32_t vol);
  * `in_use` says a volume that would be dropped is mounted. */
 int disk_reread(uint32_t d, bool (*in_use)(uint32_t vol));
 
-/* The disk `disk_add` brought is gone: its volumes dropped, so another may
- * come. KERR_BUSY while `in_use` says one of them is mounted. */
-int disk_remove_late(bool (*in_use)(uint32_t vol));
+/* Disk `d`, one `disk_add` brought, is gone: its volumes dropped and its
+ * place free for the next. KERR_BUSY while `in_use` says one of them is
+ * mounted, KERR_NOENT when `d` is no such disk. */
+int disk_remove(uint32_t d, bool (*in_use)(uint32_t vol));
 
 /* How many of the volumes are on the root's disk: they come first, and
  * they are the ones mounted at boot. The rest are other disks', presented

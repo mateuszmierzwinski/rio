@@ -6,7 +6,9 @@
  * It sets up a ring of four 10 ms periods, fills it, starts it, and refills each
  * period as the kernel says it was played. At the end it says how many frames
  * were played in how long — the rate the jack really ran at — and whether the
- * ring ever ran dry (an underrun). Hearing it is for a person at the board. */
+ * ring ever ran dry (an underrun). Hearing it is for a person at the board.
+ * PCM_DEVICE in the environment names another output (/dev/pcm1: a USB sound
+ * device, plan K10.2). */
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -151,9 +153,10 @@ static void fill_a_period(struct player *p, struct source *s) {
 
 static int open_the_jack(struct player *p, uint32_t rate) {
     size_t bytes;
-    p->fd = open("/dev/pcm0", O_RDWR);
+    const char *device = getenv("PCM_DEVICE") != NULL ? getenv("PCM_DEVICE") : "/dev/pcm0";
+    p->fd = open(device, O_RDWR);
     if (p->fd < 0) {
-        perror("pcmplay: /dev/pcm0");
+        perror(device);
         return -1;
     }
     p->setup = (struct pcm_setup){.rate = rate, .period_frames = rate * PERIOD_MS / 1000u, .periods = PERIODS};

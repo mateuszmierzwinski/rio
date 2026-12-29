@@ -775,6 +775,8 @@ static void wait_for_something(uint64_t until) {
     }
 }
 
+static bool isoch_took(const struct trb *e); /* below, with the isochronous endpoints */
+
 /* Waits for the event `wanted` names: among those the poll kept for waits, then on the ring. What
  * is met on the ring and is not it is kept for the poll when it is somebody's. */
 static int await_event_until(const struct usbevents_wanted *wanted, struct trb *out, uint64_t until) {
@@ -792,6 +794,9 @@ static int await_event_until(const struct usbevents_wanted *wanted, struct trb *
             continue;
         }
         e = as_usbevent(out);
+        if (isoch_took(out)) {
+            continue; /* a sound or picture packet's: counted, nobody's answer */
+        }
         if (usbevents_is(&e, wanted)) {
             return KERR_OK;
         }
@@ -939,6 +944,7 @@ struct enumerated {
     struct xhci_device info;
     uint32_t root_port; /* the root hub's port it is reached through */
     uint32_t route;     /* the route string: 0 on a root port */
+    uint32_t tier;      /* how many hubs are between it and the root port */
     uint32_t tt_slot;   /* the hub whose transaction translator reaches it; 0: none */
     uint32_t tt_port;
     uint32_t hub_ports; /* a hub's, once configured */
@@ -1243,6 +1249,8 @@ static int hub_port_feature(struct enumerated *hub, uint8_t request, uint16_t fe
     return control(hub, &s, 0);
 }
 
+#define SPEED_SUPER 4u /* the port speed ID of SuperSpeed; above it, faster still */
+
 /* wPortStatus and wPortChange of one of the hub's ports. */
 static int hub_port_status(struct enumerated *hub, uint32_t port, uint32_t *status, uint32_t *change) {
     const struct xhci_setup get = {0xa3u, 0u, 0, (uint16_t)port, 4u};
@@ -1298,11 +1306,17 @@ static int power_the_ports(struct enumerated *hub, uint32_t ports, uint32_t powe
 /* A hub on a root port, made ready: configured, its descriptor read, told to
  * the controller, its ports powered. */
 static int configure_the_hub(struct enumerated *hub, struct usbhub_descriptor *d) {
-    static const struct xhci_setup hub_descriptor = {0xa0u, 6u, 0x2900u, 0, 32u};
+    bool super = hub->speed >= SPEED_SUPER;
+    const struct xhci_setup hub_descriptor = {0xa0u, 6u, (uint16_t)((super ? USBHUB_DESCRIPTOR_SUPER : USBHUB_DESCRIPTOR) << 8),
+                                              0, super ? 12u : 32u};
+    const struct xhci_setup depth = {0x20u, USBHUB_REQUEST_SET_DEPTH, (uint16_t)hub->tier, 0, 0};
     int rc = configure_first(hub);
     rc = rc != KERR_OK ? rc : control(hub, &hub_descriptor, hub->buffer_phys);
-    if (rc != KERR_OK || !usbhub_parse(hub->buffer, 32u, d)) {
+    if (rc != KERR_OK || !usbhub_parse(hub->buffer, hub_descriptor.length, d)) {
         return rc != KERR_OK ? rc : KERR_IO;
+    }
+    if (super && control(hub, &depth, 0) != KERR_OK) {
+        kprintf("xhci: the SuperSpeed hub in slot %u did not take its depth; going on\n", hub->slot);
     }
     if (tell_the_controller_it_is_a_hub(hub, d) != KERR_OK) {
         kprintf("xhci: the controller was not told slot %u is a hub; going on\n", hub->slot);
@@ -1313,12 +1327,22 @@ static int configure_the_hub(struct enumerated *hub, struct usbhub_descriptor *d
     return rc;
 }
 
+/* Whether `status` is a SuperSpeed hub's port that is enabled with its link running (U0). */
+static bool super_port_runs(const struct enumerated *hub, uint32_t status) {
+    return hub->speed >= SPEED_SUPER && (status & USBHUB_STATUS_ENABLE) != 0u &&
+           (status & USBHUB_SUPER_LINK_MASK) == 0u;
+}
+
 /* Resets a connected port and waits for its reset to end; `status` is the
- * port's status after it (enabled, and the speed). */
+ * port's status before it, and after it (enabled, and the speed). */
 static int reset_hub_port(struct enumerated *hub, uint32_t port, uint32_t *status) {
     uint32_t change = 0;
     uint64_t until = timer_ns() + HUB_RESET_TIMEOUT_NS;
-    int rc = hub_port_feature(hub, USB_SET_FEATURE, USBHUB_FEATURE_PORT_RESET, port);
+    int rc;
+    if (super_port_runs(hub, *status)) {
+        return KERR_OK; /* a SuperSpeed port trains and enables by itself, as a root port does */
+    }
+    rc = hub_port_feature(hub, USB_SET_FEATURE, USBHUB_FEATURE_PORT_RESET, port);
     while (rc == KERR_OK && (change & USBHUB_CHANGE_RESET) == 0u && timer_ns() < until) {
         spin_ns(HUB_STATUS_POLL_NS);
         rc = hub_port_status(hub, port, status, &change);
@@ -1328,6 +1352,10 @@ static int reset_hub_port(struct enumerated *hub, uint32_t port, uint32_t *statu
     }
     (void)hub_port_feature(hub, USB_CLEAR_FEATURE, USBHUB_FEATURE_C_PORT_RESET, port);
     (void)hub_port_feature(hub, USB_CLEAR_FEATURE, USBHUB_FEATURE_C_PORT_CONNECTION, port);
+    if (hub->speed >= SPEED_SUPER) {
+        (void)hub_port_feature(hub, USB_CLEAR_FEATURE, USBHUB_FEATURE_C_BH_PORT_RESET, port);
+        (void)hub_port_feature(hub, USB_CLEAR_FEATURE, USBHUB_FEATURE_C_PORT_LINK_STATE, port);
+    }
     spin_ns(HUB_RESET_RECOVERY_NS);
     return KERR_OK;
 }
@@ -1335,11 +1363,16 @@ static int reset_hub_port(struct enumerated *hub, uint32_t port, uint32_t *statu
 /* The place of what answered on the hub's port: its route, speed, and the
  * hub's translator when it is slower than a high-speed hub. */
 static void place_behind(const struct enumerated *hub, uint32_t port, uint32_t status, struct enumerated *dev) {
-    *dev = (struct enumerated){.root_port = hub->root_port, .speed = usbhub_speed(status)};
-    (void)usbhub_route(hub->route, 0u, port, &dev->route); /* the hub is on a root port: tier 0 */
+    /* Behind a SuperSpeed hub everything is SuperSpeed: its status word's bits 9 and 10 are not speeds. */
+    *dev = (struct enumerated){.root_port = hub->root_port, .tier = hub->tier + 1u,
+                               .speed = hub->speed >= SPEED_SUPER ? hub->speed : usbhub_speed(status)};
+    (void)usbhub_route(hub->route, hub->tier, port, &dev->route);
     if (usbhub_needs_tt(hub->speed, dev->speed)) {
         dev->tt_slot = hub->slot;
         dev->tt_port = port;
+    } else if (dev->speed != 3u && hub->tt_slot != 0u) {
+        dev->tt_slot = hub->tt_slot; /* behind a full-speed hub: the translator that reaches that hub */
+        dev->tt_port = hub->tt_port;
     }
 }
 
@@ -1394,13 +1427,14 @@ static struct enumerated *enumerate_hub_port(struct enumerated *hub, uint32_t po
     return dev;
 }
 
-/* Every hub among the first `roots` devices (those on root ports), and what
- * is on its ports. A hub behind a hub is enumerated but not looked into. */
-static void enumerate_behind_hubs(uint32_t roots) {
-    for (uint32_t i = 0; i < roots; i++) {
+/* Every hub, and what is on its ports: a hub found behind a hub is looked
+ * into in its turn (the list grows as the walk goes), as deep as a route
+ * string can say (five hubs). */
+static void enumerate_behind_hubs(void) {
+    for (uint32_t i = 0; i < usb.count; i++) {
         struct enumerated *hub = &usb.dev[i];
         struct usbhub_descriptor d;
-        if (hub->info.device_class != USB_CLASS_HUB) {
+        if (hub->info.device_class != USB_CLASS_HUB || hub->tier >= USBHUB_TIERS_MAX) {
             continue;
         }
         if (configure_the_hub(hub, &d) != KERR_OK) {
@@ -1435,7 +1469,7 @@ uint32_t xhci_enumerate_all(void) {
             *dev = (struct enumerated){0};
         }
     }
-    enumerate_behind_hubs(usb.count);
+    enumerate_behind_hubs();
     return usb.count;
 }
 
@@ -1538,12 +1572,25 @@ static int configure_interrupt_endpoint(struct enumerated *dev, const struct pip
                       TRB_SET_TYPE(TRB_CONFIGURE_ENDPOINT) | TRB_SLOT(dev->slot), &event);
 }
 
+static void pipe_queue(struct pipe *p, phys_t buffer); /* below, with the poll */
+
+/* An interrupt pipe's entry: one a device left (its page and ring kept), or
+ * the next never used. NULL when every one is in use. */
+static struct pipe *spare_pipe(void) {
+    for (uint32_t i = 0; i < pipes.count; i++) {
+        if (pipes.p[i].gone) {
+            return &pipes.p[i];
+        }
+    }
+    return pipes.count < XHCI_PIPES ? &pipes.p[pipes.count] : NULL;
+}
+
 static int interrupt_args_ok(uint32_t device, uint8_t endpoint, uint16_t max_packet) {
     if (device >= usb.count) {
         return KERR_NOENT;
     }
-    if (pipes.polling || pipes.count == XHCI_PIPES) {
-        return pipes.polling ? KERR_BUSY : KERR_NOMEM;
+    if (spare_pipe() == NULL) {
+        return KERR_NOMEM;
     }
     if ((endpoint & 0x80u) == 0 || usbdesc_dci(endpoint) == 0 || max_packet == 0 ||
         max_packet > PIPE_BUFFER) {
@@ -1552,22 +1599,60 @@ static int interrupt_args_ok(uint32_t device, uint8_t endpoint, uint16_t max_pac
     return KERR_OK;
 }
 
-int xhci_interrupt_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t b_interval) {
-    struct pipe *p = &pipes.p[pipes.count];
-    int rc = interrupt_args_ok(device, endpoint, max_packet);
-    if (rc != KERR_OK) {
-        return rc;
+/* The pipe's page and ring: the ones its entry had from a device that left,
+ * emptied, or new ones. */
+static int ready_the_pipes_memory(struct pipe *p) {
+    if (p->data == NULL) {
+        p->data = dma_page(&p->data_phys);
     }
-    *p = (struct pipe){.dev = &usb.dev[device], .dci = usbdesc_dci(endpoint), .length = max_packet};
-    p->data = dma_page(&p->data_phys);
-    if (p->data == NULL || xring_make(&p->ring) != KERR_OK) {
+    if (p->data == NULL) {
         return KERR_NOMEM;
     }
-    rc = configure_interrupt_endpoint(p->dev, p, usbdesc_xhci_interval(p->dev->speed, b_interval));
+    if (p->ring.trbs == NULL) {
+        return xring_make(&p->ring);
+    }
+    for (uint32_t i = 0; i < RING_ENTRIES; i++) {
+        p->ring.trbs[i] = (struct trb){0};
+    }
+    p->ring.index = 0;
+    p->ring.cycle = true;
+    return KERR_OK;
+}
+
+int xhci_interrupt_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t b_interval) {
+    int rc = interrupt_args_ok(device, endpoint, max_packet);
+    struct pipe *p = spare_pipe(), kept;
     if (rc != KERR_OK) {
         return rc;
     }
-    return (int)pipes.count++;
+    kept = p->gone ? *p : (struct pipe){0};
+    *p = (struct pipe){.dev = &usb.dev[device], .dci = usbdesc_dci(endpoint), .length = max_packet, .data = kept.data,
+                       .data_phys = kept.data_phys, .ring = kept.ring, .gone = kept.gone};
+    rc = ready_the_pipes_memory(p);
+    if (rc == KERR_OK) {
+        bus_take();
+        rc = configure_interrupt_endpoint(p->dev, p, usbdesc_xhci_interval(p->dev->speed, b_interval));
+        bus_give();
+    }
+    if (rc != KERR_OK) {
+        return rc; /* a reused entry stays gone: free again */
+    }
+    p->gone = false;
+    pipes.count += p == &pipes.p[pipes.count] ? 1u : 0u;
+    return (int)(p - pipes.p);
+}
+
+void xhci_interrupt_start(int pipe) {
+    struct pipe *p = pipe >= 0 && (uint32_t)pipe < pipes.count ? &pipes.p[pipe] : NULL;
+    if (p == NULL || p->gone || !pipes.polling) {
+        return; /* before the poll starts: xhci_poll_start queues every pipe's transfers */
+    }
+    bus_take();
+    for (uint32_t t = 0; t < PIPE_TRANSFERS; t++) {
+        pipe_queue(p, p->data_phys + t * PIPE_BUFFER);
+    }
+    ring_doorbell(p->dev->slot, p->dci);
+    bus_give();
 }
 
 /* ── bulk endpoints (plan K10.1): a transfer at a time, waited for ────── */
@@ -1742,6 +1827,197 @@ int xhci_bulk(int pipe, phys_t buffer, uint32_t length, uint32_t *moved) {
     return rc;
 }
 
+/* ── isochronous endpoints (plan K10.2: sound; K10.3: pictures) ─────────────
+ * A packet every frame, on time or not at all: nothing is retried, and
+ * nothing waits. The class driver queues packets a few frames ahead and asks
+ * now and then how many have gone (`xhci_isoch_done`); it never waits for
+ * one. Each packet is one TRB that asks for an event, started "as soon as
+ * possible" (SIA), which leaves the frame numbers to the controller. */
+#define ISOCH_PIPES 2u
+#define TRB_ISOCH 5u
+#define TRB_SIA (1u << 31)
+#define EP_TYPE_ISOCH_OUT 1u
+#define EP_TYPE_ISOCH_IN 5u
+#define COMPLETION_RING_UNDERRUN 14u /* an OUT endpoint's frame came with nothing queued */
+#define COMPLETION_RING_OVERRUN 15u  /* an IN endpoint's, with nowhere to put it */
+
+struct isoch_pipe {
+    struct enumerated *dev;
+    struct xring ring;
+    uint32_t dci;
+    bool in;
+    bool gone;          /* its device was pulled out, or it was closed: the entry and its ring are free */
+    uint32_t in_flight; /* packets queued and not yet answered for */
+    uint32_t finished;  /* answered for since the driver last asked */
+    uint64_t packets, late, failed; /* sent in all; frames with nothing queued; packets that ended in an error */
+};
+
+static struct {
+    struct isoch_pipe p[ISOCH_PIPES];
+    uint32_t count;
+} isochs;
+
+static struct isoch_pipe *isoch_of(uint32_t slot, uint32_t dci) {
+    for (uint32_t i = 0; i < isochs.count; i++) {
+        if (!isochs.p[i].gone && isochs.p[i].dev->slot == slot && isochs.p[i].dci == dci) {
+            return &isochs.p[i];
+        }
+    }
+    return NULL;
+}
+
+/* A transfer event that is an isochronous endpoint's, counted: true then.
+ * Whoever reads the event ring asks this first, so such an event is never
+ * kept for somebody else nor taken for a wait's answer. */
+static bool isoch_took(const struct trb *e) {
+    struct isoch_pipe *p = TRB_TYPE(e->control) == TRB_EVENT_TRANSFER ? isoch_of(e->control >> 24, (e->control >> 16) & 0x1fu) : NULL;
+    uint32_t code = COMPLETION_CODE(e->status);
+    if (p == NULL) {
+        return false;
+    }
+    if (code == COMPLETION_RING_UNDERRUN || code == COMPLETION_RING_OVERRUN) {
+        p->late++; /* no packet of ours: the frame went by empty */
+        return true;
+    }
+    p->in_flight -= p->in_flight != 0 ? 1u : 0u;
+    p->finished++;
+    p->packets++;
+    p->failed += code != COMPLETION_SUCCESS && code != COMPLETION_SHORT_PACKET ? 1u : 0u;
+    return true;
+}
+
+/* The endpoint's context: isochronous, no retries, a packet of at most
+ * `max_packet` every 2^interval microframes. */
+static void write_isoch_context(struct enumerated *dev, const struct isoch_pipe *p, uint16_t max_packet, uint8_t interval) {
+    void *ic = dev->input_context;
+    uint32_t at = p->dci + 1u;
+    for (uint32_t w = 0; w < xhci.context_bytes / 4u; w++) {
+        *context_word(ic, at, w) = 0;
+    }
+    *context_word(ic, at, 0) = (uint32_t)interval << 16;
+    *context_word(ic, at, 1) = ((p->in ? EP_TYPE_ISOCH_IN : EP_TYPE_ISOCH_OUT) << 3) | ((uint32_t)max_packet << 16);
+    *context_word(ic, at, 2) = (uint32_t)p->ring.phys | 1u;
+    *context_word(ic, at, 3) = (uint32_t)(p->ring.phys >> 32);
+    *context_word(ic, at, 4) = (uint32_t)max_packet | ((uint32_t)max_packet << 16); /* the average packet, and the most a frame carries */
+}
+
+static int configure_isoch_endpoint(struct enumerated *dev, const struct isoch_pipe *p, uint16_t max_packet, uint8_t interval) {
+    struct trb event;
+    void *ic = dev->input_context;
+    dev->context_entries = p->dci > dev->context_entries ? p->dci : dev->context_entries;
+    *context_word(ic, 0, 0) = 0;
+    *context_word(ic, 0, 1) = 1u | (1u << p->dci);
+    *context_word(ic, 1, 0) = (*context_word(ic, 1, 0) & ~(0x1fu << 27)) | (dev->context_entries << 27);
+    write_isoch_context(dev, p, max_packet, interval);
+    __asm__ volatile("fence w, w" : : : "memory");
+    return do_command(dev->input_context_phys, TRB_SET_TYPE(TRB_CONFIGURE_ENDPOINT) | TRB_SLOT(dev->slot), &event);
+}
+
+static struct isoch_pipe *spare_isoch(void) {
+    for (uint32_t i = 0; i < isochs.count; i++) {
+        if (isochs.p[i].gone) {
+            return &isochs.p[i];
+        }
+    }
+    return isochs.count < ISOCH_PIPES ? &isochs.p[isochs.count] : NULL;
+}
+
+int xhci_isoch_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t interval) {
+    struct isoch_pipe *p = spare_isoch();
+    struct xring ring;
+    int rc;
+    if (device >= usb.count || !is_there(&usb.dev[device]) || p == NULL) {
+        return p == NULL ? KERR_NOMEM : KERR_NOENT;
+    }
+    if (usbdesc_dci(endpoint) == 0 || max_packet == 0 || max_packet > 1024u || interval > 15u) {
+        return KERR_INVAL;
+    }
+    ring = p->gone ? p->ring : (struct xring){0};
+    *p = (struct isoch_pipe){.dev = &usb.dev[device], .dci = usbdesc_dci(endpoint), .in = (endpoint & 0x80u) != 0, .ring = ring};
+    if (fresh_ring(&p->ring) != KERR_OK) {
+        return KERR_NOMEM;
+    }
+    bus_take();
+    rc = configure_isoch_endpoint(p->dev, p, max_packet, interval);
+    bus_give();
+    if (rc != KERR_OK) {
+        p->gone = p < &isochs.p[isochs.count];
+        return rc;
+    }
+    isochs.count += p == &isochs.p[isochs.count] ? 1u : 0u;
+    return (int)(p - isochs.p);
+}
+
+static struct isoch_pipe *isoch_pipe_of(int pipe) {
+    struct isoch_pipe *p = pipe >= 0 && (uint32_t)pipe < isochs.count ? &isochs.p[pipe] : NULL;
+    return p != NULL && !p->gone ? p : NULL;
+}
+
+int xhci_isoch_queue(int pipe, phys_t buffer, uint32_t length) {
+    struct isoch_pipe *p = isoch_pipe_of(pipe);
+    if (p == NULL) {
+        return KERR_NODEV;
+    }
+    if (length > 1024u || (buffer % 4096u) + length > 4096u) {
+        return KERR_INVAL;
+    }
+    if (p->in_flight >= XHCI_ISOCH_AHEAD) {
+        return KERR_AGAIN;
+    }
+    bus_take();
+    xring_put(&p->ring, buffer, length, TRB_SET_TYPE(TRB_ISOCH) | TRB_IOC | TRB_SIA);
+    p->in_flight++;
+    ring_doorbell(p->dev->slot, p->dci);
+    bus_give();
+    return KERR_OK;
+}
+
+/* What the controller has written since anybody looked, sorted: an
+ * isochronous endpoint's events counted, the others kept for the poll. */
+static void sort_new_events(void) {
+    struct trb e;
+    for (uint32_t i = 0; i < POLL_EVENTS_MAX && event_waiting() && next_event(&e) == KERR_OK; i++) {
+        struct usbevent other = as_usbevent(&e);
+        if (!isoch_took(&e) && usbevents_worth_keeping(&other)) {
+            usbevents_keep(&kept_events, &other);
+        }
+    }
+}
+
+uint32_t xhci_isoch_done(int pipe) {
+    struct isoch_pipe *p = isoch_pipe_of(pipe);
+    uint32_t done;
+    if (p == NULL) {
+        return 0;
+    }
+    bus_take();
+    sort_new_events();
+    done = p->finished;
+    p->finished = 0;
+    bus_give();
+    return done;
+}
+
+void xhci_isoch_close(int pipe) {
+    struct isoch_pipe *p = isoch_pipe_of(pipe);
+    struct trb event;
+    if (p == NULL) {
+        return;
+    }
+    bus_take();
+    (void)do_command(0, TRB_SET_TYPE(TRB_STOP_ENDPOINT) | TRB_SLOT(p->dev->slot) | TRB_ENDPOINT(p->dci), &event);
+    sort_new_events();
+    p->gone = true;
+    bus_give();
+}
+
+void xhci_isoch_counts(int pipe, uint64_t *packets, uint64_t *late, uint64_t *failed) {
+    const struct isoch_pipe *p = pipe >= 0 && (uint32_t)pipe < isochs.count ? &isochs.p[pipe] : NULL;
+    *packets = p != NULL ? p->packets : 0;
+    *late = p != NULL ? p->late : 0;
+    *failed = p != NULL ? p->failed : 0;
+}
+
 /* One transfer for the buffer at `buffer`: IOC alone, so each TRB makes
  * exactly one event, short or not, and the transfers in flight stay
  * PIPE_TRANSFERS. */
@@ -1772,6 +2048,9 @@ int xhci_poll_start(void) {
     }
     drain_events();
     for (uint32_t i = 0; i < pipes.count; i++) {
+        if (pipes.p[i].gone) {
+            continue;
+        }
         for (uint32_t t = 0; t < PIPE_TRANSFERS; t++) {
             pipe_queue(&pipes.p[i], pipes.p[i].data_phys + t * PIPE_BUFFER);
         }
@@ -1812,6 +2091,9 @@ static uint32_t take_transfer(const struct trb *e, xhci_report_fn fn, void *ctx)
     struct pipe *p = pipe_of(e->control >> 24, (e->control >> 16) & 0x1fu);
     uint32_t code = COMPLETION_CODE(e->status), remaining = e->status & 0xffffffu;
     phys_t buffer = 0;
+    if (isoch_took(e)) {
+        return 0;
+    }
     if (p == NULL) {
         struct usbevent other = as_usbevent(e);
         usbevents_keep(&kept_for_waits, &other); /* a bulk endpoint's, or endpoint 0's: its wait's to have */
@@ -1920,8 +2202,28 @@ static void drop_device(struct enumerated *dev) {
     for (uint32_t i = 0; i < bulks.count; i++) {
         bulks.p[i].gone = bulks.p[i].gone || bulks.p[i].dev == dev;
     }
+    for (uint32_t i = 0; i < isochs.count; i++) {
+        isochs.p[i].gone = isochs.p[i].gone || isochs.p[i].dev == dev;
+    }
     (void)do_command(0, TRB_SET_TYPE(TRB_DISABLE_SLOT) | TRB_SLOT(dev->slot), &event);
     dev->gone = true;
+}
+
+/* A device pulled out of a hub's port, and when it was a hub itself
+ * everything that was behind it (their routes begin with its own), those
+ * first. How many went. */
+static uint32_t drop_with_what_is_behind(struct enumerated *dev) {
+    uint32_t mask = (1u << (4u * dev->tier)) - 1u, dropped = 1;
+    for (uint32_t i = 0; i < usb.count; i++) {
+        struct enumerated *behind = &usb.dev[i];
+        if (is_there(behind) && behind->root_port == dev->root_port && behind->tier > dev->tier &&
+            (behind->route & mask) == dev->route) {
+            drop_device(behind);
+            dropped++;
+        }
+    }
+    drop_device(dev);
+    return dropped;
 }
 
 /* Every device reached through a root port that has nothing connected any
@@ -1980,7 +2282,7 @@ static uint32_t take_what_came_to_the_roots(void) {
 /* A hub that came after the boot made ready: configured, its ports powered. */
 static void ready_a_new_hub(struct enumerated *hub) {
     struct usbhub_descriptor d;
-    if (hub->info.device_class == USB_CLASS_HUB && hub->route == 0u && !hub->hub_ready &&
+    if (hub->info.device_class == USB_CLASS_HUB && hub->tier < USBHUB_TIERS_MAX && !hub->hub_ready &&
         (hub->failed_ports & 1u) == 0 && configure_the_hub(hub, &d) != KERR_OK) {
         hub->failed_ports |= 1u; /* bit 0, which no port has: it would not be configured */
         kprintf("xhci: the hub that came to port %u would not be configured\n", hub->root_port);
@@ -1993,17 +2295,14 @@ static uint32_t look_at_a_hub_port(struct enumerated *hub, uint32_t port) {
     uint32_t status = 0, change = 0, route = 0, bit = 1u << port;
     struct enumerated *dev;
     if (hub_port_status(hub, port, &status, &change) != KERR_OK ||
-        !usbhub_route(hub->route, 0u, port, &route)) {
+        !usbhub_route(hub->route, hub->tier, port, &route)) {
         return 0;
     }
     dev = known_at(hub->root_port, route);
     if ((status & USBHUB_STATUS_CONNECTION) == 0u) {
         hub->seen_ports &= ~bit;
         hub->failed_ports &= ~bit;
-        if (dev != NULL) {
-            drop_device(dev);
-        }
-        return dev != NULL ? 1u : 0u;
+        return dev != NULL ? drop_with_what_is_behind(dev) : 0u;
     }
     if (dev != NULL || (hub->failed_ports & bit) != 0) {
         return 0;
@@ -2035,7 +2334,7 @@ uint32_t xhci_rescan(const struct xhci_watch *w) {
             continue;
         }
         ready_a_new_hub(hub);
-        for (uint32_t p = 1; hub->hub_ready && hub->route == 0u && p <= hub->hub_ports && p < 32u; p++) {
+        for (uint32_t p = 1; hub->hub_ready && is_there(hub) && p <= hub->hub_ports && p < 32u; p++) {
             changes += look_at_a_hub_port(hub, p);
         }
     }

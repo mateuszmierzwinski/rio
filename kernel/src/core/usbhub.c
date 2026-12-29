@@ -10,13 +10,14 @@
 #define SPEED_HIGH 3u
 
 bool usbhub_parse(const uint8_t *bytes, uint32_t len, struct usbhub_descriptor *out) {
-    if (bytes == NULL || len < HUB_DESCRIPTOR_MIN || bytes[1] != HUB_DESCRIPTOR_TYPE ||
-        bytes[0] < HUB_DESCRIPTOR_MIN || bytes[0] > len || bytes[2] == 0u) {
+    if (bytes == NULL || len < HUB_DESCRIPTOR_MIN || bytes[0] < HUB_DESCRIPTOR_MIN || bytes[0] > len ||
+        (bytes[1] != HUB_DESCRIPTOR_TYPE && bytes[1] != USBHUB_DESCRIPTOR_SUPER) || bytes[2] == 0u) {
         return false;
     }
+    out->super = bytes[1] == USBHUB_DESCRIPTOR_SUPER;
     out->ports = bytes[2] > USBHUB_PORTS_MAX ? (uint8_t)USBHUB_PORTS_MAX : bytes[2];
     out->power_on_ms = 2u * bytes[5];
-    out->think_time = (uint8_t)((bytes[3] >> 5) & 3u);
+    out->think_time = out->super ? 0u : (uint8_t)((bytes[3] >> 5) & 3u);
     return true;
 }
 

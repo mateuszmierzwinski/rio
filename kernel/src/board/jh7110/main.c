@@ -66,6 +66,7 @@
 #include "kernel/freezetest.h"
 #include "kernel/hibernate.h"
 #include "kernel/hiddev.h"
+#include "kernel/usbaudio.h"
 #include "kernel/usbdisk.h"
 #include "kernel/diskctl.h"
 #include "kernel/hibresume.h"
@@ -2508,27 +2509,31 @@ static void report_the_hub_ports(void) {
 /* Boot keyboards and mice on the root ports, as /dev/hid (E4.5): root's
  * alone, 0600, as displayd is root's. `minikern.hidlog` prints each record
  * while nobody holds the device. */
+/* A USB disk's number is its blockdev's `self`, and the letter of its name. */
+static const char *const usb_disk_name[USBDISK_MAX] = {"sda", "sdb", "sdc", "sdd"};
+
+static uint32_t usb_disk_number(const void *self) {
+    return (uint32_t)(uintptr_t)self;
+}
+
 static int usb_disk_read(void *self, uint64_t lba, uint32_t count, void *buf) {
-    (void)self;
-    return usbdisk_read(lba, count, buf);
+    return usbdisk_read(usb_disk_number(self), lba, count, buf);
 }
 
 static int usb_disk_write(void *self, uint64_t lba, uint32_t count, const void *buf) {
-    (void)self;
-    return usbdisk_write(lba, count, buf);
+    return usbdisk_write(usb_disk_number(self), lba, count, buf);
 }
 
 static int usb_disk_flush(void *self) {
-    (void)self;
-    return usbdisk_flush();
+    return usbdisk_flush(usb_disk_number(self));
 }
 
 /* What a disk of each kind is called by its maker, for /proc/disks. */
-static const char *disk_model_of(const char *kind) {
+static const char *disk_model_of(const char *kind, const char *name) {
     if (kind[0] == 'n') {
         return nvme_model();
     }
-    return kind[0] == 'u' ? usbdisk_model() : NULL;
+    return kind[0] == 'u' && name[0] == 's' && name[1] == 'd' ? usbdisk_model((uint32_t)(name[2] - 'a')) : NULL;
 }
 
 /* A line written to /proc/diskctl: root's alone, as mount(2) is. */
@@ -2632,29 +2637,37 @@ static void start_the_disk_tool_files(void) {
     (void)procfs_add_writer("/proc/fileruns", file_runs_asked);
 }
 
-/* The USB disk that is up, listed as `sda` with its volumes. */
-static void list_the_usb_disk(void) {
-    int rc = disk_add(&(struct blockdev){.read = usb_disk_read, .write = usb_disk_write, .flush = usb_disk_flush,
-                                         .block_size = usbdisk_block_bytes(), .blocks = usbdisk_blocks()},
-                      "sda");
-    kprintf("usbdisk: %d volume(s) listed as sda (rc below 0: not listed)\n", rc);
+/* USB disk `n`, which is up, listed as `sda` (and on) with its volumes. */
+static void list_a_usb_disk(uint32_t n) {
+    const char *name = usb_disk_name[n];
+    int rc = disk_add(&(struct blockdev){.self = (void *)(uintptr_t)n, .read = usb_disk_read, .write = usb_disk_write,
+                                         .flush = usb_disk_flush, .block_size = usbdisk_block_bytes(n),
+                                         .blocks = usbdisk_blocks(n)},
+                      name);
+    kprintf("usbdisk: %d volume(s) listed as %s (rc below 0: not listed)\n", rc, name);
     if (rc > 0) {
-        diskctl_automount("sda");
+        diskctl_automount(name);
     }
 }
 
-/* A USB disk, when one is plugged in at boot: brought up and listed (plan K10.1). */
-static void start_the_usb_disk(void) {
-    int rc = usbdisk_install();
+/* The USB disks plugged in at boot: brought up and listed (plan K10.1). */
+static void start_the_usb_disks(void) {
+    int up = usbdisk_install();
     (void)procfs_add("/proc/usbdisk", usbdisk_text);
-    if (rc == KERR_NOENT) {
-        return;
+    for (uint32_t n = 0; up > 0 && n < USBDISK_MAX; n++) {
+        if (usbdisk_present(n)) {
+            list_a_usb_disk(n);
+        }
     }
-    if (rc != KERR_OK) {
-        kprintf("usbdisk: a storage device would not come up (rc %d)\n", rc);
-        return;
+}
+
+/* The USB sound devices plugged in at boot: the first that can play becomes /dev/pcm1 (plan K10.2). */
+static void start_the_usb_sound(void) {
+    uint32_t count = xhci_enumerate_all();
+    (void)procfs_add("/proc/usbaudio", usbaudio_text);
+    for (uint32_t device = 0; device < count; device++) {
+        (void)usbaudio_attach(device);
     }
-    list_the_usb_disk();
 }
 
 /* ── USB devices that come and go (plan K10.1) ─────────────────────────── */
@@ -2664,31 +2677,39 @@ static bool volume_is_mounted(uint32_t vol) {
     return volumes_mount_point_of(vol, &ro) != NULL;
 }
 
-/* The disk that was pulled out is still listed, because a file on it is
- * open; and the device that came meanwhile, waiting for its place. */
-static bool usb_disk_leaving;
-static uint32_t usb_disk_waiting = DISK_NONE;
+/* A bit for each USB disk that was pulled out and is still listed, because
+ * a file on it is open; and one for each device that came when no number
+ * was free, waiting for one. */
+static uint32_t usb_disks_leaving;
+static uint32_t usb_devices_waiting;
 
-/* The pulled-out disk's volumes unmounted and the disk taken off the list.
- * While a program has a file open on one it stays (every read failing),
- * and this is tried again at the next look. */
-static void put_the_usb_disk_away(void) {
+/* Whether volume `v` is on the listed disk `d`. */
+static bool volume_is_on(uint32_t v, uint32_t d) {
     struct disk_place place;
-    struct disk_facts facts;
-    for (uint32_t v = 0; v < disk_volume_count(); v++) {
-        if (disk_volume_place(v, &place) && disk_facts_of(place.disk, &facts) && facts.late) {
+    return disk_volume_place(v, &place) && place.disk == d;
+}
+
+/* Pulled-out USB disk `n`: its volumes unmounted and the disk taken off the
+ * list. While a program has a file open on one it stays (every read
+ * failing) and keeps its number, and this is tried again at the next look. */
+static void put_a_usb_disk_away(uint32_t n) {
+    uint32_t d = disk_named(usb_disk_name[n]);
+    bool leaving;
+    for (uint32_t v = 0; d != DISK_NONE && v < disk_volume_count(); v++) {
+        if (volume_is_on(v, d)) {
             (void)volumes_umount_lost(v);
         }
     }
-    usb_disk_leaving = disk_remove_late(volume_is_mounted) == KERR_BUSY;
+    leaving = d != DISK_NONE && disk_remove(d, volume_is_mounted) == KERR_BUSY;
+    usb_disks_leaving = (usb_disks_leaving & ~(1u << n)) | (leaving ? 1u << n : 0u);
+    usbdisk_keep_number(n, leaving);
 }
 
-/* Whether a volume of a disk that came after the boot is mounted. */
-static bool a_usb_volume_is_mounted(void) {
-    struct disk_place place;
-    struct disk_facts facts;
-    for (uint32_t v = 0; v < disk_volume_count(); v++) {
-        if (disk_volume_place(v, &place) && disk_facts_of(place.disk, &facts) && facts.late && volume_is_mounted(v)) {
+/* Whether a volume of USB disk `n` is mounted. */
+static bool a_volume_of_usb_disk_is_mounted(uint32_t n) {
+    uint32_t d = disk_named(usb_disk_name[n]);
+    for (uint32_t v = 0; d != DISK_NONE && v < disk_volume_count(); v++) {
+        if (volume_is_on(v, d) && volume_is_mounted(v)) {
             return true;
         }
     }
@@ -2696,28 +2717,45 @@ static bool a_usb_volume_is_mounted(void) {
 }
 
 static void bring_a_usb_disk(uint32_t device) {
-    if (usb_disk_leaving) {
-        usb_disk_waiting = device; /* the old one's volumes would read the new one's blocks */
-        kprintf("usbdisk: a disk came while the one before is still in use; it waits\n");
-    } else if (usbdisk_attach(device) == KERR_OK) {
-        list_the_usb_disk();
+    int n = usbdisk_attach(device);
+    if (n >= 0) {
+        list_a_usb_disk((uint32_t)n);
+    } else if (n == KERR_BUSY) {
+        usb_devices_waiting |= 1u << device;
+        kprintf("usbdisk: a disk came and every number is taken or still in use; it waits\n");
+    }
+}
+
+/* Each second: disks still leaving tried again, then the devices that waited. */
+static void settle_the_usb_disks(void) {
+    uint32_t waiting = usb_devices_waiting;
+    for (uint32_t n = 0; n < USBDISK_MAX; n++) {
+        if ((usb_disks_leaving & (1u << n)) != 0) {
+            put_a_usb_disk_away(n);
+        }
+    }
+    usb_devices_waiting = 0;
+    for (uint32_t device = 0; waiting != 0 && device < XHCI_DEVICES; device++) {
+        if ((waiting & (1u << device)) != 0) {
+            bring_a_usb_disk(device);
+        }
     }
 }
 
 static void usb_device_came(uint32_t device) {
     hiddev_usb_came(device);
     bring_a_usb_disk(device);
+    (void)usbaudio_attach(device);
 }
 
 static void usb_device_went(uint32_t device) {
+    int n = usbdisk_gone(device);
     hiddev_usb_went(device);
-    if (usb_disk_waiting == device) {
-        usb_disk_waiting = DISK_NONE;
-    }
-    const char *model = usbdisk_model(); /* asked while it is still up */
-    if (usbdisk_gone(device)) {
-        diskctl_disk_went("sda", a_usb_volume_is_mounted(), model);
-        put_the_usb_disk_away();
+    (void)usbaudio_gone(device);
+    usb_devices_waiting &= ~(1u << device);
+    if (n >= 0) {
+        diskctl_disk_went(usb_disk_name[n], a_volume_of_usb_disk_is_mounted((uint32_t)n), usbdisk_model((uint32_t)n));
+        put_a_usb_disk_away((uint32_t)n);
     }
 }
 
@@ -2738,14 +2776,7 @@ static void watch_the_usb(void *arg) {
     }
     for (;;) {
         (void)sched_sleep_until(timer_ns() + USB_LOOK_NS);
-        if (usb_disk_leaving) {
-            put_the_usb_disk_away();
-        }
-        if (!usb_disk_leaving && usb_disk_waiting != DISK_NONE) {
-            uint32_t device = usb_disk_waiting;
-            usb_disk_waiting = DISK_NONE;
-            bring_a_usb_disk(device);
-        }
+        settle_the_usb_disks();
         (void)xhci_rescan(&watch);
         (void)volumes_flush_fat_owed(); /* a stick's FAT is at most this second behind */
     }
@@ -2755,7 +2786,8 @@ static void start_the_keyboards_and_mice(void) {
     const struct device_owner root_only = {0600u, 0u, 0u};
     int rc = hiddev_install(&root_only, cmdline_has(boot_cmdline, "minikern.hidlog"));
     (void)procfs_add("/proc/usb", hiddev_usb_text); /* whatever was found, a keyboard or not */
-    start_the_usb_disk();
+    start_the_usb_disks();
+    start_the_usb_sound();
     start_the_disk_tool_files();
     if (sched_start_kernel_thread("usbwatch", watch_the_usb, NULL, USB_WATCH_PRIORITY) != KERR_OK) {
         kprintf("usb: no thread to watch the ports: what is plugged in later is not seen\n");
@@ -3605,9 +3637,11 @@ static void restart_usb_after_a_restore(void) {
     if (rc == KERR_OK) {
         rc = hiddev_restart();
         kprintf("hibernate: keyboards and mice %s (rc %d)\n", rc == KERR_OK ? "found again" : "NOT found again", rc);
-        if (!usbdisk_restart()) {
-            kprintf("hibernate: the usb disk is not there any more\n");
-            put_the_usb_disk_away();
+        for (uint32_t n = 0, lost = usbdisk_restart(); n < USBDISK_MAX; n++) {
+            if ((lost & (1u << n)) != 0) {
+                kprintf("hibernate: the usb disk %s is not there any more\n", usb_disk_name[n]);
+                put_a_usb_disk_away(n);
+            }
         }
     }
 }

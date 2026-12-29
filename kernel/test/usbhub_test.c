@@ -8,10 +8,22 @@
  * think time 8 FS bit times (01), 100 ms to power good (50 x 2 ms). */
 static const uint8_t via_hub[9] = {9, 0x29, 4, 0x29, 0x00, 50, 100, 0x00, 0xff};
 
+/* A SuperSpeed hub's descriptor (USB 3.2, 10.15.2.1): type 0x2a, 12 bytes,
+ * four ports, 100 ms to power good; the bytes where a USB 2 hub keeps its
+ * think time mean something else and are not read as one. */
+static const uint8_t super_hub[12] = {12, 0x2a, 4, 0xe9, 0x00, 50, 0, 10, 0x90, 0x01, 0x00, 0x00};
+
+static void test_a_superspeed_hub(void) {
+    struct usbhub_descriptor d;
+    KTEST_CHECK(usbhub_parse(super_hub, sizeof super_hub, &d));
+    KTEST_CHECK(d.super && d.ports == 4u && d.power_on_ms == 100u && d.think_time == 0u);
+    KTEST_CHECK(!usbhub_parse(super_hub, 11u, &d));
+}
+
 static void test_the_boards_hub(void) {
     struct usbhub_descriptor d;
     KTEST_CHECK(usbhub_parse(via_hub, sizeof via_hub, &d));
-    KTEST_CHECK(d.ports == 4u && d.power_on_ms == 100u && d.think_time == 1u);
+    KTEST_CHECK(d.ports == 4u && d.power_on_ms == 100u && d.think_time == 1u && !d.super);
 }
 
 static void test_routes(void) {
@@ -33,6 +45,7 @@ static void test_speeds_and_translators(void) {
 
 int main(void) {
     KTEST_RUN(test_the_boards_hub);
+    KTEST_RUN(test_a_superspeed_hub);
     KTEST_RUN(test_routes);
     KTEST_RUN(test_speeds_and_translators);
     return ktest_failures();

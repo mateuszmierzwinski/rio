@@ -52,7 +52,7 @@ void diskctl_automount(const char *disk);
 
 /* Who knows a disk's model by its kind ("nvme", "usb"): the composition
  * root, which has the drivers. */
-void diskctl_set_model_of(const char *(*model_of)(const char *kind));
+void diskctl_set_model_of(const char *(*model_of)(const char *kind, const char *name));
 
 /* Who writes everything programs have written to the filesystems (the
  * kernel's sync), called before a disk is ejected. */

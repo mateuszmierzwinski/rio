@@ -80,8 +80,9 @@ struct pcm_port {
     void *self;
 };
 
-/* `/dev/pcm<number>`. KERR_BUSY when one is installed already (there is one
- * jack), whatever chardev_register says otherwise. */
+/* `/dev/pcm<number>`: 0 is the board's jack, 1 a USB sound device. KERR_BUSY
+ * when that number is installed already, KERR_INVAL for a number there is
+ * no room for. */
 int pcmdev_install(uint32_t number, const struct pcm_port *port);
 
 #endif

@@ -688,6 +688,32 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   beside its neighbour before or after it. `disktool_qemu_test.sh` makes six holes and checks a hinted copy lies
   in one run. Seen on the way and left: a file's new data blocks are zeroed before the data is written over them
   (`zero_blocks`, `fill_block`), which is every block written twice; XFS on the stick wrote 240 MiB in 349 s.
+- **A keyboard or mouse plugged in while the system runs** (2026-12-29, K10.1; Matt: "I cannot plug in keyboard
+  without restart"). `/dev/hid` and the usbhid thread are there with no keyboard at boot too (they were made only
+  when one was found). `hiddev_usb_came` takes a new device as boot does (`take_device`); an interrupt pipe can be
+  opened after the poll started and reuses the entry of a device that left (`spare_pipe`), and its transfers are
+  queued by `xhci_interrupt_start` **after** the configuration and the boot protocol, never at the open: an
+  endpoint asked before its device is configured answers for nothing and halts. A device that leaves has its
+  pipes let go and a held key brought up (`let_go_of`: an empty report). `hidplug_qemu_test.sh`, on a root port and
+  with HID_THROUGH_HUB=1 in a hub's port.
+- **Hubs behind hubs, and SuperSpeed hubs** (2026-12-29, K10.1; Matt's bench: an Acer hub in the board's port with
+  a stick, two sound devices and a Bluetooth dongle on it). A device keeps its `tier` (hubs above it); routes and
+  the rescan work at any depth (five, a route string's limit); a full-speed device behind a full-speed hub
+  inherits the translator that reaches that hub; a hub pulled out takes what was behind it
+  (`drop_with_what_is_behind`). A USB 3 hub is two devices: its SuperSpeed half answers descriptor type 0x2a
+  only, needs SET_HUB_DEPTH, and its port status word has other bits (bit 9 is power, not low speed), so
+  everything behind it is SuperSpeed and a port that runs (enabled, link U0) is not reset. QEMU's hub is full
+  speed: the SuperSpeed half is proved on the board only. The device table holds 16.
+- **Several USB disks** (2026-12-29, K10.1): `usbdisk` keeps USBDISK_MAX (4), each with a number that is its
+  name's letter (`sda`…`sdd`); the registry keeps as many late disks (`disk_remove(d, …)`), a disk's place and
+  volume slots reused by the next. One command at a time over all of them still (one turn). A disk pulled with
+  files open keeps its number (`usbdisk_keep_number`) so the newcomer cannot be read through the old volumes.
+  `twodisks_qemu_test.sh`.
+- **USB sound** (2026-12-29, K10.2): `kernel/usbaudio.c` makes the first device with a 16-bit stereo playback
+  stream `/dev/pcm1` (`pcmdev` holds two outputs). Isochronous pipes (`xhci_isoch_*`): a packet a TRB, never
+  waited for; the usbaudio thread copies a millisecond of the ring into each, eight ahead, and the periods are
+  counted from what the controller finished. `usbsound_qemu_test.sh` finds the tone in what QEMU's usb-audio was
+  sent. Not yet: recording, a second sound device, the choice of output in soundd, feedback endpoints.
 - **Safely remove, automount, and a pull in use** (2026-12-29, K10.9; Matt's words). A disk that comes has each
   volume with a known filesystem mounted under `/volumes` by its label (`diskctl_automount`). `eject <disk>` on
   `/proc/diskctl` syncs, unmounts its volumes (KERR_BUSY with a file open) and flushes the device; the disk then

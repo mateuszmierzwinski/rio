@@ -74,7 +74,7 @@ struct xhci_device {
 };
 
 /* Devices on root ports kept, and interrupt endpoints. */
-#define XHCI_DEVICES 8u
+#define XHCI_DEVICES 16u
 #define XHCI_PIPES 16u
 
 /* Addresses every enabled device on a root port and reads its device
@@ -84,7 +84,8 @@ struct xhci_device {
  * numbered from 0: root ports in order, then what is behind each hub on a
  * root port (configured, ports powered and reset one by one; a low- or
  * full-speed device behind a high-speed hub through its transaction
- * translator). A hub behind a hub is not looked into. */
+ * translator), then what is behind the hubs found there, as deep as a route
+ * string says (five hubs). A SuperSpeed hub is asked in its own words. */
 uint32_t xhci_enumerate_all(void);
 
 /* What enumerating device `device` found; KERR_NOENT past the count. */
@@ -120,6 +121,34 @@ int xhci_bulk_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8
  * NULL when there is none. Never given back: asked for once a device. */
 void *xhci_dma_page(phys_t *phys);
 
+/* ── isochronous endpoints (sound, pictures): a packet a frame, never waited for ──
+ * How many packets may be queued ahead of the controller. */
+#define XHCI_ISOCH_AHEAD 16u
+
+/* An isochronous endpoint of device `device` made ready: `endpoint` its
+ * address (bit 7: IN), `max_packet` its largest packet (at most 1024),
+ * `interval` the xHCI interval (a packet every 2^interval microframes:
+ * `usbdesc_xhci_interval`). A handle from 0, or a negative error. Before the
+ * interface's setting is selected. */
+int xhci_isoch_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t interval);
+
+/* One packet queued: `length` bytes (0 to 1024) at the bus address `buffer`,
+ * inside one page. It goes in the next frame the endpoint has free. Returns
+ * at once: KERR_AGAIN when XHCI_ISOCH_AHEAD are waiting, KERR_NODEV for a
+ * pipe that is gone. The buffer is the controller's until its packet is
+ * counted by `xhci_isoch_done`. */
+int xhci_isoch_queue(int pipe, phys_t buffer, uint32_t length);
+
+/* How many of the queued packets the controller has finished with (sent,
+ * or failed: nothing is retried) since this was last asked. */
+uint32_t xhci_isoch_done(int pipe);
+
+/* The endpoint stopped and the pipe given up. */
+void xhci_isoch_close(int pipe);
+
+/* Packets sent in all, frames that went by with nothing queued, packets that ended in an error. */
+void xhci_isoch_counts(int pipe, uint64_t *packets, uint64_t *late, uint64_t *failed);
+
 /* The most one bulk transfer carries: one TRB's worth, whose buffer may not cross a 64 KiB line. */
 #define XHCI_BULK_MAX 65536u
 
@@ -149,6 +178,13 @@ bool xhci_waits_are_unlocked(void);
  * xhci_poll_start. `b_interval` is the endpoint descriptor's. KERR_INVAL for
  * an OUT or impossible endpoint or a packet over 256 bytes. */
 int xhci_interrupt_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t b_interval);
+
+/* The pipe's transfers queued, for one opened **after** the poll was started
+ * (a keyboard plugged in while the system runs): once its device has its
+ * configuration and its protocol, never before, or the endpoint answers for
+ * nothing and halts. Nothing before the poll starts: `xhci_poll_start`
+ * queues every pipe there is. */
+void xhci_interrupt_start(int pipe);
 
 /* Puts transfers on every open interrupt endpoint and rings their doorbells.
  * From here on the event ring is xhci_poll's alone, so control transfers are

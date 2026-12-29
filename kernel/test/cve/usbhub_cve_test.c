@@ -30,7 +30,11 @@ static void test_short_and_lying_descriptors(void) {
     memcpy(lying, good, sizeof lying);
     lying[0] = 200;
     KTEST_CHECK(!parse_exact(lying, sizeof lying, &d));
-    lying[0] = 9, lying[1] = 0x2a; /* a SuperSpeed hub's type: not this parser's */
+    lying[0] = 9, lying[1] = 0x2b; /* neither a hub's type nor a SuperSpeed hub's */
+    KTEST_CHECK(!parse_exact(lying, sizeof lying, &d));
+    lying[1] = 0x2a; /* a SuperSpeed hub's: taken, and its think-time bits not believed */
+    KTEST_CHECK(parse_exact(lying, sizeof lying, &d) && d.super && d.think_time == 0u);
+    lying[0] = 200; /* and its length is checked like the other's */
     KTEST_CHECK(!parse_exact(lying, sizeof lying, &d));
 }
 
