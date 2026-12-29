@@ -82,6 +82,28 @@ static void test_broken_pictures_are_dropped(void) {
     KTEST_CHECK(a.pictures == 1 && a.dropped == 3);
 }
 
+/* The copy inside the assembler, at every pair of alignments and many
+ * lengths: what arrives is what was sent, and nothing beside it is touched. */
+static void test_payloads_copy_whole_at_any_alignment(void) {
+    static uint8_t packet[96], out[160];
+    for (uint32_t from = 0; from < 8; from++) {
+        for (uint32_t to = 0; to < 8; to++) {
+            for (uint32_t n = 0; n <= 40; n++) {
+                struct uvc_assembler a = {.frame = out + 8 + to, .room = 64};
+                uint8_t *p = packet + from;
+                memset(out, 0xee, sizeof out);
+                p[0] = 2, p[1] = 0x02; /* a header of two bytes, and the picture ends here */
+                for (uint32_t i = 0; i < n; i++) {
+                    p[2 + i] = (uint8_t)(from * 31u + to * 7u + i + 1u);
+                }
+                KTEST_CHECK(uvc_take_payload(&a, p, 2u + n) == (n != 0) && (n == 0 || a.bytes == n));
+                KTEST_CHECK(n == 0 || memcmp(out + 8 + to, p + 2, n) == 0);
+                KTEST_CHECK(out[8 + to - 1] == 0xee && out[8 + to + n] == 0xee);
+            }
+        }
+    }
+}
+
 static void test_hostile_descriptors(void) {
     static uint8_t cut[sizeof C922_CONFIGURATION];
     struct uvc_camera c;
@@ -106,6 +128,7 @@ int main(void) {
     KTEST_RUN(test_the_probe);
     KTEST_RUN(test_a_picture_from_payloads);
     KTEST_RUN(test_broken_pictures_are_dropped);
+    KTEST_RUN(test_payloads_copy_whole_at_any_alignment);
     KTEST_RUN(test_hostile_descriptors);
     return ktest_failures();
 }

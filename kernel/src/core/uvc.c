@@ -171,15 +171,56 @@ static void begin(struct uvc_assembler *a, uint8_t fid) {
     a->broken = false;
 }
 
+/* A word of the machine that may alias anything: what the copy moves at a time. */
+typedef unsigned long __attribute__((may_alias)) word_t;
+#define WORD sizeof(word_t)
+
+/* Whole words from an aligned `s` to an aligned `d` while `*n` has one,
+ * each store made of the `held` bytes carried from the word before and the
+ * rest of this one. Returns the bytes still carried (in `*carry`'s low end). */
+static void copy_words(uint8_t **d, const uint8_t **s, uint32_t *n, word_t *carry, uint32_t held) {
+    for (; *n >= WORD; *n -= WORD, *d += WORD, *s += WORD) {
+        word_t w = *(const word_t *)(const void *)*s;
+        *(word_t *)(void *)*d = held == 0 ? w : (*carry | (w << (8u * held)));
+        *carry = held == 0 ? 0 : (w >> (8u * (WORD - held)));
+    }
+}
+
+/* `n` bytes from `s` to `d`, a word at a time **whatever the two are aligned
+ * to**: a camera's payload starts 12 bytes into its packet and lands
+ * wherever the picture has got to, so the two rarely agree, and a copy that
+ * falls back to bytes then (as lib/kmem.c's does) held the kernel lock a
+ * tenth of every second a camera ran (2026-12-29). Every word read and
+ * written is whole, aligned and inside the `n` bytes: the U74 has no
+ * unaligned access of its own. Bytes until `d` is aligned; bytes carried
+ * until `s` is too; then words, each store joined from two reads. */
+static void copy(uint8_t *d, const uint8_t *s, uint32_t n) {
+    word_t carry = 0;
+    uint32_t held = 0;
+    for (; n > 0 && ((unsigned long)d & (WORD - 1u)) != 0; n--) {
+        *d++ = *s++;
+    }
+    for (; n > WORD && ((unsigned long)s & (WORD - 1u)) != 0; n--, held++) {
+        carry |= (word_t)*s++ << (8u * held);
+    }
+    if (((unsigned long)s & (WORD - 1u)) == 0) { /* not when too few bytes were left to reach a word's start */
+        copy_words(&d, &s, &n, &carry, held);
+    }
+    for (; held > 0; held--, carry >>= 8) {
+        *d++ = (uint8_t)carry;
+    }
+    while (n-- > 0) {
+        *d++ = *s++;
+    }
+}
+
 /* The payload's data added; too much for the room breaks the picture. */
 static void add(struct uvc_assembler *a, const uint8_t *data, uint32_t n) {
     if (n > a->room - a->bytes) {
         a->broken = true;
         return;
     }
-    for (uint32_t i = 0; i < n; i++) {
-        a->frame[a->bytes + i] = data[i];
-    }
+    copy(a->frame + a->bytes, data, n);
     a->bytes += n;
 }
 

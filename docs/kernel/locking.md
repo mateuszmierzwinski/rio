@@ -358,6 +358,17 @@ without it 149 rounds, 0 failures. On both, every unanswered ping fell in the re
 seconds of it) and none while the stress ran. The "ping loss overnight" that kept it off was therefore not
 this option's: the four-hour run of 2026-12-28 was not timed, and the losses since then are all boots.
 
+**Measured 2026-12-29 with the new default, for the next step.** Kernel lock held, of 10 s on the desktop: idle
+0.6 s; the film in VLC 2.2 s; the WebCam program at 640x480 uncompressed 1.8 s. With the film and the camera
+together the lock was held 6.9 s of 20 and waited for 14.3 s. The largest holder then was not a system call: it
+was the kernel's own stream threads resumed after their sleep (`yield_to_scheduler`, 37,000 holds, 2.1 s), which
+are the keyboard's, the USB sound's and the USB camera's, each doing its copying and its look at the
+controller's events under the kernel lock every 2 ms; after it the trap handler's interrupts (0.9 s), `ioctl`
+(0.7 s), the shared areas' sync (0.7 s) and `read` (0.4 s). The camera's part was halved the same day by a copy
+that moves words whatever the alignment (`core/uvc.c`: it was a byte at a time). **The candidate this points
+at: the stream threads off the kernel lock** (their state is their own; they need the bus's lock and a lock of
+their own against their reader), before `epoll_pwait` and `ppoll`.
+
 **Step 1, built 2026-12-28 behind `minikern.waitfree` (then off by default), on Matt's word that day ("Not yet:
 start stage 3"):** a private `FUTEX_WAIT` with no timeout sleeps and wakes with no kernel lock at all. The trap
 handler's short way says what it expects, reads the word under its guard and sleeps under the scheduler's lock
