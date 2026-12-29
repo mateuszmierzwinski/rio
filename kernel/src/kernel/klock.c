@@ -520,6 +520,13 @@ void klock_worst_since_mark(uint64_t *cycles, uint64_t *caller, uint64_t *tag) {
     *tag = __atomic_load_n(&mark_tag, __ATOMIC_RELAXED);
 }
 
+void klock_note_waiter(uint64_t caller) {
+    uint32_t me = smp_hart_index();
+    if (counting_sites && me < SMP_MAX_HARTS && klock_held()) {
+        add_to_trail(me, caller);
+    }
+}
+
 void klock_tag(uint64_t what) {
     uint32_t me = smp_hart_index();
     if (me < SMP_MAX_HARTS) {
@@ -664,6 +671,12 @@ void klock_exit(bool took) {
         if (since != 0u) {
             uint64_t now;
             __asm__ volatile("rdcycle %0" : "=r"(now));
+            if (counting_sites && now - since > LONG_CYCLES) {
+                /* **A long hold's trail ends with where it was let go**: the tags say what the holder
+                 * was doing, and when none was set between the taking and the giving (a 14.8 ms hold
+                 * after an area's flush, 2026-12-29) the place it ended is all there is to go by. */
+                add_to_trail(me, (uint64_t)(uintptr_t)__builtin_return_address(0));
+            }
             account_the_hold(me, now - since);
         }
     }

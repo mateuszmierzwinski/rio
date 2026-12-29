@@ -394,6 +394,19 @@ runs** (27 to 34 wakes of 5,800 over 5 ms). A sleeper at ordinary priority is st
 run, behind a browser that wants every hart. The 14.8 ms hold is what is left under a frame's 16.7 ms, with
 little room.
 
+**The same test later that day, after two more fixes.** The 14.9 ms hold was the video unit's memory being
+zeroed for a new film in one piece (memory past the caches); the real-time sleeper's late wakes with no long
+hold to blame were a wake that marked busy harts and interrupted none of them. With the memory zeroed in
+pieces and one busy hart interrupted for a real-time thread just woken, three runs in a row: **the longest
+hold 5.5 ms** (a `clone`), the scheduler's lock never waited for over 0.1 ms, **the real-time sleeper's worst
+wake 13.8, 14.8 and 8.8 ms**, none over 20 ms. The ordinary-priority sleeper's worst is 34 to 42 ms, which is
+the fair scheduler sharing four harts with a browser that wants them all, not a hold.
+
+**What this says of the rest of stage 3.** `epoll_pwait` and `ppoll` together held the lock 0.09 s of 20 under
+the film, unix-socket pairs less: by the measurement none of them is worth its own lock now. What is left of
+the kernel lock's time is the timer's interrupt, the scheduler's entry and an idle hart taking the lock back
+(one subject: how a hart enters the scheduler), and `ioctl` in many short holds, none over a frame.
+
 **Step 1, built 2026-12-28 behind `minikern.waitfree` (then off by default), on Matt's word that day ("Not yet:
 start stage 3"):** a private `FUTEX_WAIT` with no timeout sleeps and wakes with no kernel lock at all. The trap
 handler's short way says what it expects, reads the word under its guard and sleeps under the scheduler's lock

@@ -745,8 +745,18 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   uncached area into the kernel** is 3.8 µs a page; others are let in every 64 pages. (4) the GPU's page tables
   are past the caches: their valid entries are recorded beside them, not asked of them. Step tags added for a
   long hold's trail: an open (0x2111 to 0x2119), the tick (0x2141 to 0x2145), the unit's start (0x2150 to
-  0x2154), after an area's flush (0x2190 to 0x2194). Left: a 14.8 ms hold that begins after a 16 MiB uncached
-  area's flush, which none of the tags names yet.
+  0x2154), after an area's flush (0x2190 to 0x2194). (5) the 14.9 ms hold that no tag named was the **video
+  unit's memory of the film before being zeroed** for the next (`vpu_pictures.c`, memory past the caches); it is
+  zeroed in pieces with others let in. It was found by two additions to `/proc/klocklong`'s trail: **where the
+  hold was let go** (the last entry, an address) and **who asked for the wait** it ended in
+  (`klock_note_waiter`, at the top of the scheduler's waiting entries).
+- **A real-time thread just woken interrupts one busy hart** (2026-12-29, K4.2). `preempt_for_rt` marked every
+  hart running something less important and then poked only *idle* harts, so with all four in programs the
+  thread waited for one to trap by itself: up to 30 ms. Now a hart with nothing to run takes it; otherwise the
+  one hart running the least important thread is marked and sent the interrupt (`poke_one_hart`).
+  `/proc/schedlock`: `rt_wake_preempts`. The kernel's own real-time threads (keyboard, USB sound, USB camera)
+  wake every 2 ms, so under a full load this is some 2,000 interrupts a second: what real-time means, and a
+  reason to make those threads wake less often.
 - **An area's cache flush runs with the kernel lock let go** (2026-12-29, K4.2). `kernel/areas.c`'s `flush` is
   the areas' port: a store to the cache controller a line, of memory the caller holds. Under the film it was
   460 holds a second (the display server's "fresh" requests). The lock comes back the same call's

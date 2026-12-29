@@ -1,3 +1,4 @@
+#include "kernel/klock.h"
 #include "kernel/vpu_pictures.h"
 
 #include <stdbool.h>
@@ -108,12 +109,27 @@ static uint64_t whole_pages(uint32_t bytes) {
  * refused (2026-12-27). What only the unit reads is zeroed as fresh memory
  * is; the shown frames are left as they are, since a program may still be
  * showing one, and the unit writes a frame whole before it gives it out. */
+#define ZERO_STEP (64u << 10)
+
+/* The unit's memory of the film before, zeroed for the next a piece at a
+ * time with others let in between: it lies past the caches, where a store
+ * is a trip to DRAM, and all of it at once was 14.9 ms in one hold of the
+ * kernel lock each time a film was started (the longest hold left under a
+ * browser's start; plan K4.2, 2026-12-29). The session is one holder's, and
+ * its calls already sleep at every command of the unit. */
+static void zero_letting_others_in(void *memory, uint64_t bytes) {
+    for (uint64_t at = 0; at < bytes; at += ZERO_STEP) {
+        memset((uint8_t *)memory + at, 0, bytes - at < ZERO_STEP ? bytes - at : ZERO_STEP);
+        klock_let_others_in_when_long();
+    }
+}
+
 static int unit_memory_of(const char *name, uint32_t bytes, struct dma_mem *m, bool cached) {
     const struct dma_request want = {.name = name, .bytes = bytes, .one_run = true, .snoops = cached};
     int rc;
     if (m->area != NULL && m->bytes == whole_pages(bytes)) {
         if (!cached) {
-            memset(m->cpu, 0, m->bytes);
+            zero_letting_others_in(m->cpu, m->bytes);
         }
         return KERR_OK;
     }

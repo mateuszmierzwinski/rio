@@ -176,6 +176,12 @@ struct klock_site {
  * counted and `/proc/klocksites` is empty. */
 void klock_count_sites(bool on);
 
+/* **Who asked for a wait, in a long hold's trail**: called at the top of the
+ * scheduler's waiting entries with their caller's address, so that a hold
+ * that ends in a sleep says whose sleep it was. Nothing while sites are not
+ * counted. */
+void klock_note_waiter(uint64_t caller);
+
 /* Starts the count again, the long holds too (under the lock): `echo 0 >
  * /proc/klocksites`. */
 void klock_forget_sites(void);

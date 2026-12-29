@@ -355,6 +355,7 @@ static uint64_t home_bits[SMP_MAX_HARTS][SLOTBITS_WORDS(SCHED_MAX_THREADS)];
 static uint8_t home_of[SCHED_MAX_THREADS]; /* its home's hart index + 1 while it is in a home; 0: in none */
 static uint32_t home_len[SMP_MAX_HARTS];
 static uint64_t resumes, migrations, steals, pushes, wake_preempts;
+static uint64_t rt_wake_preempts; /* a busy hart told to give way to a real-time thread just woken */
 /* **Domains**: harts that share a cache are each other's neighbours, and a thread is moved inside a
  * domain before it is moved out of one. The JH7110 has one (four like harts under one second-level
  * cache), so this is all zeroes here; the queues look at it all the same. */
@@ -531,6 +532,7 @@ uint32_t sched_lock_report(char *out, uint32_t room) {
     at += at < room ? waits_report(out + at, room - at) : 0u;
     at += at < room ? idle_report(out + at, room - at) : 0u;
     at += at < room ? lost_deadlines_report(out + at, room - at) : 0u;
+    at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "rt_wake_preempts: %llu\n", (unsigned long long)rt_wake_preempts) : 0u;
     at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "nested_entries: %llu\n", (unsigned long long)nested_entries)
                     : 0u;
     for (uint32_t i = 0; i < UNMARKED_CALLERS && nested[i].entry != 0u && at < room; i++) {
@@ -1729,22 +1731,29 @@ void sched_pause_in_exit(void) {
  * from another hart — the preemption happens where it always does, on the
  * way back to user mode. */
 static void preempt_for_rt(uint32_t slot) {
-    bool any = false;
+    uint32_t victim = SMP_MAX_HARTS;
     if (threads[slot].rt_priority == 0) {
         return;
     }
     for (uint32_t i = 0; i < SMP_MAX_HARTS; i++) {
         uint32_t running = harts[i].current;
-        if (!harts[i].joined || running == SCHED_NO_THREAD) {
-            continue;
+        if (harts[i].joined && running == SCHED_NO_THREAD) {
+            poke_idle_harts(); /* a hart with nothing to run takes it: nobody need give way */
+            return;
         }
-        if (threads[running].rt_priority < threads[slot].rt_priority) {
-            harts[i].preempt_pending = true;
-            any = true;
+        if (harts[i].joined && threads[running].rt_priority < threads[slot].rt_priority &&
+            (victim == SMP_MAX_HARTS || threads[running].rt_priority < threads[harts[victim].current].rt_priority)) {
+            victim = i;
         }
     }
-    if (any) {
-        poke_idle_harts();
+    if (victim != SMP_MAX_HARTS) {
+        /* **One hart, and it is told**: the one running the least important thread. Before
+         * 2026-12-29 every such hart was marked and only *idle* harts were poked, so with all four
+         * busy in programs the woken thread waited for one of them to trap by itself: a real-time
+         * sleeper was 30 ms late under a browser's start with no long hold anywhere (plan K4.2). */
+        harts[victim].preempt_pending = true;
+        poke_one_hart(victim);
+        rt_wake_preempts++;
     }
 }
 
@@ -3708,6 +3717,7 @@ void sched_sleep_lateness(uint64_t out[5]) {
 }
 
 bool sched_sleep_until(uint64_t deadline_ns) {
+    klock_note_waiter((uint64_t)(uintptr_t)__builtin_return_address(0));
     SCHED_ENTRY;
     struct thread *t = running_thread();
     uint64_t late;
@@ -3783,6 +3793,7 @@ static uint32_t futex_wake_in(uint64_t space, virt_t addr, uint32_t count, uint3
 }
 
 int sched_wait_on(const void *chan, uint64_t deadline_ns) {
+    klock_note_waiter((uint64_t)(uintptr_t)__builtin_return_address(0));
     SCHED_ENTRY;
     return wait_on_held(chan, deadline_ns);
 }
@@ -4059,6 +4070,7 @@ void sched_exit_thread(int64_t status) {
 }
 
 void sched_exit_proc(struct uproc *p, bool is_root) {
+    klock_note_waiter((uint64_t)(uintptr_t)__builtin_return_address(0));
     SCHED_ENTRY;
     struct thread *t = running_thread();
     /* Only the harts' loops stop, and only for the process they were
