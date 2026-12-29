@@ -85,10 +85,18 @@ static void feed(void) {
     }
 }
 
-/* The usbvideo thread: every two milliseconds while the camera runs. Ends never. */
+/* The usbvideo thread: every two milliseconds while the camera runs, and
+ * **asleep with no deadline while it does not** (`start` wakes it): a
+ * real-time thread that woke 500 times a second to find nothing running took
+ * a hart from a program each time, since such a wake interrupts a busy hart
+ * (plan K4.2, 2026-12-29). Ends never. */
 static void keep_feeding(void *arg) {
     (void)arg;
     for (;;) {
+        if (!(v.running && v.there)) {
+            (void)sched_wait_on(&v, 0);
+            continue;
+        }
         (void)sched_sleep_until(timer_ns() + FEED_NS);
         if (v.running && v.there) {
             feed();
@@ -215,6 +223,7 @@ static int32_t start(void) {
     rc = xhci_control(v.device, &select, NULL);
     v.running = rc == KERR_OK;
     v.starts += v.running ? 1u : 0u;
+    (void)sched_wake_on(&v, 1u); /* the feeding thread, asleep while nothing ran */
     if (!v.running) {
         stop();
     }

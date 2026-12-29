@@ -139,10 +139,27 @@ static void feed(struct flow *f) {
     }
 }
 
-/* The usbaudio thread: every two milliseconds, each stream that runs. Ends never. */
+/* Whether any stream runs: the thread has something to do. */
+static bool something_runs(void) {
+    for (uint32_t i = 0; i < USBAUDIO_MAX; i++) {
+        if (sounds[i].there && (sounds[i].out.running || sounds[i].in.running)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The usbaudio thread: every two milliseconds, each stream that runs, and
+ * **asleep with no deadline while none does** (`start` wakes it): a
+ * real-time thread that woke 500 times a second for nothing took a hart
+ * from a program each time (plan K4.2, 2026-12-29). Ends never. */
 static void keep_feeding(void *arg) {
     (void)arg;
     for (;;) {
+        if (!something_runs()) {
+            (void)sched_wait_on(sounds, 0);
+            continue;
+        }
         (void)sched_sleep_until(timer_ns() + FEED_NS);
         for (uint32_t i = 0; i < USBAUDIO_MAX; i++) {
             feed(&sounds[i].out);
@@ -209,6 +226,7 @@ static int start(void *self, uint32_t rate, const struct pcm_ring *ring) {
     f->moved_bytes = f->periods_told = 0;
     f->starts++;
     f->feeding = f->running = true;
+    (void)sched_wake_on(sounds, 1u); /* the feeding thread, asleep while nothing ran */
     return KERR_OK;
 }
 
