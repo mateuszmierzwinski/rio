@@ -121,6 +121,7 @@ static struct {
     enum panel_status tip_over; /* the status icon the pointer is on */
     double tip_since;       /* since when */
     uint32_t windows_seen;  /* how many windows the taskbar was last drawn for */
+    uint32_t top_seen;      /* the topmost window when windows_changed last looked */
     uint32_t keys_top;      /* the topmost window when keys_follow_the_top last looked */
     double icon_at;         /* when: a second press within DOUBLE_CLICK_S starts it */
     char wallpaper_path[DESKTOP_WALLPAPER_PATH]; /* the wallpaper shown: a picture's path, "" the desktop's own, THEMED a live theme's */
@@ -754,8 +755,9 @@ static uint32_t top_window(void) {
  * drawn again at once, not at its next second (a closed window's plate
  * stayed, and looked as if it wanted a second press on its close mark). */
 static bool windows_changed(void) {
-    bool changed = d.scene.windows != d.windows_seen;
-    d.windows_seen = d.scene.windows;
+    uint32_t top = top_window();
+    bool changed = d.scene.windows != d.windows_seen || top != d.top_seen; /* another on top: the panel lights its row */
+    d.windows_seen = d.scene.windows, d.top_seen = top;
     return changed;
 }
 
