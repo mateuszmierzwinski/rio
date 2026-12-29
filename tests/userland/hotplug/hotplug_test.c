@@ -139,8 +139,12 @@ static void the_first_comes_back_and_is_safely_removed(void)
 	check_that("the pull of a disk in use was counted", state_says("pulled-in-use 1 "), 0);
 	ask("plug the first again");
 	check_text("a stick plugged in afterwards is listed", wait_listed("disk sda usb 1073741824 512 ", 1), listing);
-	check_text("and mounted by itself, by its label", wait_listed("part sda sda 0 2097152 vfat mounted /volumes/FIRST", 1),
-		   listing);
+	check_text("and not mounted by being plugged in", wait_listed("part sda sda 0 2097152 vfat - - FIRST", 1), listing);
+	check_rc("nothing of it is in the filesystem", open("/volumes/FIRST/KEPT.TXT", O_RDONLY), -ENOENT);
+	check_that("opened by a person, it is mounted", say("mount sda") > 0, 0);
+	check_text("by its label", listed("part sda sda 0 2097152 vfat mounted /volumes/FIRST"), listing);
+	check_that("and opening it again is no error", say("mount sda") > 0, 0);
+	check_rc("a volume there is not cannot be", say("mount sdq"), -ENOENT);
 	fd = open("/volumes/FIRST/KEPT.TXT", O_CREAT | O_WRONLY | O_TRUNC, 0644);
 	check_that("a file is made on it", fd >= 0, fd < 0 ? -errno : 0);
 	check_rc("and written, with no fsync", write(fd, "kept by safely remove\n", 22), 22);

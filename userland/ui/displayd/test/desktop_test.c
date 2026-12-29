@@ -131,14 +131,19 @@ static void test_a_mounted_stick_gets_an_icon_and_a_menu(void) {
     struct launch_entry row[LAUNCH_ICON_MENU];
     uint32_t count = 0, fixed = launch_desktop_fixed();
     const struct launch_entry *e;
-    CHECK(launch_removable(DISKS, v) == 2 && strcmp(v[0].disk, "sda") == 0 && strcmp(v[0].label, "FATSTICK") == 0);
-    CHECK(strcmp(v[0].at, "/volumes/FATSTICK") == 0 && strcmp(v[1].label, "sda3") == 0); /* no label: its name */
-    CHECK(launch_take_removable(v, 2) && !launch_take_removable(v, 2));
+    CHECK(launch_removable(DISKS, v) == 3 && strcmp(v[0].disk, "sda") == 0 && strcmp(v[0].label, "FATSTICK") == 0);
+    CHECK(strcmp(v[0].at, "/volumes/FATSTICK") == 0 && strcmp(v[2].label, "sda3") == 0); /* no label: its name */
+    CHECK(strcmp(v[1].label, "DATA") == 0 && strcmp(v[1].name, "sda2") == 0 && v[1].at[0] == '\0'); /* not mounted: still an icon */
+    CHECK(launch_take_removable(v, 3) && !launch_take_removable(v, 3));
     e = launch_desktop(&count);
-    CHECK(count == fixed + 2 && strcmp(e[fixed].label, "FATSTICK") == 0 && strcmp(e[fixed].argv[1], "/volumes/FATSTICK") == 0);
+    CHECK(count == fixed + 3 && strcmp(e[fixed].label, "FATSTICK") == 0 && strcmp(e[fixed].argv[1], "/volumes/FATSTICK") == 0);
+    /* The one not mounted is opened through Disk Utility, which mounts it first (Matt, 2026-12-29). */
+    CHECK(strcmp(e[fixed + 1].label, "DATA") == 0 && strcmp(e[fixed + 1].argv[0], "/usr/bin/rio-disks") == 0 &&
+          strcmp(e[fixed + 1].argv[1], "-open") == 0 && strcmp(e[fixed + 1].argv[2], "sda2") == 0);
     CHECK(launch_icon_menu(fixed, row) == 3 && strcmp(row[0].label, "Open") == 0 && strcmp(row[0].argv[1], "/volumes/FATSTICK") == 0);
     CHECK(strcmp(row[1].label, "Details") == 0 && strcmp(row[1].argv[1], "-details") == 0 && strcmp(row[1].argv[2], "/volumes/FATSTICK") == 0);
     CHECK(strcmp(row[2].label, "Safely remove") == 0 && strcmp(row[2].argv[1], "-eject") == 0 && strcmp(row[2].argv[2], "sda") == 0);
+    CHECK(launch_icon_menu(fixed + 1, row) == 2 && strcmp(row[0].label, "Open") == 0 && strcmp(row[1].label, "Safely remove") == 0);
     CHECK(launch_icon_menu(0, row) == 2 && strcmp(row[1].label, "Details") == 0 && strcmp(row[1].argv[2], "/") == 0); /* ROOT: nothing to remove */
     CHECK(launch_icon_menu(4, row) == 0 && launch_icon_menu(99, row) == 0);    /* Trash starts nothing; no such icon */
     CHECK(launch_take_removable(v, 0)); /* ejected or pulled: the icons go */

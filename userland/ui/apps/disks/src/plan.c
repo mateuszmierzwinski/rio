@@ -112,3 +112,17 @@ void plan_say(const struct plan_step *s, char *out, size_t room) {
         snprintf(out, room, "Writing the partition table…");
     }
 }
+
+bool plan_mounted_at(const char *proc_disks, const char *name, char *at, size_t room) {
+    char part[32], flags[64], place[96];
+    for (const char *line = proc_disks; line != NULL && *line != '\0'; line = strchr(line, '\n') != NULL ? strchr(line, '\n') + 1 : NULL) {
+        if (sscanf(line, "part %31s %*s %*s %*s %*s %63s %95s", part, flags, place) == 3 && strcmp(part, name) == 0) {
+            bool fits = strstr(flags, "mounted") != NULL && place[0] == '/' && strlen(place) < room;
+            if (fits) {
+                snprintf(at, room, "%s", place);
+            }
+            return fits;
+        }
+    }
+    return false;
+}

@@ -118,12 +118,20 @@ static struct launch_entry file_entry(uint32_t i) {
                                  .argv = {"/usr/bin/rio-terminal", "-e", "/bin/nano", file_path[i], NULL}};
 }
 
+/* A removable volume's icon: Files on it where it is mounted; while it is
+ * not, Disk Utility's -open, which mounts it and then starts Files there. */
+static struct launch_entry volume_entry(uint32_t i) {
+    if (volume[i].at[0] != '\0') {
+        return (struct launch_entry){.icon = ICON_DRIVE, .label = volume[i].label, .argv = {"/usr/bin/rio-files", volume[i].at, NULL}};
+    }
+    return (struct launch_entry){.icon = ICON_DRIVE, .label = volume[i].label, .argv = {"/usr/bin/rio-disks", "-open", volume[i].name, NULL}};
+}
+
 const struct launch_entry *launch_desktop(uint32_t *count) {
     static struct launch_entry desktop[ICONS];
     memcpy(desktop, fixed_desktop, sizeof fixed_desktop);
     for (uint32_t i = 0; i < volumes; i++) {
-        desktop[FIXED + i] = (struct launch_entry){
-            .icon = ICON_DRIVE, .label = volume[i].label, .argv = {"/usr/bin/rio-files", volume[i].at, NULL}};
+        desktop[FIXED + i] = volume_entry(i);
     }
     for (uint32_t i = 0; i < blanks; i++) {
         desktop[FIXED + volumes + i] = (struct launch_entry){
@@ -299,16 +307,23 @@ static bool is_removable(const char *proc_disks, const char *name) {
 }
 
 uint32_t launch_removable(const char *proc_disks, struct launch_volume out[LAUNCH_VOLUMES]) {
-    char name[24], on[32], flags[64], at[64], label[24];
+    char name[24], on[32], kind[16], flags[64], at[64], label[24];
     uint32_t n = 0;
     for (const char *line = proc_disks; line != NULL && *line != '\0' && n < LAUNCH_VOLUMES; line = next_line(line)) {
+        bool mounted;
         label[0] = '\0';
-        if (sscanf(line, "part %23s %31s %*s %*s %*s %63s %63s %23[^\n]", name, on, flags, at, label) < 4 ||
-            strstr(flags, "mounted") == NULL || strlen(on) >= LAUNCH_DISK_NAME || !is_removable(proc_disks, on)) {
+        if (sscanf(line, "part %23s %31s %*s %*s %15s %63s %63s %23[^\n]", name, on, kind, flags, at, label) < 5 ||
+            strlen(on) >= LAUNCH_DISK_NAME || !is_removable(proc_disks, on)) {
             continue;
         }
+        mounted = strstr(flags, "mounted") != NULL;
+        if (!mounted && strcmp(kind, "unknown") == 0) {
+            continue; /* nothing that can be opened */
+        }
+        memset(&out[n], 0, sizeof out[n]); /* whole, so that two takes of the same list compare equal */
         snprintf(out[n].disk, sizeof out[n].disk, "%s", on);
-        snprintf(out[n].at, sizeof out[n].at, "%s", at);
+        snprintf(out[n].name, sizeof out[n].name, "%s", name);
+        snprintf(out[n].at, sizeof out[n].at, "%s", mounted ? at : "");
         snprintf(out[n].label, sizeof out[n].label, "%s", label[0] != '\0' && strcmp(label, "-") != 0 ? label : name);
         n++;
     }

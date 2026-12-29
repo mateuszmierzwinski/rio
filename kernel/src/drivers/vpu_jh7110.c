@@ -59,10 +59,20 @@ static int release_the_resets(void) {
     return KERR_OK;
 }
 
+/* How the power domain's settling time is waited out: NULL spins. A program's
+ * first open of the unit after a boot is what turns it on, and a spin there
+ * was 36 ms in one hold of the kernel lock, the longest of a browser's
+ * start (plan K4.2, 2026-12-29); the kernel gives a wait that sleeps. */
+static void (*wait_until)(uint64_t ns);
+
+void vpu_jh7110_set_wait(void (*sleep_until)(uint64_t ns)) {
+    wait_until = sleep_until;
+}
+
 static int power_the_domain(void) {
     uint32_t why = 0;
     int rc = pmu_jh7110_init(&tree);
-    rc = rc != KERR_OK ? rc : pmu_jh7110_power_on(PMU_DOMAIN_VDEC, &why);
+    rc = rc != KERR_OK ? rc : pmu_jh7110_power_on_waiting(PMU_DOMAIN_VDEC, &why, wait_until);
     if (rc != KERR_OK) {
         kprintf("vpu: the power domain did not come on (rc %d, pmu status 0x%x)\n", rc, why);
     }

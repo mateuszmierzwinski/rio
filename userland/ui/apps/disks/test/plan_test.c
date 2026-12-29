@@ -90,7 +90,19 @@ static void test_the_mount_button(void) {
     CHECK(!plan_mount_or_unmount(&list, 99, &plan) && plan.count == 0);
 }
 
+static void test_where_a_volume_is_mounted(void) {
+    static const char disks[] = "disk sdb usb 30979129856 512 dos removable Memorex USB Flash Drive\n"
+                                "part sdb1 sdb 2048 30251008 vfat mounted /volumes/FATSTICK FATSTICK\n"
+                                "part sdb2 sdb 30253056 30253056 xfs - - DATA\n";
+    char at[32];
+    CHECK(plan_mounted_at(disks, "sdb1", at, sizeof at) && strcmp(at, "/volumes/FATSTICK") == 0);
+    CHECK(!plan_mounted_at(disks, "sdb2", at, sizeof at)); /* listed, not mounted */
+    CHECK(!plan_mounted_at(disks, "sdb", at, sizeof at) && !plan_mounted_at(disks, "sdq1", at, sizeof at));
+    CHECK(!plan_mounted_at(disks, "sdb1", at, 8)); /* a place that does not fit is not cut */
+}
+
 int main(void) {
+    test_where_a_volume_is_mounted();
     disklist_parse(DISKS, &list);
     test_erasing_a_volume();
     test_the_systems_volumes_are_not_erased();

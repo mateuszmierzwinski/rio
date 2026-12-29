@@ -518,6 +518,7 @@ static void note_nested(uint64_t entry, uint64_t inside) {
 static uint32_t lock_report(char *out, uint32_t room);
 static uint32_t waits_report(char *out, uint32_t room);
 static uint32_t idle_report(char *out, uint32_t room);
+static uint32_t lost_deadlines_report(char *out, uint32_t room);
 
 uint32_t sched_lock_report(char *out, uint32_t room) {
     uint32_t at = (uint32_t)kfmt_snprintf(out, room, "marked_changes: %llu\nunmarked_changes: %llu\n",
@@ -529,6 +530,7 @@ uint32_t sched_lock_report(char *out, uint32_t room) {
     at += at < room ? lock_report(out + at, room - at) : 0u;
     at += at < room ? waits_report(out + at, room - at) : 0u;
     at += at < room ? idle_report(out + at, room - at) : 0u;
+    at += at < room ? lost_deadlines_report(out + at, room - at) : 0u;
     at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "nested_entries: %llu\n", (unsigned long long)nested_entries)
                     : 0u;
     for (uint32_t i = 0; i < UNMARKED_CALLERS && nested[i].entry != 0u && at < room; i++) {
@@ -553,6 +555,15 @@ static uint32_t enter_mark(void) __attribute__((noinline));
 static uint32_t sched_lock_owner; /* a hart's index and one; 0: free */
 static bool irq_was_on[SMP_MAX_HARTS];
 static uint64_t lock_takes, lock_contended, lock_stuck, lock_worst_wait;
+/* **The longest the scheduler's lock was held, and by which entry** (plan K4.2, 2026-12-29): every
+ * other hart that needs the run state spins for as long, some of them holding the kernel lock, and a
+ * wait of 9.7 ms was seen with nothing to say who made it. Written by the holder as it lets go. */
+static uint64_t lock_taken_at[SMP_MAX_HARTS], lock_worst_hold, lock_worst_hold_entry;
+/* When a thread that slept inside its entry last came back on each hart, and how much of the
+ * longest hold had gone by then: the part before is the scheduling loop's choice and the switch,
+ * the part after the thread's own way out of its entry. */
+static uint64_t came_back_at[SMP_MAX_HARTS], lock_worst_hold_before_return;
+static uint64_t armed_by[SMP_MAX_HARTS], lock_worst_hold_before_arming_done; /* the same, up to the timer armed */
 static uint64_t resumes_that_took_the_lock, loop_lock_takes, unload_waits, unload_waits_given_up;
 
 static uint64_t cycles_now(void) {
@@ -607,10 +618,18 @@ static void take_the_lock(uint32_t hart) {
     }
     irq_was_on[hart] = (was & 2u) != 0;
     lock_takes++;
+    lock_taken_at[hart] = cycles_now();
 }
 
 static void give_the_lock(uint32_t hart) {
     bool were_on = irq_was_on[hart];
+    uint64_t held = cycles_now() - lock_taken_at[hart];
+    if (held > lock_worst_hold) {
+        lock_worst_hold = held;
+        lock_worst_hold_entry = outermost[hart];
+        lock_worst_hold_before_return = came_back_at[hart] > lock_taken_at[hart] ? came_back_at[hart] - lock_taken_at[hart] : 0;
+        lock_worst_hold_before_arming_done = armed_by[hart] > lock_taken_at[hart] ? armed_by[hart] - lock_taken_at[hart] : 0;
+    }
     __atomic_store_n(&sched_lock_owner, 0u, __ATOMIC_RELEASE);
     if (were_on) {
         __asm__ volatile("csrsi sstatus, 2" : : : "memory");
@@ -656,14 +675,18 @@ static void leave_mark(uint32_t *unused) {
 
 static uint32_t lock_report(char *out, uint32_t room) {
     return (uint32_t)kfmt_snprintf(out, room, "lock: %s\narmings_that_stood: %llu\narmings_worked_out: %llu\nlock_order_breaches: %u\nlock_takes: %llu\nlock_contended: %llu\nlock_stuck: %llu\n"
-                                              "lock_worst_wait_cycles: %llu\nresumes_that_took_the_kernel_lock: %llu\n"
+                                              "lock_worst_wait_cycles: %llu\nlock_worst_hold_cycles: %llu\nlock_worst_hold_entry: %llx\nlock_worst_hold_before_return: %llu\nlock_worst_hold_before_arming_done: %llu\n"
+                                              "resumes_that_took_the_kernel_lock: %llu\n"
                                               "loop_kernel_lock_takes: %llu\nunload_waits: %llu\n"
                                               "unload_waits_given_up: %llu\n",
                                    "on, and no kernel lock across a switch",
                                    (unsigned long long)armings_that_stood, (unsigned long long)armings_worked_out,
                                    klock_order_breaches(), (unsigned long long)lock_takes,
                                    (unsigned long long)lock_contended, (unsigned long long)lock_stuck,
-                                   (unsigned long long)lock_worst_wait, (unsigned long long)resumes_that_took_the_lock,
+                                   (unsigned long long)lock_worst_wait, (unsigned long long)lock_worst_hold,
+                                   (unsigned long long)lock_worst_hold_entry, (unsigned long long)lock_worst_hold_before_return,
+                                   (unsigned long long)lock_worst_hold_before_arming_done,
+                                   (unsigned long long)resumes_that_took_the_lock,
                                    (unsigned long long)loop_lock_takes, (unsigned long long)unload_waits,
                                    (unsigned long long)unload_waits_given_up);
 }
@@ -3598,6 +3621,7 @@ enum sched_free_wait sched_futex_wait_user_free(virt_t addr, uint32_t bits, uint
     woken = futex_sleep_held(t, space_of(t), addr, deadline_ns, bits);
     t->stays_free = false;
     sched_arm_timer();
+    armed_by[smp_hart_index() < SMP_MAX_HARTS ? smp_hart_index() : 0u] = cycles_now();
     futex_waits_without_the_lock++;
     if (nothing_is_wanted_of(t) && (woken || (deadline_ns != 0 && timer_ns() >= deadline_ns))) {
         return woken ? SCHED_FREE_WAIT_WOKEN : SCHED_FREE_WAIT_TIMED_OUT;
@@ -3640,6 +3664,7 @@ static bool futex_sleep_held(struct thread *t, uint64_t space, virt_t addr, uint
     yield_to_scheduler();
     /* Back here only because something made this thread runnable again:
      * a wake, or the tick noticing the deadline. */
+    came_back_at[smp_hart_index() < SMP_MAX_HARTS ? smp_hart_index() : 0u] = cycles_now();
     t->futex_addr = 0;
     return t->woken;
 }
@@ -4338,31 +4363,61 @@ static uint64_t slice_deadline(const struct hartstate *h) {
  */
 static void check_deadline_is_armed(const char *where) {
     uint64_t soonest = earliest_deadline();
-    uint64_t chores = timer_housekeeping_due();
+    uint64_t chores = timer_housekeeping_due(), now;
     /* The beat counts: a lost one is a polled device that has stopped and a
      * protocol whose timers never fire, which is as silent as a lost sleep. */
     if (chores != 0 && (soonest == 0 || chores < soonest)) {
         soonest = chores;
     }
-    if (soonest == 0 || armed_somewhere(soonest)) {
+    /* **A deadline that has come is not lost**: its sleeper is woken by the tick that is armed for
+     * the next moment, and an arming made now rounds up from now, not from a time gone by. Judged
+     * from the deadline itself, three were "lost" in every start of a browser, each 50 to 110 µs
+     * past (2026-12-29). */
+    now = timer_ns();
+    if (soonest == 0 || armed_somewhere(soonest > now ? soonest : now)) {
         return;
     }
     report_lost_deadline(where, soonest);
 }
 
 /* The report half of the check above, separate so that the check itself is
- * the condition and nothing else. */
+ * the condition and nothing else.
+ *
+ * **Kept, not printed**: this runs under the scheduler's lock, and a line on
+ * the serial console is 9.7 ms at its speed, with every hart that needs the
+ * run state spinning behind it and the timer's interrupt among them (plan
+ * K4.2, 2026-12-29: the longest wait for the scheduler's lock there was).
+ * `/proc/schedlock` shows the first three. */
+static struct lost_deadline {
+    const char *where;
+    uint64_t soonest, now, armed[SMP_MAX_HARTS];
+} lost_deadline_kept[3];
+
 static void report_lost_deadline(const char *where, uint64_t soonest) {
+    struct lost_deadline *l = &lost_deadline_kept[lost_deadlines < 3u ? lost_deadlines : 0u];
     lost_deadlines++;
     if (lost_deadlines > 3u) {
         return;
     }
-    kprintf("sched: LOST DEADLINE at %s: soonest %llu ns, now %llu ns, armed:",
-            where, (unsigned long long)soonest, (unsigned long long)timer_ns());
+    *l = (struct lost_deadline){.where = where, .soonest = soonest, .now = timer_ns()};
     for (uint32_t h = 0; h < SMP_MAX_HARTS; h++) {
-        kprintf(" %u=%llu", h, (unsigned long long)timer_armed_ns_of(h));
+        l->armed[h] = timer_armed_ns_of(h);
     }
-    kprintf("\n");
+}
+
+/* The lost deadlines kept, a line each, for /proc/schedlock. */
+static uint32_t lost_deadlines_report(char *out, uint32_t room) {
+    uint32_t at = (uint32_t)kfmt_snprintf(out, room, "lost_deadlines: %u\n", lost_deadlines);
+    for (uint32_t i = 0; i < 3u && i < lost_deadlines && at < room; i++) {
+        const struct lost_deadline *l = &lost_deadline_kept[i];
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "lost_deadline: at %s soonest %llu now %llu armed", l->where,
+                                      (unsigned long long)l->soonest, (unsigned long long)l->now);
+        for (uint32_t h = 0; h < SMP_MAX_HARTS && at < room; h++) {
+            at += (uint32_t)kfmt_snprintf(out + at, room - at, " %llu", (unsigned long long)l->armed[h]);
+        }
+        at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "\n") : 0u;
+    }
+    return at < room ? at : room;
 }
 
 /* **When housekeeping is next due, for the one hart that owns it.**
@@ -4426,8 +4481,8 @@ static uint64_t housekeeping_deadline(const struct hartstate *h) {
 static bool armed_covering(uint64_t deadline, uint32_t except) {
     for (uint32_t i = 0; i < SMP_MAX_HARTS; i++) {
         uint64_t armed = i == except ? 0u : timer_armed_ns_of(i);
-        if (armed != 0 && armed <= deadline + TIMER_GRANULARITY_NS) {
-            return true;
+        if ((armed != 0 && armed <= deadline + TIMER_GRANULARITY_NS) || (i != except && timer_serving_of(i))) {
+            return true; /* armed for it, or in its tick now: what is due is being seen to */
         }
     }
     return false;
@@ -4635,6 +4690,7 @@ static bool wake_the_due(uint64_t now) {
 void sched_tick(void) {
     SCHED_ENTRY;
     uint64_t now = timer_ns();
+    klock_tag(KLOCK_TAG_STEP + 0x141u); /* the tick's breadcrumbs, for a long hold's trail: the scheduler's lock is had */
     struct hartstate *h = me();
     bool expired = false;
     h->armed_at = 0; /* what it was armed for has come: armed anew on the way out */
@@ -4663,6 +4719,7 @@ void sched_tick(void) {
     if (h->current == SCHED_NO_THREAD && h->backstop && waiting_count() > 0) {
         missed_pokes++;
     }
+    klock_tag(KLOCK_TAG_STEP + 0x142u);
     watch_for_deadlock();
     /* With the heap the walk for late wakes is the net under it, and need
      * not be paid at every tick: a sleeper it finds is a second
@@ -4673,10 +4730,13 @@ void sched_tick(void) {
     if (deadlines_by == SCHED_DEADLINES_BY_SCAN || ticks_seen % 64u == 0) {
         watch_for_overdue_wakes(now);
     }
+    klock_tag(KLOCK_TAG_STEP + 0x143u);
     expired = deadlines_by == SCHED_DEADLINES_BY_SCAN ? wake_the_due_by_walking(now) : wake_the_due(now);
+    klock_tag(KLOCK_TAG_STEP + 0x144u);
     if (expired) {
         poke_idle_harts();
     }
+    klock_tag(KLOCK_TAG_STEP + 0x145u);
     /* Nothing more: `sched_arm_timer` works out what this hart is waiting
      * for next, and the trap path calls it on the way out. */
 }

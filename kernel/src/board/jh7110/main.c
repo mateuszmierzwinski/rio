@@ -2646,10 +2646,7 @@ static void list_a_usb_disk(uint32_t n) {
                                          .flush = usb_disk_flush, .block_size = usbdisk_block_bytes(n),
                                          .blocks = usbdisk_blocks(n)},
                       name);
-    kprintf("usbdisk: %d volume(s) listed as %s (rc below 0: not listed)\n", rc, name);
-    if (rc > 0) {
-        diskctl_automount(name);
-    }
+    kprintf("usbdisk: %d volume(s) listed as %s (rc below 0: not listed); mounted when somebody opens one\n", rc, name);
 }
 
 /* The USB disks plugged in at boot: brought up and listed (plan K10.1). */

@@ -1,3 +1,4 @@
+#include "kernel/klock.h"
 #include "kernel/vpudev.h"
 #include "kernel/vpu_cmd.h"
 #include "kernel/vpu_node.h"
@@ -104,6 +105,21 @@ static int ask_who_it_is(void) {
     return KERR_OK;
 }
 
+#define COPY_STEP (64u << 10)
+
+/* The firmware copied a piece at a time, others let in between: its memory is
+ * past the caches, so a megabyte of it takes tens of milliseconds, and in
+ * one hold of the kernel lock that was the longest hold of a browser's
+ * start, 36 ms, at the first open of the unit after every boot (plan K4.2,
+ * 2026-12-29). Nobody else touches the unit's memory before it is started. */
+static void copy_letting_others_in(uint8_t *to, const uint8_t *from, uint32_t bytes) {
+    for (uint32_t at = 0; at < bytes; at += COPY_STEP) {
+        uint32_t n = bytes - at < COPY_STEP ? bytes - at : COPY_STEP;
+        memcpy(to + at, from + at, n);
+        klock_let_others_in_when_long();
+    }
+}
+
 /* The firmware file into the unit's memory: one run, below 4 GiB (the unit's
  * address registers are 32 bits wide), past the caches (it does not look in
  * them). */
@@ -122,7 +138,7 @@ static int load_the_firmware(uint32_t *code) {
         rc = KERR_NOMEM;
     }
     if (rc == KERR_OK) {
-        memcpy(common.cpu, file, size);
+        copy_letting_others_in(common.cpu, file, size);
         dma_publish();
         *code = (uint32_t)dma_address(&common, 0);
     }
@@ -130,19 +146,44 @@ static int load_the_firmware(uint32_t *code) {
     return rc;
 }
 
+/* The power domain's settling time slept through, the kernel lock let go meanwhile. */
+static void sleep_until(uint64_t ns) {
+    (void)sched_sleep_until(ns);
+}
+
+/* The start itself, once at a time: its wait sleeps now, and a second opener
+ * coming in meanwhile must not start the unit beside the first. */
+static bool starting;
+
+static int boot_once(void);
+
 int vpudev_boot(void) {
-    uint32_t code = 0;
-    if (fw.rc == KERR_OK) {
-        return KERR_OK;
+    int rc;
+    if (fw.rc == KERR_OK || starting) {
+        return fw.rc == KERR_OK ? KERR_OK : KERR_BUSY;
     }
+    starting = true;
+    rc = boot_once();
+    starting = false;
+    return rc;
+}
+
+static int boot_once(void) {
+    uint32_t code = 0;
+    klock_tag(KLOCK_TAG_STEP + 0x150u); /* the unit's start, for a long hold's trail: power, firmware, start, questions */
+    vpu_jh7110_set_wait(sleep_until);
     fw.rc = vpu_jh7110_on();
+    klock_tag(KLOCK_TAG_STEP + 0x151u);
     fw.rc = fw.rc != KERR_OK ? fw.rc : load_the_firmware(&code);
     if (fw.rc != KERR_OK) {
         return fw.rc;
     }
+    klock_tag(KLOCK_TAG_STEP + 0x152u);
     describe_the_memory(code);
     fw.rc = start_the_firmware();
+    klock_tag(KLOCK_TAG_STEP + 0x153u);
     fw.rc = fw.rc != KERR_OK ? fw.rc : ask_who_it_is();
+    klock_tag(KLOCK_TAG_STEP + 0x154u);
     kprintf("vpu: firmware %s (rc %d), revision %u, started in %u ms\n", fw.rc == KERR_OK ? "running" : "NOT running",
             fw.rc, fw.version, fw.took_ms);
     return fw.rc;

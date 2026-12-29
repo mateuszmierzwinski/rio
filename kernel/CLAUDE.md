@@ -727,6 +727,26 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   gives each incoming packet's length. QEMU's usb-audio does not record: `tests/audio/pcmrec` on the board.
   Not yet: nobody reads the microphones but that tool (soundd has no capture path), the feedback endpoint's rate
   is ignored, a device's own name is not read.
+- **A disk is mounted when it is opened, not when it is plugged in** (2026-12-29, Matt: "It should be mounted but
+  on first open. We don't want this to be security concern... Mounting only on intentional opening in files or
+  desktop"). The kernel no longer mounts a USB disk's volumes when it comes; `mount <volume>` written to
+  `/proc/diskctl` mounts one under `/volumes` by its label (its name when two share a label), and is no error for
+  one mounted already. The desktop shows an icon for every removable volume with a filesystem, mounted or not
+  (`launch_removable`); one that is not starts `rio-disks -open <volume>`, which asks for the mount and then
+  starts Files there. Files lists them under Volumes from `/proc/disks`, because **the kernel's `/volumes` has no
+  entry for what is mounted in it** (a gap: `ls /volumes` is empty with two disks mounted there).
+- **What the browser's start taught about long holds** (2026-12-29, K4.2; measured with `/proc/klocklong`, step
+  tags and `tests/userland/lateness`): (1) a **print under the scheduler's lock** is 9.7 ms at the console's
+  speed with every hart that needs the run state behind it; the "LOST DEADLINE" report is kept for
+  `/proc/schedlock` now, and was false besides (a deadline that has come, or whose hart is in its tick, is not
+  lost: `timer_serving_of`). `/proc/schedlock` has the lock's longest hold and the entry that made it. (2) the
+  **video unit's power domain** was waited for with a 36 ms spin at the first open after each boot; it sleeps
+  (`vpu_jh7110_set_wait`), and a second opener is refused while the first starts it. (3) **mapping a large
+  uncached area into the kernel** is 3.8 µs a page; others are let in every 64 pages. (4) the GPU's page tables
+  are past the caches: their valid entries are recorded beside them, not asked of them. Step tags added for a
+  long hold's trail: an open (0x2111 to 0x2119), the tick (0x2141 to 0x2145), the unit's start (0x2150 to
+  0x2154), after an area's flush (0x2190 to 0x2194). Left: a 14.8 ms hold that begins after a 16 MiB uncached
+  area's flush, which none of the tags names yet.
 - **An area's cache flush runs with the kernel lock let go** (2026-12-29, K4.2). `kernel/areas.c`'s `flush` is
   the areas' port: a store to the cache controller a line, of memory the caller holds. Under the film it was
   460 holds a second (the display server's "fresh" requests). The lock comes back the same call's

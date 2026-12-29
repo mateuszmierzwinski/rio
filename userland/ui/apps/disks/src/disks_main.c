@@ -1563,11 +1563,32 @@ static void begin_the_warning(const char *model) {
     s.said_title = "Removed without Safely remove";
 }
 
+/* **A disk opened by a person** (`rio-disks -open <volume>`, what the
+ * desktop's icon of a volume that is not mounted starts; Matt, 2026-12-29:
+ * a disk is mounted "on first open", not when it is plugged in): the kernel
+ * is asked to mount it, and Files is started where it then is. Returns only
+ * when that could not be done, and Disk Utility's own window opens instead,
+ * where the disk and what is wrong with it can be seen. */
+static void open_a_volume(const char *name) {
+    static char disks[8192];
+    char line[64], at[96];
+    int failed;
+    snprintf(line, sizeof line, "mount %s\n", name);
+    failed = ask_the_kernel(line);
+    if (failed == 0 && read_text("/proc/disks", disks, sizeof disks) && plan_mounted_at(disks, name, at, sizeof at)) {
+        execl("/usr/bin/rio-files", "rio-files", at, (char *)NULL);
+    }
+    fprintf(stderr, "rio-disks: %s could not be opened: %s\n", name, strerror(failed != 0 ? failed : errno));
+}
+
 int main(int argc, char **argv) {
     static const char font[] = "/usr/share/fonts/inter/Inter-Medium.ttf";
     bool formatter = argc == 3 && strcmp(argv[1], "-format") == 0;
     bool removal = argc == 3 && strcmp(argv[1], "-eject") == 0, warning = argc == 3 && strcmp(argv[1], "-pulled") == 0;
     bool small = formatter || removal || warning;
+    if (argc == 3 && strcmp(argv[1], "-open") == 0) {
+        open_a_volume(argv[2]);
+    }
     if (!load_font(font) || !canvas_font_is(&s.font, font)) {
         fprintf(stderr, "rio-disks: no font\n");
         return 1;

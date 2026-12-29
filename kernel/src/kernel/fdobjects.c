@@ -1,3 +1,4 @@
+#include "kernel/klock.h"
 #include "kernel/filecache.h"
 #include "kernel/chardev.h"
 #include "kernel/fdobjects.h"
@@ -723,10 +724,15 @@ static int open_for_reading(const char *path, uint32_t flags) {
  * while CMD24 was timing out and the driver was issuing commands to a card
  * still programming — the defect `CMD13` polling now prevents. */
 static int open_regular(const char *path, uint32_t flags, uint32_t create_mode) {
+    bool directory;
     if ((flags & O_ACCMODE) != O_RDONLY) {
+        klock_tag(KLOCK_TAG_STEP + 0x116u);
         return open_for_writing(path, flags, create_mode);
     }
-    return is_directory(path) ? open_directory(path) : open_for_reading(path, flags);
+    klock_tag(KLOCK_TAG_STEP + 0x117u);
+    directory = is_directory(path);
+    klock_tag(KLOCK_TAG_STEP + (directory ? 0x118u : 0x119u));
+    return directory ? open_directory(path) : open_for_reading(path, flags);
 }
 
 /* ── a file opened for writing ─────────────────────────────────────────── */
@@ -1619,7 +1625,9 @@ int fdobjects_open_path_mode(const char *path, uint32_t flags, uint32_t mode) {
     if (pty != KERR_NXIO) {
         return pty;
     }
+    klock_tag(KLOCK_TAG_STEP + 0x114u); /* an open's breadcrumbs go on (syscall.c has 0x111 to 0x113) */
     device = chardev_open(path, flags);
+    klock_tag(KLOCK_TAG_STEP + 0x115u);
     if (device != KERR_NXIO) {
         return device;
     }

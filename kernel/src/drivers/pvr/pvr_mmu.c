@@ -19,10 +19,26 @@ struct pvr_mmu_node {
     struct pvr_mmu_node *next; /* among the unused */
     uint32_t index;            /* in the parent */
     uint32_t used;             /* entries that are valid */
+    /* **Which entries of a page table are valid, kept beside it**: the table
+     * itself is memory past the caches, where a read is a trip to DRAM, and
+     * asking it "was this entry set?" for each page made a 16 MiB mapping
+     * 14.9 ms in one hold of the kernel lock, the longest hold of a
+     * browser's start (plan K4.2, 2026-12-29). */
+    uint64_t valid[PT_ENTRIES / 64u];
     struct pvr_mmu_node *child[]; /* not in a page table */
 };
 
 /* ── entries ────────────────────────────────────────────────────────────── */
+
+/* Whether page-table entry `i` is valid, by the node's own record; and the record changed. */
+static bool is_valid(const struct pvr_mmu_node *t, uint32_t i) {
+    return (t->valid[i / 64u] >> (i % 64u) & 1u) != 0;
+}
+
+static void set_valid(struct pvr_mmu_node *t, uint32_t i, bool valid) {
+    uint64_t bit = 1ull << (i % 64u);
+    t->valid[i / 64u] = valid ? (t->valid[i / 64u] | bit) : (t->valid[i / 64u] & ~bit);
+}
 
 static uint32_t pc_index(uint64_t at) {
     return (uint32_t)((at & ~ROGUE_MMUCTRL_VADDR_PC_INDEX_CLRMSK) >> ROGUE_MMUCTRL_VADDR_PC_INDEX_SHIFT);
@@ -162,8 +178,9 @@ static uint32_t clear_in(const struct pvr_mmu *m, uint64_t at, uint64_t end) {
     struct pvr_mmu_node *t = table_at(m, at);
     uint32_t n = 0;
     for (; t != NULL && at < end; at += PVR_MMU_PAGE) {
-        if (entries(t)[pt_index(at)] != 0) {
+        if (is_valid(t, pt_index(at))) {
             entries(t)[pt_index(at)] = 0;
+            set_valid(t, pt_index(at), false);
             t->used--;
             n++;
         }
@@ -230,8 +247,9 @@ int pvr_mmu_map(struct pvr_mmu *m, uint64_t at, phys_t phys, uint64_t pages, uin
     }
     for (; at < end; at += PVR_MMU_PAGE, phys += PVR_MMU_PAGE) {
         struct pvr_mmu_node *t = table_at(m, at);
-        bool was = entries(t)[pt_index(at)] != 0;
+        bool was = is_valid(t, pt_index(at));
         entries(t)[pt_index(at)] = pt_entry(phys, flags);
+        set_valid(t, pt_index(at), true);
         t->used += was ? 0 : 1u;
         m->pages += was ? 0 : 1u;
     }

@@ -220,6 +220,10 @@ void timer_disarm(void);
  * turns a lost wake-up into a hang with no output. */
 uint64_t timer_armed_ns_of(uint32_t hart);
 
+/* Whether that hart is inside its timer interrupt now: it has nothing armed
+ * and is seeing to what was due. */
+bool timer_serving_of(uint32_t hart);
+
 /* How many timer interrupts this hart has taken. The measure of whether
  * dynticks is working: a hart running one thread with nothing asleep should
  * hold this still. */

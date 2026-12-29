@@ -944,8 +944,11 @@ static int64_t sys_openat(struct trapframe *tf) {
     if (rc != KERR_NXIO) {
         return rc;
     }
+    klock_tag(KLOCK_TAG_STEP + 0x111u); /* an open's breadcrumbs: a long hold's trail says which part it was in */
     rc = path_to_open(tf, flags, path);
+    klock_tag(KLOCK_TAG_STEP + 0x112u);
     rc = rc != KERR_OK ? rc : fdobjects_open_path_mode(path, flags & keep, (uint32_t)sysarg(tf, 3));
+    klock_tag(KLOCK_TAG_STEP + 0x113u);
     slowopen_note(path, timer_ns() - from);
     if (rc >= 0) {
         struct file *f = fd_get(rc);

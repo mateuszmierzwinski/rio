@@ -122,4 +122,23 @@ void files_count_text(uint32_t objects, bool selected, char *out);
 bool files_clip_text(const char *path, char *out);
 bool files_clip_path(const char *text, char *out);
 
+/* **Disks that wait to be opened** (Matt, 2026-12-29: a disk is mounted "on
+ * first open ... in files or desktop", not when it is plugged in). The
+ * kernel's list (/proc/disks) names them: each partition with a filesystem,
+ * of a disk it calls removable, that is not mounted. Under "Volumes" they
+ * are shown beside the disks that are open, and opening one mounts it. */
+#define FILES_WAITING 8u
+
+struct files_waiting {
+    char volume[24];      /* the kernel's name for it ("sdb1"): what it is mounted by */
+    char shown[FILES_NAME]; /* its label, or that name without one; once mounted, its folder's name under /volumes */
+    bool mounted;         /* open already: a folder like any other, listed here because the kernel's
+                           * /volumes has no entry for what is mounted in it */
+};
+
+uint32_t files_waiting_disks(const char *proc_disks, struct files_waiting out[FILES_WAITING]);
+
+/* Where the list says volume `name` is mounted, into `at`. False when it is not. */
+bool files_mounted_at(const char *proc_disks, const char *name, char at[FILES_PATH]);
+
 #endif

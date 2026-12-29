@@ -383,6 +383,17 @@ guards, so it is made with the lock let go (`kernel/areas.c`, `flush`). After: h
 the film still 604 frames in 20 s. What is left is the timer's interrupt, the scheduler's entry and the idle
 retake, which are one subject (how a hart enters the scheduler), and `ioctl` in many short holds.
 
+**K4.2's own test, run 2026-12-29** (Firefox from a fresh profile on a heavy page for 60 s, `/proc/klocklong`
+counting holds over 5 ms, `tests/userland/lateness` beside it plain and at real-time priority 30). Before:
+holds of 36.0 ms (the first open of the video unit after a boot: its power domain waited for with a spin),
+30.9 ms (a 32 MiB area mapped into the kernel a page at a time), 14.9 ms twice and 9.7 ms three times (the timer's
+interrupt waiting for the scheduler's lock, held through a line printed on the serial console); the real-time
+sleeper woken up to 83 ms late, twice over 20 ms. After the four fixes: **the longest hold 14.8 ms, the
+scheduler's lock never waited for more than 0.13 ms, and the real-time sleeper never over 13.8 ms late in two
+runs** (27 to 34 wakes of 5,800 over 5 ms). A sleeper at ordinary priority is still up to 53 ms late once a
+run, behind a browser that wants every hart. The 14.8 ms hold is what is left under a frame's 16.7 ms, with
+little room.
+
 **Step 1, built 2026-12-28 behind `minikern.waitfree` (then off by default), on Matt's word that day ("Not yet:
 start stage 3"):** a private `FUTEX_WAIT` with no timeout sleeps and wakes with no kernel lock at all. The trap
 handler's short way says what it expects, reads the word under its guard and sleeps under the scheduler's lock

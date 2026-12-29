@@ -36,6 +36,10 @@ void vpu_jh7110_install(const struct fdt *fdt);
  * so on the console. */
 int vpu_jh7110_on(void);
 
+/* The wait `vpu_jh7110_on` uses while the power domain settles: one that
+ * sleeps, from the kernel, in place of the spin a driver alone can do. */
+void vpu_jh7110_set_wait(void (*sleep_until)(uint64_t ns));
+
 /* The unit's registers, by byte offset. 0 and ignored while it is off. */
 uint32_t vpu_jh7110_read(uint32_t offset);
 void vpu_jh7110_write(uint32_t offset, uint32_t value);

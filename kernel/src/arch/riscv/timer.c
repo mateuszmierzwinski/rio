@@ -95,6 +95,7 @@ struct hart_timer {
      * measures. */
     uint64_t armed;
     uint64_t interrupts;
+    bool serving; /* inside its timer interrupt: what was due is being seen to, though nothing is armed */
 } CACHE_ALIGNED;
 
 static struct hart_timer per_hart[SMP_MAX_HARTS];
@@ -307,6 +308,10 @@ uint64_t timer_armed_ns_of(uint32_t hart) {
         return 0;
     }
     return ns_of_counter(per_hart[hart].armed);
+}
+
+bool timer_serving_of(uint32_t hart) {
+    return hart < SMP_MAX_HARTS && __atomic_load_n(&per_hart[hart].serving, __ATOMIC_ACQUIRE);
 }
 
 uint64_t timer_interrupts_of(uint32_t hart_index) {
@@ -547,8 +552,20 @@ void timer_remove_tick_hook(void (*hook)(void)) {
     }
 }
 
+static void serve_the_tick(uint32_t me);
+
+/* The tick, with the hart marked as serving it for as long as it lasts
+ * (`timer_serving_of`): its comparator is disarmed first and armed again on
+ * the way out, and in between a look at "is the soonest deadline armed
+ * somewhere?" found none and called a deadline lost that was being seen to. */
 void timer_on_tick(void) {
     uint32_t me = smp_hart_index();
+    __atomic_store_n(&per_hart[me].serving, true, __ATOMIC_RELEASE);
+    serve_the_tick(me);
+    __atomic_store_n(&per_hart[smp_hart_index()].serving, false, __ATOMIC_RELEASE);
+}
+
+static void serve_the_tick(uint32_t me) {
     per_hart[me].interrupts++;
     sbifw_note();
     if (timer.handed_over) {

@@ -382,11 +382,57 @@ static void draw(void) {
 /* ── going places ──────────────────────────────────────────────────────── */
 
 /* The folder shown; one that cannot be read leaves this one, with why. */
+#define VOLUMES "/volumes"
+
+/* The disks that wait to be opened, as last read, shown under Volumes. */
+static struct files_waiting waiting[FILES_WAITING];
+static uint32_t waiting_count;
+
+/* The kernel's list of disks, whole; false when it cannot be read. */
+static bool read_the_disks(char *text, size_t room) {
+    FILE *file = fopen("/proc/disks", "r");
+    size_t n = file != NULL ? fread(text, 1, room - 1u, file) : 0;
+    if (file != NULL) {
+        fclose(file);
+    }
+    text[n] = '\0';
+    return file != NULL;
+}
+
+static bool is_listed(const struct files_list *l, const char *name) {
+    for (uint32_t i = 0; i < l->n; i++) {
+        if (strcmp(l->e[i].name, name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Under Volumes: the removable disks, each as a folder: one that is open by
+ * the name it is mounted under, one that is not by its label. Opening one
+ * that is not mounts it (`open_a_waiting_disk`). */
+static void add_the_waiting_disks(struct files_list *l) {
+    static char disks[8192];
+    waiting_count = read_the_disks(disks, sizeof disks) ? files_waiting_disks(disks, waiting) : 0;
+    for (uint32_t i = 0; i < waiting_count && l->n < FILES_MAX; i++) {
+        if (is_listed(l, waiting[i].shown)) {
+            continue; /* the folder has it already */
+        }
+        l->e[l->n] = (struct files_entry){.dir = true};
+        snprintf(l->e[l->n].name, sizeof l->e[l->n].name, "%s", waiting[i].shown);
+        l->n++;
+    }
+}
+
 static void show(const char *path, bool visit) {
     static struct files_list fresh;
     if (files_read(path, &fresh) != 0) {
         snprintf(f.status, sizeof f.status, "   %.48s: %.40s", path, strerror(errno));
         return;
+    }
+    waiting_count = 0;
+    if (strcmp(path, VOLUMES) == 0) {
+        add_the_waiting_disks(&fresh);
     }
     f.list = fresh;
     files_sort(&f.list);
@@ -432,9 +478,37 @@ static void choose_file(int32_t i) {
     }
 }
 
+/* A disk under Volumes that is not mounted, opened: the kernel mounts it
+ * ("mount <volume>" to /proc/diskctl) and its folder is shown. True when
+ * entry `i` was such a disk, whether or not it could be mounted. */
+static bool open_a_waiting_disk(int32_t i) {
+    static char disks[8192];
+    char line[40], at[FILES_PATH];
+    const struct files_waiting *w = NULL;
+    FILE *ctl;
+    for (uint32_t k = 0; strcmp(f.path, VOLUMES) == 0 && k < waiting_count && w == NULL; k++) {
+        w = !waiting[k].mounted && strcmp(waiting[k].shown, f.list.e[i].name) == 0 ? &waiting[k] : NULL;
+    }
+    if (w == NULL || files_mounted_at(read_the_disks(disks, sizeof disks) ? disks : "", w->volume, at)) {
+        return false; /* no such disk, or it is mounted meanwhile: a folder like any other */
+    }
+    ctl = fopen("/proc/diskctl", "w");
+    snprintf(line, sizeof line, "mount %s\n", w->volume);
+    if (ctl == NULL || fputs(line, ctl) == EOF || fclose(ctl) != 0 || !read_the_disks(disks, sizeof disks) ||
+        !files_mounted_at(disks, w->volume, at)) {
+        snprintf(f.status, sizeof f.status, "   %.28s could not be opened: %.40s", w->shown, strerror(errno));
+        return true;
+    }
+    show(at, true);
+    return true;
+}
+
 static void open_entry(int32_t i) {
     char path[FILES_PATH];
     if (i < 0 || (uint32_t)i >= f.list.n || !files_join(f.path, f.list.e[i].name, path)) {
+        return;
+    }
+    if (open_a_waiting_disk(i)) {
         return;
     }
     if (f.list.e[i].dir) {

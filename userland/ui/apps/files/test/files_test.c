@@ -147,7 +147,28 @@ static void test_types_and_counts(void) {
     CHECK(strcmp(out, "0 objects") == 0);
 }
 
+static void test_disks_that_wait_to_be_opened(void) {
+    static const char disks[] = "disk nvme0n1 nvme 128035676160 512 gpt system TS128GMTE110S\n"
+                                "part nvme0n1p3 nvme0n1 135268352 114800640 xfs - - SPARE\n"
+                                "disk sda usb 64023257088 512 dos removable SABRENT\n"
+                                "part sda1 sda 2048 262144 vfat - - boot\n"
+                                "part sda2 sda 264192 7116800 unknown - - -\n"
+                                "disk sdb usb 30979129856 512 dos removable Memorex USB Flash Drive\n"
+                                "part sdb1 sdb 2048 30251008 vfat mounted /volumes/FATSTICK FATSTICK\n"
+                                "part sdb2 sdb 30253056 30253056 xfs - - -\n";
+    struct files_waiting w[FILES_WAITING];
+    char at[FILES_PATH];
+    CHECK(files_waiting_disks(disks, w) == 3u); /* not the fixed disk's, not the unknown one */
+    CHECK(strcmp(w[0].volume, "sda1") == 0 && strcmp(w[0].shown, "boot") == 0 && !w[0].mounted);
+    CHECK(strcmp(w[1].volume, "sdb1") == 0 && strcmp(w[1].shown, "FATSTICK") == 0 && w[1].mounted); /* by its folder's name */
+    CHECK(strcmp(w[2].volume, "sdb2") == 0 && strcmp(w[2].shown, "sdb2") == 0 && !w[2].mounted); /* no label: its name */
+    CHECK(files_mounted_at(disks, "sdb1", at) && strcmp(at, "/volumes/FATSTICK") == 0);
+    CHECK(!files_mounted_at(disks, "sda1", at) && !files_mounted_at(disks, "sdz9", at));
+    CHECK(files_waiting_disks("", w) == 0u);
+}
+
 int main(void) {
+    test_disks_that_wait_to_be_opened();
     test_choosing();
     test_folders_first_then_names();
     test_paths();

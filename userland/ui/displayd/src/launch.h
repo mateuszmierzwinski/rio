@@ -57,22 +57,26 @@ uint32_t launch_unformatted(const char *proc_disks, char names[LAUNCH_UNFORMATTE
  * than the ones there were: the desktop draws its icons again. */
 bool launch_take_unformatted(char names[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME], uint32_t count);
 const struct launch_entry *launch_menu(uint32_t *count);
-#define LAUNCH_VOLUMES 3u /* icons for the volumes of disks that may be pulled out, at most */
+#define LAUNCH_VOLUMES 6u /* icons for the volumes of disks that may be pulled out, at most */
 
 /* A mounted volume of a disk that came after the boot: the disk it is on,
  * what its icon is called (its label, or its name), where it is mounted. */
 struct launch_volume {
     char disk[LAUNCH_DISK_NAME];
+    char name[24];  /* the volume's own name ("sdb1"): what it is mounted by */
     char label[24];
-    char at[64];
+    char at[64];    /* where it is mounted; "" while it is not */
 };
 
-/* Those volumes of the kernel's list (/proc/disks): each mounted partition
- * of a disk it calls removable. How many, at most LAUNCH_VOLUMES. */
+/* Those volumes of the kernel's list (/proc/disks): each partition with a
+ * filesystem of a disk it calls removable, **mounted or not** (Matt,
+ * 2026-12-29: a disk is mounted when it is opened, and until then "stays
+ * same disk icon, just not present in filesystem"). How many, at most
+ * LAUNCH_VOLUMES. */
 uint32_t launch_removable(const char *proc_disks, struct launch_volume out[LAUNCH_VOLUMES]);
 
 /* Them taken as the desktop's icons after the fixed ones (a press opens the
- * volume in Files). True when they are other than the ones there were. */
+ * volume in Files, mounting it first when it is not: Disk Utility's -open). True when they are other than the ones there were. */
 bool launch_take_removable(const struct launch_volume *v, uint32_t count);
 
 #define LAUNCH_ICON_MENU 4u /* rows of a desktop icon's right-click menu, at most */

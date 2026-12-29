@@ -26,7 +26,7 @@
 #define DISKCMD_NAME_MAX 16u  /* "mmcblk1p4" and a NUL, with room */
 #define DISKCMD_LABEL_MAX 12u /* XFS keeps 12 characters, FAT 11 */
 
-enum diskcmd_verb { DISKCMD_TABLE, DISKCMD_FORMAT, DISKCMD_EJECT, DISKCMD_CHECK, DISKCMD_REPAIR };
+enum diskcmd_verb { DISKCMD_TABLE, DISKCMD_FORMAT, DISKCMD_EJECT, DISKCMD_CHECK, DISKCMD_REPAIR, DISKCMD_MOUNT };
 
 struct diskcmd {
     enum diskcmd_verb verb;

@@ -348,21 +348,34 @@ static void automount_point(const struct volinfo *v, bool by_label, char *out, u
     (void)kfmt_snprintf(out, room, "/volumes/%s", n != 0 ? clean : v->name);
 }
 
-void diskctl_automount(const char *disk) {
-    uint32_t d = disk_named(disk);
-    struct disk_place place;
+/* A volume mounted under /volumes by its label, or by its name when another
+ * has the label already. */
+static int mount_by_label(const struct volinfo *info) {
     char at[64];
-    for (uint32_t v = 0; d != DISK_NONE && v < disk_volume_count(); v++) {
-        const struct volinfo *info = disk_volume_info(v);
-        if (info == NULL || !disk_volume_place(v, &place) || place.disk != d || same(info->fstype, "unknown")) {
-            continue;
-        }
-        automount_point(info, true, at, sizeof at);
-        if (volumes_mount_named(info->name, at, info->fstype, false) == KERR_BUSY) {
-            automount_point(info, false, at, sizeof at); /* two volumes of one label: the second by its name */
-            (void)volumes_mount_named(info->name, at, info->fstype, false);
-        }
+    int rc;
+    automount_point(info, true, at, sizeof at);
+    rc = volumes_mount_named(info->name, at, info->fstype, false);
+    if (rc == KERR_BUSY) {
+        automount_point(info, false, at, sizeof at); /* two volumes of one label: the second by its name */
+        rc = volumes_mount_named(info->name, at, info->fstype, false);
     }
+    return rc;
+}
+
+/* **"mount <volume>": a disk is mounted when a person opens it, not when it
+ * is plugged in** (Matt, 2026-12-29: "It should be mounted but on first
+ * open. We don't want this to be security concern... Mounting only on
+ * intentional opening in files or desktop"). Until then the disk is listed
+ * and nothing of it is in the filesystem. A volume mounted already is no
+ * error; one with no filesystem known here cannot be. */
+static int mount_it(const struct diskcmd *c) {
+    uint32_t v = disk_volume_named(c->target);
+    const struct volinfo *info = disk_volume_info(v);
+    bool ro = false;
+    if (info == NULL || same(info->fstype, "unknown")) {
+        return info == NULL ? KERR_NOENT : KERR_INVAL;
+    }
+    return volumes_mount_point_of(v, &ro) != NULL ? KERR_OK : mount_by_label(info);
 }
 
 /* ── scan and repair (plan K10.10) ─────────────────────────────────────── */
@@ -460,6 +473,8 @@ static int run(const struct diskcmd *c) {
         return format(c);
     case DISKCMD_EJECT:
         return eject(c);
+    case DISKCMD_MOUNT:
+        return mount_it(c);
     case DISKCMD_CHECK:
     case DISKCMD_REPAIR:
         return examine(c);

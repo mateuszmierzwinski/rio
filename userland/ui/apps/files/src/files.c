@@ -228,3 +228,56 @@ const char *files_type(const char *name, bool dir) {
 void files_count_text(uint32_t objects, bool selected, char *out) {
     snprintf(out, FILES_COUNT_TEXT, "%u object%s%s", objects, objects == 1 ? "" : "s", selected ? ", 1 selected" : "");
 }
+
+static const char *line_after(const char *line) {
+    const char *end = strchr(line, '\n');
+    return end != NULL ? end + 1 : NULL;
+}
+
+/* Whether the list calls disk `name` one that may be pulled out. */
+static bool is_removable(const char *proc_disks, const char *name) {
+    char disk[32], role[16];
+    for (const char *line = proc_disks; line != NULL && *line != '\0'; line = line_after(line)) {
+        if (sscanf(line, "disk %31s %*s %*s %*s %*s %15s", disk, role) == 2 && strcmp(disk, name) == 0) {
+            return strcmp(role, "removable") == 0;
+        }
+    }
+    return false;
+}
+
+uint32_t files_waiting_disks(const char *proc_disks, struct files_waiting out[FILES_WAITING]) {
+    char name[24], on[32], kind[16], flags[64], at[96], label[64];
+    uint32_t n = 0;
+    for (const char *line = proc_disks; line != NULL && *line != '\0' && n < FILES_WAITING; line = line_after(line)) {
+        label[0] = '\0';
+        bool mounted;
+        if (sscanf(line, "part %23s %31s %*s %*s %15s %63s %95s %63[^\n]", name, on, kind, flags, at, label) < 5 ||
+            !is_removable(proc_disks, on)) {
+            continue;
+        }
+        mounted = strstr(flags, "mounted") != NULL && strncmp(at, "/volumes/", 9) == 0 && at[9] != '\0';
+        if (!mounted && (strcmp(kind, "unknown") == 0 || strstr(flags, "mounted") != NULL)) {
+            continue; /* nothing to open, or mounted somewhere that is not under Volumes */
+        }
+        out[n].mounted = mounted;
+        snprintf(out[n].volume, sizeof out[n].volume, "%s", name);
+        snprintf(out[n].shown, sizeof out[n].shown, "%s",
+                 mounted ? at + 9 : (label[0] != '\0' && strcmp(label, "-") != 0 ? label : name));
+        n++;
+    }
+    return n;
+}
+
+bool files_mounted_at(const char *proc_disks, const char *name, char at[FILES_PATH]) {
+    char part[32], flags[64], place[FILES_PATH];
+    for (const char *line = proc_disks; line != NULL && *line != '\0'; line = line_after(line)) {
+        if (sscanf(line, "part %31s %*s %*s %*s %*s %63s %511s", part, flags, place) == 3 && strcmp(part, name) == 0) {
+            bool mounted = strstr(flags, "mounted") != NULL && place[0] == '/';
+            if (mounted) {
+                snprintf(at, FILES_PATH, "%s", place);
+            }
+            return mounted;
+        }
+    }
+    return false;
+}

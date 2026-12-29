@@ -64,6 +64,7 @@ static int take(uint32_t pages, phys_t *phys) {
 }
 
 static void give(phys_t phys, uint32_t pages) {
+    klock_tag(KLOCK_TAG_STEP + 0x192u);
     int rc = in_the_pool(phys) ? pmm_free(&pool, phys, pages) : mem_free_pages(phys, pages);
     if (rc != KERR_OK) {
         kprintf("areas: %u frames at %llx would not go back (rc %d)\n", pages,
@@ -92,6 +93,7 @@ static void flush(phys_t phys, uint64_t bytes) {
         if (call != ~0ull) {
             klock_tag(KLOCK_TAG_SYSCALL + call);
         }
+        klock_tag(KLOCK_TAG_STEP + 0x190u); /* a long hold that begins here is whatever came after a flush */
     }
 }
 
@@ -110,6 +112,8 @@ static void breathe(void) {
 
 static struct pmm window; /* addresses, kept as frames are */
 static uint32_t window_bitmap[PMM_BITMAP_WORDS(WINDOW_PAGES)];
+
+#define MAPS_BETWEEN_BREATHS 64u /* pages mapped between two looks at who waits for the lock: a quarter of a millisecond */
 
 /* Takes `pages` of mappings from `at` away, on every hart. */
 static void clear(uint64_t at, uint32_t pages) {
@@ -133,12 +137,22 @@ static void open_the_window(void) {
     (void)mem_free_pages(some, 1);
 }
 
-/* Maps every page of a at `at`; on failure none. */
+/* Maps every page of a at `at`; on failure none.
+ *
+ * **Others are let in on the way** (plan K4.2, 2026-12-29): a page costs
+ * about 3.8 µs, so a browser's 32 MiB buffer was one hold of the kernel
+ * lock of 31 ms, the longest of its start, with the pointer and the sound
+ * behind it. The window's range is this caller's alone until it returns,
+ * and the area is the caller's to map, so nothing another hart does in
+ * between can see the half-made mapping. */
 static int map_pages(const struct area *a, uint64_t at) {
     for (uint32_t i = 0; i < a->pages; i++) {
         phys_t phys = 0;
         uint64_t run = 0;
         int rc;
+        if (i % MAPS_BETWEEN_BREATHS == MAPS_BETWEEN_BREATHS - 1u) {
+            klock_let_others_in_when_long();
+        }
         (void)area_phys(a, (uint64_t)i * AREA_PAGE, &phys, &run);
         phys = a->cache == AREA_UNCACHED ? mmu_uncached(phys) : phys;
         rc = pgtable_map(mmu_kernel_table(), at + (uint64_t)i * AREA_PAGE, phys, AREA_PAGE, PT_PROT_RW);
@@ -155,6 +169,7 @@ static int map_pages(const struct area *a, uint64_t at) {
 static int map_in_the_window(struct area *a) {
     phys_t at = 0;
     int rc = window.npages == 0 ? KERR_NOMEM : pmm_alloc(&window, a->pages + 1u, 1, &at);
+    klock_tag(KLOCK_TAG_STEP + 0x194u);
     if (rc != KERR_OK) {
         return rc;
     }
@@ -185,6 +200,7 @@ int area_map_kernel(struct area *a, void **at) {
 
 static void unmap(struct area *a) {
     uint64_t at = (uint64_t)(uintptr_t)a->kernel_map;
+    klock_tag(KLOCK_TAG_STEP + 0x193u);
     if (at >= AREA_MAP_BASE && at < AREA_MAP_BASE + AREA_MAP_BYTES) {
         clear(at, a->pages);
         (void)pmm_free(&window, at, a->pages + 1u);

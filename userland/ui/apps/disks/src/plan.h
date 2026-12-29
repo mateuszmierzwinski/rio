@@ -47,4 +47,9 @@ bool plan_layout(const struct disklist_layout *y, struct plan *out);
 /* What a step is, for the person waiting: "Formatting sda1…". */
 void plan_say(const struct plan_step *s, char *out, size_t room);
 
+/* Where the kernel's list (/proc/disks) says volume `name` is mounted, into
+ * `at` (of `room` bytes). False when the list has no such volume, it is not
+ * mounted, or the place does not fit. */
+bool plan_mounted_at(const char *proc_disks, const char *name, char *at, size_t room);
+
 #endif

@@ -8,6 +8,7 @@
 /* Work between two breaths: 64 pages are zeroed in about 100 us, and 256 KiB
  * flushed in about 320, on the board. */
 #define BREATHE_PAGES 64u
+#define DROPS_BETWEEN_BREATHS 16u /* areas given back between two looks at who waits for the lock */
 
 static struct area_ports port;
 static struct area *all;
@@ -221,10 +222,12 @@ int area_delete(struct area *a) {
     return KERR_OK;
 }
 
-uint32_t area_drop_owner(uint32_t owner) {
+/* Up to `most` of the owner's areas deleted in one walk of the list; how
+ * many. Fewer than `most`: the walk reached the end, and there are no more. */
+static uint32_t drop_some_of(uint32_t owner, uint32_t most) {
     uint32_t dropped = 0;
     struct area *a = all;
-    while (a != NULL) {
+    while (a != NULL && dropped < most) {
         struct area *next = a->next; /* a may be gone after its delete */
         if (a->object.owner == owner && !a->deleted) {
             (void)area_delete(a);
@@ -232,6 +235,24 @@ uint32_t area_drop_owner(uint32_t owner) {
         }
         a = next;
     }
+    return dropped;
+}
+
+/* **Others are let in after every few areas, and the list is then walked
+ * from its head again**: a browser's process ends with thousands of
+ * buffers, and giving them all back in one hold of the kernel lock was
+ * 31 ms with every other hart, the pointer and the sound behind it
+ * (2026-12-29, plan K4.2). From the head, because while others are in the
+ * list may change under a pointer kept into it. */
+uint32_t area_drop_owner(uint32_t owner) {
+    uint32_t dropped = 0, now;
+    do {
+        now = drop_some_of(owner, DROPS_BETWEEN_BREATHS);
+        dropped += now;
+        if (now == DROPS_BETWEEN_BREATHS) {
+            port.breathe();
+        }
+    } while (now == DROPS_BETWEEN_BREATHS);
     return dropped;
 }
 

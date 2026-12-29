@@ -74,6 +74,8 @@ static void test_an_eject(void) {
     KTEST_CHECK(diskcmd_parse("repair sda1 hard", 16, &c) == KERR_INVAL);
     KTEST_CHECK(diskcmd_parse("eject", 5, &c) == KERR_INVAL);         /* of what */
     KTEST_CHECK(diskcmd_parse("eject sda now", 13, &c) == KERR_INVAL); /* nothing follows the disk */
+    KTEST_CHECK(diskcmd_parse("mount sda1\n", 11, &c) == KERR_OK && c.verb == DISKCMD_MOUNT && strcmp(c.target, "sda1") == 0);
+    KTEST_CHECK(diskcmd_parse("mount sda1 /etc", 15, &c) == KERR_INVAL); /* where is not the caller's to say */
 }
 
 static void test_a_partition_kept_or_not(void) {
