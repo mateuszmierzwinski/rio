@@ -53,7 +53,9 @@ static bool mounted(uint32_t vol) {
     return volumes_mount_point_of(vol, &ro) != NULL;
 }
 
-bool diskctl_protected(uint32_t vol) {
+/* Whether volume `vol` is one the system stands on: the root's, or the
+ * boot's (mounted at /boot, or labelled BOOT on the root's disk). */
+static bool diskctl_protected(uint32_t vol) {
     const struct volinfo *v = disk_volume_info(vol);
     bool ro = false;
     const char *at = volumes_mount_point_of(vol, &ro);

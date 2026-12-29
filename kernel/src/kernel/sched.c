@@ -3563,7 +3563,7 @@ static bool futex_wait_in(uint64_t space, virt_t addr, uint64_t deadline_ns, uin
 }
 
 /* **A futex wait that takes no kernel lock, asleep or awake** (plan K4.2, stage 3, step 1;
- * `minikern.waitfree`, off while it is new). The caller is the trap handler's short way: it has said
+ * the default since 2026-12-29; `minikern.waitheld` turns it off). The caller is the trap handler's short way: it has said
  * what it expects (`sched_futex_expect_user`) and read the word. The thread sleeps under the
  * scheduler's lock alone and, resumed, does not take the kernel lock (`stays_free`); this hart's
  * timer is armed for it here, under the scheduler's lock, as `back_under_the_kernel_lock` does for

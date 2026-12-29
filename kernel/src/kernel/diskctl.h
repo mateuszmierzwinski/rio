@@ -25,9 +25,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Whether volume `vol` is one the system stands on: the root's, or the
- * boot's (mounted at /boot, or labelled BOOT on the root's disk). */
-bool diskctl_protected(uint32_t vol);
 
 /* `/proc/disks`. */
 uint32_t diskctl_disks_text(char *out, uint32_t room);

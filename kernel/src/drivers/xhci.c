@@ -489,7 +489,10 @@ void xhci_trace_ports(bool on) {
     xhci.trace_ports = on;
 }
 
-uint8_t xhci_port_major(uint32_t n) {
+/* Which USB major version port `n` speaks, from the controller's Supported
+ * Protocol capability. A USB2 and a USB3 port must be reset differently, and
+ * nothing about a port's own register says which it is. */
+static uint8_t xhci_port_major(uint32_t n) {
     return n > 0 && n <= 32u ? xhci.port_major[n - 1u] : 0;
 }
 
@@ -512,13 +515,6 @@ int xhci_restart(void) {
 
 bool xhci_running(void) {
     return xhci.running;
-}
-
-uint32_t xhci_port_status(uint32_t n) {
-    if (!xhci.running || n == 0 || n > xhci.ports) {
-        return 0;
-    }
-    return rd32(xhci.op, OP_PORTSC(n));
 }
 
 /* A port's register value with nothing in it a write would act on. */
@@ -777,6 +773,23 @@ static void wait_for_something(uint64_t until) {
 
 static bool isoch_took(const struct trb *e); /* below, with the isochronous endpoints */
 
+/* **An event met by somebody it is not for goes where its owner looks**, and
+ * is never dropped. A report's or a port's is the poll's (`kept_events`); a
+ * command's completion is a waiter's (`kept_for_waits`). Until 2026-12-29 a
+ * command's completion met by the keyboard thread, or by the sound and
+ * camera threads sorting the ring, was thrown away: the command's sender
+ * then waited its two seconds out ("command type 16 got no completion", on
+ * the board, while a hub's stalled request was being recovered). */
+static void keep_for_its_owner(const struct trb *e) {
+    static const struct usbevents_wanted a_command = {.type = USBEVENTS_COMMAND};
+    struct usbevent other = as_usbevent(e);
+    if (usbevents_worth_keeping(&other)) {
+        usbevents_keep(&kept_events, &other);
+    } else if (usbevents_is(&other, &a_command)) {
+        usbevents_keep(&kept_for_waits, &other);
+    }
+}
+
 /* Waits for the event `wanted` names: among those the poll kept for waits, then on the ring. What
  * is met on the ring and is not it is kept for the poll when it is somebody's. */
 static int await_event_until(const struct usbevents_wanted *wanted, struct trb *out, uint64_t until) {
@@ -800,9 +813,7 @@ static int await_event_until(const struct usbevents_wanted *wanted, struct trb *
         if (usbevents_is(&e, wanted)) {
             return KERR_OK;
         }
-        if (usbevents_worth_keeping(&e)) {
-            usbevents_keep(&kept_events, &e);
-        }
+        keep_for_its_owner(out);
     }
     return KERR_TIMEDOUT;
 }
@@ -1513,7 +1524,7 @@ static struct {
     struct pipe p[XHCI_PIPES];
     uint32_t count;
     bool polling;
-    uint64_t halts, port_events, strays;
+    uint64_t halts;
 } pipes;
 
 int xhci_control(uint32_t device, const struct xhci_setup *setup, void *data) {
@@ -2011,9 +2022,8 @@ int xhci_isoch_queue(int pipe, phys_t buffer, uint32_t length) {
 static void sort_new_events(void) {
     struct trb e;
     for (uint32_t i = 0; i < POLL_EVENTS_MAX && event_waiting() && next_event(&e) == KERR_OK; i++) {
-        struct usbevent other = as_usbevent(&e);
-        if (!isoch_took(&e) && usbevents_worth_keeping(&other)) {
-            usbevents_keep(&kept_events, &other);
+        if (!isoch_took(&e)) {
+            keep_for_its_owner(&e);
         }
     }
 }
@@ -2150,8 +2160,7 @@ static uint32_t take_transfer(const struct trb *e, xhci_report_fn fn, void *ctx)
         return 0;
     }
     if (p->halted || !buffer_of(p, e->parameter, &buffer)) {
-        pipes.strays++;
-        return 0;
+        return 0; /* an event that matches no transfer of ours */
     }
     if (code != COMPLETION_SUCCESS && code != COMPLETION_SHORT_PACKET) {
         p->halted = true;
@@ -2186,17 +2195,11 @@ uint32_t xhci_poll(xhci_report_fn fn, void *ctx) {
         }
         if (TRB_TYPE(e.control) == TRB_EVENT_TRANSFER) {
             reports += take_transfer(&e, fn, ctx);
-        } else if (TRB_TYPE(e.control) == TRB_EVENT_PORT) {
-            pipes.port_events++; /* a plug or unplug: hot-plug is not handled yet */
+        } else if (TRB_TYPE(e.control) != TRB_EVENT_PORT) { /* a plug or unplug is the watch thread's look to find */
+            keep_for_its_owner(&e); /* a command's completion: its sender waits for it */
         }
     }
     return reports;
-}
-
-void xhci_poll_counts(uint64_t *halts, uint64_t *port_events, uint64_t *strays) {
-    *halts = pipes.halts;
-    *port_events = pipes.port_events;
-    *strays = pipes.strays;
 }
 
 /* ── what a hub on a root port has ─────────────────────────────────────── */

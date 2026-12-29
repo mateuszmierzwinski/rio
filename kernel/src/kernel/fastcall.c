@@ -186,7 +186,7 @@ static bool futex_wait_not_needed(struct trapframe *tf) {
 }
 
 /* **A futex wait that sleeps, and wakes, without the kernel lock** (plan K4.2, stage 3, step 1;
- * `minikern.waitfree`): a private FUTEX_WAIT, timed or not, whose word still matches. The thread
+ * the default; `minikern.waitheld` turns it off): a private FUTEX_WAIT, timed or not, whose word still matches. The thread
  * says what it expects, reads the word under the trap handler's guard, and sleeps under the
  * scheduler's lock alone. Woken with nothing wanted of it, it goes back to its program from here.
  * Otherwise its answer is put in the frame and the way back is made under the kernel lock

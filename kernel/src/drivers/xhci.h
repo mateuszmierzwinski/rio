@@ -45,18 +45,11 @@ bool xhci_running(void);
  * a device connected. */
 uint32_t xhci_scan_ports(void);
 
-/* Port `n`'s raw status-and-control word, one-based as the specification
- * numbers them. */
-uint32_t xhci_port_status(uint32_t n);
 
 /* Whether this controller's contexts are 32 or 64 bytes, which it decides
  * and a driver must not assume. */
 uint32_t xhci_context_bytes(void);
 
-/* Which USB major version port `n` speaks, from the controller's Supported
- * Protocol capability. A USB2 and a USB3 port must be reset differently, and
- * nothing about a port's own register says which it is. */
-uint8_t xhci_port_major(uint32_t n);
 
 /* Prints each port register around the reset write. Diagnostic. */
 void xhci_trace_ports(bool on);
@@ -212,9 +205,6 @@ typedef void (*xhci_report_fn)(void *ctx, uint32_t pipe, const uint8_t *data, ui
  * many reports were handed on. Bounded per call. Under the kernel lock. */
 uint32_t xhci_poll(xhci_report_fn fn, void *ctx);
 
-/* Endpoints stopped by an error, port-change events seen (plugs and unplugs,
- * not handled yet) and events that matched no transfer of ours. */
-void xhci_poll_counts(uint64_t *halts, uint64_t *port_events, uint64_t *strays);
 
 /* When the first device is a hub that enumeration made ready (and before
  * polling starts): fills

@@ -727,6 +727,12 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   gives each incoming packet's length. QEMU's usb-audio does not record: `tests/audio/pcmrec` on the board.
   Not yet: nobody reads the microphones but that tool (soundd has no capture path), the feedback endpoint's rate
   is ignored, a device's own name is not read.
+- **An event goes to its owner, never dropped** (2026-12-29). Three takers read the controller's event ring: a
+  waiter (`await_event_until`), the keyboard thread (`xhci_poll`), and the sound and camera threads
+  (`sort_new_events`). A command's completion met by either of the last two was thrown away, and its sender
+  waited two seconds for nothing ("command type 16 got no completion", seen on the board while a hub's stalled
+  request was recovered). `keep_for_its_owner`: a report's or a port's event to the poll's queue, a command's
+  completion to the waiters'. A new taker of events must end in that function.
 - **USB cameras** (2026-12-29, K10.3; Matt: "just do UVC video driver there built in"). `core/uvc` reads a
   camera's formats (MJPEG, YUY2), builds the probe/commit block and puts pictures together from payloads (the
   FID bit starts one, EOF ends it, an error bit or a lost piece drops it); its test's fixture is a Logitech
@@ -781,8 +787,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   under it (it takes it when its caller does not hold it): `earliest_deadline` reads the heap and drops stale
   entries, and since stage 3 a thread enters a deadline without the kernel lock. Read under the kernel lock
   alone, harts armed late and a film ran at 100 to 400 frames of 600.
-- **`minikern.waitfree`: a futex wait with no kernel lock, asleep or awake** (2026-12-28, plan K4.2 stage 3
-  steps 1 and 2, off by default). A private `FUTEX_WAIT`, timed or not, is made in the trap handler's short way:
+- **A futex wait with no kernel lock, asleep or awake** (2026-12-28, plan K4.2 stage 3 steps 1 and 2; **the
+  default since 2026-12-29**, `minikern.waitheld` is the control that turns it off; the old opt-in word
+  `minikern.waitfree` now means nothing). Made the default after an hour of the stress on each: 151 rounds
+  against 149, no failure, no stuck lock or order breach, and no ping lost while either ran. A private `FUTEX_WAIT`, timed or not, is made in the trap handler's short way:
   expect, read the word, sleep under the scheduler's lock (`sched_futex_wait_user_free`), and return to the
   program without the kernel lock when nothing is wanted of the thread. **A short call may sleep now**: after
   it the hart may be another one (`answer_without_the_lock` asks again), and a call that must be finished

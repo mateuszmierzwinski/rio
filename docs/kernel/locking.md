@@ -352,7 +352,13 @@ scheduler's:
 - pipes and unix-socket streams: a lock a pipe or socket pair, readiness told through stage 2's wakes;
 - `epoll_pwait` and `ppoll`: the instance's lock, the look under the objects' locks.
 
-**Step 1, built 2026-12-28 behind `minikern.waitfree` (off by default), on Matt's word that day ("Not yet:
+**The default since 2026-12-29** (`minikern.waitheld` turns it off). Measured that day, an hour of the stress on
+each boot with a ping a second timed: with it 151 rounds, 0 failures, 2,286,969 waits without the kernel lock;
+without it 149 rounds, 0 failures. On both, every unanswered ping fell in the reboot at the start (27 and 78
+seconds of it) and none while the stress ran. The "ping loss overnight" that kept it off was therefore not
+this option's: the four-hour run of 2026-12-28 was not timed, and the losses since then are all boots.
+
+**Step 1, built 2026-12-28 behind `minikern.waitfree` (then off by default), on Matt's word that day ("Not yet:
 start stage 3"):** a private `FUTEX_WAIT` with no timeout sleeps and wakes with no kernel lock at all. The trap
 handler's short way says what it expects, reads the word under its guard and sleeps under the scheduler's lock
 (`sched_futex_wait_user_free`); the thread, resumed, does not take the kernel lock (`stays_free`). What the way

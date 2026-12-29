@@ -428,7 +428,7 @@ bool sched_futex_nobody_waits_user(virt_t addr);
 void sched_wake_without_the_kernel_lock(bool on);
 bool sched_futex_wake_user_free(virt_t addr, uint32_t count, uint32_t bits, uint32_t *woke);
 
-/* Plan K4.2, stage 3, steps 1 and 2 (`minikern.waitfree`, off while it is new): a private futex wait,
+/* Plan K4.2, stage 3, steps 1 and 2 (the default since 2026-12-29; `minikern.waitheld` turns it off): a private futex wait,
  * with a deadline (uptime nanoseconds) or none (0), sleeps under the scheduler's lock alone and its
  * thread, resumed, takes no kernel lock.
  * Called from the trap handler's short way after `sched_futex_expect_user` and the look at the word.
