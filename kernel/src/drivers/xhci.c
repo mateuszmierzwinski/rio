@@ -1577,6 +1577,10 @@ static int configure_bulk_endpoint(struct enumerated *dev, const struct bulk_pip
     return do_command(dev->input_context_phys, TRB_SET_TYPE(TRB_CONFIGURE_ENDPOINT) | TRB_SLOT(dev->slot), &event);
 }
 
+void *xhci_dma_page(phys_t *phys) {
+    return dma_page(phys);
+}
+
 int xhci_bulk_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t burst) {
     struct bulk_pipe *p = &bulks.p[bulks.count];
     int rc;

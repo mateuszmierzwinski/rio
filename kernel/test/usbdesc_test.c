@@ -79,7 +79,35 @@ static void test_the_context_index(void) {
     KTEST_CHECK(usbdesc_dci(0x80) == 0 && usbdesc_dci(0x00) == 0 && usbdesc_dci(0x91) == 0);
 }
 
+/* A SuperSpeed pen drive: one interface, bulk IN and OUT, each with its companion. */
+static const uint8_t PEN_DRIVE[] = {
+    9, 2, 44, 0, 1, 1, 0, 0x80, 112,
+    9, 4, 0, 0, 2, 8, 6, 0x50, 0,
+    7, 5, 0x81, 2, 0x00, 0x04, 0,  6, 0x30, 15, 0, 0, 0,
+    7, 5, 0x02, 2, 0x00, 0x04, 0,  6, 0x30, 4, 0, 0, 0,
+};
+
+static void test_a_pen_drive(void) {
+    struct usbdesc_storage s;
+    uint8_t other[sizeof PEN_DRIVE];
+    KTEST_CHECK(usbdesc_storage(PEN_DRIVE, sizeof PEN_DRIVE, &s) == KERR_OK);
+    KTEST_CHECK(s.value == 1 && s.interface == 0 && s.in == 0x81 && s.out == 0x02);
+    KTEST_CHECK(s.packet_in == 1024 && s.packet_out == 1024 && s.burst_in == 15 && s.burst_out == 4);
+    memcpy(other, PEN_DRIVE, sizeof other);
+    other[16] = 0x62; /* not the Bulk-Only Transport */
+    KTEST_CHECK(usbdesc_storage(other, sizeof other, &s) == KERR_NOENT);
+    KTEST_CHECK(usbdesc_storage(PEN_DRIVE, 31, &s) == KERR_NOENT); /* cut before its second endpoint */
+    KTEST_CHECK(usbdesc_storage(PEN_DRIVE, 8, &s) == KERR_INVAL && usbdesc_storage(NULL, 44, &s) == KERR_INVAL);
+    memcpy(other, PEN_DRIVE, sizeof other);
+    other[18] = 0; /* its first endpoint says it is no bytes long */
+    KTEST_CHECK(usbdesc_storage(other, sizeof other, &s) == KERR_NOENT);
+    memcpy(other, PEN_DRIVE, sizeof other);
+    other[21] = 3; /* an interrupt endpoint where the bulk IN should be */
+    KTEST_CHECK(usbdesc_storage(other, sizeof other, &s) == KERR_NOENT);
+}
+
 int main(void) {
+    KTEST_RUN(test_a_pen_drive);
     KTEST_RUN(test_qemus_keyboard);
     KTEST_RUN(test_a_composite_device);
     KTEST_RUN(test_not_a_configuration);

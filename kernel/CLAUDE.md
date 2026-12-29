@@ -629,8 +629,14 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   again). After `xhci_waits_unlocked` a wait polls with the kernel lock let go (`irqwait_poll`), and operations on
   the controller are one at a time (`xhci_bus`); before it every wait spins, as the boot needs. The poll and a
   wait may each meet the other's events: two queues (`kept_events` for the poll, `kept_for_waits` for waits).
-  Nothing calls `xhci_waits_unlocked` or the bulk calls yet: the storage class driver is next. The pure part of
-  it is `core/usbstor.h`. **The disk layer knows one disk** (`kernel/disk.c`): a second one is new work there.
+  Nothing calls `xhci_waits_unlocked` yet (the boot spins). **The disk layer knows one disk** (`kernel/disk.c`):
+  a second one is new work there.
+- **`usbdisk`: a USB mass-storage device as a disk** (2026-12-29, K10.1; `kernel/usbdisk.h`, `core/usbstor.h` for
+  the bytes, `usbdesc_storage` for the interface). The first storage device found at boot gets its bulk
+  endpoints, is asked who it is and how big (TEST UNIT READY until it passes, each failure asked about with
+  REQUEST SENSE, which also clears a unit attention) and is read and written a page a command. `/proc/usbdisk`
+  says what was found and how it has gone. On the board: a Memorex flash drive at SuperSpeed, 60,506,113 blocks,
+  block 0 read. **Not yet a volume, not yet hot-plugged, never written on the board so far.**
 - **The sleepers' deadlines are the scheduler's lock's** (2026-12-28). `sched_arm_timer` works its answer out
   under it (it takes it when its caller does not hold it): `earliest_deadline` reads the heap and drops stale
   entries, and since stage 3 a thread enters a deadline without the kernel lock. Read under the kernel lock

@@ -93,6 +93,72 @@ int usbdesc_parse(const uint8_t *bytes, uint32_t len, struct usbdesc_config *out
     return KERR_OK;
 }
 
+#define CLASS_STORAGE 8u
+#define SUBCLASS_SCSI 6u
+#define PROTOCOL_BULK_ONLY 0x50u
+#define TRANSFER_BULK 2u
+#define DESC_SS_COMPANION 0x30u
+
+/* The storage interface being read: inside it or not, and which endpoint was met last (its
+ * companion, if one follows, says that endpoint's burst). */
+struct storage_walk {
+    struct usbdesc_storage *out;
+    bool inside;
+    uint8_t *last_burst;
+};
+
+static void storage_endpoint(struct storage_walk *w, const uint8_t *d, uint32_t len) {
+    uint16_t packet = len >= ENDPOINT_BYTES ? le16(d + 4) & 0x7ffu : 0u;
+    w->last_burst = NULL;
+    if (!w->inside || packet == 0u || (d[3] & 3u) != TRANSFER_BULK || usbdesc_dci(d[2]) == 0u) {
+        return;
+    }
+    if ((d[2] & ENDPOINT_IN) != 0u && w->out->in == 0u) {
+        w->out->in = d[2], w->out->packet_in = packet, w->last_burst = &w->out->burst_in;
+    } else if ((d[2] & ENDPOINT_IN) == 0u && w->out->out == 0u) {
+        w->out->out = d[2], w->out->packet_out = packet, w->last_burst = &w->out->burst_out;
+    }
+}
+
+static void storage_take(struct storage_walk *w, const uint8_t *d, uint32_t len) {
+    if (d[1] == DESC_INTERFACE) {
+        bool whole = w->out->in != 0u && w->out->out != 0u;
+        w->last_burst = NULL;
+        w->inside = !whole && len >= INTERFACE_BYTES && d[3] == 0u && d[5] == CLASS_STORAGE &&
+                    d[6] == SUBCLASS_SCSI && d[7] == PROTOCOL_BULK_ONLY;
+        if (w->inside) {
+            w->out->interface = d[2], w->out->in = w->out->out = 0u; /* a half-found one before it is forgotten */
+        }
+    } else if (d[1] == DESC_ENDPOINT) {
+        storage_endpoint(w, d, len);
+    } else if (d[1] == DESC_SS_COMPANION && len >= 3u && w->last_burst != NULL) {
+        *w->last_burst = d[2] > 15u ? 15u : d[2];
+        w->last_burst = NULL;
+    }
+}
+
+int usbdesc_storage(const uint8_t *bytes, uint32_t len, struct usbdesc_storage *out) {
+    struct storage_walk w = {out, false, NULL};
+    uint32_t end, at;
+    *out = (struct usbdesc_storage){0};
+    if (bytes == NULL || len < CONFIG_BYTES || bytes[1] != DESC_CONFIGURATION || bytes[0] < CONFIG_BYTES) {
+        return KERR_INVAL;
+    }
+    end = le16(bytes + 2) < len ? le16(bytes + 2) : len;
+    if (bytes[0] > end) {
+        return KERR_INVAL;
+    }
+    out->value = bytes[5];
+    for (at = bytes[0]; at + 2u <= end; at += bytes[at]) {
+        uint32_t dlen = bytes[at];
+        if (dlen < 2u || dlen > end - at) {
+            break;
+        }
+        storage_take(&w, bytes + at, dlen);
+    }
+    return out->in != 0u && out->out != 0u ? KERR_OK : KERR_NOENT;
+}
+
 /* floor(log2(v)) for v >= 1. */
 static uint8_t log2_floor(uint32_t v) {
     uint8_t n = 0;

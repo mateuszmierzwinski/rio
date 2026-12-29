@@ -116,6 +116,10 @@ int xhci_control(uint32_t device, const struct xhci_setup *setup, void *data);
  * SET_CONFIGURATION, as the xHCI specification orders it. */
 int xhci_bulk_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t burst);
 
+/* A zeroed page a device may be given the bus address of (`*phys`), for a class driver's transfers;
+ * NULL when there is none. Never given back: asked for once a device. */
+void *xhci_dma_page(phys_t *phys);
+
 /* One transfer on a bulk endpoint, waited for: `length` bytes (1 to 4096) at the bus address
  * `buffer`, which must not cross a page. `*moved` is how many went. KERR_PIPE when the endpoint
  * stalled (the controller's side is running again on return; the device's halt is the caller's to

@@ -66,6 +66,7 @@
 #include "kernel/freezetest.h"
 #include "kernel/hibernate.h"
 #include "kernel/hiddev.h"
+#include "kernel/usbdisk.h"
 #include "kernel/hibresume.h"
 #include "kernel/syspower.h"
 #include "drivers/inno_hdmi.h"
@@ -2506,10 +2507,28 @@ static void report_the_hub_ports(void) {
 /* Boot keyboards and mice on the root ports, as /dev/hid (E4.5): root's
  * alone, 0600, as displayd is root's. `minikern.hidlog` prints each record
  * while nobody holds the device. */
+/* A USB disk, when one is plugged in at boot: brought up and said, and its first block looked at
+ * (the two bytes every partition table ends with). Not yet a volume: plan K10.1's next step. */
+static void start_the_usb_disk(void) {
+    static uint8_t first[4096];
+    int rc = usbdisk_install();
+    (void)procfs_add("/proc/usbdisk", usbdisk_text);
+    if (rc == KERR_NOENT) {
+        return;
+    }
+    if (rc != KERR_OK) {
+        kprintf("usbdisk: a storage device would not come up (rc %d)\n", rc);
+        return;
+    }
+    rc = usbdisk_read(0, 1, first);
+    kprintf("usbdisk: block 0 read rc %d, ends %02x %02x (55 aa: a partition table)\n", rc, first[510], first[511]);
+}
+
 static void start_the_keyboards_and_mice(void) {
     const struct device_owner root_only = {0600u, 0u, 0u};
     int rc = hiddev_install(&root_only, cmdline_has(boot_cmdline, "minikern.hidlog"));
     (void)procfs_add("/proc/usb", hiddev_usb_text); /* whatever was found, a keyboard or not */
+    start_the_usb_disk();
     if (rc == KERR_NOENT) {
         kprintf("usbhid: no boot keyboard or mouse\n");
         return;

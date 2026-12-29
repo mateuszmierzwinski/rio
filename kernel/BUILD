@@ -2223,6 +2223,25 @@ cc_library(
     ],
 )
 
+# A USB mass-storage device as a disk (plan K10.1).
+cc_library(
+    name = "kernel_usbdisk",
+    srcs = ["src/kernel/usbdisk.c"],
+    hdrs = ["src/kernel/usbdisk.h"],
+    strip_include_prefix = "src",
+    target_compatible_with = ["//kernel/platforms:riscv64"],
+    deps = [
+        ":arch_riscv",
+        ":console",
+        ":core_boot",
+        ":drivers_usb",
+        ":kernel_mem",
+        ":kfmt",
+        ":usbdesc",
+        ":usbstor",
+    ],
+)
+
 cc_library(
     name = "drivers_wdt",
     srcs = ["src/drivers/wdt_jh7110.c"],
@@ -3582,6 +3601,7 @@ cc_library(
         ":kernel_procfs",
         ":drivers_usb",
         ":kernel_hiddev",
+        ":kernel_usbdisk",
         ":drivers_spi",
         ":drivers_wdt",
         ":drivers_gpio",

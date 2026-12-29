@@ -48,6 +48,22 @@ struct usbdesc_config {
  * left out. */
 int usbdesc_parse(const uint8_t *bytes, uint32_t len, struct usbdesc_config *out);
 
+/* A mass-storage interface that speaks SCSI over the Bulk-Only Transport
+ * (class 8, subclass 6, protocol 0x50) and its two bulk endpoints. */
+struct usbdesc_storage {
+    uint8_t value;     /* bConfigurationValue, for SET_CONFIGURATION */
+    uint8_t interface; /* bInterfaceNumber */
+    uint8_t in, out;   /* the endpoints' addresses */
+    uint16_t packet_in, packet_out; /* their largest packets (never 0 here) */
+    uint8_t burst_in, burst_out;    /* a SuperSpeed endpoint's bMaxBurst, from its companion; 0 without one */
+};
+
+/* The first such interface in `len` bytes of a configuration descriptor,
+ * with both its endpoints. KERR_INVAL for a block that is not a
+ * configuration, KERR_NOENT when it has no such interface whole. The walk
+ * is the same total one as `usbdesc_parse`. Only alternate setting 0. */
+int usbdesc_storage(const uint8_t *bytes, uint32_t len, struct usbdesc_storage *out);
+
 /* The xHCI endpoint context's Interval for an interrupt endpoint (xHCI
  * 6.2.3.6): the period is 2^Interval x 125 us. Full and low speed give
  * bInterval in milliseconds (1-255), high and super speed as 2^(b-1)
