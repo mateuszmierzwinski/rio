@@ -102,6 +102,23 @@ static int wait_for(const char *name) {
     return 0;
 }
 
+static int64_t ms_now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* A wait on the shared word that nobody wakes lasts its timeout and says so. For a day (2026-12-28)
+ * every such wait came back at once as woken, and a program's window was never made. */
+static void say_a_wait_lasts(volatile uint32_t *p) {
+    struct timespec limit = {0, 300000000L};
+    int64_t began = ms_now();
+    long rc = futex(&p[WORD_OFFSET / 4u], FUTEX_WAIT, 0, &limit);
+    int why = errno;
+    say(rc != 0 && why == ETIMEDOUT, "a wait on the shared futex that nobody wakes ends by its timeout (ETIMEDOUT)");
+    say(ms_now() - began >= 250, "and lasts it (0.3 s)");
+}
+
 static void wake(const char *name, const char *reader) {
     int fd = attach(name, O_RDWR), status = -1;
     volatile uint32_t *p = fd >= 0 ? map(fd, PROT_READ | PROT_WRITE) : NULL;
@@ -112,6 +129,7 @@ static void wake(const char *name, const char *reader) {
         return;
     }
     p[WORD_OFFSET / 4u] = 0;
+    say_a_wait_lasts(p);
     child = fork();
     if (child == 0) {
         execl(reader, reader, "waitfor", name, (char *)NULL);

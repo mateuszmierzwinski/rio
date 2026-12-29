@@ -612,6 +612,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   (U-Boot, `fatload nvme 0:1 0x82000000 minikern.bin`, bootargs plus the option, `booti`). The stress
   for it: `exitrace`, `racestress`, `closing_test`, `futex_test`, `pollwait_test`, `pthread_test`,
   `unixfd_test`, `vforkexit` in a loop.
+- **A futex wait expects the key it will sleep on** (2026-12-28). Stage 2e made the wait three steps, and the
+  first step named the futex by the caller's address; a shared futex in an area sleeps on the area's key
+  (`area_key`), so the sleep saw that what was said no longer stood and did not happen: **every wait on a shared
+  futex returned at once as woken**, from 80c9d16 until the fix. libui's one-second wait for its window took no
+  time and no native program got a window. `sched_futex_expect_keyed` for those; `tests/areas/areatest.c` holds
+  the check (a wait nobody wakes lasts its timeout). **The Go gate, the film and the stress programs open no
+  native window**: after a change to futexes or areas, run `tests/areas/run_on_board.sh` and open one.
 - **`/proc/sensors`: every temperature sensor, a line each** (2026-12-28, for the task manager, plan E4.20):
   `<name> <now> <lowest> <highest> <what it is>` in millidegrees (`core/sensorlist.h`). `soc` is the JH7110's
   own; `nvme0` is the drive's composite temperature and `nvme0.1`..`nvme0.8` the sensors it reports, from its

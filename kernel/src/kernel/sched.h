@@ -415,6 +415,9 @@ uint32_t sched_futex_wake_user(virt_t addr, uint32_t count, uint32_t bits);
  * lock, is then true only if no thread of the caller's address space is
  * between the two for `addr`: a wake there would wake none. */
 void sched_futex_expect_user(virt_t addr);
+/* The same for a futex keyed otherwise than by the caller's address space (`sched_futex_wait_keyed`):
+ * the key is what is expected. */
+void sched_futex_expect_keyed(uint64_t space, virt_t key);
 void sched_futex_expect_no_more(void);
 bool sched_futex_nobody_waits_user(virt_t addr);
 

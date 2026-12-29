@@ -195,8 +195,14 @@ static int64_t wait_while_expected(struct trapframe *tf, const struct futex_requ
 /* The wait, counted as one from before the word is read until it is over:
  * what lets a wake that would find nobody skip the kernel lock (sched.h). */
 static int64_t futex_wait(struct trapframe *tf, const struct futex_request *r) {
+    uint64_t space;
+    virt_t key;
     int64_t rc;
-    sched_futex_expect_user(sysarg(tf, 0));
+    if (area_key(r, sysarg(tf, 0), &space, &key)) {
+        sched_futex_expect_keyed(space, key); /* what the wait sleeps on, not where this program mapped it */
+    } else {
+        sched_futex_expect_user(sysarg(tf, 0));
+    }
     rc = wait_while_expected(tf, r);
     sched_futex_expect_no_more();
     return rc;

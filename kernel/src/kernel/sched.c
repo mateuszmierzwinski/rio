@@ -3302,17 +3302,33 @@ static void begin_interest(struct thread *t, uint64_t space, virt_t addr) {
  * marks it (`mark_the_expecting`), and the sleep then does not happen. That is what lets a wake be
  * made under the scheduler's lock alone: the waiter's look and sleep are no longer one hold of a lock
  * the waker also takes. */
-void sched_futex_expect_user(virt_t addr) {
-    SCHED_ENTRY;
-    struct thread *t = running_thread();
-    if (t == NULL) {
-        return;
-    }
-    begin_interest(t, space_of(t), addr);
-    t->futex_addr = addr, t->futex_space = space_of(t), t->futex_bits = FUTEX_ANY_BITS;
+static void expect_the_futex(struct thread *t, uint64_t space, virt_t addr) {
+    begin_interest(t, space, addr);
+    t->futex_addr = addr, t->futex_space = space, t->futex_bits = FUTEX_ANY_BITS;
     t->wait_chan = NULL, t->woken = false;
     t->expecting = true, t->futex_expected = true;
     slotbits_put(expecting_bits, slot_of(t));
+}
+
+void sched_futex_expect_user(virt_t addr) {
+    SCHED_ENTRY;
+    struct thread *t = running_thread();
+    if (t != NULL) {
+        expect_the_futex(t, space_of(t), addr);
+    }
+}
+
+/* The same for a futex with a key of its own (a shared one in an area): **what is expected is the
+ * key the wait will sleep on and the wake will look for**, never the caller's address of it. Said
+ * with the address, the sleep found that what it had said no longer stood and did not happen: every
+ * wait on a shared futex came back at once as woken (2026-12-28, a day's kernels; a program's
+ * window was never made, because its wait of a second for the display server took no time). */
+void sched_futex_expect_keyed(uint64_t space, virt_t key) {
+    SCHED_ENTRY;
+    struct thread *t = running_thread();
+    if (t != NULL) {
+        expect_the_futex(t, space, key);
+    }
 }
 
 void sched_futex_expect_no_more(void) {
