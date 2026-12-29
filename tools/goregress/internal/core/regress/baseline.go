@@ -51,5 +51,15 @@ func userCommands() []CommandExpectation {
 		{Name: "netstat", Command: "netstat", WantStdout: "Active Internet connections"},
 		{Name: "rc-status", Command: "rc-status", WantStdout: "Runlevel: default"},
 		{Name: "less as a filter", Command: "echo paged | less", WantStdout: "paged"},
+		{Name: "a native window opens", Command: nativeWindow, WantStdout: "System Settings"},
 	}
 }
+
+// nativeWindow starts a program of RIO's own toolkit and looks for its window
+// in the display server's list. Added on 2026-12-28 with Matt's OK, after a
+// kernel fault (every wait on a futex shared between programs returned at
+// once) left no native program with a window and passed this suite, which
+// opened none. It waits for the desktop first: the suite runs right after a
+// boot.
+const nativeWindow = "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do test -e /run/displayd.status && break; sleep 2; done; " +
+	"/usr/bin/rio-settings >/dev/null 2>&1 & p=$!; sleep 5; grep 'System Settings' /run/displayd.windows; kill $p"

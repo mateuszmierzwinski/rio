@@ -84,3 +84,6 @@ networking, display). They boot a freshly built kernel through U-Boot; the B6 su
 2. **B6.3:** NanoG opens a file, edits, saves, and the reopened file has the edit (driven over an SSH pty).
 3. **B6.4:** every Go binary above runs its `-version`/`--help`/health path and exits as expected.
 4. **B6.5:** one command runs all three and writes a JSON result with an exit code.
+5. **A native window opens** (added 2026-12-28 with Matt's OK): a program of RIO's own toolkit (`rio-settings`)
+   is started and its window must appear in the display server's list (`/run/displayd.windows`). The suite
+   opened none before, and a kernel fault that left every native program without a window passed it for a day.

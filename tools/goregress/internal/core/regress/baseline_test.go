@@ -36,8 +36,8 @@ func TestBaselineHTTPChecksStatsdAndQmcd(t *testing.T) {
 
 func TestBaselineCommandsAreUniqueAndComplete(t *testing.T) {
 	cmds := DefaultBaseline().Commands
-	if len(cmds) != 35 {
-		t.Fatalf("%d commands, want 35 (20 programs' -h, 15 user commands)", len(cmds))
+	if len(cmds) != 36 {
+		t.Fatalf("%d commands, want 36 (20 programs' -h, 16 user commands)", len(cmds))
 	}
 	seen := map[string]bool{}
 	for _, c := range cmds {
