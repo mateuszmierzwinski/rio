@@ -110,6 +110,12 @@ static struct {
     struct menu menu_state; /* what is typed, picked out and open in it (menu.h) */
     int32_t menu_x, menu_y; /* where the pointer was when the Menu last followed it: a pointer at rest leaves the keys' choice alone */
     int32_t icon;           /* the desktop icon pressed last; -1: none */
+    uint32_t icon_menu;     /* a desktop icon's right-click menu, when open (the scene's id); 0: not */
+    struct launch_entry icon_menu_row[LAUNCH_ICON_MENU];
+    uint32_t icon_menu_rows;
+    int32_t icon_menu_lit;
+    uint32_t pulled;        /* the kernel's count of disks pulled out in use, as last seen */
+    bool pulled_known;
     bool alt;               /* an Alt key is held */
     bool super, super_used; /* a Windows key is held; another key was pressed with it */
     bool leaving;           /* the farewell is on the screen (farewell) */
@@ -563,6 +569,81 @@ static bool menu_takes_key(uint32_t keysym) {
     return true;
 }
 
+/* ── a desktop icon's right-click menu ─────────────────────────────────── */
+
+static void close_icon_menu(void) {
+    if (d.icon_menu != 0) {
+        scene_close(&d.scene, d.icon_menu);
+        d.icon_menu = 0;
+    }
+}
+
+static void draw_icon_menu(void) {
+    struct canvas_rect at;
+    if (d.icon_menu != 0 && scene_place(&d.scene, d.icon_menu, &at) == 0) {
+        menu_icon_draw(scene_surface(&d.scene, d.icon_menu), d.panel_state.font, d.icon_menu_row, d.icon_menu_rows,
+                       d.icon_menu_lit);
+        scene_window_changed(&d.scene, d.icon_menu, (struct canvas_rect){0, 0, at.w, at.h});
+    }
+}
+
+/* A right press at (x, y): on a desktop icon that has a menu, it opens there. True then. */
+static bool open_icon_menu(int32_t x, int32_t y) {
+    int32_t i = wm_window_at(&d.scene, x, y) == 0 ? launch_icon_at(d.back.height, x, y) : -1;
+    close_icon_menu();
+    d.icon_menu_rows = i >= 0 ? launch_icon_menu((uint32_t)i, d.icon_menu_row) : 0;
+    if (d.icon_menu_rows == 0) {
+        return false;
+    }
+    d.icon_menu_lit = -1;
+    d.icon_menu = scene_open(&d.scene, menu_icon_place(d.icon_menu_rows, x, y, d.back.width, d.back.height));
+    draw_icon_menu();
+    return d.icon_menu != 0;
+}
+
+/* The row of the open menu under screen (x, y), or -1. */
+static int32_t icon_menu_row_under(int32_t x, int32_t y) {
+    struct canvas_rect at;
+    if (wm_window_at(&d.scene, x, y) != d.icon_menu || scene_place(&d.scene, d.icon_menu, &at) != 0) {
+        return -1;
+    }
+    return menu_icon_row_at(d.icon_menu_rows, x - at.x, y - at.y);
+}
+
+/* The pointer for the icon menu: a fresh right press on an icon opens it;
+ * with it open, the row under the pointer is picked out, and a fresh press
+ * starts that row's program or, anywhere else, only closes it. True when
+ * the press was the menu's (and so is spent). */
+static bool icon_menu_pointer(int32_t x, int32_t y, uint32_t buttons) {
+    bool left = (buttons & 1u) != 0 && (d.wm.buttons & 1u) == 0;
+    bool right = (buttons & 4u) != 0 && (d.wm.buttons & 4u) == 0; /* bit 2: the right button */
+    int32_t row = d.icon_menu != 0 ? icon_menu_row_under(x, y) : -1;
+    if (d.icon_menu != 0 && (left || right)) {
+        struct launch_entry chosen = row >= 0 ? d.icon_menu_row[row] : (struct launch_entry){0};
+        close_icon_menu();
+        if (row >= 0) {
+            start(&chosen);
+        } else if (right) {
+            (void)open_icon_menu(x, y); /* a right press on another icon: its menu */
+        }
+        return true;
+    }
+    if (d.icon_menu != 0 && row != d.icon_menu_lit) {
+        d.icon_menu_lit = row;
+        draw_icon_menu();
+    }
+    return right && d.menu == 0 && open_icon_menu(x, y);
+}
+
+/* Escape with the icon menu open closes it. True when the key was its. */
+static bool icon_menu_takes_key(uint32_t keysym) {
+    if (d.icon_menu == 0 || keysym != 0xff1bu) { /* Escape */
+        return false;
+    }
+    close_icon_menu();
+    return true;
+}
+
 /* A press on the bare desktop: on an icon twice within DOUBLE_CLICK_S, its
  * program is started. True when it was on an icon. */
 static bool icon_press(int32_t x, int32_t y) {
@@ -641,6 +722,10 @@ static void zoom_by_drag(uint32_t dragged) {
 static void on_pointer(void *ctx, int32_t x, int32_t y, uint32_t buttons) {
     uint32_t under = wm_window_at(&d.scene, x, y), dragged;
     (void)ctx;
+    if (icon_menu_pointer(x, y, buttons)) {
+        d.wm.x = x, d.wm.y = y, d.wm.buttons = buttons; /* held: the release starts nothing */
+        return;
+    }
     if (launcher_pressed(x, y, buttons)) {
         d.wm.x = x, d.wm.y = y, d.wm.buttons = buttons; /* held: the release starts nothing */
         return;
@@ -701,7 +786,7 @@ static void key_shown(void) {
 static void on_key(void *ctx, uint32_t keysym, bool down) {
     uint32_t slot, handle;
     (void)ctx;
-    if (desktop_key(keysym, down) || (down && d.menu != 0 && menu_takes_key(keysym))) {
+    if (desktop_key(keysym, down) || (down && icon_menu_takes_key(keysym)) || (down && d.menu != 0 && menu_takes_key(keysym))) {
         return;
     }
     if (clients_owner(&d.clients, d.wm.focus, &slot, &handle)) {
@@ -1467,6 +1552,11 @@ struct looked {
     char net_text[PANEL_STATUS_TEXT], sound_text[PANEL_STATUS_TEXT];
     char blank[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME]; /* the disks that are not formatted */
     uint32_t blanks;
+    struct launch_volume volume[LAUNCH_VOLUMES]; /* the mounted volumes of disks that may be pulled out */
+    uint32_t volumes;
+    bool pulled_said;                /* the kernel's line about disks pulled out in use was there */
+    uint32_t pulled;                 /* its count */
+    char pulled_model[LAUNCH_MODEL]; /* and the last such disk */
 };
 
 /* **No lock between the two threads.** The looking thread is of the
@@ -1491,6 +1581,15 @@ static void look_at_the_disks(struct looked *l) {
     }
     text[n] = '\0';
     l->blanks = launch_unformatted(text, l->blank);
+    memset(l->volume, 0, sizeof l->volume);
+    l->volumes = launch_removable(text, l->volume);
+    f = fopen("/proc/diskctl", "r");
+    n = f != NULL ? fread(text, 1, sizeof text - 1u, f) : 0;
+    if (f != NULL) {
+        fclose(f);
+    }
+    text[n] = '\0';
+    l->pulled_said = launch_pulled(text, &l->pulled, l->pulled_model);
 }
 
 static void look_at_the_files(struct looked *l) {
@@ -1576,9 +1675,24 @@ static bool a_new_look(struct looked *l) {
 static void take_the_blank_disks(const struct looked *l) {
     char names[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME];
     memcpy(names, l->blank, sizeof names);
-    if (launch_take_unformatted(names, l->blanks)) {
+    bool volumes_changed = launch_take_removable(l->volume, l->volumes);
+    if (launch_take_unformatted(names, l->blanks) || volumes_changed) {
+        close_icon_menu(); /* its rows name what may have gone */
+        d.icon = -1;
         desktop_icons_changed(&d.wallpaper, d.panel_state.font);
         scene_damage(&d.scene, desktop_coming_icons_at(d.back.height));
+    }
+}
+
+/* A disk was pulled out with a volume still mounted since the last look:
+ * Disk Utility's warning about it is opened (Matt, 2026-12-29). The first
+ * look only learns the count: what happened before this session is not news. */
+static void warn_of_a_pulled_disk(const struct looked *l) {
+    if (l->pulled_said && d.pulled_known && l->pulled > d.pulled) {
+        start(launch_pulled_warning(l->pulled_model));
+    }
+    if (l->pulled_said) {
+        d.pulled = l->pulled, d.pulled_known = true;
     }
 }
 
@@ -1600,6 +1714,7 @@ static bool take_the_look(const struct looked *l) {
     }
     put_theme_picture(atomic_exchange(&picture_made, NULL));
     take_the_blank_disks(l);
+    warn_of_a_pulled_disk(l);
     return icons_changed;
 }
 

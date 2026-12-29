@@ -26,12 +26,14 @@
 #include "look.h"
 #include "plan.h"
 #include "ui.h"
+#include "ui_popup.h"
 #include "widgets.h"
 
 #define START_W 880
 #define START_H 560
 #define DIALOG_W 460
 #define DIALOG_H 330
+#define NOTE_H 250 /* the two small windows about a removal */
 #define WIDTH (s.win.canvas.width)
 #define HEIGHT (s.win.canvas.height)
 #define BAR_H 54   /* the toolbar */
@@ -46,6 +48,8 @@
 
 enum sheet { SHEET_NONE, SHEET_ERASE, SHEET_PARTITION, SHEET_CONFIRM, SHEET_BUSY, SHEET_SAID };
 enum row_kind { ROW_HEAD, ROW_DISK, ROW_PART };
+enum act { ACT_MOUNT = 1, ACT_PARTITION, ACT_ERASE, ACT_EJECT }; /* what a row of the right-click menu does */
+#define MENU_MAX 4u
 
 struct row {
     enum row_kind kind;
@@ -78,8 +82,11 @@ static struct {
     volatile uint32_t step;
     volatile int failed;         /* the errno a step ended with, 0 while all is well */
     volatile bool finished;
-    char said[200];              /* what the last work came to */
+    char said[240];              /* what the last work came to; a '\n' starts a new line */
     bool said_bad;
+    const char *said_title;      /* over it, when it is not "Done" or "It did not work" */
+    struct ui_popup popup;       /* the right-click menu over the sidebar */
+    struct ui_popup_item popup_item[MENU_MAX];
 } s;
 
 /* ── reading ───────────────────────────────────────────────────────────── */
@@ -124,8 +131,9 @@ static uint32_t chosen_part(void) {
     return s.chosen_disk ? s.list.parts : part_named(s.chosen);
 }
 
+/* A disk that may come and go: plugged in, or ejected and still in its port. */
 static bool external(uint32_t d) {
-    return strcmp(s.list.disk[d].role, "removable") == 0;
+    return strcmp(s.list.disk[d].role, "removable") == 0 || strcmp(s.list.disk[d].role, "ejected") == 0;
 }
 
 /* The sidebar's rows: the fixed disks under "Internal", the others under
@@ -639,8 +647,17 @@ static void draw_busy(void) {
 static void draw_said(void) {
     struct widgets w = pen();
     struct canvas_rect c = small_card();
-    draw_card(c, s.said_bad ? "It did not work" : "Done");
-    widgets_text(&w, c.x + PAD, c.y + 76, 13.0f, s.said, look_ink());
+    char text[sizeof s.said];
+    int32_t y = c.y + 76;
+    draw_card(c, s.said_title != NULL ? s.said_title : (s.said_bad ? "It did not work" : "Done"));
+    snprintf(text, sizeof text, "%s", s.said);
+    for (char *line = text, *end; line != NULL; line = end != NULL ? end + 1 : NULL, y += 20) {
+        end = strchr(line, '\n');
+        if (end != NULL) {
+            *end = '\0';
+        }
+        widgets_text(&w, c.x + PAD, y, 13.0f, line, look_ink());
+    }
     widgets_button(&w, foot(c, 0), "OK", true, true);
 }
 
@@ -666,6 +683,21 @@ static void draw_sheet(void) {
     }
 }
 
+static const char *act_name(enum act a) {
+    bool unmount = false;
+    switch (a) {
+    case ACT_MOUNT:
+        (void)may_mount(&unmount);
+        return unmount ? "Unmount" : "Mount";
+    case ACT_PARTITION:
+        return "Partition...";
+    case ACT_ERASE:
+        return "Erase...";
+    default:
+        return "Safely remove";
+    }
+}
+
 static void draw(void) {
     struct canvas_rect body = {0, UI_CONTENT_TOP, WIDTH, HEIGHT - UI_CONTENT_TOP};
     do {
@@ -677,6 +709,7 @@ static void draw(void) {
             draw_detail();
         }
         draw_sheet();
+        ui_popup_draw(&s.popup, &s.win.canvas);
     } while (!ui_draw_end(&s.ui, &s.win));
     ui_damage(&s.ui, &s.win, body);
 }
@@ -725,6 +758,7 @@ static void *work(void *unused) {
 static void say(bool bad, const char *text) {
     snprintf(s.said, sizeof s.said, "%s", text);
     s.said_bad = bad;
+    s.said_title = NULL;
     s.sheet = SHEET_SAID;
 }
 
@@ -937,6 +971,88 @@ static void mount_or_unmount(void) {
     read_the_disks();
 }
 
+/* **Safely remove**: the kernel writes what is owed, unmounts the disk's
+ * volumes and says when it may be pulled out. Done at once; said either way. */
+static void safely_remove(uint32_t d) {
+    char line[48], text[240];
+    int failed;
+    if (d >= s.list.disks) {
+        return;
+    }
+    snprintf(line, sizeof line, "eject %s", s.list.disk[d].name);
+    failed = ask_the_kernel(line);
+    if (failed != 0) {
+        snprintf(text, sizeof text, "It is not safe to remove yet:\n%s.", reason(failed));
+    } else {
+        snprintf(text, sizeof text, "Everything is written.\n\"%s\" can be pulled out now.", disk_title(d));
+    }
+    say(failed != 0, text);
+    s.said_title = failed != 0 ? "Not removed" : "Safe to remove";
+    s.text[0] = '\0';
+    read_the_disks();
+}
+
+/* The row of the sidebar at (x, y) picked out; false when there is none there. */
+static bool choose_the_row_at(int32_t x, int32_t y) {
+    for (uint32_t i = 0; i < s.rows && x < SIDE_W; i++) {
+        const struct row *r = &s.row[i];
+        if (r->kind != ROW_HEAD && y >= r->y && y < r->y + ROW_H) {
+            s.chosen_disk = r->kind == ROW_DISK;
+            snprintf(s.chosen, sizeof s.chosen, "%s",
+                     s.chosen_disk ? s.list.disk[r->index].name : s.list.part[r->index].name);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A right press on a row of the sidebar: it is picked out, and the menu of
+ * what may be done with it opens there. */
+static void open_menu(int32_t x, int32_t y) {
+    bool unmount = false;
+    uint32_t d, n = 0;
+    if (!choose_the_row_at(x, y)) {
+        return;
+    }
+    d = chosen_disk();
+    if (may_mount(&unmount)) {
+        s.popup_item[n++] = (struct ui_popup_item){.id = ACT_MOUNT};
+    }
+    if (s.chosen_disk && d < s.list.disks) {
+        s.popup_item[n++] = (struct ui_popup_item){.id = ACT_PARTITION};
+    }
+    if (may_erase()) {
+        s.popup_item[n++] = (struct ui_popup_item){.id = ACT_ERASE};
+    }
+    if (d < s.list.disks && external(d)) {
+        s.popup_item[n++] = (struct ui_popup_item){.id = ACT_EJECT};
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        s.popup_item[i].label = act_name((enum act)s.popup_item[i].id);
+    }
+    ui_popup_open(&s.popup, &s.font, s.popup_item, n, (struct canvas_rect){0, UI_CONTENT_TOP, WIDTH, HEIGHT}, x, y);
+}
+
+/* What the menu's chosen row does. */
+static void do_act(uint32_t act) {
+    switch (act) {
+    case ACT_MOUNT:
+        mount_or_unmount();
+        break;
+    case ACT_PARTITION:
+        open_partition();
+        break;
+    case ACT_ERASE:
+        open_erase();
+        break;
+    case ACT_EJECT:
+        safely_remove(chosen_disk());
+        break;
+    default:
+        break;
+    }
+}
+
 static void press_window(int32_t x, int32_t y) {
     if (widgets_inside(tool(2), x, y)) {
         open_partition();
@@ -945,24 +1061,30 @@ static void press_window(int32_t x, int32_t y) {
     } else if (widgets_inside(tool(0), x, y)) {
         mount_or_unmount();
     }
-    for (uint32_t i = 0; i < s.rows && x < SIDE_W; i++) {
-        const struct row *r = &s.row[i];
-        if (r->kind != ROW_HEAD && y >= r->y && y < r->y + ROW_H) {
-            s.chosen_disk = r->kind == ROW_DISK;
-            snprintf(s.chosen, sizeof s.chosen, "%s",
-                     s.chosen_disk ? s.list.disk[r->index].name : s.list.part[r->index].name);
-        }
-    }
+    (void)choose_the_row_at(x, y);
 }
 
 /* False when the program is to end. */
 static bool on_pointer(const struct window_event *ev) {
     bool pressed = (ev->buttons & 1u) != 0 && (s.buttons & 1u) == 0, stay = true;
+    bool right = (ev->buttons & 4u) != 0 && (s.buttons & 4u) == 0; /* bit 2: the right button */
+    struct ui_popup_result menu = ui_popup_pointer(&s.popup, ev->x, ev->y, ev->buttons);
     s.buttons = ev->buttons;
-    if (!pressed || s.sheet == SHEET_BUSY) {
+    if (menu.taken) {
+        do_act(menu.chosen);
+        if (menu.changed || menu.chosen != 0) {
+            draw();
+        }
         return true;
     }
-    if (s.sheet != SHEET_NONE) {
+    if (s.sheet == SHEET_BUSY || (!pressed && !right)) {
+        return true;
+    }
+    if (right && s.sheet == SHEET_NONE && !s.dialog) {
+        open_menu(ev->x, ev->y);
+    } else if (!pressed) {
+        return true;
+    } else if (s.sheet != SHEET_NONE) {
         stay = press_sheet(ev->x, ev->y);
     } else {
         press_window(ev->x, ev->y);
@@ -1072,9 +1194,32 @@ static bool begin_the_formatter(const char *name) {
     return true;
 }
 
+/* Safely remove alone (the desktop's right-click menu): done, and said in a small window. */
+static void begin_the_removal(const char *disk) {
+    s.dialog = true;
+    safely_remove(disk_named(disk));
+    if (s.sheet != SHEET_SAID) {
+        say(true, "There is no such disk any more.");
+    }
+}
+
+/* What the desktop shows when a disk was pulled out with a volume still
+ * mounted (Matt, 2026-12-29): what may be lost, and what to do next time. */
+static void begin_the_warning(const char *model) {
+    char text[240];
+    s.dialog = true;
+    snprintf(text, sizeof text,
+             "\"%s\" was pulled out while it was in use.\nWhat was written in the last moments may be missing\n"
+             "or damaged on it.\n\nNext time right-click the disk and pick Safely remove.", model);
+    say(true, text);
+    s.said_title = "Removed without Safely remove";
+}
+
 int main(int argc, char **argv) {
     static const char font[] = "/usr/share/fonts/inter/Inter-Medium.ttf";
     bool formatter = argc == 3 && strcmp(argv[1], "-format") == 0;
+    bool removal = argc == 3 && strcmp(argv[1], "-eject") == 0, warning = argc == 3 && strcmp(argv[1], "-pulled") == 0;
+    bool small = formatter || removal || warning;
     if (!load_font(font) || !canvas_font_is(&s.font, font)) {
         fprintf(stderr, "rio-disks: no font\n");
         return 1;
@@ -1084,13 +1229,18 @@ int main(int argc, char **argv) {
         fprintf(stderr, "rio-disks: %s cannot be formatted\n", argv[2]);
         return 1;
     }
-    if (ui_connect(&s.ui) != 0 || ui_window_open(&s.ui, &s.win, formatter ? DIALOG_W : START_W,
-                                                 formatter ? DIALOG_H : START_H,
-                                                 formatter ? "Disk Utility: Format" : "Disk Utility") != 0) {
+    if (removal) {
+        begin_the_removal(argv[2]);
+    } else if (warning) {
+        begin_the_warning(argv[2]);
+    }
+    if (ui_connect(&s.ui) != 0 || ui_window_open(&s.ui, &s.win, small ? DIALOG_W : START_W,
+                                                 formatter ? DIALOG_H : (small ? NOTE_H : START_H),
+                                                 formatter ? "Disk Utility: Format" : (small ? "Disk Utility: Removal" : "Disk Utility")) != 0) {
         fprintf(stderr, "rio-disks: %s\n", strerror(errno));
         return 1;
     }
-    if (!formatter) {
+    if (!small) {
         ui_window_resizable(&s.ui, &s.win);
     }
     draw();

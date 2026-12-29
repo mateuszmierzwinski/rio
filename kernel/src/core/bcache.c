@@ -534,7 +534,7 @@ static int evict(struct bcache *c, struct bbuf *b) {
 
 void bcache_counts(const struct bcache *c, struct bcache_counts *out) {
     *out = (struct bcache_counts){.slots = c->nslots, .hits = c->hits, .misses = c->misses,
-                                  .writebacks = c->writebacks};
+                                  .writebacks = c->writebacks, .direct_blocks = c->direct_blocks};
     for (uint32_t i = 0; c->dev != NULL && i < c->nslots; i++) {
         out->valid += c->slots[i].valid ? 1u : 0u;
         out->dirty += c->slots[i].valid && c->slots[i].dirty ? 1u : 0u;

@@ -65,6 +65,14 @@ static void test_formats_that_are_not(void) {
     KTEST_CHECK(diskcmd_parse("format sda1 xfs", 6, &cmd) == KERR_INVAL); /* cut short */
 }
 
+static void test_an_eject(void) {
+    struct diskcmd c;
+    KTEST_CHECK(diskcmd_parse("eject sda\n", 10, &c) == KERR_OK);
+    KTEST_CHECK(c.verb == DISKCMD_EJECT && strcmp(c.target, "sda") == 0);
+    KTEST_CHECK(diskcmd_parse("eject", 5, &c) == KERR_INVAL);         /* of what */
+    KTEST_CHECK(diskcmd_parse("eject sda now", 13, &c) == KERR_INVAL); /* nothing follows the disk */
+}
+
 static void test_a_partition_kept_or_not(void) {
     KTEST_CHECK(parse("table sda gpt 2048+1000:x 4096+2000:f") == KERR_OK);
     KTEST_CHECK(diskcmd_keeps(&cmd.table, 4096u, 2000u));
@@ -80,6 +88,7 @@ int main(void) {
     KTEST_RUN(test_tables_that_are_not);
     KTEST_RUN(test_a_format);
     KTEST_RUN(test_formats_that_are_not);
+    KTEST_RUN(test_an_eject);
     KTEST_RUN(test_a_partition_kept_or_not);
     return ktest_failures();
 }

@@ -119,6 +119,7 @@ int bcache_init_large(struct bcache *c, const struct blockdev *dev, void *mem, u
 struct bcache_counts {
     uint32_t slots, valid, dirty;
     uint64_t hits, misses, writebacks;
+    uint64_t direct_blocks; /* moved past the cache (bcache_set_direct_runs) */
 };
 void bcache_counts(const struct bcache *c, struct bcache_counts *out);
 

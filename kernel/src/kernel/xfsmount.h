@@ -262,6 +262,8 @@ int xfsmount_flush(void);
  * xfsmount_flush). A mounted filesystem has nothing held here to flush:
  * netfs sends every write and waits for the server to answer it, so what
  * remains is the server's own durability, which no request can change. */
+/* The mounted filesystems that put off a flush (a FAT stick), flushed: an fsync's last step. */
+int xfsmount_sync_mounted(void);
 int xfsmount_sync_path(const char *path);
 
 /* Makes a path's file `size` bytes, freeing the blocks it no longer needs. */

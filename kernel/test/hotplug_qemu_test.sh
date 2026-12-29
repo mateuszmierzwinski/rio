@@ -62,3 +62,12 @@ QEMU_DRIVER="$driver" \
 QEMU_EXTRA="-device qemu-xhci,id=usbx -drive file=$tmp/first.img,if=none,format=raw,id=stick0 -device usb-storage,bus=usbx.0,drive=stick0,id=dev0" \
 MINIKERN_EXTRA="minikern.usb ${MINIKERN_EXTRA:-}" \
     bash "$prog_test" "$image" "$program" 240
+
+# What Safely remove left on the first stick, read by the host: the file
+# written with no fsync, whole.
+export MTOOLS_SKIP_CHECK=1
+command -v mtype >/dev/null || { echo "mtype is not installed" >&2; exit 1; }
+[ "$(mtype -i "$tmp/first.img" ::KEPT.TXT)" = "kept by safely remove" ] || {
+    echo "FAIL: the file written before Safely remove is not on the stick" >&2; exit 1; }
+fsck.fat -n "$tmp/first.img" > "$tmp/fsck" 2>&1 || { cat "$tmp/fsck"; echo "FAIL: fsck.fat rejects the stick after Safely remove" >&2; exit 1; }
+echo "PASS: the ejected stick holds the file and is sound"

@@ -131,3 +131,10 @@ func TestAHover(t *testing.T) {
 		t.Fatalf("a bad move: %v", err)
 	}
 }
+
+func TestARightClickPressesTheRightButton(t *testing.T) {
+	ev, err := script(request{click: "5,6", right: true})
+	if err != nil || len(ev) != 2 || ev[0].Buttons != 4 || ev[1].Buttons != 0 || ev[0].X != 5 || ev[0].Y != 6 {
+		t.Fatalf("a right click: %+v, %v", ev, err)
+	}
+}

@@ -12,6 +12,6 @@ mkdir -p "$out"
 "$root/.cache/toolchains/riscv64-linux-musl/bin/riscv64-linux-musl-gcc" -static -std=gnu11 -O3 -mcpu=sifive-u74 \
     -Wall -Wextra -Werror -DRIO_VERSION="\"$series\"" -DRIO_BUILD="$(date +%s)" \
     -I"$here/src" -I"$root/kernel/src" -I"$ui/libui/src" -I"$ui/canvas/src" -I"$ui/protocol" \
-    -I"$root/third_party/c/stb" -o "$out/rio-disks" "$here"/src/*.c "$ui/libui/src/ui.c" "$ui/libui/src/ui_menu.c" \
+    -I"$root/third_party/c/stb" -o "$out/rio-disks" "$here"/src/*.c "$ui/libui/src/ui.c" "$ui/libui/src/ui_menu.c" "$ui/libui/src/ui_popup.c" \
     "$ui"/canvas/src/*.c -lm
 echo "$out/rio-disks"

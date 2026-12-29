@@ -40,8 +40,22 @@ uint32_t diskctl_disks_text(char *out, uint32_t room);
 uint32_t diskctl_state_text(char *out, uint32_t room);
 int32_t diskctl_written(const char *text, uint32_t n);
 
+/* A disk that could go has gone. `was_in_use`: a volume of it was mounted,
+ * so what was not yet written is lost; counted and named in
+ * /proc/diskctl (`pulled-in-use <count> <model>`) for the desktop to say. */
+void diskctl_disk_went(const char *name, bool was_in_use, const char *model);
+
+/* Every volume of disk `disk` that holds a filesystem known here, mounted
+ * under /volumes by its label (or its name): what a stick plugged in gets
+ * (Matt, 2026-12-29: "Automount - yes. In volumes."). */
+void diskctl_automount(const char *disk);
+
 /* Who knows a disk's model by its kind ("nvme", "usb"): the composition
  * root, which has the drivers. */
 void diskctl_set_model_of(const char *(*model_of)(const char *kind));
+
+/* Who writes everything programs have written to the filesystems (the
+ * kernel's sync), called before a disk is ejected. */
+void diskctl_set_sync(int (*sync)(void));
 
 #endif

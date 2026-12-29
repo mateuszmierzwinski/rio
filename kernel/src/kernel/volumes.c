@@ -1,6 +1,8 @@
 /* The mount table, and automount by label. See `volumes.h` for the policy. */
 #include "kernel/volumes.h"
 
+#include "lib/kfmt.h"
+
 #include "core/bcache.h"
 #include "core/console.h"
 #include "arch/riscv/mmu.h"
@@ -224,6 +226,7 @@ static bool mount_fat(struct volume *v, uint32_t index) {
     if (vfs_mount(v->at, &fatmount_vfs_ops, &v->fat) != KERR_OK) {
         kprintf("volumes: the mount table refused %s\n", v->at);
     }
+    fatmount_flush_later(&v->fat, !same_str(v->at, VOLUMES_BOOT_DIR));
     kprintf("volumes: FAT%u \"%s\" mounted at %s%s\n", v->fat.type,
             v->fat.label[0] != '\0' ? v->fat.label : "(no label)", v->at,
             v->fat.writable ? "" : " (read-only)");
@@ -325,6 +328,7 @@ static void settle_boot(void) {
             (void)vfs_umount(table[i].at);
             copy_str(table[i].at, sizeof table[i].at, VOLUMES_BOOT_DIR);
             (void)vfs_mount(table[i].at, &fatmount_vfs_ops, &table[i].fat);
+            fatmount_flush_later(&table[i].fat, false); /* the boot partition: every write at once */
             kprintf("volumes: FAT at %s is the boot partition\n", VOLUMES_BOOT_DIR);
             return;
         }
@@ -426,6 +430,32 @@ struct xfs *volumes_resolve(const char *path, const char **within) {
 struct fat *volumes_resolve_fat(const char *path, const char **within) {
     uint32_t pick = pick_volume(path, within);
     return pick != VOLUMES_MAX && table[pick].is_fat ? &table[pick].fat : NULL;
+}
+
+uint32_t volumes_caches_text(char *out, uint32_t room) {
+    uint32_t at = 0;
+    for (uint32_t i = 0; i < count && at < room; i++) {
+        struct bcache_counts c;
+        if (!table[i].used) {
+            continue;
+        }
+        bcache_counts(&table[i].cache, &c);
+        at += (uint32_t)kfmt_snprintf(out + at, room - at,
+                                      "%s block_bytes %u slots %u dirty %u found %llu read %llu written %llu direct %llu\n",
+                                      table[i].at, table[i].cache.dev != NULL ? table[i].cache.dev->block_size : 0u,
+                                      c.slots, c.dirty, (unsigned long long)c.hits, (unsigned long long)c.misses,
+                                      (unsigned long long)c.writebacks, (unsigned long long)c.direct_blocks);
+    }
+    return at < room ? at : room;
+}
+
+int volumes_flush_fat_owed(void) {
+    int rc = KERR_OK;
+    for (uint32_t i = 0; i < count; i++) {
+        int one = table[i].used && table[i].is_fat ? fatmount_flush_owed(&table[i].fat) : KERR_OK;
+        rc = rc == KERR_OK ? one : rc;
+    }
+    return rc;
 }
 
 int volumes_flush_fat(void) {

@@ -121,6 +121,10 @@ int fatmount_write_at(struct fat *fs, const char *dir, const char *leaf, uint64_
     }
     rc = rc != KERR_OK || file.dir ? (rc != KERR_OK ? rc : KERR_ISDIR) : KERR_OK;
     rc = rc != KERR_OK || len == 0 ? rc : fat_write(fs, &file, off, bytes, len, &put);
+    if (rc == KERR_OK && fs->flush_later) {
+        fs->owes_a_flush = true; /* at the next second, a sync, an fsync, an unmount or Safely remove */
+        return KERR_OK;
+    }
     return rc != KERR_OK ? rc : fat_flush(fs);
 }
 
@@ -218,9 +222,18 @@ int fatmount_mount(struct fat *fs, struct bcache *cache) {
 int fatmount_flush(struct fat *fs) {
     int rc;
     fat_enter();
+    fs->owes_a_flush = false; /* before: a write that comes meanwhile owes again */
     rc = fat_flush(fs);
     fat_leave();
     return rc;
+}
+
+int fatmount_flush_owed(struct fat *fs) {
+    return fs->owes_a_flush ? fatmount_flush(fs) : KERR_OK;
+}
+
+void fatmount_flush_later(struct fat *fs, bool later) {
+    fs->flush_later = later;
 }
 
 /* ── as a vfs filesystem: each operation under the lock ────────────────── */

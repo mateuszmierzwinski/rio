@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
@@ -159,6 +160,25 @@ static void *write_then_read(void *arg)
 	return NULL;
 }
 
+static char caches[1024];
+
+/* Whether /proc/volumecaches says the FAT volume moved blocks straight to
+ * the device: its file's data, which must not go block by block through a
+ * cache of sixteen (each one read, written into, and written back). */
+static int fat_went_direct(void)
+{
+	int fd = open("/proc/volumecaches", O_RDONLY);
+	long n = fd < 0 ? 0 : read(fd, caches, sizeof caches - 1);
+	const char *line, *direct;
+
+	if (fd >= 0)
+		close(fd);
+	caches[n < 0 ? 0 : n] = '\0';
+	line = strstr(caches, "/volumes/TWO ");
+	direct = line != NULL ? strstr(line, " direct ") : NULL;
+	return direct != NULL && atol(direct + 8) >= (long)(BIG_BYTES / 4096u);
+}
+
 /* Both volumes of the one stick mounted and written at the same moment by
  * two threads, a file each that no whole-file read could open. On the board
  * (2026-12-29) this interleaved two commands' steps and the stick stopped
@@ -176,6 +196,7 @@ static void both_volumes_at_once(void)
 	pthread_join(b, NULL);
 	check_rc("24 MiB written and read back on XFS, beside the other", one.result, 0);
 	check_rc("24 MiB written and read back on FAT, beside the other", two.result, 0);
+	check_text("FAT's whole blocks went past its cache", fat_went_direct(), caches);
 	check_rc("the first unmounts", umount("/volumes/ONE"), 0);
 	check_rc("the second unmounts", umount("/volumes/TWO"), 0);
 }

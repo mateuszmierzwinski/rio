@@ -2199,7 +2199,8 @@ int fdobjects_sync(int32_t fd) {
     }
     if (f->ops == &writefile_ops) {
         const struct writefile *w = f->priv;
-        return w->pages != NULL ? filepages_sync(w->pages) : xfsmount_sync_path(w->path);
+        int rc = w->pages != NULL ? filepages_sync(w->pages) : xfsmount_sync_path(w->path);
+        return rc != KERR_OK ? rc : xfsmount_sync_mounted(); /* a FAT that flushes later: now */
     }
     if (f->ops == &dirfile_ops) {
         return xfsmount_sync_path(((const struct dirfile *)f->priv)->path);

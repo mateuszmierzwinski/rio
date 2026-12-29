@@ -2539,6 +2539,8 @@ static int32_t disk_tool_written(const char *text, uint32_t n) {
 /* The disks listed and a tool's commands taken (plan K10.7). */
 static void start_the_disk_tool_files(void) {
     diskctl_set_model_of(disk_model_of);
+    diskctl_set_sync(xfsmount_flush);
+    (void)procfs_add("/proc/volumecaches", volumes_caches_text);
     (void)procfs_add("/proc/disks", diskctl_disks_text);
     (void)procfs_add("/proc/diskctl", diskctl_state_text);
     (void)procfs_add_writer("/proc/diskctl", disk_tool_written);
@@ -2550,6 +2552,9 @@ static void list_the_usb_disk(void) {
                                          .block_size = usbdisk_block_bytes(), .blocks = usbdisk_blocks()},
                       "sda");
     kprintf("usbdisk: %d volume(s) listed as sda (rc below 0: not listed)\n", rc);
+    if (rc > 0) {
+        diskctl_automount("sda");
+    }
 }
 
 /* A USB disk, when one is plugged in at boot: brought up and listed (plan K10.1). */
@@ -2592,6 +2597,18 @@ static void put_the_usb_disk_away(void) {
     usb_disk_leaving = disk_remove_late(volume_is_mounted) == KERR_BUSY;
 }
 
+/* Whether a volume of a disk that came after the boot is mounted. */
+static bool a_usb_volume_is_mounted(void) {
+    struct disk_place place;
+    struct disk_facts facts;
+    for (uint32_t v = 0; v < disk_volume_count(); v++) {
+        if (disk_volume_place(v, &place) && disk_facts_of(place.disk, &facts) && facts.late && volume_is_mounted(v)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void bring_a_usb_disk(uint32_t device) {
     if (usb_disk_leaving) {
         usb_disk_waiting = device; /* the old one's volumes would read the new one's blocks */
@@ -2611,7 +2628,9 @@ static void usb_device_went(uint32_t device) {
     if (usb_disk_waiting == device) {
         usb_disk_waiting = DISK_NONE;
     }
+    const char *model = usbdisk_model(); /* asked while it is still up */
     if (usbdisk_gone(device)) {
+        diskctl_disk_went("sda", a_usb_volume_is_mounted(), model);
         put_the_usb_disk_away();
     }
 }
@@ -2642,6 +2661,7 @@ static void watch_the_usb(void *arg) {
             bring_a_usb_disk(device);
         }
         (void)xhci_rescan(&watch);
+        (void)volumes_flush_fat_owed(); /* a stick's FAT is at most this second behind */
     }
 }
 

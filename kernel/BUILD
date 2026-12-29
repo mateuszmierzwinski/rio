@@ -3470,6 +3470,7 @@ cc_library(
         ":kernel_disk",
         ":kernel_mem",
         ":kernel_wallclock",
+        ":kfmt",
         ":vfs",
         ":xfs",
     ],

@@ -659,12 +659,19 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   (`align_the_clusters`, as mkfs.fat does): a volume is cached in 4 KiB blocks, and a data area between two of them
   made every page two partial blocks, each read before it was written. **Whole blocks that are not cached go
   straight to the device** for a FAT mount (`bcache_set_direct_runs`), so a file's data does not push the tables
-  out of a sixteen-block cache. **Writing is still about 1.4 MiB/s** (64 MiB in 46 s), and the reason is a rule, not
-  a defect: `fatmount_write_at` ends every write in `fat_flush` (the entry, both tables, FSInfo, a device flush),
-  so a stick can be pulled the moment a copy returns, and the file cache hands it one page a call. Two ways on:
-  the file cache writing a mounted file back in runs (the same rule, a sixteenth of the flushes), or flushing only
-  at sync, fsync and unmount (Windows' "better performance" against its "quick removal"): the second changes what
-  pulling a stick loses, and is Matt's to choose.
+  out of a sixteen-block cache. **A new cluster a write fills is not zeroed first** (`fat_take_cluster_as`): the
+  table code zero-filled every cluster it gave, 512 bytes at a time through the cache, and the data then went over
+  it, so each block of an appended file was read, zeroed and written twice; only a cluster that begins before the
+  write (a gap) or belongs to a directory is zeroed now. The end of a chain is found by the file's size
+  (`end_by_size`) where each append walked it all. **A stick's FAT flushes a second behind** (`fatmount_flush_later`,
+  never `/boot`): every write had ended in a full flush. With these 64 MiB writes in 8 s on the board (was 46 to 68)
+  and reads in 5 s. `/proc/volumecaches` shows each mounted volume's cache (found, read, written, direct):
+  it is what showed the cause after three wrong guesses, and `disktool_qemu_test.sh` checks `direct` there.
+- **Safely remove, automount, and a pull in use** (2026-12-29, K10.9; Matt's words). A disk that comes has each
+  volume with a known filesystem mounted under `/volumes` by its label (`diskctl_automount`). `eject <disk>` on
+  `/proc/diskctl` syncs, unmounts its volumes (KERR_BUSY with a file open) and flushes the device; the disk then
+  reads `ejected` in `/proc/disks` until something of it is mounted. A disk pulled with a volume mounted is counted
+  in `/proc/diskctl` (`pulled-in-use <n> <model>`): displayd watches the count and opens Disk Utility's warning.
 - **USB devices come and go** (2026-12-29, K10.1; `xhci_rescan`, the `usbwatch` thread in `main.c`). Once a second
   every root port and every port of a hub on one is looked at: a device no longer connected is dropped (Disable
   Slot, its pipes dead: a transfer answers `KERR_NODEV`, its entry and its bulk pipes' rings free for the next),

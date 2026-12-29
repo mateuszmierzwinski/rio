@@ -150,3 +150,81 @@ bool files_choice(enum files_choose mode, const char *dir, const char *name, cha
     }
     return mode != CHOOSE_NOTHING && files_join(dir, name, out);
 }
+
+const char *files_leaf(const char *path) {
+    const char *slash = strrchr(path, '/');
+    return slash == NULL ? path : (slash[1] != '\0' ? slash + 1 : "/");
+}
+
+void files_free_name(const char *name, uint32_t attempt, char *out) {
+    const char *dot = strrchr(name, '.');
+    size_t stem = dot != NULL && dot != name ? (size_t)(dot - name) : strlen(name);
+    if (attempt == 0) {
+        snprintf(out, FILES_NAME, "%s", name);
+    } else {
+        snprintf(out, FILES_NAME, "%.*s %u%s", (int)(stem < FILES_NAME - 16u ? stem : FILES_NAME - 16u), name, attempt + 1u,
+                 name + stem);
+    }
+}
+
+bool files_clip_text(const char *path, char *out) {
+    out[0] = '\0';
+    if (path[0] != '/' || strlen(path) >= FILES_PATH || strchr(path, '\n') != NULL) {
+        return false;
+    }
+    snprintf(out, FILES_CLIP, "file://%s\n", path);
+    return true;
+}
+
+bool files_clip_path(const char *text, char *out) {
+    size_t n = 0;
+    out[0] = '\0';
+    if (strncmp(text, "file:///", 8) != 0) {
+        return false;
+    }
+    text += 7;
+    while (text[n] != '\0' && text[n] != '\n' && text[n] != '\r') {
+        n++;
+    }
+    if (n >= FILES_PATH) {
+        return false;
+    }
+    memcpy(out, text, n);
+    out[n] = '\0';
+    return true;
+}
+
+static bool ends_with(const char *name, const char *ending) {
+    size_t n = strlen(name), e = strlen(ending);
+    if (n <= e) {
+        return false;
+    }
+    for (size_t i = 0; i < e; i++) {
+        char c = name[n - e + i];
+        if ((c >= 'A' && c <= 'Z' ? c + 32 : c) != ending[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+const char *files_type(const char *name, bool dir) {
+    static const struct {
+        const char *ending, *type;
+    } kinds[] = {{".txt", "Text file"},   {".md", "Text file"},     {".log", "Text file"},      {".conf", "Text file"},
+                 {".png", "Picture"},     {".jpg", "Picture"},      {".jpeg", "Picture"},       {".gif", "Picture"},
+                 {".bmp", "Picture"},     {".mp4", "Film"},         {".mkv", "Film"},           {".webm", "Film"},
+                 {".mp3", "Sound"},       {".wav", "Sound"},        {".flac", "Sound"},         {".ogg", "Sound"},
+                 {".zip", "Archive"},     {".tar", "Archive"},      {".gz", "Archive"},         {".xz", "Archive"},
+                 {".c", "Program source"}, {".h", "Program source"}, {".go", "Program source"}, {".sh", "Program source"}};
+    for (size_t i = 0; !dir && i < sizeof kinds / sizeof kinds[0]; i++) {
+        if (ends_with(name, kinds[i].ending)) {
+            return kinds[i].type;
+        }
+    }
+    return dir ? "Folder" : "File";
+}
+
+void files_count_text(uint32_t objects, bool selected, char *out) {
+    snprintf(out, FILES_COUNT_TEXT, "%u object%s%s", objects, objects == 1 ? "" : "s", selected ? ", 1 selected" : "");
+}

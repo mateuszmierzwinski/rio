@@ -95,16 +95,98 @@ static char blank_name[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME];
 static char blank_label[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME + 16u];
 static uint32_t blanks;
 
+/* The volumes of disks that may be pulled out, as last taken. */
+static struct launch_volume volume[LAUNCH_VOLUMES];
+static uint32_t volumes;
+
 const struct launch_entry *launch_desktop(uint32_t *count) {
-    static struct launch_entry desktop[FIXED + LAUNCH_UNFORMATTED];
+    static struct launch_entry desktop[FIXED + LAUNCH_VOLUMES + LAUNCH_UNFORMATTED];
     memcpy(desktop, fixed_desktop, sizeof fixed_desktop);
-    for (uint32_t i = 0; i < blanks; i++) {
+    for (uint32_t i = 0; i < volumes; i++) {
         desktop[FIXED + i] = (struct launch_entry){
+            .icon = ICON_DRIVE, .label = volume[i].label, .argv = {"/usr/bin/rio-files", volume[i].at, NULL}};
+    }
+    for (uint32_t i = 0; i < blanks; i++) {
+        desktop[FIXED + volumes + i] = (struct launch_entry){
             .icon = ICON_BLANK_DISK, .label = blank_label[i],
             .argv = {"/usr/bin/rio-disks", "-format", blank_name[i], NULL}};
     }
-    *count = (uint32_t)FIXED + blanks;
+    *count = (uint32_t)FIXED + volumes + blanks;
     return desktop;
+}
+
+static const char *next_line(const char *line) {
+    const char *end = strchr(line, '\n');
+    return end != NULL ? end + 1 : NULL;
+}
+
+/* Whether the list calls disk `name` one that may be pulled out. */
+static bool is_removable(const char *proc_disks, const char *name) {
+    char disk[32], role[16];
+    for (const char *line = proc_disks; line != NULL && *line != '\0'; line = next_line(line)) {
+        if (sscanf(line, "disk %31s %*s %*s %*s %*s %15s", disk, role) == 2 && strcmp(disk, name) == 0) {
+            return strcmp(role, "removable") == 0;
+        }
+    }
+    return false;
+}
+
+uint32_t launch_removable(const char *proc_disks, struct launch_volume out[LAUNCH_VOLUMES]) {
+    char name[24], on[32], flags[64], at[64], label[24];
+    uint32_t n = 0;
+    for (const char *line = proc_disks; line != NULL && *line != '\0' && n < LAUNCH_VOLUMES; line = next_line(line)) {
+        label[0] = '\0';
+        if (sscanf(line, "part %23s %31s %*s %*s %*s %63s %63s %23[^\n]", name, on, flags, at, label) < 4 ||
+            strstr(flags, "mounted") == NULL || strlen(on) >= LAUNCH_DISK_NAME || !is_removable(proc_disks, on)) {
+            continue;
+        }
+        snprintf(out[n].disk, sizeof out[n].disk, "%s", on);
+        snprintf(out[n].at, sizeof out[n].at, "%s", at);
+        snprintf(out[n].label, sizeof out[n].label, "%s", label[0] != '\0' && strcmp(label, "-") != 0 ? label : name);
+        n++;
+    }
+    return n;
+}
+
+bool launch_take_removable(const struct launch_volume *v, uint32_t count) {
+    uint32_t n = count < LAUNCH_VOLUMES ? count : LAUNCH_VOLUMES;
+    bool same = n == volumes && (n == 0 || memcmp(v, volume, n * sizeof volume[0]) == 0);
+    memset(volume, 0, sizeof volume);
+    if (n != 0) {
+        memcpy(volume, v, n * sizeof volume[0]);
+    }
+    volumes = n;
+    return !same;
+}
+
+uint32_t launch_icon_menu(uint32_t icon, struct launch_entry out[LAUNCH_ICON_MENU]) {
+    uint32_t count = 0, n = 0;
+    const struct launch_entry *desktop = launch_desktop(&count);
+    if (icon >= count || desktop[icon].argv[0] == NULL) {
+        return 0;
+    }
+    out[n] = desktop[icon];
+    out[n++].label = "Open";
+    if (icon >= FIXED && icon < FIXED + volumes) {
+        out[n++] = (struct launch_entry){.icon = ICON_DRIVE, .label = "Safely remove",
+                                         .argv = {"/usr/bin/rio-disks", "-eject", volume[icon - FIXED].disk, NULL}};
+    }
+    return n;
+}
+
+bool launch_pulled(const char *proc_diskctl, uint32_t *count, char model[LAUNCH_MODEL]) {
+    const char *line = strstr(proc_diskctl, "pulled-in-use ");
+    model[0] = '\0';
+    return line != NULL && (line == proc_diskctl || line[-1] == '\n') &&
+           sscanf(line, "pulled-in-use %u %47[^\n]", count, model) >= 1;
+}
+
+const struct launch_entry *launch_pulled_warning(const char *model) {
+    static char kept[LAUNCH_MODEL];
+    static struct launch_entry warning = {.icon = ICON_DRIVE, .label = "Disk Utility",
+                                          .argv = {"/usr/bin/rio-disks", "-pulled", kept, NULL}};
+    snprintf(kept, sizeof kept, "%s", model[0] != '\0' && strcmp(model, "-") != 0 ? model : "A disk");
+    return &warning;
 }
 
 uint32_t launch_desktop_fixed(void) {

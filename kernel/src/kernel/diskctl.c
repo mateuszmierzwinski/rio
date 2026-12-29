@@ -23,6 +23,15 @@ static const char *(*model_of)(const char *kind);
 static bool busy;
 static char last[LAST_MAX];
 static int last_rc;
+static char safe_disk[DISKCMD_NAME_MAX]; /* the disk that was ejected: it may be pulled out */
+static uint32_t pulled_in_use;           /* how many disks went with a volume still mounted */
+static char pulled_model[48];            /* the last of them */
+
+static int (*sync_all)(void);
+
+void diskctl_set_sync(int (*sync)(void)) {
+    sync_all = sync;
+}
 
 void diskctl_set_model_of(const char *(*fn)(const char *kind)) {
     model_of = fn;
@@ -69,6 +78,29 @@ static const char *table_name(enum partition_table t) {
     return t == PARTITION_TABLE_GPT ? "gpt" : (t == PARTITION_TABLE_DOS ? "dos" : "none");
 }
 
+/* Whether a volume of disk `d` is mounted. */
+static bool in_use(uint32_t d) {
+    struct disk_place place;
+    for (uint32_t v = 0; v < disk_volume_count(); v++) {
+        if (disk_volume_place(v, &place) && place.disk == d && mounted(v)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* What a disk is to a tool: the system's, fixed, one that may come and go,
+ * or one that was ejected and has nothing mounted since. */
+static const char *state_of(uint32_t d, const struct disk_facts *f) {
+    if (holds_the_system(d)) {
+        return "system";
+    }
+    if (!f->late) {
+        return "fixed";
+    }
+    return same(f->name, safe_disk) && !in_use(d) ? "ejected" : "removable";
+}
+
 static uint32_t disk_line(char *out, uint32_t room, uint32_t d) {
     struct disk_facts f;
     const char *model;
@@ -79,7 +111,7 @@ static uint32_t disk_line(char *out, uint32_t room, uint32_t d) {
     return (uint32_t)kfmt_snprintf(out, room, "disk %s %s %llu %u %s %s %s\n", f.name, f.kind,
                                    (unsigned long long)(f.dev->blocks * f.dev->block_size),
                                    f.dev->block_size, table_name(f.table),
-                                   holds_the_system(d) ? "system" : (f.late ? "removable" : "fixed"),
+                                   state_of(d, &f),
                                    model != NULL && model[0] != '\0' ? model : "-");
 }
 
@@ -127,8 +159,9 @@ uint32_t diskctl_disks_text(char *out, uint32_t room) {
 }
 
 uint32_t diskctl_state_text(char *out, uint32_t room) {
-    return (uint32_t)kfmt_snprintf(out, room, "state %s\nlast %s -> %d\n", busy ? "busy" : "idle",
-                                   last[0] != '\0' ? last : "-", last_rc);
+    return (uint32_t)kfmt_snprintf(out, room, "state %s\nlast %s -> %d\npulled-in-use %u %s\n",
+                                   busy ? "busy" : "idle", last[0] != '\0' ? last : "-", last_rc,
+                                   pulled_in_use, pulled_model[0] != '\0' ? pulled_model : "-");
 }
 
 /* Why volume `vol` may not be given a new filesystem, or KERR_OK. */
@@ -238,6 +271,94 @@ static int table(const struct diskcmd *c) {
     return rc != KERR_OK ? rc : write_table(c, d, &f);
 }
 
+static void copy_text(char *out, uint32_t room, const char *in) {
+    uint32_t i = 0;
+    for (; in != NULL && in[i] != '\0' && i + 1u < room; i++) {
+        out[i] = in[i];
+    }
+    out[i] = '\0';
+}
+
+/* Volume `v` unmounted, when it is mounted: KERR_BUSY while a program has a file open on it. */
+static int unmount_one(uint32_t v) {
+    char at[64];
+    bool ro = false;
+    const char *where = volumes_mount_point_of(v, &ro);
+    if (where == NULL) {
+        return KERR_OK;
+    }
+    copy_text(at, sizeof at, where); /* the slot's own text goes with the slot */
+    return volumes_umount(at);
+}
+
+/* **Safely remove**: what programs wrote is written, each volume of the disk
+ * unmounted, the device told to keep what it has. After it the disk reads
+ * `ejected` until something of it is mounted again, and pulling it out is
+ * no loss. KERR_PERM for the system's disk, KERR_BUSY with a file open. */
+static int eject(const struct diskcmd *c) {
+    uint32_t d = disk_named(c->target);
+    struct disk_place place;
+    struct disk_facts f;
+    int rc;
+    if (d == DISK_NONE || !disk_facts_of(d, &f)) {
+        return KERR_NOENT;
+    }
+    if (holds_the_system(d)) {
+        return KERR_PERM;
+    }
+    rc = sync_all != NULL ? sync_all() : KERR_OK; /* what programs wrote, to their filesystems */
+    for (uint32_t v = 0; rc == KERR_OK && v < disk_volume_count(); v++) {
+        rc = disk_volume_place(v, &place) && place.disk == d ? unmount_one(v) : KERR_OK;
+    }
+    rc = rc != KERR_OK || f.dev->flush == NULL ? rc : f.dev->flush(f.dev->self);
+    if (rc == KERR_OK) {
+        copy_text(safe_disk, sizeof safe_disk, f.name);
+    }
+    return rc;
+}
+
+void diskctl_disk_went(const char *name, bool was_in_use, const char *model) {
+    if (same(name, safe_disk)) {
+        safe_disk[0] = '\0';
+    }
+    if (was_in_use) {
+        pulled_in_use++;
+        copy_text(pulled_model, sizeof pulled_model, model);
+    }
+}
+
+/* Where volume `v` is mounted by itself: under /volumes by its label made
+ * fit for a path (letters, digits, '-' and '_'), or by its name without one. */
+static void automount_point(const struct volinfo *v, bool by_label, char *out, uint32_t room) {
+    char clean[VOLINFO_LABEL_MAX];
+    uint32_t n = 0;
+    for (uint32_t i = 0; by_label && v->label[i] != '\0' && n + 1u < sizeof clean; i++) {
+        char c = v->label[i];
+        if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' || c == '_') {
+            clean[n++] = c;
+        }
+    }
+    clean[n] = '\0';
+    (void)kfmt_snprintf(out, room, "/volumes/%s", n != 0 ? clean : v->name);
+}
+
+void diskctl_automount(const char *disk) {
+    uint32_t d = disk_named(disk);
+    struct disk_place place;
+    char at[64];
+    for (uint32_t v = 0; d != DISK_NONE && v < disk_volume_count(); v++) {
+        const struct volinfo *info = disk_volume_info(v);
+        if (info == NULL || !disk_volume_place(v, &place) || place.disk != d || same(info->fstype, "unknown")) {
+            continue;
+        }
+        automount_point(info, true, at, sizeof at);
+        if (volumes_mount_named(info->name, at, info->fstype, false) == KERR_BUSY) {
+            automount_point(info, false, at, sizeof at); /* two volumes of one label: the second by its name */
+            (void)volumes_mount_named(info->name, at, info->fstype, false);
+        }
+    }
+}
+
 static void remember(const char *text, uint32_t n, int rc) {
     uint32_t i = 0;
     for (; i < n && i + 1u < LAST_MAX && text[i] != '\n' && text[i] != '\0'; i++) {
@@ -256,7 +377,7 @@ int32_t diskctl_written(const char *text, uint32_t n) {
     rc = diskcmd_parse(text, n, &cmd);
     if (rc == KERR_OK) {
         busy = true;
-        rc = cmd.verb == DISKCMD_FORMAT ? format(&cmd) : table(&cmd);
+        rc = cmd.verb == DISKCMD_FORMAT ? format(&cmd) : (cmd.verb == DISKCMD_EJECT ? eject(&cmd) : table(&cmd));
         busy = false;
     }
     remember(text, n, rc);

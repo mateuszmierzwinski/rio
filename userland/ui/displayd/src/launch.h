@@ -57,6 +57,43 @@ uint32_t launch_unformatted(const char *proc_disks, char names[LAUNCH_UNFORMATTE
  * than the ones there were: the desktop draws its icons again. */
 bool launch_take_unformatted(char names[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME], uint32_t count);
 const struct launch_entry *launch_menu(uint32_t *count);
+#define LAUNCH_VOLUMES 3u /* icons for the volumes of disks that may be pulled out, at most */
+
+/* A mounted volume of a disk that came after the boot: the disk it is on,
+ * what its icon is called (its label, or its name), where it is mounted. */
+struct launch_volume {
+    char disk[LAUNCH_DISK_NAME];
+    char label[24];
+    char at[64];
+};
+
+/* Those volumes of the kernel's list (/proc/disks): each mounted partition
+ * of a disk it calls removable. How many, at most LAUNCH_VOLUMES. */
+uint32_t launch_removable(const char *proc_disks, struct launch_volume out[LAUNCH_VOLUMES]);
+
+/* Them taken as the desktop's icons after the fixed ones (a press opens the
+ * volume in Files). True when they are other than the ones there were. */
+bool launch_take_removable(const struct launch_volume *v, uint32_t count);
+
+#define LAUNCH_ICON_MENU 2u /* rows of a desktop icon's right-click menu, at most */
+
+/* What a right click on desktop icon `icon` offers (Matt, 2026-12-29):
+ * "Open", and for a volume that may be pulled out "Safely remove", which
+ * starts Disk Utility's removal. How many rows; 0 for no such icon or one
+ * that starts nothing. */
+uint32_t launch_icon_menu(uint32_t icon, struct launch_entry out[LAUNCH_ICON_MENU]);
+
+#define LAUNCH_MODEL 48u
+
+/* The kernel's count of disks pulled out with a volume still mounted, and
+ * the last one's model, from /proc/diskctl ("pulled-in-use <n> <model>").
+ * False when the text has no such line. */
+bool launch_pulled(const char *proc_diskctl, uint32_t *count, char model[LAUNCH_MODEL]);
+
+/* The warning for such a disk: Disk Utility's small window about it. The
+ * entry lasts until the next call. */
+const struct launch_entry *launch_pulled_warning(const char *model);
+
 
 /* The Menu's submenus (Matt, 2026-12-27), in the order it shows them. */
 enum launch_category { LAUNCH_ACCESSORIES, LAUNCH_GRAPHICS, LAUNCH_SYSTEM, LAUNCH_CATEGORIES };

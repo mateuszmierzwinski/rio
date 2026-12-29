@@ -422,3 +422,24 @@ void menu_sub_draw(struct canvas *surface, const struct canvas_font *font, const
         draw_row(surface, font, &row, 0, SUB_PAD + (int32_t)i * ROW, (int32_t)i == m->sub_lit);
     }
 }
+
+struct canvas_rect menu_icon_place(uint32_t rows, int32_t x, int32_t y, int32_t screen_w, int32_t screen_h) {
+    int32_t h = (int32_t)rows * ROW + 2 * SUB_PAD;
+    x = x + MENU_ICON_WIDTH > screen_w ? screen_w - MENU_ICON_WIDTH : x;
+    y = y + h > screen_h ? screen_h - h : y;
+    return (struct canvas_rect){x < 0 ? 0 : x, y < 0 ? 0 : y, MENU_ICON_WIDTH, h};
+}
+
+int32_t menu_icon_row_at(uint32_t rows, int32_t x, int32_t y) {
+    int32_t i = y >= SUB_PAD ? (y - SUB_PAD) / ROW : -1;
+    return x >= 0 && x < MENU_ICON_WIDTH && i >= 0 && i < (int32_t)rows ? i : -1;
+}
+
+void menu_icon_draw(struct canvas *surface, const struct canvas_font *font, const struct launch_entry *rows,
+                    uint32_t count, int32_t lit) {
+    canvas_fill(surface, (struct canvas_rect){0, 0, surface->width, surface->height}, look_glass(222));
+    for (uint32_t i = 0; i < count; i++) {
+        const struct menu_row row = {&rows[i], -1, rows[i].label, rows[i].icon};
+        draw_row(surface, font, &row, 0, SUB_PAD + (int32_t)i * ROW, (int32_t)i == lit);
+    }
+}

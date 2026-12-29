@@ -37,6 +37,7 @@ const (
 type request struct {
 	click  string // "x,y"
 	double bool   // the click twice in a row: a double click
+	right  bool   // the click with the right button (RFB's bit 2), not the left
 	move   string // "x,y": the pointer put there, no button: a hover
 	wheel  string // "x,y,n": n notches at (x, y), down when positive
 	drag   string // "x0,y0,x1,y1"
@@ -71,9 +72,9 @@ func pointerEvents(r request) ([]rfb.InputEvent, error) {
 		if _, err := fmt.Sscanf(r.click, "%d,%d", &x, &y); err != nil {
 			return nil, errScript
 		}
-		out = append(out, rfb.InputEvent{X: x, Y: y, Buttons: 1}, rfb.InputEvent{X: x, Y: y})
+		out = append(out, clickOf(x, y, r.right)...)
 		if r.double {
-			out = append(out, rfb.InputEvent{X: x, Y: y, Buttons: 1}, rfb.InputEvent{X: x, Y: y})
+			out = append(out, clickOf(x, y, r.right)...)
 		}
 	}
 	if r.move != "" {
@@ -224,4 +225,14 @@ func dragOf(drag string) ([]rfb.InputEvent, error) {
 		out = append(out, rfb.InputEvent{X: x0 + (x1-x0)*i/dragSteps, Y: y0 + (y1-y0)*i/dragSteps, Buttons: 1})
 	}
 	return append(out, rfb.InputEvent{X: x1, Y: y1}), nil
+}
+
+// clickOf is a press and a release at (x, y): the left button, or the right
+// one (RFB's bit 2).
+func clickOf(x, y int, right bool) []rfb.InputEvent {
+	button := uint8(1)
+	if right {
+		button = 4
+	}
+	return []rfb.InputEvent{{X: x, Y: y, Buttons: button}, {X: x, Y: y}}
 }

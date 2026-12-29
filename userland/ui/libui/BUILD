@@ -6,10 +6,12 @@ cc_library(
     srcs = [
         "src/ui.c",
         "src/ui_menu.c",
+        "src/ui_popup.c",
     ],
     hdrs = [
         "src/ui.h",
         "src/ui_menu.h",
+        "src/ui_popup.h",
     ],
     copts = [
         "-std=gnu11",
@@ -43,6 +45,20 @@ cc_test(
     name = "ui_menu_test",
     size = "small",
     srcs = ["test/ui_menu_test.c"],
+    copts = [
+        "-std=gnu11",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    deps = [":libui"],
+)
+
+# The right-click menu's geometry and what a pointer does to it.
+cc_test(
+    name = "ui_popup_test",
+    size = "small",
+    srcs = ["test/ui_popup_test.c"],
     copts = [
         "-std=gnu11",
         "-Wall",

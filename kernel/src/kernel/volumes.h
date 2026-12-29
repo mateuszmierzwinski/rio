@@ -75,6 +75,13 @@ struct xfs *volumes_resolve(const char *path, const char **within);
 struct fat *volumes_resolve_fat(const char *path, const char **within);
 
 /* Flushes every FAT volume: its free count back to FSInfo, its cache out. */
+/* `/proc/volumecaches`: each mounted volume's block cache, a line: where it is
+ * mounted, its block size and slots, and what it found, read, wrote and moved
+ * past itself. */
+uint32_t volumes_caches_text(char *out, uint32_t room);
+
+/* The FAT volumes that owe a flush (fatmount_flush_later), flushed. */
+int volumes_flush_fat_owed(void);
 int volumes_flush_fat(void);
 
 /* The table, for listing `/volumes` and for the boot log. */

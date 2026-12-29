@@ -7,6 +7,8 @@
  *                                    (x: for XFS, f: for FAT)
  *   table <disk> none                the table taken off
  *   format <volume> xfs|vfat [label] an empty filesystem made
+ *   eject <disk>                     its volumes unmounted and everything
+ *                                    written: it may be pulled out
  *
  * A table is given whole. Adding, removing or resizing a partition is the
  * same line with a different list, and a partition named where it already
@@ -22,7 +24,7 @@
 #define DISKCMD_NAME_MAX 16u  /* "mmcblk1p4" and a NUL, with room */
 #define DISKCMD_LABEL_MAX 12u /* XFS keeps 12 characters, FAT 11 */
 
-enum diskcmd_verb { DISKCMD_TABLE, DISKCMD_FORMAT };
+enum diskcmd_verb { DISKCMD_TABLE, DISKCMD_FORMAT, DISKCMD_EJECT };
 
 struct diskcmd {
     enum diskcmd_verb verb;

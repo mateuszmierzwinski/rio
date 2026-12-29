@@ -46,6 +46,8 @@ struct fat {
     uint64_t now_s;           /* the wall clock for timestamps, set by whoever mounts it */
     bool writable;
     bool mounted;
+    bool flush_later; /* fatmount: a write to a file is not flushed at once (a stick; never /boot) */
+    bool owes_a_flush; /* such a write happened since the last flush */
     struct {
         uint32_t first, n, cluster; /* the chain from `first` has `cluster` as its `n`th; first 0: nothing */
     } walk;                         /* where fat_nth_cluster last got to */

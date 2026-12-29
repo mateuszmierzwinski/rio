@@ -145,6 +145,16 @@ static void test_the_pictures_draw(void) {
     CHECK(px[20 * MENU_SUB_WIDTH + 100] != px[60 * MENU_SUB_WIDTH + 100]); /* the first row is picked out, the second not */
 }
 
+/* A desktop icon's right-click menu: where the press was, kept on the screen, its rows found by where they lie. */
+static void test_an_icons_menu_lies_where_the_press_was(void) {
+    struct canvas_rect at = menu_icon_place(2, 70, 400, 1280, 720);
+    CHECK(at.x == 70 && at.y == 400 && at.w == MENU_ICON_WIDTH && at.h > 2 * 30);
+    at = menu_icon_place(2, 1270, 715, 1280, 720); /* at the screen's corner: moved in */
+    CHECK(at.x + at.w == 1280 && at.y + at.h == 720);
+    CHECK(menu_icon_row_at(2, 10, 10) == 0 && menu_icon_row_at(2, 10, at.h - 10) == 1);
+    CHECK(menu_icon_row_at(2, 10, 0) == -1 && menu_icon_row_at(2, 10, at.h + 40) == -1 && menu_icon_row_at(2, -3, 10) == -1);
+}
+
 int main(void) {
     RUN(test_rows_are_programs_then_submenus);
     RUN(test_search_finds_programs_everywhere);
@@ -153,5 +163,6 @@ int main(void) {
     RUN(test_sheets_stay_on_the_screen);
     RUN(test_keys_move_and_open);
     RUN(test_the_pictures_draw);
+    RUN(test_an_icons_menu_lies_where_the_press_was);
     return check_failures != 0;
 }

@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -28,7 +29,9 @@
 #include "files_io.h"
 #include "icons.h"
 #include "text.h"
+#include "clipboard.h"
 #include "ui.h"
+#include "ui_popup.h"
 
 #define START_WIDTH 680 /* a new window's size */
 #define START_HEIGHT 450
@@ -52,6 +55,12 @@
 #define SCROLL_STEP 42
 #define TERMINAL "/usr/bin/rio-terminal"
 #define EDITOR "/bin/nano"
+
+enum sheet { SHEET_NONE, SHEET_NAME, SHEET_DETAILS };
+enum action { DO_OPEN = 1, DO_COPY, DO_PASTE, DO_NEW_FOLDER, DO_NEW_TEXT, DO_DETAILS }; /* the menu's rows */
+#define SHEET_W 380
+#define SHEET_BUTTON_W 100
+#define SHEET_TRACK canvas_rgba(224, 228, 236, 255) /* what a field or a plain button lies on, over the sheet's white */
 
 static const struct {
     const char *name, *path;
@@ -77,6 +86,14 @@ static struct {
     char name[FILES_NAME];    /* the name to save under */
     bool chose;               /* the choice is printed: the program ends */
     bool gave_up;             /* Escape while choosing: it ends with nothing printed */
+    struct ui_popup popup;    /* the right-click menu */
+    struct clipboard_area *clip;
+    enum sheet sheet;         /* what is asked or told over the window */
+    bool naming_a_folder;     /* SHEET_NAME: a folder's name, else a text file's */
+    char new_name[FILES_NAME];
+    char about[FILES_PATH];   /* SHEET_DETAILS: of what */
+    struct files_details details;
+    struct files_details here; /* the folder shown, and the disk it is on: the foot's */
 } f;
 
 #define BUTTON_W 120 /* the foot's button, when choosing */
@@ -208,6 +225,16 @@ static void draw_grid(void) {
     }
 }
 
+/* A moment as the sheets and the foot write it. */
+static void when_text(long long seconds, char *out, size_t room) {
+    time_t t = (time_t)seconds;
+    struct tm at;
+    out[0] = '\0';
+    if (localtime_r(&t, &at) != NULL) {
+        (void)strftime(out, room, "%Y-%m-%d %H:%M", &at);
+    }
+}
+
 /* The foot when choosing: what is being chosen, and the button that takes it. */
 static void draw_choice(struct canvas *c) {
     char text[FILES_NAME + 40];
@@ -221,9 +248,13 @@ static void draw_choice(struct canvas *c) {
     canvas_text(c, &f.font, WIDTH - BUTTON_W + 34, 16, 12.0f, choose_buttons[f.choose], INK);
 }
 
+/* The foot (Matt, 2026-12-29): the objects shown and the one picked out with
+ * its size, what the last action came to; in the middle when the folder was
+ * modified; at the right the disk it is on, used and free. */
 static void draw_foot(void) {
     struct canvas c = part((struct canvas_rect){0, HEIGHT - FOOT_H, WIDTH, FOOT_H});
-    char text[200], size[FILES_SIZE_TEXT] = "";
+    char text[220], count[FILES_COUNT_TEXT], size[FILES_SIZE_TEXT] = "", used[FILES_SIZE_TEXT], when[40], disk[96];
+    int32_t w;
     canvas_fill(&c, (struct canvas_rect){0, 0, WIDTH, FOOT_H}, PAPER);
     canvas_fill_over(&c, (struct canvas_rect){0, 0, WIDTH, 1}, 0x3013171bu);
     if (f.choose != CHOOSE_NOTHING) {
@@ -233,10 +264,98 @@ static void draw_foot(void) {
     if (f.selected >= 0 && !f.list.e[f.selected].dir) {
         files_size_text(f.list.e[f.selected].bytes, size);
     }
-    snprintf(text, sizeof text, "%u item%s%s%s%s%s", f.list.n + f.list.more, f.list.n + f.list.more == 1 ? "" : "s",
-             f.list.more != 0 ? " (not all shown)" : "", size[0] != '\0' ? "   |   " : "", size,
+    files_count_text(f.list.n + f.list.more, f.selected >= 0, count);
+    snprintf(text, sizeof text, "%s%s%s%s%s", count, size[0] != '\0' ? " (" : "", size, size[0] != '\0' ? ")" : "",
              f.status[0] != '\0' && f.list.n != 0 ? f.status : "");
-    canvas_text(&c, &f.font, 12, 16, 12.0f, text, GREY);
+    files_size_text(f.here.disk_bytes - f.here.disk_free, used);
+    files_size_text(f.here.disk_free, size);
+    snprintf(disk, sizeof disk, "%s  %s used, %s free", f.here.filesystem, used, size);
+    w = f.here.disk_bytes != 0 ? canvas_text_width(&f.font, 12.0f, disk) : 0;
+    if (w != 0) {
+        canvas_text(&c, &f.font, WIDTH - w - 12, 16, 12.0f, disk, GREY);
+    }
+    when_text(f.here.modified, when, sizeof when);
+    snprintf(disk, sizeof disk, "Modified %s", when);
+    if (when[0] != '\0' && WIDTH > 640) {
+        canvas_text(&c, &f.font, (WIDTH - canvas_text_width(&f.font, 12.0f, disk)) / 2, 16, 12.0f, disk, GREY);
+    }
+    say_cut(&c, 12, 16, 12.0f, text, WIDTH / 2 - 100, GREY);
+}
+
+/* ── the sheets: a name asked for, details told ───────────────────────── */
+
+static struct canvas_rect sheet_rect(void) {
+    int32_t h = f.sheet == SHEET_NAME ? 160 : 326;
+    return (struct canvas_rect){(WIDTH - SHEET_W) / 2, UI_CONTENT_TOP + (HEIGHT - UI_CONTENT_TOP - h) / 2, SHEET_W, h};
+}
+
+/* The sheet's buttons at its foot, from the right: 0 the one that does it, 1 cancel. */
+static struct canvas_rect sheet_button(uint32_t i) {
+    struct canvas_rect r = sheet_rect();
+    return (struct canvas_rect){r.x + r.w - 16 - SHEET_BUTTON_W - (int32_t)i * (SHEET_BUTTON_W + 10), r.y + r.h - 46,
+                                SHEET_BUTTON_W, 30};
+}
+
+static void draw_button(struct canvas *c, struct canvas_rect r, const char *label, bool strong) {
+    int32_t w = canvas_text_width(&f.font, 13.0f, label);
+    canvas_round_rect(c, r, 8, strong ? canvas_rgba(47, 111, 192, 255) : SHEET_TRACK);
+    canvas_text(c, &f.font, r.x + (r.w - w) / 2, r.y + 20, 13.0f, label, strong ? canvas_rgba(255, 255, 255, 255) : INK);
+}
+
+static void draw_name_sheet(struct canvas *c, struct canvas_rect r) {
+    char shown[FILES_NAME + 2];
+    snprintf(shown, sizeof shown, "%s_", f.new_name);
+    canvas_text(c, &f.font, r.x + 18, r.y + 34, 16.0f, f.naming_a_folder ? "New folder" : "New text file", INK);
+    canvas_round_rect(c, (struct canvas_rect){r.x + 18, r.y + 52, r.w - 36, 34}, 8, SHEET_TRACK);
+    say_cut(c, r.x + 28, r.y + 74, 13.0f, shown, r.w - 56, INK);
+    draw_button(c, sheet_button(0), "Create", true);
+    draw_button(c, sheet_button(1), "Cancel", false);
+}
+
+/* One line of the details: what, and its value at the right. */
+static void detail(struct canvas *c, struct canvas_rect r, int32_t row, const char *name, const char *value) {
+    int32_t y = r.y + 70 + row * 24;
+    canvas_text(c, &f.font, r.x + 18, y, 12.5f, name, GREY);
+    say_cut(c, r.x + 130, y, 12.5f, value, r.w - 148, INK);
+}
+
+/* Details (Matt, 2026-12-29): name, path, type, size, size on disk, when it
+ * was modified; then the disk it is on, its free space of its total. */
+static void draw_details_sheet(struct canvas *c, struct canvas_rect r) {
+    char size[FILES_SIZE_TEXT], other[FILES_SIZE_TEXT], when[40], disk[96];
+    when_text(f.details.modified, when, sizeof when);
+    canvas_text(c, &f.font, r.x + 18, r.y + 34, 16.0f, "Details", INK);
+    detail(c, r, 0, "Name", files_leaf(f.about));
+    detail(c, r, 1, "Path", f.about);
+    detail(c, r, 2, "Type", files_type(files_leaf(f.about), f.details.dir));
+    files_size_text(f.details.bytes, size);
+    detail(c, r, 3, "Size", f.details.dir ? "-" : size);
+    files_size_text(f.details.on_disk, size);
+    detail(c, r, 4, "Size on disk", size);
+    detail(c, r, 5, "Modified", when);
+    canvas_fill_over(c, (struct canvas_rect){r.x + 18, r.y + 70 + 6 * 24 - 17, r.w - 36, 1}, canvas_rgba(128, 128, 128, 90));
+    snprintf(disk, sizeof disk, "%s at %s", f.details.filesystem[0] != '\0' ? f.details.filesystem : "?", f.details.mounted_at);
+    detail(c, r, 6, "Disk", disk);
+    files_size_text(f.details.disk_free, size);
+    files_size_text(f.details.disk_bytes, other);
+    snprintf(disk, sizeof disk, "%s free of %s", size, other);
+    detail(c, r, 7, "Space", f.details.disk_bytes != 0 ? disk : "-");
+    draw_button(c, sheet_button(0), "OK", true);
+}
+
+static void draw_sheet(void) {
+    struct canvas *c = &f.win.canvas;
+    struct canvas_rect r = sheet_rect();
+    if (f.sheet == SHEET_NONE) {
+        return;
+    }
+    canvas_fill_over(c, (struct canvas_rect){0, UI_CONTENT_TOP, WIDTH, HEIGHT - UI_CONTENT_TOP}, canvas_rgba(0, 0, 0, 80));
+    canvas_round_rect(c, r, 12, look_field(255));
+    if (f.sheet == SHEET_NAME) {
+        draw_name_sheet(c, r);
+    } else {
+        draw_details_sheet(c, r);
+    }
 }
 
 static void draw(void) {
@@ -246,6 +365,8 @@ static void draw(void) {
         draw_side();
         draw_grid();
         draw_foot();
+        draw_sheet();
+        ui_popup_draw(&f.popup, &f.win.canvas);
     } while (!ui_draw_end(&f.ui, &f.win));
     ui_damage(&f.ui, &f.win, (struct canvas_rect){0, UI_CONTENT_TOP, WIDTH, HEIGHT - UI_CONTENT_TOP});
 }
@@ -263,6 +384,7 @@ static void show(const char *path, bool visit) {
     files_sort(&f.list);
     snprintf(f.path, sizeof f.path, "%s", path);
     f.status[0] = '\0', f.selected = -1, f.clicked = -1, f.grid.scroll = 0;
+    (void)files_details_of(f.path, &f.here); /* zeroes when it cannot be told */
     if (visit) {
         files_visit(&f.history, f.path);
     }
@@ -322,6 +444,151 @@ static void go_up(void) {
     show(parent, true);
 }
 
+/* ── what the right-click menu does ────────────────────────────────────── */
+
+static void say_status(const char *what, const char *of, bool failed) {
+    snprintf(f.status, sizeof f.status, "   |   %s %.40s%s%.30s", what, of, failed ? ": " : "", failed ? strerror(errno) : "");
+}
+
+/* The folder read again where it stands, the entry called `name` picked out. */
+static void show_again(const char *name) {
+    char kept[sizeof f.status], here[FILES_PATH];
+    int32_t scroll = f.grid.scroll;
+    snprintf(kept, sizeof kept, "%s", f.status);
+    snprintf(here, sizeof here, "%s", f.path); /* `show` writes the path it is given into f.path */
+    show(here, false);
+    snprintf(f.status, sizeof f.status, "%s", kept);
+    f.grid.scroll = files_scroll_clamp(&f.grid, f.list.n, scroll);
+    for (uint32_t i = 0; name != NULL && i < f.list.n; i++) {
+        if (strcmp(f.list.e[i].name, name) == 0) {
+            f.selected = (int32_t)i;
+        }
+    }
+}
+
+/* Whether the clipboard holds a copied file or folder, and its path then. */
+static bool copied(char *path) {
+    static char text[FILES_CLIP];
+    uint32_t changes = 0, n = f.clip != NULL ? clipboard_take(f.clip, text, sizeof text - 1u, &changes) : 0;
+    text[n] = '\0';
+    return files_clip_path(text, path);
+}
+
+static void copy_selected(void) {
+    char path[FILES_PATH], text[FILES_CLIP];
+    if (f.selected < 0 || f.clip == NULL || !files_join(f.path, f.list.e[f.selected].name, path) || !files_clip_text(path, text)) {
+        return;
+    }
+    clipboard_put(f.clip, text, (uint32_t)strlen(text));
+    say_status("Copied", f.list.e[f.selected].name, false);
+}
+
+/* What was copied, put into the folder shown under a free name. */
+static void paste_here(void) {
+    char from[FILES_PATH], made[FILES_NAME] = "";
+    if (!copied(from)) {
+        return;
+    }
+    if (files_copy_into(from, f.path, made) != 0) {
+        say_status("Not pasted", files_leaf(from), true);
+    } else {
+        say_status("Pasted", made, false);
+    }
+    show_again(made);
+}
+
+/* The sheet that asks the new thing's name, with the first free one offered. */
+static void ask_a_name(bool folder) {
+    char path[FILES_PATH];
+    struct stat st;
+    f.naming_a_folder = folder;
+    for (uint32_t attempt = 0; attempt < 100u; attempt++) {
+        files_free_name(folder ? "New folder" : "New file.txt", attempt, f.new_name);
+        if (!files_join(f.path, f.new_name, path) || lstat(path, &st) != 0) {
+            break;
+        }
+    }
+    f.sheet = SHEET_NAME;
+}
+
+static void create_named(void) {
+    int rc = f.naming_a_folder ? files_make_folder(f.path, f.new_name) : files_make_file(f.path, f.new_name);
+    say_status(rc == 0 ? "Made" : "Not made", f.new_name, rc != 0);
+    f.sheet = SHEET_NONE;
+    show_again(f.new_name);
+}
+
+/* Details of the selected entry, or of the folder shown when none is. */
+static void tell_details(void) {
+    if (f.selected < 0 || !files_join(f.path, f.list.e[f.selected].name, f.about)) {
+        snprintf(f.about, sizeof f.about, "%s", f.path);
+    }
+    if (files_details_of(f.about, &f.details) == 0) {
+        f.sheet = SHEET_DETAILS;
+    } else {
+        say_status("No details of", files_leaf(f.about), true);
+    }
+}
+
+static void do_action(uint32_t action) {
+    switch (action) {
+    case DO_OPEN: open_entry(f.selected); break;
+    case DO_COPY: copy_selected(); break;
+    case DO_PASTE: paste_here(); break;
+    case DO_NEW_FOLDER: ask_a_name(true); break;
+    case DO_NEW_TEXT: ask_a_name(false); break;
+    case DO_DETAILS: tell_details(); break;
+    default: break;
+    }
+}
+
+/* A right press in the folder: on an entry, it is picked out and its menu
+ * opens; on empty space, the folder's. Paste is live only with something copied. */
+static void open_popup(int32_t x, int32_t y) {
+    static const struct ui_popup_item kinds[] = {{"Text file", DO_NEW_TEXT, false, NULL, 0}};
+    static const struct ui_popup_item on_entry[] = {{"Open", DO_OPEN, false, NULL, 0},
+                                                    {"Copy", DO_COPY, false, NULL, 0},
+                                                    {NULL, 0, false, NULL, 0},
+                                                    {"Details", DO_DETAILS, false, NULL, 0}};
+    static struct ui_popup_item on_folder[] = {{"New folder", DO_NEW_FOLDER, false, NULL, 0},
+                                               {"New file", 0, false, kinds, 1},
+                                               {"Paste", DO_PASTE, false, NULL, 0},
+                                               {NULL, 0, false, NULL, 0},
+                                               {"Details", DO_DETAILS, false, NULL, 0}};
+    char path[FILES_PATH];
+    struct canvas_rect window = {0, UI_CONTENT_TOP, WIDTH, HEIGHT};
+    f.selected = files_entry_at(&f.grid, f.list.n, x, y);
+    on_folder[2].disabled = !copied(path);
+    if (f.selected >= 0) {
+        ui_popup_open(&f.popup, &f.font, on_entry, 4, window, x, y);
+    } else {
+        ui_popup_open(&f.popup, &f.font, on_folder, 5, window, x, y);
+    }
+}
+
+/* A press with a sheet up: its buttons. */
+static void press_sheet(int32_t x, int32_t y) {
+    struct canvas_rect ok = sheet_button(0), cancel = sheet_button(1);
+    bool on_ok = x >= ok.x && x < ok.x + ok.w && y >= ok.y && y < ok.y + ok.h;
+    bool on_cancel = x >= cancel.x && x < cancel.x + cancel.w && y >= cancel.y && y < cancel.y + cancel.h;
+    if (f.sheet == SHEET_NAME && on_ok && f.new_name[0] != '\0') {
+        create_named();
+    } else if (on_ok || (f.sheet == SHEET_NAME && on_cancel)) {
+        f.sheet = SHEET_NONE;
+    }
+}
+
+/* A key with a sheet up: the name is typed, Return makes it, Escape closes. */
+static void sheet_key(uint32_t keysym) {
+    if (keysym == 0xff1bu || (f.sheet == SHEET_DETAILS && keysym == 0xff0du)) {
+        f.sheet = SHEET_NONE;
+    } else if (f.sheet == SHEET_NAME && keysym == 0xff0du && f.new_name[0] != '\0') {
+        create_named();
+    } else if (f.sheet == SHEET_NAME) {
+        (void)files_name_key(f.new_name, keysym);
+    }
+}
+
 /* ── events ────────────────────────────────────────────────────────────── */
 
 /* A press in the bar at window x: on an arrow, that way. */
@@ -352,9 +619,38 @@ static void press_grid(int32_t x, int32_t y) {
     f.selected = i, f.clicked = i, f.clicked_at = now();
 }
 
+/* The popup's and the sheets' share of a pointer event: true when it was theirs. */
+static bool popup_or_sheet(const struct window_event *ev, uint32_t fresh) {
+    struct ui_popup_result r = ui_popup_pointer(&f.popup, ev->x, ev->y, ev->buttons);
+    bool in_grid = ev->x >= SIDE_W && ev->y >= UI_CONTENT_TOP + BAR_H && ev->y < HEIGHT - FOOT_H;
+    if (r.taken) {
+        do_action(r.chosen);
+        if (r.changed || r.chosen != 0) {
+            draw();
+        }
+        return true;
+    }
+    if (f.sheet != SHEET_NONE) {
+        if ((fresh & 1u) != 0) {
+            press_sheet(ev->x, ev->y);
+            draw();
+        }
+        return true;
+    }
+    if ((fresh & 4u) != 0 && in_grid) { /* bit 2: the right button */
+        open_popup(ev->x, ev->y);
+        draw();
+        return true;
+    }
+    return false;
+}
+
 static void on_pointer(const struct window_event *ev) {
     uint32_t fresh = ev->buttons & ~f.buttons;
     f.buttons = ev->buttons;
+    if (popup_or_sheet(ev, fresh)) {
+        return;
+    }
     if ((fresh & (WHEEL_UP | WHEEL_DOWN)) != 0) {
         f.grid.scroll = files_scroll_clamp(&f.grid, f.list.n,
                                            f.grid.scroll + ((fresh & WHEEL_DOWN) != 0 ? SCROLL_STEP : -SCROLL_STEP));
@@ -397,6 +693,11 @@ static bool chooser_key(uint32_t keysym) {
 
 static void on_key(uint32_t keysym) {
     int32_t columns = files_columns(&f.grid), n = (int32_t)f.list.n, to = f.selected;
+    if (f.sheet != SHEET_NONE) {
+        sheet_key(keysym);
+        draw();
+        return;
+    }
     if (chooser_key(keysym)) {
         draw();
         return;
@@ -483,6 +784,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     ui_window_resizable(&f.ui, &f.win);
+    f.clip = clipboard_open(); /* none: Copy and Paste do nothing */
+    ui_popup_close(&f.popup);
     lay_out();
     show(start, true);
     if (f.history.n == 0) {

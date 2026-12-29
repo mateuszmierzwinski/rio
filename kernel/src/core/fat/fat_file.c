@@ -2,8 +2,8 @@
  * its end, and cut back.
  *
  * FAT has no holes. Growing a file — by a write past its end or a truncate
- * upward — gives it every cluster up to the new end, and those clusters
- * come zeroed from the table code; the one part that does not is the tail
+ * upward — gives it every cluster up to the new end, and those of them a
+ * write does not fill come zeroed from the table code; the one other part is the tail
  * of the file's old last cluster, past its old size, which may hold what a
  * longer version of the file left there. That tail is zeroed explicitly
  * before the size moves over it. */
@@ -76,13 +76,32 @@ static int chain_length(struct fat *fs, uint32_t first, uint32_t *count, uint32_
     return first == 0 ? KERR_OK : KERR_IO;
 }
 
-/* Gives the file clusters until it has `want`. */
-static int grow_chain(struct fat *fs, struct fat_node *node, uint32_t want) {
+/* The chain's length and last cluster by the file's size, when the cluster
+ * that should be its last is: one remembered step (fat_nth_cluster) where
+ * `chain_length` walks every cluster, which made each appended page cost the
+ * whole file again. False when the chain is not what the size says (longer,
+ * shorter, none): the caller walks it. */
+static bool end_by_size(struct fat *fs, const struct fat_node *node, uint32_t *have, uint32_t *last) {
+    uint32_t n = (uint32_t)(((uint64_t)node->size + fs->cluster - 1u) / fs->cluster), next = 0;
+    if (n == 0 || node->first == 0 || fat_nth_cluster(fs, node->first, n - 1u, last) != KERR_OK ||
+        fat_get(fs, *last, &next) != KERR_OK || !fat_is_end(fs, next)) {
+        return false;
+    }
+    *have = n;
+    return true;
+}
+
+/* Gives the file clusters until it has `want`. A new cluster that begins
+ * before `from` (where the write that grows the file starts; the new size
+ * for a truncate) holds bytes nothing will write: it comes zeroed. One at or
+ * after `from` is filled by the write from its first byte, and what lies in
+ * it past the new end is beyond the file's size until `zero_tail` meets it. */
+static int grow_chain(struct fat *fs, struct fat_node *node, uint32_t want, uint64_t from) {
     uint32_t have = 0, last = 0;
-    int rc = chain_length(fs, node->first, &have, &last);
+    int rc = end_by_size(fs, node, &have, &last) ? KERR_OK : chain_length(fs, node->first, &have, &last);
     for (; rc == KERR_OK && have < want; have++) {
         uint32_t fresh = 0;
-        rc = fat_take_cluster(fs, last, &fresh);
+        rc = fat_take_cluster_as(fs, last, (uint64_t)have * fs->cluster < from, &fresh);
         if (rc == KERR_OK && node->first == 0) {
             node->first = fresh;
         }
@@ -95,7 +114,10 @@ static uint32_t clusters_for(const struct fat *fs, uint64_t bytes) {
     return (uint32_t)((bytes + fs->cluster - 1u) / fs->cluster);
 }
 
-/* Zeroes the file's old last cluster past its old size, up to `upto`. */
+/* Zeroes the file's old last cluster past its old size, up to `upto`: where
+ * the write that grows it begins, so only a gap is zeroed and never what is
+ * about to be written (an append had each of its blocks read, zeroed in the
+ * cache, and then written over). */
 static int zero_tail(struct fat *fs, const struct fat_node *node, uint64_t upto) {
     static const uint8_t zeroes[512];
     uint32_t c = 0, within = node->size % fs->cluster;
@@ -116,9 +138,9 @@ static int zero_tail(struct fat *fs, const struct fat_node *node, uint64_t upto)
 
 /* Makes the file able to hold `end` bytes: zeroed past its old end, and
  * with the clusters for all of it. */
-static int extend_to(struct fat *fs, struct fat_node *node, uint64_t end) {
-    int rc = end > node->size ? zero_tail(fs, node, end) : KERR_OK;
-    return rc != KERR_OK ? rc : grow_chain(fs, node, clusters_for(fs, end));
+static int extend_to(struct fat *fs, struct fat_node *node, uint64_t off, uint64_t end) {
+    int rc = off > node->size ? zero_tail(fs, node, off) : KERR_OK;
+    return rc != KERR_OK ? rc : grow_chain(fs, node, clusters_for(fs, end), off);
 }
 
 /* Writes `len` bytes at `off` into clusters the file already has. */
@@ -149,7 +171,7 @@ int fat_write(struct fat *fs, struct fat_node *node, uint64_t off, const void *b
     if (end > 0xffffffffu) {
         return KERR_FBIG; /* a FAT file's size is 32 bits */
     }
-    rc = extend_to(fs, node, end);
+    rc = extend_to(fs, node, off, end);
     rc = rc != KERR_OK ? rc : write_chain(fs, node, off, buf, len);
     if (rc != KERR_OK) {
         return rc;
@@ -179,7 +201,7 @@ int fat_truncate(struct fat *fs, struct fat_node *node, uint32_t size, uint64_t 
     if (rc != KERR_OK) {
         return rc;
     }
-    rc = size < node->size ? cut_chain(fs, node, clusters_for(fs, size)) : extend_to(fs, node, size);
+    rc = size < node->size ? cut_chain(fs, node, clusters_for(fs, size)) : extend_to(fs, node, size, size);
     if (rc != KERR_OK) {
         return rc;
     }

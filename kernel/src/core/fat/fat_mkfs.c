@@ -71,18 +71,17 @@ static void size_the_tables(struct layout *l) {
  * cluster is smaller): reserved sectors are added until they do, as mkfs.fat
  * does. A volume here is cached in 4 KiB blocks, and a data area that began
  * between two of them made every page of a file two partial blocks, each
- * read before it was written (64 MiB took 104 MiB of writes on a stick). A
- * larger reserve can shrink the tables, hence the few rounds. */
+ * read before it was written (64 MiB took 104 MiB of writes on a stick).
+ * The tables keep the size they were given (a sector more than the fewer
+ * clusters need is allowed), so one step settles it: sizing them again
+ * moved the start again, and a 14 GiB volume came out unaligned. */
 static void align_the_clusters(struct layout *l) {
     uint32_t align = l->spc * l->bps >= 4096u ? l->spc : 4096u / l->bps;
-    for (uint32_t round = 0; round < 8u; round++) {
-        uint64_t start = l->reserved + (uint64_t)FAT_COPIES * l->fat_sectors + l->root_sectors;
-        if (start % align == 0) {
-            return;
-        }
+    uint64_t start = l->reserved + (uint64_t)FAT_COPIES * l->fat_sectors + l->root_sectors;
+    if (start % align != 0) {
         l->reserved += align - (uint32_t)(start % align);
-        size_the_tables(l);
     }
+    l->clusters = (uint32_t)((l->total - l->reserved - l->root_sectors - (uint64_t)FAT_COPIES * l->fat_sectors) / l->spc);
 }
 
 static int lay_out(const struct blockdev *dev, struct layout *l) {

@@ -2255,9 +2255,13 @@ int xfsmount_owner_of(const char *path, uint32_t *uid, uint32_t *gid) {
     return KERR_OK;
 }
 
+int xfsmount_sync_mounted(void) {
+    return volumes_flush_fat_owed();
+}
+
 int xfsmount_sync_path(const char *path) {
     const char *in = NULL;
-    return vfs_resolve(path, &in) != NULL ? KERR_OK : xfsmount_flush();
+    return vfs_resolve(path, &in) != NULL ? volumes_flush_fat_owed() : xfsmount_flush();
 }
 
 int xfsmount_flush(void) {

@@ -93,10 +93,11 @@ int fat_set(struct fat *fs, uint32_t c, uint32_t value) {
  * listing and a file's new cluster reads as nothing rather than as what was
  * there before — which would be another file's bytes. */
 static int zero_cluster(struct fat *fs, uint32_t c) {
-    static const uint8_t zeroes[512];
+    static const uint8_t zeroes[4096]; /* a cached block's worth: whole blocks are written without being read first */
     int rc = KERR_OK;
     for (uint32_t done = 0; rc == KERR_OK && done < fs->cluster; done += sizeof zeroes) {
-        rc = fat_pwrite(fs, fat_cluster_offset(fs, c) + done, zeroes, sizeof zeroes);
+        uint32_t n = fs->cluster - done < sizeof zeroes ? fs->cluster - done : (uint32_t)sizeof zeroes;
+        rc = fat_pwrite(fs, fat_cluster_offset(fs, c) + done, zeroes, n);
     }
     return rc;
 }
@@ -118,8 +119,12 @@ static int find_free(struct fat *fs, uint32_t *out) {
 }
 
 int fat_take_cluster(struct fat *fs, uint32_t prev, uint32_t *out) {
+    return fat_take_cluster_as(fs, prev, true, out);
+}
+
+int fat_take_cluster_as(struct fat *fs, uint32_t prev, bool zeroed, uint32_t *out) {
     int rc = fs->free_clusters == 0 ? KERR_NOSPC : find_free(fs, out);
-    rc = rc != KERR_OK ? rc : zero_cluster(fs, *out);
+    rc = rc != KERR_OK || !zeroed ? rc : zero_cluster(fs, *out);
     rc = rc != KERR_OK ? rc : fat_set(fs, *out, fat_end_mark(fs));
     rc = rc != KERR_OK || prev == 0 ? rc : fat_set(fs, prev, *out);
     if (rc == KERR_OK) {

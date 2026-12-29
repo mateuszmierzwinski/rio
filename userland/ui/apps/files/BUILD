@@ -36,7 +36,8 @@ cc_binary(
     copts = _COPTS,
     linkopts = ["-lm"],
     deps = [
-        ":files",
         "//userland/ui/libui",
+        "//userland/ui/protocol:clipboard",
+        ":files",
     ],
 )

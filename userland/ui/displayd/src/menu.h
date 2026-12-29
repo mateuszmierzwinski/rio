@@ -91,4 +91,19 @@ const struct launch_entry *menu_chosen(const struct menu *m);
 void menu_draw(struct canvas *surface, const struct canvas_font *font, const struct menu *m);
 void menu_sub_draw(struct canvas *surface, const struct canvas_font *font, const struct menu *m);
 
+/* ── a desktop icon's right-click menu (Matt, 2026-12-29) ──────────────────
+ * A small sheet of rows (launch_icon_menu) where the press was. */
+#define MENU_ICON_WIDTH 200
+
+/* Where a sheet of `rows` rows opens for a press at screen (x, y): there,
+ * wholly on a screen `screen_w` by `screen_h`. */
+struct canvas_rect menu_icon_place(uint32_t rows, int32_t x, int32_t y, int32_t screen_w, int32_t screen_h);
+
+/* The row at (x, y) of such a sheet, or -1. */
+int32_t menu_icon_row_at(uint32_t rows, int32_t x, int32_t y);
+
+/* Its picture, row `lit` picked out (-1: none). */
+void menu_icon_draw(struct canvas *surface, const struct canvas_font *font, const struct launch_entry *rows,
+                    uint32_t count, int32_t lit);
+
 #endif

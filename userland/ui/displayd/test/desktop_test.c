@@ -118,6 +118,44 @@ static void test_a_disk_that_is_not_formatted_gets_an_icon(void) {
     CHECK(count == fixed);
 }
 
+/* A stick's mounted volumes get icons after the fixed ones; a right click
+ * offers Open and Safely remove there, and only Open on the others. */
+static void test_a_mounted_stick_gets_an_icon_and_a_menu(void) {
+    static const char DISKS[] = "disk nvme0n1 nvme 128035676160 512 gpt system TS128GMTE110S\n"
+                                "part nvme0n1p1 nvme0n1 2048 1048576 vfat mounted,boot,protected /boot BOOT\n"
+                                "disk sda usb 30979129856 512 dos removable Memorex USB Flash Drive\n"
+                                "part sda1 sda 2048 30251008 vfat mounted /volumes/FATSTICK FATSTICK\n"
+                                "part sda2 sda 30253056 30253056 xfs - - DATA\n"
+                                "part sda3 sda 60506112 1 xfs mounted /volumes/sda3 -\n";
+    struct launch_volume v[LAUNCH_VOLUMES];
+    struct launch_entry row[LAUNCH_ICON_MENU];
+    uint32_t count = 0, fixed = launch_desktop_fixed();
+    const struct launch_entry *e;
+    CHECK(launch_removable(DISKS, v) == 2 && strcmp(v[0].disk, "sda") == 0 && strcmp(v[0].label, "FATSTICK") == 0);
+    CHECK(strcmp(v[0].at, "/volumes/FATSTICK") == 0 && strcmp(v[1].label, "sda3") == 0); /* no label: its name */
+    CHECK(launch_take_removable(v, 2) && !launch_take_removable(v, 2));
+    e = launch_desktop(&count);
+    CHECK(count == fixed + 2 && strcmp(e[fixed].label, "FATSTICK") == 0 && strcmp(e[fixed].argv[1], "/volumes/FATSTICK") == 0);
+    CHECK(launch_icon_menu(fixed, row) == 2 && strcmp(row[0].label, "Open") == 0 && strcmp(row[0].argv[1], "/volumes/FATSTICK") == 0);
+    CHECK(strcmp(row[1].label, "Safely remove") == 0 && strcmp(row[1].argv[1], "-eject") == 0 && strcmp(row[1].argv[2], "sda") == 0);
+    CHECK(launch_icon_menu(0, row) == 1 && strcmp(row[0].label, "Open") == 0); /* ROOT: nothing to remove */
+    CHECK(launch_icon_menu(4, row) == 0 && launch_icon_menu(99, row) == 0);    /* Trash starts nothing; no such icon */
+    CHECK(launch_take_removable(v, 0)); /* ejected or pulled: the icons go */
+    (void)launch_desktop(&count);
+    CHECK(count == fixed);
+}
+
+static void test_a_pulled_disk_is_read_from_the_kernels_line(void) {
+    char model[LAUNCH_MODEL];
+    uint32_t n = 99;
+    CHECK(launch_pulled("state idle\nlast - -> 0\npulled-in-use 2 Memorex USB Flash Drive\n", &n, model));
+    CHECK(n == 2 && strcmp(model, "Memorex USB Flash Drive") == 0);
+    CHECK(launch_pulled("pulled-in-use 0 -\n", &n, model) && n == 0);
+    CHECK(!launch_pulled("state idle\n", &n, model) && !launch_pulled("", &n, model));
+    CHECK(strcmp(launch_pulled_warning("Memorex")->argv[1], "-pulled") == 0);
+    CHECK(strcmp(launch_pulled_warning("-")->argv[2], "A disk") == 0);
+}
+
 static void test_a_windows_icon_comes_from_its_title(void) {
     CHECK(launch_icon_for("Terminal") == ICON_TERMINAL && launch_icon_for("Files: /etc") == ICON_TRACKER);
     CHECK(launch_icon_for("System Settings") == ICON_PREFERENCES);
@@ -261,6 +299,8 @@ int main(void) {
     RUN(test_the_windows_are_said_as_lines);
     RUN(test_a_windows_icon_comes_from_its_title);
     RUN(test_a_disk_that_is_not_formatted_gets_an_icon);
+    RUN(test_a_mounted_stick_gets_an_icon_and_a_menu);
+    RUN(test_a_pulled_disk_is_read_from_the_kernels_line);
     RUN(test_the_panel_stands_on_the_right);
     RUN(test_a_row_names_its_window);
     RUN(test_icons_stay_in_their_square);

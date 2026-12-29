@@ -39,6 +39,18 @@ int fatmount_counters(struct fat *fs, struct xfs_counters *out);
 int fatmount_mount(struct fat *fs, struct bcache *cache);
 int fatmount_flush(struct fat *fs);
 
+/* **When a write to a file reaches the disk.** At once, by default: the
+ * entry, both tables and FSInfo after every write, which is right for
+ * /boot (a kernel image half-recorded does not boot) and was 1.4 MiB/s on a
+ * stick, a full flush a page. With `later` a file's write only notes that a
+ * flush is owed, and `fatmount_flush_owed` pays it: every second from the
+ * USB watcher, and at sync, fsync, unmount and Safely remove. A stick pulled
+ * without Safely remove can then lose the last second (Matt, 2026-12-29:
+ * a "safely remove" in the right-click menu, and a warning when it was not
+ * used). Names made, removed or moved are still flushed at once. */
+void fatmount_flush_later(struct fat *fs, bool later);
+int fatmount_flush_owed(struct fat *fs);
+
 extern const struct vfs_ops fatmount_vfs_ops;
 
 #endif

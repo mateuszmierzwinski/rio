@@ -100,6 +100,13 @@ int fat_set(struct fat *fs, uint32_t c, uint32_t value);
  * `prev` when `prev` is a cluster. KERR_NOSPC when none is left. */
 int fat_take_cluster(struct fat *fs, uint32_t prev, uint32_t *out);
 
+/* The same, zero-filled or not: **not** for a cluster a write is about to
+ * fill from its first byte, which was otherwise written twice (zeroes, then
+ * the data: every block of an appended file, each read into the cache
+ * first). A cluster that keeps any byte unwritten below the file's size, or
+ * that a directory will read, is zeroed. */
+int fat_take_cluster_as(struct fat *fs, uint32_t prev, bool zeroed, uint32_t *out);
+
 /* Frees the chain from `first` on. */
 int fat_free_chain(struct fat *fs, uint32_t first);
 

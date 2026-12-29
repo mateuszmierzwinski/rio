@@ -109,6 +109,44 @@ static void test_choosing(void) {
     CHECK(!files_choice(CHOOSE_SAVE, "/root", "..", out) && !files_choice(CHOOSE_NOTHING, "/root", "f", out));
 }
 
+static void test_names_for_new_things(void) {
+    char out[FILES_NAME];
+    files_free_name("New folder", 0, out);
+    CHECK(strcmp(out, "New folder") == 0);
+    files_free_name("New folder", 1, out);
+    CHECK(strcmp(out, "New folder 2") == 0);
+    files_free_name("notes.txt", 2, out);
+    CHECK(strcmp(out, "notes 3.txt") == 0);
+    files_free_name(".profile", 1, out); /* a leading dot is the name, not an ending */
+    CHECK(strcmp(out, ".profile 2") == 0);
+    CHECK(strcmp(files_leaf("/root/a.txt"), "a.txt") == 0 && strcmp(files_leaf("/"), "/") == 0);
+    CHECK(strcmp(files_leaf("plain"), "plain") == 0);
+}
+
+static void test_a_copied_path_goes_through_the_clipboard(void) {
+    char text[FILES_CLIP], path[FILES_PATH];
+    CHECK(files_clip_text("/volumes/STICK/My file.txt", text) && strcmp(text, "file:///volumes/STICK/My file.txt\n") == 0);
+    CHECK(files_clip_path(text, path) && strcmp(path, "/volumes/STICK/My file.txt") == 0);
+    CHECK(!files_clip_text("relative", text) && !files_clip_text("/a\nb", text));
+    CHECK(!files_clip_path("some words somebody copied", path) && path[0] == '\0');
+    CHECK(!files_clip_path("file://host/share", path)); /* another machine's: not a path here */
+    CHECK(files_clip_path("file:///a\nfile:///b\n", path) && strcmp(path, "/a") == 0); /* the first of several */
+}
+
+static void test_types_and_counts(void) {
+    char out[FILES_COUNT_TEXT];
+    CHECK(strcmp(files_type("notes.txt", false), "Text file") == 0 && strcmp(files_type("PHOTO.JPG", false), "Picture") == 0);
+    CHECK(strcmp(files_type("film.mkv", false), "Film") == 0 && strcmp(files_type("main.c", false), "Program source") == 0);
+    CHECK(strcmp(files_type("data.bin", false), "File") == 0 && strcmp(files_type(".txt", false), "File") == 0);
+    CHECK(strcmp(files_type("pictures.png", true), "Folder") == 0); /* a folder, whatever it is called */
+    files_count_text(12, false, out);
+    CHECK(strcmp(out, "12 objects") == 0);
+    files_count_text(1, true, out);
+    CHECK(strcmp(out, "1 object, 1 selected") == 0);
+    files_count_text(0, false, out);
+    CHECK(strcmp(out, "0 objects") == 0);
+}
+
 int main(void) {
     test_choosing();
     test_folders_first_then_names();
@@ -116,5 +154,8 @@ int main(void) {
     test_the_grid();
     test_history();
     test_sizes();
+    test_names_for_new_things();
+    test_types_and_counts();
+    test_a_copied_path_goes_through_the_clipboard();
     return failures != 0;
 }

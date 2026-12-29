@@ -20,6 +20,7 @@
 #define WAIT_SECONDS 30
 
 static char listing[4096];
+static int state_says(const char *text);
 
 static int listed(const char *line)
 {
@@ -81,6 +82,8 @@ static void the_first_stick_goes(void)
 {
 	check_text("the stick there at boot is listed", wait_listed("disk sda usb 1073741824 512 none removable", 1),
 		   listing);
+	check_that("it is given FAT over the whole of it", say("format sda vfat FIRST") > 0, 0);
+	check_that("no disk was pulled in use so far", state_says("pulled-in-use 0 "), 0);
 	ask("pull the first");
 	check_text("pulled out, it goes from the list", wait_listed("disk sda ", 0), listing);
 	check_text("and so does its volume", !listed("part sda "), listing);
@@ -113,10 +116,41 @@ static void it_is_pulled_while_in_use(int fd)
 	check_rc("its mount point is free again", umount("/volumes/SECOND"), -EINVAL);
 }
 
-static void a_third_takes_its_place(void)
+/* Whether /proc/diskctl has `text` in it. */
+static int state_says(const char *text)
 {
+	static char state[512];
+	int fd = open("/proc/diskctl", O_RDONLY);
+	long n = fd < 0 ? 0 : read(fd, state, sizeof state - 1);
+
+	if (fd >= 0)
+		close(fd);
+	state[n < 0 ? 0 : n] = '\0';
+	return strstr(state, text) != NULL;
+}
+
+/* The first stick again, now with the FAT made on it at the start: it is
+ * mounted by itself under /volumes by its label, a file written to it with
+ * no fsync is on it after Safely remove, and it then reads as ejected. */
+static void the_first_comes_back_and_is_safely_removed(void)
+{
+	int fd;
+
+	check_that("the pull of a disk in use was counted", state_says("pulled-in-use 1 "), 0);
 	ask("plug the first again");
 	check_text("a stick plugged in afterwards is listed", wait_listed("disk sda usb 1073741824 512 ", 1), listing);
+	check_text("and mounted by itself, by its label", wait_listed("part sda sda 0 2097152 vfat mounted /volumes/FIRST", 1),
+		   listing);
+	fd = open("/volumes/FIRST/KEPT.TXT", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	check_that("a file is made on it", fd >= 0, fd < 0 ? -errno : 0);
+	check_rc("and written, with no fsync", write(fd, "kept by safely remove\n", 22), 22);
+	check_rc("open, it refuses to be ejected", say("eject sda"), -EBUSY);
+	close(fd);
+	check_that("closed, it is ejected", say("eject sda") > 0, 0);
+	check_text("it reads as ejected", listed("disk sda usb 1073741824 512 none ejected"), listing);
+	check_text("with nothing mounted", !listed("part sda sda 0 2097152 vfat mounted"), listing);
+	check_rc("the system's disk is not ejected", say("eject nvme0n1"), -EPERM);
+	check_that("and no pull in use was added", state_says("pulled-in-use 1 "), 0);
 }
 
 int main(void)
@@ -127,6 +161,6 @@ int main(void)
 	the_first_stick_goes();
 	a_second_comes_and_is_used(&fd);
 	it_is_pulled_while_in_use(fd);
-	a_third_takes_its_place();
+	the_first_comes_back_and_is_safely_removed();
 	return check_result("hotplug");
 }

@@ -95,4 +95,31 @@ bool files_name_key(char *name, uint32_t keysym);
  * False when there is nothing to give yet: no name, or one that cannot be. */
 bool files_choice(enum files_choose mode, const char *dir, const char *name, char *out);
 
+/* ── what the right-click menu does (Matt, 2026-12-29) ───────────────────── */
+
+/* The last name of a path ("/" for "/"). */
+const char *files_leaf(const char *path);
+
+/* A name for something new beside others: `name` itself for attempt 0, then
+ * "name 2", "name 3" with the number before the last dot of a file's name
+ * ("notes 2.txt"). Into out (FILES_NAME); cut to fit. */
+void files_free_name(const char *name, uint32_t attempt, char *out);
+
+/* What a thing is called in Details: "Folder", a kind by its name's ending
+ * ("Text file", "Picture", "Film", "Sound", "Archive", "Program source"), or
+ * "File". By the name alone; the contents are not looked at. */
+const char *files_type(const char *name, bool dir);
+
+/* The foot's words about what is shown: "12 objects", "1 object", and with
+ * one picked out "12 objects, 1 selected". Into out (room FILES_COUNT_TEXT). */
+#define FILES_COUNT_TEXT 64u
+void files_count_text(uint32_t objects, bool selected, char *out);
+
+/* A copied file or folder as the clipboard's text, a line "file://<path>",
+ * and that line read back. False for a path that does not fit, or text
+ * that is not such a line (somebody's words: nothing to paste here). */
+#define FILES_CLIP (FILES_PATH + 16u)
+bool files_clip_text(const char *path, char *out);
+bool files_clip_path(const char *text, char *out);
+
 #endif

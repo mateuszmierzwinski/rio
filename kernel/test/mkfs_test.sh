@@ -96,6 +96,7 @@ table dos
 fat 8M
 fat 100M
 fat 600M
+fat 14771M # the stick's half: the size whose clusters once came out between two cached blocks
 fat 40G
 xfs 300M
 xfs 1G as-made
