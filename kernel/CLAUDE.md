@@ -652,8 +652,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     built: the transport's reset recovery (the class reset and both halts cleared) after such a silence.
   **FAT reads a range where it lies** (`fat_read_at_op`): the mount had only whole-file reads, right for `/boot`
   and wrong for a stick, where a file above 16 MiB could not be opened at all ("File too large").
-  **Slow, and why:** a page a command, three transfers each: 384 MiB written and read back in 695 s on the board.
-  Commands of 64 KiB (several TRBs a transfer) and a cursor for FAT's cluster chain are the next gains.
+  **Speed (2026-12-29).** A page a command moved 384 MiB there and back in 695 s. Now a command carries up to
+  64 KiB (`XHCI_BULK_MAX`: one TRB from an aligned run, `xhci_dma_run`) and FAT's chain walk resumes from where it
+  last got to (`fs->walk`; every read and append walked from the file's first cluster): a 32 MiB FAT file reads
+  in 4 s, 64 MiB in 9 s. Writing is still 1.3 MiB/s (64 MiB in 48 s): the block cache writes the block it evicts
+  alone, 512 bytes a command here. Writing the dirty run around an evicted block is the next gain; it touches the
+  root volume's cache too (it must stop at a block a transaction holds and inside the write-ahead range), so it
+  is its own change with the deep tier.
 - **USB devices come and go** (2026-12-29, K10.1; `xhci_rescan`, the `usbwatch` thread in `main.c`). Once a second
   every root port and every port of a hub on one is looked at: a device no longer connected is dropped (Disable
   Slot, its pipes dead: a transfer answers `KERR_NODEV`, its entry and its bulk pipes' rings free for the next),

@@ -1620,6 +1620,18 @@ void *xhci_dma_page(phys_t *phys) {
     return dma_page(phys);
 }
 
+void *xhci_dma_run(phys_t *phys) {
+    uint64_t *words;
+    if (mem_alloc_pages(XHCI_BULK_MAX / 4096u, XHCI_BULK_MAX / 4096u, phys) != KERR_OK) {
+        return NULL;
+    }
+    words = mmu_phys_to_virt(*phys);
+    for (uint32_t i = 0; i < XHCI_BULK_MAX / 8u; i++) {
+        words[i] = 0;
+    }
+    return words;
+}
+
 /* A bulk pipe's entry: one a device left, its ring's page kept, or the
  * next never used. NULL when every one is in use. */
 static struct bulk_pipe *spare_bulk(void) {
@@ -1705,7 +1717,7 @@ int xhci_bulk(int pipe, phys_t buffer, uint32_t length, uint32_t *moved) {
     struct trb event;
     uint32_t code;
     int rc;
-    if (p == NULL || length == 0 || length > 4096u) {
+    if (p == NULL || length == 0 || (buffer % XHCI_BULK_MAX) + length > XHCI_BULK_MAX) {
         return KERR_INVAL;
     }
     if (p->gone) {

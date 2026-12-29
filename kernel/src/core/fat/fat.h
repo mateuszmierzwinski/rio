@@ -46,6 +46,9 @@ struct fat {
     uint64_t now_s;           /* the wall clock for timestamps, set by whoever mounts it */
     bool writable;
     bool mounted;
+    struct {
+        uint32_t first, n, cluster; /* the chain from `first` has `cluster` as its `n`th; first 0: nothing */
+    } walk;                         /* where fat_nth_cluster last got to */
 };
 
 /* A file or directory, and where its directory entry is. The root

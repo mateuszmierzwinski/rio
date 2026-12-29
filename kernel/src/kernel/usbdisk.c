@@ -13,7 +13,6 @@
 #include "lib/kfmt.h"
 
 #define CONFIG_ROOM 512u
-#define PAGE 4096u
 #define READY_TRIES 20u /* a drive just powered answers "not ready yet" for a while */
 #define SENSE_ILLEGAL_REQUEST 5u /* the key of "no such command" */
 #define USB_SET_CONFIGURATION 9u
@@ -67,7 +66,7 @@ static void clear_halt(uint8_t endpoint) {
     (void)xhci_control(disk.device, &clear, NULL);
 }
 
-/* The command's data, a page at most: a stall there is cleared and the status still read. */
+/* The command's data, XHCI_BULK_MAX at most: a stall there is cleared and the status still read. */
 static int move_the_data(const struct usbstor_command *c, uint32_t *moved) {
     int rc = xhci_bulk(c->data_in ? disk.in : disk.out, disk.data_phys, c->data_bytes, moved);
     if (rc == KERR_PIPE) {
@@ -182,7 +181,7 @@ static int open_the_device(void) {
     }
     if (disk.wrapper == NULL) { /* kept from one disk to the next */
         disk.wrapper = xhci_dma_page(&disk.wrapper_phys);
-        disk.data = xhci_dma_page(&disk.data_phys);
+        disk.data = xhci_dma_run(&disk.data_phys);
     }
     if (disk.wrapper == NULL || disk.data == NULL) {
         return KERR_NOMEM;
@@ -279,7 +278,7 @@ static int range_ok(uint64_t lba, uint32_t count) {
 }
 
 int usbdisk_read(uint64_t lba, uint32_t count, void *buf) {
-    uint32_t per = PAGE / disk.block_bytes;
+    uint32_t per = XHCI_BULK_MAX / disk.block_bytes;
     int rc = range_ok(lba, count);
     for (uint32_t done = 0; rc == KERR_OK && done < count;) {
         uint32_t n = count - done < per ? count - done : per, got = 0;
@@ -298,7 +297,7 @@ int usbdisk_read(uint64_t lba, uint32_t count, void *buf) {
 }
 
 int usbdisk_write(uint64_t lba, uint32_t count, const void *buf) {
-    uint32_t per = PAGE / disk.block_bytes;
+    uint32_t per = XHCI_BULK_MAX / disk.block_bytes;
     int rc = range_ok(lba, count);
     for (uint32_t done = 0; rc == KERR_OK && done < count;) {
         uint32_t n = count - done < per ? count - done : per, sent = 0;

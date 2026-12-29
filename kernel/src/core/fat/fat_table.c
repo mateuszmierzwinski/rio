@@ -131,6 +131,7 @@ int fat_take_cluster(struct fat *fs, uint32_t prev, uint32_t *out) {
 
 int fat_free_chain(struct fat *fs, uint32_t first) {
     uint32_t c = first;
+    fs->walk.first = 0; /* the remembered place may be in what is freed */
     for (uint32_t hops = 0; fat_cluster_ok(fs, c) && hops < fs->clusters; hops++) {
         uint32_t next = 0;
         int rc = fat_get(fs, c, &next);
@@ -147,9 +148,15 @@ int fat_free_chain(struct fat *fs, uint32_t first) {
     return fat_cluster_ok(fs, c) ? KERR_IO : KERR_OK; /* a loop, or a chain into nowhere */
 }
 
+/* **The walk remembers where it last got to** (`fs->walk`): a file is read
+ * and appended in order, and each call otherwise walked its chain from the
+ * first cluster, which is the square of the file's length over a whole file.
+ * A step of one is not remembered (it is a walk in progress, from a cluster
+ * that is not a file's first), and freeing any chain forgets the place. */
 int fat_nth_cluster(struct fat *fs, uint32_t first, uint32_t n, uint32_t *out) {
-    uint32_t c = first;
-    for (uint32_t i = 0; i < n; i++) {
+    bool resumed = n > 1u && fs->walk.first == first && fs->walk.n <= n;
+    uint32_t c = resumed ? fs->walk.cluster : first;
+    for (uint32_t i = resumed ? fs->walk.n : 0u; i < n; i++) {
         uint32_t next = 0;
         int rc = fat_cluster_ok(fs, c) ? fat_get(fs, c, &next) : KERR_IO;
         if (rc != KERR_OK) {
@@ -161,6 +168,9 @@ int fat_nth_cluster(struct fat *fs, uint32_t first, uint32_t n, uint32_t *out) {
         c = next;
     }
     *out = c;
+    if (n > 1u && fat_cluster_ok(fs, c)) {
+        fs->walk.first = first, fs->walk.n = n, fs->walk.cluster = c;
+    }
     return fat_cluster_ok(fs, c) ? KERR_OK : KERR_IO;
 }
 

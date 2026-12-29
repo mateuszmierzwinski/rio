@@ -120,8 +120,16 @@ int xhci_bulk_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8
  * NULL when there is none. Never given back: asked for once a device. */
 void *xhci_dma_page(phys_t *phys);
 
-/* One transfer on a bulk endpoint, waited for: `length` bytes (1 to 4096) at the bus address
- * `buffer`, which must not cross a page. `*moved` is how many went. KERR_PIPE when the endpoint
+/* The most one bulk transfer carries: one TRB's worth, whose buffer may not cross a 64 KiB line. */
+#define XHCI_BULK_MAX 65536u
+
+/* A run of XHCI_BULK_MAX bytes of DMA memory, contiguous, aligned to its own size and zeroed: the
+ * buffer for transfers of more than a page. NULL when there is no such run. */
+void *xhci_dma_run(phys_t *phys);
+
+/* One transfer on a bulk endpoint, waited for: `length` bytes (1 to XHCI_BULK_MAX) at the bus
+ * address `buffer`: contiguous memory that crosses no 64 KiB line (a page from `xhci_dma_page`, or
+ * any part of a run from `xhci_dma_run`). `*moved` is how many went. KERR_PIPE when the endpoint
  * stalled (the controller's side is running again on return; the device's halt is the caller's to
  * clear), KERR_IO for another failure, KERR_TIMEDOUT for no answer (two seconds at boot, thirty once
  * threads run; the transfer is then abandoned and the endpoint ready for the next). May let the kernel lock go
