@@ -2770,6 +2770,11 @@ static void usb_device_went(uint32_t device) {
 }
 
 #define USB_LOOK_NS 1000000000ull
+/* The second look at something just plugged in: a plug has stopped bouncing
+ * by then (USB's debounce interval is 100 ms), and a keyboard plugged in is
+ * not kept waiting a whole second more (Matt, 2026-12-29: "USB needed like 5
+ * seconds to catch up"). */
+#define USB_SECOND_LOOK_NS 150000000ull
 #define USB_WATCH_PRIORITY 0u /* an ordinary thread: a plug waits a second anyway */
 
 /* The usbwatch thread: a look at the ports every second. Ends never.
@@ -2785,7 +2790,7 @@ static void watch_the_usb(void *arg) {
         xhci_waits_unlocked();
     }
     for (;;) {
-        (void)sched_sleep_until(timer_ns() + USB_LOOK_NS);
+        (void)sched_sleep_until(timer_ns() + (xhci_rescan_left_something() ? USB_SECOND_LOOK_NS : USB_LOOK_NS));
         settle_the_usb_disks();
         (void)xhci_rescan(&watch);
         (void)volumes_flush_fat_owed(); /* a stick's FAT is at most this second behind */

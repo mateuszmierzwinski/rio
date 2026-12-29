@@ -2212,6 +2212,14 @@ uint32_t xhci_poll(xhci_report_fn fn, void *ctx) {
  * device would not enumerate (left alone until it goes). Bit n: port n. */
 static uint32_t roots_seen, roots_failed;
 
+/* The last look saw something new on a port and left it for the next look
+ * (a plug bounces, so a device is taken the second time it is seen). */
+static bool seen_and_not_taken;
+
+bool xhci_rescan_left_something(void) {
+    return seen_and_not_taken;
+}
+
 /* What one look found, told to the class drivers once the bus is let go
  * (they take it themselves to open their pipes): those that went, then
  * those that came. */
@@ -2301,6 +2309,7 @@ static uint32_t take_a_root_port(uint32_t n) {
     uint32_t bit = 1u << n;
     if ((roots_seen & bit) == 0 || dev == NULL) {
         roots_seen |= bit;
+        seen_and_not_taken = true;
         return 0;
     }
     for (uint32_t tries = 0; tries < 3u && (rd32(xhci.op, OP_PORTSC(n)) & PORTSC_PED) == 0; tries++) {
@@ -2362,6 +2371,7 @@ static uint32_t look_at_a_hub_port(struct enumerated *hub, uint32_t port) {
     }
     if ((hub->seen_ports & bit) == 0) {
         hub->seen_ports |= bit;
+        seen_and_not_taken = true;
         return 0;
     }
     dev = enumerate_hub_port(hub, port);
@@ -2379,6 +2389,7 @@ uint32_t xhci_rescan(const struct xhci_watch *w) {
         return 0;
     }
     found.went_count = found.came_count = 0;
+    seen_and_not_taken = false;
     bus_take();
     changes = drop_what_left_the_roots() + take_what_came_to_the_roots();
     for (uint32_t i = 0; i < usb.count; i++) {

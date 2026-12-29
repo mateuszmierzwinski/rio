@@ -226,6 +226,10 @@ struct xhci_watch {
 
 uint32_t xhci_rescan(const struct xhci_watch *w);
 
+/* Whether that look saw something newly plugged in and left it for the next
+ * look to take: the watcher then looks again soon, not after its usual wait. */
+bool xhci_rescan_left_something(void);
+
 int xhci_hub_ports(uint32_t *status, uint32_t max);
 
 #endif
