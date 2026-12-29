@@ -106,7 +106,6 @@
 #define USER_PIE_BASE    0x1000000000ull
 #define ASLR_PIE_PAGES   262144u /* 1 GiB */
 
-
 /* The kernel registers that must survive a trip through user mode: the
  * return address, the stack pointer, and s0..s11 — exactly what a C caller
  * expects a call to preserve. */
@@ -360,16 +359,6 @@ void uspace_charge_user_time(uint64_t ns);
 uint64_t uspace_user_ns(const struct uproc *p);
 uint32_t uspace_open_fds(const struct uproc *p);
 
-/* Prints the pids the process table holds, capped at a few calls. For a
- * lookup that answered absent for a process the caller had just been
- * handed: the answer and the evidence then come from one instant. */
-void uspace_report_pids(const char *why);
-
-/* How many processes hold the frame behind a process's entry point, for the
- * question of whether recording the segments makes `fork` mis-count the
- * text pages it then shares. Capped at a few calls. */
-void uspace_report_entry_shares(const char *when, const struct uproc *p);
-
 /* How an ended child ended: by a signal or not, and which, or its exit code. */
 bool uspace_was_killed(const struct uproc *child);
 uint32_t uspace_ending(const struct uproc *child);
@@ -476,7 +465,6 @@ void uspace_set_fork_leaves(bool on);
 /* `minikern.forkbyleaf`: `fork` hands the unclaimed pages over with a lookup
  * and a map each, as it did before both tables were walked in one pass. */
 void uspace_set_fork_leaf_by_leaf(bool on);
-bool uspace_aslr(void);
 
 /* The calling process's soft limit on open descriptors, for the descriptor
  * table to enforce. `RLIM_INFINITY` when there is no process — the kernel's
@@ -523,10 +511,6 @@ uint32_t uspace_for_each_in_group(uint32_t pgid, void (*fn)(struct uproc *p, uin
 
 /* Every live process (not a zombie), the same way. */
 uint32_t uspace_for_each_live(void (*fn)(struct uproc *p, uint32_t arg), uint32_t arg);
-
-/* Frees an image read for an `execve`. A thin name over the heap so
- * `sys_proc.c` need not know which allocator it came from. */
-void kfree_image(void *image);
 
 /* Builds an address space with the kernel's mappings shared, `bytes` of
  * program copied in at USER_TEXT, and a stack. KERR_NOMEM when pages run
@@ -591,8 +575,6 @@ void uspace_bss_ahead(bool on);
 
 /* Pages of programs `execve` mapped as the file cache's frames, not copied. */
 uint64_t uspace_exec_pages_shared(void);
-uint32_t uspace_borrower_waits(void);
-uint32_t uspace_tables_left_to_borrowers(void);
 
 /* What a mapping is being asked for.
  *
@@ -722,10 +704,6 @@ uint32_t uspace_current_umask(void);
  * screen's measure of how far the start of the system is. Only grows. */
 uint64_t uspace_programs_started(void);
 
-/* Sets the running process's umask, for the board self-test — which runs in
- * the kernel and has no syscall layer to go through. */
-void uspace_set_umask_for_test(uint32_t mask);
-
 /* The running process's working directory, always absolute. Returns "/" when
  * there is no process, so a caller never has to handle an empty answer. */
 const char *uspace_current_cwd(void);
@@ -828,7 +806,6 @@ void uspace_trace_faults(uint32_t n);
 uint64_t uspace_accessed_faults(void);
 
 uint64_t uspace_second_chances(void);
-uint64_t uspace_empty_sweeps(void);
 
 /* How many pages were backed at `mmap` because the caller asked for them up
  * front (`MAP_POPULATE`) rather than on first touch. It is how "the flag is
@@ -854,10 +831,6 @@ void uspace_audit_aliases(struct uproc *p);
 /* What backs one address right now: its entry, the region that claims it,
  * and every other address that reaches the same frame. */
 void uspace_audit_address(struct uproc *p, virt_t at);
-
-/* Frames the audit found mapped twice. Any value but zero is one page with
- * two owners, which is what the corruption looks like from outside. */
-uint32_t uspace_aliased_frames(void);
 
 /* Sends up to `want` of a process's pages out to swap, reporting how many
  * went. Anonymous pages only: a huge mapping is one entry over 2 MiB, a
@@ -965,12 +938,6 @@ void uspace_set_protect_keeps_cow(bool on);
  * processes are isolated from the moment it returns. */
 int uspace_fork(struct uproc *child, struct uproc *parent);
 
-/* How many copy-on-write faults produced a private copy, and how many found
- * themselves the last holder and simply took the page. */
-/* How many faults the kernel resolved and returned from. A number that
- * climbs without the program progressing is a fault loop. */
-uint32_t uspace_handled_faults(void);
-
 /* Gives a process its own copy of a shared copy-on-write page at `va`.
  *
  * Called by the store-fault handler and by the syscall pointer checks: a
@@ -979,9 +946,6 @@ uint32_t uspace_handled_faults(void);
  * perfectly good pointer. False means the page was not copy-on-write, so
  * the caller's refusal stands. */
 bool uspace_break_cow(struct uproc *me, virt_t va);
-
-uint32_t uspace_cow_copies(void);
-uint32_t uspace_cow_takeovers(void);
 
 /* Zeroes part of a 2 MiB block ahead of need, with the kernel lock released
  * for the zeroing (it must be held on entry, and is held again on return).

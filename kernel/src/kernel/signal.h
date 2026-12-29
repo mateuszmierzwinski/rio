@@ -135,19 +135,11 @@ int signal_action(uint32_t signo, const struct user_sigaction *in, struct user_s
 
 int signal_mask(uint32_t how, const uint64_t *set, uint64_t *old);
 
-/* `sigaltstack`. */
-int signal_altstack(const struct user_sigaltstack *in, struct user_sigaltstack *out);
-
 /* The same, told the caller's stack pointer, so it can refuse a change made
  * while running on the stack being changed — the frame that will be returned
  * through is on it. */
 int signal_altstack_at(virt_t current_sp, const struct user_sigaltstack *in,
                        struct user_sigaltstack *out);
-
-
-/* How many signal frames could not be written or read where a stack
- * pointer put them, each ending its process with SIGSEGV. */
-uint64_t signal_refused_frames(void);
 
 /* Raises a signal that came from a **synchronous fault**, which cannot be
  * ignored away: if it is blocked, ignored, or arrives while its own handler
@@ -171,10 +163,6 @@ bool signal_dropped_by(const struct thread_signals *who, const struct uproc *p, 
 
 /* Whether signo should end who's sleep: not blocked, or being waited for. */
 bool signal_wakes(const struct thread_signals *who, uint32_t signo);
-
-/* Whether `who`, a thread of `p`, could take signal `signo` now: it does
- * not block it. */
-bool signal_unblocked_in(const struct thread_signals *who, uint32_t signo);
 
 /* The signals waiting for `who` that it does not block: its own and the
  * process's. */

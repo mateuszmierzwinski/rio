@@ -693,14 +693,6 @@ static void on_user_return(struct trapframe *tf) {
 static uint32_t cow_copies;
 static uint32_t cow_takeovers;
 
-uint32_t uspace_cow_copies(void) {
-    return cow_copies;
-}
-
-uint32_t uspace_cow_takeovers(void) {
-    return cow_takeovers;
-}
-
 static bool resolve_copy_on_write(struct trapframe *tf) {
     virt_t va = tf->stval & ~(virt_t)(PAGE_SIZE - 1u);
     /* **The faulting thread's process, not "the" process.**
@@ -1273,10 +1265,6 @@ static bool fault_becomes_a_signal(struct trapframe *tf) {
  * again, for ever, in complete silence. Counting them is how that looks like
  * something. */
 static uint32_t handled_faults;
-
-uint32_t uspace_handled_faults(void) {
-    return handled_faults;
-}
 
 static void trace_handled_fault(const struct trapframe *tf, const char *how) {
     /* The first few only: a loop announces itself in ten lines, and ten
@@ -2215,10 +2203,6 @@ int uspace_build_elf_args(struct uproc *p, const struct exec_files *files, const
     return KERR_OK;
 }
 
-void kfree_image(void *image) {
-    kfree_in_pieces(image, klock_let_others_in); /* exec's own buffer: nobody else holds it */
-}
-
 int uspace_fork_shared(struct uproc *child, struct uproc *parent) {
     uint32_t pid = child->pid;
     /* **The one step here that can fail, done before anything changes.**
@@ -2564,14 +2548,6 @@ static bool no_borrower_is_left(const uint64_t *root) {
     tables_left_to_borrowers++;
     kprintf("uspace: **a vfork child still runs on these tables; keeping them**\n");
     return false;
-}
-
-uint32_t uspace_borrower_waits(void) {
-    return borrower_waits;
-}
-
-uint32_t uspace_tables_left_to_borrowers(void) {
-    return tables_left_to_borrowers;
 }
 
 static bool is_exec_scratch(const struct uproc *p) {
@@ -2950,10 +2926,6 @@ void uspace_set_aslr(bool on) {
     aslr_on = on;
 }
 
-bool uspace_aslr(void) {
-    return aslr_on;
-}
-
 /* A random count of pages, `0 .. limit - 1`.
  *
  * Whole pages, because a shift that was not page-aligned would misalign
@@ -3068,52 +3040,6 @@ void uspace_release(struct uproc *p) {
         vma_clear(&p->vmas);
         *p = (struct uproc){0};
     }
-}
-
-/* The pids the table holds, for a lookup that answered absent for a child
- * the caller had just been given. One call, so the answer and the evidence
- * for it come from the same instant rather than from two different ones. */
-void uspace_report_pids(const char *why) {
-    static uint32_t said;
-    if (said >= 3u) {
-        return;
-    }
-    said++;
-    kprintf("pids (%s):", why);
-    for (uint32_t i = 0; i < PROC_MAX; i++) {
-        if (procs[i].used) {
-            kprintf(" %u%s", procs[i].pid, procs[i].zombie ? "Z" : "");
-        }
-    }
-    kprintf("\n");
-}
-
-/* How many processes hold the frame behind a process's entry point.
- *
- * **The measurement that decides whether recording the segments is safe.**
- * Recording them makes `fork` share the text pages and take a reference on
- * each — a path that was unreachable while text was never copied at all. If
- * that count does not come back down when the child is reaped, or comes down
- * twice, the parent's own text is freed under it, which is a hang with no
- * output and nothing to see afterwards.
- *
- * Three calls answer it: before the fork, after it, and after the reap.
- */
-void uspace_report_entry_shares(const char *when, const struct uproc *p) {
-    static uint32_t said;
-    phys_t phys = 0;
-    uint64_t flags = 0, size = 0;
-    if (p == NULL || said >= 8u) {
-        return;
-    }
-    said++;
-    if (!pgtable_lookup(&p->pt, p->entry, &phys, &flags, &size)) {
-        kprintf("shares (%s): pid %u entry %016llx is NOT MAPPED\n", when, p->pid,
-                (unsigned long long)p->entry);
-        return;
-    }
-    kprintf("shares (%s): pid %u entry %016llx held by %u\n", when, p->pid,
-            (unsigned long long)p->entry, mem_page_shares(phys & ~(phys_t)(PAGE_SIZE - 1u)));
 }
 
 struct uproc *uspace_by_pid(uint32_t pid) {
@@ -3556,10 +3482,6 @@ static void count_one_leaf(void *ctx, virt_t va, phys_t pa, uint64_t span, uint6
 
 /* Frames found reachable from two user addresses. */
 static uint32_t aliased_frames;
-
-uint32_t uspace_aliased_frames(void) {
-    return aliased_frames;
-}
 
 /* What backs one address, and what else can reach that frame.
  *
@@ -5426,10 +5348,6 @@ uint64_t uspace_second_chances(void) {
     return second_chances;
 }
 
-uint64_t uspace_empty_sweeps(void) {
-    return sweeps_empty;
-}
-
 /* One step of the clock: the next page at or after the cursor, wrapping.
  *
  * The cursor is a virtual address rather than an index, because regions are
@@ -5984,13 +5902,6 @@ virt_t uspace_brk(struct uproc *p, virt_t want) {
 uint32_t uspace_current_umask(void) {
     const struct uproc *me = uspace_current();
     return me == NULL ? FIRST_UMASK : me->umask; /* the kernel's own files too */
-}
-
-void uspace_set_umask_for_test(uint32_t mask) {
-    struct uproc *me = uspace_current();
-    if (me != NULL) {
-        me->umask = mask & 07777u;
-    }
 }
 
 const char *uspace_current_cwd(void) {

@@ -211,13 +211,6 @@ int signal_altstack_at(virt_t current_sp, const struct user_sigaltstack *in,
     return KERR_OK;
 }
 
-int signal_altstack(const struct user_sigaltstack *in, struct user_sigaltstack *out) {
-    /* No stack pointer to judge "am I on it?" with, so it cannot refuse a
-     * change made from inside a handler. Kept for callers that have no
-     * frame; the syscall uses the form above. */
-    return signal_altstack_at(0, in, out);
-}
-
 void signal_raise_fault(uint32_t signo, virt_t fault_address, int32_t code) {
     struct thread_signals *me = mine();
     if (me != NULL) {
@@ -302,10 +295,6 @@ static bool does_nothing(const struct user_sigaction *a, uint32_t signo) {
 bool signal_dropped_by(const struct thread_signals *who, const struct uproc *p, uint32_t signo) {
     return p != NULL && valid_signal(signo) && does_nothing(&p->actions[signo], signo) &&
            ((who->blocked | who->waiting) & bit_of(signo)) == 0;
-}
-
-bool signal_unblocked_in(const struct thread_signals *who, uint32_t signo) {
-    return valid_signal(signo) && (who->blocked & bit_of(signo)) == 0;
 }
 
 uint64_t signal_deliverable_for(const struct thread_signals *who, const struct uproc *p) {
@@ -529,10 +518,6 @@ static bool refuse_the_frame(virt_t sp, const char *what) {
     signal_raise_fault(SIGSEGV, sp, SEGV_MAPERR_CODE);
     refused_frames++;
     return false;
-}
-
-uint64_t signal_refused_frames(void) {
-    return refused_frames;
 }
 
 /* enter_handler writes the frame at sp (checked writable) and points tf at
