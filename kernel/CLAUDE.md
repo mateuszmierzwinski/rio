@@ -713,7 +713,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   stream `/dev/pcm1` (`pcmdev` holds two outputs). Isochronous pipes (`xhci_isoch_*`): a packet a TRB, never
   waited for; the usbaudio thread copies a millisecond of the ring into each, eight ahead, and the periods are
   counted from what the controller finished. `usbsound_qemu_test.sh` finds the tone in what QEMU's usb-audio was
-  sent. Not yet: recording, a second sound device, the choice of output in soundd, feedback endpoints.
+  sent. Two devices at once (`/dev/pcm1`, `/dev/pcm2`: a Sound Blaster and a headset on the board); the thread
+  is real-time (41), because at an ordinary priority the endpoint ran dry. The output is chosen in System
+  Settings, Sound: it writes soundd's `-d` into `/etc/conf.d/soundd` and restarts the server, which falls back to
+  the jack when the device named is not there. Not yet: recording, feedback endpoints, a device's own name.
 - **Safely remove, automount, and a pull in use** (2026-12-29, K10.9; Matt's words). A disk that comes has each
   volume with a known filesystem mounted under `/volumes` by its label (`diskctl_automount`). `eject <disk>` on
   `/proc/diskctl` syncs, unmounts its volumes (KERR_BUSY with a file open) and flushes the device; the disk then

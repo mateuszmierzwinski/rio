@@ -26,6 +26,7 @@
 #include "desktop_settings.h"
 #include "effects.h"
 #include "mixer.h"
+#include "soundout.h"
 #include "netconf.h"
 #include "picture.h"
 #include "wallpaper.h"
@@ -806,6 +807,61 @@ static void program_rows(struct control *out, uint32_t *n, const struct streams_
     }
 }
 
+/* A small text file read whole into `text`; false when it is not there or too long. */
+static bool read_small_file(const char *path, char *text, size_t room) {
+    FILE *f = fopen(path, "r");
+    size_t n = f != NULL ? fread(text, 1, room - 1u, f) : 0;
+    bool whole = f != NULL && feof(f);
+    if (f != NULL) {
+        fclose(f);
+    }
+    text[n] = '\0';
+    return whole;
+}
+
+/* The outputs there are now, kept for the row's choice to name one. */
+static struct soundout outputs[SOUNDOUT_MAX];
+static uint32_t output_count;
+
+/* Where sound goes: the jack, or a USB sound device that is plugged in. */
+static void output_row(struct control *out, uint32_t *n) {
+    char kernel[1024], conf[512], chosen[SOUNDOUT_DEVICE];
+    struct control *c = row(out, n, CONTROL_SELECT, SOUND_OUTPUT, "Output");
+    output_count = soundout_list(read_small_file(SOUNDOUT_KERNEL, kernel, sizeof kernel) ? kernel : NULL, outputs, SOUNDOUT_MAX);
+    soundout_chosen(read_small_file(SOUNDOUT_CONF, conf, sizeof conf) ? conf : NULL, chosen);
+    for (uint32_t i = 0; i < output_count; i++) {
+        option_add(c, outputs[i].name, strcmp(outputs[i].device, chosen) == 0);
+    }
+}
+
+/* The sound server started again with its new options: it is gone for a second, and what plays starts again. */
+static void restart_the_sound_server(void) {
+    pid_t child = fork();
+    if (child == 0) {
+        execl("/sbin/rc-service", "rc-service", "soundd", "restart", (char *)NULL);
+        _exit(127);
+    }
+    if (child > 0) {
+        (void)waitpid(child, NULL, 0);
+    }
+}
+
+/* The output chosen: written into soundd's options, and the server restarted. */
+static void choose_the_output(uint32_t which) {
+    char conf[512];
+    FILE *f;
+    if (which >= output_count || !soundout_conf(outputs[which].device, conf, sizeof conf)) {
+        return;
+    }
+    f = fopen(SOUNDOUT_CONF, "w");
+    if (f == NULL) {
+        return;
+    }
+    fputs(conf, f);
+    fclose(f);
+    restart_the_sound_server();
+}
+
 static uint32_t sound_fill(struct control *out) {
     const struct streams_area *a = sound_area();
     uint32_t n = 0;
@@ -813,7 +869,7 @@ static uint32_t sound_fill(struct control *out) {
         fact_add(out, &n, FACT_NO_SHARE, "Sound server", "not running");
         return n;
     }
-    option_add(row(out, &n, CONTROL_SELECT, SOUND_OUTPUT, "Output"), "HDMI", true);
+    output_row(out, &n);
     option_add(row(out, &n, CONTROL_SELECT, SOUND_FORMAT, "Format"), "48 kHz, stereo", true);
     effect_row(out, &n, a);
     volume_add(out, &n, SOUND_MASTER, "Global audio volume", mixer_master(a));
@@ -835,9 +891,13 @@ static uint32_t mixer_fill(struct control *out) {
 }
 
 /* A sound control set: stored in the area, where soundd reads it within a
- * period. The output and the format have one choice each. */
+ * period. The output is soundd's own option: chosen, the server starts again. The format has one choice. */
 static void sound_act(const struct control *c) {
     struct streams_area *a = sound_area();
+    if (c->id == SOUND_OUTPUT) {
+        choose_the_output(c->chosen);
+        return;
+    }
     if (a == NULL) {
         return;
     }

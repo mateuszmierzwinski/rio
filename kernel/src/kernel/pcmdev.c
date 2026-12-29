@@ -16,7 +16,7 @@
 #define LIST_ITEM_BYTES 64u /* the DMA controller's list item */
 #define WIND_DOWN_STEP_NS 1000000ull
 
-#define PCM_DEVICES 2u /* the jack, and a USB sound device */
+#define PCM_DEVICES 3u /* the jack, and a USB sound device */
 
 /* An output. Everything here is touched under the kernel lock: the
  * syscalls, and the interrupt, which is not lockless. `seen` is what the last

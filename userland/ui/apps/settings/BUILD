@@ -44,6 +44,24 @@ cc_test(
     deps = [":netconf"],
 )
 
+# Where the sound server plays (the jack or a USB sound device): the kernel's
+# list read and soundd's options written, both pure.
+cc_library(
+    name = "soundout",
+    srcs = ["src/soundout.c"],
+    hdrs = ["src/soundout.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "soundout_test",
+    size = "small",
+    srcs = ["test/soundout_test.c"],
+    copts = _COPTS,
+    deps = [":soundout"],
+)
+
 # The sound server's volumes and 3D effect, from outside it: words in the
 # streams area soundd reads (its streams.h).
 cc_library(
@@ -98,6 +116,7 @@ cc_binary(
         ":facts",
         ":mixer",
         ":netconf",
+        ":soundout",
         ":tzfile",
     ],
 )

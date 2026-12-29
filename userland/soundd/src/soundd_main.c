@@ -134,10 +134,31 @@ static void change_effect(void *ctx, const char *algorithm) {
     chain_destroy(&old);
 }
 
+#define THE_JACK "/dev/pcm0"
+
+/* The device asked for, or the board's jack when that one will not open: a
+ * USB sound device that was unplugged must not leave the computer silent
+ * for want of the service (it is chosen again by plugging it in and
+ * restarting the server). 0, or -1 said. */
+static int open_the_output(const struct options *o, struct server *sv) {
+    if (device_pcm_open(&sv->pcm, &sv->device, o->device, 48000, o->period_frames, o->periods) == 0) {
+        return 0;
+    }
+    fprintf(stderr, "soundd: %s: %s\n", o->device, strerror(errno));
+    if (strcmp(o->device, THE_JACK) == 0) {
+        return -1;
+    }
+    fprintf(stderr, "soundd: playing through %s instead\n", THE_JACK);
+    if (device_pcm_open(&sv->pcm, &sv->device, THE_JACK, 48000, o->period_frames, o->periods) == 0) {
+        return 0;
+    }
+    fprintf(stderr, "soundd: %s: %s\n", THE_JACK, strerror(errno));
+    return -1;
+}
+
 /* The device opened, its chain built and the tone wired in: 0, or -1 said. */
 static int bring_up(const struct options *o, struct server *sv) {
-    if (device_pcm_open(&sv->pcm, &sv->device, o->device, 48000, o->period_frames, o->periods) != 0) {
-        fprintf(stderr, "soundd: %s: %s\n", o->device, strerror(errno));
+    if (open_the_output(o, sv) != 0) {
         return -1;
     }
     if (o->record != NULL && device_tap_open(&sv->tap, &sv->device, o->record) != 0) {
