@@ -27,6 +27,13 @@ Differences from the original: Processes shows open files where the original sho
 (the area carries no per-process thread count); Ports shows the socket's user, not its
 owning process.
 
-Not tried on the board: End Task, End Process and Switch To by hand (their logic is
-host-tested), the wheel on a long table, the window resized.
+Tried by hand on the board through vncd, the same evening: a press on a panel meter opens
+its tab; Switch To brings the picked window to the front and the panel lights its row; End
+Task ends the picked window's program and the list loses it; End Process ends the picked
+process ("Asked process 814 to end."); the wheel moves a table that does not fit (first row
+0, 3, 4 in the program's own count) and the table comes back to its top when it fits again;
+the zoom box makes the window fill the screen and the table takes the room.
+
+Seen and left: a maximized libui window covers the panel and the Menu button (displayd's
+doing, the same for System Settings).
 Go gate 39 of 39 with both installed; 302 host tests; Binnacle OK, no findings.

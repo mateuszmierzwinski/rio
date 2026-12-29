@@ -504,8 +504,11 @@ static void draw_foot(void) {
     draw_text(&d, WIDTH * 2 / 3, y, 13.0f, text, look_ink());
 }
 
+static void keep_the_scroll_in_range(void);
+
 static void draw(void) {
     struct canvas_rect body = {0, UI_CONTENT_TOP, WIDTH, HEIGHT - UI_CONTENT_TOP};
+    keep_the_scroll_in_range();
     for (uint32_t i = 0; i < PAGES; i++) {
         view_items[i].checked = i == (uint32_t)s.tab;
     }
@@ -558,9 +561,21 @@ static void end_the_chosen(void) {
     draw();
 }
 
-static void wheel(uint32_t buttons) {
+/* The first row a table may begin at so that its last row is still at the foot: 0 when all fit. */
+static uint32_t last_first_row(void) {
     uint32_t fits = draw_table_fits(table_rect());
-    uint32_t last = s.table.rows > fits ? s.table.rows - fits : 0;
+    return s.table.rows > fits ? s.table.rows - fits : 0;
+}
+
+/* The shown table's scroll brought back in range: a table that got shorter, or a window that got
+ * taller, must not leave rows hidden above with no way down to them. */
+static void keep_the_scroll_in_range(void) {
+    uint32_t last = last_first_row();
+    s.first[s.tab] = s.first[s.tab] > last ? last : s.first[s.tab];
+}
+
+static void wheel(uint32_t buttons) {
+    uint32_t last = last_first_row();
     uint32_t *first = &s.first[s.tab];
     if ((buttons & WHEEL_UP) != 0) {
         *first = *first > 3u ? *first - 3u : 0;
