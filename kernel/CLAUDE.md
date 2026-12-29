@@ -612,6 +612,12 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   (U-Boot, `fatload nvme 0:1 0x82000000 minikern.bin`, bootargs plus the option, `booti`). The stress
   for it: `exitrace`, `racestress`, `closing_test`, `futex_test`, `pollwait_test`, `pthread_test`,
   `unixfd_test`, `vforkexit` in a loop.
+- **`/proc/usb`: what is on the USB, a line a device** (2026-12-29, plan K10.1): where it is plugged
+  (`port 1.1`: root port, then each hub's port), `vendor:product`, its speed and its kinds (its interfaces'
+  classes by name, `core/usblist.h`). Filled when the ports are looked at, which is still once, at boot:
+  **hot-plug is not built yet**, and the driver has control and interrupt transfers only (a camera or a sound
+  card needs isochronous ones). A configuration is read up to 4,096 bytes (a webcam's is over 2,000) and asked
+  for twice (a Logitech C922 once gave no answer right after power-on).
 - **The sleepers' deadlines are the scheduler's lock's** (2026-12-28). `sched_arm_timer` works its answer out
   under it (it takes it when its caller does not hold it): `earliest_deadline` reads the heap and drops stale
   entries, and since stage 3 a thread enters a deadline without the kernel lock. Read under the kernel lock

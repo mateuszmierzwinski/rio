@@ -2509,6 +2509,7 @@ static void report_the_hub_ports(void) {
 static void start_the_keyboards_and_mice(void) {
     const struct device_owner root_only = {0600u, 0u, 0u};
     int rc = hiddev_install(&root_only, cmdline_has(boot_cmdline, "minikern.hidlog"));
+    (void)procfs_add("/proc/usb", hiddev_usb_text); /* whatever was found, a keyboard or not */
     if (rc == KERR_NOENT) {
         kprintf("usbhid: no boot keyboard or mouse\n");
         return;

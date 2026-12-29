@@ -8,6 +8,7 @@
 #include "core/errno.h"
 #include "core/hidinput.h"
 #include "core/usbdesc.h"
+#include "core/usblist.h"
 #include "drivers/xhci.h"
 #include "kernel/chardev.h"
 #include "kernel/file.h"
@@ -16,7 +17,7 @@
 #include "kernel/uspace.h"
 
 #define HID_POLL_NS 8000000ull /* 8 ms: a boot device's period is 8 to 10 ms */
-#define CONFIG_ROOM 1024u      /* a configuration descriptor's bytes kept; more is cut */
+#define CONFIG_ROOM 4096u      /* a configuration descriptor's bytes kept; more is cut (a webcam's is over 2,000) */
 #define HID_MINOR 24u
 
 #define REQUEST_OUT_CLASS_INTERFACE 0x21u
@@ -220,10 +221,35 @@ static const struct file_ops hid_ops = {
     .poll = hid_poll,
 };
 
+/* What is on the USB, kept for `/proc/usb`: every device found at boot, a keyboard or not. */
+static struct usblist_device on_the_bus[XHCI_DEVICES];
+static uint32_t on_the_bus_count;
+
+static void list_device(uint32_t device, uint8_t *buf) {
+    struct xhci_device info;
+    struct usblist_device *d = &on_the_bus[on_the_bus_count];
+    uint32_t len = 0;
+    if (on_the_bus_count == XHCI_DEVICES || xhci_device_info(device, &info) != KERR_OK) {
+        return;
+    }
+    *d = (struct usblist_device){.root_port = info.port, .route = info.route, .speed = info.speed,
+                                 .vendor = info.vendor, .product = info.product, .device_class = info.device_class};
+    if (read_config(device, buf, &len) == KERR_OK || read_config(device, buf, &len) == KERR_OK) {
+        usblist_kinds(buf, len, d); /* asked twice: a webcam's first answer after power-on was once no answer */
+    }
+    on_the_bus_count++;
+}
+
+uint32_t hiddev_usb_text(char *out, uint32_t room) {
+    return usblist_text(on_the_bus, on_the_bus_count, out, room);
+}
+
 static void take_every_device(void) {
     uint32_t count = xhci_enumerate_all();
     uint8_t *buf = kmalloc(CONFIG_ROOM);
+    on_the_bus_count = 0;
     for (uint32_t d = 0; buf != NULL && d < count; d++) {
+        list_device(d, buf);
         take_device(d, buf);
     }
     kfree(buf);

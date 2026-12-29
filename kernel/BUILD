@@ -2424,6 +2424,25 @@ cc_library(
     strip_include_prefix = "src",
 )
 
+# What is on the USB, as lines of text (/proc/usb).
+cc_library(
+    name = "usblist",
+    srcs = ["src/core/usblist.c"],
+    hdrs = ["src/core/usblist.h"],
+    strip_include_prefix = "src",
+    deps = [":kfmt"],
+)
+
+cc_test(
+    name = "usblist_test",
+    size = "small",
+    srcs = ["test/usblist_test.c"],
+    deps = [
+        ":ktest",
+        ":usblist",
+    ],
+)
+
 # The board's temperature sensors as one list (/proc/sensors).
 cc_library(
     name = "sensorlist",
@@ -2968,6 +2987,7 @@ cc_library(
         ":slotbits",
         ":waitmark",
         ":sensorlist",
+        ":usblist",
         ":filecache",
         ":pagecache",
         ":reclock",

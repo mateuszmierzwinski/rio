@@ -43,4 +43,8 @@ int hiddev_install(const struct device_owner *owner, bool log_records);
  * hiddev_install never succeeded, KERR_NOENT when no device is there now. */
 int hiddev_restart(void);
 
+/* What is on the USB as `/proc/usb` gives it, a line a device (core/usblist.h): every device found
+ * when the ports were last looked at, a keyboard or mouse or not. */
+uint32_t hiddev_usb_text(char *out, uint32_t room);
+
 #endif
