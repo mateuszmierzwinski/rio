@@ -101,7 +101,6 @@ int timer_init_cpu(void);
 void timer_wake_at(uint64_t ns);
 uint32_t timer_hz(void);
 uint64_t timer_frequency(void);
-bool timer_ready(void);
 
 /* Called from the trap handler when a timer interrupt arrives. */
 void timer_on_tick(void);
@@ -154,10 +153,6 @@ void timer_remove_housekeeping_hook(void (*hook)(void));
  * rather than to be a new decision. */
 #define TIMER_HOUSEKEEPING_NS 10000000ull
 
-/* Runs every housekeeping hook. Called from the timer interrupt when the
- * interval has elapsed; not meant for anyone else. */
-void timer_run_housekeeping(void);
-
 /* When the next beat is due, or 0 if nothing has registered housekeeping.
  * The scheduler includes it in the deadline it arms for, so that a hart with
  * a thread to run does not have to be interrupted twice. */
@@ -180,12 +175,6 @@ struct timer_hook_cost {
     uint64_t runs, total_ns, worst_ns;
 };
 bool timer_housekeeping_cost(uint32_t i, struct timer_hook_cost *out);
-
-
-/* Whether anything has registered housekeeping. The scheduler asks so that a
- * machine with nothing to poll — no network device in the tree — pays no
- * periodic interrupt at all. */
-bool timer_has_housekeeping(void);
 
 /* ── deadlines ─────────────────────────────────────────────────────────── */
 
@@ -223,9 +212,6 @@ void timer_take_over(void);
  * that finds nothing to do, which is what a periodic clock would deliver a
  * hundred times a second for as long as the machine is busy. */
 void timer_disarm(void);
-
-/* What this hart is armed for, in nanoseconds, or 0 when it is disarmed. */
-uint64_t timer_armed_at(void);
 
 /* The deadline hart `hart` is waiting for, in nanoseconds, or 0 if it is not
  * armed. **Any** hart's, not only this one's, because the question worth

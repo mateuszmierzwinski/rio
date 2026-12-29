@@ -309,11 +309,6 @@ uint64_t timer_armed_ns_of(uint32_t hart) {
     return ns_of_counter(per_hart[hart].armed);
 }
 
-uint64_t timer_armed_at(void) {
-    uint32_t me = smp_hart_index();
-    return per_hart[me].armed == 0 ? 0 : ns_of_counter(per_hart[me].armed);
-}
-
 uint64_t timer_interrupts_of(uint32_t hart_index) {
     return hart_index < SMP_MAX_HARTS ? per_hart[hart_index].interrupts : 0u;
 }
@@ -531,23 +526,6 @@ void timer_remove_housekeeping_hook(void (*hook)(void)) {
     }
 }
 
-void timer_run_housekeeping(void) {
-    for (uint32_t i = 0; i < TICK_HOOKS; i++) {
-        if (housekeeping[i].hook != NULL) {
-            housekeeping[i].hook();
-        }
-    }
-}
-
-bool timer_has_housekeeping(void) {
-    for (uint32_t i = 0; i < TICK_HOOKS; i++) {
-        if (housekeeping[i].hook != NULL) {
-            return true;
-        }
-    }
-    return false;
-}
-
 int timer_add_tick_hook(void (*hook)(void)) {
     for (uint32_t i = 0; i < TICK_HOOKS; i++) {
         if (tick_hooks[i] == NULL) {
@@ -651,10 +629,6 @@ uint32_t timer_hz(void) {
 
 uint64_t timer_frequency(void) {
     return timer.frequency;
-}
-
-bool timer_ready(void) {
-    return timer.up;
 }
 
 void timer_continue_from(uint64_t ns) {

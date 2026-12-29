@@ -212,7 +212,7 @@ struct hartstate {
     bool loop_free;
     uint32_t current;   /* SCHED_NO_THREAD when it is idle */
     uint64_t switches;
-    uint64_t idle_ns; /* this hart's share of `idle_ns`, for /proc/stat's cpuN */
+    uint64_t idle_ns; /* nanoseconds this hart had nothing to run, for /proc/stat */
     uint64_t joined_ns; /* when it entered the scheduler: before that it was neither busy nor idle */
     bool joined;
     /* In `wfi` with nothing to run. */
@@ -819,10 +819,6 @@ static bool may_run_here(const struct thread *t, uint32_t hart) {
 
 void sched_set_isolated(uint64_t mask) {
     isolated = mask;
-}
-
-uint64_t sched_isolated(void) {
-    return isolated;
 }
 
 
@@ -2005,10 +2001,6 @@ static void poke_idle_harts(void) {
     }
 }
 
-void sched_wake_idle_harts(void) {
-    poke_idle_harts();
-}
-
 /* How long an idle hart will sleep before looking again, even though
  * nothing asked it to. See `sched_arm_timer`. */
 #define IDLE_BACKSTOP_NS 100000000ull
@@ -2462,16 +2454,6 @@ uint32_t sched_continue_process(uint32_t pid) {
     return moved;
 }
 
-uint32_t sched_rt_priority(void) {
-    const struct thread *t = running_thread();
-    return t != NULL ? t->rt_priority : 0u;
-}
-
-bool sched_rt_is_round_robin(void) {
-    const struct thread *t = running_thread();
-    return t != NULL && t->rt_round_robin;
-}
-
 /* Puts the running thread in the real-time class, or takes it out.
  *
  * A priority of 0 returns it to the fair class, and its virtual clock is
@@ -2499,11 +2481,6 @@ bool sched_set_rt(uint32_t priority, bool round_robin) {
     return true;
 }
 
-int32_t sched_nice(void) {
-    const struct thread *t = running_thread();
-    return t != NULL ? t->nice : 0;
-}
-
 int32_t sched_nice_of(const struct uproc *proc) {
     for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
         if (states[i] != THREAD_FREE && threads[i].proc == proc) {
@@ -2511,14 +2488,6 @@ int32_t sched_nice_of(const struct uproc *proc) {
         }
     }
     return 0;
-}
-
-bool sched_set_nice(int32_t nice) {
-    struct thread *t = running_thread();
-    if (t != NULL) {
-        set_nice(t, nice);
-    }
-    return t != NULL;
 }
 
 /* How many threads could run right now, counting the one that is. Two or
@@ -2792,16 +2761,6 @@ uint32_t sched_stack_overflows(void) {
 }
 
 /* Threads found to be standing on a stack that is no longer theirs. */
-/* Nanoseconds summed across all harts spent with nothing to run.
- *
- * It can exceed the uptime, and should: four harts idle for one second is
- * four seconds of idleness. `/proc/stat` divides by the hart count, which is
- * the only reading that makes it a proportion. */
-static uint64_t idle_ns;
-
-uint64_t sched_idle_ns(void) {
-    return idle_ns;
-}
 
 static uint32_t slot_aliases;
 
@@ -3266,7 +3225,6 @@ static void idle_once(struct hartstate *h) {
     }
     entered = timer_ns();
     idle_until_there_is_work(h);
-    idle_ns += timer_ns() - entered;
     h->idle_ns += timer_ns() - entered;
     no_longer_idle(h);
     klock_exit(true);
@@ -3349,7 +3307,6 @@ void sched_run(void) {
                  * taken any other way would be a number nobody measured. */
                 uint64_t entered = timer_ns();
                 idle_until_there_is_work(h);
-                idle_ns += timer_ns() - entered;
                 h->idle_ns += timer_ns() - entered;
             }
             h->idle = false;
@@ -3681,8 +3638,6 @@ void sched_hold(int32_t delta) {
     }
 }
 
-static uint32_t no_place;
-
 bool sched_use_file(struct file *f) {
     struct thread *t = running_thread();
     for (uint32_t i = 0; t != NULL && i < FD_USE_MAX; i++) {
@@ -3694,7 +3649,6 @@ bool sched_use_file(struct file *f) {
             return true;
         }
     }
-    no_place += t != NULL ? 1u : 0u;
     return false;
 }
 
@@ -3706,10 +3660,6 @@ uint32_t sched_take_used_files(struct file **out) {
         t->uses[n] = NULL;
     }
     return n;
-}
-
-uint32_t sched_files_without_a_place(void) {
-    return no_place;
 }
 
 uint32_t sched_unbalanced_holds(void) {
@@ -4096,15 +4046,6 @@ struct uproc *sched_proc_of(uint64_t tid) {
     return NULL;
 }
 
-struct thread_signals *sched_signals_of(uint64_t tid) {
-    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++) {
-        if (states[i] != THREAD_FREE && threads[i].tid == tid) {
-            return &threads[i].signals;
-        }
-    }
-    return NULL;
-}
-
 uint64_t sched_hart_idle_ns(uint32_t hart_index) {
     return hart_index < SMP_MAX_HARTS ? harts[hart_index].idle_ns : 0u;
 }
@@ -4291,12 +4232,6 @@ static bool something_can_progress(void) {
  * orders of magnitude past anything this kernel schedules. */
 #define OVERDUE_NS 1000000000ull
 
-static uint32_t overdue_wakes;
-
-uint32_t sched_overdue_wakes(void) {
-    return overdue_wakes;
-}
-
 /* Reports a thread whose deadline has long passed and which is still
  * blocked.
  *
@@ -4346,7 +4281,6 @@ static void watch_for_overdue_wakes(uint64_t now) {
         if (states[i] != THREAD_BLOCKED || at == 0 || now < since + OVERDUE_NS) {
             continue;
         }
-        overdue_wakes++;
         kprintf("\nsched: **tid %llu is %llu ms past its deadline and still blocked**"
                 " (waiting on %llx)\n",
                 (unsigned long long)threads[i].tid, (unsigned long long)((now - at) / 1000000u),

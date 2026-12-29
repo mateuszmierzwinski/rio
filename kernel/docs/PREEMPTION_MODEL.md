@@ -49,7 +49,7 @@ preemptions saved ~12 ms, which puts it in the microseconds.
 - **`sched_missed_pokes`** — an idle hart's backstop timer found work that
   should have woken it: a lost wakeup rescued by a timeout.
 - Also: `timer_interrupts_of`, `timer_housekeeping_beats`, and
-  `sched_overdue_wakes` (blocked 1 s past its deadline → reported and woken).
+  the overdue-wake report (blocked 1 s past its deadline → reported and woken).
 
 ## Results (board)
 

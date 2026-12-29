@@ -180,10 +180,6 @@ void sched_set_accepting(bool on);
  * mask and stack stay the thread's. */
 struct thread_signals *sched_current_signals(void);
 
-/* A given thread's, by id — for `tgkill`, which names the thread it means.
- * NULL when no live thread has that id. */
-struct thread_signals *sched_signals_of(uint64_t tid);
-
 /* Raises signo on one thread (`tgkill`), waking it if it is blocked and
  * does not block the signal. False when there is no such thread. */
 bool sched_raise_on_thread(uint64_t tid, uint32_t signo, struct sig_origin from);
@@ -285,13 +281,12 @@ void sched_hold(int32_t delta);
 
 /* The files the running thread's call acts on (kernel/file.h, `fd_use`). True
  * when f is new among them, so that the caller owes it a hold; false without a
- * thread, for a file already there, and when there is no place left (counted). */
+ * thread, for a file already there, and when there is no place left. */
 struct file;
 bool sched_use_file(struct file *f);
 
 /* Moves them to out (FD_USE_MAX places) and returns how many. */
 uint32_t sched_take_used_files(struct file **out);
-uint32_t sched_files_without_a_place(void);
 
 /* Releases with nothing held, counted (a lock given by another thread than
  * the one that took it would make the per-thread count wrong). */
@@ -468,7 +463,6 @@ uint32_t sched_live_threads_of(const struct uproc *p);
  * reaped (its address space destroyed) only when this is 0. */
 uint32_t sched_threads_of(const struct uproc *p);
 
-
 /* Called from the timer interrupt. Preempts the running thread when another
  * is runnable, and wakes anything whose futex deadline has passed. */
 void sched_tick(void);
@@ -533,13 +527,6 @@ uint32_t sched_slot_aliases(void);
  * that never arrives. */
 uint32_t sched_ticks_seen(void);
 
-/* Nanoseconds summed over every hart that had nothing to run — the measured
- * quantity behind `/proc/stat`'s idle column, accumulated at the one point
- * where a hart's idleness starts and stops rather than sampled. Across four
- * harts it can be four times the uptime, which is what makes it divisible
- * into a proportion. */
-uint64_t sched_idle_ns(void);
-
 /* ── when this hart next needs the timer ───────────────────────────────── */
 
 /* Works out what this hart is waiting for and arms — or **disarms** — its
@@ -569,11 +556,6 @@ void sched_set_dynticks(bool on);
 
 void sched_arm_timer(void);
 
-/* Pokes every hart that is idle, so it looks for the work that has just
- * appeared. With no periodic tick this is the only thing that ends an idle
- * hart's `wfi`. */
-void sched_wake_idle_harts(void);
-
 /* How many times an idle hart's backstop timer found work that should have
  * woken it. Any value but zero is a lost wakeup: the machine kept going
  * because of a timeout rather than because the scheduler was right. */
@@ -597,12 +579,6 @@ struct sched_past_arm_report {
     uint64_t worst_behind_by_source_us[3]; /* slice, beat, sleeper */
 };
 void sched_past_arms(struct sched_past_arm_report *out);
-
-/* Threads found still blocked a second or more past their own deadline — a
- * wake-up that was armed and never arrived. The deadlock detector cannot
- * see these, because a deadline is a reason to believe something will
- * happen, so without this they are a hang with no output at all. */
-uint32_t sched_overdue_wakes(void);
 
 /* Threads that could not be resumed because their saved stack pointer was
  * not inside their own kernel stack. A thread cannot do this to itself:
@@ -659,15 +635,8 @@ void sched_queue_counts(struct sched_queue_counts *out);
  * control for plan K4.2's stage 0. */
 void sched_walk_every_slot(bool on);
 
-/* The running thread's nice value, and setting it. Setting clamps to the
- * permitted range rather than refusing, as POSIX requires, and recomputes
- * the weight the scheduler divides by — so it takes effect at the next
- * scheduling decision rather than at the next slice boundary. False only if
- * there is no running thread to set it on. */
-int32_t sched_nice(void);
 /* A process's nice value: its first live thread's (all start equal). */
 int32_t sched_nice_of(const struct uproc *proc);
-bool sched_set_nice(int32_t nice);
 
 /* **Affinity**: which harts may run the calling thread, as a bitmask of
  * indices into the hart table — not of hart ids, which are the firmware's
@@ -815,8 +784,6 @@ bool sched_raise_on_process(uint32_t pid, uint32_t signo, struct sig_origin from
 bool sched_signal_pending(void);
 uint32_t sched_continue_process(uint32_t pid);
 
-uint32_t sched_rt_priority(void);
-bool sched_rt_is_round_robin(void);
 bool sched_set_rt(uint32_t priority, bool round_robin);
 
 /* The policies, by Linux's numbers. */
@@ -850,8 +817,6 @@ void sched_set_isolated(uint64_t mask);
  * Off means threads switch only at points they chose, which separates what
  * a context switch saves from when one is allowed to happen. */
 void sched_set_preemption(bool on);
-uint64_t sched_isolated(void);
-
 
 /* How long a slice is, in nanoseconds. One value for now: the fair class
  * in Phase 2 computes it per thread from the runnable count and weights. */
