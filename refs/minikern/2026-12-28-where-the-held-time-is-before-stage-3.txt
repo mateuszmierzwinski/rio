@@ -38,7 +38,25 @@ kernel lock at all.
   under the lock, 11 rounds, no fail, no stuck lock, no order breach, no nested entry, no
   drift; a native window opens; the Go checks 40 of 40 on that boot.
 
-It works and it moves little here: of 357,000 resumes in the 20 s, 18,000 are waits of this
+Step 2, the same night: timed waits too (the deadline read from the program under the trap
+handler's guard, a deadline that came answered from the short way).
+
+  three films with the option, three without, the same evening:
+    frames in 20 s                       606, 603, 601   (601, 606, 603)
+    the lock held, of 20 s               11.47, 11.34, 11.28 s   (12.23, 12.43, 12.14 s)
+    harts waiting for it                 18.0, 17.7, 18.3 s   (21.8, 21.7, 20.1 s)
+    futex calls left under the lock      12,276 of 97,153
+  5 minutes of the stress programs: 13 rounds, no fail; 555,138 waits without the lock, 2,017
+  finished under it; a native window opens; the Go checks 40 of 40.
+
+  **It first made the film stutter (106, 409, 110 and 12 frames of 600).** A thread now
+  enters its deadline with the scheduler's lock alone, and the timer's arming read the
+  sleepers' deadlines (and dropped the stale ones) under the kernel lock alone: until then
+  every writer held that one too. A hart armed itself from a heap that was being written and
+  woke its sleepers late. The arming works its answer out under the scheduler's lock now
+  (sched_arm_timer); the untimed step never touched the heap, which is why it showed nothing.
+
+Step 1 alone works and moves little here: of 357,000 resumes in the 20 s, 18,000 are waits of this
 kind. The film's threads sleep in epoll_pwait, in timed futex waits, in reads of sockets and
 in ppoll. Those are the next steps, in this order of what they would move:
   1. timed futex waits (the deadline read from the program under the trap's guard);

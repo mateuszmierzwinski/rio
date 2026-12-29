@@ -360,8 +360,14 @@ back would have looked at (an end, a freeze, a preemption, a signal) is looked a
 under which signals are raised; anything found, or a sleep no wake ended, and the call is finished under the
 kernel lock as the long way finishes it (`trap_finish_under_the_lock`, `fastcall_finish`). Figures and what
 they say of the next steps: `refs/minikern/2026-12-28-where-the-held-time-is-before-stage-3.txt`. It moves
-little under a film (18,000 of 357,000 resumes in 20 s are waits of this kind); timed futex waits, then
-`epoll_pwait` and `ppoll`, then the socket pairs, are where the rest is.
+little under a film (18,000 of 357,000 resumes in 20 s are waits of this kind). **Step 2, the same night:
+timed waits too.** The lock is then held 11.3 to 11.5 s of 20 under the film where it is 12.1 to 12.4 without,
+and 12,000 of 97,000 futex calls are left under it. It showed what the kernel lock had been guarding without
+saying so: the sleepers' deadlines were read by the timer's arming under the kernel lock alone, and a thread
+that enters its deadline under the scheduler's lock raced it (a film at 100 to 400 frames of 600 until
+`sched_arm_timer` worked its answer out under the scheduler's lock). **Whatever a step takes out from under
+the kernel lock, every reader of what it writes must be found first.** Next: `epoll_pwait` and `ppoll`, then
+the socket pairs.
 
 Each is its own step with its own control and its own before-and-after figures. The filesystem, the
 network stack, devices, address spaces and process life stay under the big lock: they are a tenth of a

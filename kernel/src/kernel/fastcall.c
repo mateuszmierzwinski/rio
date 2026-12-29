@@ -186,18 +186,54 @@ static bool futex_wait_not_needed(struct trapframe *tf) {
 }
 
 /* **A futex wait that sleeps, and wakes, without the kernel lock** (plan K4.2, stage 3, step 1;
- * `minikern.waitfree`): a private FUTEX_WAIT with no timeout whose word still matches. The thread
+ * `minikern.waitfree`): a private FUTEX_WAIT, timed or not, whose word still matches. The thread
  * says what it expects, reads the word under the trap handler's guard, and sleeps under the
  * scheduler's lock alone. Woken with nothing wanted of it, it goes back to its program from here.
  * Otherwise its answer is put in the frame and the way back is made under the kernel lock
  * (`fastcall_finish`), as the long way would have made it. */
 static uint64_t slept_on[SMP_MAX_HARTS]; /* the call's first argument, for a restart after a signal */
 
+/* A 64-bit number of the program's at `at`, read as two words under the trap handler's guard. */
+static bool load_user_u64(uint64_t at, uint64_t *out) {
+    uint32_t low = 0, high = 0;
+    if (trap_load_user_word(at, &low) != 0 || trap_load_user_word(at + 4u, &high) != 0) {
+        return false;
+    }
+    *out = (uint64_t)high << 32 | low;
+    return true;
+}
+
+/* The wait's deadline in uptime nanoseconds from its relative `struct timespec` at `timeout` (0:
+ * none, the deadline 0). False for anything the long way must judge or report: an address that is
+ * not the program's or does not hold still, a time that is not one. */
+static bool wait_deadline_of(uint64_t timeout, uint64_t *deadline) {
+    uint64_t seconds = 0, nanos = 0;
+    *deadline = 0;
+    if (timeout == 0) {
+        return true;
+    }
+    if ((timeout & 7u) != 0 || timeout >= USER_TOP - 16u || !load_user_u64(timeout, &seconds) ||
+        !load_user_u64(timeout + 8u, &nanos) || nanos >= 1000000000ull || seconds > 4000000000ull) {
+        return false;
+    }
+    *deadline = timer_ns() + seconds * 1000000000ull + nanos;
+    return true;
+}
+
+/* What the call answers for how its sleep ended. */
+static int64_t wait_answer(enum sched_free_wait how, uint64_t deadline) {
+    if (how == SCHED_FREE_WAIT_WOKEN || how == SCHED_FREE_WAIT_WOKEN_AND_WANTED) {
+        return 0;
+    }
+    return how == SCHED_FREE_WAIT_TIMED_OUT || (deadline != 0 && timer_ns() >= deadline) ? KERR_TIMEDOUT : KERR_INTR;
+}
+
 static bool futex_wait_asleep(struct trapframe *tf) {
     uint32_t op = (uint32_t)tf->x[11], now = 0, h;
-    uint64_t at = tf->x[10];
+    uint64_t at = tf->x[10], deadline = 0;
     enum sched_free_wait how;
-    if (op != (FUTEX_CMD_WAIT | FUTEX_FLAG_PRIVATE) || tf->x[13] != 0 || !futex_address_valid(at) || at >= USER_TOP - 4u) {
+    if (op != (FUTEX_CMD_WAIT | FUTEX_FLAG_PRIVATE) || !futex_address_valid(at) || at >= USER_TOP - 4u ||
+        !wait_deadline_of(tf->x[13], &deadline)) {
         return false;
     }
     sched_futex_expect_user(at);
@@ -205,13 +241,18 @@ static bool futex_wait_asleep(struct trapframe *tf) {
         sched_futex_expect_no_more();
         return false; /* a fault is the long way's; a word that changed is `futex_wait_not_needed`'s */
     }
-    how = sched_futex_wait_user_free(at, 0xffffffffu);
+    if (deadline != 0 && timer_ns() >= deadline) {
+        sched_futex_expect_no_more();
+        tf->x[10] = (uint64_t)(int64_t)KERR_TIMEDOUT; /* no time to wait in: as the long way answers before it would sleep */
+        return true;
+    }
+    how = sched_futex_wait_user_free(at, 0xffffffffu, deadline);
     sched_futex_expect_no_more();
     if (how == SCHED_FREE_WAIT_NOT) {
         return false;
     }
-    tf->x[10] = how == SCHED_FREE_WAIT_NOT_WOKEN ? (uint64_t)(int64_t)KERR_INTR : 0u;
-    if (how != SCHED_FREE_WAIT_WOKEN) {
+    tf->x[10] = (uint64_t)wait_answer(how, deadline);
+    if (how != SCHED_FREE_WAIT_WOKEN && how != SCHED_FREE_WAIT_TIMED_OUT) {
         h = smp_hart_index();
         slept_on[h < SMP_MAX_HARTS ? h : 0u] = at;
         trap_finish_under_the_lock();
@@ -221,7 +262,7 @@ static bool futex_wait_asleep(struct trapframe *tf) {
 
 void fastcall_finish(struct trapframe *tf) {
     uint32_t h = smp_hart_index();
-    if ((int64_t)tf->x[10] == KERR_INTR && sig_call_restarts(SYS_FUTEX, false)) {
+    if ((int64_t)tf->x[10] == KERR_INTR && sig_call_restarts(SYS_FUTEX, tf->x[13] != 0)) {
         signal_note_interrupted(slept_on[h < SMP_MAX_HARTS ? h : 0u], tf->sepc - 4u); /* as the long way notes it */
     }
 }

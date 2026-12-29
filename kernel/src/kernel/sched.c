@@ -3587,7 +3587,7 @@ static bool nothing_is_wanted_of(const struct thread *t) {
            signal_nothing_waits_for(&t->signals, t->proc);
 }
 
-enum sched_free_wait sched_futex_wait_user_free(virt_t addr, uint32_t bits) {
+enum sched_free_wait sched_futex_wait_user_free(virt_t addr, uint32_t bits, uint64_t deadline_ns) {
     SCHED_ENTRY;
     struct thread *t = running_thread();
     bool woken;
@@ -3595,12 +3595,12 @@ enum sched_free_wait sched_futex_wait_user_free(virt_t addr, uint32_t bits) {
         return SCHED_FREE_WAIT_NOT;
     }
     t->stays_free = true;
-    woken = futex_sleep_held(t, space_of(t), addr, 0, bits);
+    woken = futex_sleep_held(t, space_of(t), addr, deadline_ns, bits);
     t->stays_free = false;
     sched_arm_timer();
     futex_waits_without_the_lock++;
-    if (woken && nothing_is_wanted_of(t)) {
-        return SCHED_FREE_WAIT_WOKEN;
+    if (nothing_is_wanted_of(t) && (woken || (deadline_ns != 0 && timer_ns() >= deadline_ns))) {
+        return woken ? SCHED_FREE_WAIT_WOKEN : SCHED_FREE_WAIT_TIMED_OUT;
     }
     futex_waits_finished_under_it++;
     return woken ? SCHED_FREE_WAIT_WOKEN_AND_WANTED : SCHED_FREE_WAIT_NOT_WOKEN;
@@ -4505,9 +4505,12 @@ static bool the_arming_stands(const struct hartstate *h) {
     return stands;
 }
 
+static void arm_the_timer_held(struct hartstate *h);
+
 void sched_arm_timer(void) {
     struct hartstate *h = me();
-    uint64_t when;
+    uint32_t hart = smp_hart_index();
+    bool held = hart < SMP_MAX_HARTS && holds_the_lock(hart);
     /* **Nothing at all unless this scheduler owns the timer.** With the
      * periodic clock still running, arming and disarming here fights it:
      * the comparator holds whatever the periodic schedule last set, and
@@ -4519,6 +4522,22 @@ void sched_arm_timer(void) {
     if (the_arming_stands(h)) {
         return;
     }
+    /* **Under the scheduler's lock**: working the answer out reads the sleepers' deadlines and drops
+     * the stale ones, and since stage 3 a thread enters its deadline with that lock alone
+     * (`sched_futex_wait_user_free`). Before, every such writer held the kernel lock, as this
+     * caller does; a film stuttered (100 to 400 frames of 600) on timers armed from a heap read while
+     * it was being written. */
+    if (!held && hart < SMP_MAX_HARTS) {
+        take_the_lock(hart);
+    }
+    arm_the_timer_held(h);
+    if (!held && hart < SMP_MAX_HARTS) {
+        give_the_lock(hart);
+    }
+}
+
+static void arm_the_timer_held(struct hartstate *h) {
+    uint64_t when;
     h->armed_at = arming_changes + 1u; /* before the answer is worked out: a change during it is seen next time */
     h->armed_for = h->current, h->armed_slice = h->slice_started, h->armed_ns = timer_ns_recent();
     when = next_deadline(h);

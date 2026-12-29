@@ -612,8 +612,12 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   (U-Boot, `fatload nvme 0:1 0x82000000 minikern.bin`, bootargs plus the option, `booti`). The stress
   for it: `exitrace`, `racestress`, `closing_test`, `futex_test`, `pollwait_test`, `pthread_test`,
   `unixfd_test`, `vforkexit` in a loop.
+- **The sleepers' deadlines are the scheduler's lock's** (2026-12-28). `sched_arm_timer` works its answer out
+  under it (it takes it when its caller does not hold it): `earliest_deadline` reads the heap and drops stale
+  entries, and since stage 3 a thread enters a deadline without the kernel lock. Read under the kernel lock
+  alone, harts armed late and a film ran at 100 to 400 frames of 600.
 - **`minikern.waitfree`: a futex wait with no kernel lock, asleep or awake** (2026-12-28, plan K4.2 stage 3
-  step 1, off by default). A private `FUTEX_WAIT` with no timeout is made in the trap handler's short way:
+  steps 1 and 2, off by default). A private `FUTEX_WAIT`, timed or not, is made in the trap handler's short way:
   expect, read the word, sleep under the scheduler's lock (`sched_futex_wait_user_free`), and return to the
   program without the kernel lock when nothing is wanted of the thread. **A short call may sleep now**: after
   it the hart may be another one (`answer_without_the_lock` asks again), and a call that must be finished

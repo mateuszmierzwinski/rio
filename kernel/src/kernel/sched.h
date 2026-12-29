@@ -428,22 +428,25 @@ bool sched_futex_nobody_waits_user(virt_t addr);
 void sched_wake_without_the_kernel_lock(bool on);
 bool sched_futex_wake_user_free(virt_t addr, uint32_t count, uint32_t bits, uint32_t *woke);
 
-/* Plan K4.2, stage 3, step 1 (`minikern.waitfree`, off while it is new): a private futex wait with
- * no timeout sleeps under the scheduler's lock alone and its thread, resumed, takes no kernel lock.
+/* Plan K4.2, stage 3, steps 1 and 2 (`minikern.waitfree`, off while it is new): a private futex wait,
+ * with a deadline (uptime nanoseconds) or none (0), sleeps under the scheduler's lock alone and its
+ * thread, resumed, takes no kernel lock.
  * Called from the trap handler's short way after `sched_futex_expect_user` and the look at the word.
  * NOT: not this way (the option is off, or the thread is ended, freezing or holds something), and
- * nothing was done. WOKEN: woken, and nothing is wanted of the thread on its way back: it returns to
- * its program as it is. The other two have slept and must be finished under the kernel lock, as the
- * long way finishes: woken with something wanted (a signal, a preemption, an end), or not woken (a
- * signal ended the sleep: the call answers KERR_INTR). */
+ * nothing was done. WOKEN and TIMED_OUT: woken, or its deadline came, and nothing is wanted of the
+ * thread on its way back: it returns to its program as it is. The other two have slept and must be
+ * finished under the kernel lock, as the long way finishes: woken with something wanted (a signal, a
+ * preemption, an end), or not woken (the caller tells a deadline that came, KERR_TIMEDOUT, from a
+ * signal that ended the sleep, KERR_INTR). */
 enum sched_free_wait {
     SCHED_FREE_WAIT_NOT,
     SCHED_FREE_WAIT_WOKEN,
+    SCHED_FREE_WAIT_TIMED_OUT,
     SCHED_FREE_WAIT_WOKEN_AND_WANTED,
     SCHED_FREE_WAIT_NOT_WOKEN,
 };
 void sched_wait_without_the_kernel_lock(bool on);
-enum sched_free_wait sched_futex_wait_user_free(virt_t addr, uint32_t bits);
+enum sched_free_wait sched_futex_wait_user_free(virt_t addr, uint32_t bits, uint64_t deadline_ns);
 
 /* Moves up to `count` waiters from the user futex `from` to `to` without
  * waking them (FUTEX_REQUEUE): a condition variable's broadcast hands its
