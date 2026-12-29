@@ -49,6 +49,12 @@ int fatmount_flush(struct fat *fs);
  * a "safely remove" in the right-click menu, and a warning when it was not
  * used). Names made, removed or moved are still flushed at once. */
 void fatmount_flush_later(struct fat *fs, bool later);
+
+/* The mounted volume scanned, and with `fix` repaired (core/fat, fat_check),
+ * with nobody else in it meanwhile. KERR_NOMEM without memory for its
+ * table of clusters; else fat_check's answer. */
+int fatmount_check(struct fat *fs, bool fix, struct fat_check_report *r,
+                   void (*progress)(void *self, uint32_t permille, const char *what), void *self);
 int fatmount_flush_owed(struct fat *fs);
 
 extern const struct vfs_ops fatmount_vfs_ops;

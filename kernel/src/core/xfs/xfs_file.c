@@ -296,6 +296,27 @@ static int zero_blocks(struct xfs *fs, uint64_t fsb, uint32_t count) {
     return rc;
 }
 
+void xfs_expect_size(struct xfs *fs, uint64_t ino, uint64_t bytes) {
+    fs->expect_ino = ino;
+    fs->expect_blocks = (bytes + fs->blocksize - 1u) >> fs->blocklog;
+}
+
+/* How long a free extent a new run of the file should be placed in: for the
+ * file that said how large it will be, what is still to come of it (the run
+ * included); 0 for any other, which is the run's own length. */
+static uint32_t room_to_ask_for(const struct xfs *fs, const struct xfs_inode *ip, const struct xfs_fork_map *m,
+                                uint32_t count) {
+    uint64_t have = 0, left;
+    if (fs->expect_ino != ip->ino || fs->expect_blocks == 0) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < m->count; i++) {
+        have += m->e[i].blockcount;
+    }
+    left = fs->expect_blocks > have ? fs->expect_blocks - have : 0;
+    return left > count ? (uint32_t)(left > 0xffffffffull ? 0xffffffffu : left) : 0;
+}
+
 /* `count` blocks in a row from an allocation group, next to the file's last
  * one when those are free, recorded in the reverse map and then in the map.
  * KERR_NOSPC when no group has that many in a row: the caller asks for fewer.
@@ -314,7 +335,9 @@ static int grow_from_group(struct xfs *fs, const struct xfs_inode *ip, struct xf
         agno = xfs_fsb_ag(fs, last->startblock);
         want = (uint32_t)((last->startblock + last->blockcount) & mask);
     }
+    fs->place_for = room_to_ask_for(fs, ip, m, count);
     rc = xfs_alloc_somewhere(fs, &agno, count, want, &got);
+    fs->place_for = 0;
     if (rc != KERR_OK) {
         return rc;
     }

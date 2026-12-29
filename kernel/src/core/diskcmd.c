@@ -142,8 +142,8 @@ int diskcmd_parse(const char *text, uint32_t n, struct diskcmd *out) {
         out->verb = DISKCMD_FORMAT;
         return parse_format(&r, out);
     }
-    if (same(verb, "eject")) {
-        out->verb = DISKCMD_EJECT;
+    if (same(verb, "eject") || same(verb, "check") || same(verb, "repair")) {
+        out->verb = same(verb, "eject") ? DISKCMD_EJECT : (same(verb, "check") ? DISKCMD_CHECK : DISKCMD_REPAIR);
         return at_end(&r) ? KERR_OK : KERR_INVAL;
     }
     return KERR_INVAL;

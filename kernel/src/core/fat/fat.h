@@ -143,4 +143,46 @@ struct fat_mkfs_options {
  * FAT can name (512 to 4096 bytes). Judged by `fsck.fat` (fat_mkfs_test). */
 int fat_mkfs(const struct blockdev *dev, const struct fat_mkfs_options *opt);
 
+/* ── checking and repair (fat_check.c; plan K10.10) ────────────────────────
+ *
+ * What a scan of a FAT volume looks at, as ScanDisk did: that the copies of
+ * the table agree; that every file's and folder's chain runs through
+ * clusters that are its own and ends; that a file's size and its chain
+ * agree; and that no allocated cluster is left that nothing owns. With
+ * `fix` each is put right the plain way: the copies made the first's, a
+ * chain cut where it goes wrong, a size made its chain's (or a chain cut to
+ * its size), lost clusters freed, the free count set. */
+struct fat_check_opts {
+    bool fix;            /* repair what is found; else write nothing */
+    uint8_t *arena;      /* a bit a cluster and the folders still to visit: fat_check_arena bytes */
+    uint64_t arena_bytes;
+    /* Told how far it is, in thousandths, and what it is doing. May be NULL. */
+    void (*progress)(void *self, uint32_t permille, const char *what);
+    void *self;
+};
+
+struct fat_check_report {
+    uint32_t folders, files;  /* looked at */
+    uint32_t table_differs;   /* entries on which the copies of the table disagree */
+    uint32_t chains_cut;      /* chains that ran into a free, bad or impossible cluster */
+    uint32_t crossed;         /* chains that ran into a cluster another file has */
+    uint32_t sizes_wrong;     /* a size larger than its chain holds, or a chain longer than its size needs */
+    uint32_t lost_chains;     /* chains of allocated clusters that nothing owns */
+    uint32_t lost_clusters;   /* and the clusters in them */
+    uint32_t free_wrong;      /* 1 when the free count that is kept was not the table's */
+};
+
+/* How much arena a check of `fs` needs. */
+uint64_t fat_check_arena(const struct fat *fs);
+
+/* Everything found, counted once each. */
+uint32_t fat_check_found(const struct fat_check_report *r);
+
+/* Checks `fs`, which must be mounted (and writable to fix). KERR_OK:
+ * nothing was wrong, or everything found was repaired. KERR_UCLEAN: not
+ * fixing, and something was found. KERR_NOMEM: the arena is too small (too
+ * many folders wait to be visited). KERR_ROFS: asked to fix a volume that
+ * is not writable. Any other: the device's. */
+int fat_check(struct fat *fs, const struct fat_check_opts *o, struct fat_check_report *r);
+
 #endif

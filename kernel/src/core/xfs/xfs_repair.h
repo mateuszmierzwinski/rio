@@ -116,6 +116,9 @@ int xfs_rp_refuse(struct xfs_rp *rp, int rc, const char *why);
 /* R2: every group's headers and trees against the geometry; counts
  * `header_faults`, records the damaged groups (R5). KERR_NOTSUP for what is
  * not rebuilt: a secondary superblock, the geometry, too many groups. */
+/* How far the run is, for whoever watches (xfs_repair_watch): thousandths, and what it is doing. */
+void xfs_rp_tell(uint32_t permille, const char *what);
+
 int xfs_rp_headers(struct xfs_rp *rp);
 
 /* R3: the table — every chunk, every inode in it verified. KERR_NOMEM with

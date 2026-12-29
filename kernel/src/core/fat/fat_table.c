@@ -42,8 +42,14 @@ static uint64_t entry_offset(const struct fat *fs, uint32_t c) {
 }
 
 int fat_get(struct fat *fs, uint32_t c, uint32_t *value) {
+    return fat_get_copy(fs, 0, c, value);
+}
+
+int fat_get_copy(struct fat *fs, uint32_t copy, uint32_t c, uint32_t *value) {
     uint8_t b[4] = {0, 0, 0, 0};
-    int rc = fat_pread(fs, fs->fat_start + entry_offset(fs, c), b, fs->type == 32 ? 4u : 2u);
+    int rc = copy < fs->fats
+                 ? fat_pread(fs, fs->fat_start + copy * fs->fat_bytes + entry_offset(fs, c), b, fs->type == 32 ? 4u : 2u)
+                 : KERR_INVAL;
     if (rc != KERR_OK) {
         return rc;
     }

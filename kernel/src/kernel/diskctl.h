@@ -58,4 +58,12 @@ void diskctl_set_model_of(const char *(*model_of)(const char *kind));
  * kernel's sync), called before a disk is ejected. */
 void diskctl_set_sync(int (*sync)(void));
 
+/* Who checks and who repairs the XFS volume a path is on (the mount layer's
+ * xfsmount_check and xfsmount_repair): `check <volume>` and `repair
+ * <volume>` use them, and report through /proc/diskctl's `progress
+ * <thousandths> <what>` and `report <what was found>` lines. */
+struct xfs_repair_report;
+void diskctl_set_xfs(int (*check)(const char *path, struct xfs_repair_report *r),
+                     int (*repair)(const char *path, struct xfs_repair_report *r));
+
 #endif

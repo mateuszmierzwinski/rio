@@ -154,6 +154,11 @@ const char *fdobjects_path_of(int32_t fd);
  * KERR_INVAL, as on Linux. */
 int fdobjects_sync(int32_t fd);
 
+/* The file open on `fd` says it will grow to `bytes` (fallocate with
+ * FALLOC_FL_KEEP_SIZE): a hint to where its blocks are placed, nothing
+ * more. KERR_NOTSUP for anything but a file on this kernel's XFS. */
+int fdobjects_expect_size(int32_t fd, uint64_t bytes);
+
 /* A descriptor opened for writing: the identity its record locks are kept
  * under (and its `st_ino`), fixed at open so that a silly-rename after an
  * unlink does not orphan the locks. KERR_BADF for any other descriptor. */

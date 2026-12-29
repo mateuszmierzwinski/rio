@@ -27,6 +27,7 @@
 #include "plan.h"
 #include "ui.h"
 #include "ui_popup.h"
+#include "defrag_run.h"
 #include "widgets.h"
 
 #define START_W 880
@@ -46,10 +47,10 @@
 #define KEY_RETURN 0xff0du
 #define KEY_ESCAPE 0xff1bu
 
-enum sheet { SHEET_NONE, SHEET_ERASE, SHEET_PARTITION, SHEET_CONFIRM, SHEET_BUSY, SHEET_SAID };
+enum sheet { SHEET_NONE, SHEET_ERASE, SHEET_PARTITION, SHEET_CONFIRM, SHEET_BUSY, SHEET_SAID, SHEET_SCAN, SHEET_DEFRAG };
 enum row_kind { ROW_HEAD, ROW_DISK, ROW_PART };
-enum act { ACT_MOUNT = 1, ACT_PARTITION, ACT_ERASE, ACT_EJECT }; /* what a row of the right-click menu does */
-#define MENU_MAX 4u
+enum act { ACT_MOUNT = 1, ACT_SCAN, ACT_DEFRAG, ACT_PARTITION, ACT_ERASE, ACT_EJECT }; /* what a row of the right-click menu does */
+#define MENU_MAX 6u
 
 struct row {
     enum row_kind kind;
@@ -85,6 +86,11 @@ static struct {
     char said[240];              /* what the last work came to; a '\n' starts a new line */
     bool said_bad;
     const char *said_title;      /* over it, when it is not "Done" or "It did not work" */
+    bool scan_repairs;           /* the scan sheet: repair what is found, or only look */
+    bool scanning;               /* the work that runs is a scan: its own picture, and a report at its end */
+    uint32_t scan_permille;      /* how far the kernel says it is */
+    char scan_what[64];          /* and what it says it is doing */
+    struct defrag_job seen;      /* the defragmenter's numbers and map, as last looked at */
     struct ui_popup popup;       /* the right-click menu over the sidebar */
     struct ui_popup_item popup_item[MENU_MAX];
 } s;
@@ -284,6 +290,26 @@ static bool may_mount(bool *unmount) {
     return s.list.part[p].mounted || strcmp(s.list.part[p].fstype, "unknown") != 0;
 }
 
+static const char *reason(int failed);
+static void open_defrag(void);
+
+/* The defragmenter's job: one, the window's. */
+static struct defrag_job job = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+/* Whether the picked-out volume can be defragmented: XFS, mounted (its files
+ * are rewritten through it), and not one the system runs from (a program
+ * that has a file open would keep the old copy). */
+static bool may_defrag(void) {
+    uint32_t p = chosen_part();
+    return p < s.list.parts && strcmp(s.list.part[p].fstype, "xfs") == 0 && s.list.part[p].mounted && !s.list.part[p].guarded;
+}
+
+/* Whether the picked-out thing is a volume whose filesystem can be scanned. */
+static bool may_scan(void) {
+    uint32_t p = chosen_part();
+    return p < s.list.parts && strcmp(s.list.part[p].fstype, "unknown") != 0;
+}
+
 static uint64_t chosen_bytes(void) {
     uint32_t p = chosen_part(), d = chosen_disk();
     if (p < s.list.parts) {
@@ -299,6 +325,7 @@ static void draw_toolbar(void) {
     bool unmount = false, mount = may_mount(&unmount);
     canvas_fill(w.canvas, (struct canvas_rect){0, UI_CONTENT_TOP, WIDTH, BAR_H}, widgets_side());
     widgets_text(&w, PAD, UI_CONTENT_TOP + 34, 19.0f, "Disk Utility", look_ink());
+    widgets_button(&w, tool(3), "First Aid", false, may_scan());
     widgets_button(&w, tool(2), "Partition", false, chosen_disk() < s.list.disks);
     widgets_button(&w, tool(1), "Erase", false, may_erase());
     widgets_button(&w, tool(0), unmount ? "Unmount" : "Mount", false, mount);
@@ -632,10 +659,174 @@ static void draw_confirm(void) {
     widgets_button(&w, foot(c, 1), "Cancel", false, true);
 }
 
+static struct canvas_rect scan_card(void) {
+    return card(460, 280);
+}
+
+/* The scan's options, as ScanDisk asked them: only look, or repair too. A
+ * volume the system stands on is only looked at. */
+static void draw_scan(void) {
+    struct widgets w = pen();
+    struct canvas_rect c = scan_card();
+    uint32_t p = chosen_part();
+    char title[96], line[96], size[32];
+    bool guarded = p < s.list.parts && s.list.part[p].guarded;
+    snprintf(title, sizeof title, "First Aid for \"%s\"", chosen_title());
+    draw_card(c, title);
+    disklist_size(chosen_bytes(), size, sizeof size);
+    snprintf(line, sizeof line, "%s volume  \xe2\x80\xa2  %s", p < s.list.parts ? format_name(s.list.part[p].fstype) : "", size);
+    widgets_text(&w, c.x + PAD, c.y + 64, 13.0f, line, look_ink());
+    widgets_text(&w, c.x + PAD, c.y + 84, 12.0f, "Its filesystem is scanned for damage from end to end.", look_grey());
+    widgets_text(&w, c.x + PAD, control(c, 1).y + 20, 13.0f, "What to do", look_ink());
+    widgets_pair(&w, control(c, 1), "Scan only", "Scan and repair", s.scan_repairs && !guarded, !guarded);
+    if (guarded) {
+        widgets_text(&w, c.x + PAD, control(c, 1).y + 52, 12.0f, "The system runs from it: it is only scanned.", look_grey());
+    }
+    widgets_button(&w, foot(c, 0), "Start", true, true);
+    widgets_button(&w, foot(c, 1), "Cancel", false, true);
+    if (p < s.list.parts && strcmp(s.list.part[p].fstype, "xfs") == 0) {
+        widgets_button(&w, foot(c, 2), "Defragment...", false, may_defrag());
+    }
+}
+
+/* ── the defragmenter (plan K10.11) ────────────────────────────────────── */
+
+#define CELL 13 /* a block of the grid and its gap */
+
+static struct canvas_rect defrag_card(void) {
+    return card((int32_t)DEFRAG_COLS * CELL + 2 * PAD - 1, 430);
+}
+
+/* A block's colour: free pale, used the fuller the deeper; one being read
+ * amber, one being written green and beating, one moved teal. */
+static canvas_color block_colour(uint8_t level, uint8_t mark) {
+    uint32_t beat = (uint32_t)(seconds_now() * 6.0) & 1u;
+    switch (mark) {
+    case DEFRAG_READING:
+        return canvas_rgba(240, 160, 40, 255);
+    case DEFRAG_WRITING:
+        return beat != 0 ? canvas_rgba(70, 215, 125, 255) : canvas_rgba(40, 165, 95, 255);
+    case DEFRAG_MOVED:
+        return canvas_rgba(40, 170, 190, 255);
+    default:
+        break;
+    }
+    return level == 0 ? widgets_free() : canvas_rgba(47, 111, 192, (uint8_t)(90u + level * 18u));
+}
+
+static void draw_the_blocks(struct canvas_rect c) {
+    struct widgets w = pen();
+    for (uint32_t i = 0; i < DEFRAG_CELLS; i++) {
+        struct canvas_rect b = {c.x + PAD + (int32_t)(i % DEFRAG_COLS) * CELL, c.y + 92 + (int32_t)(i / DEFRAG_COLS) * CELL,
+                                CELL - 2, CELL - 2};
+        canvas_round_rect(w.canvas, b, 2, widgets_free()); /* under a pale one, so every block has the same ground */
+        canvas_round_rect(w.canvas, b, 2, block_colour(s.seen.map.level[i], s.seen.map.mark[i]));
+    }
+}
+
+/* The legend under the grid: a block of each colour and what it means. */
+static void draw_the_legend(struct canvas_rect c, int32_t y) {
+    static const struct {
+        const char *name;
+        uint8_t level, mark;
+    } kinds[] = {{"Free", 0, DEFRAG_PLAIN}, {"Used", 8, DEFRAG_PLAIN}, {"In pieces", 0, DEFRAG_READING},
+                 {"Being written", 0, DEFRAG_WRITING}, {"Moved", 0, DEFRAG_MOVED}};
+    struct widgets w = pen();
+    int32_t x = c.x + PAD;
+    for (uint32_t i = 0; i < sizeof kinds / sizeof kinds[0]; i++) {
+        canvas_round_rect(w.canvas, (struct canvas_rect){x, y - 10, 11, 11}, 2, widgets_free());
+        canvas_round_rect(w.canvas, (struct canvas_rect){x, y - 10, 11, 11}, 2, block_colour(kinds[i].level, kinds[i].mark));
+        widgets_text(&w, x + 18, y, 12.0f, kinds[i].name, look_grey());
+        x += 138;
+    }
+}
+
+/* What the defragmenter is doing, in a line, and how far in thousandths (0 while it only looks). */
+static uint32_t defrag_words(char *line, size_t room) {
+    const struct defrag_job *j = &s.seen;
+    switch (j->phase) {
+    case DEFRAG_ANALYSING:
+        snprintf(line, room, "Analysing: %u files looked at, %u in pieces", j->files, j->in_pieces);
+        return 0;
+    case DEFRAG_ANALYSED:
+        if (j->in_pieces != 0) {
+            snprintf(line, room, "%u of %u files lie in pieces.", j->in_pieces, j->files);
+        } else {
+            snprintf(line, room, "None of its %u files lies in pieces: there is nothing to do.", j->files);
+        }
+        return 0;
+    case DEFRAG_MOVING:
+        snprintf(line, room, "Moving %u of %u: %.60s", j->done + 1u, j->in_pieces, j->now);
+        return j->in_pieces != 0 ? j->done * 1000u / j->in_pieces : 0;
+    case DEFRAG_DONE:
+        snprintf(line, room, "Done: %u of %u files rewritten into fewer pieces.", j->improved, j->in_pieces);
+        return 1000u;
+    case DEFRAG_FAILED:
+        snprintf(line, room, "It could not be analysed: %s.", reason(j->failed));
+        return 0;
+    default:
+        snprintf(line, room, " ");
+        return 0;
+    }
+}
+
+/* The defragmenter (Matt, 2026-12-29: as Windows 98's, more modern): the
+ * volume as a grid of blocks, what is happening in words, how far, and the
+ * buttons for where it is: Start after the analysis, Stop while it moves. */
+static void draw_defrag(void) {
+    struct widgets w = pen();
+    struct canvas_rect c = defrag_card(), bar = {c.x + PAD, c.y + 318, c.w - 2 * PAD - 60, 12};
+    char title[96], line[160], percent[16];
+    uint32_t permille = defrag_words(line, sizeof line);
+    const struct widgets_part done[2] = {{permille, widgets_accent(), false}, {1000u - permille, widgets_free(), false}};
+    bool busy = s.seen.phase == DEFRAG_ANALYSING || s.seen.phase == DEFRAG_MOVING;
+    snprintf(title, sizeof title, "Defragment \"%s\"", chosen_title());
+    draw_card(c, title);
+    widgets_text(&w, c.x + PAD, c.y + 66, 13.0f, line, look_ink());
+    draw_the_blocks(c);
+    draw_the_legend(c, c.y + 92 + (int32_t)DEFRAG_ROWS * CELL + 22);
+    if (s.seen.phase == DEFRAG_ANALYSING) {
+        widgets_busy(&w, bar, seconds_now());
+    } else {
+        widgets_bar(&w, bar, done, 2);
+        snprintf(percent, sizeof percent, "%u%%", permille / 10u);
+        widgets_text_right(&w, c.x + c.w - PAD, bar.y + 11, 14.0f, percent, look_ink());
+    }
+    widgets_text(&w, c.x + PAD, c.y + 356, 12.0f,
+                 busy ? "Do not unplug the disk." : "A file is copied into free space in one piece, then takes the old one's place.", look_grey());
+    widgets_button(&w, foot(c, 0), s.seen.phase == DEFRAG_MOVING ? "Stop" : "Start", true,
+                   s.seen.phase == DEFRAG_MOVING || (s.seen.phase == DEFRAG_ANALYSED && s.seen.in_pieces != 0));
+    widgets_button(&w, foot(c, 1), "Close", false, !busy);
+}
+
+/* The scan as it runs, as ScanDisk showed it: the drive with its light
+ * blinking, how far it is as a bar and a number, and what it is doing. */
+static void draw_scanning(void) {
+    struct widgets w = pen();
+    struct canvas_rect c = scan_card(), bar = {c.x + 104, c.y + 112, c.w - 104 - PAD - 56, 14};
+    const struct widgets_part done[2] = {{s.scan_permille, widgets_accent(), false}, {1000u - s.scan_permille, widgets_free(), false}};
+    bool lit = ((uint64_t)(seconds_now() * 5.0) & 1u) != 0; /* five flickers in two seconds */
+    char title[96], percent[16];
+    snprintf(title, sizeof title, "%s \"%s\"", s.scan_repairs ? "Scanning and repairing" : "Scanning", chosen_title());
+    draw_card(c, title);
+    widgets_drive(&w, (struct canvas_rect){c.x + PAD, c.y + 76, 64, 64}, true, widgets_accent());
+    canvas_round_rect(w.canvas, (struct canvas_rect){c.x + PAD + 30, c.y + 97, 9, 9}, 4, /* on the drive's face, top right */
+                      lit ? canvas_rgba(120, 255, 150, 255) : canvas_rgba(20, 70, 45, 255));
+    widgets_text(&w, bar.x, c.y + 96, 13.0f, s.scan_what[0] != '\0' ? s.scan_what : "Starting", look_ink());
+    widgets_bar(&w, bar, done, 2);
+    snprintf(percent, sizeof percent, "%u%%", s.scan_permille / 10u);
+    widgets_text_right(&w, c.x + c.w - PAD, bar.y + 12, 14.0f, percent, look_ink());
+    widgets_text(&w, c.x + PAD, c.y + 190, 12.0f, "Do not unplug the disk.", look_grey());
+}
+
 static void draw_busy(void) {
     struct widgets w = pen();
     struct canvas_rect c = small_card();
     char line[80];
+    if (s.scanning) {
+        draw_scanning();
+        return;
+    }
     uint32_t step = s.step < s.plan.count ? s.step : s.plan.count - 1u;
     draw_card(c, "Working…");
     plan_say(&s.plan.step[step], line, sizeof line);
@@ -678,6 +869,12 @@ static void draw_sheet(void) {
     case SHEET_SAID:
         draw_said();
         break;
+    case SHEET_SCAN:
+        draw_scan();
+        break;
+    case SHEET_DEFRAG:
+        draw_defrag();
+        break;
     default:
         break;
     }
@@ -689,6 +886,10 @@ static const char *act_name(enum act a) {
     case ACT_MOUNT:
         (void)may_mount(&unmount);
         return unmount ? "Unmount" : "Mount";
+    case ACT_SCAN:
+        return "Scan and repair...";
+    case ACT_DEFRAG:
+        return "Defragment...";
     case ACT_PARTITION:
         return "Partition...";
     case ACT_ERASE:
@@ -793,6 +994,56 @@ static const char *reason(int failed) {
     }
 }
 
+/* The kernel's lines about the scan that runs or ran: how far, doing what,
+ * and its report (`progress <thousandths> <what>`, `report <text>`). */
+static void read_the_scan(char *report, size_t room) {
+    char text[1024];
+    const char *line;
+    unsigned permille = 0;
+    report[0] = '\0';
+    if (!read_text("/proc/diskctl", text, sizeof text)) {
+        return;
+    }
+    line = strstr(text, "\nprogress ");
+    if (line != NULL && sscanf(line, "\nprogress %u %63[^\n]", &permille, s.scan_what) >= 1) {
+        s.scan_permille = permille > 1000u ? 1000u : permille;
+    }
+    line = strstr(text, "\nreport ");
+    if (line != NULL) {
+        char found[512] = "";
+        (void)sscanf(line, "\nreport %*s %511[^\n]", found); /* past "xfs" or "vfat" */
+        snprintf(report, room, "%s", found);
+    }
+}
+
+/* The scan's end said: nothing found, what was found (and repaired), or why
+ * it could not be done. The report's commas become lines. */
+static void scan_ended(void) {
+    char report[512], text[240];
+    unsigned found = 0;
+    bool clean, dirty = s.failed == EUCLEAN;
+    read_the_scan(report, sizeof report);
+    s.scanning = false;
+    (void)sscanf(report, "found %u", &found);
+    clean = (s.failed == 0 || dirty) && found == 0;
+    if (s.failed != 0 && !dirty) {
+        snprintf(text, sizeof text, "The scan did not finish:\n%s.", reason(s.failed));
+    } else if (clean) {
+        snprintf(text, sizeof text, "Nothing is wrong with it.");
+    } else {
+        const char *list = strchr(report, ':');
+        snprintf(text, sizeof text, "%u thing%s %s.\n%.150s", found, found == 1 ? "" : "s",
+                 s.scan_repairs ? "found and repaired" : "found; nothing was changed", list != NULL ? list + 2 : "");
+    }
+    for (char *c = text; *c != '\0'; c++) {
+        if (c[0] == ',' && c[1] == ' ') {
+            c[0] = ' ', c[1] = '\n';
+        }
+    }
+    say(s.failed != 0 && !dirty, text);
+    s.said_title = clean ? "No problems found" : (s.failed != 0 && !dirty ? "Not scanned" : (s.scan_repairs ? "Repaired" : "Problems found"));
+}
+
 /* The worker has finished: joined, the list read again, the outcome said.
  * A mount that failed after the rest worked is said as done, with that. */
 static void work_ended(void) {
@@ -803,6 +1054,10 @@ static void work_ended(void) {
     s.text[0] = '\0';
     read_the_disks();
     plan_say(&s.plan.step[step], what, sizeof what);
+    if (s.scanning) {
+        scan_ended();
+        return;
+    }
     if (s.failed == 0 && s.plan.step[s.plan.count - 1u].kind == PLAN_MOUNT) {
         snprintf(text, sizeof text, "It is ready to use at %s.", s.plan.step[s.plan.count - 1u].at);
         say(false, text);
@@ -818,6 +1073,70 @@ static void work_ended(void) {
 }
 
 /* ── events ────────────────────────────────────────────────────────────── */
+
+/* The defragmenter opened on the picked-out volume: the analysis starts at once. */
+static void open_defrag(void) {
+    uint32_t p = chosen_part();
+    if (!may_defrag()) {
+        return;
+    }
+    defrag_analyse(&job, s.list.part[p].mount);
+    defrag_look(&job, &s.seen);
+    s.sheet = SHEET_DEFRAG;
+}
+
+static void press_defrag(int32_t x, int32_t y) {
+    struct canvas_rect c = defrag_card();
+    bool busy = s.seen.phase == DEFRAG_ANALYSING || s.seen.phase == DEFRAG_MOVING;
+    if (widgets_inside(foot(c, 0), x, y) && s.seen.phase == DEFRAG_MOVING) {
+        job.stop = true; /* it ends after the file in hand */
+    } else if (widgets_inside(foot(c, 0), x, y) && s.seen.phase == DEFRAG_ANALYSED && s.seen.in_pieces != 0) {
+        defrag_move(&job);
+    } else if (widgets_inside(foot(c, 1), x, y) && !busy) {
+        defrag_settle(&job);
+        s.sheet = SHEET_NONE;
+        s.text[0] = '\0';
+        read_the_disks();
+    }
+}
+
+static void open_scan(void) {
+    if (may_scan()) {
+        s.scan_repairs = false;
+        s.sheet = SHEET_SCAN;
+    }
+}
+
+/* The scan started: one question to the kernel, asked by the worker while
+ * the window shows how far it is. */
+static void start_the_scan(void) {
+    uint32_t p = chosen_part();
+    bool repair = s.scan_repairs && p < s.list.parts && !s.list.part[p].guarded;
+    if (p >= s.list.parts) {
+        return;
+    }
+    s.plan = (struct plan){.count = 1};
+    s.plan.step[0].kind = PLAN_ASK;
+    snprintf(s.plan.step[0].text, sizeof s.plan.step[0].text, "%s %s", repair ? "repair" : "check", s.list.part[p].name);
+    s.scan_repairs = repair;
+    s.scan_permille = 0, s.scan_what[0] = '\0';
+    s.scanning = true;
+    start_the_plan();
+    s.scanning = s.sheet == SHEET_BUSY;
+}
+
+static void press_scan(int32_t x, int32_t y) {
+    struct canvas_rect c = scan_card();
+    if (widgets_inside(control(c, 1), x, y)) {
+        s.scan_repairs = widgets_pair_second(control(c, 1), x);
+    } else if (widgets_inside(foot(c, 0), x, y)) {
+        start_the_scan();
+    } else if (widgets_inside(foot(c, 1), x, y)) {
+        s.sheet = SHEET_NONE;
+    } else if (widgets_inside(foot(c, 2), x, y) && may_defrag()) {
+        open_defrag();
+    }
+}
 
 static void open_erase(void) {
     uint32_t p = chosen_part(), d = chosen_disk();
@@ -940,6 +1259,10 @@ static bool press_sheet(int32_t x, int32_t y) {
     }
     if (s.sheet == SHEET_PARTITION) {
         press_partition(x, y);
+    } else if (s.sheet == SHEET_SCAN) {
+        press_scan(x, y);
+    } else if (s.sheet == SHEET_DEFRAG) {
+        press_defrag(x, y);
     } else if (s.sheet == SHEET_CONFIRM && widgets_inside(foot(c, 0), x, y)) {
         start_the_plan();
     } else if (s.sheet == SHEET_CONFIRM && widgets_inside(foot(c, 1), x, y)) {
@@ -1018,6 +1341,12 @@ static void open_menu(int32_t x, int32_t y) {
     if (may_mount(&unmount)) {
         s.popup_item[n++] = (struct ui_popup_item){.id = ACT_MOUNT};
     }
+    if (may_scan()) {
+        s.popup_item[n++] = (struct ui_popup_item){.id = ACT_SCAN};
+    }
+    if (may_defrag()) {
+        s.popup_item[n++] = (struct ui_popup_item){.id = ACT_DEFRAG};
+    }
     if (s.chosen_disk && d < s.list.disks) {
         s.popup_item[n++] = (struct ui_popup_item){.id = ACT_PARTITION};
     }
@@ -1039,6 +1368,12 @@ static void do_act(uint32_t act) {
     case ACT_MOUNT:
         mount_or_unmount();
         break;
+    case ACT_SCAN:
+        open_scan();
+        break;
+    case ACT_DEFRAG:
+        open_defrag();
+        break;
     case ACT_PARTITION:
         open_partition();
         break;
@@ -1054,7 +1389,9 @@ static void do_act(uint32_t act) {
 }
 
 static void press_window(int32_t x, int32_t y) {
-    if (widgets_inside(tool(2), x, y)) {
+    if (widgets_inside(tool(3), x, y)) {
+        open_scan();
+    } else if (widgets_inside(tool(2), x, y)) {
         open_partition();
     } else if (widgets_inside(tool(1), x, y)) {
         open_erase();
@@ -1131,7 +1468,16 @@ static void take_size(int32_t width, int32_t height) {
 
 /* What a second brings: the worker's end, the busy bar's next place, a disk come or gone. */
 static void tick(void) {
+    if (s.sheet == SHEET_DEFRAG) {
+        defrag_look(&job, &s.seen);
+        draw();
+        return;
+    }
     if (s.sheet == SHEET_BUSY) {
+        char unused[8];
+        if (s.scanning) {
+            read_the_scan(unused, sizeof unused);
+        }
         if (s.finished) {
             work_ended();
         }
@@ -1148,8 +1494,10 @@ static void run(void) {
     struct window_event ev;
     double ticked = seconds_now();
     for (;;) {
-        int got = ui_next_event(&s.ui, &ev, s.sheet == SHEET_BUSY ? 60 : 250);
-        if (got < 0 || (got == 1 && ev.kind == EV_CLOSE && s.sheet != SHEET_BUSY)) {
+        bool live = s.sheet == SHEET_BUSY || s.sheet == SHEET_DEFRAG; /* something moves: drawn many times a second */
+        bool held = s.sheet == SHEET_BUSY || (s.sheet == SHEET_DEFRAG && (s.seen.phase == DEFRAG_ANALYSING || s.seen.phase == DEFRAG_MOVING));
+        int got = ui_next_event(&s.ui, &ev, live ? 60 : 250);
+        if (got < 0 || (got == 1 && ev.kind == EV_CLOSE && !held)) {
             return;
         }
         if (got == 1 && ev.kind == EV_POINTER && !on_pointer(&ev)) {
@@ -1162,7 +1510,7 @@ static void run(void) {
         } else if (got == 1 && ev.kind == EV_CONFIGURE) {
             take_size(ev.x, ev.y);
         }
-        if (s.sheet == SHEET_BUSY || seconds_now() - ticked >= 1.0) {
+        if (live || seconds_now() - ticked >= 1.0) {
             ticked = seconds_now();
             tick();
         }

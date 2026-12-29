@@ -432,6 +432,16 @@ struct fat *volumes_resolve_fat(const char *path, const char **within) {
     return pick != VOLUMES_MAX && table[pick].is_fat ? &table[pick].fat : NULL;
 }
 
+int volumes_check_fat(uint32_t vol, bool fix, struct fat_check_report *r,
+                      void (*progress)(void *self, uint32_t permille, const char *what), void *self) {
+    for (uint32_t i = 0; i < count; i++) {
+        if (table[i].used && table[i].is_fat && table[i].vol == vol) {
+            return fatmount_check(&table[i].fat, fix, r, progress, self);
+        }
+    }
+    return KERR_NOENT;
+}
+
 uint32_t volumes_caches_text(char *out, uint32_t room) {
     uint32_t at = 0;
     for (uint32_t i = 0; i < count && at < room; i++) {

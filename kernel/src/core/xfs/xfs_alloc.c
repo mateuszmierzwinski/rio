@@ -241,20 +241,30 @@ static bool fits(const struct ext *e, uint32_t count, uint32_t align, uint32_t *
  * is what XFS does and what leaves large extents whole for whoever needs
  * one — walking up the by-length tree from the first that is long enough
  * until an alignment, when there is one, can be met. */
-static int best_fit(struct xfs *fs, uint32_t agno, uint32_t count, uint32_t align,
-                    struct ext *e, uint32_t *at) {
+static int best_fit_for(struct xfs *fs, uint32_t agno, uint32_t count, uint32_t room, uint32_t align,
+                        struct ext *e, uint32_t *at) {
     struct xfs_btree_cur cur;
-    struct ext key = {0, count};
+    struct ext key = {0, room};
     int rc = open_tree(fs, agno, true, &cur);
     rc = rc != KERR_OK ? rc : seek(&cur, &key);
     rc = rc != KERR_OK ? rc : here(&cur, e);
-    if (rc == KERR_NOENT || (rc == KERR_OK && !fits(e, count, align, at))) {
-        for (rc = after(&cur, e); rc == KERR_OK && !fits(e, count, align, at);) {
+    (void)count; /* the run is cut from the extent's start: what it must hold is `room` */
+    if (rc == KERR_NOENT || (rc == KERR_OK && !fits(e, room, align, at))) {
+        for (rc = after(&cur, e); rc == KERR_OK && !fits(e, room, align, at);) {
             rc = seek(&cur, e);
             rc = rc != KERR_OK ? rc : after(&cur, e);
         }
     }
     return rc == KERR_NOENT ? KERR_NOSPC : rc;
+}
+
+/* The best fit for the run; for a file that said how large it will be
+ * (`fs->place_for`), first the smallest extent that holds that much, so the
+ * rest of the file can follow the run, and the run's own fit when no extent
+ * is that long. */
+static int best_fit(struct xfs *fs, uint32_t agno, uint32_t count, uint32_t align, struct ext *e, uint32_t *at) {
+    int rc = fs->place_for > count ? best_fit_for(fs, agno, count, fs->place_for, align, e, at) : KERR_NOSPC;
+    return rc == KERR_NOSPC ? best_fit_for(fs, agno, count, count, align, e, at) : rc;
 }
 
 /* Cuts [at, at+count) out of the free extent `e`, leaving whatever is free
@@ -338,6 +348,20 @@ static int alloc_search(struct xfs *fs, uint32_t *agno, uint32_t count, uint32_t
         if (rc != KERR_NOSPC) {
             *agno = i;
             fs->alloc_other_group += rc == KERR_OK ? 1u : 0u;
+            return rc;
+        }
+    }
+    return KERR_NOSPC;
+}
+
+int xfs_alloc_find_room(struct xfs *fs, uint32_t *agno, uint32_t room, uint32_t *start) {
+    uint32_t first = *agno < fs->agcount ? *agno : 0;
+    for (uint32_t i = 0; i < fs->agcount && (i == 0 || !fs->single_group); i++) {
+        uint32_t ag = (first + i) % fs->agcount;
+        struct ext e = {0, 0};
+        int rc = best_fit_for(fs, ag, room, room, 1u, &e, start);
+        if (rc != KERR_NOSPC) {
+            *agno = ag;
             return rc;
         }
     }

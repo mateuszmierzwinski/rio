@@ -1001,6 +1001,123 @@ int xfsmount_read_path_at(const char *path, uint64_t off, void *buf, uint32_t le
                                    : read_range_of_whole(m, in, off, buf, len, got);
 }
 
+/* ── where things lie on a volume ──────────────────────────────────────── */
+
+/* A filesystem block as the volume's block number, groups laid end to end. */
+static uint64_t along_the_volume(const struct xfs *vol, uint64_t fsb) {
+    return (fsb >> vol->agblklog) * vol->agblocks + (fsb & ((1ull << vol->agblklog) - 1u));
+}
+
+/* The file's extents walked from its first block to its last, each run
+ * handed to `out` (while there is room) and counted. */
+static void gather_runs(const struct xfs *vol, const struct xfs_inode *ip, struct xfsmount_run *out, uint32_t room,
+                        uint32_t *count) {
+    uint64_t blocks = (seen_size(vol, ip) + vol->blocksize - 1u) >> vol->blocklog, last_end = 0;
+    *count = 0;
+    for (uint64_t off = 0; off < blocks;) {
+        struct xfs_extent e;
+        uint64_t at;
+        if (xfs_bmap(vol, ip, off, &e) != KERR_OK || e.blockcount == 0) {
+            off++; /* a hole: nothing lies there */
+            continue;
+        }
+        at = along_the_volume(vol, e.startblock);
+        if (*count != 0 && at == last_end && *count <= room) {
+            out[*count - 1u].blocks += e.blockcount; /* it goes on where the last ended: one run */
+        } else {
+            if (*count < room) {
+                out[*count] = (struct xfsmount_run){at, e.blockcount};
+            }
+            (*count)++;
+        }
+        last_end = at + e.blockcount;
+        off = e.startoff + e.blockcount;
+    }
+}
+
+int xfsmount_file_runs(const char *path, struct xfsmount_run *out, uint32_t room, uint32_t *count,
+                       uint64_t *volume_blocks) {
+    const char *in = NULL;
+    struct xfs *vol = NULL;
+    struct xfs_inode ip;
+    int rc = vfs_resolve(path, &in) != NULL ? KERR_NOTSUP : enter_and_look_up(path, SHARED, &vol, &ip);
+    *count = 0;
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    *volume_blocks = vol->dblocks;
+    if ((ip.mode & 0170000u) != 0100000u) {
+        rc = (ip.mode & 0170000u) == 0040000u ? KERR_ISDIR : KERR_INVAL;
+    } else {
+        gather_runs(vol, &ip, out, room, count);
+    }
+    leave_volume(vol);
+    return rc;
+}
+
+/* The first block of part `i` when the volume is cut into `cells` parts. */
+static uint64_t first_block_of(const struct xfs *vol, uint32_t i, uint32_t cells) {
+    return ((uint64_t)i * vol->dblocks + cells - 1u) / cells;
+}
+
+int xfsmount_expect_size(const char *path, uint64_t bytes) {
+    const char *in = NULL;
+    struct xfs *vol = NULL;
+    struct xfs_inode ip;
+    int rc = vfs_resolve(path, &in) != NULL ? KERR_NOTSUP : enter_and_look_up(path, EXCLUSIVE, &vol, &ip);
+    if (rc == KERR_OK) {
+        xfs_expect_size(vol, ip.ino, bytes);
+        leave_volume(vol);
+    }
+    return rc;
+}
+
+/* What a walk of the free extents adds up: the free blocks of each part. */
+struct free_count {
+    const struct xfs *vol;
+    uint32_t *free_in;
+    uint32_t cells;
+};
+
+static int count_a_free_extent(void *self, uint32_t agno, uint32_t start, uint32_t count) {
+    struct free_count *f = self;
+    uint64_t at = (uint64_t)agno * f->vol->agblocks + start, end = at + count;
+    while (at < end) {
+        uint64_t cell = at * f->cells / f->vol->dblocks;
+        uint64_t cell_end = first_block_of(f->vol, (uint32_t)cell + 1u, f->cells);
+        uint64_t upto = cell_end < end && cell_end > at ? cell_end : end;
+        f->free_in[cell < f->cells ? cell : f->cells - 1u] += (uint32_t)(upto - at);
+        at = upto;
+    }
+    return KERR_OK;
+}
+
+int xfsmount_space_map(const char *path, uint8_t *level, uint32_t cells, uint64_t *volume_blocks) {
+    const char *in = NULL, *within = NULL;
+    struct xfs *vol = cells != 0 && vfs_resolve(path, &in) == NULL ? enter_path(path, &within, SHARED) : NULL;
+    struct free_count f = {.vol = vol, .cells = cells};
+    int rc = KERR_OK;
+    if (vol == NULL) {
+        return cells == 0 ? KERR_INVAL : KERR_NOTSUP;
+    }
+    f.free_in = kzalloc((uint64_t)cells * sizeof f.free_in[0]);
+    rc = f.free_in == NULL ? KERR_NOMEM : KERR_OK;
+    for (uint32_t agno = 0; rc == KERR_OK && agno < vol->agcount; agno++) {
+        rc = xfs_free_extents_each(vol, agno, count_a_free_extent, &f);
+    }
+    for (uint32_t i = 0; rc == KERR_OK && i < cells; i++) {
+        /* A part's blocks by the bounds the count above used: block b is in part b * cells / dblocks,
+         * so part i begins at the first block at or past i * dblocks / cells. */
+        uint64_t size = first_block_of(vol, i + 1u, cells) - first_block_of(vol, i, cells);
+        uint64_t used = size > f.free_in[i] ? size - f.free_in[i] : 0;
+        level[i] = (uint8_t)(size == 0 ? 0 : (used * 9u + size - 1u) / size); /* any use at all shows */
+    }
+    *volume_blocks = vol->dblocks;
+    kfree(f.free_in);
+    leave_volume(vol);
+    return rc;
+}
+
 void xfsmount_lookup_counts(uint64_t *hashed, uint64_t *walked) {
     *hashed = fs.hash_lookups;
     *walked = fs.walked_lookups;

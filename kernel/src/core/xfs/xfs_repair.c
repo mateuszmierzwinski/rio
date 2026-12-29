@@ -127,15 +127,42 @@ int xfs_rp_will_write(struct xfs_rp *rp) {
 }
 
 /* The passes, in order; each sees what the last one left. */
+/* Who is told how far a check or repair is (a tool's progress bar): one
+ * watcher, for the one that runs. */
+static void (*watcher)(void *self, uint32_t permille, const char *what);
+static void *watcher_self;
+
+void xfs_repair_watch(void (*fn)(void *self, uint32_t permille, const char *what), void *self) {
+    watcher = fn;
+    watcher_self = self;
+}
+
+void xfs_rp_tell(uint32_t permille, const char *what) {
+    if (watcher != NULL) {
+        watcher(watcher_self, permille > 1000u ? 1000u : permille, what);
+    }
+}
+
+/* One pass, announced before it starts; skipped once an earlier one failed. */
+static int pass(struct xfs_rp *rp, int rc, int (*run)(struct xfs_rp *), uint32_t permille, const char *what) {
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    xfs_rp_tell(permille, what);
+    return run(rp);
+}
+
 static int passes(struct xfs_rp *rp) {
-    int rc = xfs_rp_headers(rp);
-    rc = rc != KERR_OK ? rc : xfs_rp_evidence(rp);
-    rc = rc != KERR_OK ? rc : xfs_rp_scan(rp);
-    rc = rc != KERR_OK ? rc : xfs_rp_rebuild(rp);
-    rc = rc != KERR_OK ? rc : xfs_rp_clear(rp);
-    rc = rc != KERR_OK ? rc : xfs_rp_dirs(rp);
-    rc = rc != KERR_OK ? rc : xfs_rp_links(rp);
-    return rc != KERR_OK ? rc : xfs_rp_recover(rp);
+    int rc = pass(rp, KERR_OK, xfs_rp_headers, 0, "Checking the groups' headers");
+    rc = pass(rp, rc, xfs_rp_evidence, 60, "Reading the reverse map");
+    rc = pass(rp, rc, xfs_rp_scan, 100, "Checking inodes");
+    rc = pass(rp, rc, xfs_rp_rebuild, 600, "Checking the groups' trees");
+    rc = pass(rp, rc, xfs_rp_clear, 650, "Clearing what is bad");
+    rc = pass(rp, rc, xfs_rp_dirs, 700, "Checking folders");
+    rc = pass(rp, rc, xfs_rp_links, 900, "Checking link counts");
+    rc = pass(rp, rc, xfs_rp_recover, 950, "Recovering what was found");
+    xfs_rp_tell(1000u, "Done");
+    return rc;
 }
 
 /* After the passes: check-only answers; a repair that changed anything,

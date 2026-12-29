@@ -23,6 +23,9 @@ static const char *(*model_of)(const char *kind);
 static bool busy;
 static char last[LAST_MAX];
 static int last_rc;
+static uint32_t progress_permille;       /* how far the check or repair that runs is */
+static char progress_what[48];           /* and what it is doing */
+static char report[200];                 /* what the last one found */
 static char safe_disk[DISKCMD_NAME_MAX]; /* the disk that was ejected: it may be pulled out */
 static uint32_t pulled_in_use;           /* how many disks went with a volume still mounted */
 static char pulled_model[48];            /* the last of them */
@@ -159,9 +162,10 @@ uint32_t diskctl_disks_text(char *out, uint32_t room) {
 }
 
 uint32_t diskctl_state_text(char *out, uint32_t room) {
-    return (uint32_t)kfmt_snprintf(out, room, "state %s\nlast %s -> %d\npulled-in-use %u %s\n",
+    return (uint32_t)kfmt_snprintf(out, room, "state %s\nlast %s -> %d\npulled-in-use %u %s\nprogress %u %s\nreport %s\n",
                                    busy ? "busy" : "idle", last[0] != '\0' ? last : "-", last_rc,
-                                   pulled_in_use, pulled_model[0] != '\0' ? pulled_model : "-");
+                                   pulled_in_use, pulled_model[0] != '\0' ? pulled_model : "-", progress_permille,
+                                   progress_what[0] != '\0' ? progress_what : "-", report[0] != '\0' ? report : "-");
 }
 
 /* Why volume `vol` may not be given a new filesystem, or KERR_OK. */
@@ -359,6 +363,86 @@ void diskctl_automount(const char *disk) {
     }
 }
 
+/* ── scan and repair (plan K10.10) ─────────────────────────────────────── */
+
+static int (*xfs_check)(const char *path, struct xfs_repair_report *r);
+static int (*xfs_repair_at)(const char *path, struct xfs_repair_report *r);
+
+void diskctl_set_xfs(int (*check)(const char *path, struct xfs_repair_report *r),
+                     int (*repair)(const char *path, struct xfs_repair_report *r)) {
+    xfs_check = check;
+    xfs_repair_at = repair;
+}
+
+/* What the check that runs says of itself: read by a tool through /proc/diskctl. */
+static void note_progress(void *self, uint32_t permille, const char *what) {
+    (void)self;
+    progress_permille = permille;
+    copy_text(progress_what, sizeof progress_what, what);
+}
+
+/* The XFS volume mounted at `at`, checked or repaired, and what was found said. */
+static int examine_xfs(const char *at, bool fix) {
+    struct xfs_repair_report r = {0};
+    int rc = KERR_NOSYS;
+    xfs_repair_watch(note_progress, NULL);
+    if (fix ? xfs_repair_at != NULL : xfs_check != NULL) {
+        rc = fix ? xfs_repair_at(at, &r) : xfs_check(at, &r);
+    }
+    xfs_repair_watch(NULL, NULL);
+    (void)kfmt_snprintf(report, sizeof report, "xfs found %llu: %llu inodes checked, %u bad, %u entries removed, %u orphans, %u link counts%s%s",
+                        (unsigned long long)xfs_repair_fixes(&r), (unsigned long long)r.inodes_checked, r.inodes_bad,
+                        r.entries_removed, r.orphans_linked, r.nlinks_fixed, r.refused != NULL ? "; refused: " : "",
+                        r.refused != NULL ? r.refused : "");
+    return rc;
+}
+
+static int examine_fat(uint32_t vol, bool fix) {
+    struct fat_check_report r = {0};
+    int rc = volumes_check_fat(vol, fix, &r, note_progress, NULL);
+    (void)kfmt_snprintf(report, sizeof report,
+                        "vfat found %u: %u files, %u folders, %u table entries differ, %u chains cut, %u crossed, %u sizes, %u lost clusters in %u chains, free count %s",
+                        fat_check_found(&r), r.files, r.folders, r.table_differs, r.chains_cut, r.crossed, r.sizes_wrong,
+                        r.lost_clusters, r.lost_chains, r.free_wrong != 0 ? "wrong" : "right");
+    return rc;
+}
+
+/* **Scan, or scan and repair, a volume's filesystem.** A mounted one is
+ * examined where it is (XFS with its readers going on, FAT with nobody in
+ * it meanwhile); one that is not is mounted for the time under its name.
+ * What the system stands on is only scanned (KERR_PERM for a repair). The
+ * answer is the check's: KERR_OK nothing found or all repaired, KERR_DIRTY
+ * something found and not repaired; `report` says what either way. */
+static int examine(const struct diskcmd *c) {
+    uint32_t vol = disk_volume_named(c->target);
+    const struct volinfo *info = disk_volume_info(vol);
+    bool fix = c->verb == DISKCMD_REPAIR, ro = false, brought = false;
+    char at[64];
+    int rc;
+    report[0] = '\0';
+    note_progress(NULL, 0, "Starting");
+    if (info == NULL) {
+        return KERR_NOENT;
+    }
+    if (fix && diskctl_protected(vol)) {
+        return KERR_PERM;
+    }
+    if (volumes_mount_point_of(vol, &ro) == NULL) {
+        automount_point(info, false, at, sizeof at);
+        rc = volumes_mount_named(info->name, at, info->fstype, false);
+        if (rc != KERR_OK) {
+            return same(info->fstype, "unknown") ? KERR_NOTSUP : rc;
+        }
+        brought = true;
+    }
+    copy_text(at, sizeof at, volumes_mount_point_of(vol, &ro));
+    rc = same(info->fstype, "vfat") ? examine_fat(vol, fix) : examine_xfs(at, fix);
+    if (brought) {
+        (void)volumes_umount(at);
+    }
+    return rc;
+}
+
 static void remember(const char *text, uint32_t n, int rc) {
     uint32_t i = 0;
     for (; i < n && i + 1u < LAST_MAX && text[i] != '\n' && text[i] != '\0'; i++) {
@@ -366,6 +450,20 @@ static void remember(const char *text, uint32_t n, int rc) {
     }
     last[i] = '\0';
     last_rc = rc;
+}
+
+static int run(const struct diskcmd *c) {
+    switch (c->verb) {
+    case DISKCMD_FORMAT:
+        return format(c);
+    case DISKCMD_EJECT:
+        return eject(c);
+    case DISKCMD_CHECK:
+    case DISKCMD_REPAIR:
+        return examine(c);
+    default:
+        return table(c);
+    }
 }
 
 int32_t diskctl_written(const char *text, uint32_t n) {
@@ -377,7 +475,7 @@ int32_t diskctl_written(const char *text, uint32_t n) {
     rc = diskcmd_parse(text, n, &cmd);
     if (rc == KERR_OK) {
         busy = true;
-        rc = cmd.verb == DISKCMD_FORMAT ? format(&cmd) : (cmd.verb == DISKCMD_EJECT ? eject(&cmd) : table(&cmd));
+        rc = run(&cmd);
         busy = false;
     }
     remember(text, n, rc);

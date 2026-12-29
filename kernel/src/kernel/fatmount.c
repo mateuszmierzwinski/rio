@@ -232,6 +232,22 @@ int fatmount_flush_owed(struct fat *fs) {
     return fs->owes_a_flush ? fatmount_flush(fs) : KERR_OK;
 }
 
+int fatmount_check(struct fat *fs, bool fix, struct fat_check_report *r,
+                   void (*progress)(void *self, uint32_t permille, const char *what), void *self) {
+    struct fat_check_opts o = {.fix = fix, .arena_bytes = fat_check_arena(fs), .progress = progress, .self = self};
+    int rc;
+    o.arena = kmalloc(o.arena_bytes);
+    if (o.arena == NULL) {
+        return KERR_NOMEM;
+    }
+    fat_enter();
+    fs->owes_a_flush = false; /* a repair ends in a flush of its own */
+    rc = fat_check(fs, &o, r);
+    fat_leave();
+    kfree(o.arena);
+    return rc;
+}
+
 void fatmount_flush_later(struct fat *fs, bool later) {
     fs->flush_later = later;
 }

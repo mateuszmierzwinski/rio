@@ -2536,14 +2536,100 @@ static int32_t disk_tool_written(const char *text, uint32_t n) {
     return uspace_euid() != 0u ? KERR_PERM : diskctl_written(text, n);
 }
 
+/* ── a volume's map and a file's place on it (plan K10.11) ───────────────
+ * What a defragmenter draws from. Each file is written with what is asked
+ * and then read: `/proc/diskmap` with "<cells> <a path on the volume>",
+ * `/proc/fileruns` with a file's path. One asker at a time (root). */
+#define MAP_CELLS_MAX 2048u
+#define RUNS_MAX 128u
+
+static char map_path[PROCFS_WRITE_MAX], runs_path[PROCFS_WRITE_MAX];
+static uint32_t map_cells;
+
+/* The rest of what was written, less its newline, as a path. */
+static void take_a_path(char *out, const char *text, uint32_t n) {
+    uint32_t len = 0;
+    while (len < n && len + 1u < PROCFS_WRITE_MAX && text[len] != '\n' && text[len] != '\0') {
+        out[len] = text[len];
+        len++;
+    }
+    out[len] = '\0';
+}
+
+static int32_t disk_map_asked(const char *text, uint32_t n) {
+    uint32_t cells = 0, at = 0;
+    if (uspace_euid() != 0u) {
+        return KERR_PERM;
+    }
+    for (; at < n && text[at] >= '0' && text[at] <= '9'; at++) {
+        cells = cells * 10u + (uint32_t)(text[at] - '0');
+        cells = cells > MAP_CELLS_MAX ? MAP_CELLS_MAX + 1u : cells;
+    }
+    if (cells == 0 || cells > MAP_CELLS_MAX || at >= n || text[at] != ' ') {
+        return KERR_INVAL;
+    }
+    map_cells = cells;
+    take_a_path(map_path, text + at + 1u, n - at - 1u);
+    return (int32_t)n;
+}
+
+/* "blocks <the volume's> cells <n>", then a line of n digits: how full each
+ * part is, 0 to 9. "error <rc>" when the volume cannot be mapped. */
+static uint32_t disk_map_text(char *out, uint32_t room) {
+    static uint8_t level[MAP_CELLS_MAX];
+    uint64_t blocks = 0;
+    int rc = map_cells != 0 ? xfsmount_space_map(map_path, level, map_cells, &blocks) : KERR_INVAL;
+    uint32_t at;
+    if (rc != KERR_OK || room < map_cells + 64u) {
+        return (uint32_t)kfmt_snprintf(out, room, "error %d\n", rc != KERR_OK ? rc : KERR_NOMEM);
+    }
+    at = (uint32_t)kfmt_snprintf(out, room, "blocks %llu cells %u\n", (unsigned long long)blocks, map_cells);
+    for (uint32_t i = 0; i < map_cells; i++) {
+        out[at++] = (char)('0' + level[i]);
+    }
+    out[at++] = '\n';
+    return at;
+}
+
+static int32_t file_runs_asked(const char *text, uint32_t n) {
+    if (uspace_euid() != 0u) {
+        return KERR_PERM;
+    }
+    take_a_path(runs_path, text, n);
+    return (int32_t)n;
+}
+
+/* "runs <how many the file has> blocks <the volume's>", then a line "<first
+ * block> <blocks>" for each of the first RUNS_MAX. "error <rc>" for no such
+ * file, a folder, or a file on another filesystem. */
+static uint32_t file_runs_text(char *out, uint32_t room) {
+    static struct xfsmount_run run[RUNS_MAX];
+    uint32_t count = 0, at;
+    uint64_t blocks = 0;
+    int rc = runs_path[0] != '\0' ? xfsmount_file_runs(runs_path, run, RUNS_MAX, &count, &blocks) : KERR_INVAL;
+    if (rc != KERR_OK) {
+        return (uint32_t)kfmt_snprintf(out, room, "error %d\n", rc);
+    }
+    at = (uint32_t)kfmt_snprintf(out, room, "runs %u blocks %llu\n", count, (unsigned long long)blocks);
+    for (uint32_t i = 0; i < count && i < RUNS_MAX && at + 48u < room; i++) {
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "%llu %u\n", (unsigned long long)run[i].first, run[i].blocks);
+    }
+    return at;
+}
+
 /* The disks listed and a tool's commands taken (plan K10.7). */
 static void start_the_disk_tool_files(void) {
     diskctl_set_model_of(disk_model_of);
     diskctl_set_sync(xfsmount_flush);
+    diskctl_set_xfs(xfsmount_check, xfsmount_repair);
     (void)procfs_add("/proc/volumecaches", volumes_caches_text);
     (void)procfs_add("/proc/disks", diskctl_disks_text);
     (void)procfs_add("/proc/diskctl", diskctl_state_text);
     (void)procfs_add_writer("/proc/diskctl", disk_tool_written);
+    (void)procfs_add("/proc/diskmap", disk_map_text);
+    (void)procfs_add_writer("/proc/diskmap", disk_map_asked);
+    (void)procfs_add("/proc/fileruns", file_runs_text);
+    (void)procfs_add_writer("/proc/fileruns", file_runs_asked);
 }
 
 /* The USB disk that is up, listed as `sda` with its volumes. */

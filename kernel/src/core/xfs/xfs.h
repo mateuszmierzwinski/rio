@@ -484,6 +484,11 @@ struct xfs {
      * of asserting it. `MADV_DONTNEED` cost this project three attempts at
      * one claim for want of exactly this. */
     bool single_group;
+    /* **A file that said how large it will be** (xfs_expect_size): its inode
+     * and that size in blocks. One at a time, in memory only. While it grows
+     * a new run of it is placed in a free extent that can hold the rest. */
+    uint64_t expect_ino, expect_blocks;
+    uint32_t place_for; /* while a run is being placed: the blocks its free extent should hold; 0: the run's own */
     /* Where a directory block that spans several filesystem blocks is
      * gathered. Per filesystem rather than a module static, so that nothing
      * about reading a directory depends on there being one mount or one
@@ -990,6 +995,18 @@ uint64_t xfs_repair_fixes(const struct xfs_repair_report *r);
  * group with no room for its trees.
  * KERR_NOMEM: the arena is too small. KERR_ROFS: not writable. */
 int xfs_repair(struct xfs *fs, const struct xfs_repair_opts *o, struct xfs_repair_report *r);
+
+/* Tells the allocator that inode `ino` will grow to `bytes` (plan K10.11: a
+ * defragmenter's copy; `fallocate` with FALLOC_FL_KEEP_SIZE). Nothing is
+ * allocated and nothing is written: the file's next runs are only placed
+ * where the rest of it has room to follow, where the allocator otherwise
+ * takes the smallest free extent that holds one write and so fills every
+ * small hole first. The last file to say so is the one remembered. */
+void xfs_expect_size(struct xfs *fs, uint64_t ino, uint64_t bytes);
+
+/* Names who is told how far a check or repair is, in thousandths, and what
+ * it is doing (a tool's progress bar). One watcher; NULL: nobody. */
+void xfs_repair_watch(void (*fn)(void *self, uint32_t permille, const char *what), void *self);
 
 /* ── a mount that repairs first when asked (R6; xfs_repair_boot.c) ─────────
  *

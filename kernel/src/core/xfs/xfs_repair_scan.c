@@ -172,6 +172,7 @@ int xfs_rp_scan(struct xfs_rp *rp) {
     for (uint32_t agno = 0; rc == KERR_OK && agno < rp->fs->agcount; agno++) {
         struct fill f = {rp, agno};
         rc = xfs_rp_inobt_each(rp, agno, fill_chunk, &f);
+        xfs_rp_tell(100u + (agno + 1u) * 500u / rp->fs->agcount, "Checking inodes");
     }
     rp->r->chunks = rp->nchunks;
     if (rc == KERR_OK && rp->nchunks != chunks) {

@@ -1629,6 +1629,7 @@ static int64_t sys_ftruncate(struct trapframe *tf) {
     return rc != KERR_NOTSUP ? rc : xfsmount_truncate_path(path, sysarg(tf, 1));
 }
 
+#define FALLOC_KEEP_SIZE 1u /* FALLOC_FL_KEEP_SIZE */
 #define FALLOC_MAX ((uint64_t)1 << 62) /* past any size an object here may have: keeps offset + len from wrapping */
 
 /* fallocate(fd, mode, offset, len), Linux's contract for mode 0 on an object
@@ -1649,6 +1650,12 @@ static int64_t sys_fallocate(struct trapframe *tf) {
     }
     if (offset < 0 || len <= 0) {
         return KERR_INVAL;
+    }
+    if ((uint32_t)sysarg(tf, 1) == FALLOC_KEEP_SIZE) {
+        /* Room asked for and the size left alone: for a file on this kernel's XFS a word to the
+         * allocator about how large it will be (plan K10.11), which is all "allocate, keep the
+         * size" can honestly promise here. */
+        return fdobjects_expect_size((int32_t)sysarg(tf, 0), (uint64_t)offset + (uint64_t)len);
     }
     if ((uint32_t)sysarg(tf, 1) != 0 || f->ops->truncate == NULL || f->ops->size == NULL) {
         return KERR_NOTSUP;

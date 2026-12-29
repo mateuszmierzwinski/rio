@@ -1436,6 +1436,22 @@ sh_test(
     data = [":fat_writecheck"],
 )
 
+# This kernel's FAT check and repair (plan K10.10) against damage made on
+# purpose, judged by fsck.fat. Needs dosfstools and mtools on the host.
+cc_binary(
+    name = "fat_checktool",
+    srcs = ["test/fat_checktool.c"],
+    deps = [":fat"],
+)
+
+sh_test(
+    name = "fat_check_test",
+    size = "medium",
+    srcs = ["test/fat_check_test.sh"],
+    args = ["$(rootpath :fat_checktool)"],
+    data = [":fat_checktool"],
+)
+
 # This kernel's own makers (partition tables, FAT, XFS; plan K10.7) judged by
 # sfdisk, fsck.fat and xfs_repair, and then written to by this kernel's
 # writers and judged again.

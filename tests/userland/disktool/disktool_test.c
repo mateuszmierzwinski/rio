@@ -201,6 +201,116 @@ static void both_volumes_at_once(void)
 	check_rc("the second unmounts", umount("/volumes/TWO"), 0);
 }
 
+/* Whether /proc/diskctl has `text` in it. */
+static int state_says(const char *text)
+{
+	static char state[1024];
+	int fd = open("/proc/diskctl", O_RDONLY);
+	long n = fd < 0 ? 0 : read(fd, state, sizeof state - 1);
+
+	if (fd >= 0)
+		close(fd);
+	state[n < 0 ? 0 : n] = '\0';
+	snprintf(caches, sizeof caches, "%s", state);
+	return strstr(state, text) != NULL;
+}
+
+/* Scan and repair (plan K10.10): both kinds of volume are found sound,
+ * mounted or not, with the progress at its end and a report; the root is
+ * scanned and never repaired. */
+static void scan_and_repair(void)
+{
+	done("the FAT volume is scanned, not mounted", say("check sda2"));
+	check_text("its report finds nothing", state_says("report vfat found 0: 2 files"), caches);
+	check_text("and the progress reached its end", state_says("progress 1000 Done"), caches);
+	done("and repaired, with nothing to repair", say("repair sda2"));
+	done("the XFS volume is scanned", say("check sda1"));
+	check_text("its report finds nothing", state_says("report xfs found 0: "), caches);
+	check_rc("it mounts", mount("/dev/sda1", "/volumes/ONE", "xfs", 0, NULL), 0);
+	done("and is repaired while mounted", say("repair sda1"));
+	check_text("where it stays", listed("part sda1 sda 2048 1048576 xfs mounted /volumes/ONE"), listing);
+	check_rc("it unmounts", umount("/volumes/ONE"), 0);
+	done("the root is scanned where it is", say("check nvme0n1"));
+	check_rc("but not repaired", say("repair nvme0n1"), -EPERM);
+	check_rc("no such volume", say("check sdz9"), -ENOENT);
+}
+
+/* Writes `text` to the kernel's file at `path` and reads its answer into `caches`. */
+static long asked(const char *path, const char *text)
+{
+	int fd = open(path, O_WRONLY);
+	long n = fd < 0 ? -1 : write(fd, text, strlen(text));
+
+	if (fd >= 0)
+		close(fd);
+	fd = n > 0 ? open(path, O_RDONLY) : -1;
+	n = fd < 0 ? -1 : read(fd, caches, sizeof caches - 1);
+	if (fd >= 0)
+		close(fd);
+	caches[n < 0 ? 0 : n] = '\0';
+	return n;
+}
+
+/* A file that says how large it will be lies in one run though holes of
+ * the size of its pieces are free before it (plan K10.11): between.bin goes,
+ * leaving six holes of sixteen blocks, and a copy of 96 blocks written
+ * piece by piece would fill them one after another without the word. */
+static void hinted_copy(void)
+{
+	static char piece[65536];
+	int fd, runs = 0;
+
+	check_rc("the file between goes, leaving holes", unlink("/volumes/ONE/between.bin"), 0);
+	sync();
+	fd = open("/volumes/ONE/copy.bin", O_CREAT | O_EXCL | O_WRONLY, 0644);
+	check_rc("a new file says how large it will be", fallocate(fd, 1 /* FALLOC_FL_KEEP_SIZE */, 0, 6 * (long)sizeof piece), 0);
+	for (int i = 0; fd >= 0 && i < 6; i++) {
+		memset(piece, 'A' + i, sizeof piece);
+		(void)write(fd, piece, sizeof piece);
+		(void)fsync(fd);
+	}
+	close(fd);
+	check_that("its runs are told", asked("/proc/fileruns", "/volumes/ONE/copy.bin") > 0, 0);
+	(void)sscanf(caches, "runs %d", &runs);
+	check_text("it lies in one", runs == 1, caches);
+}
+
+/* What a defragmenter draws from (plan K10.11): a file written in pieces
+ * between another's lies in several runs, one written at once in one; the
+ * volume's map has a digit for each part asked for, the first of them used. */
+static void the_map_and_the_runs(void)
+{
+	static char piece[65536];
+	int a, b, runs = 0, cells = 0;
+	unsigned long long blocks = 0;
+
+	check_rc("the XFS volume mounts", mount("/dev/sda1", "/volumes/ONE", "xfs", 0, NULL), 0);
+	a = open("/volumes/ONE/pieces.bin", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	b = open("/volumes/ONE/between.bin", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	for (int i = 0; a >= 0 && b >= 0 && i < 6; i++) {
+		memset(piece, 'a' + i, sizeof piece);
+		(void)write(a, piece, sizeof piece);
+		(void)fsync(a);
+		(void)write(b, piece, sizeof piece);
+		(void)fsync(b);
+	}
+	close(a);
+	close(b);
+	check_that("a file's runs are told", asked("/proc/fileruns", "/volumes/ONE/pieces.bin") > 0, 0);
+	(void)sscanf(caches, "runs %d blocks %llu", &runs, &blocks);
+	check_text("it lies in several", runs >= 2 && blocks == 131072ull, caches);
+	check_that("the one made at once", asked("/proc/fileruns", "/volumes/ONE/big.bin") > 0, 0);
+	(void)sscanf(caches, "runs %d", &runs);
+	check_text("lies in few", runs >= 1 && runs <= 3, caches);
+	check_that("a folder has none", asked("/proc/fileruns", "/volumes/ONE") > 0 && strncmp(caches, "error", 5) == 0, 0);
+	check_that("the volume's map is told", asked("/proc/diskmap", "64 /volumes/ONE") > 0, 0);
+	(void)sscanf(caches, "blocks %llu cells %d", &blocks, &cells);
+	check_text("a digit for each part", cells == 64 && blocks == 131072ull && strlen(strchr(caches, '\n') + 1) == 65, caches);
+	check_text("its first part in use, its last free", strchr(caches, '\n')[1] != '0' && strchr(caches, '\n')[64] == '0', caches);
+	hinted_copy();
+	check_rc("it unmounts", umount("/volumes/ONE"), 0);
+}
+
 int main(void)
 {
 	check_start();
@@ -208,6 +318,8 @@ int main(void)
 	one_partition_of_xfs();
 	two_partitions();
 	both_volumes_at_once();
+	scan_and_repair();
+	the_map_and_the_runs();
 	sync();
 	return check_result("disktool");
 }

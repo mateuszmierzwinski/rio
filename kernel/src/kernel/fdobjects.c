@@ -2192,6 +2192,14 @@ int fdobjects_stat_of(int32_t fd, uint32_t *mode, uint64_t *size, uint32_t *nlin
     return xfsmount_stat_full(w->path, mode, size, nlink);
 }
 
+int fdobjects_expect_size(int32_t fd, uint64_t bytes) {
+    struct file *f = fd_use(fd);
+    if (f == NULL || f->ops != &writefile_ops) {
+        return f == NULL ? KERR_BADF : KERR_NOTSUP;
+    }
+    return xfsmount_expect_size(((const struct writefile *)f->priv)->path, bytes);
+}
+
 int fdobjects_sync(int32_t fd) {
     struct file *f = fd_use(fd);
     if (f == NULL) {

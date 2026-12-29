@@ -93,6 +93,8 @@ uint32_t fat_end_mark(const struct fat *fs);
 bool fat_cluster_ok(const struct fat *fs, uint32_t c);
 
 int fat_get(struct fat *fs, uint32_t c, uint32_t *value);
+/* The same entry as copy `copy` of the table has it (0: the first, which every reader uses). */
+int fat_get_copy(struct fat *fs, uint32_t copy, uint32_t c, uint32_t *value);
 /* Sets entry `c` in **every** copy of the table: `fsck.fat` compares them. */
 int fat_set(struct fat *fs, uint32_t c, uint32_t value);
 

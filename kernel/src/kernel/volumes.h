@@ -24,6 +24,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "core/fat/fat.h"
+
 struct xfs;
 struct fat;
 
@@ -75,6 +77,11 @@ struct xfs *volumes_resolve(const char *path, const char **within);
 struct fat *volumes_resolve_fat(const char *path, const char **within);
 
 /* Flushes every FAT volume: its free count back to FSInfo, its cache out. */
+/* The mounted FAT volume `vol` scanned or repaired (fatmount_check).
+ * KERR_NOENT when `vol` is not a mounted FAT volume. */
+int volumes_check_fat(uint32_t vol, bool fix, struct fat_check_report *r,
+                      void (*progress)(void *self, uint32_t permille, const char *what), void *self);
+
 /* `/proc/volumecaches`: each mounted volume's block cache, a line: where it is
  * mounted, its block size and slots, and what it found, read, wrote and moved
  * past itself. */

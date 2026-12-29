@@ -362,6 +362,33 @@ int xfsmount_check(const char *path, struct xfs_repair_report *r);
  * change. The answers are `xfs_repair_live`'s. */
 int xfsmount_repair(const char *path, struct xfs_repair_report *r);
 
+/* ── where things lie on a volume (plan K10.11: a defragmenter's picture) ──
+ * Blocks are counted from the volume's first, group after group. */
+
+/* The file at `path` says it will grow to `bytes` (core, xfs_expect_size): the
+ * allocator places its next runs where all of it has room. KERR_NOTSUP for
+ * a file on another filesystem. */
+int xfsmount_expect_size(const char *path, uint64_t bytes);
+
+/* One run of a file's blocks. */
+struct xfsmount_run {
+    uint64_t first;  /* the volume's block it starts at */
+    uint32_t blocks;
+};
+
+/* The runs of the file at `path`, in the file's order, neighbours joined: at
+ * most `room` into `out`, and `*count` how many it has in all (more than
+ * `room` when they did not fit). `*volume_blocks` is the volume's size.
+ * KERR_NOTSUP for a file on another filesystem (FAT, netfs), KERR_ISDIR for
+ * a folder. */
+int xfsmount_file_runs(const char *path, struct xfsmount_run *out, uint32_t room, uint32_t *count,
+                       uint64_t *volume_blocks);
+
+/* The volume `path` is on as `cells` equal parts: `level[i]` is how full
+ * part i is, 0 (empty) to 9 (full), from the free-space trees. KERR_NOTSUP
+ * for another filesystem, KERR_NOMEM without memory for the count. */
+int xfsmount_space_map(const char *path, uint8_t *level, uint32_t cells, uint64_t *volume_blocks);
+
 /* ── files by inode: what the page cache reads and writes through ────────
  *
  * `volume` and `ino` are `xfsmount_file_key`'s. None of these looks a path

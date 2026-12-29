@@ -667,6 +667,27 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   never `/boot`): every write had ended in a full flush. With these 64 MiB writes in 8 s on the board (was 46 to 68)
   and reads in 5 s. `/proc/volumecaches` shows each mounted volume's cache (found, read, written, direct):
   it is what showed the cause after three wrong guesses, and `disktool_qemu_test.sh` checks `direct` there.
+- **Scan and repair from a tool** (2026-12-29, K10.10; Matt's words: like ScanDisk). `check <volume>` and `repair
+  <volume>` on `/proc/diskctl`: a mounted volume is examined where it is, one that is not is mounted for the time;
+  what the system stands on is only scanned (KERR_PERM for a repair). XFS goes to `xfsmount_check` and
+  `xfsmount_repair` (the live check and repair there already were), FAT to the new `fat_check` (`core/fat/fat_check.c`):
+  the table's copies compared, every chain walked from the root with a bit a cluster, sizes against chains, lost
+  clusters, the free count; with `fix` each put right the plain way. `fat_check_test` breaks an image six ways with
+  the driver's own table code and has `fsck.fat` judge the repair, on FAT16 and FAT32. While one runs
+  `/proc/diskctl` says `progress <thousandths> <what>` (the XFS repair tells through `xfs_repair_watch`, pass by
+  pass; FAT by clusters), and after it `report <what was found>`.
+- **What a defragmenter needs of the kernel** (2026-12-29, K10.11; the rewriting itself is Disk Utility's).
+  `/proc/diskmap` (written "<cells> <a path on the volume>", then read): the XFS volume cut into that many equal
+  parts, a digit 0 to 9 for how full each is, from the free-space trees (`xfsmount_space_map`). `/proc/fileruns`
+  (written a file's path, then read): how many runs the file lies in and where the first 128 are
+  (`xfsmount_file_runs`). **`fallocate` with FALLOC_FL_KEEP_SIZE on an XFS file is a word to the allocator**
+  (`xfs_expect_size`, one file at a time, in memory): the file's next runs are placed in the smallest free extent
+  that holds *all that is still to come* (`fs->place_for`, `best_fit_for`), where the allocator otherwise takes
+  the smallest that holds one request of at most 64 blocks, and so fills every small hole first: a defragmenter's
+  copy came out in as many pieces as the file it copied. A hole's block (`xfs_fill.c`) now asks for the block
+  beside its neighbour before or after it. `disktool_qemu_test.sh` makes six holes and checks a hinted copy lies
+  in one run. Seen on the way and left: a file's new data blocks are zeroed before the data is written over them
+  (`zero_blocks`, `fill_block`), which is every block written twice; XFS on the stick wrote 240 MiB in 349 s.
 - **Safely remove, automount, and a pull in use** (2026-12-29, K10.9; Matt's words). A disk that comes has each
   volume with a known filesystem mounted under `/volumes` by its label (`diskctl_automount`). `eject <disk>` on
   `/proc/diskctl` syncs, unmounts its volumes (KERR_BUSY with a file open) and flushes the device; the disk then

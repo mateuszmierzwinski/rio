@@ -724,6 +724,12 @@ int xfs_inode_chunk_add(struct xfs *fs, uint32_t *agno, uint32_t *startino);
 int xfs_alloc_somewhere(struct xfs *fs, uint32_t *agno, uint32_t count, uint32_t want,
                         uint32_t *got);
 
+/* Where `room` blocks in a row are free, without taking them: the start of
+ * the smallest free extent that long, in the group `*agno` or the next that
+ * has one (`*agno` comes back as it). KERR_NOSPC when none does. For a file
+ * that said how large it will be: its blocks are then asked for inside it. */
+int xfs_alloc_find_room(struct xfs *fs, uint32_t *agno, uint32_t room, uint32_t *start);
+
 /* `xfs_alloc_somewhere` for an inode chunk: the run starts at a multiple
  * of the superblock's inode alignment, in whichever group has one. */
 int xfs_alloc_chunk_somewhere(struct xfs *fs, uint32_t *agno, uint32_t count, uint32_t *got);

@@ -9,6 +9,8 @@
  *   format <volume> xfs|vfat [label] an empty filesystem made
  *   eject <disk>                     its volumes unmounted and everything
  *                                    written: it may be pulled out
+ *   check <volume>                   its filesystem scanned, nothing written
+ *   repair <volume>                  scanned, and what is found put right
  *
  * A table is given whole. Adding, removing or resizing a partition is the
  * same line with a different list, and a partition named where it already
@@ -24,7 +26,7 @@
 #define DISKCMD_NAME_MAX 16u  /* "mmcblk1p4" and a NUL, with room */
 #define DISKCMD_LABEL_MAX 12u /* XFS keeps 12 characters, FAT 11 */
 
-enum diskcmd_verb { DISKCMD_TABLE, DISKCMD_FORMAT, DISKCMD_EJECT };
+enum diskcmd_verb { DISKCMD_TABLE, DISKCMD_FORMAT, DISKCMD_EJECT, DISKCMD_CHECK, DISKCMD_REPAIR };
 
 struct diskcmd {
     enum diskcmd_verb verb;

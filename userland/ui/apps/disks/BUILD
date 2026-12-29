@@ -46,12 +46,32 @@ cc_test(
     ],
 )
 
+# The defragmenter's picture of a volume (plan K10.11): the grid, the kernel's
+# texts, the marks of a move. Pure and host-tested.
+cc_library(
+    name = "defrag",
+    srcs = ["src/defrag.c"],
+    hdrs = ["src/defrag.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "defrag_test",
+    size = "small",
+    srcs = ["test/defrag_test.c"],
+    copts = _COPTS,
+    deps = [":defrag"],
+)
+
 # The disk tool (plan K10.7): a window of libui in the manner of a Mac's
 # Disk Utility, and with -format the formatter alone. build_board.sh makes
 # the board's binary.
 cc_binary(
     name = "rio-disks",
     srcs = [
+        "src/defrag_run.c",
+        "src/defrag_run.h",
         "src/disks_main.c",
         "src/widgets.c",
         "src/widgets.h",
@@ -63,6 +83,7 @@ cc_binary(
     ],
     deps = [
         "//userland/ui/libui",
+        ":defrag",
         ":disklist",
         ":plan",
     ],

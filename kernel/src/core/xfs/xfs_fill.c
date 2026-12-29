@@ -91,18 +91,46 @@ static int remap(struct xfs *fs, struct xfs_inode *ip, uint64_t logical, uint64_
     return remap_range(fs, ip, logical, fsb, 1u, had);
 }
 
-/* A fresh block for logical block `logical`, near the file's inode. */
-static int fresh_block(struct xfs *fs, const struct xfs_inode *ip, uint64_t *fsb) {
-    uint32_t agno = xfs_fsb_ag(fs, ip->ino >> fs->inopblog), got = 0;
+/* **Where a hole's block should lie.** Next to the file's block before it,
+ * or before the one after it, so that a file filled in either direction
+ * (the file cache writes back newest first) stays in one run where the
+ * neighbouring block is free. With neither mapped, a file that said how
+ * large it will be (xfs_expect_size) gets its place inside a free extent
+ * that holds all of it, each block at its own distance from the start, so
+ * the order they arrive in does not matter. Else no wish (`*want` 0): the
+ * best fit near the inode, as before. */
+static void where_it_should_lie(struct xfs *fs, const struct xfs_inode *ip, uint64_t logical, uint32_t *agno, uint32_t *want) {
+    uint64_t mask = ((uint64_t)1 << fs->agblklog) - 1u, fsb = 0;
+    struct xfs_extent e;
+    uint32_t start = 0, group = *agno;
+    if (logical > 0 && xfs_bmap(fs, ip, logical - 1u, &e) == KERR_OK) {
+        fsb = e.startblock + (logical - 1u - e.startoff) + 1u;
+    } else if (xfs_bmap(fs, ip, logical + 1u, &e) == KERR_OK && (e.startblock & mask) != 0) {
+        fsb = e.startblock + (logical + 1u - e.startoff) - 1u;
+    } else if (fs->expect_ino == ip->ino && logical < fs->expect_blocks && fs->expect_blocks <= 0xffffffffull &&
+               xfs_alloc_find_room(fs, &group, (uint32_t)fs->expect_blocks, &start) == KERR_OK) {
+        fsb = ((uint64_t)group << fs->agblklog) | (start + logical);
+    }
+    if (fsb != 0 && (fsb & mask) != 0) {
+        *agno = xfs_fsb_ag(fs, fsb);
+        *want = (uint32_t)(fsb & mask);
+    }
+}
+
+/* A fresh block for logical block `logical`: where it should lie when that
+ * is free, else the best fit near the file's inode. */
+static int fresh_block(struct xfs *fs, const struct xfs_inode *ip, uint64_t logical, uint64_t *fsb) {
+    uint32_t agno = xfs_fsb_ag(fs, ip->ino >> fs->inopblog), got = 0, want = 0;
     int rc = xfs_quota_charge_all(fs, ip, 1, 0);
-    rc = rc != KERR_OK ? rc : xfs_alloc_somewhere(fs, &agno, 1u, 0, &got);
+    where_it_should_lie(fs, ip, logical, &agno, &want);
+    rc = rc != KERR_OK ? rc : xfs_alloc_somewhere(fs, &agno, 1u, want, &got);
     *fsb = ((uint64_t)agno << fs->agblklog) | got;
     return rc;
 }
 
 static int fill_hole(struct xfs *fs, struct xfs_inode *ip, uint64_t logical) {
     uint64_t fsb = 0;
-    int rc = fresh_block(fs, ip, &fsb);
+    int rc = fresh_block(fs, ip, logical, &fsb);
     rc = rc != KERR_OK ? rc : fill_block(fs, fsb, 0);
     rc = rc != KERR_OK ? rc : xfs_rmap_map(fs, fsb, 1u, ip->ino, logical);
     return rc != KERR_OK ? rc : remap(fs, ip, logical, fsb, false);
@@ -130,7 +158,7 @@ static int never_last(void *self, uint64_t fsb, uint32_t count) {
 
 static int copy_shared(struct xfs *fs, struct xfs_inode *ip, uint64_t logical, uint64_t old) {
     uint64_t fsb = 0;
-    int rc = fresh_block(fs, ip, &fsb);
+    int rc = fresh_block(fs, ip, logical, &fsb);
     rc = rc != KERR_OK ? rc : fill_block(fs, fsb, old);
     rc = rc != KERR_OK ? rc : xfs_rmap_unmap(fs, old, 1u, ip->ino, logical);
     rc = rc != KERR_OK ? rc : xfs_rmap_map(fs, fsb, 1u, ip->ino, logical);
