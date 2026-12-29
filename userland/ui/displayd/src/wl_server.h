@@ -92,6 +92,9 @@ void wls_poll(struct wls *w);
  * title; `top` is the topmost window, whose row is lit. */
 void wls_tasks(const struct wls *w, struct panel_state *st, uint32_t top);
 
+/* The pid of the Wayland client whose window scene window `id` is; 0: none. */
+uint32_t wls_pid(const struct wls *w, uint32_t id);
+
 /* Whether scene window `id` is a Wayland client's. */
 bool wls_owner(const struct wls *w, uint32_t id);
 

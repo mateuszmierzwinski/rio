@@ -322,6 +322,8 @@ static void handle(struct clients *c, uint32_t i, const struct window_request *r
         set_tab(c, w, r);
     } else if (w != NULL && r->kind == REQ_CLOSE) {
         close_window(c, w);
+    } else if (r->kind == REQ_ACTIVATE) {
+        scene_raise(c->scene, r->x > 0 ? (uint32_t)r->x : 0);
     } else if (w != NULL && r->kind == REQ_CURSOR) {
         w->pointer = r->x > 0 && (uint32_t)r->x < POINTER_SHAPES ? (uint32_t)r->x : POINTER_ARROW;
     } else if (w != NULL && r->kind == REQ_RESIZABLE) {
@@ -533,6 +535,11 @@ void clients_key(struct clients *c, uint32_t id, uint32_t keysym, bool down) {
         handle = w != NULL && w->popup ? w->popup_of : handle; /* a menu takes no keys of its own */
         send_event(c, i, (struct window_event){.kind = EV_KEY, .handle = handle, .keysym = keysym, .down = down});
     }
+}
+
+uint32_t clients_pid(const struct clients *c, uint32_t id) {
+    uint32_t i, handle;
+    return clients_owner(c, id, &i, &handle) ? c->control->slot[i].pid : 0; /* the connection's own word of who it is */
 }
 
 void clients_tasks(const struct clients *c, struct panel_state *st, uint32_t top) {

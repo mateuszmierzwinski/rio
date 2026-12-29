@@ -60,6 +60,10 @@ struct canvas_rect launch_icon_box(int32_t height, uint32_t i);
 /* The desktop icon at screen (x, y), or -1. */
 int32_t launch_icon_at(int32_t height, int32_t x, int32_t y);
 
+/* The task manager a press on the panel's meter `meter` opens, on that
+ * meter's tab; NULL for no such meter. */
+const struct launch_entry *launch_task_manager(int32_t meter);
+
 /* The mixer the panel's sound icon opens. */
 const struct launch_entry *launch_mixer(void);
 

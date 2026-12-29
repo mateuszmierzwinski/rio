@@ -427,6 +427,26 @@ static struct window_request popup_of(uint32_t handle, uint32_t of, int32_t x, i
 /* A pop-up is a bare window where its program says from its own window's
  * top left, on top; keys meant for it go to that window; it is no task of
  * the panel's, and has no close box or tabs to press. */
+/* A window's owner is known by its number, and any program may ask for a window to be brought
+ * to the front (a task manager's list and its "Switch To"). */
+static void test_a_window_has_an_owner_and_can_be_brought_forward(void) {
+    uint32_t first, second;
+    fresh();
+    request(create_of(7, 200, 120, 4096, 200));
+    request(create_of(8, 200, 120, 1u << 20, 200));
+    clients_poll(&c);
+    first = s.window[s.order[0]].id, second = s.window[s.order[1]].id;
+    CHECK(s.windows == 2 && clients_pid(&c, first) == 42 && clients_pid(&c, second) == 42);
+    CHECK(clients_pid(&c, 0) == 0 && clients_pid(&c, first + second + 100u) == 0);
+    request((struct window_request){.kind = REQ_ACTIVATE, .x = (int32_t)first});
+    clients_poll(&c);
+    CHECK(s.window[s.order[1]].id == first); /* on top now */
+    request((struct window_request){.kind = REQ_ACTIVATE, .x = 9999}); /* nobody's: nothing happens */
+    request((struct window_request){.kind = REQ_ACTIVATE, .x = -3});
+    clients_poll(&c);
+    CHECK(s.windows == 2 && s.window[s.order[1]].id == first);
+}
+
 static void test_a_popup_of_a_window(void) {
     struct canvas_rect of, at;
     struct panel_state tasks = {0};
@@ -531,6 +551,7 @@ int main(void) {
     RUN(test_hostile_tabs_are_refused);
     RUN(test_a_small_tabs_close_box);
     RUN(test_a_windows_pointer_shape);
+    RUN(test_a_window_has_an_owner_and_can_be_brought_forward);
     RUN(test_a_popup_of_a_window);
     RUN(test_hostile_popups_are_refused);
     RUN(test_claiming_and_leaving);

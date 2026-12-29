@@ -78,8 +78,17 @@ enum window_request_kind {
      * display server then draws them itself in the few cases a processor
      * needs them. */
     REQ_SAY = 11,
+    /* x: a window of anybody's, by its number in WINDOW_LIST_PATH: brought to
+     * the front (a task manager's "Switch To"). A number that is no window's
+     * does nothing. */
+    REQ_ACTIVATE = 12,
     REQ_CURSOR = 9,  /* handle, x: a window_pointer: the pointer's shape while it is over this window's content */
 };
+
+/* The open windows, written by the display server when the list changes: a
+ * line a window, "<number> <owner's pid> <title>". The pid is 0 when the
+ * owner is not known. */
+#define WINDOW_LIST_PATH "/run/displayd.windows"
 
 /* REQ_CURSOR's x. Anything else is the arrow. */
 enum window_pointer { POINTER_ARROW = 0, POINTER_TEXT = 1, POINTER_LINK = 2 };

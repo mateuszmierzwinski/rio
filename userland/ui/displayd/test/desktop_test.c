@@ -98,6 +98,44 @@ static void test_a_windows_icon_comes_from_its_title(void) {
     CHECK(launch_icon_for("terminal") == ICON_APP); /* the name as the Menu writes it */
 }
 
+static uint32_t a_pid(uint32_t window) {
+    return window == 7 ? 412u : 0u;
+}
+
+/* The open windows as the lines the task manager reads. */
+static void test_the_windows_are_said_as_lines(void) {
+    struct panel_state st = {.tasks = 2, .task = {{.window = 7, .name = "Terminal"}, {.window = 9, .name = "Files: /root"}}};
+    char text[64], small[20];
+    CHECK(panel_windows_text(&st, a_pid, text, sizeof text) == strlen(text));
+    CHECK(strcmp(text, "7 412 Terminal\n9 0 Files: /root\n") == 0);
+    CHECK(panel_windows_text(&st, NULL, text, sizeof text) > 0 && strncmp(text, "7 0 Terminal\n", 13) == 0);
+    CHECK(panel_windows_text(&st, a_pid, small, sizeof small) == 15); /* the second line does not fit: left out whole */
+    CHECK(strcmp(small, "7 412 Terminal\n") == 0);
+    st.tasks = 0;
+    CHECK(panel_windows_text(&st, a_pid, text, sizeof text) == 0 && text[0] == '\0');
+}
+
+/* A press on a meter opens the task manager on that meter's tab. */
+static void test_meters_open_the_task_manager(void) {
+    struct canvas_rect at = desktop_panel_at(1280, 720), strip;
+    struct canvas panel = {.width = at.w, .height = at.h};
+    int32_t step = at.w / 4, y;
+    strip = desktop_panel_meters_at(&panel);
+    y = at.y + strip.y + strip.h / 2;
+    CHECK(desktop_panel_meter_at(at, at.x + step / 2, y) == 0);
+    CHECK(desktop_panel_meter_at(at, at.x + step + step / 2, y) == 1);
+    CHECK(desktop_panel_meter_at(at, at.x + 3 * step + step / 2, y) == 3);
+    CHECK(desktop_panel_meter_at(at, at.x + step / 2, at.y + strip.y - 1) == -1);
+    CHECK(desktop_panel_meter_at(at, at.x + step / 2, at.y + strip.y + strip.h) == -1);
+    CHECK(desktop_panel_meter_at(at, at.x + 2, y) == -1 && desktop_panel_meter_at(at, at.x - 5, y) == -1);
+    CHECK(strcmp(launch_task_manager(0)->argv[1], "performance") == 0);
+    CHECK(strcmp(launch_task_manager(1)->argv[1], "memory") == 0);
+    CHECK(strcmp(launch_task_manager(2)->argv[1], "networking") == 0);
+    CHECK(strcmp(launch_task_manager(3)->argv[1], "temperatures") == 0);
+    CHECK(launch_task_manager(-1) == NULL && launch_task_manager(4) == NULL);
+    CHECK(launch_icon_for("Task Manager") == ICON_MEMORY);
+}
+
 /* The status icons at the panel's foot, and where their tips go. */
 static void test_status_icons_and_tips(void) {
     struct canvas_rect at = desktop_panel_at(1280, 720), tip;
@@ -192,6 +230,8 @@ int main(void) {
     RUN(test_a_picture_as_the_wallpaper);
     RUN(test_power_entries_and_the_refusal);
     RUN(test_status_icons_and_tips);
+    RUN(test_meters_open_the_task_manager);
+    RUN(test_the_windows_are_said_as_lines);
     RUN(test_a_windows_icon_comes_from_its_title);
     RUN(test_the_panel_stands_on_the_right);
     RUN(test_a_row_names_its_window);

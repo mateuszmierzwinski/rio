@@ -54,6 +54,11 @@ struct panel_state {
     const struct canvas_font *font; /* NULL: no words */
 };
 
+/* The taskbar's windows as the lines of WINDOW_LIST_PATH (window_proto.h):
+ * "<number> <pid> <title>" each, the pid from `pid_of` (0: not known). How
+ * many bytes were written, the text always ended. */
+uint32_t panel_windows_text(const struct panel_state *st, uint32_t (*pid_of)(uint32_t window), char *out, uint32_t room);
+
 /* A row added to the taskbar for window `window` (nothing when it is full);
  * it is the lit row when the window is `top`, the topmost one. */
 void panel_add_task(struct panel_state *st, uint32_t window, enum icon icon, const char *name, const char *note,
@@ -111,6 +116,10 @@ void desktop_panel(struct canvas *panel, const struct canvas *blurred, struct ca
  * The content is fills, rounded rectangles, triangles and words only. */
 void desktop_panel_glass(struct canvas *panel, const struct canvas *blurred, struct canvas_rect panel_at);
 void desktop_panel_content(struct canvas *panel, const struct panel_state *st);
+
+/* Which of the panel's meters screen (x, y) is on, left to right from 0 (the
+ * order sysmeter gives them: CPU, RAM, Net, Temp); -1: none. */
+int32_t desktop_panel_meter_at(struct canvas_rect panel_at, int32_t x, int32_t y);
 
 /* Where the meters' strip is in the panel. */
 struct canvas_rect desktop_panel_meters_at(const struct canvas *panel);

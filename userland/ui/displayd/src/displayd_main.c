@@ -590,6 +590,17 @@ static bool status_press(int32_t x, int32_t y) {
     return true;
 }
 
+/* A press on one of the panel's meters: the task manager opens on that
+ * meter's tab (Matt, 2026-12-28). */
+static bool meter_press(int32_t x, int32_t y) {
+    const struct launch_entry *e = panel_reachable(x, y) ? launch_task_manager(desktop_panel_meter_at(d.scene.panel_at, x, y)) : NULL;
+    if (e == NULL) {
+        return false;
+    }
+    start(e);
+    return true;
+}
+
 /* A fresh left press that is the launcher's: the Menu button (opens or
  * closes the menu), the open menu, the panel's sound icon, a desktop icon. */
 static bool launcher_pressed(int32_t x, int32_t y, uint32_t buttons) {
@@ -607,7 +618,7 @@ static bool launcher_pressed(int32_t x, int32_t y, uint32_t buttons) {
     if (d.menu != 0 && menu_press(x, y)) {
         return true;
     }
-    return status_press(x, y) || icon_press(x, y);
+    return status_press(x, y) || meter_press(x, y) || icon_press(x, y);
 }
 
 /* Maximizing by the hand (Matt, 2026-12-23): a window let go with the
@@ -1059,6 +1070,29 @@ static void tasks_now(void) {
     }
 }
 
+static uint32_t pid_of_window(uint32_t id) {
+    uint32_t pid = clients_pid(&d.clients, id);
+    return pid != 0 || !d.has_wayland ? pid : wls_pid(&d.wayland, id);
+}
+
+/* The open windows said in a file for whoever asks (the task manager's
+ * Applications tab), written only when the list is another one. */
+static void say_the_windows(void) {
+    static char said[2048];
+    char now[sizeof said];
+    FILE *f;
+    (void)panel_windows_text(&d.panel_state, pid_of_window, now, sizeof now);
+    if (strcmp(now, said) == 0) {
+        return;
+    }
+    f = fopen(WINDOW_LIST_PATH, "w");
+    if (f != NULL) {
+        fputs(now, f);
+        fclose(f);
+        memcpy(said, now, sizeof said);
+    }
+}
+
 /* The date as the panel writes it: "Thu Dec 17, 2026". */
 static void date_of(const struct tm *tm, char *out, size_t room) {
     char day[8], month[8];
@@ -1110,6 +1144,7 @@ static void update_panel(void) {
     d.panel_state.hour = tm.tm_hour, d.panel_state.minute = tm.tm_min;
     date_of(&tm, d.panel_state.date, sizeof d.panel_state.date);
     tasks_now();
+    say_the_windows();
     draw_the_panel();
     scene_damage_from(&d.scene, d.scene.panel_at, d.scene.panel_under ? -1 : (int32_t)SCENE_WINDOWS_MAX);
 }

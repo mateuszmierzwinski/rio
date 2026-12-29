@@ -196,6 +196,11 @@ void ui_window_resizable(struct ui *u, const struct ui_window *w) {
     (void)put(u, &q);
 }
 
+void ui_activate(struct ui *u, uint32_t number) {
+    struct window_request q = {.kind = REQ_ACTIVATE, .x = (int32_t)number};
+    (void)put(u, &q);
+}
+
 void ui_window_tab(struct ui *u, const struct ui_window *w, uint32_t index, enum window_tab_state state,
                    uint32_t colour, const char *label) {
     struct window_request q = {.kind = REQ_TAB, .handle = w->handle, .x = (int32_t)index, .y = (int32_t)state,

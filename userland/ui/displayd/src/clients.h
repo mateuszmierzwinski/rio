@@ -73,6 +73,9 @@ void clients_look(struct clients *c, uint32_t word);
 /* Every connection's new requests handled, dead programs' windows closed. */
 void clients_poll(struct clients *c);
 
+/* The pid of the program whose window scene window `id` is; 0: not one of these. */
+uint32_t clients_pid(const struct clients *c, uint32_t id);
+
 /* A taskbar row for each program's window, by its title; `top` is the
  * topmost window, whose row is lit. */
 void clients_tasks(const struct clients *c, struct panel_state *st, uint32_t top);

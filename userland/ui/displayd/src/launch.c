@@ -35,6 +35,7 @@ static const struct launch_entry graphics[] = {
 
 static const struct launch_entry system_programs[] = {
     {.icon = ICON_PREFERENCES, .label = "System Settings", .argv = {"/usr/bin/rio-settings", NULL}},
+    {.icon = ICON_MEMORY, .label = "Task Manager", .argv = {"/usr/bin/rio-tasks", NULL}},
     {.icon = ICON_MEDIA, .label = "Volume", .argv = {"/usr/bin/rio-settings", "mixer", NULL}},
     {.icon = ICON_DISKS, .label = "Disks", .argv = {"/usr/bin/rio-files", "/volumes", NULL}},
 };
@@ -62,6 +63,19 @@ static const struct launch_entry power[] = {
 
 /* The mixer: System Settings' volumes alone, in a small window. */
 static const struct launch_entry mixer = {.icon = ICON_MEDIA, .label = "Volume", .argv = {"/usr/bin/rio-settings", "mixer", NULL}};
+
+/* The task manager on the tab that goes with each of the panel's meters, in
+ * the meters' order (sysmeter: CPU, RAM, Net, Temp). */
+static const struct launch_entry tasks[] = {
+    {.icon = ICON_MEMORY, .label = "Task Manager", .argv = {"/usr/bin/rio-tasks", "performance", NULL}},
+    {.icon = ICON_MEMORY, .label = "Task Manager", .argv = {"/usr/bin/rio-tasks", "memory", NULL}},
+    {.icon = ICON_MEMORY, .label = "Task Manager", .argv = {"/usr/bin/rio-tasks", "networking", NULL}},
+    {.icon = ICON_MEMORY, .label = "Task Manager", .argv = {"/usr/bin/rio-tasks", "temperatures", NULL}},
+};
+
+const struct launch_entry *launch_task_manager(int32_t meter) {
+    return meter >= 0 && meter < (int32_t)(sizeof tasks / sizeof tasks[0]) ? &tasks[meter] : NULL;
+}
 
 const struct launch_entry *launch_mixer(void) {
     return &mixer;

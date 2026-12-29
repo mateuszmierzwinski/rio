@@ -73,6 +73,10 @@ void ui_window_resizable(struct ui *u, const struct ui_window *w);
 void ui_window_tab(struct ui *u, const struct ui_window *w, uint32_t index, enum window_tab_state state,
                    uint32_t colour, const char *label);
 
+/* Window `number` of the display server's list (WINDOW_LIST_PATH, anybody's
+ * window) brought to the front: a task manager's "Switch To". */
+void ui_activate(struct ui *u, uint32_t number);
+
 /* These pixels of the window changed. */
 void ui_damage(struct ui *u, const struct ui_window *w, struct canvas_rect r);
 

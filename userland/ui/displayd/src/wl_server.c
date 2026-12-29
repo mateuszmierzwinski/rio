@@ -156,6 +156,15 @@ void wls_tasks(const struct wls *w, struct panel_state *st, uint32_t top) {
     }
 }
 
+uint32_t wls_pid(const struct wls *w, uint32_t id) {
+    const struct wls_surface *s = wls_surface_of_window(w, id);
+    pid_t pid = 0;
+    if (s != NULL) {
+        wl_client_get_credentials(wl_resource_get_client(s->resource), &pid, NULL, NULL);
+    }
+    return pid > 0 ? (uint32_t)pid : 0;
+}
+
 bool wls_owner(const struct wls *w, uint32_t id) {
     return wls_surface_of_window(w, id) != NULL;
 }

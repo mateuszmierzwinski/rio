@@ -93,6 +93,22 @@ bool desktop_on_menu_button(int32_t x, int32_t y) {
 
 /* ── the panel ────────────────────────────────────────────────────────────── */
 
+uint32_t panel_windows_text(const struct panel_state *st, uint32_t (*pid_of)(uint32_t window), char *out, uint32_t room) {
+    uint32_t at = 0;
+    out[0] = '\0';
+    for (uint32_t i = 0; i < st->tasks && i < PANEL_TASKS_MAX; i++) {
+        const struct panel_task *t = &st->task[i];
+        int n = snprintf(out + at, room - at, "%u %u %s\n", t->window, pid_of != NULL ? pid_of(t->window) : 0u,
+                         t->name != NULL ? t->name : "");
+        if (n < 0 || (uint32_t)n >= room - at) {
+            out[at] = '\0'; /* a line that does not fit is left out whole */
+            break;
+        }
+        at += (uint32_t)n;
+    }
+    return at;
+}
+
 void panel_add_task(struct panel_state *st, uint32_t window, enum icon icon, const char *name, const char *note,
                     uint8_t mark, uint32_t top) {
     if (st->tasks >= PANEL_TASKS_MAX) {
@@ -270,6 +286,15 @@ struct canvas_rect desktop_panel_meters(struct canvas *panel, const struct canva
     canvas_fill_over(panel, (struct canvas_rect){0, strip.y, 1, strip.h}, canvas_rgba(120, 135, 150, 60));
     meters(panel, st);
     return strip;
+}
+
+int32_t desktop_panel_meter_at(struct canvas_rect at, int32_t x, int32_t y) {
+    int32_t step = (at.w - 2 * PAD + METER_GAP) / (int32_t)PANEL_METERS;
+    int32_t px = x - at.x - PAD, py = y - at.y - METERS_STRIP_TOP;
+    if (step <= 0 || px < 0 || py < 0 || py >= METERS_STRIP_HEIGHT || px / step >= (int32_t)PANEL_METERS) {
+        return -1;
+    }
+    return px / step;
 }
 
 struct canvas_rect desktop_panel_meters_at(const struct canvas *panel) {

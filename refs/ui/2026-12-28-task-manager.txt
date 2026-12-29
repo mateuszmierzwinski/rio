@@ -1,0 +1,32 @@
+The task manager (plan E4.20), on the board at 1280x720, 2026-12-28
+
+rio-tasks: a port of glasstasks ($MONOREPO/src/go/glassui/glasstasks, MIT) from Glass UI to
+RIO's own toolkit (libui, canvas, the window's menu), in C. The look was taken from the
+original run on the workstation: System Identity and System Status above a strip of tabs on a
+white card, File and View menus, the action's buttons at the bottom right, a line of status.
+
+Tabs: Applications (the display server's list of windows, /run/displayd.windows; End Task,
+Switch To), Processes (End Process), Performance, Memory, Temperatures (new: every sensor of
+/proc/sensors, the picked one's last two minutes charted), Networking, Partitions, Ports.
+Modules is left out: minikern loads none.
+
+Figures: a copy of /dev/system_info once a second (processes, processors, memory, load), and
+/proc/sensors, /proc/meminfo, /proc/net/dev, /proc/net/tcp and udp, /proc/volumes, statfs and
+getifaddrs for what the area does not carry.
+
+A press on one of the panel's four meters opens it on that meter's tab (CPU: Performance,
+RAM: Memory, Net: Networking, Temp: Temperatures); the Menu's System group has it too.
+
+Pictures (through vncd):
+  2026-12-28-task-manager-temperatures.png   opened by a press on the panel's Temp meter:
+                                             SoC die 51.3, NVMe drive 47.9 degrees
+  2026-12-28-task-manager-performance.png
+  2026-12-28-task-manager-processes.png
+
+Differences from the original: Processes shows open files where the original shows threads
+(the area carries no per-process thread count); Ports shows the socket's user, not its
+owning process.
+
+Not tried on the board: End Task, End Process and Switch To by hand (their logic is
+host-tested), the wheel on a long table, the window resized.
+Go gate 39 of 39 with both installed; 302 host tests; Binnacle OK, no findings.
