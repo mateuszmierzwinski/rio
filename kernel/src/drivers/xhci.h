@@ -123,7 +123,7 @@ void *xhci_dma_page(phys_t *phys);
 
 /* ── isochronous endpoints (sound, pictures): a packet a frame, never waited for ──
  * How many packets may be queued ahead of the controller. */
-#define XHCI_ISOCH_AHEAD 16u
+#define XHCI_ISOCH_AHEAD 64u
 
 /* An isochronous endpoint of device `device` made ready: `endpoint` its
  * address (bit 7: IN), `max_packet` its largest packet (at most 1024),
@@ -131,6 +131,11 @@ void *xhci_dma_page(phys_t *phys);
  * `usbdesc_xhci_interval`). A handle from 0, or a negative error. Before the
  * interface's setting is selected. */
 int xhci_isoch_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t interval);
+
+/* The same for a high-speed endpoint that moves `transactions` (1 to 3)
+ * packets of `max_packet` each microframe: a camera's wide settings. A
+ * packet queued is then up to their product, in one page. */
+int xhci_isoch_open_wide(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t transactions, uint8_t interval);
 
 /* One packet queued: `length` bytes (0 to 1024) at the bus address `buffer`,
  * inside one page. It goes in the next frame the endpoint has free. Returns

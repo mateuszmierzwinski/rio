@@ -67,7 +67,9 @@
 #include "kernel/hibernate.h"
 #include "kernel/hiddev.h"
 #include "kernel/usbaudio.h"
+#include "kernel/usbconfig.h"
 #include "kernel/usbdisk.h"
+#include "kernel/usbvideo.h"
 #include "kernel/diskctl.h"
 #include "kernel/hibresume.h"
 #include "kernel/syspower.h"
@@ -2661,12 +2663,21 @@ static void start_the_usb_disks(void) {
     }
 }
 
-/* The USB sound devices plugged in at boot: the first that can play becomes /dev/pcm1 (plan K10.2). */
+/* A line written to /proc/usbconfig: root's alone, as it makes the kernel talk to a device. */
+static int32_t usb_config_asked(const char *text, uint32_t n) {
+    return uspace_euid() != 0u ? KERR_PERM : usbconfig_ask(text, n);
+}
+
+/* The USB sound devices and the camera plugged in at boot (plans K10.2, K10.3). */
 static void start_the_usb_sound(void) {
     uint32_t count = xhci_enumerate_all();
     (void)procfs_add("/proc/usbaudio", usbaudio_text);
+    (void)procfs_add("/proc/usbvideo", usbvideo_text);
+    (void)procfs_add("/proc/usbconfig", usbconfig_text);
+    (void)procfs_add_writer("/proc/usbconfig", usb_config_asked);
     for (uint32_t device = 0; device < count; device++) {
         (void)usbaudio_attach(device);
+        (void)usbvideo_attach(device);
     }
 }
 
@@ -2746,12 +2757,14 @@ static void usb_device_came(uint32_t device) {
     hiddev_usb_came(device);
     bring_a_usb_disk(device);
     (void)usbaudio_attach(device);
+    (void)usbvideo_attach(device);
 }
 
 static void usb_device_went(uint32_t device) {
     int n = usbdisk_gone(device);
     hiddev_usb_went(device);
     (void)usbaudio_gone(device);
+    (void)usbvideo_gone(device);
     usb_devices_waiting &= ~(1u << device);
     if (n >= 0) {
         diskctl_disk_went(usb_disk_name[n], a_volume_of_usb_disk_is_mounted((uint32_t)n), usbdisk_model((uint32_t)n));

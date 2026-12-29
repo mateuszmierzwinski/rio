@@ -907,6 +907,30 @@ cc_test(
     ],
 )
 
+# The USB Video Class's bytes (plan K10.3): a camera's formats, the block
+# that settles one, and pictures put together from payloads. Pure.
+cc_library(
+    name = "uvc",
+    srcs = ["src/core/uvc.c"],
+    hdrs = ["src/core/uvc.h"],
+    strip_include_prefix = "src",
+    deps = [":core_boot"],
+)
+
+cc_test(
+    name = "uvc_test",
+    size = "small",
+    srcs = [
+        "test/uvc_c922.h",
+        "test/uvc_test.c",
+    ],
+    deps = [
+        ":core_boot",
+        ":ktest",
+        ":uvc",
+    ],
+)
+
 cc_test(
     name = "usbdesc_test",
     size = "small",
@@ -3014,6 +3038,8 @@ cc_library(
         "src/kernel/pwmdev.c",
         "src/kernel/pcmdev.c",
         "src/kernel/usbaudio.c",
+        "src/kernel/usbconfig.c",
+        "src/kernel/usbvideo.c",
         "src/kernel/namedarea.c",
         "src/kernel/membership.c",
         "src/kernel/ports.c",
@@ -3103,6 +3129,8 @@ cc_library(
         "src/kernel/pwmdev.h",
         "src/kernel/pcmdev.h",
         "src/kernel/usbaudio.h",
+        "src/kernel/usbconfig.h",
+        "src/kernel/usbvideo.h",
         "src/kernel/namedarea.h",
         "src/kernel/membership.h",
         "src/kernel/ports.h",
@@ -3196,6 +3224,7 @@ cc_library(
         ":usbevents",
         ":usblist",
         ":usbstor",
+        ":uvc",
         ":vfs",
         ":vma",
         ":vpubuf",

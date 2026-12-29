@@ -727,6 +727,19 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   gives each incoming packet's length. QEMU's usb-audio does not record: `tests/audio/pcmrec` on the board.
   Not yet: nobody reads the microphones but that tool (soundd has no capture path), the feedback endpoint's rate
   is ignored, a device's own name is not read.
+- **USB cameras** (2026-12-29, K10.3; Matt: "just do UVC video driver there built in"). `core/uvc` reads a
+  camera's formats (MJPEG, YUY2), builds the probe/commit block and puts pictures together from payloads (the
+  FID bit starts one, EOF ends it, an error bit or a lost piece drops it); its test's fixture is a Logitech
+  C922's real 2,503-byte configuration. `kernel/usbvideo.c` is `/dev/video0`: **our own interface, not V4L2**
+  (`VIDEO_LIST`, `VIDEO_SETUP`, `VIDEO_START`, `VIDEO_STOP`, `VIDEO_STATUS`; `read` blocks for the newest whole
+  picture). The camera names the bytes a microframe it needs and the endpoint's smallest setting that carries
+  them is chosen, up to **three transactions a microframe** (`xhci_isoch_open_wide`: at high speed the extra
+  transactions are the endpoint context's max burst, and the Isoch TRB's TLBPC says how many the burst has; a
+  packet's buffer is then a page). 64 packets may be in flight (a microframe is 125 µs and the thread looks
+  every 2 ms). On the board: 640x480, 1280x720 and 1920x1080 at 28 to 29 a second, none dropped.
+  `/proc/usbconfig` (root: write "<device> <offset>") dumps any device's configuration, which is how the C922's
+  was read. QEMU has no UVC device: board only, `tests/video/camgrab`. Not yet: a second camera, controls
+  (brightness, focus), still-image capture by the class's own method.
 - **Safely remove, automount, and a pull in use** (2026-12-29, K10.9; Matt's words). A disk that comes has each
   volume with a known filesystem mounted under `/volumes` by its label (`diskctl_automount`). `eject <disk>` on
   `/proc/diskctl` syncs, unmounts its volumes (KERR_BUSY with a file open) and flushes the device; the disk then

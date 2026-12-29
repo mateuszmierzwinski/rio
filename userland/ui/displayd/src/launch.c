@@ -34,6 +34,7 @@ static const struct launch_entry accessories[] = {
 static const struct launch_entry graphics[] = {
     {.icon = ICON_MONITOR, .label = "Gears", .argv = {"/usr/bin/rio-gears", "-window", "-seconds", "0", NULL}},
     {.icon = ICON_MONITOR, .label = "Teapot", .argv = {"/usr/bin/rio-teapot", "-window", "-seconds", "0", NULL}},
+    {.icon = ICON_MEDIA, .label = "WebCam", .argv = {"/usr/bin/rio-webcam", NULL}},
 };
 
 static const struct launch_entry system_programs[] = {

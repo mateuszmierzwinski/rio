@@ -1847,6 +1847,8 @@ struct isoch_pipe {
     uint32_t dci;
     bool in;
     bool gone;          /* its device was pulled out, or it was closed: the entry and its ring are free */
+    uint32_t transactions; /* 1 to 3 a microframe (a camera's wide settings) */
+    uint32_t max_packet;   /* of one transaction */
     uint32_t in_flight; /* packets queued and not yet answered for */
     uint32_t finished;  /* answered for since the driver last asked */
     uint16_t asked[XHCI_ISOCH_AHEAD]; /* each packet's length as queued, by its number */
@@ -1898,19 +1900,24 @@ static bool isoch_took(const struct trb *e) {
     return true;
 }
 
-/* The endpoint's context: isochronous, no retries, a packet of at most
- * `max_packet` every 2^interval microframes. */
+/* The endpoint's context: isochronous, no retries, `p->transactions`
+ * packets of at most `max_packet` every 2^interval microframes. At high
+ * speed the transactions past the first are the context's "max burst"
+ * (xHCI 1.0, 6.2.3: bits 12-11 of the descriptor's packet size), and the
+ * most a microframe carries is their product. */
 static void write_isoch_context(struct enumerated *dev, const struct isoch_pipe *p, uint16_t max_packet, uint8_t interval) {
+    uint32_t a_frame = (uint32_t)max_packet * p->transactions;
     void *ic = dev->input_context;
     uint32_t at = p->dci + 1u;
     for (uint32_t w = 0; w < xhci.context_bytes / 4u; w++) {
         *context_word(ic, at, w) = 0;
     }
     *context_word(ic, at, 0) = (uint32_t)interval << 16;
-    *context_word(ic, at, 1) = ((p->in ? EP_TYPE_ISOCH_IN : EP_TYPE_ISOCH_OUT) << 3) | ((uint32_t)max_packet << 16);
+    *context_word(ic, at, 1) = ((p->in ? EP_TYPE_ISOCH_IN : EP_TYPE_ISOCH_OUT) << 3) | ((p->transactions - 1u) << 8) |
+                               ((uint32_t)max_packet << 16);
     *context_word(ic, at, 2) = (uint32_t)p->ring.phys | 1u;
     *context_word(ic, at, 3) = (uint32_t)(p->ring.phys >> 32);
-    *context_word(ic, at, 4) = (uint32_t)max_packet | ((uint32_t)max_packet << 16); /* the average packet, and the most a frame carries */
+    *context_word(ic, at, 4) = a_frame | (a_frame << 16); /* the average packet, and the most a frame carries */
 }
 
 static int configure_isoch_endpoint(struct enumerated *dev, const struct isoch_pipe *p, uint16_t max_packet, uint8_t interval) {
@@ -1935,17 +1942,23 @@ static struct isoch_pipe *spare_isoch(void) {
 }
 
 int xhci_isoch_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t interval) {
+    return xhci_isoch_open_wide(device, endpoint, max_packet, 1u, interval);
+}
+
+int xhci_isoch_open_wide(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t transactions, uint8_t interval) {
     struct isoch_pipe *p = spare_isoch();
     struct xring ring;
     int rc;
     if (device >= usb.count || !is_there(&usb.dev[device]) || p == NULL) {
         return p == NULL ? KERR_NOMEM : KERR_NOENT;
     }
-    if (usbdesc_dci(endpoint) == 0 || max_packet == 0 || max_packet > 1024u || interval > 15u) {
+    if (usbdesc_dci(endpoint) == 0 || max_packet == 0 || max_packet > 1024u || interval > 15u || transactions == 0 ||
+        transactions > 3u) {
         return KERR_INVAL;
     }
     ring = p->gone ? p->ring : (struct xring){0};
-    *p = (struct isoch_pipe){.dev = &usb.dev[device], .dci = usbdesc_dci(endpoint), .in = (endpoint & 0x80u) != 0, .ring = ring};
+    *p = (struct isoch_pipe){.dev = &usb.dev[device], .dci = usbdesc_dci(endpoint), .in = (endpoint & 0x80u) != 0, .ring = ring,
+                             .transactions = transactions, .max_packet = max_packet};
     if (fresh_ring(&p->ring) != KERR_OK) {
         return KERR_NOMEM;
     }
@@ -1965,19 +1978,27 @@ static struct isoch_pipe *isoch_pipe_of(int pipe) {
     return p != NULL && !p->gone ? p : NULL;
 }
 
+/* The Isoch TRB's "transfer last burst packet count" (control bits 16-19):
+ * how many packets the microframe's one burst has, less one. One
+ * transaction a microframe: 0, as it always was. */
+static uint32_t last_burst_of(const struct isoch_pipe *p, uint32_t length) {
+    uint32_t packets = length == 0 ? 1u : (length + p->max_packet - 1u) / p->max_packet;
+    return (packets - 1u) << 16;
+}
+
 int xhci_isoch_queue(int pipe, phys_t buffer, uint32_t length) {
     struct isoch_pipe *p = isoch_pipe_of(pipe);
     if (p == NULL) {
         return KERR_NODEV;
     }
-    if (length > 1024u || (buffer % 4096u) + length > 4096u) {
+    if (length > p->max_packet * p->transactions || (buffer % 4096u) + length > 4096u) {
         return KERR_INVAL;
     }
     if (p->in_flight >= XHCI_ISOCH_AHEAD) {
         return KERR_AGAIN;
     }
     bus_take();
-    xring_put(&p->ring, buffer, length, TRB_SET_TYPE(TRB_ISOCH) | TRB_IOC | TRB_SIA | (p->in ? TRB_ISP : 0u));
+    xring_put(&p->ring, buffer, length, TRB_SET_TYPE(TRB_ISOCH) | TRB_IOC | TRB_SIA | (p->in ? TRB_ISP : 0u) | last_burst_of(p, length));
     p->asked[p->queued++ % XHCI_ISOCH_AHEAD] = (uint16_t)length;
     p->in_flight++;
     ring_doorbell(p->dev->slot, p->dci);
