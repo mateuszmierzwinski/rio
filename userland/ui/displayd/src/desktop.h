@@ -64,17 +64,21 @@ uint32_t panel_windows_text(const struct panel_state *st, uint32_t (*pid_of)(uin
 void panel_add_task(struct panel_state *st, uint32_t window, enum icon icon, const char *name, const char *note,
                     uint8_t mark, uint32_t top);
 
-/* The desktop's icons and their names drawn onto the wallpaper, down its
- * left side (font NULL: the icons alone). */
+/* The desktop's icons and their names drawn onto the wallpaper, each where
+ * the grid has it (launch_icon_box; font NULL: the icons alone). The
+ * wallpaper as it is before them is kept for desktop_icons_changed. */
 void desktop_icons(struct canvas *wallpaper, const struct canvas_font *font);
 
-/* The icons that come and go (a disk that is not formatted) drawn again
- * after they changed (launch_take_unformatted), the wallpaper put back
- * under the ones that went. The rest of the wallpaper is left as it is. */
+/* All of them drawn again after they changed or moved (a disk came, a file
+ * was made on the desktop, an icon was dragged): the wallpaper as it was
+ * before them put back, then the icons and the Menu's tab. The whole
+ * screen is to be shown anew after it. */
 void desktop_icons_changed(struct canvas *wallpaper, const struct canvas_font *font);
 
-/* Where on the screen those icons are: what to show anew after a change. */
-struct canvas_rect desktop_coming_icons_at(int32_t height);
+/* Which icon is picked out (-1: none): drawn on a plate at the next
+ * desktop_icons or desktop_icons_changed. */
+void desktop_icon_selected(int32_t icon);
+
 
 /* The Menu's tab drawn onto the wallpaper, a bubble out of the screen's top
  * left corner (Matt, 2026-12-23: not a button as wide as the panel). */

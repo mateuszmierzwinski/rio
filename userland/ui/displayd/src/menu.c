@@ -439,7 +439,8 @@ void menu_icon_draw(struct canvas *surface, const struct canvas_font *font, cons
                     uint32_t count, int32_t lit) {
     canvas_fill(surface, (struct canvas_rect){0, 0, surface->width, surface->height}, look_glass(222));
     for (uint32_t i = 0; i < count; i++) {
-        const struct menu_row row = {&rows[i], -1, rows[i].label, rows[i].icon};
+        bool opens_a_list = rows[i].argv[0] != NULL && strncmp(rows[i].argv[0], "sub:", 4) == 0;
+        const struct menu_row row = {opens_a_list ? NULL : &rows[i], -1, rows[i].label, rows[i].icon}; /* no entry: an arrow */
         draw_row(surface, font, &row, 0, SUB_PAD + (int32_t)i * ROW, (int32_t)i == lit);
     }
 }

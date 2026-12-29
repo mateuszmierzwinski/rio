@@ -18,6 +18,7 @@ cc_library(
         "src/chrome.c",
         "src/clients.c",
         "src/demo.c",
+        "src/deskgrid.c",
         "src/desktop.c",
         "src/launch.c",
         "src/menu.c",
@@ -32,6 +33,7 @@ cc_library(
         "src/chrome.h",
         "src/clients.h",
         "src/demo.h",
+        "src/deskgrid.h",
         "src/desktop.h",
         "src/launch.h",
         "src/menu.h",
@@ -99,6 +101,17 @@ cc_test(
     name = "beam_test",
     size = "small",
     srcs = ["test/beam_test.c"],
+    copts = _COPTS,
+    deps = [
+        ":check",
+        ":core",
+    ],
+)
+
+cc_test(
+    name = "deskgrid_test",
+    size = "small",
+    srcs = ["test/deskgrid_test.c"],
     copts = _COPTS,
     deps = [
         ":check",

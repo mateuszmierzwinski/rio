@@ -94,6 +94,7 @@ static struct {
     char about[FILES_PATH];   /* SHEET_DETAILS: of what */
     struct files_details details;
     struct files_details here; /* the folder shown, and the disk it is on: the foot's */
+    bool alone;                /* one sheet in a small window of its own, for the desktop's menu */
 } f;
 
 #define BUTTON_W 120 /* the foot's button, when choosing */
@@ -286,6 +287,9 @@ static void draw_foot(void) {
 
 static struct canvas_rect sheet_rect(void) {
     int32_t h = f.sheet == SHEET_NAME ? 160 : 326;
+    if (f.alone) {
+        return (struct canvas_rect){0, UI_CONTENT_TOP, WIDTH, HEIGHT - UI_CONTENT_TOP};
+    }
     return (struct canvas_rect){(WIDTH - SHEET_W) / 2, UI_CONTENT_TOP + (HEIGHT - UI_CONTENT_TOP - h) / 2, SHEET_W, h};
 }
 
@@ -349,8 +353,10 @@ static void draw_sheet(void) {
     if (f.sheet == SHEET_NONE) {
         return;
     }
-    canvas_fill_over(c, (struct canvas_rect){0, UI_CONTENT_TOP, WIDTH, HEIGHT - UI_CONTENT_TOP}, canvas_rgba(0, 0, 0, 80));
-    canvas_round_rect(c, r, 12, look_field(255));
+    if (!f.alone) {
+        canvas_fill_over(c, (struct canvas_rect){0, UI_CONTENT_TOP, WIDTH, HEIGHT - UI_CONTENT_TOP}, canvas_rgba(0, 0, 0, 80));
+    }
+    canvas_round_rect(c, r, f.alone ? 0 : 12, look_field(255));
     if (f.sheet == SHEET_NAME) {
         draw_name_sheet(c, r);
     } else {
@@ -361,10 +367,12 @@ static void draw_sheet(void) {
 static void draw(void) {
     do {
         ui_draw_begin(&f.ui, &f.win);
-        draw_bar();
-        draw_side();
-        draw_grid();
-        draw_foot();
+        if (!f.alone) {
+            draw_bar();
+            draw_side();
+            draw_grid();
+            draw_foot();
+        }
         draw_sheet();
         ui_popup_draw(&f.popup, &f.win.canvas);
     } while (!ui_draw_end(&f.ui, &f.win));
@@ -633,6 +641,7 @@ static bool popup_or_sheet(const struct window_event *ev, uint32_t fresh) {
     if (f.sheet != SHEET_NONE) {
         if ((fresh & 1u) != 0) {
             press_sheet(ev->x, ev->y);
+            f.gave_up = f.alone && f.sheet == SHEET_NONE; /* the one sheet is done with: the program ends */
             draw();
         }
         return true;
@@ -695,6 +704,7 @@ static void on_key(uint32_t keysym) {
     int32_t columns = files_columns(&f.grid), n = (int32_t)f.list.n, to = f.selected;
     if (f.sheet != SHEET_NONE) {
         sheet_key(keysym);
+        f.gave_up = f.alone && f.sheet == SHEET_NONE;
         draw();
         return;
     }
@@ -727,7 +737,7 @@ static void lay_out(void) {
  * window takes it and everything is laid out and drawn again. Sizes too
  * small to hold the bar and the side, and refused ones, change nothing. */
 static void take_size(int32_t width, int32_t height) {
-    if (width < SIDE_W + 220 || height < UI_CONTENT_TOP + BAR_H + FOOT_H + 120 ||
+    if (f.alone || width < SIDE_W + 220 || height < UI_CONTENT_TOP + BAR_H + FOOT_H + 120 ||
         ui_window_resize(&f.ui, &f.win, width, height) != 0) {
         return;
     }
@@ -770,15 +780,82 @@ static const char *arguments(int argc, char **argv) {
     return start;
 }
 
+/* What the desktop's menu asks of Files with no window at all: `-copy
+ * <path>` puts the path on the clipboard, `-paste <folder>` puts what is
+ * there into the folder. The exit status, or -1 when argv asks neither. */
+static int without_a_window(int argc, char **argv) {
+    char text[FILES_CLIP], made[FILES_NAME];
+    if (argc != 3 || (strcmp(argv[1], "-copy") != 0 && strcmp(argv[1], "-paste") != 0)) {
+        return -1;
+    }
+    f.clip = clipboard_open();
+    if (f.clip == NULL) {
+        return 1;
+    }
+    if (strcmp(argv[1], "-copy") == 0) {
+        if (!files_clip_text(argv[2], text)) {
+            return 1;
+        }
+        clipboard_put(f.clip, text, (uint32_t)strlen(text));
+        return 0;
+    }
+    return copied(text) && files_copy_into(text, argv[2], made) == 0 ? 0 : 1;
+}
+
+/* One sheet in a small window of its own: `-new folder|text <folder>` asks
+ * the name and makes it there, `-details <path>` tells of it. False when
+ * argv asks neither, or there is nothing to tell. */
+static bool a_sheet_alone(int argc, char **argv) {
+    bool naming = argc == 4 && strcmp(argv[1], "-new") == 0, telling = argc == 3 && strcmp(argv[1], "-details") == 0;
+    if (!naming && !telling) {
+        return false;
+    }
+    f.alone = true;
+    f.selected = -1;
+    snprintf(f.path, sizeof f.path, "%s", naming ? argv[3] : argv[2]);
+    if (naming) {
+        ask_a_name(strcmp(argv[2], "folder") == 0);
+    } else {
+        tell_details();
+    }
+    return f.sheet != SHEET_NONE;
+}
+
+/* The program as one sheet: its small window, until the sheet is done with. */
+static int run_alone(void) {
+    int32_t tall = f.sheet == SHEET_NAME ? 160 : 326;
+    if (ui_connect(&f.ui) != 0 ||
+        ui_window_open(&f.ui, &f.win, SHEET_W, tall + UI_CONTENT_TOP, f.sheet == SHEET_NAME ? "Files: New" : "Files: Details") != 0) {
+        fprintf(stderr, "rio-files: %s\n", strerror(errno));
+        return 1;
+    }
+    ui_popup_close(&f.popup);
+    draw();
+    run();
+    ui_window_close(&f.ui, &f.win);
+    ui_disconnect(&f.ui);
+    return 0;
+}
+
 int main(int argc, char **argv) {
-    const char *start = arguments(argc, argv);
-    bool asked = f.choose != CHOOSE_NOTHING;
-    (void)signal(SIGCHLD, SIG_IGN); /* editors started are not waited for */
+    int done = without_a_window(argc, argv);
+    const char *start;
+    bool asked;
+    if (done >= 0) {
+        return done;
+    }
     if (!load_font("/usr/share/fonts/inter/Inter-Medium.ttf") ||
         !canvas_font_is(&f.font, "/usr/share/fonts/inter/Inter-Medium.ttf")) {
         fprintf(stderr, "rio-files: no font\n");
         return 1;
     }
+    if (a_sheet_alone(argc, argv)) {
+        return run_alone();
+    }
+    f.alone = false;
+    start = arguments(argc, argv);
+    asked = f.choose != CHOOSE_NOTHING;
+    (void)signal(SIGCHLD, SIG_IGN); /* editors started are not waited for */
     if (ui_connect(&f.ui) != 0 || ui_window_open(&f.ui, &f.win, START_WIDTH, START_HEIGHT, choose_titles[f.choose]) != 0) {
         fprintf(stderr, "rio-files: %s\n", strerror(errno));
         return 1;

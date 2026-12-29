@@ -75,12 +75,14 @@ uint32_t launch_removable(const char *proc_disks, struct launch_volume out[LAUNC
  * volume in Files). True when they are other than the ones there were. */
 bool launch_take_removable(const struct launch_volume *v, uint32_t count);
 
-#define LAUNCH_ICON_MENU 2u /* rows of a desktop icon's right-click menu, at most */
+#define LAUNCH_ICON_MENU 4u /* rows of a desktop icon's right-click menu, at most */
 
 /* What a right click on desktop icon `icon` offers (Matt, 2026-12-29):
- * "Open", and for a volume that may be pulled out "Safely remove", which
- * starts Disk Utility's removal. How many rows; 0 for no such icon or one
- * that starts nothing. */
+ * "Open"; for a file or folder of the desktop "Copy"; "Details" for
+ * anything that is a place on a disk (Files tells them in a small window);
+ * and for a volume that may be pulled out "Safely remove", which starts Disk
+ * Utility's removal. How many rows; 0 for no such icon or one that starts
+ * nothing. */
 uint32_t launch_icon_menu(uint32_t icon, struct launch_entry out[LAUNCH_ICON_MENU]);
 
 #define LAUNCH_MODEL 48u
@@ -106,6 +108,48 @@ const struct launch_entry *launch_category(enum launch_category c, uint32_t *cou
  * (or one of its submenus') the title begins with ("Terminal", "Files: /etc"), else the plain
  * program's. A title is a program's word: it picks a picture, nothing more. */
 enum icon launch_icon_for(const char *title);
+
+/* ── the desktop is a folder (Matt, 2026-12-29) ───────────────────────────
+ * What is in LAUNCH_DESKTOP_DIR shows as icons after the disks; every icon
+ * stands in a cell of a grid (deskgrid.h) and can be moved. */
+#define LAUNCH_DESKTOP_DIR "/root/Desktop"
+#define LAUNCH_FILES 24u /* files and folders of the desktop shown, at most */
+#define LAUNCH_FILE_NAME 64u
+
+struct launch_file {
+    char name[LAUNCH_FILE_NAME];
+    bool dir;
+    long long modified; /* seconds since 1970 */
+};
+
+/* The desktop folder's entries as a look found them, taken as icons (a
+ * folder opens in Files, a file in the editor). True when they changed. */
+bool launch_take_files(const struct launch_file *f, uint32_t count);
+
+/* The screen the icons stand on: `width` pixels of it are the desktop's
+ * (left of the panel), `height` its height. The grid is sized by it. */
+void launch_screen(int32_t width, int32_t height);
+
+/* Icon `i` dropped at screen (x, y): it takes the cell there, or the nearest
+ * free one. True when it moved. */
+bool launch_icon_drop(uint32_t i, int32_t x, int32_t y);
+
+/* The icons brought into line: packed in the order they stand, or sorted
+ * (the disks first, as they are; then the desktop's own by name, by kind
+ * with folders first, or by date with the newest first). */
+enum launch_sort { LAUNCH_SORT_NONE, LAUNCH_SORT_NAME, LAUNCH_SORT_TYPE, LAUNCH_SORT_DATE };
+void launch_icons_pack(enum launch_sort by);
+
+/* Where the icons stand, as text to keep in a file, and taken back from it. */
+uint32_t launch_places_text(char *out, uint32_t room);
+void launch_places_take(const char *text);
+
+/* The bare desktop's right-click menu, and a row's second list. A row whose
+ * argv[0] begins "sub:" opens the list of that name; one that begins
+ * "desk:" is displayd's own to do ("desk:align", "desk:sort-name",
+ * "desk:sort-type", "desk:sort-date"); any other starts a program. */
+const struct launch_entry *launch_desktop_menu(uint32_t *count);
+const struct launch_entry *launch_submenu(const char *name, uint32_t *count);
 
 /* Where desktop icon `i` is on a screen `height` tall: the picture and its
  * name under it (desktop_icons draws by the same rule). */

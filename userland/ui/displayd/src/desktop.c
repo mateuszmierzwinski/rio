@@ -20,6 +20,7 @@
 #define METERS_Y 90
 #define METER_GAP 8    /* clear between two meters */
 #define MENU_TAB_ROUND 16
+#define ICON_NAME_ROOM 96 /* a name under a desktop icon: its column less a margin */
 #define CLOSE_MARK_ROOM 22 /* a task plate's right end: its close mark */
 
 /* ── the desktop's icons ──────────────────────────────────────────────────── */
@@ -52,60 +53,77 @@ static void say_fitted(struct canvas *c, const struct canvas_font *f, int32_t x,
     say(c, f, x, y, px, cut, color);
 }
 
-/* Words centred on x, with a soft light halo so they read on any wallpaper. */
-static void label(struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, const char *text) {
-    int32_t w = f != NULL ? canvas_text_width(f, 15.0f, text) : 0;
-    canvas_round_rect(c, (struct canvas_rect){x - w / 2 - 6, y - 15, w + 12, 21}, 8, look_glass(110));
-    say(c, f, x - w / 2, y, 15.0f, text, INK);
+/* A name under an icon: cut to its column, centred, on a soft light plate so
+ * it reads on any wallpaper; on the selection's blue when the icon is picked out. */
+static void icon_name(struct canvas *c, const struct canvas_font *f, int32_t x, int32_t y, const char *text, bool selected) {
+    char cut[40];
+    size_t n = strlen(text) < sizeof cut - 3u ? strlen(text) : sizeof cut - 3u;
+    int32_t w;
+    memcpy(cut, text, n), cut[n] = '\0';
+    while (n > 1 && say_width(f, 15.0f, cut) > ICON_NAME_ROOM) {
+        n--;
+        while (n > 1 && ((uint8_t)cut[n] & 0xc0u) == 0x80u) {
+            n--;
+        }
+        memcpy(cut + n, "..", 3);
+    }
+    w = say_width(f, 15.0f, cut);
+    canvas_round_rect(c, (struct canvas_rect){x - w / 2 - 6, y - 15, w + 12, 21}, 8,
+                      selected ? canvas_rgba(47, 111, 192, 235) : look_glass(110));
+    say(c, f, x - w / 2, y, 15.0f, cut, selected ? canvas_rgba(255, 255, 255, 255) : INK);
 }
 
-/* The desktop's icons from `first` on, each with its name under it. */
-static void draw_icons(struct canvas *wallpaper, const struct canvas_font *font, uint32_t first) {
+static int32_t selected_icon = -1;
+
+/* Every icon of the desktop where it stands, its name under it; the one
+ * picked out on a plate. */
+static void draw_icons(struct canvas *wallpaper, const struct canvas_font *font) {
     uint32_t n = 0;
     const struct launch_entry *e = launch_desktop(&n);
     int32_t size = wallpaper->height * 64 / 1080;
-    for (uint32_t i = first; i < n; i++) {
+    for (uint32_t i = 0; i < n; i++) {
         struct canvas_rect b = launch_icon_box(wallpaper->height, i);
-        icon_draw(wallpaper, e[i].icon, 70 - size / 2, b.y, size);
-        label(wallpaper, font, 70, b.y + size + 22, e[i].label);
+        int32_t mid = b.x + b.w / 2;
+        if ((int32_t)i == selected_icon) {
+            canvas_round_rect(wallpaper, (struct canvas_rect){b.x + 4, b.y - 6, b.w - 8, size + 12}, 10, canvas_rgba(47, 111, 192, 70));
+        }
+        icon_draw(wallpaper, e[i].icon, mid - size / 2, b.y, size);
+        icon_name(wallpaper, font, mid, b.y + size + 22, e[i].label, (int32_t)i == selected_icon);
     }
 }
 
-/* The wallpaper under the icons that come and go, as it was before any was
- * drawn there: put back when they change. */
-static struct canvas under_the_coming;
+/* The wallpaper as it was before any icon or the Menu's tab was drawn on
+ * it: what the icons are drawn over again when they change or move. */
+static struct canvas bare;
 
-struct canvas_rect desktop_coming_icons_at(int32_t height) {
-    struct canvas_rect first = launch_icon_box(height, launch_desktop_fixed());
-    struct canvas_rect last = launch_icon_box(height, launch_desktop_fixed() + LAUNCH_UNFORMATTED - 1u);
-    return (struct canvas_rect){0, first.y - 4, 2 * 70 + 60, last.y + last.h - first.y + 8};
-}
-
-/* Keeps the wallpaper's pixels under those icons. Without memory nothing
- * is kept, and an icon that goes stays drawn until the wallpaper is made anew. */
-static void keep_what_is_under(const struct canvas *wallpaper) {
-    struct canvas_rect r = canvas_clip(wallpaper, desktop_coming_icons_at(wallpaper->height));
-    if (under_the_coming.width != r.w || under_the_coming.height != r.h) {
-        free(under_the_coming.px);
-        under_the_coming = (struct canvas){.px = malloc((size_t)r.w * (size_t)r.h * 4u), .width = r.w, .height = r.h,
-                                           .stride = r.w};
+/* Keeps the wallpaper's pixels. Without memory nothing is kept, and an icon
+ * that goes or moves stays drawn until the wallpaper is made anew. */
+static void keep_the_bare_wallpaper(const struct canvas *wallpaper) {
+    if (bare.width != wallpaper->width || bare.height != wallpaper->height) {
+        free(bare.px);
+        bare = (struct canvas){.px = malloc((size_t)wallpaper->width * (size_t)wallpaper->height * 4u),
+                               .width = wallpaper->width, .height = wallpaper->height, .stride = wallpaper->width};
     }
-    if (under_the_coming.px != NULL) {
-        canvas_copy(&under_the_coming, 0, 0, wallpaper, r);
+    if (bare.px != NULL) {
+        canvas_copy(&bare, 0, 0, wallpaper, (struct canvas_rect){0, 0, wallpaper->width, wallpaper->height});
     }
 }
 
 void desktop_icons(struct canvas *wallpaper, const struct canvas_font *font) {
-    keep_what_is_under(wallpaper);
-    draw_icons(wallpaper, font, 0);
+    keep_the_bare_wallpaper(wallpaper);
+    draw_icons(wallpaper, font);
 }
 
 void desktop_icons_changed(struct canvas *wallpaper, const struct canvas_font *font) {
-    struct canvas_rect r = canvas_clip(wallpaper, desktop_coming_icons_at(wallpaper->height));
-    if (under_the_coming.px != NULL && under_the_coming.width == r.w && under_the_coming.height == r.h) {
-        canvas_copy(wallpaper, r.x, r.y, &under_the_coming, (struct canvas_rect){0, 0, r.w, r.h});
+    if (bare.px != NULL && bare.width == wallpaper->width && bare.height == wallpaper->height) {
+        canvas_copy(wallpaper, 0, 0, &bare, (struct canvas_rect){0, 0, bare.width, bare.height});
     }
-    draw_icons(wallpaper, font, launch_desktop_fixed());
+    draw_icons(wallpaper, font);
+    desktop_menu_tab(wallpaper, font);
+}
+
+void desktop_icon_selected(int32_t icon) {
+    selected_icon = icon;
 }
 
 /* The Menu's tab: a bubble out of the screen's top left corner, on the

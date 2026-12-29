@@ -1,8 +1,11 @@
 #include "look.h"
 #include "launch.h"
 
+#include "deskgrid.h"
+
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define ICON_X 70 /* the icons' centre line, as desktop_icons draws them */
@@ -99,8 +102,23 @@ static uint32_t blanks;
 static struct launch_volume volume[LAUNCH_VOLUMES];
 static uint32_t volumes;
 
+/* The desktop folder's entries, as last taken, and each one's path. */
+static struct launch_file file[LAUNCH_FILES];
+static char file_path[LAUNCH_FILES][sizeof LAUNCH_DESKTOP_DIR + LAUNCH_FILE_NAME + 2u];
+static uint32_t files;
+
+#define ICONS (FIXED + LAUNCH_VOLUMES + LAUNCH_UNFORMATTED + LAUNCH_FILES)
+
+static struct launch_entry file_entry(uint32_t i) {
+    if (file[i].dir) {
+        return (struct launch_entry){.icon = ICON_FOLDER, .label = file[i].name, .argv = {"/usr/bin/rio-files", file_path[i], NULL}};
+    }
+    return (struct launch_entry){.icon = ICON_TEXT, .label = file[i].name,
+                                 .argv = {"/usr/bin/rio-terminal", "-e", "/bin/nano", file_path[i], NULL}};
+}
+
 const struct launch_entry *launch_desktop(uint32_t *count) {
-    static struct launch_entry desktop[FIXED + LAUNCH_VOLUMES + LAUNCH_UNFORMATTED];
+    static struct launch_entry desktop[ICONS];
     memcpy(desktop, fixed_desktop, sizeof fixed_desktop);
     for (uint32_t i = 0; i < volumes; i++) {
         desktop[FIXED + i] = (struct launch_entry){
@@ -111,8 +129,156 @@ const struct launch_entry *launch_desktop(uint32_t *count) {
             .icon = ICON_BLANK_DISK, .label = blank_label[i],
             .argv = {"/usr/bin/rio-disks", "-format", blank_name[i], NULL}};
     }
-    *count = (uint32_t)FIXED + volumes + blanks;
+    for (uint32_t i = 0; i < files; i++) {
+        desktop[FIXED + volumes + blanks + i] = file_entry(i);
+    }
+    *count = (uint32_t)FIXED + volumes + blanks + files;
     return desktop;
+}
+
+/* ── where they stand ──────────────────────────────────────────────────── */
+
+#define CELL_W 110 /* a column's width: an icon and its name */
+
+static struct deskgrid grid = {.cols = 1, .rows = 6};
+static int32_t screen_height = 720;
+static char icon_key[ICONS][DESKGRID_KEY];
+
+static int32_t row_step(void) {
+    return screen_height * 140 / 1080;
+}
+
+/* The key icon `i` is known by to the grid: a fixed one's name, a volume's
+ * or a file's with what it is before it (a file called ROOT is not ROOT). */
+static void key_of(uint32_t i, const struct launch_entry *e, char *out) {
+    const char *what = i < FIXED ? "" : (i < FIXED + volumes ? "vol:" : (i < FIXED + volumes + blanks ? "blank:" : "file:"));
+    snprintf(out, DESKGRID_KEY, "%s%s", what, e->label);
+}
+
+/* The grid told which icons are there now. */
+static void regrid(void) {
+    const char *key[ICONS];
+    uint32_t n = 0;
+    const struct launch_entry *e = launch_desktop(&n);
+    for (uint32_t i = 0; i < n; i++) {
+        key_of(i, &e[i], icon_key[i]);
+        key[i] = icon_key[i];
+    }
+    deskgrid_set(&grid, key, n);
+}
+
+void launch_screen(int32_t width, int32_t height) {
+    screen_height = height > 0 ? height : screen_height;
+    deskgrid_size(&grid, (width - 20) / CELL_W, (screen_height - 60) / row_step());
+    regrid();
+}
+
+bool launch_take_files(const struct launch_file *f, uint32_t count) {
+    uint32_t n = count < LAUNCH_FILES ? count : LAUNCH_FILES;
+    bool same = n == files && (n == 0 || memcmp(f, file, n * sizeof file[0]) == 0);
+    memset(file, 0, sizeof file);
+    for (uint32_t i = 0; i < n; i++) {
+        file[i] = f[i];
+        snprintf(file_path[i], sizeof file_path[i], "%s/%s", LAUNCH_DESKTOP_DIR, f[i].name);
+    }
+    files = n;
+    if (!same) {
+        regrid();
+    }
+    return !same;
+}
+
+bool launch_icon_drop(uint32_t i, int32_t x, int32_t y) {
+    uint32_t n = 0;
+    (void)launch_desktop(&n);
+    return i < n && deskgrid_move(&grid, icon_key[i], (x - 15) / CELL_W, (y - 40) / row_step());
+}
+
+/* ── sorting ───────────────────────────────────────────────────────────── */
+
+static enum launch_sort sorting;
+
+static const char *ending(const char *name) {
+    const char *dot = strrchr(name, '.');
+    return dot != NULL && dot != name ? dot : "";
+}
+
+static int by_name(const struct launch_file *a, const struct launch_file *b) {
+    return strcasecmp(a->name, b->name);
+}
+
+/* Two of the desktop's own files in the order `sorting` asks. */
+static int in_order(const void *pa, const void *pb) {
+    const struct launch_file *a = &file[*(const uint32_t *)pa], *b = &file[*(const uint32_t *)pb];
+    int first = 0;
+    if (sorting == LAUNCH_SORT_TYPE) {
+        first = a->dir != b->dir ? (a->dir ? -1 : 1) : strcasecmp(ending(a->name), ending(b->name));
+    } else if (sorting == LAUNCH_SORT_DATE) {
+        first = a->modified > b->modified ? -1 : (a->modified < b->modified ? 1 : 0);
+    }
+    return first != 0 ? first : by_name(a, b);
+}
+
+void launch_icons_pack(enum launch_sort by) {
+    const char *key[ICONS];
+    uint32_t order[LAUNCH_FILES], n = 0, first_file = (uint32_t)FIXED + volumes + blanks;
+    if (by == LAUNCH_SORT_NONE) {
+        deskgrid_pack(&grid, key, deskgrid_standing(&grid, key, ICONS));
+        return;
+    }
+    for (uint32_t i = 0; i < first_file; i++) {
+        key[n++] = icon_key[i];
+    }
+    for (uint32_t i = 0; i < files; i++) {
+        order[i] = i;
+    }
+    sorting = by;
+    qsort(order, files, sizeof order[0], in_order);
+    for (uint32_t i = 0; i < files; i++) {
+        key[n++] = icon_key[first_file + order[i]];
+    }
+    deskgrid_pack(&grid, key, n);
+}
+
+uint32_t launch_places_text(char *out, uint32_t room) {
+    return deskgrid_text(&grid, out, room);
+}
+
+void launch_places_take(const char *text) {
+    deskgrid_take(&grid, text);
+    regrid();
+}
+
+/* ── the bare desktop's menu ───────────────────────────────────────────── */
+
+static const struct launch_entry desktop_menu[] = {
+    {.icon = ICON_FOLDER, .label = "New folder", .argv = {"/usr/bin/rio-files", "-new", "folder", LAUNCH_DESKTOP_DIR, NULL}},
+    {.icon = ICON_TEXT, .label = "New file", .argv = {"sub:new", NULL}},
+    {.icon = ICON_TRACKER, .label = "Paste", .argv = {"/usr/bin/rio-files", "-paste", LAUNCH_DESKTOP_DIR, NULL}},
+    {.icon = ICON_APP, .label = "Align icons", .argv = {"desk:align", NULL}},
+    {.icon = ICON_APP, .label = "Sort by", .argv = {"sub:sort", NULL}},
+    {.icon = ICON_PREFERENCES, .label = "Properties", .argv = {"/usr/bin/rio-settings", "desktop", NULL}},
+};
+
+static const struct launch_entry new_menu[] = {
+    {.icon = ICON_TEXT, .label = "Text file", .argv = {"/usr/bin/rio-files", "-new", "text", LAUNCH_DESKTOP_DIR, NULL}},
+};
+
+static const struct launch_entry sort_menu[] = {
+    {.icon = ICON_APP, .label = "Name", .argv = {"desk:sort-name", NULL}},
+    {.icon = ICON_APP, .label = "Type", .argv = {"desk:sort-type", NULL}},
+    {.icon = ICON_APP, .label = "Date", .argv = {"desk:sort-date", NULL}},
+};
+
+const struct launch_entry *launch_desktop_menu(uint32_t *count) {
+    *count = sizeof desktop_menu / sizeof desktop_menu[0];
+    return desktop_menu;
+}
+
+const struct launch_entry *launch_submenu(const char *name, uint32_t *count) {
+    bool is_new = name != NULL && strcmp(name, "sub:new") == 0, is_sort = name != NULL && strcmp(name, "sub:sort") == 0;
+    *count = is_new ? sizeof new_menu / sizeof new_menu[0] : (is_sort ? sizeof sort_menu / sizeof sort_menu[0] : 0u);
+    return is_new ? new_menu : (is_sort ? sort_menu : NULL);
 }
 
 static const char *next_line(const char *line) {
@@ -156,17 +322,30 @@ bool launch_take_removable(const struct launch_volume *v, uint32_t count) {
         memcpy(volume, v, n * sizeof volume[0]);
     }
     volumes = n;
+    if (!same) {
+        regrid();
+    }
     return !same;
 }
 
 uint32_t launch_icon_menu(uint32_t icon, struct launch_entry out[LAUNCH_ICON_MENU]) {
-    uint32_t count = 0, n = 0;
+    uint32_t count = 0, n = 0, first_file = (uint32_t)FIXED + volumes + blanks;
     const struct launch_entry *desktop = launch_desktop(&count);
+    const char *place = NULL;
     if (icon >= count || desktop[icon].argv[0] == NULL) {
         return 0;
     }
     out[n] = desktop[icon];
     out[n++].label = "Open";
+    if (icon >= first_file) {
+        place = file_path[icon - first_file];
+        out[n++] = (struct launch_entry){.icon = ICON_TRACKER, .label = "Copy", .argv = {"/usr/bin/rio-files", "-copy", place, NULL}};
+    } else if (strcmp(desktop[icon].argv[0], "/usr/bin/rio-files") == 0) {
+        place = desktop[icon].argv[1]; /* a disk or a folder Files opens */
+    }
+    if (place != NULL) {
+        out[n++] = (struct launch_entry){.icon = ICON_PREFERENCES, .label = "Details", .argv = {"/usr/bin/rio-files", "-details", place, NULL}};
+    }
     if (icon >= FIXED && icon < FIXED + volumes) {
         out[n++] = (struct launch_entry){.icon = ICON_DRIVE, .label = "Safely remove",
                                          .argv = {"/usr/bin/rio-disks", "-eject", volume[icon - FIXED].disk, NULL}};
@@ -228,6 +407,9 @@ bool launch_take_unformatted(char names[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME], u
         snprintf(blank_name[i], sizeof blank_name[i], "%s", names[i]);
         snprintf(blank_label[i], sizeof blank_label[i], "Unformatted (%s)", names[i]);
     }
+    if (!same) {
+        regrid();
+    }
     return !same;
 }
 
@@ -286,8 +468,11 @@ enum icon launch_icon_for(const char *title) {
 }
 
 struct canvas_rect launch_icon_box(int32_t height, uint32_t i) {
-    int32_t step = height * 140 / 1080, size = height * 64 / 1080;
-    return (struct canvas_rect){ICON_X - size / 2 - 14, 40 + (int32_t)i * step, size + 28, size + 32};
+    int32_t step = height * 140 / 1080, size = height * 64 / 1080, col = 0, row = (int32_t)i;
+    if (i < ICONS) {
+        (void)deskgrid_cell(&grid, icon_key[i], &col, &row); /* not in the grid yet: down the first column, as before */
+    }
+    return (struct canvas_rect){ICON_X + col * CELL_W - size / 2 - 14, 40 + row * step, size + 28, size + 32};
 }
 
 int32_t launch_icon_at(int32_t height, int32_t x, int32_t y) {

@@ -13,6 +13,7 @@
 #include <signal.h>
 #include <stdatomic.h>
 #include <math.h>
+#include <dirent.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +35,7 @@
 #include "menu.h"
 #include "picture.h"
 #include "wallpaper.h"
+#include "icons.h"
 #include "look.h"
 #include "theme.h"
 #include "wm.h"
@@ -76,6 +78,10 @@ static const char *const part_names[5] = {"input and the cursor", "programs' req
                                           "composing and showing"};
 
 /* Everything the server runs with, off the stack. */
+#define ICON_MENU_ROWS 8u /* rows of a right-click menu of the desktop, at most */
+#define DESKTOP_PLACES_PATH "/root/.config/rio/desktop-icons"
+#define DRAG_SLACK 6 /* pixels the pointer moves with the button down before an icon follows it */
+
 static struct {
     struct screen screen;
     struct canvas back, wallpaper, blurred, panel;
@@ -110,10 +116,18 @@ static struct {
     struct menu menu_state; /* what is typed, picked out and open in it (menu.h) */
     int32_t menu_x, menu_y; /* where the pointer was when the Menu last followed it: a pointer at rest leaves the keys' choice alone */
     int32_t icon;           /* the desktop icon pressed last; -1: none */
-    uint32_t icon_menu;     /* a desktop icon's right-click menu, when open (the scene's id); 0: not */
-    struct launch_entry icon_menu_row[LAUNCH_ICON_MENU];
+    uint32_t icon_menu;     /* the desktop's right-click menu, when open (the scene's id); 0: not */
+    struct launch_entry icon_menu_row[ICON_MENU_ROWS];
     uint32_t icon_menu_rows;
     int32_t icon_menu_lit;
+    uint32_t icon_sub;      /* its second list, when one is open */
+    const struct launch_entry *icon_sub_row;
+    uint32_t icon_sub_rows;
+    int32_t icon_sub_lit, icon_sub_of; /* the row picked out in it; the first list's row it belongs to */
+    int32_t grabbed;        /* the desktop icon the left button went down on; -1: none */
+    int32_t grab_x, grab_y; /* where */
+    uint32_t ghost;         /* the picture that follows the pointer while it is dragged; 0: not dragged yet */
+    bool places_owed;       /* the icons' places changed and are not handed to the looking thread yet */
     uint32_t pulled;        /* the kernel's count of disks pulled out in use, as last seen */
     bool pulled_known;
     bool alt;               /* an Alt key is held */
@@ -194,6 +208,7 @@ static void update_panel(void);
 static void take_settings(void);
 static void close_menu(void);
 static void start_looking(void);
+static void icons_changed(void);
 
 /* ── input: the pointer and keys from the ring ─────────────────────────────── */
 
@@ -449,6 +464,24 @@ static void notices(void) {
     }
 }
 
+/* The desktop as a folder, at start: the folder made if it is not there, the
+ * grid sized for the screen left of the panel, and the icons' kept places
+ * read (before the looking thread runs: nothing else reads files here). */
+static void take_the_desktop_folder(int32_t width, int32_t height) {
+    static char text[8192];
+    FILE *f = fopen(DESKTOP_PLACES_PATH, "r");
+    size_t n = f != NULL ? fread(text, 1, sizeof text - 1u, f) : 0;
+    if (f != NULL) {
+        fclose(f);
+    }
+    text[n] = '\0';
+    (void)mkdir("/root/.config", 0700);
+    (void)mkdir("/root/.config/rio", 0700);
+    (void)mkdir(LAUNCH_DESKTOP_DIR, 0755);
+    launch_screen(desktop_panel_at(width, height).x, height);
+    launch_places_take(text);
+}
+
 static void close_submenu(void) {
     if (d.submenu != 0) {
         scene_close(&d.scene, d.submenu);
@@ -569,29 +602,55 @@ static bool menu_takes_key(uint32_t keysym) {
     return true;
 }
 
-/* ── a desktop icon's right-click menu ─────────────────────────────────── */
+/* ── the desktop's right-click menus ───────────────────────────────────── */
+
+static void close_icon_sub(void) {
+    if (d.icon_sub != 0) {
+        scene_close(&d.scene, d.icon_sub);
+        d.icon_sub = 0;
+    }
+    d.icon_sub_of = -1;
+}
 
 static void close_icon_menu(void) {
+    close_icon_sub();
     if (d.icon_menu != 0) {
         scene_close(&d.scene, d.icon_menu);
         d.icon_menu = 0;
     }
 }
 
-static void draw_icon_menu(void) {
+/* Sheet `id`, a list of rows with one picked out, drawn. */
+static void draw_rows(uint32_t id, const struct launch_entry *row, uint32_t rows, int32_t lit) {
     struct canvas_rect at;
-    if (d.icon_menu != 0 && scene_place(&d.scene, d.icon_menu, &at) == 0) {
-        menu_icon_draw(scene_surface(&d.scene, d.icon_menu), d.panel_state.font, d.icon_menu_row, d.icon_menu_rows,
-                       d.icon_menu_lit);
-        scene_window_changed(&d.scene, d.icon_menu, (struct canvas_rect){0, 0, at.w, at.h});
+    if (id != 0 && scene_place(&d.scene, id, &at) == 0) {
+        menu_icon_draw(scene_surface(&d.scene, id), d.panel_state.font, row, rows, lit);
+        scene_window_changed(&d.scene, id, (struct canvas_rect){0, 0, at.w, at.h});
     }
 }
 
-/* A right press at (x, y): on a desktop icon that has a menu, it opens there. True then. */
+static void draw_icon_menu(void) {
+    draw_rows(d.icon_menu, d.icon_menu_row, d.icon_menu_rows, d.icon_sub_of >= 0 ? d.icon_sub_of : d.icon_menu_lit);
+    draw_rows(d.icon_sub, d.icon_sub_row, d.icon_sub_rows, d.icon_sub_lit);
+}
+
+/* A right press at (x, y) on the desktop: an icon's menu, or on bare
+ * wallpaper the desktop's own. True when one opened. */
 static bool open_icon_menu(int32_t x, int32_t y) {
-    int32_t i = wm_window_at(&d.scene, x, y) == 0 ? launch_icon_at(d.back.height, x, y) : -1;
+    bool bare = wm_window_at(&d.scene, x, y) == 0;
+    int32_t i = bare ? launch_icon_at(d.back.height, x, y) : -1;
+    uint32_t count = 0;
+    const struct launch_entry *own = launch_desktop_menu(&count);
     close_icon_menu();
-    d.icon_menu_rows = i >= 0 ? launch_icon_menu((uint32_t)i, d.icon_menu_row) : 0;
+    if (!bare) {
+        return false;
+    }
+    if (i >= 0) {
+        d.icon_menu_rows = launch_icon_menu((uint32_t)i, d.icon_menu_row);
+    } else {
+        d.icon_menu_rows = count < ICON_MENU_ROWS ? count : ICON_MENU_ROWS;
+        memcpy(d.icon_menu_row, own, d.icon_menu_rows * sizeof own[0]);
+    }
     if (d.icon_menu_rows == 0) {
         return false;
     }
@@ -601,38 +660,158 @@ static bool open_icon_menu(int32_t x, int32_t y) {
     return d.icon_menu != 0;
 }
 
-/* The row of the open menu under screen (x, y), or -1. */
-static int32_t icon_menu_row_under(int32_t x, int32_t y) {
+/* The row of sheet `id` (of `rows` rows) under screen (x, y), or -1. */
+static int32_t row_under(uint32_t id, uint32_t rows, int32_t x, int32_t y) {
     struct canvas_rect at;
-    if (wm_window_at(&d.scene, x, y) != d.icon_menu || scene_place(&d.scene, d.icon_menu, &at) != 0) {
+    if (id == 0 || wm_window_at(&d.scene, x, y) != id || scene_place(&d.scene, id, &at) != 0) {
         return -1;
     }
-    return menu_icon_row_at(d.icon_menu_rows, x - at.x, y - at.y);
+    return menu_icon_row_at(rows, x - at.x, y - at.y);
 }
 
-/* The pointer for the icon menu: a fresh right press on an icon opens it;
- * with it open, the row under the pointer is picked out, and a fresh press
- * starts that row's program or, anywhere else, only closes it. True when
- * the press was the menu's (and so is spent). */
+/* The second list of the first's row `row` opened beside it (to its left
+ * when the screen ends), or shut when that row has none. */
+static void follow_with_the_sub(int32_t row) {
+    struct canvas_rect at;
+    uint32_t count = 0;
+    const struct launch_entry *sub = row >= 0 ? launch_submenu(d.icon_menu_row[row].argv[0], &count) : NULL;
+    if (row == d.icon_sub_of || (row < 0 && d.icon_sub != 0)) {
+        return; /* the same one; or the pointer is on its way across to it */
+    }
+    close_icon_sub();
+    if (sub == NULL || scene_place(&d.scene, d.icon_menu, &at) != 0) {
+        return;
+    }
+    d.icon_sub_row = sub, d.icon_sub_rows = count, d.icon_sub_lit = -1, d.icon_sub_of = row;
+    at.x = at.x + at.w + MENU_ICON_WIDTH > d.back.width ? at.x - MENU_ICON_WIDTH : at.x + at.w;
+    d.icon_sub = scene_open(&d.scene, menu_icon_place(count, at.x, at.y + row * (at.h / (int32_t)d.icon_menu_rows), d.back.width,
+                                                      d.back.height));
+}
+
+/* The icons' places changed: kept, and everything drawn again. */
+static void places_changed(void) {
+    d.places_owed = true;
+    icons_changed();
+}
+
+/* A row chosen: displayd's own ("desk:..."), or a program to start. A row
+ * that only opens a list ("sub:...") does nothing. */
+static void do_row(const struct launch_entry *e) {
+    const char *what = e->argv[0];
+    if (what == NULL || strncmp(what, "sub:", 4) == 0) {
+        return;
+    }
+    if (strcmp(what, "desk:align") == 0) {
+        launch_icons_pack(LAUNCH_SORT_NONE);
+    } else if (strcmp(what, "desk:sort-name") == 0) {
+        launch_icons_pack(LAUNCH_SORT_NAME);
+    } else if (strcmp(what, "desk:sort-type") == 0) {
+        launch_icons_pack(LAUNCH_SORT_TYPE);
+    } else if (strcmp(what, "desk:sort-date") == 0) {
+        launch_icons_pack(LAUNCH_SORT_DATE);
+    } else {
+        start(e);
+        return;
+    }
+    places_changed();
+}
+
+/* A fresh press with the menu open: the row under it is done and the menu
+ * shuts; on a row that opens a list it stays; anywhere else it shuts, and a
+ * right press there opens the menu of what is there. */
+static void press_icon_menu(int32_t x, int32_t y, bool right) {
+    int32_t sub = row_under(d.icon_sub, d.icon_sub_rows, x, y), row = row_under(d.icon_menu, d.icon_menu_rows, x, y);
+    struct launch_entry chosen = {0};
+    if (sub >= 0) {
+        chosen = d.icon_sub_row[sub];
+    } else if (row >= 0 && launch_submenu(d.icon_menu_row[row].argv[0], &(uint32_t){0}) != NULL) {
+        return;
+    } else if (row >= 0) {
+        chosen = d.icon_menu_row[row];
+    }
+    close_icon_menu();
+    if (sub >= 0 || row >= 0) {
+        do_row(&chosen);
+    } else if (right) {
+        (void)open_icon_menu(x, y);
+    }
+}
+
+/* The pointer for the desktop's menus: a fresh right press on the desktop
+ * opens one; with one open, the row under the pointer is picked out, its
+ * second list follows, and a fresh press is the menu's. True when the event
+ * was the menu's (and so is spent). */
 static bool icon_menu_pointer(int32_t x, int32_t y, uint32_t buttons) {
     bool left = (buttons & 1u) != 0 && (d.wm.buttons & 1u) == 0;
     bool right = (buttons & 4u) != 0 && (d.wm.buttons & 4u) == 0; /* bit 2: the right button */
-    int32_t row = d.icon_menu != 0 ? icon_menu_row_under(x, y) : -1;
-    if (d.icon_menu != 0 && (left || right)) {
-        struct launch_entry chosen = row >= 0 ? d.icon_menu_row[row] : (struct launch_entry){0};
-        close_icon_menu();
-        if (row >= 0) {
-            start(&chosen);
-        } else if (right) {
-            (void)open_icon_menu(x, y); /* a right press on another icon: its menu */
-        }
+    int32_t row, sub;
+    if (d.icon_menu == 0) {
+        return right && d.menu == 0 && open_icon_menu(x, y);
+    }
+    if (left || right) {
+        press_icon_menu(x, y, right);
         return true;
     }
-    if (d.icon_menu != 0 && row != d.icon_menu_lit) {
-        d.icon_menu_lit = row;
+    row = row_under(d.icon_menu, d.icon_menu_rows, x, y), sub = row_under(d.icon_sub, d.icon_sub_rows, x, y);
+    if (row != d.icon_menu_lit || sub != d.icon_sub_lit) {
+        d.icon_menu_lit = row, d.icon_sub_lit = sub;
+        follow_with_the_sub(row);
         draw_icon_menu();
     }
-    return right && d.menu == 0 && open_icon_menu(x, y);
+    return false;
+}
+
+/* ── an icon dragged to another place ──────────────────────────────────── */
+
+static void drop_the_ghost(void) {
+    if (d.ghost != 0) {
+        scene_close(&d.scene, d.ghost);
+        d.ghost = 0;
+    }
+}
+
+/* The grabbed icon's picture on a small sheet of its own, under the pointer. */
+static void follow_with_the_ghost(int32_t x, int32_t y) {
+    uint32_t n = 0;
+    const struct launch_entry *e = launch_desktop(&n);
+    struct canvas_rect box = launch_icon_box(d.back.height, (uint32_t)d.grabbed);
+    int32_t size = d.back.height * 64 / 1080;
+    if (d.ghost == 0) {
+        struct canvas *c;
+        d.ghost = scene_open(&d.scene, (struct canvas_rect){x - box.w / 2, y - size / 2, box.w, size + 8});
+        c = d.ghost != 0 ? scene_surface(&d.scene, d.ghost) : NULL;
+        if (c != NULL) {
+            canvas_fill(c, (struct canvas_rect){0, 0, c->width, c->height}, look_glass(160));
+            icon_draw(c, e[d.grabbed].icon, (box.w - size) / 2, 4, size);
+            scene_window_changed(&d.scene, d.ghost, (struct canvas_rect){0, 0, c->width, c->height});
+        }
+    }
+    if (d.ghost != 0) {
+        scene_move(&d.scene, d.ghost, x - box.w / 2, y - size / 2);
+    }
+}
+
+/* The pointer while an icon is grabbed: past a little slack it is dragged
+ * (its picture follows); let go, it takes the cell under the pointer. True
+ * while it is being dragged: the event is spent. */
+static bool icon_drag_pointer(int32_t x, int32_t y, uint32_t buttons) {
+    bool dragged = d.ghost != 0;
+    int32_t far = abs(x - d.grab_x) + abs(y - d.grab_y);
+    if (d.grabbed < 0) {
+        return false;
+    }
+    if ((buttons & 1u) != 0) {
+        if (dragged || far > DRAG_SLACK) {
+            follow_with_the_ghost(x, y);
+        }
+        return d.ghost != 0;
+    }
+    drop_the_ghost();
+    if (dragged && launch_icon_drop((uint32_t)d.grabbed, x, y)) {
+        places_changed();
+    }
+    d.grabbed = -1;
+    return dragged;
 }
 
 /* Escape with the icon menu open closes it. True when the key was its. */
@@ -649,18 +828,19 @@ static bool icon_menu_takes_key(uint32_t keysym) {
 static bool icon_press(int32_t x, int32_t y) {
     uint32_t n = 0;
     const struct launch_entry *e = launch_desktop(&n);
-    int32_t i = wm_window_at(&d.scene, x, y) == 0 ? launch_icon_at(d.back.height, x, y) : -1;
-    if (i < 0) {
-        d.icon = -1;
-        return false;
-    }
-    if (i == d.icon && now() - d.icon_at < DOUBLE_CLICK_S) {
+    bool bare = wm_window_at(&d.scene, x, y) == 0;
+    int32_t i = bare ? launch_icon_at(d.back.height, x, y) : -1, was = d.icon;
+    if (i >= 0 && i == d.icon && now() - d.icon_at < DOUBLE_CLICK_S) {
         start(&e[i]);
-        d.icon = -1;
-    } else {
-        d.icon = i, d.icon_at = now();
+        d.icon_at = 0; /* a third press is a first again; it stays picked out */
+        return true;
     }
-    return true;
+    d.icon = bare ? i : d.icon, d.icon_at = now(); /* bare wallpaper: nothing is picked out */
+    d.grabbed = i, d.grab_x = x, d.grab_y = y;
+    if (d.icon != was) {
+        icons_changed();
+    }
+    return i >= 0;
 }
 
 /* A press on the panel's sound icon: the mixer opens (Matt, 2026-12-24). */
@@ -722,7 +902,7 @@ static void zoom_by_drag(uint32_t dragged) {
 static void on_pointer(void *ctx, int32_t x, int32_t y, uint32_t buttons) {
     uint32_t under = wm_window_at(&d.scene, x, y), dragged;
     (void)ctx;
-    if (icon_menu_pointer(x, y, buttons)) {
+    if (icon_menu_pointer(x, y, buttons) || icon_drag_pointer(x, y, buttons)) {
         d.wm.x = x, d.wm.y = y, d.wm.buttons = buttons; /* held: the release starts nothing */
         return;
     }
@@ -1282,12 +1462,13 @@ static int bring_up_desktop(const struct options *o) {
     if (load_font(o->font)) {
         d.font_known = canvas_font_is(&d.font, o->font);
         d.panel_state.font = &d.font;
+        take_the_desktop_folder(w, h);
         desktop_icons(&d.wallpaper, &d.font);
         desktop_menu_tab(&d.wallpaper, &d.font);
     } else {
         fprintf(stderr, "displayd: no font at %s: no text\n", o->font);
     }
-    d.has_demo = o->demo, d.icon = -1, d.tip_over = PANEL_STATUS_NONE;
+    d.has_demo = o->demo, d.icon = -1, d.grabbed = -1, d.icon_sub_of = -1, d.tip_over = PANEL_STATUS_NONE;
     (void)make_screen_canvas(&d.panel_glass, d.scene.panel_at.w, d.scene.panel_at.h); /* without it the panel stays pixels */
     if (!make_screen_canvas(&d.panel, d.scene.panel_at.w, d.scene.panel_at.h) ||
         (d.has_demo && demo_open(&d.demo, &d.scene, d.panel_state.font) != 0)) {
@@ -1326,6 +1507,7 @@ static bool own_wallpaper(void) {
 /* The wallpaper there is now shown: the icons and the Menu's tab drawn on
  * it again, and everything drawn anew (every window's glass frosts it). */
 static void show_wallpaper(void) {
+    desktop_icon_selected(d.icon);
     desktop_icons(&d.wallpaper, d.panel_state.font);
     desktop_menu_tab(&d.wallpaper, d.panel_state.font);
     scene_damage(&d.scene, (struct canvas_rect){0, 0, d.back.width, d.back.height});
@@ -1554,6 +1736,8 @@ struct looked {
     uint32_t blanks;
     struct launch_volume volume[LAUNCH_VOLUMES]; /* the mounted volumes of disks that may be pulled out */
     uint32_t volumes;
+    struct launch_file file[LAUNCH_FILES]; /* what is in the desktop's folder */
+    uint32_t files;
     bool pulled_said;                /* the kernel's line about disks pulled out in use was there */
     uint32_t pulled;                 /* its count */
     char pulled_model[LAUNCH_MODEL]; /* and the last such disk */
@@ -1592,6 +1776,57 @@ static void look_at_the_disks(struct looked *l) {
     l->pulled_said = launch_pulled(text, &l->pulled, l->pulled_model);
 }
 
+static int by_file_name(const void *a, const void *b) {
+    return strcmp(((const struct launch_file *)a)->name, ((const struct launch_file *)b)->name);
+}
+
+/* The desktop's folder read: its entries by name (hidden ones left out),
+ * what each is and when it was changed. */
+static void look_at_the_desktop_folder(struct looked *l) {
+    DIR *dir = opendir(LAUNCH_DESKTOP_DIR);
+    const struct dirent *e;
+    struct stat st;
+    memset(l->file, 0, sizeof l->file);
+    l->files = 0;
+    while (dir != NULL && l->files < LAUNCH_FILES && (e = readdir(dir)) != NULL) {
+        if (e->d_name[0] == '.' || strlen(e->d_name) >= LAUNCH_FILE_NAME || fstatat(dirfd(dir), e->d_name, &st, 0) != 0) {
+            continue;
+        }
+        snprintf(l->file[l->files].name, LAUNCH_FILE_NAME, "%s", e->d_name);
+        l->file[l->files].dir = S_ISDIR(st.st_mode);
+        l->file[l->files++].modified = (long long)st.st_mtime;
+    }
+    if (dir != NULL) {
+        closedir(dir);
+    }
+    qsort(l->file, l->files, sizeof l->file[0], by_file_name);
+}
+
+/* The icons' places, when the frame's thread left some to keep, written to
+ * their file by this thread (the frame's opens no file). */
+static pthread_mutex_t places_lock = PTHREAD_MUTEX_INITIALIZER;
+static char places_text[8192];
+static bool places_to_write;
+
+static void write_the_places(void) {
+    static char text[sizeof places_text];
+    bool write_them;
+    FILE *f;
+    pthread_mutex_lock(&places_lock);
+    write_them = places_to_write;
+    places_to_write = false;
+    memcpy(text, places_text, sizeof text);
+    pthread_mutex_unlock(&places_lock);
+    f = write_them ? fopen(DESKTOP_PLACES_PATH ".new", "w") : NULL;
+    if (f != NULL) {
+        bool ok = fputs(text, f) >= 0;
+        ok = fclose(f) == 0 && ok;
+        if (ok) {
+            (void)rename(DESKTOP_PLACES_PATH ".new", DESKTOP_PLACES_PATH);
+        }
+    }
+}
+
 static void look_at_the_files(struct looked *l) {
     struct stat st = {0};
     l->leaving = leaving_now();
@@ -1600,6 +1835,8 @@ static void look_at_the_files(struct looked *l) {
     l->settings_size = l->settings_there ? st.st_size : 0;
     l->zone_changed = stat("/etc/localtime", &st) == 0 ? st.st_mtime : 0;
     look_at_the_disks(l);
+    look_at_the_desktop_folder(l);
+    write_the_places();
 }
 
 /* A live theme's picture for the step the clock is at, made when the theme
@@ -1674,14 +1911,30 @@ static bool a_new_look(struct looked *l) {
  * shown anew. */
 static void take_the_blank_disks(const struct looked *l) {
     char names[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME];
+    bool volumes_changed = launch_take_removable(l->volume, l->volumes), files_changed = launch_take_files(l->file, l->files);
     memcpy(names, l->blank, sizeof names);
-    bool volumes_changed = launch_take_removable(l->volume, l->volumes);
-    if (launch_take_unformatted(names, l->blanks) || volumes_changed) {
-        close_icon_menu(); /* its rows name what may have gone */
-        d.icon = -1;
-        desktop_icons_changed(&d.wallpaper, d.panel_state.font);
-        scene_damage(&d.scene, desktop_coming_icons_at(d.back.height));
+    if (launch_take_unformatted(names, l->blanks) || volumes_changed || files_changed) {
+        d.icon = -1; /* the icons are others, and so are their numbers */
+        d.grabbed = -1;
+        drop_the_ghost();
+        icons_changed();
     }
+    if (d.places_owed && pthread_mutex_trylock(&places_lock) == 0) { /* held by the looking thread: the next look */
+        (void)launch_places_text(places_text, sizeof places_text);
+        places_to_write = true;
+        d.places_owed = false;
+        pthread_mutex_unlock(&places_lock);
+    }
+}
+
+/* The desktop's icons drawn again as they are now (others, moved, another
+ * picked out) and the whole screen shown anew: every window's glass frosts
+ * the wallpaper they are part of. */
+static void icons_changed(void) {
+    close_icon_menu();
+    desktop_icon_selected(d.icon);
+    desktop_icons_changed(&d.wallpaper, d.panel_state.font);
+    scene_damage(&d.scene, (struct canvas_rect){0, 0, d.back.width, d.back.height});
 }
 
 /* A disk was pulled out with a volume still mounted since the last look:

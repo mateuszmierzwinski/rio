@@ -136,11 +136,51 @@ static void test_a_mounted_stick_gets_an_icon_and_a_menu(void) {
     CHECK(launch_take_removable(v, 2) && !launch_take_removable(v, 2));
     e = launch_desktop(&count);
     CHECK(count == fixed + 2 && strcmp(e[fixed].label, "FATSTICK") == 0 && strcmp(e[fixed].argv[1], "/volumes/FATSTICK") == 0);
-    CHECK(launch_icon_menu(fixed, row) == 2 && strcmp(row[0].label, "Open") == 0 && strcmp(row[0].argv[1], "/volumes/FATSTICK") == 0);
-    CHECK(strcmp(row[1].label, "Safely remove") == 0 && strcmp(row[1].argv[1], "-eject") == 0 && strcmp(row[1].argv[2], "sda") == 0);
-    CHECK(launch_icon_menu(0, row) == 1 && strcmp(row[0].label, "Open") == 0); /* ROOT: nothing to remove */
+    CHECK(launch_icon_menu(fixed, row) == 3 && strcmp(row[0].label, "Open") == 0 && strcmp(row[0].argv[1], "/volumes/FATSTICK") == 0);
+    CHECK(strcmp(row[1].label, "Details") == 0 && strcmp(row[1].argv[1], "-details") == 0 && strcmp(row[1].argv[2], "/volumes/FATSTICK") == 0);
+    CHECK(strcmp(row[2].label, "Safely remove") == 0 && strcmp(row[2].argv[1], "-eject") == 0 && strcmp(row[2].argv[2], "sda") == 0);
+    CHECK(launch_icon_menu(0, row) == 2 && strcmp(row[1].label, "Details") == 0 && strcmp(row[1].argv[2], "/") == 0); /* ROOT: nothing to remove */
     CHECK(launch_icon_menu(4, row) == 0 && launch_icon_menu(99, row) == 0);    /* Trash starts nothing; no such icon */
     CHECK(launch_take_removable(v, 0)); /* ejected or pulled: the icons go */
+    (void)launch_desktop(&count);
+    CHECK(count == fixed);
+}
+
+/* The desktop is a folder: what is in it shows as icons after the disks,
+ * each in a cell it keeps; an icon dropped elsewhere goes there; sorting
+ * packs the desktop's own behind the disks. */
+static void test_the_desktop_folders_files_are_icons_that_move(void) {
+    static const struct launch_file files[] = {{"notes.txt", false, 300}, {"Photos", true, 100}, {"a.c", false, 200}};
+    struct launch_entry row[LAUNCH_ICON_MENU];
+    uint32_t count = 0, fixed = launch_desktop_fixed(), menu = 0, sub = 0;
+    const struct launch_entry *e, *m;
+    struct canvas_rect first, moved;
+    launch_screen(1000, 720); /* eight columns of seven rows, 110 by 93 */
+    CHECK(launch_take_files(files, 3) && !launch_take_files(files, 3));
+    e = launch_desktop(&count);
+    CHECK(count == fixed + 3 && e[fixed].icon == ICON_TEXT && e[fixed + 1].icon == ICON_FOLDER);
+    CHECK(strcmp(e[fixed + 1].argv[0], "/usr/bin/rio-files") == 0 && strcmp(e[fixed + 1].argv[1], "/root/Desktop/Photos") == 0);
+    CHECK(strcmp(e[fixed].argv[3], "/root/Desktop/notes.txt") == 0); /* a file: the editor on it */
+    first = launch_icon_box(720, fixed);
+    CHECK(first.y == 40 + 5 * 93 && launch_icon_at(720, first.x + 10, first.y + 10) == (int32_t)fixed);
+    CHECK(launch_icon_drop(fixed, 500, 290)); /* dragged to the middle: column 4, row 2 */
+    moved = launch_icon_box(720, fixed);
+    CHECK(moved.x == first.x + 4 * 110 && moved.y == 40 + 2 * 93 && launch_icon_at(720, 500, 290) == (int32_t)fixed);
+    CHECK(!launch_icon_drop(99, 10, 10));
+    launch_icons_pack(LAUNCH_SORT_TYPE); /* after the five: folders first, then by ending: Photos, a.c, notes.txt */
+    CHECK(launch_icon_box(720, fixed + 1).y == 40 + 5 * 93 && launch_icon_box(720, fixed + 1).x == first.x);
+    CHECK(launch_icon_box(720, fixed + 2).y == 40 + 6 * 93 && launch_icon_box(720, fixed).x == first.x + 110);
+    launch_icons_pack(LAUNCH_SORT_DATE); /* the newest first: notes.txt */
+    CHECK(launch_icon_box(720, fixed).y == 40 + 5 * 93 && launch_icon_box(720, fixed).x == first.x);
+    launch_icons_pack(LAUNCH_SORT_NAME); /* a.c, notes.txt, Photos: by the letters, capitals or not */
+    CHECK(launch_icon_box(720, fixed + 2).y == 40 + 5 * 93 && launch_icon_box(720, fixed + 1).x == first.x + 110);
+    CHECK(launch_icon_menu(fixed, row) == 3 && strcmp(row[1].label, "Copy") == 0 && strcmp(row[1].argv[1], "-copy") == 0);
+    CHECK(strcmp(row[2].label, "Details") == 0 && strcmp(row[2].argv[2], "/root/Desktop/notes.txt") == 0);
+    m = launch_desktop_menu(&menu);
+    CHECK(menu == 6 && strcmp(m[0].label, "New folder") == 0 && strcmp(m[0].argv[3], "/root/Desktop") == 0);
+    CHECK(launch_submenu(m[1].argv[0], &sub) != NULL && sub == 1 && launch_submenu(m[4].argv[0], &sub) != NULL && sub == 3);
+    CHECK(launch_submenu(m[0].argv[0], &sub) == NULL && strcmp(m[5].argv[1], "desktop") == 0);
+    CHECK(launch_take_files(files, 0));
     (void)launch_desktop(&count);
     CHECK(count == fixed);
 }
@@ -300,6 +340,7 @@ int main(void) {
     RUN(test_a_windows_icon_comes_from_its_title);
     RUN(test_a_disk_that_is_not_formatted_gets_an_icon);
     RUN(test_a_mounted_stick_gets_an_icon_and_a_menu);
+    RUN(test_the_desktop_folders_files_are_icons_that_move);
     RUN(test_a_pulled_disk_is_read_from_the_kernels_line);
     RUN(test_the_panel_stands_on_the_right);
     RUN(test_a_row_names_its_window);

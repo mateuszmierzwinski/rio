@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "look.h"
 #include "canvas.h"
@@ -697,11 +698,25 @@ static void run(void) {
     }
 }
 
-/* `rio-settings mixer` is the small window of volumes alone. */
+/* The view whose name is `name`, capitals or not ("desktop": the wallpaper
+ * and the look), chosen in the list; the first one stays for no such name. */
+static void choose_the_pane_named(const char *name) {
+    uint32_t count = 0;
+    const struct pane *p = panes(&count);
+    for (uint32_t i = 0; i < count; i++) {
+        if (strcasecmp(p[i].name, name) == 0) {
+            s.chosen = i;
+        }
+    }
+}
+
+/* `rio-settings mixer` is the small window of volumes alone; `rio-settings
+ * <view>` opens the settings on that view (the desktop's Properties). */
 int main(int argc, char **argv) {
     bool mixer = argc > 1 && strcmp(argv[1], "mixer") == 0;
     (void)signal(SIGCHLD, SIG_DFL); /* whoever started us may ignore it; the views wait for the tools they run */
     s.only = mixer ? pane_mixer() : NULL;
+    choose_the_pane_named(argc > 1 && !mixer ? argv[1] : "");
     if (!load_font("/usr/share/fonts/inter/Inter-Medium.ttf") ||
         !canvas_font_is(&s.font, "/usr/share/fonts/inter/Inter-Medium.ttf")) {
         fprintf(stderr, "rio-settings: no font\n");
