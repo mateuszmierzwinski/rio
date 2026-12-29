@@ -433,17 +433,17 @@ static void present_other_disks(const struct fdt *fdt) {
     }
 }
 
-/* What each presented volume is, from its first block, read once now: the
- * listing and a mount by name answer from this rather than reading a disk
- * that may be mounted and busy. */
-static void probe_volumes(void) {
+/* What each presented volume from `first` on is, from its first block, read
+ * once now: the listing and a mount by name answer from this rather than
+ * reading a disk that may be mounted and busy. */
+static void probe_volumes_from(uint32_t first) {
     phys_t page = 0;
     uint8_t *p;
     if (mem_alloc_pages(1, 1, &page) != KERR_OK) {
         return;
     }
     p = (uint8_t *)mmu_phys_to_virt(page);
-    for (uint32_t i = 0; i < vol_count; i++) {
+    for (uint32_t i = first; i < vol_count; i++) {
         const struct blockdev *v = &vol_dev[i];
         int rc = KERR_IO;
         for (uint32_t a = 0; rc != KERR_OK && a < DECIDING_READS && v->block_size <= 4096u; a++) {
@@ -454,6 +454,38 @@ static void probe_volumes(void) {
         vol_info[i].root_disk = i < root_disk_count;
     }
     (void)mem_free_pages(page, 1);
+}
+
+static void probe_volumes(void) {
+    probe_volumes_from(0);
+}
+
+/* **A disk that came after the boot's own** (a USB drive, plan K10.1): its
+ * table read and its volumes presented after those there, listed and not
+ * mounted, as every disk but the root's is. One such disk: its device and
+ * its table are kept here, because the presented volumes point into them. */
+static struct blockdev late_disk;
+static struct partition late_parts[PARTITION_MAX];
+static bool late_disk_there;
+
+int disk_add(const struct blockdev *dev, const char *base) {
+    uint32_t found = 0, first = vol_count;
+    int rc = KERR_IO;
+    if (late_disk_there || dev == NULL || dev->blocks == 0) {
+        return late_disk_there ? KERR_BUSY : KERR_INVAL;
+    }
+    late_disk = *dev;
+    for (uint32_t a = 0; rc == KERR_IO && a < DECIDING_READS; a++) {
+        rc = partition_scan_checked(&late_disk, late_parts, PARTITION_MAX, &found);
+    }
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    late_disk_there = true;
+    present_disk(&late_disk, late_parts, found, base);
+    probe_volumes_from(first);
+    name_the_volumes();
+    return (int)(vol_count - first);
 }
 
 uint32_t disk_root_disk_count(void) {

@@ -56,6 +56,14 @@ uint32_t disk_root_volume(void);
 bool disk_has_root(void);
 const struct blockdev *disk_volume(uint32_t i);
 
+/* A disk that came after the boot's own (a USB drive): its partition table
+ * is read and its volumes join the list after those there, named `base`
+ * and the partition's number (`sda1`), or `base` alone for a disk with no
+ * table. Listed and mountable by name, never mounted here. How many volumes
+ * it gave, or a negative error: KERR_BUSY when one such disk is there
+ * already, the read's error when its table could not be read. */
+int disk_add(const struct blockdev *dev, const char *base);
+
 /* How many of the volumes are on the root's disk: they come first, and
  * they are the ones mounted at boot. The rest are other disks', presented
  * and probed but left unmounted until `mount(2)` asks. */

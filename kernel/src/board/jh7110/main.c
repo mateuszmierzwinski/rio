@@ -2507,6 +2507,21 @@ static void report_the_hub_ports(void) {
 /* Boot keyboards and mice on the root ports, as /dev/hid (E4.5): root's
  * alone, 0600, as displayd is root's. `minikern.hidlog` prints each record
  * while nobody holds the device. */
+static int usb_disk_read(void *self, uint64_t lba, uint32_t count, void *buf) {
+    (void)self;
+    return usbdisk_read(lba, count, buf);
+}
+
+static int usb_disk_write(void *self, uint64_t lba, uint32_t count, const void *buf) {
+    (void)self;
+    return usbdisk_write(lba, count, buf);
+}
+
+static int usb_disk_flush(void *self) {
+    (void)self;
+    return usbdisk_flush();
+}
+
 /* A USB disk, when one is plugged in at boot: brought up and said, and its first block looked at
  * (the two bytes every partition table ends with). Not yet a volume: plan K10.1's next step. */
 static void start_the_usb_disk(void) {
@@ -2522,6 +2537,10 @@ static void start_the_usb_disk(void) {
     }
     rc = usbdisk_read(0, 1, first);
     kprintf("usbdisk: block 0 read rc %d, ends %02x %02x (55 aa: a partition table)\n", rc, first[510], first[511]);
+    rc = disk_add(&(struct blockdev){.read = usb_disk_read, .write = usb_disk_write, .flush = usb_disk_flush,
+                                     .block_size = usbdisk_block_bytes(), .blocks = usbdisk_blocks()},
+                  "sda");
+    kprintf("usbdisk: %d volume(s) listed as sda (rc below 0: not listed)\n", rc);
 }
 
 static void start_the_keyboards_and_mice(void) {

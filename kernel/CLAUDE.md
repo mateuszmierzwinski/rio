@@ -636,7 +636,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   endpoints, is asked who it is and how big (TEST UNIT READY until it passes, each failure asked about with
   REQUEST SENSE, which also clears a unit attention) and is read and written a page a command. `/proc/usbdisk`
   says what was found and how it has gone. On the board: a Memorex flash drive at SuperSpeed, 60,506,113 blocks,
-  block 0 read. **Not yet a volume, not yet hot-plugged, never written on the board so far.**
+  block 0 read. Its volumes join `/proc/volumes` as `sda1`, `sda2` (`disk_add`: one disk that came after the
+  boot's own, listed and mountable by name, never mounted by itself). **Not yet hot-plugged, never written on the
+  board so far**; its waits still spin with the kernel lock held (`xhci_waits_unlocked` is not called yet). A
+  FAT12 volume (a 13 MB EFI partition) is listed as vfat and refused at mount: the FAT code has no FAT12.
 - **The sleepers' deadlines are the scheduler's lock's** (2026-12-28). `sched_arm_timer` works its answer out
   under it (it takes it when its caller does not hold it): `earliest_deadline` reads the heap and drops stale
   entries, and since stage 3 a thread enters a deadline without the kernel lock. Read under the kernel lock
