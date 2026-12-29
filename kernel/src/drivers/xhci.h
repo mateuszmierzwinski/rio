@@ -110,6 +110,23 @@ struct xhci_setup {
  * interrupt endpoints' events. */
 int xhci_control(uint32_t device, const struct xhci_setup *setup, void *data);
 
+/* A bulk endpoint of device `device` made ready: `endpoint` is its address (bit 7: IN),
+ * `max_packet` its largest packet (512 at high speed, 1024 at SuperSpeed), `burst` a SuperSpeed
+ * endpoint's bMaxBurst (0 otherwise). A handle from 0, or a negative error. Before the device's
+ * SET_CONFIGURATION, as the xHCI specification orders it. */
+int xhci_bulk_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t burst);
+
+/* One transfer on a bulk endpoint, waited for: `length` bytes (1 to 4096) at the bus address
+ * `buffer`, which must not cross a page. `*moved` is how many went. KERR_PIPE when the endpoint
+ * stalled (the controller's side is running again on return; the device's halt is the caller's to
+ * clear), KERR_IO for another failure, KERR_TIMEDOUT for no answer. May let the kernel lock go
+ * while it waits (`xhci_waits_unlocked`). */
+int xhci_bulk(int pipe, phys_t buffer, uint32_t length, uint32_t *moved);
+
+/* From here on a wait for the controller lets the kernel lock go, and operations on it are one at
+ * a time. Called once threads run; before it every wait spins, as the boot needs. */
+void xhci_waits_unlocked(void);
+
 /* Configures an interrupt IN endpoint of device `device` (Configure Endpoint)
  * and gives it a ring: its handle (0 and up), or an error. Nothing moves until
  * xhci_poll_start. `b_interval` is the endpoint descriptor's. KERR_INVAL for

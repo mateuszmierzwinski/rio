@@ -37,6 +37,22 @@ bool usbevents_take(struct usbevents *q, struct usbevent *out) {
     return true;
 }
 
+bool usbevents_take_wanted(struct usbevents *q, const struct usbevents_wanted *wanted, struct usbevent *out) {
+    for (uint32_t i = 0; i < q->count; i++) {
+        uint32_t at = (q->first + i) % USBEVENTS_KEPT;
+        if (!usbevents_is(&q->kept[at], wanted)) {
+            continue;
+        }
+        *out = q->kept[at];
+        for (uint32_t k = i; k + 1u < q->count; k++) { /* the ones behind it move up: their order stays */
+            q->kept[(q->first + k) % USBEVENTS_KEPT] = q->kept[(q->first + k + 1u) % USBEVENTS_KEPT];
+        }
+        q->count--;
+        return true;
+    }
+    return false;
+}
+
 void usbevents_forget(struct usbevents *q) {
     q->first = q->count = 0;
 }

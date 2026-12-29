@@ -624,6 +624,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   wait, which is right only while nothing else is in flight. **A babble or a transaction error halts the
   endpoint as a stall does** (`halts_the_endpoint`): unrecovered, every request after it timed out, two seconds
   each. `test/hid_qemu_test.sh` (root ports and `HID_THROUGH_HUB=1`) is the test for both.
+- **xHCI bulk transfers, and waits that let the kernel lock go** (2026-12-29, K10.1): `xhci_bulk_open` and
+  `xhci_bulk` (one transfer of up to a page, waited for; a stall is KERR_PIPE with the controller's side running
+  again). After `xhci_waits_unlocked` a wait polls with the kernel lock let go (`irqwait_poll`), and operations on
+  the controller are one at a time (`xhci_bus`); before it every wait spins, as the boot needs. The poll and a
+  wait may each meet the other's events: two queues (`kept_events` for the poll, `kept_for_waits` for waits).
+  Nothing calls `xhci_waits_unlocked` or the bulk calls yet: the storage class driver is next. The pure part of
+  it is `core/usbstor.h`. **The disk layer knows one disk** (`kernel/disk.c`): a second one is new work there.
 - **The sleepers' deadlines are the scheduler's lock's** (2026-12-28). `sched_arm_timer` works its answer out
   under it (it takes it when its caller does not hold it): `earliest_deadline` reads the heap and drops stale
   entries, and since stage 3 a thread enters a deadline without the kernel lock. Read under the kernel lock

@@ -59,7 +59,27 @@ static void test_a_full_room_loses_the_newest_and_counts_it(void) {
     KTEST_CHECK(!usbevents_take(&q, &out));
 }
 
+static void test_a_wanted_event_is_taken_from_among_the_kept(void) {
+    struct usbevents_wanted bulk_in = {USBEVENTS_TRANSFER, 2, 5};
+    struct usbevent out;
+    usbevents_forget(&q);
+    for (uint64_t i = 0; i < 6u; i++) {
+        struct usbevent e = an_event(USBEVENTS_TRANSFER, 2, i == 2u || i == 4u ? 5 : 3, i);
+        usbevents_keep(&q, &e);
+    }
+    KTEST_CHECK(usbevents_take_wanted(&q, &bulk_in, &out) && out.parameter == 2u); /* the older of the two */
+    KTEST_CHECK(usbevents_take_wanted(&q, &bulk_in, &out) && out.parameter == 4u);
+    KTEST_CHECK(!usbevents_take_wanted(&q, &bulk_in, &out));
+    for (uint64_t want = 0; want < 6u; want++) { /* the others are still there, in their order */
+        if (want != 2u && want != 4u) {
+            KTEST_CHECK(usbevents_take(&q, &out) && out.parameter == want);
+        }
+    }
+    KTEST_CHECK(!usbevents_take(&q, &out));
+}
+
 int main(void) {
+    KTEST_RUN(test_a_wanted_event_is_taken_from_among_the_kept);
     KTEST_RUN(test_a_full_room_loses_the_newest_and_counts_it);
     KTEST_RUN(test_a_wait_knows_its_own_event);
     KTEST_RUN(test_kept_events_come_back_in_order);

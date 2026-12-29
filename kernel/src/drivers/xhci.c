@@ -8,6 +8,7 @@
 #include "core/usbdesc.h"
 #include "core/usbhub.h"
 #include "drivers/pci.h"
+#include "kernel/irqwait.h"
 #include "kernel/mem.h"
 
 #include <stddef.h>
@@ -616,6 +617,34 @@ static bool reset_one_port_once(uint32_t n) {
  * change. Until hot-plug they were thrown away, and any transfer event answered any wait. */
 static struct usbevents kept_events;
 
+/* And the other way round: what the poll met that is no pipe of its own (a bulk endpoint's
+ * transfer, endpoint 0's), kept for the wait it belongs to. A wait looks here first. */
+static struct usbevents kept_for_waits;
+
+/* **Once threads run, a wait lets the kernel lock go** (`xhci_waits_unlocked`): a pen drive takes
+ * its time over a write, and a wait that spun with the lock held would stop every other hart for as
+ * long. At boot, before there is anybody to give the lock to, it spins as it always did. One
+ * operation at a time on the controller then: `xhci_bus` is held from an operation's first TRB to
+ * its event. The poll takes no part in that: it only reads events and re-queues its own pipes. */
+static bool waits_unlocked;
+static struct irqwait_device xhci_bus;
+
+void xhci_waits_unlocked(void) {
+    waits_unlocked = true;
+}
+
+static void bus_take(void) {
+    if (waits_unlocked) {
+        irqwait_device_take(&xhci_bus);
+    }
+}
+
+static void bus_give(void) {
+    if (waits_unlocked) {
+        irqwait_device_give(&xhci_bus);
+    }
+}
+
 static struct usbevent as_usbevent(const struct trb *t) {
     return (struct usbevent){.parameter = t->parameter, .status = t->status, .control = t->control};
 }
@@ -629,6 +658,7 @@ static bool event_waiting(void) {
 static void drain_events(void) {
     struct trb ignored;
     usbevents_forget(&kept_events);
+    usbevents_forget(&kept_for_waits);
     for (uint32_t i = 0; i < 32u && event_waiting(); i++) {
         if (next_event(&ignored) != KERR_OK) {
             return;
@@ -722,13 +752,40 @@ static int next_event(struct trb *out) {
     return KERR_TIMEDOUT;
 }
 
-/* Waits for the event `wanted` names; what is not it is kept for the poll when it is somebody's. */
+static bool event_waiting(void);
+
+/* Whether a wait has something new to look at: an event on the ring, or one more kept for waits
+ * than when it last looked (`ctx`: that count). Read without the kernel lock. */
+static bool something_came(const void *ctx) {
+    return event_waiting() || kept_for_waits.count != *(const uint32_t *)ctx;
+}
+
+/* Waits until there is something to look at or `until`: with the kernel lock let go once threads
+ * run, spinning with it at boot. */
+static void wait_for_something(uint64_t until) {
+    uint32_t seen = kept_for_waits.count;
+    uint64_t now = timer_ns();
+    if (waits_unlocked && now < until) {
+        (void)irqwait_poll(something_came, &seen, until - now);
+    }
+}
+
+/* Waits for the event `wanted` names: among those the poll kept for waits, then on the ring. What
+ * is met on the ring and is not it is kept for the poll when it is somebody's. */
 static int await_event(const struct usbevents_wanted *wanted, struct trb *out) {
-    for (uint32_t tries = 0; tries < 2u * USBEVENTS_KEPT; tries++) {
+    uint64_t until = timer_ns() + EVENT_TIMEOUT_NS;
+    while (timer_ns() < until) {
         struct usbevent e;
-        int rc = next_event(out);
-        if (rc != KERR_OK) {
-            return rc;
+        if (usbevents_take_wanted(&kept_for_waits, wanted, &e)) {
+            *out = (struct trb){.parameter = e.parameter, .status = e.status, .control = e.control};
+            return KERR_OK;
+        }
+        if (!event_waiting()) {
+            wait_for_something(until);
+            continue;
+        }
+        if (next_event(out) != KERR_OK) {
+            continue;
         }
         e = as_usbevent(out);
         if (usbevents_is(&e, wanted)) {
@@ -1393,10 +1450,11 @@ int xhci_control(uint32_t device, const struct xhci_setup *setup, void *data) {
     if (device >= usb.count) {
         return KERR_NOENT;
     }
-    if (pipes.polling || setup->length > 4096u) {
-        return pipes.polling ? KERR_BUSY : KERR_INVAL;
+    if (setup->length > 4096u) {
+        return KERR_INVAL;
     }
     dev = &usb.dev[device];
+    bus_take();
     if ((setup->type & 0x80u) == 0 && setup->length != 0) {
         for (uint32_t i = 0; i < setup->length; i++) {
             dev->buffer[i] = ((const uint8_t *)data)[i];
@@ -1408,6 +1466,7 @@ int xhci_control(uint32_t device, const struct xhci_setup *setup, void *data) {
             ((uint8_t *)data)[i] = dev->buffer[i];
         }
     }
+    bus_give();
     return rc;
 }
 
@@ -1473,6 +1532,108 @@ int xhci_interrupt_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, 
     return (int)pipes.count++;
 }
 
+/* ── bulk endpoints (plan K10.1): a transfer at a time, waited for ────── */
+
+#define BULK_PIPES 8u
+#define EP_TYPE_BULK_OUT 2u
+#define EP_TYPE_BULK_IN 6u
+#define TRB_ISP (1u << 2) /* an event for a short packet too */
+
+struct bulk_pipe {
+    struct enumerated *dev;
+    struct xring ring;
+    uint32_t dci;
+    bool in;
+};
+
+static struct {
+    struct bulk_pipe p[BULK_PIPES];
+    uint32_t count;
+} bulks;
+
+/* The endpoint's context: bulk, three tries, its largest packet and (SuperSpeed) its burst. */
+static void write_bulk_context(struct enumerated *dev, const struct bulk_pipe *p, uint16_t max_packet, uint8_t burst) {
+    void *ic = dev->input_context;
+    uint32_t at = p->dci + 1u;
+    for (uint32_t w = 0; w < xhci.context_bytes / 4u; w++) {
+        *context_word(ic, at, w) = 0;
+    }
+    *context_word(ic, at, 1) = (3u << 1) | ((p->in ? EP_TYPE_BULK_IN : EP_TYPE_BULK_OUT) << 3) | ((uint32_t)burst << 8) |
+                               ((uint32_t)max_packet << 16);
+    *context_word(ic, at, 2) = (uint32_t)p->ring.phys | 1u;
+    *context_word(ic, at, 3) = (uint32_t)(p->ring.phys >> 32);
+    *context_word(ic, at, 4) = 3072u; /* the average transfer: a guess the controller schedules by */
+}
+
+static int configure_bulk_endpoint(struct enumerated *dev, const struct bulk_pipe *p, uint16_t max_packet, uint8_t burst) {
+    struct trb event;
+    void *ic = dev->input_context;
+    dev->context_entries = p->dci > dev->context_entries ? p->dci : dev->context_entries;
+    *context_word(ic, 0, 0) = 0;
+    *context_word(ic, 0, 1) = 1u | (1u << p->dci);
+    *context_word(ic, 1, 0) = (*context_word(ic, 1, 0) & ~(0x1fu << 27)) | (dev->context_entries << 27);
+    write_bulk_context(dev, p, max_packet, burst);
+    __asm__ volatile("fence w, w" : : : "memory");
+    return do_command(dev->input_context_phys, TRB_SET_TYPE(TRB_CONFIGURE_ENDPOINT) | TRB_SLOT(dev->slot), &event);
+}
+
+int xhci_bulk_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t burst) {
+    struct bulk_pipe *p = &bulks.p[bulks.count];
+    int rc;
+    if (device >= usb.count || bulks.count == BULK_PIPES) {
+        return device >= usb.count ? KERR_NOENT : KERR_NOMEM;
+    }
+    if (usbdesc_dci(endpoint) == 0 || max_packet == 0 || max_packet > 1024u || burst > 15u) {
+        return KERR_INVAL;
+    }
+    *p = (struct bulk_pipe){.dev = &usb.dev[device], .dci = usbdesc_dci(endpoint), .in = (endpoint & 0x80u) != 0};
+    if (xring_make(&p->ring) != KERR_OK) {
+        return KERR_NOMEM;
+    }
+    bus_take();
+    rc = configure_bulk_endpoint(p->dev, p, max_packet, burst);
+    bus_give();
+    return rc != KERR_OK ? rc : (int)bulks.count++;
+}
+
+/* A bulk endpoint that stopped (a stall, a babble, a transaction error) made to run again, its
+ * ring from where the driver is. The device's own halt is the class driver's to clear. */
+static void recover_bulk(struct bulk_pipe *p) {
+    struct trb event;
+    if (do_command(0, TRB_SET_TYPE(TRB_RESET_ENDPOINT) | TRB_SLOT(p->dev->slot) | TRB_ENDPOINT(p->dci), &event) != KERR_OK) {
+        return;
+    }
+    (void)do_command(xring_next(&p->ring) | (p->ring.cycle ? 1u : 0u),
+                     TRB_SET_TYPE(TRB_SET_TR_DEQUEUE) | TRB_SLOT(p->dev->slot) | TRB_ENDPOINT(p->dci), &event);
+}
+
+int xhci_bulk(int pipe, phys_t buffer, uint32_t length, uint32_t *moved) {
+    struct bulk_pipe *p = pipe >= 0 && (uint32_t)pipe < bulks.count ? &bulks.p[pipe] : NULL;
+    struct trb event;
+    uint32_t code;
+    int rc;
+    if (p == NULL || length == 0 || length > 4096u) {
+        return KERR_INVAL;
+    }
+    bus_take();
+    xring_put(&p->ring, buffer, length, TRB_SET_TYPE(TRB_NORMAL) | TRB_IOC | TRB_ISP);
+    ring_doorbell(p->dev->slot, p->dci);
+    rc = await_event(&(struct usbevents_wanted){USBEVENTS_TRANSFER, p->dev->slot, p->dci}, &event);
+    code = rc == KERR_OK ? COMPLETION_CODE(event.status) : 0u;
+    if (rc == KERR_OK && code != COMPLETION_SUCCESS && code != COMPLETION_SHORT_PACKET) {
+        if (halts_the_endpoint(code)) {
+            recover_bulk(p);
+        }
+        rc = code == COMPLETION_STALL ? KERR_PIPE : KERR_IO;
+    }
+    if (rc == KERR_OK) {
+        uint32_t left = event.status & 0xffffffu;
+        *moved = left < length ? length - left : 0u;
+    }
+    bus_give();
+    return rc;
+}
+
 /* One transfer for the buffer at `buffer`: IOC alone, so each TRB makes
  * exactly one event, short or not, and the transfers in flight stay
  * PIPE_TRANSFERS. */
@@ -1491,6 +1652,10 @@ static void forget_the_devices(void) {
         pipes.p[i] = (struct pipe){0};
     }
     pipes.count = 0, pipes.polling = false;
+    for (uint32_t i = 0; i < BULK_PIPES; i++) {
+        bulks.p[i] = (struct bulk_pipe){0};
+    }
+    bulks.count = 0;
 }
 
 int xhci_poll_start(void) {
@@ -1539,7 +1704,12 @@ static uint32_t take_transfer(const struct trb *e, xhci_report_fn fn, void *ctx)
     struct pipe *p = pipe_of(e->control >> 24, (e->control >> 16) & 0x1fu);
     uint32_t code = COMPLETION_CODE(e->status), remaining = e->status & 0xffffffu;
     phys_t buffer = 0;
-    if (p == NULL || p->halted || !buffer_of(p, e->parameter, &buffer)) {
+    if (p == NULL) {
+        struct usbevent other = as_usbevent(e);
+        usbevents_keep(&kept_for_waits, &other); /* a bulk endpoint's, or endpoint 0's: its wait's to have */
+        return 0;
+    }
+    if (p->halted || !buffer_of(p, e->parameter, &buffer)) {
         pipes.strays++;
         return 0;
     }

@@ -2195,6 +2195,7 @@ cc_library(
         ":console",
         ":core_boot",
         ":drivers_pci",
+        ":irqwait",
         ":kernel_mem",
         ":usbdesc",
         ":usbevents",

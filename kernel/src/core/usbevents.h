@@ -53,6 +53,9 @@ void usbevents_keep(struct usbevents *q, const struct usbevent *e);
 /* The oldest kept event, taken; false when there is none. */
 bool usbevents_take(struct usbevents *q, struct usbevent *out);
 
+/* The oldest kept event that is what `wanted` names, taken out of its place; false when none is. */
+bool usbevents_take_wanted(struct usbevents *q, const struct usbevents_wanted *wanted, struct usbevent *out);
+
 /* Forgets what is kept (the controller was restarted, or nobody polls yet). */
 void usbevents_forget(struct usbevents *q);
 
