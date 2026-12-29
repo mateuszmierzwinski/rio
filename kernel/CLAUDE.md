@@ -612,6 +612,14 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   (U-Boot, `fatload nvme 0:1 0x82000000 minikern.bin`, bootargs plus the option, `booti`). The stress
   for it: `exitrace`, `racestress`, `closing_test`, `futex_test`, `pollwait_test`, `pthread_test`,
   `unixfd_test`, `vforkexit` in a loop.
+- **`minikern.mac=` and `minikern.ip=`: the board's own hardware address and a fixed IPv4 address** (2026-12-28).
+  `minikern.mac=aa:bb:cc:dd:ee:ff` replaces the address the firmware gave (`dwmac_use_address`, before
+  `dwmac_init`); `minikern.ip=a.b.c.d/n` with `minikern.gw=` and `minikern.dns=` starts the stack with
+  `knet_start_static` and asks no DHCP. Both live in `/boot/cmdline.txt` on the board. Why they exist: the ESP
+  bridge clones the board's factory address onto its Wi-Fi station (`docs/WIFI_BRIDGE.md`), and with the board
+  on a cable to the switch that put one address in two places: the board went unreachable for 5 to 20 s about
+  once a minute (44 of 240 one-a-second pings missed; 0 of 180 with its own address). **A flood ping is not a
+  loss test here**: echo replies are limited to 32 a second (`NET_ICMP_BURST`); read `/proc/net/dev` instead.
 - **`minikern.wakefree`: a futex wake without the kernel lock** (2026-12-28, plan K4.2 stage 2e, off by default).
   A private `FUTEX_WAKE` that finds a waiter is made from the trap handler's short way under the scheduler's lock
   alone. It rests on the futex wait being three steps (`sched_futex_expect_user` before the word is read, the
@@ -713,7 +721,7 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   device looks in the caches; get it wrong and nothing arrives (`docs/kernel/areas.md` §2.3).
 - Detectors kept in tree: `sched_stack_overflows`, `sched_slot_aliases`, `sched_spawn_failures`,
   `smp_hart_misses`, `uspace_replaced_pages`, `uspace_impossible_frames`, `uspace_stale_records`,
-  `sched_overdue_wakes`, `sched_lost_deadlines`, `sched_missed_pokes`, `uspace_accessed_faults`,
+  the overdue-wake report, `sched_lost_deadlines`, `sched_missed_pokes`, `uspace_accessed_faults`,
   `mmu_identity_conversions` (a physical address used as a pointer), `trap_report_hart`,
   `KLOCK STUCK` (a hart that waited 2 s for the kernel lock prints the holder's hart, `klock_tag`, where it
   took the lock and the beat hook it runs — raw SBI console, one hart at a time, three per boot),
@@ -1199,7 +1207,7 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   table, always with the kernel lock, and outlives init's start, which wipes the thread table and restarts the ids. Its
   own ids begin at 2^40, so no program can name one. An interrupt whose work must wait uses `kernel/irqthread.h`: the
   source stays masked until the thread is done, as a level-triggered line needs.
-- **The deadlock detector cannot see deadline-blocked threads** — `sched_overdue_wakes` reports a wake 1 s late.
+- **The deadlock detector cannot see deadline-blocked threads** — the overdue-wake report in `sched.c` says a wake 1 s late on the console.
 
 **Devices**
 - **An interrupt with a deadline must not wait for the kernel lock** (2026-12-20, E2.6). Every trap took the one lock

@@ -99,6 +99,39 @@ static int sent_dhcp_type(uint32_t i) {
     return -1;
 }
 
+static void test_ip4_parse_with_prefix(void) {
+    ip4_t ip = 0;
+    uint32_t prefix = 0;
+    KTEST_CHECK(ip4_parse_with_prefix("192.168.86.20/24", 16, &ip, &prefix) == KERR_OK);
+    KTEST_CHECK(ip == IP4(192, 168, 86, 20) && prefix == 24u);
+    KTEST_CHECK(ip4_parse_with_prefix("10.0.0.1/8", 10, &ip, &prefix) == KERR_OK && prefix == 8u);
+    KTEST_CHECK(ip4_parse_with_prefix("10.0.0.1/32", 11, &ip, &prefix) == KERR_OK && prefix == 32u);
+    KTEST_CHECK(ip4_parse_with_prefix("10.0.0.1", 8, &ip, &prefix) == KERR_INVAL);
+    KTEST_CHECK(ip4_parse_with_prefix("10.0.0.1/", 9, &ip, &prefix) == KERR_INVAL);
+    KTEST_CHECK(ip4_parse_with_prefix("10.0.0.1/0", 10, &ip, &prefix) == KERR_INVAL);
+    KTEST_CHECK(ip4_parse_with_prefix("10.0.0.1/33", 11, &ip, &prefix) == KERR_INVAL);
+    KTEST_CHECK(ip4_parse_with_prefix("10.0.0.1/2x", 11, &ip, &prefix) == KERR_INVAL);
+    KTEST_CHECK(ip4_parse_with_prefix("10.0.0.1/024", 12, &ip, &prefix) == KERR_INVAL);
+    KTEST_CHECK(ip4_parse_with_prefix("10.0.0/24", 9, &ip, &prefix) == KERR_INVAL);
+}
+
+static void test_mac_parse(void) {
+    uint8_t mac[ETH_ALEN] = {9, 9, 9, 9, 9, 9};
+    static const uint8_t want[ETH_ALEN] = {0x6e, 0xcf, 0x39, 0x00, 0xb6, 0x89};
+    KTEST_CHECK(mac_parse("6e:cf:39:00:b6:89", 17, mac) == KERR_OK);
+    KTEST_CHECK(memcmp(mac, want, ETH_ALEN) == 0);
+    KTEST_CHECK(mac_parse("6E:CF:39:00:B6:89", 17, mac) == KERR_OK && memcmp(mac, want, ETH_ALEN) == 0);
+    mac[0] = 9;
+    KTEST_CHECK(mac_parse("6e:cf:39:00:b6:8", 16, mac) == KERR_INVAL);
+    KTEST_CHECK(mac_parse("6e:cf:39:00:b6:89:", 18, mac) == KERR_INVAL);
+    KTEST_CHECK(mac_parse("6e-cf-39-00-b6-89", 17, mac) == KERR_INVAL);
+    KTEST_CHECK(mac_parse("6e:cf:39:00:b6:8g", 17, mac) == KERR_INVAL);
+    KTEST_CHECK(mac_parse("01:00:5e:00:00:01", 17, mac) == KERR_INVAL); /* a group address */
+    KTEST_CHECK(mac_parse("ff:ff:ff:ff:ff:ff", 17, mac) == KERR_INVAL);
+    KTEST_CHECK(mac_parse("00:00:00:00:00:00", 17, mac) == KERR_INVAL);
+    KTEST_CHECK(mac[0] == 9); /* a refused one writes nothing */
+}
+
 static void test_ip4_parse(void) {
     ip4_t ip = 0;
     KTEST_CHECK(ip4_parse("10.0.2.2", 8, &ip) == KERR_OK && ip == IP4(10, 0, 2, 2));
@@ -733,6 +766,8 @@ int main(void) {
     KTEST_RUN(test_the_stack_names_its_next_deadline);
     KTEST_RUN(test_a_renewal_goes_out_at_its_deadline_alone);
     KTEST_RUN(test_ip4_parse);
+    KTEST_RUN(test_ip4_parse_with_prefix);
+    KTEST_RUN(test_mac_parse);
     KTEST_RUN(test_checksum_rfc1071);
     KTEST_RUN(test_dhcp_conversation);
     KTEST_RUN(test_dhcp_renews_at_half_the_lease);

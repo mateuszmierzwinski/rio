@@ -461,6 +461,16 @@ uint32_t net_sum(const void *data, uint32_t len, uint32_t sum);
  * nothing but four decimal octets separated by dots is accepted. */
 int ip4_parse(const char *text, uint32_t len, ip4_t *out);
 
+/* Parses `a.b.c.d/n` of exactly len characters: an address and how many of
+ * its leading bits name the network (1 to 32). KERR_OK or KERR_INVAL. */
+int ip4_parse_with_prefix(const char *text, uint32_t len, ip4_t *ip, uint32_t *prefix);
+
+/* Parses a hardware address of exactly len characters: six pairs of hex
+ * digits with colons between. KERR_INVAL for any other shape, for a group
+ * address (the first octet's lowest bit) and for all zeroes: neither can be
+ * a station's own. */
+int mac_parse(const char *text, uint32_t len, uint8_t out[ETH_ALEN]);
+
 /* Formats ip as dotted quad into buf (16 bytes). */
 const char *ip4_format(ip4_t ip, char buf[16]);
 

@@ -71,6 +71,59 @@ int ip4_parse(const char *text, uint32_t len, ip4_t *out) {
     return KERR_OK;
 }
 
+int ip4_parse_with_prefix(const char *text, uint32_t len, ip4_t *ip, uint32_t *prefix) {
+    uint32_t slash = 0, bits = 0;
+    while (slash < len && text[slash] != '/') {
+        slash++;
+    }
+    if (slash + 1u >= len || len - slash > 3u || ip4_parse(text, slash, ip) != KERR_OK) {
+        return KERR_INVAL;
+    }
+    for (uint32_t at = slash + 1u; at < len; at++) {
+        if (text[at] < '0' || text[at] > '9') {
+            return KERR_INVAL;
+        }
+        bits = bits * 10u + (uint32_t)(text[at] - '0');
+    }
+    if (bits == 0 || bits > 32u) {
+        return KERR_INVAL;
+    }
+    *prefix = bits;
+    return KERR_OK;
+}
+
+/* One hex digit's value, or 16 for anything else. */
+static uint32_t hex_digit(char c) {
+    if (c >= '0' && c <= '9') {
+        return (uint32_t)(c - '0');
+    }
+    if (c >= 'a' && c <= 'f') {
+        return (uint32_t)(c - 'a') + 10u;
+    }
+    return c >= 'A' && c <= 'F' ? (uint32_t)(c - 'A') + 10u : 16u;
+}
+
+int mac_parse(const char *text, uint32_t len, uint8_t out[ETH_ALEN]) {
+    uint8_t mac[ETH_ALEN];
+    uint8_t any = 0;
+    if (len != ETH_ALEN * 3u - 1u) {
+        return KERR_INVAL;
+    }
+    for (uint32_t i = 0; i < ETH_ALEN; i++) {
+        uint32_t high = hex_digit(text[i * 3u]), low = hex_digit(text[i * 3u + 1u]);
+        if (high > 15u || low > 15u || (i + 1u < ETH_ALEN && text[i * 3u + 2u] != ':')) {
+            return KERR_INVAL;
+        }
+        mac[i] = (uint8_t)(high << 4 | low);
+        any |= mac[i];
+    }
+    if (any == 0 || (mac[0] & 1u) != 0) {
+        return KERR_INVAL;
+    }
+    net_copy(out, mac, ETH_ALEN);
+    return KERR_OK;
+}
+
 const char *ip4_format(ip4_t ip, char buf[16]) {
     kfmt_snprintf(buf, 16, "%u.%u.%u.%u", ip >> 24, (ip >> 16) & 0xffu, (ip >> 8) & 0xffu, ip & 0xffu);
     return buf;

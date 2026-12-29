@@ -3948,6 +3948,52 @@ static void bring_up_the_buses(uint64_t dtb) {
     kprintf("rtc: the tree names no real-time clock on this board\n");
 }
 
+/* `minikern.mac=<aa:bb:cc:dd:ee:ff>`: the Ethernet's hardware address, in
+ * place of the one the firmware gave. For a network on which another device
+ * already answers to the board's own. A value that is not a station address
+ * is said and ignored. */
+static void use_the_hardware_address_asked_for(void) {
+    size_t len = 0;
+    const char *v = cmdline_value(boot_cmdline, "minikern.mac", &len);
+    uint8_t mac[ETH_ALEN];
+    if (v == NULL) {
+        return;
+    }
+    if (mac_parse(v, (uint32_t)len, mac) != KERR_OK) {
+        kprintf("net: \"minikern.mac=\" wants six hex pairs with colons, a station's; ignored\n");
+        return;
+    }
+    dwmac_use_address(mac);
+}
+
+/* An IPv4 address from the option `key`, or 0 when it is absent or malformed. */
+static ip4_t address_option(const char *key) {
+    size_t len = 0;
+    const char *v = cmdline_value(boot_cmdline, key, &len);
+    ip4_t ip = 0;
+    return v != NULL && ip4_parse(v, (uint32_t)len, &ip) == KERR_OK ? ip : 0;
+}
+
+/* `minikern.ip=<a.b.c.d/n>`, with `minikern.gw=` and `minikern.dns=` beside
+ * it: a fixed address and no DHCP. False when the option is absent or
+ * malformed (said), and DHCP is then asked as before. */
+static bool start_with_a_fixed_address(void) {
+    size_t len = 0;
+    const char *v = cmdline_value(boot_cmdline, "minikern.ip", &len);
+    ip4_t ip = 0;
+    uint32_t prefix = 0;
+    if (v == NULL) {
+        return false;
+    }
+    if (ip4_parse_with_prefix(v, (uint32_t)len, &ip, &prefix) != KERR_OK) {
+        kprintf("net: \"minikern.ip=\" wants a.b.c.d/n; asking DHCP instead\n");
+        return false;
+    }
+    knet_start_static(ip, prefix, address_option("minikern.gw"), address_option("minikern.dns"));
+    kprintf("net: a fixed address (minikern.ip), DHCP not asked\n");
+    return true;
+}
+
 static void bring_up_network(uint64_t dtb) {
     static bool up;
     if (up) {
@@ -3976,6 +4022,7 @@ static void bring_up_network(uint64_t dtb) {
     if (rc != KERR_OK) {
         /* Before probing: the filter is written while the address is taken. */
         dwmac_use_strict_filter(!cmdline_has(boot_cmdline, "minikern.netpromisc"));
+        use_the_hardware_address_asked_for();
         rc = dwmac_init(&fdt, &port);
         if (rc != KERR_OK) {
             kprintf("net: no network device in the tree (rc %d)\n", rc);
@@ -4052,6 +4099,10 @@ static void bring_up_network(uint64_t dtb) {
         }
     }
     random_fill(&xid, sizeof xid);
+    if (start_with_a_fixed_address()) {
+        knet_report();
+        return;
+    }
     knet_start(xid);
     if (knet_wait_address(5000u) != KERR_OK) {
         kprintf("net: no address after 5 s — carrying on without one\n");

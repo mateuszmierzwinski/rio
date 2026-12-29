@@ -66,6 +66,13 @@ not the cable).
   it chose: `dwmac: transmit clock inverted at 100 Mbit, as the tree asks`.
 - **minikern sets the link up once, at boot.** Moving the cable between the bridge
   and a switch needs a reboot; the running kernel keeps the old speed and goes deaf.
+- **With the board on a cable to the switch, the clone is a conflict.** The bridge still
+  announces the board's factory MAC on the air every 60 s (and its own .29 under it), so
+  the network sends the board's frames to the bridge until the board next transmits:
+  blackouts of 5 to 20 s about once a minute (measured 2026-12-28). Until the bridge has a
+  mode without the clone, the board runs with `minikern.mac=6e:cf:39:00:b6:89` (its own
+  address with the locally-administered bit) and a fixed `minikern.ip=192.168.86.20/24`
+  in `/boot/cmdline.txt`.
 - Only the board's MAC is bridged: no switch with several devices behind it, and the
   board cannot reach the bridge's own address (.29).
 - When something is lost, `STATS` on the control port says on which side: see

@@ -75,6 +75,11 @@ void dwmac_trace_destinations(bool on);
  * before `dwmac_init`; see `set_the_receive_filter`. */
 void dwmac_use_strict_filter(bool on);
 
+/* The interface's hardware address, in place of the device tree's and of
+ * what the firmware left in the registers (`minikern.mac=`). Call it before
+ * `dwmac_init`, which is when the address is taken and programmed. */
+void dwmac_use_address(const uint8_t mac[6]);
+
 /* Acknowledges at the device and drains the ring; the count is how many
  * frames were delivered. */
 uint32_t dwmac_handle_interrupt(void);

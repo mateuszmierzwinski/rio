@@ -185,6 +185,9 @@ static struct {
     uint32_t traced;
     /* Set before probing to keep the documented-but-broken strict filter. */
     bool strict_filter;
+    /* An address the operator asked for (`dwmac_use_address`), before any other. */
+    uint8_t asked_mac[6];
+    bool asked;
     bool present;
     bool noncoherent;
     uint32_t mbit;
@@ -617,7 +620,11 @@ static void take_address(const struct fdt *fdt, const char *path) {
     uint32_t high = rd(MAC_ADDR0_HIGH);
     uint32_t low = rd(MAC_ADDR0_LOW);
     set_the_receive_filter();
-    if (fdt_get_prop(fdt, path, "local-mac-address", &p) == KERR_OK && p.len == 6u) {
+    if (nic.asked) {
+        for (uint32_t i = 0; i < 6u; i++) {
+            nic.mac[i] = nic.asked_mac[i];
+        }
+    } else if (fdt_get_prop(fdt, path, "local-mac-address", &p) == KERR_OK && p.len == 6u) {
         for (uint32_t i = 0; i < 6u; i++) {
             nic.mac[i] = p.value[i];
         }
@@ -846,6 +853,13 @@ void dwmac_enable_rx_interrupt(void) {
  * answers the question nobody is asking. */
 void dwmac_use_strict_filter(bool on) {
     nic.strict_filter = on;
+}
+
+void dwmac_use_address(const uint8_t mac[6]) {
+    for (uint32_t i = 0; i < 6u; i++) {
+        nic.asked_mac[i] = mac[i];
+    }
+    nic.asked = true;
 }
 
 void dwmac_trace_destinations(bool on) {
