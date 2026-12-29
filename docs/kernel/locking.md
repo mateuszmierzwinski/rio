@@ -402,6 +402,16 @@ hold 5.5 ms** (a `clone`), the scheduler's lock never waited for over 0.1 ms, **
 wake 13.8, 14.8 and 8.8 ms**, none over 20 ms. The ordinary-priority sleeper's worst is 34 to 42 ms, which is
 the fair scheduler sharing four harts with a browser that wants them all, not a hold.
 
+**What the ordinary-priority lateness is, measured (2026-12-29, evening).** `/proc/sleeps` under the browser's
+start: a sleeper is told of its deadline 84 µs late on average (28 ms at worst) and then waits for a hart 109 µs
+on average, **57 ms at worst**. The harts are not free because the kernel lock is taken 39,000 times a second
+there and seven takes in ten find it held. Who holds it, by the tag of the hold: store and load **page faults
+3.4 s** (350,000 of them, 10 µs each), **`mmap`, `munmap` and `mprotect` 3.9 s**, the timer's interrupt 2.7 s,
+`ioctl` 1.0 s, `epoll_pwait` 0.6 s, `openat` 0.4 s. So what keeps an ordinary thread waiting is no longer a
+long hold: it is a browser's eight processes changing and faulting their address spaces one at a time. **The
+step that would move it is a lock for each address space** (faults and mappings of different programs side by
+side), which is a stage of its own and not one of stage 3's three (futex, `epoll`, socket pairs).
+
 **What this says of the rest of stage 3.** `epoll_pwait` and `ppoll` together held the lock 0.09 s of 20 under
 the film, unix-socket pairs less: by the measurement none of them is worth its own lock now. What is left of
 the kernel lock's time is the timer's interrupt, the scheduler's entry and an idle hart taking the lock back
