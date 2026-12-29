@@ -211,6 +211,9 @@ bool signal_is_fatal(uint32_t *signo);
 /* Whether the way back to a program has nothing to do with signals for the
  * running thread: asked first, so that the usual return looks once and goes. */
 bool signal_return_is_plain(void);
+/* The same of a given thread of `p`, for the scheduler, which asks under its own lock (a signal is
+ * raised under it: `sched_raise_on_thread`). */
+bool signal_nothing_waits_for(const struct thread_signals *me, const struct uproc *p);
 
 /* `rt_sigreturn`: restore the frame a handler was entered with. Does not
  * return a value to user space — it replaces the whole register set. */

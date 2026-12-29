@@ -6406,6 +6406,7 @@ static void run_user_programs(void) {
     sched_walk_every_slot(cmdline_has(boot_cmdline, "minikern.schedscan"));
     klock_set_inner_lock_check(sched_holds_its_lock);
     sched_wake_without_the_kernel_lock(!cmdline_has(boot_cmdline, "minikern.wakeheld"));
+    sched_wait_without_the_kernel_lock(cmdline_has(boot_cmdline, "minikern.waitfree"));
     sched_every_return_in_full(!cmdline_has(boot_cmdline, "minikern.plainreturn"));
     sched_set_run_queues((uint32_t)cmdline_number(boot_cmdline, "minikern.runqueues", 1));
     /* `minikern.cooperative` stops the tick taking a hart from a running
@@ -6829,6 +6830,7 @@ static void kmain_high(uint64_t hart, uint64_t dtb) {
     console_attach(&con);
     trap_set_lock(klock_enter, klock_exit);
     trap_set_fast_call(fastcall_try);
+    trap_set_fast_finish(fastcall_finish);
     klock_set_waiting_hook(trap_serve_lockless_while_waiting);
     /* The tag port, beside the lock itself: a port installed late is a port
      * that was not installed, and this file has paid for that twice. */
@@ -6958,6 +6960,7 @@ void kmain(uint64_t hart, uint64_t dtb) {
      * that was not installed. */
     trap_set_lock(klock_enter, klock_exit);
     trap_set_fast_call(fastcall_try);
+    trap_set_fast_finish(fastcall_finish);
     klock_set_waiting_hook(trap_serve_lockless_while_waiting);
     struct bootinfo info = {0};
     struct console_port con = jh7110_sbi_console();

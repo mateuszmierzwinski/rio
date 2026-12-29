@@ -566,14 +566,62 @@ static bool recover_a_guarded_store(struct trapframe *tf) {
     return true;
 }
 
-/* A system call from a program that the kernel answers without its lock. */
+/* **A short call that slept may have to be finished the long way's way** (plan K4.2, stage 3): its
+ * answer is in the frame, and what is left is what the way back does under the kernel lock (a signal,
+ * a preemption, an end). The short call asks with `trap_finish_under_the_lock`; `finish` is its own
+ * part of that, run first under the lock. */
+static bool finish_wanted[SMP_MAX_HARTS];
+static void (*fast_finish)(struct trapframe *tf);
+
+void trap_set_fast_finish(void (*finish)(struct trapframe *tf)) {
+    fast_finish = finish;
+}
+
+void trap_finish_under_the_lock(void) {
+    uint32_t h = smp_hart_index();
+    if (h < SMP_MAX_HARTS) {
+        finish_wanted[h] = true;
+    }
+}
+
+static void finish_with_the_lock(struct trapframe *tf) {
+    bool took = lock_enter != NULL && lock_enter();
+    note_trap(tf, true);
+    if (lock_tag != NULL) {
+        lock_tag(tf->scause);
+    }
+    (void)__atomic_add_fetch(&inside_the_kernel, 1u, __ATOMIC_RELAXED);
+    if (fast_finish != NULL) {
+        fast_finish(tf);
+    }
+    on_the_way_back(tf);
+    (void)__atomic_sub_fetch(&inside_the_kernel, 1u, __ATOMIC_RELAXED);
+    note_returning_to_user(tf);
+    if (lock_exit != NULL) {
+        lock_exit(took);
+    }
+}
+
+/* A system call from a program that the kernel answers without its lock. The call may have slept:
+ * the hart is asked for again afterwards. */
 static bool answer_without_the_lock(struct trapframe *tf) {
     uint32_t h = smp_hart_index();
     if (tf->scause != EXC_ECALL_FROM_U || fast_call == NULL || h >= SMP_MAX_HARTS || !fast_call(tf)) {
         return false;
     }
-    fast_calls[h]++;
+    h = smp_hart_index();
+    fast_calls[h < SMP_MAX_HARTS ? h : 0u]++;
     return true;
+}
+
+/* Whether the short call that just answered asked to be finished under the lock; asked once. */
+static bool finish_was_asked(void) {
+    uint32_t h = smp_hart_index();
+    bool asked = h < SMP_MAX_HARTS && finish_wanted[h];
+    if (asked) {
+        finish_wanted[h] = false;
+    }
+    return asked;
 }
 
 /* **A poke taken in the kernel asks for no lock** (plan K4.2, stage 2e): its whole handler is to
@@ -605,7 +653,15 @@ void trap_handle(struct trapframe *tf) {
     }
     note_leaving_user(tf);
     note_trap(tf, false);
-    if (answer_without_the_lock(tf) || a_poke_in_the_kernel(tf)) {
+    if (answer_without_the_lock(tf)) {
+        if (finish_was_asked()) {
+            finish_with_the_lock(tf);
+        } else {
+            note_returning_to_user(tf);
+        }
+        return;
+    }
+    if (a_poke_in_the_kernel(tf)) {
         note_returning_to_user(tf);
         return;
     }

@@ -118,6 +118,7 @@ struct thread {
     uint64_t futex_deadline;
     uint64_t deadline_woke_ns; /* when the tick found its deadline passed; 0: not woken by it */
     bool woken;
+    bool stays_free; /* blocked in a wait made without the kernel lock: resumed, it does not take it (stage 3) */
     bool expecting; /* between `sched_wait_begin` and its sleep (core/waitmark.h) */
     bool futex_expected; /* inside a user futex wait, from before its look at the word to its end */
     /* Ended by another thread's `exit_group` (`sched_end_siblings`): it must
@@ -2802,6 +2803,9 @@ static void yield_to_scheduler(void) {
             klock_exit(true); /* the scheduler's lock, held through the switch, is what guards this stack now */
         }
         switch_keeping_the_mark(&threads[was].ksp, h->idle_ksp);
+        if (threads[was].stays_free) {
+            return; /* it went to sleep without the kernel lock and goes on without it (`sched_futex_wait_user_free`) */
+        }
         if (!klock_held()) {
             back_under_the_kernel_lock(); /* resumed by a hart whose loop holds none */
         }
@@ -3547,12 +3551,63 @@ void sched_leave_if_ended(void) {
     }
 }
 
+static bool futex_sleep_held(struct thread *t, uint64_t space, virt_t addr, uint64_t deadline_ns, uint32_t bits);
+
 static bool futex_wait_in(uint64_t space, virt_t addr, uint64_t deadline_ns, uint32_t bits) {
     SCHED_ENTRY;
     struct thread *t = running_thread();
     if (t == NULL || leave_if_told_to_end(t)) {
         return false;
     }
+    return futex_sleep_held(t, space, addr, deadline_ns, bits);
+}
+
+/* **A futex wait that takes no kernel lock, asleep or awake** (plan K4.2, stage 3, step 1;
+ * `minikern.waitfree`, off while it is new). The caller is the trap handler's short way: it has said
+ * what it expects (`sched_futex_expect_user`) and read the word. The thread sleeps under the
+ * scheduler's lock alone and, resumed, does not take the kernel lock (`stays_free`); this hart's
+ * timer is armed for it here, under the scheduler's lock, as `back_under_the_kernel_lock` does for
+ * the others.
+ *
+ * **What the way back would have looked at is looked at here, under the scheduler's lock**: whether
+ * the thread was told to end, to freeze or to give the hart up, and whether a signal waits for it. A
+ * signal is raised under this lock (`sched_raise_on_thread`), so one raised before this look is
+ * seen by it, and one raised after it meets a thread that is as good as in its program already, as
+ * for any running thread. Anything found, or a sleep that no wake ended, and the call is finished
+ * under the kernel lock, the long way's way. */
+static bool wait_free;
+static uint64_t futex_waits_without_the_lock, futex_waits_finished_under_it;
+
+void sched_wait_without_the_kernel_lock(bool on) {
+    wait_free = on;
+}
+
+static bool nothing_is_wanted_of(const struct thread *t) {
+    return !me()->preempt_pending && !t->told_to_end && t->freeze == 0 &&
+           signal_nothing_waits_for(&t->signals, t->proc);
+}
+
+enum sched_free_wait sched_futex_wait_user_free(virt_t addr, uint32_t bits) {
+    SCHED_ENTRY;
+    struct thread *t = running_thread();
+    bool woken;
+    if (!wait_free || t == NULL || t->proc == NULL || t->told_to_end || t->freeze != 0 || t->holds != 0) {
+        return SCHED_FREE_WAIT_NOT;
+    }
+    t->stays_free = true;
+    woken = futex_sleep_held(t, space_of(t), addr, 0, bits);
+    t->stays_free = false;
+    sched_arm_timer();
+    futex_waits_without_the_lock++;
+    if (woken && nothing_is_wanted_of(t)) {
+        return SCHED_FREE_WAIT_WOKEN;
+    }
+    futex_waits_finished_under_it++;
+    return woken ? SCHED_FREE_WAIT_WOKEN_AND_WANTED : SCHED_FREE_WAIT_NOT_WOKEN;
+}
+
+/* The sleep itself, inside the caller's entry. */
+static bool futex_sleep_held(struct thread *t, uint64_t space, virt_t addr, uint64_t deadline_ns, uint32_t bits) {
     if (a_wake_came_first(t, space, addr)) {
         return true;
     }
@@ -3816,10 +3871,13 @@ static void mark_who_has_begun(const void *chan) {
 }
 
 static uint32_t waits_report(char *out, uint32_t room) {
-    return (uint32_t)kfmt_snprintf(out, room, "futex_wakes_without_the_kernel_lock: %llu\nfutex_waiters_marked_before_sleep: %llu\n"
+    return (uint32_t)kfmt_snprintf(out, room, "futex_waits_without_the_kernel_lock: %llu\nfutex_waits_finished_under_it: %llu\n"
+                                              "futex_wakes_without_the_kernel_lock: %llu\nfutex_waiters_marked_before_sleep: %llu\n"
                                               "futex_sleeps_not_made: %llu\nwakes_asked: %llu\nwakes_with_nobody_asleep: %llu\n"
                                               "waits_begun_then_marked_by_a_wake: %llu\nwaits_that_did_not_sleep: %llu\n"
                                               "waits_whose_begin_was_overtaken: %llu\n",
+                                   (unsigned long long)futex_waits_without_the_lock,
+                                   (unsigned long long)futex_waits_finished_under_it,
                                    (unsigned long long)futex_wakes_without_the_lock,
                                    (unsigned long long)futex_waiters_marked, (unsigned long long)futex_sleeps_not_made,
                                    (unsigned long long)wakes_asked, (unsigned long long)wakes_with_nobody,

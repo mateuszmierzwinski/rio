@@ -612,6 +612,14 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   (U-Boot, `fatload nvme 0:1 0x82000000 minikern.bin`, bootargs plus the option, `booti`). The stress
   for it: `exitrace`, `racestress`, `closing_test`, `futex_test`, `pollwait_test`, `pthread_test`,
   `unixfd_test`, `vforkexit` in a loop.
+- **`minikern.waitfree`: a futex wait with no kernel lock, asleep or awake** (2026-12-28, plan K4.2 stage 3
+  step 1, off by default). A private `FUTEX_WAIT` with no timeout is made in the trap handler's short way:
+  expect, read the word, sleep under the scheduler's lock (`sched_futex_wait_user_free`), and return to the
+  program without the kernel lock when nothing is wanted of the thread. **A short call may sleep now**: after
+  it the hart may be another one (`answer_without_the_lock` asks again), and a call that must be finished
+  under the lock asks with `trap_finish_under_the_lock` (its answer is already in the frame; `fastcall_finish`
+  notes an interrupted wait for its restart, as `on_user_trap` does on the long way). `/proc/schedlock`:
+  `futex_waits_without_the_kernel_lock`, `futex_waits_finished_under_it`.
 - **A futex wait expects the key it will sleep on** (2026-12-28). Stage 2e made the wait three steps, and the
   first step named the futex by the caller's address; a shared futex in an area sleeps on the area's key
   (`area_key`), so the sleep saw that what was said no longer stood and did not happen: **every wait on a shared

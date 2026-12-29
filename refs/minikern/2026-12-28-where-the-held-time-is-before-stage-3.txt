@@ -1,0 +1,48 @@
+Where the kernel lock's held time is before stage 3, and what its first step moves, 2026-12-28
+===============================================================================================
+
+Board: VisionFive 2. Load: Big Buck Bunny 1080p30 in Firefox (GPU drawing, the hardware
+decoder), 45 s to settle, then 20 s of /proc/klockphases. Kernel 32a96fd (stages 2d and 2e the
+only way, the old loop gone), with two tags added for the measurement in a build not kept: a
+resumed thread back under the kernel lock, and the scheduling loop's own takes.
+
+The lock is held 11.1 s of 20 (12.3 to 13 s the same morning).
+
+  the frame round every hold
+    the head of a hold, before its first tag      10.1%   957,288 times   1.2 us each
+    a resumed thread back under the lock           8.1%   356,662 times   2.5 us each
+    the way back to a program, its steps          19.0%   507,000 returns
+  system calls
+    ioctl                                          6.3%    73,164 times   9.5 us each
+    epoll_pwait                                    4.7%    73,258 times   7.2 us each
+    recvmsg                                        4.5%    29,292 times  16.9 us each
+    sendmsg                                        4.2%    13,963 times  33.1 us each
+    mmap                                           4.0%    16,178 times  27.4 us each
+    read                                           3.9%    58,056 times   7.3 us each
+    futex                                          3.5%    95,066 times   4.1 us each
+  the timer interrupt                              5.1%    89,647 times   6.3 us each
+
+So 37% of the held time is not any call's work but what surrounds one: taking the lock, a
+thread that slept taking it again to finish, and the way back. No single call is a tenth.
+
+Step 1 (minikern.waitfree): a private FUTEX_WAIT with no timeout sleeps and wakes with no
+kernel lock at all.
+
+  with the option, the same film, the same 20 s:
+    held                                 11.07 s (11.07 s without)
+    futex calls under the lock           65,020 (95,066): 30,000 waits left it
+    futex's own time                     290 ms (388 ms)
+    waits made without the lock          about 18,000 in the 20 s; 7 in 1,000 had to be
+                                         finished under the lock (a signal, a preemption)
+  and under the eight stress programs for 4 minutes: 148,769 such waits, 1,435 finished
+  under the lock, 11 rounds, no fail, no stuck lock, no order breach, no nested entry, no
+  drift; a native window opens; the Go checks 40 of 40 on that boot.
+
+It works and it moves little here: of 357,000 resumes in the 20 s, 18,000 are waits of this
+kind. The film's threads sleep in epoll_pwait, in timed futex waits, in reads of sockets and
+in ppoll. Those are the next steps, in this order of what they would move:
+  1. timed futex waits (the deadline read from the program under the trap's guard);
+  2. epoll_pwait and ppoll with nothing ready: the wait and the wake under the object's lock;
+  3. unix-socket and pipe reads and writes under the pair's lock (sendmsg, recvmsg, read);
+and beside them stage 1 (a way back that takes no lock when nothing is wanted), which is the
+19% above for every call that still takes the lock.

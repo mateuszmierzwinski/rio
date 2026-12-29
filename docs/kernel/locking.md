@@ -352,6 +352,17 @@ scheduler's:
 - pipes and unix-socket streams: a lock a pipe or socket pair, readiness told through stage 2's wakes;
 - `epoll_pwait` and `ppoll`: the instance's lock, the look under the objects' locks.
 
+**Step 1, built 2026-12-28 behind `minikern.waitfree` (off by default), on Matt's word that day ("Not yet:
+start stage 3"):** a private `FUTEX_WAIT` with no timeout sleeps and wakes with no kernel lock at all. The trap
+handler's short way says what it expects, reads the word under its guard and sleeps under the scheduler's lock
+(`sched_futex_wait_user_free`); the thread, resumed, does not take the kernel lock (`stays_free`). What the way
+back would have looked at (an end, a freeze, a preemption, a signal) is looked at under the scheduler's lock,
+under which signals are raised; anything found, or a sleep no wake ended, and the call is finished under the
+kernel lock as the long way finishes it (`trap_finish_under_the_lock`, `fastcall_finish`). Figures and what
+they say of the next steps: `refs/minikern/2026-12-28-where-the-held-time-is-before-stage-3.txt`. It moves
+little under a film (18,000 of 357,000 resumes in 20 s are waits of this kind); timed futex waits, then
+`epoll_pwait` and `ppoll`, then the socket pairs, are where the rest is.
+
 Each is its own step with its own control and its own before-and-after figures. The filesystem, the
 network stack, devices, address spaces and process life stay under the big lock: they are a tenth of a
 browser's held time and the place where a mistake costs data.

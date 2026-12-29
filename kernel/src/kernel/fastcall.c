@@ -2,11 +2,15 @@
 
 #include <stddef.h>
 
+#include "arch/riscv/smp.h"
 #include "arch/riscv/timer.h"
+#include "arch/riscv/trap.h"
 #include "core/errno.h"
 #include "core/futexop.h"
+#include "core/sigrules.h"
 #include "kernel/sched.h"
 #include "kernel/seccomp.h"
+#include "kernel/signal.h"
 #include "kernel/syscall.h"
 #include "kernel/uspace.h"
 #include "kernel/wallclock.h"
@@ -181,13 +185,54 @@ static bool futex_wait_not_needed(struct trapframe *tf) {
     return true;
 }
 
+/* **A futex wait that sleeps, and wakes, without the kernel lock** (plan K4.2, stage 3, step 1;
+ * `minikern.waitfree`): a private FUTEX_WAIT with no timeout whose word still matches. The thread
+ * says what it expects, reads the word under the trap handler's guard, and sleeps under the
+ * scheduler's lock alone. Woken with nothing wanted of it, it goes back to its program from here.
+ * Otherwise its answer is put in the frame and the way back is made under the kernel lock
+ * (`fastcall_finish`), as the long way would have made it. */
+static uint64_t slept_on[SMP_MAX_HARTS]; /* the call's first argument, for a restart after a signal */
+
+static bool futex_wait_asleep(struct trapframe *tf) {
+    uint32_t op = (uint32_t)tf->x[11], now = 0, h;
+    uint64_t at = tf->x[10];
+    enum sched_free_wait how;
+    if (op != (FUTEX_CMD_WAIT | FUTEX_FLAG_PRIVATE) || tf->x[13] != 0 || !futex_address_valid(at) || at >= USER_TOP - 4u) {
+        return false;
+    }
+    sched_futex_expect_user(at);
+    if (trap_load_user_word(at, &now) != 0 || now != (uint32_t)tf->x[12]) {
+        sched_futex_expect_no_more();
+        return false; /* a fault is the long way's; a word that changed is `futex_wait_not_needed`'s */
+    }
+    how = sched_futex_wait_user_free(at, 0xffffffffu);
+    sched_futex_expect_no_more();
+    if (how == SCHED_FREE_WAIT_NOT) {
+        return false;
+    }
+    tf->x[10] = how == SCHED_FREE_WAIT_NOT_WOKEN ? (uint64_t)(int64_t)KERR_INTR : 0u;
+    if (how != SCHED_FREE_WAIT_WOKEN) {
+        h = smp_hart_index();
+        slept_on[h < SMP_MAX_HARTS ? h : 0u] = at;
+        trap_finish_under_the_lock();
+    }
+    return true;
+}
+
+void fastcall_finish(struct trapframe *tf) {
+    uint32_t h = smp_hart_index();
+    if ((int64_t)tf->x[10] == KERR_INTR && sig_call_restarts(SYS_FUTEX, false)) {
+        signal_note_interrupted(slept_on[h < SMP_MAX_HARTS ? h : 0u], tf->sepc - 4u); /* as the long way notes it */
+    }
+}
+
 /* The call answered here, or false for the usual way. */
 static bool answered(const struct uproc *me, struct trapframe *tf) {
     switch (tf->x[17]) {
     case SYS_CLOCK_GETTIME:
         return clock_gettime_now(tf);
     case SYS_FUTEX:
-        return futex_wake_of_nobody(tf) || futex_wait_not_needed(tf);
+        return futex_wake_of_nobody(tf) || futex_wait_not_needed(tf) || futex_wait_asleep(tf);
     default:
         return own_id(me, tf->x[17], &tf->x[10]);
     }

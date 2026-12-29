@@ -27,6 +27,10 @@
 
 bool fastcall_try(struct trapframe *tf);
 
+/* What a short call that slept and must be finished under the kernel lock still owes before the way
+ * back (`trap_set_fast_finish`): an interrupted wait noted for its restart, as the long way notes it. */
+void fastcall_finish(struct trapframe *tf);
+
 void fastcall_enable(bool on);
 
 /* Futex wakes answered here because nobody waited (K8.3): `/proc/futexes`. */

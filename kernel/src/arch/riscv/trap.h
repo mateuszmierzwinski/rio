@@ -104,6 +104,12 @@ void trap_enable_interrupts(void);
  * `sstatus.SIE` says, so this cannot sleep through one. */
 void trap_wait_for_interrupt(void);
 
+/* A short call (`trap_set_fast_call`) that has answered but needs the way back made under the kernel
+ * lock asks with `trap_finish_under_the_lock` before it returns true; `finish`, when set, is then run
+ * first under the lock, with the frame. */
+void trap_set_fast_finish(void (*finish)(struct trapframe *tf));
+void trap_finish_under_the_lock(void);
+
 /* Pokes (software interrupts) taken in kernel mode and answered without the kernel lock. */
 uint64_t trap_pokes_without_the_lock(void);
 void trap_disable_interrupts(void);
