@@ -364,10 +364,15 @@ together the lock was held 6.9 s of 20 and waited for 14.3 s. The largest holder
 was the kernel's own stream threads resumed after their sleep (`yield_to_scheduler`, 37,000 holds, 2.1 s), which
 are the keyboard's, the USB sound's and the USB camera's, each doing its copying and its look at the
 controller's events under the kernel lock every 2 ms; after it the trap handler's interrupts (0.9 s), `ioctl`
-(0.7 s), the shared areas' sync (0.7 s) and `read` (0.4 s). The camera's part was halved the same day by a copy
-that moves words whatever the alignment (`core/uvc.c`: it was a byte at a time). **The candidate this points
-at: the stream threads off the kernel lock** (their state is their own; they need the bus's lock and a lock of
-their own against their reader), before `epoll_pwait` and `ppoll`.
+(0.7 s), the shared areas' sync (0.7 s) and `read` (0.4 s).
+
+That largest holder was a fault, not a design limit: the camera's thread copied each packet into the picture a
+byte at a time. With the copy made word-wise (`core/uvc.c`) and the camera alone at 640x480 uncompressed, 10 s
+show: the timer's interrupts 0.28 s (53,000 holds of 5 µs), **the three stream threads together 0.24 s** (10,900
+holds of 22 µs), the scheduler's own entry 0.16 s, `read` 0.10 s (the picture copied out, 2,300 holds of 42 µs).
+So the stream threads are not worth taking off the kernel lock now. What is left under the film is spread over
+`ioctl`, the shared areas' sync and `read`, none of them a single long hold; the next step is chosen from a
+film-only count by site after this change, not from the numbers above.
 
 **Step 1, built 2026-12-28 behind `minikern.waitfree` (then off by default), on Matt's word that day ("Not yet:
 start stage 3"):** a private `FUTEX_WAIT` with no timeout sleeps and wakes with no kernel lock at all. The trap
