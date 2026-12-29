@@ -2443,6 +2443,25 @@ cc_test(
     ],
 )
 
+# USB mass storage as bytes: the Bulk-Only Transport's wrappers and the SCSI
+# commands a disk needs.
+cc_library(
+    name = "usbstor",
+    srcs = ["src/core/usbstor.c"],
+    hdrs = ["src/core/usbstor.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "usbstor_test",
+    size = "small",
+    srcs = ["test/usbstor_test.c"],
+    deps = [
+        ":ktest",
+        ":usbstor",
+    ],
+)
+
 # What is on the USB, as lines of text (/proc/usb).
 cc_library(
     name = "usblist",
@@ -3008,6 +3027,7 @@ cc_library(
         ":sensorlist",
         ":usbevents",
         ":usblist",
+        ":usbstor",
         ":filecache",
         ":pagecache",
         ":reclock",
