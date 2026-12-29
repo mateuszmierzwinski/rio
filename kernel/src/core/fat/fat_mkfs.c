@@ -67,6 +67,24 @@ static void size_the_tables(struct layout *l) {
     l->clusters = (uint32_t)((shared - FAT_COPIES * f) / l->spc);
 }
 
+/* **The clusters start on a cluster's boundary** (and on a 4 KiB one, when a
+ * cluster is smaller): reserved sectors are added until they do, as mkfs.fat
+ * does. A volume here is cached in 4 KiB blocks, and a data area that began
+ * between two of them made every page of a file two partial blocks, each
+ * read before it was written (64 MiB took 104 MiB of writes on a stick). A
+ * larger reserve can shrink the tables, hence the few rounds. */
+static void align_the_clusters(struct layout *l) {
+    uint32_t align = l->spc * l->bps >= 4096u ? l->spc : 4096u / l->bps;
+    for (uint32_t round = 0; round < 8u; round++) {
+        uint64_t start = l->reserved + (uint64_t)FAT_COPIES * l->fat_sectors + l->root_sectors;
+        if (start % align == 0) {
+            return;
+        }
+        l->reserved += align - (uint32_t)(start % align);
+        size_the_tables(l);
+    }
+}
+
 static int lay_out(const struct blockdev *dev, struct layout *l) {
     uint64_t bytes = dev->blocks * dev->block_size;
     uint32_t cluster;
@@ -82,6 +100,7 @@ static int lay_out(const struct blockdev *dev, struct layout *l) {
     l->reserved = l->fat32 ? FAT32_RESERVED : 1u;
     l->root_sectors = l->fat32 ? 0 : FAT16_ROOT_ENTRIES * FAT_ENTRY / l->bps;
     size_the_tables(l);
+    align_the_clusters(l);
     return l->fat32 || (l->clusters >= FAT16_CLUSTERS_MIN && l->clusters <= 65524u) ? KERR_OK
                                                                                    : KERR_INVAL;
 }

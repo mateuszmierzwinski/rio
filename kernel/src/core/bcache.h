@@ -94,6 +94,8 @@ struct bcache {
     /* bcache_set_write_ahead's range; ahead_count 0: none. */
     uint64_t ahead_lba;
     uint64_t ahead_count;
+    bool direct_runs;       /* bcache_set_direct_runs */
+    uint64_t direct_blocks; /* blocks moved that way */
 };
 
 /* Takes nslots buffers of dev->block_size bytes from mem (which must be at
@@ -126,6 +128,17 @@ void bcache_counts(const struct bcache *c, struct bcache_counts *out);
  * multi-block write once, so this is the difference between 0.4 MB/s and
  * several on the SD card. NULL keeps one block per call. */
 void bcache_set_gather(struct bcache *c, void *mem, uint32_t slots);
+
+/* **Whole blocks that are not in the cache go straight to and from the
+ * device, several a call**, in `bcache_pread` and `bcache_pwrite`: for a
+ * cache whose device pays for each call and whose filesystem moves a file's
+ * data through it (FAT on a USB stick, where a 64 MiB file was 16,384 device
+ * commands, one evicted block each). They are not kept in the cache; a block
+ * that is in it, and the partial ends of a range, go through it as before.
+ * It needs a gather buffer, and it is not for a cache with a write-ahead
+ * range (it does nothing there): such a write would overtake the journal.
+ * Off unless told. */
+void bcache_set_direct_runs(struct bcache *c, bool on);
 
 /* Names who is told of every block `bcache_dirty` marks: a filesystem's
  * transactions, which must log a block before it may reach the device. The

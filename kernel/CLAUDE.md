@@ -655,10 +655,16 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   **Speed (2026-12-29).** A page a command moved 384 MiB there and back in 695 s. Now a command carries up to
   64 KiB (`XHCI_BULK_MAX`: one TRB from an aligned run, `xhci_dma_run`) and FAT's chain walk resumes from where it
   last got to (`fs->walk`; every read and append walked from the file's first cluster): a 32 MiB FAT file reads
-  in 4 s, 64 MiB in 9 s. Writing is still 1.3 MiB/s (64 MiB in 48 s): the block cache writes the block it evicts
-  alone, 512 bytes a command here. Writing the dirty run around an evicted block is the next gain; it touches the
-  root volume's cache too (it must stop at a block a transaction holds and inside the write-ahead range), so it
-  is its own change with the deep tier.
+  in 4 s, 64 MiB in 5 s on a volume made since. **`fat_mkfs` starts the clusters on a cluster's boundary**
+  (`align_the_clusters`, as mkfs.fat does): a volume is cached in 4 KiB blocks, and a data area between two of them
+  made every page two partial blocks, each read before it was written. **Whole blocks that are not cached go
+  straight to the device** for a FAT mount (`bcache_set_direct_runs`), so a file's data does not push the tables
+  out of a sixteen-block cache. **Writing is still about 1.4 MiB/s** (64 MiB in 46 s), and the reason is a rule, not
+  a defect: `fatmount_write_at` ends every write in `fat_flush` (the entry, both tables, FSInfo, a device flush),
+  so a stick can be pulled the moment a copy returns, and the file cache hands it one page a call. Two ways on:
+  the file cache writing a mounted file back in runs (the same rule, a sixteenth of the flushes), or flushing only
+  at sync, fsync and unmount (Windows' "better performance" against its "quick removal"): the second changes what
+  pulling a stick loses, and is Matt's to choose.
 - **USB devices come and go** (2026-12-29, K10.1; `xhci_rescan`, the `usbwatch` thread in `main.c`). Once a second
   every root port and every port of a hub on one is looked at: a device no longer connected is dropped (Disable
   Slot, its pipes dead: a transfer answers `KERR_NODEV`, its entry and its bulk pipes' rings free for the next),

@@ -487,6 +487,44 @@ static void test_a_flush_writes_runs_together(void) {
     KTEST_CHECK(cache.writebacks == 4u);
 }
 
+/* Told to, a range of whole blocks nobody has cached is one device call each
+ * way and takes no slot; a block that is cached, and a partial end, still go
+ * through the cache, and what is read is what was written either way. */
+static void test_whole_blocks_go_straight_when_told(void) {
+    static uint8_t out[3 * BS + 10], in[3 * BS + 10];
+    struct bbuf *b = NULL;
+    setup(false);
+    bcache_set_gather(&cache, gather_mem, SLOTS);
+    bcache_set_direct_runs(&cache, true);
+    for (uint32_t i = 0; i < sizeof out; i++) {
+        out[i] = (uint8_t)(i * 7u + 3u);
+    }
+    KTEST_CHECK(bcache_pwrite(&cache, 8 * BS, out, 3 * BS) == KERR_OK);
+    KTEST_CHECK(ram.writes == 1u && ram.reads == 0u && cache.misses == 0u); /* one call, nothing cached */
+    KTEST_CHECK(memcmp(ram.data + 8 * BS, out, 3 * BS) == 0);
+    KTEST_CHECK(bcache_pread(&cache, 8 * BS, in, 3 * BS) == KERR_OK);
+    KTEST_CHECK(ram.reads == 1u && memcmp(in, out, 3 * BS) == 0);
+    KTEST_CHECK(bcache_get(&cache, 21, &b) == KERR_OK); /* the middle one of 20..22 is cached now */
+    bcache_put(&cache, b);
+    ram.writes = 0;
+    KTEST_CHECK(bcache_pwrite(&cache, 20 * BS, out, 3 * BS + 10) == KERR_OK);
+    KTEST_CHECK(ram.writes == 2u); /* 20 and 22 each straight; 21 (cached) and the partial 23 through the cache */
+    KTEST_CHECK(bcache_pread(&cache, 20 * BS, in, 3 * BS + 10) == KERR_OK && memcmp(in, out, 3 * BS + 10) == 0);
+    KTEST_CHECK(bcache_flush(&cache) == KERR_OK && memcmp(ram.data + 20 * BS, out, 3 * BS + 10) == 0);
+}
+
+/* Not told, or with a write-ahead range to keep ahead of, nothing goes straight. */
+static void test_whole_blocks_go_through_the_cache_otherwise(void) {
+    static uint8_t out[2 * BS];
+    setup(false);
+    bcache_set_gather(&cache, gather_mem, SLOTS);
+    KTEST_CHECK(bcache_pwrite(&cache, 8 * BS, out, 2 * BS) == KERR_OK && ram.writes == 0u);
+    bcache_set_direct_runs(&cache, true);
+    bcache_set_write_ahead(&cache, 0, 4);
+    KTEST_CHECK(bcache_pwrite(&cache, 12 * BS, out, 2 * BS) == KERR_OK && ram.writes == 0u);
+    KTEST_CHECK(cache.direct_blocks == 0u);
+}
+
 /* No gather buffer: one write per block, as before. */
 static void test_without_a_gather_buffer_one_write_per_block(void) {
     const uint64_t lbas[] = {5, 6, 7};
@@ -783,6 +821,8 @@ int main(void) {
     KTEST_RUN(test_the_write_ahead_range_goes_first_at_eviction);
     KTEST_RUN(test_a_failed_write_ahead_holds_the_rest_back);
     KTEST_RUN(test_a_flush_writes_runs_together);
+    KTEST_RUN(test_whole_blocks_go_straight_when_told);
+    KTEST_RUN(test_whole_blocks_go_through_the_cache_otherwise);
     KTEST_RUN(test_without_a_gather_buffer_one_write_per_block);
     KTEST_RUN(test_a_failed_run_stays_dirty);
     KTEST_RUN(test_init_checks_its_arguments);

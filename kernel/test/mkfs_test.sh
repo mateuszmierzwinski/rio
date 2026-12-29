@@ -42,12 +42,27 @@ table() {
     echo "ok: $kind — sfdisk accepts it, the formats on it are sound, and it comes off"
 }
 
+# le <image> <offset> <bytes>: a little-endian number of the boot sector.
+le() { od -An -tu"$3" -j"$2" -N"$3" "$1" | tr -d ' '; }
+
+# clusters_aligned <image>: the data area starts on a cluster's boundary (a
+# 4 KiB one when a cluster is smaller), so a cached 4 KiB block is never half
+# of two clusters.
+clusters_aligned() {
+    local spc reserved root f16 f32 start align
+    spc=$(le "$1" 13 1); reserved=$(le "$1" 14 2); root=$(le "$1" 17 2); f16=$(le "$1" 22 2); f32=$(le "$1" 36 4)
+    start=$((reserved + 2 * (f16 != 0 ? f16 : f32) + root * 32 / 512))
+    align=$((spc >= 8 ? spc : 8))
+    [ $((start % align)) -eq 0 ] || fail "the clusters of $1 start at sector $start, not on a multiple of $align"
+}
+
 # fat <size>: FAT16 below 512 MiB, FAT32 from there.
 fat() {
     local img="$tmp/fat.img"
     image fat.img "$1"
     "$make" "$img" fat 0 "rio stick" || fail "a $1 FAT volume was refused"
     fsck.fat -n "$img" > "$tmp/fsck" 2>&1 || { cat "$tmp/fsck"; fail "fsck.fat rejects the new $1 volume"; }
+    clusters_aligned "$img"
     mdir -i "$img" :: | grep -q "RIO STICK" || fail "mtools does not read the label of the $1 volume"
     "$fat_write" "$img" write many || fail "this kernel's FAT writer failed on the $1 volume"
     fsck.fat -n "$img" > "$tmp/fsck" 2>&1 || { cat "$tmp/fsck"; fail "fsck.fat rejects the $1 volume after the writes"; }

@@ -213,6 +213,7 @@ static bool mount_fat(struct volume *v, uint32_t index) {
     }
     v->use = NULL;
     v->is_fat = true;
+    bcache_set_direct_runs(&v->cache, true); /* FAT moves file data through its cache, a cluster a call */
     if (v->at[0] != '\0') {
         /* the caller's mount point (mount(2)) */
     } else if (same_str(v->fat.label, VOLUMES_BOOT_LABEL)) {

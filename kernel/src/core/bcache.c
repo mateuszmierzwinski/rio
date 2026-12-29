@@ -680,8 +680,48 @@ static int transfer_one(struct bcache *c, uint64_t off, uint8_t *buf, uint32_t n
     return KERR_OK;
 }
 
+void bcache_set_direct_runs(struct bcache *c, bool on) {
+    c->direct_runs = on;
+}
+
+/* How many whole blocks from byte `off`, of the `n` bytes still to move, go
+ * to or from the device together and stay out of the cache: none of them is
+ * in it and they fit the gather buffer (one alone too: kept out, it does
+ * not push a filesystem's own blocks out of a small cache). 0 when the
+ * cache was not told to (`bcache_set_direct_runs`), keeps a write-ahead
+ * range (a write here would overtake it), or `off` is inside a block. */
+static uint32_t direct_run(struct bcache *c, uint64_t off, uint32_t n) {
+    uint32_t bs = c->dev->block_size, run = 0;
+    if (!c->direct_runs || c->gather == NULL || c->ahead_count != 0 || off % bs != 0) {
+        return 0;
+    }
+    while (run < c->gather_slots && (uint64_t)(run + 1u) * bs <= n && find(c, off / bs + run) == NULL) {
+        run++;
+    }
+    return run;
+}
+
+/* `blocks` whole blocks moved with one device call, through the gather
+ * buffer (a caller's buffer may be anywhere; a device wants the cache's). */
+static int transfer_run(struct bcache *c, uint64_t lba, uint8_t *buf, uint32_t blocks, bool write) {
+    uint32_t bytes = blocks * c->dev->block_size;
+    int rc;
+    if (write) {
+        copy_bytes(c->gather, buf, bytes);
+        rc = c->dev->write(c->dev->self, lba, blocks, c->gather);
+    } else {
+        rc = c->dev->read(c->dev->self, lba, blocks, c->gather);
+        if (rc == KERR_OK) {
+            copy_bytes(buf, c->gather, bytes);
+        }
+    }
+    c->direct_blocks += rc == KERR_OK ? blocks : 0u;
+    return rc;
+}
+
 /* The shared walk behind bcache_pread and bcache_pwrite (Rule 5.1): one
- * block at a time, because the first and last may be partial. */
+ * block at a time, because the first and last may be partial; a run of whole
+ * blocks at once where the cache was told to (`direct_run`). */
 static int transfer(struct bcache *c, uint64_t off, void *buf, uint32_t n, bool write) {
     uint8_t *at = buf;
     uint32_t bs = c->dev->block_size;
@@ -692,10 +732,11 @@ static int transfer(struct bcache *c, uint64_t off, void *buf, uint32_t n, bool 
         return KERR_ROFS;
     }
     while (n > 0) {
-        uint32_t chunk = bs - (uint32_t)(off % bs);
+        uint32_t chunk = bs - (uint32_t)(off % bs), run = direct_run(c, off, n);
         int rc;
-        chunk = chunk < n ? chunk : n;
-        if ((rc = transfer_one(c, off, at, chunk, write)) != KERR_OK) {
+        chunk = run != 0 ? run * bs : (chunk < n ? chunk : n);
+        rc = run != 0 ? transfer_run(c, off / bs, at, run, write) : transfer_one(c, off, at, chunk, write);
+        if (rc != KERR_OK) {
             return rc;
         }
         off += chunk;
