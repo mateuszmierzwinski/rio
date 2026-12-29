@@ -546,29 +546,13 @@ static uint32_t enter_mark(void) __attribute__((noinline));
 
 /* **The scheduler's lock** (plan K4.2, stage 2a; docs/kernel/locking.md). A spinlock round the run
  * state: taken by the outermost entry of a hart, with the hart's interrupts off for as long as it is
- * held, never taken twice (an entry inside another only counts), its owner recorded. In this stage
- * it is always taken inside the kernel lock, so nobody waits for it: `contended` above nothing and
- * `stuck` above nothing are what the stage is judged by. `minikern.onelock` leaves it out (the mark
- * alone, as before). A waiter that has spun for two seconds says so once, by the count. */
+ * held, never taken twice (an entry inside another only counts), its owner recorded. `stuck`
+ * above nothing is what it is judged by. A waiter that has spun for two seconds says so once, by the count. */
 #define SCHED_LOCK_STUCK_CYCLES 3000000000ull /* about 2 s of the U74's cycle counter */
-static bool sched_lock_on = true;
-/* Plan K4.2, stage 2d (the default; `minikern.switchheld` turns it off): a thread lets the kernel lock go before it switches
- * away and takes it again once it is resumed, and the scheduling loop runs without it. Only with
- * the scheduler's lock on. */
-static bool switch_free;
 static uint32_t sched_lock_owner; /* a hart's index and one; 0: free */
 static bool irq_was_on[SMP_MAX_HARTS];
 static uint64_t lock_takes, lock_contended, lock_stuck, lock_worst_wait;
 static uint64_t resumes_that_took_the_lock, loop_lock_takes, unload_waits, unload_waits_given_up;
-
-void sched_one_lock_only(bool on) {
-    sched_lock_on = !on;
-    switch_free = switch_free && sched_lock_on;
-}
-
-void sched_switch_without_the_kernel_lock(bool on) {
-    switch_free = on && sched_lock_on;
-}
 
 static uint64_t cycles_now(void) {
     uint64_t now;
@@ -640,9 +624,7 @@ static uint32_t enter_mark(void) {
     if (sched_entered[hart] != 0u) {
         note_nested((uint64_t)(uintptr_t)__builtin_return_address(0), outermost[hart]);
     } else {
-        if (sched_lock_on) {
-            take_the_lock(hart);
-        }
+        take_the_lock(hart);
         outermost[hart] = (uint64_t)(uintptr_t)__builtin_return_address(0);
     }
     sched_entered[hart]++;
@@ -676,8 +658,7 @@ static uint32_t lock_report(char *out, uint32_t room) {
                                               "lock_worst_wait_cycles: %llu\nresumes_that_took_the_kernel_lock: %llu\n"
                                               "loop_kernel_lock_takes: %llu\nunload_waits: %llu\n"
                                               "unload_waits_given_up: %llu\n",
-                                   !sched_lock_on ? "off (minikern.onelock)" : switch_free ? "on, and no kernel lock across a switch"
-                                                                                           : "on",
+                                   "on, and no kernel lock across a switch",
                                    (unsigned long long)armings_that_stood, (unsigned long long)armings_worked_out,
                                    klock_order_breaches(), (unsigned long long)lock_takes,
                                    (unsigned long long)lock_contended, (unsigned long long)lock_stuck,
@@ -695,7 +676,7 @@ void context_switch(uint64_t *save_sp, uint64_t load_sp);
  * stands on, and that no longer rests on the kernel lock being held across the switch. */
 static void arrive(uint32_t hart, uint32_t mine, bool were_on) {
     if (!holds_the_lock(hart)) {
-        if (mine != 0u && sched_lock_on) {
+        if (mine != 0u) {
             take_the_lock(hart); /* left before the lock was there to hand over */
         }
         return;
@@ -722,7 +703,7 @@ static void switch_keeping_the_mark(uint64_t *save_sp, uint64_t load_sp) {
     uint32_t mine = sched_entered[hart];
     uint64_t entry = outermost[hart];
     bool were_on;
-    if (sched_lock_on && !holds_the_lock(hart)) {
+    if (!holds_the_lock(hart)) {
         take_the_lock(hart);
     }
     were_on = irq_was_on[hart];
@@ -1946,11 +1927,6 @@ static uint32_t claim_held(void) {
     return best;
 }
 
-static uint32_t claim_runnable(void) {
-    SCHED_ENTRY;
-    return claim_held();
-}
-
 /* Wakes the harts that need to look again.
  *
  * Two kinds, and the second is easy to forget. An **idle** hart is asleep
@@ -2858,30 +2834,6 @@ static void wake_the_reaper(struct uproc *p) {
     }
 }
 
-/* The scheduler's own part of letting a thread go: a thread that ended gives its slot back, and the
- * hart runs nothing. Whether it had ended. */
-static bool off_its_hart(struct hartstate *h, uint32_t t) {
-    SCHED_ENTRY;
-    bool ended = states[t] == THREAD_DYING;
-    if (ended) {
-        set_state(t, THREAD_FREE);
-        lose_its_files(&threads[t]);
-        kobject_unregister(&threads[t].object);
-    }
-    h->current = SCHED_NO_THREAD;
-    return ended;
-}
-
-/* **What is told to others comes after the scheduler's own part** (plan K4.2, 2a): the siblings that
- * wait for this thread's end, and its process's parent (a signal, which comes back into the
- * scheduler). With a lock of its own the scheduler may not call those from inside it. */
-static void let_go_of(struct hartstate *h, uint32_t t) {
-    if (off_its_hart(h, t)) {
-        sibling_wakes += sched_wake_on(&sibling_channel, SCHED_MAX_THREADS);
-        wake_the_reaper(threads[t].proc);
-    }
-}
-
 /* An idle hart gives up the address space it last ran, before it waits.
  *
  * **A hart in `wfi` still runs kernel code** — the housekeeping beat, a
@@ -2931,7 +2883,7 @@ uint64_t sched_harts_with_space(const struct uproc *p) {
 
 static bool waited_for_it_to_unload(const struct hartstate *other, const struct uproc *p) {
     uint64_t began = cycles_now();
-    if (!switch_free || other == me()) {
+    if (other == me()) {
         return false;
     }
     unload_waits++;
@@ -3023,17 +2975,16 @@ void sched_hart_unparked(void) {
     __atomic_and_fetch(&parked_harts, ~(1ull << smp_hart_index()), __ATOMIC_ACQ_REL);
 }
 
-/* **What an idle hart's wake finds** (plan K4.2, stage 2c): how many looks after an idle wait, and how
- * many found no thread: those took the kernel lock for nothing. */
-static uint64_t idle_looks, idle_looks_empty, idle_stays;
+/* How many times an idle hart's wait ended with nothing to do and it went back to waiting without
+ * the kernel lock (plan K4.2, stage 2c). */
+static uint64_t idle_stays;
 
 static uint32_t idle_report(char *out, uint32_t room) {
     uint64_t times = 0, cycles = 0;
     klock_idle_retakes(&times, &cycles);
-    return (uint32_t)kfmt_snprintf(out, room, "pokes_answered_without_the_kernel_lock: %llu\nidle_looks: %llu\nidle_looks_empty: %llu\nidle_stays: %llu\n"
+    return (uint32_t)kfmt_snprintf(out, room, "pokes_answered_without_the_kernel_lock: %llu\nidle_stays: %llu\n"
                                               "idle_lock_retakes: %llu\nidle_lock_retake_cycles: %llu\n",
                                    (unsigned long long)trap_pokes_without_the_lock(),
-                                   (unsigned long long)idle_looks, (unsigned long long)idle_looks_empty,
                                    (unsigned long long)__atomic_load_n(&idle_stays, __ATOMIC_RELAXED),
                                    (unsigned long long)times, (unsigned long long)cycles);
 }
@@ -3051,14 +3002,13 @@ static bool nothing_to_do(const struct hartstate *h) {
 /* **An idle hart leaves the kernel lock alone until it has something to do** (plan K4.2, stage 2c).
  * Its wait ended by an interrupt that brought it no work (a poke for a thread another hart took,
  * a device's interrupt) goes back to waiting; every `IDLE_STAYS_MOST`th time it takes the lock all
- * the same, so that whatever this look does not know of (pages to zero ahead) is not left for long.
- * `minikern.onelock`: the lock is taken back after every wait, as before. */
+ * the same, so that whatever this look does not know of (pages to zero ahead) is not left for long. */
 #define IDLE_STAYS_MOST 16u
 
 static void idle_until_there_is_work(struct hartstate *h) {
     bool held = klock_held();
     uint32_t stayed = 0;
-    if (!held || !sched_lock_on) {
+    if (!held) {
         klock_idle_wait();
         return;
     }
@@ -3082,7 +3032,7 @@ static void set_blocked_as_unsound(uint32_t t) {
 
 /* ── the scheduling loop without the kernel lock (plan K4.2, stage 2d) ─────────────────────────
  *
- * With `switch_free` a hart between two threads holds no kernel lock. What it does there is the
+ * A hart between two threads holds no kernel lock. What it does there is the
  * scheduler's own and done under the scheduler's lock (`run_one`: the claim, the hart's `current`,
  * the switch, and the accounting of the thread that came back, all in one hold that is handed
  * across the switch both ways). What is not the scheduler's (a thread to give up, a thread that
@@ -3257,7 +3207,6 @@ static void run_without_the_kernel_lock(struct hartstate *h) {
 
 void sched_run(void) {
     struct hartstate *h;
-    bool was_idle = false;
     bool took = klock_enter();
     h = me();
     h->joined = true;
@@ -3267,104 +3216,7 @@ void sched_run(void) {
     if (dynticks_wanted) {
         timer_take_over();
     }
-    while (!process_over) {
-        if (switch_free) {
-            run_without_the_kernel_lock(h); /* until the process is over: the option may be read after this hart began */
-            break;
-        }
-        park_if_asked(h, took);
-        uint32_t t = claim_runnable();
-        idle_looks_empty += was_idle && t == SCHED_NO_THREAD ? 1u : 0u;
-        idle_looks += was_idle ? 1u : 0u;
-        was_idle = false;
-        if (t == SCHED_NO_THREAD) {
-            /* Arm this hart for the earliest deadline anything is waiting
-             * on, before idling. `timer_wake_at` arms the hart that *asks*,
-             * and the hart that ends up idle is often a different one — so
-             * without this the deadline is registered on a comparator that
-             * is busy and the sleeper waits for the next ordinary tick
-             * instead. It is the difference between a 200-microsecond
-             * average lateness and a 9-millisecond worst case. */
-            /* An idle hart still wants waking for a sleeper's deadline,
-             * and for nothing else. */
-            klock_tag(0x40000000u); /* idle: arming, zeroing ahead, waiting */
-            sched_arm_timer();
-            unload_before_idling(h);
-            /* After the unload: the lock is released while zeroing, and a
-             * process table this hart still had loaded could be freed. */
-            if (klock_held() && uspace_zero_ahead()) {
-                continue;
-            }
-            h->idle = true;
-            {
-                /* **The one place a hart's idleness has a beginning and an
-                 * end**, which is why the accounting goes here rather than
-                 * being sampled: `klock_idle_wait` is the whole of the time
-                 * this hart had nothing to run, and anything derived from a
-                 * periodic sample of `h->idle` would miss every window
-                 * shorter than the sample. The sum across harts is what
-                 * `/proc/stat` divides into its `cpu` line, so a figure
-                 * taken any other way would be a number nobody measured. */
-                uint64_t entered = timer_ns();
-                idle_until_there_is_work(h);
-                h->idle_ns += timer_ns() - entered;
-            }
-            h->idle = false;
-            was_idle = true;
-            continue;
-        }
-        if (threads[t].told_to_end && threads[t].holds == 0) {
-            /* **Never resumed**: its process's exit ended it, and its
-             * address space may already be gone (`leave_if_told_to_end`).
-             * This hart is on its own stack, so the slot can go now. One
-             * that holds a lock is resumed to finish (`sched_end_siblings`):
-             * the exit waits for it, or keeps the address space. */
-            struct uproc *of = threads[t].proc;
-            abandon(&threads[t]);
-            told_to_leave++;
-            wake_the_reaper(of); /* it may have been the last */
-            continue;
-        }
-        if (!space_is_alive(threads[t].proc) && !is_the_exiting_thread(t)) {
-            /* **Never into freed tables.** See `space_is_alive`. A thread
-             * there that is not its process's exiting thread is one an exit
-             * missed: given up, and said. */
-            refuse_dead_space(t);
-            continue;
-        }
-        if (!resume_is_sane(t)) {
-            set_blocked_as_unsound(t);
-            continue;
-        }
-        h->current = t;
-        klock_tag(0x30000000u + threads[t].tid); /* the hart's tag follows the thread it resumes */
-        threads[t].last_hart = smp_hart_index();
-        h->slice_started = timer_ns_recent(); /* read a moment ago: as the last thread left, or as the idle wait ended */
-        /* **This hart's address space must be the thread's.** With one
-         * process it never changed, so nothing noticed it was not being
-         * checked; with two, a hart that skips this runs one process's code
-         * against another's page tables. */
-        load_the_space_of(h, &threads[t]);
-        klock_tag(0x31000000u + threads[t].tid); /* resume, step 1: address space loaded */
-        fp_restore(threads[t].fp);
-        /* Armed for whichever comes first — this thread's slice, a
-         * sleeper's deadline, or housekeeping — or disarmed entirely when
-         * nothing is due. */
-        sched_arm_timer();
-        klock_tag(0x32000000u + threads[t].tid); /* step 2: timer armed, switching in */
-        h->resumed_ra = *(const uint64_t *)(uintptr_t)threads[t].ksp; /* SW_RA, switch.S */
-        /* Into the thread, and back here when it yields, blocks or ends.
-         * `idle_ksp` is written before the switch because the thread will
-         * use it to come back. */
-        switch_keeping_the_mark(&h->idle_ksp, threads[t].ksp);
-        charge_vruntime(t, h->slice_started);
-        check_kernel_stack(t);
-        /* Back on this hart's own stack, so the thread that just left is no
-         * longer standing on anything: its slot can be reused now and not
-         * before. */
-        let_go_of(h, t);
-        h->preempt_pending = false;
-    }
+    run_without_the_kernel_lock(h);
     h->joined = false;
     klock_exit(took);
 }
@@ -3548,7 +3400,7 @@ uint32_t sched_futex_wake_keyed(uint64_t space, virt_t key, uint32_t count, uint
 static bool wake_free;
 
 void sched_wake_without_the_kernel_lock(bool on) {
-    wake_free = on && sched_lock_on;
+    wake_free = on;
 }
 
 bool sched_futex_wake_user_free(virt_t addr, uint32_t count, uint32_t bits, uint32_t *woke) {

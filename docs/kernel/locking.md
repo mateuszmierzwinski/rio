@@ -324,8 +324,12 @@ judged as section 6 says. None changes what a program sees.
   never run is not finished): after three clean stress hours as options (149 and 302 rounds of the eight
   programs, no fail, no stuck lock, no order breach, no nested entry, no drift), the kernel runs them
   unless `minikern.switchheld` or `minikern.wakeheld` says otherwise. Those two are the controls and the
-  way back; `minikern.onelock` still turns the whole split off. On the default boot: gate 39 of 39, a film
+  way back; `minikern.onelock` still turns the whole split off (as it stood that hour; see the next note). On the default boot: gate 39 of 39, a film
   at 605 frames in 20 s, a test-mode hibernation written and carried on from.
+  **The old scheduling loop removed (same evening, the goal's dead-code clause):** `sched_run` is the free loop
+  alone. With the loop went `minikern.onelock` and `minikern.switchheld` (they fell back to it),
+  `claim_runnable`, `let_go_of`, `off_its_hart` and the `idle_looks` counts. `minikern.wakeheld` stays as the
+  control for stage 2e. The way back is the commit before this one.
   **Found on the way, not from this work:** under the exit-heavy stress loop the board leaves a quarter to
   two fifths of one-a-second pings unanswered, on this morning's kernel (101 of 260) as on today's (71 of
   260 by default, 79 with both switches). Looked into the same day: it is not the lock (the longest hold under the

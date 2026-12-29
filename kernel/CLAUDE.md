@@ -597,11 +597,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   **nothing waits for the kernel lock with it held** (`let_the_lock_go_once` gives it up first), and nothing
   called from inside it may come back into the scheduler. `/proc/schedlock` counts what breaks those rules:
   `unmarked_changes`, `nested_entries`, `lock_order_breaches`, `lock_stuck` (all 0
-  under a browser and after a boot). `minikern.onelock` is the control. A kernel that hangs at boot is
-  booted with it through U-Boot (`fatload nvme 0:1 0x82000000 minikern.bin`, the saved bootargs plus the
-  option, `booti`).
-- **No kernel lock across a thread switch** (2026-12-28, plan K4.2 stage 2d; the default since the same day,
-  `minikern.switchheld` is the way back and the control;
+  under a browser and after a boot). `minikern.onelock` was the control until the old loop was removed (2026-12-28). A kernel that hangs at boot is
+  got round by booting a kept image through U-Boot (`tools/hil/uboot_trial.py minikern.bin.prev-<x> ""`).
+- **No kernel lock across a thread switch** (2026-12-28, plan K4.2 stage 2d; the only way since the same day: the old scheduling loop,
+  `minikern.onelock` and `minikern.switchheld` are removed, and the way back is the commit before;
   `docs/kernel/locking.md` has the rules). A thread gives the kernel lock up before it switches away and takes it
   back when resumed; a hart between threads holds none, and one turn of its loop is one hold of the scheduler's
   lock, handed across the switch. **What this asks of new code:** scheduler state read from a timer interrupt or
