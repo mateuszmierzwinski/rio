@@ -600,7 +600,8 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   under a browser and after a boot). `minikern.onelock` is the control. A kernel that hangs at boot is
   booted with it through U-Boot (`fatload nvme 0:1 0x82000000 minikern.bin`, the saved bootargs plus the
   option, `booti`).
-- **`minikern.switchfree`: no kernel lock across a thread switch** (2026-12-28, plan K4.2 stage 2d, off by default;
+- **No kernel lock across a thread switch** (2026-12-28, plan K4.2 stage 2d; the default since the same day,
+  `minikern.switchheld` is the way back and the control;
   `docs/kernel/locking.md` has the rules). A thread gives the kernel lock up before it switches away and takes it
   back when resumed; a hart between threads holds none, and one turn of its loop is one hold of the scheduler's
   lock, handed across the switch. **What this asks of new code:** scheduler state read from a timer interrupt or
@@ -620,7 +621,8 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   on a cable to the switch that put one address in two places: the board went unreachable for 5 to 20 s about
   once a minute (44 of 240 one-a-second pings missed; 0 of 180 with its own address). **A flood ping is not a
   loss test here**: echo replies are limited to 32 a second (`NET_ICMP_BURST`); read `/proc/net/dev` instead.
-- **`minikern.wakefree`: a futex wake without the kernel lock** (2026-12-28, plan K4.2 stage 2e, off by default).
+- **A futex wake without the kernel lock** (2026-12-28, plan K4.2 stage 2e; the default since the same day,
+  `minikern.wakeheld` is the way back and the control).
   A private `FUTEX_WAKE` that finds a waiter is made from the trap handler's short way under the scheduler's lock
   alone. It rests on the futex wait being three steps (`sched_futex_expect_user` before the word is read, the
   wake's mark, the sleep that then does not happen): **whatever reads a futex word and then sleeps must say so

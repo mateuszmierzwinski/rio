@@ -552,7 +552,7 @@ static uint32_t enter_mark(void) __attribute__((noinline));
  * alone, as before). A waiter that has spun for two seconds says so once, by the count. */
 #define SCHED_LOCK_STUCK_CYCLES 3000000000ull /* about 2 s of the U74's cycle counter */
 static bool sched_lock_on = true;
-/* `minikern.switchfree` (plan K4.2, stage 2d): a thread lets the kernel lock go before it switches
+/* Plan K4.2, stage 2d (the default; `minikern.switchheld` turns it off): a thread lets the kernel lock go before it switches
  * away and takes it again once it is resumed, and the scheduling loop runs without it. Only with
  * the scheduler's lock on. */
 static bool switch_free;
@@ -3543,8 +3543,8 @@ uint32_t sched_futex_wake_keyed(uint64_t space, virt_t key, uint32_t count, uint
     return futex_wake_in(space, key, count, bits);
 }
 
-/* **A private futex wake made with the scheduler's lock alone** (`minikern.wakefree`, plan K4.2 stage
- * 2e), from the trap handler's short way, before the kernel lock is taken. False: not this way. */
+/* **A private futex wake made with the scheduler's lock alone** (plan K4.2 stage 2e; the default,
+ * `minikern.wakeheld` turns it off), from the trap handler's short way, before the kernel lock is taken. False: not this way. */
 static bool wake_free;
 
 void sched_wake_without_the_kernel_lock(bool on) {

@@ -126,7 +126,7 @@ uint64_t fastcall_futex_wakes(void) {
  * after a search of every thread (sched.h, K8.3). Seven wakes in ten under a
  * browser are such. Anything else about the call (no private flag, a bad
  * address, an empty bitset) is the long way's to answer. */
-/* The same wake when somebody may be waiting, with `minikern.wakefree`: made under the scheduler's
+/* The same wake when somebody may be waiting, unless `minikern.wakeheld`: made under the scheduler's
  * lock alone (sched.h, plan K4.2 stage 2e). A count that is not a plain small number is the long
  * way's to judge. */
 static bool wake_of_somebody(struct trapframe *tf, uint32_t bits) {

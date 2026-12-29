@@ -6350,8 +6350,8 @@ static void run_user_programs(void) {
     sched_walk_every_slot(cmdline_has(boot_cmdline, "minikern.schedscan"));
     sched_one_lock_only(cmdline_has(boot_cmdline, "minikern.onelock"));
     klock_set_inner_lock_check(sched_holds_its_lock);
-    sched_switch_without_the_kernel_lock(cmdline_has(boot_cmdline, "minikern.switchfree"));
-    sched_wake_without_the_kernel_lock(cmdline_has(boot_cmdline, "minikern.wakefree"));
+    sched_switch_without_the_kernel_lock(!cmdline_has(boot_cmdline, "minikern.switchheld"));
+    sched_wake_without_the_kernel_lock(!cmdline_has(boot_cmdline, "minikern.wakeheld"));
     sched_every_return_in_full(!cmdline_has(boot_cmdline, "minikern.plainreturn"));
     sched_set_run_queues((uint32_t)cmdline_number(boot_cmdline, "minikern.runqueues", 1));
     /* `minikern.cooperative` stops the tick taking a hart from a running

@@ -418,7 +418,7 @@ void sched_futex_expect_user(virt_t addr);
 void sched_futex_expect_no_more(void);
 bool sched_futex_nobody_waits_user(virt_t addr);
 
-/* `minikern.wakefree` (plan K4.2, stage 2e): a private futex wake that finds somebody is made under
+/* Plan K4.2, stage 2e (the default; `minikern.wakeheld` turns it off): a private futex wake that finds somebody is made under
  * the scheduler's lock alone, from the trap handler's short way. `sched_futex_wake_user_free` answers
  * false when that is not on (or cannot be: no process), and the wake goes the long way. Only with the
  * scheduler's lock on; before any thread runs. */
@@ -610,7 +610,7 @@ void sched_one_lock_only(bool on);
 /* Whether this hart holds the scheduler's lock: what the kernel lock's order check asks. */
 bool sched_holds_its_lock(void);
 
-/* `minikern.switchfree` (plan K4.2, stage 2d): a thread that blocks lets the kernel lock go before it
+/* Plan K4.2, stage 2d (the default; `minikern.switchheld` turns it off): a thread that blocks lets the kernel lock go before it
  * switches away and takes it again when it is resumed, and a hart between two threads holds none.
  * Only with the scheduler's lock on. Before any thread runs. */
 void sched_switch_without_the_kernel_lock(bool on);
