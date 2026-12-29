@@ -716,7 +716,17 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   sent. Two devices at once (`/dev/pcm1`, `/dev/pcm2`: a Sound Blaster and a headset on the board); the thread
   is real-time (41), because at an ordinary priority the endpoint ran dry. The output is chosen in System
   Settings, Sound: it writes soundd's `-d` into `/etc/conf.d/soundd` and restarts the server, which falls back to
-  the jack when the device named is not there. Not yet: recording, feedback endpoints, a device's own name.
+  the jack when the device named is not there.
+- **USB microphones** (2026-12-29, K10.2): each sound device's recording stream is `/dev/mic<place>`, read like
+  a `/dev/pcm` (same ioctls and ring; the count is of periods recorded; `pcm_port.capture`). Three places
+  (`/dev/pcm1..3`, `/dev/mic1..3`), taken in the order the devices are found, so a webcam plugged in shifts a
+  sound card's number. 16-bit in one or two channels, given as stereo; a stereo setting is preferred. Two
+  things the board taught: an asynchronous sound card's **feedback endpoint** is an isochronous IN endpoint of
+  three bytes in the *playing* interface and must not be taken for a microphone (`EP_USAGE_FEEDBACK`); and a
+  webcam's configuration is over 2,000 bytes with its microphones last, so 4096 are read. `xhci_isoch_received`
+  gives each incoming packet's length. QEMU's usb-audio does not record: `tests/audio/pcmrec` on the board.
+  Not yet: nobody reads the microphones but that tool (soundd has no capture path), the feedback endpoint's rate
+  is ignored, a device's own name is not read.
 - **Safely remove, automount, and a pull in use** (2026-12-29, K10.9; Matt's words). A disk that comes has each
   volume with a known filesystem mounted under `/volumes` by its label (`diskctl_automount`). `eject <disk>` on
   `/proc/diskctl` syncs, unmounts its volumes (KERR_BUSY with a file open) and flushes the device; the disk then

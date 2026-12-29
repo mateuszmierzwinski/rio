@@ -77,10 +77,13 @@ struct pcm_port {
     bool (*still_playing)(void *self);
     int (*stop)(void *self);
     uint32_t interrupt; /* 0: none, readers look for themselves */
+    bool capture;       /* sound coming in (a microphone): `/dev/mic<number>`, the ring written by the device */
     void *self;
 };
 
-/* `/dev/pcm<number>`: 0 is the board's jack, 1 and 2 USB sound devices. KERR_BUSY
+/* `/dev/pcm<number>`: 0 is the board's jack, 1 to 3 USB sound devices; a port that
+ * captures is `/dev/mic<number>` (1 to 3), read the same way: the count is of
+ * periods recorded. KERR_BUSY
  * when that number is installed already, KERR_INVAL for a number there is
  * no room for. */
 int pcmdev_install(uint32_t number, const struct pcm_port *port);

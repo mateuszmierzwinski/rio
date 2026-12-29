@@ -1833,7 +1833,7 @@ int xhci_bulk(int pipe, phys_t buffer, uint32_t length, uint32_t *moved) {
  * now and then how many have gone (`xhci_isoch_done`); it never waits for
  * one. Each packet is one TRB that asks for an event, started "as soon as
  * possible" (SIA), which leaves the frame numbers to the controller. */
-#define ISOCH_PIPES 2u
+#define ISOCH_PIPES 6u /* three sound devices, each playing and recording */
 #define TRB_ISOCH 5u
 #define TRB_SIA (1u << 31)
 #define EP_TYPE_ISOCH_OUT 1u
@@ -1849,6 +1849,9 @@ struct isoch_pipe {
     bool gone;          /* its device was pulled out, or it was closed: the entry and its ring are free */
     uint32_t in_flight; /* packets queued and not yet answered for */
     uint32_t finished;  /* answered for since the driver last asked */
+    uint16_t asked[XHCI_ISOCH_AHEAD]; /* each packet's length as queued, by its number */
+    uint16_t moved[XHCI_ISOCH_AHEAD]; /* and what the controller said moved: for a packet coming in, what the device sent */
+    uint32_t queued, answered, told;  /* packet numbers: queued, answered for, and given to the driver */
     uint64_t packets, late, failed; /* sent in all; frames with nothing queued; packets that ended in an error */
 };
 
@@ -1869,6 +1872,14 @@ static struct isoch_pipe *isoch_of(uint32_t slot, uint32_t dci) {
 /* A transfer event that is an isochronous endpoint's, counted: true then.
  * Whoever reads the event ring asks this first, so such an event is never
  * kept for somebody else nor taken for a wait's answer. */
+/* The bytes of the packet this event answers for: its length less what the
+ * event says was left over, nothing when it failed. */
+static void note_what_moved(struct isoch_pipe *p, const struct trb *e, bool ok) {
+    uint32_t slot = p->answered % XHCI_ISOCH_AHEAD, left = e->status & 0xffffffu;
+    p->moved[slot] = ok && left <= p->asked[slot] ? (uint16_t)(p->asked[slot] - left) : 0u;
+    p->answered++;
+}
+
 static bool isoch_took(const struct trb *e) {
     struct isoch_pipe *p = TRB_TYPE(e->control) == TRB_EVENT_TRANSFER ? isoch_of(e->control >> 24, (e->control >> 16) & 0x1fu) : NULL;
     uint32_t code = COMPLETION_CODE(e->status);
@@ -1879,6 +1890,7 @@ static bool isoch_took(const struct trb *e) {
         p->late++; /* no packet of ours: the frame went by empty */
         return true;
     }
+    note_what_moved(p, e, code == COMPLETION_SUCCESS || code == COMPLETION_SHORT_PACKET);
     p->in_flight -= p->in_flight != 0 ? 1u : 0u;
     p->finished++;
     p->packets++;
@@ -1965,7 +1977,8 @@ int xhci_isoch_queue(int pipe, phys_t buffer, uint32_t length) {
         return KERR_AGAIN;
     }
     bus_take();
-    xring_put(&p->ring, buffer, length, TRB_SET_TYPE(TRB_ISOCH) | TRB_IOC | TRB_SIA);
+    xring_put(&p->ring, buffer, length, TRB_SET_TYPE(TRB_ISOCH) | TRB_IOC | TRB_SIA | (p->in ? TRB_ISP : 0u));
+    p->asked[p->queued++ % XHCI_ISOCH_AHEAD] = (uint16_t)length;
     p->in_flight++;
     ring_doorbell(p->dev->slot, p->dci);
     bus_give();
@@ -1996,6 +2009,22 @@ uint32_t xhci_isoch_done(int pipe) {
     p->finished = 0;
     bus_give();
     return done;
+}
+
+uint32_t xhci_isoch_received(int pipe, uint16_t *bytes, uint32_t max) {
+    struct isoch_pipe *p = isoch_pipe_of(pipe);
+    uint32_t n = 0;
+    if (p == NULL) {
+        return 0;
+    }
+    bus_take();
+    sort_new_events();
+    for (; n < max && p->told != p->answered; n++) {
+        bytes[n] = p->moved[p->told++ % XHCI_ISOCH_AHEAD];
+    }
+    p->finished = 0;
+    bus_give();
+    return n;
 }
 
 void xhci_isoch_close(int pipe) {

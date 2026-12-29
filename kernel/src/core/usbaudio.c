@@ -14,6 +14,7 @@
 #define AS_FORMAT_TYPE 2u /* the class-specific interface descriptor that says the format */
 #define FORMAT_TYPE_I 1u  /* plain samples, a subframe a channel */
 #define EP_ISOCHRONOUS 1u
+#define EP_USAGE_FEEDBACK 1u /* bmAttributes bits 4-5: the endpoint tells the rate, it carries no sound */
 #define EP_GENERAL 1u     /* the class-specific endpoint descriptor */
 
 /* What the walk has gathered about the setting it is in. */
@@ -42,13 +43,14 @@ static void take_format(struct setting *g, const uint8_t *d, uint32_t n) {
     for (uint32_t i = 0; i < count && g->s.rates < USBAUDIO_RATES; i++) {
         g->s.rate[g->s.rates++] = le24(d + 8u + i * 3u);
     }
-    g->format_fits = d[4] == 2u && d[5] == 2u && d[6] == 16u;
+    g->format_fits = (d[4] == 1u || d[4] == 2u) && d[5] == 2u && d[6] == 16u;
 }
 
 static void take_endpoint(struct setting *g, const uint8_t *d, uint32_t n, bool recording) {
     bool in = n >= 7u && (d[2] & 0x80u) != 0;
-    if (n < 7u || (d[3] & 3u) != EP_ISOCHRONOUS || in != recording) {
-        return;
+    bool feedback = n >= 7u && ((d[3] >> 4) & 3u) == EP_USAGE_FEEDBACK;
+    if (n < 7u || (d[3] & 3u) != EP_ISOCHRONOUS || in != recording || feedback) {
+        return; /* a playing stream's feedback endpoint comes in too, three bytes at a time: it is no microphone */
     }
     g->s.endpoint = d[2];
     g->s.max_packet = (uint16_t)((d[4] | ((uint32_t)d[5] << 8)) & 0x7ffu);
@@ -72,12 +74,29 @@ static void take(struct setting *g, const uint8_t *d, uint32_t n, bool recording
     }
 }
 
-static bool complete(const struct setting *g) {
-    return g->streaming && g->format_fits && g->has_endpoint && g->s.max_packet != 0 && g->s.rates != 0;
+/* A setting that can be used: 16-bit samples on an isochronous endpoint of
+ * the wanted direction, in stereo; one channel too when recording (a
+ * headset's microphone, a webcam's), which the driver doubles. */
+static bool complete(const struct setting *g, bool recording) {
+    return g->streaming && g->format_fits && (g->s.channels == 2u || recording) && g->has_endpoint &&
+           g->s.max_packet != 0 && g->s.rates != 0;
+}
+
+/* Whether the walk can stop at `g`: a setting in stereo is the one; a
+ * one-channel setting is kept in `*spare` (the first such) and the walk
+ * goes on, in case the device records in stereo too. */
+static bool settles(const struct setting *g, bool recording, struct setting *spare) {
+    if (!complete(g, recording)) {
+        return false;
+    }
+    if (g->s.channels != 2u && !spare->streaming) {
+        *spare = *g;
+    }
+    return g->s.channels == 2u;
 }
 
 int usbaudio_find(const uint8_t *bytes, uint32_t len, bool recording, struct usbaudio_stream *out) {
-    struct setting g = {0};
+    struct setting g = {0}, spare = {0};
     uint32_t total = len >= 9u ? (uint32_t)bytes[2] | ((uint32_t)bytes[3] << 8) : 0u;
     if (len < 9u || bytes[0] < 9u || bytes[1] != DT_CONFIGURATION || total < 9u) {
         return KERR_INVAL;
@@ -89,16 +108,16 @@ int usbaudio_find(const uint8_t *bytes, uint32_t len, bool recording, struct usb
         if (n < 2u || at + n > total) {
             break; /* a descriptor that says it is shorter than its header, or runs past the end */
         }
-        if (bytes[at + 1u] == DT_INTERFACE && complete(&g)) {
+        if (bytes[at + 1u] == DT_INTERFACE && settles(&g, recording, &spare)) {
             break; /* the setting before this one was the one */
         }
         take(&g, bytes + at, n, recording);
         at += n;
     }
-    if (!complete(&g)) {
+    if (!settles(&g, recording, &spare) && !spare.streaming) {
         return KERR_NOENT;
     }
-    *out = g.s;
+    *out = complete(&g, recording) && g.s.channels == 2u ? g.s : spare.s;
     return KERR_OK;
 }
 

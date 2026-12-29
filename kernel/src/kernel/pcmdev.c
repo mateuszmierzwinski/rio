@@ -16,7 +16,8 @@
 #define LIST_ITEM_BYTES 64u /* the DMA controller's list item */
 #define WIND_DOWN_STEP_NS 1000000ull
 
-#define PCM_DEVICES 3u /* the jack, and a USB sound device */
+#define PCM_OUTPUTS 4u /* the jack and three USB sound devices */
+#define PCM_DEVICES (2u * PCM_OUTPUTS) /* and as many that record */ /* the jack, and a USB sound device */
 
 /* An output. Everything here is touched under the kernel lock: the
  * syscalls, and the interrupt, which is not lockless. `seen` is what the last
@@ -273,19 +274,20 @@ static const struct file_ops pcm_ops = {
 
 int pcmdev_install(uint32_t number, const struct pcm_port *port) {
     static struct irq_handler handler[PCM_DEVICES];
-    struct pcm_device *d = number < PCM_DEVICES ? &devices[number] : NULL;
-    struct chardev c = {.ops = &pcm_ops, .owner = {.mode = 0600u}, .major = 240u, .minor = 16u + number, .priv = d};
+    uint32_t index = number + (port->capture ? PCM_OUTPUTS : 0u);
+    struct pcm_device *d = number < PCM_OUTPUTS ? &devices[index] : NULL;
+    struct chardev c = {.ops = &pcm_ops, .owner = {.mode = 0600u}, .major = 240u, .minor = 16u + index, .priv = d};
     int rc;
     if (d == NULL || d->up) {
         return d == NULL ? KERR_INVAL : KERR_BUSY;
     }
     d->port = *port;
-    (void)kfmt_snprintf(d->path, sizeof d->path, "/dev/pcm%u", number);
+    (void)kfmt_snprintf(d->path, sizeof d->path, port->capture ? "/dev/mic%u" : "/dev/pcm%u", number);
     c.path = d->path;
     rc = chardev_register(&c);
     if (rc == KERR_OK && port->interrupt != 0) {
-        handler[number] = (struct irq_handler){.handle = on_interrupt, .self = d, .name = "pcm_dma"};
-        rc = irq_register(port->interrupt, &handler[number]);
+        handler[index] = (struct irq_handler){.handle = on_interrupt, .self = d, .name = "pcm_dma"};
+        rc = irq_register(port->interrupt, &handler[index]);
     }
     d->up = rc == KERR_OK;
     return rc;

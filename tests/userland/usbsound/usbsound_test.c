@@ -107,7 +107,7 @@ int main(void)
 	took = play(fd, ring);
 	printf("usbsound: %u periods in %.3f s\n", PLAY_PERIODS, took);
 	check_that("two seconds of sound take two seconds", took > 1.8 && took < 2.3, (long)(took * 1000.0));
-	check_that("packets were sent", counter("packets_sent: ") >= 1800, counter("packets_sent: "));
+	check_that("packets were sent", counter("packets: ") >= 1800, counter("packets: "));
 	check_that("no packet failed", counter("packets_failed: ") == 0, counter("packets_failed: "));
 	check_rc("it stops", ioctl(fd, PCM_STOP, 0), 0);
 	sleep(1);

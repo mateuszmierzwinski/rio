@@ -36,9 +36,10 @@ struct usbaudio_stream {
 };
 
 /* The stream of a configuration descriptor that plays (`recording` false)
- * or records, as signed 16-bit PCM of two channels: the first setting that
- * is. KERR_NOENT when the device has none, KERR_INVAL for bytes that are
- * not a configuration. */
+ * or records, as signed 16-bit PCM: the first setting of two channels; when
+ * recording and there is none, the first of one channel (`channels` says
+ * which). KERR_NOENT when the device has none, KERR_INVAL for bytes that
+ * are not a configuration. */
 int usbaudio_find(const uint8_t *bytes, uint32_t len, bool recording, struct usbaudio_stream *out);
 
 /* Whether the stream takes `rate` frames a second. */

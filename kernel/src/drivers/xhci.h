@@ -144,6 +144,12 @@ int xhci_isoch_queue(int pipe, phys_t buffer, uint32_t length);
 uint32_t xhci_isoch_done(int pipe);
 
 /* The endpoint stopped and the pipe given up. */
+/* For an endpoint that brings data in: the packets finished since the last
+ * call, oldest first, each one's bytes as the device sent them (0 for one
+ * that failed or was empty) into `bytes`; how many, at most `max`. The
+ * packets are in the buffers they were queued with, in the order queued. */
+uint32_t xhci_isoch_received(int pipe, uint16_t *bytes, uint32_t max);
+
 void xhci_isoch_close(int pipe);
 
 /* Packets sent in all, frames that went by with nothing queued, packets that ended in an error. */

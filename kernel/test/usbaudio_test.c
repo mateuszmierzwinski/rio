@@ -47,6 +47,34 @@ static void test_the_playback_stream_is_found(void) {
     KTEST_CHECK(usbaudio_takes(&s, 48000) && usbaudio_takes(&s, 44100) && !usbaudio_takes(&s, 32000));
 }
 
+/* A sound card that plays asynchronously has a second isochronous endpoint
+ * in its playing interface, coming in: three bytes of rate feedback (a
+ * Sound Blaster X-Fi HD, on the board, 2026-12-29). It is not a microphone. */
+static void test_a_feedback_endpoint_is_no_microphone(void) {
+    static const uint8_t card[] = {
+        9, 2, 0, 0, 2, 1, 0, 0x80, 50,
+        9, 4, 1, 1, 2, 1, 2, 0, 0,                        /* interface 1 setting 1: plays */
+        14, 0x24, 2, 1, 2, 2, 16, 2, 0x44, 0xac, 0, 0x80, 0xbb, 0,
+        9, 5, 0x01, 0x05, 196, 0, 1, 0, 0x81,             /* endpoint 1 OUT, asynchronous */
+        9, 5, 0x81, 0x11, 3, 0, 1, 2, 0,                  /* endpoint 1 IN: isochronous, usage feedback */
+    };
+    struct usbaudio_stream s;
+    memcpy(config, card, sizeof card);
+    config[2] = (uint8_t)sizeof card;
+    config[3] = 0;
+    KTEST_CHECK(usbaudio_find(config, sizeof card, true, &s) == KERR_NOENT);
+    KTEST_CHECK(usbaudio_find(config, sizeof card, false, &s) == KERR_OK && s.endpoint == 0x01 && s.max_packet == 196);
+}
+
+/* A microphone with one channel only (most headsets, most webcams) is taken as it is. */
+static void test_a_one_channel_microphone_is_taken(void) {
+    struct usbaudio_stream s;
+    a_headset();
+    KTEST_CHECK(usbaudio_find(config, sizeof config - 39u, true, &s) == KERR_OK); /* cut before setting 2 */
+    KTEST_CHECK(s.interface == 2 && s.setting == 1 && s.endpoint == 0x82 && s.channels == 1 && s.max_packet == 100);
+    KTEST_CHECK(usbaudio_takes(&s, 16000) && !usbaudio_takes(&s, 48000));
+}
+
 static void test_the_recording_stream_passes_the_setting_that_does_not_fit(void) {
     struct usbaudio_stream s;
     a_headset();
@@ -99,6 +127,8 @@ static void test_the_rate_request_and_the_packets(void) {
 int main(void) {
     KTEST_RUN(test_the_playback_stream_is_found);
     KTEST_RUN(test_the_recording_stream_passes_the_setting_that_does_not_fit);
+    KTEST_RUN(test_a_one_channel_microphone_is_taken);
+    KTEST_RUN(test_a_feedback_endpoint_is_no_microphone);
     KTEST_RUN(test_what_is_not_a_sound_device_has_none);
     KTEST_RUN(test_lying_lengths_are_not_followed);
     KTEST_RUN(test_the_rate_request_and_the_packets);
