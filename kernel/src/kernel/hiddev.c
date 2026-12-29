@@ -221,6 +221,21 @@ static const struct file_ops hid_ops = {
     .poll = hid_poll,
 };
 
+/* The configuration asked for up to three times, the third after a tenth of a second: a webcam
+ * (Logitech C922) babbles at this request one boot in two, sometimes twice running, and answers
+ * once it has been left alone a moment. Why it babbles is not known. */
+#define CONFIG_SECOND_THOUGHT_NS 100000000ull
+
+static bool config_read_patiently(uint32_t device, uint8_t *buf, uint32_t *len) {
+    uint64_t until;
+    if (read_config(device, buf, len) == KERR_OK || read_config(device, buf, len) == KERR_OK) {
+        return true;
+    }
+    for (until = timer_ns() + CONFIG_SECOND_THOUGHT_NS; timer_ns() < until;) {
+    }
+    return read_config(device, buf, len) == KERR_OK;
+}
+
 /* What is on the USB, kept for `/proc/usb`: every device found at boot, a keyboard or not. */
 static struct usblist_device on_the_bus[XHCI_DEVICES];
 static uint32_t on_the_bus_count;
@@ -234,8 +249,8 @@ static void list_device(uint32_t device, uint8_t *buf) {
     }
     *d = (struct usblist_device){.root_port = info.port, .route = info.route, .speed = info.speed,
                                  .vendor = info.vendor, .product = info.product, .device_class = info.device_class};
-    if (read_config(device, buf, &len) == KERR_OK || read_config(device, buf, &len) == KERR_OK) {
-        usblist_kinds(buf, len, d); /* asked twice: a webcam's first answer after power-on was once no answer */
+    if (config_read_patiently(device, buf, &len)) {
+        usblist_kinds(buf, len, d);
     }
     on_the_bus_count++;
 }

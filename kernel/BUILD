@@ -2197,6 +2197,7 @@ cc_library(
         ":drivers_pci",
         ":kernel_mem",
         ":usbdesc",
+        ":usbevents",
         ":usbhub",
     ],
 )
@@ -2422,6 +2423,24 @@ cc_library(
     srcs = ["src/core/slotbits.c"],
     hdrs = ["src/core/slotbits.h"],
     strip_include_prefix = "src",
+)
+
+# Which xHCI event a wait is for, and the others kept for the poll.
+cc_library(
+    name = "usbevents",
+    srcs = ["src/core/usbevents.c"],
+    hdrs = ["src/core/usbevents.h"],
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "usbevents_test",
+    size = "small",
+    srcs = ["test/usbevents_test.c"],
+    deps = [
+        ":ktest",
+        ":usbevents",
+    ],
 )
 
 # What is on the USB, as lines of text (/proc/usb).
@@ -2987,6 +3006,7 @@ cc_library(
         ":slotbits",
         ":waitmark",
         ":sensorlist",
+        ":usbevents",
         ":usblist",
         ":filecache",
         ":pagecache",

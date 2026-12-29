@@ -3,6 +3,7 @@
 #include "arch/riscv/mmu.h"
 #include "arch/riscv/timer.h"
 #include "core/console.h"
+#include "core/usbevents.h"
 #include "core/errno.h"
 #include "core/usbdesc.h"
 #include "core/usbhub.h"
@@ -115,6 +116,8 @@
 #define TRB_ENDPOINT(dci) ((uint32_t)(dci) << 16)
 #define COMPLETION_CODE(status) (((status) >> 24) & 0xffu)
 #define COMPLETION_SUCCESS 1u
+#define COMPLETION_BABBLE 3u /* the device sent more than it was asked for */
+#define COMPLETION_TRANSACTION 4u /* no answer, or a damaged one */
 #define COMPLETION_STALL 6u
 #define COMPLETION_SHORT_PACKET 13u
 
@@ -608,6 +611,15 @@ static bool reset_one_port_once(uint32_t n) {
  * is the driver's job. Leaving it stale means the controller eventually sees
  * a ring it cannot write to, and it stops reporting — so a port that would
  * have come up on the second attempt never reports that it did. */
+/* The events that came while another was waited for, kept in order for the poll (core/usbevents.h):
+ * another endpoint's transfer (a mouse's report while a control transfer is in flight), a port's
+ * change. Until hot-plug they were thrown away, and any transfer event answered any wait. */
+static struct usbevents kept_events;
+
+static struct usbevent as_usbevent(const struct trb *t) {
+    return (struct usbevent){.parameter = t->parameter, .status = t->status, .control = t->control};
+}
+
 /* Whether the controller has written the next event entry this lap. */
 static bool event_waiting(void) {
     volatile struct trb *e = &xhci.event_ring[xhci.event_index];
@@ -616,6 +628,7 @@ static bool event_waiting(void) {
 
 static void drain_events(void) {
     struct trb ignored;
+    usbevents_forget(&kept_events);
     for (uint32_t i = 0; i < 32u && event_waiting(); i++) {
         if (next_event(&ignored) != KERR_OK) {
             return;
@@ -709,18 +722,21 @@ static int next_event(struct trb *out) {
     return KERR_TIMEDOUT;
 }
 
-/* Waits for an event of `want`, discarding the port-status changes that
- * arrive unbidden while a port is being reset. */
-static int await_event(uint32_t want, struct trb *out) {
-    for (uint32_t tries = 0; tries < 16u; tries++) {
+/* Waits for the event `wanted` names; what is not it is kept for the poll when it is somebody's. */
+static int await_event(const struct usbevents_wanted *wanted, struct trb *out) {
+    for (uint32_t tries = 0; tries < 2u * USBEVENTS_KEPT; tries++) {
+        struct usbevent e;
         int rc = next_event(out);
         if (rc != KERR_OK) {
             return rc;
         }
-        if (TRB_TYPE(out->control) == want) {
+        e = as_usbevent(out);
+        if (usbevents_is(&e, wanted)) {
             return KERR_OK;
         }
-        /* Port-status events are expected here and are not the answer. */
+        if (usbevents_worth_keeping(&e)) {
+            usbevents_keep(&kept_events, &e);
+        }
     }
     return KERR_TIMEDOUT;
 }
@@ -767,7 +783,7 @@ static int do_command(uint64_t parameter, uint32_t control, struct trb *event) {
         xhci.command_cycle = !xhci.command_cycle;
     }
     ring_doorbell(0, 0);
-    rc = await_event(TRB_EVENT_COMMAND, event);
+    rc = await_event(&(struct usbevents_wanted){.type = USBEVENTS_COMMAND}, event);
     if (rc != KERR_OK) {
         report_a_silent_command(control);
         return rc;
@@ -995,6 +1011,14 @@ static void recover_ep0(struct enumerated *dev) {
                      &event);
 }
 
+/* Whether a transfer that ended so leaves its endpoint halted (xHCI 4.8.3): a stall, a babble, a
+ * transaction error. Each wants Reset Endpoint before the endpoint answers again. Only the stall
+ * was recovered until a webcam babbled at its first request after power-on (a Logitech C922, one
+ * boot in two) and every request after it timed out, two seconds each. */
+static bool halts_the_endpoint(uint32_t code) {
+    return code == COMPLETION_STALL || code == COMPLETION_BABBLE || code == COMPLETION_TRANSACTION;
+}
+
 /* One control transfer: setup, an optional data stage, and the status
  * stage — the protocol, not an optimisation: a transfer missing its status
  * stage leaves the endpoint halted for everything after it. The data stage's
@@ -1015,14 +1039,14 @@ static int control(struct enumerated *dev, const struct xhci_setup *r, phys_t bu
     vl805_hub_tt_timing(dev);
     /* Endpoint 0's doorbell is 1: 0 belongs to the command ring. */
     ring_doorbell(dev->slot, 1u);
-    if (await_event(TRB_EVENT_TRANSFER, &event) != KERR_OK) {
+    if (await_event(&(struct usbevents_wanted){USBEVENTS_TRANSFER, dev->slot, 1u}, &event) != KERR_OK) { /* endpoint 0 is context 1 */
         abandon_ep0(dev, setup);
         return KERR_TIMEDOUT;
     }
     if (COMPLETION_CODE(event.status) != COMPLETION_SUCCESS) {
         kprintf("xhci: control request %02x/%02x failed, completion code %u\n", r->type,
                 r->request, COMPLETION_CODE(event.status));
-        if (COMPLETION_CODE(event.status) == COMPLETION_STALL) {
+        if (halts_the_endpoint(COMPLETION_CODE(event.status))) {
             recover_ep0(dev);
         }
         return KERR_IO;
@@ -1137,7 +1161,7 @@ static int enumerate_port(uint32_t n, struct enumerated *dev) {
 #define USB_SET_FEATURE 3u
 #define HUB_RESET_TIMEOUT_NS 500000000ull /* a port reset is 10-20 ms; this bounds a hub that never says */
 #define HUB_STATUS_POLL_NS 10000000ull
-#define HUB_RESET_RECOVERY_NS 10000000ull /* TRSTRCY: 10 ms before the device is spoken to */
+#define HUB_RESET_RECOVERY_NS 50000000ull /* TRSTRCY is 10 ms; a webcam (Logitech C922) babbled at its first requests one boot in two until given 50 */
 #define HUB_DEBOUNCE_MS 100u              /* a connection settles before it is believed */
 
 static void spin_ns(uint64_t ns) {
@@ -1532,11 +1556,22 @@ static uint32_t take_transfer(const struct trb *e, xhci_report_fn fn, void *ctx)
     return 1;
 }
 
+/* The next event for the poll: the oldest of those kept while something else was waited for, then
+ * what the controller has written. False when there is none. */
+static bool next_for_the_poll(struct trb *out) {
+    struct usbevent kept;
+    if (usbevents_take(&kept_events, &kept)) {
+        *out = (struct trb){.parameter = kept.parameter, .status = kept.status, .control = kept.control};
+        return true;
+    }
+    return event_waiting() && next_event(out) == KERR_OK;
+}
+
 uint32_t xhci_poll(xhci_report_fn fn, void *ctx) {
     struct trb e;
     uint32_t reports = 0;
-    for (uint32_t i = 0; pipes.polling && i < POLL_EVENTS_MAX && event_waiting(); i++) {
-        if (next_event(&e) != KERR_OK) {
+    for (uint32_t i = 0; pipes.polling && i < POLL_EVENTS_MAX; i++) {
+        if (!next_for_the_poll(&e)) {
             break;
         }
         if (TRB_TYPE(e.control) == TRB_EVENT_TRANSFER) {

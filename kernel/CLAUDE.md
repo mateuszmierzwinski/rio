@@ -617,7 +617,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   classes by name, `core/usblist.h`). Filled when the ports are looked at, which is still once, at boot:
   **hot-plug is not built yet**, and the driver has control and interrupt transfers only (a camera or a sound
   card needs isochronous ones). A configuration is read up to 4,096 bytes (a webcam's is over 2,000) and asked
-  for twice (a Logitech C922 once gave no answer right after power-on).
+  for up to three times, the third after 100 ms (a Logitech C922 babbles at it one boot in two; why is not known).
+- **An xHCI wait names the event it waits for** (2026-12-29, the first step of hot-plug): a command's
+  completion, or a transfer's on one endpoint of one slot (`core/usbevents.h`); another endpoint's transfer or a
+  port's change that arrives meanwhile is kept in order for `xhci_poll`. Before, any transfer event answered any
+  wait, which is right only while nothing else is in flight. **A babble or a transaction error halts the
+  endpoint as a stall does** (`halts_the_endpoint`): unrecovered, every request after it timed out, two seconds
+  each. `test/hid_qemu_test.sh` (root ports and `HID_THROUGH_HUB=1`) is the test for both.
 - **The sleepers' deadlines are the scheduler's lock's** (2026-12-28). `sched_arm_timer` works its answer out
   under it (it takes it when its caller does not hold it): `earliest_deadline` reads the heap and drops stale
   entries, and since stage 3 a thread enters a deadline without the kernel lock. Read under the kernel lock
