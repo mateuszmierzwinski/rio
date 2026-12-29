@@ -8,12 +8,14 @@
 #include "core/usbdesc.h"
 #include "core/usbstor.h"
 #include "drivers/xhci.h"
+#include "kernel/irqwait.h"
 #include "kernel/mem.h"
 #include "lib/kfmt.h"
 
 #define CONFIG_ROOM 512u
 #define PAGE 4096u
 #define READY_TRIES 20u /* a drive just powered answers "not ready yet" for a while */
+#define SENSE_ILLEGAL_REQUEST 5u /* the key of "no such command" */
 #define USB_SET_CONFIGURATION 9u
 #define USB_CLEAR_FEATURE 1u
 
@@ -31,9 +33,32 @@ static struct {
     uint32_t block_bytes;
     char maker[9], product[17];
     bool removable;
+    bool no_flush_command; /* it refused SYNCHRONIZE CACHE as unknown: it keeps no cache */
     uint64_t commands, failed, stalls, blocks_read, blocks_written;
     uint8_t sense_key, sense_code, sense_qualifier; /* the last failure's, as the device told it */
 } disk;
+
+/* **One command at a time.** A command is three transfers (its wrapper, its
+ * data, its status) over buffers the driver keeps, and once the controller's
+ * waits let the kernel lock go two threads can be here together: two volumes
+ * of one stick written at once had their commands' steps interleaved, and the
+ * stick stopped answering (2026-12-29, on the board). A caller holds the turn
+ * from before it fills the data page until after it has read it. */
+static struct irqwait_device turn;
+
+static bool take_the_turn(void) {
+    bool taken = xhci_waits_are_unlocked();
+    if (taken) {
+        irqwait_device_take(&turn);
+    }
+    return taken;
+}
+
+static void give_the_turn(bool taken) {
+    if (taken) {
+        irqwait_device_give(&turn);
+    }
+}
 
 /* The device's own halt of an endpoint cleared (the controller's side is `xhci_bulk`'s). */
 static void clear_halt(uint8_t endpoint) {
@@ -155,8 +180,10 @@ static int open_the_device(void) {
     if (disk.in < 0 || disk.out < 0) {
         return disk.in < 0 ? disk.in : disk.out;
     }
-    disk.wrapper = xhci_dma_page(&disk.wrapper_phys);
-    disk.data = xhci_dma_page(&disk.data_phys);
+    if (disk.wrapper == NULL) { /* kept from one disk to the next */
+        disk.wrapper = xhci_dma_page(&disk.wrapper_phys);
+        disk.data = xhci_dma_page(&disk.data_phys);
+    }
     if (disk.wrapper == NULL || disk.data == NULL) {
         return KERR_NOMEM;
     }
@@ -164,14 +191,16 @@ static int open_the_device(void) {
 }
 
 static int bring_up(void) {
+    bool mine = take_the_turn();
     int rc = open_the_device();
-    if (rc != KERR_OK) {
-        return rc;
+    if (rc == KERR_OK) {
+        disk.no_flush_command = false;
+        ask_who();
+        rc = wait_until_ready();
+        rc = rc == KERR_OK ? ask_how_big() : rc;
     }
-    ask_who();
-    rc = wait_until_ready();
-    rc = rc == KERR_OK ? ask_how_big() : rc;
     disk.up = rc == KERR_OK;
+    give_the_turn(mine);
     return rc;
 }
 
@@ -192,6 +221,42 @@ int usbdisk_install(void) {
                 (unsigned long long)(disk.blocks * disk.block_bytes >> 20), disk.removable ? ", removable" : "");
     }
     return rc;
+}
+
+bool usbdisk_restart(void) {
+    uint64_t blocks = disk.blocks;
+    if (!disk.up) {
+        return true;
+    }
+    disk.up = false;
+    if (usbdisk_install() == KERR_OK && disk.blocks != blocks) {
+        disk.up = false; /* another disk: the volumes of the one before must not read it */
+    }
+    return disk.up;
+}
+
+int usbdisk_attach(uint32_t device) {
+    uint8_t *buf = disk.up ? NULL : kmalloc(CONFIG_ROOM);
+    int rc = KERR_NOENT;
+    if (buf != NULL && is_storage(device, buf)) {
+        disk.device = device;
+        rc = bring_up();
+    }
+    kfree(buf);
+    if (rc == KERR_OK) {
+        kprintf("usbdisk: %s %s came, %llu MiB\n", disk.maker, disk.product,
+                (unsigned long long)(disk.blocks * disk.block_bytes >> 20));
+    }
+    return disk.up && rc != KERR_OK ? KERR_BUSY : rc;
+}
+
+bool usbdisk_gone(uint32_t device) {
+    if (!disk.up || disk.device != device) {
+        return false;
+    }
+    disk.up = false;
+    kprintf("usbdisk: %s %s was pulled out\n", disk.maker, disk.product);
+    return true;
 }
 
 bool usbdisk_present(void) {
@@ -219,11 +284,13 @@ int usbdisk_read(uint64_t lba, uint32_t count, void *buf) {
     for (uint32_t done = 0; rc == KERR_OK && done < count;) {
         uint32_t n = count - done < per ? count - done : per, got = 0;
         struct usbstor_command c = usbstor_read(lba + done, n, disk.block_bytes);
+        bool mine = take_the_turn();
         rc = command(&c, &got);
         rc = rc == KERR_OK && got != n * disk.block_bytes ? KERR_IO : rc;
         for (uint32_t i = 0; rc == KERR_OK && i < got; i++) {
             ((uint8_t *)buf)[(uint64_t)done * disk.block_bytes + i] = disk.data[i];
         }
+        give_the_turn(mine);
         done += n;
         disk.blocks_read += rc == KERR_OK ? n : 0u;
     }
@@ -236,20 +303,49 @@ int usbdisk_write(uint64_t lba, uint32_t count, const void *buf) {
     for (uint32_t done = 0; rc == KERR_OK && done < count;) {
         uint32_t n = count - done < per ? count - done : per, sent = 0;
         struct usbstor_command c = usbstor_write(lba + done, n, disk.block_bytes);
+        bool mine = take_the_turn();
         for (uint32_t i = 0; i < n * disk.block_bytes; i++) {
             disk.data[i] = ((const uint8_t *)buf)[(uint64_t)done * disk.block_bytes + i];
         }
         rc = command(&c, &sent);
+        give_the_turn(mine);
         done += n;
         disk.blocks_written += rc == KERR_OK ? n : 0u;
     }
     return rc;
 }
 
+/* SYNCHRONIZE CACHE. A device that says it knows no such command (ILLEGAL
+ * REQUEST: many flash sticks, which keep no write cache) has nothing to
+ * flush, so that answer is success, and the command is not sent to it again. */
 int usbdisk_flush(void) {
     struct usbstor_command c = usbstor_synchronize_cache();
     uint32_t none = 0;
-    return disk.up ? command(&c, &none) : KERR_NODEV;
+    bool mine;
+    int rc;
+    if (!disk.up) {
+        return KERR_NODEV;
+    }
+    if (disk.no_flush_command) {
+        return KERR_OK;
+    }
+    mine = take_the_turn();
+    rc = command(&c, &none);
+    if (rc == KERR_IO) {
+        ask_why();
+        disk.no_flush_command = disk.sense_key == SENSE_ILLEGAL_REQUEST;
+    }
+    give_the_turn(mine);
+    return disk.no_flush_command ? KERR_OK : rc;
+}
+
+const char *usbdisk_model(void) {
+    static char model[48];
+    if (!disk.up) {
+        return "";
+    }
+    (void)kfmt_snprintf(model, sizeof model, "%s %s", disk.maker, disk.product);
+    return model;
 }
 
 uint32_t usbdisk_text(char *out, uint32_t room) {
@@ -259,10 +355,11 @@ uint32_t usbdisk_text(char *out, uint32_t room) {
     return (uint32_t)kfmt_snprintf(out, room,
                                    "present: yes\nmaker: %s\nproduct: %s\nremovable: %s\nblocks: %llu\nblock_bytes: %u\n"
                                    "commands: %llu\nfailed: %llu\nstalls: %llu\nblocks_read: %llu\nblocks_written: %llu\n"
-                                   "last_sense: %x/%02x/%02x\n",
+                                   "last_sense: %x/%02x/%02x\nwaited_for_a_turn: %llu\n",
                                    disk.maker, disk.product, disk.removable ? "yes" : "no",
                                    (unsigned long long)disk.blocks, disk.block_bytes, (unsigned long long)disk.commands,
                                    (unsigned long long)disk.failed, (unsigned long long)disk.stalls,
                                    (unsigned long long)disk.blocks_read, (unsigned long long)disk.blocks_written,
-                                   disk.sense_key, disk.sense_code, disk.sense_qualifier);
+                                   disk.sense_key, disk.sense_code, disk.sense_qualifier,
+                                   (unsigned long long)turn.waited);
 }

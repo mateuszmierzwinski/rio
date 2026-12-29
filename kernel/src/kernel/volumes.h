@@ -106,6 +106,12 @@ int volumes_mount_named(const char *name, const char *at, const char *fstype, bo
  * KERR_INVAL when nothing is mounted there. */
 int volumes_umount(const char *at);
 
+/* Disk volume `vol`'s disk is gone (a USB drive pulled out): whatever is
+ * mounted from it is taken out of the table, a flush that fails
+ * notwithstanding. KERR_OK when nothing was mounted from it too; KERR_BUSY
+ * while a file on it is open, and it stays, its every read failing. */
+int volumes_umount_lost(uint32_t vol);
+
 /* Whether a block volume is mounted at exactly `at`. */
 bool volumes_is_mount_point(const char *at);
 

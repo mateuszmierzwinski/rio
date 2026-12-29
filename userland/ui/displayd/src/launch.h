@@ -38,7 +38,24 @@ bool launch_refusal(const char *proc_hibernate, char *out);
 
 /* The desktop's icons, top to bottom, and the Menu's own rows (the programs
  * it shows before its submenus). */
+/* The desktop's icons: the fixed ones, then one for each disk nothing can
+ * be read from (launch_take_unformatted), which opens the formatter. */
 const struct launch_entry *launch_desktop(uint32_t *count);
+
+/* How many of the desktop's icons are always there: the first ones. */
+uint32_t launch_desktop_fixed(void);
+
+#define LAUNCH_UNFORMATTED 2u /* icons for disks that are not formatted, at most */
+#define LAUNCH_DISK_NAME 16u
+
+/* The disks of the kernel's list (/proc/disks) that hold nothing readable
+ * and are not the system's: each volume on them of no known kind, none
+ * mounted. Their names into `names`; how many, at most LAUNCH_UNFORMATTED. */
+uint32_t launch_unformatted(const char *proc_disks, char names[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME]);
+
+/* Those disks taken as the desktop's last icons. True when they are other
+ * than the ones there were: the desktop draws its icons again. */
+bool launch_take_unformatted(char names[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME], uint32_t count);
 const struct launch_entry *launch_menu(uint32_t *count);
 
 /* The Menu's submenus (Matt, 2026-12-27), in the order it shows them. */

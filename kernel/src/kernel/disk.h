@@ -15,6 +15,7 @@
 #include "core/bcache.h"
 #include "core/blockdev.h"
 #include "core/fdt.h"
+#include "core/partition.h"
 #include "core/volinfo.h"
 
 /* Attaches the first storage device the machine offers and builds a cache
@@ -42,6 +43,10 @@ int disk_attach(const struct fdt *fdt);
  *
  * Separate from `disk_cache`, which is the one the kernel boots from.
  * Automount walks these to find out what is actually on the machine. */
+/* **Some of the numbers below this count may be empty**: a volume keeps
+ * its number while it lives, so one dropped (its partition deleted, its
+ * disk pulled out) leaves a gap. `disk_volume` and `disk_volume_info` are
+ * NULL there. */
 uint32_t disk_volume_count(void);
 
 /* Which of the volumes above is the root filesystem: the XFS labelled
@@ -63,6 +68,53 @@ const struct blockdev *disk_volume(uint32_t i);
  * it gave, or a negative error: KERR_BUSY when one such disk is there
  * already, the read's error when its table could not be read. */
 int disk_add(const struct blockdev *dev, const char *base);
+
+/* **The disks themselves**, for a tool that partitions and formats (plan
+ * K10.7): the root's first, then every other the machine has, then one that
+ * came after the boot. */
+#define DISK_NONE 0xffffffffu
+
+struct disk_facts {
+    const char *name;            /* "nvme0n1", "sda" */
+    const char *kind;            /* "nvme", "sd", "usb" */
+    const struct blockdev *dev;  /* the disk whole, in its own sectors */
+    enum partition_table table;
+    bool late;                   /* came after the boot: may go again */
+};
+
+uint32_t disk_count(void);
+bool disk_facts_of(uint32_t d, struct disk_facts *out);
+
+/* The disk called `name`, or DISK_NONE. */
+uint32_t disk_named(const char *name);
+
+/* Where volume `vol` lies: on which disk, from which sector and how far,
+ * and as a device of the disk's own sectors (what a formatter writes to;
+ * `disk_volume` is the same volume in filesystem blocks). */
+struct disk_place {
+    uint32_t disk;
+    bool whole; /* the disk itself, which has no table */
+    uint64_t first, sectors;
+    const struct blockdev *dev;
+};
+
+bool disk_volume_place(uint32_t vol, struct disk_place *out);
+
+/* Reads volume `vol`'s first block again: after a format. */
+void disk_reprobe(uint32_t vol);
+
+/* **Reads disk `d`'s partition table again**, after it was rewritten.
+ *
+ * A volume whose partition is in the new table where it was keeps its
+ * number, so one that is mounted goes on undisturbed; it is renamed when
+ * its place in the table moved. Every other volume of the disk is dropped
+ * and each new partition presented. KERR_BUSY, and nothing changed, when
+ * `in_use` says a volume that would be dropped is mounted. */
+int disk_reread(uint32_t d, bool (*in_use)(uint32_t vol));
+
+/* The disk `disk_add` brought is gone: its volumes dropped, so another may
+ * come. KERR_BUSY while `in_use` says one of them is mounted. */
+int disk_remove_late(bool (*in_use)(uint32_t vol));
 
 /* How many of the volumes are on the root's disk: they come first, and
  * they are the ones mounted at boot. The rest are other disks', presented

@@ -41,10 +41,7 @@
  */
 
 
-#define XLOG_FMT_LINUX_LE 1u
-#define XLOG_ICLOG_SIZE   32768u
 
-#define XLOG_UNMOUNT_TID  0xb0c0d0d0u /* what the formatter writes, and what xfs_logprint expects */
 #define XFS_LOG_TID_SEED  0x6d6b7472u /* "mktr": where the ids of a mount's transactions start from */
 /* A checkpoint is taken before the log holds more open transactions than
  * this: well inside what the replay tracks (COMMITTED_MAX). */

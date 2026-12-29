@@ -200,6 +200,17 @@ static void memory(const struct pen *p) {
     }
 }
 
+/* A drive nothing can be read from: the drive, and at its corner an amber
+ * dot with a question mark made of a hook and a point. */
+static void blank_disk(const struct pen *p) {
+    drive(p);
+    dot(p, 24, 9, 6.5f, 0xfff0a030u);
+    box(p, 21.5f, 5.5f, 5, 1.8f, 0.9f, 0xffffffffu);
+    box(p, 24.8f, 5.5f, 1.8f, 4, 0.9f, 0xffffffffu);
+    box(p, 23.2f, 8.2f, 1.8f, 2.6f, 0.9f, 0xffffffffu);
+    dot(p, 24.1f, 12.4f, 1.0f, 0xffffffffu);
+}
+
 static const icon_painter painters[ICON_COUNT] = {
     [ICON_FOLDER] = folder,     [ICON_DRIVE] = drive,       [ICON_DISKS] = disks,
     [ICON_HOME] = home,         [ICON_TRASH] = trash,       [ICON_TRACKER] = tracker,
@@ -207,7 +218,7 @@ static const icon_painter painters[ICON_COUNT] = {
     [ICON_BROWSER] = browser,   [ICON_MAIL] = mail,         [ICON_TEXT] = text,
     [ICON_MONITOR] = monitor,   [ICON_CALENDAR] = calendar, [ICON_APP] = app,
     [ICON_SLEEP] = sleep_mark,  [ICON_RESTART] = restart_mark, [ICON_POWER] = power_mark,
-    [ICON_MEMORY] = memory,
+    [ICON_MEMORY] = memory,     [ICON_BLANK_DISK] = blank_disk,
 };
 
 void icon_draw(struct canvas *c, enum icon which, int32_t x, int32_t y, int32_t size) {

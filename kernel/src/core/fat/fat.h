@@ -21,6 +21,7 @@
 #include <stdint.h>
 
 #include "core/bcache.h"
+#include "core/blockdev.h"
 
 #define FAT_NAME_MAX 255u   /* a long name, in UTF-16 units */
 #define FAT_LABEL_BYTES 12u /* eleven characters and a NUL */
@@ -114,5 +115,27 @@ int fat_rename(struct fat *fs, const struct fat_node *from_dir, const char *from
 
 /* Writes the free count back to FSInfo and makes everything durable. */
 int fat_flush(struct fat *fs);
+
+/* What a new FAT volume is given. */
+struct fat_mkfs_options {
+    const char *label;   /* up to 11 characters, upper-cased; NULL or "" for none */
+    uint32_t serial;     /* the volume's identity ("166C-AF3E"): random */
+    uint32_t hidden;     /* sectors before the partition, as the boot sector records */
+    uint64_t now_s;      /* stamps the label's entry */
+};
+
+/* The smallest device `fat_mkfs` takes: below it FAT12 would be the format,
+ * which nothing is made in any more. */
+#define FAT_MKFS_MIN_BYTES (4u * 1048576u)
+
+/* **Makes an empty FAT volume on `dev`**, everything there before lost.
+ *
+ * FAT32 from 256 MiB up and FAT16 below, the cluster growing with the
+ * volume as Microsoft's tables have it, so a camera or a television reads
+ * it. Two tables, the label in the boot sector and in the root directory,
+ * FAT32's FSInfo and backup boot sector where `mkfs.vfat` puts them.
+ * KERR_INVAL for a device too small or one whose blocks are not sectors
+ * FAT can name (512 to 4096 bytes). Judged by `fsck.fat` (fat_mkfs_test). */
+int fat_mkfs(const struct blockdev *dev, const struct fat_mkfs_options *opt);
 
 #endif

@@ -59,6 +59,25 @@ static bool guid_is_zero(const uint8_t *p) {
     return true;
 }
 
+/* Microsoft's "basic data" type, as it lies on the disk (the first three
+ * fields little-endian): what a FAT partition of a GPT disk is given. */
+static bool is_basic_data(const uint8_t *type) {
+    static const uint8_t basic[16] = {0xa2, 0xa0, 0xd0, 0xeb, 0xe5, 0xb9, 0x33, 0x44,
+                                      0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7};
+    for (uint32_t i = 0; i < 16u; i++) {
+        if (type[i] != basic[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* The DOS types that mean FAT: 12, 16 (three ways) and 32 (two). */
+static bool is_fat_type(uint8_t type) {
+    return type == 0x01u || type == 0x04u || type == 0x06u || type == 0x0bu || type == 0x0cu ||
+           type == 0x0eu;
+}
+
 static bool is_efi_part(const uint8_t *p) {
     static const char magic[8] = {'E', 'F', 'I', ' ', 'P', 'A', 'R', 'T'};
     for (uint32_t i = 0; i < 8u; i++) {
@@ -98,18 +117,24 @@ static uint32_t read_gpt_entries(struct blockdev *dev, uint64_t table_lba, uint3
             out[found].first = first;
             out[found].sectors = last - first + 1u;
             out[found].present = true;
+            out[found].fat = is_basic_data(e);
             found++;
         }
     }
     return found;
 }
 
+/* Whether the last scan read a GPT header: an empty GPT is still a table. */
+static bool saw_gpt;
+
 static uint32_t scan_gpt(struct blockdev *dev, struct partition *out, uint32_t cap) {
     uint64_t table_lba;
     uint32_t count, stride;
+    saw_gpt = false;
     if (!read_sector(dev, GPT_HEADER_LBA) || !is_efi_part(sector)) {
         return 0;
     }
+    saw_gpt = true;
     table_lba = le64(sector + GPT_TABLE_LBA_AT);
     count = le32(sector + GPT_ENTRY_COUNT_AT);
     stride = le32(sector + GPT_ENTRY_SIZE_AT);
@@ -142,23 +167,34 @@ static uint32_t scan_mbr(struct blockdev *dev, struct partition *out, uint32_t c
         out[found].first = first;
         out[found].sectors = sectors;
         out[found].present = true;
+        out[found].fat = is_fat_type(e[4]);
         found++;
     }
     return found;
 }
 
-int partition_scan_checked(struct blockdev *dev, struct partition *out, uint32_t cap,
-                           uint32_t *found) {
+int partition_scan_table(struct blockdev *dev, struct partition *out, uint32_t cap,
+                         uint32_t *found, enum partition_table *kind) {
     *found = 0;
+    *kind = PARTITION_TABLE_NONE;
     if (dev->block_size > sizeof sector || cap == 0) {
         return KERR_OK;
     }
     read_failed = false;
     *found = scan_gpt(dev, out, cap);
-    if (*found == 0) {
-        *found = scan_mbr(dev, out, cap);
+    if (saw_gpt) {
+        *kind = PARTITION_TABLE_GPT;
+        return KERR_OK;
     }
+    *found = scan_mbr(dev, out, cap);
+    *kind = *found != 0 ? PARTITION_TABLE_DOS : PARTITION_TABLE_NONE;
     return read_failed && *found == 0 ? KERR_IO : KERR_OK;
+}
+
+int partition_scan_checked(struct blockdev *dev, struct partition *out, uint32_t cap,
+                           uint32_t *found) {
+    enum partition_table kind;
+    return partition_scan_table(dev, out, cap, found, &kind);
 }
 
 uint32_t partition_scan(struct blockdev *dev, struct partition *out, uint32_t cap) {

@@ -35,7 +35,12 @@ struct partition {
     uint64_t first;   /* its first sector on the underlying device */
     uint64_t sectors; /* how many it spans */
     bool present;
+    bool fat; /* its type in the table says FAT (what a formatter records there) */
 };
+
+/* Which table a disk carries: what a partitioning tool shows, and what it
+ * may offer to change. */
+enum partition_table { PARTITION_TABLE_NONE = 0, PARTITION_TABLE_DOS, PARTITION_TABLE_GPT };
 
 /* The state the adapter keeps. Opaque to callers but declared here so it can
  * live in static storage: a kernel's disk layer has no allocator at the
@@ -65,6 +70,12 @@ uint32_t partition_scan(struct blockdev *dev, struct partition *out, uint32_t ca
  * caller can try again rather than use a partitioned disk whole. */
 int partition_scan_checked(struct blockdev *dev, struct partition *out, uint32_t cap,
                            uint32_t *found);
+
+/* `partition_scan_checked`, saying also which table the partitions came
+ * from. A GPT with no entry in use is still a GPT; a sector 0 that ends
+ * 55 aa and names no partition is no table (a FAT boot sector ends so). */
+int partition_scan_table(struct blockdev *dev, struct partition *out, uint32_t cap,
+                         uint32_t *found, enum partition_table *kind);
 
 /* Presents `p` of `dev` as a block device of its own. The partition must lie
  * inside the device; `KERR_INVAL` when it does not, which is what a corrupt

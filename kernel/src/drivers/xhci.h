@@ -123,13 +123,18 @@ void *xhci_dma_page(phys_t *phys);
 /* One transfer on a bulk endpoint, waited for: `length` bytes (1 to 4096) at the bus address
  * `buffer`, which must not cross a page. `*moved` is how many went. KERR_PIPE when the endpoint
  * stalled (the controller's side is running again on return; the device's halt is the caller's to
- * clear), KERR_IO for another failure, KERR_TIMEDOUT for no answer. May let the kernel lock go
+ * clear), KERR_IO for another failure, KERR_TIMEDOUT for no answer (two seconds at boot, thirty once
+ * threads run; the transfer is then abandoned and the endpoint ready for the next). May let the kernel lock go
  * while it waits (`xhci_waits_unlocked`). */
 int xhci_bulk(int pipe, phys_t buffer, uint32_t length, uint32_t *moved);
 
 /* From here on a wait for the controller lets the kernel lock go, and operations on it are one at
  * a time. Called once threads run; before it every wait spins, as the boot needs. */
 void xhci_waits_unlocked(void);
+
+/* Whether that has been said: from then on two threads can be inside a class
+ * driver at once, so one that keeps state between transfers takes turns. */
+bool xhci_waits_are_unlocked(void);
 
 /* Configures an interrupt IN endpoint of device `device` (Configure Endpoint)
  * and gives it a ring: its handle (0 and up), or an error. Nothing moves until
@@ -161,6 +166,21 @@ void xhci_poll_counts(uint64_t *halts, uint64_t *port_events, uint64_t *strays);
  * `status` with each port's wPortStatus | wPortChange << 16 (bit 0
  * connected, 1 enabled, 9 low speed, 10 high speed). Returns the number of
  * ports, or a negative error. */
+/* **Devices that come and go** (plan K10.1). One look at every root port
+ * and every port of a hub on one: a device that is no longer connected is
+ * dropped (`went`, then its slot given back and its pipes dead: a transfer
+ * on one answers KERR_NODEV), and one that has been connected for two looks
+ * running is enumerated (`came`). The numbers are the ones
+ * `xhci_device_info` takes; one that went is given to the next that comes.
+ * A device behind a hub goes with the hub. Returns how many came or went.
+ * Called once a second or so by one thread, after `xhci_enumerate_all`. */
+struct xhci_watch {
+    void (*came)(uint32_t device);
+    void (*went)(uint32_t device);
+};
+
+uint32_t xhci_rescan(const struct xhci_watch *w);
+
 int xhci_hub_ports(uint32_t *status, uint32_t max);
 
 #endif

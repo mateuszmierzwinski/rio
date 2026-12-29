@@ -59,15 +59,53 @@ static void label(struct canvas *c, const struct canvas_font *f, int32_t x, int3
     say(c, f, x - w / 2, y, 15.0f, text, INK);
 }
 
-void desktop_icons(struct canvas *wallpaper, const struct canvas_font *font) {
+/* The desktop's icons from `first` on, each with its name under it. */
+static void draw_icons(struct canvas *wallpaper, const struct canvas_font *font, uint32_t first) {
     uint32_t n = 0;
     const struct launch_entry *e = launch_desktop(&n);
     int32_t size = wallpaper->height * 64 / 1080;
-    for (uint32_t i = 0; i < n; i++) {
+    for (uint32_t i = first; i < n; i++) {
         struct canvas_rect b = launch_icon_box(wallpaper->height, i);
         icon_draw(wallpaper, e[i].icon, 70 - size / 2, b.y, size);
         label(wallpaper, font, 70, b.y + size + 22, e[i].label);
     }
+}
+
+/* The wallpaper under the icons that come and go, as it was before any was
+ * drawn there: put back when they change. */
+static struct canvas under_the_coming;
+
+struct canvas_rect desktop_coming_icons_at(int32_t height) {
+    struct canvas_rect first = launch_icon_box(height, launch_desktop_fixed());
+    struct canvas_rect last = launch_icon_box(height, launch_desktop_fixed() + LAUNCH_UNFORMATTED - 1u);
+    return (struct canvas_rect){0, first.y - 4, 2 * 70 + 60, last.y + last.h - first.y + 8};
+}
+
+/* Keeps the wallpaper's pixels under those icons. Without memory nothing
+ * is kept, and an icon that goes stays drawn until the wallpaper is made anew. */
+static void keep_what_is_under(const struct canvas *wallpaper) {
+    struct canvas_rect r = canvas_clip(wallpaper, desktop_coming_icons_at(wallpaper->height));
+    if (under_the_coming.width != r.w || under_the_coming.height != r.h) {
+        free(under_the_coming.px);
+        under_the_coming = (struct canvas){.px = malloc((size_t)r.w * (size_t)r.h * 4u), .width = r.w, .height = r.h,
+                                           .stride = r.w};
+    }
+    if (under_the_coming.px != NULL) {
+        canvas_copy(&under_the_coming, 0, 0, wallpaper, r);
+    }
+}
+
+void desktop_icons(struct canvas *wallpaper, const struct canvas_font *font) {
+    keep_what_is_under(wallpaper);
+    draw_icons(wallpaper, font, 0);
+}
+
+void desktop_icons_changed(struct canvas *wallpaper, const struct canvas_font *font) {
+    struct canvas_rect r = canvas_clip(wallpaper, desktop_coming_icons_at(wallpaper->height));
+    if (under_the_coming.px != NULL && under_the_coming.width == r.w && under_the_coming.height == r.h) {
+        canvas_copy(wallpaper, r.x, r.y, &under_the_coming, (struct canvas_rect){0, 0, r.w, r.h});
+    }
+    draw_icons(wallpaper, font, launch_desktop_fixed());
 }
 
 /* The Menu's tab: a bubble out of the screen's top left corner, on the

@@ -126,6 +126,7 @@
  * specification's own limit for a command is 5 seconds; a control transfer
  * to a device that is present is milliseconds. */
 #define EVENT_TIMEOUT_NS 2000000000ull
+#define BULK_TIMEOUT_NS 30000000000ull /* a disk command: what SCSI allows one */
 
 /* How long the controller may take to come out of reset. The specification
  * allows 500 ms for `CNR` to clear; anything past that is a controller that
@@ -633,6 +634,10 @@ void xhci_waits_unlocked(void) {
     waits_unlocked = true;
 }
 
+bool xhci_waits_are_unlocked(void) {
+    return waits_unlocked;
+}
+
 static void bus_take(void) {
     if (waits_unlocked) {
         irqwait_device_take(&xhci_bus);
@@ -772,8 +777,7 @@ static void wait_for_something(uint64_t until) {
 
 /* Waits for the event `wanted` names: among those the poll kept for waits, then on the ring. What
  * is met on the ring and is not it is kept for the poll when it is somebody's. */
-static int await_event(const struct usbevents_wanted *wanted, struct trb *out) {
-    uint64_t until = timer_ns() + EVENT_TIMEOUT_NS;
+static int await_event_until(const struct usbevents_wanted *wanted, struct trb *out, uint64_t until) {
     while (timer_ns() < until) {
         struct usbevent e;
         if (usbevents_take_wanted(&kept_for_waits, wanted, &e)) {
@@ -796,6 +800,10 @@ static int await_event(const struct usbevents_wanted *wanted, struct trb *out) {
         }
     }
     return KERR_TIMEDOUT;
+}
+
+static int await_event(const struct usbevents_wanted *wanted, struct trb *out) {
+    return await_event_until(wanted, out, timer_ns() + EVENT_TIMEOUT_NS);
 }
 
 /* **What the controller says when a command gets no answer**: its status
@@ -936,6 +944,9 @@ struct enumerated {
     uint32_t hub_ports; /* a hub's, once configured */
     uint32_t ep0_packet; /* endpoint 0's largest packet, as the controller was told */
     bool hub_ready;     /* a hub configured, told to the controller, its ports powered */
+    bool gone;          /* pulled out: its entry is free for the next device that comes */
+    uint32_t seen_ports;   /* a hub's ports with something new on them at the last look, not yet enumerated */
+    uint32_t failed_ports; /* a hub's ports whose device would not enumerate: left alone until it goes */
 };
 
 static struct {
@@ -1332,29 +1343,55 @@ static void place_behind(const struct enumerated *hub, uint32_t port, uint32_t s
     }
 }
 
-static void enumerate_hub_port(struct enumerated *hub, uint32_t port) {
-    struct enumerated *dev = &usb.dev[usb.count];
+/* Whether an entry holds a device that is there now. */
+static bool is_there(const struct enumerated *dev) {
+    return dev->slot != 0u && !dev->gone;
+}
+
+/* An entry for a device about to be enumerated: one a device left, or the
+ * next never used. NULL when every one holds a device. */
+static struct enumerated *spare_entry(void) {
+    for (uint32_t i = 0; i < usb.count; i++) {
+        if (!is_there(&usb.dev[i])) {
+            return &usb.dev[i];
+        }
+    }
+    return usb.count < XHCI_DEVICES ? &usb.dev[usb.count] : NULL;
+}
+
+/* The spare entry now holds a device. */
+static void entry_taken(const struct enumerated *dev) {
+    if (dev == &usb.dev[usb.count]) {
+        usb.count++;
+    }
+}
+
+/* What is on a hub's port, enumerated into a spare entry: the entry, or
+ * NULL when nothing is there, it would not enumerate, or no entry is left. */
+static struct enumerated *enumerate_hub_port(struct enumerated *hub, uint32_t port) {
+    struct enumerated *dev = spare_entry();
     uint32_t status = 0, change = 0;
-    int rc = hub_port_status(hub, port, &status, &change);
+    int rc = dev != NULL ? hub_port_status(hub, port, &status, &change) : KERR_NOMEM;
     if (rc != KERR_OK || (status & USBHUB_STATUS_CONNECTION) == 0u) {
-        return;
+        return NULL;
     }
     rc = reset_hub_port(hub, port, &status);
     if (rc != KERR_OK || (status & USBHUB_STATUS_ENABLE) == 0u) {
         kprintf("xhci: hub port %u did not enable (rc %d, status %04x)\n", port, rc, status);
-        return;
+        return NULL;
     }
     place_behind(hub, port, status, dev);
     rc = enumerate_device(dev);
     if (rc != KERR_OK) {
         kprintf("xhci: hub port %u would not enumerate (rc %d)\n", port, rc);
         *dev = (struct enumerated){0};
-        return;
+        return NULL;
     }
     kprintf("xhci: hub on port %u, its port %u: %04x:%04x, speed %u, route %05x%s\n", hub->root_port,
             port, dev->info.vendor, dev->info.product, dev->speed, dev->route,
             dev->tt_slot != 0u ? ", through the hub's transaction translator" : "");
-    usb.count++;
+    entry_taken(dev);
+    return dev;
 }
 
 /* Every hub among the first `roots` devices (those on root ports), and what
@@ -1376,7 +1413,7 @@ static void enumerate_behind_hubs(uint32_t roots) {
                 d.ports, d.think_time, *context_word(hub->device_context, 0, 0),
                 *context_word(hub->device_context, 0, 1), *context_word(hub->device_context, 0, 2));
         for (uint32_t p = 1; p <= d.ports && usb.count < XHCI_DEVICES; p++) {
-            enumerate_hub_port(hub, p);
+            (void)enumerate_hub_port(hub, p);
         }
     }
 }
@@ -1403,7 +1440,7 @@ uint32_t xhci_enumerate_all(void) {
 }
 
 int xhci_device_info(uint32_t device, struct xhci_device *out) {
-    if (device >= usb.count) {
+    if (device >= usb.count || !is_there(&usb.dev[device])) {
         return KERR_NOENT;
     }
     *out = usb.dev[device].info;
@@ -1435,6 +1472,7 @@ struct pipe {
     uint32_t dci;
     uint32_t length;
     bool halted;
+    bool gone; /* its device was pulled out */
 };
 
 static struct {
@@ -1447,7 +1485,7 @@ static struct {
 int xhci_control(uint32_t device, const struct xhci_setup *setup, void *data) {
     struct enumerated *dev;
     int rc;
-    if (device >= usb.count) {
+    if (device >= usb.count || !is_there(&usb.dev[device])) {
         return KERR_NOENT;
     }
     if (setup->length > 4096u) {
@@ -1544,6 +1582,7 @@ struct bulk_pipe {
     struct xring ring;
     uint32_t dci;
     bool in;
+    bool gone; /* its device was pulled out: the entry and its ring are free for the next */
 };
 
 static struct {
@@ -1581,23 +1620,56 @@ void *xhci_dma_page(phys_t *phys) {
     return dma_page(phys);
 }
 
+/* A bulk pipe's entry: one a device left, its ring's page kept, or the
+ * next never used. NULL when every one is in use. */
+static struct bulk_pipe *spare_bulk(void) {
+    for (uint32_t i = 0; i < bulks.count; i++) {
+        if (bulks.p[i].gone) {
+            return &bulks.p[i];
+        }
+    }
+    return bulks.count < BULK_PIPES ? &bulks.p[bulks.count] : NULL;
+}
+
+/* The pipe's ring empty and from its start: a new one, or the page the
+ * entry had, zeroed. */
+static int fresh_ring(struct xring *r) {
+    if (r->trbs == NULL) {
+        return xring_make(r);
+    }
+    for (uint32_t i = 0; i < RING_ENTRIES; i++) {
+        r->trbs[i] = (struct trb){0};
+    }
+    r->index = 0;
+    r->cycle = true;
+    return KERR_OK;
+}
+
 int xhci_bulk_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t burst) {
-    struct bulk_pipe *p = &bulks.p[bulks.count];
+    struct bulk_pipe *p = spare_bulk();
+    struct xring ring;
     int rc;
-    if (device >= usb.count || bulks.count == BULK_PIPES) {
-        return device >= usb.count ? KERR_NOENT : KERR_NOMEM;
+    if (device >= usb.count || !is_there(&usb.dev[device]) || p == NULL) {
+        return p == NULL ? KERR_NOMEM : KERR_NOENT;
     }
     if (usbdesc_dci(endpoint) == 0 || max_packet == 0 || max_packet > 1024u || burst > 15u) {
         return KERR_INVAL;
     }
-    *p = (struct bulk_pipe){.dev = &usb.dev[device], .dci = usbdesc_dci(endpoint), .in = (endpoint & 0x80u) != 0};
-    if (xring_make(&p->ring) != KERR_OK) {
+    ring = p->gone ? p->ring : (struct xring){0};
+    *p = (struct bulk_pipe){.dev = &usb.dev[device], .dci = usbdesc_dci(endpoint), .in = (endpoint & 0x80u) != 0,
+                            .ring = ring};
+    if (fresh_ring(&p->ring) != KERR_OK) {
         return KERR_NOMEM;
     }
     bus_take();
     rc = configure_bulk_endpoint(p->dev, p, max_packet, burst);
     bus_give();
-    return rc != KERR_OK ? rc : (int)bulks.count++;
+    if (rc != KERR_OK) {
+        p->gone = p < &bulks.p[bulks.count]; /* a reused entry is free again */
+        return rc;
+    }
+    bulks.count += p == &bulks.p[bulks.count] ? 1u : 0u;
+    return (int)(p - bulks.p);
 }
 
 /* A bulk endpoint that stopped (a stall, a babble, a transaction error) made to run again, its
@@ -1611,6 +1683,23 @@ static void recover_bulk(struct bulk_pipe *p) {
                      TRB_SET_TYPE(TRB_SET_TR_DEQUEUE) | TRB_SLOT(p->dev->slot) | TRB_ENDPOINT(p->dci), &event);
 }
 
+/* A bulk transfer's event, waited for as long as a disk may take over one
+ * command once threads run (a flash stick erasing takes seconds; SCSI allows
+ * thirty). One that never comes is abandoned: the endpoint stopped and its
+ * dequeue pointer moved past the transfer, so the next one starts clean. */
+static int await_bulk(struct bulk_pipe *p, struct trb *event) {
+    uint64_t until = timer_ns() + (waits_unlocked ? BULK_TIMEOUT_NS : EVENT_TIMEOUT_NS);
+    struct trb stopped;
+    int rc = await_event_until(&(struct usbevents_wanted){USBEVENTS_TRANSFER, p->dev->slot, p->dci}, event, until);
+    if (rc == KERR_TIMEDOUT) {
+        kprintf("xhci: a bulk transfer to slot %u endpoint %u got no answer; abandoned\n", p->dev->slot, p->dci);
+        (void)do_command(0, TRB_SET_TYPE(TRB_STOP_ENDPOINT) | TRB_SLOT(p->dev->slot) | TRB_ENDPOINT(p->dci), &stopped);
+        (void)do_command(xring_next(&p->ring) | (p->ring.cycle ? 1u : 0u),
+                         TRB_SET_TYPE(TRB_SET_TR_DEQUEUE) | TRB_SLOT(p->dev->slot) | TRB_ENDPOINT(p->dci), &stopped);
+    }
+    return rc;
+}
+
 int xhci_bulk(int pipe, phys_t buffer, uint32_t length, uint32_t *moved) {
     struct bulk_pipe *p = pipe >= 0 && (uint32_t)pipe < bulks.count ? &bulks.p[pipe] : NULL;
     struct trb event;
@@ -1619,10 +1708,13 @@ int xhci_bulk(int pipe, phys_t buffer, uint32_t length, uint32_t *moved) {
     if (p == NULL || length == 0 || length > 4096u) {
         return KERR_INVAL;
     }
+    if (p->gone) {
+        return KERR_NODEV;
+    }
     bus_take();
     xring_put(&p->ring, buffer, length, TRB_SET_TYPE(TRB_NORMAL) | TRB_IOC | TRB_ISP);
     ring_doorbell(p->dev->slot, p->dci);
-    rc = await_event(&(struct usbevents_wanted){USBEVENTS_TRANSFER, p->dev->slot, p->dci}, &event);
+    rc = await_bulk(p, &event);
     code = rc == KERR_OK ? COMPLETION_CODE(event.status) : 0u;
     if (rc == KERR_OK && code != COMPLETION_SUCCESS && code != COMPLETION_SHORT_PACKET) {
         if (halts_the_endpoint(code)) {
@@ -1679,7 +1771,7 @@ int xhci_poll_start(void) {
 
 static struct pipe *pipe_of(uint32_t slot, uint32_t dci) {
     for (uint32_t i = 0; i < pipes.count; i++) {
-        if (pipes.p[i].dev->slot == slot && pipes.p[i].dci == dci) {
+        if (!pipes.p[i].gone && pipes.p[i].dev->slot == slot && pipes.p[i].dci == dci) {
             return &pipes.p[i];
         }
     }
@@ -1764,6 +1856,186 @@ void xhci_poll_counts(uint64_t *halts, uint64_t *port_events, uint64_t *strays) 
 }
 
 /* ── what a hub on a root port has ─────────────────────────────────────── */
+
+/* ── devices that come and go (plan K10.1) ─────────────────────────────── */
+
+#define TRB_DISABLE_SLOT 10u
+
+/* Root ports with something new on them at the last look, and those whose
+ * device would not enumerate (left alone until it goes). Bit n: port n. */
+static uint32_t roots_seen, roots_failed;
+
+/* What one look found, told to the class drivers once the bus is let go
+ * (they take it themselves to open their pipes): those that went, then
+ * those that came. */
+static struct {
+    uint32_t went[XHCI_DEVICES], came[XHCI_DEVICES];
+    uint32_t went_count, came_count;
+} found;
+
+static void note_went(const struct enumerated *dev) {
+    if (found.went_count < XHCI_DEVICES) {
+        found.went[found.went_count++] = (uint32_t)(dev - usb.dev);
+    }
+}
+
+static void note_came(const struct enumerated *dev) {
+    if (found.came_count < XHCI_DEVICES) {
+        found.came[found.came_count++] = (uint32_t)(dev - usb.dev);
+    }
+}
+
+static struct enumerated *known_at(uint32_t root_port, uint32_t route) {
+    for (uint32_t i = 0; i < usb.count; i++) {
+        struct enumerated *dev = &usb.dev[i];
+        if (is_there(dev) && dev->root_port == root_port && dev->route == route) {
+            return dev;
+        }
+    }
+    return NULL;
+}
+
+/* A device is gone: noted for its class driver, its pipes dead, its slot
+ * given back to the controller, its entry free. */
+static void drop_device(struct enumerated *dev) {
+    struct trb event;
+    kprintf("xhci: %04x:%04x left port %u (route %05x)\n", dev->info.vendor, dev->info.product, dev->root_port,
+            dev->route);
+    note_went(dev);
+    for (uint32_t i = 0; i < pipes.count; i++) {
+        pipes.p[i].gone = pipes.p[i].gone || pipes.p[i].dev == dev;
+    }
+    for (uint32_t i = 0; i < bulks.count; i++) {
+        bulks.p[i].gone = bulks.p[i].gone || bulks.p[i].dev == dev;
+    }
+    (void)do_command(0, TRB_SET_TYPE(TRB_DISABLE_SLOT) | TRB_SLOT(dev->slot), &event);
+    dev->gone = true;
+}
+
+/* Every device reached through a root port that has nothing connected any
+ * more: the device on it, and what was behind it when it was a hub. */
+static uint32_t drop_what_left_the_roots(void) {
+    uint32_t dropped = 0;
+    for (uint32_t i = 0; i < usb.count; i++) {
+        struct enumerated *dev = &usb.dev[i];
+        if (is_there(dev) && (rd32(xhci.op, OP_PORTSC(dev->root_port)) & PORTSC_CCS) == 0) {
+            drop_device(dev);
+            dropped++;
+        }
+    }
+    return dropped;
+}
+
+/* A device new on a root port, once it has been seen there at two looks
+ * running (a plug bounces): the port reset when it did not enable by
+ * itself, as a USB 2 port does not, and the device enumerated. */
+static uint32_t take_a_root_port(uint32_t n) {
+    struct enumerated *dev = spare_entry();
+    uint32_t bit = 1u << n;
+    if ((roots_seen & bit) == 0 || dev == NULL) {
+        roots_seen |= bit;
+        return 0;
+    }
+    for (uint32_t tries = 0; tries < 3u && (rd32(xhci.op, OP_PORTSC(n)) & PORTSC_PED) == 0; tries++) {
+        (void)reset_one_port_once(n);
+    }
+    if (enumerate_port(n, dev) != KERR_OK) {
+        kprintf("xhci: what came to port %u would not enumerate\n", n);
+        *dev = (struct enumerated){0};
+        roots_failed |= bit;
+        return 0;
+    }
+    entry_taken(dev);
+    kprintf("xhci: %04x:%04x came to port %u, speed %u\n", dev->info.vendor, dev->info.product, n, dev->speed);
+    note_came(dev);
+    return 1;
+}
+
+static uint32_t take_what_came_to_the_roots(void) {
+    uint32_t came = 0;
+    for (uint32_t n = 1; n <= xhci.ports && n < 32u; n++) {
+        bool connected = (rd32(xhci.op, OP_PORTSC(n)) & PORTSC_CCS) != 0;
+        if (!connected) {
+            roots_seen &= ~(1u << n);
+            roots_failed &= ~(1u << n);
+        } else if (known_at(n, 0) == NULL && (roots_failed & (1u << n)) == 0) {
+            came += take_a_root_port(n);
+        }
+    }
+    return came;
+}
+
+/* A hub that came after the boot made ready: configured, its ports powered. */
+static void ready_a_new_hub(struct enumerated *hub) {
+    struct usbhub_descriptor d;
+    if (hub->info.device_class == USB_CLASS_HUB && hub->route == 0u && !hub->hub_ready &&
+        (hub->failed_ports & 1u) == 0 && configure_the_hub(hub, &d) != KERR_OK) {
+        hub->failed_ports |= 1u; /* bit 0, which no port has: it would not be configured */
+        kprintf("xhci: the hub that came to port %u would not be configured\n", hub->root_port);
+    }
+}
+
+/* One port of a hub looked at: what was there and is not is dropped; what
+ * is there and was not, at two looks running, is enumerated. */
+static uint32_t look_at_a_hub_port(struct enumerated *hub, uint32_t port) {
+    uint32_t status = 0, change = 0, route = 0, bit = 1u << port;
+    struct enumerated *dev;
+    if (hub_port_status(hub, port, &status, &change) != KERR_OK ||
+        !usbhub_route(hub->route, 0u, port, &route)) {
+        return 0;
+    }
+    dev = known_at(hub->root_port, route);
+    if ((status & USBHUB_STATUS_CONNECTION) == 0u) {
+        hub->seen_ports &= ~bit;
+        hub->failed_ports &= ~bit;
+        if (dev != NULL) {
+            drop_device(dev);
+        }
+        return dev != NULL ? 1u : 0u;
+    }
+    if (dev != NULL || (hub->failed_ports & bit) != 0) {
+        return 0;
+    }
+    if ((hub->seen_ports & bit) == 0) {
+        hub->seen_ports |= bit;
+        return 0;
+    }
+    dev = enumerate_hub_port(hub, port);
+    if (dev == NULL) {
+        hub->failed_ports |= bit;
+        return 0;
+    }
+    note_came(dev);
+    return 1;
+}
+
+uint32_t xhci_rescan(const struct xhci_watch *w) {
+    uint32_t changes;
+    if (!xhci.running || !usb.done) {
+        return 0;
+    }
+    found.went_count = found.came_count = 0;
+    bus_take();
+    changes = drop_what_left_the_roots() + take_what_came_to_the_roots();
+    for (uint32_t i = 0; i < usb.count; i++) {
+        struct enumerated *hub = &usb.dev[i];
+        if (!is_there(hub)) {
+            continue;
+        }
+        ready_a_new_hub(hub);
+        for (uint32_t p = 1; hub->hub_ready && hub->route == 0u && p <= hub->hub_ports && p < 32u; p++) {
+            changes += look_at_a_hub_port(hub, p);
+        }
+    }
+    bus_give();
+    for (uint32_t i = 0; i < found.went_count; i++) {
+        w->went(found.went[i]);
+    }
+    for (uint32_t i = 0; i < found.came_count; i++) {
+        w->came(found.came[i]);
+    }
+    return changes;
+}
 
 int xhci_hub_ports(uint32_t *status, uint32_t max) {
     struct enumerated *hub = &usb.dev[0];

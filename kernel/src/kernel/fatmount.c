@@ -264,6 +264,20 @@ static int fat_read_op(void *self, const char *in, uint32_t limit, uint8_t **out
     return rc;
 }
 
+/* A range of a file, read where it lies: a stick's files are pictures and
+ * films, not the boot partition's few small ones, and reading the whole file
+ * for each range could not open one above the whole-file limit at all. */
+static int fat_read_at_op(void *self, const char *in, uint64_t off, void *buf, uint32_t len, uint32_t *got) {
+    struct fat_node n;
+    int rc;
+    fat_enter();
+    *got = 0;
+    rc = lookup(self, in, &n);
+    rc = rc != KERR_OK ? rc : fat_read(self, &n, off, buf, len, got);
+    fat_leave();
+    return rc;
+}
+
 static int fat_write_op(void *self, const char *dir, const char *leaf, uint64_t off,
                         const void *bytes, uint32_t len) {
     int rc;
@@ -336,6 +350,7 @@ const struct vfs_ops fatmount_vfs_ops = {
     .owner = fat_owner_op,
     .list = fat_list_op,
     .read_file = fat_read_op,
+    .read_at = fat_read_at_op,
     .write_at = fat_write_op,
     .mkdir_p = fat_mkdir_op,
     .unlink = fat_unlink_op,

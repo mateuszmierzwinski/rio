@@ -91,6 +91,33 @@ static void test_tasks_are_added_and_the_top_one_lit(void) {
     CHECK(st.tasks == PANEL_TASKS_MAX);
 }
 
+/* A stick with nothing readable on it, a card with one volume that can be read, and the system's
+ * drive: only the stick gets an icon, and it opens the formatter. */
+static void test_a_disk_that_is_not_formatted_gets_an_icon(void) {
+    static const char DISKS[] = "disk nvme0n1 nvme 128035676160 512 gpt system TS128GMTE110S\n"
+                                "part nvme0n1p1 nvme0n1 2048 1048576 unknown - - -\n"
+                                "disk sda usb 30979129856 512 none removable Memorex USB Flash Drive\n"
+                                "part sda sda 0 60506113 unknown - - -\n"
+                                "disk mmcblk1 sd 15931539456 512 dos fixed -\n"
+                                "part mmcblk1p1 mmcblk1 2048 1000 unknown - - -\n"
+                                "part mmcblk1p2 mmcblk1 4096 31000000 vfat - - PHOTOS\n";
+    char names[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME];
+    uint32_t count = 0, fixed = launch_desktop_fixed();
+    const struct launch_entry *e = launch_desktop(&count);
+    CHECK(count == fixed && fixed != 0);
+    CHECK(launch_unformatted(DISKS, names) == 1 && strcmp(names[0], "sda") == 0);
+    CHECK(launch_take_unformatted(names, 1));
+    CHECK(!launch_take_unformatted(names, 1)); /* the same as before: nothing to draw again */
+    e = launch_desktop(&count);
+    CHECK(count == fixed + 1 && e[fixed].icon == ICON_BLANK_DISK && strcmp(e[fixed].label, "Unformatted (sda)") == 0);
+    CHECK(strcmp(e[fixed].argv[0], "/usr/bin/rio-disks") == 0 && strcmp(e[fixed].argv[2], "sda") == 0);
+    CHECK(launch_icon_at(1080, 70, launch_icon_box(1080, fixed).y + 10) == (int32_t)fixed);
+    CHECK(launch_unformatted("", names) == 0 && launch_unformatted(NULL, names) == 0);
+    CHECK(launch_take_unformatted(names, 0)); /* pulled out: the icon goes */
+    (void)launch_desktop(&count);
+    CHECK(count == fixed);
+}
+
 static void test_a_windows_icon_comes_from_its_title(void) {
     CHECK(launch_icon_for("Terminal") == ICON_TERMINAL && launch_icon_for("Files: /etc") == ICON_TRACKER);
     CHECK(launch_icon_for("System Settings") == ICON_PREFERENCES);
@@ -233,6 +260,7 @@ int main(void) {
     RUN(test_meters_open_the_task_manager);
     RUN(test_the_windows_are_said_as_lines);
     RUN(test_a_windows_icon_comes_from_its_title);
+    RUN(test_a_disk_that_is_not_formatted_gets_an_icon);
     RUN(test_the_panel_stands_on_the_right);
     RUN(test_a_row_names_its_window);
     RUN(test_icons_stay_in_their_square);

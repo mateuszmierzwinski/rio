@@ -19,6 +19,23 @@
  * KERR_NOENT when there is none, another error when one would not come up. */
 int usbdisk_install(void);
 
+/* After the controller was started again (a restored kernel): the disk that
+ * was up is found among the devices and its pipes opened anew. False when
+ * it is not there any more, or another is in its place (taken as another
+ * when its size differs): it is down, as one pulled out. True when none
+ * was up. */
+bool usbdisk_restart(void);
+
+/* A device that came after the boot (xhci_rescan): brought up when it is a
+ * storage device and no disk is up. KERR_NOENT for another kind of device,
+ * KERR_BUSY when a disk is up already (one at a time), the error when it
+ * would not come up. */
+int usbdisk_attach(uint32_t device);
+
+/* Device `device` was pulled out. True when it was the disk: it is down
+ * from now, and every read and write answers KERR_NODEV. */
+bool usbdisk_gone(uint32_t device);
+
 bool usbdisk_present(void);
 uint64_t usbdisk_blocks(void);
 uint32_t usbdisk_block_bytes(void);
@@ -28,6 +45,9 @@ uint32_t usbdisk_block_bytes(void);
 int usbdisk_read(uint64_t lba, uint32_t count, void *buf);
 int usbdisk_write(uint64_t lba, uint32_t count, const void *buf);
 int usbdisk_flush(void);
+
+/* The disk's maker and product as one text ("Memorex USB Flash Drive"), "" when there is none. */
+const char *usbdisk_model(void);
 
 /* `/proc/usbdisk`. */
 uint32_t usbdisk_text(char *out, uint32_t room);

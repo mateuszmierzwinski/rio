@@ -56,6 +56,7 @@
 #include <stdint.h>
 
 #include "core/bcache.h"
+#include "core/blockdev.h"
 #include "core/rwlock.h"
 
 struct xfs_scratch;
@@ -1175,5 +1176,32 @@ bool xfs_writable(const struct xfs *fs);
 bool xfs_is_dir(const struct xfs_inode *ip);
 bool xfs_is_reg(const struct xfs_inode *ip);
 bool xfs_is_link(const struct xfs_inode *ip);
+
+/* What a new XFS volume is given. */
+struct xfs_mkfs_options {
+    const char *label;  /* up to 12 characters; NULL or "" for none */
+    uint64_t now_s;     /* stamps the root directory */
+    uint8_t random[20]; /* the volume's identity (16) and its inodes' generation (4) */
+};
+
+/* The smallest device `xfs_mkfs` takes: what `mkfs.xfs` takes, and what
+ * four allocation groups and a 64 MiB log need. */
+#define XFS_MKFS_MIN_BYTES (300ull * 1048576ull)
+
+/* **Makes an empty XFS volume on `dev`**, everything there before lost.
+ *
+ * Version 5 (checksums on everything), 4 KiB blocks, 512-byte inodes, four
+ * allocation groups, an internal log in the middle one, and the features
+ * this writer keeps: the free-inode tree and its counts, file types in
+ * directories, timestamps past 2038. No reverse map and no shared extents:
+ * they cost a write each and this system makes no snapshots.
+ *
+ * Laid out where `xfs_repair` works out that `mkfs.xfs` would have put it
+ * (the root inode's number is not free to choose), with a zeroed log, which
+ * every reader takes as one never written. KERR_INVAL for a device too
+ * small, or with blocks that are not 512 to 4096 bytes. Judged by
+ * `xfs_repair -n`, then written to by this writer and judged again
+ * (mkfs_test). */
+int xfs_mkfs(const struct blockdev *dev, const struct xfs_mkfs_options *opt);
 
 #endif

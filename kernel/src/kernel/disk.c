@@ -68,6 +68,14 @@ static struct blockscale vol_scale[VOLUME_SLOTS];
 static struct blockdev vol_over[VOLUME_SLOTS];
 static struct blockdev vol_dev[VOLUME_SLOTS];
 static struct volinfo vol_info[VOLUME_SLOTS];
+/* **The slots are a pool, not a list.** A disk whose table is rewritten, or
+ * that is pulled out, gives slots back while other volumes stay mounted
+ * under their numbers; so a slot may be empty below `vol_count`, which is
+ * one past the highest ever taken. Which disk each belongs to, and whether
+ * it is a partition (or the disk whole, which has no wrapper). */
+static bool vol_used[VOLUME_SLOTS];
+static bool vol_is_part[VOLUME_SLOTS];
+static uint8_t vol_disk[VOLUME_SLOTS];
 static uint32_t vol_count;
 /* How many of them are on the root's disk: those are mounted at boot. */
 static uint32_t root_disk_count;
@@ -195,35 +203,78 @@ static bool attach_next(const struct fdt *fdt, uint32_t *from) {
  * skipped rather than refused: one unusable partition on a disk must not
  * stop the others being mounted, which is the difference between automount
  * and the single-device path above. */
-/* Appends one disk's volumes after those already presented, each named
- * as Linux would name it (`base` plus its partition number). */
-static void present_disk(struct blockdev *dev, const struct partition *table, uint32_t found,
-                         const char *base) {
-    for (uint32_t i = 0; i < found && i < PARTITION_MAX && vol_count < VOLUME_SLOTS; i++) {
-        if (partition_wrap(dev, &table[i], &vol_part[vol_count], &vol_over[vol_count]) !=
-            KERR_OK) {
-            continue;
-        }
-        if (blockscale_wrap(&vol_over[vol_count], FILESYSTEM_BLOCK, &vol_scale[vol_count],
-                            &vol_dev[vol_count]) != KERR_OK) {
-            continue;
-        }
-        volinfo_name(base, i + 1u, vol_info[vol_count].name);
+/* A free slot: the lowest empty one, or the next never used. VOLUME_SLOTS
+ * when all are taken. */
+static uint32_t take_slot(void) {
+    uint32_t i = 0;
+    while (i < vol_count && vol_used[i]) {
+        i++;
+    }
+    if (i == vol_count && vol_count < VOLUME_SLOTS) {
         vol_count++;
     }
-    if (found == 0 && vol_count < VOLUME_SLOTS &&
-        blockscale_wrap(dev, FILESYSTEM_BLOCK, &vol_scale[vol_count], &vol_dev[vol_count]) ==
-            KERR_OK) {
-        volinfo_name(base, 0, vol_info[vol_count].name);
-        vol_count++; /* a whole-disk filesystem, which is what a card is */
+    return i;
+}
+
+/* One volume of disk `disk` presented in a slot of its own: partition `p`
+ * of `dev`, or the device whole when `p` is NULL. The slot, or VOLUME_SLOTS
+ * when there is none left or the partition does not lie on the disk. */
+static uint32_t present_one(struct blockdev *dev, const struct partition *p, uint32_t disk) {
+    uint32_t s = take_slot();
+    struct blockdev *under = dev;
+    if (s == VOLUME_SLOTS) {
+        return s;
+    }
+    if (p != NULL) {
+        if (partition_wrap(dev, p, &vol_part[s], &vol_over[s]) != KERR_OK) {
+            return VOLUME_SLOTS;
+        }
+        under = &vol_over[s];
+    }
+    if (blockscale_wrap(under, FILESYSTEM_BLOCK, &vol_scale[s], &vol_dev[s]) != KERR_OK) {
+        return VOLUME_SLOTS;
+    }
+    vol_info[s] = (struct volinfo){0};
+    vol_used[s] = true;
+    vol_is_part[s] = p != NULL;
+    vol_disk[s] = (uint8_t)disk;
+    return s;
+}
+
+/* Presents one disk's volumes, each named as Linux would name it (`base`
+ * plus its partition number), or the disk whole when it has no table,
+ * which is what a card is. */
+static void present_disk(struct blockdev *dev, const struct partition *table, uint32_t found,
+                         const char *base, uint32_t disk) {
+    for (uint32_t i = 0; i < found && i < PARTITION_MAX; i++) {
+        uint32_t s = present_one(dev, &table[i], disk);
+        if (s != VOLUME_SLOTS) {
+            volinfo_name(base, i + 1u, vol_info[s].name);
+        }
+    }
+    if (found == 0) {
+        uint32_t s = present_one(dev, NULL, disk);
+        if (s != VOLUME_SLOTS) {
+            volinfo_name(base, 0, vol_info[s].name);
+        }
     }
 }
 
 static const char *scanning_kind = "";
 
-static void present_volumes(uint32_t found) {
+/* The disk the root is looked for on is disk 0, whichever it turns out to be. */
+#define ROOT_DISK 0u
+
+static void forget_every_volume(void) {
     vol_count = 0;
-    present_disk(&raw, parts, found, volinfo_base(scanning_kind));
+    for (uint32_t i = 0; i < VOLUME_SLOTS; i++) {
+        vol_used[i] = false;
+    }
+}
+
+static void present_volumes(uint32_t found) {
+    forget_every_volume();
+    present_disk(&raw, parts, found, volinfo_base(scanning_kind), ROOT_DISK);
 }
 
 uint32_t disk_volume_count(void) {
@@ -231,7 +282,7 @@ uint32_t disk_volume_count(void) {
 }
 
 const struct blockdev *disk_volume(uint32_t i) {
-    return i < vol_count ? &vol_dev[i] : NULL;
+    return i < vol_count && vol_used[i] ? &vol_dev[i] : NULL;
 }
 
 /* Which presented volume is the root filesystem. */
@@ -274,12 +325,15 @@ bool disk_has_root(void) {
 /* Reads candidate `c`'s partition table into `parts`, again when a read
  * failed: an unreadable table is not an absent one, and taking it for one
  * presented a partitioned card as a single volume (its protective MBR). */
+/* Which table the root's disk carries. */
+static enum partition_table root_table;
+
 static int scan_candidate(uint32_t c) {
     int rc = KERR_IO;
     raw = candidates[c];
     scanning_kind = candidate_kind[c];
     for (uint32_t a = 0; rc == KERR_IO && a < DECIDING_READS; a++) {
-        rc = partition_scan_checked(&raw, parts, PARTITION_MAX, &parts_found);
+        rc = partition_scan_table(&raw, parts, PARTITION_MAX, &parts_found, &root_table);
     }
     if (rc != KERR_OK) {
         kprintf("disk: %s's partition table could not be read\n", candidate_kind[c]);
@@ -289,7 +343,7 @@ static int scan_candidate(uint32_t c) {
 
 static uint32_t look_for_root(uint32_t c, uint8_t *page) {
     uint32_t i = 0;
-    vol_count = 0;
+    forget_every_volume();
     if (scan_candidate(c) != KERR_OK) {
         return 0; /* no volumes, so not a root either */
     }
@@ -395,15 +449,38 @@ static void name_the_volumes(void) {
     static struct kobject objects[VOLUME_SLOTS];
     for (uint32_t i = 0; i < VOLUME_SLOTS; i++) {
         kobject_unregister(&objects[i]);
-        if (i < vol_count) {
+        if (i < vol_count && vol_used[i]) {
             (void)kobject_register(&objects[i], KOBJ_DEVICE, 0, vol_info[i].name);
         }
     }
 }
 
-/* Each other disk's partition table: kept, because its presented volumes
- * point into it for as long as the kernel runs. */
+/* Each other disk's partition table: kept as the record of what was read. */
 static struct partition other_parts[WAYS][PARTITION_MAX];
+
+/* **Every disk the kernel knows**, the root's first: what a partitioning
+ * tool lists. One for each way of attaching and one that came after the
+ * boot (a USB drive). `dev` and `table` point at storage that lives as long
+ * as the kernel does, because presented volumes read through `dev`. */
+#define DISKS (WAYS + 1u)
+
+struct known_disk {
+    struct blockdev *dev;
+    struct partition *table;
+    const char *base, *kind;
+    enum partition_table table_kind;
+    bool there, late;
+};
+
+static struct known_disk disks[DISKS];
+static uint32_t disks_known;
+
+static uint32_t know_a_disk(struct blockdev *dev, struct partition *table, const char *kind,
+                            enum partition_table table_kind) {
+    disks[disks_known] = (struct known_disk){.dev = dev, .table = table, .base = volinfo_base(kind),
+                                             .kind = kind, .table_kind = table_kind, .there = true};
+    return disks_known++;
+}
 
 /* **Every other disk the machine has**, after the root's: attached, its
  * table read and its volumes presented — but not mounted. Automount takes
@@ -413,7 +490,7 @@ static struct partition other_parts[WAYS][PARTITION_MAX];
 static void present_other_disks(const struct fdt *fdt) {
     uint32_t from = 0;
     root_disk_count = vol_count;
-    name_the_volumes();
+    (void)know_a_disk(&raw, parts, scanning_kind, root_table);
     /* **Every kind, whatever `minikern.disk=` asked for.** The preference
      * chooses where the root comes from; it used to be the only disk
      * attached, so a card-booted board (`minikern.disk=sd`) could not list
@@ -423,69 +500,232 @@ static void present_other_disks(const struct fdt *fdt) {
     }
     for (uint32_t c = 0; c < candidate_count; c++) {
         uint32_t found = 0;
+        enum partition_table kind = PARTITION_TABLE_NONE;
         int rc = KERR_IO;
         for (uint32_t a = 0; c != root_candidate && rc == KERR_IO && a < DECIDING_READS; a++) {
-            rc = partition_scan_checked(&candidates[c], other_parts[c], PARTITION_MAX, &found);
+            rc = partition_scan_table(&candidates[c], other_parts[c], PARTITION_MAX, &found, &kind);
         }
         if (rc == KERR_OK) {
-            present_disk(&candidates[c], other_parts[c], found, volinfo_base(candidate_kind[c]));
+            uint32_t d = know_a_disk(&candidates[c], other_parts[c], candidate_kind[c], kind);
+            present_disk(&candidates[c], other_parts[c], found, disks[d].base, d);
         }
     }
+    name_the_volumes();
 }
 
-/* What each presented volume from `first` on is, from its first block, read
- * once now: the listing and a mount by name answer from this rather than
- * reading a disk that may be mounted and busy. */
-static void probe_volumes_from(uint32_t first) {
+/* What volume `i` is, from its first block, read once now: the listing and
+ * a mount by name answer from this rather than reading a disk that may be
+ * mounted and busy. `p` is a page to read into. */
+static void probe_volume(uint32_t i, uint8_t *p) {
+    const struct blockdev *v = &vol_dev[i];
+    int rc = KERR_IO;
+    for (uint32_t a = 0; rc != KERR_OK && a < DECIDING_READS && v->block_size <= 4096u; a++) {
+        rc = v->read(v->self, 0, 1, p);
+    }
+    volinfo_probe(rc == KERR_OK ? p : NULL, v->block_size, &vol_info[i]);
+    vol_info[i].bytes = v->blocks * v->block_size;
+    vol_info[i].root_disk = vol_disk[i] == ROOT_DISK;
+}
+
+/* `probe_volume` for the volumes `wanted` picks (NULL: every one). */
+static void probe_volumes_that(bool (*wanted)(uint32_t i)) {
     phys_t page = 0;
-    uint8_t *p;
     if (mem_alloc_pages(1, 1, &page) != KERR_OK) {
         return;
     }
-    p = (uint8_t *)mmu_phys_to_virt(page);
-    for (uint32_t i = first; i < vol_count; i++) {
-        const struct blockdev *v = &vol_dev[i];
-        int rc = KERR_IO;
-        for (uint32_t a = 0; rc != KERR_OK && a < DECIDING_READS && v->block_size <= 4096u; a++) {
-            rc = v->read(v->self, 0, 1, p);
+    for (uint32_t i = 0; i < vol_count; i++) {
+        if (vol_used[i] && (wanted == NULL || wanted(i))) {
+            probe_volume(i, (uint8_t *)mmu_phys_to_virt(page));
         }
-        volinfo_probe(rc == KERR_OK ? p : NULL, v->block_size, &vol_info[i]);
-        vol_info[i].bytes = v->blocks * v->block_size;
-        vol_info[i].root_disk = i < root_disk_count;
     }
     (void)mem_free_pages(page, 1);
 }
 
 static void probe_volumes(void) {
-    probe_volumes_from(0);
+    probe_volumes_that(NULL);
+}
+
+/* A volume presented and not yet looked at: its probe never named a kind. */
+static bool never_probed(uint32_t i) {
+    return vol_info[i].fstype == NULL;
 }
 
 /* **A disk that came after the boot's own** (a USB drive, plan K10.1): its
- * table read and its volumes presented after those there, listed and not
- * mounted, as every disk but the root's is. One such disk: its device and
- * its table are kept here, because the presented volumes point into them. */
+ * table read and its volumes presented, listed and not mounted, as every
+ * disk but the root's is. One such disk: its device and its table are kept
+ * here, because the presented volumes point into them. */
 static struct blockdev late_disk;
 static struct partition late_parts[PARTITION_MAX];
-static bool late_disk_there;
+static uint32_t late_index = DISKS;
 
 int disk_add(const struct blockdev *dev, const char *base) {
-    uint32_t found = 0, first = vol_count;
+    uint32_t found = 0, before = vol_count;
+    enum partition_table kind = PARTITION_TABLE_NONE;
     int rc = KERR_IO;
-    if (late_disk_there || dev == NULL || dev->blocks == 0) {
-        return late_disk_there ? KERR_BUSY : KERR_INVAL;
+    if (late_index != DISKS || dev == NULL || dev->blocks == 0 || disks_known == DISKS) {
+        return late_index != DISKS ? KERR_BUSY : KERR_INVAL;
     }
     late_disk = *dev;
     for (uint32_t a = 0; rc == KERR_IO && a < DECIDING_READS; a++) {
-        rc = partition_scan_checked(&late_disk, late_parts, PARTITION_MAX, &found);
+        rc = partition_scan_table(&late_disk, late_parts, PARTITION_MAX, &found, &kind);
     }
     if (rc != KERR_OK) {
         return rc;
     }
-    late_disk_there = true;
-    present_disk(&late_disk, late_parts, found, base);
-    probe_volumes_from(first);
+    late_index = know_a_disk(&late_disk, late_parts, "usb", kind);
+    disks[late_index].base = base;
+    disks[late_index].late = true;
+    present_disk(&late_disk, late_parts, found, base, late_index);
+    probe_volumes_that(never_probed);
     name_the_volumes();
-    return (int)(vol_count - first);
+    return (int)(vol_count - before);
+}
+
+uint32_t disk_count(void) {
+    return disks_known;
+}
+
+bool disk_facts_of(uint32_t d, struct disk_facts *out) {
+    const struct known_disk *k = &disks[d < disks_known ? d : 0];
+    if (d >= disks_known || !k->there) {
+        return false;
+    }
+    *out = (struct disk_facts){.name = k->base, .kind = k->kind, .dev = k->dev,
+                               .table = k->table_kind, .late = k->late};
+    return true;
+}
+
+uint32_t disk_named(const char *name) {
+    uint32_t d = 0;
+    while (d < disks_known && !(disks[d].there && volinfo_same(disks[d].base, name))) {
+        d++;
+    }
+    return d < disks_known ? d : DISK_NONE;
+}
+
+bool disk_volume_place(uint32_t vol, struct disk_place *out) {
+    if (vol >= vol_count || !vol_used[vol]) {
+        return false;
+    }
+    out->disk = vol_disk[vol];
+    out->whole = !vol_is_part[vol];
+    out->first = out->whole ? 0 : vol_part[vol].first;
+    out->sectors = out->whole ? disks[out->disk].dev->blocks : vol_part[vol].sectors;
+    out->dev = out->whole ? disks[out->disk].dev : &vol_over[vol];
+    return true;
+}
+
+void disk_reprobe(uint32_t vol) {
+    phys_t page = 0;
+    if (vol < vol_count && vol_used[vol] && mem_alloc_pages(1, 1, &page) == KERR_OK) {
+        probe_volume(vol, (uint8_t *)mmu_phys_to_virt(page));
+        (void)mem_free_pages(page, 1);
+    }
+}
+
+/* Which entry of `table` volume `vol` is: the partition with its first
+ * sector and its length. `found` when it is none of them. */
+static uint32_t entry_of(uint32_t vol, const struct partition *table, uint32_t found) {
+    uint32_t j = 0;
+    while (j < found && !(vol_is_part[vol] && table[j].first == vol_part[vol].first &&
+                          table[j].sectors == vol_part[vol].sectors)) {
+        j++;
+    }
+    return j;
+}
+
+/* Whether volume `vol` of a disk survives a new table: a partition found
+ * in it unchanged, or the whole disk while there is still no table. */
+static bool survives(uint32_t vol, const struct partition *table, uint32_t found) {
+    return vol_is_part[vol] ? entry_of(vol, table, found) < found : found == 0;
+}
+
+static void drop_volume(uint32_t vol) {
+    vol_used[vol] = false;
+    vol_info[vol] = (struct volinfo){0};
+    while (vol_count > 0 && !vol_used[vol_count - 1u]) {
+        vol_count--;
+    }
+}
+
+/* The new table taken up: volumes that survive renamed by their new
+ * number, the rest dropped, and every entry without a volume given one. */
+static void adopt_table(uint32_t d, const struct partition *table, uint32_t found) {
+    bool taken[PARTITION_MAX] = {false};
+    bool whole_kept = false;
+    for (uint32_t v = vol_count; v > 0; v--) {
+        uint32_t vol = v - 1u, j;
+        if (!vol_used[vol] || vol_disk[vol] != d) {
+            continue;
+        }
+        j = entry_of(vol, table, found);
+        if (!survives(vol, table, found)) {
+            drop_volume(vol);
+        } else if (j < found) {
+            taken[j] = true;
+            volinfo_name(disks[d].base, j + 1u, vol_info[vol].name);
+        } else {
+            whole_kept = true;
+        }
+    }
+    for (uint32_t j = 0; j < found; j++) {
+        uint32_t s = taken[j] ? VOLUME_SLOTS : present_one(disks[d].dev, &table[j], d);
+        if (s != VOLUME_SLOTS) {
+            volinfo_name(disks[d].base, j + 1u, vol_info[s].name);
+        }
+    }
+    if (found == 0 && !whole_kept) {
+        present_disk(disks[d].dev, table, 0, disks[d].base, d);
+    }
+}
+
+int disk_reread(uint32_t d, bool (*in_use)(uint32_t vol)) {
+    static struct partition table[PARTITION_MAX];
+    enum partition_table kind = PARTITION_TABLE_NONE;
+    uint32_t found = 0;
+    int rc;
+    if (d >= disks_known || !disks[d].there) {
+        return KERR_NOENT;
+    }
+    rc = partition_scan_table(disks[d].dev, table, PARTITION_MAX, &found, &kind);
+    for (uint32_t v = 0; rc == KERR_OK && v < vol_count; v++) {
+        if (vol_used[v] && vol_disk[v] == d && !survives(v, table, found) && in_use(v)) {
+            rc = KERR_BUSY;
+        }
+    }
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    adopt_table(d, table, found);
+    for (uint32_t j = 0; j < PARTITION_MAX; j++) {
+        disks[d].table[j] = table[j];
+    }
+    disks[d].table_kind = kind;
+    probe_volumes_that(never_probed);
+    name_the_volumes();
+    return KERR_OK;
+}
+
+int disk_remove_late(bool (*in_use)(uint32_t vol)) {
+    uint32_t d = late_index;
+    if (d == DISKS) {
+        return KERR_NOENT;
+    }
+    for (uint32_t v = 0; v < vol_count; v++) {
+        if (vol_used[v] && vol_disk[v] == d && in_use(v)) {
+            return KERR_BUSY;
+        }
+    }
+    for (uint32_t v = vol_count; v > 0; v--) {
+        if (vol_used[v - 1u] && vol_disk[v - 1u] == d) {
+            drop_volume(v - 1u);
+        }
+    }
+    disks[d].there = false;
+    disks_known = d; /* the late disk is always the last known */
+    late_index = DISKS;
+    name_the_volumes();
+    return KERR_OK;
 }
 
 uint32_t disk_root_disk_count(void) {
@@ -493,12 +733,12 @@ uint32_t disk_root_disk_count(void) {
 }
 
 const struct volinfo *disk_volume_info(uint32_t i) {
-    return i < vol_count ? &vol_info[i] : NULL;
+    return i < vol_count && vol_used[i] ? &vol_info[i] : NULL;
 }
 
 uint32_t disk_volume_named(const char *name) {
     uint32_t i = 0;
-    while (i < vol_count && !volinfo_same(vol_info[i].name, name)) {
+    while (i < vol_count && !(vol_used[i] && volinfo_same(vol_info[i].name, name))) {
         i++;
     }
     return i;

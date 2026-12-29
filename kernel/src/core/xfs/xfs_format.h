@@ -61,7 +61,7 @@
 #define XFS_SB_LOGSECTSIZE     194u /* u16: the log's sector, 0 meaning 512 */
 #define XFS_SB_LOGSUNIT        196u /* u32: the log's stripe unit in bytes, 0 or 1 meaning none */
 
-#define XFS_SB_V2_LAZYSBCOUNT  0x00000004u
+#define XFS_SB_V2_LAZYSBCOUNT  0x00000002u
 #define XFS_SB_V2_ATTR2        0x00000008u
 #define XFS_SB_V2_PROJID32     0x00000080u
 /* **The file-type byte, on v4.** `mkfs.xfs` has enabled it by default for
@@ -703,6 +703,9 @@
 /* A log sector is 512 bytes unless the superblock says otherwise, and a
  * record header always occupies one sector of it. */
 #define XLOG_SECTOR 512u
+#define XLOG_FMT_LINUX_LE 1u
+#define XLOG_ICLOG_SIZE   32768u
+#define XLOG_UNMOUNT_TID  0xb0c0d0d0u /* what the formatter writes, and what xfs_logprint expects */
 
 /* **The first four bytes of every data sector are not the data.** The
  * writer stamps the record's cycle number into them and keeps the real

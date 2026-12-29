@@ -637,9 +637,55 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   REQUEST SENSE, which also clears a unit attention) and is read and written a page a command. `/proc/usbdisk`
   says what was found and how it has gone. On the board: a Memorex flash drive at SuperSpeed, 60,506,113 blocks,
   block 0 read. Its volumes join `/proc/volumes` as `sda1`, `sda2` (`disk_add`: one disk that came after the
-  boot's own, listed and mountable by name, never mounted by itself). **Not yet hot-plugged, never written on the
-  board so far**; its waits still spin with the kernel lock held (`xhci_waits_unlocked` is not called yet). A
-  FAT12 volume (a 13 MB EFI partition) is listed as vfat and refused at mount: the FAT code has no FAT12.
+  boot's own, listed and mountable by name, never mounted by itself). A mount point must be `/volumes/<one name>`:
+  the refusal first read as "no FAT12" was a mount asked at `/tmp/usb` (the FAT code reads FAT12).
+  **Three things only the real stick showed (2026-12-29), none of them in QEMU:**
+  - *It refuses SYNCHRONIZE CACHE* (sense 5/20/00, no such command: it keeps no cache). `usbdisk_flush` takes that
+    answer as success and does not send the command again; before, every table and format ended in "the disk did
+    not answer" with all its blocks written.
+  - *One command at a time* (`take_the_turn`). A command is three transfers over buffers the driver keeps, and once
+    waits let the kernel lock go two threads can be in the driver together: with both volumes of the stick mounted
+    and written, the commands' steps interleaved and the stick stopped answering (51 failed commands, every write
+    "timed out"). `/proc/usbdisk` counts `waited_for_a_turn`. `disktool_qemu_test.sh` now writes both volumes at once.
+  - *A disk command may take long.* `xhci_bulk` waits thirty seconds once threads run (two at boot), and a transfer
+    that never answers is abandoned (Stop Endpoint, Set TR Dequeue) so the next starts clean. What is still not
+    built: the transport's reset recovery (the class reset and both halts cleared) after such a silence.
+  **FAT reads a range where it lies** (`fat_read_at_op`): the mount had only whole-file reads, right for `/boot`
+  and wrong for a stick, where a file above 16 MiB could not be opened at all ("File too large").
+  **Slow, and why:** a page a command, three transfers each: 384 MiB written and read back in 695 s on the board.
+  Commands of 64 KiB (several TRBs a transfer) and a cursor for FAT's cluster chain are the next gains.
+- **USB devices come and go** (2026-12-29, K10.1; `xhci_rescan`, the `usbwatch` thread in `main.c`). Once a second
+  every root port and every port of a hub on one is looked at: a device no longer connected is dropped (Disable
+  Slot, its pipes dead: a transfer answers `KERR_NODEV`, its entry and its bulk pipes' rings free for the next),
+  one connected at two looks running is enumerated. The class drivers are told after the bus is let go (they take
+  it to open pipes): `usbdisk_attach` and `disk_add` for a storage device, `usbdisk_gone`,
+  `volumes_umount_lost` and `disk_remove_late` when it goes. **A disk pulled with a file open stays listed**, every
+  read and write failing, until the file closes; a disk that comes meanwhile waits, because the old volumes read
+  through the same driver. From the thread's start a transfer's wait lets the kernel lock go
+  (`xhci_waits_unlocked`; `minikern.usbheld` is the control). `/proc/usb` follows. Not yet: keyboards and mice
+  that come later (taken at boot only), hubs behind hubs, the pages of a device that left (kept, about 20 KiB a
+  plug). `test/hotplug_qemu_test.sh` (QEMU: root ports only).
+- **The volumes are a pool, the disks a list** (2026-12-29, `kernel/disk.h`). A volume keeps its number while it
+  lives; one dropped leaves a gap (`disk_volume`, `disk_volume_info` are NULL there), so a mounted volume is not
+  renumbered when another disk's table changes. `disk_count`/`disk_facts_of` list the disks, `disk_volume_place`
+  says where a volume lies and gives it as a device of the disk's sectors, `disk_reread` takes a rewritten table
+  up (a partition found where it was keeps its volume; KERR_BUSY when a mounted one would go).
+- **Partition tables and filesystems are made here** (2026-12-29, plan K10.7). `core/parttable.h` writes a DOS
+  table or a GPT (both copies, CRCs, the protective table) from a list of partitions and retypes one entry in
+  place; `fat_mkfs` makes FAT16 below 512 MiB and FAT32 above; `xfs_mkfs` makes a v5 XFS (4 KiB blocks, four
+  groups, finobt, inobtcount, bigtime, ftype; no rmap, no reflink; the log as `mkfs.xfs` leaves it: zeroes and one
+  unmount record of cycle 1, because an all-zero log reads as cycle 0 and `xfs_repair` then finds the metadata
+  not behind it). The root inode is where `xfs_repair` computes it (96). 512-byte sectors only for XFS; least
+  sizes 300 MiB (XFS) and 4 MiB (FAT). `mkfs_test` has `sfdisk --verify`, `fsck.fat` and `xfs_repair -n` judge
+  them as made and after this kernel's writers filled them.
+- **`/proc/disks` and `/proc/diskctl`: the kernel's side of a disk tool** (2026-12-29, K10.7; `kernel/diskctl.h`,
+  `core/diskcmd.h`). The first lists every disk and volume; a line written to the second (root's) rewrites a table
+  (`table sda gpt`, or with the partitions named, each `<first>+<sectors>:<x|f>`) or makes a filesystem
+  (`format sda1 xfs LABEL`). **The refusals are the kernel's**: the root's volume and the boot's are never
+  formatted, and a new table must name each of them and every mounted volume where it is, in a table of the
+  same kind (KERR_PERM, KERR_BUSY); a disk with more than four partitions is not rewritten (KERR_NOTSUP). A
+  format also records the kind in the table's type. `PROCFS_WRITE_MAX` is 192 for the table line.
+  `test/disktool_qemu_test.sh` runs all of it on a virtual stick and has the host's tools judge the stick.
 - **The sleepers' deadlines are the scheduler's lock's** (2026-12-28). `sched_arm_timer` works its answer out
   under it (it takes it when its caller does not hold it): `earliest_deadline` reads the heap and drops stale
   entries, and since stage 3 a thread enters a deadline without the kernel lock. Read under the kernel lock

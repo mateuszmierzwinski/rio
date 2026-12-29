@@ -67,6 +67,7 @@
 #include "kernel/hibernate.h"
 #include "kernel/hiddev.h"
 #include "kernel/usbdisk.h"
+#include "kernel/diskctl.h"
 #include "kernel/hibresume.h"
 #include "kernel/syspower.h"
 #include "drivers/inno_hdmi.h"
@@ -2522,10 +2523,37 @@ static int usb_disk_flush(void *self) {
     return usbdisk_flush();
 }
 
-/* A USB disk, when one is plugged in at boot: brought up and said, and its first block looked at
- * (the two bytes every partition table ends with). Not yet a volume: plan K10.1's next step. */
+/* What a disk of each kind is called by its maker, for /proc/disks. */
+static const char *disk_model_of(const char *kind) {
+    if (kind[0] == 'n') {
+        return nvme_model();
+    }
+    return kind[0] == 'u' ? usbdisk_model() : NULL;
+}
+
+/* A line written to /proc/diskctl: root's alone, as mount(2) is. */
+static int32_t disk_tool_written(const char *text, uint32_t n) {
+    return uspace_euid() != 0u ? KERR_PERM : diskctl_written(text, n);
+}
+
+/* The disks listed and a tool's commands taken (plan K10.7). */
+static void start_the_disk_tool_files(void) {
+    diskctl_set_model_of(disk_model_of);
+    (void)procfs_add("/proc/disks", diskctl_disks_text);
+    (void)procfs_add("/proc/diskctl", diskctl_state_text);
+    (void)procfs_add_writer("/proc/diskctl", disk_tool_written);
+}
+
+/* The USB disk that is up, listed as `sda` with its volumes. */
+static void list_the_usb_disk(void) {
+    int rc = disk_add(&(struct blockdev){.read = usb_disk_read, .write = usb_disk_write, .flush = usb_disk_flush,
+                                         .block_size = usbdisk_block_bytes(), .blocks = usbdisk_blocks()},
+                      "sda");
+    kprintf("usbdisk: %d volume(s) listed as sda (rc below 0: not listed)\n", rc);
+}
+
+/* A USB disk, when one is plugged in at boot: brought up and listed (plan K10.1). */
 static void start_the_usb_disk(void) {
-    static uint8_t first[4096];
     int rc = usbdisk_install();
     (void)procfs_add("/proc/usbdisk", usbdisk_text);
     if (rc == KERR_NOENT) {
@@ -2535,12 +2563,86 @@ static void start_the_usb_disk(void) {
         kprintf("usbdisk: a storage device would not come up (rc %d)\n", rc);
         return;
     }
-    rc = usbdisk_read(0, 1, first);
-    kprintf("usbdisk: block 0 read rc %d, ends %02x %02x (55 aa: a partition table)\n", rc, first[510], first[511]);
-    rc = disk_add(&(struct blockdev){.read = usb_disk_read, .write = usb_disk_write, .flush = usb_disk_flush,
-                                     .block_size = usbdisk_block_bytes(), .blocks = usbdisk_blocks()},
-                  "sda");
-    kprintf("usbdisk: %d volume(s) listed as sda (rc below 0: not listed)\n", rc);
+    list_the_usb_disk();
+}
+
+/* ── USB devices that come and go (plan K10.1) ─────────────────────────── */
+
+static bool volume_is_mounted(uint32_t vol) {
+    bool ro = false;
+    return volumes_mount_point_of(vol, &ro) != NULL;
+}
+
+/* The disk that was pulled out is still listed, because a file on it is
+ * open; and the device that came meanwhile, waiting for its place. */
+static bool usb_disk_leaving;
+static uint32_t usb_disk_waiting = DISK_NONE;
+
+/* The pulled-out disk's volumes unmounted and the disk taken off the list.
+ * While a program has a file open on one it stays (every read failing),
+ * and this is tried again at the next look. */
+static void put_the_usb_disk_away(void) {
+    struct disk_place place;
+    struct disk_facts facts;
+    for (uint32_t v = 0; v < disk_volume_count(); v++) {
+        if (disk_volume_place(v, &place) && disk_facts_of(place.disk, &facts) && facts.late) {
+            (void)volumes_umount_lost(v);
+        }
+    }
+    usb_disk_leaving = disk_remove_late(volume_is_mounted) == KERR_BUSY;
+}
+
+static void bring_a_usb_disk(uint32_t device) {
+    if (usb_disk_leaving) {
+        usb_disk_waiting = device; /* the old one's volumes would read the new one's blocks */
+        kprintf("usbdisk: a disk came while the one before is still in use; it waits\n");
+    } else if (usbdisk_attach(device) == KERR_OK) {
+        list_the_usb_disk();
+    }
+}
+
+static void usb_device_came(uint32_t device) {
+    hiddev_usb_came(device);
+    bring_a_usb_disk(device);
+}
+
+static void usb_device_went(uint32_t device) {
+    hiddev_usb_went(device);
+    if (usb_disk_waiting == device) {
+        usb_disk_waiting = DISK_NONE;
+    }
+    if (usbdisk_gone(device)) {
+        put_the_usb_disk_away();
+    }
+}
+
+#define USB_LOOK_NS 1000000000ull
+#define USB_WATCH_PRIORITY 0u /* an ordinary thread: a plug waits a second anyway */
+
+/* The usbwatch thread: a look at the ports every second. Ends never.
+ *
+ * It is also the sign that threads run, so from here a wait for a transfer
+ * lets the kernel lock go (`xhci_waits_unlocked`): a format writes for many
+ * seconds, and the desktop is not to stand still for them.
+ * `minikern.usbheld` keeps the waits under the lock, as a control. */
+static void watch_the_usb(void *arg) {
+    static const struct xhci_watch watch = {.came = usb_device_came, .went = usb_device_went};
+    (void)arg;
+    if (!cmdline_has(boot_cmdline, "minikern.usbheld")) {
+        xhci_waits_unlocked();
+    }
+    for (;;) {
+        (void)sched_sleep_until(timer_ns() + USB_LOOK_NS);
+        if (usb_disk_leaving) {
+            put_the_usb_disk_away();
+        }
+        if (!usb_disk_leaving && usb_disk_waiting != DISK_NONE) {
+            uint32_t device = usb_disk_waiting;
+            usb_disk_waiting = DISK_NONE;
+            bring_a_usb_disk(device);
+        }
+        (void)xhci_rescan(&watch);
+    }
 }
 
 static void start_the_keyboards_and_mice(void) {
@@ -2548,6 +2650,10 @@ static void start_the_keyboards_and_mice(void) {
     int rc = hiddev_install(&root_only, cmdline_has(boot_cmdline, "minikern.hidlog"));
     (void)procfs_add("/proc/usb", hiddev_usb_text); /* whatever was found, a keyboard or not */
     start_the_usb_disk();
+    start_the_disk_tool_files();
+    if (sched_start_kernel_thread("usbwatch", watch_the_usb, NULL, USB_WATCH_PRIORITY) != KERR_OK) {
+        kprintf("usb: no thread to watch the ports: what is plugged in later is not seen\n");
+    }
     if (rc == KERR_NOENT) {
         kprintf("usbhid: no boot keyboard or mouse\n");
         return;
@@ -3393,6 +3499,10 @@ static void restart_usb_after_a_restore(void) {
     if (rc == KERR_OK) {
         rc = hiddev_restart();
         kprintf("hibernate: keyboards and mice %s (rc %d)\n", rc == KERR_OK ? "found again" : "NOT found again", rc);
+        if (!usbdisk_restart()) {
+            kprintf("hibernate: the usb disk is not there any more\n");
+            put_the_usb_disk_away();
+        }
     }
 }
 

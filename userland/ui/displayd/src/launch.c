@@ -7,7 +7,7 @@
 
 #define ICON_X 70 /* the icons' centre line, as desktop_icons draws them */
 
-static const struct launch_entry desktop[] = {
+static const struct launch_entry fixed_desktop[] = {
     {.icon = ICON_DRIVE, .label = "ROOT", .argv = {"/usr/bin/rio-files", "/", NULL}},
     {.icon = ICON_DRIVE, .label = "BOOT", .argv = {"/usr/bin/rio-files", "/boot", NULL}},
     {.icon = ICON_DISKS, .label = "Disks", .argv = {"/usr/bin/rio-files", "/volumes", NULL}},
@@ -38,6 +38,7 @@ static const struct launch_entry system_programs[] = {
     {.icon = ICON_MEMORY, .label = "Task Manager", .argv = {"/usr/bin/rio-tasks", NULL}},
     {.icon = ICON_MEDIA, .label = "Volume", .argv = {"/usr/bin/rio-settings", "mixer", NULL}},
     {.icon = ICON_DISKS, .label = "Disks", .argv = {"/usr/bin/rio-files", "/volumes", NULL}},
+    {.icon = ICON_DRIVE, .label = "Disk Utility", .argv = {"/usr/bin/rio-disks", NULL}},
 };
 
 struct category {
@@ -86,9 +87,66 @@ const struct launch_entry *launch_power(uint32_t *count) {
     return power;
 }
 
+#define FIXED (sizeof fixed_desktop / sizeof fixed_desktop[0])
+
+/* The disks that are not formatted, as last taken: their names, and what
+ * each one's icon is called. */
+static char blank_name[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME];
+static char blank_label[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME + 16u];
+static uint32_t blanks;
+
 const struct launch_entry *launch_desktop(uint32_t *count) {
-    *count = sizeof desktop / sizeof desktop[0];
+    static struct launch_entry desktop[FIXED + LAUNCH_UNFORMATTED];
+    memcpy(desktop, fixed_desktop, sizeof fixed_desktop);
+    for (uint32_t i = 0; i < blanks; i++) {
+        desktop[FIXED + i] = (struct launch_entry){
+            .icon = ICON_BLANK_DISK, .label = blank_label[i],
+            .argv = {"/usr/bin/rio-disks", "-format", blank_name[i], NULL}};
+    }
+    *count = (uint32_t)FIXED + blanks;
     return desktop;
+}
+
+uint32_t launch_desktop_fixed(void) {
+    return (uint32_t)FIXED;
+}
+
+/* Whether the list has a volume on `disk` that can be read or is in use. */
+static bool holds_something(const char *proc_disks, const char *disk) {
+    char name[32], on[32], kind[16], flags[64];
+    for (const char *line = proc_disks; line != NULL && *line != '\0'; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : NULL) {
+        if (sscanf(line, "part %31s %31s %*s %*s %15s %63s", name, on, kind, flags) == 4 && strcmp(on, disk) == 0 &&
+            (strcmp(kind, "unknown") != 0 || strstr(flags, "mounted") != NULL)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+uint32_t launch_unformatted(const char *proc_disks, char names[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME]) {
+    char name[32], role[16];
+    uint32_t n = 0;
+    for (const char *line = proc_disks; line != NULL && *line != '\0' && n < LAUNCH_UNFORMATTED;
+         line = strchr(line, '\n') ? strchr(line, '\n') + 1 : NULL) {
+        if (sscanf(line, "disk %31s %*s %*s %*s %*s %15s", name, role) == 2 && strcmp(role, "system") != 0 &&
+            strlen(name) < LAUNCH_DISK_NAME && !holds_something(proc_disks, name)) {
+            snprintf(names[n++], LAUNCH_DISK_NAME, "%s", name);
+        }
+    }
+    return n;
+}
+
+bool launch_take_unformatted(char names[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME], uint32_t count) {
+    bool same = count == blanks;
+    for (uint32_t i = 0; same && i < count; i++) {
+        same = strcmp(names[i], blank_name[i]) == 0;
+    }
+    blanks = count < LAUNCH_UNFORMATTED ? count : LAUNCH_UNFORMATTED;
+    for (uint32_t i = 0; i < blanks; i++) {
+        snprintf(blank_name[i], sizeof blank_name[i], "%s", names[i]);
+        snprintf(blank_label[i], sizeof blank_label[i], "Unformatted (%s)", names[i]);
+    }
+    return !same;
 }
 
 const struct launch_entry *launch_menu(uint32_t *count) {

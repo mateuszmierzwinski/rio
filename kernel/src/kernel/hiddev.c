@@ -238,6 +238,7 @@ static bool config_read_patiently(uint32_t device, uint8_t *buf, uint32_t *len) 
 
 /* What is on the USB, kept for `/proc/usb`: every device found at boot, a keyboard or not. */
 static struct usblist_device on_the_bus[XHCI_DEVICES];
+static uint32_t on_the_bus_device[XHCI_DEVICES]; /* which device each line is */
 static uint32_t on_the_bus_count;
 
 static void list_device(uint32_t device, uint8_t *buf) {
@@ -252,7 +253,27 @@ static void list_device(uint32_t device, uint8_t *buf) {
     if (config_read_patiently(device, buf, &len)) {
         usblist_kinds(buf, len, d);
     }
-    on_the_bus_count++;
+    on_the_bus_device[on_the_bus_count++] = device;
+}
+
+void hiddev_usb_came(uint32_t device) {
+    uint8_t *buf = kmalloc(CONFIG_ROOM);
+    if (buf != NULL) {
+        list_device(device, buf);
+    }
+    kfree(buf);
+}
+
+void hiddev_usb_went(uint32_t device) {
+    uint32_t i = 0;
+    while (i < on_the_bus_count && on_the_bus_device[i] != device) {
+        i++;
+    }
+    for (; i + 1u < on_the_bus_count; i++) {
+        on_the_bus[i] = on_the_bus[i + 1u];
+        on_the_bus_device[i] = on_the_bus_device[i + 1u];
+    }
+    on_the_bus_count -= i < on_the_bus_count ? 1u : 0u;
 }
 
 uint32_t hiddev_usb_text(char *out, uint32_t room) {

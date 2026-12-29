@@ -397,7 +397,9 @@ static void put_volume(struct text *t, uint32_t i) {
 static uint32_t volumes_file(char *out, uint32_t room) {
     struct text t = {out, room, 0};
     for (uint32_t i = 0; i < disk_volume_count(); i++) {
-        put_volume(&t, i);
+        if (disk_volume_info(i) != NULL) {
+            put_volume(&t, i);
+        }
     }
     return t.at;
 }
@@ -409,7 +411,7 @@ static void put_xfs_volume_mounts(struct text *t) {
         const struct volinfo *v = disk_volume_info(i);
         bool ro = false;
         const char *at = volumes_mount_point_of(i, &ro);
-        if (at != NULL && !is_root_mount(at) && v->fstype[0] == 'x') {
+        if (v != NULL && at != NULL && !is_root_mount(at) && v->fstype[0] == 'x') {
             put(t, "/dev/%s %s xfs %s 0 0\n", v->name, at, ro ? "ro" : "rw");
         }
     }

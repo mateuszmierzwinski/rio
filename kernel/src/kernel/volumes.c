@@ -618,20 +618,39 @@ bool volumes_is_mount_point(const char *at) {
 /* An XFS volume flushed and marked unmounted under its lock held exclusive:
  * an operation in flight finishes first, and one that resolved this volume
  * before and waited for the lock finds it gone (`xfsmount.c`, `enter`). */
-static int put_down_xfs(struct xfs *fs) {
+static int put_down_xfs(struct xfs *fs, bool lost) {
     int rc;
     xfs_enter_exclusive(fs);
     rc = xfs_flush(fs);
-    if (rc == KERR_OK || rc == KERR_ROFS) {
+    if (rc == KERR_OK || rc == KERR_ROFS || lost) {
         fs->mounted = false;
     }
     xfs_leave(fs);
     return rc;
 }
 
+/* The volume in slot `v`, mounted at `at`, taken out of the table. `lost`:
+ * its disk is gone, so a flush that fails does not keep it (there is
+ * nowhere to write what it held). KERR_BUSY while a file under it is open. */
+static int take_out(struct volume *v, const char *at, bool lost) {
+    int rc;
+    if (busy_check != NULL && busy_check(at)) {
+        return KERR_BUSY;
+    }
+    rc = v->is_fat ? fatmount_flush(&v->fat) : put_down_xfs(&v->own, lost);
+    if (rc != KERR_OK && rc != KERR_ROFS && !lost) {
+        return rc;
+    }
+    if (v->is_fat) {
+        (void)vfs_umount(at);
+    }
+    kprintf("volumes: %s unmounted%s\n", at, lost ? " (its disk is gone)" : "");
+    release_slot(v);
+    return KERR_OK;
+}
+
 int volumes_umount(const char *at) {
     struct volume *v = entry_at(at);
-    int rc;
     if (v == NULL) {
         return KERR_INVAL;
     }
@@ -640,19 +659,14 @@ int volumes_umount(const char *at) {
     if (same_str(at, "/") || (!v->is_fat && v->use != &v->own)) {
         return KERR_BUSY;
     }
-    if (busy_check != NULL && busy_check(at)) {
-        return KERR_BUSY;
-    }
-    rc = v->is_fat ? fatmount_flush(&v->fat) : put_down_xfs(&v->own);
-    if (rc != KERR_OK && rc != KERR_ROFS) {
-        return rc;
-    }
-    if (v->is_fat) {
-        (void)vfs_umount(at);
-    }
-    kprintf("volumes: %s unmounted\n", at);
-    release_slot(v);
-    return KERR_OK;
+    return take_out(v, at, false);
+}
+
+int volumes_umount_lost(uint32_t vol) {
+    bool ro = false;
+    const char *at = volumes_mount_point_of(vol, &ro);
+    struct volume *v = at != NULL ? entry_at(at) : NULL;
+    return v == NULL ? KERR_OK : take_out(v, at, true);
 }
 
 uint32_t volumes_xfs_claim(const char *path) {

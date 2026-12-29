@@ -1465,6 +1465,8 @@ struct looked {
     struct panel_meter meter[PANEL_METERS];
     bool net_up, sound_on;
     char net_text[PANEL_STATUS_TEXT], sound_text[PANEL_STATUS_TEXT];
+    char blank[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME]; /* the disks that are not formatted */
+    uint32_t blanks;
 };
 
 /* **No lock between the two threads.** The looking thread is of the
@@ -1478,6 +1480,19 @@ static struct {
     struct looked latest;
 } look;
 
+/* The kernel's list of disks read for the ones nothing can be read from:
+ * each gets an icon on the desktop that opens the formatter (plan K10.7). */
+static void look_at_the_disks(struct looked *l) {
+    static char text[4096];
+    FILE *f = fopen("/proc/disks", "r");
+    size_t n = f != NULL ? fread(text, 1, sizeof text - 1u, f) : 0;
+    if (f != NULL) {
+        fclose(f);
+    }
+    text[n] = '\0';
+    l->blanks = launch_unformatted(text, l->blank);
+}
+
 static void look_at_the_files(struct looked *l) {
     struct stat st = {0};
     l->leaving = leaving_now();
@@ -1485,6 +1500,7 @@ static void look_at_the_files(struct looked *l) {
     l->settings_changed = l->settings_there ? st.st_mtime : 0;
     l->settings_size = l->settings_there ? st.st_size : 0;
     l->zone_changed = stat("/etc/localtime", &st) == 0 ? st.st_mtime : 0;
+    look_at_the_disks(l);
 }
 
 /* A live theme's picture for the step the clock is at, made when the theme
@@ -1554,6 +1570,18 @@ static bool a_new_look(struct looked *l) {
     return true;
 }
 
+/* The disks that are not formatted, as a look found them: when they are
+ * others than before, their icons are drawn and that part of the desktop
+ * shown anew. */
+static void take_the_blank_disks(const struct looked *l) {
+    char names[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME];
+    memcpy(names, l->blank, sizeof names);
+    if (launch_take_unformatted(names, l->blanks)) {
+        desktop_icons_changed(&d.wallpaper, d.panel_state.font);
+        scene_damage(&d.scene, desktop_coming_icons_at(d.back.height));
+    }
+}
+
 /* What a look found, taken into the desktop: the meters as they are, and the
  * settings, the zone and a farewell only when they changed (their files are
  * then read here: once, when the user changed something). */
@@ -1571,6 +1599,7 @@ static bool take_the_look(const struct looked *l) {
         take_zone();
     }
     put_theme_picture(atomic_exchange(&picture_made, NULL));
+    take_the_blank_disks(l);
     return icons_changed;
 }
 

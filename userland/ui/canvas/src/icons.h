@@ -31,6 +31,7 @@ enum icon {
     ICON_RESTART, /* an arrow going round */
     ICON_POWER,   /* shut down: the power mark */
     ICON_MEMORY,  /* a memory module: a board, its chips, its contacts */
+    ICON_BLANK_DISK, /* a drive nothing can be read from: a drive with a question mark on an amber dot */
     ICON_COUNT
 };
 

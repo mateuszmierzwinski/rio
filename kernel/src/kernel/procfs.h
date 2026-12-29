@@ -48,7 +48,7 @@ int procfs_add_link(const char *path, procfs_fn fn);
  * newline kept) and answers how many bytes it took, or an error; it says who
  * may (`uspace_euid`). The path must already be registered for reading.
  * KERR_NOENT when it is not. */
-#define PROCFS_WRITE_MAX 64u
+#define PROCFS_WRITE_MAX 192u
 typedef int32_t (*procfs_write_fn)(const char *text, uint32_t n);
 int procfs_add_writer(const char *path, procfs_write_fn fn);
 

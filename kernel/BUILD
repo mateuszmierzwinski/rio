@@ -1236,12 +1236,14 @@ cc_library(
     name = "storage",
     srcs = [
         "src/core/bcache.c",
+        "src/core/blockfill.c",
         "src/core/blockscale.c",
         "src/core/rwlock.c",
     ],
     hdrs = [
         "src/core/bcache.h",
         "src/core/blockdev.h",
+        "src/core/blockfill.h",
         "src/core/blockscale.h",
         "src/core/ports.h",
         "src/core/rwlock.h",
@@ -1432,6 +1434,36 @@ sh_test(
     srcs = ["test/fat_write_test.sh"],
     args = ["$(rootpath :fat_writecheck)"],
     data = [":fat_writecheck"],
+)
+
+# This kernel's own makers (partition tables, FAT, XFS; plan K10.7) judged by
+# sfdisk, fsck.fat and xfs_repair, and then written to by this kernel's
+# writers and judged again.
+cc_binary(
+    name = "mkfs_check",
+    srcs = ["test/mkfs_check.c"],
+    deps = [
+        ":fat",
+        ":partition",
+        ":parttable",
+        ":xfs",
+    ],
+)
+
+sh_test(
+    name = "mkfs_test",
+    size = "medium",
+    srcs = ["test/mkfs_test.sh"],
+    args = [
+        "$(rootpath :mkfs_check)",
+        "$(rootpath :xfs_writecheck)",
+        "$(rootpath :fat_writecheck)",
+    ],
+    data = [
+        ":fat_writecheck",
+        ":mkfs_check",
+        ":xfs_writecheck",
+    ],
 )
 
 # The writer judged by `xfs_repair` on filesystems `mkfs.xfs` made, with its
@@ -2223,6 +2255,28 @@ cc_library(
     ],
 )
 
+# The kernel's side of partitioning and formatting (/proc/disks, /proc/diskctl).
+cc_library(
+    name = "kernel_diskctl",
+    srcs = ["src/kernel/diskctl.c"],
+    hdrs = ["src/kernel/diskctl.h"],
+    strip_include_prefix = "src",
+    target_compatible_with = ["//kernel/platforms:riscv64"],
+    deps = [
+        ":console",
+        ":core_boot",
+        ":diskcmd",
+        ":fat",
+        ":kernel_disk",
+        ":kernel_random",
+        ":kernel_volumes",
+        ":kernel_wallclock",
+        ":kfmt",
+        ":parttable",
+        ":xfs",
+    ],
+)
+
 # A USB mass-storage device as a disk (plan K10.1).
 cc_library(
     name = "kernel_usbdisk",
@@ -2479,6 +2533,28 @@ cc_test(
     deps = [
         ":ktest",
         ":usbstor",
+    ],
+)
+
+# What a partitioning tool asks of the kernel, as text (/proc/diskctl).
+cc_library(
+    name = "diskcmd",
+    srcs = ["src/core/diskcmd.c"],
+    hdrs = ["src/core/diskcmd.h"],
+    strip_include_prefix = "src",
+    deps = [
+        ":core_boot",
+        ":parttable",
+    ],
+)
+
+cc_test(
+    name = "diskcmd_test",
+    size = "small",
+    srcs = ["test/diskcmd_test.c"],
+    deps = [
+        ":diskcmd",
+        ":ktest",
     ],
 )
 
@@ -2774,6 +2850,18 @@ cc_library(
     hdrs = ["src/core/partition.h"],
     strip_include_prefix = "src",
     deps = [":storage"],
+)
+
+# Writing a partition table, DOS or GPT (plan K10.7): the reader's other half.
+cc_library(
+    name = "parttable",
+    srcs = ["src/core/parttable.c"],
+    hdrs = ["src/core/parttable.h"],
+    strip_include_prefix = "src",
+    deps = [
+        ":partition",
+        ":storage",
+    ],
 )
 
 cc_library(
@@ -3602,6 +3690,7 @@ cc_library(
         ":drivers_usb",
         ":kernel_hiddev",
         ":kernel_usbdisk",
+        ":kernel_diskctl",
         ":drivers_spi",
         ":drivers_wdt",
         ":drivers_gpio",

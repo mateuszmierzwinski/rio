@@ -47,4 +47,10 @@ int hiddev_restart(void);
  * when the ports were last looked at, a keyboard or mouse or not. */
 uint32_t hiddev_usb_text(char *out, uint32_t room);
 
+/* A device came after the boot, or one went (xhci_rescan): the list
+ * `/proc/usb` shows follows. Keyboards and mice themselves are still taken
+ * at boot only. */
+void hiddev_usb_came(uint32_t device);
+void hiddev_usb_went(uint32_t device);
+
 #endif

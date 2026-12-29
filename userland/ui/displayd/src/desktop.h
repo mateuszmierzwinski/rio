@@ -68,6 +68,14 @@ void panel_add_task(struct panel_state *st, uint32_t window, enum icon icon, con
  * left side (font NULL: the icons alone). */
 void desktop_icons(struct canvas *wallpaper, const struct canvas_font *font);
 
+/* The icons that come and go (a disk that is not formatted) drawn again
+ * after they changed (launch_take_unformatted), the wallpaper put back
+ * under the ones that went. The rest of the wallpaper is left as it is. */
+void desktop_icons_changed(struct canvas *wallpaper, const struct canvas_font *font);
+
+/* Where on the screen those icons are: what to show anew after a change. */
+struct canvas_rect desktop_coming_icons_at(int32_t height);
+
 /* The Menu's tab drawn onto the wallpaper, a bubble out of the screen's top
  * left corner (Matt, 2026-12-23: not a button as wide as the panel). */
 void desktop_menu_tab(struct canvas *wallpaper, const struct canvas_font *font);
