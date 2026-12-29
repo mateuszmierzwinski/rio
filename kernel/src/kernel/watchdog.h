@@ -39,9 +39,6 @@ int watchdog_start(const struct watchdog_port *port, uint32_t seconds, uint32_t 
  * its watchdog on shutdown for the same reason. */
 void watchdog_stop(void);
 
-/* How many times it has been fed, by anyone. */
-uint64_t watchdog_feeds(void);
-
 /* Feeds it now if the kernel is the one that does: for the debugger, which
  * stops the beat that would. */
 void watchdog_keep_alive(void);

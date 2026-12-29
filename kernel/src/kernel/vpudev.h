@@ -30,6 +30,4 @@ void vpudev_install(const struct fdt *fdt);
 /* The unit on and its firmware running; KERR_OK when it already was. */
 int vpudev_boot(void);
 
-void vpudev_firmware(struct vpu_firmware *out);
-
 #endif

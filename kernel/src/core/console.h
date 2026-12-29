@@ -37,10 +37,4 @@ void console_queue(const char *buf, size_t len, bool translate);
 
 bool console_untranslated(void);
 
-/* Whether a port has been attached yet. Output before that is dropped by
- * the console — but it is still *kept* by the log, which is the whole
- * reason the log exists: the earliest lines of a boot are the ones most
- * likely to matter and least likely to be watched. */
-bool console_attached(void);
-
 #endif

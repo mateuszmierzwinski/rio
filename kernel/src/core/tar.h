@@ -32,10 +32,6 @@ struct tar_entry {
  * the buffer), or KERR_INVAL for a corrupt header. */
 int tar_next(const uint8_t *archive, size_t len, size_t *offset, struct tar_entry *out);
 
-/* Finds path (normalised as above). KERR_OK, KERR_NOENT, or KERR_INVAL
- * when a corrupt header is met before the entry. */
-int tar_lookup(const uint8_t *archive, size_t len, const char *path, struct tar_entry *out);
-
 /* Normalises path into out (TAR_NAME_MAX bytes). KERR_NAMETOOLONG if it
  * does not fit. */
 int tar_normalise(const char *path, char *out);

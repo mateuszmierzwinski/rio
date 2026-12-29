@@ -71,21 +71,9 @@ void nvme_irq_probe_only(bool on);
  * assumption needs. Enables nothing at the interrupt controller. */
 void nvme_measure_intx(const struct fdt *fdt, uint32_t mask, uint32_t source);
 
-/* Waits that timed out rather than being woken — the number that says
- * whether arming actually helped. */
-uint64_t nvme_interrupts_missed_count(void);
-
-/* Flush commands sent (0 on a drive without a volatile write cache, where a
- * flush has nothing to do), and completions found at the queue head that
- * named another command — which serialisation keeps at 0 (nvme_io.h). */
-uint64_t nvme_flush_count(void);
-uint64_t nvme_completion_mismatches_count(void);
-
 /* What it found, for the boot log: the model as the drive reports it, and
  * its geometry. */
 const char *nvme_model(void);
-uint64_t nvme_blocks(void);
-uint32_t nvme_block_size(void);
 
 /* The drive's temperatures now, in millidegrees Celsius, read with the
  * standard SMART / Health log page: `mdeg[0]` the composite one, `mdeg[n]`
@@ -95,10 +83,5 @@ uint32_t nvme_block_size(void);
  * its wait lets the kernel lock go), so this is asked seldom and never from
  * an interrupt. A read: nothing on the drive changes. */
 uint32_t nvme_temperatures(int32_t mdeg[9]);
-
-/* Whether the drive takes deallocate (TRIM), from Identify Controller's
- * ONCS, and whether a deallocated block then reads as zeroes (DLFEAT). */
-bool nvme_can_deallocate(void);
-bool nvme_deallocated_reads_zero(void);
 
 #endif

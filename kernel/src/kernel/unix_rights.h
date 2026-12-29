@@ -49,7 +49,4 @@ void unix_rights_drop(struct unix_rights *r);
  * installed; *all says whether that was every one. */
 uint32_t unix_rights_install(struct unix_rights *r, int32_t *fds, uint32_t room, bool cloexec, bool *all);
 
-/* How many files are in flight, for every user together (/proc and tests). */
-uint32_t unix_rights_in_flight(void);
-
 #endif

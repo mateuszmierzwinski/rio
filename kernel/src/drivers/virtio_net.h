@@ -43,8 +43,4 @@ void virtio_net_poll(struct netif *nif);
  * is no device. */
 uint32_t virtio_net_irq(void);
 
-/* How many frames have been received and sent, and how many were dropped
- * because nothing could be posted back. */
-void virtio_net_counters(uint64_t *received, uint64_t *sent, uint64_t *dropped);
-
 #endif

@@ -240,11 +240,6 @@ void knet_report_counters(void) {
             t->sack_blocks_sent, t->sack_blocks_received, t->window_updates, t->acks_unsent);
 }
 
-void knet_set_dns(ip4_t dns) {
-    dns_override = dns;
-    knet.nif.dns = dns;
-}
-
 void knet_poll_locked(void (*poll)(void)) {
     bool took = !klock_held() && klock_enter();
     if (poll != NULL) {

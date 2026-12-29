@@ -99,10 +99,6 @@ int xfs_btree_update(struct xfs_btree_cur *cur, const uint8_t *rec);
 int xfs_btree_insert(struct xfs_btree_cur *cur, const uint8_t *rec);
 int xfs_btree_delete(struct xfs_btree_cur *cur);
 
-/* The blocks one insert can take from the supply — a split at every level
- * and a new root — and so what the supply must hold before one. */
-uint32_t xfs_btree_worst_case(const struct xfs_btree_cur *cur);
-
 
 /* ── a whole tree at once (repair, R5) ─────────────────────────────────────
  *

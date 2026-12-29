@@ -181,10 +181,6 @@ int xfs_btree_open(struct xfs_btree_cur *cur, struct xfs *fs, const struct xfs_b
     return cur->levels == 0 || cur->levels > XFS_BTREE_MAXLEVELS ? KERR_IO : KERR_OK;
 }
 
-uint32_t xfs_btree_worst_case(const struct xfs_btree_cur *cur) {
-    return cur->levels + 1u;
-}
-
 /* ── keys ──────────────────────────────────────────────────────────────── */
 
 /* The larger of two keys into `into`. */

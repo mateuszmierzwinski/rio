@@ -60,10 +60,6 @@ void dwmac_enable_rx_interrupt(void);
  * Zero when there is no device or the tree named none. */
 uint32_t dwmac_irq(void);
 
-/* Takes every frame on the wire. A diagnostic: it separates "the frame is
- * not arriving" from "the frame arrives and the address filter drops it". */
-void dwmac_set_promiscuous(bool on);
-
 /* The receive filter and address registers as the controller holds them. */
 void dwmac_report_filter(void);
 

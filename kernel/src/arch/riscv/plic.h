@@ -77,6 +77,5 @@ void plic_complete(uint32_t irq);
  * the context is worth printing because it is the part nobody can guess. */
 phys_t plic_base(void);
 uint32_t plic_context(void);
-bool plic_ready(void);
 
 #endif

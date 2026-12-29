@@ -85,11 +85,6 @@ long sbi_hart_stop(void) {
     return sbi_call(SBI_EXT_HSM, SBI_HSM_HART_STOP, 0, 0, 0, 0).error;
 }
 
-long sbi_hart_status(uint64_t hartid) {
-    struct sbi_ret r = sbi_call(SBI_EXT_HSM, SBI_HSM_HART_STATUS, (long)hartid, 0, 0, 0);
-    return r.error == SBI_SUCCESS ? r.value : r.error;
-}
-
 /* RFENCE: "RFNC" as four ASCII bytes, which is how the specification names
  * its extensions. */
 #define SBI_EXT_RFENCE 0x52464E43u

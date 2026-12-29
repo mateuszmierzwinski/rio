@@ -33,6 +33,4 @@ void waitq_init(struct waitq *wq, struct sleep_port sleep, struct clock_port clo
  * clock port's nanoseconds) passes with it still false. */
 int waitq_wait(struct waitq *wq, bool (*cond)(void *ctx), void *ctx, uint64_t deadline_ns);
 
-void waitq_wake(struct waitq *wq);
-
 #endif

@@ -363,11 +363,6 @@ static bool walks_through_borrowed(const struct pgtable *pt, virt_t va) {
     return (pt->borrowed[slot / 64u] & (1ull << (slot % 64u))) != 0;
 }
 
-uint64_t pgtable_table_entry(phys_t table) {
-    publish_barrier();
-    return pte_make(table, PTE_V);
-}
-
 int pgtable_map(struct pgtable *pt, virt_t va, phys_t pa, uint64_t size, uint64_t prot) {
     uint32_t level = level_for_size(size);
     uint64_t *table;
@@ -585,11 +580,6 @@ static uint64_t *leaf_entry(const struct pgtable *pt, virt_t va) {
         table = pt->mem.to_virt(pt->mem.self, pte_phys(pte));
     }
     return (uint64_t *)&table[index_at(va, 0)];
-}
-
-bool pgtable_accessed(const struct pgtable *pt, virt_t va) {
-    const uint64_t *entry = leaf_entry((struct pgtable *)pt, va);
-    return entry != NULL && pte_is_leaf(*entry) && (*entry & PTE_A) != 0;
 }
 
 bool pgtable_set_accessed(struct pgtable *pt, virt_t va, bool dirty) {

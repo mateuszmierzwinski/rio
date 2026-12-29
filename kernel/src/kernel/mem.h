@@ -108,24 +108,15 @@ void *kzalloc(uint32_t bytes);
  * let the kernel lock go (a program's image was 11 ms of the lock in one free,
  * plan K4). */
 #define KFREE_PIECE_PAGES 256u
-void kfree_in_pieces(void *p, void (*between)(void));
 void kfree(void *p);
 
 /* What is left, in whole pages, and what there was to begin with. For the
  * boot log and for a test that wants to prove nothing leaked. */
 uint32_t mem_free_pages_count(void);
 
-/* Frees refused because they reached the firmware, the kernel image or the
- * page-table arena (each one a caller freeing what it never owned). */
-uint32_t mem_refused_frees(void);
-
 /* Whether any of [phys, phys+bytes) is the firmware's, the kernel image's or
  * the page-table arena's: frames no allocation may ever return. */
 bool mem_range_is_kept(phys_t phys, uint64_t bytes);
 uint32_t mem_total_pages(void);
-
-/* The page port the heap draws from, for anything else that needs frames
- * through an interface rather than directly. */
-struct page_port mem_page_port(void);
 
 #endif

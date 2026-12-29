@@ -50,8 +50,6 @@ int fdobjects_open_epoll(uint32_t flags);
  * call resumes where this one stopped. */
 int32_t fdobjects_getdents(struct file *f, void *buf, uint32_t room);
 
-int fdobjects_open_path(const char *path, uint32_t flags);
-
 /* `fdobjects_open_path` with the mode a created file gets (less the
  * umask), which is openat's third argument. */
 int fdobjects_open_path_mode(const char *path, uint32_t flags, uint32_t mode);
@@ -88,18 +86,8 @@ struct pagecache_file *fdobjects_pages_of(int32_t fd);
  * cache; KERR_NOTSUP for any other, which the caller cuts by path. */
 int fdobjects_truncate(int32_t fd, uint64_t size);
 
-/* The path of a descriptor that is a regular file on a disk, read or
- * written; NULL for a directory and everything else. */
-const char *fdobjects_regular_path(int32_t fd);
-
-/* Writes n bytes of the kernel's own at `off` of the file at `path`, through
- * whichever filesystem it is on. May sleep. */
-int fdobjects_write_path_at(const char *path, uint64_t off, const void *bytes, uint32_t n);
-
 /* How many descriptors hold `path` open for writing. */
 uint32_t fdobjects_writers_of(const char *path);
-
-int fdobjects_file_bytes(int32_t fd, const uint8_t **bytes, uint32_t *size);
 
 /* The file object itself, or NULL when that descriptor is not a regular
  * file. A mapping holds a reference to it, so that closing the descriptor
@@ -171,9 +159,6 @@ int fdobjects_identity_of(int32_t fd, uint64_t *identity);
 int fdobjects_stat_of(int32_t fd, uint32_t *mode, uint64_t *size, uint32_t *nlink,
                       uint64_t *ino);
 
-int64_t fdobjects_seek_for_test(int32_t fd, int64_t offset, uint32_t whence);
-int32_t fdobjects_read_for_test(int32_t fd, void *buf, uint32_t n);
-
 /* One registration in an epoll instance, as user space passes it.
  *
  * **Not packed.** `struct epoll_event` carries `__attribute__((packed))` in
@@ -213,10 +198,6 @@ int fdobjects_epoll_ctl(int32_t epfd, int32_t op, int32_t fd,
 /* Collects whatever is ready, up to `max`. Reports how many — 0 means
  * nothing is ready now, which is not an error. */
 int fdobjects_epoll_collect(int32_t epfd, struct user_epoll_event *out, uint32_t max);
-
-/* Whether anything registered in this instance is ready, without collecting
- * — for a waiter deciding whether to sleep. */
-bool fdobjects_epoll_has_events(int32_t epfd);
 
 /* The path a directory descriptor was opened at, or NULL when f is not
  * one: what a *at call resolves a relative path against. */

@@ -75,12 +75,4 @@ int i2c_dw_transfer(struct i2c_dw *bus, uint8_t addr, const uint8_t *out, uint32
  * responses from a caller. */
 int i2c_dw_read_u8(struct i2c_dw *bus, uint8_t addr, uint8_t reg, uint8_t *out);
 
-/* Writes one 8-bit register. Same errors.
- *
- * **No read-back here.** A register that does not take the value is a fact
- * about the *device*, not the bus, and only the caller knows whether reading
- * it back is meaningful — some PMIC registers are write-only and some change
- * what they report. The regulator driver above this does the check. */
-int i2c_dw_write_u8(struct i2c_dw *bus, uint8_t addr, uint8_t reg, uint8_t value);
-
 #endif

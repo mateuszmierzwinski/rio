@@ -83,11 +83,6 @@ bool ktty_ready(void);
 /* How many bytes of completed line a read would take now (`FIONREAD`). */
 uint32_t ktty_pending(void);
 
-/* Whether typed bytes are echoed, and switching it (`TCSETS` with or
- * without `ECHO`, which is how a password prompt hides what is typed). */
-bool ktty_echo(void);
-void ktty_set_echo(bool on);
-
 /* The terminal's mode, as `TCGETS`/`TCSETS` carry it (Linux's flag words
  * and nineteen control characters). */
 #define KTTY_NCC 19u

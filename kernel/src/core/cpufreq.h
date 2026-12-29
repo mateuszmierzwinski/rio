@@ -55,11 +55,6 @@ struct cpufreq_policy {
  * board's table, and the kernel refuses it rather than acting on it. */
 bool cpufreq_policy_valid(const struct cpufreq_policy *p);
 
-/* The operating point to be at. `at` is the current index; the answer is
- * never more than one step away from it, so a sweep is gradual and every
- * step is a decision that can be logged. */
-uint32_t cpufreq_pick(const struct cpufreq_policy *p, uint32_t at, int32_t temp_mC, uint32_t load_pct);
-
 /* Why the last pick moved, for the log. */
 enum cpufreq_reason {
     CPUFREQ_HOLD,

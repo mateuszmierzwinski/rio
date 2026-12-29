@@ -137,7 +137,4 @@ void volumes_set_busy_check(bool (*fn)(const char *at));
  * a volume at `/`), 0 for none — the vfs table's claim hook. */
 uint32_t volumes_xfs_claim(const char *path);
 
-/* Whether a path names the virtual `/volumes` directory itself. */
-bool volumes_is_the_dir(const char *path);
-
 #endif

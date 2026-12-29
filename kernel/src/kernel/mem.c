@@ -113,11 +113,6 @@ static void heap_free_page(void *self, void *virt, uint32_t npages) {
     (void)pmm_free(&frames, mmu_virt_to_phys(virt), npages);
 }
 
-struct page_port mem_page_port(void) {
-    struct page_port p = {.alloc = heap_alloc_page, .free = heap_free_page, .self = NULL};
-    return p;
-}
-
 /* What must never be handed out.
  *
  * **Everything below the kernel's load address belongs to the firmware.**
@@ -147,10 +142,6 @@ struct page_port mem_page_port(void) {
  * and the board froze (2026-12-15). Refused here, and the caller named. */
 static phys_t kept_lo, kept_hi, arena_lo, arena_hi, tree_lo, tree_hi;
 static uint32_t refused_frees;
-
-uint32_t mem_refused_frees(void) {
-    return refused_frees;
-}
 
 static bool overlaps(phys_t a, uint64_t bytes, phys_t lo, phys_t hi) {
     return a < hi && a + bytes > lo;
@@ -397,10 +388,6 @@ void *kzalloc(uint32_t bytes) {
 
 void kfree(void *p) {
     (void)kheap_free(&heap, p);
-}
-
-void kfree_in_pieces(void *p, void (*between)(void)) {
-    (void)kheap_free_in_pieces(&heap, p, KFREE_PIECE_PAGES, between);
 }
 
 uint32_t mem_free_pages_count(void) {

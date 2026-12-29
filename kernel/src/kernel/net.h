@@ -42,12 +42,6 @@ void knet_start_alone(void);
  * gateway may be 0, which means nothing is routed off the segment. */
 void knet_start_static(ip4_t addr, uint32_t prefix, ip4_t gateway, ip4_t dns);
 
-/* Overrides the resolver the lease advertised, which is what
- * minikern.dns=<ip> is for: a board on a network whose DHCP points at a
- * resolver it cannot reach, and the DNS test, which runs a resolver of its
- * own. Takes effect for every /etc/resolv.conf opened afterwards. */
-void knet_set_dns(ip4_t dns);
-
 /* Waits, with interrupts open, until DHCP has given the interface an
  * address. KERR_OK, or KERR_TIMEDOUT after timeout_ms.
  *

@@ -262,7 +262,3 @@ int drmdev_install(void) {
     rc = rc != KERR_OK ? rc : install_node("/dev/dri/card0", &primary, 0);
     return rc != KERR_OK ? rc : install_node("/dev/dri/renderD128", &render, DRM_RENDER_MINOR);
 }
-
-uint32_t drmdev_clients(void) {
-    return clients;
-}

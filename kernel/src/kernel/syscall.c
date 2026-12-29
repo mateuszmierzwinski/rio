@@ -2619,10 +2619,6 @@ uint64_t syscall_count(void) {
     return calls;
 }
 
-uint64_t syscall_unimplemented(void) {
-    return refused;
-}
-
 int syscall_resolve_for_test(const char *given, uint32_t *mode, uint64_t *size, uint32_t *nlink) {
     char path[OPEN_MAX_PATH];
     uint32_t n = 0;

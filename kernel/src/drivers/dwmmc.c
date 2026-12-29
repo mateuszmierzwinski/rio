@@ -119,10 +119,6 @@ static struct {
  * make debuggable rather than silent. */
 #define DATA_OVER_TIMEOUT_NS 2000000000ull
 
-uint64_t dwmmc_interrupts_missed(void) {
-    return mmc.interrupts_missed;
-}
-
 void dwmmc_arm_only(bool on) {
     mmc.arm_only = on;
 }
@@ -527,10 +523,6 @@ static bool high_speed_allowed = true;
 
 void dwmmc_allow_high_speed(bool on) {
     high_speed_allowed = on;
-}
-
-bool dwmmc_high_speed(void) {
-    return mmc.high_speed;
 }
 
 static int dw_run_faster(void *self) {
@@ -948,12 +940,4 @@ int dwmmc_init(const struct fdt *fdt, struct blockdev *out) {
         }
     }
     return KERR_NOENT;
-}
-
-const char *dwmmc_path(void) {
-    return mmc.up ? mmc.path : "";
-}
-
-uint64_t dwmmc_blocks(void) {
-    return mmc.card.blocks;
 }

@@ -209,10 +209,6 @@ uint32_t plic_context(void) {
     return plic.context;
 }
 
-bool plic_ready(void) {
-    return plic.up;
-}
-
 void plic_this_hart_takes_externals(uint64_t hart) {
     if (!plic.up || hart >= PLIC_HARTS || plic.hart_context[hart] == NO_CONTEXT) {
         return;

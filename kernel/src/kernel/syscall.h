@@ -264,7 +264,6 @@ bool syscall_steps_over_ecall(const struct trapframe *tf);
  * unimplemented. The second number is the one to watch while bringing a
  * runtime up. */
 uint64_t syscall_count(void);
-uint64_t syscall_unimplemented(void);
 
 /* Calls of number `nr` since boot (0 for a number past SYSCALL_COUNTED),
  * and its name ("?" when there is no such call). */

@@ -79,7 +79,3 @@ int govern_start(const struct cpufreq_policy *policy, enum governor_mode mode,
             policy->throttle_mC, policy->critical_mC);
     return timer_add_housekeeping_every(govern_from_beat, DECIDE_EVERY_NS);
 }
-
-uint32_t govern_moves(void) {
-    return governor.moves;
-}

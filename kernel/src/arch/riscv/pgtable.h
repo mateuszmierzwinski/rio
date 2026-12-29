@@ -210,10 +210,6 @@ void pgtable_destroy_stepwise(struct pgtable *pt, void (*between)(void));
  * matters. Returns KERR_INVAL for a bad size, a misaligned address, a
  * virtual address that is not sign-extended, or an attempt to replace an
  * existing mapping; KERR_NOMEM when a table cannot be allocated. */
-/* A table entry pointing at `table`, with the publish barrier already done.
- * For a caller that has to install a level-1 table of its own — giving a
- * process its own table for a gigapage instead of sharing the kernel's. */
-uint64_t pgtable_table_entry(phys_t table);
 
 int pgtable_map(struct pgtable *pt, virt_t va, phys_t pa, uint64_t size, uint64_t prot);
 
@@ -264,22 +260,6 @@ void pgtable_each_leaf(const struct pgtable *pt,
 /* Records that `va`'s page has gone out to `slot`, replacing its mapping
  * with an invalid entry that remembers where. The page must be mapped now;
  * KERR_NOENT when it is not. */
-/* The **accessed** bit of a leaf entry, read and cleared.
- *
- * `pgtable_map` sets `PTE_A` on every mapping it makes, deliberately — an
- * implementation that *faults* to set it would fault on every first access,
- * and this kernel would rather not depend on which kind of core it is on.
- * The consequence for a reclaim sweep is that a page's `A` means "mapped or
- * touched" the first time it is seen and "touched since I last looked"
- * every time after, which is exactly how a clock algorithm expects to be
- * told: the first pass clears, later passes decide.
- *
- * **Clearing it needs the translation flushed**, which the caller does.
- * A hart whose TLB holds the entry with `A` already set has no reason to
- * write the table again, so without a flush the bit would stay clear
- * however much the page is used — and a clock would evict the busiest page
- * on the machine. */
-bool pgtable_accessed(const struct pgtable *pt, virt_t va);
 bool pgtable_clear_accessed(struct pgtable *pt, virt_t va);
 
 /* Sets `A` (and `D` for a store) on a leaf entry, which **this core

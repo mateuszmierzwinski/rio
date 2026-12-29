@@ -62,8 +62,6 @@ struct drm_request {
 
 int drmdev_install(void);
 
-/* How many are open now, and the first of them. */
-uint32_t drmdev_clients(void);
 struct drm_client *drmdev_first_client(void);
 
 #endif

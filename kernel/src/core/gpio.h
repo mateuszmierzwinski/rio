@@ -34,13 +34,4 @@ static inline bool gpio_is_r_port(struct gpio_pin pin) {
     return pin.port == GPIO_PORT_L;
 }
 
-/* Parses a name of the form "PA10" or "pa10" — the P is optional, the
- * letter is the port and the number is the pin. **PA..PH and PL** are
- * accepted; PL because that is where a board's CPU-supply switch is.
- * False for anything else, including a port letter this chip has no
- * controller for, a pin past 31, and trailing rubbish: a mis-typed pin
- * would drive the wrong line, and guessing which one was meant is not
- * something a kernel should do. */
-bool gpio_parse(const char *name, uint32_t len, struct gpio_pin *out);
-
 #endif

@@ -56,11 +56,6 @@ uint32_t cpufreq_decide(const struct cpufreq_policy *p, uint32_t at, int32_t tem
     return here;
 }
 
-uint32_t cpufreq_pick(const struct cpufreq_policy *p, uint32_t at, int32_t temp_mC, uint32_t load_pct) {
-    enum cpufreq_reason why;
-    return cpufreq_decide(p, at, temp_mC, load_pct, &why);
-}
-
 const char *cpufreq_reason_name(enum cpufreq_reason why) {
     switch (why) {
     case CPUFREQ_CRITICAL:

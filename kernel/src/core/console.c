@@ -94,7 +94,3 @@ void console_queue(const char *buf, size_t len, bool translate) {
 bool console_untranslated(void) {
     return attached.write_untranslated != NULL;
 }
-
-bool console_attached(void) {
-    return attached.write != NULL;
-}

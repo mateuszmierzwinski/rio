@@ -45,14 +45,6 @@ static void refund(uint32_t uid, uint32_t count) {
     flying[i].files -= count < flying[i].files ? count : flying[i].files;
 }
 
-uint32_t unix_rights_in_flight(void) {
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < USERS; i++) {
-        n += flying[i].files;
-    }
-    return n;
-}
-
 /* The record's first `have` files let go, the record freed, its user
  * refunded for all it was charged. */
 static void let_go(struct unix_rights *r, uint32_t have) {

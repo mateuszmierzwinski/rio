@@ -249,10 +249,6 @@ void inno_hdmi_power_down(void) {
     put(PHY_PRE_PLL, (uint8_t)(*reg(PHY_PRE_PLL) | PRE_PLL_DOWN));
 }
 
-bool inno_hdmi_plls_locked(void) {
-    return regs != NULL && (*reg(PHY_PRE_PLL_LOCK) & 1u) != 0 && (*reg(PHY_POST_PLL_LOCK) & 1u) != 0;
-}
-
 /* Starts a read of 128 bytes at `word` of `segment` into the FIFO and waits
  * for the transmitter to say it is there. */
 static int fetch_block(uint8_t segment, uint8_t word) {
@@ -286,10 +282,4 @@ int inno_hdmi_read_edid(uint8_t block, uint8_t out[EDID_BLOCK_BYTES]) {
     }
     put(INT_MASK1, 0x00u);
     return KERR_OK;
-}
-
-void inno_hdmi_colour_bars(bool on) {
-    if (regs != NULL) {
-        put(COLORBAR, on ? COLORBAR_BIST : COLORBAR_NORMAL);
-    }
 }

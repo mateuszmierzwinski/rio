@@ -143,14 +143,6 @@ void xfsmount_refuse_replay(bool on) {
     fs.no_replay = on;
 }
 
-const char *xfsmount_label(void) {
-    return fs.label;
-}
-
-bool xfsmount_present(void) {
-    return mounted;
-}
-
 /* What a directory walk reports back. The callback form is the filesystem's,
  * so the counting happens here rather than in it. */
 struct listing {

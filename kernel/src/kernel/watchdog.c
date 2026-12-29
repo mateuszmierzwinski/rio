@@ -180,7 +180,3 @@ void watchdog_keep_alive(void) {
         feed();
     }
 }
-
-uint64_t watchdog_feeds(void) {
-    return wd.feeds;
-}

@@ -875,14 +875,6 @@ void dwmac_report_filter(void) {
             nic.mac[1], nic.mac[2], nic.mac[3], nic.mac[4], nic.mac[5]);
 }
 
-void dwmac_set_promiscuous(bool on) {
-    if (!nic.present) {
-        return;
-    }
-    wr(MAC_PACKET_FILTER, on ? MAC_FILTER_PR : 0u);
-    dwmac_report_filter();
-}
-
 uint32_t dwmac_irq(void) {
     return nic.present ? nic.irq : 0u;
 }

@@ -538,10 +538,6 @@ const char *volumes_mount_point_of(uint32_t vol, bool *readonly) {
     return NULL;
 }
 
-bool volumes_is_the_dir(const char *path) {
-    return same_str(path, VOLUMES_DIR) || same_str(path, VOLUMES_DIR "/");
-}
-
 /* ── mount(2) and umount2(2) of a block volume ─────────────────────────── */
 
 /* What decides "in use": the composition root's, because the descriptor

@@ -256,10 +256,6 @@ void file_discard(struct file *f);
  * point: a waiter that polls cannot sleep. */
 void file_readiness_changed(struct file *f);
 
-/* The generation counter across every file, which an epoll waiter can
- * watch: if it has not moved, nothing has become ready. */
-uint32_t file_readiness_generation(void);
-
 /* What a file can do now, honouring a NULL `poll` as "ready". */
 uint32_t file_poll(struct file *f);
 

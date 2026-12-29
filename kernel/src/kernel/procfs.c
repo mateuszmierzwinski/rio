@@ -341,25 +341,6 @@ int procfs_generate(const char *path, char *out, uint32_t room, uint32_t *wrote)
     return KERR_OK;
 }
 
-/* The leaf of each registered path, for listing `/proc` itself. The paths
- * are all `/proc/<name>`, so the leaf is what follows the last separator —
- * computed rather than stored, because storing it would be a second copy of
- * the same string to keep in step. */
-const char *procfs_name_at(uint32_t index) {
-    const char *path;
-    uint32_t cut = 0;
-    if (index >= count) {
-        return NULL;
-    }
-    path = files[index].path;
-    for (uint32_t i = 0; path[i] != '\0'; i++) {
-        if (path[i] == '/') {
-            cut = i + 1u;
-        }
-    }
-    return path + cut;
-}
-
 const char *procfs_path_at(uint32_t index) {
     return index < count ? files[index].path : NULL;
 }

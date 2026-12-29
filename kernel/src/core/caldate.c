@@ -38,17 +38,3 @@ static bool fields_are_a_date(uint32_t year, uint32_t month, uint32_t day, uint3
      * clock reports, and accepting one would move every later instant. */
     return hour < 24u && minute < 60u && second < 60u;
 }
-
-uint64_t caldate_to_unix(uint32_t year, uint32_t month, uint32_t day, uint32_t hour, uint32_t minute,
-                         uint32_t second) {
-    uint64_t days;
-    if (!fields_are_a_date(year, month, day, hour, minute, second)) {
-        return 0;
-    }
-    days = days_before_year(year);
-    for (uint32_t m = 1u; m < month; m++) {
-        days += days_in_month(year, m);
-    }
-    days += day - 1u;
-    return ((days * 24ull + hour) * 60ull + minute) * 60ull + second;
-}

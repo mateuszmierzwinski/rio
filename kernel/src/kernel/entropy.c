@@ -27,10 +27,6 @@ void entropy_add_timing(uint32_t cycles) {
     samples += samples < 0xffffffffu ? 1u : 0u;
 }
 
-uint32_t entropy_samples(void) {
-    return samples;
-}
-
 /* Reads the pool through SHA-256, in counter mode so that a longer request
  * is not the same block repeated — and so that reading it does not hand out
  * the pool itself. */

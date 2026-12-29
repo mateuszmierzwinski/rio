@@ -338,10 +338,6 @@ void file_readiness_changed(struct file *f) {
     pollwait_changed(f); /* who sleeps in poll, select or epoll_pwait for it */
 }
 
-uint32_t file_readiness_generation(void) {
-    return readiness_generation;
-}
-
 uint32_t file_poll(struct file *f) {
     if (f == NULL) {
         return EPOLLERR;

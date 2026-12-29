@@ -42,7 +42,4 @@ void entropy_add_timing(uint32_t cycles);
  * weaker than it asked for. */
 bool entropy_fill(void *buf, uint32_t len);
 
-/* How many samples have been mixed in, for the log and for a test. */
-uint32_t entropy_samples(void);
-
 #endif

@@ -174,15 +174,6 @@ uint32_t ktty_pending(void) {
     return term.line.ready;
 }
 
-bool ktty_echo(void) {
-    return term.line.echo;
-}
-
-void ktty_set_echo(bool on) {
-    term.line.echo = on;
-    term.mode.lflag = on ? term.mode.lflag | T_ECHO : term.mode.lflag & ~T_ECHO;
-}
-
 void ktty_get_mode(struct ktty_mode *out) {
     *out = term.mode;
     out->lflag = term.line.echo ? out->lflag | T_ECHO : out->lflag & ~T_ECHO;

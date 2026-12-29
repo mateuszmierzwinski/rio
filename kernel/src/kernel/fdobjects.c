@@ -581,30 +581,6 @@ static int diskfile_load(struct diskfile *d) {
     return KERR_OK;
 }
 
-/* The bytes behind a descriptor, for a mapping to be backed from — loaded
- * now if they were not, which is why only `mmap` calls this (it may sleep)
- * — and `KERR_NODEV` for a descriptor that is not a file, which is `mmap`'s
- * answer for a console or a socket. */
-int fdobjects_file_bytes(int32_t fd, const uint8_t **bytes, uint32_t *size) {
-    struct file *f = fd_use(fd);
-    struct diskfile *d;
-    int rc;
-    if (f == NULL) {
-        return KERR_BADF;
-    }
-    if (f->ops != &diskfile_ops) {
-        return KERR_NODEV;
-    }
-    d = f->priv;
-    rc = diskfile_load(d);
-    if (rc != KERR_OK) {
-        return rc;
-    }
-    *bytes = d->bytes;
-    *size = d->mapped_size;
-    return KERR_OK;
-}
-
 struct file *fdobjects_file_of(int32_t fd) {
     struct file *f = fd_use(fd);
     return f != NULL && f->ops == &diskfile_ops ? f : NULL;
@@ -841,14 +817,6 @@ static int write_bounced(struct writefile *w, const void *buf, uint32_t n, uint6
         done += chunk;
     }
     kfree(bounce);
-    return rc;
-}
-
-int fdobjects_write_path_at(const char *path, uint64_t off, const void *bytes, uint32_t n) {
-    char *names = kzalloc(2u * WRITEFILE_PATH_MAX); /* directory, then leaf: too large for a kernel stack */
-    int rc = names == NULL ? KERR_NOMEM : split_path(path, names, names + WRITEFILE_PATH_MAX);
-    rc = rc != KERR_OK ? rc : xfsmount_write_at(names, names + WRITEFILE_PATH_MAX, off, bytes, n);
-    kfree(names);
     return rc;
 }
 
@@ -1601,10 +1569,6 @@ static const struct file_ops *device_ops(const char *path) {
     return same_path(path, "/dev/console") || same_path(path, "/dev/tty") ? &console_ops : NULL;
 }
 
-int fdobjects_open_path(const char *path, uint32_t flags) {
-    return fdobjects_open_path_mode(path, flags, 0666u);
-}
-
 /* The pseudo-terminal paths: `/dev/ptmx`, `/dev/pts/<n>`, and `/dev/tty`
  * for a session a pseudo-terminal controls. KERR_NXIO for anything else,
  * `/dev/tty` included when the console is the caller's terminal. */
@@ -2029,11 +1993,6 @@ int fdobjects_epoll_collect(int32_t epfd, struct user_epoll_event *out, uint32_t
     return (int)found;
 }
 
-bool fdobjects_epoll_has_events(int32_t epfd) {
-    struct file *f = fd_get(epfd);
-    return f != NULL && f->ops == &epoll_ops && epoll_poll(f) != 0;
-}
-
 /* ── seeking ──────────────────────────────────────────────────────────────
  *
  * **Why this is one function rather than an op on every object.** Only two
@@ -2132,28 +2091,6 @@ int fdobjects_seek(int32_t fd, int64_t offset, uint32_t whence, uint64_t *result
     seek_store(f, base);
     *result = base;
     return KERR_OK;
-}
-
-/* Two thin wrappers the board self-test uses.
- *
- * The test runs in the kernel, where there is no syscall layer to go
- * through, so it needs the same operations a program would get from `lseek`
- * and `read`. They return the seek result as a signed value because that is
- * what the test compares against `KERR_SPIPE`, and a separate out-parameter
- * would make every call site three lines.
- */
-int64_t fdobjects_seek_for_test(int32_t fd, int64_t offset, uint32_t whence) {
-    uint64_t where = 0;
-    int rc = fdobjects_seek(fd, offset, whence, &where);
-    return rc != KERR_OK ? rc : (int64_t)where;
-}
-
-int32_t fdobjects_read_for_test(int32_t fd, void *buf, uint32_t n) {
-    struct file *f = fdobjects_file_of(fd);
-    if (f == NULL || f->ops->read == NULL) {
-        return KERR_BADF;
-    }
-    return f->ops->read(f, buf, n);
 }
 
 /* The path a descriptor was opened from, when it remembers one.
@@ -2286,15 +2223,6 @@ int fdobjects_truncate(int32_t fd, uint64_t size) {
     const struct file *f = fd_get(fd);
     const struct writefile *w = f != NULL && f->ops == &writefile_ops ? f->priv : NULL;
     return w != NULL && w->pages != NULL ? filepages_truncate(w->pages, size) : KERR_NOTSUP;
-}
-
-const char *fdobjects_regular_path(int32_t fd) {
-    const struct file *f = fd_get(fd);
-    if (f == NULL || (f->ops != &diskfile_ops && f->ops != &writefile_ops)) {
-        return NULL;
-    }
-    return f->ops == &diskfile_ops ? ((const struct diskfile *)f->priv)->path
-                                   : ((const struct writefile *)f->priv)->path;
 }
 
 const char *fdobjects_file_path(int32_t fd) {

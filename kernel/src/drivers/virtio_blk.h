@@ -27,6 +27,5 @@ int virtio_blk_init(const struct fdt *fdt, struct blockdev *out);
 
 /* Where it was found, and how big it is, for the boot log. */
 const char *virtio_blk_path(void);
-uint64_t virtio_blk_sectors(void);
 
 #endif

@@ -189,10 +189,6 @@ static int boot_once(void) {
     return fw.rc;
 }
 
-void vpudev_firmware(struct vpu_firmware *out) {
-    *out = fw;
-}
-
 static uint32_t status(char *out, uint32_t room) {
     size_t at = vpu_jh7110_status(out, room);
     if (at < room && fw.rc != KERR_NODEV) {

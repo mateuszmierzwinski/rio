@@ -149,24 +149,6 @@ uint64_t crg_pll2_hz(void) {
     return syscon == NULL ? 0 : crg_pll2_rate(syscon[0x2c / 4], syscon[0x30 / 4], syscon[0x34 / 4]);
 }
 
-int crg_jh7110_attach(enum crg_domain domain, phys_t base, uint64_t size) {
-    void *at;
-    if (domain >= CRG_DOMAINS) {
-        return KERR_INVAL;
-    }
-    if (domains[domain].up) {
-        return KERR_OK;
-    }
-    at = mmu_map_device(base, size);
-    if (at == NULL) {
-        return KERR_NOMEM;
-    }
-    domains[domain].regs = (volatile uint32_t *)at;
-    domains[domain].base = base;
-    domains[domain].up = true;
-    return KERR_OK;
-}
-
 /* Replaces the `mask` field of a clock's register with `value`, and reads
  * it back: a generator that is not powered accepts the write and keeps 0. */
 static int set_field(enum crg_domain domain, uint32_t index, uint32_t mask, uint32_t value) {

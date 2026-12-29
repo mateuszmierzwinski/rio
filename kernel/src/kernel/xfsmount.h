@@ -34,9 +34,6 @@ const struct xfs *xfsmount_fs(void);
 
 int xfsmount_attach(void);
 
-/* True once a filesystem is mounted. */
-bool xfsmount_present(void);
-
 /* Mounts the filesystem again from the disk, dropping the block cache
  * first so that it is read as a fresh boot would read it. */
 int xfsmount_remount(void);
@@ -56,9 +53,6 @@ bool xfsmount_log_replayed(void);
 /* Refuses to replay, so a test can show the read-only fallback still
  * works — what a kernel does when it meets a log item it cannot apply. */
 void xfsmount_refuse_replay(bool on);
-
-/* The filesystem's label, which is what decides where it is mounted. */
-const char *xfsmount_label(void);
 
 /* Walks the root directory and prints what is there, with sizes: the
  * cheapest proof that a filesystem has really been read rather than merely

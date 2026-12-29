@@ -196,18 +196,3 @@ static bool str_eq(const char *a, const char *b) {
     }
     return *a == *b;
 }
-
-int tar_lookup(const uint8_t *ar, size_t len, const char *path, struct tar_entry *out) {
-    char want[TAR_NAME_MAX];
-    size_t off = 0;
-    int rc;
-    if (tar_normalise(path, want) != KERR_OK) {
-        return KERR_NAMETOOLONG;
-    }
-    while ((rc = tar_next(ar, len, &off, out)) == KERR_OK) {
-        if (str_eq(out->name, want)) {
-            return KERR_OK;
-        }
-    }
-    return rc;
-}

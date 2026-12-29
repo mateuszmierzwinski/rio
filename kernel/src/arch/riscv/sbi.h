@@ -86,9 +86,6 @@ long sbi_hart_start(uint64_t hartid, uint64_t start_addr, uint64_t opaque);
  * `sbi_hart_start` brings it back. */
 long sbi_hart_stop(void);
 
-/* A hart's state: started, stopped, or somewhere in between. */
-long sbi_hart_status(uint64_t hartid);
-
 /* Makes every other hart discard its cached translations.
  *
  * **There is no broadcast TLB flush instruction on this architecture.**

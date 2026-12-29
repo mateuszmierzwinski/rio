@@ -318,10 +318,6 @@ static int take_completion(struct nvme_queue *q, uint16_t id, uint32_t *result) 
     return KERR_TIMEDOUT;
 }
 
-uint64_t nvme_completion_mismatches_count(void) {
-    return nvme_completion_mismatches;
-}
-
 /* Submits one command and waits for its completion.
  *
  * Synchronous: the caller cannot proceed without the answer. **One caller
@@ -426,15 +422,6 @@ static int submit(struct nvme_queue *q, const struct nvme_command *cmd, uint32_t
  * enforced one level further out because here the device is configured
  * before the kernel is ready for it.
  */
-
-/* Waits that ended in a timeout rather than an interrupt.
- *
- * Reported for the reason `irqwait.h` gives: a driver that has silently
- * fallen back to its timeout on every transfer is slower than the polling it
- * replaced and looks identical from outside. */
-uint64_t nvme_interrupts_missed_count(void) {
-    return nvme_interrupts_missed;
-}
 
 static int nvme_read(void *self, uint64_t lba, uint32_t count, void *buf);
 
@@ -841,10 +828,6 @@ static int nvme_flush(void *self) {
     return nvme.up ? nvme_io_flush(&io_path) : KERR_NODEV;
 }
 
-uint64_t nvme_flush_count(void) {
-    return io_path.flushes;
-}
-
 static int nvme_discard(void *self, uint64_t lba, uint32_t count) {
     (void)self;
     if (!nvme.up || !nvme.can_deallocate || count == 0 || lba + count > nvme.blocks) {
@@ -913,14 +896,6 @@ void nvme_quiesce(void) {
     write_reg(NVME_CC, 0);
     (void)wait_ready(false);
     nvme.up = false;
-}
-
-bool nvme_can_deallocate(void) {
-    return nvme.up && nvme.can_deallocate;
-}
-
-bool nvme_deallocated_reads_zero(void) {
-    return nvme.dealloc_zeroes;
 }
 
 /* The admin queue's size and addresses given, and the controller enabled. */
@@ -1039,12 +1014,4 @@ int nvme_init(struct blockdev *out) {
 
 const char *nvme_model(void) {
     return nvme.up ? nvme.model : "";
-}
-
-uint64_t nvme_blocks(void) {
-    return nvme.blocks;
-}
-
-uint32_t nvme_block_size(void) {
-    return nvme.block_size;
 }

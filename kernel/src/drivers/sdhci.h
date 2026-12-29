@@ -51,6 +51,5 @@ int sdhci_init(const struct fdt *fdt, struct blockdev *out);
 /* What was found, for the boot log: whether it is a high-capacity card, its
  * geometry, and where the controller is. */
 const char *sdhci_kind(void);
-uint64_t sdhci_blocks(void);
 
 #endif

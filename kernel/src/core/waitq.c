@@ -27,7 +27,3 @@ int waitq_wait(struct waitq *wq, bool (*cond)(void *ctx), void *ctx, uint64_t de
         wq->sleep.wait(wq->sleep.self, wq);
     }
 }
-
-void waitq_wake(struct waitq *wq) {
-    wq->sleep.wake_all(wq->sleep.self, wq);
-}

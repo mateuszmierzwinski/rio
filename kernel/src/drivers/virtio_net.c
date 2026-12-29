@@ -169,9 +169,3 @@ void virtio_net_poll(struct netif *nif) {
 uint32_t virtio_net_irq(void) {
     return net.up ? net.dev.irq : 0u;
 }
-
-void virtio_net_counters(uint64_t *received, uint64_t *sent, uint64_t *dropped) {
-    *received = net.received;
-    *sent = net.sent;
-    *dropped = net.dropped;
-}

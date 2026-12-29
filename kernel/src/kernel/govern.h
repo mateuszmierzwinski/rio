@@ -18,7 +18,4 @@
 int govern_start(const struct cpufreq_policy *policy, enum governor_mode mode,
                  int32_t (*temp_mC)(void), uint32_t (*set_khz)(uint32_t khz));
 
-/* How many times the governor has moved the clock since it started. */
-uint32_t govern_moves(void);
-
 #endif

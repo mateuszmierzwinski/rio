@@ -160,11 +160,6 @@ int crg_enable_device(const struct fdt *fdt, const char *path);
 /* Where a generator was found. */
 phys_t crg_base(enum crg_domain domain);
 
-/* Maps a generator the tree does not describe, at its documented address.
- * For the VOUT generator, which this board's firmware tree may omit.
- * KERR_OK when it was already mapped from the tree. */
-int crg_jh7110_attach(enum crg_domain domain, phys_t base, uint64_t size);
-
 /* Sets a clock's divider (the low 24 bits), leaving its gate and mux. A
  * divider of 0 is refused: the hardware reads it as "off" on some clocks
  * and as 1 on others, and neither is something a caller should get by

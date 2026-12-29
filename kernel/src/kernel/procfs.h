@@ -114,10 +114,6 @@ int procfs_generate(const char *path, char *out, uint32_t room, uint32_t *wrote)
  * generating anything. */
 bool procfs_has(const char *path);
 
-/* Lists the registered names under `/proc`, so that a directory read of it
- * answers rather than being empty. `index` walks from zero; NULL ends it. */
-const char *procfs_name_at(uint32_t index);
-
 /* The full path of the `index`th file, or NULL past the end: what a
  * directory listing of `/proc`, `/sys` and below is built from. */
 const char *procfs_path_at(uint32_t index);

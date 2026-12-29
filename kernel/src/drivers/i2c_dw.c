@@ -227,8 +227,3 @@ int i2c_dw_transfer(struct i2c_dw *bus, uint8_t addr, const uint8_t *out, uint32
 int i2c_dw_read_u8(struct i2c_dw *bus, uint8_t addr, uint8_t reg, uint8_t *out) {
     return i2c_dw_transfer(bus, addr, &reg, 1u, out, 1u);
 }
-
-int i2c_dw_write_u8(struct i2c_dw *bus, uint8_t addr, uint8_t reg, uint8_t value) {
-    const uint8_t bytes[2] = {reg, value};
-    return i2c_dw_transfer(bus, addr, bytes, 2u, NULL, 0u);
-}

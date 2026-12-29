@@ -134,7 +134,3 @@ int virtio_blk_init(const struct fdt *fdt, struct blockdev *out) {
 const char *virtio_blk_path(void) {
     return blk.up ? blk.dev.path : "";
 }
-
-uint64_t virtio_blk_sectors(void) {
-    return blk.sectors;
-}

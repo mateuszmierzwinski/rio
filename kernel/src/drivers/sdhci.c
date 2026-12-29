@@ -396,7 +396,3 @@ int sdhci_init(const struct fdt *fdt, struct blockdev *out) {
 const char *sdhci_kind(void) {
     return sd.up ? (card.high_capacity ? "SDHC/SDXC" : "SD") : "";
 }
-
-uint64_t sdhci_blocks(void) {
-    return card.blocks;
-}
