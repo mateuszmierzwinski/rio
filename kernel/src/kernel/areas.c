@@ -71,9 +71,27 @@ static void give(phys_t phys, uint32_t pages) {
     }
 }
 
+/* **The flush is made with the kernel lock let go** (plan K4.2, 2026-12-29).
+ * It is a store to the cache controller for each line, of memory the caller
+ * already holds, and needs nothing the lock guards; under the film the
+ * display server's "fresh" requests for the pictures it drew were 460 holds
+ * a second, 0.66 s of every 20 with every other hart behind them. The lock
+ * comes back still the same call's. core/area.c already lets others in
+ * between two runs of a long flush, so its caller's state is no more
+ * exposed than it was. */
 static void flush(phys_t phys, uint64_t bytes) {
-    if (flushes) {
-        (void)ccache_flush_range(phys, bytes);
+    bool held = klock_held();
+    uint64_t call = klock_hold_syscall_now();
+    if (!flushes) {
+        return;
+    }
+    klock_exit(held);
+    (void)ccache_flush_range(phys, bytes);
+    if (held) {
+        (void)klock_enter();
+        if (call != ~0ull) {
+            klock_tag(KLOCK_TAG_SYSCALL + call);
+        }
     }
 }
 

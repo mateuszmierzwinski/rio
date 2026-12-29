@@ -727,6 +727,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   gives each incoming packet's length. QEMU's usb-audio does not record: `tests/audio/pcmrec` on the board.
   Not yet: nobody reads the microphones but that tool (soundd has no capture path), the feedback endpoint's rate
   is ignored, a device's own name is not read.
+- **An area's cache flush runs with the kernel lock let go** (2026-12-29, K4.2). `kernel/areas.c`'s `flush` is
+  the areas' port: a store to the cache controller a line, of memory the caller holds. Under the film it was
+  460 holds a second (the display server's "fresh" requests). The lock comes back the same call's
+  (`klock_hold_syscall_now`, then the tag again). Measured before and after in `docs/kernel/locking.md`.
 - **An event goes to its owner, never dropped** (2026-12-29). Three takers read the controller's event ring: a
   waiter (`await_event_until`), the keyboard thread (`xhci_poll`), and the sound and camera threads
   (`sort_new_events`). A command's completion met by either of the last two was thrown away, and its sender

@@ -374,6 +374,15 @@ So the stream threads are not worth taking off the kernel lock now. What is left
 `ioctl`, the shared areas' sync and `read`, none of them a single long hold; the next step is chosen from a
 film-only count by site after this change, not from the numbers above.
 
+**That count, and the step it chose (2026-12-29).** The film alone, 20 s: held 4.47 s, waited for 8.26 s. By
+site: the timer's interrupts 0.73 s (128,000 holds), **the shared areas' cache flush 0.66 s** (9,300 holds of
+71 µs: the display server's "fresh" requests for the pictures it and the programs drew, 460 a second), `ioctl`
+0.64 s (46,000 holds of 14 µs), the scheduler's entry 0.50 s, an idle hart taking the lock back 0.30 s, the
+stream threads 0.24 s. The flush is a store to the cache controller for each line and needs nothing the lock
+guards, so it is made with the lock let go (`kernel/areas.c`, `flush`). After: held 4.00 s, waited for 6.96 s,
+the film still 604 frames in 20 s. What is left is the timer's interrupt, the scheduler's entry and the idle
+retake, which are one subject (how a hart enters the scheduler), and `ioctl` in many short holds.
+
 **Step 1, built 2026-12-28 behind `minikern.waitfree` (then off by default), on Matt's word that day ("Not yet:
 start stage 3"):** a private `FUTEX_WAIT` with no timeout sleeps and wakes with no kernel lock at all. The trap
 handler's short way says what it expects, reads the word under its guard and sleeps under the scheduler's lock
