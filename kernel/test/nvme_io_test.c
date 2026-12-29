@@ -221,6 +221,21 @@ static void test_no_volatile_cache_sends_nothing(void) {
     KTEST_CHECK(fq.ncmds == 0u && io.flushes == 0u);
 }
 
+static void test_a_health_page_gives_its_temperatures(void) {
+    uint8_t page[NVME_HEALTH_BYTES] = {0};
+    int32_t mdeg[NVME_TEMPERATURES];
+    KTEST_CHECK(nvme_health_temperatures(page, mdeg) == 0u && mdeg[0] == INT32_MIN);
+    page[1] = 0x3b, page[2] = 0x01;     /* 315 K: 41.85 degrees */
+    page[200] = 0x40, page[201] = 0x01; /* sensor 1: 320 K */
+    page[204] = 0xff, page[205] = 0xff; /* sensor 3: nothing a drive can be at */
+    page[214] = 0x2c, page[215] = 0x01; /* sensor 8: 300 K */
+    KTEST_CHECK(nvme_health_temperatures(page, mdeg) == 3u);
+    KTEST_CHECK(mdeg[0] == 41850 && mdeg[1] == 46850 && mdeg[8] == 26850);
+    KTEST_CHECK(mdeg[2] == INT32_MIN && mdeg[3] == INT32_MIN);
+    page[1] = 0xd5, page[2] = 0x00; /* 213 K: -60.15 degrees, below what is believed */
+    KTEST_CHECK(nvme_health_temperatures(page, mdeg) == 2u && mdeg[0] == INT32_MIN);
+}
+
 static void test_identify_says_whether_the_cache_is_volatile(void) {
     uint8_t page[4096] = {0};
     KTEST_CHECK(!nvme_identify_volatile_cache(page));
@@ -268,6 +283,7 @@ int main(void) {
     KTEST_RUN(test_a_transfer_larger_than_a_block_size_allows_is_refused);
     KTEST_RUN(test_a_volatile_cache_gets_a_flush_command);
     KTEST_RUN(test_no_volatile_cache_sends_nothing);
+    KTEST_RUN(test_a_health_page_gives_its_temperatures);
     KTEST_RUN(test_identify_says_whether_the_cache_is_volatile);
     KTEST_RUN(test_deallocate_names_one_range);
     KTEST_RUN(test_a_completion_is_taken_only_by_its_own_command);

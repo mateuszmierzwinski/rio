@@ -2424,6 +2424,25 @@ cc_library(
     strip_include_prefix = "src",
 )
 
+# The board's temperature sensors as one list (/proc/sensors).
+cc_library(
+    name = "sensorlist",
+    srcs = ["src/core/sensorlist.c"],
+    hdrs = ["src/core/sensorlist.h"],
+    strip_include_prefix = "src",
+    deps = [":kfmt"],
+)
+
+cc_test(
+    name = "sensorlist_test",
+    size = "small",
+    srcs = ["test/sensorlist_test.c"],
+    deps = [
+        ":ktest",
+        ":sensorlist",
+    ],
+)
+
 # A sleep in three steps that loses no wake (plan K4.2, stage 2b).
 cc_library(
     name = "waitmark",
@@ -2948,6 +2967,7 @@ cc_library(
         ":deadlines",
         ":slotbits",
         ":waitmark",
+        ":sensorlist",
         ":filecache",
         ":pagecache",
         ":reclock",
@@ -3150,6 +3170,14 @@ cc_library(
         ":cpufreq",
         ":kernel_uspace",
     ],
+)
+
+# The layout of /dev/system_info alone, for the programs that map it.
+cc_library(
+    name = "sysinfo_layout",
+    hdrs = ["src/core/sysinfo.h"],
+    strip_include_prefix = "src",
+    visibility = ["//userland/ui/apps/tasks:__pkg__"],
 )
 
 # The generated files that describe the running process and the machine.

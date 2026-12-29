@@ -123,6 +123,20 @@ int nvme_io_flush(struct nvme_io *io);
 /* Deallocates (TRIMs) one range. */
 int nvme_io_deallocate(struct nvme_io *io, uint64_t lba, uint32_t blocks);
 
+/* The SMART / Health Information log page (log identifier 02h) is 512
+ * bytes; the temperatures in it are sixteen-bit kelvins: the composite one
+ * at byte 1, then up to eight sensors from byte 200, zero for one the drive
+ * does not have. */
+#define NVME_HEALTH_BYTES 512u
+#define NVME_HEALTH_SENSORS 8u
+#define NVME_TEMPERATURES (1u + NVME_HEALTH_SENSORS)
+
+/* The temperatures of a health page in millidegrees Celsius: `mdeg[0]` the
+ * composite one, `mdeg[n]` sensor n, `INT32_MIN` for one the drive does not
+ * report or whose value no drive can be at (below -60 or above 150 degrees).
+ * How many of the nine are there. */
+uint32_t nvme_health_temperatures(const uint8_t *page, int32_t mdeg[NVME_TEMPERATURES]);
+
 /* Whether Identify Controller says a volatile write cache is present. */
 bool nvme_identify_volatile_cache(const uint8_t *controller_page);
 

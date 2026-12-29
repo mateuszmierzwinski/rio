@@ -30,6 +30,8 @@
 #include "drivers/crg_jh7110.h"
 #include "drivers/gpio_jh7110.h"
 #include "drivers/nvme.h"
+#include "drivers/nvme_io.h"
+#include "core/sensorlist.h"
 #include "drivers/pci.h"
 #include "drivers/virtio_blk.h"
 #include "board/jh7110/version.h"
@@ -3883,6 +3885,59 @@ static void bring_up_proc(void) {
     }
 }
 
+/* ── /proc/sensors: every temperature sensor the board has ─────────────── */
+
+static struct sensorlist sensors;
+static uint64_t drive_asked_ns; /* when the drive was last asked; 0: never */
+static bool drive_being_asked;
+
+#define DRIVE_ASK_EVERY_NS 5000000000ull /* the drive's health log is one of its commands: asked seldom */
+
+/* The drive's temperatures taken into the list, at most once in five seconds
+ * and by one reader at a time: the command's wait lets the kernel lock go,
+ * and a second reader then takes the readings there are. */
+static void ask_the_drive(void) {
+    static const char *const names[NVME_TEMPERATURES] = {"nvme0",   "nvme0.1", "nvme0.2", "nvme0.3", "nvme0.4",
+                                                         "nvme0.5", "nvme0.6", "nvme0.7", "nvme0.8"};
+    int32_t mdeg[NVME_TEMPERATURES];
+    char what[SENSORLIST_WHAT];
+    if (drive_being_asked || (drive_asked_ns != 0 && timer_ns() - drive_asked_ns < DRIVE_ASK_EVERY_NS)) {
+        return;
+    }
+    drive_being_asked = true;
+    if (nvme_temperatures(mdeg) != 0) {
+        for (uint32_t i = 0; i < NVME_TEMPERATURES; i++) {
+            if (i == 0) {
+                (void)kfmt_snprintf(what, sizeof what, "NVMe drive, composite (%s)", nvme_model());
+            } else {
+                (void)kfmt_snprintf(what, sizeof what, "NVMe drive, sensor %u", i);
+            }
+            if (mdeg[i] != INT32_MIN) {
+                sensorlist_take(&sensors, names[i], what, mdeg[i]);
+            }
+        }
+    }
+    drive_asked_ns = timer_ns();
+    drive_being_asked = false;
+}
+
+/* `/proc/sensors`: a line a sensor, "<name> <now> <lowest> <highest> <what
+ * it is>", in millidegrees Celsius (core/sensorlist.h). The SoC's own sensor
+ * and, when the disk is an NVMe drive, its composite temperature and the
+ * sensors it reports. `/proc/thermal` stays the SoC's alone. */
+static uint32_t sensors_file(char *out, uint32_t room) {
+    int32_t now = temp_jh7110_millidegrees(&soc_temp), lowest = 0, highest = 0;
+    uint64_t readings = 0;
+    temp_jh7110_extremes(&soc_temp, &lowest, &highest, &readings);
+    if (now != TEMP_UNREADABLE && readings != 0) {
+        sensorlist_set(&sensors, "soc", "SoC die (starfive,jh7110-temp)", now, lowest, highest);
+    }
+    if (disk_kind()[0] == 'n') {
+        ask_the_drive();
+    }
+    return sensorlist_text(&sensors, out, room);
+}
+
 static void bring_up_thermal(uint64_t dtb) {
     struct fdt fdt;
     if (fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) != KERR_OK) {
@@ -3896,6 +3951,7 @@ static void bring_up_thermal(uint64_t dtb) {
      * rule: a port installed late is a port that was not installed, and that
      * has cost this tree two bugs. */
     (void)procfs_add("/proc/thermal", thermal_file);
+    (void)procfs_add("/proc/sensors", sensors_file);
     procfiles_set_thermometer(read_the_thermometer);
     (void)procfs_add("/proc/net/dwmac", dwmac_file);
     /* **Sampling starts with the sensor**, not with the terminal it was

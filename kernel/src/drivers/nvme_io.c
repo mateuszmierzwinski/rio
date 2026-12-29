@@ -109,6 +109,25 @@ int nvme_io_deallocate(struct nvme_io *io, uint64_t lba, uint32_t blocks) {
     return rc;
 }
 
+/* A sixteen-bit kelvin reading as millidegrees Celsius, or INT32_MIN. */
+static int32_t kelvin_to_mdeg(uint32_t kelvin) {
+    int32_t mdeg = (int32_t)kelvin * 1000 - 273150;
+    return kelvin == 0 || mdeg < -60000 || mdeg > 150000 ? INT32_MIN : mdeg;
+}
+
+uint32_t nvme_health_temperatures(const uint8_t *page, int32_t mdeg[NVME_TEMPERATURES]) {
+    uint32_t there = 0;
+    mdeg[0] = kelvin_to_mdeg((uint32_t)page[1] | ((uint32_t)page[2] << 8));
+    for (uint32_t i = 0; i < NVME_HEALTH_SENSORS; i++) {
+        const uint8_t *at = page + 200u + 2u * i;
+        mdeg[1u + i] = kelvin_to_mdeg((uint32_t)at[0] | ((uint32_t)at[1] << 8));
+    }
+    for (uint32_t i = 0; i < NVME_TEMPERATURES; i++) {
+        there += mdeg[i] != INT32_MIN ? 1u : 0u;
+    }
+    return there;
+}
+
 bool nvme_identify_volatile_cache(const uint8_t *controller_page) {
     return (controller_page[NVME_IDENTIFY_VWC] & 1u) != 0;
 }

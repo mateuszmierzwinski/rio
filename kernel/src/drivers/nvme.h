@@ -87,6 +87,15 @@ const char *nvme_model(void);
 uint64_t nvme_blocks(void);
 uint32_t nvme_block_size(void);
 
+/* The drive's temperatures now, in millidegrees Celsius, read with the
+ * standard SMART / Health log page: `mdeg[0]` the composite one, `mdeg[n]`
+ * its sensor n, `INT32_MIN` for one it does not report. How many are there;
+ * 0 when there is no drive or it did not answer. **The caller may be made to
+ * wait** (the command is one of the drive's, behind the I/O path's lock, and
+ * its wait lets the kernel lock go), so this is asked seldom and never from
+ * an interrupt. A read: nothing on the drive changes. */
+uint32_t nvme_temperatures(int32_t mdeg[9]);
+
 /* Whether the drive takes deallocate (TRIM), from Identify Controller's
  * ONCS, and whether a deallocated block then reads as zeroes (DLFEAT). */
 bool nvme_can_deallocate(void);

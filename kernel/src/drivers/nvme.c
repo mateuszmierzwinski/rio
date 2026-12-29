@@ -35,6 +35,8 @@
 #define ADMIN_CREATE_SQ 0x01u
 #define ADMIN_CREATE_CQ 0x05u
 #define ADMIN_IDENTIFY 0x06u
+#define ADMIN_GET_LOG_PAGE 0x02u
+#define LOG_HEALTH 0x02u /* SMART / Health Information */
 
 #define ONCS_DSM 4u           /* Identify Controller ONCS bit 2: DSM supported */
 #define IDENTIFY_ONCS 520u    /* offset of ONCS, 16 bits */
@@ -793,6 +795,25 @@ static struct nvme_io io_path = {
     .prp_list = prp_list,
     .ranges = dsm_ranges,
 };
+
+static uint8_t health_page[NVME_PAGE_BYTES] __attribute__((aligned(4096)));
+
+uint32_t nvme_temperatures(int32_t mdeg[NVME_TEMPERATURES]) {
+    struct nvme_command cmd = {0};
+    int rc;
+    if (!nvme.up) {
+        return 0;
+    }
+    cmd.opcode = ADMIN_GET_LOG_PAGE;
+    cmd.namespace_id = 0xffffffffu; /* the controller's, not one namespace's */
+    cmd.prp1 = (uint64_t)mmu_virt_to_phys(health_page);
+    cmd.cdw10 = LOG_HEALTH | ((NVME_HEALTH_BYTES / 4u - 1u) << 16); /* its length in words, zero-based */
+    exclusion_take(&io_path.lock); /* one command in flight, the admin queue's included */
+    rc = submit(&nvme.admin, &cmd, NULL);
+    rc = rc == KERR_OK ? (int)nvme_health_temperatures(health_page, mdeg) : 0;
+    exclusion_give(&io_path.lock);
+    return (uint32_t)rc;
+}
 
 static int nvme_read(void *self, uint64_t lba, uint32_t count, void *buf) {
     (void)self;

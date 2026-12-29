@@ -612,6 +612,12 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   (U-Boot, `fatload nvme 0:1 0x82000000 minikern.bin`, bootargs plus the option, `booti`). The stress
   for it: `exitrace`, `racestress`, `closing_test`, `futex_test`, `pollwait_test`, `pthread_test`,
   `unixfd_test`, `vforkexit` in a loop.
+- **`/proc/sensors`: every temperature sensor, a line each** (2026-12-28, for the task manager, plan E4.20):
+  `<name> <now> <lowest> <highest> <what it is>` in millidegrees (`core/sensorlist.h`). `soc` is the JH7110's
+  own; `nvme0` is the drive's composite temperature and `nvme0.1`..`nvme0.8` the sensors it reports, from its
+  SMART / Health log page (`nvme_temperatures`: Get Log Page 02h on the admin queue, **behind the I/O path's
+  lock**, asked at most once in five seconds because the command's wait lets the kernel lock go). The board's
+  drive (TS128GMTE110S) reports the composite one alone. `/proc/thermal` stays the SoC's.
 - **`minikern.mac=` and `minikern.ip=`: the board's own hardware address and a fixed IPv4 address** (2026-12-28).
   `minikern.mac=aa:bb:cc:dd:ee:ff` replaces the address the firmware gave (`dwmac_use_address`, before
   `dwmac_init`); `minikern.ip=a.b.c.d/n` with `minikern.gw=` and `minikern.dns=` starts the stack with
