@@ -34,6 +34,23 @@ static void test_other_samplings(void) {
     KTEST_CHECK(jpeg_header_parse(PICTURE_GREY, sizeof PICTURE_GREY, &h) == KERR_OK && jpu_plan_make(&h, sizeof PICTURE_GREY, &p) == KERR_NOSYS);
 }
 
+/* The unit's own scaling: the output a half, a quarter or an eighth each way; not for a small picture. */
+static void test_scaled_down(void) {
+    struct jpeg_header h;
+    struct jpu_plan p;
+    KTEST_CHECK(jpeg_header_parse(PICTURE_422, sizeof PICTURE_422, &h) == KERR_OK);
+    h.width = 1920, h.height = 1080;
+    KTEST_CHECK(jpu_plan_make(&h, sizeof PICTURE_422, &p) == KERR_OK && p.scl_info == 0);
+    KTEST_CHECK(jpu_plan_scale(&p, 1) && p.scl_info == 0x15u && p.width == 960 && p.height == 540);
+    KTEST_CHECK(p.pic_size == (1920u << 16 | 1080u) && p.luma_bytes == 960u * 540u && p.chroma_bytes == 960u * 540u && p.chroma_stride == 960);
+    KTEST_CHECK(jpu_plan_make(&h, sizeof PICTURE_422, &p) == KERR_OK && jpu_plan_scale(&p, 3) && p.scl_info == 0x1fu && p.width == 240 && p.height == 135);
+    KTEST_CHECK(jpu_plan_make(&h, sizeof PICTURE_422, &p) == KERR_OK && !jpu_plan_scale(&p, 0) && !jpu_plan_scale(&p, 4) && p.width == 1920);
+    h.component[0].v = 2; /* 4:2:0: half as many chroma rows */
+    KTEST_CHECK(jpu_plan_make(&h, sizeof PICTURE_422, &p) == KERR_OK && jpu_plan_scale(&p, 1) && p.height == 544 && p.chroma_bytes == 960u * 272u);
+    h.width = 120, h.height = 96;
+    KTEST_CHECK(jpu_plan_make(&h, sizeof PICTURE_422, &p) == KERR_OK && !jpu_plan_scale(&p, 1) && p.scl_info == 0 && p.width == 128);
+}
+
 static void test_where_the_data_begins(void) {
     struct jpeg_header h;
     struct jpu_plan p;
@@ -71,6 +88,7 @@ static void test_a_huffman_tables_words(void) {
 int main(void) {
     KTEST_RUN(test_a_picture_halved_both_ways);
     KTEST_RUN(test_other_samplings);
+    KTEST_RUN(test_scaled_down);
     KTEST_RUN(test_where_the_data_begins);
     KTEST_RUN(test_a_huffman_tables_words);
     return ktest_failures();

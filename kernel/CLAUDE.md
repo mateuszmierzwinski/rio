@@ -772,7 +772,11 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   memory past the caches; **the picture is ordinary cached memory, synced for the unit when taken and dropped from the
   caches after each decode** (read past the caches a 1080p picture took 69 ms to hand out, so 7.9). A camera's 720p
   picture decodes in 5.4 ms and its 1080p in 10.3, within two levels of a software decoder's everywhere
-  (`tests/video/jpegdec`). The wait for the unit is a spin with the kernel lock held: to be made a sleep.
+  (`tests/video/jpegdec`). **`JPEG_DECODER_SCALE`** has the unit scale by 2, 4 or 8 each way itself (`jpu_plan_scale`;
+  the slice registers keep the whole picture's height, or the unit never finishes): a 1080p picture then comes as
+  960 x 540, within one level of a 2 x 2 mean of the whole one, and is read in 1.8 ms. A program's decode sleeps a
+  fifth of a millisecond at a time while the unit works, so others have the processor and the kernel lock; the
+  check at boot spins. One decode at a time: a second caller meanwhile gets `KERR_BUSY`.
 - **One hart at the cache controller's flush register at a time** (2026-12-29): `ccache_flush_range` takes a lock
   of the controller's own for a few lines at a turn. The kernel lock used to keep the harts apart there without
   anybody having meant it to; with the areas' flush made outside that lock two harts can be at the one register.

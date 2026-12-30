@@ -85,6 +85,24 @@ int jpu_plan_make(const struct jpeg_header *h, uint32_t bytes, struct jpu_plan *
     return KERR_OK;
 }
 
+#define SCALE_ON (1u << 4)
+
+bool jpu_plan_scale(struct jpu_plan *p, uint32_t halvings) {
+    uint32_t full_w = p->pic_size >> 16, full_h = p->pic_size & 0xffffu;
+    bool chroma_full_width = p->chroma_stride == 2u * p->luma_stride;
+    uint32_t chroma_rows_twice = p->luma_bytes != 0 ? 2u * p->chroma_bytes / p->chroma_stride * p->luma_stride / p->luma_bytes : 0;
+    if (halvings == 0 || halvings > 3u || full_w < JPU_SCALED_SIDE_MIN || full_h < JPU_SCALED_SIDE_MIN) {
+        return false;
+    }
+    p->scl_info = SCALE_ON | halvings << 2 | halvings;
+    p->width = full_w >> halvings, p->height = full_h >> halvings;
+    p->luma_stride = p->width;
+    p->chroma_stride = chroma_full_width ? 2u * p->width : p->width;
+    p->luma_bytes = p->luma_stride * p->height;
+    p->chroma_bytes = p->chroma_stride * (p->height * chroma_rows_twice / 2u);
+    return true;
+}
+
 static uint32_t carried_up(uint32_t v, uint32_t bits) {
     return (v >> (bits - 1u) & 1u) != 0 ? v | ~((1u << bits) - 1u) : v;
 }

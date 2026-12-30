@@ -67,21 +67,22 @@ static void test_planes(void) {
     static const uint8_t chroma[2][4] = {{128, 128, 128, 255}, {128, 128, 128, 0}};
     struct frame_planes p = {&luma[0][0], &chroma[0][0], 4, 2, 4, 4, 2, 1};
     uint32_t px[8] = {7, 7, 7, 7, 7, 7, 7, 7};
-    CHECK(frame_from_planes(&p, 1, px));
+    CHECK(frame_from_planes(&p, 4, 2, px));
     CHECK(px[0] == 0xff000000u && px[1] == 0xffffffffu); /* full range: 0 is black and 255 white */
     CHECK((px[2] >> 16 & 0xffu) == 255u && (px[2] & 0xffu) == 128u && (px[2] >> 8 & 0xffu) < 60u); /* red */
     CHECK((px[6] >> 16 & 0xffu) < 30u && (px[6] >> 8 & 0xffu) > 250u);                          /* Cr low: green */
     CHECK(px[4] == 0xff404040u);
     px[0] = px[1] = px[2] = 7;
-    CHECK(frame_from_planes(&p, 2, px) && px[0] == 0xff000000u && (px[1] >> 16 & 0xffu) == 255u && px[2] == 7); /* 2 x 1 */
+    CHECK(frame_from_planes(&p, 2, 1, px) && px[0] == 0xff000000u && (px[1] >> 16 & 0xffu) == 255u && px[2] == 7); /* 2 x 1 */
+    CHECK(frame_from_planes(&p, 3, 2, px) && px[0] == 0xff000000u && px[1] == 0xffffffffu && (px[2] >> 16 & 0xffu) == 255u); /* samples 0, 1, 2 */
     p.chroma_down = 2; /* 4:2:0: both rows use the first row of chroma */
-    CHECK(frame_from_planes(&p, 1, px) && (px[6] >> 16 & 0xffu) == 255u);
+    CHECK(frame_from_planes(&p, 4, 2, px) && (px[6] >> 16 & 0xffu) == 255u);
     px[0] = 7;
-    CHECK(!frame_from_planes(&p, 0, px) && !frame_from_planes(&p, 5, px) && px[0] == 7);
+    CHECK(!frame_from_planes(&p, 0, 2, px) && !frame_from_planes(&p, 5, 2, px) && !frame_from_planes(&p, 4, 3, px) && px[0] == 7);
     p.chroma_across = 0;
-    CHECK(!frame_from_planes(&p, 1, px));
-    CHECK(frame_step_for(1920, 1080, 640, 360) == 3 && frame_step_for(1280, 720, 640, 360) == 2 && frame_step_for(640, 480, 640, 480) == 1);
-    CHECK(frame_step_for(1920, 1080, 700, 360) == 2 && frame_step_for(320, 240, 640, 480) == 1 && frame_step_for(1920, 1080, 0, 0) == 1);
+    CHECK(!frame_from_planes(&p, 4, 2, px));
+    CHECK(frame_halvings_for(1920, 1080, 640, 360) == 1 && frame_halvings_for(1920, 1080, 480, 270) == 2 && frame_halvings_for(1280, 720, 640, 360) == 1);
+    CHECK(frame_halvings_for(1920, 1080, 1000, 500) == 0 && frame_halvings_for(1920, 1080, 10, 10) == 3 && frame_halvings_for(1920, 1080, 0, 0) == 0);
 }
 
 int main(void) {

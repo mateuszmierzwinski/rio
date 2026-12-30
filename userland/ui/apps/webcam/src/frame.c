@@ -36,36 +36,42 @@ static uint32_t pixel_of_full(int32_t y, int32_t cb, int32_t cr) {
     return 0xff000000u | (r << 16) | (g << 8) | b;
 }
 
-/* One row of pixels from a row of luma and the row of chroma that serves it.
- * `half` is whether a chroma pair serves two luma samples across. No
- * division in here: it runs once for every pixel of every picture, and a
- * division a pixel made a 640 x 360 picture cost 29 ms (2026-12-30). */
+/* One row of `w` pixels from a row of luma and the row of chroma that serves
+ * it, a sample every `step` (16.16 fixed point). `half` is whether a chroma
+ * pair serves two luma samples across. No division in here: it runs once
+ * for every pixel of every picture, and a division a pixel made a 640 x 360
+ * picture cost 29 ms (2026-12-30). */
 static void row_from_planes(const uint8_t *luma, const uint8_t *chroma, uint32_t w, uint32_t step, bool half, uint32_t *px) {
-    for (uint32_t x = 0, at = 0; x < w; x++, at += step) {
+    for (uint32_t x = 0, place = 0; x < w; x++, place += step) {
+        uint32_t at = place >> 16;
         const uint8_t *c = chroma + (half ? at & ~1u : 2u * at);
         px[x] = pixel_of_full(luma[at], c[0], c[1]);
     }
 }
 
-bool frame_from_planes(const struct frame_planes *p, uint32_t step, uint32_t *px) {
-    uint32_t w = step != 0 ? p->width / step : 0, h = step != 0 ? p->height / step : 0;
+bool frame_from_planes(const struct frame_planes *p, uint32_t out_w, uint32_t out_h, uint32_t *px) {
     bool across_ok = p->chroma_across == 1u || p->chroma_across == 2u, down_ok = p->chroma_down == 1u || p->chroma_down == 2u;
-    if (w == 0 || h == 0 || !across_ok || !down_ok || p->luma == NULL || p->chroma == NULL) {
+    uint32_t across, down;
+    if (out_w == 0 || out_h == 0 || out_w > p->width || out_h > p->height || p->width > 32767u || p->height > 32767u || !across_ok ||
+        !down_ok || p->luma == NULL || p->chroma == NULL) {
         return false;
     }
-    for (uint32_t y = 0, row = 0; y < h; y++, row += step) {
-        row_from_planes(p->luma + (size_t)row * p->luma_stride, p->chroma + (size_t)(row >> (p->chroma_down - 1u)) * p->chroma_stride, w,
-                        step, p->chroma_across == 2u, px + (size_t)y * w);
+    across = (p->width << 16) / out_w, down = (p->height << 16) / out_h;
+    for (uint32_t y = 0, place = 0; y < out_h; y++, place += down) {
+        uint32_t row = place >> 16;
+        row_from_planes(p->luma + (size_t)row * p->luma_stride, p->chroma + (size_t)(row >> (p->chroma_down - 1u)) * p->chroma_stride,
+                        out_w, across, p->chroma_across == 2u, px + (size_t)y * out_w);
     }
     return true;
 }
 
-uint32_t frame_step_for(uint32_t picture_w, uint32_t picture_h, uint32_t space_w, uint32_t space_h) {
-    uint32_t step = 1;
-    while (space_w != 0 && space_h != 0 && picture_w / (step + 1u) >= space_w && picture_h / (step + 1u) >= space_h) {
-        step++;
+uint32_t frame_halvings_for(uint32_t picture_w, uint32_t picture_h, uint32_t space_w, uint32_t space_h) {
+    uint32_t halvings = 0;
+    while (halvings < 3u && space_w != 0 && space_h != 0 && picture_w >> (halvings + 1u) >= space_w &&
+           picture_h >> (halvings + 1u) >= space_h) {
+        halvings++;
     }
-    return step;
+    return halvings;
 }
 
 struct canvas_rect frame_fit(int32_t picture_w, int32_t picture_h, struct canvas_rect space) {

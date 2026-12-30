@@ -6,6 +6,7 @@
 #ifndef MINIKERN_KERNEL_JPUDEV_H
 #define MINIKERN_KERNEL_JPUDEV_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "core/fdt.h"
@@ -37,6 +38,16 @@ int jpudev_decode(const uint8_t *bytes, uint32_t n, struct jpu_picture *out);
 int jpudev_stage(uint32_t n, uint8_t **at);
 int jpudev_decode_staged(uint32_t n, struct jpu_picture *out);
 
+/* From here on a picture is scaled down by the unit itself, by 2, 4 or 8
+ * each way (`halvings` 1 to 3; 0: not at all). A picture too small for it
+ * (under 128 each way) comes whole. */
+void jpudev_set_scale(uint32_t halvings);
+
+/* Whether the wait for the unit sleeps, letting others have the processor
+ * and the kernel lock (a program's call does), or spins (the check at boot,
+ * before there is anything to sleep in). */
+void jpudev_wait_sleeping(bool sleeps);
+
 /* /proc/jpu: whether the unit is on, what it is, and what it has decoded. */
 uint32_t jpudev_status(char *out, uint32_t room);
 
@@ -45,6 +56,7 @@ uint32_t jpudev_status(char *out, uint32_t room);
  * says what came of it, and one read takes the picture: its luma, then its
  * Cb and Cr side by side. One program at a time has it open. */
 #define JPEG_DECODER_INFO 0x80204a01u
+#define JPEG_DECODER_SCALE 0x40044a02u /* a uint32_t: the unit scales by 2, 4 or 8 each way (1 to 3), or not (0) */
 struct jpeg_decoder_info {
     uint32_t width, height; /* the picture's own */
     uint32_t rows;          /* rows written: whole MCUs, at least `height` */

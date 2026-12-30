@@ -10,6 +10,7 @@
 #include "core/jpuplan.h"
 #include "drivers/jpu_jh7110.h"
 #include "kernel/dmamem.h"
+#include "kernel/sched.h"
 #include "lib/kfmt.h"
 
 /* The unit's registers that a decode touches (bank 0). */
@@ -90,6 +91,17 @@
  * taken, and the picture's range is dropped from the caches after each decode. */
 static struct dma_mem stream, output;
 static bool ready;                    /* the unit is on and its controller reset */
+static bool sleeps;                   /* the wait for the unit lets others run */
+static bool decoding;                 /* a decode is under way: a second caller is told so, since the wait may sleep */
+static uint32_t halvings;             /* the unit's own scaling asked for */
+
+void jpudev_set_scale(uint32_t by) {
+    halvings = by <= 3u ? by : 0u;
+}
+
+void jpudev_wait_sleeping(bool on) {
+    sleeps = on;
+}
 static uint64_t decoded, refused, last_ns, worst_ns;
 
 void jpudev_install(const struct fdt *fdt) {
@@ -102,6 +114,9 @@ static bool wait_for(uint32_t reg, uint32_t mask, bool nonzero, uint64_t limit) 
     while (((jpu_jh7110_read(reg) & mask) != 0) != nonzero) {
         if (timer_ns() > until) {
             return false;
+        }
+        if (sleeps) {
+            (void)sched_sleep_until(timer_ns() + 200000ull); /* a fifth of a millisecond: the kernel lock is let go meanwhile */
         }
     }
     return true;
@@ -229,8 +244,8 @@ static bool prime_the_stream(const struct jpu_plan *p, uint32_t base) {
 /* The picture's shape and the stream's bounds, in the order the unit wants them. */
 static void say_the_picture(const struct jpu_plan *p, uint32_t base) {
     jpu_jh7110_write(INTR_MASK, MASK_ALL_BUT_DONE_ERROR_EMPTY);
-    jpu_jh7110_write(SLICE_INFO, p->height);
-    jpu_jh7110_write(SLICE_DPB_POS, p->height);
+    jpu_jh7110_write(SLICE_INFO, p->pic_size & 0xffffu); /* the whole picture, whatever the unit scales it to */
+    jpu_jh7110_write(SLICE_DPB_POS, p->pic_size & 0xffffu);
     jpu_jh7110_write(SLICE_POS, 0);
     jpu_jh7110_write(PIC_SETMB, 0);
     jpu_jh7110_write(BBC_WR_PTR, base + p->stream_end);
@@ -245,7 +260,7 @@ static void say_the_picture(const struct jpu_plan *p, uint32_t base) {
     jpu_jh7110_write(MCU_INFO, p->mcu_info);
     jpu_jh7110_write(DPB_CONFIG, p->dpb_config);
     jpu_jh7110_write(RST_INTVAL, p->restart_interval);
-    jpu_jh7110_write(SCL_INFO, 0);
+    jpu_jh7110_write(SCL_INFO, p->scl_info);
 }
 
 /* What is left before the start: the counters cleared, the bit reader let go, and where the picture is written. */
@@ -311,6 +326,9 @@ static int decode_what_is_staged(uint32_t n, struct jpeg_header *h, struct jpu_p
     int rc = stream.area == NULL || stream_room_for(n) > stream.bytes ? KERR_INVAL : jpeg_header_parse(stream.cpu, n, h);
     jpeg_header_standard_tables(h);
     rc = rc != KERR_OK ? rc : jpu_plan_make(h, n, p);
+    if (rc == KERR_OK) {
+        (void)jpu_plan_scale(p, halvings);
+    }
     rc = rc != KERR_OK ? rc : make_ready();
     rc = rc != KERR_OK ? rc : room(&output, "jpu.picture", (uint64_t)p->luma_bytes + p->chroma_bytes, true);
     if (rc != KERR_OK) {
@@ -326,7 +344,13 @@ int jpudev_decode_staged(uint32_t n, struct jpu_picture *out) {
     static struct jpeg_header h; /* 2 KiB of tables: not on a kernel stack; one decode at a time, under the kernel lock */
     struct jpu_plan p;
     uint64_t began = timer_ns();
-    int rc = decode_what_is_staged(n, &h, &p);
+    int rc;
+    if (decoding) {
+        return KERR_BUSY;
+    }
+    decoding = true;
+    rc = decode_what_is_staged(n, &h, &p);
+    decoding = false;
     if (rc != KERR_OK) {
         refused++;
         return rc;
@@ -334,7 +358,7 @@ int jpudev_decode_staged(uint32_t n, struct jpu_picture *out) {
     last_ns = timer_ns() - began;
     worst_ns = last_ns > worst_ns ? last_ns : worst_ns;
     decoded++;
-    *out = (struct jpu_picture){.width = h.width, .height = h.height, .rows = p.height, .luma_stride = p.luma_stride,
+    *out = (struct jpu_picture){.width = p.scl_info != 0 ? p.width : h.width, .height = p.scl_info != 0 ? p.height : h.height, .rows = p.height, .luma_stride = p.luma_stride,
                                 .chroma_stride = p.chroma_stride, .luma_bytes = p.luma_bytes, .chroma_bytes = p.chroma_bytes,
                                 .sampling = jpeg_header_sampling(&h), .luma = output.cpu,
                                 .chroma = (const uint8_t *)output.cpu + p.luma_bytes, .took_ns = last_ns};

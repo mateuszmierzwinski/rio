@@ -140,6 +140,7 @@ static struct canvas_rect view_space(void);
 
 #define JPEG_DEVICE "/dev/jpeg-decoder"
 #define JPEG_DECODER_INFO 0x80204a01u
+#define JPEG_DECODER_SCALE 0x40044a02u
 
 struct jpeg_decoder_info {
     uint32_t width, height, rows, luma_stride, chroma_stride, luma_bytes, chroma_bytes, sampling;
@@ -167,25 +168,39 @@ static bool read_the_planes(uint32_t all) {
     return planes != NULL;
 }
 
-/* The JPEG just read decoded by the unit, and made pixels at the size the
- * window shows: every `step`th sample each way, so a 1080p picture in a
- * window a third as wide costs a ninth of the conversion and no scaling.
+/* The unit told to scale its pictures down itself as far as the window
+ * allows: what it then writes, what is read from it and what is made pixels
+ * are all that much smaller. Told again only when the answer changes. */
+static void scale_by_the_unit(struct canvas_rect space) {
+    static uint32_t told = UINT32_MAX;
+    uint32_t halvings = frame_halvings_for(s.running.width, s.running.height, (uint32_t)space.w, (uint32_t)space.h);
+    if (halvings != told && ioctl(jpeg_unit, JPEG_DECODER_SCALE, &halvings) == 0) {
+        told = halvings;
+    }
+}
+
+/* The JPEG just read decoded by the unit, scaled by it as far as the window
+ * allows, and made pixels at exactly the size the window shows: a 1080p
+ * picture costs the conversion of a 640 x 360 one and no scaling pass.
  * False when there is no unit or it would not: the processor decodes then. */
 static bool decode_by_the_unit(long n) {
     static const uint32_t across[] = {0, 0, 2, 2, 1}, down[] = {0, 0, 2, 1, 1}; /* by the unit's word for the sampling */
     struct jpeg_decoder_info info;
-    struct canvas_rect space = view_space();
-    uint32_t step;
+    struct canvas_rect to = frame_fit((int32_t)s.running.width, (int32_t)s.running.height, view_space()); /* where it is shown */
+    uint32_t w, h;
     jpeg_unit = jpeg_unit == -2 ? open(JPEG_DEVICE, O_RDWR | O_CLOEXEC) : jpeg_unit;
+    if (jpeg_unit >= 0) {
+        scale_by_the_unit(to);
+    }
     if (jpeg_unit < 0 || write(jpeg_unit, s.bytes, (size_t)n) != n || ioctl(jpeg_unit, JPEG_DECODER_INFO, &info) != 0 ||
         info.sampling > 4u || !read_the_planes(info.luma_bytes + info.chroma_bytes)) {
         return false;
     }
-    step = frame_step_for(info.width, info.height, (uint32_t)space.w, (uint32_t)space.h);
-    return room_for(info.width / step, info.height / step) &&
-           frame_from_planes(&(struct frame_planes){planes, planes + info.luma_bytes, info.width, info.height, info.luma_stride,
-                                                    info.chroma_stride, across[info.sampling], down[info.sampling]},
-                             step, s.shown.px);
+    w = (uint32_t)to.w < info.width ? (uint32_t)to.w : info.width, h = (uint32_t)to.h < info.height ? (uint32_t)to.h : info.height;
+    return room_for(w, h) && frame_from_planes(&(struct frame_planes){planes, planes + info.luma_bytes, info.width, info.height,
+                                                                      info.luma_stride, info.chroma_stride, across[info.sampling],
+                                                                      down[info.sampling]},
+                                               w, h, s.shown.px);
 }
 
 /* The picture just read made pixels: YUYV converted, a JPEG decoded (by the chip's JPEG unit where it will, else by a processor). */

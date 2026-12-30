@@ -25,6 +25,7 @@ static int32_t node_open(struct file *f) {
 static void node_release(struct file *f) {
     (void)f;
     held = waiting = false;
+    jpudev_set_scale(0); /* the next holder begins with whole pictures */
 }
 
 /* A JPEG, whole: copied from the program straight into the unit's stream memory, and decoded. */
@@ -33,6 +34,7 @@ static int32_t node_write(struct file *f, const void *buf, uint32_t n) {
     int rc = jpudev_stage(n, &at);
     (void)f;
     waiting = false;
+    jpudev_wait_sleeping(true);
     if (rc == KERR_OK && uspace_copy_in(at, (virt_t)(uintptr_t)buf, n) != KERR_OK) {
         rc = KERR_FAULT;
     }
@@ -64,6 +66,14 @@ static int32_t node_ioctl(struct file *f, uint32_t request, virt_t arg) {
                                            .luma_bytes = picture.luma_bytes, .chroma_bytes = picture.chroma_bytes,
                                            .sampling = (uint32_t)picture.sampling};
     (void)f;
+    if (request == JPEG_DECODER_SCALE) {
+        uint32_t by = 0;
+        if (uspace_copy_in(&by, arg, sizeof by) != KERR_OK || by > 3u) {
+            return KERR_INVAL;
+        }
+        jpudev_set_scale(by);
+        return KERR_OK;
+    }
     if (request != JPEG_DECODER_INFO) {
         return KERR_NOTTY;
     }

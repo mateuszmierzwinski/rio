@@ -39,14 +39,16 @@ struct frame_planes {
     uint32_t chroma_across, chroma_down;
 };
 
-/* Every `step`th pixel of every `step`th row into opaque pixels: a picture
- * (width / step) x (height / step). A window a third as wide as the picture
- * is filled from a ninth of its samples, with no scaling pass after. False,
- * with nothing written, for a step of 0 or planes that make no sense. */
-bool frame_from_planes(const struct frame_planes *p, uint32_t step, uint32_t *px);
+/* The picture made `out_w` x `out_h` opaque pixels, each from the sample
+ * nearest its place: a window smaller than the picture is filled from only
+ * the samples it shows, with no scaling pass after. False, with nothing
+ * written, for an empty size, one larger than the picture, or planes that
+ * make no sense. */
+bool frame_from_planes(const struct frame_planes *p, uint32_t out_w, uint32_t out_h, uint32_t *px);
 
-/* The largest step that still leaves a picture at least as large as the space it is shown in; 1 at least. */
-uint32_t frame_step_for(uint32_t picture_w, uint32_t picture_h, uint32_t space_w, uint32_t space_h);
+/* How many times the JPEG unit may halve a picture each way (0 to 3) and
+ * still give one at least as large as the space it is shown in. */
+uint32_t frame_halvings_for(uint32_t picture_w, uint32_t picture_h, uint32_t space_w, uint32_t space_h);
 
 /* The largest rectangle of the picture's shape inside `space`, in its middle. */
 struct canvas_rect frame_fit(int32_t picture_w, int32_t picture_h, struct canvas_rect space);

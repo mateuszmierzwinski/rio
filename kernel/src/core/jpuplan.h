@@ -8,6 +8,7 @@
 #ifndef MINIKERN_CORE_JPUPLAN_H
 #define MINIKERN_CORE_JPUPLAN_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "core/jpeghdr.h"
@@ -23,6 +24,7 @@ struct jpu_plan {
     uint32_t op_info;    /* bus requests a picture row group */
     uint32_t dpb_config; /* the output's layout: luma, then Cb and Cr interleaved */
     uint32_t restart_interval;
+    uint32_t scl_info;   /* the unit's own scaling down: off, or by 2, 4 or 8 each way */
     uint32_t width, height;             /* as the unit writes them: whole MCUs */
     uint32_t luma_stride, chroma_stride;
     uint32_t luma_bytes, chroma_bytes;  /* the two planes of the output */
@@ -41,6 +43,14 @@ struct jpu_plan {
  * 4:2:2 or 4:4:4) or table selectors past the first two; KERR_INVAL when the
  * data begins past the file's end. */
 int jpu_plan_make(const struct jpeg_header *h, uint32_t bytes, struct jpu_plan *out);
+
+/* **The unit scales a picture down by itself**, by 2, 4 or 8 each way
+ * (`halvings` 1 to 3): what it writes is that much smaller, and so is
+ * everything done with it after. It does so only for pictures of at least
+ * JPU_SCALED_SIDE_MIN each way in whole MCUs; for a smaller one, or for
+ * `halvings` 0, the plan is left as it is and false is the answer. */
+#define JPU_SCALED_SIDE_MIN 128u
+bool jpu_plan_scale(struct jpu_plan *p, uint32_t halvings);
 
 /* One Huffman table as the unit's three small tables: for each code length
  * the smallest code, the largest, and the place of its first symbol. A

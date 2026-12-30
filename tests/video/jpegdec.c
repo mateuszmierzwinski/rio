@@ -5,6 +5,7 @@
  * elsewhere.
  *
  *   jpegdec <file.jpg> [times, 1 without] [-o raw file]
+ *   JPEG_SCALE=1 jpegdec ...            the unit scales the picture by 2 each way (2: by 4, 3: by 8)
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -18,6 +19,7 @@
 #include <unistd.h>
 
 #define JPEG_DECODER_INFO 0x80204a01u
+#define JPEG_DECODER_SCALE 0x40044a02u
 #define DEVICE "/dev/jpeg-decoder"
 
 struct jpeg_decoder_info {
@@ -88,6 +90,13 @@ int main(int argc, char **argv) {
     if (jpeg == NULL || fd < 0 || times < 1) {
         fprintf(stderr, "usage: jpegdec <file.jpg> [times] [-o raw file]: %s\n", strerror(errno));
         return 2;
+    }
+    if (getenv("JPEG_SCALE") != NULL) { /* 1 to 3: the unit scales by 2, 4 or 8 each way */
+        uint32_t by = (uint32_t)atoi(getenv("JPEG_SCALE"));
+        if (ioctl(fd, JPEG_DECODER_SCALE, &by) != 0) {
+            fprintf(stderr, "jpegdec: scale %u: %s\n", by, strerror(errno));
+            return 1;
+        }
     }
     for (int i = 0; i < times; i++) {
         if (decode_once(fd, jpeg, n, &info, &picture, took) != 0) {

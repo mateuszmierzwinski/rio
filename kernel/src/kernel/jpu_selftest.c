@@ -110,6 +110,8 @@ struct outcome {
 
 static struct outcome run_once(void) {
     struct jpu_picture p;
+    jpudev_wait_sleeping(false); /* also run at boot, where nothing can sleep */
+    jpudev_set_scale(0);
     struct outcome o = {.rc = jpudev_decode(PICTURE, sizeof PICTURE, &p)};
     if (o.rc == KERR_OK) {
         o.width = p.width, o.height = p.height, o.us = p.took_ns / 1000u;
