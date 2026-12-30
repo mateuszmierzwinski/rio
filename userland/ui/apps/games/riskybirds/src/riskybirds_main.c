@@ -1,15 +1,20 @@
 /* rio-riskybirds — Risky Birds (plan E5.9): RIO's arcade game of a flock
- * crossing the water at dusk, on the native toolkit.
+ * crossing the water in one night, on the native toolkit.
  *
  * The lead bird is steered up and down with the arrow keys (or W and S, or
  * by holding the pointer's button above or below it); the simulation is
  * src/riskybirds.h and this file is the window. The game is stepped thirty
  * times a second by the clock, whatever the frame rate; a picture is made
  * only after a step, only of the field, and the line under it only when its
- * words change. Everything is drawn with the canvas's shapes in the look's
- * colours: the sky is the window's own glass.
+ * words change. The field's picture is painting.h's (the stage's sky, the
+ * scenery, the flock), the words over it are cards.h's, and the story's
+ * opening is opening.h's: all of it the canvas's shapes, no bitmaps.
  *
- *   rio-riskybirds
+ *   rio-riskybirds [-figures]
+ *
+ * -figures (or RISKYBIRDS_FIGURES in the environment) says on stderr, once a
+ * second, the frames drawn, the drawing operations a frame and the time a
+ * frame's drawing took.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -19,10 +24,16 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "brush.h"
 #include "canvas.h"
-#include "effects.h"
+#include "cards.h"
+#include "figures.h"
 #include "look.h"
+#include "lore.h"
+#include "opening.h"
+#include "painting.h"
 #include "riskybirds.h"
+#include "scene.h"
 #include "scorefile.h"
 #include "text.h"
 #include "ui.h"
@@ -30,20 +41,19 @@
 #include "ui_popup.h"
 
 #define TOP (UI_CONTENT_TOP + UI_MENU_HEIGHT) /* under the title bar and the menu bar */
-#define FIELD_W (RISKYBIRDS_WIDTH / 256)
-#define FIELD_H (RISKYBIRDS_HEIGHT / 256)
+#define FIELD_W PAINTING_W
+#define FIELD_H PAINTING_H
 #define LINE_H 34 /* the line under the field: the score, the best, the flock */
 #define WIN_W FIELD_W
 #define WIN_H (TOP + FIELD_H + LINE_H)
 #define IDLE_MS 250
 #define NEAR_PX 6 /* the pointer this close to the leader's height steers nowhere */
-#define ACCENT canvas_rgba(46, 204, 180, 255)
 #define KEY_RETURN 0xff0du
 #define KEY_ESCAPE 0xff1bu
 #define KEY_UP 0xff52u
 #define KEY_DOWN 0xff54u
 
-enum { ID_NEW = 1, ID_PAUSE, ID_CLOSE, ID_HOW, ID_HELP_ROW };
+enum { ID_NEW = 1, ID_PAUSE, ID_CLOSE, ID_HOW, ID_STORY, ID_HELP_ROW };
 
 static struct {
     struct ui ui;
@@ -53,19 +63,27 @@ static struct {
     struct ui_menu menu;
     struct ui_popup help;
     struct riskybirds run;
+    struct scene scene;     /* what the picture remembers of the flight */
+    bool opening;           /* the story's opening is being shown */
+    uint32_t opening_clock; /* steps into it */
+    bool seen;              /* the opening was seen once: it does not come by itself again */
+    char seen_path[SCOREFILE_PATH];
+    bool figures_wanted;
+    struct figures figures;
     int64_t owed_us;        /* time not yet made into steps */
     bool up, down;          /* the steering keys, as they are held */
     uint32_t buttons;       /* the pointer's, at the last event */
     int32_t pointer_y;
-    uint32_t best;          /* the best score of the runs before this one */
+    uint32_t best;          /* the best score kept */
+    uint32_t best_before;   /* the best score of the flights before this one */
     char best_path[SCOREFILE_PATH];
     char line_shown[96];    /* the words under the field, as they were last drawn */
     bool closing;
 } s;
 
 static struct ui_menu_item game_items[] = {{"New", ID_NEW, false}, {"Pause", ID_PAUSE, false}, {NULL, 0, false}, {"Close", ID_CLOSE, false}};
-static struct ui_menu_item help_items[] = {{"How to play", ID_HOW, false}};
-static struct ui_menu_title titles[] = {{"Game", game_items, 4}, {"Help", help_items, 1}};
+static struct ui_menu_item help_items[] = {{"How to play", ID_HOW, false}, {"The story", ID_STORY, false}};
+static struct ui_menu_title titles[] = {{"Game", game_items, 4}, {"Help", help_items, 2}};
 
 /* How to play, as the rows of a popup: a press anywhere shuts it. */
 static const struct ui_popup_item how_to_play[] = {
@@ -93,130 +111,54 @@ static struct canvas_rect field_box(void) {
     return (struct canvas_rect){0, TOP, FIELD_W, FIELD_H};
 }
 
-/* A length of the simulation's as the window's x, and a height as its y. */
-static float window_x(int32_t x) {
-    return (float)x / 256.0f;
-}
-
-static float window_y(int32_t y) {
-    return (float)TOP + (float)y / 256.0f;
-}
-
-/* A bird flying to the right with its middle at (x, y): a body, and a wing that is up or down. */
-static void draw_bird(float x, float y, bool wing_up, canvas_color colour) {
-    const float body[6] = {x + 9.0f, y, x - 7.0f, y - 3.0f, x - 7.0f, y + 3.0f};
-    const float wing[6] = {x + 2.0f, y, x - 5.0f, y, x - 3.0f, y + (wing_up ? -8.0f : 7.0f)};
-    canvas_triangle(&s.win.canvas, body, colour);
-    canvas_triangle(&s.win.canvas, wing, colour);
-}
-
-/* Whether bird number `which` of the picture has its wing up just now: they beat in turn. */
-static bool wing_up(uint32_t which) {
-    return ((s.run.ticks / 4u + which) & 1u) != 0;
-}
-
-static void draw_wave(const struct riskybirds_thing *t) {
-    const float water = window_y(RISKYBIRDS_WATER), left = window_x(t->x), right = window_x(t->x + t->width);
-    const float swell[6] = {left, water, (left + right) / 2.0f, window_y(RISKYBIRDS_WATER - t->height), right, water};
-    canvas_triangle(&s.win.canvas, swell, look_grey());
-}
-
-/* A reed: its stalk out of the water and a head on it. */
-static void draw_reed(const struct riskybirds_thing *t) {
-    int32_t x = t->x / 256, w = t->width / 256, top = TOP + (RISKYBIRDS_WATER - t->height) / 256;
-    canvas_fill_over(&s.win.canvas, (struct canvas_rect){x + w / 2 - 1, top, 2, t->height / 256}, look_ink());
-    canvas_round_rect(&s.win.canvas, (struct canvas_rect){x, top, w, 18}, w / 2, look_ink());
-}
-
-/* A band of wind, with marks that point the way it pushes. */
-static void draw_gust(const struct riskybirds_thing *t) {
-    struct canvas_rect band = {t->x / 256, TOP + t->y / 256, t->width / 256, t->height / 256};
-    float middle = (float)band.y + (float)band.h / 2.0f, tip = t->push < 0 ? -7.0f : 7.0f;
-    canvas_round_rect(&s.win.canvas, band, 12, look_field(60));
-    for (int32_t x = band.x + 24; x < band.x + band.w - 12; x += 48) {
-        const float mark[6] = {(float)x - 7.0f, middle - tip, (float)x + 7.0f, middle - tip, (float)x, middle + tip};
-        canvas_triangle(&s.win.canvas, mark, look_grey());
-    }
-}
-
-static void draw_thing(const struct riskybirds_thing *t, uint32_t which) {
-    switch (t->kind) {
-    case RISKYBIRDS_WAVE:
-        draw_wave(t);
-        break;
-    case RISKYBIRDS_REED:
-        draw_reed(t);
-        break;
-    case RISKYBIRDS_GUST:
-        draw_gust(t);
-        break;
-    case RISKYBIRDS_STRAY:
-        draw_bird(window_x(t->x), window_y(t->y), wing_up(which), look_grey());
-        break;
-    default:
-        break;
-    }
-}
-
-/* The water, the skimming air over it (lit while the leader skims), and the faint line under the haven. */
-static void draw_the_water(void) {
-    struct canvas *c = &s.win.canvas;
-    int32_t water = TOP + RISKYBIRDS_WATER / 256, skim = TOP + RISKYBIRDS_SKIM / 256;
-    canvas_fill_over(c, (struct canvas_rect){0, TOP + RISKYBIRDS_HAVEN / 256, FIELD_W, 1}, look_field(90));
-    canvas_fill_over(c, (struct canvas_rect){0, skim, FIELD_W, water - skim}, s.run.skimming ? canvas_rgba(46, 204, 180, 40) : look_field(30));
-    canvas_fill_over(c, (struct canvas_rect){0, water, FIELD_W, TOP + FIELD_H - water}, look_field(150));
-}
-
-static void draw_the_flock(void) {
-    for (uint32_t i = s.run.followers; i-- > 0;) {
-        struct riskybirds_point at = riskybirds_follower(&s.run, i);
-        draw_bird(window_x(at.x), window_y(at.y), wing_up(i), look_ink());
-    }
-    draw_bird(window_x(RISKYBIRDS_LEADER_X), window_y(s.run.y), wing_up(RISKYBIRDS_FLOCK_MOST), ACCENT);
+/* The field as a canvas of its own: the window's pixels from the field's first row down, and no further than its last. */
+static struct canvas the_field(void) {
+    struct canvas field = s.win.canvas;
+    field.px += (int64_t)TOP * field.stride;
+    field.height = FIELD_H;
+    return field;
 }
 
 /* What the field says over its picture when the flight is not going on, or NULL. */
 static const char *words_over_the_field(void) {
-    if (s.run.over) {
-        return "The leader is lost. Space starts a new flight.";
+    if (s.run.over || !s.run.paused) {
+        return NULL;
     }
-    if (s.run.paused) {
-        return s.run.ticks == 0 ? "Space to fly. Up and Down steer." : "Paused. Space or P flies on.";
-    }
-    return NULL;
+    return s.run.ticks == 0 ? "Space to fly. Up and Down steer." : "Paused. Space or P flies on.";
 }
 
-static void draw_the_words(void) {
+/* The words over a flight's picture: the game's name before the first step, the stage's line, a plate, the end's card. */
+static void draw_the_cards(struct canvas *field) {
+    const struct cards_end end = {.run = &s.run, .scene = &s.scene, .best = s.best_before};
     const char *words = words_over_the_field();
-    int32_t wide = words != NULL ? canvas_text_width(&s.font, 18.0f, words) : 0;
-    struct canvas_rect plate = {(FIELD_W - wide) / 2 - 16, TOP + 30, wide + 32, 40};
-    if (words != NULL) {
-        canvas_round_rect(&s.win.canvas, plate, 12, look_field(220));
-        (void)canvas_text(&s.win.canvas, &s.font, plate.x + 16, plate.y + 26, 18.0f, words, look_ink());
+    if (s.run.ticks == 0) {
+        cards_title(field, &s.font);
+    } else if (!s.run.over) {
+        cards_stage_line(field, &s.font, s.run.ticks); /* the end's card stands where the line would */
     }
+    if (words != NULL) {
+        cards_plate(field, &s.font, words);
+    }
+    cards_flight_end(field, &s.font, &end);
 }
 
-/* The field's picture, whole: everything in it moves. */
+/* The field's picture, whole: everything in it moves. The opening's while that is shown. */
 static void draw_the_field(void) {
-    canvas_fill(&s.win.canvas, field_box(), UI_PAPER);
-    for (uint32_t i = 0; i < RISKYBIRDS_THINGS; i++) {
-        if (s.run.thing[i].kind == RISKYBIRDS_GUST) {
-            draw_gust(&s.run.thing[i]); /* the wind lies behind everything */
-        }
+    struct canvas field = the_field();
+    uint64_t operations = brush_operations();
+    int64_t began = microseconds();
+    if (s.opening) {
+        opening_paint(&field, &s.font, s.opening_clock);
+    } else {
+        painting_field(&field, &s.run, &s.scene);
+        draw_the_cards(&field);
     }
-    draw_the_water();
-    for (uint32_t i = 0; i < RISKYBIRDS_THINGS; i++) {
-        if (s.run.thing[i].kind != RISKYBIRDS_GUST) {
-            draw_thing(&s.run.thing[i], i);
-        }
-    }
-    draw_the_flock();
-    draw_the_words();
+    figures_frame(&s.figures, brush_operations() - operations, microseconds() - began);
     ui_damage(&s.ui, &s.win, field_box());
 }
 
 static uint32_t best_shown(void) {
-    return s.run.score > s.best ? s.run.score : s.best;
+    return s.scene.shown_score > s.best ? s.scene.shown_score : s.best;
 }
 
 /* What the air the leader is in does to the score, in a word. */
@@ -231,13 +173,17 @@ static const char *the_air(void) {
 static void draw_the_line(bool anyway) {
     struct canvas_rect line = {0, TOP + FIELD_H, WIN_W, LINE_H};
     char words[sizeof s.line_shown];
-    snprintf(words, sizeof words, "Score %u     Best %u     Flock %u     %s", s.run.score, best_shown(), 1u + s.run.followers, the_air());
+    const char *stage = lore_stage_name(lore_stage_at(s.run.ticks));
+    snprintf(words, sizeof words, "Score %u     Best %u     Flock %u     %s", s.scene.shown_score, best_shown(),
+             1u + s.run.followers, the_air());
     if (!anyway && strcmp(words, s.line_shown) == 0) {
         return;
     }
     memcpy(s.line_shown, words, sizeof words);
     canvas_fill(&s.win.canvas, line, UI_PAPER);
     (void)canvas_text(&s.win.canvas, &s.font, 14, line.y + 22, 14.0f, words, look_ink());
+    (void)canvas_text(&s.win.canvas, &s.font, WIN_W - 14 - canvas_text_width(&s.font, 14.0f, stage), line.y + 22, 14.0f, stage,
+                      look_grey());
     ui_damage(&s.ui, &s.win, line);
 }
 
@@ -274,9 +220,28 @@ static uint64_t a_fresh_seed(void) {
 /* A new flight, waiting for Space. */
 static void new_flight(void) {
     keep_the_best();
+    s.best_before = s.best;
     riskybirds_new(&s.run, a_fresh_seed());
     riskybirds_pause(&s.run, true);
+    scene_new(&s.scene, a_fresh_seed());
     s.owed_us = 0;
+}
+
+/* The opening begins: from the Help menu, or by itself before the first flight of all. */
+static void begin_the_opening(void) {
+    riskybirds_pause(&s.run, true);
+    s.opening = true;
+    s.opening_clock = 0;
+    s.owed_us = 0;
+}
+
+/* The opening is over or was left: that it was seen is kept beside the best score, so it does not come by itself again. */
+static void end_the_opening(void) {
+    s.opening = false;
+    if (!s.seen && s.seen_path[0] != '\0' && !scorefile_write(s.seen_path, 1)) {
+        fprintf(stderr, "rio-riskybirds: that the opening was seen was not kept: %s\n", strerror(errno));
+    }
+    s.seen = true;
 }
 
 /* Space: a flight that is over gives way to a new one, and a waiting one flies. */
@@ -291,9 +256,14 @@ static void pause_or_fly_on(void) {
     riskybirds_pause(&s.run, !s.run.paused);
 }
 
-/* Whether the simulation is being stepped: not over, not paused, and nothing lying over the field. */
-static bool flying(void) {
-    return !s.run.over && !s.run.paused && !ui_menu_is_open(&s.menu) && !s.help.open;
+/* Whether the picture is being stepped by the clock: nothing lies over the
+ * field, and the opening is shown, or the flight goes on, or it has just
+ * ended and what was lost is still falling. */
+static bool moving(void) {
+    if (ui_menu_is_open(&s.menu) || s.help.open) {
+        return false;
+    }
+    return s.opening || scene_is_settling(&s.scene, &s.run) || (!s.run.over && !s.run.paused);
 }
 
 /* Where the player steers just now: the keys, or else the pointer held above or below the leader. */
@@ -308,18 +278,43 @@ static int32_t steer(void) {
     return s.pointer_y < leader - NEAR_PX ? -1 : (s.pointer_y > leader + NEAR_PX ? 1 : 0);
 }
 
-/* The steps the clock owes since `*last` are made, and the picture after them; time that passes while nothing flies is let go. */
+/* One step of whatever is moving: the opening's clock, the picture after a flight's end, or the flight and its scene. */
+static void one_step(void) {
+    struct riskybirds before = s.run;
+    if (s.opening) {
+        s.opening_clock++;
+        if (opening_is_over(s.opening_clock)) {
+            end_the_opening();
+        }
+    } else if (s.run.over) {
+        scene_drift(&s.scene, &s.run);
+    } else {
+        riskybirds_step(&s.run, steer());
+        scene_follow(&s.scene, &before, &s.run);
+    }
+}
+
+/* The second's figures on stderr, when they were asked for. */
+static void say_the_figures(int64_t elapsed) {
+    char line[FIGURES_LINE];
+    if (figures_due(&s.figures, elapsed, line) && s.figures_wanted) {
+        fprintf(stderr, "rio-riskybirds: %s\n", line);
+    }
+}
+
+/* The steps the clock owes since `*last` are made, and the picture after them; time that passes while nothing moves is let go. */
 static void advance(int64_t *last) {
     int64_t now = microseconds(), elapsed = now - *last;
     uint32_t steps;
     *last = now;
-    if (!flying()) {
+    say_the_figures(elapsed);
+    if (!moving()) {
         s.owed_us = 0;
         return;
     }
     steps = riskybirds_steps_due(&s.owed_us, elapsed);
-    for (uint32_t i = 0; i < steps; i++) {
-        riskybirds_step(&s.run, steer());
+    for (uint32_t i = 0; i < steps && moving(); i++) {
+        one_step();
     }
     if (s.run.over) {
         keep_the_best();
@@ -352,6 +347,9 @@ static void on_menu(uint32_t id) {
         riskybirds_pause(&s.run, true);
         show_how_to_play();
         break;
+    case ID_STORY:
+        begin_the_opening();
+        break;
     default:
         break;
     }
@@ -371,6 +369,9 @@ static void on_pointer(const struct window_event *ev) {
     }
     if (help.taken || menu.taken || menu.changed) {
         s.buttons = 0; /* a press that was the menu's steers nothing */
+        draw_everything();
+    } else if (s.opening && (ev->buttons & 1u) != 0 && ev->y >= TOP) {
+        end_the_opening(); /* a press in the picture leaves the opening, as any key does */
         draw_everything();
     }
 }
@@ -405,7 +406,22 @@ static void on_command_key(uint32_t keysym) {
     draw_everything();
 }
 
+/* A key while the opening is shown: any key going down leaves it, and does nothing else. */
+static bool on_opening_key(const struct window_event *ev) {
+    if (!s.opening || ev->kind != EV_KEY) {
+        return false;
+    }
+    if (ev->down != 0) {
+        end_the_opening();
+        draw_everything();
+    }
+    return true;
+}
+
 static void on_event(const struct window_event *ev) {
+    if (on_opening_key(ev)) {
+        return;
+    }
     if (ev->kind == EV_POINTER) {
         on_pointer(ev);
     } else if (ev->kind == EV_KEY && !on_steering_key(ev->keysym, ev->down != 0) && ev->down != 0) {
@@ -418,7 +434,7 @@ static void on_event(const struct window_event *ev) {
 /* How long to wait for an event: until the next step is due while flying, else a while. */
 static int wait_ms(void) {
     int64_t left_us = RISKYBIRDS_STEP_US - s.owed_us;
-    if (!flying()) {
+    if (!moving()) {
         return IDLE_MS;
     }
     return left_us > 1000 ? (int)(left_us / 1000) : 1;
@@ -450,16 +466,36 @@ static bool load_font(const char *path) {
     return ok;
 }
 
-/* The best score of the flights before, from the player's file; none kept when there is no home to keep it in. */
-static void read_the_best(void) {
+/* The best score of the flights before, and whether the opening was seen, from the player's files; neither is kept when there is no home to keep it in. */
+static void read_what_was_kept(void) {
     const char *home = getenv("HOME");
-    if (scorefile_path(home != NULL ? home : "/root", "riskybirds", s.best_path, sizeof s.best_path)) {
+    home = home != NULL ? home : "/root";
+    if (scorefile_path(home, "riskybirds", s.best_path, sizeof s.best_path)) {
         s.best = scorefile_read(s.best_path);
+    }
+    if (scorefile_path(home, "riskybirdsseen", s.seen_path, sizeof s.seen_path)) {
+        s.seen = scorefile_read(s.seen_path) != 0;
     }
 }
 
-int main(void) {
+/* The command line: -figures and nothing else. False, with how to call the program said, for anything else. */
+static bool read_the_arguments(int argc, char **argv) {
+    s.figures_wanted = getenv("RISKYBIRDS_FIGURES") != NULL;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-figures") != 0) {
+            fprintf(stderr, "usage: rio-riskybirds [-figures]\n  -figures  frames, drawing operations and drawing time, once a second on stderr\n");
+            return false;
+        }
+        s.figures_wanted = true;
+    }
+    return true;
+}
+
+int main(int argc, char **argv) {
     static const char font[] = "/usr/share/fonts/inter/Inter-Medium.ttf";
+    if (!read_the_arguments(argc, argv)) {
+        return 2;
+    }
     if (!load_font(font) || !canvas_font_is(&s.font, font)) {
         fprintf(stderr, "rio-riskybirds: no font\n");
         return 1;
@@ -469,8 +505,11 @@ int main(void) {
         return 1;
     }
     ui_menu_init(&s.menu, &s.font, UI_CONTENT_TOP, titles, 2);
-    read_the_best();
+    read_what_was_kept();
     new_flight();
+    if (!s.seen) {
+        begin_the_opening();
+    }
     draw_everything();
     run();
     keep_the_best();
