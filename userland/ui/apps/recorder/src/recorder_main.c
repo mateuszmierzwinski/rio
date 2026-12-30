@@ -27,11 +27,11 @@
 #include "canvas.h"
 #include "effects.h"
 #include "look.h"
-#include "menubar.h"
 #include "soundapply.h"
 #include "stream_client.h"
 #include "text.h"
 #include "ui.h"
+#include "ui_menu.h"
 #include "usbin.h"
 #include "wave.h"
 
@@ -53,7 +53,7 @@
 #define BUTTON_H 30
 #define SEGMENT_H 5 /* a bar's lights: 4 pixels and a gap */
 #define FRAME_MS 33
-#define TOP (UI_CONTENT_TOP + MENUBAR_H) /* under the title bar and the menu bar */
+#define TOP (UI_CONTENT_TOP + UI_MENU_HEIGHT) /* under the title bar and the menu bar */
 #define CHOOSER "/usr/bin/rio-files"
 
 enum mode { IDLE, RECORDING, PLAYING };
@@ -84,55 +84,42 @@ static struct {
     struct canvas staged;     /* the spectrum's picture, made away from the window */
     char note[96];
     uint32_t buttons;         /* the pointer's, at the last event */
-    struct menubar menu;
+    struct ui_menu menu;
 } s = {.mic = -1};
 
-enum { MENU_FILE, MENU_INPUT, MENU_OUTPUT, MENUS };
-enum { FILE_NEW, FILE_OPEN, FILE_SAVE, FILE_CLOSE };
-#define ITEM_NAME 64u
+static const char *const labels[BUTTONS] = {"Record", "Stop", "Play", "Save"};
+
+/* The menu bar is the window library's (ui_menu, as Task Manager's and the
+ * Terminal's). An item's id says what it is: one of File's, or a device by
+ * its place in the list. */
+enum { ID_NEW = 1, ID_OPEN, ID_SAVE, ID_CLOSE, ID_INPUT = 100, ID_OUTPUT = 200 };
 
 /* **Input and Output are menus** (Matt, 2026-12-29: "selectable from menu,
  * not via button at the bottom"): the microphones and the outputs that are
- * plugged in, the chosen one marked. Their items are made again whenever the
- * devices are looked for; the names live here. */
-static struct menubar_menu menus[MENUS] = {[MENU_FILE] = {"File", {"New", "Open...", "Save", "Close"}, 4},
-                                           [MENU_INPUT] = {"Input", {NULL}, 0},
-                                           [MENU_OUTPUT] = {"Output", {NULL}, 0}};
-static char item_names[2][MENUBAR_ITEMS][ITEM_NAME];
+ * plugged in, the chosen one checked. Their items are made again whenever
+ * the devices are looked for. */
+static struct ui_menu_item file_items[] = {{"New", ID_NEW, false}, {"Open...", ID_OPEN, false}, {"Save", ID_SAVE, false}, {"Close", ID_CLOSE, false}};
+static struct ui_menu_item input_items[USBIN_MAX], output_items[SOUNDOUT_MAX];
+static struct ui_menu_title titles[] = {{"File", file_items, 4}, {"Input", input_items, 0}, {"Output", output_items, 0}};
 static struct soundout outputs[SOUNDOUT_MAX];
 static uint32_t output_count, output;
 static bool closing; /* File, Close was chosen */
 
-/* One menu's items: each name with a mark before the chosen one; "none" alone when there is nothing. */
-static void name_the_items(struct menubar_menu *menu, char names[MENUBAR_ITEMS][ITEM_NAME], uint32_t count, uint32_t chosen,
-                           const char *(*name_of)(uint32_t), const char *none) {
-    menu->items = 0;
-    for (uint32_t i = 0; i < count && i < MENUBAR_ITEMS; i++) {
-        snprintf(names[i], ITEM_NAME, "%s %.50s", i == chosen ? "\xe2\x80\xa2" : " ", name_of(i));
-        menu->item[menu->items++] = names[i];
-    }
-    if (menu->items == 0) {
-        snprintf(names[0], ITEM_NAME, "%s", none);
-        menu->item[menu->items++] = names[0];
-    }
-}
-
-static const char *input_name(uint32_t i) {
-    return s.inputs[i].name;
-}
-
-static const char *output_name(uint32_t i) {
-    return outputs[i].name;
-}
-
-/* The Input and Output menus as the devices are now. */
+/* The Input and Output menus as the devices are now; a list with nothing in it says so with an item that does nothing. */
 static void fill_the_device_menus(void) {
     output_count = soundapply_list(outputs, SOUNDOUT_MAX, &output);
-    name_the_items(&menus[MENU_INPUT], item_names[0], s.input_count, s.input, input_name, "No microphone is plugged in");
-    name_the_items(&menus[MENU_OUTPUT], item_names[1], output_count, output, output_name, "No output");
+    for (uint32_t i = 0; i < s.input_count; i++) {
+        input_items[i] = (struct ui_menu_item){s.inputs[i].name, ID_INPUT + i, i == s.input};
+    }
+    for (uint32_t i = 0; i < output_count; i++) {
+        output_items[i] = (struct ui_menu_item){outputs[i].name, ID_OUTPUT + i, i == output};
+    }
+    if (s.input_count == 0) {
+        input_items[0] = (struct ui_menu_item){"No microphone is plugged in", 0, false};
+    }
+    titles[1].items = s.input_count != 0 ? s.input_count : 1u;
+    titles[2].items = output_count;
 }
-
-static const char *const labels[BUTTONS] = {"Record", "Stop", "Play", "Save"};
 
 /* ── the inputs ────────────────────────────────────────────────────────── */
 
@@ -465,11 +452,23 @@ static void draw_the_bar(void) {
 
 /* The menu bar, and its open sheet over what is under it: drawn last. */
 static void draw_the_menu(void) {
-    menubar_draw(&s.win.canvas, &s.font, &s.menu);
+    ui_menu_draw(&s.menu, &s.win.canvas);
     ui_damage(&s.ui, &s.win, (struct canvas_rect){0, UI_CONTENT_TOP, WIN_W, s.win.canvas.height - UI_CONTENT_TOP});
 }
 
+/* The glass around the spectrum made clean: an open menu's sheet lies over
+ * it too (its plate and the dark line around it), and nothing else draws
+ * there, so a closed menu left its corners behind (Matt's photograph, 2026-12-29). */
+static void clear_around_the_spectrum(void) {
+    struct canvas_rect box = spectrum_box();
+    struct canvas *c = &s.win.canvas;
+    canvas_fill(c, (struct canvas_rect){0, UI_CONTENT_TOP, WIN_W, box.y - UI_CONTENT_TOP}, UI_PAPER); /* the bar's own strip too: its open title's plate */
+    canvas_fill(c, (struct canvas_rect){0, box.y, box.x, box.h}, UI_PAPER);
+    canvas_fill(c, (struct canvas_rect){box.x + box.w, box.y, WIN_W - box.x - box.w, box.h}, UI_PAPER);
+}
+
 static void draw_everything(void) {
+    clear_around_the_spectrum();
     draw_the_spectrum();
     draw_the_strip();
     draw_the_bar();
@@ -508,34 +507,31 @@ static void open_a_file(const char *path);
 /* An item of the Input or the Output menu: the microphone the next recording
  * is taken from, or the output everything plays through (the sound server's
  * own choice, as in System Settings: it starts again). */
-static void choose_a_device(int32_t choice) {
-    uint32_t item = (uint32_t)(choice % 16);
-    if (choice / 16 == MENU_INPUT && item < s.input_count) {
-        s.input = item;
-    } else if (choice / 16 == MENU_OUTPUT && item < output_count && item != output) {
-        snprintf(s.note, sizeof s.note, soundapply_choose(&outputs[item]) ? "Playing through %.60s" : "The output could not be chosen: %.40s",
-                 outputs[item].name);
+static void choose_a_device(uint32_t id) {
+    if (id >= ID_OUTPUT && id - ID_OUTPUT < output_count && id - ID_OUTPUT != output) {
+        const struct soundout *o = &outputs[id - ID_OUTPUT];
+        snprintf(s.note, sizeof s.note, soundapply_choose(o) ? "Playing through %.60s" : "The output could not be chosen: %.40s", o->name);
+    } else if (id >= ID_INPUT && id - ID_INPUT < s.input_count) {
+        s.input = id - ID_INPUT;
     }
     fill_the_device_menus();
 }
 
 /* What the menus' items do. New lets go of the sound that is there. */
-static void on_menu(int32_t choice) {
+static void on_menu(uint32_t id) {
     char path[512];
     stop();
-    if (choice / 16 != MENU_FILE) {
-        choose_a_device(choice);
-        return;
-    }
-    if (choice == MENUBAR_CHOICE(0, FILE_NEW)) {
+    if (id == ID_NEW) {
         free(s.sound);
         s.sound = NULL, s.room = 0, s.shape.frames = 0;
-    } else if (choice == MENUBAR_CHOICE(0, FILE_OPEN) && ask_for_a_file(path, sizeof path)) {
+    } else if (id == ID_OPEN && ask_for_a_file(path, sizeof path)) {
         open_a_file(path);
-    } else if (choice == MENUBAR_CHOICE(0, FILE_SAVE)) {
+    } else if (id == ID_SAVE) {
         save();
-    } else if (choice == MENUBAR_CHOICE(0, FILE_CLOSE)) {
+    } else if (id == ID_CLOSE) {
         closing = true;
+    } else if (id >= ID_INPUT) {
+        choose_a_device(id);
     }
 }
 
@@ -567,16 +563,16 @@ static void on_press(int32_t x, int32_t y) {
 
 /* The pointer is the menu bar's first; a press it did not take is the buttons'. */
 static void on_pointer(const struct window_event *ev) {
-    bool pressed = (ev->buttons & 1u) != 0 && (s.buttons & 1u) == 0, changed = false, taken = false;
-    int32_t choice = menubar_pointer(&s.menu, &s.font, ev->x, ev->y, pressed, &changed, &taken);
+    bool pressed = (ev->buttons & 1u) != 0 && (s.buttons & 1u) == 0;
+    struct ui_menu_result m = ui_menu_pointer(&s.menu, ev->x, ev->y, ev->buttons);
     s.buttons = ev->buttons;
-    if (choice != MENUBAR_NOTHING) {
-        on_menu(choice);
+    if (m.chosen != 0) {
+        on_menu(m.chosen);
     }
-    if (pressed && !taken) {
-        on_press(ev->x, ev->y);
-    } else if (changed || choice != MENUBAR_NOTHING) {
+    if (m.taken || m.changed) {
         draw_everything();
+    } else if (pressed) {
+        on_press(ev->x, ev->y);
     }
 }
 
@@ -602,7 +598,7 @@ static void move_on(int64_t *drawn) {
     } else if (s.mode == PLAYING) {
         play_some();
     }
-    if (milliseconds() - *drawn >= FRAME_MS && s.menu.open == MENUBAR_NOTHING) { /* an open sheet lies over the picture: it waits */
+    if (milliseconds() - *drawn >= FRAME_MS && !ui_menu_is_open(&s.menu)) { /* an open sheet lies over the picture: it waits */
         *drawn = milliseconds();
         measure();
         draw_the_spectrum();
@@ -628,7 +624,7 @@ static void run(void) {
             return;
         }
         move_on(&drawn);
-        if (s.mode == IDLE && s.menu.open == MENUBAR_NOTHING && milliseconds() - looked >= 1000) { /* a microphone plugged in or pulled shows within a second */
+        if (s.mode == IDLE && !ui_menu_is_open(&s.menu) && milliseconds() - looked >= 1000) { /* a microphone plugged in or pulled shows within a second */
             looked = milliseconds();
             find_the_inputs(false);
             fill_the_device_menus();
@@ -662,8 +658,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     s.shape = (struct wave_format){.rate = 48000, .channels = 2};
-    s.menu = (struct menubar){.menu = menus, .menus = MENUS, .x = 0, .top = UI_CONTENT_TOP, .width = WIN_W, .open = MENUBAR_NOTHING,
-                              .lit = MENUBAR_NOTHING};
+    ui_menu_init(&s.menu, &s.font, UI_CONTENT_TOP, titles, 3);
     find_the_inputs(true);
     fill_the_device_menus();
     if (argc > 1) {

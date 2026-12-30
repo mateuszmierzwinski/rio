@@ -765,6 +765,25 @@ uint32_t uspace_unrecorded_regions(void);
  * means demand paging is not happening, whatever the code says. */
 uint64_t uspace_demand_pages(void);
 
+/* The kinds of page fault the handler serves, and what each has cost since
+ * the boot: how many, the time in all, and the longest one. A kind's time
+ * runs from the fault's arrival at the handler, so it includes the looks
+ * that came before it and said "not mine". */
+enum uspace_fault_kind {
+    USPACE_FAULT_COPY_ON_WRITE,
+    USPACE_FAULT_FROM_SWAP,
+    USPACE_FAULT_FRESH_PAGE, /* a page with nothing behind it: zero-filled */
+    USPACE_FAULT_FILE_PAGE,  /* a page of a mapped file */
+    USPACE_FAULT_STALE,      /* another hart had mapped it meanwhile */
+    USPACE_FAULT_KINDS
+};
+
+struct uspace_fault_time {
+    uint64_t count, ns, worst_ns;
+};
+
+struct uspace_fault_time uspace_fault_time(enum uspace_fault_kind kind);
+
 /* How many pages `mremap` re-pointed at a new address rather than copying.
  * It is what makes "nothing is copied" a measurement instead of a claim: a
  * move of a touched 64 MiB mapping reports its pages here and leaves the

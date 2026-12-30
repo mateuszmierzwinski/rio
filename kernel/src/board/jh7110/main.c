@@ -4087,6 +4087,21 @@ static uint32_t beats_file(char *out, uint32_t room) {
     return at;
 }
 
+/* `/proc/faults`: what the page faults are and what each kind costs (plan
+ * K4.3: which of them a lock for each address space would take out of the
+ * kernel lock first). */
+static uint32_t faults_file(char *out, uint32_t room) {
+    static const char *const names[USPACE_FAULT_KINDS] = {"copy_on_write", "from_swap", "fresh_page", "file_page", "stale"};
+    uint32_t n = 0;
+    for (uint32_t k = 0; k < USPACE_FAULT_KINDS && n < room; k++) {
+        struct uspace_fault_time t = uspace_fault_time((enum uspace_fault_kind)k);
+        n += (uint32_t)kfmt_snprintf(out + n, room - n, "%s: %llu faults, %llu ms in all, %llu us each, worst %llu us\n", names[k],
+                                 (unsigned long long)t.count, (unsigned long long)(t.ns / 1000000u),
+                                 (unsigned long long)(t.count != 0 ? t.ns / t.count / 1000u : 0u), (unsigned long long)(t.worst_ns / 1000u));
+    }
+    return n < room ? n : room;
+}
+
 /* `/proc/misaligned`: the loads and stores the firmware did in each hart's
  * place because they were not aligned (arch/riscv/sbifw.h), as each hart
  * last noted them, and their sum. A program that makes them runs at a
@@ -4183,6 +4198,7 @@ static void bring_up_proc(void) {
     (void)procfs_add("/proc/klocklong", klock_long_file);
     (void)procfs_add("/proc/beats", beats_file);
     (void)procfs_add("/proc/misaligned", misaligned_file);
+    (void)procfs_add("/proc/faults", faults_file);
     (void)procfs_add("/proc/schedlock", sched_lock_report);
     (void)procfs_add("/proc/futexes", futexes_file);
     klock_count_sites(cmdline_has(boot_cmdline, "minikern.klocksites"));

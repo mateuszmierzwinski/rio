@@ -44,6 +44,8 @@ uint32_t draw_table_fits(struct canvas_rect r);
 /* The row of the table at window row `y`, `first` being the first row shown; DRAW_NO_ROW outside the rows. */
 uint32_t draw_table_row_at(struct canvas_rect r, int32_t y, uint32_t first);
 /* The table in `r` from row `first`, row `chosen` picked out, with a thumb at the right when not all fit. */
+/* The column whose title is at (x, y) of a table drawn in r; DRAW_NO_ROW off the line of titles. */
+uint32_t draw_table_column_at(struct canvas_rect r, const struct pages_table *t, int32_t x, int32_t y);
 void draw_table(const struct draw *d, struct canvas_rect r, const struct pages_table *t, uint32_t first, uint32_t chosen);
 
 #endif

@@ -68,7 +68,23 @@ struct pages_table {
     struct pages_column column[PAGES_COLUMNS];
     char cell[PAGES_ROWS][PAGES_COLUMNS][PAGES_CELL];
     uint32_t key[PAGES_ROWS]; /* what a row stands for: a process's pid */
+    uint32_t sorted;          /* the column the rows are sorted by, PAGES_NOT_SORTED for a table in its own order */
+    bool sorted_reversed;     /* against that column's own way (names A to Z, numbers the largest first) */
 };
+
+#define PAGES_NOT_SORTED UINT32_MAX
+#define PAGES_BY_CPU 5u /* the Processes table's CPU column: its order when nothing was chosen */
+
+/* How the Processes table is sorted (Matt, 2026-12-29: "sorting by column
+ * title clicked"): by a column, in its own way or against it. */
+struct pages_sort {
+    uint32_t column;
+    bool reversed;
+};
+
+/* The sort after a press on a column's title: that column in its own way, or
+ * the other way round when it is the one sorted by already. */
+struct pages_sort pages_sort_pressed(struct pages_sort now, uint32_t column);
 
 /* Each open window: its title, its owner's pid, "Running" (a window that is
  * listed is running). A row's key is the window's number. */
@@ -84,7 +100,7 @@ typedef const char *(*pages_user_fn)(uint32_t uid);
 
 /* Every process: name, pid, user, open files, memory, processor share; the
  * busiest first, then the largest. */
-void pages_processes(const struct sysarea_picture *p, pages_user_fn user, struct pages_table *t);
+void pages_processes(const struct sysarea_picture *p, pages_user_fn user, struct pages_sort sort, struct pages_table *t);
 
 /* What the caller found out about an interface beside its counters. */
 struct pages_address {

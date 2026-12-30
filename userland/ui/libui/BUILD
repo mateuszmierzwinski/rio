@@ -67,3 +67,17 @@ cc_test(
     ],
     deps = [":libui"],
 )
+
+# What a program drew is put where the desktop reads it only where it said so.
+cc_test(
+    name = "ui_shown_test",
+    size = "small",
+    srcs = ["test/ui_shown_test.c"],
+    copts = [
+        "-std=gnu11",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    deps = [":libui"],
+)

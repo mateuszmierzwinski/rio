@@ -146,6 +146,19 @@ static int answered(struct ui *u, uint32_t kind, uint32_t handle) {
     return -1;
 }
 
+/* The window's own pixels, clear, the size of what is shown (which is cleared
+ * too); false with ENOMEM when there is no memory for them. */
+static bool pixels_of_its_own(struct ui_window *w, uint64_t bytes) {
+    memset(w->shown.px, 0, (size_t)bytes);
+    w->canvas = w->shown;
+    w->canvas.px = calloc(1, (size_t)bytes);
+    if (w->canvas.px == NULL) {
+        errno = ENOMEM;
+        return false;
+    }
+    return true;
+}
+
 int ui_window_open(struct ui *u, struct ui_window *w, int32_t width, int32_t height, const char *title) {
     uint64_t bytes = (uint64_t)width * (uint64_t)height * 4u;
     struct window_request r = {.kind = REQ_CREATE, .handle = u->next_handle++, .w = width, .h = height,
@@ -156,8 +169,10 @@ int ui_window_open(struct ui *u, struct ui_window *w, int32_t width, int32_t hei
     }
     snprintf(r.title, sizeof r.title, "%s", title);
     w->handle = r.handle;
-    w->canvas = (struct canvas){u->surface + r.offset / 4u, width, height, width};
-    memset(w->canvas.px, 0, (size_t)bytes);
+    w->shown = (struct canvas){u->surface + r.offset / 4u, width, height, width};
+    if (!pixels_of_its_own(w, bytes)) {
+        return -1;
+    }
     u->next_offset += (uint32_t)((bytes + PAGE - 1u) / PAGE * PAGE);
     u->windows++;
     return put(u, &r) == 0 ? answered(u, EV_CREATED, r.handle) : -1;
@@ -169,7 +184,7 @@ int ui_window_open(struct ui *u, struct ui_window *w, int32_t width, int32_t hei
 static uint32_t room_for_resize(const struct ui *u, const struct ui_window *w, uint64_t bytes) {
     uint32_t half = WINDOW_SURFACE_BYTES / 2u;
     if (u->windows == 1u && bytes <= half - WINDOW_SAID_BYTES) {
-        return w->canvas.px < u->surface + half / 4u ? half : 0u;
+        return w->shown.px < u->surface + half / 4u ? half : 0u;
     }
     return u->next_offset + bytes <= SAID_AT ? u->next_offset : UINT32_MAX;
 }
@@ -183,8 +198,11 @@ int ui_window_resize(struct ui *u, struct ui_window *w, int32_t width, int32_t h
         errno = ENOSPC;
         return -1;
     }
-    w->canvas = (struct canvas){u->surface + at / 4u, width, height, width};
-    memset(w->canvas.px, 0, (size_t)bytes);
+    free(w->canvas.px);
+    w->shown = (struct canvas){u->surface + at / 4u, width, height, width};
+    if (!pixels_of_its_own(w, bytes)) {
+        return -1;
+    }
     if (at >= u->next_offset) {
         u->next_offset = at + (uint32_t)((bytes + PAGE - 1u) / PAGE * PAGE);
     }
@@ -275,14 +293,26 @@ bool ui_draw_end(struct ui *u, struct ui_window *w) {
     return sound || drawn;
 }
 
+void ui_copy_shown(struct canvas *shown, const struct canvas *drawn, struct canvas_rect r) {
+    r = canvas_clip(shown, canvas_clip(drawn, r));
+    for (int32_t y = r.y; y < r.y + r.h && r.w > 0; y++) {
+        memcpy(shown->px + (size_t)y * (size_t)shown->stride + (size_t)r.x, drawn->px + (size_t)y * (size_t)drawn->stride + (size_t)r.x,
+               (size_t)r.w * 4u);
+    }
+}
+
 void ui_damage(struct ui *u, const struct ui_window *w, struct canvas_rect r) {
     const struct window_request q = {.kind = REQ_DAMAGE, .handle = w->handle, .x = r.x, .y = r.y, .w = r.w, .h = r.h};
+    struct canvas shown = w->shown;
+    ui_copy_shown(&shown, &w->canvas, r);
     (void)put(u, &q);
 }
 
 void ui_window_close(struct ui *u, struct ui_window *w) {
     const struct window_request q = {.kind = REQ_CLOSE, .handle = w->handle};
     (void)put(u, &q);
+    free(w->canvas.px);
+    w->canvas.px = NULL;
     w->handle = 0;
 }
 

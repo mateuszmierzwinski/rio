@@ -108,6 +108,31 @@ static void table_line(const struct draw *d, struct canvas_rect r, const struct 
     }
 }
 
+uint32_t draw_table_column_at(struct canvas_rect r, const struct pages_table *t, int32_t x, int32_t y) {
+    if (y < r.y || y >= r.y + DRAW_HEAD) {
+        return DRAW_NO_ROW;
+    }
+    for (uint32_t i = 0; i < t->columns; i++) {
+        if (x >= column_x(r, t, i) - 6 && x < column_x(r, t, i + 1u) - 6) {
+            return i;
+        }
+    }
+    return DRAW_NO_ROW;
+}
+
+/* The mark beside the title of the column the rows are sorted by: a small
+ * triangle, its point down for the column's own way and up against it. */
+static void sort_mark(const struct draw *d, struct canvas_rect r, const struct pages_table *t) {
+    float x, y = (float)r.y + 15.0f, tip;
+    if (t->sorted >= t->columns) {
+        return;
+    }
+    x = t->column[t->sorted].number ? (float)column_x(r, t, t->sorted + 1u) - 9.0f
+                                    : (float)(column_x(r, t, t->sorted) + canvas_text_width(d->font, 16.0f, t->column[t->sorted].title)) + 10.0f;
+    tip = t->sorted_reversed ? -4.0f : 4.0f;
+    canvas_triangle(d->canvas, (float[6]){x - 4.0f, y - tip, x + 4.0f, y - tip, x, y + tip}, draw_accent());
+}
+
 static void table_thumb(const struct draw *d, struct canvas_rect r, const struct pages_table *t, uint32_t first) {
     uint32_t fits = draw_table_fits(r);
     int32_t track = r.h - DRAW_HEAD - 8;
@@ -127,6 +152,7 @@ void draw_table(const struct draw *d, struct canvas_rect r, const struct pages_t
         text[i] = t->column[i].title;
     }
     table_line(d, r, t, r.y + 21, text, 16.0f, draw_accent());
+    sort_mark(d, r, t);
     for (uint32_t row = first; row < t->rows && row < first + fits; row++) {
         int32_t y = r.y + DRAW_HEAD + (int32_t)(row - first) * DRAW_ROW;
         if (row == chosen) {

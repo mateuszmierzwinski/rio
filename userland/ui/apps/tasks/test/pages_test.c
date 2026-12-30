@@ -76,7 +76,7 @@ static void test_processes(void) {
     picture.process[0] = (struct sysarea_process){.pid = 1, .memory_kb = 2048, .name = "init"};
     picture.process[1] = (struct sysarea_process){.pid = 9, .uid = 1000, .fds = 12, .memory_kb = 206180, .cpu_permille = 7, .name = "firefox"};
     picture.process[2] = (struct sysarea_process){.pid = 4, .memory_kb = 9000, .name = "displayd"};
-    pages_processes(&picture, a_user, &table);
+    pages_processes(&picture, a_user, (struct pages_sort){PAGES_BY_CPU, false}, &table);
     CHECK(table.columns == 6 && table.rows == 3);
     IS(table.column[0].title, "Process Name");
     CHECK(table.column[1].number && !table.column[0].number);
@@ -90,8 +90,34 @@ static void test_processes(void) {
     IS(table.cell[1][2], "root");
     IS(table.cell[2][0], "init");
     CHECK(table.key[0] == 9 && table.key[2] == 1);
-    pages_processes(&picture, NULL, &table);
+    pages_processes(&picture, NULL, (struct pages_sort){PAGES_BY_CPU, false}, &table);
     IS(table.cell[1][2], "0");
+    CHECK(table.sorted == PAGES_BY_CPU && !table.sorted_reversed);
+    { /* a press on a title sorts by it, a second the other way; a column there is none of is the CPU's */
+        struct pages_sort sort = pages_sort_pressed((struct pages_sort){PAGES_BY_CPU, false}, 0);
+        CHECK(sort.column == 0 && !sort.reversed);
+        pages_processes(&picture, NULL, sort, &table);
+        IS(table.cell[0][0], "displayd");
+        IS(table.cell[2][0], "init");
+        CHECK(table.sorted == 0);
+        sort = pages_sort_pressed(sort, 0);
+        pages_processes(&picture, NULL, sort, &table);
+        IS(table.cell[0][0], "init");
+        CHECK(sort.reversed && table.sorted_reversed);
+        sort = pages_sort_pressed(sort, 0);
+        CHECK(!sort.reversed);
+        pages_processes(&picture, NULL, pages_sort_pressed(sort, 1), &table);
+        IS(table.cell[0][1], "1"); /* pids upward */
+        pages_processes(&picture, NULL, (struct pages_sort){4, false}, &table);
+        IS(table.cell[0][0], "firefox"); /* the largest first */
+        pages_processes(&picture, NULL, (struct pages_sort){4, true}, &table);
+        IS(table.cell[0][0], "init");
+        pages_processes(&picture, NULL, (struct pages_sort){3, false}, &table);
+        IS(table.cell[0][0], "firefox"); /* the most files; the two with none: the larger first */
+        IS(table.cell[1][0], "displayd");
+        pages_processes(&picture, NULL, (struct pages_sort){99, false}, &table);
+        CHECK(table.sorted == PAGES_BY_CPU);
+    }
 }
 
 static void test_networking(void) {

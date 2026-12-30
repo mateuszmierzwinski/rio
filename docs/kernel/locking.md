@@ -497,10 +497,24 @@ the ordinary-priority sleeper within 15 ms where it is 34 to 46; then the Go gat
 (`tests/areas/run_on_board.sh`), a native window opened, and the one-hour stress with each step on, before it becomes the
 default. Each step is one commit with its own numbers.
 
-*Not known yet, and said so:* how the 3.4 s of faults splits between zero-fill, copy-on-write and file pages (4b's gain
-is a reading of the code, not a measurement: the first thing to measure, with the step tags that already exist,
-0x11 to 0x13); and whether the timer interrupt's 2.7 s is better taken first (`minikern.freetick` is written, off, and
-has not run on the board).
+*What the faults are* (measured 2026-12-29 with `/proc/faults`, which counts and times each kind; K4.2's test, a browser
+on a heavy page, both of its runs, about two minutes):
+
+| Kind | Faults | Time | Each | Share of the time |
+|---|---|---|---|---|
+| a fresh page (zero-filled) | 287,328 | 3,769 ms | 12 µs | 77% |
+| a file's page | 124,395 | 1,025 ms | 6 µs | 21% |
+| copy-on-write | 14,911 | 80 ms | 5 µs | 2% |
+| stale (another hart had mapped it) | 1,595 | 6 ms | 3 µs | under 1% |
+| back from swap | 0 | | | |
+
+So step 4b alone is three quarters of the fault time, copy-on-write (4c) is hardly worth a step of its own and can ride
+with 4b, and file pages (4e) are a fifth: worth doing, after the rest. A fresh page's 12 µs is mostly the zeroing of the
+page and the look for memory to reclaim, both of which leave the kernel lock with it.
+
+*Not known yet, and said so:* whether the timer interrupt's 2.7 s is better taken first (`minikern.freetick` is written,
+off, and has not run on the board); and how much of `mmap`/`munmap`'s 3.9 s is anonymous memory (4d) and how much is
+files and shared areas, which stay under the kernel lock.
 
 ## 5. What is deliberately not in it
 

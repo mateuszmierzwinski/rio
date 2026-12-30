@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 const char *pages_name(enum pages_tab tab) {
     static const char *const names[PAGES] = {"Applications", "Processes",  "Performance", "Memory",
@@ -83,6 +84,7 @@ uint16_t pages_history_peak(const struct pages_history *h, uint16_t floor) {
 static void begin(struct pages_table *t, const struct pages_column *column, uint32_t columns) {
     t->columns = columns;
     t->rows = 0;
+    t->sorted = PAGES_NOT_SORTED, t->sorted_reversed = false;
     memcpy(t->column, column, columns * sizeof column[0]);
 }
 
@@ -133,17 +135,51 @@ void pages_temperatures(const struct procfacts_sensor *sensor, uint32_t count, s
     }
 }
 
-/* The busiest first, then the largest, then by pid so that equal rows do not trade places. */
-static int busier_first(const void *a, const void *b) {
-    const struct sysarea_process *p = *(const struct sysarea_process *const *)a;
-    const struct sysarea_process *q = *(const struct sysarea_process *const *)b;
+/* -1, 0 or 1 as a is before, level with or after b. */
+static int order_of(uint64_t a, uint64_t b) {
+    return a < b ? -1 : a > b;
+}
+
+/* How p stands to q by one column, in that column's own way: names from A to
+ * Z whatever their case, pid and user upward, the other numbers the largest first. */
+static int by_column(const struct sysarea_process *p, const struct sysarea_process *q, uint32_t column) {
+    switch (column) {
+    case 0: return strcasecmp(p->name, q->name);
+    case 1: return order_of(p->pid, q->pid);
+    case 2: return order_of(p->uid, q->uid);
+    case 3: return order_of(q->fds, p->fds);
+    case 4: return order_of(q->memory_kb, p->memory_kb);
+    default: return order_of(q->cpu_permille, p->cpu_permille);
+    }
+}
+
+/* Whether p comes before q: by the column chosen (reversed or not), then the
+ * busier, then the larger, then by pid, so that level rows never trade places. */
+static bool comes_before(const struct sysarea_process *p, const struct sysarea_process *q, struct pages_sort sort) {
+    int chosen = by_column(p, q, sort.column);
+    if (chosen != 0) {
+        return sort.reversed ? chosen > 0 : chosen < 0;
+    }
     if (p->cpu_permille != q->cpu_permille) {
-        return p->cpu_permille > q->cpu_permille ? -1 : 1;
+        return p->cpu_permille > q->cpu_permille;
     }
-    if (p->memory_kb != q->memory_kb) {
-        return p->memory_kb > q->memory_kb ? -1 : 1;
+    return p->memory_kb != q->memory_kb ? p->memory_kb > q->memory_kb : p->pid < q->pid;
+}
+
+/* The processes put in order: each taken in turn and moved up past those it comes before. */
+static void put_in_order(const struct sysarea_process **order, uint32_t n, struct pages_sort sort) {
+    for (uint32_t i = 1; i < n; i++) {
+        const struct sysarea_process *moved = order[i];
+        uint32_t at = i;
+        for (; at > 0 && comes_before(moved, order[at - 1u], sort); at--) {
+            order[at] = order[at - 1u];
+        }
+        order[at] = moved;
     }
-    return p->pid < q->pid ? -1 : p->pid > q->pid;
+}
+
+struct pages_sort pages_sort_pressed(struct pages_sort now, uint32_t column) {
+    return (struct pages_sort){column, now.column == column && !now.reversed};
 }
 
 static void a_process(const struct sysarea_process *p, pages_user_fn user, struct pages_table *t) {
@@ -164,7 +200,7 @@ static void a_process(const struct sysarea_process *p, pages_user_fn user, struc
     snprintf(cell[5], PAGES_CELL, "%u.%u%%", p->cpu_permille / 10u, p->cpu_permille % 10u);
 }
 
-void pages_processes(const struct sysarea_picture *p, pages_user_fn user, struct pages_table *t) {
+void pages_processes(const struct sysarea_picture *p, pages_user_fn user, struct pages_sort sort, struct pages_table *t) {
     static const struct pages_column columns[] = {{"Process Name", 300, false}, {"PID", 110, true},
                                                   {"User Name", 190, false},    {"Files", 100, true},
                                                   {"Mem Usage", 180, true},     {"CPU", 120, true}};
@@ -173,7 +209,9 @@ void pages_processes(const struct sysarea_picture *p, pages_user_fn user, struct
     for (uint32_t i = 0; i < p->nprocesses; i++) {
         order[i] = &p->process[i];
     }
-    qsort(order, p->nprocesses, sizeof order[0], busier_first);
+    t->sorted = sort.column < t->columns ? sort.column : PAGES_BY_CPU;
+    t->sorted_reversed = sort.reversed;
+    put_in_order(order, p->nprocesses, (struct pages_sort){t->sorted, sort.reversed});
     for (uint32_t i = 0; i < p->nprocesses; i++) {
         a_process(order[i], user, t);
     }

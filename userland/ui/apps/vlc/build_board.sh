@@ -17,9 +17,9 @@ gl=$root/.cache/b5/mesa-gl-stage
 cc=$root/.cache/toolchains/riscv64-linux-musl/bin/riscv64-linux-musl-gcc
 # The player: the window is rio_window's (pictures the GPU draws), the context and the unit's frames are
 # tests/gpu/gl's (glbench.h, vpugl.h), the bar is canvas's.
-"$cc" -std=gnu11 -O2 -mcpu=sifive-u74 -Wall -Wextra -Werror -I"$here/src" -I"$ui/canvas/src" -I"$ui/protocol" \
+"$cc" -std=gnu11 -O2 -mcpu=sifive-u74 -Wall -Wextra -Werror -I"$here/src" -I"$ui/canvas/src" -I"$ui/libui/src" -I"$ui/protocol" \
     -I"$ui/firefox/src" -I"$root/tests/gpu/gl" -I"$root/third_party/c/stb" -isystem "$vlc/usr/include" \
-    -isystem "$gl/usr/include" -o "$out/rio-vlc" "$here"/src/*.c "$ui/firefox/src/rio_window.c" "$ui"/canvas/src/*.c \
+    -isystem "$gl/usr/include" -o "$out/rio-vlc" "$here"/src/*.c "$ui/firefox/src/rio_window.c" "$ui/libui/src/ui_menu.c" "$ui"/canvas/src/*.c \
     -L"$vlc/usr/lib" -L"$gl/usr/lib" -Wl,-rpath,/opt/rio/gl/lib -Wl,-rpath-link,"$vlc/usr/lib" \
     -Wl,-rpath-link,"$gl/usr/lib" -Wl,-rpath-link,"$root/.cache/b5/staging/usr/lib" -Wl,-z,stack-size=2097152 \
     -lvlc -lEGL -lGLESv2 -lpthread -lm

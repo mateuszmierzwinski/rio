@@ -39,10 +39,21 @@ struct ui {
     bool only_wanted; /* RIO_SAY=2: a redraw that had to be drawn is followed by one that tries saying only again */
 };
 
+/* **A program draws into pixels of its own, and what it reports as changed
+ * is put into the shared area in one pass** (2026-12-29). The desktop
+ * composes from the shared area at any moment: drawn into directly, a list
+ * being scrolled or a picture being scaled was seen half made, as dashes of
+ * the rows before (Matt's photographs of WebCam and of Task Manager). A
+ * change is therefore on the screen only after ui_damage names it. */
 struct ui_window {
     uint32_t handle;
-    struct canvas canvas; /* the window's pixels, in the shared surface area */
+    struct canvas canvas; /* the window's pixels as the program draws them: its own memory */
+    struct canvas shown;  /* the same in the shared surface area, as the desktop reads them */
 };
+
+/* The pixels of `r` copied from what was drawn to what is shown, row by row;
+ * what of `r` lies outside either is left out. */
+void ui_copy_shown(struct canvas *shown, const struct canvas *drawn, struct canvas_rect r);
 
 /* 0, or -1 with errno: ENOENT no server (or not running), EACCES not a member,
  * EBUSY every connection taken. */

@@ -51,7 +51,7 @@ static double positive(const char *text) {
 
 static int parse(int argc, char **argv, struct options *o) {
     int c;
-    *o = (struct options){.device = "/dev/pcm0", .algorithm = "matrix_surround", .seconds = 10.0, .hz = 440.0,
+    *o = (struct options){.device = "/dev/pcm0", .algorithm = "none", /* no effect unless one is chosen (Matt, 2026-12-29) */ .seconds = 10.0, .hz = 440.0,
                           .period_frames = 480u, .periods = 4u};
     while ((c = getopt(argc, argv, "d:u:s:a:f:p:n:xw:Dh")) != -1) {
         switch (c) {

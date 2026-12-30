@@ -85,8 +85,9 @@ static struct {
     uint32_t windows;
     uint32_t chosen_window;    /* the window picked out, by its number; 0: none */
     uint32_t buttons;
+    struct pages_sort sort; /* how the Processes table is sorted */
     char said[80];             /* what the last action came to */
-} s;
+} s = {.sort = {PAGES_BY_CPU, false}};
 
 static struct ui_menu_item file_items[] = {{"Exit", ID_EXIT, false}};
 static struct ui_menu_item view_items[PAGES];
@@ -235,7 +236,7 @@ static void fill_table(void) {
     s.table.rows = s.table.columns = 0;
     switch (s.tab) {
     case PAGE_APPLICATIONS: fill_applications(); break;
-    case PAGE_PROCESSES: pages_processes(&s.now, user_name, &s.table); break;
+    case PAGE_PROCESSES: pages_processes(&s.now, user_name, s.sort, &s.table); break;
     case PAGE_TEMPERATURES: pages_temperatures(s.sensor, s.sensors, &s.table); break;
     case PAGE_NETWORKING: fill_networking(); break;
     case PAGE_PARTITIONS: fill_partitions(); break;
@@ -585,8 +586,23 @@ static void wheel(uint32_t buttons) {
     draw();
 }
 
+/* A press on a column's title of the Processes table sorts by it; true when it was one. */
+static bool press_a_title(int32_t x, int32_t y) {
+    uint32_t column = s.tab == PAGE_PROCESSES ? draw_table_column_at(table_rect(), &s.table, x, y) : DRAW_NO_ROW;
+    if (column == DRAW_NO_ROW) {
+        return false;
+    }
+    s.sort = pages_sort_pressed(s.sort, column);
+    fill_table();
+    draw();
+    return true;
+}
+
 static void press(int32_t x, int32_t y) {
     uint32_t row = draw_table_row_at(table_rect(), y, s.first[s.tab]);
+    if (press_a_title(x, y)) {
+        return;
+    }
     for (uint32_t i = 0; i < PAGES; i++) {
         if (inside(tab_rect(i), x, y)) {
             show((enum pages_tab)i);

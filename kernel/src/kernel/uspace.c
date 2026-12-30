@@ -54,6 +54,7 @@ static void reclaim_if_short(struct uproc *p);
 /* How many more faults to narrate, for a test that needs to see them. Set
  * by `uspace_trace_faults`; counts itself down so a run cannot be drowned. */
 static uint32_t fault_trace;
+static bool demand_was_a_file; /* the fault back_on_demand just served was on a file's page */
 static int drop_pages(struct uproc *p, virt_t at, uint64_t bytes);
 static int drop_pages_counted(struct uproc *p, virt_t at, uint64_t bytes, uint64_t *dropped);
 static void published_removal(const struct uproc *p);
@@ -973,6 +974,7 @@ static bool back_on_demand(struct trapframe *tf) {
     klock_tag(KLOCK_TAG_STEP + 0x16u);
     reclaim_if_short(me);
     klock_tag(KLOCK_TAG_STEP + 0x17u);
+    demand_was_a_file = region->file != NULL;
     if (back_for_region(me, region, page) != KERR_OK) {
         return false; /* out of memory: a fault the process must be told about */
     }
@@ -1272,6 +1274,24 @@ static bool fault_becomes_a_signal(struct trapframe *tf) {
  * something. */
 static uint32_t handled_faults;
 
+/* **What the faults are, and what each kind costs** (plan K4.3, 2026-12-29):
+ * before a lock is made for each address space it has to be known which
+ * faults its first step would take out of the kernel lock. Counted and timed
+ * here, where each kind is told apart; all of it under the kernel lock, as
+ * the handler is. Read as /proc/faults. */
+static struct uspace_fault_time fault_times[USPACE_FAULT_KINDS];
+
+static void time_a_fault(enum uspace_fault_kind kind, uint64_t began) {
+    uint64_t took = timer_ns() - began;
+    fault_times[kind].count++;
+    fault_times[kind].ns += took;
+    fault_times[kind].worst_ns = took > fault_times[kind].worst_ns ? took : fault_times[kind].worst_ns;
+}
+
+struct uspace_fault_time uspace_fault_time(enum uspace_fault_kind kind) {
+    return (unsigned)kind < USPACE_FAULT_KINDS ? fault_times[kind] : (struct uspace_fault_time){0};
+}
+
 static void trace_handled_fault(const struct trapframe *tf, const char *how) {
     /* The first few only: a loop announces itself in ten lines, and ten
      * thousand would be the same disaster with the evidence scrolled off. */
@@ -1341,6 +1361,7 @@ static bool exec_refused(bool exec, const struct trapframe *tf, uint64_t at) {
 }
 
 static bool on_user_trap(struct trapframe *tf) {
+    uint64_t began;
     if ((tf->scause & SCAUSE_INTERRUPT) != 0) {
         return false; /* an interrupt: the trap layer deals with those */
     }
@@ -1367,7 +1388,9 @@ static bool on_user_trap(struct trapframe *tf) {
      * is mapped and readable, so that check would see a mapping with the
      * rights the access wanted and retry for ever. */
     klock_tag(KLOCK_TAG_STEP + 0x11u); /* fault-path breadcrumbs: 0x11 COW .. 0x15 signal */
+    began = timer_ns();
     if (resolve_copy_on_write(tf)) {
+        time_a_fault(USPACE_FAULT_COPY_ON_WRITE, began);
         handled_faults++;
         trace_handled_fault(tf, "copy-on-write");
         return true;
@@ -1377,18 +1400,21 @@ static bool on_user_trap(struct trapframe *tf) {
      * order would back a swapped page with a fresh zero page and lose it. */
     klock_tag(KLOCK_TAG_STEP + 0x12u);
     if (page_in_from_swap(tf)) {
+        time_a_fault(USPACE_FAULT_FROM_SWAP, began);
         handled_faults++;
         trace_handled_fault(tf, "back from swap");
         return true;
     }
     klock_tag(KLOCK_TAG_STEP + 0x13u);
     if (back_on_demand(tf)) {
+        time_a_fault(demand_was_a_file ? USPACE_FAULT_FILE_PAGE : USPACE_FAULT_FRESH_PAGE, began);
         handled_faults++;
         trace_handled_fault(tf, "demand paging");
         return true;
     }
     klock_tag(KLOCK_TAG_STEP + 0x14u);
     if (retry_after_stale_translation(tf)) {
+        time_a_fault(USPACE_FAULT_STALE, began);
         handled_faults++;
         trace_handled_fault(tf, "stale translation");
         return true;
