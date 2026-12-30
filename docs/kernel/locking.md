@@ -438,6 +438,70 @@ Each is its own step with its own control and its own before-and-after figures. 
 network stack, devices, address spaces and process life stay under the big lock: they are a tenth of a
 browser's held time and the place where a mistake costs data.
 
+### Stage 4: a lock for each address space (plan K4.3)
+
+**Proposed 2026-12-29; not started. For Matt's decision before any code.**
+
+*Why.* After stage 3 the longest hold under a browser's start is 5.5 ms and a real-time sleeper wakes within 15 ms, but
+an ordinary-priority sleeper is still 34 to 46 ms late under the same load. Measured that day: the kernel lock is taken
+about 39,000 times a second and 70% of the takes wait; of 60 s its holders are page faults (3.4 s), `mmap`, `munmap` and
+`mprotect` (3.9 s) and the timer interrupt (2.7 s). A browser is a dozen processes faulting and mapping at once, and each
+of those is work on **one process's own** tables that waits behind every other process's.
+
+*What a fault or a mapping touches* (from `kernel/src/kernel/uspace.c` and `mem.c`, read 2026-12-29):
+
+| What | Whose | Today kept by |
+|---|---|---|
+| the regions (`vma` set) and the page table | one process's | the kernel lock |
+| the frame allocator and its share counts (`pmm`) | everyone's | the kernel lock; `enter_the_allocator` only **counts** a second hart inside, it does not keep it out |
+| pages of files (the file cache) and of swap | everyone's | the kernel lock |
+| reclaim (the clock that pages out when memory is short) | walks **other** processes' tables | the kernel lock |
+| telling other harts a mapping went (`published_removal`) | the process's threads on other harts | the kernel lock |
+| a dozen counters (`handled_faults`, `demand_pages`, `cow_copies`, ...) | everyone's | the kernel lock |
+
+*The lock.* One spinning lock in each `struct uproc`, taken for a fault of that process and for its `mmap`, `munmap`,
+`mprotect`, `brk` and `madvise`. Under it: the regions and the page table. It is a spinning lock because a fault is
+short (about 4 µs a page) and may be taken where nothing can sleep.
+
+*The order* (outermost first), added to the one stage 2 fixed: **kernel lock → address-space lock → allocator lock →
+scheduler lock.** Never two address spaces' locks at once: `fork` and reclaim, which reach into another process, keep the
+kernel lock.
+
+*The steps*, each behind an option that is off until it has passed, as stages 1 to 3 were:
+
+| Step | What moves out of the kernel lock | What it needs first | Expected |
+|---|---|---|---|
+| 4a | nothing: the allocator gets a real lock of its own, and the counters become per-hart or atomic | — | no gain; it is what 4b stands on |
+| 4b | a fault on a **private page with nothing behind it** (zero-fill): the commonest fault of a browser's heap | 4a | most of the 3.4 s |
+| 4c | copy-on-write of a page nobody else shares any more, and of one that is shared (the share count is the allocator's) | 4b | the rest of the anonymous faults |
+| 4d | `mmap` and `munmap` of anonymous memory, `mprotect`, `brk` | 4b; the removal's word to other harts sent under the address-space lock | most of the 3.9 s |
+| 4e | faults on file pages and on swap | a lock of the file cache's own: a stage of its own size | decided after 4d is measured |
+
+Every other path (file-backed mappings, shared areas, `fork`, `exec`, exit, reclaim, the GPU's and the video unit's
+mappings) takes the kernel lock **and** the address-space lock, so that it is safe against 4b to 4d from the first day
+and is moved, or not, by what is measured.
+
+*What can go wrong, and what catches it.*
+
+- **Two harts backing one page** (the fault `back_one_page`'s long comment is about): both now hold the same process's
+  lock, so the test and the act are one step again. `tests/userland/mapchurn` and the thread stress are its tests.
+- **Reclaim paging out a page a fault is filling.** Reclaim keeps the kernel lock and must also take the victim's
+  address-space lock, with `trylock` and a skip when it is taken (never waiting: it would be two address-space locks).
+- **A removal another hart has not heard of.** `munmap` under the address-space lock alone must have told every hart
+  running that process before the frames go back to the allocator, exactly as now; `minikern.tlbeveryone` stays as the
+  cross-check.
+- **Lock order.** The order checker of stage 2 (`lock_order_breaches`) learns the two new locks.
+
+*How it is judged.* K4.2's own test (a browser on a heavy page for 60 s, `/proc/klocklong`, `tests/userland/lateness`):
+the ordinary-priority sleeper within 15 ms where it is 34 to 46; then the Go gate, the shared-area checks
+(`tests/areas/run_on_board.sh`), a native window opened, and the one-hour stress with each step on, before it becomes the
+default. Each step is one commit with its own numbers.
+
+*Not known yet, and said so:* how the 3.4 s of faults splits between zero-fill, copy-on-write and file pages (4b's gain
+is a reading of the code, not a measurement: the first thing to measure, with the step tags that already exist,
+0x11 to 0x13); and whether the timer interrupt's 2.7 s is better taken first (`minikern.freetick` is written, off, and
+has not run on the board).
+
 ## 5. What is deliberately not in it
 
 - **The direction for the run queues (Matt, 2026-12-28, after the measurement below): "use per-core queues

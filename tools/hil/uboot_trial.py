@@ -23,3 +23,9 @@ with board.open_console() as port:
 held.close()
 t = bytes(log).decode("utf-8", "replace")
 print(t[-600:])
+# The kernel says the line it was started with: a trial whose words did not
+# reach it is no trial. Twice on 2026-12-29 an hour of testing ran on the
+# ordinary boot because nobody looked (the caller threw this output away).
+started = [line for line in t.splitlines() if "cmdline: " in line]
+if extra and not any(extra in line for line in started):
+    sys.exit(f"uboot_trial: the kernel did not start with {extra!r} (it said: {started[-1] if started else 'nothing'})")
