@@ -34,6 +34,12 @@ enum icon {
     ICON_BLANK_DISK, /* a drive nothing can be read from: a drive with a question mark on an amber dot */
     ICON_FIREFOX, /* a program brought from elsewhere keeps its own icon (Matt, 2026-12-29): its picture when */
     ICON_VLC,     /* one was given (icon_use_picture), else the browser's and the player's marks drawn here */
+    ICON_TRASH_FULL,    /* the trash with something in it */
+    ICON_EXTERNAL,      /* a disk on a cable */
+    ICON_REMOVABLE,     /* a flash stick */
+    ICON_DOCUMENTS,     /* the documents folder: pages in it */
+    ICON_APPLICATIONS,  /* the folder of programs */
+    ICON_SYSTEM_FOLDER, /* a folder of the system's: a gear on it */
     ICON_COUNT
 };
 
@@ -46,5 +52,15 @@ void icon_draw(struct canvas *c, enum icon which, int32_t x, int32_t y, int32_t 
  * mark. The pictures are the programs' own files, read where they are
  * installed: RIO's tree holds none of them. */
 void icon_use_picture(enum icon which, const struct canvas *picture);
+
+/* **The desktop's own icons are pictures** (Matt, 2026-12-28 and -29: the
+ * glass style of his sheet, redrawn as RIO's own: userland/ui/icons/). This
+ * reads them from `dir` (/usr/share/rio/icons on the board), each in up to
+ * three sizes (`dir`/32, /64, /128, `<name>.png`), and from then on those
+ * icons are drawn from the smallest picture that is large enough. An icon
+ * whose file is not there keeps the mark drawn here. How many pictures were
+ * read. */
+#define ICON_PICTURES_DIR "/usr/share/rio/icons"
+uint32_t icons_load(const char *dir);
 
 #endif

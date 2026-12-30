@@ -135,6 +135,15 @@ again: the stress programs of section 6 with it on, and the failing case found o
 without it. (Tried the same day: the gate's 39 checks ten times in a row on one boot with it on, all
 passed, 64% of the returns plain. The failure was on a fresh boot and has not been seen again.)
 
+**2026-12-29, the stress with it on:** five fresh boots with the option in effect, the Go gate 40 of 40 on each (77% of
+the returns plain); then the one-hour stress of section 6: 151 rounds of its eight programs, no failure, no lock stuck,
+no breach of the lock order, 41.0 million returns plain and 10.2 million in full (80%), and no ping lost after the
+boot (two pings a second apart for the hour). The first of the two conditions above is met. The second is not: the one
+failure of 2026-12-28 has not been found, and has not been shown to happen without the option either; it has not come
+back in six boots and an hour. Whether that is enough to make it the default is Matt's to say; it stays off.
+(An hour of this stress earlier the same evening ran on the ordinary boot by mistake: the trial boot had failed
+silently. `tools/hil/uboot_trial.py` now refuses to go on when the kernel's own "cmdline:" line lacks its words.)
+
 ### Stage 2: the scheduler lock
 
 `claim_runnable`, `set_state`, the queues of stage 0, `place_on_runqueue`, the heap and the idle handshake

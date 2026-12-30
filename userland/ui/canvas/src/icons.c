@@ -2,9 +2,12 @@
 #include "icons.h"
 
 #include <math.h>
+#include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 
 #include "effects.h"
+#include "picture.h"
 
 /* Where an icon is drawn: its canvas, its corner and the size of one unit of
  * its 32 x 32 grid. */
@@ -220,21 +223,72 @@ static const icon_painter painters[ICON_COUNT] = {
     [ICON_SLEEP] = sleep_mark,  [ICON_RESTART] = restart_mark, [ICON_POWER] = power_mark,
     [ICON_MEMORY] = memory,     [ICON_BLANK_DISK] = blank_disk,
     [ICON_FIREFOX] = browser,   [ICON_VLC] = media,
+    [ICON_TRASH_FULL] = trash,  [ICON_EXTERNAL] = drive,    [ICON_REMOVABLE] = drive,
+    [ICON_DOCUMENTS] = folder,  [ICON_APPLICATIONS] = folder, [ICON_SYSTEM_FOLDER] = folder,
 };
 
-static const struct canvas *pictures[ICON_COUNT];
+#define SIZES 3u
+static const struct canvas *pictures[ICON_COUNT][SIZES]; /* each icon's pictures, as they were given */
 
 void icon_use_picture(enum icon which, const struct canvas *picture) {
-    if ((unsigned)which < ICON_COUNT) {
-        pictures[which] = picture != NULL && picture->px != NULL && picture->width > 0 && picture->height > 0 ? picture : NULL;
+    bool good = picture != NULL && picture->px != NULL && picture->width > 0 && picture->height > 0;
+    if ((unsigned)which >= ICON_COUNT) {
+        return;
     }
+    for (uint32_t i = 0; i < SIZES; i++) {
+        if (!good) {
+            pictures[which][i] = NULL; /* NULL takes them all away */
+        } else if (pictures[which][i] == NULL || i == SIZES - 1u) {
+            pictures[which][i] = picture;
+            return;
+        }
+    }
+}
+
+/* The picture to draw icon `which` from at `size`: the smallest that is at
+ * least that wide, or the widest there is; NULL with none. */
+static const struct canvas *picture_for(enum icon which, int32_t size) {
+    const struct canvas *best = NULL;
+    for (uint32_t i = 0; i < SIZES; i++) {
+        const struct canvas *p = pictures[which][i];
+        bool enough = p != NULL && p->width >= size, best_enough = best != NULL && best->width >= size;
+        if (p != NULL && (best == NULL || (enough && (!best_enough || p->width < best->width)) || (!best_enough && p->width > best->width))) {
+            best = p;
+        }
+    }
+    return best;
+}
+
+/* The file each of the desktop's own icons is read from; NULL for one that is only drawn. */
+static const char *const file_name[ICON_COUNT] = {
+    [ICON_FOLDER] = "folder",       [ICON_DRIVE] = "drive",           [ICON_DISKS] = "computer",       [ICON_HOME] = "home",
+    [ICON_TRASH] = "trash",         [ICON_TRASH_FULL] = "trash-full", [ICON_TRACKER] = "folder",       [ICON_TERMINAL] = "terminal",
+    [ICON_MEMORY] = "memory",       [ICON_EXTERNAL] = "external",     [ICON_REMOVABLE] = "removable",  [ICON_DOCUMENTS] = "documents",
+    [ICON_APPLICATIONS] = "applications", [ICON_SYSTEM_FOLDER] = "system-folder",
+};
+
+uint32_t icons_load(const char *dir) {
+    static const char *const sizes[SIZES] = {"32", "64", "128"};
+    static struct canvas loaded[ICON_COUNT][SIZES]; /* they live as long as the program */
+    uint32_t read = 0;
+    for (uint32_t which = 0; which < ICON_COUNT; which++) {
+        for (uint32_t i = 0; i < SIZES && file_name[which] != NULL; i++) {
+            char path[256];
+            snprintf(path, sizeof path, "%s/%s/%s.png", dir, sizes[i], file_name[which]);
+            if (loaded[which][i].px == NULL && picture_load_see_through(path, &loaded[which][i]) == 0) {
+                icon_use_picture((enum icon)which, &loaded[which][i]);
+                read++;
+            }
+        }
+    }
+    return read;
 }
 
 void icon_draw(struct canvas *c, enum icon which, int32_t x, int32_t y, int32_t size) {
     const struct pen p = {c, (float)x, (float)y, (float)size / 32.0f};
-    if ((unsigned)which < ICON_COUNT && pictures[which] != NULL && size > 0) {
-        canvas_scale_over(c, (struct canvas_rect){x, y, size, size}, pictures[which],
-                          (struct canvas_rect){0, 0, pictures[which]->width, pictures[which]->height});
+    const struct canvas *picture = (unsigned)which < ICON_COUNT && size > 0 ? picture_for(which, size) : NULL;
+    if (picture != NULL) {
+        canvas_scale_over(c, (struct canvas_rect){x, y, size, size}, picture, (struct canvas_rect){0, 0, picture->width, picture->height});
     } else if ((unsigned)which < ICON_COUNT && painters[which] != NULL && size > 0) {
         painters[which](&p);
     }

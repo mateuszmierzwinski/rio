@@ -920,6 +920,29 @@ cc_library(
     deps = [":core_boot"],
 )
 
+# A JPEG picture's headers, as a decoder is set up from them (K10.12, the JPEG unit).
+cc_library(
+    name = "jpeghdr",
+    srcs = ["src/core/jpeghdr.c"],
+    hdrs = ["src/core/jpeghdr.h"],
+    strip_include_prefix = "src",
+    deps = [":core_boot"],
+)
+
+cc_test(
+    name = "jpeghdr_test",
+    size = "small",
+    srcs = [
+        "test/jpeghdr_pictures.h",
+        "test/jpeghdr_test.c",
+    ],
+    deps = [
+        ":core_boot",
+        ":jpeghdr",
+        ":ktest",
+    ],
+)
+
 cc_test(
     name = "uvc_test",
     size = "small",

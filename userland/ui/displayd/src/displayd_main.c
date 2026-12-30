@@ -1922,6 +1922,7 @@ static void use_the_programs_own_icons(void) {
     } own[] = {{ICON_FIREFOX, "/opt/rio/firefox/browser/chrome/icons/default/default48.png"},
                {ICON_VLC, "/usr/share/icons/hicolor/48x48/apps/vlc.png"}};
     static struct canvas pictures[sizeof own / sizeof own[0]];
+    (void)icons_load(ICON_PICTURES_DIR); /* the desktop's own icons, where they are installed */
     for (size_t i = 0; i < sizeof own / sizeof own[0]; i++) {
         if (picture_load_see_through(own[i].path, &pictures[i]) == 0) {
             icon_use_picture(own[i].icon, &pictures[i]);

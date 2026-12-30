@@ -69,6 +69,7 @@ cc_library(
 ) for name in [
     "canvas_test",
     "effects_test",
+    "icons_test",
     "look_test",
     "picture_test",
     "theme_test",
