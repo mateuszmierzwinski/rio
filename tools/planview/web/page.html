@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}}</title>
+<title>{{.Title}}: the plan as a tree</title>
 <style>
 :root{--purple:#422186;--purple-dark:#33004c;--purple-soft:#efe9fb;--branch:#cfc2ee;--ink:#1d1b22;--grey:#6b6773;--grey-light:#a29fab;--line:#e6e2ee;--bg:#f7f6fa;--red:#b3261e;--border-radius:0}
 *{box-sizing:border-box}
@@ -133,6 +133,7 @@ footer{color:var(--grey);font-size:12px;padding:10px 0 40px}
  <div class="wrap">
   <div class="label">Development plan</div>
   <h1>{{.Title}}</h1>
+  <p class="meta"><a href="./">Back to the board</a></p>
   <div class="meta">{{.Path}} · modified {{.Modified}} · version {{.Plan.Version}}</div>
   {{bar .Plan.Counts 14}}
   <div class="nums"><b>{{pct .Plan.Counts}}%</b> &nbsp; {{.Plan.Counts.Done}}/{{active .Plan.Counts}} done · {{.Plan.Counts.Doing}} doing · {{.Plan.Counts.Blocked}} blocked · {{.Plan.Counts.Ready}} ready · {{.Plan.Counts.Later}} later · {{.Plan.Counts.Dropped}} dropped</div>

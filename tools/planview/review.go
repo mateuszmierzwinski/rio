@@ -38,6 +38,23 @@ func (n *planNotes) AddNote(row, note string) error {
 // changePlan applies u to the plan at path under the plan's lock, so that the
 // panel and the command line never write over each other's change.
 func changePlan(path string, owners []string, u Update) error {
+	return rewritePlan(path, owners, func(data []byte) ([]byte, error) { return applyUpdate(data, u) })
+}
+
+// addToPlan adds a card to the plan at path the same way and returns its id.
+func addToPlan(path string, owners []string, c NewCard) (string, error) {
+	id := ""
+	err := rewritePlan(path, owners, func(data []byte) ([]byte, error) {
+		out, given, err := applyAdd(data, c)
+		id = given
+		return out, err
+	})
+	return id, err
+}
+
+// rewritePlan reads the plan under its lock, has change make the new text,
+// and writes it back only when it still validates.
+func rewritePlan(path string, owners []string, change func([]byte) ([]byte, error)) error {
 	unlock, err := files.Lock(filepath.Dir(path))
 	if err != nil {
 		return err
@@ -47,7 +64,7 @@ func changePlan(path string, owners []string, u Update) error {
 	if err != nil {
 		return err
 	}
-	if data, err = applyUpdate(data, u); err != nil {
+	if data, err = change(data); err != nil {
 		return err
 	}
 	if p := Parse(data, owners); len(p.Errors) > 0 {

@@ -1,0 +1,22 @@
+# planview as a service of one user, with no root: the board, the reviews and
+# the plan's master copy, served to the local network and the VPN.
+# Installed by install-user.sh into ~/.config/systemd/user/.
+[Unit]
+Description=planview: the RIO development board (docs/plan/devplan.csv)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/rio-plan
+EnvironmentFile=%h/.config/planview/planview.env
+ExecStart=%h/.local/bin/planview -csv docs/plan/devplan.csv -listen ${PLANVIEW_LISTEN} -allow ${PLANVIEW_ALLOW} -title "${PLANVIEW_TITLE}"
+Restart=on-failure
+RestartSec=3
+# A user's own service manager cannot build mount namespaces everywhere, so
+# the file-system sandboxing of the root unit (planview.service) is not asked
+# for here; what needs no privilege is.
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+
+[Install]
+WantedBy=default.target

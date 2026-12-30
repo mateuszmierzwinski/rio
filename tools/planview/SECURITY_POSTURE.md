@@ -6,6 +6,44 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-29 — 1.1.1798598810
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 12 medium, 0 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 3 finding(s), 2 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 1: 0 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 0 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 65 open issue(s), 1 hotspot(s) to review, quality gate OK (analysis of 2026-12-29T21:45:43-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+Run for the board (`internal/board`, `add.go`, `board.go`, `board_http.go`, the page and its script), the network
+allow-list (`allow.go`) and the deployment bundle.
+
+- **New code: nothing found.** None of gosec's 12 or semgrep's 3 is in a file this work added; they are the same findings,
+  in the same files, as the entry of 2026-12-22 (templates written with trusted markup, the cookie without `Secure` on a
+  panel that is HTTP by design, files opened by paths that are checked before). They stay backlog as recorded there.
+- **golangci-lint 1 → 0**; Binnacle 67 → 65 open, the gate OK. The board's own findings (a script written with `var`,
+  cards that were not buttons for a keyboard, a literal repeated) were fixed before this entry's scan.
+- **The race line reads "exit 1, 0 passed" and is not a failure of the code**: the scanners ran while the tree was being
+  edited and one build in the middle did not compile, so the tests were skipped. Run again by hand on the finished tree:
+  7 targets passed under the race detector, no report.
+- semgrep's second scan error is its HTML parser meeting Go's template syntax in `web/board.html`, as it does in
+  `web/page.html`: the page is covered by the tests that render it (a card's text is escaped, `TestCVEACardsTextIsNotMarkup`).
+- What the board adds to the attack surface and how it is held: three POST addresses that write the plan. They take a
+  change only where reviews are taken (on this machine, or with a token), only with the process's secret and the
+  browser's word that the form came from this page, and only through the locked, validated write
+  (`TestCVEAnotherSiteCannotMoveACard`, `TestCVETheBoardIsReadOnlyBeyondThisMachineWithoutAToken`). Served beyond this
+  machine it listens on every interface, so `-allow` answers only the networks named
+  (`TestCVEOnlyTheAllowedNetworksAreServed`); the token crosses those networks in the clear, which the bundle's README says.
+
 ## 2026-12-22 — 1.1.1797955463
 
 | Check | Result |

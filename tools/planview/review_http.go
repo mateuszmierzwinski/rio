@@ -23,7 +23,9 @@ import (
 )
 
 const (
-	headerType = "Content-Type"
+	headerType  = "Content-Type"
+	headerCache = "Cache-Control"
+	noCache     = "no-cache"
 
 	maxUpload   = 10 << 20
 	maxForm     = maxUpload + 1<<20 // the file, and the fields beside it
@@ -168,7 +170,7 @@ func (h *reviewHandler) render(w http.ResponseWriter, rowID, doc string, no refu
 		return
 	}
 	w.Header().Set(headerType, "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(headerCache, "no-store")
 	w.WriteHeader(status)
 	_, _ = io.WriteString(w, buf.String())
 }
@@ -262,7 +264,7 @@ func (h *reviewHandler) file(w http.ResponseWriter, r *http.Request) {
 		kind = "text/plain; charset=utf-8"
 	}
 	w.Header().Set(headerType, kind)
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(headerCache, "no-store")
 	w.Header().Set("Content-Length", fmt.Sprint(len(data)))
 	_, _ = w.Write(data)
 }

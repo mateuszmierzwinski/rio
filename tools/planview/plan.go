@@ -20,8 +20,10 @@ var Header = []string{"id", "kind", "parent", "title", "done_when", "depends_on"
 
 // Allowed values.
 var (
-	Kinds    = []string{"track", "task", "sub", "gate"}
-	Statuses = []string{"todo", "doing", "blocked", "done", "dropped", "later"}
+	Kinds = []string{"track", "task", "sub", "gate"}
+	// "review": the work is finished and waits for the reviewer's look, who moves
+	// it to done (the board's Review column, 2026-12-29).
+	Statuses = []string{"todo", "doing", "blocked", "review", "done", "dropped", "later"}
 	Sizes    = []string{"S", "M", "L"}
 	dateRe   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 	idRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -57,6 +59,7 @@ type Counts struct {
 	Todo    int `json:"todo"`
 	Doing   int `json:"doing"`
 	Blocked int `json:"blocked"`
+	Review  int `json:"review"`
 	Done    int `json:"done"`
 	Dropped int `json:"dropped"`
 	Later   int `json:"later"`
@@ -64,7 +67,7 @@ type Counts struct {
 }
 
 // Active is the number of items that count towards progress.
-func (c Counts) Active() int { return c.Todo + c.Doing + c.Blocked + c.Done }
+func (c Counts) Active() int { return c.Todo + c.Doing + c.Blocked + c.Review + c.Done }
 
 // Percent is the share of active items that are done, rounded down.
 func (c Counts) Percent() int {
@@ -82,6 +85,8 @@ func (c *Counts) add(r *Row) {
 		c.Doing++
 	case "blocked":
 		c.Blocked++
+	case "review":
+		c.Review++
 	case "done":
 		c.Done++
 	case "dropped":

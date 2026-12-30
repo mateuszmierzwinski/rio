@@ -57,20 +57,36 @@ rules. In short:
 4. Pick work from planview's **Ready** list; track order P, A/B/K, C, D; file order within a track.
    Rows owned by `matt` are never marked done by Claude; for `both`, do your part and leave a note.
 5. Gates (`GATE-*`) are set `done` only with verified evidence. A failed gate is reported, not worked around.
-6. **Edit rows with `planview -update`, never by hand or with `sed`:**
+6. **Edit rows with `planview -update`, never by hand or with `sed`, and on the master copy.** Since 2026-12-29 the
+   plan's master copy is on the workstation, where the board is served (`tools/planview/deploy/lan-http/README.md`):
+   `http://192.168.86.119:8088/` on the local network, `http://10.9.0.20:8088/` on the VPN, with its token.
    ```
-   bazel run //tools/planview -- -csv "$PWD/docs/plan/devplan.csv" -update A1.3 -status done -evidence <ref> -note "<text>"
+   tools/planview/plan_remote.sh run -update A1.3 -status done -evidence <ref> -note "<text>"
+   tools/planview/plan_remote.sh pull     # before a commit that carries plan changes: the master's files into this checkout
+   tools/planview/plan_remote.sh docs     # after a push: the documents there follow origin/main
    ```
+   The checkout's `docs/plan/` is a copy that is committed; a change made in it and not on the master is lost at the next
+   `pull`. `-request` and `-reviews` are run the same way (`plan_remote.sh run -request …`).
    - It changes only `status`/`started`/`finished`/`evidence`/`notes`.
    - It dates a start or finish you leave out, and appends notes as `YYYY-MM-DD: text` after `" | "`.
    - It writes through a CSV writer, so a note with commas cannot break a row (one did, 2026-12-18).
    - It refuses to write a plan that would not validate.
-7. **Approvals are Matt's, and are given in the panel** (`http://127.0.0.1:8088/`, `tools/planview/README.md`, "Reviews").
+7. **The panel is a board** (`tools/planview/README.md`, "The board"; Matt, 2026-12-29): Backlog (`later`), To do
+   (`todo`), In progress (`doing`, `blocked`), Review (`review`), Done (`done`). Cards are dragged, opened and written
+   there by Matt, and by Claude through the command line: the same checked path writes the CSV for both.
+   - **`review` is the status of work that is finished and waits for Matt's look.** Claude puts a row there
+     (`-update <row> -status review`, or `-move <row> -column review`) when its `done_when` needs his eyes or his
+     hands; a row whose `done_when` Claude verified itself still goes to `done` with its evidence, as before.
+   - **A new card is added with `planview -add <task> -card-title "…" -done-when "…" -owner … -size …`**, never by
+     hand in the CSV, and only for work Matt asked for: the note says his words. Its id is the plan's to give.
+   - A card's title, `done_when` and owner are changed with `-update <row> -title-to/-done-when/-owner`, under rule 2's
+     condition (Matt's OK, recorded in the note). What Matt changes on the board is his OK by itself.
+8. **Approvals are Matt's, and are given in the panel** (the board on the workstation, rule 6; `tools/planview/README.md`, "Reviews").
    Ask with `planview -request <row> [-doc <path>] -note "<what is asked>"`, read the answer with `planview -reviews`.
    - Claude never approves: it sends no form to the panel, and writes no line of `docs/plan/reviews.csv` by hand. An
      approval given in the conversation counts too; it is recorded as a note that says so, not as a panel entry.
    - An approval is of the text as it was. A document edited since waits again (`changed`), and is treated as not approved.
-8. **Before every commit that touches the CSV:** `bazel run //tools/planview -- -check "$PWD/docs/plan/devplan.csv"`
+9. **Before every commit that touches the CSV:** `plan_remote.sh pull`, then `bazel run //tools/planview -- -check "$PWD/docs/plan/devplan.csv"`
    exits 0 (also enforced by `bazel test //tools/planview:devplan_check_test`). Warnings are fixed, not
    ignored. CSV changes are committed together with the work they describe.
 

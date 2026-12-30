@@ -28,10 +28,11 @@ import (
 	"sync"
 	"time"
 
+	"mattmierzwinski.com/rio/tools/planview/internal/board"
 	"mattmierzwinski.com/rio/tools/planview/internal/review"
 )
 
-//go:embed web/page.html web/app.js web/review.html web/review.css
+//go:embed web/page.html web/app.js web/review.html web/review.css web/board.html web/board.css web/board.js
 var webFS embed.FS
 
 const cookieName = "planview_token"
@@ -51,6 +52,8 @@ type config struct {
 	shotsDir   string
 	shotsRow   string
 	shotsCount int
+	// allowed: the networks the panel is served to; none means everyone.
+	allowed []*net.IPNet
 }
 
 func main() {
@@ -86,14 +89,38 @@ func main() {
 	flag.StringVar(&upd.Evidence, "evidence", "", "with -update: the evidence (commit, path or log anchor)")
 	flag.StringVar(&upd.Note, "note", "", "with -update: a note, appended dated after the existing ones; with -request: what is asked")
 	flag.StringVar(&upd.Today, "today", time.Now().Format("2006-01-02"), "with -update: today's date")
+	flag.StringVar(&upd.Title, "title-to", "", "with -update: the row's new title")
+	flag.StringVar(&upd.DoneWhen, "done-when", "", "with -update: the row's new done_when; with -add: the card's")
+	flag.StringVar(&upd.Owner, "owner", "", "with -update: the row's new owner; with -add: the card's")
+	flag.StringVar(&upd.Size, "size", "", "with -update: the row's new size; with -add: the card's (S, M or L)")
+	var card board.NewCard
+	flag.StringVar(&card.Parent, "add", "", "add a card under this task (with -card-title, -done-when, -owner, -size, -depends, -column) and exit")
+	flag.StringVar(&card.Title, "card-title", "", "with -add: the card's title")
+	flag.StringVar(&card.Deps, "depends", "", "with -add: the ids it depends on, separated by spaces")
+	flag.StringVar(&card.Column, "column", board.Todo, "with -add or -move: the board's column (backlog, todo, progress, review, done)")
+	move := flag.String("move", "", "put this card on -column, as dragging it on the board does, and exit")
+	allow := flag.String("allow", "", "serve only these networks (CIDR, comma-separated) and this machine; empty serves everyone")
 	flag.Parse()
 	cfg.owners = strings.Split(owners, ",")
+	var err error
+	if cfg.allowed, err = parseAllowed(*allow); err != nil {
+		fmt.Fprintln(os.Stderr, "planview:", err)
+		flag.Usage()
+		os.Exit(1)
+	}
 
 	if *request != "" {
 		os.Exit(runRequest(cfg, *by, *request, *doc, upd.Note, *atBoard))
 	}
 	if *reviews {
 		os.Exit(runReviews(cfg))
+	}
+	if card.Parent != "" {
+		card.DoneWhen, card.Owner, card.Size = upd.DoneWhen, upd.Owner, upd.Size
+		os.Exit(runAdd(cfg, *by, card))
+	}
+	if *move != "" {
+		os.Exit(runMove(cfg, *by, *move, card.Column))
 	}
 	if upd.ID != "" {
 		os.Exit(runUpdate(cfg.csvPath, upd, cfg.owners))
@@ -217,6 +244,7 @@ type pageData struct {
 
 var funcs = template.FuncMap{
 	"bar":       barSVG,
+	"add":       func(a, b int) int { return a + b },
 	"lower":     strings.ToLower,
 	"join":      strings.Join,
 	"glyph":     glyph,
@@ -371,12 +399,17 @@ func serve(cfg config) error {
 	if err != nil {
 		return err
 	}
+	boardSrc, err := webFS.ReadFile("web/board.html")
+	if err != nil {
+		return err
+	}
 
 	mux := http.NewServeMux()
 	reviews.routes(mux)
+	newBoardHandler(cfg, st, reviews, template.Must(template.New("board").Funcs(funcs).Parse(string(boardSrc)))).routes(mux)
 	mux.HandleFunc("/static/review.css", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/css; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set(headerType, "text/css; charset=utf-8")
+		w.Header().Set(headerCache, noCache)
 		_, _ = w.Write(reviewCSS)
 	})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -386,8 +419,8 @@ func serve(cfg config) error {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/static/app.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set(headerType, "text/javascript; charset=utf-8")
+		w.Header().Set(headerCache, noCache)
 		_, _ = w.Write(appJS)
 	})
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, r *http.Request) {
@@ -420,11 +453,9 @@ func serve(cfg config) error {
 			"rows": p.Rows, "errors": p.Errors, "warnings": p.Warnings,
 		})
 	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			http.NotFound(w, r)
-			return
-		}
+	// The plan as a tree, with the reviews and the screenshots: the panel's
+	// first page until the board took its place (2026-12-29).
+	mux.HandleFunc("GET /tree", func(w http.ResponseWriter, r *http.Request) {
 		p, mod, err := st.get()
 		if err != nil {
 			http.Error(w, "plan unavailable: "+err.Error(), http.StatusServiceUnavailable)
@@ -463,14 +494,14 @@ func serve(cfg config) error {
 			http.Error(w, "render failed", http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set(headerType, "text/html; charset=utf-8")
+		w.Header().Set(headerCache, "no-store")
 		_, _ = w.Write([]byte(buf.String()))
 	})
 
 	srv := &http.Server{
 		Addr:              cfg.listen,
-		Handler:           secure(onlyThisHost(cfg, auth(cfg.token, mux))),
+		Handler:           secure(onlyFrom(cfg.allowed, onlyThisHost(cfg, auth(cfg.token, mux)))),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -486,6 +517,21 @@ func serve(cfg config) error {
 		return nil
 	}
 	return err
+}
+
+// staticFile serves one embedded file of the page, by its kind.
+func staticFile(path string) http.HandlerFunc {
+	kind := map[bool]string{true: "text/css; charset=utf-8", false: "text/javascript; charset=utf-8"}[strings.HasSuffix(path, ".css")]
+	return func(w http.ResponseWriter, _ *http.Request) {
+		data, err := webFS.ReadFile(path)
+		if err != nil {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		w.Header().Set(headerType, kind)
+		w.Header().Set(headerCache, noCache)
+		_, _ = w.Write(data)
+	}
 }
 
 // pageVersion changes when the plan does, or a review: the open dashboard then reloads.
@@ -513,8 +559,8 @@ func isLoopback(host string) bool {
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(headerType, "application/json")
+	w.Header().Set(headerCache, "no-store")
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(v) // the client went away
@@ -529,7 +575,7 @@ func secure(next http.Handler) http.Handler {
 		// could not tell its own form from another site's.
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("X-Frame-Options", "DENY")
-		action := r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/review-")
+		action := r.Method == http.MethodPost && (strings.HasPrefix(r.URL.Path, "/review-") || strings.HasPrefix(r.URL.Path, "/board-"))
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && !action {
 			http.Error(w, "read-only", http.StatusMethodNotAllowed)
 			return

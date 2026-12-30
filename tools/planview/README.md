@@ -15,7 +15,41 @@ PLANVIEW_TOKEN=change-me ./planview -csv docs/plan/devplan.csv -listen 0.0.0.0:8
 
 To authenticate, open `http://host:8088/?token=change-me` once. That sets a cookie for 30 days. Scripts can send `Authorization: Bearer change-me` instead.
 
-## What it shows
+## The board
+
+The panel's first page is a kanban board (2026-12-29). Every row that carries a status is a card on one of five columns:
+
+| Column | Status in the CSV |
+|---|---|
+| Backlog | `later` |
+| To do | `todo` (a card whose dependencies are all done says **ready** and comes first) |
+| In progress | `doing`, and `blocked` (the card says so, in red) |
+| Review | `review`: finished, waiting for the reviewer's look |
+| Done | `done` (the newest 30; "show all" lists the rest) |
+
+- **Dragging a card onto a column changes its status**, with a dated note saying who moved it and from where. A card put on
+  Done with no evidence yet takes the move itself as its evidence. `dropped` rows are on no column (they are in the tree).
+- **Clicking a card opens it**: title, column, owner, size, `done_when`, what it depends on, its evidence, its notes newest
+  first, and a link to its review page. Title, `done_when`, owner and size can be changed there and a note added; only what
+  was changed is written, and the note says what and by whom.
+- **New card** makes a subtask under a task; the plan gives it the next id there (`K10.13` after `K10.12`).
+- The search box, the track and the owner filter are kept by the browser. The page loads itself again within 10 s of the
+  plan changing, unless a card is open or being dragged.
+- Changes are taken only where reviews are (`-reviewer` set, and on this machine or with a token), only from the page itself
+  (the process's secret and the browser's word on where the form came from), and never leave the plan invalid: the same
+  locked, validated write as `-update`.
+
+The same from the command line, which is how an agent writes cards:
+
+```sh
+planview -csv docs/plan/devplan.csv -add K10 -card-title "The JPEG unit" -done-when "…" -owner claude -size L -column todo
+planview -csv docs/plan/devplan.csv -move K10.12 -column review          # as dragging it does
+planview -csv docs/plan/devplan.csv -update K10.12 -title-to "…" -note "Matt's OK, 2026-12-29"
+```
+
+The plan as a tree, with the reviews and the desktop's screenshots, is one link away (`/tree`).
+
+## What the tree page shows
 
 - Overall and per-track progress bars. They're server-generated SVG; no JS charting.
 - Gate status.

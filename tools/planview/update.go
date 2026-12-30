@@ -15,6 +15,12 @@ import (
 const (
 	colID       = 0
 	colKind     = 1
+	colParent   = 2
+	colTitle    = 3
+	colDoneWhen = 4
+	colDeps     = 5
+	colOwner    = 6
+	colSize     = 7
 	colStatus   = 8
 	colStarted  = 9
 	colFinished = 10
@@ -22,11 +28,16 @@ const (
 	colNotes    = 12
 )
 
-// Update is one edit of one row, limited to the columns the plan rules let an
-// agent change: status, the two dates, evidence, and an appended note.
-// Empty fields are left as they are.
+// Update is one edit of one row: its status, the two dates, evidence and an
+// appended note; and, since the plan became a board whose cards the reviewer
+// and the agent both write (2026-12-29), its title, done_when, owner and
+// size. Empty fields are left as they are.
 type Update struct {
 	ID       string
+	Title    string
+	DoneWhen string
+	Owner    string
+	Size     string
 	Status   string
 	Started  string
 	Finished string
@@ -101,6 +112,10 @@ func setFields(row []string, u Update) {
 	if u.Evidence != "" {
 		row[colEvidence] = u.Evidence
 	}
+	setOr(row, colTitle, u.Title, false, "")
+	setOr(row, colDoneWhen, u.DoneWhen, false, "")
+	setOr(row, colOwner, u.Owner, false, "")
+	setOr(row, colSize, u.Size, false, "")
 	if u.Note != "" {
 		row[colNotes] = appendNote(row[colNotes], u.Today+": "+u.Note)
 	}

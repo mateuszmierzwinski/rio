@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="static/board.css">
+</head>
+<body data-version="{{.Version}}" data-csrf="{{.Csrf}}" data-writable="{{.Writable}}">
+<header class="top">
+  <div class="head">
+    <div>
+      <p class="label">Development board</p>
+      <h1>{{.Title}}</h1>
+    </div>
+    <div class="nums"><b>{{.Percent}}%</b> done · {{.Counts.Done}} of {{.Counts.Active}} · {{.Counts.Doing}} in progress · {{.Counts.Review}} in review{{if .Counts.Blocked}} · <span class="bad">{{.Counts.Blocked}} blocked</span>{{end}}</div>
+  </div>
+  <div class="tools">
+    <input id="q" type="search" placeholder="Search cards" autocomplete="off">
+    <select id="track"><option value="">All tracks</option>{{range .Tracks}}<option value="{{.Row.ID}}">{{.Row.ID}} · {{.Row.Title}}</option>{{end}}</select>
+    <select id="owner"><option value="">Anyone</option>{{range .Owners}}<option>{{.}}</option>{{end}}</select>
+    {{if .Writable}}<button id="new" type="button" class="primary">New card</button>{{end}}
+    <span class="grow"></span>
+    {{if .Waiting}}<span class="waiting">{{.Waiting}} waiting for you, on Review</span>{{end}}
+    <a href="tree">Plan as a tree, reviews, screenshots</a>
+  </div>
+</header>
+<main class="board">
+{{range .Columns}}{{$col := .}}
+  <section class="column" data-column="{{.Key}}">
+    <h2>{{.Title}} <span class="count">{{len .Cards}}{{if .Hidden}} of {{add (len .Cards) .Hidden}}{{end}}</span></h2>
+    <div class="cards">
+    {{range .Cards}}
+      <article class="card{{if eq .Status "blocked"}} blocked{{end}}{{if .Ready}} ready{{end}}" draggable="{{$.Writable}}"
+               data-id="{{.ID}}" data-track="{{.Track}}" data-owner="{{.Owner}}" data-text="{{.ID}} {{.Title}} {{.DoneWhen}}">
+        <div class="row"><span class="id">{{.ID}}</span>{{if eq .Kind "gate"}}<span class="tag gate">gate</span>{{end}}{{if eq .Status "blocked"}}<span class="tag bad">blocked</span>{{end}}{{if .Ready}}<span class="tag ready">ready</span>{{end}}{{if .Waiting}}<span class="tag asks">waits for you</span>{{end}}<span class="grow"></span>{{if .Size}}<span class="size">{{.Size}}</span>{{end}}<span class="owner o-{{.Owner}}">{{.Owner}}</span></div>
+        <button type="button" class="title">{{.Title}}</button>
+        {{range .Waiting}}<div class="asks"><a href="{{.Href}}">{{.Text}}</a></div>{{end}}
+        {{if .Unmet}}<div class="unmet">waits for {{range $i, $d := .Unmet}}{{if $i}}, {{end}}{{$d}}{{end}}</div>{{end}}
+      </article>
+    {{end}}
+    {{if .Hidden}}<a class="more" href="?done=all">show all {{add (len .Cards) .Hidden}}</a>{{end}}
+    </div>
+  </section>
+{{end}}
+</main>
+
+<dialog id="card">
+  <form method="dialog" id="card-form">
+    <header><span class="id" id="c-id"></span><span id="c-kind" class="tag"></span><span class="grow"></span><a id="c-review" href="#">review / attach</a><button type="button" class="x" id="c-close" aria-label="Close">×</button></header>
+    <input id="c-title" class="big" maxlength="400" aria-label="Title">
+    <div class="fields">
+      <label>Column <select id="c-column">{{range .Columns}}<option value="{{.Key}}">{{.Title}}</option>{{end}}</select></label>
+      <label>Owner <select id="c-owner">{{range .Owners}}<option>{{.}}</option>{{end}}</select></label>
+      <label>Size <select id="c-size"><option value="">–</option>{{range .Sizes}}<option>{{.}}</option>{{end}}</select></label>
+      <span class="dates" id="c-dates"></span>
+    </div>
+    <label class="block">Done when<textarea id="c-done-when" rows="4" maxlength="4000"></textarea></label>
+    <div class="asked" id="c-waiting"></div>
+    <div class="facts"><div><b>Depends on</b> <span id="c-deps"></span></div><div><b>Evidence</b> <span id="c-evidence"></span></div></div>
+    <h3>Notes</h3>
+    <ol id="c-notes" class="notes"></ol>
+    <label class="block">Add a note<textarea id="c-note" rows="2" maxlength="4000" placeholder="What changed, what is asked, what was decided"></textarea></label>
+    <p class="error" id="c-error"></p>
+    <footer><button type="button" class="primary" id="c-save">Save</button><button type="button" id="c-cancel">Close</button></footer>
+  </form>
+</dialog>
+
+<dialog id="add">
+  <form method="dialog" id="add-form">
+    <header><b>New card</b><span class="grow"></span><button type="button" class="x" id="a-close" aria-label="Close">×</button></header>
+    <label class="block">Under the task <select id="a-parent">{{range .Tasks}}<option value="{{.ID}}">{{.ID}} · {{.Title}}</option>{{end}}</select></label>
+    <label class="block">Title<input id="a-title" maxlength="400"></label>
+    <label class="block">Done when<textarea id="a-done-when" rows="3" maxlength="4000" placeholder="How anyone can tell it is finished"></textarea></label>
+    <div class="fields">
+      <label>Column <select id="a-column">{{range .Columns}}<option value="{{.Key}}"{{if eq .Key "todo"}} selected{{end}}>{{.Title}}</option>{{end}}</select></label>
+      <label>Owner <select id="a-owner">{{range .Owners}}<option>{{.}}</option>{{end}}</select></label>
+      <label>Size <select id="a-size">{{range .Sizes}}<option{{if eq . "M"}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+    </div>
+    <p class="error" id="a-error"></p>
+    <footer><button type="button" class="primary" id="a-save">Add</button><button type="button" id="a-cancel">Cancel</button></footer>
+  </form>
+</dialog>
+<script src="static/board.js"></script>
+</body>
+</html>

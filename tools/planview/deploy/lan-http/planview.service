@@ -1,0 +1,32 @@
+# planview behind the shared nginx (CLAUDE.md Rule 26): loopback only, a user
+# of its own, the plan's master copy under /var/lib/rio/planview/repo.
+# Installed by install.sh (root). The repository is cloned there once:
+#   sudo -u rio-planview git clone https://github.com/<owner>/rio.git /var/lib/rio/planview/repo
+# The plan is a git checkout that several people's tools read, so the user is
+# a fixed one (not DynamicUser): its files keep one owner across restarts.
+[Unit]
+Description=planview: the RIO development board
+After=network-online.target
+
+[Service]
+User=rio-planview
+Group=rio-planview
+StateDirectory=rio/planview
+WorkingDirectory=/var/lib/rio/planview/repo
+EnvironmentFile=/etc/rio/planview.env
+ExecStart=/opt/rio/planview/planview -csv docs/plan/devplan.csv -listen 127.0.0.1:8088 -title "${PLANVIEW_TITLE}"
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+ReadWritePaths=/var/lib/rio/planview
+
+[Install]
+WantedBy=multi-user.target

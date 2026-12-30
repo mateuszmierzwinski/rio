@@ -58,6 +58,11 @@ func newPanel(t *testing.T, change func(*config)) *panel {
 	}
 	mux := http.NewServeMux()
 	h.routes(mux)
+	boardSrc, err := webFS.ReadFile("web/board.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newBoardHandler(cfg, &store{cfg: cfg}, h, template.Must(template.New("board").Funcs(funcs).Parse(string(boardSrc)))).routes(mux)
 	if rc := runRequest(cfg, "claude", "K2.1", "docs/areas.md", "four decisions", false); rc != 0 {
 		t.Fatalf("request: %d", rc)
 	}

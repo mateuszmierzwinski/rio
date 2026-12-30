@@ -10,6 +10,10 @@ exports_files(["go.mod"])
 go_library(
     name = "planview_lib",
     srcs = [
+        "add.go",
+        "allow.go",
+        "board.go",
+        "board_http.go",
         "main.go",
         "plan.go",
         "review.go",
@@ -19,6 +23,9 @@ go_library(
     ],
     embedsrcs = [
         "web/app.js",
+        "web/board.css",
+        "web/board.html",
+        "web/board.js",
         "web/page.html",
         "web/review.css",
         "web/review.html",
@@ -28,6 +35,7 @@ go_library(
     deps = [
         "//tools/planview/internal/adapters/files",
         "//tools/planview/internal/adapters/shots",
+        "//tools/planview/internal/board",
         "//tools/planview/internal/markdown",
         "//tools/planview/internal/review",
     ],
@@ -42,6 +50,9 @@ go_binary(
 go_test(
     name = "planview_test",
     srcs = [
+        "add_test.go",
+        "allow_test.go",
+        "board_http_test.go",
         "plan_test.go",
         "review_http_test.go",
         "shots_test.go",
