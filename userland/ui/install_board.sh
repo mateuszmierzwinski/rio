@@ -4,6 +4,7 @@
 #
 #   bash userland/ui/install_board.sh              every program in the list below
 #   bash userland/ui/install_board.sh calc paint   only those
+#   bash userland/ui/install_board.sh vlc vlc-engine   the player and VLC's own libraries and plugins
 #   RIO_SKIP_BUILD=1 bash ...                      install what each out/ already holds
 #
 # Each program is built by its own build_board.sh into its out/ directory.
@@ -60,6 +61,15 @@ on_board() {
     fi
 }
 
+# send <local file> <path on the board>: written under another name and moved into place.
+send() {
+    if [ -n "$via" ]; then
+        ssh -o BatchMode=yes "$via" "ssh -o BatchMode=yes $board 'cat > $2.new && chmod 755 $2.new && mv $2.new $2'" < "$1"
+    else
+        ssh -o BatchMode=yes "$board" "cat > $2.new && chmod 755 $2.new && mv $2.new $2" < "$1"
+    fi
+}
+
 # put <local file> <path on the board>: the old file kept, the new one moved into place.
 put() {
     name=$(basename "$2")
@@ -83,6 +93,31 @@ wanted() {
     return 1
 }
 
+# VLC's own engine (plan E5.4: "VLC is built with the system, installed with
+# it"): libvlc, libvlccore and the plugins from the stage that
+# tools/toolchain/build_media_musl.sh makes, and RIO's decoder module among
+# them. Only when asked for by name ("vlc-engine"): it is 230 files that
+# change only when VLC is built again. A plugin already there is replaced
+# in place (no .prev copy: the stage is the copy).
+stage=$here/../../.cache/b5/vlc-stage
+
+install_vlc_engine() {
+    if [ ! -d "$stage/usr/lib/vlc/plugins" ]; then
+        echo "no VLC stage at $stage: sh tools/toolchain/build_media_musl.sh vlc" >&2
+        return 1
+    fi
+    dirs=$(cd "$stage" && find usr/lib -type d | sed 's|^|/|' | tr '\n' ' ')
+    on_board "mkdir -p $dirs"
+    (cd "$stage" && find usr/lib -type f -name '*.so*') | while read -r f; do
+        send "$stage/$f" "/$f" < /dev/null || return 1
+    done
+    (cd "$stage" && find usr/lib -type l -name '*.so*') | while read -r l; do
+        on_board "ln -sf $(readlink "$stage/$l") /$l" < /dev/null
+    done
+    send "$here/apps/vlc/out/librio_vpu_plugin.so" /usr/lib/vlc/plugins/codec/librio_vpu_plugin.so
+    on_board "rm -f /usr/lib/vlc/plugins/plugins.dat; ls /usr/lib/vlc/plugins/*/*.so | wc -l"
+}
+
 failed=""
 for line in $programs; do
     dir=${line%%:*}
@@ -101,6 +136,11 @@ for line in $programs; do
     fi
     put "$here/$dir/out/$file" "$dest/$file" || failed="$failed $dir"
     [ "$file" = displayd ] && echo "displayd is on the board; it takes effect at: rc-service displayd restart (which closes every window)"
+done
+for w in "$@"; do
+    if [ "$w" = vlc-engine ]; then
+        install_vlc_engine || failed="$failed vlc-engine"
+    fi
 done
 on_board "/sbin/areactl -dir /etc/rio/areas.d | tail -1"
 if [ -n "$failed" ]; then
