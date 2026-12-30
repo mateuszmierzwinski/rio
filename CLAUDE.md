@@ -37,6 +37,7 @@ Where `ORG.md` and this file disagree, this file wins and `ORG.md` is corrected.
 | `tests/`, `refs/`, `patches/` | GPU test ladder, Linux-oracle golden traces, out-of-tree patches (per the plan) |
 | `firmware/` | **gitignored** — Imagination's firmware is fetched, never committed |
 | `prebuilt/`, `concept/` | **gitignored**, local to one machine, never committed or synced |
+| `extras/` | **gitignored**: programs built with RIO that are not RIO's to publish (Matt, 2026-12-30: "Make some vendor directory or extras and gitignore it"); never committed |
 
 Go import paths are `mattmierzwinski.com/rio/<path>`; every Go module is listed in `go.work`.
 

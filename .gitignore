@@ -12,6 +12,11 @@
 # time, never committed into the MIT tree (docs/gpu/GPU_BRINGUP_TASKS.md §1).
 /firmware/
 
+# Programs kept beside RIO and built with it but not RIO's to publish (a
+# family member's game ported to the board, 2026-12-30): local to one
+# machine like concept/ and prebuilt/, never committed.
+/extras/
+
 # Per-machine tooling (scanners, sonar-scanner, toolchains)
 /tools/bin
 /tools/secscan
