@@ -6,6 +6,91 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-30 — 1.1.1798613708
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 104 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-30T01:50:21-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The third run of the Bluetooth work (plan K10.5), on the code as committed.
+
+- **Fixed since the entry below:** gosec's last high finding, `G115` in `internal/att/utils.go` (a 16-bit unit
+  size written as two bytes by conversion): written with `binary.LittleEndian.AppendUint16` now.
+- **New code: no finding.** `cmd/bluetoothd` and `internal/{hci,rtlbt,l2cap,att}` have none from any scanner; three
+  `#nosec G115` notes in them each name the bound checked on the line above. The race detector's 104 targets
+  include the new ones. Binnacle's gate failed once in between on new-code coverage (79.9% against 80): the device
+  adapter and the two command-line tasks had no test; they have now (a named pipe stands in for the device).
+- **Older, unchanged:** gosec's 9 medium and 1 low and gitleaks' test fixture
+  (`fssd/internal/proto/s3/harness_test.go`), as in the entries of 2026-12-26.
+
+## 2026-12-30 — 1.1.1798612848
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 1 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 104 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-30T01:24:55-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The second run of the same work, after the connection code was added.
+
+- **Fixed since the entry below:** the three high `G115` findings (see there).
+- **Found here, in new code:** one high `G115`, `internal/att/utils.go` line 7. Real in form, harmless in effect
+  (both bytes of a 16-bit number were being written); fixed in the next entry rather than excused.
+- **This table's Binnacle line is the earlier analysis** (01:24): the scan of this run was read before it was
+  taken in. Scanned by hand afterwards: see the entry above.
+- **Older, unchanged:** 9 medium, 1 low, and the gitleaks fixture.
+
+## 2026-12-30 — 1.1.1798612193
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 3 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 102 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-30T01:24:55-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The first run with the Bluetooth packages (`internal/hci`, `internal/rtlbt`, `cmd/bluetoothd`).
+
+- **Found in new code: three high `G115`** (integer conversions): `internal/hci/utils.go` line 11, twice (a
+  command's opcode and its parameter count written as bytes), and `cmd/bluetoothd/listener.go` line 67 (an
+  inquiry's length in the command's units). None could overflow as the code stood (the count is checked against
+  255 two lines up, the length is capped at 0x30), but new code is held to zero: the opcode and lengths are
+  written with `encoding/binary`, the count carries a `#nosec` that names its check, and the inquiry length is its
+  own function with a test for a negative and an hour-long duration.
+- **Before and after:** 0 high before this work, 3 here, 0 two entries above. Medium and low unchanged at 9 and 1.
+- **Older, unchanged:** the gitleaks fixture.
+
 ## 2026-12-26 — 1.1.1798287297
 
 | Check | Result |

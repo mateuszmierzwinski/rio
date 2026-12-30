@@ -77,13 +77,19 @@ func (c *controller) nextAnswer(ctx context.Context) (hci.Answer, error) {
 	}
 }
 
-// nextEvent waits for the next whole event; a deadline is errNoAnswer.
+// nextPacket waits for the next packet of any kind; a deadline is errNoAnswer.
+func (c *controller) nextPacket(ctx context.Context) ([]byte, error) {
+	packet, err := c.t.Receive(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, errNoAnswer
+	}
+	return packet, err
+}
+
+// nextEvent waits for the next whole event; what is not one is let go by.
 func (c *controller) nextEvent(ctx context.Context) (hci.Event, error) {
 	for {
-		packet, err := c.t.Receive(ctx)
-		if errors.Is(err, context.DeadlineExceeded) {
-			return hci.Event{}, errNoAnswer
-		}
+		packet, err := c.nextPacket(ctx)
 		if err != nil {
 			return hci.Event{}, err
 		}
@@ -120,6 +126,9 @@ func (c *controller) bringUp(ctx context.Context) (identity, error) {
 		}
 		id.Chip = chip.Name
 	}
+	if err = c.wantEvents(ctx); err != nil {
+		return id, err
+	}
 	ret, err := c.ask(ctx, hci.OpReadAddress, nil)
 	if err != nil {
 		return id, err
@@ -127,6 +136,22 @@ func (c *controller) bringUp(ctx context.Context) (identity, error) {
 	id.Version = v
 	id.Address, err = hci.ParseAddress(ret)
 	return id, err
+}
+
+var (
+	everyEvent      = []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x3f}
+	lowEnergyEvents = []byte{0x1f, 0, 0, 0, 0, 0, 0, 0} // connections made and updated, advertising reports, features, keys asked for
+)
+
+// wantEvents tells the controller which events to send. After a reset it
+// sends no low-energy event at all (they travel inside one event that is
+// off by default), so without this a connection is made and nobody is told.
+func (c *controller) wantEvents(ctx context.Context) error {
+	if _, err := c.ask(ctx, hci.OpSetEventMask, everyEvent); err != nil {
+		return err
+	}
+	_, err := c.ask(ctx, hci.OpLESetEventMask, lowEnergyEvents)
+	return err
 }
 
 // patch loads a Realtek chip's patch and resets it into the patched state:

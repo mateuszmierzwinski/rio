@@ -1,6 +1,10 @@
 package hci
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"encoding/hex"
+	"strings"
+)
 
 // Command is the packet for one command, its kind byte first.
 func Command(op Opcode, parameters []byte) ([]byte, error) {
@@ -8,7 +12,9 @@ func Command(op Opcode, parameters []byte) ([]byte, error) {
 		return nil, ErrTooLong
 	}
 	packet := make([]byte, 0, 4+len(parameters))
-	packet = append(packet, KindCommand, byte(op), byte(op>>8), byte(len(parameters)))
+	packet = append(packet, KindCommand)
+	packet = binary.LittleEndian.AppendUint16(packet, uint16(op))
+	packet = append(packet, byte(len(parameters))) // #nosec G115 -- at most MaxParameters, checked above
 	return append(packet, parameters...), nil
 }
 
@@ -80,4 +86,114 @@ func ParseAdvertisements(e Event) ([]Advertisement, error) {
 		rest = rest[9+n+1:]
 	}
 	return out, nil
+}
+
+// LECreateConnection is the parameters that ask for a link to one device: a
+// scan that hears it promptly, then a connection that is asked every 30 to
+// 50 ms and is given up after two seconds of silence.
+func LECreateConnection(peer Address, peerKind byte) []byte {
+	p := []byte{0x60, 0x00, 0x30, 0x00, 0x00, peerKind} // scan 30 ms of every 60; this one device, not the filter list
+	p = append(p, peer[:]...)
+	p = append(p, 0x00)                               // our public address
+	p = append(p, 0x18, 0x00, 0x28, 0x00, 0x00, 0x00) // every 30 to 50 ms, no events skipped
+	return append(p, 0xc8, 0x00, 0x00, 0x00, 0x00, 0x00)
+}
+
+// ParseLEConnection reads an LE Connection Complete event: the connection,
+// and the status it came with (0 for one that was made). False for any
+// other event or one too short.
+func ParseLEConnection(e Event) (Connection, byte, bool) {
+	p := e.Parameters
+	if e.Code != EventLEMeta || len(p) < 19 || p[0] != SubeventConnectionComplete {
+		return Connection{}, 0, false
+	}
+	c := Connection{
+		Handle:      binary.LittleEndian.Uint16(p[2:]) & 0x0fff,
+		PeerKind:    p[5],
+		Interval:    binary.LittleEndian.Uint16(p[12:]),
+		Supervision: binary.LittleEndian.Uint16(p[16:]),
+	}
+	copy(c.Peer[:], p[6:12])
+	return c, p[1], true
+}
+
+// ParseDisconnection reads a Disconnection Complete event: whose connection
+// ended and why. False for any other event, one too short, or one that
+// reports a disconnection that failed.
+func ParseDisconnection(e Event) (handle uint16, reason byte, ok bool) {
+	p := e.Parameters
+	if e.Code != EventDisconnectionComplete || len(p) < 4 || p[0] != 0 {
+		return 0, 0, false
+	}
+	return binary.LittleEndian.Uint16(p[1:]) & 0x0fff, p[3], true
+}
+
+// ParseCompleted reads a Number Of Completed Packets event: for each
+// connection, how many of the host's packets are gone from the controller's
+// buffers. Entries past the event's end are left out.
+func ParseCompleted(e Event) []Completed {
+	p := e.Parameters
+	if e.Code != EventCompletedPackets || len(p) < 1 {
+		return nil
+	}
+	var out []Completed
+	for rest := p[1:]; len(out) < int(p[0]) && len(rest) >= 4; rest = rest[4:] {
+		out = append(out, Completed{Handle: binary.LittleEndian.Uint16(rest) & 0x0fff, Packets: binary.LittleEndian.Uint16(rest[2:])})
+	}
+	return out
+}
+
+// ParseLEBufferSize reads what LE Read Buffer Size returned.
+func ParseLEBufferSize(ret []byte) (BufferSize, error) {
+	if len(ret) < 3 {
+		return BufferSize{}, ErrShort
+	}
+	return BufferSize{PacketBytes: binary.LittleEndian.Uint16(ret), Packets: uint16(ret[2])}, nil
+}
+
+// The packet boundary flags of a data packet, in bits 12 and 13 of its first field.
+const (
+	boundaryFirstFromHost = 0x0 << 12 // a frame's first piece, host to controller
+	boundaryContinuation  = 0x1 << 12
+	boundaryFirstToHost   = 0x2 << 12 // a frame's first piece, controller to host
+)
+
+// DataPacket is the packet for one piece of data to a connection, its kind byte first.
+func DataPacket(d Data) ([]byte, error) {
+	if len(d.Payload) > MaxData {
+		return nil, ErrTooLong
+	}
+	field := d.Handle&0x0fff | boundaryContinuation
+	if d.First {
+		field = d.Handle&0x0fff | boundaryFirstFromHost
+	}
+	packet := make([]byte, 0, 5+len(d.Payload))
+	packet = append(packet, KindData)
+	packet = binary.LittleEndian.AppendUint16(packet, field)
+	packet = binary.LittleEndian.AppendUint16(packet, uint16(len(d.Payload))) // #nosec G115 -- at most MaxData, checked above
+	return append(packet, d.Payload...), nil
+}
+
+// ParseData reads a data packet as it comes from the device: the kind byte,
+// the connection and flags, a length, and exactly that many bytes.
+func ParseData(packet []byte) (Data, error) {
+	if len(packet) < 5 || packet[0] != KindData || int(binary.LittleEndian.Uint16(packet[3:])) != len(packet)-5 {
+		return Data{}, ErrNotData
+	}
+	field := binary.LittleEndian.Uint16(packet[1:])
+	return Data{Handle: field & 0x0fff, First: field&0x3000 == boundaryFirstToHost, Payload: packet[5:]}, nil
+}
+
+// AddressFromText reads an address as people write it, six pairs of hex
+// digits with colons between, highest byte first ("a1:b2:c3:d4:e5:f6").
+func AddressFromText(text string) (Address, error) {
+	var a Address
+	raw, err := hex.DecodeString(strings.ReplaceAll(text, ":", ""))
+	if err != nil || len(raw) != len(a) || len(text) != 17 {
+		return a, ErrNotAnAddress
+	}
+	for i, b := range raw {
+		a[len(a)-1-i] = b
+	}
+	return a, nil
 }

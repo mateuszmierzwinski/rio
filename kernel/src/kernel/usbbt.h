@@ -10,8 +10,10 @@
  *
  * The device has one holder. A read gives one whole packet, led by a
  * byte that says what it is (4 an event, 2 data: the numbers of the
- * specification's UART transport), or KERR_AGAIN when there is none; the
- * device polls readable. A write is one whole packet led the same way
+ * specification's UART transport). With none waiting a read waits for one,
+ * for as long as the controller is silent; a program with deadlines opens
+ * the device non-blocking (the read then answers "again" at once) and
+ * polls, as bluetoothd does. The device polls readable. A write is one whole packet led the same way
  * (1 a command, 2 data). KERR_NODEV once the dongle is pulled out.
  *
  * Every byte from the dongle is checked before it is believed

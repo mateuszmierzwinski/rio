@@ -180,7 +180,7 @@ int main(int argc, char **argv) {
     static const uint8_t off[2] = {0, 0};
     int seconds = argc > 1 ? atoi(argv[1]) : 5;
     uint8_t e[1 + 4 + 1021], back[8];
-    fd = open(DEVICE, O_RDWR | O_CLOEXEC);
+    fd = open(DEVICE, O_RDWR | O_CLOEXEC | O_NONBLOCK); /* a read with nothing waiting answers at once; poll does the waiting */
     if (fd < 0) {
         fprintf(stderr, "hciprobe: %s: %s\n", DEVICE, strerror(errno));
         return 1;

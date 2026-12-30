@@ -21,6 +21,7 @@ type Opcode uint16
 // The commands this stack sends so far.
 const (
 	OpInquiry             Opcode = 0x0401
+	OpDisconnect          Opcode = 0x0406
 	OpSetEventMask        Opcode = 0x0c01
 	OpReset               Opcode = 0x0c03
 	OpReadLocalVersion    Opcode = 0x1001
@@ -30,21 +31,38 @@ const (
 	OpLEReadBufferSize    Opcode = 0x2002
 	OpLESetScanParameters Opcode = 0x200b
 	OpLESetScanEnable     Opcode = 0x200c
+	OpLECreateConnection  Opcode = 0x200d
+	OpLECancelConnection  Opcode = 0x200e
 )
 
 // Event codes read so far.
 const (
 	EventInquiryComplete       byte = 0x01
 	EventInquiryResult         byte = 0x02
+	EventDisconnectionComplete byte = 0x05
 	EventCommandComplete       byte = 0x0e
 	EventCommandStatus         byte = 0x0f
+	EventCompletedPackets      byte = 0x13
 	EventInquiryResultRSSI     byte = 0x22
 	EventExtendedInquiryResult byte = 0x2f
 	EventLEMeta                byte = 0x3e
 )
 
-// SubeventAdvertisingReport is the low-energy event that carries what scanning heard.
-const SubeventAdvertisingReport byte = 0x02
+// The low-energy events read so far, by the first byte of an LE Meta event.
+const (
+	SubeventConnectionComplete byte = 0x01
+	SubeventAdvertisingReport  byte = 0x02 // what scanning heard
+)
+
+// MaxData is the most data one packet carries on any controller: what three
+// radio slots hold. A controller says its own, smaller, limit when asked.
+const MaxData = 1021
+
+// ReasonUserEnded is the reason a host gives the Disconnect command when it
+// ends a connection itself ("remote user terminated connection": the other
+// side is told the user ended it). The command takes only a handful of
+// reasons; the board's controller refused 0x16 with "invalid parameters".
+const ReasonUserEnded byte = 0x13
 
 // MaxParameters is the most a command or an event carries: its length is one byte.
 const MaxParameters = 255
@@ -83,4 +101,32 @@ type Advertisement struct {
 	Address     Address
 	Data        []byte
 	RSSI        int8
+}
+
+// Connection is a link to another device, as the controller reports it once made.
+type Connection struct {
+	Handle      uint16
+	Peer        Address
+	PeerKind    byte   // 0 a public address, 1 a random one
+	Interval    uint16 // in units of 1.25 ms
+	Supervision uint16 // in units of 10 ms
+}
+
+// Data is one data packet: a piece of what a higher layer sends over a connection.
+type Data struct {
+	Handle  uint16
+	First   bool // the piece begins a higher layer's frame; otherwise it goes on with one
+	Payload []byte
+}
+
+// Completed says how many of the host's data packets a connection's link has let go of.
+type Completed struct {
+	Handle  uint16
+	Packets uint16
+}
+
+// BufferSize is how much data a controller takes at a time on its low-energy links.
+type BufferSize struct {
+	PacketBytes uint16
+	Packets     uint16
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io/fs"
+	"slices"
 	"testing"
 	"time"
 
@@ -20,10 +21,17 @@ type fakeController struct {
 	waiting [][]byte
 	flood   []byte // when set, this packet is always waiting: a room full of advertisers
 	answer  func(op hci.Opcode, parameters []byte) [][]byte
+	data    func(d []byte) [][]byte // what the other device sends back for one data packet; nil: nothing
 }
 
 func (f *fakeController) Send(packet []byte) error {
 	f.sent = append(f.sent, bytes.Clone(packet))
+	if packet[0] == hci.KindData {
+		if f.data != nil {
+			f.waiting = append(f.waiting, f.data(packet)...)
+		}
+		return nil
+	}
 	op := hci.Opcode(binary.LittleEndian.Uint16(packet[1:]))
 	f.waiting = append(f.waiting, f.answer(op, packet[4:])...)
 	return nil
@@ -49,6 +57,9 @@ func (f *fakeController) Receive(ctx context.Context) ([]byte, error) {
 func (f *fakeController) sentOps() []hci.Opcode {
 	var ops []hci.Opcode
 	for _, p := range f.sent {
+		if p[0] != hci.KindCommand {
+			continue
+		}
 		ops = append(ops, hci.Opcode(binary.LittleEndian.Uint16(p[1:])))
 	}
 	return ops
@@ -136,8 +147,8 @@ func TestBringUpAControllerThatNeedsNoPatch(t *testing.T) {
 	if err != nil || id.Chip != "" || id.Address != (hci.Address{1, 2, 3, 4, 5, 6}) || id.Version.Manufacturer != 0x000f {
 		t.Fatalf("%+v, %v", id, err)
 	}
-	want := []hci.Opcode{hci.OpReset, hci.OpReadLocalVersion, hci.OpReadAddress}
-	if got := fake.sentOps(); len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+	want := []hci.Opcode{hci.OpReset, hci.OpReadLocalVersion, hci.OpSetEventMask, hci.OpLESetEventMask, hci.OpReadAddress}
+	if got := fake.sentOps(); !slices.Equal(got, want) {
 		t.Errorf("sent %04x", got)
 	}
 }
@@ -159,8 +170,8 @@ func TestBringUpPatchesARealtekController(t *testing.T) {
 		t.Errorf("what was sent: %d bytes, ending % x", len(all), all[590:])
 	}
 	ops := fake.sentOps()
-	if ops[len(ops)-2] != hci.OpReset || ops[len(ops)-1] != hci.OpReadAddress || log.lines != 1 {
-		t.Errorf("after the patch: %04x, %d log line(s)", ops[len(ops)-2:], log.lines)
+	if ops[len(ops)-4] != hci.OpReset || ops[len(ops)-1] != hci.OpReadAddress || log.lines != 1 {
+		t.Errorf("after the patch: %04x, %d log line(s)", ops[len(ops)-4:], log.lines)
 	}
 }
 

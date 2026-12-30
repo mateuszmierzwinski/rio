@@ -113,6 +113,124 @@ func TestParseAdvertisementsThatLie(t *testing.T) {
 	}
 }
 
+func TestLECreateConnection(t *testing.T) {
+	p := LECreateConnection(Address{1, 2, 3, 4, 5, 6}, 1)
+	if len(p) != 25 || p[5] != 1 || !bytes.Equal(p[6:12], []byte{1, 2, 3, 4, 5, 6}) || p[12] != 0 || p[19] != 0xc8 {
+		t.Errorf("% x", p)
+	}
+}
+
+// aConnection is an LE Connection Complete: handle 0x0040, a random address, every 40 units, given up after 200.
+var aConnection = Event{Code: EventLEMeta, Parameters: []byte{
+	SubeventConnectionComplete, 0, 0x40, 0x00, 0, 1, 6, 5, 4, 3, 2, 1, 40, 0, 0, 0, 200, 0, 1,
+}}
+
+func TestParseLEConnection(t *testing.T) {
+	c, status, ok := ParseLEConnection(aConnection)
+	want := Connection{Handle: 0x40, Peer: Address{6, 5, 4, 3, 2, 1}, PeerKind: 1, Interval: 40, Supervision: 200}
+	if !ok || status != 0 || c != want {
+		t.Fatalf("%+v, %d, %v", c, status, ok)
+	}
+	failed := Event{Code: EventLEMeta, Parameters: bytes.Clone(aConnection.Parameters)}
+	failed.Parameters[1] = 0x3e
+	if _, status, ok = ParseLEConnection(failed); !ok || status != 0x3e {
+		t.Errorf("one that failed: %d, %v", status, ok)
+	}
+	short := Event{Code: EventLEMeta, Parameters: aConnection.Parameters[:18]}
+	if _, _, ok = ParseLEConnection(short); ok {
+		t.Error("a short event was believed")
+	}
+	if _, _, ok = ParseLEConnection(twoReports); ok {
+		t.Error("an advertising report was taken for a connection")
+	}
+}
+
+func TestParseDisconnection(t *testing.T) {
+	handle, reason, ok := ParseDisconnection(Event{Code: EventDisconnectionComplete, Parameters: []byte{0, 0x40, 0x00, 0x13}})
+	if !ok || handle != 0x40 || reason != 0x13 {
+		t.Fatalf("%x, %x, %v", handle, reason, ok)
+	}
+	for name, e := range map[string]Event{
+		"short":         {Code: EventDisconnectionComplete, Parameters: []byte{0, 0x40, 0}},
+		"failed":        {Code: EventDisconnectionComplete, Parameters: []byte{2, 0x40, 0, 0x13}},
+		"another event": {Code: EventCommandStatus, Parameters: []byte{0, 0x40, 0, 0x13}},
+	} {
+		if _, _, ok = ParseDisconnection(e); ok {
+			t.Errorf("%s was believed", name)
+		}
+	}
+}
+
+func TestParseCompleted(t *testing.T) {
+	got := ParseCompleted(Event{Code: EventCompletedPackets, Parameters: []byte{2, 0x40, 0, 3, 0, 0x41, 0x00, 1, 0}})
+	if len(got) != 2 || got[0] != (Completed{Handle: 0x40, Packets: 3}) || got[1] != (Completed{Handle: 0x41, Packets: 1}) {
+		t.Fatalf("%+v", got)
+	}
+	if got = ParseCompleted(Event{Code: EventCompletedPackets, Parameters: []byte{200, 0x40, 0, 3, 0, 9}}); len(got) != 1 {
+		t.Errorf("200 entries in five bytes: %+v", got)
+	}
+	if got = ParseCompleted(Event{Code: EventCompletedPackets}); got != nil {
+		t.Errorf("no parameters: %+v", got)
+	}
+	if got = ParseCompleted(aConnection); got != nil {
+		t.Errorf("another event: %+v", got)
+	}
+}
+
+func TestParseLEBufferSize(t *testing.T) {
+	if b, err := ParseLEBufferSize([]byte{27, 0, 8}); err != nil || b != (BufferSize{PacketBytes: 27, Packets: 8}) {
+		t.Errorf("%+v, %v", b, err)
+	}
+	if _, err := ParseLEBufferSize([]byte{27, 0}); !errors.Is(err, ErrShort) {
+		t.Errorf("short: %v", err)
+	}
+}
+
+func TestDataPacket(t *testing.T) {
+	got, err := DataPacket(Data{Handle: 0x40, First: true, Payload: []byte{9, 8, 7}})
+	if err != nil || !bytes.Equal(got, []byte{2, 0x40, 0x00, 3, 0, 9, 8, 7}) {
+		t.Fatalf("% x, %v", got, err)
+	}
+	if got, _ = DataPacket(Data{Handle: 0x40, Payload: []byte{1}}); got[2] != 0x10 {
+		t.Errorf("a piece that goes on: % x", got)
+	}
+	if _, err = DataPacket(Data{Payload: make([]byte, MaxData+1)}); !errors.Is(err, ErrTooLong) {
+		t.Errorf("too long: %v", err)
+	}
+}
+
+func TestParseData(t *testing.T) {
+	d, err := ParseData([]byte{2, 0x40, 0x20, 3, 0, 9, 8, 7})
+	if err != nil || d.Handle != 0x40 || !d.First || !bytes.Equal(d.Payload, []byte{9, 8, 7}) {
+		t.Fatalf("%+v, %v", d, err)
+	}
+	if d, err = ParseData([]byte{2, 0x40, 0x10, 1, 0, 9}); err != nil || d.First {
+		t.Errorf("a piece that goes on: %+v, %v", d, err)
+	}
+	for name, packet := range map[string][]byte{
+		"empty":         nil,
+		"an event":      {4, 0x40, 0x20, 0, 0},
+		"says too much": {2, 0x40, 0x20, 9, 0, 1},
+		"says too few":  {2, 0x40, 0x20, 0, 0, 1},
+	} {
+		if _, err := ParseData(packet); !errors.Is(err, ErrNotData) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestAddressFromText(t *testing.T) {
+	a, err := AddressFromText("a1:b2:c3:d4:e5:F6")
+	if err != nil || a != (Address{0xf6, 0xe5, 0xd4, 0xc3, 0xb2, 0xa1}) {
+		t.Fatalf("% x, %v", a, err)
+	}
+	for _, bad := range []string{"", "a1:b2:c3:d4:e5", "a1b2c3d4e5f6", "a1:b2:c3:d4:e5:zz", "a1:b2:c3:d4:e5:f6:07", "a1:b2:c3:d4:e5:f"} {
+		if _, err := AddressFromText(bad); !errors.Is(err, ErrNotAnAddress) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
 func BenchmarkCommand(b *testing.B) {
 	for b.Loop() {
 		_, _ = Command(OpLESetScanEnable, []byte{1, 0})
@@ -150,5 +268,58 @@ func BenchmarkParseAddress(b *testing.B) {
 func BenchmarkParseAdvertisements(b *testing.B) {
 	for b.Loop() {
 		_, _ = ParseAdvertisements(twoReports)
+	}
+}
+
+func BenchmarkLECreateConnection(b *testing.B) {
+	for b.Loop() {
+		_ = LECreateConnection(Address{1, 2, 3, 4, 5, 6}, 1)
+	}
+}
+
+func BenchmarkParseLEConnection(b *testing.B) {
+	for b.Loop() {
+		_, _, _ = ParseLEConnection(aConnection)
+	}
+}
+
+func BenchmarkParseDisconnection(b *testing.B) {
+	e := Event{Code: EventDisconnectionComplete, Parameters: []byte{0, 0x40, 0x00, 0x13}}
+	for b.Loop() {
+		_, _, _ = ParseDisconnection(e)
+	}
+}
+
+func BenchmarkParseCompleted(b *testing.B) {
+	e := Event{Code: EventCompletedPackets, Parameters: []byte{2, 0x40, 0, 3, 0, 0x41, 0x00, 1, 0}}
+	for b.Loop() {
+		_ = ParseCompleted(e)
+	}
+}
+
+func BenchmarkParseLEBufferSize(b *testing.B) {
+	ret := []byte{27, 0, 8}
+	for b.Loop() {
+		_, _ = ParseLEBufferSize(ret)
+	}
+}
+
+func BenchmarkDataPacket(b *testing.B) {
+	d := Data{Handle: 0x40, First: true, Payload: make([]byte, 27)}
+	for b.Loop() {
+		_, _ = DataPacket(d)
+	}
+}
+
+func BenchmarkParseData(b *testing.B) {
+	packet := []byte{2, 0x40, 0x20, 3, 0, 9, 8, 7}
+	for b.Loop() {
+		_, _ = ParseData(packet)
+	}
+}
+
+func BenchmarkAddressFromText(b *testing.B) {
+	for b.Loop() {
+		_, _ = AddressFromText("a1:b2:c3:d4:e5:f6")
 	}
 }

@@ -9,16 +9,28 @@ above is here.
 1. Resets the controller and asks who it is.
 2. If it is a Realtek controller still in its ROM state, loads the maker's patch (`internal/rtlbt`). The board's
    dongle (2550:8761, an RTL8761B) reports revision `000b`, subversion `8761` before and `dfc6`/`d922` after.
-3. Reads its address, says so in the log, and keeps the device until it is told to stop.
+3. Tells it which events to send (after a reset a controller sends no low-energy event at all), reads its address,
+   says so in the log, and keeps the device until it is told to stop.
 
-With `-listen 6s` it instead scans for low-energy advertisers and inquires for classic devices for that long, says
-how many answered, and leaves: the check that the radio hears.
+Two checks can be asked for instead of keeping the device:
+
+- `-listen 6s`: scan for low-energy advertisers and inquire for classic devices that long, and say how many answered.
+- `-services aa:bb:cc:dd:ee:ff` (`-random` for a random address): connect to that low-energy device, list its
+  primary services and what it calls itself, and end the connection. This is the whole path a mouse will use:
+  a connection, L2CAP frames cut to the controller's 27-byte packets and put together again (`internal/l2cap`),
+  and attribute requests and their answers (`internal/att`). What the other device asks of us meanwhile is
+  answered ("not supported": this side serves nothing yet), because an unanswered request ends the connection
+  after thirty seconds.
 
 ```
-bluetoothd [-device /dev/bluetooth] [-firmware /lib/firmware] [-listen 6s]
+bluetoothd [-device /dev/bluetooth] [-firmware /lib/firmware] [-listen 6s | -services <address> [-random]]
 ```
 
-It pairs with nothing yet: L2CAP, the security manager, GATT and HID come next.
+It pairs with nothing yet: the security manager, notifications and HID over GATT come next, then classic.
+
+**The device is opened so that a read with nothing waiting answers at once.** A read that waits in the kernel
+outlasts every deadline here whenever the controller has nothing to say; two runs hung that way before it was found
+(the Go runtime's own stack dump showed the read).
 
 ## The firmware
 
@@ -38,12 +50,16 @@ is here. The facts are listed at the top of `internal/rtlbt/models.go`.
 ## Measured on the board (2026-12-30)
 
 - Patch of 30,210 bytes loaded in 120 pieces in under a second.
-- With the workstation beside the board made findable and advertising for a few seconds: 3 low-energy
-  advertisements from 1 device and 1 classic device found in 10 s. With nothing advertising nearby: none, as the
-  workstation's own adapter also heard none then.
+- With the workstation beside the board made findable and advertising for a few seconds: its advertisements heard
+  and the inquiry finds it. With nothing advertising nearby: none, as the workstation's own adapter also heard none.
+- Connected to the workstation while it advertised (asked every 45 ms), its four primary services listed in under a
+  second (1800 Generic Access, 1801 Generic Attribute, 180a Device Information and BlueZ's MIDI service), its name
+  read, the connection ended cleanly: 7 data packets out, 8 in, none lost.
 
 ## Tests
 
-`bazel test //userland/quokkaos/cmd/bluetoothd/... //userland/quokkaos/internal/hci/... //userland/quokkaos/internal/rtlbt/...`
+`bazel test //userland/quokkaos/cmd/bluetoothd/... //userland/quokkaos/internal/{hci,rtlbt,l2cap,att}/...`
 The controller is a fake on the other side of the `Transport` interface: one that needs no patch, a Realtek one that
-takes it, one that stays in its ROM, one that refuses, one that never answers and one that never stops talking.
+takes it, one that stays in its ROM, one that refuses, one that never answers and one that never stops talking. Behind
+it, for connections, a fake device: one that lists its services over several answers and asks things of its own, one
+that is not there, one whose list never ends, one that answers behind the search, and one that goes away mid-request.

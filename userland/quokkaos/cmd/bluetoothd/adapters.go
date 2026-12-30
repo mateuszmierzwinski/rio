@@ -21,9 +21,12 @@ const pollEvery = 200 // milliseconds
 // packet a read and a write.
 type deviceTransport struct{ fd int }
 
-// openDevice opens the controller's device; one holder at a time.
+// openDevice opens the controller's device; one holder at a time. It is
+// opened so that a read with nothing waiting answers at once: a read that
+// waited in the kernel would outlast every deadline here whenever the
+// controller has nothing to say (two runs hung that way, 2026-12-30).
 func openDevice(path string) (*deviceTransport, error) {
-	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}

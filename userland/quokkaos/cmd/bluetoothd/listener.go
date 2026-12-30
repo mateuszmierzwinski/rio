@@ -9,11 +9,9 @@ import (
 )
 
 var (
-	everyEvent      = []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x3f}
-	lowEnergyEvents = []byte{0x1f, 0, 0, 0, 0, 0, 0, 0}
-	passiveScan     = []byte{0x00, 0x10, 0x00, 0x10, 0x00, 0x00, 0x00} // passive, 10 ms of every 10, our public address, anyone
-	scanOn          = []byte{1, 0}                                     // every report, repeats too
-	scanOff         = []byte{0, 0}
+	passiveScan = []byte{0x00, 0x10, 0x00, 0x10, 0x00, 0x00, 0x00} // passive, 10 ms of every 10, our public address, anyone
+	scanOn      = []byte{1, 0}                                     // every report, repeats too
+	scanOff     = []byte{0, 0}
 )
 
 // tally counts what listening hears.
@@ -64,13 +62,11 @@ func (c *controller) listen(ctx context.Context, d time.Duration) (heard, error)
 
 // startListening turns the scan and the inquiry on.
 func (c *controller) startListening(ctx context.Context, d time.Duration) error {
-	inquiry := []byte{0x33, 0x8b, 0x9e, byte(min(d.Milliseconds()/1280+1, 0x30)), 0} // the general inquiry code, in units of 1.28 s
+	inquiry := []byte{0x33, 0x8b, 0x9e, inquiryUnits(d), 0} // the general inquiry code, then how long
 	steps := []struct {
 		op         hci.Opcode
 		parameters []byte
 	}{
-		{hci.OpSetEventMask, everyEvent},
-		{hci.OpLESetEventMask, lowEnergyEvents},
 		{hci.OpLESetScanParameters, passiveScan},
 		{hci.OpLESetScanEnable, scanOn},
 		{hci.OpInquiry, inquiry},
@@ -81,4 +77,11 @@ func (c *controller) startListening(ctx context.Context, d time.Duration) error 
 		}
 	}
 	return nil
+}
+
+// inquiryUnits is how long an inquiry of `d` is in the command's units of
+// 1.28 s: at least one, at most the 0x30 the command allows.
+func inquiryUnits(d time.Duration) byte {
+	units := min(max(d.Milliseconds()/1280+1, 1), 0x30)
+	return byte(units) // #nosec G115 -- between 1 and 0x30 by the line above
 }
