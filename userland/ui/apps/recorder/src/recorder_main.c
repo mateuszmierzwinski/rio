@@ -28,6 +28,7 @@
 #include "effects.h"
 #include "look.h"
 #include "menubar.h"
+#include "soundapply.h"
 #include "stream_client.h"
 #include "text.h"
 #include "ui.h"
@@ -86,9 +87,50 @@ static struct {
     struct menubar menu;
 } s = {.mic = -1};
 
+enum { MENU_FILE, MENU_INPUT, MENU_OUTPUT, MENUS };
 enum { FILE_NEW, FILE_OPEN, FILE_SAVE, FILE_CLOSE };
-static const struct menubar_menu menus[] = {{"File", {"New", "Open...", "Save", "Close"}, 4}};
+#define ITEM_NAME 64u
+
+/* **Input and Output are menus** (Matt, 2026-12-29: "selectable from menu,
+ * not via button at the bottom"): the microphones and the outputs that are
+ * plugged in, the chosen one marked. Their items are made again whenever the
+ * devices are looked for; the names live here. */
+static struct menubar_menu menus[MENUS] = {[MENU_FILE] = {"File", {"New", "Open...", "Save", "Close"}, 4},
+                                           [MENU_INPUT] = {"Input", {NULL}, 0},
+                                           [MENU_OUTPUT] = {"Output", {NULL}, 0}};
+static char item_names[2][MENUBAR_ITEMS][ITEM_NAME];
+static struct soundout outputs[SOUNDOUT_MAX];
+static uint32_t output_count, output;
 static bool closing; /* File, Close was chosen */
+
+/* One menu's items: each name with a mark before the chosen one; "none" alone when there is nothing. */
+static void name_the_items(struct menubar_menu *menu, char names[MENUBAR_ITEMS][ITEM_NAME], uint32_t count, uint32_t chosen,
+                           const char *(*name_of)(uint32_t), const char *none) {
+    menu->items = 0;
+    for (uint32_t i = 0; i < count && i < MENUBAR_ITEMS; i++) {
+        snprintf(names[i], ITEM_NAME, "%s %.50s", i == chosen ? "\xe2\x80\xa2" : " ", name_of(i));
+        menu->item[menu->items++] = names[i];
+    }
+    if (menu->items == 0) {
+        snprintf(names[0], ITEM_NAME, "%s", none);
+        menu->item[menu->items++] = names[0];
+    }
+}
+
+static const char *input_name(uint32_t i) {
+    return s.inputs[i].name;
+}
+
+static const char *output_name(uint32_t i) {
+    return outputs[i].name;
+}
+
+/* The Input and Output menus as the devices are now. */
+static void fill_the_device_menus(void) {
+    output_count = soundapply_list(outputs, SOUNDOUT_MAX, &output);
+    name_the_items(&menus[MENU_INPUT], item_names[0], s.input_count, s.input, input_name, "No microphone is plugged in");
+    name_the_items(&menus[MENU_OUTPUT], item_names[1], output_count, output, output_name, "No output");
+}
 
 static const char *const labels[BUTTONS] = {"Record", "Stop", "Play", "Save"};
 
@@ -329,11 +371,6 @@ static struct canvas_rect button_box(enum button b) {
     return (struct canvas_rect){PAD + (int32_t)b * (BUTTON_W + 8), strip_box().y + STRIP_H + (BAR_H - BUTTON_H) / 2, BUTTON_W, BUTTON_H};
 }
 
-static struct canvas_rect input_box(void) {
-    struct canvas_rect last = button_box(SAVE);
-    return (struct canvas_rect){last.x + last.w + 16, last.y, WIN_W - PAD - (last.x + last.w + 16), BUTTON_H};
-}
-
 /* The frame the spectrum is of: the newest recorded, or the one being heard. */
 static uint32_t the_moment(void) {
     return s.mode == PLAYING ? heard() : s.shape.frames;
@@ -413,17 +450,16 @@ static void draw_button(struct canvas_rect b, const char *label, bool lit) {
                       label, lit ? canvas_rgba(10, 30, 28, 255) : look_ink());
 }
 
-/* The buttons, the one for what runs now lit; and the input, which a press changes. */
+/* The buttons, the one for what runs now lit; and the name of the microphone the Input menu has chosen. */
 static void draw_the_bar(void) {
     struct canvas *c = &s.win.canvas;
     struct canvas_rect bar = {0, strip_box().y + STRIP_H, WIN_W, BAR_H};
-    char input[40];
     canvas_fill(c, bar, UI_PAPER);
     for (int b = RECORD; b < BUTTONS; b++) {
         draw_button(button_box((enum button)b), labels[b], (b == RECORD && s.mode == RECORDING) || (b == PLAY && s.mode == PLAYING));
     }
-    snprintf(input, sizeof input, "%.26s", s.input_count != 0 ? s.inputs[s.input].name : "No microphone");
-    draw_button(input_box(), input, false);
+    (void)canvas_text(c, &s.font, button_box(SAVE).x + BUTTON_W + 18, button_box(SAVE).y + 20, 13.0f,
+                      s.input_count != 0 ? s.inputs[s.input].name : "No microphone", look_grey());
     ui_damage(&s.ui, &s.win, bar);
 }
 
@@ -469,10 +505,28 @@ static bool ask_for_a_file(char *path, size_t room) {
 static void save(void);
 static void open_a_file(const char *path);
 
-/* What the File menu's items do. New lets go of the sound that is there. */
+/* An item of the Input or the Output menu: the microphone the next recording
+ * is taken from, or the output everything plays through (the sound server's
+ * own choice, as in System Settings: it starts again). */
+static void choose_a_device(int32_t choice) {
+    uint32_t item = (uint32_t)(choice % 16);
+    if (choice / 16 == MENU_INPUT && item < s.input_count) {
+        s.input = item;
+    } else if (choice / 16 == MENU_OUTPUT && item < output_count && item != output) {
+        snprintf(s.note, sizeof s.note, soundapply_choose(&outputs[item]) ? "Playing through %.60s" : "The output could not be chosen: %.40s",
+                 outputs[item].name);
+    }
+    fill_the_device_menus();
+}
+
+/* What the menus' items do. New lets go of the sound that is there. */
 static void on_menu(int32_t choice) {
     char path[512];
     stop();
+    if (choice / 16 != MENU_FILE) {
+        choose_a_device(choice);
+        return;
+    }
     if (choice == MENUBAR_CHOICE(0, FILE_NEW)) {
         free(s.sound);
         s.sound = NULL, s.room = 0, s.shape.frames = 0;
@@ -487,14 +541,6 @@ static void on_menu(int32_t choice) {
 
 static bool inside(struct canvas_rect r, int32_t x, int32_t y) {
     return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
-}
-
-/* The next microphone picked, when nothing is being recorded from this one. */
-static void next_input(void) {
-    find_the_inputs(false);
-    if (s.mode != RECORDING && s.input_count != 0) {
-        s.input = (s.input + 1u) % s.input_count;
-    }
 }
 
 /* A press on a button does what it says: whatever ran before is stopped first. */
@@ -515,9 +561,6 @@ static void on_press(int32_t x, int32_t y) {
         if (inside(button_box((enum button)b), x, y)) {
             press_a_button((enum button)b);
         }
-    }
-    if (inside(input_box(), x, y)) {
-        next_input();
     }
     draw_everything();
 }
@@ -588,6 +631,7 @@ static void run(void) {
         if (s.mode == IDLE && s.menu.open == MENUBAR_NOTHING && milliseconds() - looked >= 1000) { /* a microphone plugged in or pulled shows within a second */
             looked = milliseconds();
             find_the_inputs(false);
+            fill_the_device_menus();
             draw_the_bar();
         }
     }
@@ -618,9 +662,10 @@ int main(int argc, char **argv) {
         return 1;
     }
     s.shape = (struct wave_format){.rate = 48000, .channels = 2};
-    s.menu = (struct menubar){.menu = menus, .menus = 1, .x = 0, .top = UI_CONTENT_TOP, .width = WIN_W, .open = MENUBAR_NOTHING,
+    s.menu = (struct menubar){.menu = menus, .menus = MENUS, .x = 0, .top = UI_CONTENT_TOP, .width = WIN_W, .open = MENUBAR_NOTHING,
                               .lit = MENUBAR_NOTHING};
     find_the_inputs(true);
+    fill_the_device_menus();
     if (argc > 1) {
         open_a_file(argv[1]);
     }

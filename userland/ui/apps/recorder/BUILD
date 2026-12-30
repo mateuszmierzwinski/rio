@@ -36,6 +36,8 @@ cc_binary(
     deps = [
         "//userland/soundd:stream_client",
         "//userland/soundd:usbin",
+        "//userland/ui/apps/settings:soundapply",
+        "//userland/ui/apps/settings:soundout",
         "//userland/ui/canvas",
         "//userland/ui/libui",
         ":wave",

@@ -52,6 +52,19 @@ cc_library(
     hdrs = ["src/soundout.h"],
     copts = _COPTS,
     strip_include_prefix = "src",
+    visibility = ["//userland/ui/apps:__subpackages__"],
+)
+
+# The output chosen put into effect (soundd's options written, the server
+# started again): System Settings' and the Sound Recorder's.
+cc_library(
+    name = "soundapply",
+    srcs = ["src/soundapply.c"],
+    hdrs = ["src/soundapply.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+    visibility = ["//userland/ui/apps:__subpackages__"],
+    deps = [":soundout"],
 )
 
 cc_test(
@@ -117,6 +130,7 @@ cc_binary(
         ":facts",
         ":mixer",
         ":netconf",
+        ":soundapply",
         ":soundout",
         ":tzfile",
     ],

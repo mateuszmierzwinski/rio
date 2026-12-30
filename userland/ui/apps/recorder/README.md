@@ -10,14 +10,14 @@ rio-recorder [file.wav]
 
 | In the window | |
 |---|---|
-| The menu bar | **File**: New (lets go of the sound that is there), Open... (a WAV file, chosen with Files' chooser), Save, Close. |
+| The menu bar | **File**: New (lets go of the sound that is there), Open... (a WAV file, chosen with Files' chooser), Save, Close. **Input**: the microphones that are plugged in, the chosen one marked; the next recording is taken from it. **Output**: the outputs there are (the jack, USB sound devices); choosing one is the sound server's own choice, as in System Settings, and it starts again. |
 | The dark panel | The spectrum of the moment while recording or playing: 32 bars from 50 Hz to 16 kHz, each a like step in pitch, lights from sea green to rose over 72 dB, a white cap that sinks from where a bar last reached. |
 | The clock and its line | Where it is and how long the sound is. |
 | Record | Takes sound from the microphone named at the right until Stop (ten minutes at the longest). What was there before is let go. |
 | Stop | Ends a recording or a playing. |
 | Play | Sends what is there to the sound server, so it comes out of the output chosen in System Settings. |
 | Save | A WAV file (16-bit) in `~/Music`, `recording-<date>-<time>.wav`. |
-| The button at the right | The microphone: the one chosen in System Settings (Sound, Input) when the program starts; a press goes to the next one that is plugged in. |
+| The name beside the buttons | The microphone chosen: the one of System Settings (Sound, Input) when the program starts, or the Input menu's. |
 
 A WAV file named when the program is started is opened for playing (16-bit, one or two channels).
 

@@ -26,6 +26,7 @@
 #include "desktop_settings.h"
 #include "effects.h"
 #include "mixer.h"
+#include "soundapply.h"
 #include "soundout.h"
 #include "usbin.h"
 #include "netconf.h"
@@ -826,13 +827,18 @@ static uint32_t output_count;
 
 /* Where sound goes: the jack, or a USB sound device that is plugged in. */
 static void output_row(struct control *out, uint32_t *n) {
-    char kernel[2048], conf[512];
-    uint32_t chosen;
+    uint32_t chosen = 0;
     struct control *c = row(out, n, CONTROL_SELECT, SOUND_OUTPUT, "Output");
-    output_count = soundout_list(read_small_file(SOUNDOUT_KERNEL, kernel, sizeof kernel) ? kernel : NULL, outputs, SOUNDOUT_MAX);
-    chosen = soundout_chosen(read_small_file(SOUNDOUT_CONF, conf, sizeof conf) ? conf : NULL, outputs, output_count);
+    output_count = soundapply_list(outputs, SOUNDOUT_MAX, &chosen);
     for (uint32_t i = 0; i < output_count; i++) {
         option_add(c, outputs[i].name, i == chosen);
+    }
+}
+
+/* The output chosen: written into soundd's options, and the server restarted. */
+static void choose_the_output(uint32_t which) {
+    if (which < output_count) {
+        (void)soundapply_choose(&outputs[which]);
     }
 }
 
@@ -865,34 +871,6 @@ static void choose_the_input(uint32_t which) {
         fputs(choice, f);
         fclose(f);
     }
-}
-
-/* The sound server started again with its new options: it is gone for a second, and what plays starts again. */
-static void restart_the_sound_server(void) {
-    pid_t child = fork();
-    if (child == 0) {
-        execl("/sbin/rc-service", "rc-service", "soundd", "restart", (char *)NULL);
-        _exit(127);
-    }
-    if (child > 0) {
-        (void)waitpid(child, NULL, 0);
-    }
-}
-
-/* The output chosen: written into soundd's options, and the server restarted. */
-static void choose_the_output(uint32_t which) {
-    char conf[512];
-    FILE *f;
-    if (which >= output_count || !soundout_conf(&outputs[which], conf, sizeof conf)) {
-        return;
-    }
-    f = fopen(SOUNDOUT_CONF, "w");
-    if (f == NULL) {
-        return;
-    }
-    fputs(conf, f);
-    fclose(f);
-    restart_the_sound_server();
 }
 
 static uint32_t sound_fill(struct control *out) {
