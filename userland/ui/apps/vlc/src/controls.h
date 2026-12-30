@@ -1,7 +1,8 @@
 /* controls — rio-vlc's bar under the picture (plan E4.14: VLC with an
- * interface in our toolkit): a line to seek along, a button to play and
- * pause, the clock, and the volume. Pure: where things are, what a place on
- * the bar means, how a film fits a window, and the bar's picture. */
+ * interface in our toolkit): a line to seek along, buttons to play and
+ * pause, to stop and to loop (plan E4.27), the clock, and the volume. Pure:
+ * where things are, what a place on the bar means, how a film fits a
+ * window, and the bar's picture. */
 #ifndef RIO_VLC_CONTROLS_H
 #define RIO_VLC_CONTROLS_H
 
@@ -14,7 +15,7 @@
 #define CONTROLS_BAR 64    /* the bar's height */
 #define CONTROLS_CLOCK 24u /* room for "1:02:03 / 2:00:00" */
 
-enum controls_part { CONTROLS_NOTHING, CONTROLS_SEEK, CONTROLS_PLAY, CONTROLS_VOLUME };
+enum controls_part { CONTROLS_NOTHING, CONTROLS_SEEK, CONTROLS_PLAY, CONTROLS_VOLUME, CONTROLS_STOP, CONTROLS_LOOP };
 
 struct controls {
     int32_t width;      /* the bar's width: the window's */
@@ -23,6 +24,8 @@ struct controls {
     bool playing;
     int32_t volume;     /* 0 to 100 */
     enum controls_part lit; /* the part under the pointer */
+    bool looping;       /* the film begins again when it ends: the loop button is on */
+    bool over_picture;  /* the bar lies over the film (full screen): a dark ground and white words, whatever the look */
 };
 
 /* The largest picture no wider than `most_w` and no higher than `most_h`

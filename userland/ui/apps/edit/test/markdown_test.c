@@ -9,7 +9,7 @@
 
 #define ROOM 64u
 
-static struct md_span span[ROOM];
+static struct span span[ROOM];
 
 static struct md_line scan(const char *text, uint16_t state) {
     return md_scan(text, (uint32_t)strlen(text), state, span, ROOM);
@@ -167,7 +167,7 @@ static double seconds_now(void) {
 
 /* A megabyte made of `unit` over and over, scanned inside the time a single pass takes, with sound spans. */
 static void scan_a_megabyte_of(const char *unit, uint16_t state) {
-    static struct md_span many[HOSTILE_SPANS];
+    static struct span many[HOSTILE_SPANS];
     char *text = malloc(HOSTILE_BYTES);
     size_t unit_bytes = strlen(unit);
     struct md_line line;

@@ -16,6 +16,20 @@ struct style style_plain(void) {
     return (struct style){.face = FACE_MONO, .size = 0, .ink = INK_TEXT};
 }
 
+struct style style_of_class(uint8_t class) {
+    static const uint8_t ink_of_class[SYN_CLASSES] = {
+        [SYN_TEXT] = INK_TEXT,       [SYN_COMMENT] = INK_COMMENT, [SYN_STRING] = INK_STRING,     [SYN_NUMBER] = INK_NUMBER,
+        [SYN_KEYWORD] = INK_KEYWORD, [SYN_TYPE] = INK_TYPE,       [SYN_PREPROC] = INK_PREPROC,   [SYN_VARIABLE] = INK_NAME,
+        [SYN_KEY] = INK_NAME,        [SYN_TAG] = INK_TAG,         [SYN_ATTRIBUTE] = INK_NAME,    [SYN_ENTITY] = INK_NUMBER,
+        [SYN_SELECTOR] = INK_TAG,    [SYN_PROPERTY] = INK_NAME,   [SYN_AT_RULE] = INK_PREPROC,   [SYN_COLOUR] = INK_NUMBER,
+        [SYN_HEADING] = INK_HEADING, [SYN_EMPHASIS] = INK_EMPH,   [SYN_STRONG] = INK_STRONG,     [SYN_CODE] = INK_CODE,
+        [SYN_LINK] = INK_LINK,       [SYN_MARK] = INK_DIM,        [SYN_BULLET] = INK_BULLET,     [SYN_QUOTE] = INK_COMMENT,
+    };
+    struct style s = style_plain();
+    s.ink = ink_of_class[class < SYN_CLASSES ? class : SYN_TEXT];
+    return s;
+}
+
 /* The style of a line's text where no span says otherwise. */
 static struct style style_of_line(const struct md_line *line) {
     struct style s = {.face = FACE_REGULAR, .size = size_of(line), .ink = INK_TEXT};

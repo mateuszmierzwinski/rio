@@ -13,8 +13,8 @@
  * are in order and asked for mostly in order, so the search goes on from
  * where the last one ended. */
 static uint8_t span_style_at(struct view *v, uint32_t at, uint32_t *until) {
-    const struct md_span *span = v->span;
-    uint32_t spans = v->now.md.spans;
+    const struct span *span = v->span;
+    uint32_t spans = v->now.spans;
     if (v->hint > spans || (v->hint > 0 && at < span[v->hint - 1u].end)) {
         v->hint = 0;
     }
@@ -31,12 +31,16 @@ static uint8_t span_style_at(struct view *v, uint32_t at, uint32_t *until) {
 
 /* The style of the laid-out line's byte `at`, and in `*until` how far it holds. */
 static struct style style_at(struct view *v, uint32_t at, uint32_t *until) {
-    uint8_t span = v->markdown ? span_style_at(v, at, until) : 0;
-    if (!v->markdown) {
+    uint8_t span;
+    if (v->now.spans == 0 && !v->rich) {
         *until = v->now.n;
-        return style_plain();
+        return style_of_class(v->now.ground);
     }
-    return style_of(&v->now.md, span);
+    span = span_style_at(v, at, until);
+    if (v->rich) {
+        return style_of(&v->now.md, span);
+    }
+    return style_of_class(span != SYN_TEXT ? span : v->now.ground);
 }
 
 /* wrap's measure: a character of the laid-out line, in the style it has there. */
@@ -53,11 +57,11 @@ static float measure_in_line(void *ctx, const char *text, uint32_t at, uint32_t 
 static float hanging_indent(const struct view *v, const struct view_line *line) {
     struct wrap_row before = {0, line->md.text_at};
     float x;
-    if (!v->markdown || line->md.text_at == 0 || (line->md.kind != MD_LIST && line->md.quote == 0)) {
+    if (!v->rich || !v->mode.wrap || line->md.text_at == 0 || (line->md.kind != MD_LIST && line->md.quote == 0)) {
         return 0.0f;
     }
     x = wrap_x(&line->wrap, before, line->md.text_at);
-    return x < v->width / 2.0f ? x : v->width / 2.0f;
+    return x < v->mode.width / 2.0f ? x : v->mode.width / 2.0f;
 }
 
 /* Room for `rows` rows; false with no memory (the room stays as it was). */
@@ -85,20 +89,36 @@ static void wrap_the_line(struct view *v) {
     line->row = v->row;
 }
 
+/* The laid-out line's structure found, after lines that left `state`: its
+ * kind and marks for the preview styling, its classes for a language's
+ * colours, nothing for plain text. */
+static void scan_the_line(struct view *v, uint32_t state) {
+    struct view_line *line = &v->now;
+    struct syn_line coloured = {.ground = SYN_TEXT};
+    line->md = (struct md_line){.kind = MD_PARAGRAPH};
+    if (v->rich) {
+        line->md = md_scan(line->text, line->n, (uint16_t)state, v->span, VIEW_SPANS);
+        coloured.spans = line->md.spans, coloured.state = line->md.state;
+    } else {
+        coloured = syn_scan((enum syn_language)v->mode.language, line->text, line->n, state, v->span, VIEW_SPANS);
+    }
+    line->span = v->span, line->spans = coloured.spans;
+    line->ground = coloured.ground, line->state_after = coloured.state;
+}
+
 /* Line `index` scanned and wrapped into `now`, after lines that left `state`. */
-static void lay_out(struct view *v, uint32_t index, uint16_t state) {
+static void lay_out(struct view *v, uint32_t index, uint32_t state) {
     struct view_line *line = &v->now;
     uint32_t start = buffer_line_start(v->text, index), n = buffer_line_end(v->text, index) - start;
-    struct md_line plain = {.kind = MD_PARAGRAPH};
     v->now_good = false, v->hint = 0;
     line->index = index;
     line->text = buffer_span(v->text, start, &n);
     line->n = n;
-    line->md = v->markdown ? md_scan(line->text, n, state, v->span, VIEW_SPANS) : plain;
-    line->span = v->span;
-    line->row_height = style_row_height(v->markdown ? &line->md : NULL);
-    line->baseline = style_baseline(v->markdown ? &line->md : NULL);
-    line->wrap = (struct wrap_text){.text = line->text, .n = n, .width = v->width, .measure = measure_in_line, .ctx = v};
+    scan_the_line(v, state);
+    line->row_height = style_row_height(v->rich ? &line->md : NULL);
+    line->baseline = style_baseline(v->rich ? &line->md : NULL);
+    line->wrap = (struct wrap_text){.text = line->text, .n = n, .measure = measure_in_line, .ctx = v};
+    line->wrap.width = v->mode.wrap ? v->mode.width : VIEW_UNWRAPPED;
     line->wrap.tab = VIEW_TAB_COLUMNS * v->measure(v->ctx, style_plain(), ' ', 0);
     line->wrap.indent = hanging_indent(v, line);
     wrap_the_line(v);
@@ -107,8 +127,13 @@ static void lay_out(struct view *v, uint32_t index, uint16_t state) {
 
 /* ── the page ──────────────────────────────────────────────────────────── */
 
-bool view_init(struct view *v, struct buffer *text, view_measure measure, void *ctx, float width, bool markdown) {
-    *v = (struct view){.text = text, .measure = measure, .ctx = ctx, .width = width, .markdown = markdown};
+/* Whether a mode shows Markdown's preview styling: it asks for it, of a Markdown file. */
+static bool is_rich(struct view_mode mode) {
+    return mode.preview && mode.language == LANG_MARKDOWN;
+}
+
+bool view_init(struct view *v, struct buffer *text, view_measure measure, void *ctx, struct view_mode mode) {
+    *v = (struct view){.text = text, .measure = measure, .ctx = ctx, .mode = mode, .rich = is_rich(mode)};
     v->span = malloc(VIEW_SPANS * sizeof *v->span);
     if (v->span == NULL || !room_for_rows(v, ROWS_AT_FIRST)) {
         view_free(v);
@@ -125,8 +150,8 @@ void view_free(struct view *v) {
     *v = (struct view){0};
 }
 
-void view_shape(struct view *v, float width, bool markdown) {
-    v->width = width, v->markdown = markdown;
+void view_shape(struct view *v, struct view_mode mode) {
+    v->mode = mode, v->rich = is_rich(mode);
     v->now_good = false;
     buffer_dirty_all(v->text);
 }
@@ -153,7 +178,7 @@ static bool room_for_tops(struct view *v) {
 static uint32_t lay_out_the_changed(struct view *v) {
     struct buffer *b = v->text;
     uint32_t i = b->dirty_from;
-    uint16_t state = (uint16_t)b->line[i].carry;
+    uint32_t state = b->line[i].carry;
     for (; i < b->lines; i++) {
         if (i >= b->dirty_to && b->line[i].carry == state && b->line[i].laid != 0) {
             break;
@@ -161,7 +186,7 @@ static uint32_t lay_out_the_changed(struct view *v) {
         lay_out(v, i, state);
         b->line[i].carry = state;
         b->line[i].laid = v->now.rows * (uint32_t)v->now.row_height;
-        state = v->now.md.state;
+        state = v->now.state_after;
     }
     return i;
 }
@@ -219,7 +244,7 @@ uint32_t view_line_at(const struct view *v, int32_t y) {
 const struct view_line *view_line(struct view *v, uint32_t index) {
     index = index < v->text->lines ? index : v->text->lines - 1u;
     if (!v->now_good || v->now.index != index || v->now_revision != v->text->revision) {
-        lay_out(v, index, (uint16_t)v->text->line[index].carry);
+        lay_out(v, index, v->text->line[index].carry);
     }
     v->now.top = (int32_t)v->top[index];
     return &v->now;
@@ -306,11 +331,12 @@ static uint32_t piece_end(const struct view_line *line, uint32_t at, uint32_t li
     return end > at ? end : at + bytes;
 }
 
-uint32_t view_pieces(struct view *v, const struct view_line *line, uint32_t row, struct view_piece *piece, uint32_t room) {
+uint32_t view_pieces_within(struct view *v, const struct view_line *line, uint32_t row, float from, float to, struct view_piece *piece,
+                            uint32_t room) {
     struct wrap_row r = line->row[row];
     float x = wrap_row_x(&line->wrap, r);
     uint32_t count = 0, at = r.start, bytes = 1;
-    while (at < r.end && count < room) {
+    while (at < r.end && count < room && x < to) {
         uint32_t until = r.end;
         struct view_piece p = {.start = at, .x = x, .style = style_at(v, at, &until), .tab = line->text[at] == '\t'};
         p.end = piece_end(line, at, until < r.end ? until : r.end);
@@ -318,7 +344,23 @@ uint32_t view_pieces(struct view *v, const struct view_line *line, uint32_t row,
             x = wrap_advance(&line->wrap, at, x, &bytes);
         }
         p.width = x - p.x;
-        piece[count++] = p;
+        if (x > from) {
+            piece[count++] = p;
+        }
     }
     return count;
+}
+
+uint32_t view_pieces(struct view *v, const struct view_line *line, uint32_t row, struct view_piece *piece, uint32_t room) {
+    return view_pieces_within(v, line, row, -VIEW_UNWRAPPED, VIEW_UNWRAPPED, piece, room);
+}
+
+float view_widest(struct view *v, int32_t from, int32_t to) {
+    float widest = 0.0f;
+    for (uint32_t index = view_line_at(v, from); index < v->text->lines && (int32_t)v->top[index] < to; index++) {
+        const struct view_line *line = view_line(v, index);
+        float width = wrap_x(&line->wrap, line->row[0], line->row[0].end);
+        widest = width > widest ? width : widest;
+    }
+    return widest;
 }

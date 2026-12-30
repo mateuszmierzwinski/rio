@@ -45,6 +45,18 @@ cc_library(
     strip_include_prefix = "src",
 )
 
+# The 3D effects a person may choose and each one's parameters (plan E3.10):
+# the one table soundd's stage and System Settings share, with the checks on
+# everything read from the area or from the kept choice. Pure.
+cc_library(
+    name = "effect_params",
+    srcs = ["src/effect_params.c"],
+    hdrs = ["src/effect_params.h"],
+    copts = _COPTS,
+    linkopts = ["-lm"],
+    strip_include_prefix = "src",
+)
+
 cc_library(
     name = "stage_audiologic",
     srcs = ["src/stage_audiologic.cc"],
@@ -54,6 +66,7 @@ cc_library(
     deps = [
         "//third_party/c/audiologic",
         ":core",
+        ":effect_params",
     ],
 )
 
@@ -71,9 +84,11 @@ cc_library(
     deps = [
         ":check",
         ":core",
+        ":effect_params",
         ":usbin",
     ],
 ) for name in [
+    "effect_params_test",
     "engine_test",
     "frames_test",
     "mix_test",
@@ -88,7 +103,10 @@ cc_test(
     name = "stage_audiologic_test",
     size = "small",
     srcs = ["test/stage_audiologic_test.cc"],
-    deps = [":stage_audiologic"],
+    deps = [
+        ":effect_params",
+        ":stage_audiologic",
+    ],
 )
 
 # What each part costs per second of audio; built for the board by
@@ -100,6 +118,29 @@ cc_binary(
     deps = [":stage_audiologic"],
 )
 
+# soundd's side of the streams area: the slots tended, the effect word and
+# the effect's parameter words followed.
+cc_library(
+    name = "streams_attach",
+    srcs = ["src/streams_attach.c"],
+    hdrs = ["src/streams_attach.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+    deps = [":core"],
+)
+
+cc_test(
+    name = "streams_attach_test",
+    size = "small",
+    srcs = ["test/streams_attach_test.c"],
+    copts = _COPTS,
+    deps = [
+        ":check",
+        ":effect_params",
+        ":streams_attach",
+    ],
+)
+
 # The server: /dev/pcm0 driven by the engine (only the board has the device).
 cc_binary(
     name = "soundd",
@@ -109,11 +150,13 @@ cc_binary(
         "src/device_tap.c",
         "src/device_tap.h",
         "src/soundd_main.c",
-        "src/streams_attach.c",
-        "src/streams_attach.h",
     ],
     copts = _COPTS,
-    deps = [":stage_audiologic"],
+    deps = [
+        ":effect_params",
+        ":stage_audiologic",
+        ":streams_attach",
+    ],
 )
 
 # The microphones the kernel lists and the one a person chose (Settings and

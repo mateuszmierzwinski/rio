@@ -1,5 +1,5 @@
 /* names — what the editor makes of a file's path: its name, whether it is
- * Markdown by that name, the window's title, the folder a chooser starts
+ * the window's title, the folder a chooser starts
  * in, and the name of the file a save is first written to. Pure. */
 #ifndef RIO_EDIT_NAMES_H
 #define RIO_EDIT_NAMES_H
@@ -14,12 +14,10 @@
 /* The path's last part; the path itself when it has no '/'. */
 const char *names_leaf(const char *path);
 
-/* Whether the name ends in .md or .markdown, in any case. */
-bool names_is_markdown(const char *path);
-
-/* The window's title: the file's name ("Untitled" for an empty path), cut
- * with "..." when it is too long, a '*' after it when there are unsaved
- * changes, then " - Text Editor". Always fits `title`. */
+/* The window's title: the file's name, cut with "..." when it is too long,
+ * a '*' after it when there are unsaved changes, then " - Notepad". A text
+ * with no name yet is "Notepad", and "Untitled* - Notepad" once it has
+ * changes. Always fits `title`. */
 void names_title(const char *path, bool modified, char title[NAMES_TITLE]);
 
 /* The folder the path's file is in, into `folder` (NAMES_PATH of room): "/"

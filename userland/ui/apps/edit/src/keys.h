@@ -7,6 +7,7 @@
 
 #define KEY_BACKSPACE 0xff08u
 #define KEY_TAB 0xff09u
+#define KEY_BACK_TAB 0xfe20u /* Tab with Shift, as X11 names it (ISO_Left_Tab) */
 #define KEY_RETURN 0xff0du
 #define KEY_ESCAPE 0xff1bu
 #define KEY_HOME 0xff50u
@@ -18,6 +19,7 @@
 #define KEY_PAGE_DOWN 0xff56u
 #define KEY_END 0xff57u
 #define KEY_KEYPAD_ENTER 0xff8du
+#define KEY_F3 0xffc0u
 #define KEY_SHIFT_L 0xffe1u
 #define KEY_SHIFT_R 0xffe2u
 #define KEY_CONTROL_L 0xffe3u

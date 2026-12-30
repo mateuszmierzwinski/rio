@@ -3,7 +3,8 @@
  * a line about it, and its rows: controls filled from the running system
  * when the view is drawn, each a fact to read or something to set (a choice
  * from a list or from small pictures, a switch, a slider, a button, a text
- * field, a long list to pick from). What a set control does is the
+ * field, a long list to pick from). A view with more rows than the window
+ * holds is moved by the wheel, a row at a time. What a set control does is the
  * view's: the program only draws rows and tells the view which one changed.
  * A text field's value is what was typed, as it is: the view judges it. */
 #ifndef RIO_SETTINGS_PANES_H
@@ -16,7 +17,7 @@
 #include "facts.h"
 #include "icons.h"
 
-#define CONTROLS_MAX 12u
+#define CONTROLS_MAX 24u /* the Sound view: its five rows, an effect's eight parameters and their reset, the programs playing */
 #define OPTIONS_MAX 12u
 #define OPTION_TEXT 40u
 
@@ -65,6 +66,8 @@ struct control {
     uint32_t options, chosen;
     int32_t level;
     bool live; /* SLIDER: set at every step of a drag, not only when it is let go */
+    bool dragging; /* SLIDER, live: this is a step of a drag that goes on (the program's to say); the last one comes without */
+    bool beside; /* SLIDER: a short row, the track beside its label and `value` said after it (a number with its unit) */
     const struct canvas *thumb[OPTIONS_MAX]; /* THUMBS: each option's picture (THUMB_W x THUMB_H), the view's; NULL: none to show */
     const struct list_item *item;            /* LIST: the lines, the view's */
     uint32_t items;
@@ -80,6 +83,9 @@ struct pane {
     /* A control was set by the person (c->chosen or c->level is the new
      * value; a button was pressed). NULL: the view has nothing to set. */
     void (*act)(const struct control *c);
+    /* A slider shown `beside` moved under the pointer: its `value` said anew
+     * for its level, while the rows stay as they are. NULL: none has one. */
+    void (*say)(struct control *c);
 };
 
 /* The views, top to bottom, and how many there are. */

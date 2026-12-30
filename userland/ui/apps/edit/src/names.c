@@ -2,18 +2,13 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <strings.h>
 
-#define APPLICATION " - Text Editor"
+#define APPLICATION "Notepad"
+#define BEFORE_APPLICATION " - "
 
 const char *names_leaf(const char *path) {
     const char *slash = strrchr(path, '/');
     return slash != NULL ? slash + 1 : path;
-}
-
-bool names_is_markdown(const char *path) {
-    const char *dot = strrchr(names_leaf(path), '.');
-    return dot != NULL && (strcasecmp(dot, ".md") == 0 || strcasecmp(dot, ".markdown") == 0);
 }
 
 /* How many of a name's first bytes are shown when only `room` fit: whole characters. */
@@ -27,10 +22,14 @@ static size_t whole_characters(const char *name, size_t room) {
 
 void names_title(const char *path, bool modified, char title[NAMES_TITLE]) {
     const char *name = path[0] != '\0' ? names_leaf(path) : NAMES_UNTITLED;
-    size_t room = NAMES_TITLE - sizeof APPLICATION - 1u; /* the name's and the mark's */
+    size_t room = NAMES_TITLE - sizeof BEFORE_APPLICATION APPLICATION - 1u; /* the name's and the mark's */
     bool cut = strlen(name) > room;
     size_t shown = whole_characters(name, cut ? room - 3u : room);
-    snprintf(title, NAMES_TITLE, "%.*s%s%s%s", (int)shown, name, cut ? "..." : "", modified ? "*" : "", APPLICATION);
+    if (path[0] == '\0' && !modified) {
+        snprintf(title, NAMES_TITLE, "%s", APPLICATION);
+        return;
+    }
+    snprintf(title, NAMES_TITLE, "%.*s%s%s%s", (int)shown, name, cut ? "..." : "", modified ? "*" : "", BEFORE_APPLICATION APPLICATION);
 }
 
 void names_folder(const char *path, const char *otherwise, char *folder) {

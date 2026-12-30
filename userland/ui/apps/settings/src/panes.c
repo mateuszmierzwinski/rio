@@ -27,6 +27,7 @@
 #include "effects.h"
 #include "mixer.h"
 #include "soundapply.h"
+#include "soundeffect.h"
 #include "soundout.h"
 #include "usbin.h"
 #include "netconf.h"
@@ -766,7 +767,16 @@ static uint32_t memory_fill(struct control *out) {
 
 /* ── Sound: the output, the 3D effect, the volumes ─────────────────────── */
 
-enum { SOUND_OUTPUT = 1, SOUND_INPUT, SOUND_FORMAT, SOUND_EFFECT, SOUND_MASTER, SOUND_PROGRAM /* + the program's slot */ };
+enum {
+    SOUND_OUTPUT = 1,
+    SOUND_INPUT,
+    SOUND_FORMAT,
+    SOUND_EFFECT,
+    SOUND_MASTER,
+    SOUND_EFFECT_RESET,
+    SOUND_EFFECT_PARAM,                                      /* + the parameter's place in the effect */
+    SOUND_PROGRAM = SOUND_EFFECT_PARAM + EFFECT_PARAMS_MAX, /* + the program's slot */
+};
 
 /* The streams area, mapped the first time it can be (the sound server may
  * start after this program). */
@@ -786,14 +796,89 @@ static void volume_add(struct control *out, uint32_t *n, uint32_t id, const char
     }
 }
 
-/* The 3D effect: none, or one of AudioLogic's algorithms, as soundd names
- * them (streams_effect). */
-static void effect_row(struct control *out, uint32_t *n, const struct streams_area *a) {
-    static const char *const shown[STREAMS_EFFECTS] = {"None",         "Matrix surround", "Matrix steer", "Echo widener",
-                                                       "Experimental", "Deep field",      "SpectralX"};
+/* One parameter of the effect as a short slider that is heard while it is
+ * dragged, its value and unit said after it. */
+static void effect_param_row(struct control *out, uint32_t *n, const struct effect_choice *now, uint32_t place) {
+    const struct effect_param *p = &now->effect->param[place];
+    struct control *c = row(out, n, CONTROL_SLIDER, SOUND_EFFECT_PARAM + place, p->label);
+    if (c != NULL) {
+        c->level = effect_param_level(p, now->value[place]);
+        c->live = c->beside = true;
+        effect_param_shown_text(p, now->value[place], c->value);
+    }
+}
+
+/* The 3D effect: none, or one of the effects offered (soundd's
+ * effect_params.h), and under it what can be set on the one that plays:
+ * a slider for each of its parameters, and the way back to its defaults. */
+static void effect_rows(struct control *out, uint32_t *n, const struct streams_area *a) {
+    struct effect_choice now;
     struct control *c = row(out, n, CONTROL_SELECT, SOUND_EFFECT, "3D effect");
-    for (uint32_t i = 0; i < STREAMS_EFFECTS; i++) {
-        option_add(c, shown[i], i == mixer_effect(a));
+    soundeffect_now(a, &now);
+    for (uint32_t i = 0; i < effects_offered(); i++) {
+        option_add(c, effect_at(i)->name, effect_at(i) == now.effect);
+    }
+    for (uint32_t place = 0; place < now.effect->params; place++) {
+        effect_param_row(out, n, &now, place);
+    }
+    if (now.effect->params != 0) {
+        (void)row(out, n, CONTROL_BUTTON, SOUND_EFFECT_RESET, "Reset to defaults");
+    }
+}
+
+/* The choice asked of the sound server and, when `kept`, written where the
+ * server reads it when it starts (EFFECT_CONF): heard at once, and there
+ * again after a restart. */
+static void take_up_the_effect(struct streams_area *a, const struct effect_choice *c, bool kept) {
+    char text[EFFECT_CONF_ROOM];
+    size_t n = kept ? effect_choice_format(c, text, sizeof text) : 0;
+    soundeffect_ask(a, c);
+    if (n != 0) {
+        (void)write_whole(EFFECT_CONF, text, n);
+    }
+}
+
+/* Another effect chosen: it starts at its defaults. */
+static void choose_the_effect(struct streams_area *a, const struct control *c) {
+    struct effect_choice wanted;
+    if (effect_at(c->chosen) != NULL) {
+        effect_choice_defaults(&wanted, effect_at(c->chosen));
+        take_up_the_effect(a, &wanted, true);
+    }
+}
+
+/* The effect that plays put back to its defaults. */
+static void reset_the_effect(struct streams_area *a, const struct control *c) {
+    struct effect_choice now;
+    (void)c;
+    soundeffect_now(a, &now);
+    effect_choice_defaults(&now, now.effect);
+    take_up_the_effect(a, &now, true);
+}
+
+/* A parameter's slider moved: heard at every step of the drag, written to
+ * the file once, when the slider is let go. */
+static void set_the_effect_param(struct streams_area *a, const struct control *c) {
+    struct effect_choice now;
+    uint32_t place = c->id - SOUND_EFFECT_PARAM;
+    soundeffect_now(a, &now);
+    if (place < now.effect->params) {
+        now.value[place] = effect_param_at_level(&now.effect->param[place], c->level);
+        take_up_the_effect(a, &now, !c->dragging);
+    }
+}
+
+/* A parameter's slider under the pointer: its value said for its level. */
+static void sound_say(struct control *c) {
+    const struct streams_area *a = sound_area();
+    struct effect_choice now;
+    uint32_t place = c->id - SOUND_EFFECT_PARAM;
+    if (a == NULL || c->id < SOUND_EFFECT_PARAM) {
+        return;
+    }
+    soundeffect_now(a, &now);
+    if (place < now.effect->params) {
+        effect_param_shown_text(&now.effect->param[place], effect_param_at_level(&now.effect->param[place], c->level), c->value);
     }
 }
 
@@ -883,7 +968,7 @@ static uint32_t sound_fill(struct control *out) {
     output_row(out, &n);
     input_row(out, &n);
     option_add(row(out, &n, CONTROL_SELECT, SOUND_FORMAT, "Format"), "48 kHz, stereo", true);
-    effect_row(out, &n, a);
+    effect_rows(out, &n, a);
     volume_add(out, &n, SOUND_MASTER, "Global audio volume", mixer_master(a));
     program_rows(out, &n, a);
     return n;
@@ -902,23 +987,44 @@ static uint32_t mixer_fill(struct control *out) {
     return n;
 }
 
+static void set_the_master(struct streams_area *a, const struct control *c) {
+    mixer_set_master(a, (uint32_t)c->level);
+}
+
+static void set_a_program(struct streams_area *a, const struct control *c) {
+    mixer_set_stream(a, c->id - SOUND_PROGRAM, (uint32_t)c->level);
+}
+
+static void choose_where_sound_goes(struct streams_area *a, const struct control *c) {
+    (void)a;
+    (c->id == SOUND_OUTPUT ? choose_the_output : choose_the_input)(c->chosen);
+}
+
+/* What setting a sound control does, by its id: ids `first` to `last`. One
+ * that works in the area is passed over while there is none. */
+static const struct sound_setter {
+    uint32_t first, last;
+    bool in_the_area;
+    void (*set)(struct streams_area *a, const struct control *c);
+} sound_setters[] = {
+    {SOUND_OUTPUT, SOUND_INPUT, false, choose_where_sound_goes},
+    {SOUND_EFFECT, SOUND_EFFECT, true, choose_the_effect},
+    {SOUND_MASTER, SOUND_MASTER, true, set_the_master},
+    {SOUND_EFFECT_RESET, SOUND_EFFECT_RESET, true, reset_the_effect},
+    {SOUND_EFFECT_PARAM, SOUND_PROGRAM - 1u, true, set_the_effect_param},
+    {SOUND_PROGRAM, SOUND_PROGRAM + STREAMS_SLOTS - 1u, true, set_a_program},
+};
+
 /* A sound control set: stored in the area, where soundd reads it within a
- * period. The output is soundd's own option: chosen, the server starts again. The format has one choice. */
+ * period. The output is soundd's own option: chosen, the server starts
+ * again. The format has one choice, and nothing to set. */
 static void sound_act(const struct control *c) {
     struct streams_area *a = sound_area();
-    if (c->id == SOUND_OUTPUT || c->id == SOUND_INPUT) {
-        (c->id == SOUND_OUTPUT ? choose_the_output : choose_the_input)(c->chosen);
-        return;
-    }
-    if (a == NULL) {
-        return;
-    }
-    if (c->id == SOUND_EFFECT) {
-        mixer_set_effect(a, c->chosen);
-    } else if (c->id == SOUND_MASTER) {
-        mixer_set_master(a, (uint32_t)c->level);
-    } else if (c->id >= SOUND_PROGRAM) {
-        mixer_set_stream(a, c->id - SOUND_PROGRAM, (uint32_t)c->level);
+    for (size_t i = 0; i < sizeof sound_setters / sizeof sound_setters[0]; i++) {
+        const struct sound_setter *s = &sound_setters[i];
+        if (c->id >= s->first && c->id <= s->last && (a != NULL || !s->in_the_area)) {
+            s->set(a, c);
+        }
     }
 }
 
@@ -1018,7 +1124,7 @@ static const struct pane all_panes[] = {
     {.name = "Network", .icon = ICON_BROWSER, .about = "This computer's name, and how it is connected.", .fill = network_fill, .act = network_act},
     {.name = "Storage", .icon = ICON_DRIVE, .about = "The disks in use and how full they are.", .fill = storage_fill},
     {.name = "Memory", .icon = ICON_MEMORY, .about = "Where this computer's memory is right now.", .fill = memory_fill},
-    {.name = "Sound", .icon = ICON_MEDIA, .about = "Where sound goes.", .fill = sound_fill, .act = sound_act},
+    {.name = "Sound", .icon = ICON_MEDIA, .about = "Where sound goes, and how it is shaped.", .fill = sound_fill, .act = sound_act, .say = sound_say},
     {.name = "This RIO OS", .icon = ICON_HOME, .about = "What this system is.", .fill = about_fill},
     {.name = "Software Update", .icon = ICON_RESTART, .about = "The installed version and where new ones come from.", .fill = update_fill, .act = update_act},
 };

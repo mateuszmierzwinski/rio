@@ -4,7 +4,13 @@
  *
  *   soundd [-d /dev/pcm0] [-s seconds | -D] [-a algorithm|none] [-f hz] [-p frames] [-n periods] [-x]
  *
- * As the board's service it is `soundd -x -D`: programs' streams, until stopped. */
+ * As the board's service it is `soundd -x -D`: programs' streams, until stopped.
+ *
+ * The 3D effect (plan E3.10): none unless one was chosen. With -x the choice
+ * System Settings kept in EFFECT_CONF (effect_params.h) is the one played,
+ * with its parameters; without that file, or with one that is damaged, it is
+ * -a's (none by default) at AudioLogic's defaults. An algorithm that is no
+ * longer offered (deep_field), in either place, plays as none. */
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +21,7 @@
 
 #include "device_pcm.h"
 #include "device_tap.h"
+#include "effect_params.h"
 #include "usbout.h"
 #include "engine.h"
 #include "resample.h"
@@ -27,19 +34,23 @@ struct options {
     const char *device, *algorithm;
     const char *usb_ids; /* -u: a USB sound device by its ids, wherever it is numbered now; NULL: none asked for */
     const char *record; /* -w: what is played, also into this WAV file; NULL: not */
+    const char *effect_conf; /* -e: the effect Settings kept, read with -x */
     double seconds, hz;
     uint32_t period_frames, periods;
     bool streams; /* programs' streams (-x), and no tone */
     bool forever; /* -D: until stopped, whatever -s says */
 };
 
+_Static_assert(EFFECT_PARAMS_MAX == STREAMS_EFFECT_PARAMS, "the area has a word for each parameter of an effect");
+
 static struct engine engine; /* 128 KiB of buffers: not on the stack */
 
 static void usage(void) {
-    fprintf(stderr, "usage: soundd [-d device | -u vendor:product] [-s seconds | -D] [-a algorithm|none] [-f hz] [-p period frames] [-n periods] [-x] [-w file.wav]\n"
+    fprintf(stderr, "usage: soundd [-d device | -u vendor:product] [-s seconds | -D] [-a algorithm|none] [-e effect file] [-f hz] [-p period frames] [-n periods] [-x] [-w file.wav]\n"
                     "  RIO's sound server: programs' streams (-x, from " STREAMS_DEVICE "), or a test tone,\n"
                     "  through the device's chain. -D: a daemon, until it is stopped (the service).\n"
-                    "  defaults: -d /dev/pcm0 -s 10 -a matrix_surround -f 440 -p 480 -n 4\n");
+                    "  -a: the 3D effect, when Settings kept none in " EFFECT_CONF " (-x reads it).\n"
+                    "  defaults: -d /dev/pcm0 -s 10 -a none -f 440 -p 480 -n 4\n");
 }
 
 /* A positive number, or 0 for one that is not. */
@@ -51,14 +62,15 @@ static double positive(const char *text) {
 
 static int parse(int argc, char **argv, struct options *o) {
     int c;
-    *o = (struct options){.device = "/dev/pcm0", .algorithm = "none", /* no effect unless one is chosen (Matt, 2026-12-29) */ .seconds = 10.0, .hz = 440.0,
+    *o = (struct options){.device = "/dev/pcm0", .algorithm = EFFECT_UNSET, /* no effect unless one is chosen (Matt, 2026-12-29) */ .effect_conf = EFFECT_CONF, .seconds = 10.0, .hz = 440.0,
                           .period_frames = 480u, .periods = 4u};
-    while ((c = getopt(argc, argv, "d:u:s:a:f:p:n:xw:Dh")) != -1) {
+    while ((c = getopt(argc, argv, "d:u:s:a:e:f:p:n:xw:Dh")) != -1) {
         switch (c) {
         case 'd': o->device = optarg; break;
         case 'u': o->usb_ids = optarg; break;
         case 's': o->seconds = positive(optarg); break;
         case 'a': o->algorithm = optarg; break;
+        case 'e': o->effect_conf = optarg; break;
         case 'f': o->hz = positive(optarg); break;
         case 'p': o->period_frames = (uint32_t)positive(optarg); break;
         case 'n': o->periods = (uint32_t)positive(optarg); break;
@@ -71,20 +83,66 @@ static int parse(int argc, char **argv, struct options *o) {
     return optind == argc && o->seconds > 0 && o->hz > 0 && o->period_frames > 0 && o->periods > 0 ? 0 : -1;
 }
 
-/* The device's chain: AudioLogic unless "none", then the volume. */
-static int build_chain(struct chain *c, const char *algorithm) {
+/* Every parameter of the choice set on the chain's AudioLogic stage, before
+ * it is configured: -1 when the stage refuses one. */
+static int set_the_knobs(struct chain *c, const struct effect_choice *choice) {
+    char number[EFFECT_TEXT_ROOM];
+    for (uint32_t i = 0; i < choice->effect->params; i++) {
+        effect_param_knob_text(choice->value[i], number);
+        if (chain_set(c, "audiologic", choice->effect->param[i].key, number) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* The device's chain: AudioLogic with the choice's values unless "none",
+ * then the volume. */
+static int build_chain(struct chain *c, const struct effect_choice *choice) {
     struct soundd_stage s;
-    if (strcmp(algorithm, "none") != 0 && (stage_audiologic_create(algorithm, &s) != 0 || chain_add(c, &s) != 0)) {
-        fprintf(stderr, "soundd: no AudioLogic algorithm %s\n", algorithm);
+    const char *algorithm = choice->effect->key;
+    if (choice->effect != effect_at(0) &&
+        (stage_audiologic_create(algorithm, &s) != 0 || chain_add(c, &s) != 0 || set_the_knobs(c, choice) != 0)) {
+        fprintf(stderr, "soundd: the effect %s did not come up\n", algorithm);
         return -1;
     }
     return stage_gain_create(&s) == 0 ? chain_add(c, &s) : -1;
 }
 
-static void report(const struct options *o, const struct pcm *p, double took) {
+/* A small text file read whole; NULL when it is not there or longer than
+ * the room (the text is then nobody's to trust). */
+static const char *small_file(const char *path, char *text, size_t room) {
+    FILE *f = fopen(path, "r");
+    size_t n = f != NULL ? fread(text, 1, room - 1u, f) : 0;
+    bool whole = f != NULL && feof(f);
+    if (f != NULL) {
+        fclose(f);
+    }
+    text[n] = '\0';
+    return whole ? text : NULL;
+}
+
+/* The effect the server starts with: with programs' streams, what Settings
+ * kept; else, or when that cannot be read, -a's at its defaults. -1, said,
+ * for a -a that names nothing AudioLogic has. */
+static int choose_the_effect(const struct options *o, struct effect_choice *choice) {
+    char kept[EFFECT_CONF_ROOM];
+    bool offered = effect_named(o->algorithm) != NULL;
+    if (!offered && !stage_audiologic_knows(o->algorithm)) {
+        fprintf(stderr, "soundd: no AudioLogic algorithm %s\n", o->algorithm);
+        return -1;
+    }
+    if (!offered) {
+        fprintf(stderr, "soundd: %s is no longer offered: no effect\n", o->algorithm);
+    }
+    effect_choice_at_start(o->streams ? small_file(o->effect_conf, kept, sizeof kept) : NULL, o->algorithm, choice);
+    return 0;
+}
+
+static void report(const struct options *o, const struct pcm *p, const char *effect, double took) {
     const struct engine_stats *s = &engine.stats;
     printf("soundd: %llu periods of %u frames in %.3f s (%s), %llu underruns, %llu interrupts, peak %.3f\n",
-           (unsigned long long)s->played, o->period_frames, took, o->algorithm, (unsigned long long)s->underruns,
+           (unsigned long long)s->played, o->period_frames, took, effect, (unsigned long long)s->underruns,
            (unsigned long long)p->interrupts, s->peak);
     printf("soundd: slowest fill %.2f ms, longest wait %.2f ms; underruns at", s->worst_fill * 1e3,
            s->worst_wait * 1e3);
@@ -118,23 +176,78 @@ struct server {
     struct tone tone;
     struct soundd_source source;
     struct streams_server streams;
+    struct effect_choice choice; /* the effect that plays, and its values */
 };
 
 static struct server server;
 
-/* A mixer asked for another 3D effect: a chain with it is built and
- * configured beside the one playing, and takes its place between two
- * periods; one that does not come up leaves the device as it was. */
-static void change_effect(void *ctx, const char *algorithm) {
-    struct server *sv = ctx;
+/* The choice put in the place of the one playing: a chain with it is built
+ * and configured beside the chain that plays, and takes its place between
+ * two periods; one that does not come up leaves the device as it was. */
+static void play_the_choice(struct server *sv, const struct effect_choice *wanted) {
     struct chain fresh = {0}, old;
-    if (build_chain(&fresh, algorithm) != 0 || chain_configure(&fresh, sv->chain.rate, sv->chain.channels) != 0) {
+    if (build_chain(&fresh, wanted) != 0 || chain_configure(&fresh, sv->chain.rate, sv->chain.channels) != 0) {
         chain_destroy(&fresh);
         return;
     }
     old = sv->chain;
     sv->chain = fresh;
+    sv->choice = *wanted;
     chain_destroy(&old);
+}
+
+/* The values the effect plays with said in the area, where `read` was
+ * read: a mixer shows them, also where a word it stored was not taken. */
+static void say_the_values(struct server *sv, const uint32_t read[STREAMS_EFFECT_PARAMS]) {
+    uint32_t played[STREAMS_EFFECT_PARAMS] = {0};
+    for (uint32_t i = 0; i < sv->choice.effect->params; i++) {
+        played[i] = effect_param_word(sv->choice.value[i]);
+    }
+    streams_say_params(&sv->streams, read, played);
+}
+
+/* A mixer asked for another 3D effect, at its defaults or `with_values`
+ * it stored in the area (checked: they are whatever a program wrote). One
+ * that is not offered plays as none. Answers what plays afterwards. */
+static const char *change_effect(void *ctx, const char *algorithm, bool with_values) {
+    struct server *sv = ctx;
+    struct effect_choice wanted;
+    uint32_t words[STREAMS_EFFECT_PARAMS];
+    streams_read_params(&sv->streams, words);
+    effect_choice_defaults(&wanted, effect_named(algorithm));
+    if (with_values) {
+        (void)effect_choice_take_words(&wanted, words);
+    }
+    play_the_choice(sv, &wanted);
+    say_the_values(sv, words);
+    return sv->choice.effect->key;
+}
+
+/* A mixer changed the playing effect's parameters: the words are checked,
+ * and when a value is then another the effect is built again with them. */
+static void change_params(void *ctx) {
+    struct server *sv = ctx;
+    struct effect_choice wanted = sv->choice;
+    uint32_t words[STREAMS_EFFECT_PARAMS];
+    streams_read_params(&sv->streams, words);
+    if (effect_choice_take_words(&wanted, words)) {
+        play_the_choice(sv, &wanted);
+    }
+    say_the_values(sv, words);
+}
+
+/* The streams served, and the effect and its values said for a mixer. */
+static int serve_the_streams(const struct options *o, struct server *sv) {
+    uint32_t words[STREAMS_EFFECT_PARAMS];
+    if (streams_serve(&sv->streams, &engine, 48000, o->period_frames) != 0) {
+        fprintf(stderr, "soundd: %s: %s\n", STREAMS_DEVICE, strerror(errno));
+        return -1;
+    }
+    sv->streams.effect = change_effect, sv->streams.params = change_params, sv->streams.effect_ctx = sv;
+    streams_say_effect(&sv->streams, sv->choice.effect->key);
+    streams_read_params(&sv->streams, words);
+    say_the_values(sv, words);
+    return 0;
 }
 
 #define THE_JACK "/dev/pcm0"
@@ -191,7 +304,7 @@ static int bring_up(const struct options *o, struct server *sv) {
         return -1;
     }
     source_tone_init(&sv->tone, &sv->source, o->hz, 48000, 0.25f);
-    if (build_chain(&sv->chain, o->algorithm) != 0 ||
+    if (choose_the_effect(o, &sv->choice) != 0 || build_chain(&sv->chain, &sv->choice) != 0 ||
         engine_init(&engine, o->record != NULL ? &sv->tap.outer : &sv->device, &sv->chain) != 0 ||
         (!o->streams && engine_add_source(&engine, &sv->source) != 0)) {
         fprintf(stderr, "soundd: the device's chain did not come up\n");
@@ -200,15 +313,7 @@ static int bring_up(const struct options *o, struct server *sv) {
     if (o->streams) {
         prepare_common_rates();
     }
-    if (o->streams && streams_serve(&sv->streams, &engine, 48000, o->period_frames) != 0) {
-        fprintf(stderr, "soundd: %s: %s\n", STREAMS_DEVICE, strerror(errno));
-        return -1;
-    }
-    if (o->streams) {
-        sv->streams.effect = change_effect, sv->streams.effect_ctx = sv;
-        streams_say_effect(&sv->streams, o->algorithm);
-    }
-    return 0;
+    return o->streams ? serve_the_streams(o, sv) : 0;
 }
 
 #ifndef SCHED_RESET_ON_FORK
@@ -244,7 +349,7 @@ int main(int argc, char **argv) {
     if (engine_run(&engine, o.forever ? 0u : (uint64_t)(o.seconds * 48000.0 / o.period_frames)) != 0) {
         fprintf(stderr, "soundd: the device failed\n");
     }
-    report(&o, &server.pcm, seconds_now() - from);
+    report(&o, &server.pcm, server.choice.effect->key, seconds_now() - from);
     if (o.streams) {
         streams_stop(&server.streams);
     }

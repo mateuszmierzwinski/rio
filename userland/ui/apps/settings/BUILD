@@ -95,6 +95,28 @@ cc_test(
     deps = [":mixer"],
 )
 
+# The 3D effect and its parameters, from outside the sound server: words in
+# the streams area checked against the table soundd and Settings share.
+cc_library(
+    name = "soundeffect",
+    srcs = ["src/soundeffect.c"],
+    hdrs = ["src/soundeffect.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+    deps = [
+        "//userland/soundd:effect_params",
+        "//userland/soundd:stream_client",
+    ],
+)
+
+cc_test(
+    name = "soundeffect_test",
+    size = "small",
+    srcs = ["test/soundeffect_test.c"],
+    copts = _COPTS,
+    deps = [":soundeffect"],
+)
+
 # The time zone as /etc/localtime, made from a short table of zones.
 cc_library(
     name = "tzfile",
@@ -132,6 +154,7 @@ cc_binary(
         ":mixer",
         ":netconf",
         ":soundapply",
+        ":soundeffect",
         ":soundout",
         ":tzfile",
     ],

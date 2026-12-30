@@ -1,5 +1,5 @@
 #!/bin/sh
-# rio-edit for the board, with the B1 musl toolchain at the board's
+# rio-edit (Notepad) for the board, with the B1 musl toolchain at the board's
 # options. The version is the repository's series (version.bzl) and this
 # build's time (CLAUDE.md, Rule 28.2).
 set -eu

@@ -1,4 +1,5 @@
 # soundd's options. -x: programs' streams (not the test tone); -D: until
-# stopped. -d names another device than /dev/pcm0, -a another chain
-# (soundd -h lists them).
+# stopped. -d names another device than /dev/pcm0. The 3D effect and its
+# parameters are what System Settings kept in /etc/rio/sound-effect.conf;
+# without that file there is none, unless -a names one here.
 SOUNDD_ARGS="-x -D"

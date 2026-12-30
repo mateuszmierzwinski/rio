@@ -15,7 +15,7 @@ static const uint8_t style_of_pair[PAIRS] = {MD_EMPH, MD_STRONG, MD_EMPH | MD_ST
 struct scan {
     const char *text;
     uint32_t n;
-    struct md_span *span;
+    struct span *span;
     uint32_t room, spans;
     uint32_t piece;            /* where the text not yet written as a span begins */
     uint32_t close_at[PAIRS];  /* where each open pair's closing mark is, or NONE */
@@ -64,7 +64,7 @@ static uint8_t style_now(const struct scan *s) {
 /* Bytes `from` up to `to` written as a span, when they have a style and there is room. */
 static void emit(struct scan *s, uint32_t from, uint32_t to, uint8_t style) {
     if (from < to && style != 0 && s->spans < s->room) {
-        s->span[s->spans++] = (struct md_span){from, to, style};
+        s->span[s->spans++] = (struct span){from, to, style};
     }
 }
 
@@ -354,7 +354,7 @@ static void scan_block(struct scan *s, struct md_line *line) {
     scan_inline(s, at);
 }
 
-struct md_line md_scan(const char *text, uint32_t n, uint16_t state, struct md_span *span, uint32_t room) {
+struct md_line md_scan(const char *text, uint32_t n, uint16_t state, struct span *span, uint32_t room) {
     struct scan s = {.text = text, .n = n, .span = span, .room = room};
     struct md_line line = {.kind = MD_PARAGRAPH, .state = state};
     for (int p = 0; p < PAIRS; p++) {

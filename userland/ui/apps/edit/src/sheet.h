@@ -32,4 +32,7 @@ enum sheet_answer sheet_answer_of_key(uint32_t keysym);
 /* A button's words. */
 const char *sheet_label(enum sheet_answer answer);
 
+/* The box a line number is typed in, on the card "Go to line" shows (the same card, with a box and no buttons). */
+struct canvas_rect sheet_field(struct canvas_rect card);
+
 #endif

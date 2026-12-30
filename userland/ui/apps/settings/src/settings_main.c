@@ -40,6 +40,8 @@
 #define FACT_BAR_ROW 52 /* a fact with a bar under it */
 #define SET_ROW 44      /* a select, a switch or a button */
 #define SLIDER_ROW 62
+#define BESIDE_ROW 36    /* a slider beside its label */
+#define BESIDE_VALUE_W 84 /* the room after such a slider for its value */
 #define BOX_H 28        /* a select's or a button's height */
 #define SELECT_W 220
 #define OPTION_ROW 28
@@ -81,6 +83,7 @@ static struct {
     uint32_t editing; /* the text field being typed in; NO_ROW: none */
     const struct pane *only; /* the one view this window is (the mixer); NULL: the list of views */
     uint32_t list_first; /* the first line shown of the view's long list */
+    uint32_t first;      /* the first row shown: the wheel moves a view that is longer than the window */
     uint32_t buttons;
 } s;
 
@@ -134,6 +137,7 @@ static void fill(void) {
     const struct pane *p = shown();
     s.rows = p->fill != NULL ? p->fill(s.row) : 0;
     s.rows = s.rows > CONTROLS_MAX ? CONTROLS_MAX : s.rows;
+    s.first = s.first < s.rows ? s.first : 0;
 }
 
 /* How many thumbnails stand side by side in the view as wide as it is. */
@@ -153,16 +157,16 @@ static int32_t row_height(const struct control *c) {
     case CONTROL_CHART:
         return CHART_BAR_Y + CHART_BAR_H + 14 + (int32_t)c->parts * CHART_PART_ROW + 10;
     case CONTROL_SLIDER:
-        return SLIDER_ROW;
+        return c->beside ? BESIDE_ROW : SLIDER_ROW;
     default:
         return SET_ROW;
     }
 }
 
-/* Row i's top in the window. */
+/* Row i's top in the window, for a row that is shown (from s.first on). */
 static int32_t row_top(uint32_t i) {
     int32_t y = ROWS_Y;
-    for (uint32_t k = 0; k < i && k < s.rows; k++) {
+    for (uint32_t k = s.first; k < i && k < s.rows; k++) {
         y += row_height(&s.row[k]);
     }
     return y;
@@ -180,7 +184,8 @@ static struct canvas_rect control_box(uint32_t i) {
     case CONTROL_BUTTON:
         return (struct canvas_rect){VIEW_X, y + 8, canvas_text_width(&s.font, 14.0f, c->label) + 32, BOX_H};
     case CONTROL_SLIDER:
-        return (struct canvas_rect){VIEW_X, y + 38, WIDTH - VIEW_X - PAD, 4};
+        return c->beside ? (struct canvas_rect){VALUE_X, y + 15, WIDTH - VALUE_X - PAD - BESIDE_VALUE_W, 4}
+                         : (struct canvas_rect){VIEW_X, y + 38, WIDTH - VIEW_X - PAD, 4};
     case CONTROL_FIELD:
         return (struct canvas_rect){VALUE_X, y + 4, WIDTH - VALUE_X - PAD, BOX_H};
     default:
@@ -281,6 +286,16 @@ static void draw_slider(struct canvas_rect t, int32_t level) {
     canvas_round_rect(&s.win.canvas, (struct canvas_rect){t.x + knob - 8, t.y - 6, 16, 16}, 8, ACCENT);
 }
 
+/* A slider's row: its name over the track, or (`beside`) before it with
+ * the value said after it. */
+static void draw_slider_row(const struct control *c, struct canvas_rect t, int32_t y) {
+    say(VIEW_X, y + 20, c->beside ? 14.0f : 15.0f, c->label, INK);
+    draw_slider(t, c->level);
+    if (c->beside) {
+        say(t.x + t.w + 16, y + 20, 13.0f, c->value, GREY);
+    }
+}
+
 /* A text field: its text (the end of it, when it is longer than the box),
  * and a caret after it while it is being typed in. */
 static void draw_field(const struct control *c, struct canvas_rect b, bool editing) {
@@ -361,8 +376,7 @@ static void draw_named_control(const struct control *c, struct canvas_rect b, in
         draw_switch(b, c->level != 0);
         return;
     case CONTROL_SLIDER:
-        say(VIEW_X, y + 20, 15.0f, c->label, INK);
-        draw_slider(b, c->level);
+        draw_slider_row(c, b, y);
         return;
     case CONTROL_FIELD:
         say(VIEW_X, y + 23, 14.0f, c->label, INK);
@@ -417,14 +431,34 @@ static void draw_list(void) {
     }
 }
 
+/* Whether the view's last row ends below the window's foot. */
+static bool rows_go_on_below(void) {
+    return s.rows != 0 && row_top(s.rows - 1u) + row_height(&s.row[s.rows - 1u]) > HEIGHT;
+}
+
+/* Small marks at the view's right edge where the wheel has more rows to
+ * bring: above the first one shown, below the foot. */
+static void draw_more_marks(void) {
+    float x = (float)(WIDTH - 16), top = (float)(ROWS_Y - 14), foot = (float)(HEIGHT - 8);
+    const float above[6] = {x - 5.0f, top + 6.0f, x + 5.0f, top + 6.0f, x, top};
+    const float below[6] = {x - 5.0f, foot - 6.0f, x + 5.0f, foot - 6.0f, x, foot};
+    if (s.first > 0) {
+        canvas_triangle(&s.win.canvas, above, GREY);
+    }
+    if (rows_go_on_below()) {
+        canvas_triangle(&s.win.canvas, below, GREY);
+    }
+}
+
 /* The chosen view: its heading, what it is about, its rows, an open list. */
 static void draw_view(void) {
     const struct pane *p = shown();
     say(VIEW_X, HEAD_Y, 22.0f, p->name, INK);
     say(VIEW_X, HEAD_Y + 24, 13.0f, p->about, GREY);
-    for (uint32_t i = 0; i < s.rows && row_top(i) < HEIGHT; i++) { /* a row past the foot is cut by the canvas */
+    for (uint32_t i = s.first; i < s.rows && row_top(i) < HEIGHT; i++) { /* a row past the foot is cut by the canvas */
         draw_row(i);
     }
+    draw_more_marks();
     if (s.open < s.rows) {
         draw_list();
     }
@@ -499,7 +533,22 @@ static bool press_a_line(uint32_t i, int32_t x, int32_t y) {
     return true;
 }
 
-/* The wheel over a view with a long list: its lines move by three. */
+/* The wheel over a view without a long list: its rows move by one, while
+ * there are rows above the first shown or below the foot. Not during a
+ * drag (the slider would move from under the pointer). */
+static void wheel_the_rows(uint32_t buttons) {
+    bool up = (buttons & WHEEL_UP) != 0;
+    bool more = up ? s.first > 0 : rows_go_on_below() && s.first + 1u < s.rows;
+    if (s.sliding < s.rows || !more) {
+        return;
+    }
+    s.first = up ? s.first - 1u : s.first + 1u;
+    s.open = NO_ROW;
+    draw();
+}
+
+/* The wheel over a view with a long list: its lines move by three; over
+ * any other view, its rows move. */
 static void wheel(uint32_t buttons) {
     for (uint32_t i = 0; i < s.rows; i++) {
         uint32_t most = s.row[i].items > LIST_ROWS ? s.row[i].items - LIST_ROWS : 0;
@@ -514,12 +563,13 @@ static void wheel(uint32_t buttons) {
         draw();
         return;
     }
+    wheel_the_rows(buttons);
 }
 
 /* A fresh press on the view's rows: a select opens, a switch flips, a button
  * acts, a slider starts being dragged, a thumbnail or a line is chosen. */
 static void press_on_rows(int32_t x, int32_t y) {
-    for (uint32_t i = 0; i < s.rows; i++) {
+    for (uint32_t i = s.first; i < s.rows; i++) {
         struct control *c = &s.row[i];
         if ((c->kind == CONTROL_THUMBS && press_a_thumb(i, x, y)) || (c->kind == CONTROL_LIST && press_a_line(i, x, y))) {
             return;
@@ -610,12 +660,17 @@ static void on_key(uint32_t keysym) {
 }
 
 /* The slider being dragged follows the pointer, and is set when let go. */
-/* A live slider's view is told of every step (a volume is heard moving);
- * the rows are not made anew, the drag goes on. */
-static void act_while_dragging(uint32_t i) {
+/* A live slider's view is told of every step (a volume is heard moving),
+ * and whether the drag goes on; the rows are not made anew, but a slider
+ * that says its value has it said for where it is now. */
+static void act_while_dragging(uint32_t i, bool down) {
     const struct pane *p = shown();
+    s.row[i].dragging = down;
     if (s.row[i].live && p->act != NULL) {
         p->act(&s.row[i]);
+    }
+    if (s.row[i].beside && p->say != NULL) {
+        p->say(&s.row[i]);
     }
 }
 
@@ -626,11 +681,12 @@ static void drag_the_slider(int32_t x, bool down) {
     level = level < 0 ? 0 : (level > 100 ? 100 : level);
     if (level != s.row[i].level) { /* also when let go: a click with no drag sets it there */
         s.row[i].level = level;
-        act_while_dragging(i);
+        act_while_dragging(i, down);
         draw();
     }
     if (!down) {
         s.sliding = NO_ROW;
+        s.row[i].dragging = false;
         set(i);
     }
 }
@@ -641,7 +697,7 @@ static void choose_view(int32_t y) {
     int32_t at = y >= SIDE_TOP ? (y - SIDE_TOP) / SIDE_ROW : -1;
     (void)panes(&count);
     if (at >= 0 && at < (int32_t)count) {
-        s.chosen = (uint32_t)at, s.open = NO_ROW, s.sliding = NO_ROW, s.editing = NO_ROW, s.list_first = 0;
+        s.chosen = (uint32_t)at, s.open = NO_ROW, s.sliding = NO_ROW, s.editing = NO_ROW, s.list_first = 0, s.first = 0;
         fill();
         draw();
     }

@@ -1,4 +1,4 @@
-/* names, scrollbar, sheet: a path's name, title, folder and temporary file; a scroll bar's thumb; the question's card and its answers. */
+/* names, scrollbar, sheet: a path's name, title, folder and temporary file; a scroll bar's thumb; the question's card and its answers, and the box "Go to line" puts on it. */
 #include <stdbool.h>
 #include <string.h>
 
@@ -8,32 +8,29 @@
 #include "scrollbar.h"
 #include "sheet.h"
 
-static void test_leaf_and_markdown(void) {
+static void test_leaf(void) {
     CHECK(strcmp(names_leaf("/root/notes/plan.md"), "plan.md") == 0);
     CHECK(strcmp(names_leaf("plan.md"), "plan.md") == 0 && strcmp(names_leaf("/root/dir/"), "") == 0);
-    CHECK(names_is_markdown("/a/b.md") && names_is_markdown("README.MD") && names_is_markdown("x.Markdown"));
-    CHECK(!names_is_markdown("notes.txt") && !names_is_markdown("md") && !names_is_markdown("/a.md/file"));
-    CHECK(!names_is_markdown("") && !names_is_markdown("x.mdx") && !names_is_markdown(".md.bak"));
 }
 
 static void test_titles(void) {
     char title[NAMES_TITLE];
     names_title("/root/plan.md", false, title);
-    CHECK(strcmp(title, "plan.md - Text Editor") == 0);
+    CHECK(strcmp(title, "plan.md - Notepad") == 0);
     names_title("/root/plan.md", true, title);
-    CHECK(strcmp(title, "plan.md* - Text Editor") == 0);
+    CHECK(strcmp(title, "plan.md* - Notepad") == 0);
     names_title("", false, title);
-    CHECK(strcmp(title, "Untitled - Text Editor") == 0);
+    CHECK(strcmp(title, "Notepad") == 0); /* no name and no changes: the program's name alone */
     names_title("", true, title);
-    CHECK(strcmp(title, "Untitled* - Text Editor") == 0);
+    CHECK(strcmp(title, "Untitled* - Notepad") == 0);
 }
 
 static void test_a_long_name_is_cut_to_fit_the_title(void) {
     char title[NAMES_TITLE];
     names_title("/x/a-very-long-file-name-that-goes-on-and-on-and-on-past-the-title.md", true, title);
-    CHECK(strlen(title) < NAMES_TITLE && strstr(title, "...* - Text Editor") != NULL && strncmp(title, "a-very-long", 11) == 0);
+    CHECK(strlen(title) < NAMES_TITLE && strstr(title, "...* - Notepad") != NULL && strncmp(title, "a-very-long", 11) == 0);
     names_title("/x/\xc5\xbc\xc5\xbc\xc5\xbc\xc5\xbc\xc5\xbc\xc5\xbc\xc5\xbc\xc5\xbc\xc5\xbc\xc5\xbc\xc5\xbc\xc5\xbc\xc5\xbc\xc5\xbc\xc5\xbc\xc5\xbc\xc5\xbc\xc5\xbc\xc5\xbc\xc5\xbc.md", false, title);
-    CHECK(strlen(title) < NAMES_TITLE && strstr(title, "\xc5...") == NULL && strstr(title, "\xbc... - Text Editor") != NULL); /* cut between characters */
+    CHECK(strlen(title) < NAMES_TITLE && strstr(title, "\xc5...") == NULL && strstr(title, "\xbc... - Notepad") != NULL); /* cut between characters */
 }
 
 static void test_folders(void) {
@@ -104,8 +101,15 @@ static void test_the_sheets_answers(void) {
     CHECK(strcmp(sheet_label(SHEET_SAVE), "Save") == 0 && sheet_label(SHEET_NO_ANSWER)[0] == '\0' && sheet_label(SHEET_ANSWERS)[0] == '\0');
 }
 
+static void test_the_goto_box_lies_on_the_card(void) {
+    struct canvas_rect card = sheet_card(800, 600, 24), box = sheet_field(card);
+    CHECK(box.x > card.x && box.x + box.w < card.x + card.w && box.y > card.y && box.y + box.h < card.y + card.h);
+    CHECK(box.w > 100 && box.h >= 24);
+}
+
 int main(void) {
-    test_leaf_and_markdown();
+    test_the_goto_box_lies_on_the_card();
+    test_leaf();
     test_titles();
     test_a_long_name_is_cut_to_fit_the_title();
     test_folders();

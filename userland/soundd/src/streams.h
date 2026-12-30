@@ -25,6 +25,8 @@
 #define STREAMS_SLOTS 16u
 #define STREAMS_RING_FRAMES 8192u /* 170 ms at 48 kHz: a program's cushion */
 
+#define STREAMS_EFFECT_PARAMS 8u /* the most parameters an effect has (effect_params.h's EFFECT_PARAMS_MAX) */
+
 #define STREAMS_NAME_ROOM 16u
 #define STREAMS_LEVEL_MAX 100u /* percent */
 
@@ -47,7 +49,10 @@ static inline float streams_level(uint32_t word) {
 
 /* An effect word names the device's 3D effect: 0 not said, else 1 + its
  * place here ("none" first, then AudioLogic's algorithms). NULL for a word
- * that names none. */
+ * that names none. **The places are the area's layout and never move**:
+ * deep_field keeps its word though it is no longer offered (effect_params.h
+ * is the list a person chooses from; soundd plays a word for an effect that
+ * is not offered as "none"). */
 #define STREAMS_EFFECTS 7u
 static inline const char *streams_effect(uint32_t word) {
     static const char *const name[STREAMS_EFFECTS] = {"none",         "matrix_surround", "matrix_steer", "echo_widener",
@@ -86,6 +91,25 @@ struct streams_area {
     _Atomic uint32_t effect; /* the device's 3D effect: an effect word (streams_effect); soundd says the one it started with, a mixer asks for another */
     uint32_t reserved[9];
     struct stream_slot slot[STREAMS_SLOTS];
+    /* Added after the slots (plan E3.10), so that nothing before them moved:
+     * a program built before they were there maps the area as it knew it and
+     * never looks here; the version stays as it was for the same reason.
+     * The effect's parameters, by their place in effect_params.h's table,
+     * each a float's bits; the effect word of the effect they are meant
+     * for; and a counter whoever changed one bumps after it. soundd takes
+     * them only while they are meant for the effect it plays, so to ask for
+     * another effect with values of its own: whose they are and the words,
+     * the counter, then the effect word. soundd checks every word (they are
+     * whatever a program stored) and says back the values it plays with. */
+    _Atomic uint32_t effect_params_serial;
+    _Atomic uint32_t effect_params_for;
+    _Atomic uint32_t effect_param[STREAMS_EFFECT_PARAMS];
 };
+
+#define STREAMS_BYTES_BEFORE_E3_10 (64u + STREAMS_SLOTS * sizeof(struct stream_slot))
+_Static_assert(offsetof(struct streams_area, slot) == 64u, "the area's header never changes size");
+_Static_assert(offsetof(struct streams_area, effect_params_serial) == STREAMS_BYTES_BEFORE_E3_10,
+               "what was added to the area starts where the area used to end");
+_Static_assert(sizeof(struct streams_area) <= (1u << 20), "the area's policy gives it 1M (etc/rio/areas.d/10-audio.conf)");
 
 #endif

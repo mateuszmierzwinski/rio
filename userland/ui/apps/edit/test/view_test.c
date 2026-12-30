@@ -1,4 +1,4 @@
-/* view: lines wrapped and stacked into a page, positions to points and back, only what changed laid out again, a fence reaching down the lines after it, a row as pieces. */
+/* view: lines wrapped (or not) and stacked into a page, a language's colours, positions to points and back, only what changed laid out again, a fence reaching down the lines after it, a row as pieces. */
 #include <string.h>
 
 #include "check.h"
@@ -16,10 +16,19 @@ static float by_face(void *ctx, struct style style, uint32_t cp, uint32_t next) 
 static struct buffer text;
 static struct view page;
 
-static void open_page(const char *words, float width, bool markdown) {
+/* Wrapped at `width`; `markdown`: a Markdown file with its preview styling, else plain text. */
+static struct view_mode mode_of(float width, bool markdown) {
+    return (struct view_mode){.width = width, .wrap = true, .language = markdown ? LANG_MARKDOWN : LANG_PLAIN, .preview = markdown};
+}
+
+static void open_page_in(const char *words, struct view_mode mode) {
     CHECK(buffer_init(&text, words, (uint32_t)strlen(words)));
-    CHECK(view_init(&page, &text, by_face, NULL, width, markdown));
+    CHECK(view_init(&page, &text, by_face, NULL, mode));
     CHECK(view_refresh(&page, NULL, NULL));
+}
+
+static void open_page(const char *words, float width, bool markdown) {
+    open_page_in(words, mode_of(width, markdown));
 }
 
 static void close_page(void) {
@@ -77,7 +86,7 @@ static void test_a_new_width_lays_everything_out_again(void) {
     int32_t row = style_row_height(NULL);
     open_page("the quick brown fox", 1000.0f, false);
     CHECK(view_height(&page) == row);
-    view_shape(&page, 50.0f, false);
+    view_shape(&page, mode_of(50.0f, false));
     CHECK(view_refresh(&page, NULL, NULL) && view_height(&page) == 4 * row);
     close_page();
 }
@@ -108,7 +117,7 @@ static void test_headings_are_taller_and_styles_measured(void) {
     CHECK(line->row_height == style_row_height(&heading) && line->baseline == style_baseline(&heading));
     CHECK(view_place(&page, 7).x == 7 * 12.0f);  /* a heading is bold all through */
     CHECK(view_place(&page, 8 + 14).x == 8 * 10.0f + 4 * 12.0f + 2 * 10.0f); /* "plain **" regular, "bold" bold, "**" regular */
-    view_shape(&page, 1000.0f, false);
+    view_shape(&page, mode_of(1000.0f, false));
     CHECK(view_refresh(&page, NULL, NULL) && view_height(&page) == 2 * style_row_height(NULL)); /* shown plain: one size */
     CHECK(view_place(&page, 7).x == 70.0f);
     close_page();
@@ -120,7 +129,7 @@ static void test_a_list_items_rows_hang_under_its_text(void) {
     line = view_line(&page, 0);
     CHECK(line->md.kind == MD_LIST && line->rows == 3 && line->wrap.indent == 20.0f);
     CHECK(view_place(&page, line->row[1].start).x == 20.0f);
-    view_shape(&page, 100.0f, false);
+    view_shape(&page, mode_of(100.0f, false));
     CHECK(view_refresh(&page, NULL, NULL) && view_line(&page, 0)->wrap.indent == 0.0f); /* plain text does not hang */
     close_page();
 }
@@ -157,7 +166,69 @@ static void test_long_runs_are_cut_into_pieces_between_characters(void) {
     close_page();
 }
 
+static void test_lines_not_wrapped_are_one_row_each(void) {
+    int32_t row = style_row_height(NULL);
+    struct view_mode mode = {.width = 100.0f, .wrap = false, .language = LANG_PLAIN};
+    open_page_in("one\nthe quick brown fox jumps\nend", mode);
+    CHECK(view_height(&page) == 3 * row && view_line(&page, 1)->rows == 1);
+    CHECK(view_place(&page, 4 + 25).x == 250.0f && view_place(&page, 4 + 25).y == row); /* far right of the page's width, in its one row */
+    CHECK(view_at(&page, 251.0f, row) == 4 + 25 && view_at(&page, 9000.0f, row) == 4 + 25); /* a point out there finds its character */
+    CHECK(view_at(&page, 104.0f, row + 3) == 4 + 10);
+    CHECK(view_row_start(&page, 4 + 12) == 4 && view_row_end(&page, 4 + 12) == 4 + 25); /* Home and End: the whole line */
+    CHECK(view_widest(&page, 0, 3 * row) == 250.0f && view_widest(&page, 0, row) == 30.0f); /* of the lines that show */
+    CHECK(view_widest(&page, 2 * row, 3 * row) == 30.0f);
+    view_shape(&page, mode_of(100.0f, false));
+    CHECK(view_refresh(&page, NULL, NULL) && view_height(&page) == 5 * row); /* wrapped again: three rows for the long line */
+    close_page();
+}
+
+static void test_only_the_pieces_that_show_are_given(void) {
+    struct view_piece piece[8];
+    struct view_mode mode = {.width = 100.0f, .wrap = false, .language = LANG_PLAIN};
+    static char words[1001];
+    uint32_t count;
+    memset(words, 'x', 1000);
+    open_page_in(words, mode);
+    count = view_pieces_within(&page, view_line(&page, 0), 0, 4100.0f, 4200.0f, piece, 8);
+    CHECK(count == 1 && piece[0].start == 400 && piece[0].end == 600 && piece[0].x == 4000.0f); /* the piece of 200 that holds x 4100 */
+    CHECK(view_pieces_within(&page, view_line(&page, 0), 0, 20000.0f, 20100.0f, piece, 8) == 0); /* past the line's end */
+    CHECK(view_pieces_within(&page, view_line(&page, 0), 0, 1990.0f, 2010.0f, piece, 8) == 2);
+    CHECK(view_pieces(&page, view_line(&page, 0), 0, piece, 8) == 5);
+    close_page();
+}
+
+static void test_a_language_colours_and_keeps_one_size(void) {
+    struct view_piece piece[8];
+    struct view_mode mode = {.width = 1000.0f, .wrap = true, .language = LANG_C};
+    const struct view_line *line;
+    int32_t from = 0, to = 0;
+    open_page_in("int x; /* open\nstill */ return 1;\n# Heading", mode);
+    line = view_line(&page, 0);
+    CHECK(view_pieces(&page, line, 0, piece, 8) == 3 && piece[0].style.ink == INK_TYPE && piece[2].style.ink == INK_COMMENT);
+    CHECK(piece[0].style.face == FACE_MONO && piece[2].style.face == FACE_MONO && piece[2].style.size == 0);
+    line = view_line(&page, 1);
+    CHECK(view_pieces(&page, line, 0, piece, 8) == 6 && piece[0].style.ink == INK_COMMENT && piece[2].style.ink == INK_KEYWORD);
+    CHECK(view_height(&page) == 3 * style_row_height(NULL)); /* every row one height */
+    buffer_delete(&text, 7, 2); /* the comment's opening taken out: the line after is code again */
+    CHECK(view_refresh(&page, &from, &to) && to == 2 * style_row_height(NULL)); /* and the scan went on just that far */
+    CHECK(view_pieces(&page, view_line(&page, 1), 0, piece, 8) >= 3 && piece[0].style.ink == INK_TEXT);
+    mode.language = LANG_MARKDOWN; /* Markdown in colours: a heading is an ink, not a size */
+    view_shape(&page, mode);
+    CHECK(view_refresh(&page, NULL, NULL) && view_height(&page) == 3 * style_row_height(NULL));
+    CHECK(view_pieces(&page, view_line(&page, 2), 0, piece, 8) == 2 && piece[1].style.ink == INK_HEADING && piece[1].style.face == FACE_MONO);
+    mode.preview = true; /* and with the preview styling it is the larger bold line it was */
+    view_shape(&page, mode);
+    CHECK(view_refresh(&page, NULL, NULL) && view_line(&page, 2)->row_height > style_row_height(NULL));
+    mode.language = LANG_C; /* which is Markdown's alone: a C file stays as it was */
+    view_shape(&page, mode);
+    CHECK(view_refresh(&page, NULL, NULL) && view_height(&page) == 3 * style_row_height(NULL));
+    close_page();
+}
+
 int main(void) {
+    test_lines_not_wrapped_are_one_row_each();
+    test_only_the_pieces_that_show_are_given();
+    test_a_language_colours_and_keeps_one_size();
     test_lines_are_stacked();
     test_positions_and_points();
     test_only_what_changed_is_laid_out_again();

@@ -16,6 +16,8 @@
 
 #include <stdint.h>
 
+#include "span.h"
+
 enum md_kind {
     MD_PARAGRAPH, /* text, a quote's text included */
     MD_HEADING,   /* '#' up to '######' */
@@ -36,11 +38,6 @@ enum {
     MD_BULLET = 64,   /* a list item's marker */
 };
 
-struct md_span {
-    uint32_t start, end; /* bytes of the line: start up to, not with, end */
-    uint8_t style;
-};
-
 #define MD_OUTSIDE 0u /* the state before a text's first line: no block is open */
 
 struct md_line {
@@ -55,6 +52,6 @@ struct md_line {
 /* The line `text` (`n` bytes, without its line end) after lines that left
  * `state`. Its spans go to `span`, in order and not overlapping; when there
  * are more than `room` the rest of the line stays unstyled. */
-struct md_line md_scan(const char *text, uint32_t n, uint16_t state, struct md_span *span, uint32_t room);
+struct md_line md_scan(const char *text, uint32_t n, uint16_t state, struct span *span, uint32_t room);
 
 #endif

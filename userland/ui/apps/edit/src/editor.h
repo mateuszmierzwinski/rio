@@ -38,6 +38,13 @@ bool editor_type(struct editor *e, const char *text, uint32_t n);
  * own (a paste, a line end). False as editor_type. */
 bool editor_put(struct editor *e, const char *text, uint32_t n);
 
+/* The bytes `from` up to `to` replaced by `n` bytes of text as one step for
+ * undo, whatever was selected; the caret after them, nothing selected.
+ * False when the text would grow too long (nothing changed), or when no
+ * memory was found for the new bytes (the old ones are then out, and undo
+ * puts them back). */
+bool editor_replace(struct editor *e, uint32_t from, uint32_t to, const char *text, uint32_t n);
+
 /* The selection erased; with none, the character after the caret
  * (`forward`) or before it. False when there was nothing to erase. */
 bool editor_erase(struct editor *e, bool forward);
@@ -52,6 +59,19 @@ void editor_go(struct editor *e, uint32_t at, bool extend);
 
 void editor_select_all(struct editor *e);
 void editor_select_word(struct editor *e, uint32_t at);
+
+/* The whole lines the selection touches, or with none the caret's line:
+ * from the first one's start up to the last one's end (before its line
+ * end). A selection that ends at a line's very start does not touch that line. */
+void editor_selected_lines(const struct editor *e, uint32_t *from, uint32_t *to);
+
+/* The selection made what lies between `anchor` and `caret` (each moved to a character's boundary). */
+void editor_select(struct editor *e, uint32_t anchor, uint32_t caret);
+
+/* Whole lines selected, from the line a drag began in to the one it reached
+ * (either may be the upper): the caret at the far end. One line and the
+ * same: the caret at its start, nothing selected. */
+void editor_select_lines(struct editor *e, uint32_t began, uint32_t reached);
 
 /* The selected text as bytes of the caller's to free, `*n` of them; NULL
  * with no selection or no memory. */

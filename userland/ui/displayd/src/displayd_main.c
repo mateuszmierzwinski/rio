@@ -268,15 +268,19 @@ static void zoom(uint32_t id, bool on) {
 }
 
 /* A program's window takes the whole screen, or gives it back
- * (REQ_FULLSCREEN): maximized, with the panel under the windows while it
- * lasts and where it was before afterwards. One window at a time. */
+ * (REQ_FULLSCREEN): as large as the screen and its tab's rows more, placed
+ * so the tab is above the screen's top, with the panel under the windows
+ * while it lasts and where it was before afterwards. One window at a time;
+ * a window that cannot be resized is left as it is. */
 static void fullscreen(uint32_t id, bool on) {
-    if (on && d.full == 0) {
+    struct canvas_rect screen = scene_zoom_area(&d.scene);
+    /* a window's own picture begins with the rows its tab stands on: those go above the screen's top, so what the program draws below them is the whole screen */
+    struct canvas_rect whole = {screen.x, screen.y - CHROME_TITLE_HEIGHT, screen.w, screen.h + CHROME_TITLE_HEIGHT};
+    if (on && d.full == 0 && clients_zoom(&d.clients, id, true, whole)) {
         d.full = id, d.full_panel_was_under = d.scene.panel_under;
-        zoom(id, true);
         scene_set_panel_under(&d.scene, true);
     } else if (!on && d.full == id && id != 0) {
-        zoom(id, false);
+        (void)clients_zoom(&d.clients, id, false, whole);
         scene_set_panel_under(&d.scene, d.full_panel_was_under);
         d.full = 0;
     }

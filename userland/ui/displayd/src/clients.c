@@ -228,7 +228,9 @@ static bool resize(struct clients *c, uint32_t i, struct client_window *w, const
         return false;
     }
     unsay(c, w); /* said for the size it had */
-    keep_on_screen(c->scene, w->scene_id);
+    if (!w->zoomed) { /* a maximized or full-screen window is where the desktop put it (above the screen's top, for full screen) */
+        keep_on_screen(c->scene, w->scene_id);
+    }
     draw_frame(c, w);
     return true;
 }

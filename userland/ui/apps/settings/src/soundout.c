@@ -120,7 +120,8 @@ bool soundout_conf(const struct soundout *o, char *out, size_t room) {
     n = snprintf(out, room,
                  "# soundd's options. -x: programs' streams (not the test tone); -D: until\n"
                  "# stopped. -u names a USB sound device by its ids, -d any device by its\n"
-                 "# path (System Settings, Sound, writes them); -a another chain.\n"
+                 "# path (System Settings, Sound, writes them). The 3D effect is kept in\n"
+                 "# /etc/rio/sound-effect.conf.\n"
                  "SOUNDD_ARGS=\"-x -D%s%s\"\n",
                  jack ? "" : (by_ids ? " -u " : " -d "), jack ? "" : (by_ids ? o->ids : o->device));
     return n > 0 && (size_t)n < room;

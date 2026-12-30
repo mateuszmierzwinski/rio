@@ -28,4 +28,7 @@ void cursor_word_at(const struct buffer *b, uint32_t at, uint32_t *from, uint32_
 /* How many characters lie between the start of the position's line and it. */
 uint32_t cursor_column(const struct buffer *b, uint32_t at);
 
+/* How many characters lie between two positions (`from` up to `to`). */
+uint32_t cursor_characters(const struct buffer *b, uint32_t from, uint32_t to);
+
 #endif

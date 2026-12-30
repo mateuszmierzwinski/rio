@@ -172,7 +172,58 @@ static void test_the_history_bytes_are_bounded(void) {
     free(big);
 }
 
+static void test_a_range_is_replaced_in_one_step(void) {
+    struct editor e;
+    CHECK(editor_init(&e, "one two three", 13));
+    editor_go(&e, 2, false);
+    CHECK(editor_replace(&e, 4, 7, "2", 1) && holds(&e, "one 2 three") && e.caret == 5 && e.anchor == 5);
+    CHECK(editor_undo(&e) && holds(&e, "one two three") && !editor_undo(&e)); /* one step, though bytes went out and in */
+    CHECK(editor_redo(&e) && holds(&e, "one 2 three"));
+    CHECK(editor_replace(&e, 3, 3, "!", 1) && holds(&e, "one! 2 three")); /* nothing out, something in */
+    CHECK(editor_replace(&e, 0, 4, "", 0) && holds(&e, " 2 three") && e.caret == 0); /* something out, nothing in */
+    CHECK(editor_replace(&e, 6, 900, "o", 1) && holds(&e, " 2 thro")); /* an end past the text's is the text's */
+    editor_free(&e);
+}
+
+static void test_a_replacement_that_does_not_fit_is_refused(void) {
+    struct editor e;
+    char *big = malloc(BUFFER_BYTES_MAX);
+    CHECK(big != NULL && editor_init(&e, "abc", 3));
+    memset(big, 'x', BUFFER_BYTES_MAX);
+    CHECK(!editor_replace(&e, 1, 2, big, BUFFER_BYTES_MAX - 1u) && holds(&e, "abc")); /* one byte too many: nothing changed */
+    CHECK(editor_replace(&e, 1, 2, big, BUFFER_BYTES_MAX - 2u) && e.text.length == BUFFER_BYTES_MAX);
+    editor_free(&e);
+    free(big);
+}
+
+static void test_whole_lines(void) {
+    struct editor e;
+    uint32_t from = 9, to = 9;
+    CHECK(editor_init(&e, "aa\nbbb\ncc\n", 10));
+    editor_go(&e, 4, false);
+    editor_selected_lines(&e, &from, &to);
+    CHECK(from == 3 && to == 6); /* no selection: the caret's line, without its end */
+    editor_select(&e, 1, 8);
+    editor_selected_lines(&e, &from, &to);
+    CHECK(from == 0 && to == 9);
+    editor_select(&e, 7, 1); /* backwards, and ending at a line's very start: that line is not touched */
+    editor_selected_lines(&e, &from, &to);
+    CHECK(from == 0 && to == 6);
+    editor_select_lines(&e, 1, 1);
+    CHECK(e.caret == 3 && e.anchor == 3); /* a press on a line's number: the caret at its start */
+    editor_select_lines(&e, 0, 1);
+    CHECK(e.anchor == 0 && e.caret == 7); /* dragged down: both lines with their ends */
+    editor_select_lines(&e, 2, 1);
+    CHECK(e.anchor == 10 && e.caret == 3); /* dragged up from the third */
+    editor_select_lines(&e, 1, 3);
+    CHECK(e.anchor == 3 && e.caret == 10); /* to the last line, which has no end: the text's */
+    editor_free(&e);
+}
+
 int main(void) {
+    test_a_range_is_replaced_in_one_step();
+    test_a_replacement_that_does_not_fit_is_refused();
+    test_whole_lines();
     test_undo_and_redo();
     test_typing_is_undone_by_words();
     test_a_selection_is_replaced_in_one_step();

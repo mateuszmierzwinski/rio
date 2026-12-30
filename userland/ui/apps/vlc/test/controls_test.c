@@ -1,18 +1,9 @@
 /* controls_test — rio-vlc's bar: how a film fits, what a place means, the clock, the picture. */
 #include "controls.h"
 
-#include <stdio.h>
 #include <string.h>
 
-static int failures;
-
-#define CHECK(cond)                                                           \
-    do {                                                                      \
-        if (!(cond)) {                                                        \
-            fprintf(stderr, "%s:%d: CHECK(%s)\n", __FILE__, __LINE__, #cond); \
-            failures++;                                                       \
-        }                                                                     \
-    } while (0)
+#include "check.h"
 
 static void test_a_film_fits_its_window(void) {
     struct canvas_rect r = controls_fit(1920, 1080, 960, 600);
@@ -39,6 +30,17 @@ static void test_places_on_the_bar(void) {
     CHECK(controls_seek_ms(&c, 320) == 0); /* a length not known: nowhere to seek */
     CHECK(controls_volume_at(&c, 640 - 16 - 96) == 0 && controls_volume_at(&c, 640 - 16) == 100);
     CHECK(controls_volume_at(&c, 640 - 16 - 48) == 50 && controls_volume_at(&c, 0) == 0);
+}
+
+static void test_the_buttons(void) {
+    struct controls c = {.width = 504}; /* the narrowest bar the player makes */
+    CHECK(controls_at(&c, 12, 40) == CONTROLS_PLAY && controls_at(&c, 49, 40) == CONTROLS_PLAY);
+    CHECK(controls_at(&c, 50, 40) == CONTROLS_STOP && controls_at(&c, 87, 40) == CONTROLS_STOP);
+    CHECK(controls_at(&c, 88, 40) == CONTROLS_LOOP && controls_at(&c, 125, 40) == CONTROLS_LOOP);
+    CHECK(controls_at(&c, 126, 40) == CONTROLS_NOTHING && controls_at(&c, 11, 40) == CONTROLS_NOTHING);
+    CHECK(controls_at(&c, 70, 12) == CONTROLS_SEEK);   /* above the buttons the seek line still is */
+    CHECK(controls_at(&c, 300, 40) == CONTROLS_NOTHING); /* the clock's place, well short of the volume */
+    CHECK(controls_at(&c, 504 - 16 - 96 - 8, 40) == CONTROLS_VOLUME && controls_at(&c, 504 - 16 - 96 - 9, 40) == CONTROLS_NOTHING);
 }
 
 static void test_the_clock(void) {
@@ -68,10 +70,30 @@ static void test_the_bar_draws(void) {
     CHECK(px[(20 + 12) * 640 + 16] != 0u);
 }
 
+static void test_stop_and_loop_draw(void) {
+    static uint32_t px[640 * 100];
+    struct canvas to = {px, 640, 100, 640};
+    struct controls c = {.width = 640, .length_ms = 1000, .volume = 80};
+    uint32_t loop_off, square;
+    controls_draw(&to, 20, NULL, &c);
+    square = px[(20 + 28 + 15) * 640 + 16 + 38 + 15]; /* the middle of the stop button: its square */
+    loop_off = px[(20 + 28 + 26) * 640 + 16 + 76 + 15]; /* low on the loop button: its plate */
+    CHECK(square == canvas_rgba(255, 255, 255, 255) && loop_off != 0u);
+    c.looping = true;
+    controls_draw(&to, 20, NULL, &c);
+    CHECK(px[(20 + 28 + 26) * 640 + 16 + 76 + 15] != loop_off); /* the plate says whether it loops */
+    CHECK(px[25 * 640 + 300] == 0u);                            /* in a window the bar has no ground */
+    c.over_picture = true;
+    controls_draw(&to, 20, NULL, &c);
+    CHECK(px[25 * 640 + 300] != 0u && px[19 * 640 + 300] == 0u); /* over a film it has one, and only the bar's rows */
+}
+
 int main(void) {
     test_a_film_fits_its_window();
     test_places_on_the_bar();
+    test_the_buttons();
     test_the_clock();
     test_the_bar_draws();
+    test_stop_and_loop_draw();
     return failures != 0;
 }

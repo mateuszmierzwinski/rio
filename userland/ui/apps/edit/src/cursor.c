@@ -87,3 +87,19 @@ uint32_t cursor_column(const struct buffer *b, uint32_t at) {
     }
     return column;
 }
+
+#define COUNTED_AT_ONCE 4096u
+
+uint32_t cursor_characters(const struct buffer *b, uint32_t from, uint32_t to) {
+    char block[COUNTED_AT_ONCE];
+    uint32_t count = 0;
+    to = to < b->length ? to : b->length;
+    while (from < to) {
+        uint32_t n = buffer_copy(b, from, to - from < COUNTED_AT_ONCE ? to - from : COUNTED_AT_ONCE, block);
+        for (uint32_t i = 0; i < n; i++) {
+            count += utf8_is_tail(block[i]) ? 0u : 1u;
+        }
+        from += n;
+    }
+    return count;
+}

@@ -85,8 +85,11 @@ enum window_request_kind {
     /* handle, x: 1 the window takes the whole screen (a film: Matt,
      * 2026-12-29, "Double click on video should fullscreen it"), 0 it goes
      * back to where and what it was. For a window that said REQ_RESIZABLE:
-     * the new size comes as EV_CONFIGURE, as for maximizing; the panel goes
-     * under the windows meanwhile. */
+     * the new size comes as EV_CONFIGURE, as for maximizing: the screen's
+     * width, and its height plus the rows the window's tab stands on, which
+     * are then above the screen's top (the program draws below them as it
+     * always does, and that is the whole screen). The panel goes under the
+     * windows meanwhile. */
     REQ_FULLSCREEN = 13,
     REQ_CURSOR = 9,  /* handle, x: a window_pointer: the pointer's shape while it is over this window's content */
 };

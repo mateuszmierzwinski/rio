@@ -13,5 +13,5 @@ mkdir -p "$out"
     -Wall -Wextra -Werror -DRIO_VERSION="\"$series\"" -DRIO_BUILD="$(date +%s)" \
     -I"$here/src" -I"$ui/libui/src" -I"$ui/canvas/src" -I"$ui/protocol" \
     -I"$root/third_party/c/stb" -I"$root/userland/soundd/src" -o "$out/rio-settings" "$here"/src/*.c "$ui/libui/src/ui.c" \
-    "$ui/protocol/desktop_settings.c" "$root/userland/soundd/src/usbin.c" "$ui"/canvas/src/*.c -lm
+    "$ui/protocol/desktop_settings.c" "$root/userland/soundd/src/usbin.c" "$root/userland/soundd/src/effect_params.c" "$ui"/canvas/src/*.c -lm
 echo "$out/rio-settings"

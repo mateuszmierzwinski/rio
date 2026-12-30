@@ -43,3 +43,7 @@ const char *sheet_label(enum sheet_answer answer) {
     static const char *const label[SHEET_ANSWERS] = {"", "Save", "Don't save", "Cancel"};
     return answer < SHEET_ANSWERS ? label[answer] : "";
 }
+
+struct canvas_rect sheet_field(struct canvas_rect card) {
+    return (struct canvas_rect){card.x + 20, card.y + 76, card.w - 40, SHEET_BUTTON_H};
+}

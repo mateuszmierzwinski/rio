@@ -43,8 +43,8 @@ static void test_search_finds_programs_everywhere(void) {
     struct menu_row rows[MENU_ROWS_MAX];
     menu_reset(&m);
     type(&m, "te");
-    CHECK(menu_rows(&m, rows, MENU_ROWS_MAX) == 4); /* Terminal (once, though it is in two lists), Text Editor, Teapot, System Settings */
-    CHECK(strcmp(rows[0].label, "Terminal") == 0 && strcmp(rows[1].label, "Text Editor") == 0 && strcmp(rows[2].label, "Teapot") == 0);
+    CHECK(menu_rows(&m, rows, MENU_ROWS_MAX) == 4); /* Terminal (once, though it is in two lists), Notepad (noTEpad), Teapot, System Settings */
+    CHECK(strcmp(rows[0].label, "Terminal") == 0 && strcmp(rows[1].label, "Notepad") == 0 && strcmp(rows[2].label, "Teapot") == 0);
     CHECK(m.lit == 0 && menu_chosen(&m) == rows[0].entry);
     type(&m, "APO");
     CHECK(menu_rows(&m, rows, MENU_ROWS_MAX) == 1 && strcmp(rows[0].label, "Teapot") == 0);
@@ -85,7 +85,7 @@ static void test_pointer_opens_submenus_and_presses_start(void) {
     sub = menu_sub_place(&m, at, 720);
     (void)launch_category(LAUNCH_ACCESSORIES, &count);
     CHECK(sub.w == MENU_SUB_WIDTH && sub.x == at.x + at.w - 6 && sub.h == 12 + (int32_t)count * 38);
-    CHECK(menu_point_sub(&m, 50, 6 + 3 * 38 + 5) && m.sub_lit == 3 && m.lit == (int32_t)own); /* Calculator, Text Editor, Terminal, Files */
+    CHECK(menu_point_sub(&m, 50, 6 + 3 * 38 + 5) && m.sub_lit == 3 && m.lit == (int32_t)own); /* Calculator, Notepad, Terminal, Files */
     CHECK(strcmp(menu_pressed(&m, true)->label, "Files") == 0 && menu_chosen(&m) == menu_pressed(&m, true));
     CHECK(menu_point_away(&m) && m.sub_lit == -1 && m.open == LAUNCH_ACCESSORIES && m.lit == (int32_t)own);
     CHECK(!menu_point_away(&m)); /* nothing changed: nothing to draw */

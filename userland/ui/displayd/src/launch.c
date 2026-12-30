@@ -27,7 +27,7 @@ static const struct launch_entry menu[] = {
 /* Matt, 2026-12-28: "Tools - we need some classic apps" (plans E5.1, E5.2, E4.12). */
 static const struct launch_entry accessories[] = {
     {.icon = ICON_APP, .label = "Calculator", .argv = {"/usr/bin/rio-calc", NULL}},
-    {.icon = ICON_TEXT, .label = "Text Editor", .argv = {"/usr/bin/rio-edit", NULL}},
+    {.icon = ICON_TEXT, .label = "Notepad", .argv = {"/usr/bin/rio-edit", NULL}},
     {.icon = ICON_TERMINAL, .label = "Terminal", .argv = {"/usr/bin/rio-terminal", NULL}},
     {.icon = ICON_TRACKER, .label = "Files", .argv = {"/usr/bin/rio-files", "/root", NULL}},
     {.icon = ICON_APP, .label = "GTK Demo", .argv = {"/usr/bin/gtk3-demo", NULL}},
