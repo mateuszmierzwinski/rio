@@ -229,10 +229,23 @@ const char *files_type(const char *name, bool dir) {
 #define RECORDER "/usr/bin/rio-recorder"
 #define PICTURES "/usr/bin/rio-pictures"
 
+static const char *const compress_kinds[FILES_COMPRESS_KINDS] = {"zip", "7z", "tar.gz", "tar.xz", "tar.bz2", "tar.lzma", "tar"};
+
+const char *files_compress_kind(uint32_t index) {
+    return index < FILES_COMPRESS_KINDS ? compress_kinds[index] : NULL;
+}
+
+bool files_is_archive(enum filekind kind, const char *name) {
+    return filekind_family_of(kind) == FILEKIND_FAMILY_ARCHIVE || ends_with(name, ".lzma");
+}
+
 const char *files_opener(const char *name) {
     const char *type = files_type(name, false);
     if (ends_with(name, ".wav")) {
         return RECORDER; /* a recording: where it was made (Matt, 2026-12-29) */
+    }
+    if (ends_with(name, ".lzma")) {
+        return FILES_ARCHIVES; /* the one packed kind whose first bytes do not say what it is */
     }
     if (ends_with(name, ".png") || ends_with(name, ".jpg") || ends_with(name, ".jpeg")) {
         return PICTURES; /* the two kinds the viewer decodes */
@@ -261,6 +274,8 @@ static struct files_opening opening_of_family(enum filekind_family family) {
     case FILEKIND_FAMILY_SOUND:
     case FILEKIND_FAMILY_FILM:
         return (struct files_opening){FILES_OPEN_WITH, PLAYER};
+    case FILEKIND_FAMILY_ARCHIVE:
+        return (struct files_opening){FILES_OPEN_WITH, FILES_ARCHIVES};
     case FILEKIND_FAMILY_TEXT:
     case FILEKIND_FAMILY_SCRIPT:
         return (struct files_opening){FILES_OPEN_AS_TEXT, NULL};

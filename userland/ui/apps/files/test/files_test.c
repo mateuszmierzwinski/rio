@@ -185,6 +185,15 @@ static void test_the_content_chooses_the_program(void) {
     CHECK(files_opening_of(FILEKIND_FLAC, "a").how == FILES_OPEN_WITH && files_opening_of(FILEKIND_MIDI, "a.mid").how == FILES_OPEN_NOTHING);
     CHECK(files_opening_of(FILEKIND_EMPTY, "new.txt").how == FILES_OPEN_AS_TEXT && files_opening_of(FILEKIND_SVG, "a.svg").how == FILES_OPEN_AS_TEXT);
     CHECK(files_opening_of(FILEKIND_JSON, "a").how == FILES_OPEN_AS_TEXT);
+    o = files_opening_of(FILEKIND_ZIP, "photos.txt"); /* an archive whatever it is called */
+    CHECK(o.how == FILES_OPEN_WITH && strcmp(o.program, FILES_ARCHIVES) == 0);
+    o = files_opening_of(FILEKIND_UNKNOWN, "old.tar.lzma"); /* lzma's bytes do not say: its name does */
+    CHECK(o.how == FILES_OPEN_WITH && strcmp(o.program, FILES_ARCHIVES) == 0);
+    CHECK(files_is_archive(FILEKIND_7Z, "a") && files_is_archive(FILEKIND_TAR, "a") && files_is_archive(FILEKIND_XZ, "a.bin"));
+    CHECK(files_is_archive(FILEKIND_UNKNOWN, "a.lzma") && !files_is_archive(FILEKIND_UNKNOWN, "a.bin"));
+    CHECK(!files_is_archive(FILEKIND_PNG, "a.zip") && !files_is_archive(FILEKIND_TEXT_UTF8, "notes"));
+    CHECK(strcmp(files_compress_kind(0), "zip") == 0 && strcmp(files_compress_kind(1), "7z") == 0);
+    CHECK(strcmp(files_compress_kind(FILES_COMPRESS_KINDS - 1u), "tar") == 0 && files_compress_kind(FILES_COMPRESS_KINDS) == NULL);
 }
 
 /* Opening never runs anything, whatever the file is called; and a name is believed only when the content says nothing. */
@@ -192,7 +201,7 @@ static void test_opening_never_runs_a_file(void) {
     struct files_opening o = files_opening_of(FILEKIND_SCRIPT_SHELL, "holiday.png");
     CHECK(o.how == FILES_OPEN_AS_TEXT && o.program == NULL); /* a script called a picture is shown as text */
     CHECK(files_opening_of(FILEKIND_ELF_RISCV64, "film.mp4").how == FILES_OPEN_NOTHING); /* a program called a film */
-    CHECK(files_opening_of(FILEKIND_ZIP, "a.zip").how == FILES_OPEN_NOTHING && files_opening_of(FILEKIND_PDF, "a.pdf").how == FILES_OPEN_NOTHING);
+    CHECK(files_opening_of(FILEKIND_ICO, "a.ico").how == FILES_OPEN_NOTHING && files_opening_of(FILEKIND_PDF, "a.pdf").how == FILES_OPEN_NOTHING);
     o = files_opening_of(FILEKIND_UNKNOWN, "cut.mp4");
     CHECK(o.how == FILES_OPEN_WITH && strcmp(o.program, "/usr/bin/rio-vlc") == 0); /* the name, when the content says nothing */
     CHECK(files_opening_of(FILEKIND_UNKNOWN, "data.bin").how == FILES_OPEN_NOTHING && files_opening_of(FILEKIND_UNKNOWN, "x.txt").how == FILES_OPEN_NOTHING);

@@ -13,6 +13,7 @@
  * or the foot's button; a name to save under is typed (and BackSpace is the
  * name's then: the bar's arrow goes up). */
 #define _GNU_SOURCE
+#include <sys/wait.h>
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
@@ -57,7 +58,8 @@
 #define EDITOR "/bin/nano"
 
 enum sheet { SHEET_NONE, SHEET_NAME, SHEET_DETAILS };
-enum action { DO_OPEN = 1, DO_COPY, DO_PASTE, DO_NEW_FOLDER, DO_NEW_TEXT, DO_DETAILS }; /* the menu's rows */
+/* The menu's rows. DO_COMPRESS + n packs the entry as files_compress_kind(n). */
+enum action { DO_OPEN = 1, DO_COPY, DO_PASTE, DO_NEW_FOLDER, DO_NEW_TEXT, DO_DETAILS, DO_EXTRACT, DO_COMPRESS };
 #define SHEET_W 380
 #define SHEET_BUTTON_W 100
 #define SHEET_TRACK canvas_rgba(224, 228, 236, 255) /* what a field or a plain button lies on, over the sheet's white */
@@ -86,6 +88,7 @@ static struct {
     char name[FILES_NAME];    /* the name to save under */
     bool chose;               /* the choice is printed: the program ends */
     bool gave_up;             /* Escape while choosing: it ends with nothing printed */
+    pid_t archiver;           /* the archive program started from the menu, until it has ended; 0: none */
     struct ui_popup popup;    /* the right-click menu */
     struct clipboard_area *clip;
     enum sheet sheet;         /* what is asked or told over the window */
@@ -635,8 +638,39 @@ static void tell_details(void) {
     }
 }
 
+/* The archive program started on the selected entry (`how` "-extract-here",
+ * or "-compress" with its `kind`), not waited for: it shows its own
+ * progress. The run loop reads the folder again when it has ended. */
+static void archive_selected(const char *how, const char *kind) {
+    char path[FILES_PATH];
+    const char *argv[5] = {FILES_ARCHIVES, how, kind != NULL ? kind : path, kind != NULL ? path : NULL, NULL};
+    if (f.selected < 0 || !files_join(f.path, f.list.e[f.selected].name, path)) {
+        return;
+    }
+    f.archiver = fork();
+    if (f.archiver == 0) {
+        (void)setsid();
+        execv(argv[0], (char *const *)argv);
+        _exit(127);
+    }
+}
+
+/* The folder read again once the archive program started from here has ended. */
+static void after_the_archiver(void) {
+    if (f.archiver > 0 && waitpid(f.archiver, NULL, WNOHANG) != 0) {
+        f.archiver = 0;
+        show_again(NULL);
+        draw();
+    }
+}
+
 static void do_action(uint32_t action) {
+    if (action >= DO_COMPRESS) {
+        archive_selected("-compress", files_compress_kind(action - DO_COMPRESS));
+        return;
+    }
     switch (action) {
+    case DO_EXTRACT: archive_selected("-extract-here", NULL); break;
     case DO_OPEN: open_entry(f.selected); break;
     case DO_COPY: copy_selected(); break;
     case DO_PASTE: paste_here(); break;
@@ -647,25 +681,44 @@ static void do_action(uint32_t action) {
     }
 }
 
+static const struct ui_popup_item new_kinds[] = {{"Text file", DO_NEW_TEXT, false, NULL, 0}};
+static const struct ui_popup_item pack_kinds[FILES_COMPRESS_KINDS] = {
+    {"Zip (.zip)", DO_COMPRESS + 0, false, NULL, 0},        {"7-Zip (.7z)", DO_COMPRESS + 1, false, NULL, 0},
+    {"Tar, gzip (.tar.gz)", DO_COMPRESS + 2, false, NULL, 0}, {"Tar, xz (.tar.xz)", DO_COMPRESS + 3, false, NULL, 0},
+    {"Tar, bzip2 (.tar.bz2)", DO_COMPRESS + 4, false, NULL, 0}, {"Tar, lzma (.tar.lzma)", DO_COMPRESS + 5, false, NULL, 0},
+    {"Tar, not packed (.tar)", DO_COMPRESS + 6, false, NULL, 0}};
+#define ENTRY_EXTRACT 2 /* on_entry's row that is live only on an archive */
+static struct ui_popup_item on_entry[] = {{"Open", DO_OPEN, false, NULL, 0},
+                                          {"Copy", DO_COPY, false, NULL, 0},
+                                          {"Extract here", DO_EXTRACT, false, NULL, 0},
+                                          {"Compress", 0, false, pack_kinds, FILES_COMPRESS_KINDS},
+                                          {NULL, 0, false, NULL, 0},
+                                          {"Details", DO_DETAILS, false, NULL, 0}};
+static struct ui_popup_item on_folder[] = {{"New folder", DO_NEW_FOLDER, false, NULL, 0},
+                                           {"New file", 0, false, new_kinds, 1},
+                                           {"Paste", DO_PASTE, false, NULL, 0},
+                                           {NULL, 0, false, NULL, 0},
+                                           {"Details", DO_DETAILS, false, NULL, 0}};
+
+/* Whether the selected entry is a file that is an archive or a packed file. */
+static bool selected_is_an_archive(void) {
+    char path[FILES_PATH];
+    if (f.selected < 0 || f.list.e[f.selected].dir || !files_join(f.path, f.list.e[f.selected].name, path)) {
+        return false;
+    }
+    return files_is_archive(files_io_kind(path), f.list.e[f.selected].name);
+}
+
 /* A right press in the folder: on an entry, it is picked out and its menu
  * opens; on empty space, the folder's. Paste is live only with something copied. */
 static void open_popup(int32_t x, int32_t y) {
-    static const struct ui_popup_item kinds[] = {{"Text file", DO_NEW_TEXT, false, NULL, 0}};
-    static const struct ui_popup_item on_entry[] = {{"Open", DO_OPEN, false, NULL, 0},
-                                                    {"Copy", DO_COPY, false, NULL, 0},
-                                                    {NULL, 0, false, NULL, 0},
-                                                    {"Details", DO_DETAILS, false, NULL, 0}};
-    static struct ui_popup_item on_folder[] = {{"New folder", DO_NEW_FOLDER, false, NULL, 0},
-                                               {"New file", 0, false, kinds, 1},
-                                               {"Paste", DO_PASTE, false, NULL, 0},
-                                               {NULL, 0, false, NULL, 0},
-                                               {"Details", DO_DETAILS, false, NULL, 0}};
     char path[FILES_PATH];
     struct canvas_rect window = {0, UI_CONTENT_TOP, WIDTH, HEIGHT};
     f.selected = files_entry_at(&f.grid, f.list.n, x, y);
     on_folder[2].disabled = !copied(path);
     if (f.selected >= 0) {
-        ui_popup_open(&f.popup, &f.font, on_entry, 4, window, x, y);
+        on_entry[ENTRY_EXTRACT].disabled = !selected_is_an_archive();
+        ui_popup_open(&f.popup, &f.font, on_entry, sizeof on_entry / sizeof on_entry[0], window, x, y);
     } else {
         ui_popup_open(&f.popup, &f.font, on_folder, 5, window, x, y);
     }
@@ -846,6 +899,7 @@ static void run(void) {
     struct window_event ev;
     while (!f.chose && !f.gave_up) {
         int got = ui_next_event(&f.ui, &ev, 1000);
+        after_the_archiver();
         if (got < 0 || (got == 1 && ev.kind == EV_CLOSE)) {
             return;
         }

@@ -130,6 +130,18 @@ struct files_opening {
     const char *program; /* FILES_OPEN_WITH's; NULL otherwise */
 };
 
+/* Archives (plan E5.17): the program that lists, extracts and makes them. */
+#define FILES_ARCHIVES "/usr/bin/rio-archive"
+#define FILES_COMPRESS_KINDS 7u
+
+/* The kinds of archive the menu's "Compress" offers, as the archive program
+ * names them ("zip", "7z", "tar.gz", ...); NULL past the last. */
+const char *files_compress_kind(uint32_t index);
+
+/* Whether a file is an archive or a packed file: by what its first bytes
+ * say, and by its name for .lzma alone, whose bytes do not say. */
+bool files_is_archive(enum filekind kind, const char *name);
+
 /* How the file named `name` whose content is `kind` is opened. **The content
  * chooses**: a film named notes.txt goes to VLC and a text named film.mp4 to
  * the editor. The name is asked only when the content says nothing

@@ -32,6 +32,7 @@ stamp=$(date +%Y%m%d-%H%M%S)
 programs="
 apps/calc:rio-calc
 apps/shot:rio-shot
+apps/archive:rio-archive
 apps/disks:rio-disks
 apps/edit:rio-edit
 apps/files:rio-files
