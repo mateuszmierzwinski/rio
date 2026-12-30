@@ -242,7 +242,7 @@ static int drop_both(const struct areapolicy_line *l) {
  * and the tests. KERR_INVAL for a line that does not parse, KERR_NOSPC when
  * the table is full, KERR_BUSY for a size change of a mapped area. */
 static int namedarea_apply(const char *text, uint32_t n) {
-    static struct areapolicy_line line; /* 4 KiB: off the stack; under the kernel lock */
+    static struct areapolicy_line line; /* 14 KiB: off the stack; under the kernel lock */
     if (areapolicy_parse(text, n, &line) != 0) {
         return KERR_INVAL;
     }

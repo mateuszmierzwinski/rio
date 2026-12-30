@@ -12,6 +12,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "filekind.h"
+
 #define FILES_MAX 512u   /* entries shown of one folder; more are counted, not kept */
 #define FILES_NAME 128u
 #define FILES_PATH 512u
@@ -113,6 +115,29 @@ const char *files_type(const char *name, bool dir);
 /* The program a file named `name` is opened with, when it is not the
  * editor's: a film or a sound is VLC's, a WAV recording the Sound Recorder's. NULL for every other file. */
 const char *files_opener(const char *name);
+
+/* What opening a file does, told from what the file holds (plan E5.8: "a
+ * file's kind is told from its first bytes, as file(1) does, and the file
+ * manager opens it with the program for that kind"). */
+enum files_open {
+    FILES_OPEN_WITH,   /* the program named */
+    FILES_OPEN_AS_TEXT, /* the text editor */
+    FILES_OPEN_NOTHING, /* nothing opens it: a program, an archive, a document, data */
+};
+
+struct files_opening {
+    enum files_open how;
+    const char *program; /* FILES_OPEN_WITH's; NULL otherwise */
+};
+
+/* How the file named `name` whose content is `kind` is opened. **The content
+ * chooses**: a film named notes.txt goes to VLC and a text named film.mp4 to
+ * the editor. The name is asked only when the content says nothing
+ * (FILEKIND_UNKNOWN: a film cut off before its first header, a file that
+ * could not be read), and then only for the programs `files_opener` knows;
+ * it never turns a file into something that is run. Scripts and programs
+ * are never run by opening them. */
+struct files_opening files_opening_of(enum filekind kind, const char *name);
 
 /* The foot's words about what is shown: "12 objects", "1 object", and with
  * one picked out "12 objects, 1 selected". Into out (room FILES_COUNT_TEXT). */

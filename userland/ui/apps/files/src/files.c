@@ -225,12 +225,62 @@ const char *files_type(const char *name, bool dir) {
     return dir ? "Folder" : "File";
 }
 
+#define PLAYER "/usr/bin/rio-vlc"
+#define RECORDER "/usr/bin/rio-recorder"
+#define PICTURES "/usr/bin/rio-pictures"
+
 const char *files_opener(const char *name) {
     const char *type = files_type(name, false);
     if (ends_with(name, ".wav")) {
-        return "/usr/bin/rio-recorder"; /* a recording: where it was made (Matt, 2026-12-29) */
+        return RECORDER; /* a recording: where it was made (Matt, 2026-12-29) */
     }
-    return strcmp(type, "Film") == 0 || strcmp(type, "Sound") == 0 ? "/usr/bin/rio-vlc" : NULL;
+    if (ends_with(name, ".png") || ends_with(name, ".jpg") || ends_with(name, ".jpeg")) {
+        return PICTURES; /* the two kinds the viewer decodes */
+    }
+    return strcmp(type, "Film") == 0 || strcmp(type, "Sound") == 0 ? PLAYER : NULL;
+}
+
+/* The kinds that have a program of their own whatever their family's does. */
+static const char *program_of_kind(enum filekind kind) {
+    switch (kind) {
+    case FILEKIND_WAV:
+        return RECORDER;
+    case FILEKIND_PNG:
+    case FILEKIND_JPEG:
+        return PICTURES;
+    case FILEKIND_MIDI:
+        return ""; /* nothing plays it: the player has no synthesiser */
+    default:
+        return NULL;
+    }
+}
+
+/* What a family opens as, when the kind has no program of its own. */
+static struct files_opening opening_of_family(enum filekind_family family) {
+    switch (family) {
+    case FILEKIND_FAMILY_SOUND:
+    case FILEKIND_FAMILY_FILM:
+        return (struct files_opening){FILES_OPEN_WITH, PLAYER};
+    case FILEKIND_FAMILY_TEXT:
+    case FILEKIND_FAMILY_SCRIPT:
+        return (struct files_opening){FILES_OPEN_AS_TEXT, NULL};
+    default:
+        return (struct files_opening){FILES_OPEN_NOTHING, NULL};
+    }
+}
+
+struct files_opening files_opening_of(enum filekind kind, const char *name) {
+    const char *own = program_of_kind(kind), *by_name = files_opener(name);
+    if (kind == FILEKIND_UNKNOWN && by_name != NULL) {
+        return (struct files_opening){FILES_OPEN_WITH, by_name};
+    }
+    if (kind == FILEKIND_EMPTY || kind == FILEKIND_SVG) {
+        return (struct files_opening){FILES_OPEN_AS_TEXT, NULL}; /* a new file is written in; an SVG is text nothing here draws */
+    }
+    if (own != NULL) {
+        return own[0] != '\0' ? (struct files_opening){FILES_OPEN_WITH, own} : (struct files_opening){FILES_OPEN_NOTHING, NULL};
+    }
+    return opening_of_family(filekind_family_of(kind));
 }
 
 void files_count_text(uint32_t objects, bool selected, char *out) {

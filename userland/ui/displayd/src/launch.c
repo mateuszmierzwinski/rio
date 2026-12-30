@@ -24,7 +24,10 @@ static const struct launch_entry menu[] = {
     {.icon = ICON_FIREFOX, .label = "Firefox", .argv = {"/opt/rio/firefox/rio-firefox", NULL}},
 };
 
+/* Matt, 2026-12-28: "Tools - we need some classic apps" (plans E5.1, E5.2, E4.12). */
 static const struct launch_entry accessories[] = {
+    {.icon = ICON_APP, .label = "Calculator", .argv = {"/usr/bin/rio-calc", NULL}},
+    {.icon = ICON_TEXT, .label = "Text Editor", .argv = {"/usr/bin/rio-edit", NULL}},
     {.icon = ICON_TERMINAL, .label = "Terminal", .argv = {"/usr/bin/rio-terminal", NULL}},
     {.icon = ICON_TRACKER, .label = "Files", .argv = {"/usr/bin/rio-files", "/root", NULL}},
     {.icon = ICON_APP, .label = "GTK Demo", .argv = {"/usr/bin/gtk3-demo", NULL}},
@@ -32,6 +35,8 @@ static const struct launch_entry accessories[] = {
 };
 
 static const struct launch_entry graphics[] = {
+    {.icon = ICON_APP, .label = "Paint", .argv = {"/usr/bin/rio-paint", NULL}},
+    {.icon = ICON_MONITOR, .label = "Pictures", .argv = {"/usr/bin/rio-pictures", NULL}},
     {.icon = ICON_MONITOR, .label = "Gears", .argv = {"/usr/bin/rio-gears", "-window", "-seconds", "0", NULL}},
     {.icon = ICON_MONITOR, .label = "Teapot", .argv = {"/usr/bin/rio-teapot", "-window", "-seconds", "0", NULL}},
 };
@@ -42,7 +47,18 @@ static const struct launch_entry multimedia[] = {
     {.icon = ICON_VLC, .label = "VLC", .argv = {"/usr/bin/rio-vlc", NULL}},
     {.icon = ICON_MEDIA, .label = "Sound Recorder", .argv = {"/usr/bin/rio-recorder", NULL}},
     {.icon = ICON_MEDIA, .label = "WebCam", .argv = {"/usr/bin/rio-webcam", NULL}},
+    {.icon = ICON_MEDIA, .label = "Mixer", .argv = {"/usr/bin/rio-mixer", NULL}},
+    {.icon = ICON_MEDIA, .label = "Music", .argv = {"/usr/bin/rio-music", NULL}},
     {.icon = ICON_MEDIA, .label = "Volume", .argv = {"/usr/bin/rio-settings", "mixer", NULL}},
+};
+
+/* RIO's own games, each in its genre under its own name (plan E5.9). */
+static const struct launch_entry games[] = {
+    {.icon = ICON_APP, .label = "Crownhop", .argv = {"/usr/bin/rio-crownhop", NULL}},
+    {.icon = ICON_APP, .label = "Flipside", .argv = {"/usr/bin/rio-flipside", NULL}},
+    {.icon = ICON_APP, .label = "Kulki", .argv = {"/usr/bin/rio-kulki", NULL}},
+    {.icon = ICON_APP, .label = "Quokka Fields", .argv = {"/usr/bin/rio-fields", NULL}},
+    {.icon = ICON_APP, .label = "Risky Birds", .argv = {"/usr/bin/rio-riskybirds", NULL}},
 };
 
 static const struct launch_entry system_programs[] = {
@@ -61,6 +77,7 @@ struct category {
 
 static const struct category categories[LAUNCH_CATEGORIES] = {
     [LAUNCH_ACCESSORIES] = {"Accessories", ICON_FOLDER, accessories, sizeof accessories / sizeof accessories[0]},
+    [LAUNCH_GAMES] = {"Games", ICON_APP, games, sizeof games / sizeof games[0]},
     [LAUNCH_GRAPHICS] = {"Graphics", ICON_MONITOR, graphics, sizeof graphics / sizeof graphics[0]},
     [LAUNCH_MULTIMEDIA] = {"Multimedia", ICON_MEDIA, multimedia, sizeof multimedia / sizeof multimedia[0]},
     [LAUNCH_SYSTEM] = {"System", ICON_MEMORY, system_programs, sizeof system_programs / sizeof system_programs[0]},

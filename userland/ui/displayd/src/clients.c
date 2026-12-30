@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "chrome.h"
+#include "rects.h"
 
 #define CASCADE 32
 #define FIRST_X 160
@@ -71,8 +72,7 @@ static void draw_frame(struct clients *c, const struct client_window *w) {
 
 /* Where the next window goes: cascading down from the top left. */
 static struct canvas_rect place_for(struct clients *c, int32_t w, int32_t h) {
-    int32_t step = (int32_t)(c->placed++ % 8u) * CASCADE;
-    return (struct canvas_rect){FIRST_X + step, FIRST_Y + step, w, h};
+    return rect_cascade((struct canvas_rect){FIRST_X, FIRST_Y, w, h}, c->placed++, CASCADE, scene_zoom_area(c->scene));
 }
 
 /* A free window entry of the connection, or NULL. */

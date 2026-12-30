@@ -50,7 +50,27 @@ static void test_moved_inside(void) {
     CHECK(!rect_moved_inside((struct canvas_rect){50, 60, 100, 201}, area, &m) && m.w == -1);
 }
 
+/* A new window's place steps down and right, comes round after eight, and stays on the screen. */
+static void test_cascade_stays_on_the_screen(void) {
+    struct canvas_rect screen = {0, 0, 1280, 720}, first = {160, 80, 400, 300}, r;
+    r = rect_cascade(first, 0, 32, screen);
+    CHECK(r.x == 160 && r.y == 80 && r.w == 400 && r.h == 300);
+    r = rect_cascade(first, 3, 32, screen);
+    CHECK(r.x == 256 && r.y == 176);
+    r = rect_cascade(first, 8, 32, screen);
+    CHECK(r.x == 160 && r.y == 80); /* the ninth is where the first was */
+    r = rect_cascade((struct canvas_rect){160, 80, 400, 600}, 5, 32, screen); /* tall, at the sixth place: 240 + 600 > 720 */
+    CHECK(r.y == 120 && r.y + r.h == 720 && r.x == 320);
+    r = rect_cascade((struct canvas_rect){160, 80, 1200, 300}, 2, 32, screen);
+    CHECK(r.x == 80 && r.x + r.w == 1280);
+    r = rect_cascade((struct canvas_rect){160, 80, 1400, 900}, 0, 32, screen); /* larger than the screen: its top left corner stays in reach */
+    CHECK(r.x == 0 && r.y == 0 && r.w == 1400 && r.h == 900);
+    r = rect_cascade(first, 1, 32, (struct canvas_rect){0, 0, 0, 0}); /* no screen yet */
+    CHECK(r.x == 0 && r.y == 0);
+}
+
 int main(void) {
+    test_cascade_stays_on_the_screen();
     RUN(test_moved_inside);
     RUN(test_intersections);
     RUN(test_unions_and_growth);

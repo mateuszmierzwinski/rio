@@ -16,6 +16,15 @@ cc_library(
     hdrs = ["src/files.h"],
     copts = _COPTS,
     strip_include_prefix = "src",
+    deps = [":filekind"],
+)
+
+cc_library(
+    name = "filekind",
+    srcs = ["src/filekind.c"],
+    hdrs = ["src/filekind.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
 )
 
 cc_test(
@@ -24,6 +33,28 @@ cc_test(
     srcs = ["test/files_test.c"],
     copts = _COPTS,
     deps = [":files"],
+)
+
+cc_test(
+    name = "filekind_test",
+    size = "small",
+    srcs = [
+        "test/filekind_samples.h",
+        "test/filekind_test.c",
+    ],
+    copts = _COPTS,
+    deps = [":filekind"],
+)
+
+cc_test(
+    name = "filekind_cve_test",
+    size = "small",
+    srcs = [
+        "test/filekind_cve_test.c",
+        "test/filekind_samples.h",
+    ],
+    copts = _COPTS,
+    deps = [":filekind"],
 )
 
 cc_binary(

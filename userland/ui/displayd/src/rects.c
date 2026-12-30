@@ -71,3 +71,19 @@ bool rect_moved_inside(struct canvas_rect r, struct canvas_rect area, struct can
     *moved = (struct canvas_rect){slid(r.x, r.w, area.x, area.x + area.w), slid(r.y, r.h, area.y, area.y + area.h), r.w, r.h};
     return true;
 }
+
+#define CASCADE_PLACES 8u
+
+/* `at`, moved back so that at + length ends inside [low, low + room), but not before `low`. */
+static int32_t kept_inside(int32_t at, int32_t length, int32_t low, int32_t room) {
+    if (at + length > low + room) {
+        at = low + room - length;
+    }
+    return at < low ? low : at;
+}
+
+struct canvas_rect rect_cascade(struct canvas_rect first, uint32_t nth, int32_t step, struct canvas_rect screen) {
+    int32_t along = (int32_t)(nth % CASCADE_PLACES) * step;
+    return (struct canvas_rect){kept_inside(first.x + along, first.w, screen.x, screen.w),
+                                kept_inside(first.y + along, first.h, screen.y, screen.h), first.w, first.h};
+}

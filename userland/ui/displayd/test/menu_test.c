@@ -30,8 +30,9 @@ static void test_rows_are_programs_then_submenus(void) {
     n = menu_rows(&m, rows, MENU_ROWS_MAX);
     CHECK(n == own + LAUNCH_CATEGORIES && rows[0].entry != NULL && strcmp(rows[0].label, "Terminal") == 0);
     CHECK(rows[own].entry == NULL && strcmp(rows[own].label, "Accessories") == 0 && rows[own].category == LAUNCH_ACCESSORIES);
-    CHECK(strcmp(rows[own + 1u].label, "Graphics") == 0 && strcmp(rows[own + 2u].label, "Multimedia") == 0);
-    CHECK(strcmp(rows[own + 3u].label, "System") == 0 && rows[own + 2u].category == LAUNCH_MULTIMEDIA);
+    CHECK(strcmp(rows[own + 1u].label, "Games") == 0 && strcmp(rows[own + 2u].label, "Graphics") == 0);
+    CHECK(strcmp(rows[own + 3u].label, "Multimedia") == 0 && rows[own + 3u].category == LAUNCH_MULTIMEDIA);
+    CHECK(strcmp(rows[own + 4u].label, "System") == 0);
     CHECK(menu_rows(&m, rows, 2) == 2); /* no more than there is room for */
     CHECK(strcmp(launch_category_name((enum launch_category)7), "") == 0 && launch_category((enum launch_category)-1, &n) == NULL && n == 0);
 }
@@ -42,8 +43,8 @@ static void test_search_finds_programs_everywhere(void) {
     struct menu_row rows[MENU_ROWS_MAX];
     menu_reset(&m);
     type(&m, "te");
-    CHECK(menu_rows(&m, rows, MENU_ROWS_MAX) == 3); /* Terminal (once, though it is in two lists), Teapot, System Settings */
-    CHECK(strcmp(rows[0].label, "Terminal") == 0 && strcmp(rows[1].label, "Teapot") == 0);
+    CHECK(menu_rows(&m, rows, MENU_ROWS_MAX) == 4); /* Terminal (once, though it is in two lists), Text Editor, Teapot, System Settings */
+    CHECK(strcmp(rows[0].label, "Terminal") == 0 && strcmp(rows[1].label, "Text Editor") == 0 && strcmp(rows[2].label, "Teapot") == 0);
     CHECK(m.lit == 0 && menu_chosen(&m) == rows[0].entry);
     type(&m, "APO");
     CHECK(menu_rows(&m, rows, MENU_ROWS_MAX) == 1 && strcmp(rows[0].label, "Teapot") == 0);
@@ -84,7 +85,7 @@ static void test_pointer_opens_submenus_and_presses_start(void) {
     sub = menu_sub_place(&m, at, 720);
     (void)launch_category(LAUNCH_ACCESSORIES, &count);
     CHECK(sub.w == MENU_SUB_WIDTH && sub.x == at.x + at.w - 6 && sub.h == 12 + (int32_t)count * 38);
-    CHECK(menu_point_sub(&m, 50, 6 + 38 + 5) && m.sub_lit == 1 && m.lit == (int32_t)own);
+    CHECK(menu_point_sub(&m, 50, 6 + 3 * 38 + 5) && m.sub_lit == 3 && m.lit == (int32_t)own); /* Calculator, Text Editor, Terminal, Files */
     CHECK(strcmp(menu_pressed(&m, true)->label, "Files") == 0 && menu_chosen(&m) == menu_pressed(&m, true));
     CHECK(menu_point_away(&m) && m.sub_lit == -1 && m.open == LAUNCH_ACCESSORIES && m.lit == (int32_t)own);
     CHECK(!menu_point_away(&m)); /* nothing changed: nothing to draw */

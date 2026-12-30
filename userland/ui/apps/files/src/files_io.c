@@ -189,3 +189,14 @@ int files_details_of(const char *path, struct files_details *out) {
     filesystem_of(path, out);
     return 0;
 }
+
+enum filekind files_io_kind(const char *path) {
+    uint8_t first[FILEKIND_PEEK];
+    ssize_t got = -1;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK); /* a pipe on the desktop is not waited on */
+    if (fd >= 0) {
+        got = read(fd, first, sizeof first);
+        (void)close(fd);
+    }
+    return got >= 0 ? filekind_of(first, (size_t)got) : FILEKIND_UNKNOWN;
+}

@@ -331,7 +331,7 @@ static void draw_details_sheet(struct canvas *c, struct canvas_rect r) {
     canvas_text(c, &f.font, r.x + 18, r.y + 34, 16.0f, "Details", INK);
     detail(c, r, 0, "Name", files_leaf(f.about));
     detail(c, r, 1, "Path", f.about);
-    detail(c, r, 2, "Type", files_type(files_leaf(f.about), f.details.dir));
+    detail(c, r, 2, "Type", f.details.dir ? files_type(files_leaf(f.about), true) : filekind_text(files_io_kind(f.about)));
     files_size_text(f.details.bytes, size);
     detail(c, r, 3, "Size", f.details.dir ? "-" : size);
     files_size_text(f.details.on_disk, size);
@@ -444,17 +444,34 @@ static void show(const char *path, bool visit) {
     }
 }
 
-/* A file opened by the program for its kind (a film or a sound in VLC), or
- * in the editor, in a Terminal of its own; not waited for. */
+#define TEXT_EDITOR "/usr/bin/rio-edit"
+
+/* The text editor's command for `path` into argv: the desktop's own editor
+ * when it is installed, else the terminal's. */
+static void text_editor_argv(const char *path, const char *argv[5]) {
+    if (access(TEXT_EDITOR, X_OK) == 0) {
+        argv[0] = TEXT_EDITOR, argv[1] = path, argv[2] = NULL;
+    } else {
+        argv[0] = TERMINAL, argv[1] = "-e", argv[2] = EDITOR, argv[3] = path, argv[4] = NULL;
+    }
+}
+
+/* A file opened by the program for what it holds (files_opening_of), not
+ * waited for; a file nothing opens is said in the status line with its kind. */
 static void edit(const char *path) {
-    const char *slash = strrchr(path, '/'), *opener = files_opener(slash != NULL ? slash + 1 : path);
+    enum filekind kind = files_io_kind(path);
+    struct files_opening how = files_opening_of(kind, files_leaf(path));
+    const char *argv[5] = {how.program, path, NULL, NULL, NULL};
+    if (how.how == FILES_OPEN_NOTHING) {
+        snprintf(f.status, sizeof f.status, "   %.24s is a %.30s: nothing here opens it", files_leaf(path), filekind_text(kind));
+        return;
+    }
+    if (how.how == FILES_OPEN_AS_TEXT) {
+        text_editor_argv(path, argv);
+    }
     if (fork() == 0) {
         (void)setsid();
-        if (opener != NULL) {
-            execl(opener, opener, path, (char *)NULL);
-        } else {
-            execl(TERMINAL, TERMINAL, "-e", EDITOR, path, (char *)NULL);
-        }
+        execv(argv[0], (char *const *)argv);
         _exit(127);
     }
 }

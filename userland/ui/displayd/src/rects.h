@@ -26,4 +26,12 @@ struct canvas_rect rect_grow(struct canvas_rect r, int32_t n);
  * area and no move can do it. */
 bool rect_moved_inside(struct canvas_rect r, struct canvas_rect area, struct canvas_rect *moved);
 
+/* Where a new window of w x h goes: the `nth` (from 0) steps down and right
+ * from `first`, eight places and then the first again, and **kept on the
+ * screen**: a window too tall or wide for its place is moved up or left
+ * until its far edge is inside `screen`, but never past the screen's near
+ * edge, so its title is always in reach (a tall game opened at the sixth
+ * place hung below the screen's foot: 2026-12-30). */
+struct canvas_rect rect_cascade(struct canvas_rect first, uint32_t nth, int32_t step, struct canvas_rect screen);
+
 #endif

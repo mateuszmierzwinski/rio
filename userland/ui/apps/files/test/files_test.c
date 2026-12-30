@@ -138,6 +138,7 @@ static void test_types_and_counts(void) {
     CHECK(strcmp(files_type("notes.txt", false), "Text file") == 0 && strcmp(files_type("PHOTO.JPG", false), "Picture") == 0);
     CHECK(strcmp(files_opener("film.mp4"), "/usr/bin/rio-vlc") == 0 && strcmp(files_opener("a.mp3"), "/usr/bin/rio-vlc") == 0);
     CHECK(strcmp(files_opener("a.wav"), "/usr/bin/rio-recorder") == 0);
+    CHECK(strcmp(files_opener("photo.PNG"), "/usr/bin/rio-pictures") == 0 && files_opener("drawing.gif") == NULL);
     CHECK(files_opener("notes.txt") == NULL && files_opener("mp4") == NULL && files_opener("") == NULL);
     CHECK(strcmp(files_type("film.mkv", false), "Film") == 0 && strcmp(files_type("main.c", false), "Program source") == 0);
     CHECK(strcmp(files_type("data.bin", false), "File") == 0 && strcmp(files_type(".txt", false), "File") == 0);
@@ -170,7 +171,36 @@ static void test_disks_that_wait_to_be_opened(void) {
     CHECK(files_waiting_disks("", w) == 0u);
 }
 
+/* What opens a file is told from what it holds; its name is asked only when the content says nothing. */
+static void test_the_content_chooses_the_program(void) {
+    struct files_opening o = files_opening_of(FILEKIND_MP4, "notes.txt");
+    CHECK(o.how == FILES_OPEN_WITH && strcmp(o.program, "/usr/bin/rio-vlc") == 0); /* a film called a text */
+    o = files_opening_of(FILEKIND_TEXT_UTF8, "film.mp4");
+    CHECK(o.how == FILES_OPEN_AS_TEXT && o.program == NULL); /* a text called a film */
+    o = files_opening_of(FILEKIND_WAV, "a.bin");
+    CHECK(o.how == FILES_OPEN_WITH && strcmp(o.program, "/usr/bin/rio-recorder") == 0);
+    o = files_opening_of(FILEKIND_JPEG, "a");
+    CHECK(o.how == FILES_OPEN_WITH && strcmp(o.program, "/usr/bin/rio-pictures") == 0);
+    CHECK(files_opening_of(FILEKIND_GIF, "a.gif").how == FILES_OPEN_NOTHING); /* the viewer does not decode it */
+    CHECK(files_opening_of(FILEKIND_FLAC, "a").how == FILES_OPEN_WITH && files_opening_of(FILEKIND_MIDI, "a.mid").how == FILES_OPEN_NOTHING);
+    CHECK(files_opening_of(FILEKIND_EMPTY, "new.txt").how == FILES_OPEN_AS_TEXT && files_opening_of(FILEKIND_SVG, "a.svg").how == FILES_OPEN_AS_TEXT);
+    CHECK(files_opening_of(FILEKIND_JSON, "a").how == FILES_OPEN_AS_TEXT);
+}
+
+/* Opening never runs anything, whatever the file is called; and a name is believed only when the content says nothing. */
+static void test_opening_never_runs_a_file(void) {
+    struct files_opening o = files_opening_of(FILEKIND_SCRIPT_SHELL, "holiday.png");
+    CHECK(o.how == FILES_OPEN_AS_TEXT && o.program == NULL); /* a script called a picture is shown as text */
+    CHECK(files_opening_of(FILEKIND_ELF_RISCV64, "film.mp4").how == FILES_OPEN_NOTHING); /* a program called a film */
+    CHECK(files_opening_of(FILEKIND_ZIP, "a.zip").how == FILES_OPEN_NOTHING && files_opening_of(FILEKIND_PDF, "a.pdf").how == FILES_OPEN_NOTHING);
+    o = files_opening_of(FILEKIND_UNKNOWN, "cut.mp4");
+    CHECK(o.how == FILES_OPEN_WITH && strcmp(o.program, "/usr/bin/rio-vlc") == 0); /* the name, when the content says nothing */
+    CHECK(files_opening_of(FILEKIND_UNKNOWN, "data.bin").how == FILES_OPEN_NOTHING && files_opening_of(FILEKIND_UNKNOWN, "x.txt").how == FILES_OPEN_NOTHING);
+}
+
 int main(void) {
+    test_the_content_chooses_the_program();
+    test_opening_never_runs_a_file();
     test_disks_that_wait_to_be_opened();
     test_choosing();
     test_folders_first_then_names();

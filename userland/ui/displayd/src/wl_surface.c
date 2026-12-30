@@ -31,8 +31,7 @@ static void content_free(struct canvas *c) {
 /* ── the window ─────────────────────────────────────────────────────────── */
 
 static struct canvas_rect place_for(struct wls *w, int32_t width, int32_t height) {
-    int32_t step = (int32_t)(w->placed++ % 8u) * CASCADE;
-    return (struct canvas_rect){FIRST_X + step, FIRST_Y + step, width, height};
+    return rect_cascade((struct canvas_rect){FIRST_X, FIRST_Y, width, height}, w->placed++, CASCADE, scene_zoom_area(w->scene));
 }
 
 int32_t wls_title_rows(const struct wls_surface *s) {

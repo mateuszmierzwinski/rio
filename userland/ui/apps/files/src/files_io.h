@@ -2,6 +2,7 @@
 #ifndef RIO_FILES_IO_H
 #define RIO_FILES_IO_H
 
+#include "filekind.h"
 #include "files.h"
 
 /* The folder's entries, unsorted, without "." and "..": 0, or -1 with errno
@@ -33,6 +34,10 @@ struct files_details {
 };
 
 /* 0, or -1 with errno. */
+/* What the file at `path` holds, by its first FILEKIND_PEEK bytes;
+ * FILEKIND_UNKNOWN when it cannot be opened or read. */
+enum filekind files_io_kind(const char *path);
+
 int files_details_of(const char *path, struct files_details *out);
 
 #endif

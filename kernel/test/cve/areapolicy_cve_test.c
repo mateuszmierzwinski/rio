@@ -107,9 +107,12 @@ static void test_port_lines(void) {
         "port a send=/x", "port a", "port a size=1M owner=/x", "port a rw=/x owner=/y", "port a ro=/x",
         "area a size=1M owner=/x", "area a size=1M send=/x", "port a owner=relative", "port a owner=/x/../y",
         "port a owner=/x@sha256:00", "port A owner=/x", "port a owner=", "port a owners=/x", "port a sender=/x",
-        "port a owner=/x send=/a send=/b send=/c send=/d send=/e send=/f send=/g send=/h send=/i send=/j send=/k "
-        "send=/l send=/m send=/n send=/o send=/p", /* 17 members */
     };
+    char crowded[1024] = "port a owner=/x";
+    for (unsigned i = 0; i < AREAPOLICY_MEMBERS_MAX; i++) { /* the owner and as many senders as members there may be: one too many */
+        strcat(crowded, " send=/s");
+    }
+    KTEST_CHECK(parse(crowded) == -1);
     KTEST_CHECK(parse("port core.servers.display.wayland owner=/sbin/displayd send=/bin/simple-shm@sha256:" HASH
                       "\n") == 0);
     KTEST_CHECK(line.op == AREAPOLICY_PORT && line.size == 0u && line.members == 2u &&

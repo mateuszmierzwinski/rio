@@ -102,7 +102,7 @@ const struct launch_entry *launch_pulled_warning(const char *model);
 
 
 /* The Menu's submenus (Matt, 2026-12-27; Multimedia 2026-12-29), in the order it shows them. */
-enum launch_category { LAUNCH_ACCESSORIES, LAUNCH_GRAPHICS, LAUNCH_MULTIMEDIA, LAUNCH_SYSTEM, LAUNCH_CATEGORIES };
+enum launch_category { LAUNCH_ACCESSORIES, LAUNCH_GAMES, LAUNCH_GRAPHICS, LAUNCH_MULTIMEDIA, LAUNCH_SYSTEM, LAUNCH_CATEGORIES };
 
 const char *launch_category_name(enum launch_category c);
 enum icon launch_category_icon(enum launch_category c);

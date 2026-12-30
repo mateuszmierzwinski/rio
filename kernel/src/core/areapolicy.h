@@ -24,7 +24,12 @@
 
 #define AREAPOLICY_NAME_MAX 63u
 #define AREAPOLICY_PATH_MAX 255u
-#define AREAPOLICY_MEMBERS_MAX 16u
+/* How many programs one area or port may name. 16 until 2026-12-30, when the
+ * desktop's window areas reached it: every program that opens a window is a
+ * member of them, and a line with a seventeenth was refused whole, leaving
+ * no program able to open a window. A member is 290 bytes in each of the 16
+ * areas' and 16 ports' tables: 48 of them make those tables 445 KiB. */
+#define AREAPOLICY_MEMBERS_MAX 48u
 #define AREAPOLICY_SIZE_MAX (64ull << 20)
 
 enum areapolicy_op { AREAPOLICY_AREA, AREAPOLICY_DROP, AREAPOLICY_PORT };
