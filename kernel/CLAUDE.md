@@ -767,7 +767,12 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   what the registers are told (both pure, host-tested). Tables are always loaded (the standard's where a camera left
   them out). `/proc/jpu` says what it has done; **reading `/proc/jputest` decodes a pattern picture and compares it
   with a software decoder's** (within one level; 0.18 ms for 64x48 once the unit is on, 55 ms the first time, which is
-  the power domain coming on). Its memory is past the caches, so nothing is synced. No device node yet.
+  the power domain coming on). **`/dev/jpeg-decoder`** (`kernel/jpunode.c`): a write is a JPEG and decodes it,
+  `JPEG_DECODER_INFO` says what came of it, reads take the picture (luma, then Cb and Cr side by side). The stream is
+  memory past the caches; **the picture is ordinary cached memory, synced for the unit when taken and dropped from the
+  caches after each decode** (read past the caches a 1080p picture took 69 ms to hand out, so 7.9). A camera's 720p
+  picture decodes in 5.4 ms and its 1080p in 10.3, within two levels of a software decoder's everywhere
+  (`tests/video/jpegdec`). The wait for the unit is a spin with the kernel lock held: to be made a sleep.
 - **One hart at the cache controller's flush register at a time** (2026-12-29): `ccache_flush_range` takes a lock
   of the controller's own for a few lines at a turn. The kernel lock used to keep the harts apart there without
   anybody having meant it to; with the areas' flush made outside that lock two harts can be at the one register.

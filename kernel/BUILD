@@ -3095,6 +3095,7 @@ cc_library(
         "src/kernel/vpu_session.c",
         "src/kernel/vpudev.c",
         "src/kernel/jpudev.c",
+        "src/kernel/jpunode.c",
         "src/kernel/jpu_selftest.c",
         "src/kernel/fbdev.c",
         "src/kernel/fdobjects.c",

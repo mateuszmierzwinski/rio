@@ -3914,6 +3914,7 @@ static void bring_up_display(uint64_t dtb) {
         jpudev_install(&fdt);
         (void)procfs_add("/proc/jpu", jpudev_status);
         (void)procfs_add("/proc/jputest", jpudev_selftest_file);
+        (void)jpudev_node_install(&video);
         if (cmdline_has(boot_cmdline, "minikern.jputest")) {
             (void)jpudev_selftest();
         }

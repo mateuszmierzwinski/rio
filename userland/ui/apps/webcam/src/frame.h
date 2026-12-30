@@ -27,6 +27,27 @@ struct frame_mode {
  * than the picture needs: false, and nothing is written. */
 bool frame_from_yuy2(const uint8_t *yuy2, size_t bytes, uint32_t width, uint32_t height, uint32_t *px);
 
+/* **A picture as the chip's JPEG unit gives it** (/dev/jpeg-decoder, plan
+ * K10.12): a plane of luma and a plane of Cb and Cr side by side, in JPEG's
+ * own full range. `chroma_across` and `chroma_down` say how many luma
+ * samples one chroma pair serves each way (2 and 1 for a camera's 4:2:2,
+ * 2 and 2 for 4:2:0, 1 and 1 for 4:4:4). */
+struct frame_planes {
+    const uint8_t *luma, *chroma;
+    uint32_t width, height;
+    uint32_t luma_stride, chroma_stride;
+    uint32_t chroma_across, chroma_down;
+};
+
+/* Every `step`th pixel of every `step`th row into opaque pixels: a picture
+ * (width / step) x (height / step). A window a third as wide as the picture
+ * is filled from a ninth of its samples, with no scaling pass after. False,
+ * with nothing written, for a step of 0 or planes that make no sense. */
+bool frame_from_planes(const struct frame_planes *p, uint32_t step, uint32_t *px);
+
+/* The largest step that still leaves a picture at least as large as the space it is shown in; 1 at least. */
+uint32_t frame_step_for(uint32_t picture_w, uint32_t picture_h, uint32_t space_w, uint32_t space_h);
+
 /* The largest rectangle of the picture's shape inside `space`, in its middle. */
 struct canvas_rect frame_fit(int32_t picture_w, int32_t picture_h, struct canvas_rect space);
 

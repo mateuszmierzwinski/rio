@@ -28,6 +28,46 @@ bool frame_from_yuy2(const uint8_t *yuy2, size_t bytes, uint32_t width, uint32_t
     return true;
 }
 
+/* JPEG's own range (JFIF): luma and chroma both use all 256 levels. */
+static uint32_t pixel_of_full(int32_t y, int32_t cb, int32_t cr) {
+    int32_t d = cb - 128, e = cr - 128;
+    uint32_t r = clamp8(y + ((1436 * e + 512) >> 10)), g = clamp8(y - ((352 * d + 731 * e + 512) >> 10)),
+             b = clamp8(y + ((1815 * d + 512) >> 10));
+    return 0xff000000u | (r << 16) | (g << 8) | b;
+}
+
+/* One row of pixels from a row of luma and the row of chroma that serves it.
+ * `half` is whether a chroma pair serves two luma samples across. No
+ * division in here: it runs once for every pixel of every picture, and a
+ * division a pixel made a 640 x 360 picture cost 29 ms (2026-12-30). */
+static void row_from_planes(const uint8_t *luma, const uint8_t *chroma, uint32_t w, uint32_t step, bool half, uint32_t *px) {
+    for (uint32_t x = 0, at = 0; x < w; x++, at += step) {
+        const uint8_t *c = chroma + (half ? at & ~1u : 2u * at);
+        px[x] = pixel_of_full(luma[at], c[0], c[1]);
+    }
+}
+
+bool frame_from_planes(const struct frame_planes *p, uint32_t step, uint32_t *px) {
+    uint32_t w = step != 0 ? p->width / step : 0, h = step != 0 ? p->height / step : 0;
+    bool across_ok = p->chroma_across == 1u || p->chroma_across == 2u, down_ok = p->chroma_down == 1u || p->chroma_down == 2u;
+    if (w == 0 || h == 0 || !across_ok || !down_ok || p->luma == NULL || p->chroma == NULL) {
+        return false;
+    }
+    for (uint32_t y = 0, row = 0; y < h; y++, row += step) {
+        row_from_planes(p->luma + (size_t)row * p->luma_stride, p->chroma + (size_t)(row >> (p->chroma_down - 1u)) * p->chroma_stride, w,
+                        step, p->chroma_across == 2u, px + (size_t)y * w);
+    }
+    return true;
+}
+
+uint32_t frame_step_for(uint32_t picture_w, uint32_t picture_h, uint32_t space_w, uint32_t space_h) {
+    uint32_t step = 1;
+    while (space_w != 0 && space_h != 0 && picture_w / (step + 1u) >= space_w && picture_h / (step + 1u) >= space_h) {
+        step++;
+    }
+    return step;
+}
+
 struct canvas_rect frame_fit(int32_t picture_w, int32_t picture_h, struct canvas_rect space) {
     int64_t w = space.w, h = space.h;
     if (picture_w <= 0 || picture_h <= 0 || space.w <= 0 || space.h <= 0) {

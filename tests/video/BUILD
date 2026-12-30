@@ -26,3 +26,16 @@ cc_binary(
         "-Werror",
     ],
 )
+
+# A JPEG file decoded by the chip's JPEG unit through /dev/jpeg-decoder, timed
+# (plan K10.12). For the board.
+cc_binary(
+    name = "jpegdec",
+    srcs = ["jpegdec.c"],
+    copts = [
+        "-std=gnu11",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+)

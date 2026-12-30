@@ -8,7 +8,7 @@
  * into ~/Pictures. A camera pulled out says so in the window; one plugged
  * in is found again within a second.
  *
- *   rio-webcam
+ *   rio-webcam [<width>x<height>]     the size to begin at, when the camera has it
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -100,6 +100,8 @@ static bool start_at(const struct frame_mode *m) {
     return s.bytes != NULL;
 }
 
+static uint32_t wanted_w, wanted_h; /* the size named when the program was started, if any */
+
 /* The camera opened and asked what it offers; started at the size chosen. */
 static void find_the_camera(void) {
     s.fd = open(DEVICE, O_RDWR | O_CLOEXEC);
@@ -109,6 +111,10 @@ static void find_the_camera(void) {
         return;
     }
     s.choices = frame_choices(s.offered.mode, s.offered.count, s.choice);
+    for (uint32_t i = 0; i < s.choices && wanted_w != 0; i++) {
+        s.chosen = s.choice[i].width == wanted_w && s.choice[i].height == wanted_h ? i : s.chosen;
+    }
+    wanted_w = 0; /* asked for once, at the start */
     s.chosen = s.chosen < s.choices ? s.chosen : 0;
     s.note[0] = '\0';
     if (s.choices == 0 || !start_at(&s.choice[s.chosen])) {
@@ -128,12 +134,70 @@ static bool room_for(uint32_t w, uint32_t h) {
     return s.shown.px != NULL;
 }
 
-/* The picture just read made pixels: YUYV converted, a JPEG decoded. */
+/* ── the chip's JPEG unit (/dev/jpeg-decoder, plan K10.12) ─────────────── */
+
+static struct canvas_rect view_space(void);
+
+#define JPEG_DEVICE "/dev/jpeg-decoder"
+#define JPEG_DECODER_INFO 0x80204a01u
+
+struct jpeg_decoder_info {
+    uint32_t width, height, rows, luma_stride, chroma_stride, luma_bytes, chroma_bytes, sampling;
+};
+
+static int jpeg_unit = -2;  /* the device; -2 not looked for yet, -1 there is none (or another program has it) */
+static uint8_t *planes;     /* a picture as the unit gives it: luma, then Cb and Cr side by side */
+static uint32_t planes_room;
+static bool by_the_unit;    /* the picture shown was decoded by it: said in the bar */
+
+/* The picture the unit just decoded, read whole into `planes`. */
+static bool read_the_planes(uint32_t all) {
+    if (planes_room < all) {
+        free(planes);
+        planes = malloc(all);
+        planes_room = planes != NULL ? all : 0;
+    }
+    for (uint32_t got = 0; planes != NULL && got < all;) {
+        long r = read(jpeg_unit, planes + got, all - got);
+        if (r <= 0) {
+            return false;
+        }
+        got += (uint32_t)r;
+    }
+    return planes != NULL;
+}
+
+/* The JPEG just read decoded by the unit, and made pixels at the size the
+ * window shows: every `step`th sample each way, so a 1080p picture in a
+ * window a third as wide costs a ninth of the conversion and no scaling.
+ * False when there is no unit or it would not: the processor decodes then. */
+static bool decode_by_the_unit(long n) {
+    static const uint32_t across[] = {0, 0, 2, 2, 1}, down[] = {0, 0, 2, 1, 1}; /* by the unit's word for the sampling */
+    struct jpeg_decoder_info info;
+    struct canvas_rect space = view_space();
+    uint32_t step;
+    jpeg_unit = jpeg_unit == -2 ? open(JPEG_DEVICE, O_RDWR | O_CLOEXEC) : jpeg_unit;
+    if (jpeg_unit < 0 || write(jpeg_unit, s.bytes, (size_t)n) != n || ioctl(jpeg_unit, JPEG_DECODER_INFO, &info) != 0 ||
+        info.sampling > 4u || !read_the_planes(info.luma_bytes + info.chroma_bytes)) {
+        return false;
+    }
+    step = frame_step_for(info.width, info.height, (uint32_t)space.w, (uint32_t)space.h);
+    return room_for(info.width / step, info.height / step) &&
+           frame_from_planes(&(struct frame_planes){planes, planes + info.luma_bytes, info.width, info.height, info.luma_stride,
+                                                    info.chroma_stride, across[info.sampling], down[info.sampling]},
+                             step, s.shown.px);
+}
+
+/* The picture just read made pixels: YUYV converted, a JPEG decoded (by the chip's JPEG unit where it will, else by a processor). */
 static bool make_pixels(long n) {
     struct canvas decoded = {0};
     if (s.running.format == FRAME_YUY2) {
         return room_for(s.running.width, s.running.height) &&
                frame_from_yuy2(s.bytes, (size_t)n, s.running.width, s.running.height, s.shown.px);
+    }
+    by_the_unit = decode_by_the_unit(n);
+    if (by_the_unit) {
+        return true;
     }
     if (picture_decode(s.bytes, (size_t)n, &decoded) != 0) {
         return false;
@@ -240,7 +304,7 @@ static void draw_the_bar(void) {
     }
     snprintf(said, sizeof said, "%s", s.note);
     if (s.note[0] == '\0' && s.fd >= 0) {
-        snprintf(said, sizeof said, "%u pictures a second", s.rate);
+        snprintf(said, sizeof said, "%u pictures a second%s", s.rate, by_the_unit && s.running.format != FRAME_YUY2 ? ", JPEG unit" : "");
     }
     (void)canvas_text(c, &s.font, photo.x + photo.w + 16, photo.y + 20, 13.0f, said, look_grey());
     ui_damage(&s.ui, &s.win, bar);
@@ -280,16 +344,20 @@ static void fill_around(struct canvas_rect space, struct canvas_rect to) {
 static void draw_the_picture(void) {
     struct canvas_rect space = view_space(), to = frame_fit(s.shown.width, s.shown.height, space);
     struct canvas *c = &s.win.canvas;
-    if (s.fd < 0 || s.shown.px == NULL || to.w <= 0 || !stage_room(to.w, to.h)) {
+    const struct canvas *from;
+    bool as_it_is = s.shown.width == to.w && s.shown.height == to.h;
+    if (s.fd < 0 || s.shown.px == NULL || to.w <= 0 || (!as_it_is && !stage_room(to.w, to.h))) {
         canvas_fill(c, space, canvas_rgba(0, 0, 0, 255));
         ui_damage(&s.ui, &s.win, space);
         return;
     }
-    canvas_scale(&staged, (struct canvas_rect){0, 0, to.w, to.h}, &s.shown, (struct canvas_rect){0, 0, s.shown.width, s.shown.height});
+    if (!as_it_is) { /* a picture already the size it is shown at (the JPEG unit's are made so) needs no scaling pass */
+        canvas_scale(&staged, (struct canvas_rect){0, 0, to.w, to.h}, &s.shown, (struct canvas_rect){0, 0, s.shown.width, s.shown.height});
+    }
+    from = as_it_is ? &s.shown : &staged;
     fill_around(space, to);
     for (int32_t y = 0; y < to.h; y++) {
-        memcpy(c->px + (size_t)(to.y + y) * (size_t)c->stride + (size_t)to.x, staged.px + (size_t)y * (size_t)staged.stride,
-               (size_t)to.w * 4u);
+        memcpy(c->px + (size_t)(to.y + y) * (size_t)c->stride + (size_t)to.x, from->px + (size_t)y * (size_t)from->stride, (size_t)to.w * 4u);
     }
     ui_damage(&s.ui, &s.win, space);
 }
@@ -367,8 +435,12 @@ static bool load_font(const char *path) {
     return ok;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     static const char font[] = "/usr/share/fonts/inter/Inter-Medium.ttf";
+    if (argc > 1 && sscanf(argv[1], "%ux%u", &wanted_w, &wanted_h) != 2) {
+        fprintf(stderr, "usage: rio-webcam [<width>x<height>]\n");
+        return 2;
+    }
     if (!load_font(font) || !canvas_font_is(&s.font, font)) {
         fprintf(stderr, "rio-webcam: no font\n");
         return 1;

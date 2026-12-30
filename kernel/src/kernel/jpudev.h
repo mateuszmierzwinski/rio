@@ -10,6 +10,7 @@
 
 #include "core/fdt.h"
 #include "core/jpeghdr.h"
+#include "kernel/chardev.h"
 
 struct jpu_picture {
     uint32_t width, height;         /* the picture's own */
@@ -29,8 +30,29 @@ void jpudev_install(const struct fdt *fdt);
  * KERR_NODEV when the unit would not come on. */
 int jpudev_decode(const uint8_t *bytes, uint32_t n, struct jpu_picture *out);
 
+/* The same for a file its caller puts into the unit's own stream memory,
+ * which saves a copy of it: `jpudev_stage` gives room for `n` bytes there,
+ * the caller fills it, and `jpudev_decode_staged` decodes what it put. */
+#define JPUDEV_FILE_MAX (8u << 20)
+int jpudev_stage(uint32_t n, uint8_t **at);
+int jpudev_decode_staged(uint32_t n, struct jpu_picture *out);
+
 /* /proc/jpu: whether the unit is on, what it is, and what it has decoded. */
 uint32_t jpudev_status(char *out, uint32_t room);
+
+/* /dev/jpeg-decoder, for programs: a JPEG written to it is decoded (the
+ * write's answer is the file's length, or the refusal), JPEG_DECODER_INFO
+ * says what came of it, and one read takes the picture: its luma, then its
+ * Cb and Cr side by side. One program at a time has it open. */
+#define JPEG_DECODER_INFO 0x80204a01u
+struct jpeg_decoder_info {
+    uint32_t width, height; /* the picture's own */
+    uint32_t rows;          /* rows written: whole MCUs, at least `height` */
+    uint32_t luma_stride, chroma_stride;
+    uint32_t luma_bytes, chroma_bytes;
+    uint32_t sampling;      /* enum jpeg_sampling: 2 is 4:2:0, 3 is 4:2:2, 4 is 4:4:4 */
+};
+int jpudev_node_install(const struct device_owner *owner);
 
 /* A small picture decoded and compared with what a software decoder gives:
  * said on the console (`minikern.jputest` runs it at boot). 0, or how it failed. */

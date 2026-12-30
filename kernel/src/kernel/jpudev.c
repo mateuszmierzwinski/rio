@@ -5,6 +5,7 @@
 
 #include "arch/riscv/timer.h"
 #include "core/console.h"
+#include "core/area.h"
 #include "core/errno.h"
 #include "core/jpuplan.h"
 #include "drivers/jpu_jh7110.h"
@@ -80,7 +81,14 @@
 #define DC_SYMBOLS 12u
 #define AC_SYMBOLS 162u
 
-static struct dma_mem stream, output; /* past the caches: the unit reads and writes them, no sync either way */
+/* The stream is past the caches: a processor writes it once and the unit
+ * reads it, with no sync. **The picture is ordinary, cached memory**, because
+ * a program reads it with a processor and reading memory past the caches is
+ * a trip to DRAM for every load (69 ms to hand a 1080p picture out, against
+ * the 10 ms its decoding took: 2026-12-30). The unit does not look in the
+ * caches, so what a processor left there is written out when the memory is
+ * taken, and the picture's range is dropped from the caches after each decode. */
+static struct dma_mem stream, output;
 static bool ready;                    /* the unit is on and its controller reset */
 static uint64_t decoded, refused, last_ns, worst_ns;
 
@@ -118,8 +126,8 @@ static int make_ready(void) {
 }
 
 /* Memory of at least `bytes` in one run below 4 GiB, past the caches; what is there is kept when it is enough. */
-static int room(struct dma_mem *m, const char *name, uint64_t bytes) {
-    const struct dma_request want = {.name = name, .bytes = bytes, .one_run = true, .snoops = false};
+static int room(struct dma_mem *m, const char *name, uint64_t bytes, bool cached) {
+    const struct dma_request want = {.name = name, .bytes = bytes, .one_run = true, .snoops = cached};
     int rc;
     if (m->area != NULL && m->bytes >= bytes) {
         return KERR_OK;
@@ -129,6 +137,9 @@ static int room(struct dma_mem *m, const char *name, uint64_t bytes) {
     if (rc == KERR_OK && dma_address(m, m->bytes - 1u) > UINT32_MAX) {
         dma_free(m);
         rc = KERR_NOMEM;
+    }
+    if (rc == KERR_OK && cached) {
+        area_sync_for_device(m->area, 0, m->bytes);
     }
     return rc;
 }
@@ -272,17 +283,14 @@ static int the_units_word(void) {
     return !said ? KERR_TIMEDOUT : (status & STATUS_DONE) != 0 ? KERR_OK : KERR_IO;
 }
 
-/* The file into the stream memory, with nothing but zeros after it to the end of what the unit may read. */
-static int give_the_stream(const uint8_t *bytes, uint32_t n, const struct jpu_plan *p) {
-    uint64_t want = ((uint64_t)p->stream_end + JPU_STREAM_SLACK + 1023u) / 1024u * 1024u;
-    int rc = room(&stream, "jpu.stream", want);
-    rc = rc != KERR_OK ? rc : room(&output, "jpu.picture", (uint64_t)p->luma_bytes + p->chroma_bytes);
-    if (rc != KERR_OK) {
-        return rc;
-    }
-    memcpy(stream.cpu, bytes, n);
-    memset((uint8_t *)stream.cpu + n, 0, (size_t)(want - n));
-    return KERR_OK;
+static uint64_t stream_room_for(uint32_t n) {
+    return (((uint64_t)n + JPU_PAGE - 1u) / JPU_PAGE * JPU_PAGE + JPU_STREAM_SLACK + 1023u) / 1024u * 1024u;
+}
+
+int jpudev_stage(uint32_t n, uint8_t **at) {
+    int rc = n == 0 || n > JPUDEV_FILE_MAX ? KERR_INVAL : room(&stream, "jpu.stream", stream_room_for(n), false);
+    *at = rc == KERR_OK ? stream.cpu : NULL;
+    return rc;
 }
 
 /* Runs the unit over what was prepared. */
@@ -298,16 +306,27 @@ static int run(const struct jpeg_header *h, const struct jpu_plan *p) {
     return the_units_word();
 }
 
-int jpudev_decode(const uint8_t *bytes, uint32_t n, struct jpu_picture *out) {
+/* The staged file's headers read and the unit run over it; nothing but zeros after the file to the end of what the unit may read. */
+static int decode_what_is_staged(uint32_t n, struct jpeg_header *h, struct jpu_plan *p) {
+    int rc = stream.area == NULL || stream_room_for(n) > stream.bytes ? KERR_INVAL : jpeg_header_parse(stream.cpu, n, h);
+    jpeg_header_standard_tables(h);
+    rc = rc != KERR_OK ? rc : jpu_plan_make(h, n, p);
+    rc = rc != KERR_OK ? rc : make_ready();
+    rc = rc != KERR_OK ? rc : room(&output, "jpu.picture", (uint64_t)p->luma_bytes + p->chroma_bytes, true);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    memset((uint8_t *)stream.cpu + n, 0, (size_t)(stream_room_for(n) - n));
+    rc = run(h, p);
+    area_sync_for_cpu(output.area, 0, (uint64_t)p->luma_bytes + p->chroma_bytes);
+    return rc;
+}
+
+int jpudev_decode_staged(uint32_t n, struct jpu_picture *out) {
     static struct jpeg_header h; /* 2 KiB of tables: not on a kernel stack; one decode at a time, under the kernel lock */
     struct jpu_plan p;
     uint64_t began = timer_ns();
-    int rc = jpeg_header_parse(bytes, n, &h);
-    jpeg_header_standard_tables(&h);
-    rc = rc != KERR_OK ? rc : jpu_plan_make(&h, n, &p);
-    rc = rc != KERR_OK ? rc : make_ready();
-    rc = rc != KERR_OK ? rc : give_the_stream(bytes, n, &p);
-    rc = rc != KERR_OK ? rc : run(&h, &p);
+    int rc = decode_what_is_staged(n, &h, &p);
     if (rc != KERR_OK) {
         refused++;
         return rc;
@@ -320,6 +339,17 @@ int jpudev_decode(const uint8_t *bytes, uint32_t n, struct jpu_picture *out) {
                                 .sampling = jpeg_header_sampling(&h), .luma = output.cpu,
                                 .chroma = (const uint8_t *)output.cpu + p.luma_bytes, .took_ns = last_ns};
     return KERR_OK;
+}
+
+int jpudev_decode(const uint8_t *bytes, uint32_t n, struct jpu_picture *out) {
+    uint8_t *at = NULL;
+    int rc = jpudev_stage(n, &at);
+    if (rc != KERR_OK) {
+        refused++;
+        return rc;
+    }
+    memcpy(at, bytes, n);
+    return jpudev_decode_staged(n, out);
 }
 
 uint32_t jpudev_status(char *out, uint32_t room_) {
