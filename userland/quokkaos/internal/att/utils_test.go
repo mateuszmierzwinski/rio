@@ -136,6 +136,47 @@ func TestAnswerWithNothingToServe(t *testing.T) {
 	}
 }
 
+func TestCharacteristics(t *testing.T) {
+	if got := CharacteristicsRequest(0x10, 0x20); !bytes.Equal(got, []byte{0x08, 0x10, 0, 0x20, 0, 0x03, 0x28}) {
+		t.Errorf("% x", got)
+	}
+	got, err := ParseCharacteristics([]byte{0x09, 7, 0x11, 0, 0x12, 0x12, 0, 0x33, 0x2a, 0x13, 0, 0x06, 0x14, 0, 0x4e, 0x2a})
+	if err != nil || len(got) != 2 || got[0].Declared != 0x11 || got[0].Value != 0x12 || got[0].Properties&PropertyNotify == 0 || got[0].Name.String() != "2a33" {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	if got[1].Name.String() != "2a4e" || got[1].Properties&PropertyNotify != 0 {
+		t.Errorf("%+v", got[1])
+	}
+	for name, bad := range map[string][]byte{
+		"a name of 3 bytes":              {0x09, 8, 0x11, 0, 0x12, 0x12, 0, 1, 2, 3},
+		"a value before its declaration": {0x09, 7, 0x11, 0, 0x12, 0x05, 0, 0x33, 0x2a},
+		"a declaration at handle 0":      {0x09, 7, 0, 0, 0x12, 0x12, 0, 0x33, 0x2a},
+		"cut short":                      {0x09, 7, 0x11, 0, 0x12},
+	} {
+		if _, err := ParseCharacteristics(bad); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestWriteAndNotice(t *testing.T) {
+	if got := WriteRequest(0x0013, NotifyOn()); !bytes.Equal(got, []byte{0x12, 0x13, 0, 1, 0}) {
+		t.Errorf("% x", got)
+	}
+	n, ok := ParseNotice([]byte{0x1b, 0x12, 0, 1, 0xff, 2})
+	if !ok || n.Handle != 0x12 || !bytes.Equal(n.Value, []byte{1, 0xff, 2}) {
+		t.Errorf("%+v %v", n, ok)
+	}
+	if n, ok = ParseNotice([]byte{0x1b, 0x12, 0}); !ok || len(n.Value) != 0 {
+		t.Errorf("an empty notice: %+v %v", n, ok)
+	}
+	for _, other := range [][]byte{nil, {0x1b, 0x12}, {0x1d, 0x12, 0, 1}} {
+		if _, ok := ParseNotice(other); ok {
+			t.Errorf("% x was taken for a notice", other)
+		}
+	}
+}
+
 func BenchmarkExchangeMTURequest(b *testing.B) {
 	for b.Loop() {
 		_ = ExchangeMTURequest(247)
@@ -205,5 +246,37 @@ func BenchmarkAnswerWithNothingToServe(b *testing.B) {
 	pdu := []byte{0x10, 1, 0, 0xff, 0xff, 0, 0x28}
 	for b.Loop() {
 		_ = AnswerWithNothingToServe(pdu)
+	}
+}
+
+func BenchmarkCharacteristicsRequest(b *testing.B) {
+	for b.Loop() {
+		_ = CharacteristicsRequest(1, 0xffff)
+	}
+}
+
+func BenchmarkParseCharacteristics(b *testing.B) {
+	pdu := []byte{0x09, 7, 0x11, 0, 0x12, 0x12, 0, 0x33, 0x2a}
+	for b.Loop() {
+		_, _ = ParseCharacteristics(pdu)
+	}
+}
+
+func BenchmarkWriteRequest(b *testing.B) {
+	for b.Loop() {
+		_ = WriteRequest(0x13, NotifyOn())
+	}
+}
+
+func BenchmarkNotifyOn(b *testing.B) {
+	for b.Loop() {
+		_ = NotifyOn()
+	}
+}
+
+func BenchmarkParseNotice(b *testing.B) {
+	pdu := []byte{0x1b, 0x12, 0, 1, 0xff, 2}
+	for b.Loop() {
+		_, _ = ParseNotice(pdu)
 	}
 }

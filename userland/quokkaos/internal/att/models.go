@@ -17,6 +17,9 @@ const (
 	OpReadByTypeResponse  byte = 0x09
 	OpReadByGroupRequest  byte = 0x10
 	OpReadByGroupResponse byte = 0x11
+	OpWriteRequest        byte = 0x12
+	OpWriteResponse       byte = 0x13
+	OpNotification        byte = 0x1b
 )
 
 // DefaultMTU is the largest unit either side may send before a larger one is agreed.
@@ -32,6 +35,8 @@ const CodeAttributeNotFound byte = 0x0a
 const (
 	TypePrimaryService uint16 = 0x2800
 	TypeDeviceName     uint16 = 0x2a00
+	TypeCharacteristic uint16 = 0x2803 // a characteristic's declaration
+	TypeNotifySwitch   uint16 = 0x2902 // the descriptor that turns a characteristic's notices on
 )
 
 // LastHandle is the highest handle an attribute can have.
@@ -74,4 +79,23 @@ type Refusal struct {
 
 func (r Refusal) Error() string {
 	return fmt.Sprintf("att: request %02x about handle %04x refused with code %02x", r.Request, r.Handle, r.Code)
+}
+
+// Characteristic is one characteristic as its declaration gives it: where
+// the declaration is, what may be done with the value, where the value is,
+// and its name.
+type Characteristic struct {
+	Declared   uint16
+	Properties byte // bit 1 read, bit 3 write, bit 4 notify
+	Value      uint16
+	Name       UUID
+}
+
+// PropertyNotify is the bit of Properties that says the device can send the value unasked.
+const PropertyNotify byte = 0x10
+
+// Notice is a value a device sent unasked.
+type Notice struct {
+	Handle uint16
+	Value  []byte
 }

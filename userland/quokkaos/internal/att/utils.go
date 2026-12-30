@@ -112,3 +112,50 @@ func AnswerWithNothingToServe(pdu []byte) []byte {
 	}
 	return []byte{OpError, pdu[0], 0, 0, CodeNotSupported}
 }
+
+// CharacteristicsRequest asks for the characteristics declared between two handles.
+func CharacteristicsRequest(start, end uint16) []byte {
+	return ranged(OpReadByTypeRequest, start, end, TypeCharacteristic)
+}
+
+// ParseCharacteristics reads the answer to CharacteristicsRequest: each
+// entry is the declaration's handle, the properties, the value's handle and
+// a name of 2 or 16 bytes. A value that is not after its declaration is
+// refused: a client that followed it would walk backwards.
+func ParseCharacteristics(pdu []byte) ([]Characteristic, error) {
+	found, err := ParseAttributes(pdu)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Characteristic, 0, len(found))
+	for _, a := range found {
+		if len(a.Value) != 5 && len(a.Value) != 19 {
+			return nil, ErrMalformed
+		}
+		c := Characteristic{Declared: a.Handle, Properties: a.Value[0], Value: binary.LittleEndian.Uint16(a.Value[1:]), Name: UUID(a.Value[3:])}
+		if c.Declared == 0 || c.Value <= c.Declared {
+			return nil, ErrMalformed
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// WriteRequest writes a value to one attribute and asks for an answer.
+func WriteRequest(handle uint16, value []byte) []byte {
+	pdu := binary.LittleEndian.AppendUint16([]byte{OpWriteRequest}, handle)
+	return append(pdu, value...)
+}
+
+// NotifyOn is the value that, written to a characteristic's notify switch, turns its notices on.
+func NotifyOn() []byte {
+	return []byte{0x01, 0x00}
+}
+
+// ParseNotice reads a unit as a value sent unasked; false when it is not one.
+func ParseNotice(pdu []byte) (Notice, bool) {
+	if len(pdu) < 3 || pdu[0] != OpNotification {
+		return Notice{}, false
+	}
+	return Notice{Handle: binary.LittleEndian.Uint16(pdu[1:]), Value: pdu[3:]}, true
+}
