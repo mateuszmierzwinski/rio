@@ -11,3 +11,5 @@ areas boot
 # it there when they start (Matt, 2026-12-23: the panel said none was running).
 # network applies a manual address chosen in System Settings, after the
 # kernel's own DHCP (a script not listed here goes in default, as this does).
+# bluetoothd goes in default too (2026-12-30, plan P1.8): the panel shows its
+# icon only while the service runs; nothing waits for it.

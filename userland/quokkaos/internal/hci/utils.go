@@ -197,3 +197,57 @@ func AddressFromText(text string) (Address, error) {
 	}
 	return a, nil
 }
+
+// showable makes a name another device chose safe to put on a line of a
+// file or a menu: printable ASCII and valid UTF-8 letters kept, every
+// control character (a new line above all) made a space, cut to MaxName.
+func showable(raw []byte) string {
+	text := strings.ToValidUTF8(string(raw), "")
+	out := make([]rune, 0, len(text))
+	for _, r := range text {
+		if r < 0x20 || r == 0x7f {
+			r = ' '
+		}
+		out = append(out, r)
+	}
+	if len(out) > MaxName {
+		out = out[:MaxName]
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// ParseHeard reads advertising data: fields of a length, a type and that
+// many bytes less one. A full name wins over a short one. A field that runs
+// past the end ends the reading; what was read before it is kept.
+func ParseHeard(data []byte) Heard {
+	var h Heard
+	full := false
+	for len(data) >= 2 {
+		n := int(data[0])
+		if n == 0 || n > len(data)-1 {
+			break
+		}
+		kind, value := data[1], data[2:1+n]
+		switch {
+		case kind == adFullName || (kind == adShortName && !full):
+			h.Name, full = showable(value), full || kind == adFullName
+		case kind == adAppearance && len(value) == 2:
+			h.Appearance = binary.LittleEndian.Uint16(value)
+		}
+		data = data[1+n:]
+	}
+	return h
+}
+
+// Text writes an address as people do: highest byte first, colons between.
+func (a Address) Text() string {
+	const digits = "0123456789abcdef"
+	out := make([]byte, 0, 17)
+	for i := len(a) - 1; i >= 0; i-- {
+		out = append(out, digits[a[i]>>4], digits[a[i]&0x0f])
+		if i > 0 {
+			out = append(out, ':')
+		}
+	}
+	return string(out)
+}

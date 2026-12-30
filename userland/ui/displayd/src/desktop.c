@@ -8,6 +8,7 @@
 
 #include "effects.h"
 #include "launch.h"
+#include "rects.h"
 
 #define INK look_ink()
 #define GREY look_grey()
@@ -236,8 +237,19 @@ static void clock_and_date(struct canvas *c, const struct panel_state *st) {
 #define STATUS_DIM (look_dark() ? 0xff66728au : 0xffa9b3bdu) /* an icon whose thing is not there */
 #define STATUS_FOOT 22         /* the icons' top, from the panel's foot */
 #define STATUS_SOUND_X 22      /* the sound icon, from the network icon */
+#define STATUS_BT_X 46         /* the Bluetooth icon, from the network icon */
+#define FOOT_SHEET_GAP 8       /* between a sheet and the screen's edges */
 #define TIP_PX 13.0f
 #define TIP_PAD 9
+
+/* Bluetooth's mark, small: an upright and the two points to its right. */
+static void bluetooth_icon(struct canvas *c, int32_t x, int32_t y, canvas_color ink) {
+    const float upper[6] = {(float)x + 3, (float)y - 1, (float)x + 8, (float)y + 2.5f, (float)x + 3, (float)y + 6};
+    const float lower[6] = {(float)x + 3, (float)y + 5, (float)x + 8, (float)y + 8.5f, (float)x + 3, (float)y + 12};
+    canvas_fill(c, (struct canvas_rect){x + 2, y - 1, 2, 13}, ink);
+    canvas_triangle(c, upper, ink);
+    canvas_triangle(c, lower, ink);
+}
 
 /* Wired network (a plug's two prongs on a body) and sound (a speaker and a
  * wave), small, at the panel's foot: what the board has, each dimmed when it
@@ -253,12 +265,24 @@ static void status_icons(struct canvas *c, const struct panel_state *st, int32_t
     canvas_triangle(c, cone, sound);
     canvas_fill(c, (struct canvas_rect){PAD + 32, y + 3, 1, 4}, sound);
     canvas_fill(c, (struct canvas_rect){PAD + 34, y + 1, 1, 8}, sound);
+    if (st->bt_there) {
+        bluetooth_icon(c, PAD + STATUS_BT_X, y, st->bt_on ? STATUS_INK : STATUS_DIM);
+    }
+}
+
+struct canvas_rect desktop_foot_sheet_place(struct canvas_rect panel_at, struct canvas_rect screen, int32_t w, int32_t h) {
+    struct canvas_rect at = {panel_at.x + panel_at.w - w, panel_at.y + panel_at.h - 44 - h, w, h};
+    (void)rect_moved_inside(at, rect_grow(screen, -FOOT_SHEET_GAP), &at); /* a screen smaller than the sheet leaves it where it was */
+    return at;
 }
 
 enum panel_status desktop_panel_status_at(struct canvas_rect at, int32_t x, int32_t y) {
     int32_t px = x - at.x - PAD, py = y - (at.y + at.h - STATUS_FOOT);
-    if (py < -6 || py >= 17 || px < -5 || px >= STATUS_SOUND_X + 18) {
+    if (py < -6 || py >= 17 || px < -5 || px >= STATUS_BT_X + 14) {
         return PANEL_STATUS_NONE;
+    }
+    if (px >= STATUS_BT_X - 5) {
+        return PANEL_STATUS_BLUETOOTH; /* the caller knows whether the icon is there */
     }
     return px < STATUS_SOUND_X - 4 ? PANEL_STATUS_NETWORK : PANEL_STATUS_SOUND;
 }

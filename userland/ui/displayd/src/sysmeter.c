@@ -188,6 +188,13 @@ static void sample_sound(struct panel_state *st, const char *areas) {
     snprintf(st->sound_text, sizeof st->sound_text, "%s", st->sound_on ? "Sound: on" : "Sound: no sound server running");
 }
 
+/* What the Bluetooth service last wrote: whether there is a controller, whether it is on, and the words for it. */
+static void sample_bluetooth(struct panel_state *st, const char *status) {
+    st->bt_there = btsheet_parse(status, &st->bt);
+    st->bt_on = st->bt_there && st->bt.enabled;
+    snprintf(st->bt_text, sizeof st->bt_text, "%s", st->bt_on ? "Bluetooth: on" : "Bluetooth: off");
+}
+
 void sysmeter_sample(struct sysmeter *m, struct panel_state *st, double now) {
     static char text[8192];
     uint32_t percent;
@@ -206,5 +213,6 @@ void sysmeter_sample(struct sysmeter *m, struct panel_state *st, double now) {
     }
     sample_address(st);
     sample_sound(st, read_file("/proc/areas", text, sizeof text) ? text : "");
+    sample_bluetooth(st, read_file("/run/bluetoothd.status", text, sizeof text) ? text : "");
     m->primed = true;
 }

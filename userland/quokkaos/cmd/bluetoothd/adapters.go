@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/btstate"
 )
 
 // receiveRoom holds the longest packet the kernel gives: a kind byte, a
@@ -70,4 +73,73 @@ func (f dirFirmware) Read(name string) ([]byte, error) {
 		return nil, errOutsideDirectory
 	}
 	return os.ReadFile(filepath.Join(f.dir, name)) // #nosec G304 -- the name is one of this program's own constants, checked local above
+}
+
+// fileStatus is the status as a file: written beside itself and moved into
+// place, so a reader never sees half of one.
+type fileStatus struct{ path string }
+
+func (f fileStatus) Write(text string) error {
+	part := f.path + ".part"
+	if err := os.WriteFile(part, []byte(text), 0o644); err != nil { // #nosec G306 -- the desktop's panel reads it; it holds nothing secret
+		return err
+	}
+	return os.Rename(part, f.path)
+}
+
+// commandFileMost bounds one command file: the longest is "connect" and an address.
+const commandFileMost = 64
+
+// spoolCommands is the desktop's commands as files in a directory: one
+// command a file, written under a name that starts with a dot and renamed,
+// so a file seen here is whole. (minikern has no named pipes; a directory
+// needs nothing of the kernel.) The oldest name is taken first.
+type spoolCommands struct{ dir string }
+
+// newSpool makes the directory, empty: commands left from a service that is gone are not this one's.
+func newSpool(dir string) (spoolCommands, error) {
+	if err := os.RemoveAll(dir); err != nil {
+		return spoolCommands{}, err
+	}
+	return spoolCommands{dir: dir}, os.MkdirAll(dir, 0o700)
+}
+
+// Next takes the next command, if one waits. A file that is no command
+// (too long, not a regular file's worth of text, nonsense) is removed and
+// passed over.
+func (s spoolCommands) Next() (btstate.Command, bool) {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return btstate.Command{}, false
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") || !e.Type().IsRegular() {
+			continue
+		}
+		path := filepath.Join(s.dir, e.Name())
+		text, err := readSmall(path, commandFileMost)
+		_ = os.Remove(path)
+		if cmd, bad := btstate.ParseCommand(text); err == nil && bad == nil {
+			return cmd, true
+		}
+	}
+	return btstate.Command{}, false
+}
+
+// readSmall reads a file of at most `most` bytes; a longer one is an error.
+func readSmall(path string, most int64) (string, error) {
+	f, err := os.Open(path) // #nosec G304 -- a name this program just listed in its own directory
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	buf := make([]byte, most+1)
+	n, err := io.ReadFull(f, buf)
+	if err == nil {
+		return "", errCommandTooLong
+	}
+	if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return "", err
+	}
+	return string(buf[:n]), nil
 }

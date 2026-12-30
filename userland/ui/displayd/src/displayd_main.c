@@ -123,6 +123,11 @@ static struct {
     struct launch_entry icon_menu_row[ICON_MENU_ROWS];
     uint32_t icon_menu_rows;
     int32_t icon_menu_lit;
+    uint32_t full;          /* the window that has the whole screen, or 0 */
+    bool full_panel_was_under; /* where the panel was before it took the screen */
+    uint32_t btsheet;       /* the Bluetooth sheet's window, when it is open */
+    enum btsheet_part bt_lit; /* the part of it under the pointer */
+    uint32_t bt_lit_index;
     uint32_t volume;        /* the volume sheet's window, when it is open */
     bool volume_held, volume_link_lit; /* its slider is being dragged; its link is under the pointer */
     struct streams_area *sound; /* the sound server's volumes, attached when the sheet first opens */
@@ -259,6 +264,31 @@ static void next_window(void) {
 static void zoom(uint32_t id, bool on) {
     if (id != 0 && !clients_zoom(&d.clients, id, on, scene_zoom_area(&d.scene)) && d.has_wayland) {
         (void)wls_zoom(&d.wayland, id, on);
+    }
+}
+
+/* A program's window takes the whole screen, or gives it back
+ * (REQ_FULLSCREEN): maximized, with the panel under the windows while it
+ * lasts and where it was before afterwards. One window at a time. */
+static void fullscreen(uint32_t id, bool on) {
+    if (on && d.full == 0) {
+        d.full = id, d.full_panel_was_under = d.scene.panel_under;
+        zoom(id, true);
+        scene_set_panel_under(&d.scene, true);
+    } else if (!on && d.full == id && id != 0) {
+        zoom(id, false);
+        scene_set_panel_under(&d.scene, d.full_panel_was_under);
+        d.full = 0;
+    }
+}
+
+/* A window that had the whole screen and is gone (its program ended
+ * without giving the screen back): the panel returns to where it was. */
+static void fullscreen_outlived(void) {
+    struct canvas_rect at;
+    if (d.full != 0 && scene_place(&d.scene, d.full, &at) != 0) {
+        scene_set_panel_under(&d.scene, d.full_panel_was_under);
+        d.full = 0;
     }
 }
 
@@ -850,6 +880,83 @@ static bool icon_press(int32_t x, int32_t y) {
     return i >= 0;
 }
 
+/* The status icon at a place on the screen: the Bluetooth one only when it is drawn. */
+static enum panel_status status_icon_at(int32_t x, int32_t y) {
+    enum panel_status which = desktop_panel_status_at(d.scene.panel_at, x, y);
+    return which == PANEL_STATUS_BLUETOOTH && !d.panel_state.bt_there ? PANEL_STATUS_NONE : which;
+}
+
+/* ── the Bluetooth sheet (Matt, 2026-12-30, plan P1.8) ─────────────────── */
+
+#define BT_COMMANDS "/run/bluetoothd.cmd.d"
+
+static void close_bluetooth(void) {
+    if (d.btsheet != 0) {
+        scene_close(&d.scene, d.btsheet);
+        d.btsheet = 0;
+    }
+    d.bt_lit = BTSHEET_NOTHING;
+}
+
+static void draw_bluetooth(void) {
+    int32_t h = btsheet_height(&d.panel_state.bt);
+    btsheet_draw(scene_surface(&d.scene, d.btsheet), d.panel_state.font, &d.panel_state.bt, d.bt_lit, d.bt_lit_index);
+    scene_window_changed(&d.scene, d.btsheet, (struct canvas_rect){0, 0, BTSHEET_WIDTH, h});
+}
+
+static void open_bluetooth(void) {
+    int32_t h = btsheet_height(&d.panel_state.bt);
+    d.btsheet = scene_open(&d.scene, desktop_foot_sheet_place(d.scene.panel_at, scene_zoom_area(&d.scene), BTSHEET_WIDTH, h));
+    if (d.btsheet != 0) {
+        draw_bluetooth();
+    }
+}
+
+/* One command for the Bluetooth service: a file in its directory, written
+ * under a hidden name and renamed, so the service never reads half of one. */
+static void tell_bluetooth(const char *command) {
+    static uint32_t serial;
+    char part[96], whole[96];
+    FILE *f;
+    snprintf(part, sizeof part, BT_COMMANDS "/.d%u", serial);
+    snprintf(whole, sizeof whole, BT_COMMANDS "/d%08u", serial++);
+    f = fopen(part, "w");
+    if (f != NULL) {
+        fputs(command, f);
+        fclose(f);
+        (void)rename(part, whole);
+    }
+}
+
+/* The pointer while the Bluetooth sheet is open. True when the sheet took
+ * it: the row under it is picked out, and a press on the switch or on a
+ * device goes to the service as a command. A press off the sheet closes it
+ * and is then whatever it would have been. */
+static bool bluetooth_pointer(int32_t x, int32_t y, uint32_t buttons) {
+    struct canvas_rect at;
+    bool fresh = (buttons & 1u) != 0 && (d.wm.buttons & 1u) == 0, on_sheet;
+    char command[BTSHEET_COMMAND];
+    uint32_t index = 0;
+    enum btsheet_part part;
+    if (d.btsheet == 0 || scene_place(&d.scene, d.btsheet, &at) != 0) {
+        return false;
+    }
+    on_sheet = rect_overlaps(at, (struct canvas_rect){x, y, 1, 1});
+    part = on_sheet ? btsheet_part_at(&d.panel_state.bt, x - at.x, y - at.y, &index) : BTSHEET_NOTHING;
+    if (fresh && !on_sheet && status_icon_at(x, y) != PANEL_STATUS_BLUETOOTH) {
+        close_bluetooth();
+        return false;
+    }
+    if (fresh && btsheet_command(&d.panel_state.bt, part, index, command)) {
+        tell_bluetooth(command);
+    }
+    if (part != d.bt_lit || index != d.bt_lit_index) {
+        d.bt_lit = part, d.bt_lit_index = index;
+        draw_bluetooth();
+    }
+    return on_sheet;
+}
+
 /* ── the volume sheet (Matt, 2026-12-30, plan P1.10) ───────────────────── */
 
 static void close_volume(void) {
@@ -880,7 +987,16 @@ static void open_volume(void) {
 /* A press on the panel's sound icon: the volume sheet opens, or closes
  * (it opened the mixer from 2026-12-24 until this sheet). */
 static bool status_press(int32_t x, int32_t y) {
-    if (!panel_reachable(x, y) || desktop_panel_status_at(d.scene.panel_at, x, y) != PANEL_STATUS_SOUND) {
+    enum panel_status which = panel_reachable(x, y) ? status_icon_at(x, y) : PANEL_STATUS_NONE;
+    if (which == PANEL_STATUS_BLUETOOTH) {
+        if (d.btsheet != 0) {
+            close_bluetooth();
+        } else {
+            open_bluetooth();
+        }
+        return true;
+    }
+    if (which != PANEL_STATUS_SOUND) {
         return false;
     }
     if (d.volume != 0) {
@@ -996,7 +1112,7 @@ static void on_pointer(void *ctx, int32_t x, int32_t y, uint32_t buttons) {
         d.wm.x = x, d.wm.y = y, d.wm.buttons = buttons; /* held: the release starts nothing */
         return;
     }
-    if (volume_pointer(x, y, buttons) || launcher_pressed(x, y, buttons)) {
+    if (volume_pointer(x, y, buttons) || bluetooth_pointer(x, y, buttons) || launcher_pressed(x, y, buttons)) {
         d.wm.x = x, d.wm.y = y, d.wm.buttons = buttons; /* held: the release starts nothing */
         return;
     }
@@ -1083,7 +1199,7 @@ static void fresh_surface(uint32_t slot, uint32_t offset, uint32_t bytes) {
 
 /* Programs' windows, when the policy gives displayd the window areas. */
 static void serve_programs(void) {
-    const struct clients_ports ports = {.alive = alive, .wake = shared_wake, .fresh = fresh_surface};
+    const struct clients_ports ports = {.alive = alive, .wake = shared_wake, .fresh = fresh_surface, .fullscreen = fullscreen};
     bool on = client_areas_map(&d.areas);
     clients_init(&d.clients, on ? d.areas.control : NULL, d.areas.surface, &d.scene, d.panel_state.font, ports);
     clients_look(&d.clients, d.look); /* the look was taken before there was anybody to tell */
@@ -1130,8 +1246,7 @@ static void close_tip(void) {
 /* Which status icon the pointer is on now, and since when: a change takes
  * the tip down. */
 static void note_hover(void) {
-    enum panel_status over = panel_reachable(d.wm.x, d.wm.y)
-                                 ? desktop_panel_status_at(d.scene.panel_at, d.wm.x, d.wm.y) : PANEL_STATUS_NONE;
+    enum panel_status over = panel_reachable(d.wm.x, d.wm.y) ? status_icon_at(d.wm.x, d.wm.y) : PANEL_STATUS_NONE;
     if (over != d.tip_over) {
         d.tip_over = over, d.tip_since = now();
         close_tip();
@@ -1141,7 +1256,8 @@ static void note_hover(void) {
 /* The tip of the icon the pointer has rested on: what the panel last
  * sampled for it (the address; whether a sound server runs). */
 static void show_tip_when_rested(void) {
-    const char *text = d.tip_over == PANEL_STATUS_NETWORK ? d.panel_state.net_text : d.panel_state.sound_text;
+    const char *const texts[] = {d.panel_state.net_text, d.panel_state.sound_text, d.panel_state.bt_text};
+    const char *text = d.tip_over >= 0 ? texts[d.tip_over] : "";
     struct canvas_rect at;
     if (d.tip != 0 || d.tip_over == PANEL_STATUS_NONE || now() - d.tip_since < TIP_REST_S) {
         return;
@@ -1848,6 +1964,9 @@ struct looked {
     struct panel_meter meter[PANEL_METERS];
     bool net_up, sound_on;
     char net_text[PANEL_STATUS_TEXT], sound_text[PANEL_STATUS_TEXT];
+    bool bt_there, bt_on;
+    char bt_text[PANEL_STATUS_TEXT];
+    struct btsheet_state bt;
     char blank[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME]; /* the disks that are not formatted */
     uint32_t blanks;
     struct launch_volume volume[LAUNCH_VOLUMES]; /* the mounted volumes of disks that may be pulled out */
@@ -1992,6 +2111,8 @@ static void *keep_looking(void *unused) {
         l.net_up = shadow.net_up, l.sound_on = shadow.sound_on;
         memcpy(l.net_text, shadow.net_text, sizeof l.net_text);
         memcpy(l.sound_text, shadow.sound_text, sizeof l.sound_text);
+        l.bt_there = shadow.bt_there, l.bt_on = shadow.bt_on, l.bt = shadow.bt;
+        memcpy(l.bt_text, shadow.bt_text, sizeof l.bt_text);
         atomic_fetch_add(&look.made, 1);
         memcpy(&look.latest, &l, sizeof l);
         atomic_fetch_add(&look.made, 1);
@@ -2085,11 +2206,28 @@ static void warn_of_a_pulled_disk(const struct looked *l) {
     }
 }
 
+/* What the Bluetooth service says now, taken into the panel; an open sheet
+ * is drawn again when what it shows changed (opened again when its height
+ * did), and closed when the controller is gone. */
+static void take_bluetooth(const struct looked *l) {
+    bool changed = memcmp(&d.panel_state.bt, &l->bt, sizeof l->bt) != 0;
+    d.panel_state.bt_there = l->bt_there, d.panel_state.bt_on = l->bt_on, d.panel_state.bt = l->bt;
+    memcpy(d.panel_state.bt_text, l->bt_text, sizeof l->bt_text);
+    if (d.btsheet != 0 && changed) {
+        close_bluetooth();
+        if (l->bt_there) {
+            open_bluetooth();
+        }
+    }
+}
+
 /* What a look found, taken into the desktop: the meters as they are, and the
  * settings, the zone and a farewell only when they changed (their files are
  * then read here: once, when the user changed something). */
 static bool take_the_look(const struct looked *l) {
-    bool icons_changed = d.panel_state.net_up != l->net_up || d.panel_state.sound_on != l->sound_on;
+    bool icons_changed = d.panel_state.net_up != l->net_up || d.panel_state.sound_on != l->sound_on ||
+                         d.panel_state.bt_there != l->bt_there || d.panel_state.bt_on != l->bt_on;
+    take_bluetooth(l);
     memcpy(d.panel_state.meter, l->meter, sizeof l->meter);
     d.panel_state.net_up = l->net_up, d.panel_state.sound_on = l->sound_on;
     memcpy(d.panel_state.net_text, l->net_text, sizeof l->net_text);
@@ -2137,6 +2275,7 @@ static void take_what_came(double t, int minute) {
     note_hover();
     show_tip_when_rested();
     notices();
+    fullscreen_outlived();
     keys_follow_the_top();
     bool changed = windows_changed() || (d.has_demo && demo_step(&d.demo, &d.scene, t, !d.has_input)) || minute != d.panel_state.minute;
     if (a_new_look(&l)) {

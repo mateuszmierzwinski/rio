@@ -130,3 +130,19 @@ type BufferSize struct {
 	PacketBytes uint16
 	Packets     uint16
 }
+
+// The fields of advertising data read here (Assigned Numbers, "Common Data Types").
+const (
+	adShortName  byte = 0x08
+	adFullName   byte = 0x09
+	adAppearance byte = 0x19
+)
+
+// MaxName is the most of a device's name that is kept: what a status line shows.
+const MaxName = 48
+
+// Heard is what one advertisement says of its sender, for a list a person reads.
+type Heard struct {
+	Name       string // its name for itself, made safe to show; "" when it gave none
+	Appearance uint16 // what kind of thing it says it is (0: not said); 0x03c1 a keyboard, 0x03c2 a mouse
+}

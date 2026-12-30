@@ -1,6 +1,10 @@
 package main
 
-import "context"
+import (
+	"context"
+
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/btstate"
+)
 
 // Transport carries whole HCI packets to and from one controller, each led
 // by its kind byte.
@@ -14,6 +18,16 @@ type Transport interface {
 // Firmware gives a maker's file by its name under the firmware directory.
 type Firmware interface {
 	Read(name string) ([]byte, error)
+}
+
+// CommandSource gives the desktop's commands one at a time; false when none waits.
+type CommandSource interface {
+	Next() (btstate.Command, bool)
+}
+
+// StatusWriter puts the service's status where the desktop reads it, whole or not at all.
+type StatusWriter interface {
+	Write(text string) error
 }
 
 // Logger is where the service says what it did.

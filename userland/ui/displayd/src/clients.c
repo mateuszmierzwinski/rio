@@ -326,6 +326,8 @@ static void handle(struct clients *c, uint32_t i, const struct window_request *r
         scene_raise(c->scene, r->x > 0 ? (uint32_t)r->x : 0);
     } else if (w != NULL && r->kind == REQ_CURSOR) {
         w->pointer = r->x > 0 && (uint32_t)r->x < POINTER_SHAPES ? (uint32_t)r->x : POINTER_ARROW;
+    } else if (w != NULL && r->kind == REQ_FULLSCREEN && c->ports.fullscreen != NULL) {
+        c->ports.fullscreen(w->scene_id, r->x != 0);
     } else if (w != NULL && r->kind == REQ_RESIZABLE) {
         w->resizable = true;
         draw_frame(c, w);

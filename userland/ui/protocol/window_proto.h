@@ -82,6 +82,12 @@ enum window_request_kind {
      * the front (a task manager's "Switch To"). A number that is no window's
      * does nothing. */
     REQ_ACTIVATE = 12,
+    /* handle, x: 1 the window takes the whole screen (a film: Matt,
+     * 2026-12-29, "Double click on video should fullscreen it"), 0 it goes
+     * back to where and what it was. For a window that said REQ_RESIZABLE:
+     * the new size comes as EV_CONFIGURE, as for maximizing; the panel goes
+     * under the windows meanwhile. */
+    REQ_FULLSCREEN = 13,
     REQ_CURSOR = 9,  /* handle, x: a window_pointer: the pointer's shape while it is over this window's content */
 };
 

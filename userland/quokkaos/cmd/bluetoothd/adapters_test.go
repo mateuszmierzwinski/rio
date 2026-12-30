@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,5 +77,64 @@ func TestDeviceTransport(t *testing.T) {
 	_ = d.Send([]byte{1})
 	if _, err = d.Receive(ended); !errors.Is(err, context.Canceled) {
 		t.Errorf("a context already ended, with a packet waiting: %v", err)
+	}
+}
+
+func TestFileStatus(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "status")
+	out := fileStatus{path: path}
+	if err := out.Write("present 1\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Write("present 0\n"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "present 0\n" {
+		t.Errorf("%q, %v", got, err)
+	}
+	if _, err := os.Stat(path + ".part"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the part file was left: %v", err)
+	}
+	if err := (fileStatus{path: filepath.Join(t.TempDir(), "no", "such", "dir")}).Write("x"); err == nil {
+		t.Error("writing where there is no directory did not fail")
+	}
+}
+
+func TestSpoolCommands(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "cmd.d")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "stale"), []byte("disable\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spool, err := newSpool(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, waiting := spool.Next(); waiting {
+		t.Fatal("a command from before the service started was taken")
+	}
+	for name, text := range map[string]string{"2": "enable\n", "1": "connect a1:b2:c3:d4:e5:f6\n", ".3": "disable\n", "0": "nonsense\n",
+		"00": strings.Repeat("x", 4000)} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "05"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	first, ok1 := spool.Next()
+	second, ok2 := spool.Next()
+	_, ok3 := spool.Next()
+	if !ok1 || !ok2 || ok3 || first.Verb != "connect" || second.Verb != "enable" {
+		t.Errorf("%+v %v, %+v %v, a third: %v", first, ok1, second, ok2, ok3)
+	}
+	left, _ := os.ReadDir(dir)
+	if len(left) != 2 { // the half-written one and the directory: neither is a command file
+		t.Errorf("%d left in the directory", len(left))
+	}
+	if _, waiting := (spoolCommands{dir: filepath.Join(dir, "none")}).Next(); waiting {
+		t.Error("a command from a directory that is not there")
 	}
 }

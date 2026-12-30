@@ -4,7 +4,7 @@
 
 #include "effects.h"
 #include "look.h"
-#include "rects.h"
+#include "desktop.h"
 
 #define PAD 14
 #define TRACK_Y 44
@@ -13,17 +13,13 @@
 #define SLIDER_TOP 28
 #define SLIDER_FOOT 60
 #define LINK_TOP 64
-#define GAP 8 /* between the sheet and the panel's foot, and the screen's edges */
 
 static const struct canvas_rect track = {PAD, TRACK_Y, VOLSHEET_WIDTH - 2 * PAD, TRACK_H};
 
 #define ACCENT 0xff2fc8b0u /* the slider's filled part: the teal the mixer's faders use */
 
 struct canvas_rect volsheet_place(struct canvas_rect panel_at, struct canvas_rect screen) {
-    struct canvas_rect at = {panel_at.x + panel_at.w - VOLSHEET_WIDTH, panel_at.y + panel_at.h - 44 - VOLSHEET_HEIGHT, VOLSHEET_WIDTH,
-                             VOLSHEET_HEIGHT};
-    (void)rect_moved_inside(at, rect_grow(screen, -GAP), &at); /* a screen smaller than the sheet leaves it where it was */
-    return at;
+    return desktop_foot_sheet_place(panel_at, screen, VOLSHEET_WIDTH, VOLSHEET_HEIGHT);
 }
 
 enum volsheet_part volsheet_part_at(int32_t x, int32_t y) {

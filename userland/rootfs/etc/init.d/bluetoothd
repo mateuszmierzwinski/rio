@@ -1,0 +1,11 @@
+#!/sbin/openrc-run
+description="Bluetooth: the controller made ready (a Realtek dongle's patch loaded), devices in range listed for the desktop"
+command=/sbin/bluetoothd
+# In the background, in the default runlevel: nothing waits for it. With no
+# dongle it cannot open /dev/bluetooth and leaves; it is tried again a few
+# times and then left alone until the next boot (a dongle plugged in later
+# needs `rc-service bluetoothd restart` until the service watches for one).
+respawn_policy=always
+respawn_delay=2s..30s
+respawn_max=5
+respawn_period=120s

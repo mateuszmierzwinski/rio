@@ -49,6 +49,9 @@ struct clients_ports {
     /* Bytes of connection `slot`'s surface the GPU drew, made fresh for
      * reading (the kernel drops them from the caches); NULL: none drawn so. */
     void (*fresh)(uint32_t slot, uint32_t offset, uint32_t bytes);
+    /* A program asks that its window `id` take the whole screen, or give it
+     * back (REQ_FULLSCREEN); NULL: nobody to ask, the request does nothing. */
+    void (*fullscreen)(uint32_t id, bool on);
 };
 
 struct clients {

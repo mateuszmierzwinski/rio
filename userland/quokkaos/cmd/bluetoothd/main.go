@@ -14,6 +14,8 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/btstate"
 )
 
 var (
@@ -21,6 +23,8 @@ var (
 	firmwareDir = flag.String("firmware", "/lib/firmware", "where makers' firmware files are (a Realtek controller's patch is rtl_bt/... under it)")
 	listenFor   = flag.Duration("listen", 0, "after the controller is ready, scan and inquire this long, say what was heard, and leave")
 	peer        = flag.String("services", "", "after the controller is ready, connect to this low-energy device (aa:bb:cc:dd:ee:ff), list its services, and leave")
+	statusPath  = flag.String("status", "/run/bluetoothd.status", "where the service writes what it hears, for the desktop")
+	commandPath = flag.String("commands", "/run/bluetoothd.cmd.d", "the directory the desktop puts its commands into, one a file (made empty at start)")
 	peerRandom  = flag.Bool("random", false, "with -services: the address is a random one, not a public one")
 )
 
@@ -71,8 +75,20 @@ func run(ctx context.Context, device, firmwareDir string, t task) error {
 	case t.connect:
 		return listServices(ctx, c, logger, t)
 	}
-	<-ctx.Done()
-	return nil
+	return serve(ctx, c, id, logger)
+}
+
+// serve runs the service proper: the search for devices, the status for the
+// desktop and the desktop's commands, until told to stop.
+func serve(ctx context.Context, c *controller, id identity, logger Logger) error {
+	commands, err := newSpool(*commandPath)
+	if err != nil {
+		return err
+	}
+	out := fileStatus{path: *statusPath}
+	defer func() { _ = out.Write(btstate.Status{}.Text()) }() // gone: the desktop's icon goes with it
+	logger.Printf("serving: status in %s, commands from %s", *statusPath, *commandPath)
+	return newService(c, id, out, time.Now).run(ctx, commands)
 }
 
 // listenOnce scans and inquires for a while and says what answered.

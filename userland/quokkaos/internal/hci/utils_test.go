@@ -3,6 +3,7 @@ package hci
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -231,6 +232,54 @@ func TestAddressFromText(t *testing.T) {
 	}
 }
 
+func TestShowable(t *testing.T) {
+	if got := showable([]byte("MX Anywhere 2S")); got != "MX Anywhere 2S" {
+		t.Errorf("%q", got)
+	}
+	if got := showable([]byte("evil\ndevice aa:bb 1 1\x00\x1b[2J")); strings.ContainsAny(got, "\n\x00\x1b") {
+		t.Errorf("control characters kept: %q", got)
+	}
+	if got := showable(bytes.Repeat([]byte("a"), 300)); len(got) != MaxName {
+		t.Errorf("%d characters", len(got))
+	}
+	if got := showable([]byte{0xff, 0xfe, 'o', 'k'}); got != "ok" {
+		t.Errorf("bytes that are no text: %q", got)
+	}
+}
+
+func TestParseHeard(t *testing.T) {
+	data := []byte{2, 0x01, 0x06, 3, 0x19, 0xc2, 0x03, 4, 0x08, 'M', 'X', ' ', 6, 0x09, 'M', 'o', 'u', 's', 'e'}
+	if h := ParseHeard(data); h.Name != "Mouse" || h.Appearance != 0x03c2 {
+		t.Errorf("%+v", h)
+	}
+	if h := ParseHeard([]byte{6, 0x09, 'M', 'o', 'u', 's', 'e', 3, 0x08, 'M', 'X'}); h.Name != "Mouse" {
+		t.Errorf("a short name after the full one: %+v", h)
+	}
+	for name, bad := range map[string][]byte{
+		"nothing":                 nil,
+		"a length past the end":   {9, 0x09, 'a'},
+		"a length of nothing":     {0, 0x09, 'a'},
+		"an appearance too short": {2, 0x19, 0xc2},
+	} {
+		if h := ParseHeard(bad); h != (Heard{}) {
+			t.Errorf("%s: %+v", name, h)
+		}
+	}
+	if h := ParseHeard([]byte{3, 0x09, 'o', 'k', 200, 0x09}); h.Name != "ok" {
+		t.Errorf("what came before a broken field is kept: %+v", h)
+	}
+}
+
+func TestAddressText(t *testing.T) {
+	a := Address{0xf6, 0xe5, 0xd4, 0xc3, 0xb2, 0xa1}
+	if a.Text() != "a1:b2:c3:d4:e5:f6" {
+		t.Errorf("%s", a.Text())
+	}
+	if back, err := AddressFromText(a.Text()); err != nil || back != a {
+		t.Errorf("there and back: %v, %v", back, err)
+	}
+}
+
 func BenchmarkCommand(b *testing.B) {
 	for b.Loop() {
 		_, _ = Command(OpLESetScanEnable, []byte{1, 0})
@@ -321,5 +370,26 @@ func BenchmarkParseData(b *testing.B) {
 func BenchmarkAddressFromText(b *testing.B) {
 	for b.Loop() {
 		_, _ = AddressFromText("a1:b2:c3:d4:e5:f6")
+	}
+}
+
+func BenchmarkShowable(b *testing.B) {
+	name := []byte("MX Anywhere 2S")
+	for b.Loop() {
+		_ = showable(name)
+	}
+}
+
+func BenchmarkParseHeard(b *testing.B) {
+	data := []byte{2, 0x01, 0x06, 3, 0x19, 0xc2, 0x03, 6, 0x09, 'M', 'o', 'u', 's', 'e'}
+	for b.Loop() {
+		_ = ParseHeard(data)
+	}
+}
+
+func BenchmarkAddressText(b *testing.B) {
+	a := Address{0xf6, 0xe5, 0xd4, 0xc3, 0xb2, 0xa1}
+	for b.Loop() {
+		_ = a.Text()
 	}
 }

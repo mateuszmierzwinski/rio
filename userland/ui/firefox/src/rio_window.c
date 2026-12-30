@@ -432,6 +432,15 @@ bool rio_window_resize(struct rio_window *w, int32_t width, int32_t height) {
     return ok;
 }
 
+void rio_window_fullscreen(struct rio_window *w, bool on) {
+    struct window_request r = {.kind = REQ_FULLSCREEN, .handle = w->handle, .x = on ? 1 : 0};
+    pthread_mutex_lock(&c.lock);
+    if (w->open) {
+        (void)put(&r);
+    }
+    pthread_mutex_unlock(&c.lock);
+}
+
 void rio_window_title(struct rio_window *w, const char *title) {
     struct window_request r = {.kind = REQ_TITLE, .handle = w->handle};
     snprintf(r.title, sizeof r.title, "%s", title != NULL ? title : "");

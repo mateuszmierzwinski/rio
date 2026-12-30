@@ -221,13 +221,16 @@ func TestTheBoardBootsOnScripts(t *testing.T) {
 	// sound server.
 	// network (2026-12-24) puts a manual address chosen in System Settings in
 	// place of the kernel's DHCP one; it needs nothing started before it.
+	// bluetoothd is in default since 2026-12-30 (plan P1.8: the panel shows a
+	// Bluetooth icon when a dongle is there, which needs the service running);
+	// it waits for nothing and nothing waits for it.
 	// timesyncd is in default since 2026-12-23: the boot no longer waits for
 	// the network's clock (Matt: the logo stayed for minutes).
-	if got := strings.Join(b.services(), " "); got != "areas binnacle displayd hostname network qmcd soundd sshd statsd timesyncd" {
+	if got := strings.Join(b.services(), " "); got != "areas binnacle bluetoothd displayd hostname network qmcd soundd sshd statsd timesyncd" {
 		t.Fatalf("services %s", got)
 	}
 	boot, def := b.startOrder("boot"), b.startOrder("default")
-	if fmt.Sprint(boot) != "[[areas hostname]]" || fmt.Sprint(def) != "[[areas network qmcd sshd statsd timesyncd] [binnacle displayd soundd]]" {
+	if fmt.Sprint(boot) != "[[areas hostname]]" || fmt.Sprint(def) != "[[areas bluetoothd network qmcd sshd statsd timesyncd] [binnacle displayd soundd]]" {
 		t.Fatalf("start order: boot %v, default %v", boot, def)
 	}
 	for _, levels := range [][][]string{boot, def} {
@@ -278,6 +281,7 @@ func (b *board) checkCommands(t *testing.T) {
 		"qmcd":        "supervise-daemon qmcd --start " + pid("qmcd") + "--respawn-policy always --respawn-delay 500ms..5s --respawn-max 10 --respawn-period 60s -- /bin/qmcd -addr :9910",
 		"sshd":        "supervise-daemon sshd --start " + pid("sshd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/sshd -addr :22",
 		"statsd":      "supervise-daemon statsd --start " + pid("statsd") + "--respawn-policy always --respawn-delay 500ms..5s --respawn-max 10 --respawn-period 60s -- /bin/statsd -addr :8088",
+		"bluetoothd":  "supervise-daemon bluetoothd --start " + pid("bluetoothd") + "--respawn-policy always --respawn-delay 2s..30s --respawn-max 5 --respawn-period 120s -- /sbin/bluetoothd",
 		"timesyncd":   "supervise-daemon timesyncd --start " + pid("timesyncd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/timesyncd -retry 5s",
 		"soundd":      "supervise-daemon soundd --start " + pid("soundd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/soundd -x -D",
 		"displayd":    "supervise-daemon displayd --start " + pid("displayd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/displayd -g",
@@ -286,7 +290,7 @@ func (b *board) checkCommands(t *testing.T) {
 		"areactl":     "areactl -dir /etc/rio/areas.d",
 		"rio-network": "rio-network boot",
 	}
-	if len(b.procs.runs) != 10 {
+	if len(b.procs.runs) != 11 {
 		t.Fatalf("%d programs ran", len(b.procs.runs))
 	}
 	for _, r := range b.procs.runs {

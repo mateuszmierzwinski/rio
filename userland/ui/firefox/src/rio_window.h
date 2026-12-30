@@ -79,6 +79,12 @@ void rio_window_close(struct rio_window *w);
 bool rio_window_resize(struct rio_window *w, int32_t width, int32_t height);
 void rio_window_title(struct rio_window *w, const char *title);
 
+/* Asks the desktop to give the window the whole screen (`on`), or to put
+ * it back where and as large as it was. The new size arrives as the same
+ * event a maximized window gets; the window draws nothing of its own around
+ * the picture meanwhile. Nothing happens for a window that cannot be resized. */
+void rio_window_fullscreen(struct rio_window *w, bool on);
+
 /* Small tab `index` (0 to RIO_TABS - 1) of the window: shown with `title`,
  * `active` or not, or taken away. The desktop draws them, the active one
  * with a close box, and reports a press as RIO_TAB; the program shows the

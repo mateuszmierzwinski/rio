@@ -16,6 +16,10 @@ var (
 	errListenRange = errors.New("-listen is between 0 and one minute")
 	// errOneTask is a command line that asks for two things at once.
 	errOneTask = errors.New("-listen and -services are one or the other")
+	// errCommandTooLong is a command file longer than any command.
+	errCommandTooLong = errors.New("a command file longer than a command")
+	// errNotHeard is a device the desktop names that the service has not heard.
+	errNotHeard = errors.New("that device is not in range")
 	// errDisconnected is a connection that ended while an answer was waited for.
 	errDisconnected = errors.New("the connection ended")
 	// errTooManyPieces is a frame that would need more packets than the controller holds at once.

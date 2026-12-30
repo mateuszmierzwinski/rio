@@ -15,6 +15,7 @@ cc_library(
     name = "core",
     srcs = [
         "src/beam.c",
+        "src/btsheet.c",
         "src/chrome.c",
         "src/clients.c",
         "src/demo.c",
@@ -31,6 +32,7 @@ cc_library(
     ],
     hdrs = [
         "src/beam.h",
+        "src/btsheet.h",
         "src/chrome.h",
         "src/clients.h",
         "src/demo.h",
@@ -232,4 +234,5 @@ cc_library(
     "desktop_test",
     "menu_test",
     "volsheet_test",
+    "btsheet_test",
 ]]
