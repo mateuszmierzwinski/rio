@@ -41,7 +41,7 @@ func ColumnOf(status string) string {
 // of work in progress waits for the reviewer (the reviewer's column is
 // everything that waits for them: Matt, 2026-12-29). A card that was put on
 // To do or Backlog stays there whatever was once asked of it: that is where
-// its work stands ("should not be in review - they need to land in ToDo").
+// its work stands (Matt, the same day: such cards "should not be in review").
 func Place(status string, waiting int) string {
 	column := ColumnOf(status)
 	if waiting > 0 && column == Progress {
