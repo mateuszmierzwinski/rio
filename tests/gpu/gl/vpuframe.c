@@ -99,7 +99,12 @@ static void quad(void) {
     glEnableVertexAttribArray(1), glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)(2 * sizeof(float)));
 }
 
-#define FRAMES_KEPT 16u
+/* One texture set for each frame the unit may hand out: as many as the
+ * kernel's most (vpu_pictures.c, SHOWN_MAX). With 16 here and 18 frames out
+ * (six the stream needs and twelve to spare), frames 16 and 17 were drawn
+ * from the textures of frames 0 and 1: twice in every eighteen pictures the
+ * screen showed another moment of the film (Matt, 2026-12-29). */
+#define FRAMES_KEPT 24u
 
 /* One frame converted into the bound picture and given back to the decoder.
  * A frame's memory is the same for the whole stream, so its textures are

@@ -27,6 +27,7 @@
 #include "effects.h"
 #include "mixer.h"
 #include "soundout.h"
+#include "usbin.h"
 #include "netconf.h"
 #include "picture.h"
 #include "wallpaper.h"
@@ -764,7 +765,7 @@ static uint32_t memory_fill(struct control *out) {
 
 /* ── Sound: the output, the 3D effect, the volumes ─────────────────────── */
 
-enum { SOUND_OUTPUT = 1, SOUND_FORMAT, SOUND_EFFECT, SOUND_MASTER, SOUND_PROGRAM /* + the program's slot */ };
+enum { SOUND_OUTPUT = 1, SOUND_INPUT, SOUND_FORMAT, SOUND_EFFECT, SOUND_MASTER, SOUND_PROGRAM /* + the program's slot */ };
 
 /* The streams area, mapped the first time it can be (the sound server may
  * start after this program). */
@@ -835,6 +836,37 @@ static void output_row(struct control *out, uint32_t *n) {
     }
 }
 
+/* The microphones there are now, kept for the row's choice to name one. */
+static struct usbin inputs[USBIN_MAX];
+static uint32_t input_count;
+
+/* Where sound is recorded from: a USB microphone that is plugged in. */
+static void input_row(struct control *out, uint32_t *n) {
+    char kernel[2048], choice[32];
+    uint32_t chosen;
+    struct control *c;
+    input_count = usbin_list(read_small_file(USBIN_LIST, kernel, sizeof kernel) ? kernel : NULL, inputs, USBIN_MAX);
+    if (input_count == 0) {
+        fact_add(out, n, FACT_NO_SHARE, "Input", "no microphone is plugged in");
+        return;
+    }
+    c = row(out, n, CONTROL_SELECT, SOUND_INPUT, "Input");
+    chosen = usbin_chosen(inputs, input_count, read_small_file(USBIN_CHOICE, choice, sizeof choice) ? choice : NULL);
+    for (uint32_t i = 0; i < input_count; i++) {
+        option_add(c, inputs[i].name, i == chosen);
+    }
+}
+
+/* The input chosen: its ids kept in a file the programs that record read. */
+static void choose_the_input(uint32_t which) {
+    char choice[32];
+    FILE *f = which < input_count && usbin_choice(&inputs[which], choice, sizeof choice) ? fopen(USBIN_CHOICE, "w") : NULL;
+    if (f != NULL) {
+        fputs(choice, f);
+        fclose(f);
+    }
+}
+
 /* The sound server started again with its new options: it is gone for a second, and what plays starts again. */
 static void restart_the_sound_server(void) {
     pid_t child = fork();
@@ -871,6 +903,7 @@ static uint32_t sound_fill(struct control *out) {
         return n;
     }
     output_row(out, &n);
+    input_row(out, &n);
     option_add(row(out, &n, CONTROL_SELECT, SOUND_FORMAT, "Format"), "48 kHz, stereo", true);
     effect_row(out, &n, a);
     volume_add(out, &n, SOUND_MASTER, "Global audio volume", mixer_master(a));
@@ -895,8 +928,8 @@ static uint32_t mixer_fill(struct control *out) {
  * period. The output is soundd's own option: chosen, the server starts again. The format has one choice. */
 static void sound_act(const struct control *c) {
     struct streams_area *a = sound_area();
-    if (c->id == SOUND_OUTPUT) {
-        choose_the_output(c->chosen);
+    if (c->id == SOUND_OUTPUT || c->id == SOUND_INPUT) {
+        (c->id == SOUND_OUTPUT ? choose_the_output : choose_the_input)(c->chosen);
         return;
     }
     if (a == NULL) {

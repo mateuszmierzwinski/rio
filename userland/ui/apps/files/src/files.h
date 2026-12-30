@@ -110,6 +110,10 @@ void files_free_name(const char *name, uint32_t attempt, char *out);
  * "File". By the name alone; the contents are not looked at. */
 const char *files_type(const char *name, bool dir);
 
+/* The program a file named `name` is opened with, when it is not the
+ * editor's: a film or a sound is VLC's. NULL for every other file. */
+const char *files_opener(const char *name);
+
 /* The foot's words about what is shown: "12 objects", "1 object", and with
  * one picked out "12 objects, 1 selected". Into out (room FILES_COUNT_TEXT). */
 #define FILES_COUNT_TEXT 64u

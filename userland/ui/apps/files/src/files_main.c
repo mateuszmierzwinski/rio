@@ -444,11 +444,17 @@ static void show(const char *path, bool visit) {
     }
 }
 
-/* A file opened in the editor, in a Terminal of its own; not waited for. */
+/* A file opened by the program for its kind (a film or a sound in VLC), or
+ * in the editor, in a Terminal of its own; not waited for. */
 static void edit(const char *path) {
+    const char *slash = strrchr(path, '/'), *opener = files_opener(slash != NULL ? slash + 1 : path);
     if (fork() == 0) {
         (void)setsid();
-        execl(TERMINAL, TERMINAL, "-e", EDITOR, path, (char *)NULL);
+        if (opener != NULL) {
+            execl(opener, opener, path, (char *)NULL);
+        } else {
+            execl(TERMINAL, TERMINAL, "-e", EDITOR, path, (char *)NULL);
+        }
         _exit(127);
     }
 }

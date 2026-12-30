@@ -68,7 +68,11 @@ cc_library(
     size = "small",
     srcs = ["test/%s.c" % name],
     copts = _COPTS,
-    deps = [":check", ":core"],
+    deps = [
+        ":check",
+        ":core",
+        ":usbin",
+    ],
 ) for name in [
     "engine_test",
     "frames_test",
@@ -76,6 +80,7 @@ cc_library(
     "resample_test",
     "stage_test",
     "stream_source_test",
+    "usbin_test",
     "usbout_test",
 ]]
 
@@ -109,6 +114,16 @@ cc_binary(
     ],
     copts = _COPTS,
     deps = [":stage_audiologic"],
+)
+
+# The microphones the kernel lists and the one a person chose (Settings and
+# the Sound Recorder read it).
+cc_library(
+    name = "usbin",
+    srcs = ["src/usbin.c"],
+    hdrs = ["src/usbin.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
 )
 
 # A program's side of the streams (the client library), and a tone through it.

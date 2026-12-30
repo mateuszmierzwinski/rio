@@ -1192,6 +1192,31 @@ static void mirror_what_is_shown(void) {
     screen_told_all(&d.screen);
 }
 
+/* **A faster mirror, for a test that reads the screen** (DISPLAYD_MIRROR_MS,
+ * unset in ordinary use): the buffer on the screen copied into /dev/fb0
+ * every so many milliseconds by a thread of its own, so that a program can
+ * sample what was shown many times a second (tests/video/barsample: a film
+ * whose every frame carries its number must never be seen going backwards).
+ * The thread lives as long as displayd; it reads what the looking thread's
+ * mirror reads and writes nothing else. */
+static void *mirror_often(void *milliseconds) {
+    long ms = (long)(intptr_t)milliseconds;
+    for (;;) {
+        mirror_what_is_shown();
+        nanosleep(&(struct timespec){ms / 1000, ms % 1000 * 1000000L}, NULL);
+    }
+    return NULL;
+}
+
+static void start_the_test_mirror(void) {
+    const char *asked = getenv("DISPLAYD_MIRROR_MS");
+    long ms = asked != NULL ? atol(asked) : 0;
+    pthread_t thread;
+    if (ms >= 5 && ms <= 1000 && pthread_create(&thread, NULL, mirror_often, (void *)(intptr_t)ms) == 0) {
+        (void)pthread_detach(thread);
+    }
+}
+
 /* /proc/display's two lines about the beam, read by the looking thread. DISPLAYD_NO_BEAM: never
  * (the control: frames are copied whenever they are finished, as before 2026-12-28). */
 static void look_at_the_beam(void) {
@@ -1865,6 +1890,7 @@ static void *keep_looking(void *unused) {
     struct looked l;
     (void)unused;
     sysmeter_init(&meters, &shadow);
+    start_the_test_mirror();
     for (;;) {
         sysmeter_sample(&meters, &shadow, now());
         mirror_what_is_shown();

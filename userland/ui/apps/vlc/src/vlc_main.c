@@ -23,6 +23,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <vlc/vlc.h>
 
@@ -38,7 +41,12 @@
 #define START_H 120
 #define MARGIN 12   /* the window's glass around the picture: every window's content keeps off its borders */
 #define STEP_MS 10000 /* what Left and Right move by */
-#define FRAMES_KEPT 16u
+/* One texture set for each frame the unit may hand out: as many as the
+ * kernel's most (vpu_pictures.c, SHOWN_MAX). With 16 here and 18 frames out
+ * (six the stream needs and twelve to spare), frames 16 and 17 were drawn
+ * from the textures of frames 0 and 1: twice in every eighteen pictures the
+ * screen showed another moment of the film (Matt, 2026-12-29). */
+#define FRAMES_KEPT 24u
 #define ARGB8888 0x34325241 /* DRM_FORMAT_ARGB8888 */
 #define KEY_LEFT 0xff51u
 #define KEY_UP 0xff52u
@@ -569,11 +577,48 @@ static void close_the_screen(pthread_t thread) {
     (void)pthread_join(thread, NULL);
 }
 
+#define CHOOSER "/usr/bin/rio-files"
+#define FILMS "/root/Videos"
+
+/* **Started with no film** (from the Menu): Files' chooser is asked for one,
+ * and its one line of output is the path. False when it was closed. The
+ * chooser is run by itself, with no shell between. */
+static bool ask_for_a_film(char *path, size_t room) {
+    int ends[2];
+    pid_t child;
+    ssize_t n = 0;
+    (void)mkdir(FILMS, 0755);
+    if (pipe(ends) != 0 || (child = fork()) < 0) {
+        return false;
+    }
+    if (child == 0) {
+        (void)dup2(ends[1], STDOUT_FILENO);
+        close(ends[0]), close(ends[1]);
+        execl(CHOOSER, CHOOSER, "-choose", "open", FILMS, (char *)NULL);
+        _exit(127);
+    }
+    close(ends[1]);
+    n = read(ends[0], path, room - 1u);
+    close(ends[0]);
+    (void)waitpid(child, NULL, 0);
+    path[n > 0 ? n : 0] = '\0';
+    path[strcspn(path, "\n")] = '\0';
+    return path[0] == '/';
+}
+
 int main(int argc, char **argv) {
-    const char *slash = argc > 1 ? strrchr(argv[1], '/') : NULL;
+    static char asked[1024];
+    const char *slash;
     pthread_t thread;
-    if (argc < 2 || !load_font("/usr/share/fonts/inter/Inter-Medium.ttf")) {
-        fprintf(stderr, argc < 2 ? "usage: rio-vlc <file> [VLC options]\n" : "rio-vlc: no font\n");
+    if (argc < 2 && !ask_for_a_film(asked, sizeof asked)) {
+        return 0; /* nothing chosen: nothing to play */
+    }
+    if (argc < 2) {
+        argv = (char *[]){argv[0], asked, NULL}, argc = 2;
+    }
+    slash = strrchr(argv[1], '/');
+    if (!load_font("/usr/share/fonts/inter/Inter-Medium.ttf")) {
+        fprintf(stderr, "rio-vlc: no font\n");
         return 2;
     }
     p.name = slash != NULL ? slash + 1 : argv[1];

@@ -20,7 +20,7 @@ static void type(struct menu *m, const char *text) {
     }
 }
 
-/* The sheet as it opens: the Menu's own programs, then the three submenus in their order. */
+/* The sheet as it opens: the Menu's own programs, then the four submenus in their order. */
 static void test_rows_are_programs_then_submenus(void) {
     struct menu m;
     struct menu_row rows[MENU_ROWS_MAX];
@@ -30,7 +30,8 @@ static void test_rows_are_programs_then_submenus(void) {
     n = menu_rows(&m, rows, MENU_ROWS_MAX);
     CHECK(n == own + LAUNCH_CATEGORIES && rows[0].entry != NULL && strcmp(rows[0].label, "Terminal") == 0);
     CHECK(rows[own].entry == NULL && strcmp(rows[own].label, "Accessories") == 0 && rows[own].category == LAUNCH_ACCESSORIES);
-    CHECK(strcmp(rows[own + 1u].label, "Graphics") == 0 && strcmp(rows[own + 2u].label, "System") == 0);
+    CHECK(strcmp(rows[own + 1u].label, "Graphics") == 0 && strcmp(rows[own + 2u].label, "Multimedia") == 0);
+    CHECK(strcmp(rows[own + 3u].label, "System") == 0 && rows[own + 2u].category == LAUNCH_MULTIMEDIA);
     CHECK(menu_rows(&m, rows, 2) == 2); /* no more than there is room for */
     CHECK(strcmp(launch_category_name((enum launch_category)7), "") == 0 && launch_category((enum launch_category)-1, &n) == NULL && n == 0);
 }
@@ -78,7 +79,7 @@ static void test_pointer_opens_submenus_and_presses_start(void) {
     CHECK(at.w == MENU_WIDTH && at.y == tab.y + tab.h + 6 && menu_sub_place(&m, at, 720).w == 0);
     CHECK(menu_point(&m, 100, 46 + 10) && m.lit == 0 && m.open == -1);
     CHECK(menu_pressed(&m, false) != NULL && strcmp(menu_pressed(&m, false)->label, "Terminal") == 0);
-    CHECK(menu_point(&m, 100, at.h - 58 - 20 - 2 * 38) && m.lit == (int32_t)own && m.open == LAUNCH_ACCESSORIES);
+    CHECK(menu_point(&m, 100, at.h - 58 - 20 - ((int32_t)LAUNCH_CATEGORIES - 1) * 38) && m.lit == (int32_t)own && m.open == LAUNCH_ACCESSORIES);
     CHECK(menu_pressed(&m, false) == NULL); /* a submenu's row starts nothing */
     sub = menu_sub_place(&m, at, 720);
     (void)launch_category(LAUNCH_ACCESSORIES, &count);

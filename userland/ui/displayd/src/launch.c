@@ -34,13 +34,20 @@ static const struct launch_entry accessories[] = {
 static const struct launch_entry graphics[] = {
     {.icon = ICON_MONITOR, .label = "Gears", .argv = {"/usr/bin/rio-gears", "-window", "-seconds", "0", NULL}},
     {.icon = ICON_MONITOR, .label = "Teapot", .argv = {"/usr/bin/rio-teapot", "-window", "-seconds", "0", NULL}},
+};
+
+/* Matt, 2026-12-29: "VLC is not is menu. Add multimedia apps there". VLC
+ * started with no film asks for one with Files' chooser. */
+static const struct launch_entry multimedia[] = {
+    {.icon = ICON_MEDIA, .label = "VLC", .argv = {"/usr/bin/rio-vlc", NULL}},
+    {.icon = ICON_MEDIA, .label = "Sound Recorder", .argv = {"/usr/bin/rio-recorder", NULL}},
     {.icon = ICON_MEDIA, .label = "WebCam", .argv = {"/usr/bin/rio-webcam", NULL}},
+    {.icon = ICON_MEDIA, .label = "Volume", .argv = {"/usr/bin/rio-settings", "mixer", NULL}},
 };
 
 static const struct launch_entry system_programs[] = {
     {.icon = ICON_PREFERENCES, .label = "System Settings", .argv = {"/usr/bin/rio-settings", NULL}},
     {.icon = ICON_MEMORY, .label = "Task Manager", .argv = {"/usr/bin/rio-tasks", NULL}},
-    {.icon = ICON_MEDIA, .label = "Volume", .argv = {"/usr/bin/rio-settings", "mixer", NULL}},
     {.icon = ICON_DISKS, .label = "Disks", .argv = {"/usr/bin/rio-files", "/volumes", NULL}},
     {.icon = ICON_DRIVE, .label = "Disk Utility", .argv = {"/usr/bin/rio-disks", NULL}},
 };
@@ -55,6 +62,7 @@ struct category {
 static const struct category categories[LAUNCH_CATEGORIES] = {
     [LAUNCH_ACCESSORIES] = {"Accessories", ICON_FOLDER, accessories, sizeof accessories / sizeof accessories[0]},
     [LAUNCH_GRAPHICS] = {"Graphics", ICON_MONITOR, graphics, sizeof graphics / sizeof graphics[0]},
+    [LAUNCH_MULTIMEDIA] = {"Multimedia", ICON_MEDIA, multimedia, sizeof multimedia / sizeof multimedia[0]},
     [LAUNCH_SYSTEM] = {"System", ICON_MEMORY, system_programs, sizeof system_programs / sizeof system_programs[0]},
 };
 

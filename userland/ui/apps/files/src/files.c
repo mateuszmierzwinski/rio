@@ -225,6 +225,11 @@ const char *files_type(const char *name, bool dir) {
     return dir ? "Folder" : "File";
 }
 
+const char *files_opener(const char *name) {
+    const char *type = files_type(name, false);
+    return strcmp(type, "Film") == 0 || strcmp(type, "Sound") == 0 ? "/usr/bin/rio-vlc" : NULL;
+}
+
 void files_count_text(uint32_t objects, bool selected, char *out) {
     snprintf(out, FILES_COUNT_TEXT, "%u object%s%s", objects, objects == 1 ? "" : "s", selected ? ", 1 selected" : "");
 }

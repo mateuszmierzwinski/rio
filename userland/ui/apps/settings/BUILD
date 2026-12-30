@@ -111,6 +111,7 @@ cc_binary(
     copts = _COPTS + ['-DRIO_VERSION=\\"' + RIO_VERSION + '\\"'],
     linkopts = ["-lm"],
     deps = [
+        "//userland/soundd:usbin",
         "//userland/ui/libui",
         "//userland/ui/protocol:desktop_settings",
         ":facts",

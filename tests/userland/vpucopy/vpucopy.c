@@ -5,7 +5,7 @@
 // a program that cannot draw with the GPU itself (Firefox's decoder process)
 // gets its frames.
 //
-//   vpucopy <raw H.264 file (Annex B)> [frame number, 30 without] [-ppm file] [-time n]
+//   vpucopy <raw H.264 file (Annex B)> [frame number, 30 without] [-ppm file] [-time n] [-order n]
 //
 // Feeds the stream a picture a write, maps the frames' memory, copies the
 // numbered frame out and gives it back; says the frame's size, a checksum of
@@ -146,6 +146,46 @@ static void write_ppm(const char *path, const uint8_t *nv12, const struct vpu_fr
 	fclose(f);
 }
 
+/* The number a frame of the bars film carries (tests/video/barsample.c): sixteen bars across, bit 0 at the left. */
+static long bars_number(const struct vpu_frame_info *info, const struct vpu_frame_at *at)
+{
+	const uint8_t *row = frames + at->offset + (size_t)(info->height / 2u) * info->stride;
+	long n = 0;
+	for (uint32_t b = 0; b < 16u; b++)
+		n |= (long)(row[(2u * b + 1u) * info->width / 32u] > 110) << b;
+	return n;
+}
+
+/* **The unit's frames come in the order they are shown** (2026-12-29: a
+ * film was seen stepping back a frame on the screen): `count` frames of the
+ * bars film are taken one after another, each given back at once, and every
+ * one that does not carry the number after the one before is said. How many
+ * were out of place. */
+static int check_the_order(int count)
+{
+	struct vpu_frame_info info = {0};
+	struct vpu_frame_at at = {0};
+	uint8_t *first = NULL;
+	long last = -1;
+	int wrong = 0, done = 0;
+	for (; done < count && next_frame(&info) == 0; done++) {
+		uint32_t index = info.index;
+		long n;
+		at.index = index;
+		if (frames == NULL ? copy_out(&info, &first, &at) != 0 : ioctl(device, VPU_IOC_FRAME_AT, &at) != 0)
+			break;
+		n = bars_number(&info, &at);
+		if (n != last + 1) {
+			printf("vpucopy: frame %d carries %ld after %ld (buffer %u)\n", done, n, last, index);
+			wrong++;
+		}
+		last = n;
+		(void)ioctl(device, VPU_IOC_DROP, &index); /* a second time after copy_out's is refused, and that is all */
+	}
+	printf("vpucopy: %d frames in the unit's order, %d out of place\n", done, wrong);
+	return wrong;
+}
+
 static int map_the_film(const char *path)
 {
 	int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -164,12 +204,14 @@ int main(int argc, char **argv)
 	const char *ppm = NULL;
 	uint8_t *copy = NULL;
 	uint32_t sum = 0, flat = 1;
-	int wanted = 30, timed = 0, rc = 0;
+	int wanted = 30, timed = 0, rc = 0, order = 0;
 	for (int i = 2; i < argc; i++) {
 		if (strcmp(argv[i], "-ppm") == 0 && i + 1 < argc)
 			ppm = argv[++i];
 		else if (strcmp(argv[i], "-time") == 0 && i + 1 < argc)
 			timed = atoi(argv[++i]);
+		else if (strcmp(argv[i], "-order") == 0 && i + 1 < argc)
+			order = atoi(argv[++i]);
 		else
 			wanted = atoi(argv[i]);
 	}
@@ -178,6 +220,8 @@ int main(int argc, char **argv)
 		fprintf(stderr, "vpucopy <raw H.264 file> [frame] [-ppm file] [-time n]: %s\n", strerror(errno));
 		return 2;
 	}
+	if (order > 0)
+		return check_the_order(order) == 0 ? 0 : 1;
 	for (int n = 0; n <= wanted && rc == 0; n++) {
 		uint32_t index;
 		rc = next_frame(&info);
