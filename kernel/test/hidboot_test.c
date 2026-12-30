@@ -38,6 +38,7 @@ static void test_the_us_layout(void) {
     KTEST_CHECK(hidboot_keysym(0x28, false) == 0xff0d && hidboot_keysym(0x29, false) == 0xff1b); /* Return, Escape */
     KTEST_CHECK(hidboot_keysym(0x2a, false) == 0xff08 && hidboot_keysym(0x52, false) == 0xff52); /* BackSpace, Up */
     KTEST_CHECK(hidboot_keysym(0x3a, false) == 0xffbe && hidboot_keysym(0xe1, false) == 0xffe1); /* F1, Shift_L */
+    KTEST_CHECK(hidboot_keysym(0x46, false) == 0xff61 && hidboot_keysym(0x46, true) == 0xff61); /* Print Screen: starts the screenshot tool */
     KTEST_CHECK(hidboot_keysym(0x32, false) == 0 && hidboot_keysym(0x00, false) == 0 && hidboot_keysym(0xff, true) == 0);
 }
 

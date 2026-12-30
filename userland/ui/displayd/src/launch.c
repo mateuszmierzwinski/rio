@@ -38,6 +38,7 @@ static const struct launch_entry graphics[] = {
     {.icon = ICON_APP, .label = "Image Editor", .argv = {"/usr/bin/rio-image", NULL}},
     {.icon = ICON_APP, .label = "Paint", .argv = {"/usr/bin/rio-paint", NULL}},
     {.icon = ICON_MONITOR, .label = "Pictures", .argv = {"/usr/bin/rio-pictures", NULL}},
+    {.icon = ICON_APP, .label = "Screenshot", .argv = {"/usr/bin/rio-shot", NULL}},
     {.icon = ICON_MONITOR, .label = "Gears", .argv = {"/usr/bin/rio-gears", "-window", "-seconds", "0", NULL}},
     {.icon = ICON_MONITOR, .label = "Teapot", .argv = {"/usr/bin/rio-teapot", "-window", "-seconds", "0", NULL}},
 };

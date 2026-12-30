@@ -46,6 +46,7 @@
 #include "back_area.h"
 #include "gpu.h"
 #include "scene.h"
+#include "shotkeys.h"
 #include "screen.h"
 #include "rio-transport.h"
 #include "wl_server.h"
@@ -143,6 +144,7 @@ static struct {
     bool pulled_known;
     bool alt;               /* an Alt key is held */
     bool super, super_used; /* a Windows key is held; another key was pressed with it */
+    bool shift;             /* a Shift key is held */
     bool leaving;           /* the farewell is on the screen (farewell) */
     uint32_t leaving_step;  /* the farewell bar's step last drawn */
     uint32_t tip;           /* a status icon's tip, open; 0: none */
@@ -212,6 +214,8 @@ static bool load_font(const char *path) {
 #define ZOOM_GRAB_X 90      /* where on its tab the pointer holds it then */
 #define KEY_SUPER_L 0xffebu /* the Windows keys */
 #define KEY_SUPER_R 0xffecu
+#define KEY_SHIFT_L 0xffe1u
+#define KEY_SHIFT_R 0xffe2u
 
 extern char **environ;
 
@@ -348,6 +352,22 @@ static bool super_chord(uint32_t keysym, bool down) {
     return true;
 }
 
+static void start(const struct launch_entry *e);
+
+/* A key that is the screenshot tool's (shotkeys.h): the tool is started as
+ * the key asks, on the press; the release is spent too. */
+static bool shot_key(uint32_t keysym, bool down) {
+    enum shot_action action = shotkeys_action(keysym, d.super, d.shift);
+    if (action == SHOT_NOTHING) {
+        return false;
+    }
+    d.super_used = d.super_used || d.super;
+    if (down) {
+        start(shotkeys_entry(action));
+    }
+    return true;
+}
+
 /* A key with Alt held: Tab goes to the next window, F4 asks the focused one
  * to close. True when it was one of those. */
 static bool alt_chord(uint32_t keysym, bool down) {
@@ -364,9 +384,17 @@ static bool alt_chord(uint32_t keysym, bool down) {
 
 /* Whether this key is the desktop's own, not the focused program's: a
  * Windows key and what is pressed with it, Alt+Tab, Alt+F4. Programs see Alt
- * itself too. True when the key is spent. */
+ * itself too; so are the screenshot tool's keys (shotkeys.h). True when the
+ * key is spent. */
 static bool desktop_key(uint32_t keysym, bool down) {
+    if (shot_key(keysym, down)) {
+        return true;
+    }
     switch (keysym) {
+    case KEY_SHIFT_L:
+    case KEY_SHIFT_R:
+        d.shift = down;
+        return false;
     case KEY_ALT_L:
     case KEY_ALT_R:
         d.alt = down;
@@ -2505,6 +2533,38 @@ static void said_lists_if_toggled(void) {
     (void)fflush(stdout);
 }
 
+static volatile sig_atomic_t windows_asked;
+
+static void ask_for_windows(int signal_number) {
+    (void)signal_number;
+    windows_asked = 1;
+}
+
+/* `kill -WINCH <displayd>`: the screenshot tool is about to read the screen.
+ * What is shown is copied into /dev/fb0 now (with flips that mirror is
+ * otherwise up to a second old), then the programs' windows that can be
+ * seen are written to SHOT_WINDOWS_PATH (shotkeys.h), for the tool to offer
+ * one to pick: the list appearing tells the tool the screen is fresh.
+ * Written beside the name and moved in, so a reader never sees half a list. */
+static void windows_if_asked(void) {
+    static char list[SCENE_WINDOWS_MAX * 48u];
+    FILE *f;
+    if (windows_asked == 0) {
+        return;
+    }
+    windows_asked = 0;
+    mirror_what_is_shown();
+    (void)shotkeys_list_windows(&d.scene, list, sizeof list);
+    f = fopen(SHOT_WINDOWS_PATH ".new", "w");
+    if (f == NULL) {
+        return;
+    }
+    (void)fputs(list, f);
+    if (fclose(f) == 0) {
+        (void)rename(SHOT_WINDOWS_PATH ".new", SHOT_WINDOWS_PATH);
+    }
+}
+
 static void ask_for_figures(int signal_number) {
     (void)signal_number;
     figures_asked = 1;
@@ -2543,6 +2603,7 @@ int main(int argc, char **argv) {
     fade_in();
     (void)signal(SIGUSR1, ask_for_figures);
     (void)signal(SIGUSR2, toggle_said_lists);
+    (void)signal(SIGWINCH, ask_for_windows);
     start = next = since = now();
     while (o.seconds == 0.0 || now() - start < o.seconds) {
         time_t t = time(NULL);
@@ -2552,6 +2613,7 @@ int main(int argc, char **argv) {
         next += 1.0 / o.rate;
         wait_until(next);
         figures_if_asked(&since);
+        windows_if_asked();
         said_lists_if_toggled();
     }
     report(now() - start);

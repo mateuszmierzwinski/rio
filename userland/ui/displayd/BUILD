@@ -26,6 +26,7 @@ cc_library(
         "src/rects.c",
         "src/scene.c",
         "src/scene_list.c",
+        "src/shotkeys.c",
         "src/sysmeter.c",
         "src/volsheet.c",
         "src/wm.c",
@@ -44,6 +45,7 @@ cc_library(
         "src/scene.h",
         "src/scene_list.h",
         "src/sysmeter.h",
+        "src/shotkeys.h",
         "src/volsheet.h",
         "src/wm.h",
     ],
@@ -234,5 +236,6 @@ cc_library(
     "desktop_test",
     "menu_test",
     "volsheet_test",
+    "shotkeys_test",
     "btsheet_test",
 ]]

@@ -214,6 +214,11 @@ void ui_window_resizable(struct ui *u, const struct ui_window *w) {
     (void)put(u, &q);
 }
 
+int ui_window_fullscreen(struct ui *u, const struct ui_window *w, bool on) {
+    const struct window_request q = {.kind = REQ_FULLSCREEN, .handle = w->handle, .x = on ? 1 : 0};
+    return put(u, &q);
+}
+
 void ui_activate(struct ui *u, uint32_t number) {
     struct window_request q = {.kind = REQ_ACTIVATE, .x = (int32_t)number};
     (void)put(u, &q);

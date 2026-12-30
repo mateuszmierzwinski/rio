@@ -31,6 +31,7 @@ stamp=$(date +%Y%m%d-%H%M%S)
 # directory under userland/ui : the file in its out/ : where it goes on the board (/usr/bin unless said)
 programs="
 apps/calc:rio-calc
+apps/shot:rio-shot
 apps/disks:rio-disks
 apps/edit:rio-edit
 apps/files:rio-files

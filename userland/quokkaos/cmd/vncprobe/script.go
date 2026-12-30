@@ -17,12 +17,12 @@ var (
 	// characters themselves only there).
 	errType = errors.New("vncprobe: -type takes printable ASCII")
 	// errKey is a -key that is not a named key or Control+<letter>.
-	errKey = errors.New("vncprobe: -key is Escape, Return, BackSpace, Tab, F4, Super, Up, Down, Page_Up, Page_Down, Control+<a-z>, Control+Shift+<a-z>, or Alt+ or Super+ and one of those names")
+	errKey = errors.New("vncprobe: -key is Escape, Return, BackSpace, Tab, F4, Super, Print, Up, Down, Page_Up, Page_Down, Control+<a-z>, Control+Shift+<a-z>, Super+Shift+<0-9>, or Alt+ or Super+ and one of those names")
 )
 
 // namedKeys are the keys -key presses, by name: their X keysyms.
 var namedKeys = map[string]uint32{"Escape": 0xff1b, "Return": 0xff0d, "BackSpace": 0xff08, "Tab": 0xff09,
-	"F4": 0xffc1, "Super": 0xffeb, "Up": 0xff52, "Down": 0xff54, "Page_Up": 0xff55, "Page_Down": 0xff56}
+	"F4": 0xffc1, "Super": 0xffeb, "Up": 0xff52, "Down": 0xff54, "Page_Up": 0xff55, "Page_Down": 0xff56, "Print": 0xff61}
 
 // dragSteps is how many moves a drag is made of: a desktop sees it move.
 const dragSteps = 12
@@ -172,6 +172,20 @@ const (
 	superL = 0xffeb
 )
 
+// superShiftPrefix chords a digit with the Windows and Shift keys: the
+// screenshot tool's keys (Super+Shift+3, 4, 5).
+const superShiftPrefix = "Super+Shift+"
+
+// superShiftChord is a digit pressed and released with Super and Shift held.
+func superShiftChord(digit string) ([]rfb.InputEvent, error) {
+	if len(digit) != 1 || digit[0] < '0' || digit[0] > '9' {
+		return nil, errKey
+	}
+	chord := []rfb.InputEvent{{Key: true, Keysym: superL, Down: true}, {Key: true, Keysym: shiftL, Down: true}}
+	chord = append(chord, press(uint32(digit[0]))...)
+	return append(chord, rfb.InputEvent{Key: true, Keysym: shiftL}, rfb.InputEvent{Key: true, Keysym: superL}), nil
+}
+
 // heldKeys are the keys a named key can be chorded with ("Alt+F4",
 // "Super+Up"), by their prefix.
 var heldKeys = map[string]uint32{"Alt+": altL, "Super+": superL}
@@ -198,6 +212,9 @@ func keyEvents(key string) ([]rfb.InputEvent, error) {
 	}
 	if letter, ok := strings.CutPrefix(key, controlPrefix); ok {
 		return controlChord(letter, false)
+	}
+	if digit, ok := strings.CutPrefix(key, superShiftPrefix); ok {
+		return superShiftChord(digit)
 	}
 	name, held := heldWith(key)
 	sym, ok := namedKeys[name]

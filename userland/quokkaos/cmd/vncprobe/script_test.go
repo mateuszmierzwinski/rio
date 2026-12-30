@@ -138,3 +138,26 @@ func TestARightClickPressesTheRightButton(t *testing.T) {
 		t.Fatalf("a right click: %+v, %v", ev, err)
 	}
 }
+
+// TestTheScreenshotKeys checks Print and Super+Shift+<digit>: both keys held round the digit, let go in turn.
+func TestTheScreenshotKeys(t *testing.T) {
+	ev, err := script(request{key: "Print"})
+	if err != nil || len(ev) != 2 || ev[0].Keysym != 0xff61 || !ev[0].Down || ev[1].Down {
+		t.Fatalf("Print: %+v, %v", ev, err)
+	}
+	ev, err = script(request{key: "Super+Shift+4"})
+	if err != nil || len(ev) != 6 {
+		t.Fatalf("%+v, %v", ev, err)
+	}
+	want := []uint32{0xffeb, 0xffe1, '4', '4', 0xffe1, 0xffeb}
+	for i, e := range ev {
+		if e.Keysym != want[i] || e.Down != (i < 3) {
+			t.Errorf("event %d: %+v", i, e)
+		}
+	}
+	for _, k := range []string{"Super+Shift+", "Super+Shift+a", "Super+Shift+34"} {
+		if _, err := script(request{key: k}); err == nil {
+			t.Errorf("%q was taken for a chord", k)
+		}
+	}
+}

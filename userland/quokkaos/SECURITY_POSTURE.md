@@ -6,6 +6,31 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-30 — 1.1.1798640673
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 107 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 1 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-30T05:01:02-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+- **What this run covers:** `cmd/vncprobe` learned two things to send, for trying the screenshot tool's keys on
+  the board: the Print key by name and `Super+Shift+<digit>`. A test tool's script builder; nothing a service runs.
+- **New code: zero** from every scanner. The chord takes one digit and refuses anything else (tested).
+- **Older, unchanged:** gosec's 9 medium and 1 low and gitleaks' test fixture (`fssd/.../harness_test.go`).
+- **Binnacle** showed 1 open issue when this run read it; the scan made after the run reads 0 open (asked
+  through its API), gate OK. Which issue it was is not known: it was gone before it was read.
+
 ## 2026-12-30 — 1.1.1798624784
 
 | Check | Result |

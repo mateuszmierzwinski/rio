@@ -76,6 +76,12 @@ int ui_window_resize(struct ui *u, struct ui_window *w, int32_t width, int32_t h
  * box and maximizes it. */
 void ui_window_resizable(struct ui *u, const struct ui_window *w);
 
+/* Asks the desktop to show this window over the whole screen, its tab off
+ * the top and the panel under it (REQ_FULLSCREEN), or to put it back. The
+ * window must have said it is resizable. 0, or -1 when the request could
+ * not be sent. */
+int ui_window_fullscreen(struct ui *u, const struct ui_window *w, bool on);
+
 /* One of the window's small tabs, shown beside its own tab by the desktop
  * (a program's tabs: a terminal's sessions): `index` below WINDOW_TABS,
  * `state` TAB_GONE, TAB_SHOWN or TAB_ACTIVE, `colour` 0x00RRGGBB or 0 for
