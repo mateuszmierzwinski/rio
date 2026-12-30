@@ -33,7 +33,8 @@ func TestPlace(t *testing.T) {
 		status  string
 		waiting int
 		want    string
-	}{{"doing", 0, Progress}, {"doing", 2, Review}, {"todo", 1, Review}, {"later", 1, Review}, {"done", 1, Done}, {"dropped", 1, ""}, {"review", 0, Review}} {
+	}{{"doing", 0, Progress}, {"doing", 2, Review}, {"blocked", 1, Review}, {"todo", 1, Todo}, {"later", 1, Backlog}, {"done", 1, Done},
+		{"dropped", 1, ""}, {"review", 0, Review}} {
 		if got := Place(c.status, c.waiting); got != c.want {
 			t.Errorf("Place(%q, %d) = %q, want %q", c.status, c.waiting, got, c.want)
 		}
