@@ -929,6 +929,33 @@ cc_library(
     deps = [":core_boot"],
 )
 
+# What the JPEG unit is told for one picture, from its headers (K10.12).
+cc_library(
+    name = "jpuplan",
+    srcs = ["src/core/jpuplan.c"],
+    hdrs = ["src/core/jpuplan.h"],
+    strip_include_prefix = "src",
+    deps = [
+        ":core_boot",
+        ":jpeghdr",
+    ],
+)
+
+cc_test(
+    name = "jpuplan_test",
+    size = "small",
+    srcs = [
+        "test/jpeghdr_pictures.h",
+        "test/jpuplan_test.c",
+    ],
+    deps = [
+        ":core_boot",
+        ":jpeghdr",
+        ":jpuplan",
+        ":ktest",
+    ],
+)
+
 cc_test(
     name = "jpeghdr_test",
     size = "small",
@@ -2428,6 +2455,23 @@ cc_library(
     ],
 )
 
+# The JH7110's JPEG unit, a CODAJ12: power, clocks, resets and its registers
+# (plan K10.12). Own code from reading StarFive's tree and the vendor's sources.
+cc_library(
+    name = "drivers_jpu",
+    srcs = ["src/drivers/jpu_jh7110.c"],
+    hdrs = ["src/drivers/jpu_jh7110.h"],
+    strip_include_prefix = "src",
+    target_compatible_with = ["//kernel/platforms:riscv64"],
+    deps = [
+        ":arch_riscv",
+        ":console",
+        ":core_boot",
+        ":drivers_gpio",
+        ":drivers_pmu",
+    ],
+)
+
 # The board's 3.5 mm jack: the JH7110's PWM-DAC (plan E3.1).
 cc_library(
     name = "drivers_pwmdac",
@@ -3050,6 +3094,8 @@ cc_library(
         "src/kernel/vpu_pictures.c",
         "src/kernel/vpu_session.c",
         "src/kernel/vpudev.c",
+        "src/kernel/jpudev.c",
+        "src/kernel/jpu_selftest.c",
         "src/kernel/fbdev.c",
         "src/kernel/fdobjects.c",
         "src/kernel/labels.c",
@@ -3143,6 +3189,7 @@ cc_library(
         "src/kernel/vpu_pictures.h",
         "src/kernel/vpu_session.h",
         "src/kernel/vpudev.h",
+        "src/kernel/jpudev.h",
         "src/kernel/fbdev.h",
         "src/kernel/labels.h",
         "src/kernel/displaypause.h",
@@ -3202,6 +3249,7 @@ cc_library(
         ":drivers_dmac",
         ":drivers_pvr",
         ":drivers_usb",
+        ":drivers_jpu",
         ":drivers_vpu",
         ":exec",
         ":fair",
@@ -3210,6 +3258,8 @@ cc_library(
         ":futexop",
         ":handles",
         ":hibimage",
+        ":jpeghdr",
+        ":jpuplan",
         ":kernel_areas",
         ":kernel_kdl",
         ":kernel_mem",
@@ -3779,10 +3829,13 @@ cc_library(
         ":drivers_display",
         ":drivers_i2c",
         ":drivers_pwm",
+        ":drivers_jpu",
         ":drivers_vpu",
         ":drivers_pwmdac",
         ":drivers_dmac",
         ":drivers_temp",
+        ":jpeghdr",
+        ":jpuplan",
         ":kernel_procfs",
         ":drivers_usb",
         ":kernel_hiddev",

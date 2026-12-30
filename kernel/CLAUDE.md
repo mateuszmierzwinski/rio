@@ -761,6 +761,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   `/proc/schedlock`: `rt_wake_preempts`. The kernel's own real-time threads (keyboard, USB sound, USB camera)
   wake every 2 ms, so under a full load this is some 2,000 interrupts a second: what real-time means, and a
   reason to make those threads wake less often.
+- **The JPEG unit** (K10.12, 2026-12-30): `drivers/jpu_jh7110.c` (power, clocks, resets; it shares the video
+  decoder's power domain) and `kernel/jpudev.c`. **The unit does not read a JPEG's headers**: it decodes only the
+  compressed data from a bit position it is given, so `core/jpeghdr` reads the headers and `core/jpuplan` works out
+  what the registers are told (both pure, host-tested). Tables are always loaded (the standard's where a camera left
+  them out). `/proc/jpu` says what it has done; **reading `/proc/jputest` decodes a pattern picture and compares it
+  with a software decoder's** (within one level; 0.18 ms for 64x48 once the unit is on, 55 ms the first time, which is
+  the power domain coming on). Its memory is past the caches, so nothing is synced. No device node yet.
 - **One hart at the cache controller's flush register at a time** (2026-12-29): `ccache_flush_range` takes a lock
   of the controller's own for a few lines at a turn. The kernel lock used to keep the harts apart there without
   anybody having meant it to; with the areas' flush made outside that lock two harts can be at the one register.

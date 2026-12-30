@@ -132,6 +132,7 @@
 #include "kernel/vpu_node.h"
 #include "kernel/vpu_pictures.h"
 #include "kernel/vpudev.h"
+#include "kernel/jpudev.h"
 #include "drivers/wdt_jh7110.h"
 #include "drivers/pwm_jh7110.h"
 #include "drivers/dmac_jh7110.h"
@@ -3910,6 +3911,12 @@ static void bring_up_display(uint64_t dtb) {
     install_the_display_files();
     if (tree) {
         vpudev_install(&fdt);
+        jpudev_install(&fdt);
+        (void)procfs_add("/proc/jpu", jpudev_status);
+        (void)procfs_add("/proc/jputest", jpudev_selftest_file);
+        if (cmdline_has(boot_cmdline, "minikern.jputest")) {
+            (void)jpudev_selftest();
+        }
         vpu_pictures_set_screen(&video_screen);
         (void)vpu_node_install(&video);
     }

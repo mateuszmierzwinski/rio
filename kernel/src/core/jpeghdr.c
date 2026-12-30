@@ -2,7 +2,7 @@
 #include "core/jpeghdr.h"
 
 #include <stddef.h>
-#include <string.h>
+#include "core/bytes.h"
 
 #include "core/errno.h"
 
