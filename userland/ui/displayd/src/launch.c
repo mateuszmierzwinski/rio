@@ -31,6 +31,7 @@ static const struct launch_entry accessories[] = {
     {.icon = ICON_TERMINAL, .label = "Terminal", .argv = {"/usr/bin/rio-terminal", NULL}},
     {.icon = ICON_TRACKER, .label = "Files", .argv = {"/usr/bin/rio-files", "/root", NULL}},
     {.icon = ICON_APP, .label = "Archives", .argv = {"/usr/bin/rio-archive", NULL}},
+    {.icon = ICON_APP, .label = "Typing Tutor", .argv = {"/usr/bin/rio-typing", NULL}},
     {.icon = ICON_APP, .label = "GTK Demo", .argv = {"/usr/bin/gtk3-demo", NULL}},
     {.icon = ICON_APP, .label = "GTK Widget Factory", .argv = {"/usr/bin/gtk3-widget-factory", NULL}},
 };
