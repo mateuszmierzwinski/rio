@@ -36,6 +36,7 @@
 
 #define OP_RESET 0x0c03
 #define OP_READ_LOCAL_VERSION 0x1001
+#define OP_READ_SUPPORTED_COMMANDS 0x1002
 #define OP_READ_BUFFER_SIZE 0x1005
 #define OP_READ_ADDRESS 0x1009
 #define OP_LE_READ_BUFFER_SIZE 0x2002
@@ -127,6 +128,18 @@ static int command(uint16_t op, const uint8_t *params, uint8_t n, uint8_t *back,
     return -1;
 }
 
+/* The controller's list of the commands it knows: 64 bytes, an event four times longer than the
+ * events endpoint's packet, so this also checks that a long event comes whole. */
+static void say_how_many_commands(void) {
+    uint8_t list[64];
+    unsigned known = 0;
+    int got = command(OP_READ_SUPPORTED_COMMANDS, NULL, 0, list, sizeof list);
+    for (int i = 0; i < got; i++) {
+        known += (unsigned)__builtin_popcount(list[i]);
+    }
+    printf("commands it knows: %u (a reply of %d bytes)\n", known, got);
+}
+
 static bool who_it_is(void) {
     uint8_t v[16], a[8], b[16];
     if (command(OP_RESET, NULL, 0, v, sizeof v) < 0 || command(OP_READ_LOCAL_VERSION, NULL, 0, v, sizeof v) < 8 ||
@@ -142,6 +155,7 @@ static bool who_it_is(void) {
     if (command(OP_LE_READ_BUFFER_SIZE, NULL, 0, b, sizeof b) >= 3) {
         printf("low-energy data: packets of %u bytes, %u at a time\n", b[0] | b[1] << 8, b[2]);
     }
+    say_how_many_commands();
     return true;
 }
 
