@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/adapters/inputarea"
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/btstate"
 )
 
@@ -26,6 +27,7 @@ var (
 	statusPath  = flag.String("status", "/run/bluetoothd.status", "where the service writes what it hears, for the desktop")
 	commandPath = flag.String("commands", "/run/bluetoothd.cmd.d", "the directory the desktop puts its commands into, one a file (made empty at start)")
 	bondsDir    = flag.String("bonds", "/var/lib/bluetooth", "where paired devices' keys are kept (root only)")
+	inputPath   = flag.String("input", "/dev/area/core.servers.display.input", "the desktop's input area, for a Bluetooth mouse's movement")
 	peerRandom  = flag.Bool("random", false, "with -services: the address is a random one, not a public one")
 )
 
@@ -91,6 +93,12 @@ func serve(ctx context.Context, c *controller, id identity, logger Logger) error
 	logger.Printf("serving: status in %s, commands from %s", *statusPath, *commandPath)
 	s := newService(c, id, out, time.Now)
 	s.bonds, s.random = dirBonds{dir: *bondsDir}, systemRandom{}
+	if mover, err := inputarea.OpenMover(*inputPath); err == nil {
+		defer func() { _ = mover.Close() }()
+		s.pointer = mover
+	} else {
+		logger.Printf("no desktop pointer (%v): a mouse will be paired but not used", err)
+	}
 	return s.run(ctx, commands)
 }
 

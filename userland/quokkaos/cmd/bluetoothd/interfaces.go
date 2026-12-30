@@ -31,6 +31,12 @@ type CommandSource interface {
 type BondStore interface {
 	Save(address hci.Address, bond smp.Bond) error
 	Has(address hci.Address) bool
+	Load(address hci.Address) (smp.Bond, bool)
+}
+
+// Pointer is the desktop's pointer as a mouse moves it.
+type Pointer interface {
+	Motion(dx, dy int, buttons uint8, wheel int)
 }
 
 // Random gives sixteen fresh random bytes, for one pairing.

@@ -66,6 +66,26 @@ func (t *Table) MarkPaired(a hci.Address, paired bool) {
 	}
 }
 
+// MarkConnected says whether a device is in use now, when it is in the table.
+func (t *Table) MarkConnected(a hci.Address, connected bool) {
+	if d, ok := t.devices[a]; ok {
+		d.Connected = connected
+	}
+}
+
+// PairedSince is the paired devices heard at or after `since` that are not
+// connected: the ones that are asking to be taken up again.
+func (t *Table) PairedSince(since time.Time) []Device {
+	var out []Device
+	for _, d := range t.devices {
+		if d.Paired && !d.Connected && !d.Seen.Before(since) {
+			out = append(out, *d)
+		}
+	}
+	slices.SortFunc(out, func(a, b Device) int { return slices.Compare(a.Address[:], b.Address[:]) })
+	return out
+}
+
 // Find is the device with this address, if it was heard.
 func (t *Table) Find(a hci.Address) (Device, bool) {
 	d, ok := t.devices[a]

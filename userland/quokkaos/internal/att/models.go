@@ -13,6 +13,8 @@ const (
 	OpError               byte = 0x01
 	OpExchangeMTURequest  byte = 0x02
 	OpExchangeMTUResponse byte = 0x03
+	OpFindInfoRequest     byte = 0x04
+	OpFindInfoResponse    byte = 0x05
 	OpReadByTypeRequest   byte = 0x08
 	OpReadByTypeResponse  byte = 0x09
 	OpReadByGroupRequest  byte = 0x10
@@ -20,6 +22,7 @@ const (
 	OpWriteRequest        byte = 0x12
 	OpWriteResponse       byte = 0x13
 	OpNotification        byte = 0x1b
+	OpWriteCommand        byte = 0x52 // a write that is not answered
 )
 
 // DefaultMTU is the largest unit either side may send before a larger one is agreed.
@@ -36,6 +39,9 @@ const (
 	TypePrimaryService uint16 = 0x2800
 	TypeDeviceName     uint16 = 0x2a00
 	TypeCharacteristic uint16 = 0x2803 // a characteristic's declaration
+	ServiceHID         uint16 = 0x1812 // human interface device: a keyboard, a mouse
+	NameProtocolMode   uint16 = 0x2a4e // 0 the boot protocol, 1 reports
+	NameBootMouse      uint16 = 0x2a33 // the boot protocol's mouse report
 	TypeNotifySwitch   uint16 = 0x2902 // the descriptor that turns a characteristic's notices on
 )
 
@@ -98,4 +104,10 @@ const PropertyNotify byte = 0x10
 type Notice struct {
 	Handle uint16
 	Value  []byte
+}
+
+// Described is one attribute's handle and its type, as Find Information gives them.
+type Described struct {
+	Handle uint16
+	Type   UUID
 }

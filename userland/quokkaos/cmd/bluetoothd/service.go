@@ -32,6 +32,10 @@ type service struct {
 	out     StatusWriter
 	bonds   BondStore
 	random  Random
+	pointer Pointer                   // the desktop's pointer; nil: nowhere to move one
+	source  CommandSource             // the desktop's commands, while the service runs
+	pending *btstate.Command          // a command taken while a mouse was followed, still to be obeyed
+	tried   map[hci.Address]time.Time // when each paired device was last gone to by itself
 	now     func() time.Time
 	id      identity
 	enabled bool
@@ -41,14 +45,16 @@ type service struct {
 
 // newService is a service over a controller that was brought up as `id`.
 func newService(c *controller, id identity, out StatusWriter, now func() time.Time) *service {
-	return &service{c: c, table: btstate.NewTable(), out: out, now: now, id: id, bonds: noBonds{}, random: noRandom{}}
+	return &service{c: c, table: btstate.NewTable(), out: out, now: now, id: id, bonds: noBonds{}, random: noRandom{},
+		tried: map[hci.Address]time.Time{}}
 }
 
 // noBonds keeps nothing: a service made without a place for keys.
 type noBonds struct{}
 
-func (noBonds) Save(hci.Address, smp.Bond) error { return errNoBondStore }
-func (noBonds) Has(hci.Address) bool             { return false }
+func (noBonds) Save(hci.Address, smp.Bond) error  { return errNoBondStore }
+func (noBonds) Has(hci.Address) bool              { return false }
+func (noBonds) Load(hci.Address) (smp.Bond, bool) { return smp.Bond{}, false }
 
 // noRandom gives nothing: a service made without a random source pairs with nobody.
 type noRandom struct{}
@@ -61,19 +67,23 @@ func (s *service) run(ctx context.Context, commands CommandSource) error {
 	if err := s.scan(ctx, true); err != nil {
 		return err
 	}
+	s.enabled = true
+	s.source = commands
 	for ctx.Err() == nil {
-		if cmd, waiting := commands.Next(); waiting {
+		if cmd, waiting := s.nextCommand(); waiting {
 			s.obey(ctx, cmd)
 		}
 		if err := s.hear(ctx); err != nil && ctx.Err() == nil {
 			return err
 		}
+		s.takeUpPaired(ctx)
 		s.publish()
 	}
 	return s.scan(context.WithoutCancel(ctx), false)
 }
 
-// scan turns the search for devices on or off, and with it "enabled".
+// scan turns the search for devices on or off. It rests while a device is
+// connected to; whether Bluetooth is "on" is the person's switch, not this.
 func (s *service) scan(ctx context.Context, on bool) error {
 	if on {
 		if _, err := s.c.ask(ctx, hci.OpLESetScanParameters, activeScan); err != nil {
@@ -85,9 +95,6 @@ func (s *service) scan(ctx context.Context, on bool) error {
 		state = everyTime
 	}
 	_, err := s.c.ask(ctx, hci.OpLESetScanEnable, state)
-	if err == nil {
-		s.enabled = on
-	}
 	return err
 }
 
@@ -142,8 +149,10 @@ func (s *service) obey(ctx context.Context, cmd btstate.Command) {
 	var err error
 	switch cmd.Verb {
 	case btstate.VerbEnable:
+		s.enabled = true
 		err = s.scan(ctx, true)
 	case btstate.VerbDisable:
+		s.enabled = false
 		err = s.scan(ctx, false)
 	case btstate.VerbConnect:
 		err = s.visit(ctx, cmd.Address)
@@ -153,10 +162,53 @@ func (s *service) obey(ctx context.Context, cmd btstate.Command) {
 	}
 }
 
-// visit connects to a device heard, pairs with it when its keys are not
-// kept yet, and lets it go again: what this stack can do with a device
-// until using one (its services read, its input taken) is built. The search
-// for devices rests meanwhile.
+// retryAfter is how long the service leaves a paired device alone after going to it by itself.
+const retryAfter = 5 * time.Second
+
+// nextCommand is the next thing the desktop asked: one taken earlier and not yet obeyed first.
+func (s *service) nextCommand() (btstate.Command, bool) {
+	if s.pending != nil {
+		cmd := *s.pending
+		s.pending = nil
+		return cmd, true
+	}
+	return s.source.Next()
+}
+
+// interrupted says whether the desktop asked for something while a device
+// is in use; the command is kept for the loop to obey.
+func (s *service) interrupted() bool {
+	if s.pending != nil {
+		return true
+	}
+	if cmd, waiting := s.source.Next(); waiting {
+		s.pending = &cmd
+	}
+	return s.pending != nil
+}
+
+// takeUpPaired goes to a paired device that was just heard asking for a
+// connection: **a paired device comes back by itself** (Matt, 2026-12-28:
+// his mouse on another system does not). One device a turn, each left alone
+// for retryAfter after a try so a device that refuses is not hammered.
+func (s *service) takeUpPaired(ctx context.Context) {
+	if !s.enabled || s.pending != nil {
+		return
+	}
+	for _, d := range s.table.PairedSince(s.now().Add(-2 * hearFor)) {
+		if last, tried := s.tried[d.Address]; tried && s.now().Sub(last) < retryAfter {
+			continue
+		}
+		s.tried[d.Address] = s.now()
+		if err := s.visit(ctx, d.Address); err != nil {
+			s.note = fmt.Sprintf("%s: %v", d.Name, err)
+		}
+		return
+	}
+}
+
+// visit connects to a device heard and uses it (see use). The search for
+// devices rests meanwhile.
 func (s *service) visit(ctx context.Context, address hci.Address) error {
 	d, heard := s.table.Find(address)
 	if !heard {
@@ -165,21 +217,43 @@ func (s *service) visit(ctx context.Context, address hci.Address) error {
 	if err := s.scan(ctx, false); err != nil {
 		return err
 	}
-	defer func() { _ = s.scan(context.WithoutCancel(ctx), true) }()
+	defer func() { _ = s.scan(context.WithoutCancel(ctx), s.enabled) }()
 	l, err := s.c.connect(ctx, address, d.AddressKind)
 	if err != nil {
 		return err
 	}
-	err = s.befriend(ctx, l, d)
+	err = s.use(ctx, l, d)
 	return errors.Join(err, l.close(context.WithoutCancel(ctx)))
 }
 
-// befriend pairs with the device on the link and keeps its keys, unless
-// they are kept already; the note says which.
-func (s *service) befriend(ctx context.Context, l *link, d btstate.Device) error {
-	if s.bonds.Has(d.Address) {
-		s.note = fmt.Sprintf("%s is paired already. Using it is not built yet.", d.Name)
-		return nil
+// use makes the link secure (pairing with the device, or taking its kept
+// keys up again), readies its mouse and hands its movement to the desktop
+// until the device goes away or the desktop asks for something else.
+func (s *service) use(ctx context.Context, l *link, d btstate.Device) error {
+	if err := s.secure(ctx, l, d); err != nil {
+		return err
+	}
+	if s.pointer == nil {
+		return errNoPointer
+	}
+	from, err := l.startMouse(ctx)
+	if err != nil {
+		return err
+	}
+	s.table.MarkConnected(d.Address, true)
+	s.note = d.Name + " is connected."
+	s.publish()
+	err = l.followMouse(ctx, from, s.pointer, s.interrupted)
+	s.table.MarkConnected(d.Address, false)
+	s.note = d.Name + " is no longer connected."
+	return err
+}
+
+// secure pairs with the device on the link and keeps its keys, or, when
+// its keys are kept already, turns the link's encryption on with them.
+func (s *service) secure(ctx context.Context, l *link, d btstate.Device) error {
+	if bond, kept := s.bonds.Load(d.Address); kept {
+		return l.encrypt(ctx, bond)
 	}
 	random, err := s.random.Key()
 	if err != nil {
@@ -193,6 +267,6 @@ func (s *service) befriend(ctx context.Context, l *link, d btstate.Device) error
 		return err
 	}
 	s.table.MarkPaired(d.Address, true)
-	s.note = fmt.Sprintf("%s: paired. Using it is not built yet.", d.Name)
+	s.note = d.Name + ": paired."
 	return nil
 }

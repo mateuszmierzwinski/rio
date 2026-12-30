@@ -177,6 +177,31 @@ func TestWriteAndNotice(t *testing.T) {
 	}
 }
 
+func TestFindInfo(t *testing.T) {
+	if got := FindInfoRequest(0x13, 0x15); !bytes.Equal(got, []byte{0x04, 0x13, 0, 0x15, 0}) {
+		t.Errorf("% x", got)
+	}
+	got, err := ParseFindInfo([]byte{0x05, 1, 0x13, 0, 0x02, 0x29, 0x14, 0, 0x08, 0x29})
+	if err != nil || len(got) != 2 || got[0].Handle != 0x13 || !got[0].Type.Is(TypeNotifySwitch) || got[1].Type.Is(TypeNotifySwitch) {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	long := append([]byte{0x05, 2, 0x20, 0}, bytes.Repeat([]byte{7}, 16)...)
+	if got, err = ParseFindInfo(long); err != nil || len(got) != 1 || len(got[0].Type) != 16 || got[0].Type.Is(0x0707) {
+		t.Errorf("long types: %+v, %v", got, err)
+	}
+	for name, bad := range map[string][]byte{"empty": nil, "a format of 3": {0x05, 3, 1, 0, 2, 0}, "no pairs": {0x05, 1}, "half a pair": {0x05, 1, 0x13, 0, 0x02}, "another unit": {0x09, 1, 0x13, 0, 2, 0x29}} {
+		if _, err := ParseFindInfo(bad); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestWriteCommand(t *testing.T) {
+	if got := WriteCommand(0x0014, []byte{0}); !bytes.Equal(got, []byte{0x52, 0x14, 0, 0}) {
+		t.Errorf("% x", got)
+	}
+}
+
 func BenchmarkExchangeMTURequest(b *testing.B) {
 	for b.Loop() {
 		_ = ExchangeMTURequest(247)
@@ -278,5 +303,31 @@ func BenchmarkParseNotice(b *testing.B) {
 	pdu := []byte{0x1b, 0x12, 0, 1, 0xff, 2}
 	for b.Loop() {
 		_, _ = ParseNotice(pdu)
+	}
+}
+
+func BenchmarkIs(b *testing.B) {
+	u := UUID{0x02, 0x29}
+	for b.Loop() {
+		_ = u.Is(TypeNotifySwitch)
+	}
+}
+
+func BenchmarkFindInfoRequest(b *testing.B) {
+	for b.Loop() {
+		_ = FindInfoRequest(1, 0xffff)
+	}
+}
+
+func BenchmarkParseFindInfo(b *testing.B) {
+	pdu := []byte{0x05, 1, 0x13, 0, 0x02, 0x29}
+	for b.Loop() {
+		_, _ = ParseFindInfo(pdu)
+	}
+}
+
+func BenchmarkWriteCommand(b *testing.B) {
+	for b.Loop() {
+		_ = WriteCommand(0x14, []byte{0})
 	}
 }

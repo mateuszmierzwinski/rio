@@ -62,6 +62,26 @@ func TestMarkPaired(t *testing.T) {
 	}
 }
 
+func TestPairedSince(t *testing.T) {
+	table := NewTable()
+	table.Note(named(1, "old mouse", -60), t0)
+	table.Note(named(2, "mouse", -60), t0.Add(time.Minute))
+	table.Note(named(3, "in use", -60), t0.Add(time.Minute))
+	table.Note(named(4, "a stranger", -60), t0.Add(time.Minute))
+	for _, last := range []byte{1, 2, 3} {
+		table.MarkPaired(hci.Address{1, 2, 3, 4, 5, last}, true)
+	}
+	table.MarkConnected(hci.Address{1, 2, 3, 4, 5, 3}, true)
+	table.MarkConnected(hci.Address{9}, true) // not heard: nothing to mark
+	got := table.PairedSince(t0.Add(30 * time.Second))
+	if len(got) != 1 || got[0].Name != "mouse" {
+		t.Errorf("%+v", got)
+	}
+	if d, _ := table.Find(hci.Address{1, 2, 3, 4, 5, 3}); !d.Connected {
+		t.Error("the one in use is not marked so")
+	}
+}
+
 func TestForget(t *testing.T) {
 	table := NewTable()
 	table.Note(named(1, "old", -60), t0)

@@ -169,14 +169,20 @@ func (b dirBonds) Save(address hci.Address, bond smp.Bond) error {
 	return os.Rename(part, b.path(address))
 }
 
-// Has says whether keys are kept for the device and read back whole.
-func (b dirBonds) Has(address hci.Address) bool {
+// Load reads a device's kept keys; false when there are none or the file is not whole.
+func (b dirBonds) Load(address hci.Address) (smp.Bond, bool) {
 	text, err := readSmall(b.path(address), btbond.MaxFile)
 	if err != nil {
-		return false
+		return smp.Bond{}, false
 	}
-	_, err = btbond.Decode(text)
-	return err == nil
+	bond, err := btbond.Decode(text)
+	return bond, err == nil
+}
+
+// Has says whether keys are kept for the device and read back whole.
+func (b dirBonds) Has(address hci.Address) bool {
+	_, ok := b.Load(address)
+	return ok
 }
 
 // systemRandom is the system's random source.

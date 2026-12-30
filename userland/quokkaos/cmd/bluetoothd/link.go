@@ -19,10 +19,14 @@ const (
 	mostServiceAsks = 64
 )
 
+// attChannel is the channel attribute units travel on.
+const attChannel = l2cap.ChannelAttribute
+
 // link is one low-energy connection: frames go out cut to the controller's
 // packet size and come back put together, one request at a time.
 type link struct {
 	c    *controller
+	gone bool // the controller said the link is over
 	conn hci.Connection
 	room hci.BufferSize
 	in   l2cap.Assembler
@@ -116,6 +120,7 @@ func (l *link) ended(packet []byte) bool {
 		return false
 	}
 	handle, _, ok := hci.ParseDisconnection(event)
+	l.gone = l.gone || (ok && handle == l.conn.Handle)
 	return ok && handle == l.conn.Handle
 }
 
@@ -191,6 +196,9 @@ func (l *link) name(ctx context.Context) string {
 
 // close ends the link and waits for the controller to say it is over.
 func (l *link) close(ctx context.Context) error {
+	if l.gone {
+		return nil // it ended by itself: nothing to end
+	}
 	handle := append(binary.LittleEndian.AppendUint16(nil, l.conn.Handle), hci.ReasonUserEnded)
 	if _, err := l.c.ask(ctx, hci.OpDisconnect, handle); err != nil {
 		return err

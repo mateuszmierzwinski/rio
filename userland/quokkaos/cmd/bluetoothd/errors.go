@@ -22,6 +22,10 @@ var (
 	errNotEncrypted = errors.New("the link was not encrypted")
 	// errNoBondStore is a service asked to pair that was given nowhere to keep keys or no random source.
 	errNoBondStore = errors.New("this service cannot pair: it has no place for keys")
+	// errNoMouse is a device without a human-interface service this stack can use (a boot-protocol mouse report with notices).
+	errNoMouse = errors.New("the device offers no mouse this stack can use yet")
+	// errNoPointer is a service with no desktop pointer to move.
+	errNoPointer = errors.New("there is no desktop pointer to move")
 	// errNotHeard is a device the desktop names that the service has not heard.
 	errNotHeard = errors.New("that device is not in range")
 	// errDisconnected is a connection that ended while an answer was waited for.

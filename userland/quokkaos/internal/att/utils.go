@@ -159,3 +159,40 @@ func ParseNotice(pdu []byte) (Notice, bool) {
 	}
 	return Notice{Handle: binary.LittleEndian.Uint16(pdu[1:]), Value: pdu[3:]}, true
 }
+
+// Is says whether a name is this 16-bit one.
+func (u UUID) Is(short uint16) bool {
+	return len(u) == 2 && binary.LittleEndian.Uint16(u) == short
+}
+
+// FindInfoRequest asks what each attribute between two handles is.
+func FindInfoRequest(start, end uint16) []byte {
+	pdu := binary.LittleEndian.AppendUint16([]byte{OpFindInfoRequest}, start)
+	return binary.LittleEndian.AppendUint16(pdu, end)
+}
+
+// ParseFindInfo reads the answer: its second byte says whether the types
+// are 2 bytes (1) or 16 (2), and the rest is whole pairs of a handle and a type.
+func ParseFindInfo(pdu []byte) ([]Described, error) {
+	if len(pdu) < 2 || pdu[0] != OpFindInfoResponse || (pdu[1] != 1 && pdu[1] != 2) {
+		return nil, ErrMalformed
+	}
+	each, rest := 4, pdu[2:]
+	if pdu[1] == 2 {
+		each = 18
+	}
+	if len(rest) == 0 || len(rest)%each != 0 {
+		return nil, ErrMalformed
+	}
+	out := make([]Described, 0, len(rest)/each)
+	for ; len(rest) > 0; rest = rest[each:] {
+		out = append(out, Described{Handle: binary.LittleEndian.Uint16(rest), Type: UUID(rest[2:each])})
+	}
+	return out, nil
+}
+
+// WriteCommand writes a value to one attribute and asks for no answer.
+func WriteCommand(handle uint16, value []byte) []byte {
+	pdu := binary.LittleEndian.AppendUint16([]byte{OpWriteCommand}, handle)
+	return append(pdu, value...)
+}

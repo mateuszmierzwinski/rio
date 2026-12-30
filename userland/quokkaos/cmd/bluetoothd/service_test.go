@@ -109,6 +109,11 @@ func (k *keptBonds) Save(a hci.Address, b smp.Bond) error {
 	return nil
 }
 
+func (k *keptBonds) Load(a hci.Address) (smp.Bond, bool) {
+	b, ok := k.saved[a]
+	return b, ok
+}
+
 func (k *keptBonds) Has(a hci.Address) bool {
 	_, ok := k.saved[a]
 	return ok
@@ -139,19 +144,21 @@ func TestVisitingADevicePairsWithItOnce(t *testing.T) {
 	mouse := hci.Address{6, 5, 4, 3, 2, 1}
 	runFor(t, s, 400*time.Millisecond) // it is heard first
 	runFor(t, s, 700*time.Millisecond, btstate.Command{Verb: btstate.VerbConnect, Address: mouse})
-	if !strings.Contains(out.last(), "note Mouse: paired. Using it is not built yet.\n") || !strings.Contains(out.last(), " -56 2 Mouse\n") {
-		t.Fatalf("%q", out.last())
+	if !strings.Contains(out.last(), " -56 2 Mouse\n") || !strings.Contains(out.last(), "there is no desktop pointer to move") {
+		t.Fatalf("paired, and nowhere to use it: %q", out.last())
 	}
 	if bond := bonds.saved[mouse]; !bond.HasLongTermKey || bond.EDIV != 0x1234 {
 		t.Errorf("what was kept: %+v", bond)
 	}
-	after := fake.sent[indexOfOp(fake, hci.OpDisconnect)+1:]
-	if len(after) < 2 || after[1][4] != 1 {
-		t.Errorf("the search was not taken up again after the visit: % x", after)
-	}
 	runFor(t, s, 700*time.Millisecond, btstate.Command{Verb: btstate.VerbConnect, Address: mouse})
-	if !strings.Contains(out.last(), "note Mouse is paired already.") {
-		t.Errorf("a second visit: %q", out.last())
+	asked := 0
+	for _, packet := range fake.sent {
+		if packet[0] == hci.KindData && len(packet) > 9 && packet[7] == 6 && packet[9] == smp.OpPairingRequest {
+			asked++
+		}
+	}
+	if asked != 1 {
+		t.Errorf("pairing was asked for %d time(s): once, then its kept keys are used", asked)
 	}
 }
 
@@ -181,15 +188,4 @@ func TestVisitingADeviceNeverHeard(t *testing.T) {
 	if !strings.Contains(out.last(), "note connect: that device is not in range\n") {
 		t.Errorf("%q", out.last())
 	}
-}
-
-// indexOfOp is where in what was sent the last command `op` is.
-func indexOfOp(f *fakeController, op hci.Opcode) int {
-	at := -1
-	for i, p := range f.sent {
-		if p[0] == hci.KindCommand && p[1] == byte(op) && p[2] == byte(op>>8) {
-			at = i
-		}
-	}
-	return at
 }

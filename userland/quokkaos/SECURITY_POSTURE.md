@@ -6,6 +6,39 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-30 — 1.1.1798624784
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 1 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 107 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-30T04:48:44-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+- **What this run covers:** a paired Bluetooth mouse in use (`cmd/bluetoothd/mouse.go`: encryption from kept keys,
+  the HID service readied in the boot protocol, its reports into the desktop's pointer), a paired device taken up
+  again by itself (`service.go`), `internal/att`'s Find Information and unanswered writes, `btstate`'s
+  `PairedSince`/`MarkConnected`, and `inputarea`'s `Motion`.
+- **Fixed:** golangci-lint's one issue, a test helper (`indexOfOp`) left unused when a test was rewritten: removed.
+- **New code: zero** from gosec, semgrep, vet, lint, govulncheck and the race detector. Three narrow `#nosec G115`
+  in the new code, each with its reason: signed bytes of a mouse report read as signed, and a movement bounded
+  on the line before it is narrowed.
+- **Attacker's view of the new path:** a device's report moves the pointer only after the link is encrypted with
+  keys from pairing or from the bond file (0600); a report shorter than three bytes is dropped; movement is cut to
+  4096 pixels and the wheel to 8 notches an event; a device listing characteristics without end is stopped after
+  32 asks; a device answering with a handle that goes backwards is refused as malformed.
+- **Older, unchanged:** gosec's 9 medium and 1 low and gitleaks' test fixture (`fssd/.../harness_test.go`).
+- **Binnacle** was scanned again after this run, with the mouse code's coverage: gate OK (see the commit).
+
 ## 2026-12-30 — 1.1.1798623301
 
 | Check | Result |
