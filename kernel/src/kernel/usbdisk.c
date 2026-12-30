@@ -10,9 +10,9 @@
 #include "drivers/xhci.h"
 #include "kernel/irqwait.h"
 #include "kernel/mem.h"
+#include "kernel/usbconfig.h"
 #include "lib/kfmt.h"
 
-#define CONFIG_ROOM 512u
 #define READY_TRIES 20u /* a drive just powered answers "not ready yet" for a while */
 #define SENSE_ILLEGAL_REQUEST 5u /* the key of "no such command" */
 #define USB_SET_CONFIGURATION 9u
@@ -170,14 +170,8 @@ static void ask_who(struct usb_disk *d) {
 
 /* Whether device `device` has a storage interface this driver speaks; its endpoints in `at`. */
 static bool is_storage(uint32_t device, uint8_t *buf, struct usbdesc_storage *at) {
-    struct xhci_setup get = {0x80u, 6u, 0x0200u, 0, 9u};
-    uint32_t total;
-    if (xhci_control(device, &get, buf) != KERR_OK) {
-        return false;
-    }
-    total = (uint32_t)buf[2] | ((uint32_t)buf[3] << 8);
-    get.length = (uint16_t)(total < 9u ? 9u : total > CONFIG_ROOM ? CONFIG_ROOM : total);
-    return xhci_control(device, &get, buf) == KERR_OK && usbdesc_storage(buf, get.length, at) == KERR_OK;
+    uint32_t len = usbconfig_read(device, buf);
+    return len != 0u && usbdesc_storage(buf, len, at) == KERR_OK;
 }
 
 /* The endpoints made ready, then the configuration: the order the xHCI specification gives. */
@@ -239,7 +233,7 @@ void usbdisk_keep_number(uint32_t n, bool kept) {
 
 int usbdisk_attach(uint32_t device) {
     struct usb_disk *d = spare_disk();
-    uint8_t *buf = is_taken(device) ? NULL : kmalloc(CONFIG_ROOM);
+    uint8_t *buf = is_taken(device) ? NULL : kmalloc(USBCONFIG_ROOM);
     struct usbdesc_storage at;
     int rc = KERR_NOENT;
     if (buf != NULL && is_storage(device, buf, &at)) {

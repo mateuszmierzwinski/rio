@@ -761,6 +761,13 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   `/proc/schedlock`: `rt_wake_preempts`. The kernel's own real-time threads (keyboard, USB sound, USB camera)
   wake every 2 ms, so under a full load this is some 2,000 interrupts a second: what real-time means, and a
   reason to make those threads wake less often.
+- **Bluetooth is a transport here and nothing more** (plan K10.5): `kernel/usbbt.c` gives a USB dongle's HCI as
+  `/dev/bluetooth` (a read is one whole packet led by its kind, a write likewise); the stack is a program's. Events
+  and data come through **listened-to pipes** (`xhci_bulk_listen_open`: a bulk IN endpoint kept in flight like an
+  interrupt one, because a waited bulk transfer would hold the bus for its thirty seconds), reassembled by
+  `core/hcistream` from the dongle's own length fields, each checked. The usbhid thread takes every controller event;
+  reports that are no keyboard's go to `usbbt_report` (wired in `main.c`). One configuration read for every USB class
+  driver now: `usbconfig_read`.
 - **The JPEG unit** (K10.12, 2026-12-30): `drivers/jpu_jh7110.c` (power, clocks, resets; it shares the video
   decoder's power domain) and `kernel/jpudev.c`. **The unit does not read a JPEG's headers**: it decodes only the
   compressed data from a bit position it is given, so `core/jpeghdr` reads the headers and `core/jpuplan` works out

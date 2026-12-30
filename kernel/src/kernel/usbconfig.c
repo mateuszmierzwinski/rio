@@ -7,7 +7,6 @@
 #include "kernel/mem.h"
 #include "lib/kfmt.h"
 
-#define CONFIG_ROOM 4096u
 
 static uint32_t asked_device, asked_offset;
 
@@ -25,7 +24,7 @@ static bool a_number(const char *text, uint32_t n, uint32_t *at, uint32_t *out) 
 int32_t usbconfig_ask(const char *text, uint32_t n) {
     uint32_t at = 0, device = 0, offset = 0;
     if (!a_number(text, n, &at, &device) || at >= n || text[at++] != ' ' || !a_number(text, n, &at, &offset) ||
-        device >= XHCI_DEVICES || offset >= CONFIG_ROOM) {
+        device >= XHCI_DEVICES || offset >= USBCONFIG_ROOM) {
         return KERR_INVAL;
     }
     asked_device = device;
@@ -33,21 +32,20 @@ int32_t usbconfig_ask(const char *text, uint32_t n) {
     return (int32_t)n;
 }
 
-/* The device's configuration, whole up to CONFIG_ROOM: its length, 0 when it would not be read. */
-static uint32_t read_it(uint32_t device, uint8_t *buf) {
+uint32_t usbconfig_read(uint32_t device, uint8_t *buf) {
     struct xhci_setup get = {0x80u, 6u, 0x0200u, 0, 9u};
     uint32_t total;
     if (xhci_control(device, &get, buf) != KERR_OK && xhci_control(device, &get, buf) != KERR_OK) {
-        return 0;
+        return 0; /* asked twice: a webcam (Logitech C922) babbles at the first request one boot in two */
     }
     total = (uint32_t)buf[2] | ((uint32_t)buf[3] << 8);
-    get.length = (uint16_t)(total < 9u ? 9u : total > CONFIG_ROOM ? CONFIG_ROOM : total);
+    get.length = (uint16_t)(total < 9u ? 9u : total > USBCONFIG_ROOM ? USBCONFIG_ROOM : total);
     return xhci_control(device, &get, buf) == KERR_OK ? get.length : 0u;
 }
 
 uint32_t usbconfig_text(char *out, uint32_t room) {
-    uint8_t *buf = kmalloc(CONFIG_ROOM);
-    uint32_t len = buf != NULL ? read_it(asked_device, buf) : 0, at = 0;
+    uint8_t *buf = kmalloc(USBCONFIG_ROOM);
+    uint32_t len = buf != NULL ? usbconfig_read(asked_device, buf) : 0, at = 0;
     uint32_t end = asked_offset + USBCONFIG_STEP < len ? asked_offset + USBCONFIG_STEP : len;
     at = (uint32_t)kfmt_snprintf(out, room, "device %u bytes %u\n", asked_device, len);
     for (uint32_t i = asked_offset; i < end && at + 64u < room; i++) {

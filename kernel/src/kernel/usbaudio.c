@@ -12,9 +12,9 @@
 #include "kernel/mem.h"
 #include "kernel/pcmdev.h"
 #include "kernel/sched.h"
+#include "kernel/usbconfig.h"
 #include "lib/kfmt.h"
 
-#define CONFIG_ROOM 4096u /* a webcam's configuration is over 2,000 bytes, its microphones after its pictures */
 #define SLOTS 16u          /* packet buffers, in one page */
 #define SLOT_BYTES 256u    /* 64 frames of stereo: more than a millisecond at 48 kHz */
 #define AHEAD 8u           /* packets kept queued: eight milliseconds of sound */
@@ -272,18 +272,6 @@ static int stop(void *self) {
 
 /* ── coming and going ──────────────────────────────────────────────────── */
 
-/* Device `d`'s configuration read into `buf`: its length, 0 when it could not be read. */
-static uint32_t read_the_configuration(uint32_t d, uint8_t *buf) {
-    struct xhci_setup get = {0x80u, 6u, 0x0200u, 0, 9u};
-    uint32_t total;
-    if (xhci_control(d, &get, buf) != KERR_OK && xhci_control(d, &get, buf) != KERR_OK) {
-        return 0; /* asked twice: a webcam (Logitech C922) babbles at the first request one boot in two */
-    }
-    total = (uint32_t)buf[2] | ((uint32_t)buf[3] << 8);
-    get.length = (uint16_t)(total < 9u ? 9u : total > CONFIG_ROOM ? CONFIG_ROOM : total);
-    return xhci_control(d, &get, buf) == KERR_OK ? get.length : 0u;
-}
-
 /* The flow's /dev node made the first time a device has a stream that way. */
 static int make_it_known(struct flow *f, uint32_t place) {
     struct pcm_port port = {.takes_rate = takes_rate, .start = start, .serve = serve, .offset = offset,
@@ -412,8 +400,8 @@ static void read_the_name(struct usb_sound *u) {
 
 int usbaudio_attach(uint32_t device) {
     struct usb_sound *u = place_for(device);
-    uint8_t *buf = u != NULL ? kmalloc(CONFIG_ROOM) : NULL;
-    uint32_t len = buf != NULL ? read_the_configuration(device, buf) : 0;
+    uint8_t *buf = u != NULL ? kmalloc(USBCONFIG_ROOM) : NULL;
+    uint32_t len = buf != NULL ? usbconfig_read(device, buf) : 0;
     struct xhci_setup configure = {0x00u, USB_SET_CONFIGURATION, len >= 9u ? buf[5] : 0u, 0, 0};
     bool plays, records;
     if (len == 0) {

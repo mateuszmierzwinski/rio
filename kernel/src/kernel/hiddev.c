@@ -37,6 +37,7 @@ static struct {
     struct hid_pipe pipe[XHCI_PIPES];
     struct hidinput_queue queue;
     struct file *holder;
+    xhci_report_fn others; /* who has the reports of pipes that are no keyboard's or mouse's */
     uint32_t devices;
     uint64_t reports;
     bool log;
@@ -139,6 +140,9 @@ static void on_report(void *ctx, uint32_t pipe, const uint8_t *data, uint32_t le
     const struct hid_pipe *p = pipe < XHCI_PIPES ? &hid.pipe[pipe] : NULL;
     (void)ctx;
     if (p == NULL || p->protocol == 0) {
+        if (hid.others != NULL) {
+            hid.others(NULL, pipe, data, length); /* not a keyboard's or a mouse's: another driver's pipe */
+        }
         return;
     }
     hid.reports++;
@@ -175,6 +179,10 @@ static void serve(void *arg) {
         }
         (void)sched_sleep_until(timer_ns() + HID_POLL_NS);
     }
+}
+
+void hiddev_other_reports(xhci_report_fn fn) {
+    hid.others = fn;
 }
 
 /* ── /dev/hid ──────────────────────────────────────────────────────────── */

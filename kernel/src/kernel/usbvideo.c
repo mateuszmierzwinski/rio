@@ -13,10 +13,10 @@
 #include "kernel/file.h"
 #include "kernel/mem.h"
 #include "kernel/sched.h"
+#include "kernel/usbconfig.h"
 #include "kernel/uspace.h"
 #include "lib/kfmt.h"
 
-#define CONFIG_ROOM 4096u
 #define PACKET_BYTES 4096u /* a slot: a page, for up to three transactions of 1,020 bytes a microframe */
 #define SLOTS 64u          /* packet buffers, a page each */
 #define AHEAD 48u          /* packets kept queued: six milliseconds of microframes */
@@ -336,18 +336,6 @@ static const struct file_ops video_ops = {
 
 /* ── coming and going ──────────────────────────────────────────────────── */
 
-/* Device `d`'s configuration read into `buf`: its length, 0 when it could not be read. */
-static uint32_t read_the_configuration(uint32_t d, uint8_t *buf) {
-    struct xhci_setup get = {0x80u, 6u, 0x0200u, 0, 9u};
-    uint32_t total;
-    if (xhci_control(d, &get, buf) != KERR_OK && xhci_control(d, &get, buf) != KERR_OK) {
-        return 0; /* asked twice: the C922 babbles at the first request one boot in two */
-    }
-    total = (uint32_t)buf[2] | ((uint32_t)buf[3] << 8);
-    get.length = (uint16_t)(total < 9u ? 9u : total > CONFIG_ROOM ? CONFIG_ROOM : total);
-    return xhci_control(d, &get, buf) == KERR_OK ? get.length : 0u;
-}
-
 /* /dev/video0, the packets' memory and the thread, made the first time a camera is seen. */
 static int make_it_known(void) {
     const struct chardev node = {.path = "/dev/video0", .ops = &video_ops, .owner = {.mode = 0600u}, .major = 240u, .minor = 32u};
@@ -370,8 +358,8 @@ static int make_it_known(void) {
 
 int usbvideo_attach(uint32_t device) {
     static struct uvc_camera found; /* too big for the stack; attaches come one at a time */
-    uint8_t *buf = v.there ? NULL : kmalloc(CONFIG_ROOM);
-    uint32_t len = buf != NULL ? read_the_configuration(device, buf) : 0;
+    uint8_t *buf = v.there ? NULL : kmalloc(USBCONFIG_ROOM);
+    uint32_t len = buf != NULL ? usbconfig_read(device, buf) : 0;
     struct xhci_setup configure = {0x00u, USB_SET_CONFIGURATION, 0, 0, 0};
     int rc = len != 0 && uvc_parse(buf, len, &found) == KERR_OK ? KERR_OK : KERR_NOENT;
     kfree(buf);

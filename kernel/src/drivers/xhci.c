@@ -1515,7 +1515,9 @@ struct pipe {
     uint8_t *data;
     phys_t data_phys;
     uint32_t dci;
-    uint32_t length;
+    uint32_t length;  /* what each transfer asks for */
+    uint32_t packet;  /* the endpoint's largest packet */
+    uint32_t type;    /* the endpoint context's type: interrupt IN, or bulk IN for one that is listened to the same way */
     bool halted;
     bool gone; /* its device was pulled out */
 };
@@ -1553,8 +1555,12 @@ int xhci_control(uint32_t device, const struct xhci_setup *setup, void *data) {
     return rc;
 }
 
-/* The endpoint's context: an interrupt IN endpoint (type 7) with three
- * retries, its packet, its period, its ring, and the payload per period. */
+#define EP_TYPE_INTERRUPT_IN 7u
+#define EP_TYPE_BULK_IN 6u
+
+/* The endpoint's context: an IN endpoint of the pipe's type with three
+ * retries, its packet, its period (0 for a bulk one), its ring, and the
+ * payload per period. */
 static void write_interrupt_context(struct enumerated *dev, const struct pipe *p, uint8_t interval) {
     void *ic = dev->input_context;
     uint32_t at = p->dci + 1u; /* index 0 is the control block, 1 the slot */
@@ -1562,10 +1568,10 @@ static void write_interrupt_context(struct enumerated *dev, const struct pipe *p
         *context_word(ic, at, w) = 0;
     }
     *context_word(ic, at, 0) = (uint32_t)interval << 16;
-    *context_word(ic, at, 1) = (3u << 1) | (7u << 3) | (p->length << 16);
+    *context_word(ic, at, 1) = (3u << 1) | (p->type << 3) | (p->packet << 16);
     *context_word(ic, at, 2) = (uint32_t)p->ring.phys | 1u;
     *context_word(ic, at, 3) = (uint32_t)(p->ring.phys >> 32);
-    *context_word(ic, at, 4) = p->length | (p->length << 16);
+    *context_word(ic, at, 4) = p->length | (p->packet << 16);
 }
 
 /* Configure Endpoint: adds the endpoint, and raises the slot's context
@@ -1630,19 +1636,26 @@ static int ready_the_pipes_memory(struct pipe *p) {
     return KERR_OK;
 }
 
-int xhci_interrupt_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t b_interval) {
-    int rc = interrupt_args_ok(device, endpoint, max_packet);
+/* What a listened-to pipe is opened as. */
+struct pipe_shape {
+    uint8_t endpoint;
+    uint32_t type, packet, length;
+    uint8_t interval; /* the context's, already in the controller's units */
+};
+
+/* A pipe that is listened to, made and its endpoint configured: its handle,
+ * or an error. The arguments are the caller's to have checked. */
+static int open_a_listened_pipe(uint32_t device, const struct pipe_shape *shape) {
     struct pipe *p = spare_pipe(), kept;
-    if (rc != KERR_OK) {
-        return rc;
-    }
+    int rc;
     kept = p->gone ? *p : (struct pipe){0};
-    *p = (struct pipe){.dev = &usb.dev[device], .dci = usbdesc_dci(endpoint), .length = max_packet, .data = kept.data,
-                       .data_phys = kept.data_phys, .ring = kept.ring, .gone = kept.gone};
+    *p = (struct pipe){.dev = &usb.dev[device], .dci = usbdesc_dci(shape->endpoint), .length = shape->length,
+                       .packet = shape->packet, .type = shape->type, .data = kept.data, .data_phys = kept.data_phys,
+                       .ring = kept.ring, .gone = kept.gone};
     rc = ready_the_pipes_memory(p);
     if (rc == KERR_OK) {
         bus_take();
-        rc = configure_interrupt_endpoint(p->dev, p, usbdesc_xhci_interval(p->dev->speed, b_interval));
+        rc = configure_interrupt_endpoint(p->dev, p, shape->interval);
         bus_give();
     }
     if (rc != KERR_OK) {
@@ -1651,6 +1664,30 @@ int xhci_interrupt_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, 
     p->gone = false;
     pipes.count += p == &pipes.p[pipes.count] ? 1u : 0u;
     return (int)(p - pipes.p);
+}
+
+int xhci_interrupt_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t b_interval) {
+    int rc = interrupt_args_ok(device, endpoint, max_packet);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    return open_a_listened_pipe(device, &(struct pipe_shape){endpoint, EP_TYPE_INTERRUPT_IN, max_packet, max_packet,
+                                                             usbdesc_xhci_interval(usb.dev[device].speed, b_interval)});
+}
+
+int xhci_bulk_listen_open(uint32_t device, uint8_t endpoint, uint16_t max_packet) {
+    int rc = interrupt_args_ok(device, endpoint, max_packet);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    if (PIPE_BUFFER % max_packet != 0u) {
+        return KERR_INVAL; /* a transfer must end on a packet's edge, or what follows it is lost */
+    }
+    return open_a_listened_pipe(device, &(struct pipe_shape){endpoint, EP_TYPE_BULK_IN, max_packet, PIPE_BUFFER, 0});
+}
+
+uint32_t xhci_listen_asks(int pipe) {
+    return pipe >= 0 && (uint32_t)pipe < pipes.count ? pipes.p[pipe].length : 0u;
 }
 
 void xhci_interrupt_start(int pipe) {

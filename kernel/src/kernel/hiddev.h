@@ -28,6 +28,7 @@
 
 #include <stdbool.h>
 
+#include "drivers/xhci.h"
 #include "kernel/synthfs.h"
 
 #define HIDDEV_PATH "/dev/hid"
@@ -42,6 +43,12 @@ int hiddev_install(const struct device_owner *owner, bool log_records);
  * already there (whoever holds /dev/hid keeps it). KERR_NODEV when
  * hiddev_install never succeeded, KERR_NOENT when no device is there now. */
 int hiddev_restart(void);
+
+/* The usbhid thread is the one that takes the controller's events, so a
+ * report from a pipe that is no keyboard's or mouse's is another driver's
+ * (a Bluetooth controller's events and data): `fn` is handed each one, as
+ * `xhci_poll` would hand it. One such function; NULL for none. */
+void hiddev_other_reports(xhci_report_fn fn);
 
 /* What is on the USB as `/proc/usb` gives it, a line a device (core/usblist.h): every device found
  * when the ports were last looked at, a keyboard or mouse or not. */

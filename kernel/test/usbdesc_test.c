@@ -87,6 +87,39 @@ static const uint8_t PEN_DRIVE[] = {
     7, 5, 0x02, 2, 0x00, 0x04, 0,  6, 0x30, 4, 0, 0, 0,
 };
 
+/* A Bluetooth dongle as they come: the controller's interface with its three
+ * endpoints, then the sound interface (alternate 0 has endpoints of no bytes). */
+static const uint8_t DONGLE[] = {
+    9, 2, 55, 0, 2, 1, 0, 0xe0, 250,
+    9, 4, 0, 0, 3, 0xe0, 1, 1, 0,
+    7, 5, 0x81, 3, 16, 0, 1,
+    7, 5, 0x02, 2, 64, 0, 0,
+    7, 5, 0x82, 2, 64, 0, 0,
+    9, 4, 1, 0, 2, 0xe0, 1, 1, 0,
+    7, 5, 0x03, 1, 0, 0, 1,
+    7, 5, 0x83, 1, 0, 0, 1,
+};
+
+static void test_a_bluetooth_dongle(void) {
+    struct usbdesc_bluetooth b;
+    uint8_t other[sizeof DONGLE];
+    KTEST_CHECK(usbdesc_bluetooth(DONGLE, sizeof DONGLE, &b) == KERR_OK);
+    KTEST_CHECK(b.value == 1 && b.interface == 0 && b.events == 0x81 && b.in == 0x82 && b.out == 0x02);
+    KTEST_CHECK(b.packet_events == 16 && b.packet_in == 64 && b.packet_out == 64 && b.events_interval == 1);
+    KTEST_CHECK(usbdesc_bluetooth(PEN_DRIVE, sizeof PEN_DRIVE, &b) == KERR_NOENT && b.events == 0);
+    KTEST_CHECK(usbdesc_bluetooth(DONGLE, 32, &b) == KERR_NOENT); /* cut before its bulk IN endpoint */
+    KTEST_CHECK(usbdesc_bluetooth(DONGLE, 8, &b) == KERR_INVAL && usbdesc_bluetooth(NULL, 55, &b) == KERR_INVAL);
+    memcpy(other, DONGLE, sizeof other);
+    other[16] = 2; /* a vendor's own protocol, not the specification's */
+    KTEST_CHECK(usbdesc_bluetooth(other, sizeof other, &b) == KERR_NOENT);
+    memcpy(other, DONGLE, sizeof other);
+    other[24] = 0; /* the events endpoint says it is never asked */
+    KTEST_CHECK(usbdesc_bluetooth(other, sizeof other, &b) == KERR_NOENT);
+    memcpy(other, DONGLE, sizeof other);
+    other[12] = 1; /* alternate setting 1 of the first interface: not looked at; the second has no endpoints with bytes */
+    KTEST_CHECK(usbdesc_bluetooth(other, sizeof other, &b) == KERR_NOENT);
+}
+
 static void test_a_pen_drive(void) {
     struct usbdesc_storage s;
     uint8_t other[sizeof PEN_DRIVE];
@@ -108,6 +141,7 @@ static void test_a_pen_drive(void) {
 
 int main(void) {
     KTEST_RUN(test_a_pen_drive);
+    KTEST_RUN(test_a_bluetooth_dongle);
     KTEST_RUN(test_qemus_keyboard);
     KTEST_RUN(test_a_composite_device);
     KTEST_RUN(test_not_a_configuration);

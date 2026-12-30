@@ -61,7 +61,36 @@ static void take_endpoint(struct walk *w, const uint8_t *d, uint32_t len) {
     w->out->hid[w->out->hid_count++] = w->pending;
 }
 
-static void take(struct walk *w, const uint8_t *d, uint32_t len) {
+/* What a walk hands each descriptor it meets to. */
+typedef void (*descriptor_fn)(void *ctx, const uint8_t *d, uint32_t len);
+
+/* The one walk every reader here uses: a configuration descriptor checked
+ * (KERR_INVAL when the block is not one), its bConfigurationValue in
+ * `*value`, and each descriptor after it handed to `fn` whole. It stops at
+ * the first descriptor that does not hold together (a length under 2 or
+ * past the end), keeping what was handed on before. */
+static int walk_the_configuration(const uint8_t *bytes, uint32_t len, uint8_t *value, descriptor_fn fn, void *ctx) {
+    uint32_t end;
+    if (bytes == NULL || len < CONFIG_BYTES || bytes[1] != DESC_CONFIGURATION || bytes[0] < CONFIG_BYTES) {
+        return KERR_INVAL;
+    }
+    end = le16(bytes + 2) < len ? le16(bytes + 2) : len;
+    if (bytes[0] > end) {
+        return KERR_INVAL;
+    }
+    *value = bytes[5];
+    for (uint32_t at = bytes[0]; at + 2u <= end; at += bytes[at]) {
+        uint32_t dlen = bytes[at];
+        if (dlen < 2u || dlen > end - at) {
+            break;
+        }
+        fn(ctx, bytes + at, dlen);
+    }
+    return KERR_OK;
+}
+
+static void take(void *ctx, const uint8_t *d, uint32_t len) {
+    struct walk *w = ctx;
     if (d[1] == DESC_INTERFACE) {
         take_interface(w, d, len);
     } else if (d[1] == DESC_ENDPOINT) {
@@ -71,26 +100,12 @@ static void take(struct walk *w, const uint8_t *d, uint32_t len) {
 
 int usbdesc_parse(const uint8_t *bytes, uint32_t len, struct usbdesc_config *out) {
     struct walk w = {out, {0}, false};
-    uint32_t end, at;
+    uint8_t value = 0;
+    int rc;
     *out = (struct usbdesc_config){0};
-    if (bytes == NULL || len < CONFIG_BYTES || bytes[1] != DESC_CONFIGURATION ||
-        bytes[0] < CONFIG_BYTES) {
-        return KERR_INVAL;
-    }
-    end = le16(bytes + 2) < len ? le16(bytes + 2) : len;
-    if (bytes[0] > end) {
-        return KERR_INVAL;
-    }
-    out->value = bytes[5];
-    for (at = bytes[0]; at + 2u <= end;) {
-        uint32_t dlen = bytes[at];
-        if (dlen < 2u || dlen > end - at) {
-            break; /* a chain that does not hold together: keep what was found */
-        }
-        take(&w, bytes + at, dlen);
-        at += dlen;
-    }
-    return KERR_OK;
+    rc = walk_the_configuration(bytes, len, &value, take, &w);
+    out->value = value; /* after the walk: finding an interface does not touch it */
+    return rc;
 }
 
 #define CLASS_STORAGE 8u
@@ -120,7 +135,8 @@ static void storage_endpoint(struct storage_walk *w, const uint8_t *d, uint32_t 
     }
 }
 
-static void storage_take(struct storage_walk *w, const uint8_t *d, uint32_t len) {
+static void storage_take(void *ctx, const uint8_t *d, uint32_t len) {
+    struct storage_walk *w = ctx;
     if (d[1] == DESC_INTERFACE) {
         bool whole = w->out->in != 0u && w->out->out != 0u;
         w->last_burst = NULL;
@@ -139,25 +155,72 @@ static void storage_take(struct storage_walk *w, const uint8_t *d, uint32_t len)
 
 int usbdesc_storage(const uint8_t *bytes, uint32_t len, struct usbdesc_storage *out) {
     struct storage_walk w = {out, false, NULL};
-    uint32_t end, at;
+    uint8_t value = 0;
+    int rc;
     *out = (struct usbdesc_storage){0};
-    if (bytes == NULL || len < CONFIG_BYTES || bytes[1] != DESC_CONFIGURATION || bytes[0] < CONFIG_BYTES) {
-        return KERR_INVAL;
+    rc = walk_the_configuration(bytes, len, &value, storage_take, &w);
+    if (rc != KERR_OK) {
+        return rc;
     }
-    end = le16(bytes + 2) < len ? le16(bytes + 2) : len;
-    if (bytes[0] > end) {
-        return KERR_INVAL;
-    }
-    out->value = bytes[5];
-    for (at = bytes[0]; at + 2u <= end; at += bytes[at]) {
-        uint32_t dlen = bytes[at];
-        if (dlen < 2u || dlen > end - at) {
-            break;
-        }
-        storage_take(&w, bytes + at, dlen);
-    }
+    out->value = value;
     return out->in != 0u && out->out != 0u ? KERR_OK : KERR_NOENT;
 }
+
+#define CLASS_WIRELESS 0xe0u
+#define SUBCLASS_RADIO 1u
+#define PROTOCOL_BLUETOOTH 1u
+
+/* The Bluetooth interface being read: inside it or not. */
+struct bluetooth_walk {
+    struct usbdesc_bluetooth *out;
+    bool inside;
+};
+
+static bool bluetooth_whole(const struct usbdesc_bluetooth *b) {
+    return b->events != 0u && b->in != 0u && b->out != 0u;
+}
+
+static void bluetooth_endpoint(struct usbdesc_bluetooth *b, const uint8_t *d, uint32_t len) {
+    uint16_t packet = len >= ENDPOINT_BYTES ? le16(d + 4) & 0x7ffu : 0u;
+    bool in = len >= ENDPOINT_BYTES && (d[2] & ENDPOINT_IN) != 0u;
+    if (packet == 0u || usbdesc_dci(d[2]) == 0u) {
+        return;
+    }
+    if ((d[3] & 3u) == TRANSFER_INTERRUPT && in && d[6] != 0u && b->events == 0u) {
+        b->events = d[2], b->packet_events = packet, b->events_interval = d[6];
+    } else if ((d[3] & 3u) == TRANSFER_BULK && in && b->in == 0u) {
+        b->in = d[2], b->packet_in = packet;
+    } else if ((d[3] & 3u) == TRANSFER_BULK && !in && b->out == 0u) {
+        b->out = d[2], b->packet_out = packet;
+    }
+}
+
+static void bluetooth_take(void *ctx, const uint8_t *d, uint32_t len) {
+    struct bluetooth_walk *w = ctx;
+    if (d[1] == DESC_INTERFACE) {
+        w->inside = !bluetooth_whole(w->out) && len >= INTERFACE_BYTES && d[3] == 0u && d[5] == CLASS_WIRELESS &&
+                    d[6] == SUBCLASS_RADIO && d[7] == PROTOCOL_BLUETOOTH;
+        if (w->inside) {
+            *w->out = (struct usbdesc_bluetooth){.interface = d[2]}; /* a half-found one before it is forgotten */
+        }
+    } else if (d[1] == DESC_ENDPOINT && w->inside) {
+        bluetooth_endpoint(w->out, d, len);
+    }
+}
+
+int usbdesc_bluetooth(const uint8_t *bytes, uint32_t len, struct usbdesc_bluetooth *out) {
+    struct bluetooth_walk w = {out, false};
+    uint8_t value = 0;
+    int rc;
+    *out = (struct usbdesc_bluetooth){0};
+    rc = walk_the_configuration(bytes, len, &value, bluetooth_take, &w);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    out->value = value;
+    return bluetooth_whole(out) ? KERR_OK : KERR_NOENT;
+}
+
 
 /* floor(log2(v)) for v >= 1. */
 static uint8_t log2_floor(uint32_t v) {

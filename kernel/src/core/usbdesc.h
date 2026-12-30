@@ -64,6 +64,24 @@ struct usbdesc_storage {
  * is the same total one as `usbdesc_parse`. Only alternate setting 0. */
 int usbdesc_storage(const uint8_t *bytes, uint32_t len, struct usbdesc_storage *out);
 
+/* A Bluetooth controller's interface (class 0xE0, subclass 1, protocol 1:
+ * the Bluetooth specification's USB transport, Vol 4 Part B) and the three
+ * endpoints it speaks through: events come on the interrupt one, data goes
+ * and comes on the bulk pair; commands go by control transfer. */
+struct usbdesc_bluetooth {
+    uint8_t value;     /* bConfigurationValue, for SET_CONFIGURATION */
+    uint8_t interface; /* bInterfaceNumber */
+    uint8_t events, in, out; /* the endpoints' addresses */
+    uint8_t events_interval; /* the interrupt endpoint's bInterval (never 0 here) */
+    uint16_t packet_events, packet_in, packet_out; /* their largest packets (never 0 here) */
+};
+
+/* The first such interface in `len` bytes of a configuration descriptor,
+ * with all three endpoints. KERR_INVAL for a block that is not a
+ * configuration, KERR_NOENT when it has no such interface whole. The walk
+ * is the same total one as `usbdesc_parse`. Only alternate setting 0. */
+int usbdesc_bluetooth(const uint8_t *bytes, uint32_t len, struct usbdesc_bluetooth *out);
+
 /* The xHCI endpoint context's Interval for an interrupt endpoint (xHCI
  * 6.2.3.6): the period is 2^Interval x 125 us. Full and low speed give
  * bInterval in milliseconds (1-255), high and super speed as 2^(b-1)

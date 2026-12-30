@@ -100,8 +100,7 @@ struct xhci_setup {
 /* One control transfer to device `device`; `data` is the kernel's (length
  * bytes, at most a page), copied to the device for an OUT request and from it
  * for an IN one. A STALL resets endpoint 0 so later requests still go.
- * KERR_BUSY once polling has started: a transfer's wait would take the
- * interrupt endpoints' events. */
+ * Usable while the poll runs: operations on the controller take turns. */
 int xhci_control(uint32_t device, const struct xhci_setup *setup, void *data);
 
 /* A bulk endpoint of device `device` made ready: `endpoint` is its address (bit 7: IN),
@@ -182,6 +181,21 @@ bool xhci_waits_are_unlocked(void);
  * xhci_poll_start. `b_interval` is the endpoint descriptor's. KERR_INVAL for
  * an OUT or impossible endpoint or a packet over 256 bytes. */
 int xhci_interrupt_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, uint8_t b_interval);
+
+/* **A bulk IN endpoint listened to as an interrupt one is** (plan K10.5: a
+ * Bluetooth controller's data): transfers kept in flight, each one's bytes
+ * handed to the poll's function as they come, so nothing waits for a device
+ * that may say nothing for hours (a waited bulk transfer would hold the bus
+ * for its thirty seconds). A transfer asks for `xhci_listen_asks` bytes; one
+ * the device ends early comes shorter, and a longer one goes on in the next
+ * report. KERR_INVAL as `xhci_interrupt_open`, and for a packet size that
+ * does not divide what a transfer asks for (so not a high-speed endpoint's
+ * 512: none is needed yet). Started as an interrupt pipe is. */
+int xhci_bulk_listen_open(uint32_t device, uint8_t endpoint, uint16_t max_packet);
+
+/* How many bytes each transfer of a listened-to pipe asks for: a report
+ * shorter than this ended its transfer. 0 for no such pipe. */
+uint32_t xhci_listen_asks(int pipe);
 
 /* The pipe's transfers queued, for one opened **after** the poll was started
  * (a keyboard plugged in while the system runs): once its device has its

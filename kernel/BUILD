@@ -887,6 +887,38 @@ cc_library(
     deps = [":core_boot"],
 )
 
+# Whole HCI packets out of the pieces a Bluetooth controller's USB endpoints
+# bring, and the queue they wait in (plan K10.5). Pure.
+cc_library(
+    name = "hcistream",
+    srcs = ["src/core/hcistream.c"],
+    hdrs = ["src/core/hcistream.h"],
+    strip_include_prefix = "src",
+    deps = [":core_boot"],
+)
+
+cc_test(
+    name = "hcistream_test",
+    size = "small",
+    srcs = ["test/hcistream_test.c"],
+    deps = [
+        ":core_boot",
+        ":hcistream",
+        ":ktest",
+    ],
+)
+
+cc_test(
+    name = "hcistream_cve_test",
+    size = "small",
+    srcs = ["test/cve/hcistream_cve_test.c"],
+    deps = [
+        ":core_boot",
+        ":hcistream",
+        ":ktest",
+    ],
+)
+
 # The USB audio class's descriptors and requests (plan K10.2). Pure.
 cc_library(
     name = "usbaudio",
@@ -2275,6 +2307,7 @@ test_suite(
         ":netlink_change_test",
         ":partition_test",
         ":areapolicy_cve_test",
+        ":hcistream_cve_test",
         ":hidboot_cve_test",
         ":pcmcheck_cve_test",
         ":portq_cve_test",
@@ -2391,6 +2424,22 @@ cc_library(
 )
 
 # A USB mass-storage device as a disk (plan K10.1).
+# A device's configuration descriptor read whole: the one reading every USB
+# class driver uses, and /proc/usbconfig.
+cc_library(
+    name = "kernel_usbconfig",
+    srcs = ["src/kernel/usbconfig.c"],
+    hdrs = ["src/kernel/usbconfig.h"],
+    strip_include_prefix = "src",
+    target_compatible_with = ["//kernel/platforms:riscv64"],
+    deps = [
+        ":core_boot",
+        ":drivers_usb",
+        ":kernel_mem",
+        ":kfmt",
+    ],
+)
+
 cc_library(
     name = "kernel_usbdisk",
     srcs = ["src/kernel/usbdisk.c"],
@@ -2403,6 +2452,7 @@ cc_library(
         ":core_boot",
         ":drivers_usb",
         ":kernel_mem",
+        ":kernel_usbconfig",
         ":kfmt",
         ":usbdesc",
         ":usbstor",
@@ -3111,7 +3161,7 @@ cc_library(
         "src/kernel/pwmdev.c",
         "src/kernel/pcmdev.c",
         "src/kernel/usbaudio.c",
-        "src/kernel/usbconfig.c",
+        "src/kernel/usbbt.c",
         "src/kernel/usbvideo.c",
         "src/kernel/namedarea.c",
         "src/kernel/membership.c",
@@ -3203,7 +3253,7 @@ cc_library(
         "src/kernel/pwmdev.h",
         "src/kernel/pcmdev.h",
         "src/kernel/usbaudio.h",
-        "src/kernel/usbconfig.h",
+        "src/kernel/usbbt.h",
         "src/kernel/usbvideo.h",
         "src/kernel/namedarea.h",
         "src/kernel/membership.h",
@@ -3259,10 +3309,12 @@ cc_library(
         ":futexop",
         ":handles",
         ":hibimage",
+        ":hcistream",
         ":jpeghdr",
         ":jpuplan",
         ":kernel_areas",
         ":kernel_kdl",
+        ":kernel_usbconfig",
         ":kernel_mem",
         ":kernel_net",
         ":kernel_procfs",
@@ -3835,11 +3887,13 @@ cc_library(
         ":drivers_pwmdac",
         ":drivers_dmac",
         ":drivers_temp",
+        ":hcistream",
         ":jpeghdr",
         ":jpuplan",
         ":kernel_procfs",
         ":drivers_usb",
         ":kernel_hiddev",
+        ":kernel_usbconfig",
         ":kernel_usbdisk",
         ":kernel_diskctl",
         ":drivers_spi",

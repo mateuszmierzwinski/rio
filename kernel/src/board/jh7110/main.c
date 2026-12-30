@@ -67,6 +67,7 @@
 #include "kernel/hibernate.h"
 #include "kernel/hiddev.h"
 #include "kernel/usbaudio.h"
+#include "kernel/usbbt.h"
 #include "kernel/usbconfig.h"
 #include "kernel/usbdisk.h"
 #include "kernel/usbvideo.h"
@@ -2678,9 +2679,11 @@ static void start_the_usb_sound(void) {
     (void)procfs_add("/proc/usbvideo", usbvideo_text);
     (void)procfs_add("/proc/usbconfig", usbconfig_text);
     (void)procfs_add_writer("/proc/usbconfig", usb_config_asked);
+    (void)procfs_add("/proc/usbbt", usbbt_text);
     for (uint32_t device = 0; device < count; device++) {
         (void)usbaudio_attach(device);
         (void)usbvideo_attach(device);
+        (void)usbbt_attach(device);
     }
 }
 
@@ -2761,6 +2764,7 @@ static void usb_device_came(uint32_t device) {
     bring_a_usb_disk(device);
     (void)usbaudio_attach(device);
     (void)usbvideo_attach(device);
+    (void)usbbt_attach(device);
 }
 
 static void usb_device_went(uint32_t device) {
@@ -2768,6 +2772,7 @@ static void usb_device_went(uint32_t device) {
     hiddev_usb_went(device);
     (void)usbaudio_gone(device);
     (void)usbvideo_gone(device);
+    (void)usbbt_gone(device);
     usb_devices_waiting &= ~(1u << device);
     if (n >= 0) {
         diskctl_disk_went(usb_disk_name[n], a_volume_of_usb_disk_is_mounted((uint32_t)n), usbdisk_model((uint32_t)n));
@@ -2808,6 +2813,8 @@ static void start_the_keyboards_and_mice(void) {
     int rc = hiddev_install(&root_only, cmdline_has(boot_cmdline, "minikern.hidlog"));
     (void)procfs_add("/proc/usb", hiddev_usb_text); /* whatever was found, a keyboard or not */
     start_the_usb_disks();
+    (void)usbbt_install(&root_only); /* before the devices are looked at: a dongle there at boot is taken then */
+    hiddev_other_reports(usbbt_report);
     start_the_usb_sound();
     start_the_disk_tool_files();
     if (sched_start_kernel_thread("usbwatch", watch_the_usb, NULL, USB_WATCH_PRIORITY) != KERR_OK) {
