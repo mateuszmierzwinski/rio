@@ -13,6 +13,7 @@ static void test_the_camera_is_read(void) {
     const struct uvc_frame *f;
     KTEST_CHECK(uvc_parse(C922_CONFIGURATION, sizeof C922_CONFIGURATION, &cam) == KERR_OK);
     KTEST_CHECK(cam.configuration == 1 && cam.interface == 1 && cam.frames == 36u && cam.alts == 11u);
+    KTEST_CHECK(cam.control_interface == 0 && cam.camera_terminal == 1 && cam.exposure_priority); /* it may slow in dim light */
     f = uvc_frame_of(&cam, UVC_MJPEG, 1280, 720);
     KTEST_CHECK(f != NULL && f->format_index == 2 && f->frame_index == 15 && f->max_bytes == 1843200u);
     KTEST_CHECK(f != NULL && f->intervals == 8 && f->interval[0] == 166666u);

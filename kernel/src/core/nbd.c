@@ -298,18 +298,23 @@ static int transfer(struct nbd *n, uint64_t off, uint8_t *buf, uint32_t len, boo
     return KERR_OK;
 }
 
-int nbd_pread(struct nbd *n, uint64_t off, void *buf, uint32_t len) {
+/* Reads or writes len bytes at off, in NBD_MAX_IO-sized requests. A write
+ * to a read-only export is KERR_ROFS; past the end of it, KERR_INVAL. A
+ * zero-length transfer sends nothing and succeeds. */
+static int nbd_pread(struct nbd *n, uint64_t off, void *buf, uint32_t len) {
     return transfer(n, off, buf, len, false);
 }
 
-int nbd_pwrite(struct nbd *n, uint64_t off, const void *buf, uint32_t len) {
+static int nbd_pwrite(struct nbd *n, uint64_t off, const void *buf, uint32_t len) {
     if ((n->flags & NBD_FLAG_READ_ONLY) != 0) {
         return KERR_ROFS;
     }
     return transfer(n, off, (uint8_t *)(uintptr_t)buf, len, true);
 }
 
-int nbd_flush(struct nbd *n) {
+/* Makes everything written durable on the server. KERR_NOTSUP when the
+ * export did not offer NBD_FLAG_SEND_FLUSH. */
+static int nbd_flush(struct nbd *n) {
     uint64_t handle;
     int rc;
     if (!n->ready) {

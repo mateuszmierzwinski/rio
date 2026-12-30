@@ -5,7 +5,8 @@
 
 static const uint8_t MONTH_DAYS[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
 
-bool caldate_is_leap(uint32_t year) {
+/* True for a leap year in the proleptic Gregorian calendar. */
+static bool caldate_is_leap(uint32_t year) {
     /* Every fourth year, except centuries, except every fourth century —
      * all three clauses, because the one that is usually left out is the
      * one that makes 2100 wrong. */

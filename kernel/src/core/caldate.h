@@ -11,7 +11,4 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* True for a leap year in the proleptic Gregorian calendar. */
-bool caldate_is_leap(uint32_t year);
-
 #endif

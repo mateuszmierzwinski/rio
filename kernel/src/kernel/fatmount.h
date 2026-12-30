@@ -19,19 +19,6 @@
 #include "core/vfs.h"
 #include "core/xfs/xfs.h"
 
-int fatmount_stat_full(struct fat *fs, const char *within, uint32_t *mode, uint64_t *size,
-                       uint32_t *nlink);
-int fatmount_list(struct fat *fs, const char *within, xfs_dirent_fn fn, void *self);
-int fatmount_read_file(struct fat *fs, const char *within, uint32_t limit, uint8_t **out,
-                       uint32_t *size);
-int fatmount_write_at(struct fat *fs, const char *dir, const char *leaf, uint64_t off,
-                      const void *bytes, uint32_t len, uint64_t now_s);
-int fatmount_mkdir_p(struct fat *fs, const char *within, uint64_t now_s);
-int fatmount_unlink_path(struct fat *fs, const char *within);
-int fatmount_rename_path(struct fat *fs, const char *from, const char *to, uint64_t now_s);
-int fatmount_truncate_path(struct fat *fs, const char *within, uint64_t size, uint64_t now_s);
-int fatmount_counters(struct fat *fs, struct xfs_counters *out);
-
 /* A mounted FAT volume as a vfs filesystem; `self` is its `struct fat`. */
 /* The vfs operations below take the one FAT lock (fatmount.c says why); the
  * `fatmount_*` functions above are their unlocked bodies, called only by them.

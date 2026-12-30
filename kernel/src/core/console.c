@@ -73,7 +73,9 @@ void console_write(const char *buf, size_t len) {
     }
 }
 
-void console_write_untranslated(const char *buf, size_t len) {
+/* Writes len bytes with no CR added before an LF — a terminal with `OPOST`
+ * off. Only when `console_untranslated()`: otherwise it is `console_write`. */
+static void console_write_untranslated(const char *buf, size_t len) {
     if (attached.write_untranslated != NULL) {
         attached.write_untranslated(attached.self, buf, len);
     } else {

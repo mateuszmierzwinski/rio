@@ -44,8 +44,6 @@ void vpu_jh7110_set_wait(void (*sleep_until)(uint64_t ns));
 uint32_t vpu_jh7110_read(uint32_t offset);
 void vpu_jh7110_write(uint32_t offset, uint32_t value);
 
-void vpu_jh7110_identity(struct vpu_identity *id);
-
 /* The identity as text, for `/proc/vpu`. */
 uint32_t vpu_jh7110_status(char *out, uint32_t room);
 

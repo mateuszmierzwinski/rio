@@ -124,10 +124,6 @@ struct thread_signals {
  * not run — and with four harts that exception had to go. */
 int sched_init(struct uproc *proc, const struct trapframe *frame, uint64_t sp, uint64_t *tid);
 
-/* Makes the first thread, which unlike a cloned one keeps its `a0`. */
-int sched_spawn_first(struct uproc *proc, const struct trapframe *frame, uint64_t sp,
-                      uint64_t *tid);
-
 /* One hart's scheduling loop: claim a runnable thread, run it, repeat until
  * the process is over. **Every** hart runs this, the one that started the
  * process included, which is what makes a thread runnable anywhere. */
@@ -446,6 +442,20 @@ enum sched_free_wait {
     SCHED_FREE_WAIT_NOT_WOKEN,
 };
 void sched_wait_without_the_kernel_lock(bool on);
+
+/* **A timer tick taken from a program without the kernel lock** (plan K4.2,
+ * stage 3; `minikern.freetick`, off while it is new). The tick's work is the
+ * scheduler's and needs only its lock; what the way back to the program
+ * would do under the kernel lock is looked at under the scheduler's lock, as
+ * a futex wait made without the kernel lock looks at it.
+ * NOT: not this way (the option is off, a beat's hook is due), nothing done.
+ * DONE: the tick is served, the timer armed, and nothing is wanted of the
+ * thread: it goes back to its program. FINISH: the tick is served and the
+ * way back must be made under the kernel lock (a preemption, a signal, an
+ * end, a freeze). */
+enum sched_free_tick { SCHED_FREE_TICK_NOT, SCHED_FREE_TICK_DONE, SCHED_FREE_TICK_FINISH };
+void sched_tick_without_the_kernel_lock(bool on);
+enum sched_free_tick sched_tick_free(void);
 enum sched_free_wait sched_futex_wait_user_free(virt_t addr, uint32_t bits, uint64_t deadline_ns);
 
 /* Moves up to `count` waiters from the user futex `from` to `to` without
@@ -797,8 +807,6 @@ bool sched_raise_on_process(uint32_t pid, uint32_t signo, struct sig_origin from
  * ignored. */
 bool sched_signal_pending(void);
 uint32_t sched_continue_process(uint32_t pid);
-
-bool sched_set_rt(uint32_t priority, bool round_robin);
 
 /* The policies, by Linux's numbers. */
 #define SCHED_OTHER 0

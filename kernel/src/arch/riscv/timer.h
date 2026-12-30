@@ -33,10 +33,6 @@ int timer_init(const struct fdt *fdt, uint32_t hz);
 /* The same with the counter's frequency given (`minikern.timebase=`). */
 int timer_init_at(uint64_t freq, uint32_t hz);
 
-/* Arms the next tick, one interval from the deadline that just passed — not
- * from *now*, so a slow handler does not make the clock drift. */
-void timer_rearm(void);
-
 /* The counter, which is monotonic and never wraps in any practical lifetime
  * (at 4 MHz, 2^64 ticks is 146 thousand years). */
 uint64_t timer_now(void);
@@ -219,6 +215,10 @@ void timer_disarm(void);
  * waits for armed on at least one hart? A kernel that cannot answer that
  * turns a lost wake-up into a hang with no output. */
 uint64_t timer_armed_ns_of(uint32_t hart);
+
+/* The tick's own part without the kernel lock; false, and nothing done,
+ * when a beat's hook is due or the scheduler does not own the timer yet. */
+bool timer_tick_quietly(void);
 
 /* Whether that hart is inside its timer interrupt now: it has nothing armed
  * and is seeing to what was due. */

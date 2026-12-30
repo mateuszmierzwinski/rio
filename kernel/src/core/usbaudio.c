@@ -12,6 +12,14 @@
 #define CLASS_AUDIO 1u
 #define SUBCLASS_STREAMING 2u
 #define AS_FORMAT_TYPE 2u /* the class-specific interface descriptor that says the format */
+#define AS_GENERAL 1u
+#define SUBCLASS_CONTROL 1u
+#define AC_INPUT_TERMINAL 2u
+#define AC_OUTPUT_TERMINAL 3u
+#define AC_SELECTOR_UNIT 5u
+#define AC_FEATURE_UNIT 6u
+#define TERMINAL_IS_INPUT(type) (((type) & 0xff00u) == 0x0200u) /* microphones of every kind */
+#define PATH_STEPS 6u
 #define FORMAT_TYPE_I 1u  /* plain samples, a subframe a channel */
 #define EP_ISOCHRONOUS 1u
 #define EP_USAGE_FEEDBACK 1u /* bmAttributes bits 4-5: the endpoint tells the rate, it carries no sound */
@@ -65,6 +73,8 @@ static void take(struct setting *g, const uint8_t *d, uint32_t n, bool recording
         g->streaming = d[5] == CLASS_AUDIO && d[6] == SUBCLASS_STREAMING && d[3] != 0;
         g->format_fits = g->has_endpoint = false;
         g->s = fresh;
+    } else if (g->streaming && d[1] == DT_CS_INTERFACE && n >= 4u && d[2] == AS_GENERAL) {
+        g->s.terminal = d[3]; /* bTerminalLink */
     } else if (g->streaming && d[1] == DT_CS_INTERFACE && n >= 3u && d[2] == AS_FORMAT_TYPE) {
         take_format(g, d, n);
     } else if (g->streaming && d[1] == DT_ENDPOINT) {
@@ -173,4 +183,63 @@ bool usbaudio_name(const uint8_t *bytes, uint32_t len, char out[USBAUDIO_NAME]) 
     }
     out[end] = '\0';
     return end != 0;
+}
+
+/* The class-specific descriptor of the control interface whose unit or
+ * terminal id is `id`: NULL without one. `*interface` is that interface. */
+static const uint8_t *entity(const uint8_t *bytes, uint32_t len, uint8_t id, uint8_t *interface) {
+    bool control = false;
+    for (uint32_t at = len >= 9u ? bytes[0] : len; at + 2u <= len;) {
+        const uint8_t *d = bytes + at;
+        uint32_t n = d[0];
+        if (n < 2u || at + n > len) {
+            break;
+        }
+        if (d[1] == DT_INTERFACE && n >= 9u) {
+            control = d[5] == CLASS_AUDIO && d[6] == SUBCLASS_CONTROL;
+            *interface = control ? d[2] : *interface;
+        } else if (control && d[1] == DT_CS_INTERFACE && n >= 5u && d[2] >= AC_INPUT_TERMINAL && d[3] == id) {
+            return d;
+        }
+        at += n;
+    }
+    return NULL;
+}
+
+/* A selector's input that is a microphone (1 and up), or its first; and that input's id in `*source`. */
+static uint8_t microphone_pin(const uint8_t *bytes, uint32_t len, const uint8_t *selector, uint8_t *source) {
+    uint32_t pins = selector[0] >= 6u ? selector[4] : 0u;
+    uint8_t interface = 0;
+    pins = pins + 5u <= selector[0] ? pins : 0u;
+    for (uint32_t p = 0; p < pins; p++) {
+        const uint8_t *in = entity(bytes, len, selector[5u + p], &interface);
+        if (in != NULL && in[2] == AC_INPUT_TERMINAL && in[0] >= 6u && TERMINAL_IS_INPUT((uint32_t)in[4] | ((uint32_t)in[5] << 8))) {
+            *source = selector[5u + p];
+            return (uint8_t)(p + 1u);
+        }
+    }
+    *source = pins != 0 ? selector[5] : 0u;
+    return pins != 0 ? 1u : 0u;
+}
+
+uint32_t usbaudio_capture_controls(const uint8_t *bytes, uint32_t len, uint8_t terminal, uint8_t *interface,
+                                   struct usbaudio_control out[USBAUDIO_CONTROLS]) {
+    const uint8_t *d = entity(bytes, len, terminal, interface);
+    uint8_t source = d != NULL && d[2] == AC_OUTPUT_TERMINAL && d[0] >= 8u ? d[7] : 0u;
+    uint32_t n = 0;
+    for (uint32_t step = 0; source != 0 && step < PATH_STEPS && n < USBAUDIO_CONTROLS; step++) {
+        d = entity(bytes, len, source, interface);
+        if (d != NULL && d[2] == AC_FEATURE_UNIT && d[0] >= 7u && d[5] != 0) {
+            out[n++] = (struct usbaudio_control){.kind = USBAUDIO_FEATURE, .unit = d[3], .mute = (d[6] & 1u) != 0,
+                                                 .volume = (d[6] & 2u) != 0};
+            source = d[4];
+        } else if (d != NULL && d[2] == AC_SELECTOR_UNIT) {
+            out[n] = (struct usbaudio_control){.kind = USBAUDIO_SELECTOR, .unit = d[3]};
+            out[n].pin = microphone_pin(bytes, len, d, &source);
+            n += out[n].pin != 0 ? 1u : 0u;
+        } else {
+            break; /* an input terminal: the way's end; or something this does not follow */
+        }
+    }
+    return n;
 }

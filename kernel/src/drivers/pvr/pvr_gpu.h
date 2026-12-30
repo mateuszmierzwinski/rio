@@ -76,10 +76,6 @@ int pvr_gpu_stop(void);
 bool pvr_gpu_has_room(void);
 void pvr_gpu_give(const struct rogue_fwif_kccb_cmd *cmd);
 
-/* Any other command, and its answer (pvr_cmd_run): wakes the GPU first, and
- * waits while it is reset. */
-int pvr_gpu_run(const struct rogue_fwif_kccb_cmd *cmd, uint32_t *answer);
-
 /* The firmware lets go of one of its objects, before that is freed: a
  * ROGUE_FWIF_CLEANUP_* and where the object is. */
 void pvr_gpu_clean_up(uint32_t type, uint32_t address);

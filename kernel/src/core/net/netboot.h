@@ -158,9 +158,6 @@ void netboot_require_signature(struct netboot *nb, const uint8_t key[32]);
 /* Drives the sweep, the window re-requests and the deadline. */
 void netboot_tick(struct netboot *nb, uint64_t now_ms);
 
-/* The handler to bind on our port (netboot_start does it). */
-struct udp_handler netboot_handler(struct netboot *nb);
-
 /* True once the session has ended, either way. */
 static inline bool netboot_finished(const struct netboot *nb) {
     return nb->state == NETBOOT_READY || nb->state == NETBOOT_FAILED;

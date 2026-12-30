@@ -108,6 +108,11 @@ void trap_wait_for_interrupt(void);
  * lock asks with `trap_finish_under_the_lock` before it returns true; `finish`, when set, is then run
  * first under the lock, with the frame. */
 void trap_set_fast_finish(void (*finish)(struct trapframe *tf));
+
+/* Who serves a timer tick taken in a program without the kernel lock: 0 not
+ * this way (nothing done), 1 served and the program goes on, 2 served and
+ * the way back is made under the lock. */
+void trap_set_free_tick(int (*tick)(void));
 void trap_finish_under_the_lock(void);
 
 /* Pokes (software interrupts) taken in kernel mode and answered without the kernel lock. */

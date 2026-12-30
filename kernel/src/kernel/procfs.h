@@ -52,9 +52,6 @@ int procfs_add_link(const char *path, procfs_fn fn);
 typedef int32_t (*procfs_write_fn)(const char *text, uint32_t n);
 int procfs_add_writer(const char *path, procfs_write_fn fn);
 
-/* The writer of `path`, NULL for a read-only file. */
-procfs_write_fn procfs_writer(const char *path);
-
 /* Whether path is /proc/self/fd/<n> or /proc/<pid>/fd/<n>, with the pid (0
  * for self) and the number. The number is canonical: no sign, no leading
  * zero. */

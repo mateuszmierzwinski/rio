@@ -5,6 +5,7 @@
 
 #include "core/errno.h"
 #include "ktest.h"
+#include "usbaudio_cmedia.h"
 
 /* A headset: control, playback (alt 1: stereo 16-bit, 44.1 and 48 kHz, endpoint
  * 0x01 of 200 bytes), recording (alt 1: mono, which does not fit; alt 2:
@@ -124,6 +125,26 @@ static void test_the_rate_request_and_the_packets(void) {
     KTEST_CHECK(usbaudio_packet_frames(48000, &carry) == 48 && carry == 0);
 }
 
+/* A real device: what is recorded comes through a selector between a
+ * microphone, a line input and another, and the stream is linked to the
+ * terminal behind it. */
+static void test_the_way_to_a_microphone(void) {
+    struct usbaudio_control c[USBAUDIO_CONTROLS];
+    struct usbaudio_stream s;
+    uint8_t interface = 99;
+    KTEST_CHECK(usbaudio_find(CMEDIA_CONFIGURATION, sizeof CMEDIA_CONFIGURATION, true, &s) == KERR_OK);
+    KTEST_CHECK(s.interface == 3 && s.endpoint == 0x82 && s.terminal == 17);
+    KTEST_CHECK(usbaudio_capture_controls(CMEDIA_CONFIGURATION, sizeof CMEDIA_CONFIGURATION, s.terminal, &interface, c) == 1u);
+    KTEST_CHECK(interface == 0 && c[0].kind == USBAUDIO_SELECTOR && c[0].unit == 16 && c[0].pin == 1); /* its first input is the microphone */
+    /* The playing side's terminal has a feature unit before it: found, with its mute and volume. */
+    KTEST_CHECK(usbaudio_capture_controls(CMEDIA_CONFIGURATION, sizeof CMEDIA_CONFIGURATION, 3, &interface, c) == 1u);
+    KTEST_CHECK(c[0].kind == USBAUDIO_FEATURE && c[0].unit == 2 && c[0].mute && !c[0].volume);
+    KTEST_CHECK(usbaudio_capture_controls(CMEDIA_CONFIGURATION, sizeof CMEDIA_CONFIGURATION, 200, &interface, c) == 0u);
+    for (uint32_t len = 0; len < 160u; len += 7u) {
+        KTEST_CHECK(usbaudio_capture_controls(CMEDIA_CONFIGURATION, len, 17, &interface, c) <= USBAUDIO_CONTROLS); /* any cut: no read past it */
+    }
+}
+
 static void test_a_devices_name(void) {
     static const uint8_t named[] = {22, 3, 'S', 0, 'B', 0, ' ', 0, 'X', 0, '-', 0, 'F', 0, 'i', 0, ' ', 0, 0xe9, 0, ' ', 0};
     static const uint8_t blank[] = {6, 3, ' ', 0, ' ', 0};
@@ -143,6 +164,7 @@ static void test_a_devices_name(void) {
 
 int main(void) {
     KTEST_RUN(test_a_devices_name);
+    KTEST_RUN(test_the_way_to_a_microphone);
     KTEST_RUN(test_the_playback_stream_is_found);
     KTEST_RUN(test_the_recording_stream_passes_the_setting_that_does_not_fit);
     KTEST_RUN(test_a_one_channel_microphone_is_taken);

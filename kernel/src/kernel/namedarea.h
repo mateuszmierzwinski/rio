@@ -49,9 +49,4 @@ void namedarea_set_gpu_export(int32_t (*export)(struct area *part));
 /* `/dev/area-policy` and `/proc/areas`. */
 int namedarea_install(void);
 
-/* One policy line, as /dev/area-policy applies it: for the boot's own lines
- * and the tests. KERR_INVAL for a line that does not parse, KERR_NOSPC when
- * the table is full, KERR_BUSY for a size change of a mapped area. */
-int namedarea_apply(const char *line, uint32_t n);
-
 #endif

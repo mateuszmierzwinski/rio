@@ -27,20 +27,10 @@ struct parttable {
 /* Random bytes a GPT needs: the disk's identity and one per partition. */
 #define PARTTABLE_RANDOM_BYTES (16u * (PARTITION_MAX + 1u))
 
-/* The first sector a partition may start at and the last it may end at.
- * Partitions start on a mebibyte, as every tool has made them since disks
- * stopped having cylinders. False when the disk is too small for a table. */
-bool parttable_room(enum partition_table kind, const struct blockdev *dev, uint64_t *first,
-                    uint64_t *last);
-
 /* One partition over the whole disk: what a formatter makes of a disk
  * that has no table. KERR_INVAL when the disk is too small. */
 int parttable_whole(enum partition_table kind, const struct blockdev *dev, bool fat,
                     struct parttable *out);
-
-/* Whether `t` can be written to `dev`: a kind, at most PARTITION_MAX
- * partitions, each inside the room, ascending and apart. */
-int parttable_check(const struct parttable *t, const struct blockdev *dev);
 
 /* Writes `t`. A GPT's far copy goes first, so a write cut short leaves the
  * old table readable or the new one, never half of each at the front.

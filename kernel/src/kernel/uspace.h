@@ -665,12 +665,6 @@ virt_t uspace_brk(struct uproc *p, virt_t want);
  * run out. */
 int uspace_build_elf(struct uproc *p, const struct exec_files *files, const char *path);
 
-/* The same, with the arguments and environment a caller supplies — which
- * is what `execve` needs and what `argv[0]` being the program's own choice
- * means. */
-int uspace_build_elf_args(struct uproc *p, const struct exec_files *files, const char *path,
-                          const struct exec_vectors *v);
-
 /* Releases the process's pages and its table. */
 void uspace_destroy(struct uproc *p);
 
@@ -694,9 +688,6 @@ uint64_t uspace_syscalls(void);
  * report says what the hart actually fetched. Destroys the program it
  * measures, which is why it is a flag. */
 void uspace_patch_entry_for_measurement(bool on);
-
-/* Writes words into a process's address space through its own page tables. */
-int uspace_poke_user_words(struct uproc *p, uint64_t at, const uint32_t *words, uint32_t n);
 
 uint32_t uspace_current_umask(void);
 
@@ -832,13 +823,6 @@ void uspace_audit_aliases(struct uproc *p);
  * and every other address that reaches the same frame. */
 void uspace_audit_address(struct uproc *p, virt_t at);
 
-/* Sends up to `want` of a process's pages out to swap, reporting how many
- * went. Anonymous pages only: a huge mapping is one entry over 2 MiB, a
- * file-backed page is better dropped and re-read, and the signal
- * trampoline has to be there at the moment a signal is delivered — which
- * is precisely when the kernel cannot wait for a disk. */
-uint32_t uspace_reclaim_pages(struct uproc *p, uint32_t want);
-
 /* The same for one range, which is what `madvise(MADV_PAGEOUT)` asks for:
  * the program naming the memory it will not need soon. */
 uint32_t uspace_reclaim_range(struct uproc *p, virt_t at, uint64_t pages);
@@ -937,15 +921,6 @@ void uspace_set_protect_keeps_cow(bool on);
  * copy-on-write. Unlike `uspace_fork_shared` (which is `vfork`), the two
  * processes are isolated from the moment it returns. */
 int uspace_fork(struct uproc *child, struct uproc *parent);
-
-/* Gives a process its own copy of a shared copy-on-write page at `va`.
- *
- * Called by the store-fault handler and by the syscall pointer checks: a
- * page left read-only by `fork` is one the process has not written yet, not
- * one it may not write, and a syscall that refuses it reports EFAULT for a
- * perfectly good pointer. False means the page was not copy-on-write, so
- * the caller's refusal stands. */
-bool uspace_break_cow(struct uproc *me, virt_t va);
 
 /* Zeroes part of a 2 MiB block ahead of need, with the kernel lock released
  * for the zeroing (it must be held on entry, and is held again on return).

@@ -581,11 +581,6 @@ static int diskfile_load(struct diskfile *d) {
     return KERR_OK;
 }
 
-struct file *fdobjects_file_of(int32_t fd) {
-    struct file *f = fd_use(fd);
-    return f != NULL && f->ops == &diskfile_ops ? f : NULL;
-}
-
 /* The same question asked of the object rather than a descriptor, which is
  * what a *mapping* has: it holds the file itself, precisely so that it does
  * not depend on a descriptor number that the program may have closed. The
@@ -1011,7 +1006,8 @@ int fdobjects_unlink(const char *path) {
     return rc;
 }
 
-bool fdobjects_is_orphan_name(const char *name, uint32_t len) {
+/* Whether a directory entry is such a hidden, removed-while-open file. */
+static bool fdobjects_is_orphan_name(const char *name, uint32_t len) {
     uint32_t p = sizeof ORPHAN_PREFIX - 1u;
     for (uint32_t i = 0; i < p; i++) {
         if (i >= len || name[i] != ORPHAN_PREFIX[i]) {

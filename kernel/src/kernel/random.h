@@ -8,9 +8,6 @@
 
 #include <stdint.h>
 
-/* Mixes seed material in; may be called more than once. */
-void random_seed(const void *data, uint32_t len);
-
 void random_fill(void *buf, uint32_t len);
 
 #endif

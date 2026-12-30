@@ -21,7 +21,8 @@ static uint32_t next(void) {
     return result;
 }
 
-void random_seed(const void *data, uint32_t len) {
+/* Mixes seed material in; may be called more than once. */
+static void random_seed(const void *data, uint32_t len) {
     const uint8_t *d = data;
     for (uint32_t i = 0; i < len; i++) {
         s[i % 4u] ^= (uint32_t)d[i] << ((i % 4u) * 8u);

@@ -62,16 +62,6 @@ struct nbd {
  * a block device of zero blocks. */
 int nbd_connect(struct nbd *n, const struct nbd_transport *t, const char *export_name);
 
-/* Reads or writes len bytes at off, in NBD_MAX_IO-sized requests. A write
- * to a read-only export is KERR_ROFS; past the end of it, KERR_INVAL. A
- * zero-length transfer sends nothing and succeeds. */
-int nbd_pread(struct nbd *n, uint64_t off, void *buf, uint32_t len);
-int nbd_pwrite(struct nbd *n, uint64_t off, const void *buf, uint32_t len);
-
-/* Makes everything written durable on the server. KERR_NOTSUP when the
- * export did not offer NBD_FLAG_SEND_FLUSH. */
-int nbd_flush(struct nbd *n);
-
 /* Says goodbye so the server can close down cleanly. The connection is
  * unusable afterwards. */
 int nbd_disconnect(struct nbd *n);

@@ -124,7 +124,6 @@ void pci_bridge_apb_poke(const struct fdt *fdt, uint32_t offset, uint32_t value)
  * **Call it after quieting the device, never before**: a latch cleared while
  * the device is still asserting is set again immediately. */
 uint32_t pci_bridge_intx_clear(void);
-void pci_config_write32(const struct pci_device *d, uint32_t offset, uint32_t value);
 
 /* Where the bridge is, how many functions exist, and how much window is
  * left — for the boot log, and because "it found nothing" and "it never

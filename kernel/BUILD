@@ -899,7 +899,10 @@ cc_library(
 cc_test(
     name = "usbaudio_test",
     size = "small",
-    srcs = ["test/usbaudio_test.c"],
+    srcs = [
+        "test/usbaudio_cmedia.h",
+        "test/usbaudio_test.c",
+    ],
     deps = [
         ":core_boot",
         ":ktest",

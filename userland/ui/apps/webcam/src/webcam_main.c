@@ -246,12 +246,50 @@ static void draw_the_bar(void) {
     ui_damage(&s.ui, &s.win, bar);
 }
 
-/* The picture, fitted into its space on black; nothing but black with no camera. */
+/* The picture at the size it is shown, made away from the window: the
+ * window's pixels are what the desktop composes from at any moment, and a
+ * picture scaled straight into them (after a fill of black, as this did) was
+ * seen half made, as dashes of the picture before and of black, whenever the
+ * desktop composed for something else meanwhile (Matt, 2026-12-29). */
+static struct canvas staged;
+static uint32_t staged_room;
+
+static bool stage_room(int32_t w, int32_t h) {
+    if (staged_room < (uint32_t)(w * h)) {
+        free(staged.px);
+        staged.px = malloc((size_t)w * (size_t)h * 4u);
+        staged_room = staged.px != NULL ? (uint32_t)(w * h) : 0;
+    }
+    staged.width = staged.stride = w;
+    staged.height = h;
+    return staged.px != NULL;
+}
+
+/* Black where the picture does not reach in its space: beside it or above and below it. */
+static void fill_around(struct canvas_rect space, struct canvas_rect to) {
+    struct canvas *c = &s.win.canvas;
+    canvas_color black = canvas_rgba(0, 0, 0, 255);
+    canvas_fill(c, (struct canvas_rect){space.x, space.y, space.w, to.y - space.y}, black);
+    canvas_fill(c, (struct canvas_rect){space.x, to.y + to.h, space.w, space.y + space.h - to.y - to.h}, black);
+    canvas_fill(c, (struct canvas_rect){space.x, to.y, to.x - space.x, to.h}, black);
+    canvas_fill(c, (struct canvas_rect){to.x + to.w, to.y, space.x + space.w - to.x - to.w, to.h}, black);
+}
+
+/* The picture, fitted into its space: scaled away from the window, then put
+ * into it row by row in one pass. Black alone with no camera. */
 static void draw_the_picture(void) {
     struct canvas_rect space = view_space(), to = frame_fit(s.shown.width, s.shown.height, space);
-    canvas_fill(&s.win.canvas, space, canvas_rgba(0, 0, 0, 255));
-    if (s.fd >= 0 && s.shown.px != NULL && to.w > 0) {
-        canvas_scale(&s.win.canvas, to, &s.shown, (struct canvas_rect){0, 0, s.shown.width, s.shown.height});
+    struct canvas *c = &s.win.canvas;
+    if (s.fd < 0 || s.shown.px == NULL || to.w <= 0 || !stage_room(to.w, to.h)) {
+        canvas_fill(c, space, canvas_rgba(0, 0, 0, 255));
+        ui_damage(&s.ui, &s.win, space);
+        return;
+    }
+    canvas_scale(&staged, (struct canvas_rect){0, 0, to.w, to.h}, &s.shown, (struct canvas_rect){0, 0, s.shown.width, s.shown.height});
+    fill_around(space, to);
+    for (int32_t y = 0; y < to.h; y++) {
+        memcpy(c->px + (size_t)(to.y + y) * (size_t)c->stride + (size_t)to.x, staged.px + (size_t)y * (size_t)staged.stride,
+               (size_t)to.w * 4u);
     }
     ui_damage(&s.ui, &s.win, space);
 }

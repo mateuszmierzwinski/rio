@@ -203,7 +203,9 @@ int timer_init_cpu(void) {
     return KERR_OK;
 }
 
-void timer_rearm(void) {
+/* Arms the next tick, one interval from the deadline that just passed — not
+ * from *now*, so a slow handler does not make the clock drift. */
+static void timer_rearm(void) {
     uint32_t me = smp_hart_index();
     /* A one-off wake has now happened, whichever deadline it was that
      * fired: it is not owed again. */
@@ -550,6 +552,31 @@ void timer_remove_tick_hook(void (*hook)(void)) {
             tick_hooks[i] = NULL;
         }
     }
+}
+
+/* **A tick's own part, for a caller that holds no kernel lock** (plan K4.2,
+ * stage 3): the comparator acknowledged and the tick's hooks run (the
+ * scheduler's, which needs only its own lock). The beat's hooks are the
+ * kernel lock's, so when one is due nothing is done and false is returned:
+ * the caller then takes the tick the long way. False too before the
+ * scheduler owns the timer. */
+bool timer_tick_quietly(void) {
+    uint32_t me = smp_hart_index();
+    uint64_t chores = timer.handed_over ? timer_housekeeping_due() : 0;
+    if (!timer.handed_over || me >= SMP_MAX_HARTS || (chores != 0 && timer_ns() >= chores)) {
+        return false;
+    }
+    __atomic_store_n(&per_hart[me].serving, true, __ATOMIC_RELEASE);
+    per_hart[me].interrupts++;
+    set_hart_timer(me, 0);
+    per_hart[me].ticks++;
+    for (uint32_t i = 0; i < TICK_HOOKS; i++) {
+        if (tick_hooks[i] != NULL) {
+            run_hook(tick_hooks[i]);
+        }
+    }
+    __atomic_store_n(&per_hart[smp_hart_index()].serving, false, __ATOMIC_RELEASE);
+    return true;
 }
 
 static void serve_the_tick(uint32_t me);

@@ -46,7 +46,7 @@ static int split(struct fat *fs, const char *path, struct fat_node *parent, cons
     return *leaf_len == 0 ? KERR_INVAL : lookup(fs, dir, parent);
 }
 
-int fatmount_stat_full(struct fat *fs, const char *within, uint32_t *mode, uint64_t *size,
+static int fatmount_stat_full(struct fat *fs, const char *within, uint32_t *mode, uint64_t *size,
                        uint32_t *nlink) {
     struct fat_node n;
     int rc = lookup(fs, within, &n);
@@ -76,14 +76,14 @@ static int relay_one(void *self, const struct fat_dirent *e) {
     return r->fn(r->self, &d);
 }
 
-int fatmount_list(struct fat *fs, const char *within, xfs_dirent_fn fn, void *self) {
+static int fatmount_list(struct fat *fs, const char *within, xfs_dirent_fn fn, void *self) {
     struct fat_node dir;
     struct relay r = {fn, self};
     int rc = lookup(fs, within, &dir);
     return rc != KERR_OK ? rc : (dir.dir ? fat_list(fs, &dir, relay_one, &r) : KERR_NOTDIR);
 }
 
-int fatmount_read_file(struct fat *fs, const char *within, uint32_t limit, uint8_t **out,
+static int fatmount_read_file(struct fat *fs, const char *within, uint32_t limit, uint8_t **out,
                        uint32_t *size) {
     struct fat_node n;
     uint32_t got = 0;
@@ -106,7 +106,7 @@ int fatmount_read_file(struct fat *fs, const char *within, uint32_t limit, uint8
     return KERR_OK;
 }
 
-int fatmount_write_at(struct fat *fs, const char *dir, const char *leaf, uint64_t off,
+static int fatmount_write_at(struct fat *fs, const char *dir, const char *leaf, uint64_t off,
                       const void *bytes, uint32_t len, uint64_t now_s) {
     struct fat_node parent, file;
     uint32_t put = 0;
@@ -128,7 +128,7 @@ int fatmount_write_at(struct fat *fs, const char *dir, const char *leaf, uint64_
     return rc != KERR_OK ? rc : fat_flush(fs);
 }
 
-int fatmount_mkdir_p(struct fat *fs, const char *within, uint64_t now_s) {
+static int fatmount_mkdir_p(struct fat *fs, const char *within, uint64_t now_s) {
     struct fat_node at;
     uint32_t i = 0;
     int rc = fat_root(fs, &at);
@@ -154,7 +154,7 @@ int fatmount_mkdir_p(struct fat *fs, const char *within, uint64_t now_s) {
     return rc != KERR_OK ? rc : fat_flush(fs);
 }
 
-int fatmount_unlink_path(struct fat *fs, const char *within) {
+static int fatmount_unlink_path(struct fat *fs, const char *within) {
     struct fat_node parent;
     const char *leaf = NULL;
     uint32_t len = 0;
@@ -163,7 +163,7 @@ int fatmount_unlink_path(struct fat *fs, const char *within) {
     return rc != KERR_OK ? rc : fat_flush(fs);
 }
 
-int fatmount_rename_path(struct fat *fs, const char *from, const char *to, uint64_t now_s) {
+static int fatmount_rename_path(struct fat *fs, const char *from, const char *to, uint64_t now_s) {
     static struct fat_node from_dir, to_dir; /* static: one rename at a time, and two nodes */
     const char *a = NULL, *b = NULL;
     uint32_t alen = 0, blen = 0;
@@ -173,14 +173,14 @@ int fatmount_rename_path(struct fat *fs, const char *from, const char *to, uint6
     return rc != KERR_OK ? rc : fat_flush(fs);
 }
 
-int fatmount_truncate_path(struct fat *fs, const char *within, uint64_t size, uint64_t now_s) {
+static int fatmount_truncate_path(struct fat *fs, const char *within, uint64_t size, uint64_t now_s) {
     struct fat_node n;
     int rc = size > 0xffffffffu ? KERR_FBIG : lookup(fs, within, &n);
     rc = rc != KERR_OK ? rc : fat_truncate(fs, &n, (uint32_t)size, now_s);
     return rc != KERR_OK ? rc : fat_flush(fs);
 }
 
-int fatmount_counters(struct fat *fs, struct xfs_counters *out) {
+static int fatmount_counters(struct fat *fs, struct xfs_counters *out) {
     *out = (struct xfs_counters){.blocks = fs->clusters, .free_blocks = fs->free_clusters,
                                  .inodes = 0, .free_inodes = 0, .blocksize = fs->cluster};
     return KERR_OK;

@@ -303,7 +303,9 @@ void pvr_gpu_give(const struct rogue_fwif_kccb_cmd *cmd) {
     pvr_cmd_give(&gpu.cmd, cmd, &slot);
 }
 
-int pvr_gpu_run(const struct rogue_fwif_kccb_cmd *cmd, uint32_t *answer) {
+/* Any other command, and its answer (pvr_cmd_run): wakes the GPU first, and
+ * waits while it is reset. */
+static int pvr_gpu_run(const struct rogue_fwif_kccb_cmd *cmd, uint32_t *answer) {
     int rc = KERR_BUSY;
     while (rc == KERR_BUSY) {
         wait_while_busy();

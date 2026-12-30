@@ -761,6 +761,21 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   `/proc/schedlock`: `rt_wake_preempts`. The kernel's own real-time threads (keyboard, USB sound, USB camera)
   wake every 2 ms, so under a full load this is some 2,000 interrupts a second: what real-time means, and a
   reason to make those threads wake less often.
+- **One hart at the cache controller's flush register at a time** (2026-12-29): `ccache_flush_range` takes a lock
+  of the controller's own for a few lines at a turn. The kernel lock used to keep the harts apart there without
+  anybody having meant it to; with the areas' flush made outside that lock two harts can be at the one register.
+  (Whether a write there can be lost was not proved: the dashes Matt saw in the WebCam window had another cause
+  too, the program drawing into the window's pixels in two steps. The lock is kept as the safe reading.)
+- **A timer tick taken in a program without the kernel lock** (2026-12-29, K4.2; `minikern.freetick`, **off**):
+  `trap.c` `a_tick_without_the_lock` asks the scheduler (`sched_tick_free`): the timer's own part
+  (`timer_tick_quietly`, nothing when a beat's hook is due), the timer armed, and whether anything is wanted of
+  the thread, under the scheduler's lock; then the program goes on, or the way back alone is made under the
+  kernel lock. Not yet run on the board. It rests on the same look as `minikern.plainreturn`, which passed the
+  Go gate on five boots that day and 47 minutes of the stress (cut short), and is still off.
+- **USB cameras keep their rate in dim light**: `usbvideo.c` tells the camera terminal's auto-exposure priority
+  0 at each start (a C922 sent 15 pictures a second at dusk and 29 after). **A sound device's microphone is
+  chosen and unmuted** when the device is taken (`usbaudio_capture_controls`: the selector and feature units
+  between the stream's terminal and its input; a C-Media device recorded zeros until its selector was set).
 - **An area's cache flush runs with the kernel lock let go** (2026-12-29, K4.2). `kernel/areas.c`'s `flush` is
   the areas' port: a store to the cache controller a line, of memory the caller holds. Under the film it was
   460 holds a second (the display server's "fresh" requests). The lock comes back the same call's

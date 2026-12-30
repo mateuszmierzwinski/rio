@@ -15,6 +15,8 @@
 #include "kernel/xfsmount.h"
 #include "lib/kfmt.h"
 
+static int filepages_flush_all(void); /* below; used before it */
+
 static struct pagecache cache;
 static bool through;
 static uint64_t flushes, checkpoints, log_forces, flush_errors;
@@ -259,7 +261,9 @@ int filepages_sync(struct pagecache_file *f) {
     return to_the_log(rc);
 }
 
-int filepages_flush_all(void) {
+/* Everything to the filesystem: `xfsmount_flush` asks this first and
+ * checkpoints after (`sync`, shutdown, hibernation). */
+static int filepages_flush_all(void) {
     flushes++;
     return pagecache_flush_all(&cache, true);
 }

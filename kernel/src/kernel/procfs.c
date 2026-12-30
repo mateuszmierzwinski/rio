@@ -82,7 +82,8 @@ int procfs_add_writer(const char *path, procfs_write_fn fn) {
     return fn == NULL ? KERR_INVAL : KERR_NOENT;
 }
 
-procfs_write_fn procfs_writer(const char *path) {
+/* The writer of `path`, NULL for a read-only file. */
+static procfs_write_fn procfs_writer(const char *path) {
     for (uint32_t i = 0; path != NULL && i < count; i++) {
         if (same(files[i].path, path)) {
             return files[i].write;

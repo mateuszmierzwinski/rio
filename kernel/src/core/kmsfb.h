@@ -61,7 +61,4 @@ int32_t kmsfb_check(const struct kmsfb_cmd2 *r, kmsfb_lookup_fn lookup, void *ct
  * 32/32 ARGB8888); KERR_INVAL for any other pair. */
 int32_t kmsfb_from_legacy(const struct kmsfb_cmd *legacy, struct kmsfb_cmd2 *out);
 
-/* Whether the plane shows this format (XRGB8888, ARGB8888). */
-bool kmsfb_format_shown(uint32_t fourcc);
-
 #endif

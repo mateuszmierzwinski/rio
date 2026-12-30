@@ -53,7 +53,8 @@ int32_t kmsfb_dumb_geometry(struct kmsfb_dumb *d) {
 
 /* ── formats ───────────────────────────────────────────────────────────── */
 
-bool kmsfb_format_shown(uint32_t fourcc) {
+/* Whether the plane shows this format (XRGB8888, ARGB8888). */
+static bool kmsfb_format_shown(uint32_t fourcc) {
     return fourcc == XRGB8888 || fourcc == ARGB8888;
 }
 

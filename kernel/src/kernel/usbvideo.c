@@ -200,6 +200,21 @@ static int32_t set_up(virt_t arg) {
     return uspace_copy_out(arg, &s, sizeof s);
 }
 
+/* **The camera keeps its rate in dim light**: with "auto-exposure priority"
+ * on, as cameras start, a webcam lengthens its exposure when the room is
+ * dark and sends half the pictures (15 a second where 30 were asked for:
+ * Matt, 2026-12-29, in the evening). Told 0, it holds the rate and the
+ * picture is darker. A camera without the control, or one that refuses, is
+ * left as it is. */
+static void hold_the_rate_in_dim_light(void) {
+    struct xhci_setup set = {0x21u, UVC_SET_CUR, (uint16_t)(UVC_CT_AE_PRIORITY << 8),
+                             (uint16_t)(((uint32_t)v.cam.camera_terminal << 8) | v.cam.control_interface), 1u};
+    uint8_t off = 0;
+    if (v.cam.exposure_priority && v.cam.camera_terminal != 0) {
+        (void)xhci_control(v.device, &set, &off);
+    }
+}
+
 static int32_t start(void) {
     struct xhci_setup select = {0x01u, USB_SET_INTERFACE, 0, v.cam.interface, 0};
     struct xhci_device info;
@@ -216,6 +231,7 @@ static int32_t start(void) {
         v.pipe = -1;
         return rc;
     }
+    hold_the_rate_in_dim_light();
     v.assembler = (struct uvc_assembler){.frame = v.picture[v.whole ^ 1u], .room = v.setup.max_bytes};
     v.next = v.oldest = v.in_flight = 0;
     v.sequence = v.read_sequence = 0;

@@ -645,6 +645,45 @@ static bool a_poke_in_the_kernel(const struct trapframe *tf) {
     return true;
 }
 
+/* **A timer tick taken in a program asks for no kernel lock when it can** (plan K4.2, stage 3). The
+ * kernel's part says how it went (`trap_set_free_tick`): 0 not this way and nothing done, 1 served and
+ * the program goes on, 2 served and the way back is made under the lock (a preemption, a signal). */
+static int (*free_tick)(void);
+
+void trap_set_free_tick(int (*tick)(void)) {
+    free_tick = tick;
+}
+
+/* The way back alone, under the lock: the tick itself was served without it. */
+static void way_back_with_the_lock(struct trapframe *tf) {
+    bool took = lock_enter != NULL && lock_enter();
+    note_trap(tf, true);
+    if (lock_tag != NULL) {
+        lock_tag(tf->scause);
+    }
+    (void)__atomic_add_fetch(&inside_the_kernel, 1u, __ATOMIC_RELAXED);
+    on_the_way_back(tf);
+    (void)__atomic_sub_fetch(&inside_the_kernel, 1u, __ATOMIC_RELAXED);
+    note_returning_to_user(tf);
+    if (lock_exit != NULL) {
+        lock_exit(took);
+    }
+}
+
+static bool a_tick_without_the_lock(struct trapframe *tf) {
+    int how;
+    if (tf->scause != (SCAUSE_INTERRUPT | IRQ_S_TIMER) || !came_from_user(tf) || free_tick == NULL) {
+        return false;
+    }
+    how = free_tick();
+    if (how == 1) {
+        note_returning_to_user(tf);
+    } else if (how == 2) {
+        way_back_with_the_lock(tf);
+    }
+    return how != 0;
+}
+
 void trap_handle(struct trapframe *tf) {
     bool served;
     uint32_t claimed;
@@ -663,6 +702,9 @@ void trap_handle(struct trapframe *tf) {
     }
     if (a_poke_in_the_kernel(tf)) {
         note_returning_to_user(tf);
+        return;
+    }
+    if (a_tick_without_the_lock(tf)) {
         return;
     }
     claimed = claim_an_external(tf, &served);

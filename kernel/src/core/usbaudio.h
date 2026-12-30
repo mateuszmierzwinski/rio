@@ -33,6 +33,7 @@ struct usbaudio_stream {
     uint32_t rate[USBAUDIO_RATES]; /* the rates it lists; for a range, its two ends */
     uint8_t rates;
     bool any_rate_between; /* `rate` is a range (lowest, highest) */
+    uint8_t terminal;      /* the terminal of the control interface this stream is linked to */
 };
 
 /* The stream of a configuration descriptor that plays (`recording` false)
@@ -59,6 +60,29 @@ struct usbaudio_request usbaudio_set_rate(uint8_t endpoint, uint32_t rate);
  * rate / 1000, with the remainder carried in `*carry` (start it at 0) so
  * that 44,100 a second is nine packets of 44 and one of 45. */
 uint32_t usbaudio_packet_frames(uint32_t rate, uint32_t *carry);
+
+/* **What stands between a microphone and its stream** (USB Audio 1.0, 4.3.2):
+ * the units of the device's control interface on the way from the stream's
+ * terminal back to an input. A selector unit chooses one of several inputs
+ * and a feature unit may mute it or set its level, and a device may start
+ * with the microphone not chosen or silent: one recorded nothing but zeros
+ * until it was told (a C-Media sound device, 2026-12-29). */
+#define USBAUDIO_CONTROLS 4u
+#define USBAUDIO_SELECTOR 1u
+#define USBAUDIO_FEATURE 2u
+
+struct usbaudio_control {
+    uint8_t kind;   /* USBAUDIO_SELECTOR or USBAUDIO_FEATURE */
+    uint8_t unit;
+    uint8_t pin;    /* a selector's input to choose (1 and up): the microphone's, or the first */
+    bool mute, volume; /* a feature unit's master controls that exist */
+};
+
+/* The controls on the way from terminal `terminal` back to its input, the
+ * nearest first; how many, at most USBAUDIO_CONTROLS. `*interface` is the
+ * control interface they are asked of. 0 for bytes with no such path. */
+uint32_t usbaudio_capture_controls(const uint8_t *bytes, uint32_t len, uint8_t terminal, uint8_t *interface,
+                                   struct usbaudio_control out[USBAUDIO_CONTROLS]);
 
 #define USBAUDIO_NAME 48u
 

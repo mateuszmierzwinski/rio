@@ -2665,6 +2665,11 @@ static int32_t usb_config_asked(const char *text, uint32_t n) {
     return uspace_euid() != 0u ? KERR_PERM : usbconfig_ask(text, n);
 }
 
+/* The scheduler's answer to a tick taken without the kernel lock, as the trap handler's port wants it. */
+static int free_tick_for_the_trap(void) {
+    return (int)sched_tick_free();
+}
+
 /* The USB sound devices and the camera plugged in at boot (plans K10.2, K10.3). */
 static void start_the_usb_sound(void) {
     uint32_t count = xhci_enumerate_all();
@@ -6713,6 +6718,8 @@ static void run_user_programs(void) {
     /* A private futex wait sleeps and wakes with no kernel lock: the default since 2026-12-29, after an hour
      * of the stress each way with no failure and no ping lost on either. `minikern.waitheld` is the control. */
     sched_wait_without_the_kernel_lock(!cmdline_has(boot_cmdline, "minikern.waitheld"));
+    /* A timer tick taken in a program is served without the kernel lock: off while it is new. */
+    sched_tick_without_the_kernel_lock(cmdline_has(boot_cmdline, "minikern.freetick"));
     sched_every_return_in_full(!cmdline_has(boot_cmdline, "minikern.plainreturn"));
     sched_set_run_queues((uint32_t)cmdline_number(boot_cmdline, "minikern.runqueues", 1));
     /* `minikern.cooperative` stops the tick taking a hart from a running
@@ -7137,6 +7144,7 @@ static void kmain_high(uint64_t hart, uint64_t dtb) {
     trap_set_lock(klock_enter, klock_exit);
     trap_set_fast_call(fastcall_try);
     trap_set_fast_finish(fastcall_finish);
+    trap_set_free_tick(free_tick_for_the_trap);
     klock_set_waiting_hook(trap_serve_lockless_while_waiting);
     /* The tag port, beside the lock itself: a port installed late is a port
      * that was not installed, and this file has paid for that twice. */
@@ -7267,6 +7275,7 @@ void kmain(uint64_t hart, uint64_t dtb) {
     trap_set_lock(klock_enter, klock_exit);
     trap_set_fast_call(fastcall_try);
     trap_set_fast_finish(fastcall_finish);
+    trap_set_free_tick(free_tick_for_the_trap);
     klock_set_waiting_hook(trap_serve_lockless_while_waiting);
     struct bootinfo info = {0};
     struct console_port con = jh7110_sbi_console();

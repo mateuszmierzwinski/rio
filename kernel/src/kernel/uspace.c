@@ -27,6 +27,12 @@
 #include "kernel/syscall.h"
 #include "core/reclock.h"
 
+static uint32_t uspace_reclaim_pages(struct uproc *p, uint32_t want); /* below; used before it */
+
+static int uspace_build_elf_args(struct uproc *p, const struct exec_files *files, const char *path, const struct exec_vectors *v); /* below; used before it */
+
+static bool uspace_break_cow(struct uproc *me, virt_t va); /* below; used before it */
+
 /* Mappings the address-space record could not hold. Any value but zero means
  * placement may hand out an address that is already in use. */
 static uint32_t unrecorded_regions;
@@ -761,7 +767,7 @@ static bool copy_for_the_writer(struct uproc *me, virt_t va, phys_t phys, uint64
  * Returns false when the page is not copy-on-write at all, which is the
  * caller's signal that the refusal is real.
  */
-bool uspace_break_cow(struct uproc *me, virt_t va) {
+static bool uspace_break_cow(struct uproc *me, virt_t va) {
     phys_t phys = 0;
     uint64_t prot = 0, size = 0;
     if (me == NULL) {
@@ -1908,7 +1914,7 @@ void uspace_patch_entry_for_measurement(bool on) {
 /* Writes words into a process's address space through its own page tables,
  * which is what makes this a measurement of the fetch rather than of the
  * loader: the bytes go in the same way the program's own code did. */
-int uspace_poke_user_words(struct uproc *p, uint64_t at, const uint32_t *words, uint32_t n) {
+static int uspace_poke_user_words(struct uproc *p, uint64_t at, const uint32_t *words, uint32_t n) {
     for (uint32_t i = 0; i < n; i++) {
         phys_t page = 0;
         uint64_t flags = 0, size = 0;
@@ -2170,7 +2176,7 @@ static int load_files(struct uproc *p, const struct exec_files *files, struct el
  * one run in six of a musl program between others (2026-12-19, the thread
  * stress of plan B2.9). Running one program again and again never shows it:
  * what is remembered is then the same. */
-int uspace_build_elf_args(struct uproc *p, const struct exec_files *files, const char *path,
+static int uspace_build_elf_args(struct uproc *p, const struct exec_files *files, const char *path,
                           const struct exec_vectors *v) {
     struct elf_image img;
     virt_t base = 0;
@@ -5384,7 +5390,12 @@ static bool next_candidate(struct uproc *p, virt_t from, virt_t *va, bool *wrapp
     return next_candidate(p, 0, va, wrapped);
 }
 
-uint32_t uspace_reclaim_pages(struct uproc *p, uint32_t want) {
+/* Sends up to `want` of a process's pages out to swap, reporting how many
+ * went. Anonymous pages only: a huge mapping is one entry over 2 MiB, a
+ * file-backed page is better dropped and re-read, and the signal
+ * trampoline has to be there at the moment a signal is delivered — which
+ * is precisely when the kernel cannot wait for a disk. */
+static uint32_t uspace_reclaim_pages(struct uproc *p, uint32_t want) {
     uint32_t done = 0;
     uint64_t looked = 0;
     bool wrapped = false;

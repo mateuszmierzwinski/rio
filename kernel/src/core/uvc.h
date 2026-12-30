@@ -17,7 +17,8 @@
 #define UVC_FRAMES 40u
 #define UVC_ALTS 12u
 #define UVC_INTERVALS 8u
-#define UVC_PROBE_BYTES 26u /* the probe and commit block of UVC 1.0, which every camera takes */
+#define UVC_PROBE_BYTES 26u
+#define UVC_CT_AE_PRIORITY 0x03u /* the camera terminal's control selector for it (UVC 1.1, A.9.4) */ /* the probe and commit block of UVC 1.0, which every camera takes */
 
 struct uvc_frame {
     uint8_t format;       /* UVC_MJPEG or UVC_YUY2 */
@@ -41,6 +42,10 @@ struct uvc_alt {
 struct uvc_camera {
     uint8_t configuration; /* bConfigurationValue */
     uint8_t interface;     /* the VideoStreaming interface */
+    uint8_t control_interface; /* the VideoControl interface */
+    uint8_t camera_terminal;   /* its camera terminal; 0: none found */
+    bool exposure_priority;    /* the camera has the "auto-exposure priority" control: it may slow its
+                                * pictures in dim light unless told not to */
     struct uvc_frame frame[UVC_FRAMES];
     uint32_t frames;
     struct uvc_alt alt[UVC_ALTS];

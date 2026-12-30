@@ -20,6 +20,10 @@
 #include "kernel/mem.h"
 #include "kernel/uspace.h"
 
+static int sched_spawn_first(struct uproc *proc, const struct trapframe *frame, uint64_t sp, uint64_t *tid); /* below; used before it */
+
+static bool sched_set_rt(uint32_t priority, bool round_robin); /* below; used before it */
+
 /* The fair class's two aggregates, declared here because the thread
  * table's own helpers use them above their definitions. */
 static uint64_t min_vruntime(void);
@@ -520,6 +524,7 @@ static uint32_t lock_report(char *out, uint32_t room);
 static uint32_t waits_report(char *out, uint32_t room);
 static uint32_t idle_report(char *out, uint32_t room);
 static uint32_t lost_deadlines_report(char *out, uint32_t room);
+static uint64_t ticks_without_the_lock, ticks_finished_under_it; /* timer ticks from a program served without the kernel lock, and those whose way back needed it */
 
 uint32_t sched_lock_report(char *out, uint32_t room) {
     uint32_t at = (uint32_t)kfmt_snprintf(out, room, "marked_changes: %llu\nunmarked_changes: %llu\n",
@@ -532,6 +537,10 @@ uint32_t sched_lock_report(char *out, uint32_t room) {
     at += at < room ? waits_report(out + at, room - at) : 0u;
     at += at < room ? idle_report(out + at, room - at) : 0u;
     at += at < room ? lost_deadlines_report(out + at, room - at) : 0u;
+    at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "ticks_without_the_kernel_lock: %llu\nticks_finished_under_it: %llu\n",
+                                              (unsigned long long)__atomic_load_n(&ticks_without_the_lock, __ATOMIC_RELAXED),
+                                              (unsigned long long)__atomic_load_n(&ticks_finished_under_it, __ATOMIC_RELAXED))
+                    : 0u;
     at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "rt_wake_preempts: %llu\n", (unsigned long long)rt_wake_preempts) : 0u;
     at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "nested_entries: %llu\n", (unsigned long long)nested_entries)
                     : 0u;
@@ -1372,7 +1381,8 @@ int sched_spawn_in(struct uproc *proc, const struct trapframe *frame, uint64_t s
     return spawn(proc, frame, sp, true, tid);
 }
 
-int sched_spawn_first(struct uproc *proc, const struct trapframe *frame, uint64_t sp,
+/* Makes the first thread, which unlike a cloned one keeps its `a0`. */
+static int sched_spawn_first(struct uproc *proc, const struct trapframe *frame, uint64_t sp,
                       uint64_t *tid) {
     return spawn(proc, frame, sp, false, tid);
 }
@@ -2475,7 +2485,7 @@ uint32_t sched_continue_process(uint32_t pid) {
  * made by the time this returns: a thread that raises itself above the one
  * it is sharing a hart with should be running, and the way a thread gets
  * onto a hart here is by going through the scheduler. */
-bool sched_set_rt(uint32_t priority, bool round_robin) {
+static bool sched_set_rt(uint32_t priority, bool round_robin) {
     struct thread *t = running_thread();
     if (t == NULL || priority > SCHED_RT_PRIORITY_MAX) {
         return false;
@@ -3617,6 +3627,38 @@ void sched_wait_without_the_kernel_lock(bool on) {
 static bool nothing_is_wanted_of(const struct thread *t) {
     return !me()->preempt_pending && !t->told_to_end && t->freeze == 0 &&
            signal_nothing_waits_for(&t->signals, t->proc);
+}
+
+static bool tick_free;
+
+void sched_tick_without_the_kernel_lock(bool on) {
+    tick_free = on;
+}
+
+/* After the tick's own part: the timer armed for what holds now, and whether anything is wanted of
+ * the thread, both under the scheduler's lock. */
+static enum sched_free_tick after_a_free_tick(void) {
+    SCHED_ENTRY;
+    const struct thread *t = running_thread();
+    if (t == NULL || t->proc == NULL) {
+        return SCHED_FREE_TICK_FINISH;
+    }
+    sched_arm_timer();
+    return nothing_is_wanted_of(t) ? SCHED_FREE_TICK_DONE : SCHED_FREE_TICK_FINISH;
+}
+
+enum sched_free_tick sched_tick_free(void) {
+    enum sched_free_tick how;
+    if (!tick_free || !wait_free || !timer_tick_quietly()) {
+        return SCHED_FREE_TICK_NOT;
+    }
+    how = after_a_free_tick();
+    if (how == SCHED_FREE_TICK_DONE) {
+        __atomic_fetch_add(&ticks_without_the_lock, 1u, __ATOMIC_RELAXED);
+    } else {
+        __atomic_fetch_add(&ticks_finished_under_it, 1u, __ATOMIC_RELAXED);
+    }
+    return how;
 }
 
 enum sched_free_wait sched_futex_wait_user_free(virt_t addr, uint32_t bits, uint64_t deadline_ns) {

@@ -89,12 +89,6 @@ int fdobjects_truncate(int32_t fd, uint64_t size);
 /* How many descriptors hold `path` open for writing. */
 uint32_t fdobjects_writers_of(const char *path);
 
-/* The file object itself, or NULL when that descriptor is not a regular
- * file. A mapping holds a reference to it, so that closing the descriptor
- * does not take the bytes out from under the mapping — which is the whole
- * of why `mmap` does not need the file to stay open. */
-struct file *fdobjects_file_of(int32_t fd);
-
 /* The bytes behind a file *object*, which is what a mapping holds — it
  * keeps the file rather than a descriptor number, so that a program closing
  * the descriptor does not disturb the mapping. */
@@ -206,8 +200,5 @@ const char *fdobjects_dir_path(const struct file *f);
 /* `unlink` of a regular file: removed at once, or — when a writer still
  * has it open — moved to a hidden name and removed at the last close. */
 int fdobjects_unlink(const char *path);
-
-/* Whether a directory entry is such a hidden, removed-while-open file. */
-bool fdobjects_is_orphan_name(const char *name, uint32_t len);
 
 #endif

@@ -55,7 +55,7 @@ uint32_t pci_config_read32(const struct pci_device *d, uint32_t offset) {
     return read32(d->bus, d->slot, d->function, offset);
 }
 
-void pci_config_write32(const struct pci_device *d, uint32_t offset, uint32_t value) {
+static void pci_config_write32(const struct pci_device *d, uint32_t offset, uint32_t value) {
     write32(d->bus, d->slot, d->function, offset, value);
 }
 

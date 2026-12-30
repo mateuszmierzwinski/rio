@@ -91,7 +91,7 @@ static uint32_t drop_last(char *out, uint32_t n) {
  * doing it **before** anything looks at the name is what stops it being a
  * way out of the root: ".." at the top has nothing to remove, so it folds
  * away rather than escaping. A path that is all ".." is the root itself. */
-int tar_normalise(const char *path, char *out) {
+static int tar_normalise(const char *path, char *out) {
     uint32_t n = 0;
     while (*path == '/') {
         path++;
@@ -178,7 +178,10 @@ static int read_one(const uint8_t *ar, size_t len, size_t *offset, struct tar_en
     return KERR_OK;
 }
 
-int tar_next(const uint8_t *ar, size_t len, size_t *offset, struct tar_entry *out) {
+/* Reads the entry at *offset and advances it past the entry's data.
+ * Returns KERR_OK, KERR_NOENT at the end-of-archive marker (or the end of
+ * the buffer), or KERR_INVAL for a corrupt header. */
+static int tar_next(const uint8_t *ar, size_t len, size_t *offset, struct tar_entry *out) {
     int rc;
     if (ar == NULL || *offset > len) {
         return KERR_NOENT;

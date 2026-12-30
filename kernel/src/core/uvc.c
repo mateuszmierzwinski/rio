@@ -11,6 +11,10 @@
 #define DT_CS_INTERFACE 0x24u
 #define CLASS_VIDEO 14u
 #define SUBCLASS_STREAMING 2u
+#define SUBCLASS_CONTROL 1u
+#define VC_INPUT_TERMINAL 2u
+#define TERMINAL_CAMERA 0x0201u
+#define CAMERA_AE_PRIORITY 0x04u /* bit 2 of the camera terminal's controls */
 #define VS_FORMAT_UNCOMPRESSED 4u
 #define VS_FRAME_UNCOMPRESSED 5u
 #define VS_FORMAT_MJPEG 6u
@@ -22,6 +26,7 @@
 
 /* The walk's state: which interface it is in, and the format the frames that follow belong to. */
 struct walk {
+    bool control; /* inside the VideoControl interface */
     bool streaming;
     uint8_t setting;
     uint8_t format, format_index;
@@ -81,6 +86,8 @@ static void take_endpoint(const struct walk *w, const uint8_t *d, uint32_t n, st
 /* One descriptor of the walk. */
 static void take(struct walk *w, const uint8_t *d, uint32_t n, struct uvc_camera *c) {
     if (d[1] == DT_INTERFACE && n >= 9u) {
+        w->control = d[5] == CLASS_VIDEO && d[6] == SUBCLASS_CONTROL;
+        c->control_interface = w->control ? d[2] : c->control_interface;
         w->streaming = d[5] == CLASS_VIDEO && d[6] == SUBCLASS_STREAMING && (c->frames == 0 || d[2] == c->interface);
         w->setting = d[3];
         c->interface = w->streaming && c->frames == 0 ? d[2] : c->interface;
@@ -90,6 +97,9 @@ static void take(struct walk *w, const uint8_t *d, uint32_t n, struct uvc_camera
         take_frame(w, d, n, c);
     } else if (w->streaming && d[1] == DT_ENDPOINT) {
         take_endpoint(w, d, n, c);
+    } else if (w->control && d[1] == DT_CS_INTERFACE && n >= 16u && d[2] == VC_INPUT_TERMINAL && le16(d + 4) == TERMINAL_CAMERA) {
+        c->camera_terminal = d[3];
+        c->exposure_priority = d[14] != 0 && (d[15] & CAMERA_AE_PRIORITY) != 0; /* bControlSize, then the controls */
     }
 }
 

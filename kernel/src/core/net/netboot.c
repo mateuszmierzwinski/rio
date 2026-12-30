@@ -6,6 +6,8 @@
 #include "core/net/net_internal.h"
 #include "lib/sha256.h"
 
+static struct udp_handler netboot_handler(struct netboot *nb); /* below; used before it */
+
 /* The hosts of the lease's subnet, capped: a /16 is not walked. */
 static uint32_t subnet_hosts(const struct netif *nif) {
     uint32_t span = ~nif->mask;
@@ -290,7 +292,8 @@ static void receive(void *self, struct netif *nif, const struct udp_datagram *d)
     }
 }
 
-struct udp_handler netboot_handler(struct netboot *nb) {
+/* The handler to bind on our port (netboot_start does it). */
+static struct udp_handler netboot_handler(struct netboot *nb) {
     return (struct udp_handler){.receive = receive, .self = nb};
 }
 

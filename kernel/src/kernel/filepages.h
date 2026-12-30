@@ -65,10 +65,6 @@ int filepages_truncate(struct pagecache_file *f, uint64_t size);
 /* `fsync`: the file to the filesystem and the filesystem to the device. */
 int filepages_sync(struct pagecache_file *f);
 
-/* Everything to the filesystem: `xfsmount_flush` asks this first and
- * checkpoints after (`sync`, shutdown, hibernation). */
-int filepages_flush_all(void);
-
 /* What programs wrote to the file at `path` to the disk, for a reader that
  * goes past the cache (a private mapping, `execve`). */
 void filepages_flush_path(const char *path);

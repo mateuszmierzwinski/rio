@@ -112,7 +112,7 @@ void vpu_jh7110_write(uint32_t offset, uint32_t value) {
     }
 }
 
-void vpu_jh7110_identity(struct vpu_identity *id) {
+static void vpu_jh7110_identity(struct vpu_identity *id) {
     id->on = regs != NULL;
     id->rc = last_rc;
     id->product_name = vpu_jh7110_read(VPU_PRODUCT_NAME);

@@ -58,6 +58,9 @@ static struct usb_sound {
     bool there; /* a device is plugged in */
     uint32_t device;
     char name[USBAUDIO_NAME]; /* its own, from its product string; "" when it gives none */
+    struct usbaudio_control way[USBAUDIO_CONTROLS]; /* the units between its microphone and what is recorded */
+    uint32_t way_count;
+    uint8_t control_interface;
     struct flow out, in;
 } sounds[USBAUDIO_MAX];
 
@@ -347,6 +350,48 @@ static void say_what_came(const struct usb_sound *u) {
     }
 }
 
+#define UAC_SET_CUR 0x01u
+#define UAC_GET_MAX 0x83u
+#define UAC_MUTE 0x0100u   /* a feature unit's controls, in the request's value: the control, then the channel (0: master) */
+#define UAC_VOLUME 0x0200u
+
+/* A feature unit on the microphone's way: not muted, and as loud as it goes. */
+static void open_a_feature_unit(const struct usb_sound *u, const struct usbaudio_control *c) {
+    uint16_t where = (uint16_t)(((uint32_t)c->unit << 8) | u->control_interface);
+    struct xhci_setup mute = {0x21u, UAC_SET_CUR, UAC_MUTE, where, 1u};
+    struct xhci_setup most = {0xa1u, UAC_GET_MAX, UAC_VOLUME, where, 2u};
+    struct xhci_setup level = {0x21u, UAC_SET_CUR, UAC_VOLUME, where, 2u};
+    uint8_t off = 0, value[2] = {0, 0};
+    if (c->mute) {
+        (void)xhci_control(u->device, &mute, &off);
+    }
+    if (c->volume && xhci_control(u->device, &most, value) == KERR_OK) {
+        (void)xhci_control(u->device, &level, value);
+    }
+}
+
+/* **The microphone chosen and made to be heard**: a selector on its way is
+ * set to the microphone's input, a feature unit unmuted and turned up. A
+ * device may start with another input chosen or with the microphone muted,
+ * and then records only zeros. A request the device refuses is left at that. */
+static void open_the_way_to_the_microphone(const struct usb_sound *u) {
+    for (uint32_t i = 0; i < u->way_count; i++) {
+        const struct usbaudio_control *c = &u->way[i];
+        struct xhci_setup choose = {0x21u, UAC_SET_CUR, 0, (uint16_t)(((uint32_t)c->unit << 8) | u->control_interface), 1u};
+        uint8_t pin = c->pin;
+        if (c->kind == USBAUDIO_SELECTOR) {
+            (void)xhci_control(u->device, &choose, &pin);
+        } else {
+            open_a_feature_unit(u, c);
+        }
+    }
+    if (u->way_count != 0) {
+        kprintf("usbaudio: /dev/mic%u: %u unit(s) on the microphone's way set (the first: %s %u)\n",
+                FIRST_NUMBER + (uint32_t)(u - sounds), u->way_count,
+                u->way[0].kind == USBAUDIO_SELECTOR ? "selector" : "feature unit", u->way[0].unit);
+    }
+}
+
 /* The device's own name: the product string its device descriptor points to, in English. */
 static void read_the_name(struct usb_sound *u) {
     uint8_t bytes[64];
@@ -378,12 +423,14 @@ int usbaudio_attach(uint32_t device) {
     u->device = device;
     plays = take_a_flow(u, &u->out, false, buf, len);
     records = take_a_flow(u, &u->in, true, buf, len);
+    u->way_count = records ? usbaudio_capture_controls(buf, len, u->in.stream.terminal, &u->control_interface, u->way) : 0u;
     kfree(buf);
     if ((!plays && !records) || xhci_control(device, &configure, NULL) != KERR_OK || start_the_feeding_thread() != KERR_OK) {
         u->out.has = u->in.has = false;
         return KERR_NOENT;
     }
     u->there = true;
+    open_the_way_to_the_microphone(u);
     read_the_name(u);
     say_what_came(u);
     return KERR_OK;

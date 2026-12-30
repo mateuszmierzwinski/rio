@@ -69,7 +69,10 @@ static uint64_t gpt_array_sectors(const struct blockdev *dev) {
     return sizeof entries / dev->block_size;
 }
 
-bool parttable_room(enum partition_table kind, const struct blockdev *dev, uint64_t *first,
+/* The first sector a partition may start at and the last it may end at.
+ * Partitions start on a mebibyte, as every tool has made them since disks
+ * stopped having cylinders. False when the disk is too small for a table. */
+static bool parttable_room(enum partition_table kind, const struct blockdev *dev, uint64_t *first,
                     uint64_t *last) {
     uint64_t end = dev->blocks;
     if (dev->block_size > sizeof sector || kind == PARTITION_TABLE_NONE) {
@@ -98,7 +101,9 @@ int parttable_whole(enum partition_table kind, const struct blockdev *dev, bool 
     return KERR_OK;
 }
 
-int parttable_check(const struct parttable *t, const struct blockdev *dev) {
+/* Whether `t` can be written to `dev`: a kind, at most PARTITION_MAX
+ * partitions, each inside the room, ascending and apart. */
+static int parttable_check(const struct parttable *t, const struct blockdev *dev) {
     uint64_t first, last, free_from;
     if (t->count > PARTITION_MAX || !parttable_room(t->kind, dev, &first, &last)) {
         return KERR_INVAL;
