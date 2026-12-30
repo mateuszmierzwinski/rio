@@ -12,6 +12,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
@@ -237,6 +238,28 @@ static void check_other_user(void)
 	check_rc("access-left-to-the-others", read_as_other(0, 1), 0);
 }
 
+/* The fchmodat system call has three arguments: what a fourth register
+ * holds is not flags. minikern read it as flags and refused a chmod on a
+ * new folder whenever that register was not zero (2026-12-30). */
+static void check_chmod_ignores_a_fourth_register(void)
+{
+	struct stat st;
+	mkdirat(dir, "moded", 0755);
+	check_rc("chmod-with-a-stray-fourth-register", (int)syscall(SYS_fchmodat, dir, "moded", 0750, 0x5a5a5a5aL), 0);
+	check_rc("chmod-took-on-a-folder", fstatat(dir, "moded", &st, 0) == 0 && (st.st_mode & 0777) == 0750 ? 0 : -1, 0);
+	unlinkat(dir, "moded", AT_REMOVEDIR);
+}
+
+/* fstatfs answers for an open folder as statfs does for its path. */
+static void check_fstatfs(void)
+{
+	struct statfs by_fd = {0}, by_path = {0};
+	check_rc("fstatfs-of-a-folder", fstatfs(dir, &by_fd), 0);
+	check_rc("statfs-of-the-root", statfs("/", &by_path), 0);
+	check_rc("fstatfs-says-a-block-size", by_fd.f_bsize != 0 && by_fd.f_blocks != 0 ? 0 : -1, 0);
+	check_rc("fstatfs-of-no-descriptor", fstatfs(-1, &by_fd) == -1 ? 0 : -1, 0);
+}
+
 static void check_directories(void)
 {
 	int names = 0, dots = 0, types = 0;
@@ -405,6 +428,8 @@ int main(void)
 	check_links();
 	check_access();
 	check_other_user();
+	check_chmod_ignores_a_fourth_register();
+	check_fstatfs();
 	check_directories();
 	check_cwd();
 	check_descriptors();

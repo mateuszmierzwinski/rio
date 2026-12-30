@@ -1423,18 +1423,18 @@ static int64_t sys_sethostname(struct trapframe *tf) {
  * directory asked to be 0750 and left 0755 is a security difference the
  * admin had to be told about. Now it can be honoured.
  *
- * `flags` is refused rather than ignored when it asks for anything:
- * `AT_SYMLINK_NOFOLLOW` changes which inode is affected, and silently
- * following a symlink for a caller who asked not to is how a privileged
- * `chown` is turned into an attack.
+ * **fchmodat has three arguments at the system call**, whatever the C
+ * function's four suggest: Linux's call number 53 takes no flags (the
+ * library works `AT_SYMLINK_NOFOLLOW` out itself, and the call with flags
+ * is the later fchmodat2, which this kernel does not have). musl's `chmod`
+ * passes three, so the fourth register holds whatever was there: reading it
+ * as flags refused a `chmod` on a new folder with "not supported" whenever
+ * that register was not zero (found 2026-12-30 by the screenshot tool).
+ * fchownat does take flags, and refuses any it is asked for.
  */
 static int64_t sys_fchmodat(struct trapframe *tf) {
     char path[OPEN_MAX_PATH];
-    int rc;
-    if (sysarg(tf, 3) != 0) {
-        return KERR_NOTSUP;
-    }
-    rc = copy_in_path_at(tf, 0, 1, path);
+    int rc = copy_in_path_at(tf, 0, 1, path);
     rc = rc != KERR_OK ? rc : perm_may_chmod(path);
     return rc != KERR_OK ? rc : xfsmount_chmod_path(path, (uint32_t)sysarg(tf, 2));
 }
@@ -1553,15 +1553,11 @@ static int64_t sys_fsync(struct trapframe *tf) {
 #define STATFS_FRSIZE 72u
 #define XFS_SUPER_MAGIC 0x58465342u /* "XFSB" */
 
-static int64_t sys_statfs(struct trapframe *tf) {
-    char path[OPEN_MAX_PATH];
+/* The file system `path` is on, described into the caller's buffer. */
+static int64_t statfs_of(const char *path, uint64_t user_buffer) {
     uint8_t out[STATFS_BYTES] = {0};
     struct xfs_counters c = {0};
-    int rc = copy_in_path(tf, 0, path);
-    if (rc != KERR_OK) {
-        return rc;
-    }
-    rc = xfsmount_counters(path, &c);
+    int rc = xfsmount_counters(path, &c);
     if (rc != KERR_OK) {
         return rc;
     }
@@ -1577,7 +1573,23 @@ static int64_t sys_statfs(struct trapframe *tf) {
     put_stat_u64(out, STATFS_FFREE, c.free_inodes);
     put_stat_u64(out, STATFS_NAMELEN, 255u);
     put_stat_u64(out, STATFS_FRSIZE, c.blocksize);
-    return uspace_copy_out(sysarg(tf, 1), out, STATFS_BYTES) == KERR_OK ? 0 : KERR_FAULT;
+    return uspace_copy_out(user_buffer, out, STATFS_BYTES) == KERR_OK ? 0 : KERR_FAULT;
+}
+
+static int64_t sys_statfs(struct trapframe *tf) {
+    char path[OPEN_MAX_PATH];
+    int rc = copy_in_path(tf, 0, path);
+    return rc != KERR_OK ? rc : statfs_of(path, sysarg(tf, 1));
+}
+
+/* fstatfs(fd, buf): statfs for the path the descriptor was opened from.
+ * libarchive asks it of every folder it walks when it packs one, and gave
+ * up on the first without it ("statfs failed: Function not implemented",
+ * 2026-12-30); musl's fstatvfs is this call too. */
+static int64_t sys_fstatfs(struct trapframe *tf) {
+    char path[OPEN_MAX_PATH];
+    int rc = descriptor_path((int32_t)sysarg(tf, 0), path);
+    return rc != KERR_OK ? rc : statfs_of(path, sysarg(tf, 1));
 }
 
 /* umask(mask) — the bits a create must not grant.
@@ -2341,6 +2353,7 @@ static const struct syscall_entry table[] = {
     {53u, "fchmodat", sys_fchmodat},
     {62u, "lseek", sys_lseek},
     {43u, "statfs", sys_statfs},
+    {44u, "fstatfs", sys_fstatfs},
     {45u, "truncate", sys_truncate},
     {49u, "chdir", sys_chdir},
     {17u, "getcwd", sys_getcwd},
