@@ -825,12 +825,13 @@ static uint32_t output_count;
 
 /* Where sound goes: the jack, or a USB sound device that is plugged in. */
 static void output_row(struct control *out, uint32_t *n) {
-    char kernel[1024], conf[512], chosen[SOUNDOUT_DEVICE];
+    char kernel[2048], conf[512];
+    uint32_t chosen;
     struct control *c = row(out, n, CONTROL_SELECT, SOUND_OUTPUT, "Output");
     output_count = soundout_list(read_small_file(SOUNDOUT_KERNEL, kernel, sizeof kernel) ? kernel : NULL, outputs, SOUNDOUT_MAX);
-    soundout_chosen(read_small_file(SOUNDOUT_CONF, conf, sizeof conf) ? conf : NULL, chosen);
+    chosen = soundout_chosen(read_small_file(SOUNDOUT_CONF, conf, sizeof conf) ? conf : NULL, outputs, output_count);
     for (uint32_t i = 0; i < output_count; i++) {
-        option_add(c, outputs[i].name, strcmp(outputs[i].device, chosen) == 0);
+        option_add(c, outputs[i].name, i == chosen);
     }
 }
 
@@ -850,7 +851,7 @@ static void restart_the_sound_server(void) {
 static void choose_the_output(uint32_t which) {
     char conf[512];
     FILE *f;
-    if (which >= output_count || !soundout_conf(outputs[which].device, conf, sizeof conf)) {
+    if (which >= output_count || !soundout_conf(&outputs[which], conf, sizeof conf)) {
         return;
     }
     f = fopen(SOUNDOUT_CONF, "w");

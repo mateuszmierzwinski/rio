@@ -15,6 +15,7 @@
 
 #include "device_pcm.h"
 #include "device_tap.h"
+#include "usbout.h"
 #include "engine.h"
 #include "resample.h"
 #include "source_tone.h"
@@ -24,6 +25,7 @@
 
 struct options {
     const char *device, *algorithm;
+    const char *usb_ids; /* -u: a USB sound device by its ids, wherever it is numbered now; NULL: none asked for */
     const char *record; /* -w: what is played, also into this WAV file; NULL: not */
     double seconds, hz;
     uint32_t period_frames, periods;
@@ -34,7 +36,7 @@ struct options {
 static struct engine engine; /* 128 KiB of buffers: not on the stack */
 
 static void usage(void) {
-    fprintf(stderr, "usage: soundd [-d device] [-s seconds | -D] [-a algorithm|none] [-f hz] [-p period frames] [-n periods] [-x] [-w file.wav]\n"
+    fprintf(stderr, "usage: soundd [-d device | -u vendor:product] [-s seconds | -D] [-a algorithm|none] [-f hz] [-p period frames] [-n periods] [-x] [-w file.wav]\n"
                     "  RIO's sound server: programs' streams (-x, from " STREAMS_DEVICE "), or a test tone,\n"
                     "  through the device's chain. -D: a daemon, until it is stopped (the service).\n"
                     "  defaults: -d /dev/pcm0 -s 10 -a matrix_surround -f 440 -p 480 -n 4\n");
@@ -51,9 +53,10 @@ static int parse(int argc, char **argv, struct options *o) {
     int c;
     *o = (struct options){.device = "/dev/pcm0", .algorithm = "matrix_surround", .seconds = 10.0, .hz = 440.0,
                           .period_frames = 480u, .periods = 4u};
-    while ((c = getopt(argc, argv, "d:s:a:f:p:n:xw:Dh")) != -1) {
+    while ((c = getopt(argc, argv, "d:u:s:a:f:p:n:xw:Dh")) != -1) {
         switch (c) {
         case 'd': o->device = optarg; break;
+        case 'u': o->usb_ids = optarg; break;
         case 's': o->seconds = positive(optarg); break;
         case 'a': o->algorithm = optarg; break;
         case 'f': o->hz = positive(optarg); break;
@@ -140,7 +143,29 @@ static void change_effect(void *ctx, const char *algorithm) {
  * USB sound device that was unplugged must not leave the computer silent
  * for want of the service (it is chosen again by plugging it in and
  * restarting the server). 0, or -1 said. */
-static int open_the_output(const struct options *o, struct server *sv) {
+/* The device a USB sound device asked for by its ids (-u) is now, from the
+ * kernel's list; `asked` when none was asked for or it is not plugged in. */
+static const char *device_now(const struct options *o, const char *asked) {
+    static char list[4096], device[USBOUT_DEVICE];
+    FILE *f = o->usb_ids != NULL ? fopen(USBOUT_LIST, "r") : NULL;
+    size_t n = f != NULL ? fread(list, 1, sizeof list - 1u, f) : 0;
+    if (f != NULL) {
+        fclose(f);
+    }
+    list[n] = '\0';
+    if (f != NULL && usbout_device_of(list, o->usb_ids, device)) {
+        return device;
+    }
+    if (o->usb_ids != NULL) {
+        fprintf(stderr, "soundd: no USB sound device %s is plugged in\n", o->usb_ids);
+    }
+    return asked;
+}
+
+static int open_the_output(const struct options *o_asked, struct server *sv) {
+    struct options now = *o_asked;
+    const struct options *o = &now;
+    now.device = device_now(o_asked, o_asked->usb_ids != NULL ? THE_JACK : o_asked->device);
     if (device_pcm_open(&sv->pcm, &sv->device, o->device, 48000, o->period_frames, o->periods) == 0) {
         return 0;
     }

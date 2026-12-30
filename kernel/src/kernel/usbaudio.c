@@ -57,6 +57,7 @@ struct flow {
 static struct usb_sound {
     bool there; /* a device is plugged in */
     uint32_t device;
+    char name[USBAUDIO_NAME]; /* its own, from its product string; "" when it gives none */
     struct flow out, in;
 } sounds[USBAUDIO_MAX];
 
@@ -346,6 +347,24 @@ static void say_what_came(const struct usb_sound *u) {
     }
 }
 
+/* The device's own name: the product string its device descriptor points to, in English. */
+static void read_the_name(struct usb_sound *u) {
+    uint8_t bytes[64];
+    struct xhci_setup device = {0x80u, 6u, 0x0100u, 0, 18u};
+    struct xhci_setup string = {0x80u, 6u, 0x0300u, 0x0409u, sizeof bytes};
+    u->name[0] = '\0';
+    if (xhci_control(u->device, &device, bytes) != KERR_OK || bytes[15] == 0) {
+        return; /* no product string */
+    }
+    string.value = (uint16_t)(0x0300u | bytes[15]);
+    for (uint32_t i = 0; i < sizeof bytes; i++) {
+        bytes[i] = 0;
+    }
+    if (xhci_control(u->device, &string, bytes) == KERR_OK) {
+        (void)usbaudio_name(bytes, sizeof bytes, u->name);
+    }
+}
+
 int usbaudio_attach(uint32_t device) {
     struct usb_sound *u = place_for(device);
     uint8_t *buf = u != NULL ? kmalloc(CONFIG_ROOM) : NULL;
@@ -365,6 +384,7 @@ int usbaudio_attach(uint32_t device) {
         return KERR_NOENT;
     }
     u->there = true;
+    read_the_name(u);
     say_what_came(u);
     return KERR_OK;
 }
@@ -387,10 +407,10 @@ static uint32_t flow_text(const struct flow *f, char *out, uint32_t room) {
     (void)xhci_device_info(f->of->device, &info);
     xhci_isoch_counts(f->pipe, &packets, &late, &failed);
     return (uint32_t)kfmt_snprintf(out, room,
-                                   "device: /dev/%s%u\nids: %04x:%04x\nendpoint: %02x\nchannels: %u\nmax_packet: %u\nrunning: %s\n"
+                                   "device: /dev/%s%u\nids: %04x:%04x\nname: %s\nendpoint: %02x\nchannels: %u\nmax_packet: %u\nrunning: %s\n"
                                    "rate: %u\nstarts: %llu\npackets: %llu\nframes_late: %llu\npackets_failed: %llu\n",
                                    f->capture ? "mic" : "pcm", FIRST_NUMBER + (uint32_t)(f->of - sounds), info.vendor,
-                                   info.product, f->stream.endpoint, f->stream.channels, f->stream.max_packet,
+                                   info.product, f->of->name[0] != '\0' ? f->of->name : "-", f->stream.endpoint, f->stream.channels, f->stream.max_packet,
                                    f->running ? "yes" : "no", f->rate, (unsigned long long)f->starts,
                                    (unsigned long long)f->packets_done, (unsigned long long)late, (unsigned long long)failed);
 }

@@ -25,6 +25,7 @@ cc_library(
         "src/stage.c",
         "src/stage_gain.c",
         "src/stream_source.c",
+        "src/usbout.c",
     ],
     hdrs = [
         "src/engine.h",
@@ -37,6 +38,7 @@ cc_library(
         "src/stage_gain.h",
         "src/stream_source.h",
         "src/streams.h",
+        "src/usbout.h",
     ],
     copts = _COPTS,
     linkopts = ["-lm"],
@@ -74,6 +76,7 @@ cc_library(
     "resample_test",
     "stage_test",
     "stream_source_test",
+    "usbout_test",
 ]]
 
 cc_test(

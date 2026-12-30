@@ -60,4 +60,13 @@ struct usbaudio_request usbaudio_set_rate(uint8_t endpoint, uint32_t rate);
  * that 44,100 a second is nine packets of 44 and one of 45. */
 uint32_t usbaudio_packet_frames(uint32_t rate, uint32_t *carry);
 
+#define USBAUDIO_NAME 48u
+
+/* A device's own name from its product string descriptor (USB 2.0, 9.6.7:
+ * a length, the type 3, then UTF-16 little-endian): the printable ASCII of
+ * it into `out`, anything else as '?', blanks at the ends cut. False, and
+ * `out` empty, for bytes that are no string descriptor or hold nothing
+ * printable. */
+bool usbaudio_name(const uint8_t *bytes, uint32_t len, char out[USBAUDIO_NAME]);
+
 #endif

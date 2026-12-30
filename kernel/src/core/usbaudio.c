@@ -151,3 +151,26 @@ uint32_t usbaudio_packet_frames(uint32_t rate, uint32_t *carry) {
     }
     return frames;
 }
+
+bool usbaudio_name(const uint8_t *bytes, uint32_t len, char out[USBAUDIO_NAME]) {
+    uint32_t n = 0, end = 0, said = len >= 2u ? bytes[0] : 0u;
+    out[0] = '\0';
+    if (len < 4u || bytes[1] != 3u || said < 4u) {
+        return false;
+    }
+    said = said < len ? said : len;
+    for (uint32_t at = 2; at + 1u < said && n + 1u < USBAUDIO_NAME; at += 2u) {
+        uint32_t unit = (uint32_t)bytes[at] | ((uint32_t)bytes[at + 1u] << 8);
+        bool printable = unit > 0x20u && unit < 0x7fu;
+        if (unit == 0 || (n == 0 && unit == ' ')) {
+            if (unit == 0) {
+                break; /* the name ended: a headset pads its string with zeros and says they belong to it */
+            }
+            continue; /* blanks before the name */
+        }
+        out[n++] = printable || unit == ' ' ? (char)unit : '?';
+        end = printable ? n : end; /* blanks, and what cannot be shown, are cut from the end */
+    }
+    out[end] = '\0';
+    return end != 0;
+}

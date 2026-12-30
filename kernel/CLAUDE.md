@@ -725,8 +725,12 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   three bytes in the *playing* interface and must not be taken for a microphone (`EP_USAGE_FEEDBACK`); and a
   webcam's configuration is over 2,000 bytes with its microphones last, so 4096 are read. `xhci_isoch_received`
   gives each incoming packet's length. QEMU's usb-audio does not record: `tests/audio/pcmrec` on the board.
+  A device's own name is read from its product string (`usbaudio_name`, `name:` in `/proc/usbaudio`), and
+  System Settings shows it. **The output is chosen by the device's ids, not its number**: Settings writes
+  `-u vvvv:pppp` into soundd's options and soundd asks `/proc/usbaudio` where that device is now
+  (`userland/soundd/src/usbout.c`), so a webcam plugged in or out no longer sends the sound to the jack.
   Not yet: nobody reads the microphones but that tool (soundd has no capture path), the feedback endpoint's rate
-  is ignored, a device's own name is not read.
+  is ignored.
 - **A disk is mounted when it is opened, not when it is plugged in** (2026-12-29, Matt: "It should be mounted but
   on first open. We don't want this to be security concern... Mounting only on intentional opening in files or
   desktop"). The kernel no longer mounts a USB disk's volumes when it comes; `mount <volume>` written to

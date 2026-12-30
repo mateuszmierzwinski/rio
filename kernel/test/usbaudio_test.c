@@ -124,7 +124,25 @@ static void test_the_rate_request_and_the_packets(void) {
     KTEST_CHECK(usbaudio_packet_frames(48000, &carry) == 48 && carry == 0);
 }
 
+static void test_a_devices_name(void) {
+    static const uint8_t named[] = {22, 3, 'S', 0, 'B', 0, ' ', 0, 'X', 0, '-', 0, 'F', 0, 'i', 0, ' ', 0, 0xe9, 0, ' ', 0};
+    static const uint8_t blank[] = {6, 3, ' ', 0, ' ', 0};
+    uint8_t lying[sizeof named];
+    char name[USBAUDIO_NAME];
+    static const uint8_t padded[] = {16, 3, 'U', 0, 'S', 0, 'B', 0, 0, 0, 0, 0, 'x', 0, 0, 0};
+    static const uint8_t inside[] = {12, 3, 'a', 0, 0xe9, 0, 'b', 0, 0xe9, 0, ' ', 0};
+    KTEST_CHECK(usbaudio_name(named, sizeof named, name) && strcmp(name, "SB X-Fi") == 0); /* what cannot be shown at the end is cut */
+    KTEST_CHECK(usbaudio_name(padded, sizeof padded, name) && strcmp(name, "USB") == 0);     /* zeros end the name */
+    KTEST_CHECK(usbaudio_name(inside, sizeof inside, name) && strcmp(name, "a?b") == 0);     /* inside it, a '?' */
+    KTEST_CHECK(!usbaudio_name(blank, sizeof blank, name) && name[0] == '\0');
+    KTEST_CHECK(!usbaudio_name(named, 3, name) && !usbaudio_name((const uint8_t *)"\x04\x02\x41\x00", 4, name)); /* too short; not a string */
+    memcpy(lying, named, sizeof lying);
+    lying[0] = 250; /* says it is longer than what came: read only as far as that */
+    KTEST_CHECK(usbaudio_name(lying, sizeof lying, name) && strcmp(name, "SB X-Fi") == 0);
+}
+
 int main(void) {
+    KTEST_RUN(test_a_devices_name);
     KTEST_RUN(test_the_playback_stream_is_found);
     KTEST_RUN(test_the_recording_stream_passes_the_setting_that_does_not_fit);
     KTEST_RUN(test_a_one_channel_microphone_is_taken);
