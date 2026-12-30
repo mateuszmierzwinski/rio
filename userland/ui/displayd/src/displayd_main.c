@@ -49,6 +49,9 @@
 #include "screen.h"
 #include "rio-transport.h"
 #include "wl_server.h"
+#include "mixer.h"
+#include "rects.h"
+#include "volsheet.h"
 
 struct options {
     const char *fb, *font, *keymap;
@@ -120,6 +123,9 @@ static struct {
     struct launch_entry icon_menu_row[ICON_MENU_ROWS];
     uint32_t icon_menu_rows;
     int32_t icon_menu_lit;
+    uint32_t volume;        /* the volume sheet's window, when it is open */
+    bool volume_held, volume_link_lit; /* its slider is being dragged; its link is under the pointer */
+    struct streams_area *sound; /* the sound server's volumes, attached when the sheet first opens */
     uint32_t icon_sub;      /* its second list, when one is open */
     const struct launch_entry *icon_sub_row;
     uint32_t icon_sub_rows;
@@ -844,13 +850,96 @@ static bool icon_press(int32_t x, int32_t y) {
     return i >= 0;
 }
 
-/* A press on the panel's sound icon: the mixer opens (Matt, 2026-12-24). */
+/* ── the volume sheet (Matt, 2026-12-30, plan P1.10) ───────────────────── */
+
+static void close_volume(void) {
+    if (d.volume != 0) {
+        scene_close(&d.scene, d.volume);
+        d.volume = 0;
+    }
+    d.volume_held = d.volume_link_lit = false;
+}
+
+/* The sheet's picture again: the master volume as the sound server has it now. */
+static void draw_volume(void) {
+    uint32_t percent = d.sound != NULL && mixer_serving(d.sound) ? mixer_master(d.sound) : 0u;
+    volsheet_draw(scene_surface(&d.scene, d.volume), d.panel_state.font, percent, d.volume_link_lit);
+    scene_window_changed(&d.scene, d.volume, (struct canvas_rect){0, 0, VOLSHEET_WIDTH, VOLSHEET_HEIGHT});
+}
+
+/* The sheet opened above the sound icon. The sound server's volumes are
+ * attached the first time; without them the sheet opens on 0 and moves nothing. */
+static void open_volume(void) {
+    d.sound = d.sound != NULL ? d.sound : mixer_attach();
+    d.volume = scene_open(&d.scene, volsheet_place(d.scene.panel_at, scene_zoom_area(&d.scene)));
+    if (d.volume != 0) {
+        draw_volume();
+    }
+}
+
+/* A press on the panel's sound icon: the volume sheet opens, or closes
+ * (it opened the mixer from 2026-12-24 until this sheet). */
 static bool status_press(int32_t x, int32_t y) {
     if (!panel_reachable(x, y) || desktop_panel_status_at(d.scene.panel_at, x, y) != PANEL_STATUS_SOUND) {
         return false;
     }
-    start(launch_mixer());
+    if (d.volume != 0) {
+        close_volume();
+    } else {
+        open_volume();
+    }
     return true;
+}
+
+/* The slider under the pointer sets the master volume, while the button is down. */
+static void volume_follow(int32_t x_in_sheet) {
+    if (d.sound != NULL && mixer_serving(d.sound)) {
+        mixer_set_master(d.sound, volsheet_percent_at(x_in_sheet));
+    }
+    draw_volume();
+}
+
+/* A fresh press with the sheet open that is not on its slider: on the link
+ * System Settings' Sound view opens and the sheet closes (true: taken);
+ * anywhere off the sheet and off the sound icon the sheet closes and the
+ * press is whatever it would have been (false). */
+static bool volume_press(enum volsheet_part part, bool on_sheet, int32_t x, int32_t y) {
+    if (part == VOLSHEET_LINK_ROW) {
+        start(launch_sound_settings());
+        close_volume();
+        return true;
+    }
+    if (!on_sheet && desktop_panel_status_at(d.scene.panel_at, x, y) != PANEL_STATUS_SOUND) {
+        close_volume();
+    }
+    return on_sheet;
+}
+
+/* The pointer while the volume sheet is open. True when the sheet took it:
+ * a press or a drag on the slider sets the volume; the link is picked out
+ * under the pointer; other presses are `volume_press`'s. */
+static bool volume_pointer(int32_t x, int32_t y, uint32_t buttons) {
+    struct canvas_rect at;
+    bool down = (buttons & 1u) != 0, fresh = down && (d.wm.buttons & 1u) == 0, on_sheet;
+    enum volsheet_part part;
+    if (d.volume == 0 || scene_place(&d.scene, d.volume, &at) != 0) {
+        return false;
+    }
+    part = volsheet_part_at(x - at.x, y - at.y);
+    on_sheet = rect_overlaps(at, (struct canvas_rect){x, y, 1, 1});
+    d.volume_held = down && (d.volume_held || (fresh && part == VOLSHEET_SLIDER));
+    if (d.volume_held) {
+        volume_follow(x - at.x);
+        return true;
+    }
+    if (fresh) {
+        return volume_press(part, on_sheet, x, y);
+    }
+    if (d.volume_link_lit != (part == VOLSHEET_LINK_ROW)) {
+        d.volume_link_lit = part == VOLSHEET_LINK_ROW;
+        draw_volume();
+    }
+    return on_sheet;
 }
 
 /* A press on one of the panel's meters: the task manager opens on that
@@ -907,7 +996,7 @@ static void on_pointer(void *ctx, int32_t x, int32_t y, uint32_t buttons) {
         d.wm.x = x, d.wm.y = y, d.wm.buttons = buttons; /* held: the release starts nothing */
         return;
     }
-    if (launcher_pressed(x, y, buttons)) {
+    if (volume_pointer(x, y, buttons) || launcher_pressed(x, y, buttons)) {
         d.wm.x = x, d.wm.y = y, d.wm.buttons = buttons; /* held: the release starts nothing */
         return;
     }

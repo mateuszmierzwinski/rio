@@ -169,6 +169,9 @@ const struct launch_entry *launch_task_manager(int32_t meter);
 /* The mixer the panel's sound icon opens. */
 const struct launch_entry *launch_mixer(void);
 
+/* System Settings opened on its Sound view: where the panel's volume sheet sends for more. */
+const struct launch_entry *launch_sound_settings(void);
+
 /* The machine's own actions (hibernate, restart, shut down): icons in a row
  * at the menu's foot, each with its name under it, not rows of it. */
 const struct launch_entry *launch_power(uint32_t *count);

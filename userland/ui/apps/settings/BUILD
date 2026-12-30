@@ -83,7 +83,7 @@ cc_library(
     hdrs = ["src/mixer.h"],
     copts = _COPTS,
     strip_include_prefix = "src",
-    visibility = ["//userland/ui/apps:__subpackages__"],
+    visibility = ["//userland/ui:__subpackages__"],
     deps = ["//userland/soundd:stream_client"],
 )
 

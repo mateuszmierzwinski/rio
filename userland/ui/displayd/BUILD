@@ -26,6 +26,7 @@ cc_library(
         "src/scene.c",
         "src/scene_list.c",
         "src/sysmeter.c",
+        "src/volsheet.c",
         "src/wm.c",
     ],
     hdrs = [
@@ -41,6 +42,7 @@ cc_library(
         "src/scene.h",
         "src/scene_list.h",
         "src/sysmeter.h",
+        "src/volsheet.h",
         "src/wm.h",
     ],
     copts = _COPTS,
@@ -78,6 +80,7 @@ cc_binary(
     deps = [
         "//kernel:bootlogo",
         "//userland/ui/accel:accel_vk",
+        "//userland/ui/apps/settings:mixer",
         ":core",
         ":hid",
         ":wayland",
@@ -228,4 +231,5 @@ cc_library(
     "sysmeter_test",
     "desktop_test",
     "menu_test",
+    "volsheet_test",
 ]]

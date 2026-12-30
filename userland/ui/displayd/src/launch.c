@@ -111,6 +111,11 @@ const struct launch_entry *launch_mixer(void) {
     return &mixer;
 }
 
+const struct launch_entry *launch_sound_settings(void) {
+    static const struct launch_entry sound = {.icon = ICON_PREFERENCES, .label = "Sound", .argv = {"/usr/bin/rio-settings", "Sound", NULL}};
+    return &sound;
+}
+
 const struct launch_entry *launch_power(uint32_t *count) {
     *count = sizeof power / sizeof power[0];
     return power;
