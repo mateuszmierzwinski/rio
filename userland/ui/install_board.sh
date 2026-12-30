@@ -34,6 +34,7 @@ apps/calc:rio-calc
 apps/shot:rio-shot
 apps/archive:rio-archive
 apps/typing:rio-typing
+apps/logo:rio-logo
 apps/disks:rio-disks
 apps/edit:rio-edit
 apps/files:rio-files
