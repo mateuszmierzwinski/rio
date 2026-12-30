@@ -227,6 +227,9 @@ const char *files_type(const char *name, bool dir) {
 
 const char *files_opener(const char *name) {
     const char *type = files_type(name, false);
+    if (ends_with(name, ".wav")) {
+        return "/usr/bin/rio-recorder"; /* a recording: where it was made (Matt, 2026-12-29) */
+    }
     return strcmp(type, "Film") == 0 || strcmp(type, "Sound") == 0 ? "/usr/bin/rio-vlc" : NULL;
 }
 

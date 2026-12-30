@@ -29,7 +29,13 @@ static int size_is_allowed(const uint8_t *bytes, size_t n) {
            (uint64_t)w * (uint64_t)h <= PICTURE_PIXELS_MAX;
 }
 
-int picture_decode(const uint8_t *bytes, size_t n, struct canvas *out) {
+/* A decoded pixel as the canvas keeps it: opaque, or with its alpha and its colours times that alpha. */
+static uint32_t pixel_of(const uint8_t *rgba, bool see_through) {
+    uint32_t a = see_through ? rgba[3] : 255u;
+    return a << 24 | (rgba[0] * a + 127u) / 255u << 16 | (rgba[1] * a + 127u) / 255u << 8 | (rgba[2] * a + 127u) / 255u;
+}
+
+static int decode(const uint8_t *bytes, size_t n, struct canvas *out, bool see_through) {
     int w = 0, h = 0, channels = 0;
     uint8_t *rgba = size_is_allowed(bytes, n) ? stbi_load_from_memory(bytes, (int)n, &w, &h, &channels, 4) : NULL;
     uint32_t *px = rgba != NULL ? malloc((size_t)w * (size_t)h * sizeof *px) : NULL;
@@ -37,21 +43,39 @@ int picture_decode(const uint8_t *bytes, size_t n, struct canvas *out) {
         stbi_image_free(rgba);
         return -1;
     }
-    for (size_t i = 0; i < (size_t)w * (size_t)h; i++) { /* a wallpaper is opaque: its alpha is not asked */
-        px[i] = 0xff000000u | (uint32_t)rgba[i * 4u] << 16 | (uint32_t)rgba[i * 4u + 1u] << 8 | rgba[i * 4u + 2u];
+    for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
+        px[i] = pixel_of(rgba + i * 4u, see_through);
     }
     stbi_image_free(rgba);
     *out = (struct canvas){px, w, h, w};
     return 0;
 }
 
+int picture_decode(const uint8_t *bytes, size_t n, struct canvas *out) {
+    return decode(bytes, n, out, false); /* a wallpaper is opaque: its alpha is not asked */
+}
+
+int picture_decode_see_through(const uint8_t *bytes, size_t n, struct canvas *out) {
+    return decode(bytes, n, out, true);
+}
+
+static int load(const char *path, struct canvas *out, bool see_through);
+
 int picture_load(const char *path, struct canvas *out) {
+    return load(path, out, false);
+}
+
+int picture_load_see_through(const char *path, struct canvas *out) {
+    return load(path, out, true);
+}
+
+static int load(const char *path, struct canvas *out, bool see_through) {
     FILE *f = fopen(path, "rb");
     long size = f != NULL && fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
     uint8_t *bytes = size > 0 && (unsigned long)size <= PICTURE_FILE_MAX && fseek(f, 0, SEEK_SET) == 0 ? malloc((size_t)size) : NULL;
     int rc = -1;
     if (bytes != NULL && fread(bytes, 1, (size_t)size, f) == (size_t)size) {
-        rc = picture_decode(bytes, (size_t)size, out);
+        rc = decode(bytes, (size_t)size, out, see_through);
     }
     free(bytes);
     if (f != NULL) {

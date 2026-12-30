@@ -208,6 +208,7 @@ static void update_panel(void);
 static void take_settings(void);
 static void close_menu(void);
 static void start_looking(void);
+static void use_the_programs_own_icons(void);
 static void icons_changed(void);
 
 /* ── input: the pointer and keys from the ring ─────────────────────────────── */
@@ -1508,6 +1509,7 @@ static int bring_up_desktop(const struct options *o) {
     d.scene.panel_under = true; /* windows may cover it; the Windows key brings it up (Matt, 2026-12-23) */
     sysmeter_init(&d.meters, &d.panel_state);
     sysmeter_sample(&d.meters, &d.panel_state, now());
+    use_the_programs_own_icons();
     start_looking();
     take_settings(); /* before the first picture: the wallpaper somebody chose, not the desktop's own for a second */
     update_panel();
@@ -1907,6 +1909,24 @@ static void *keep_looking(void *unused) {
         sleep(1);
     }
     return NULL;
+}
+
+/* **A program brought from elsewhere keeps its own icon** (Matt, 2026-12-29):
+ * its picture is read from where the program itself is installed, so that
+ * RIO's tree holds no artwork of theirs. A file that is not there, or not a
+ * picture, leaves the mark drawn here. The pictures live as long as displayd. */
+static void use_the_programs_own_icons(void) {
+    static const struct {
+        enum icon icon;
+        const char *path;
+    } own[] = {{ICON_FIREFOX, "/opt/rio/firefox/browser/chrome/icons/default/default48.png"},
+               {ICON_VLC, "/usr/share/icons/hicolor/48x48/apps/vlc.png"}};
+    static struct canvas pictures[sizeof own / sizeof own[0]];
+    for (size_t i = 0; i < sizeof own / sizeof own[0]; i++) {
+        if (picture_load_see_through(own[i].path, &pictures[i]) == 0) {
+            icon_use_picture(own[i].icon, &pictures[i]);
+        }
+    }
 }
 
 static void start_looking(void) {

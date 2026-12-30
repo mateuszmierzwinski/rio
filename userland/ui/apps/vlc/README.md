@@ -9,6 +9,17 @@ libui's, the bar under the picture is `src/controls.c`. No Qt, no interface of V
 rio-vlc <file> [VLC's own options, as its command line takes them]
 ```
 
+| Under the title bar | |
+|---|---|
+| Media | Open File... (Files' chooser; the film plays in the same window), Quit |
+| Playback | Play / Pause, Jump Backward and Forward (ten seconds), Half, Normal and Double Speed |
+| Audio | Mute, Increase and Decrease Volume |
+
+VLC's own menu bar belongs to its Qt interface, which is not here; this one is ours (`userland/ui/canvas/src/menubar.h`),
+with the engine's doings a person asks for most under VLC's names. Started with no file (from the Menu, Multimedia),
+rio-vlc asks for one with Files' chooser. Its icon in the Menu, the panel and the title bar is VLC's own, read from
+`/usr/share/icons/hicolor/48x48/apps/vlc.png` (part of VLC's installed files; RIO's tree holds no artwork of VLC's or Firefox's).
+
 | On the bar | |
 |---|---|
 | the line at the top | where the film is; press or drag to seek |

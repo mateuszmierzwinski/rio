@@ -31,6 +31,7 @@
 
 #include "controls.h"
 #include "look.h"
+#include "menubar.h"
 #include "rio_window.h"
 #include "vpu_token.h"
 #include "vpugl.h"
@@ -41,6 +42,7 @@
 #define START_H 120
 #define MARGIN 12   /* the window's glass around the picture: every window's content keeps off its borders */
 #define STEP_MS 10000 /* what Left and Right move by */
+#define PICTURE_TOP (MENUBAR_H + 4) /* the picture lies under the menu bar */
 /* One texture set for each frame the unit may hand out: as many as the
  * kernel's most (vpu_pictures.c, SHOWN_MAX). With 16 here and 18 frames out
  * (six the stream needs and twelve to spare), frames 16 and 17 were drawn
@@ -63,6 +65,8 @@ static struct {
     bool closed, ready, failed;
     struct canvas_rect wanted; /* the picture's size the film asks for (w, h) */
     struct controls bar;
+    struct menubar menu;       /* the menu bar under the title bar */
+    int32_t chosen;            /* a menu's item for the main thread to do, or MENUBAR_NOTHING */
     enum controls_part held;
     uint32_t buttons;
     uint32_t *frame; /* a processor's picture: frame_w x frame_h, BGRA */
@@ -110,7 +114,7 @@ static int32_t content_w(void) {
 }
 
 static int32_t bar_top(void) {
-    return MARGIN + p.picture.h;
+    return PICTURE_TOP + p.picture.h;
 }
 
 static int32_t content_h(void) {
@@ -276,7 +280,7 @@ static void follow_the_size(struct canvas_rect wanted) {
     if (wanted.w == p.picture.w && wanted.h == p.picture.h) {
         return;
     }
-    if (!rio_window_resize(p.window, wanted.w + 2 * MARGIN, MARGIN + wanted.h + CONTROLS_BAR)) {
+    if (!rio_window_resize(p.window, wanted.w + 2 * MARGIN, PICTURE_TOP + wanted.h + CONTROLS_BAR)) {
         fprintf(stderr, "rio-vlc: the window would not be %dx%d\n", wanted.w, wanted.h);
         return;
     }
@@ -291,11 +295,13 @@ static void draw_the_sheet(void) {
     canvas_fill(&p.sheet, (struct canvas_rect){0, 0, p.sheet.width, p.sheet.height}, 0);
     pthread_mutex_lock(&p.lock);
     p.bar.width = p.sheet.width;
+    p.menu.width = p.sheet.width;
     controls_draw(&p.sheet, bar_top(), &p.font, &p.bar);
-    pthread_mutex_unlock(&p.lock);
     if (!p.film_shown) {
-        (void)canvas_text(&p.sheet, &p.font, MARGIN + 8, MARGIN + p.picture.h / 2 + 6, 17.0f, p.name, look_ink());
+        (void)canvas_text(&p.sheet, &p.font, MARGIN + 8, PICTURE_TOP + p.picture.h / 2 + 6, 17.0f, p.name, look_ink());
     }
+    menubar_draw(&p.sheet, &p.font, &p.menu); /* last: an open sheet lies over the picture's place */
+    pthread_mutex_unlock(&p.lock);
     glActiveTexture(GL_TEXTURE0), glBindTexture(GL_TEXTURE_2D, p.sheet_texture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, p.sheet.width, p.sheet.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, p.sheet.px);
 }
@@ -330,7 +336,7 @@ static const struct vpugl_frame *unit_frame(const struct vpu_token *t) {
 /* The picture drawn in its place, by which kind it is: 1 the unit's, 2 a processor's, 0 none yet. */
 static void draw_the_picture(int kind, const struct vpu_token *token) {
     const struct vpugl_frame *f = kind == 1 ? unit_frame(token) : NULL;
-    glViewport(MARGIN, MARGIN, p.picture.w, p.picture.h);
+    glViewport(MARGIN, PICTURE_TOP, p.picture.w, p.picture.h);
     glDisable(GL_BLEND);
     if (f != NULL) {
         glUseProgram(p.yuv);
@@ -436,13 +442,32 @@ static void set_volume(int32_t volume) {
 }
 
 static bool on_the_picture(int32_t x, int32_t y) {
-    return x >= MARGIN && x < MARGIN + p.picture.w && y >= MARGIN && y < MARGIN + p.picture.h;
+    return x >= MARGIN && x < MARGIN + p.picture.w && y >= PICTURE_TOP && y < PICTURE_TOP + p.picture.h;
 }
+
+enum { MENU_MEDIA, MENU_PLAYBACK, MENU_AUDIO };
+enum { MEDIA_OPEN, MEDIA_QUIT };
+enum { PLAY_PAUSE, PLAY_BACK, PLAY_FORWARD, PLAY_HALF, PLAY_NORMAL, PLAY_DOUBLE };
+enum { AUDIO_MUTE, AUDIO_LOUDER, AUDIO_QUIETER };
+
+/* VLC's own menu bar is its Qt interface's, which is not here: these are the
+ * engine's doings a person asks for most, under the names VLC gives them. */
+static const struct menubar_menu menus[] = {
+    [MENU_MEDIA] = {"Media", {"Open File...", "Quit"}, 2},
+    [MENU_PLAYBACK] = {"Playback", {"Play / Pause", "Jump Backward", "Jump Forward", "Half Speed", "Normal Speed", "Double Speed"}, 6},
+    [MENU_AUDIO] = {"Audio", {"Mute", "Increase Volume", "Decrease Volume"}, 3},
+};
 
 /* Called with the lock. */
 static void on_pointer(const struct rio_event *ev) {
     enum controls_part part = controls_at(&p.bar, ev->x, ev->y - bar_top());
-    bool held = (ev->buttons & 1u) != 0, pressed = held && (p.buttons & 1u) == 0;
+    bool held = (ev->buttons & 1u) != 0, pressed = held && (p.buttons & 1u) == 0, changed = false, taken = false;
+    int32_t choice = menubar_pointer(&p.menu, &p.font, ev->x, ev->y, pressed, &changed, &taken);
+    p.chosen = choice != MENUBAR_NOTHING ? choice : p.chosen; /* the main thread does it: it may wait for a chooser */
+    if (taken || p.menu.open != MENUBAR_NOTHING) {
+        p.buttons = ev->buttons, p.bar.lit = CONTROLS_NOTHING;
+        return;
+    }
     p.buttons = ev->buttons, p.bar.lit = part;
     p.held = pressed ? part : held ? p.held : CONTROLS_NOTHING;
     if (pressed && (part == CONTROLS_PLAY || on_the_picture(ev->x, ev->y))) {
@@ -495,6 +520,70 @@ static void on_event(void *self, const struct rio_event *event) {
 }
 
 /* ── the main thread: VLC's engine, and the bar's clock ─────────────────── */
+
+static bool ask_for_a_film(char *path, size_t room);
+
+/* Another film in the same player and window: asked for with Files' chooser. */
+static void open_another_film(void) {
+    static char asked[1024];
+    libvlc_media_t *media = ask_for_a_film(asked, sizeof asked) ? libvlc_media_new_path(p.vlc, asked) : NULL;
+    const char *slash = strrchr(asked, '/');
+    if (media == NULL) {
+        return;
+    }
+    libvlc_media_player_stop(p.film);
+    libvlc_media_player_set_media(p.film, media);
+    libvlc_media_release(media);
+    pthread_mutex_lock(&p.lock);
+    p.name = slash != NULL ? slash + 1 : asked;
+    p.sheet_stale = true;
+    pthread_mutex_unlock(&p.lock);
+    (void)libvlc_media_player_play(p.film);
+}
+
+/* The Playback and Audio menus' items. */
+static void do_playback(int32_t item) {
+    static const float rates[] = {[PLAY_HALF] = 0.5f, [PLAY_NORMAL] = 1.0f, [PLAY_DOUBLE] = 2.0f};
+    if (item == PLAY_PAUSE) {
+        play_or_pause();
+    } else if (item == PLAY_BACK || item == PLAY_FORWARD) {
+        libvlc_media_player_set_time(p.film, libvlc_media_player_get_time(p.film) + (item == PLAY_BACK ? -STEP_MS : STEP_MS));
+    } else if (item >= PLAY_HALF && item <= PLAY_DOUBLE) {
+        (void)libvlc_media_player_set_rate(p.film, rates[item]);
+    }
+}
+
+static void do_audio(int32_t item) {
+    if (item == AUDIO_MUTE) {
+        libvlc_audio_toggle_mute(p.film);
+        return;
+    }
+    pthread_mutex_lock(&p.lock);
+    set_volume(p.bar.volume + (item == AUDIO_LOUDER ? 10 : -10));
+    p.sheet_stale = true;
+    wake_the_renderer();
+    pthread_mutex_unlock(&p.lock);
+}
+
+/* What a menu's item asked for, done here, on the thread that may wait. */
+static void do_what_was_chosen(void) {
+    int32_t choice;
+    pthread_mutex_lock(&p.lock);
+    choice = p.chosen, p.chosen = MENUBAR_NOTHING;
+    pthread_mutex_unlock(&p.lock);
+    if (choice == MENUBAR_CHOICE(MENU_MEDIA, MEDIA_OPEN)) {
+        open_another_film();
+    } else if (choice == MENUBAR_CHOICE(MENU_MEDIA, MEDIA_QUIT)) {
+        pthread_mutex_lock(&p.lock);
+        p.closed = true;
+        wake_the_renderer();
+        pthread_mutex_unlock(&p.lock);
+    } else if (choice / 16 == MENU_PLAYBACK) {
+        do_playback(choice % 16);
+    } else if (choice / 16 == MENU_AUDIO) {
+        do_audio(choice % 16);
+    }
+}
 
 /* What the bar shows is asked of VLC; the renderer is told when it differs (a quarter second, or anything else). */
 static void follow_the_film(void) {
@@ -623,6 +712,8 @@ int main(int argc, char **argv) {
     }
     p.name = slash != NULL ? slash + 1 : argv[1];
     p.bar.volume = 100;
+    p.chosen = MENUBAR_NOTHING;
+    p.menu = (struct menubar){.menu = menus, .menus = 3, .x = 0, .top = 0, .open = MENUBAR_NOTHING, .lit = MENUBAR_NOTHING};
     if (pthread_create(&thread, NULL, renderer, NULL) != 0 || !wait_for_the_screen()) {
         fprintf(stderr, "rio-vlc: no window the GPU can draw (a desktop there: %d)\n", rio_available());
         return 1;
@@ -631,6 +722,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "rio-vlc: VLC would not play %s: %s\n", argv[1], libvlc_errmsg() != NULL ? libvlc_errmsg() : "no reason given");
     }
     while (p.film != NULL && !is_closed()) {
+        do_what_was_chosen();
         follow_the_film();
         nanosleep(&(struct timespec){0, 100000000L}, NULL);
     }

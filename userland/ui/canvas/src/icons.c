@@ -219,11 +219,23 @@ static const icon_painter painters[ICON_COUNT] = {
     [ICON_MONITOR] = monitor,   [ICON_CALENDAR] = calendar, [ICON_APP] = app,
     [ICON_SLEEP] = sleep_mark,  [ICON_RESTART] = restart_mark, [ICON_POWER] = power_mark,
     [ICON_MEMORY] = memory,     [ICON_BLANK_DISK] = blank_disk,
+    [ICON_FIREFOX] = browser,   [ICON_VLC] = media,
 };
+
+static const struct canvas *pictures[ICON_COUNT];
+
+void icon_use_picture(enum icon which, const struct canvas *picture) {
+    if ((unsigned)which < ICON_COUNT) {
+        pictures[which] = picture != NULL && picture->px != NULL && picture->width > 0 && picture->height > 0 ? picture : NULL;
+    }
+}
 
 void icon_draw(struct canvas *c, enum icon which, int32_t x, int32_t y, int32_t size) {
     const struct pen p = {c, (float)x, (float)y, (float)size / 32.0f};
-    if ((unsigned)which < ICON_COUNT && painters[which] != NULL && size > 0) {
+    if ((unsigned)which < ICON_COUNT && pictures[which] != NULL && size > 0) {
+        canvas_scale_over(c, (struct canvas_rect){x, y, size, size}, pictures[which],
+                          (struct canvas_rect){0, 0, pictures[which]->width, pictures[which]->height});
+    } else if ((unsigned)which < ICON_COUNT && painters[which] != NULL && size > 0) {
         painters[which](&p);
     }
 }

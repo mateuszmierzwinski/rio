@@ -27,4 +27,10 @@ int picture_decode(const uint8_t *bytes, size_t n, struct canvas *out);
 /* The file at `path` read and decoded the same way. */
 int picture_load(const char *path, struct canvas *out);
 
+/* The same with the picture's own alpha kept, its colours multiplied by it
+ * as a canvas draws them over others: an icon with nothing around its shape
+ * (a program's own, 2026-12-29: decoded opaque, it stood on a white square). */
+int picture_decode_see_through(const uint8_t *bytes, size_t n, struct canvas *out);
+int picture_load_see_through(const char *path, struct canvas *out);
+
 #endif

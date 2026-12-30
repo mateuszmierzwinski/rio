@@ -21,7 +21,7 @@ static const struct launch_entry fixed_desktop[] = {
 static const struct launch_entry menu[] = {
     {.icon = ICON_TERMINAL, .label = "Terminal", .argv = {"/usr/bin/rio-terminal", NULL}},
     {.icon = ICON_TRACKER, .label = "Files", .argv = {"/usr/bin/rio-files", "/root", NULL}},
-    {.icon = ICON_BROWSER, .label = "Firefox", .argv = {"/opt/rio/firefox/rio-firefox", NULL}},
+    {.icon = ICON_FIREFOX, .label = "Firefox", .argv = {"/opt/rio/firefox/rio-firefox", NULL}},
 };
 
 static const struct launch_entry accessories[] = {
@@ -39,7 +39,7 @@ static const struct launch_entry graphics[] = {
 /* Matt, 2026-12-29: "VLC is not is menu. Add multimedia apps there". VLC
  * started with no film asks for one with Files' chooser. */
 static const struct launch_entry multimedia[] = {
-    {.icon = ICON_MEDIA, .label = "VLC", .argv = {"/usr/bin/rio-vlc", NULL}},
+    {.icon = ICON_VLC, .label = "VLC", .argv = {"/usr/bin/rio-vlc", NULL}},
     {.icon = ICON_MEDIA, .label = "Sound Recorder", .argv = {"/usr/bin/rio-recorder", NULL}},
     {.icon = ICON_MEDIA, .label = "WebCam", .argv = {"/usr/bin/rio-webcam", NULL}},
     {.icon = ICON_MEDIA, .label = "Volume", .argv = {"/usr/bin/rio-settings", "mixer", NULL}},

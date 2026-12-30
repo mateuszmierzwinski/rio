@@ -136,7 +136,8 @@ static void test_a_copied_path_goes_through_the_clipboard(void) {
 static void test_types_and_counts(void) {
     char out[FILES_COUNT_TEXT];
     CHECK(strcmp(files_type("notes.txt", false), "Text file") == 0 && strcmp(files_type("PHOTO.JPG", false), "Picture") == 0);
-    CHECK(strcmp(files_opener("film.mp4"), "/usr/bin/rio-vlc") == 0 && strcmp(files_opener("a.wav"), "/usr/bin/rio-vlc") == 0);
+    CHECK(strcmp(files_opener("film.mp4"), "/usr/bin/rio-vlc") == 0 && strcmp(files_opener("a.mp3"), "/usr/bin/rio-vlc") == 0);
+    CHECK(strcmp(files_opener("a.wav"), "/usr/bin/rio-recorder") == 0);
     CHECK(files_opener("notes.txt") == NULL && files_opener("mp4") == NULL && files_opener("") == NULL);
     CHECK(strcmp(files_type("film.mkv", false), "Film") == 0 && strcmp(files_type("main.c", false), "Program source") == 0);
     CHECK(strcmp(files_type("data.bin", false), "File") == 0 && strcmp(files_type(".txt", false), "File") == 0);

@@ -23,6 +23,7 @@ cc_library(
         "src/icons.c",
         "src/list.c",
         "src/look.c",
+        "src/menubar.c",
         "src/picture.c",
         "src/scale.c",
         "src/shapes.c",
@@ -37,6 +38,7 @@ cc_library(
         "src/icons.h",
         "src/list.h",
         "src/look.h",
+        "src/menubar.h",
         "src/picture.h",
         "src/text.h",
         "src/theme.h",
@@ -70,6 +72,7 @@ cc_library(
     "canvas_test",
     "effects_test",
     "look_test",
+    "menubar_test",
     "picture_test",
     "theme_test",
 ]]

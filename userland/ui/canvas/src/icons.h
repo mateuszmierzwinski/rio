@@ -32,11 +32,19 @@ enum icon {
     ICON_POWER,   /* shut down: the power mark */
     ICON_MEMORY,  /* a memory module: a board, its chips, its contacts */
     ICON_BLANK_DISK, /* a drive nothing can be read from: a drive with a question mark on an amber dot */
+    ICON_FIREFOX, /* a program brought from elsewhere keeps its own icon (Matt, 2026-12-29): its picture when */
+    ICON_VLC,     /* one was given (icon_use_picture), else the browser's and the player's marks drawn here */
     ICON_COUNT
 };
 
 /* Icon `which` drawn over c in the square at (x, y), `size` pixels a side.
  * ICON_NONE and anything past the list draw nothing. */
 void icon_draw(struct canvas *c, enum icon which, int32_t x, int32_t y, int32_t size);
+
+/* From here on icon `which` is `picture`, scaled into its square (its
+ * pixels stay the caller's, and must stay); NULL goes back to the drawn
+ * mark. The pictures are the programs' own files, read where they are
+ * installed: RIO's tree holds none of them. */
+void icon_use_picture(enum icon which, const struct canvas *picture);
 
 #endif

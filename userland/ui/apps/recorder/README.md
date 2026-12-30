@@ -10,6 +10,7 @@ rio-recorder [file.wav]
 
 | In the window | |
 |---|---|
+| The menu bar | **File**: New (lets go of the sound that is there), Open... (a WAV file, chosen with Files' chooser), Save, Close. |
 | The dark panel | The spectrum of the moment while recording or playing: 32 bars from 50 Hz to 16 kHz, each a like step in pitch, lights from sea green to rose over 72 dB, a white cap that sinks from where a bar last reached. |
 | The clock and its line | Where it is and how long the sound is. |
 | Record | Takes sound from the microphone named at the right until Stop (ten minutes at the longest). What was there before is let go. |

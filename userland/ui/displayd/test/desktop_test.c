@@ -55,6 +55,21 @@ static void test_icons_stay_in_their_square(void) {
     icon_draw(&c, ICON_COUNT, 0, 0, 64);
     icon_draw(&c, ICON_FOLDER, 0, 0, 0);
     CHECK(px[32 * 64 + 32] == 0);
+    { /* a program's own picture takes the drawn mark's place, in the same square, until it is taken away */
+        static uint32_t own[8 * 8];
+        const struct canvas picture = {own, 8, 8, 8};
+        for (int i = 0; i < 64; i++) {
+            own[i] = 0xff2040c0u;
+        }
+        icon_use_picture(ICON_VLC, &picture);
+        icon_draw(&c, ICON_VLC, 16, 16, 32);
+        CHECK(px[32 * 64 + 32] == 0xff2040c0u && px[10 * 64 + 10] == 0 && px[50 * 64 + 50] == 0);
+        icon_use_picture(ICON_VLC, NULL);
+        icon_use_picture(ICON_COUNT, &picture);
+        memset(px, 0, sizeof px);
+        icon_draw(&c, ICON_VLC, 16, 16, 32);
+        CHECK(px[32 * 64 + 32] != 0xff2040c0u);
+    }
 }
 
 /* The panel drawn without a font: the active row is lighter than the others. */

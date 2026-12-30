@@ -20,12 +20,14 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "canvas.h"
 #include "effects.h"
 #include "look.h"
+#include "menubar.h"
 #include "stream_client.h"
 #include "text.h"
 #include "ui.h"
@@ -50,6 +52,8 @@
 #define BUTTON_H 30
 #define SEGMENT_H 5 /* a bar's lights: 4 pixels and a gap */
 #define FRAME_MS 33
+#define TOP (UI_CONTENT_TOP + MENUBAR_H) /* under the title bar and the menu bar */
+#define CHOOSER "/usr/bin/rio-files"
 
 enum mode { IDLE, RECORDING, PLAYING };
 enum button { RECORD, STOP, PLAY, SAVE, BUTTONS };
@@ -79,7 +83,12 @@ static struct {
     struct canvas staged;     /* the spectrum's picture, made away from the window */
     char note[96];
     uint32_t buttons;         /* the pointer's, at the last event */
+    struct menubar menu;
 } s = {.mic = -1};
+
+enum { FILE_NEW, FILE_OPEN, FILE_SAVE, FILE_CLOSE };
+static const struct menubar_menu menus[] = {{"File", {"New", "Open...", "Save", "Close"}, 4}};
+static bool closing; /* File, Close was chosen */
 
 static const char *const labels[BUTTONS] = {"Record", "Stop", "Play", "Save"};
 
@@ -309,11 +318,11 @@ static void open_a_file(const char *path) {
 /* ── the window ────────────────────────────────────────────────────────── */
 
 static struct canvas_rect spectrum_box(void) {
-    return (struct canvas_rect){PAD, UI_CONTENT_TOP + PAD, WIN_W - 2 * PAD, SPECTRUM_H};
+    return (struct canvas_rect){PAD, TOP + PAD, WIN_W - 2 * PAD, SPECTRUM_H};
 }
 
 static struct canvas_rect strip_box(void) {
-    return (struct canvas_rect){0, UI_CONTENT_TOP + PAD + SPECTRUM_H, WIN_W, STRIP_H};
+    return (struct canvas_rect){0, TOP + PAD + SPECTRUM_H, WIN_W, STRIP_H};
 }
 
 static struct canvas_rect button_box(enum button b) {
@@ -418,10 +427,62 @@ static void draw_the_bar(void) {
     ui_damage(&s.ui, &s.win, bar);
 }
 
+/* The menu bar, and its open sheet over what is under it: drawn last. */
+static void draw_the_menu(void) {
+    menubar_draw(&s.win.canvas, &s.font, &s.menu);
+    ui_damage(&s.ui, &s.win, (struct canvas_rect){0, UI_CONTENT_TOP, WIN_W, s.win.canvas.height - UI_CONTENT_TOP});
+}
+
 static void draw_everything(void) {
     draw_the_spectrum();
     draw_the_strip();
     draw_the_bar();
+    draw_the_menu();
+}
+
+/* **A file asked for with Files' chooser**: its one line of output is the
+ * path. False when it was closed. The window waits for it and answers
+ * nothing meanwhile. The chooser is run by itself, with no shell between. */
+static bool ask_for_a_file(char *path, size_t room) {
+    int ends[2];
+    pid_t child;
+    ssize_t n;
+    (void)mkdir(MUSIC, 0755);
+    if (pipe(ends) != 0 || (child = fork()) < 0) {
+        return false;
+    }
+    if (child == 0) {
+        (void)dup2(ends[1], STDOUT_FILENO);
+        close(ends[0]), close(ends[1]);
+        execl(CHOOSER, CHOOSER, "-choose", "open", MUSIC, (char *)NULL);
+        _exit(127);
+    }
+    close(ends[1]);
+    n = read(ends[0], path, room - 1u);
+    close(ends[0]);
+    (void)waitpid(child, NULL, 0);
+    path[n > 0 ? n : 0] = '\0';
+    path[strcspn(path, "\n")] = '\0';
+    return path[0] == '/';
+}
+
+static void save(void);
+static void open_a_file(const char *path);
+
+/* What the File menu's items do. New lets go of the sound that is there. */
+static void on_menu(int32_t choice) {
+    char path[512];
+    stop();
+    if (choice == MENUBAR_CHOICE(0, FILE_NEW)) {
+        free(s.sound);
+        s.sound = NULL, s.room = 0, s.shape.frames = 0;
+    } else if (choice == MENUBAR_CHOICE(0, FILE_OPEN) && ask_for_a_file(path, sizeof path)) {
+        open_a_file(path);
+    } else if (choice == MENUBAR_CHOICE(0, FILE_SAVE)) {
+        save();
+    } else if (choice == MENUBAR_CHOICE(0, FILE_CLOSE)) {
+        closing = true;
+    }
 }
 
 static bool inside(struct canvas_rect r, int32_t x, int32_t y) {
@@ -461,12 +522,24 @@ static void on_press(int32_t x, int32_t y) {
     draw_everything();
 }
 
+/* The pointer is the menu bar's first; a press it did not take is the buttons'. */
+static void on_pointer(const struct window_event *ev) {
+    bool pressed = (ev->buttons & 1u) != 0 && (s.buttons & 1u) == 0, changed = false, taken = false;
+    int32_t choice = menubar_pointer(&s.menu, &s.font, ev->x, ev->y, pressed, &changed, &taken);
+    s.buttons = ev->buttons;
+    if (choice != MENUBAR_NOTHING) {
+        on_menu(choice);
+    }
+    if (pressed && !taken) {
+        on_press(ev->x, ev->y);
+    } else if (changed || choice != MENUBAR_NOTHING) {
+        draw_everything();
+    }
+}
+
 static void on_event(const struct window_event *ev) {
     if (ev->kind == EV_POINTER) {
-        if ((ev->buttons & 1u) != 0 && (s.buttons & 1u) == 0) {
-            on_press(ev->x, ev->y);
-        }
-        s.buttons = ev->buttons;
+        on_pointer(ev);
     } else if (ev->kind == EV_LOOK) {
         draw_everything();
     }
@@ -486,7 +559,7 @@ static void move_on(int64_t *drawn) {
     } else if (s.mode == PLAYING) {
         play_some();
     }
-    if (milliseconds() - *drawn >= FRAME_MS) {
+    if (milliseconds() - *drawn >= FRAME_MS && s.menu.open == MENUBAR_NOTHING) { /* an open sheet lies over the picture: it waits */
         *drawn = milliseconds();
         measure();
         draw_the_spectrum();
@@ -508,8 +581,11 @@ static void run(void) {
         if (got == 1) {
             on_event(&ev);
         }
+        if (closing) {
+            return;
+        }
         move_on(&drawn);
-        if (s.mode == IDLE && milliseconds() - looked >= 1000) { /* a microphone plugged in or pulled shows within a second */
+        if (s.mode == IDLE && s.menu.open == MENUBAR_NOTHING && milliseconds() - looked >= 1000) { /* a microphone plugged in or pulled shows within a second */
             looked = milliseconds();
             find_the_inputs(false);
             draw_the_bar();
@@ -537,11 +613,13 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (ui_connect(&s.ui) != 0 ||
-        ui_window_open(&s.ui, &s.win, WIN_W, UI_CONTENT_TOP + PAD + SPECTRUM_H + STRIP_H + BAR_H, "Sound Recorder") != 0) {
+        ui_window_open(&s.ui, &s.win, WIN_W, TOP + PAD + SPECTRUM_H + STRIP_H + BAR_H, "Sound Recorder") != 0) {
         fprintf(stderr, "rio-recorder: %s\n", strerror(errno));
         return 1;
     }
     s.shape = (struct wave_format){.rate = 48000, .channels = 2};
+    s.menu = (struct menubar){.menu = menus, .menus = 1, .x = 0, .top = UI_CONTENT_TOP, .width = WIN_W, .open = MENUBAR_NOTHING,
+                              .lit = MENUBAR_NOTHING};
     find_the_inputs(true);
     if (argc > 1) {
         open_a_file(argv[1]);
