@@ -90,6 +90,35 @@ func (r *ring) Pointer(x, y int, buttons uint8) {
 	r.put([6]uint32{kindPointer, uint32(int32(x)), uint32(int32(y)), uint32(buttons), 0, 0}) // #nosec G115 -- RFB's 16-bit coordinates
 }
 
+// kindMotion is input_ring.h's INPUT_MOTION: the pointer moved, from wherever it is.
+const kindMotion = 3
+
+// motionMost bounds one event's movement: no hand moves a mouse further between two reports.
+const motionMost = 4096
+
+// Mover is the ring for a mouse that reports how far it moved, not where the pointer is.
+type Mover interface {
+	Motion(dx, dy int, buttons uint8, wheel int)
+	io.Closer
+}
+
+// OpenMover maps the area at path for such a mouse.
+func OpenMover(path string) (Mover, error) {
+	sink, err := Open(path)
+	if err != nil {
+		return nil, err
+	}
+	return sink.(*ring), nil
+}
+
+// Motion is the pointer moved by (dx, dy) with these buttons down and the
+// wheel turned `wheel` notches (away from the user positive). Movement and
+// turns beyond what a hand does are cut to the bound.
+func (r *ring) Motion(dx, dy int, buttons uint8, wheel int) {
+	cut := func(v, most int) uint32 { return uint32(int32(min(max(v, -most), most))) } // #nosec G115 -- bounded just here
+	r.put([6]uint32{kindMotion, cut(dx, motionMost), cut(dy, motionMost), uint32(buttons), cut(wheel, 8), 0})
+}
+
 // Key is a key pressed or released, an X11 keysym.
 func (r *ring) Key(keysym uint32, down bool) {
 	var d uint32

@@ -20,6 +20,9 @@ struct input_handler {
     void (*pointer)(void *ctx, int32_t x, int32_t y, uint32_t buttons);
     void (*key)(void *ctx, uint32_t keysym, bool down);
     void *ctx;
+    /* The pointer moved by (dx, dy) with these buttons and the wheel turned
+     * `wheel` notches; NULL: such events are passed over. */
+    void (*motion)(void *ctx, int32_t dx, int32_t dy, uint32_t buttons, int32_t wheel);
 };
 
 /* Attaches and readies the ring; false (and no input) when the area is not

@@ -18,11 +18,16 @@
 #define INPUT_VERSION 1u
 #define INPUT_EVENTS 256u
 
-enum input_kind { INPUT_POINTER = 1, INPUT_KEY = 2 };
+/* INPUT_MOTION (2026-12-30, for a mouse that is not the kernel's: a
+ * Bluetooth one, plan K10.5): the pointer moved by (x, y) from wherever it
+ * is, with these buttons; `keysym` holds the wheel's turns as a signed
+ * number (away from the user positive). A reader that does not know the
+ * kind passes it over. */
+enum input_kind { INPUT_POINTER = 1, INPUT_KEY = 2, INPUT_MOTION = 3 };
 
 struct input_event { /* 32 bytes */
     uint32_t kind;
-    int32_t x, y;     /* pointer: where it is, in screen pixels */
+    int32_t x, y;     /* pointer: where it is, in screen pixels; motion: how far it moved */
     uint32_t buttons; /* pointer: bit 0 left, bit 1 middle, bit 2 right */
     uint32_t keysym;  /* key: an X11 keysym, as RFB carries it */
     uint32_t down;    /* key: 1 pressed, 0 released */

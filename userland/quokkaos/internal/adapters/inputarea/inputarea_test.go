@@ -68,3 +68,26 @@ func TestOpenRefusesWhatIsNotThere(t *testing.T) {
 		t.Error("opened nothing")
 	}
 }
+
+// A mouse's own movement goes in as displayd's INPUT_MOTION: how far, the buttons, and the wheel where a key's symbol would be.
+func TestMotionGoesInAsDisplaydReadsIt(t *testing.T) {
+	path := area(t, true)
+	m, err := OpenMover(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = m.Close() }()
+	r := m.(*ring)
+	m.Motion(-3, 7, 5, -1)
+	m.Motion(1_000_000, -1_000_000, 0, 900)
+	ev := func(i, f int) int32 { return int32(binary.LittleEndian.Uint32(r.mem[offEvents+i*eventBytes+4*f:])) } // #nosec G115 -- the test reads signed fields back
+	if ev(0, 0) != kindMotion || ev(0, 1) != -3 || ev(0, 2) != 7 || ev(0, 3) != 5 || ev(0, 4) != -1 || ev(0, 5) != 0 {
+		t.Errorf("motion %d %d %d %d %d", ev(0, 0), ev(0, 1), ev(0, 2), ev(0, 3), ev(0, 4))
+	}
+	if ev(1, 1) != motionMost || ev(1, 2) != -motionMost || ev(1, 4) != 8 {
+		t.Errorf("a movement no hand makes: %d %d, wheel %d", ev(1, 1), ev(1, 2), ev(1, 4))
+	}
+	if _, err = OpenMover(filepath.Join(t.TempDir(), "none")); err == nil {
+		t.Error("an area that is not there was opened")
+	}
+}

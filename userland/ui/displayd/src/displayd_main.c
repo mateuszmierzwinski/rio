@@ -1291,8 +1291,20 @@ static void keys_follow_the_top(void) {
     }
 }
 
+/* Motion from the ring (a mouse a program serves, such as a Bluetooth one):
+ * moved from where the window manager has the pointer, exactly as the USB
+ * mouse's records are, so every mouse moves the one pointer. */
+static void on_motion(void *ctx, int32_t dx, int32_t dy, uint32_t buttons, int32_t wheel) {
+    static const struct input_handler absolute = {on_pointer, on_key, NULL, NULL};
+    const struct hid_record r = {.kind = HID_POINTER, .dx = dx, .dy = dy, .buttons = buttons, .wheel = wheel};
+    (void)ctx;
+    d.hid.x = d.wm.x, d.hid.y = d.wm.y;
+    d.hid.width = (int32_t)d.screen.fb.width, d.hid.height = (int32_t)d.screen.fb.height;
+    hid_apply(&d.hid, &r, &absolute);
+}
+
 static void take_input(void) {
-    static const struct input_handler handler = {on_pointer, on_key, NULL};
+    static const struct input_handler handler = {on_pointer, on_key, NULL, on_motion};
     uint32_t top = top_window();
     (void)input_drain(&d.input, &handler);
     take_hid(&handler);

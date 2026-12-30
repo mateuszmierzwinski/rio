@@ -31,7 +31,7 @@ static void on_key(void *ctx, uint32_t keysym, bool down) {
     }
 }
 
-static const struct input_handler handler = {on_pointer, on_key, NULL};
+static const struct input_handler handler = {on_pointer, on_key, NULL, NULL};
 
 static struct hid_pointer screen(int32_t x, int32_t y) {
     memset(&got, 0, sizeof got);

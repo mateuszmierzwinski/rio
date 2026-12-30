@@ -31,6 +31,8 @@ static void deliver(const struct input_event *e, const struct input_handler *h) 
         h->pointer(h->ctx, e->x, e->y, e->buttons);
     } else if (e->kind == INPUT_KEY) {
         h->key(h->ctx, e->keysym, e->down != 0);
+    } else if (e->kind == INPUT_MOTION && h->motion != NULL) {
+        h->motion(h->ctx, e->x, e->y, e->buttons, (int32_t)e->keysym);
     }
 }
 
