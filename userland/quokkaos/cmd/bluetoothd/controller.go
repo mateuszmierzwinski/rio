@@ -22,12 +22,13 @@ type controller struct {
 	fw    Firmware
 	log   Logger
 	wait  time.Duration   // how long one command may take
+	pairs time.Duration   // how long a whole pairing may take
 	other func(hci.Event) // what came while an answer was waited for; never nil
 }
 
 // newController is a controller that drops the events nobody asked for.
 func newController(t Transport, fw Firmware, log Logger) *controller {
-	return &controller{t: t, fw: fw, log: log, wait: answerWait, other: dropEvent}
+	return &controller{t: t, fw: fw, log: log, wait: answerWait, pairs: pairWait, other: dropEvent}
 }
 
 // dropEvent is what is done with an event nobody asked for while nothing listens.

@@ -6,6 +6,82 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-30 — 1.1.1798623301
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 107 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 1 open issue(s), 0 hotspot(s) to review, quality gate ERROR (analysis of 2026-12-30T04:23:26-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The Bluetooth service's pairing and key store (plan K10.5, P1.8), on the code as committed.
+
+- **New code: no finding** from any scanner in `cmd/bluetoothd` or `internal/{hci,btstate,btbond,smp,l2cap,att,rtlbt}`.
+  The race detector's 107 targets include them.
+- **This table's Binnacle line is a stale analysis** (04:23, read before this run's own scan was taken in): it
+  shows the one issue the entry below explains. Scanned by hand after this run: 0 open issues, gate OK.
+- **Older, unchanged:** gosec's 9 medium and 1 low and gitleaks' test fixture (`fssd/.../harness_test.go`).
+
+## 2026-12-30 — 1.1.1798622960
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 107 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 1 open issue(s), 0 hotspot(s) to review, quality gate ERROR (analysis of 2026-12-30T04:23:26-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+The same work one step earlier.
+
+- **Found, in new code:** Binnacle's `go:S3776`: `pairingStep` in `cmd/bluetoothd/pair.go` at cognitive
+  complexity 16 of 15 allowed. Real: the loop did three things. Split into `whenEncrypted` and `securityUnit`;
+  the tests are unchanged and pass. Fixed in the entry above.
+- **Older, unchanged:** 9 medium, 1 low, the gitleaks fixture.
+
+## 2026-12-30 — 1.1.1798622217
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 1: 0 target(s) passed, 1 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-30T03:44:20-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+A run taken while the service's running mode was being written (the status file, the command directory, the
+device table): a measurement of work in progress, kept because every run is an entry.
+
+- **New code: no finding.** `internal/btstate` came with this run; names from other people's devices are made
+  safe before they reach a status line (control characters and new lines cannot forge a line: tested).
+- **Older, unchanged:** 9 medium, 1 low, the gitleaks fixture.
+
 ## 2026-12-30 — 1.1.1798613708
 
 | Check | Result |

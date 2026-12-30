@@ -251,3 +251,25 @@ func (a Address) Text() string {
 	}
 	return string(out)
 }
+
+// LEStartEncryption is the parameters that turn a link's encryption on with
+// a 128-bit key the two devices share: the connection, the key's name as
+// the other device gave it (its 8 random bytes and its EDIV; both zero for
+// the short-term key of a pairing in progress), and the key, lowest byte first.
+func LEStartEncryption(handle uint16, rand [8]byte, ediv uint16, key [16]byte) []byte {
+	p := binary.LittleEndian.AppendUint16(make([]byte, 0, 28), handle)
+	p = append(p, rand[:]...)
+	p = binary.LittleEndian.AppendUint16(p, ediv)
+	return append(p, key[:]...)
+}
+
+// ParseEncryptionChange reads an Encryption Change event: whose link, the
+// status it came with, and whether the link is now encrypted. False for any
+// other event or one too short.
+func ParseEncryptionChange(e Event) (handle uint16, status byte, on bool, ok bool) {
+	p := e.Parameters
+	if e.Code != EventEncryptionChange || len(p) < 4 {
+		return 0, 0, false, false
+	}
+	return binary.LittleEndian.Uint16(p[1:]) & 0x0fff, p[0], p[3] != 0, true
+}

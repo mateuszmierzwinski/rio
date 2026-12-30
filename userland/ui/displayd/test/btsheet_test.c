@@ -14,6 +14,9 @@ static void test_the_status_is_read(void) {
     CHECK(strcmp(s.address, "00:e0:4c:00:00:01") == 0 && strcmp(s.note, "Mouse answered: 2 service(s).") == 0);
     CHECK(strcmp(s.device[0].address, "a1:b2:c3:d4:e5:f6") == 0 && strcmp(s.device[0].name, "MX Anywhere 2S") == 0 && !s.device[0].connected);
     CHECK(strcmp(s.device[1].name, "Headphones") == 0 && s.device[1].connected);
+    CHECK(btsheet_parse("present 1\nenabled 1\ndevice a1:b2:c3:d4:e5:f6 1 0 -50 2 Mouse\n", &s) && s.device[0].paired && !s.device[0].connected);
+    CHECK(btsheet_parse("present 1\nenabled 1\ndevice a1:b2:c3:d4:e5:f6 1 0 -50 3 Mouse\n", &s) && s.device[0].paired && s.device[0].connected);
+    (void)btsheet_parse(STATUS, &s);
     CHECK(!btsheet_parse("present 0\nenabled 0\naddress 00:00:00:00:00:00\n", &s) && !s.present && s.count == 0);
     CHECK(!btsheet_parse(NULL, &s) && !btsheet_parse("", &s) && s.count == 0);
 }

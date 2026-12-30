@@ -280,6 +280,30 @@ func TestAddressText(t *testing.T) {
 	}
 }
 
+func TestLEStartEncryption(t *testing.T) {
+	key := [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+	p := LEStartEncryption(0x0040, [8]byte{8, 7, 6, 5, 4, 3, 2, 1}, 0x1234, key)
+	if len(p) != 28 || p[0] != 0x40 || p[1] != 0 || p[2] != 8 || p[9] != 1 || p[10] != 0x34 || p[11] != 0x12 || p[12] != 1 || p[27] != 16 {
+		t.Errorf("% x", p)
+	}
+}
+
+func TestParseEncryptionChange(t *testing.T) {
+	handle, status, on, ok := ParseEncryptionChange(Event{Code: EventEncryptionChange, Parameters: []byte{0, 0x40, 0x00, 1}})
+	if !ok || handle != 0x40 || status != 0 || !on {
+		t.Fatalf("%x %d %v %v", handle, status, on, ok)
+	}
+	if _, status, on, ok = ParseEncryptionChange(Event{Code: EventEncryptionChange, Parameters: []byte{0x06, 0x40, 0, 0}}); !ok || status != 6 || on {
+		t.Errorf("a refusal: %d %v %v", status, on, ok)
+	}
+	if _, _, _, ok = ParseEncryptionChange(Event{Code: EventEncryptionChange, Parameters: []byte{0, 0x40, 0}}); ok {
+		t.Error("a short event was believed")
+	}
+	if _, _, _, ok = ParseEncryptionChange(aConnection); ok {
+		t.Error("another event was taken for it")
+	}
+}
+
 func BenchmarkCommand(b *testing.B) {
 	for b.Loop() {
 		_, _ = Command(OpLESetScanEnable, []byte{1, 0})
@@ -391,5 +415,18 @@ func BenchmarkAddressText(b *testing.B) {
 	a := Address{0xf6, 0xe5, 0xd4, 0xc3, 0xb2, 0xa1}
 	for b.Loop() {
 		_ = a.Text()
+	}
+}
+
+func BenchmarkLEStartEncryption(b *testing.B) {
+	for b.Loop() {
+		_ = LEStartEncryption(0x40, [8]byte{}, 0, [16]byte{})
+	}
+}
+
+func BenchmarkParseEncryptionChange(b *testing.B) {
+	e := Event{Code: EventEncryptionChange, Parameters: []byte{0, 0x40, 0x00, 1}}
+	for b.Loop() {
+		_, _, _, _ = ParseEncryptionChange(e)
 	}
 }

@@ -8,6 +8,7 @@ import (
 
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/btstate"
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/hci"
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/smp"
 )
 
 const (
@@ -29,6 +30,8 @@ type service struct {
 	c       *controller
 	table   *btstate.Table
 	out     StatusWriter
+	bonds   BondStore
+	random  Random
 	now     func() time.Time
 	id      identity
 	enabled bool
@@ -38,8 +41,19 @@ type service struct {
 
 // newService is a service over a controller that was brought up as `id`.
 func newService(c *controller, id identity, out StatusWriter, now func() time.Time) *service {
-	return &service{c: c, table: btstate.NewTable(), out: out, now: now, id: id}
+	return &service{c: c, table: btstate.NewTable(), out: out, now: now, id: id, bonds: noBonds{}, random: noRandom{}}
 }
+
+// noBonds keeps nothing: a service made without a place for keys.
+type noBonds struct{}
+
+func (noBonds) Save(hci.Address, smp.Bond) error { return errNoBondStore }
+func (noBonds) Has(hci.Address) bool             { return false }
+
+// noRandom gives nothing: a service made without a random source pairs with nobody.
+type noRandom struct{}
+
+func (noRandom) Key() (smp.Key, error) { return smp.Key{}, errNoBondStore }
 
 // run serves until ctx ends: scanning on from the start, one command taken
 // between turns of listening. The radio is left quiet at the end.
@@ -101,6 +115,7 @@ func (s *service) note1(e hci.Event) {
 	ads, _ := hci.ParseAdvertisements(e)
 	for _, ad := range ads {
 		s.table.Note(ad, s.now())
+		s.table.MarkPaired(ad.Address, s.bonds.Has(ad.Address))
 	}
 }
 
@@ -138,9 +153,10 @@ func (s *service) obey(ctx context.Context, cmd btstate.Command) {
 	}
 }
 
-// visit connects to a device heard, asks what it offers, and lets it go
-// again: what this stack can do with a device until pairing is wired in.
-// The search for devices rests meanwhile.
+// visit connects to a device heard, pairs with it when its keys are not
+// kept yet, and lets it go again: what this stack can do with a device
+// until using one (its services read, its input taken) is built. The search
+// for devices rests meanwhile.
 func (s *service) visit(ctx context.Context, address hci.Address) error {
 	d, heard := s.table.Find(address)
 	if !heard {
@@ -154,9 +170,29 @@ func (s *service) visit(ctx context.Context, address hci.Address) error {
 	if err != nil {
 		return err
 	}
-	found, err := l.services(ctx)
-	if err == nil {
-		s.note = fmt.Sprintf("%s answered: %d service(s). Pairing is not built yet.", d.Name, len(found))
-	}
+	err = s.befriend(ctx, l, d)
 	return errors.Join(err, l.close(context.WithoutCancel(ctx)))
+}
+
+// befriend pairs with the device on the link and keeps its keys, unless
+// they are kept already; the note says which.
+func (s *service) befriend(ctx context.Context, l *link, d btstate.Device) error {
+	if s.bonds.Has(d.Address) {
+		s.note = fmt.Sprintf("%s is paired already. Using it is not built yet.", d.Name)
+		return nil
+	}
+	random, err := s.random.Key()
+	if err != nil {
+		return err
+	}
+	bond, err := l.pair(ctx, smp.Party{Address: s.id.Address}, random)
+	if err != nil {
+		return err
+	}
+	if err = s.bonds.Save(d.Address, bond); err != nil {
+		return err
+	}
+	s.table.MarkPaired(d.Address, true)
+	s.note = fmt.Sprintf("%s: paired. Using it is not built yet.", d.Name)
+	return nil
 }

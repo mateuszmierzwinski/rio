@@ -12,6 +12,9 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/hci"
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/smp"
 )
 
 func TestDirFirmware(t *testing.T) {
@@ -136,5 +139,38 @@ func TestSpoolCommands(t *testing.T) {
 	}
 	if _, waiting := (spoolCommands{dir: filepath.Join(dir, "none")}).Next(); waiting {
 		t.Error("a command from a directory that is not there")
+	}
+}
+
+func TestDirBonds(t *testing.T) {
+	bonds := dirBonds{dir: filepath.Join(t.TempDir(), "bluetooth")}
+	mouse := hci.Address{6, 5, 4, 3, 2, 1}
+	if bonds.Has(mouse) {
+		t.Fatal("keys before any were kept")
+	}
+	bond := smp.Bond{EDIV: 7, KeySize: 16, HasLongTermKey: true}
+	if err := bonds.Save(mouse, bond); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(bonds.dir, "01-02-03-04-05-06.bond"))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("%v, %v", info, err)
+	}
+	if !bonds.Has(mouse) || bonds.Has(hci.Address{9}) {
+		t.Error("which devices have keys")
+	}
+	if err = os.WriteFile(filepath.Join(bonds.dir, "01-02-03-04-05-06.bond"), []byte("nonsense"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if bonds.Has(mouse) {
+		t.Error("a damaged file was taken for keys")
+	}
+}
+
+func TestSystemRandom(t *testing.T) {
+	a, err := systemRandom{}.Key()
+	b, _ := systemRandom{}.Key()
+	if err != nil || a == b || a == (smp.Key{}) {
+		t.Errorf("% x, % x, %v", a, b, err)
 	}
 }

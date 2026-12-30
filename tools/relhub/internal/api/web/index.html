@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<title>RIO releases</title>
+{{template "head.html"}}
+</head>
+<body>
+<header><h1>RIO releases</h1></header>
+<main>
+{{if .Programs}}
+<table>
+<thead><tr><th>Program</th><th>Latest</th><th>Description</th><th class="num">Size</th><th>Published</th></tr></thead>
+<tbody>
+{{range .Programs}}<tr>
+<td><a href="/p/{{.Name}}">{{.Name}}</a></td>
+<td><a href="/p/{{.Name}}">{{.Version}}</a></td>
+<td>{{.Description}}</td>
+<td class="num">{{.Size}}</td>
+<td>{{.Date}}</td>
+</tr>
+{{end}}</tbody>
+</table>
+{{else}}
+<p class="empty">Nothing has been published yet.</p>
+{{end}}
+</main>
+{{template "foot.html"}}
+</body>
+</html>

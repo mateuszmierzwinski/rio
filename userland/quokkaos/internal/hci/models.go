@@ -33,6 +33,7 @@ const (
 	OpLESetScanEnable     Opcode = 0x200c
 	OpLECreateConnection  Opcode = 0x200d
 	OpLECancelConnection  Opcode = 0x200e
+	OpLEStartEncryption   Opcode = 0x2019
 )
 
 // Event codes read so far.
@@ -40,6 +41,7 @@ const (
 	EventInquiryComplete       byte = 0x01
 	EventInquiryResult         byte = 0x02
 	EventDisconnectionComplete byte = 0x05
+	EventEncryptionChange      byte = 0x08
 	EventCommandComplete       byte = 0x0e
 	EventCommandStatus         byte = 0x0f
 	EventCompletedPackets      byte = 0x13

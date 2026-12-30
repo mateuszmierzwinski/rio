@@ -59,6 +59,13 @@ func (t *Table) Forget(before time.Time) {
 	}
 }
 
+// MarkPaired says whether a device's keys are kept, when it is in the table.
+func (t *Table) MarkPaired(a hci.Address, paired bool) {
+	if d, ok := t.devices[a]; ok {
+		d.Paired = paired
+	}
+}
+
 // Find is the device with this address, if it was heard.
 func (t *Table) Find(a hci.Address) (Device, bool) {
 	d, ok := t.devices[a]
@@ -86,8 +93,9 @@ func (t *Table) Listed() []Device {
 // Text writes a status as the lines the desktop reads: "present", "enabled"
 // and "address" each with one word after it, an optional "note" with the
 // rest of its line, then a "device" line for each: its address, 0 or 1 for
-// a random address, its kind as a number, its signal, 0 or 1 for connected,
-// and its name to the end of the line.
+// a random address, its kind as a number, its signal, a number whose first
+// bit says connected and whose second says paired, and its name to the end
+// of the line.
 func (s Status) Text() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "present %d\nenabled %d\naddress %s\n", flag(s.Present), flag(s.Enabled), s.Address.Text())
@@ -95,7 +103,7 @@ func (s Status) Text() string {
 		fmt.Fprintf(&b, "note %s\n", oneLine(s.Note))
 	}
 	for _, d := range s.Devices {
-		fmt.Fprintf(&b, "device %s %d %d %d %d %s\n", d.Address.Text(), d.AddressKind&1, d.Appearance, d.RSSI, flag(d.Connected), oneLine(d.Name))
+		fmt.Fprintf(&b, "device %s %d %d %d %d %s\n", d.Address.Text(), d.AddressKind&1, d.Appearance, d.RSSI, flag(d.Connected)|flag(d.Paired)<<1, oneLine(d.Name))
 	}
 	return b.String()
 }

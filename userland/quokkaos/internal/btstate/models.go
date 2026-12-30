@@ -28,6 +28,7 @@ type Device struct {
 	RSSI        int8
 	Seen        time.Time
 	Connected   bool
+	Paired      bool // its keys are kept: it need not be paired again
 }
 
 // Table is the devices heard, by address.

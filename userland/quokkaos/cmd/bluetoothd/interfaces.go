@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/btstate"
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/hci"
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/smp"
 )
 
 // Transport carries whole HCI packets to and from one controller, each led
@@ -23,6 +25,17 @@ type Firmware interface {
 // CommandSource gives the desktop's commands one at a time; false when none waits.
 type CommandSource interface {
 	Next() (btstate.Command, bool)
+}
+
+// BondStore keeps paired devices' keys, by address.
+type BondStore interface {
+	Save(address hci.Address, bond smp.Bond) error
+	Has(address hci.Address) bool
+}
+
+// Random gives sixteen fresh random bytes, for one pairing.
+type Random interface {
+	Key() (smp.Key, error)
 }
 
 // StatusWriter puts the service's status where the desktop reads it, whole or not at all.

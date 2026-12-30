@@ -1,0 +1,43 @@
+# relhubd behind the shared nginx (CLAUDE.md Rule 26): loopback only, a
+# dynamic user, the releases under /var/lib/rio/relhub. Installed by
+# install.sh (root). The publish token comes from the EnvironmentFile and is
+# never written here; the trusted publisher keys are public and live in
+# /etc/rio/relhub-keys.d.
+[Unit]
+Description=relhubd: the RIO release hub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=rio/relhub
+StateDirectoryMode=0750
+EnvironmentFile=/etc/rio/relhub.env
+ExecStart=/opt/rio/relhub/relhubd -addr 127.0.0.1:8140 -data /var/lib/rio/relhub -keys /etc/rio/relhub-keys.d
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

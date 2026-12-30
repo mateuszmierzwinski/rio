@@ -15,6 +15,7 @@ cc_library(
     hdrs = ["src/view.h"],
     copts = _COPTS,
     strip_include_prefix = "src",
+    visibility = ["//userland/ui/apps:__subpackages__"],
     deps = ["//userland/ui/canvas"],
 )
 

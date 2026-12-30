@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
 	"os"
@@ -10,7 +11,10 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/btbond"
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/btstate"
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/hci"
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/smp"
 )
 
 // receiveRoom holds the longest packet the kernel gives: a kind byte, a
@@ -142,4 +146,44 @@ func readSmall(path string, most int64) (string, error) {
 		return "", err
 	}
 	return string(buf[:n]), nil
+}
+
+// dirBonds keeps each paired device's keys in a file of its own, named by
+// the device's address, in a directory only root can read.
+type dirBonds struct{ dir string }
+
+// path is the file for one device: its address with dashes for colons.
+func (b dirBonds) path(address hci.Address) string {
+	return filepath.Join(b.dir, strings.ReplaceAll(address.Text(), ":", "-")+".bond")
+}
+
+// Save writes the keys beside their final name and renames, 0600.
+func (b dirBonds) Save(address hci.Address, bond smp.Bond) error {
+	if err := os.MkdirAll(b.dir, 0o700); err != nil {
+		return err
+	}
+	part := b.path(address) + ".part"
+	if err := os.WriteFile(part, []byte(btbond.Encode(bond)), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(part, b.path(address))
+}
+
+// Has says whether keys are kept for the device and read back whole.
+func (b dirBonds) Has(address hci.Address) bool {
+	text, err := readSmall(b.path(address), btbond.MaxFile)
+	if err != nil {
+		return false
+	}
+	_, err = btbond.Decode(text)
+	return err == nil
+}
+
+// systemRandom is the system's random source.
+type systemRandom struct{}
+
+func (systemRandom) Key() (smp.Key, error) {
+	var k smp.Key
+	_, err := rand.Read(k[:])
+	return k, err
 }

@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"mattmierzwinski.com/rio/userland/quokkaos/internal/att"
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/btstate"
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/hci"
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/smp"
 )
 
 // keptStatus keeps every status written.
@@ -101,19 +101,76 @@ func TestDisableAndEnable(t *testing.T) {
 	}
 }
 
-func TestVisitingADevice(t *testing.T) {
-	out := &keptStatus{}
-	p := &fakePeer{rounds: [][]byte{{att.OpReadByGroupResponse, 6, 1, 0, 7, 0, 0x00, 0x18, 8, 0, 0x0b, 0, 0x12, 0x18}}}
-	fake := aRoom(p)
+// keptBonds keeps bonds in memory.
+type keptBonds struct{ saved map[hci.Address]smp.Bond }
+
+func (k *keptBonds) Save(a hci.Address, b smp.Bond) error {
+	k.saved[a] = b
+	return nil
+}
+
+func (k *keptBonds) Has(a hci.Address) bool {
+	_, ok := k.saved[a]
+	return ok
+}
+
+// fixedRandom gives the same sixteen bytes every time: the pairing tests' own.
+type fixedRandom struct{}
+
+func (fixedRandom) Key() (smp.Key, error) { return ourRandom, nil }
+
+// aRoomWithAMouse is a controller with the pairing tests' mouse advertising in range.
+func aRoomWithAMouse(p *pairingPeer) *fakeController {
+	fake := &fakeController{data: p.data}
+	fake.answer = func(op hci.Opcode, parameters []byte) [][]byte {
+		if op == hci.OpLESetScanEnable && parameters[0] == 1 {
+			return [][]byte{complete(op, 0), aNamedReport}
+		}
+		return p.commands(op, parameters)
+	}
+	return fake
+}
+
+func TestVisitingADevicePairsWithItOnce(t *testing.T) {
+	out, bonds := &keptStatus{}, &keptBonds{saved: map[hci.Address]smp.Bond{}}
+	fake := aRoomWithAMouse(&pairingPeer{})
 	s := served(fake, out)
+	s.bonds, s.random = bonds, fixedRandom{}
+	mouse := hci.Address{6, 5, 4, 3, 2, 1}
 	runFor(t, s, 400*time.Millisecond) // it is heard first
-	runFor(t, s, 700*time.Millisecond, btstate.Command{Verb: btstate.VerbConnect, Address: hci.Address{6, 5, 4, 3, 2, 1}})
-	if !strings.Contains(out.last(), "note Mouse answered: 2 service(s). Pairing is not built yet.\n") {
-		t.Errorf("%q", out.last())
+	runFor(t, s, 700*time.Millisecond, btstate.Command{Verb: btstate.VerbConnect, Address: mouse})
+	if !strings.Contains(out.last(), "note Mouse: paired. Using it is not built yet.\n") || !strings.Contains(out.last(), " -56 2 Mouse\n") {
+		t.Fatalf("%q", out.last())
+	}
+	if bond := bonds.saved[mouse]; !bond.HasLongTermKey || bond.EDIV != 0x1234 {
+		t.Errorf("what was kept: %+v", bond)
 	}
 	after := fake.sent[indexOfOp(fake, hci.OpDisconnect)+1:]
 	if len(after) < 2 || after[1][4] != 1 {
 		t.Errorf("the search was not taken up again after the visit: % x", after)
+	}
+	runFor(t, s, 700*time.Millisecond, btstate.Command{Verb: btstate.VerbConnect, Address: mouse})
+	if !strings.Contains(out.last(), "note Mouse is paired already.") {
+		t.Errorf("a second visit: %q", out.last())
+	}
+}
+
+// A device that says nothing to the pairing is given up on, and said so; a service with no place for keys pairs with nobody.
+func TestVisitsThatDoNotPair(t *testing.T) {
+	out := &keptStatus{}
+	s := served(aRoom(&fakePeer{}), out)
+	s.bonds, s.random = &keptBonds{saved: map[hci.Address]smp.Bond{}}, fixedRandom{}
+	s.c.pairs = 150 * time.Millisecond
+	runFor(t, s, 400*time.Millisecond)
+	runFor(t, s, 900*time.Millisecond, btstate.Command{Verb: btstate.VerbConnect, Address: hci.Address{6, 5, 4, 3, 2, 1}})
+	if !strings.Contains(out.last(), "note connect: pairing: the controller did not answer\n") {
+		t.Errorf("a silent device: %q", out.last())
+	}
+	bare := served(aRoom(&fakePeer{}), out)
+	runFor(t, bare, 400*time.Millisecond)
+	runFor(t, bare, 700*time.Millisecond, btstate.Command{Verb: btstate.VerbConnect, Address: hci.Address{6, 5, 4, 3, 2, 1}})
+	if !strings.Contains(out.last(), "this service cannot pair") {
+		t.Errorf("no place for keys: %q", out.last())
 	}
 }
 

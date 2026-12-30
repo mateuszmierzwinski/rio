@@ -25,6 +25,7 @@ var (
 	peer        = flag.String("services", "", "after the controller is ready, connect to this low-energy device (aa:bb:cc:dd:ee:ff), list its services, and leave")
 	statusPath  = flag.String("status", "/run/bluetoothd.status", "where the service writes what it hears, for the desktop")
 	commandPath = flag.String("commands", "/run/bluetoothd.cmd.d", "the directory the desktop puts its commands into, one a file (made empty at start)")
+	bondsDir    = flag.String("bonds", "/var/lib/bluetooth", "where paired devices' keys are kept (root only)")
 	peerRandom  = flag.Bool("random", false, "with -services: the address is a random one, not a public one")
 )
 
@@ -88,7 +89,9 @@ func serve(ctx context.Context, c *controller, id identity, logger Logger) error
 	out := fileStatus{path: *statusPath}
 	defer func() { _ = out.Write(btstate.Status{}.Text()) }() // gone: the desktop's icon goes with it
 	logger.Printf("serving: status in %s, commands from %s", *statusPath, *commandPath)
-	return newService(c, id, out, time.Now).run(ctx, commands)
+	s := newService(c, id, out, time.Now)
+	s.bonds, s.random = dirBonds{dir: *bondsDir}, systemRandom{}
+	return s.run(ctx, commands)
 }
 
 // listenOnce scans and inquires for a while and says what answered.

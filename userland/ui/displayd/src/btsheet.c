@@ -40,7 +40,7 @@ static bool is_address(const char *a, size_t n) {
     return true;
 }
 
-/* "device <address> <random> <kind> <signal> <connected> <name...>": taken into the list when it holds together. */
+/* "device <address> <random> <kind> <signal> <flags> <name...>": taken into the list when it holds together. */
 static void take_device(struct btsheet_state *s, const char *rest, size_t n) {
     struct btsheet_device *d = &s->device[s->count];
     int random = 0, kind = 0, signal = 0, connected = 0, used = 0;
@@ -55,7 +55,7 @@ static void take_device(struct btsheet_state *s, const char *rest, size_t n) {
     memcpy(d->address, rest, BTSHEET_ADDRESS - 1u);
     d->address[BTSHEET_ADDRESS - 1u] = '\0';
     copy_words(d->name, sizeof d->name, line + used, strlen(line + used));
-    d->connected = connected == 1;
+    d->connected = (connected & 1) != 0, d->paired = (connected & 2) != 0; /* the fifth number's first two bits */
     s->count++;
 }
 
@@ -160,6 +160,8 @@ static void draw_list(struct canvas *c, const struct canvas_font *font, const st
         words(c, font, PAD, y + 20, s->device[i].name, look_ink());
         if (s->device[i].connected) {
             canvas_round_rect(c, (struct canvas_rect){BTSHEET_WIDTH - PAD - 8, y + ROW / 2 - 4, 8, 8}, 4, ACCENT);
+        } else if (s->device[i].paired) {
+            words(c, font, BTSHEET_WIDTH - PAD - 42, y + 20, "Paired", look_grey());
         }
     }
 }

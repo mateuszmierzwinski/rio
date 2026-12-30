@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<title>{{.Name}}</title>
+{{template "head.html"}}
+</head>
+<body>
+<header><h1>{{.Name}}</h1><p><a href="/">All programs</a></p></header>
+<main>
+<table>
+<thead><tr><th>Version</th><th>Target</th><th>Description</th><th class="num">Size</th><th>Published</th><th>SHA-256</th><th>Signed by</th></tr></thead>
+<tbody>
+{{range .Releases}}<tr>
+<td><a href="{{.Download}}">{{.Version}}</a></td>
+<td>{{.Target}}</td>
+<td>{{.Description}}</td>
+<td class="num">{{.Size}}</td>
+<td>{{.Date}}</td>
+<td><code>{{.SHA256}}</code></td>
+<td><code>{{.KeyID}}</code></td>
+</tr>
+{{end}}</tbody>
+</table>
+<p class="hint">On the board: <code>rio-get install {{.Name}}</code></p>
+</main>
+{{template "foot.html"}}
+</body>
+</html>

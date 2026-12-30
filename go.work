@@ -15,6 +15,7 @@ use (
 	./tools/netfs
 	./tools/planview
 	./tools/qmc
+	./tools/relhub
 	./userland/quokkaos
 	./userland/quokkaos/fssd
 )

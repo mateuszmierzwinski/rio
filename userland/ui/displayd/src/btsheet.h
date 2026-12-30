@@ -28,6 +28,7 @@ struct btsheet_device {
     char address[BTSHEET_ADDRESS];
     char name[BTSHEET_NAME];
     bool connected;
+    bool paired; /* its keys are kept */
 };
 
 struct btsheet_state {

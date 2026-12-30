@@ -48,6 +48,20 @@ func TestTheTableIsBounded(t *testing.T) {
 	}
 }
 
+func TestMarkPaired(t *testing.T) {
+	table := NewTable()
+	table.Note(named(1, "Mouse", -60), t0)
+	table.MarkPaired(hci.Address{1, 2, 3, 4, 5, 1}, true)
+	table.MarkPaired(hci.Address{7}, true) // not heard: nothing to mark
+	if d, _ := table.Find(hci.Address{1, 2, 3, 4, 5, 1}); !d.Paired || len(table.devices) != 1 {
+		t.Errorf("%+v, %d device(s)", d, len(table.devices))
+	}
+	s := Status{Devices: table.Listed()}
+	if !strings.Contains(s.Text(), " -60 2 Mouse\n") {
+		t.Errorf("%q", s.Text())
+	}
+}
+
 func TestForget(t *testing.T) {
 	table := NewTable()
 	table.Note(named(1, "old", -60), t0)

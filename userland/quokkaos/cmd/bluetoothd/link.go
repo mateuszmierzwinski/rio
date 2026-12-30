@@ -103,11 +103,7 @@ func (l *link) nextFrame(ctx context.Context) (l2cap.Frame, error) {
 		if l.ended(packet) {
 			return l2cap.Frame{}, errDisconnected
 		}
-		data, err := hci.ParseData(packet)
-		if err != nil || data.Handle != l.conn.Handle {
-			continue
-		}
-		if frame, whole, _ := l.in.Feed(data.First, data.Payload); whole {
+		if frame, whole := l.frameOf(packet); whole {
 			return frame, nil
 		}
 	}
