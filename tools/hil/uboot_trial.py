@@ -10,7 +10,7 @@ log = bytearray()
 held = board.take_the_board(0.0)
 with board.open_console() as port:
     board.power("POWER_DOWN"); time.sleep(10.0); board.power("POWER_UP")
-    assert board.read_until(port, b"Hit any key to stop autoboot", 40, log), "no autoboot prompt"
+    assert board.read_until(port, b"Hit any key to stop autoboot", 150, log), "no autoboot prompt"  # with USB disks attached the loader looks at them first: over a minute
     assert board.stop_autoboot(port, log), "no prompt"
     for c in ["nvme scan", f"fatload nvme 0:1 0x82000000 {image}",
               f'setenv bootargs "console=sbi minikern.disk=nvme minikern.init=1 {extra}"']:
