@@ -7377,6 +7377,13 @@ static int32_t area_as_gpu_buffer(struct area *part) {
 
 /* `minikern.pvr`: the GPU's nodes. Off by default while no driver stands
  * behind them: a program that finds a card expects one. */
+/* /proc/gpujobs: how long the GPU's jobs took, how many were lost, and how
+ * many the firmware ended itself and why. */
+static uint32_t gpujobs_text(char *out, uint32_t room) {
+    uint32_t at = pvr_sched_times(out, room);
+    return at < room ? at + pvr_ctx_ended_text(out + at, room - at) : at;
+}
+
 static void offer_the_gpu(uint64_t dtb) {
     struct fdt fdt;
     if (cmdline_has(boot_cmdline, "minikern.pvr")) {
@@ -7395,7 +7402,7 @@ static void offer_the_gpu(uint64_t dtb) {
                         cmdline_has(boot_cmdline, "minikern.pvroscfg") ? "as given" : "the default");
             }
             kprintf("pvr: node rc %d\n", pvrdev_install(&fdt, cmdline_has(boot_cmdline, "minikern.pvrkdl")));
-            if (procfs_add("/proc/gpujobs", pvr_sched_times) != KERR_OK ||
+            if (procfs_add("/proc/gpujobs", gpujobs_text) != KERR_OK ||
                 procfs_add_writer("/proc/gpujobs", pvr_sched_times_reset) != KERR_OK) {
                 kprintf("pvr: /proc/gpujobs could not be registered\n");
             }

@@ -109,6 +109,14 @@ static struct {
     uint64_t n, total_ns, worst_ns;
 } painting; /* a fragment job, from its geometry's end (or its own start) to its end */
 static uint64_t geometry_ended_ns;
+/* Jobs the firmware never finished (pvr_sched_lost): how many since boot,
+ * and the last one, so that a program's "the GPU did not finish the frame"
+ * can be matched to what the kernel saw (2026-12-30: two were lost and
+ * nothing but a 30 s "worst" in the times said so). */
+static struct {
+    uint64_t n, last_ns;
+    uint32_t last_job, last_ctx, last_kind;
+} lost;
 
 /* The GPU's own timer (it counts once every 256 of the core's clocks),
  * read when a job ends: the first and the last reading since the figures
@@ -156,6 +164,19 @@ static void time_it(const struct pvr_job *j) {
     }
 }
 
+/* The lost jobs as a line of pvr_sched_times: the count, and for the last
+ * one its kind, its context and when (seconds since boot). Not reset with
+ * the times: a loss is news until the next boot. */
+static uint32_t lost_line(char *out, uint32_t room) {
+    static const char *const names[JOB_KINDS] = {"geometry", "fragment", "compute", "transfer"};
+    if (lost.n == 0) {
+        return (uint32_t)kfmt_snprintf(out, room, "lost: 0 jobs\n");
+    }
+    return (uint32_t)kfmt_snprintf(out, room, "lost: %llu jobs; the last a %s job (%u) of context %u, %llu s after boot\n",
+                                   (unsigned long long)lost.n, names[lost.last_kind], lost.last_job, lost.last_ctx,
+                                   (unsigned long long)(lost.last_ns / 1000000000ull));
+}
+
 uint32_t pvr_sched_times(char *out, uint32_t room) {
     static const char *const names[JOB_KINDS] = {"geometry", "fragment", "compute", "transfer"};
     size_t at = 0;
@@ -177,6 +198,7 @@ uint32_t pvr_sched_times(char *out, uint32_t room) {
                                                  (core_clock.last_ns - core_clock.first_ns)),
                             (unsigned long long)((core_clock.last_ns - core_clock.first_ns) / 1000000ull));
     }
+    at += at < room ? lost_line(out + at, room - (uint32_t)at) : 0u;
     return at < room ? (uint32_t)at : room;
 }
 
@@ -418,11 +440,18 @@ void pvr_sched_cancel(struct pvr_ctx *x) {
     pvr_sched_look_again();
 }
 
+static void note_lost(const struct pvr_job *j, uint32_t ctx) {
+    lost.n++, lost.last_ns = timer_ns();
+    lost.last_job = j->id, lost.last_ctx = ctx;
+    lost.last_kind = (uint32_t)j->type < JOB_KINDS ? (uint32_t)j->type : JOB_KINDS - 1u;
+}
+
 void pvr_sched_lost(void) {
     for (struct pvr_queue *q = queues; q != NULL; q = q->next) {
         (void)finish_what_is_done(q);
         while (q->first != NULL && q->first->state == PVR_JOB_IN_FIRMWARE) {
             kprintf("pvr: job %u of context %u is lost\n", q->first->id, q->ctx->id);
+            note_lost(q->first, q->ctx->id);
             q->ctx->faulty = true;
             finish(q);
         }

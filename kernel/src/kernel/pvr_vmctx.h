@@ -41,6 +41,11 @@ void pvr_vmctx_unmap_all(struct pvr_vmctx *v);
  * the page tables lead, and the mapping before it. */
 void pvr_vmctx_say_fault(const struct pvr_vmctx *v, uint64_t at);
 
+/* The same in one line of text, for a record that outlives the log: the
+ * address, and where it lies against the space's mappings. How many bytes
+ * were written. */
+uint32_t pvr_vmctx_fault_text(const struct pvr_vmctx *v, uint64_t at, char *out, uint32_t room);
+
 /* The debugger's `pvr_mmu`: the spaces, or one address walked as the GPU
  * walks it. */
 void pvr_vmctx_install_commands(void);

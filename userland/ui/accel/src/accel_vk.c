@@ -136,11 +136,22 @@ static VkResult open_vulkan(struct accel *a) {
     if (a->onto) {
         opts.device_extensions = import_ext, opts.device_extension_count = 4;
     }
-    /* The display server's jobs go ahead of its clients' on the GPU: a
-     * program that fills the GPU held every frame of the desktop up (30 a
-     * second, two in three late, under gears at 234). ACCEL_USUAL_PRIORITY
-     * is the way it was. */
-    opts.high_priority = getenv("ACCEL_USUAL_PRIORITY") == NULL;
+    /* **The display server asks for the usual priority, not a high one**
+     * (2026-12-30). High put its jobs ahead of its clients' on the GPU (a
+     * program that fills the GPU had held every frame of the desktop up: 30
+     * a second, two in three late, under gears at 234), but a client's
+     * geometry job that is set aside for a job of higher priority and taken
+     * up again reads through a null address when it goes on: the firmware
+     * ends it ("it hung the GPU", at GPU address 0xd0), the client's frame
+     * is lost, and now and then the GPU stands still until the firmware's
+     * deadline. Measured with one frame of a game replayed in a window:
+     * about 27 such faults in 2,000 frames with high, none in 8,000 with
+     * the usual; none either with the desktop stopped, or with two clients
+     * of equal priority at once. Until taking a job up again is right
+     * (the context's stored state, in the kernel's driver or in Mesa's),
+     * a late desktop frame under a client that fills the GPU is the lesser
+     * harm. ACCEL_HIGH_PRIORITY=1 asks for high again, to work on it. */
+    opts.high_priority = getenv("ACCEL_HIGH_PRIORITY") != NULL;
     gh_vk_options_from_env(&opts);
     r = gh_vk_open(&a->vk, &opts, stderr);
     return r != VK_SUCCESS ? r : load_more(a) ? VK_SUCCESS : VK_ERROR_EXTENSION_NOT_PRESENT;

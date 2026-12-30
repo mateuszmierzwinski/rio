@@ -14,10 +14,18 @@
 #include "kernel/pvr_uobj.h"
 #include "kernel/sched.h"
 #include "kernel/uspace.h"
+#include "arch/riscv/timer.h"
 #include "lib/kfmt.h"
 #include "pvr_stream_defs.h"
 
-#define DEADLINE_MS 30000u /* the firmware ends a job that runs for longer */
+/* The firmware ends a job that runs for longer. Linux gives 30 s; here it is
+ * 3 s, because of what a job that hangs the hardware does meanwhile: nothing
+ * on the GPU ends for any program, the desktop included, and when the
+ * firmware acts it throws out every queued job of every context (2026-12-30:
+ * one frame of a game stood the desktop still for 30 s and 524 jobs went
+ * with it). The slowest honest job measured on this board is 139 ms; a
+ * frame that needs 3 s is not one anybody is waiting for. */
+#define DEADLINE_MS 3000u
 
 struct create_args {
     uint32_t type, flags;
@@ -393,12 +401,75 @@ static const char *master_name(uint32_t dm) {
     }
 }
 
+/* The jobs the firmware ended: how many since boot, and the last one. */
+#define ENDED_WHERE 160u
+#define ENDED_BURST_NS 1000000000ull /* causes closer than this are one event: its first is the one to keep */
+
+struct ended_job {
+    uint64_t ns;
+    uint32_t dm, job, ctx, pid, reason;
+    bool fault;
+    char where[ENDED_WHERE]; /* the address it faulted at against its mappings; "" without a fault */
+};
+static struct {
+    uint64_t n, guilty_n, events, guilty_last_ns;
+    struct ended_job last, guilty; /* the last of all, and the first cause of the latest event */
+} ended;
+
+/* Whether the firmware names the job itself as the cause, not a bystander. */
+static bool is_guilty(uint32_t reason) {
+    return reason == ROGUE_CONTEXT_RESET_REASON_GUILTY_LOCKUP || reason == ROGUE_CONTEXT_RESET_REASON_GUILTY_OVERRUNING;
+}
+
+/* One ended job as text: its kind, context, process, when and why. */
+static uint32_t ended_job_text(const struct ended_job *e, char *out, uint32_t room) {
+    return (uint32_t)kfmt_snprintf(out, room, "a %s job (%u) of context %u, process %u, %llu s after boot: %s (%u)%s%s",
+                                   master_name(e->dm), e->job, e->ctx, e->pid, (unsigned long long)(e->ns / 1000000000ull),
+                                   reason_of(e->reason), e->reason, e->fault ? ", at GPU address " : "", e->where);
+}
+
+uint32_t pvr_ctx_ended_text(char *out, uint32_t room) {
+    uint32_t at = (uint32_t)kfmt_snprintf(out, room, "ended_by_firmware: %llu jobs, %llu of them named the cause, in %llu events\n",
+                                          (unsigned long long)ended.n, (unsigned long long)ended.guilty_n,
+                                          (unsigned long long)ended.events);
+    if (ended.n != 0 && at < room) {
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "ended_last: ");
+        at += at < room ? ended_job_text(&ended.last, out + at, room - at) : 0u;
+        at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "\n") : 0u;
+    }
+    if (ended.guilty_n != 0 && at < room) {
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "ended_cause: ");
+        at += at < room ? ended_job_text(&ended.guilty, out + at, room - at) : 0u;
+        at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "\n") : 0u;
+    }
+    return at < room ? at : room;
+}
+
+/* The ended job kept for pvr_ctx_ended_text. Of a run of causes within a
+ * second (a hang takes the program's queued jobs with it, each named a
+ * cause), the first is kept: it is the one that hung. */
+static void note_ended(const struct rogue_fwif_fwccb_cmd_context_reset_data *d, const struct pvr_ctx *x, bool fault) {
+    struct ended_job e = {timer_ns(), d->dm, d->reset_job_ref, d->server_common_context_id, x == NULL ? 0 : x->pid,
+                          d->reset_reason, fault, ""};
+    if (fault && x != NULL) {
+        (void)pvr_vmctx_fault_text(x->vm, d->fault_address, e.where, sizeof e.where);
+    }
+    ended.n++, ended.last = e;
+    if (is_guilty(d->reset_reason)) {
+        if (ended.guilty_n == 0 || e.ns - ended.guilty_last_ns > ENDED_BURST_NS) {
+            ended.guilty = e, ended.events++;
+        }
+        ended.guilty_n++, ended.guilty_last_ns = e.ns;
+    }
+}
+
 bool pvr_ctx_say_reset(const struct rogue_fwif_fwccb_cmd_context_reset_data *d) {
     bool fault = (d->flags & ROGUE_FWIF_FWCCB_CMD_CONTEXT_RESET_FLAG_PF) != 0;
     const struct pvr_ctx *x = all;
     while (x != NULL && x->id != d->server_common_context_id) {
         x = x->next;
     }
+    note_ended(d, x, fault);
     kprintf("pvr: the firmware ended %s job %u of context %u, process %u: %s (%u)\n", master_name(d->dm),
             d->reset_job_ref, d->server_common_context_id, x == NULL ? 0 : x->pid, reason_of(d->reset_reason),
             d->reset_reason);

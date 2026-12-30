@@ -252,6 +252,22 @@ void pvr_vmctx_say_fault(const struct pvr_vmctx *v, uint64_t at) {
     }
 }
 
+uint32_t pvr_vmctx_fault_text(const struct pvr_vmctx *v, uint64_t at, char *out, uint32_t room) {
+    const struct pvr_region *below = pvr_vm_region_below(&v->vm, at), *here = pvr_vm_region(&v->vm, at);
+    if (here != NULL) {
+        return (uint32_t)kfmt_snprintf(out, room, "0x%llx, %llu bytes into a mapping at 0x%llx of %llu bytes%s",
+                                       (unsigned long long)at, (unsigned long long)(at - here->at),
+                                       (unsigned long long)here->at, (unsigned long long)here->bytes,
+                                       (here->flags & PVR_PAGE_PM_PROTECT) != 0 ? " (the parameter manager's)" : "");
+    }
+    if (below != NULL) {
+        return (uint32_t)kfmt_snprintf(out, room, "0x%llx, %llu bytes past the end of the mapping at 0x%llx of %llu bytes",
+                                       (unsigned long long)at, (unsigned long long)(at - below->at - below->bytes),
+                                       (unsigned long long)below->at, (unsigned long long)below->bytes);
+    }
+    return (uint32_t)kfmt_snprintf(out, room, "0x%llx, below every mapping", (unsigned long long)at);
+}
+
 /* ── the debugger ───────────────────────────────────────────────────────── */
 
 static void say_space(const struct pvr_vmctx *v) {

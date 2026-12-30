@@ -68,6 +68,12 @@ struct pvr_queue *pvr_ctx_queue(struct pvr_ctx *x, enum pvr_job_type type);
 
 void pvr_ctx_drop_all(struct drm_client *c);
 
+/* The jobs the firmware ended since boot as one line of text (for
+ * /proc/gpujobs): the count, and the last one's kind, context, process and
+ * reason. A program's "the GPU did not finish the frame" is matched to it
+ * (2026-12-30). How many bytes were written. */
+uint32_t pvr_ctx_ended_text(char *out, uint32_t room);
+
 /* Says in the log which job the firmware ended and why. True when it used an
  * address that it may not. */
 bool pvr_ctx_say_reset(const struct rogue_fwif_fwccb_cmd_context_reset_data *d);
