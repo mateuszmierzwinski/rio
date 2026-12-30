@@ -367,13 +367,17 @@ frames a second on the screen, two in three late, 28 to 32 ms to compose one**, 
 - **Tried first and kept, but not the cure:** the display server's GPU queue at high priority (Mesa patch
   0012, `gh_vk_options.high_priority`). Its contexts are priority 2 in the kernel; its frame rate under a
   busy client was the same 27 to 33 with it, until the import was fixed.
-- **Taken back on 2026-12-30:** the display server asks for the usual priority again. A client's geometry
-  job that the GPU sets aside for a job of higher priority reads through a null address when it is taken up
-  again: the firmware ends it ("it hung the GPU", GPU address 0xd0), the client loses the frame, and now and
-  then the GPU stands still until the firmware's deadline (30 s then, 3 s since). Found with a 3D game in a
-  window: about 27 such faults in 2,000 replayed frames with high, none in 8,000 with the usual, none with
-  the desktop stopped or with two clients of equal priority. `/proc/gpujobs` counts them (`ended_by_firmware`,
-  `ended_cause`). `ACCEL_HIGH_PRIORITY=1` asks for high again, to work on taking a job up again properly.
+- **Taken back for some hours on 2026-12-30, and given again.** A client's geometry job that the GPU set
+  aside for a job of higher priority read through a null address when it was taken up again: the firmware
+  ended it ("it hung the GPU", GPU address 0xd0), the client lost the frame, and now and then the GPU stood
+  still until the firmware's deadline (30 s then, 3 s since). Found with a 3D game in a window: about 27 such
+  faults in 2,000 replayed frames with the desktop at high priority, none in 8,000 at the usual one, none
+  with the desktop stopped or with two clients of equal priority. The cause was the kernel's own setting of
+  2026-12-28 that lets the firmware switch contexts in the middle of a job: for geometry work the storing
+  and reloading is Mesa's (its context store and resume tasks), which nothing had run before, since Linux
+  never asks for the switch. The kernel now asks for it for transfer and fragment work only (plan K10.14):
+  none in 10,000 replayed frames with the desktop at high priority. `/proc/gpujobs` counts such jobs
+  (`ended_by_firmware`, `ended_cause`); `ACCEL_USUAL_PRIORITY=1` is the usual priority, to compare.
 - **What to take from it:** a client's frame counter says what the client drew, not what reached the
   screen. The display server's figures are the test of the path, and belong beside every windowed run.
 

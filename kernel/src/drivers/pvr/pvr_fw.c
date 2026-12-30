@@ -172,15 +172,24 @@ static void tell_the_trace(const struct pvr_fw *fw) {
  * at boot and told to the firmware as it starts, so that what it then does can be measured. The
  * system's flags are Linux's unless asked. */
 static uint32_t probe_config;
-/* **The firmware switches contexts**, for the transfer, geometry and fragment work: without these
- * three flags it finishes whatever it began before it looks at priorities, and the desktop's
- * high-priority frame waited behind a busy program's jobs. Linux leaves the word 0 (so
- * `tools/linux/fw_diff.py` shows this one word differing from the oracle); found by probing on
- * 2026-12-28: gears flat out in a window, the desktop 47.7 frames a second without and 58.0 with,
- * gears 242 and 192; stills, ladder and 519 Khronos cases the same, no reset.
- * `minikern.pvroscfg=0` is Linux's way. */
-static uint32_t probe_os_config = ROGUE_FWIF_INICFG_OS_CTXSWITCH_TDM_EN | ROGUE_FWIF_INICFG_OS_CTXSWITCH_GEOM_EN |
-                                  ROGUE_FWIF_INICFG_OS_CTXSWITCH_FRAG_EN;
+/* **The firmware switches contexts**, for the transfer and the fragment work: without the flags
+ * it finishes whatever it began before it looks at priorities, and the desktop's high-priority
+ * frame waited behind a busy program's jobs. Linux leaves the word 0 (so `tools/linux/fw_diff.py`
+ * shows this one word differing from the oracle); found by probing on 2026-12-28: gears flat out
+ * in a window, the desktop 47.7 frames a second without and 58.0 with, gears 242 and 192; stills,
+ * ladder and 519 Khronos cases the same, no reset.
+ *
+ * **Not for the geometry work** (2026-12-30). The flag for it was set too, and a geometry job set
+ * aside half-way did not go on correctly: taken up again it read GPU address 0xd0, the firmware
+ * ended it ("it hung the GPU"), the program lost the frame and now and then the GPU stood still
+ * until the deadline. What stores and reloads a half-done geometry job is the program's own (Mesa's
+ * context store and resume tasks), and since Linux never asks for this switch, Mesa's have not
+ * been run anywhere: one frame of a game replayed in a window lost about 27 jobs in 2,000 frames
+ * under a desktop at high priority. A geometry job is short (2.6 ms on average here, 139 ms the
+ * longest measured), so a job of higher priority waits for it; a fragment job, which is the long
+ * one, is still set aside. `minikern.pvroscfg=0` is Linux's way; 7 is all three, for working on
+ * Mesa's tasks. */
+static uint32_t probe_os_config = ROGUE_FWIF_INICFG_OS_CTXSWITCH_TDM_EN | ROGUE_FWIF_INICFG_OS_CTXSWITCH_FRAG_EN;
 
 void pvr_fw_probe_flags(uint32_t config) {
     probe_config = config;
