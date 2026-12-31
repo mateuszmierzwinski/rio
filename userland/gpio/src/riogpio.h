@@ -58,6 +58,15 @@ int gpio_release(int g, uint32_t pad);
 /* Every position of the header and how each pad stands now. */
 int gpio_read_header(int g, struct gpio_header *out);
 
+/* Every header pad's level at one moment, bit n of *all for pad n: what a
+ * listener reads again and again (one request, whatever the pads). */
+int gpio_levels(int g, uint64_t *all);
+
+/* The header's SPI positions (19 MOSI, 21 MISO, 23 clock, 24 select) given
+ * to the SPI controller, for /dev/spidev0.0. -EBUSY while a program drives
+ * one of them. They stay the controller's until a program takes one again. */
+int gpio_give_spi0(int g);
+
 /* The header position (1..40) of a pad in `h`, 0 when it is not there. */
 uint32_t gpio_position_of(const struct gpio_header *h, uint32_t pad);
 /* A position said in a few words: "GPIO44", "GND", "3V3", "5V". */

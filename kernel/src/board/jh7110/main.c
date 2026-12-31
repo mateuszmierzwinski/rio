@@ -2415,8 +2415,32 @@ static int header_pad_read(void *self, uint32_t pad, bool *high) {
     return gpio_jh7110_read(0, pad, high);
 }
 
+static int header_levels(void *self, uint64_t *all) {
+    uint32_t low = 0, high = 0;
+    int rc = gpio_jh7110_peek(0, gpio_jh7110_input_offset(0), &low);
+    (void)self;
+    rc = rc != KERR_OK ? rc : gpio_jh7110_peek(0, gpio_jh7110_input_offset(32), &high);
+    *all = ((uint64_t)high << 32) | low;
+    return rc;
+}
+
+/* SPI0 on its header positions, by the v1.3b device tree's spi0 pin group:
+ * MOSI on pad 52 (output signal 32), MISO from pad 53 (input signal 28), the
+ * clock on pad 48 (output 30, input 26), the select on pad 49 (output 31,
+ * input 27); the outputs always enabled. */
+static int header_route_spi0(void *self) {
+    int rc = gpio_jh7110_set_function(0, 52, SPI0_TXD, 0u);
+    (void)self;
+    rc = rc != KERR_OK ? rc : gpio_jh7110_set_input(0, 53);
+    rc = rc != KERR_OK ? rc : gpio_jh7110_route_input(0, SPI0_RXD, 53);
+    rc = rc != KERR_OK ? rc : gpio_jh7110_set_function(0, 48, 30u, 0u);
+    rc = rc != KERR_OK ? rc : gpio_jh7110_route_input(0, 26u, 48);
+    rc = rc != KERR_OK ? rc : gpio_jh7110_set_function(0, 49, 31u, 0u);
+    return rc != KERR_OK ? rc : gpio_jh7110_route_input(0, 27u, 49);
+}
+
 static void offer_the_header(void) {
-    static const struct gpio_port port = {header_pad_output, header_pad_input, header_pad_read, NULL};
+    static const struct gpio_port port = {header_pad_output, header_pad_input, header_pad_read, header_levels, header_route_spi0, NULL};
     kprintf("gpio: /dev/gpio %s\n", gpiodev_install(&port) == KERR_OK ? "offered" : "refused");
 }
 

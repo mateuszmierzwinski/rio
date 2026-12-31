@@ -22,3 +22,17 @@ pad read back by the same controller that drives it, which cannot tell "the leve
 controller remembers what it was told".
 NOT built yet: the GPIO Manager's window, the Hardware view and the GPIO card in System Settings, the SPI and
 UART listeners.
+
+Listeners (plan E4.37), the same evening, on the installed kernel:
+  gpio rate                          96,000 to 97,000 reads of the header's levels a second
+  a Lua sketch sending "RIO\n" as a serial line on GPIO44 at 100 baud, and `gpio listen uart 44 100 4`
+    beside it: seven lines "52 49 4f 0a |RIO.|", 31 bytes, 0 frames with no stop bit
+    (the first byte heard was wrong: the listener began in the middle of a byte)
+  a Lua sketch clocking 9f 52 49 4f out on GPIO44 with GPIO61 as clock and GPIO36 as select, and
+    `gpio listen spi 61 44 36 3` beside it: six lines "9f 52 49 4f |.RIO|", 25 bytes
+  gpio spi 8                          eight bytes clocked on the real bus, all 00 (nothing is wired to it)
+  System Settings' GPIO view shows the listener's rows and the last lines heard.
+Go gate 40/40 after a power cycle, quick tier 540 pass, Binnacle gate OK.
+
+NOT checked: a listener on a signal from another device, the real SPI bus with something wired to it, and
+the view's Listen button pressed by a person (the listener was started from a shell).

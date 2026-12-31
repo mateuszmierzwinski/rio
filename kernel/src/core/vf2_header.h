@@ -74,4 +74,14 @@ static inline uint32_t vf2_header_position_of(uint32_t pad) {
     return 0;
 }
 
+/* The pads a program may take, as bits: bit n for pad n. */
+static inline uint64_t vf2_header_mask(void) {
+    uint64_t mask = 0;
+    for (uint32_t p = 1; p <= VF2_HEADER_POSITIONS; p++) {
+        const struct vf2_position *at = vf2_header_position(p);
+        mask |= at->kind == VF2_PAD ? 1ull << at->pad : 0;
+    }
+    return mask;
+}
+
 #endif

@@ -14,6 +14,11 @@
  *   GPIO_IOC_READ     struct gpio_pin  value out: the level at the pad
  *   GPIO_IOC_RELEASE  struct gpio_pin  the pad an input again, anybody's
  *   GPIO_IOC_HEADER   struct gpio_header out: every position of the header
+ *   GPIO_IOC_LEVELS   uint64_t out: every header pad's level at one moment, bit n for pad n
+ *                     (what a listener reads again and again; other bits are 0)
+ *   GPIO_IOC_SPI0     no argument: the header's four SPI0 positions (19, 21, 23, 24) given to the
+ *                     SPI controller, as the board's device tree has them, for /dev/spidev0.0;
+ *                     KERR_BUSY while a program drives one of them
  */
 #ifndef MINIKERN_KERNEL_GPIODEV_H
 #define MINIKERN_KERNEL_GPIODEV_H
@@ -26,6 +31,8 @@
 #define GPIO_IOC_READ    0xc0084703u
 #define GPIO_IOC_RELEASE 0x40084704u
 #define GPIO_IOC_HEADER  0x80004705u
+#define GPIO_IOC_LEVELS  0x80084706u
+#define GPIO_IOC_SPI0    0x00004707u
 
 #define GPIO_INPUT       0u
 #define GPIO_OUTPUT_LOW  1u
@@ -60,6 +67,8 @@ struct gpio_port {
     int (*set_output)(void *self, uint32_t pad, bool high);
     int (*set_input)(void *self, uint32_t pad);
     int (*read)(void *self, uint32_t pad, bool *high);
+    int (*levels)(void *self, uint64_t *all); /* every pad's input level, bit n for pad n */
+    int (*route_spi0)(void *self);            /* pads 48, 49, 52, 53 to the SPI controller */
     void *self;
 };
 

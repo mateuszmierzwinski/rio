@@ -45,9 +45,21 @@ static void test_known_positions(void) {
     KTEST_CHECK(vf2_header_position(32)->pad == 46 && vf2_header_position(33)->pad == 59);
 }
 
+static void test_the_mask_is_every_pad_a_program_may_take(void) {
+    uint64_t mask = vf2_header_mask();
+    uint32_t bits = 0;
+    for (uint32_t pad = 0; pad < 64; pad++) {
+        bits += (mask >> pad) & 1u;
+        KTEST_CHECK(((mask >> pad) & 1u) == (vf2_header_position_of(pad) != 0 ? 1u : 0u));
+    }
+    KTEST_CHECK(bits == 26 && (mask & (1ull << 44)) != 0 && (mask & (1ull << 61)) != 0);
+    KTEST_CHECK((mask & ((1ull << 5) | (1ull << 6) | (1ull << 19) | (1ull << 20))) == 0);
+}
+
 int main(void) {
     KTEST_RUN(test_the_boards_own_pads_are_never_given);
     KTEST_RUN(test_each_pad_is_on_the_header_once);
     KTEST_RUN(test_known_positions);
+    KTEST_RUN(test_the_mask_is_every_pad_a_program_may_take);
     return ktest_failures();
 }

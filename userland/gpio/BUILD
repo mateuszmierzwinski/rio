@@ -22,11 +22,32 @@ cc_library(
     strip_include_prefix = "src",
 )
 
+# Bytes worked out of a pad's levels over time: a serial line, a clocked
+# line. Pure and host-tested.
+cc_library(
+    name = "listen",
+    srcs = ["src/listen.c"],
+    hdrs = ["src/listen.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "listen_test",
+    size = "small",
+    srcs = ["test/listen_test.c"],
+    copts = _COPTS,
+    deps = [":listen"],
+)
+
 cc_binary(
     name = "gpio",
     srcs = ["src/gpio_main.c"],
     copts = _COPTS,
-    deps = [":riogpio"],
+    deps = [
+        ":listen",
+        ":riogpio",
+    ],
 )
 
 # The library's layout of the kernel's answers against the kernel's own.

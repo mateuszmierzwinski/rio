@@ -923,9 +923,12 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   table is the header and nothing else, and `vf2_header_test` holds it against the device tree's own pin groups
   (the power chip's bus on 19 and 20, the SD card, PCIe, the monitor's line, the sound output) and against the
   console's two pads, which are listed and not given. A pad a descriptor drives is its own until released, and
-  **is made an input when that descriptor goes**: a program that ends leaves nothing driven. Not there: pull-ups
-  and pull-downs, interrupts on an edge, sampling in the kernel (a listener reads a pad a request at a time),
-  and giving a pad back to the function the board's start gave it (I2C0, SPI0, PWM) once a program took it.
+  **is made an input when that descriptor goes**: a program that ends leaves nothing driven. `GPIO_IOC_LEVELS`
+  answers every header pad's level in one request (a listener's loop: about 97,000 a second from a program, so a
+  serial line to 19200 baud and a clocked one to some 20 kHz); `GPIO_IOC_SPI0` gives positions 19, 21, 23 and 24
+  to the SPI controller with the signal numbers of the device tree's spi0 group, for `/dev/spidev0.0`. Not
+  there: pull-ups and pull-downs, interrupts on an edge, sampling in the kernel with its own clock (what faster
+  lines need), and I2C0 and PWM given their pads back once a program took them.
 - **Internet connection sharing, an address giver, and the firewall** (2026-12-31, plan K11.4, K11.5).
   `core/net/net_share.c`: a packet that arrives on an interface marked `shares` and is not for this host is
   passed out by the stack's `share->uplink` under that interface's address, its port (or echo identifier)

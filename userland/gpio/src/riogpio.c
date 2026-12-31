@@ -12,6 +12,8 @@
 #define IOC_READ 0xc0084703u
 #define IOC_RELEASE 0x40084704u
 #define IOC_HEADER 0x80004705u
+#define IOC_LEVELS 0x80084706u
+#define IOC_SPI0 0x00004707u
 #define MODE_INPUT 0u
 #define MODE_OUTPUT_LOW 1u
 #define MODE_OUTPUT_HIGH 2u
@@ -65,6 +67,14 @@ int gpio_release(int g, uint32_t pad) {
 
 int gpio_read_header(int g, struct gpio_header *out) {
     return ioctl(g, IOC_HEADER, out) == 0 ? 0 : -errno;
+}
+
+int gpio_levels(int g, uint64_t *all) {
+    return ioctl(g, IOC_LEVELS, all) == 0 ? 0 : -errno;
+}
+
+int gpio_give_spi0(int g) {
+    return ioctl(g, IOC_SPI0, 0) == 0 ? 0 : -errno;
 }
 
 uint32_t gpio_position_of(const struct gpio_header *h, uint32_t pad) {

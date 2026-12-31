@@ -24,6 +24,7 @@ _Static_assert((int)GPIO_KIND_PAD == (int)VF2_PAD && (int)GPIO_KIND_CONSOLE == (
 _Static_assert((int)GPIO_KIND_3V3 == (int)VF2_POWER_3V3 && (int)GPIO_KIND_GROUND == (int)VF2_GROUND, "kinds");
 _Static_assert((int)GPIO_IS_INPUT == GPIO_STATE_INPUT && (int)GPIO_IS_OUTPUT == GPIO_STATE_OUTPUT, "states");
 _Static_assert((GPIO_IOC_HEADER & 0xffffu) == 0x4705u && sizeof(struct gpio_pin) == 8, "requests");
+_Static_assert(GPIO_IOC_LEVELS == 0x80084706u, "the levels request");
 
 static int failures;
 #define CHECK(c) \

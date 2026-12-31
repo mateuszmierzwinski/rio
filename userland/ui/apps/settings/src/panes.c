@@ -8,6 +8,7 @@
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <spawn.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -1866,7 +1867,16 @@ static uint32_t hardware_fill(struct control *out) {
 
 /* ── GPIO: the 40-pin header, a pin at a time ─────────────────────────── */
 
-enum { GPIO_LIST = 1, GPIO_HIGH, GPIO_LOW, GPIO_FREE };
+enum { GPIO_LIST = 1, GPIO_HIGH, GPIO_LOW, GPIO_FREE, GPIO_LISTEN_KIND, GPIO_LISTEN_SET, GPIO_LISTEN_GO };
+
+/* What a listener reads: a serial line on the chosen pin, a clocked line
+ * on three pins, or the real SPI bus. */
+enum listen_kind { LISTEN_SERIAL, LISTEN_CLOCKED, LISTEN_BUS };
+
+#define GPIO_TOOL "/usr/bin/gpio"
+#define LISTEN_OUT "/tmp/rio-gpio-listen.out" /* what the listener heard, read back here */
+#define LISTEN_SHOWN 4u                       /* its last lines shown */
+#define LISTEN_SECONDS "10"
 
 #define GPIO_LIST_LINES 10u
 
@@ -1877,7 +1887,10 @@ static struct {
     struct list_item item[GPIO_POSITIONS];
     uint32_t chosen; /* a header position from 0; GPIO_POSITIONS: none */
     char said[FACT_VALUE];
-} gpio = {.pads = -1, .chosen = GPIO_POSITIONS};
+    enum listen_kind listen;
+    char serial_speed[12];  /* baud, as typed */
+    char clocked_pads[24];  /* "clock data select", as typed */
+} gpio = {.pads = -1, .chosen = GPIO_POSITIONS, .serial_speed = "9600", .clocked_pads = "61 44 36"};
 
 /* A position as a line of the list: "40  GPIO44   output, high". */
 static void gpio_line(uint32_t i, char *out, size_t room) {
@@ -1916,6 +1929,64 @@ static void gpio_button(struct control *out, uint32_t *n, uint32_t id, const cha
     }
 }
 
+/* The listener's rows: what to listen to, its setting, the button, and the
+ * last lines it heard. */
+static void gpio_listen_rows(struct control *out, uint32_t *n) {
+    static const char *const setting[] = {"Speed (baud)", "Pads: clock data select", "Bytes to clock"};
+    struct control *c = row(out, n, CONTROL_SELECT, GPIO_LISTEN_KIND, "Listen to");
+    char heard[LISTEN_SHOWN][FACT_VALUE] = {{0}};
+    const char *text = text_of(LISTEN_OUT);
+    uint32_t lines = 0;
+    option_add(c, "A serial line (UART) on the chosen pin", gpio.listen == LISTEN_SERIAL);
+    option_add(c, "A clocked line (SPI) on three pins", gpio.listen == LISTEN_CLOCKED);
+    option_add(c, "The SPI bus (positions 19, 21, 23, 24)", gpio.listen == LISTEN_BUS);
+    if (gpio.listen != LISTEN_BUS) {
+        field_add(out, n, GPIO_LISTEN_SET, setting[gpio.listen], gpio.listen == LISTEN_SERIAL ? gpio.serial_speed : gpio.clocked_pads);
+    }
+    (void)row(out, n, CONTROL_BUTTON, GPIO_LISTEN_GO, gpio.listen == LISTEN_BUS ? "Read 16 bytes" : "Listen for " LISTEN_SECONDS " seconds");
+    for (const char *end; (end = strchr(text, '\n')) != NULL; text = end + 1) {
+        snprintf(heard[lines++ % LISTEN_SHOWN], FACT_VALUE, "%.*s", (int)(end - text), text);
+    }
+    for (uint32_t i = 0; i < LISTEN_SHOWN && i < lines; i++) {
+        fact_add(out, n, FACT_NO_SHARE, i == 0 ? "Heard" : "", "%s", heard[(lines > LISTEN_SHOWN ? lines + i : i) % LISTEN_SHOWN]);
+    }
+}
+
+/* A program started with what it prints going to `path` (made anew); not
+ * waited for. False when it could not be started. */
+static bool run_into_file(char *const argv[], const char *path) {
+    posix_spawn_file_actions_t to_the_file;
+    pid_t pid = 0;
+    bool started = false;
+    if (posix_spawn_file_actions_init(&to_the_file) != 0) {
+        return false;
+    }
+    if (posix_spawn_file_actions_addopen(&to_the_file, STDOUT_FILENO, path, O_WRONLY | O_CREAT | O_TRUNC, 0600) == 0 &&
+        posix_spawn_file_actions_adddup2(&to_the_file, STDOUT_FILENO, STDERR_FILENO) == 0) {
+        started = posix_spawn(&pid, argv[0], &to_the_file, NULL, argv, environ) == 0;
+    }
+    (void)posix_spawn_file_actions_destroy(&to_the_file);
+    return started;
+}
+
+/* The listener started as the rows say; what is wrong, or NULL. */
+static const char *gpio_listen_start(void) {
+    const struct gpio_position *p = gpio_chosen();
+    char pad[8], clock[8] = "", data[8] = "", select[8] = "255";
+    char *serial[] = {GPIO_TOOL, "listen", "uart", pad, gpio.serial_speed, LISTEN_SECONDS, NULL};
+    char *clocked[] = {GPIO_TOOL, "listen", "spi", clock, data, select, LISTEN_SECONDS, NULL};
+    char *bus[] = {GPIO_TOOL, "spi", "16", NULL};
+    char **argv = gpio.listen == LISTEN_SERIAL ? serial : (gpio.listen == LISTEN_CLOCKED ? clocked : bus);
+    if (gpio.listen == LISTEN_SERIAL && (p == NULL || atoi(gpio.serial_speed) <= 0)) {
+        return "Choose a pin in the list and give a speed, such as 9600.";
+    }
+    if (gpio.listen == LISTEN_CLOCKED && sscanf(gpio.clocked_pads, "%7[0-9] %7[0-9] %7[0-9]", clock, data, select) < 2) {
+        return "Give the pads' numbers: clock, data, and select (or leave select out).";
+    }
+    snprintf(pad, sizeof pad, "%u", p != NULL ? p->pad : 0u);
+    return run_into_file(argv, LISTEN_OUT) ? NULL : "The listener could not be started.";
+}
+
 static uint32_t gpio_fill(struct control *out) {
     uint32_t n = 0;
     struct control *c;
@@ -1938,7 +2009,26 @@ static uint32_t gpio_fill(struct control *out) {
     fact_add(out, &n, FACT_NO_SHARE, "Status", "%s",
              gpio.said[0] != '\0' ? gpio.said : "Choose a pin. What is switched here stays so while System Settings is open.");
     fact_add(out, &n, FACT_NO_SHARE, "Levels", "3.3 V logic: never put 5 V on a pin.");
+    gpio_listen_rows(out, &n);
     return n;
+}
+
+/* The listener's rows acted on; false for a row that is not one of them. */
+static bool gpio_listen_act(const struct control *c) {
+    const char *fault;
+    if (c->id == GPIO_LISTEN_KIND) {
+        gpio.listen = c->chosen <= LISTEN_BUS ? (enum listen_kind)c->chosen : LISTEN_SERIAL;
+    } else if (c->id == GPIO_LISTEN_SET && gpio.listen == LISTEN_SERIAL) {
+        snprintf(gpio.serial_speed, sizeof gpio.serial_speed, "%.11s", c->value);
+    } else if (c->id == GPIO_LISTEN_SET) {
+        snprintf(gpio.clocked_pads, sizeof gpio.clocked_pads, "%.23s", c->value);
+    } else if (c->id == GPIO_LISTEN_GO) {
+        fault = gpio_listen_start();
+        snprintf(gpio.said, sizeof gpio.said, "%s", fault != NULL ? fault : "Listening: what is heard shows below.");
+    } else {
+        return false;
+    }
+    return true;
 }
 
 static void gpio_act(const struct control *c) {
@@ -1948,6 +2038,9 @@ static void gpio_act(const struct control *c) {
     if (c->id == GPIO_LIST) {
         gpio.chosen = c->chosen;
         gpio.said[0] = '\0';
+        return;
+    }
+    if (gpio_listen_act(c)) {
         return;
     }
     p = gpio_chosen();
