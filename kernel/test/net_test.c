@@ -172,6 +172,27 @@ static void test_dhcp_conversation(void) {
     KTEST_CHECK(nif.lease_s == 86400);
 }
 
+/* The interface moved to another device (Ethernet to Wi-Fi): the old
+ * network is forgotten, what was bound stays, and frames go out of the new
+ * device from the new address. */
+static struct capture other_cap;
+
+static void test_the_interface_moves_to_another_device(void) {
+    static const uint8_t other_mac[ETH_ALEN] = {0x02, 0x11, 0x22, 0x33, 0x44, 0x55};
+    const struct netdev_port other = {.send = capture_send, .self = &other_cap};
+    struct udp_handler echo = net_echo_service();
+    configured();
+    KTEST_CHECK(net_udp_bind(&nif, 7, &echo) == KERR_OK);
+    memset(&other_cap, 0, sizeof other_cap);
+    net_rebind(&nif, other_mac, &other);
+    KTEST_CHECK(nif.ip == 0 && nif.mask == 0 && nif.gateway == 0 && nif.dns == 0 && nif.dhcp.state == DHCP_OFF);
+    KTEST_CHECK(memcmp(nif.mac, other_mac, ETH_ALEN) == 0 && nif.ip6_link_local[15] == 0x55 && nif.ip6_link_local[8] == 0x00);
+    KTEST_CHECK(net_udp_bind(&nif, 7, &echo) != KERR_OK); /* still bound */
+    dhcp_start(&nif, xid);
+    KTEST_CHECK(cap.n == 0 && other_cap.n == 1);
+    KTEST_CHECK(memcmp(other_cap.frame[0] + 6, other_mac, ETH_ALEN) == 0);
+}
+
 /* A lease is a loan with a term. These four cases are its clock: ask the
  * granting server at half, ask anyone at seven eighths, and stop using the
  * address when it runs out — an address past its lease is someone else's to
@@ -770,6 +791,7 @@ int main(void) {
     KTEST_RUN(test_mac_parse);
     KTEST_RUN(test_checksum_rfc1071);
     KTEST_RUN(test_dhcp_conversation);
+    KTEST_RUN(test_the_interface_moves_to_another_device);
     KTEST_RUN(test_dhcp_renews_at_half_the_lease);
     KTEST_RUN(test_dhcp_rebinds_at_seven_eighths);
     KTEST_RUN(test_dhcp_gives_the_address_up_when_the_lease_expires);

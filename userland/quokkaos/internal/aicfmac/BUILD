@@ -7,6 +7,7 @@ go_library(
     srcs = [
         "bringup.go",
         "errors.go",
+        "join.go",
         "models.go",
         "utils.go",
     ],
@@ -19,6 +20,7 @@ go_test(
     size = "small",
     srcs = [
         "bringup_test.go",
+        "join_test.go",
         "utils_test.go",
     ],
     embed = [":aicfmac"],

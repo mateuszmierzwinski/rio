@@ -940,6 +940,27 @@ cc_test(
     ],
 )
 
+# The network's frames on an AIC8800 Wi-Fi adapter: Ethernet to the
+# firmware's transfers and back (plan K10.6). Pure.
+cc_library(
+    name = "wififrame",
+    srcs = ["src/core/wififrame.c"],
+    hdrs = ["src/core/wififrame.h"],
+    strip_include_prefix = "src",
+    deps = [":core_boot"],
+)
+
+cc_test(
+    name = "wififrame_test",
+    size = "small",
+    srcs = ["test/wififrame_test.c"],
+    deps = [
+        ":core_boot",
+        ":ktest",
+        ":wififrame",
+    ],
+)
+
 # A USB device with no driver in the kernel, in a program's hands: what its
 # written requests say and the queue it reads from (plan K10.13). Pure.
 cc_library(
@@ -3378,6 +3399,7 @@ cc_library(
         ":hcistream",
         ":usbraw",
         ":wifiusb",
+        ":wififrame",
         ":jpeghdr",
         ":jpuplan",
         ":kernel_areas",
@@ -3959,6 +3981,7 @@ cc_library(
         ":hcistream",
         ":usbraw",
         ":wifiusb",
+        ":wififrame",
         ":jpeghdr",
         ":jpuplan",
         ":kernel_procfs",

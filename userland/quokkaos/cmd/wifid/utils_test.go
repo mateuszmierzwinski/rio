@@ -31,6 +31,25 @@ func BenchmarkDisplayName(b *testing.B) {
 	}
 }
 
+func TestParseSettings(t *testing.T) {
+	s := parseSettings("# the board's Wi-Fi\nnetwork=Home net 5G\r\naddress = keep\nother=1\nnothing here\n")
+	if s.network != "Home net 5G" || !s.keepAddress {
+		t.Fatalf("%+v", s)
+	}
+	if s := parseSettings("address=dhcp\n#network=x\n"); s.network != "" || s.keepAddress {
+		t.Fatalf("%+v", s)
+	}
+	if s := parseSettings(""); s.network != "" {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func BenchmarkParseSettings(b *testing.B) {
+	for b.Loop() {
+		parseSettings("network=Home net\naddress=keep\n")
+	}
+}
+
 func BenchmarkParsePacket(b *testing.B) {
 	raw := []byte{packetCame, 0x01, 0x88}
 	for b.Loop() {

@@ -20,6 +20,12 @@
  *
  *     00 <bytes>            to the bulk OUT endpoint
  *     01 <bytes>            to the message endpoint (the bulk OUT one when there is no other)
+ *     02 <interface> <station> <qos> <address:6> <keep>
+ *                           the link is up: the adapter has joined a network and
+ *                           carries the kernel's from now on, as this station.
+ *                           keep 1: the computer's set address stays (the same
+ *                           network reached another way); 0: DHCP asks anew
+ *     03                    the link is down: the wired card carries the network again
  *
  * Pure: which endpoints a configuration has, and the queue of what is to
  * be read. */
@@ -38,6 +44,9 @@
 #define WIFIUSB_WENT 3u
 #define WIFIUSB_TO_DATA 0u /* written */
 #define WIFIUSB_TO_MESSAGES 1u
+#define WIFIUSB_LINK_UP 2u
+#define WIFIUSB_LINK_DOWN 3u
+#define WIFIUSB_LINK_UP_BYTES 11u /* the whole write */
 
 #define WIFIUSB_TRANSFER_MAX 16384u /* one transfer in */
 #define WIFIUSB_WRITE_MAX 4096u     /* one transfer out, with the byte that leads it */

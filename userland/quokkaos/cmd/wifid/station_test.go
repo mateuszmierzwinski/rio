@@ -93,7 +93,9 @@ func TestBringUpAndScan(t *testing.T) {
 	if err != nil || len(nets) != 2 || nets[0].SSID != "near" || nets[1].SSID != "far" || nets[1].RSSI != -70 {
 		t.Fatalf("%+v %v", nets, err)
 	}
-	if err := bringUpAndScan(&adapter{revWord: 0x00030000}, noFiles{}, log.New(io.Discard, "", 0)); err != nil {
+	quiet := log.New(io.Discard, "", 0)
+	m2, b2, err := bringUp(&adapter{revWord: 0x00030000}, noFiles{}, quiet)
+	if err != nil || listNetworks(m2, b2, quiet) != nil {
 		t.Fatal(err)
 	}
 }
@@ -130,7 +132,7 @@ func TestTheMessengerStopsWhenNothingComesOrTheAdapterGoes(t *testing.T) {
 	if _, err := (&messenger{dev: &adapter{gone: true}}).Ask(aicfmac.Reset(), 99); !errors.Is(err, errNoAdapter) {
 		t.Fatalf("an adapter that went: %v", err)
 	}
-	if err := bringUpAndScan(&fakeDevice{}, noFiles{}, log.New(io.Discard, "", 0)); err == nil {
+	if _, _, err := bringUp(&fakeDevice{}, noFiles{}, log.New(io.Discard, "", 0)); err == nil {
 		t.Fatal("a silent adapter was brought up")
 	}
 }

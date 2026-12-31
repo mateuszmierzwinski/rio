@@ -226,13 +226,15 @@ func TestTheBoardBootsOnScripts(t *testing.T) {
 	// it waits for nothing and nothing waits for it.
 	// padd, the pad service, is in default since 2026-12-30 (plan K10.13): it
 	// needs areas, whose pad area it writes.
+	// wifid is in default since 2026-12-31 (plan K10.6): it waits for nothing
+	// and nothing waits for it.
 	// timesyncd is in default since 2026-12-23: the boot no longer waits for
 	// the network's clock (Matt: the logo stayed for minutes).
-	if got := strings.Join(b.services(), " "); got != "areas binnacle bluetoothd displayd hostname network padd qmcd soundd sshd statsd timesyncd" {
+	if got := strings.Join(b.services(), " "); got != "areas binnacle bluetoothd displayd hostname network padd qmcd soundd sshd statsd timesyncd wifid" {
 		t.Fatalf("services %s", got)
 	}
 	boot, def := b.startOrder("boot"), b.startOrder("default")
-	if fmt.Sprint(boot) != "[[areas hostname]]" || fmt.Sprint(def) != "[[areas bluetoothd network qmcd sshd statsd timesyncd] [binnacle displayd padd soundd]]" {
+	if fmt.Sprint(boot) != "[[areas hostname]]" || fmt.Sprint(def) != "[[areas bluetoothd network qmcd sshd statsd timesyncd wifid] [binnacle displayd padd soundd]]" {
 		t.Fatalf("start order: boot %v, default %v", boot, def)
 	}
 	for _, levels := range [][][]string{boot, def} {
@@ -289,11 +291,12 @@ func (b *board) checkCommands(t *testing.T) {
 		"displayd":    "supervise-daemon displayd --start " + pid("displayd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/displayd -g",
 		"binnacle":    "supervise-daemon binnacle --start " + pid("binnacle") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /bin/binnacle -quiet -data /var/lib/binnacle -journal-mode delete -http-addr :8131 -grpc-addr :8132",
 		"padd":        "supervise-daemon padd --start " + pid("padd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/rio-padd",
+		"wifid":       "supervise-daemon wifid --start " + pid("wifid") + "--respawn-policy always --respawn-delay 2s..30s --respawn-max 5 --respawn-period 120s -- /sbin/wifid -service",
 		"hostname":    "hostname -F /etc/hostname",
 		"areactl":     "areactl -dir /etc/rio/areas.d",
 		"rio-network": "rio-network boot",
 	}
-	if len(b.procs.runs) != 12 {
+	if len(b.procs.runs) != 13 {
 		t.Fatalf("%d programs ran", len(b.procs.runs))
 	}
 	for _, r := range b.procs.runs {

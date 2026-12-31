@@ -2,6 +2,7 @@
 #include "kernel/net.h"
 
 #include "core/console.h"
+#include "core/net/net_internal.h"
 #include "core/net/tcp.h"
 #include "core/errno.h"
 #include "drivers/virtio_net.h"
@@ -28,9 +29,25 @@ struct knet {
 
 static struct knet knet;
 
+/* **One network at a time** (plan K10.6): the stack has one interface, and
+ * it is carried by the wired card or, when a program asks, by another
+ * device (the Wi-Fi adapter). Each carrier's device hands its frames to a
+ * sink of its own; only the one that carries now is listened to. Having
+ * both at once is the second interface's work (plan K11.1). */
+enum { CARRIER_WIRED = 0, CARRIER_OTHER = 1 };
+static const int carrier_tag[2] = {CARRIER_WIRED, CARRIER_OTHER};
+static int carrier = CARRIER_WIRED;
+static struct {
+    uint8_t mac[ETH_ALEN];
+    struct netdev_port dev;
+    bool fixed; /* its address was set, not leased: put back as it was */
+    ip4_t ip, mask, gateway, dns;
+} wired;
+
 static void on_frame(void *self, const uint8_t *frame, uint32_t len) {
-    struct knet *k = self;
-    net_input(&k->nif, frame, len);
+    if (*(const int *)self == carrier) {
+        net_input(&knet.nif, frame, len);
+    }
 }
 
 /* A resolver the command line named, which outlives any lease: a lease
@@ -109,7 +126,67 @@ struct frame_sink knet_init(const uint8_t mac[ETH_ALEN], const struct netdev_por
     random_fill(&seed, sizeof seed);
     (void)tcp_init(&knet.tcp, &knet.nif, seed);
     (void)net_udp_bind(&knet.nif, NET_ECHO_PORT, &echo);
-    return (struct frame_sink){.frame = on_frame, .self = &knet};
+    for (uint32_t i = 0; i < ETH_ALEN; i++) {
+        wired.mac[i] = mac[i];
+    }
+    wired.dev = *dev;
+    return (struct frame_sink){.frame = on_frame, .self = (void *)(uintptr_t)&carrier_tag[CARRIER_WIRED]};
+}
+
+/* The interface on a carrier's device, asking that network for an address. */
+static void carry_on(int which, const uint8_t mac[ETH_ALEN], const struct netdev_port *dev) {
+    uint32_t xid = 0;
+    carrier = which;
+    net_rebind(&knet.nif, mac, dev);
+    random_fill(&xid, sizeof xid);
+    knet.nif.now_ms = timer_ns() / 1000000u;
+    knet.pings_sent = PING_COUNT; /* the boot's pings are the boot's */
+    dhcp_start(&knet.nif, xid);
+}
+
+/* The address that was set, in force on whatever device carries now, and
+ * said to the neighbours: they still hold the other device's hardware
+ * address for it. */
+static void keep_the_set_address(int which, const uint8_t mac[ETH_ALEN], const struct netdev_port *dev) {
+    carrier = which;
+    net_rebind(&knet.nif, mac, dev);
+    knet.nif.now_ms = timer_ns() / 1000000u;
+    knet.nif.ip = wired.ip, knet.nif.mask = wired.mask, knet.nif.gateway = wired.gateway, knet.nif.dns = wired.dns;
+    (void)arp_request(&knet.nif, knet.nif.ip);
+    if (knet.nif.gateway != 0) {
+        (void)arp_request(&knet.nif, knet.nif.gateway);
+    }
+}
+
+struct frame_sink knet_carry_over(const uint8_t mac[ETH_ALEN], const struct netdev_port *dev, bool keep_address) {
+    if (carrier == CARRIER_WIRED) {
+        wired.fixed = knet.nif.dhcp.state == DHCP_OFF && knet.nif.ip != 0;
+        wired.ip = knet.nif.ip, wired.mask = knet.nif.mask, wired.gateway = knet.nif.gateway, wired.dns = knet.nif.dns;
+    }
+    if (keep_address && wired.fixed) {
+        keep_the_set_address(CARRIER_OTHER, mac, dev);
+    } else {
+        carry_on(CARRIER_OTHER, mac, dev);
+    }
+    kprintf("net: the network is now carried by another device (%02x:%02x:%02x:.., %s)\n", mac[0], mac[1], mac[2],
+            keep_address && wired.fixed ? "the set address kept" : "asking by DHCP");
+    return (struct frame_sink){.frame = on_frame, .self = (void *)(uintptr_t)&carrier_tag[CARRIER_OTHER]};
+}
+
+void knet_carry_back(void) {
+    if (carrier == CARRIER_WIRED || !stack_is_up) {
+        return;
+    }
+    if (wired.fixed) {
+        keep_the_set_address(CARRIER_WIRED, wired.mac, &wired.dev);
+    } else {
+        carry_on(CARRIER_WIRED, wired.mac, &wired.dev);
+    }
+    kprintf("net: the network is carried by the wired card again (%s)\n", wired.fixed ? "its set address" : "asking by DHCP");
+}
+
+bool knet_carried_by_another(void) {
+    return carrier != CARRIER_WIRED;
 }
 
 void knet_tick(void) {

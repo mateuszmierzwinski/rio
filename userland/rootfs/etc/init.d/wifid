@@ -1,0 +1,11 @@
+#!/sbin/openrc-run
+description="Wi-Fi: the adapter's firmware loaded, and the system's network kept on the network named in /etc/rio/wifi.conf (plan K10.6)"
+command=/sbin/wifid
+command_args="-service"
+# In the background, in the default runlevel: nothing waits for it. With no
+# adapter it cannot open /dev/wifi and leaves; it is tried again a few times
+# and then left alone until the next boot. With no network named it waits.
+respawn_policy=always
+respawn_delay=2s..30s
+respawn_max=5
+respawn_period=120s

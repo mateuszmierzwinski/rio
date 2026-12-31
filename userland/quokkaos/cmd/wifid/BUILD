@@ -9,8 +9,10 @@ go_library(
         "boot.go",
         "errors.go",
         "interfaces.go",
+        "join.go",
         "main.go",
         "models.go",
+        "service.go",
         "station.go",
         "utils.go",
     ],
@@ -19,6 +21,7 @@ go_library(
     deps = [
         "//userland/quokkaos/internal/aicboot",
         "//userland/quokkaos/internal/aicfmac",
+        "//userland/quokkaos/internal/wpa",
         "@org_golang_x_sys//unix",
     ],
 )
@@ -51,6 +54,7 @@ go_test(
     size = "small",
     srcs = [
         "boot_test.go",
+        "service_test.go",
         "station_test.go",
         "utils_test.go",
     ],
@@ -58,5 +62,6 @@ go_test(
     deps = [
         "//userland/quokkaos/internal/aicboot",
         "//userland/quokkaos/internal/aicfmac",
+        "//userland/quokkaos/internal/wpa",
     ],
 )

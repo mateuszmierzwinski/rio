@@ -80,3 +80,24 @@ func startFirmware(dev device, files aicboot.FileReader, logger *log.Logger) err
 	logger.Printf("the adapter is back with its firmware running")
 	return nil
 }
+
+// radioOff sends an adapter whose firmware runs back to its boot ROM, where
+// its radio is silent; one that waits for its firmware already is left.
+func radioOff(dev device, logger *log.Logger) error {
+	product, err := waitFor(dev, adapterWithin, productBoot, productRunning)
+	if err != nil {
+		return err
+	}
+	if product == productBoot {
+		logger.Printf("the adapter's radio is off already")
+		return nil
+	}
+	if err := dev.Write(toMessages, aicboot.StartRequest(aicboot.RebootDelay, aicboot.StartReboot)); err != nil {
+		return err
+	}
+	if _, err := waitFor(dev, restartWithin, productBoot); err != nil {
+		return fmt.Errorf("the adapter did not go back to waiting for its firmware: %w", err)
+	}
+	logger.Printf("the adapter's radio is off")
+	return nil
+}

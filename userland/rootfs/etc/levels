@@ -15,3 +15,5 @@ areas boot
 # icon only while the service runs; nothing waits for it.
 # padd, the pad service, goes in default too (2026-12-30, plan K10.13; after
 # areas, whose pad area it writes): it sleeps until a game controller reports.
+# wifid, Wi-Fi, goes in default too (2026-12-31, plan K10.6): it joins the
+# network named in /etc/rio/wifi.conf, or waits when none is; nothing waits for it.

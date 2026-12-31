@@ -275,6 +275,15 @@ ip4_t net_route_lookup(const struct netif *nif, ip4_t dst, uint32_t *found_len);
 void net_init(struct netif *nif, const uint8_t mac[ETH_ALEN], const struct netdev_port *dev,
               const struct net_events *events);
 
+/* The interface moved to another device: its hardware address and its
+ * device are the new ones, and what it knew of the old network is
+ * forgotten (its address, mask, gateway, resolver and lease, its
+ * neighbours, its routes, a packet held for a neighbour, a DHCP
+ * conversation). What programs have bound stays: sockets live through a
+ * move, though a connection's far end may not be reachable from the new
+ * network. The caller asks for an address anew (`dhcp_start`). */
+void net_rebind(struct netif *nif, const uint8_t mac[ETH_ALEN], const struct netdev_port *dev);
+
 /* One received frame (without FCS). */
 void net_input(struct netif *nif, const uint8_t *frame, uint32_t len);
 

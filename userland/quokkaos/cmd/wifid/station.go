@@ -19,8 +19,9 @@ const (
 // messenger speaks to the running firmware: requests on the messages'
 // endpoint, each waited for; what comes unasked is kept in order.
 type messenger struct {
-	dev  device
-	kept []aicboot.Reply
+	dev    device
+	kept   []aicboot.Reply
+	frames [][]byte // data frames that came, oldest first
 }
 
 // take reads the device once and keeps every message in what came.
@@ -32,7 +33,13 @@ func (m *messenger) take(within time.Duration) error {
 	if p.kind == packetWent {
 		return errNoAdapter
 	}
-	if p.kind == packetBytes && len(m.kept) < keptMessages {
+	switch {
+	case p.kind != packetBytes:
+	case aicfmac.IsData(p.bytes):
+		if len(m.frames) < keptMessages {
+			m.frames = append(m.frames, p.bytes)
+		}
+	case len(m.kept) < keptMessages:
 		m.kept = append(m.kept, aicboot.Replies(p.bytes)...)
 	}
 	return nil
@@ -140,18 +147,23 @@ func strongestFirst(heard map[aicfmac.Address]aicfmac.Network) []aicfmac.Network
 	return out
 }
 
-// bringUpAndScan makes the running adapter a station and says what it hears.
-func bringUpAndScan(dev device, files aicboot.FileReader, logger *log.Logger) error {
+// bringUp makes the running adapter a station.
+func bringUp(dev device, files aicboot.FileReader, logger *log.Logger) (*messenger, aicfmac.Bringup, error) {
 	m := &messenger{dev: dev}
 	fix, err := chipFix(m, files)
 	if err != nil {
-		return fmt.Errorf("the chip's revision: %w", err)
+		return nil, aicfmac.Bringup{}, fmt.Errorf("the chip's revision: %w", err)
 	}
 	b, err := aicfmac.BringUp(m, fix)
 	if err != nil {
-		return fmt.Errorf("bringing the adapter up: %w", err)
+		return nil, b, fmt.Errorf("bringing the adapter up: %w", err)
 	}
 	logger.Printf("station ready: firmware %q, address %02x:%02x:%02x:..:..:.., 5 GHz %v", b.Firmware, b.Address[0], b.Address[1], b.Address[2], b.Has5G)
+	return m, b, nil
+}
+
+// listNetworks says what the station hears, strongest first.
+func listNetworks(m *messenger, b aicfmac.Bringup, logger *log.Logger) error {
 	nets, err := scan(m, b)
 	if err != nil {
 		return fmt.Errorf("scanning: %w", err)

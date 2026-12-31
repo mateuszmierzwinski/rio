@@ -10,3 +10,14 @@ type device interface {
 	Read(within time.Duration) (packet, error)
 	Close() error
 }
+
+// randomSource gives random bytes.
+type randomSource interface {
+	Fill(b []byte) error
+}
+
+// keyStore keeps networks' keys: what a password and a name make, never the password.
+type keyStore interface {
+	Save(ssid string, psk [32]byte) error
+	Load(ssid string) ([32]byte, error)
+}

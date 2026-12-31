@@ -39,7 +39,7 @@ func TestConfigureSaysWhatTheStationCanDo(t *testing.T) {
 	if le.Uint16(p[0:]) != 0x0963 || p[2] != 0x1f || p[3] != 0xff || p[13] != 0x96 || le.Uint32(p[32:]) != 0x03987111 {
 		t.Fatalf("HT and VHT: % x", p[:36])
 	}
-	if le.Uint16(p[100:]) != 1000 || p[102] != 1 || p[105] != 1 || p[106] != 0 || p[107] != 1 || p[109] != 0 {
+	if le.Uint16(p[100:]) != 1000 || p[102] != 1 || p[105] != 1 || p[106] != 0 || p[107] != 0 || p[108] != 1 || p[109] != 0 {
 		t.Fatalf("the tail: % x", p[100:])
 	}
 }

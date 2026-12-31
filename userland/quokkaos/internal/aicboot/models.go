@@ -24,6 +24,10 @@ const (
 	BlockBytes = 1024
 	// StartAuto is the start request's way of starting: the firmware just loaded.
 	StartAuto uint32 = 1
+	// StartReboot sends a running chip back to its boot ROM: its radio is off until firmware is loaded again.
+	StartReboot uint32 = 3
+	// RebootDelay is what a reboot request carries where a start carries an address.
+	RebootDelay uint32 = 2000
 )
 
 // Where the maker's files go in the chip's memory, and what its set-up reads and writes.

@@ -12,6 +12,26 @@
 
 #define NET_ECHO_PORT 7u
 
+/* **The network moved to another device** (the Wi-Fi adapter, once it has
+ * joined a network): the interface takes that device and its hardware
+ * address and forgets the old network. With `keep_address`, an address that
+ * was set on the wired card (the boot options', a manual one) stays the
+ * computer's and the neighbours are told its new hardware address: the
+ * same network reached another way. Otherwise, and for a leased address,
+ * the new network is asked for one by DHCP.
+ * The sink is where that device hands its frames. Sockets stay; what was
+ * connected over the old network is no longer reachable. */
+struct frame_sink knet_carry_over(const uint8_t mac[ETH_ALEN], const struct netdev_port *dev, bool keep_address);
+
+/* The network back on the wired card as it was when it left: an address
+ * that was set (the boot options', a manual one) is in force again, one
+ * that was leased is asked for anew. Nothing when the wired card carries
+ * it already. */
+void knet_carry_back(void);
+
+/* Whether a device other than the wired card carries the network now. */
+bool knet_carried_by_another(void);
+
 /* Creates the interface over dev with mac. Returns the sink the device
  * driver must deliver received frames to. */
 struct frame_sink knet_init(const uint8_t mac[ETH_ALEN], const struct netdev_port *dev);

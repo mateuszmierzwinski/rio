@@ -12,6 +12,20 @@ void net_init(struct netif *nif, const uint8_t mac[ETH_ALEN], const struct netde
     ipv6_init(nif);
 }
 
+void net_rebind(struct netif *nif, const uint8_t mac[ETH_ALEN], const struct netdev_port *dev) {
+    net_copy(nif->mac, mac, ETH_ALEN);
+    nif->dev = *dev;
+    nif->ip = nif->mask = nif->gateway = nif->dns = 0;
+    nif->lease_s = 0;
+    nif->held_len = nif->held6_len = 0;
+    net_zero(nif->arp, sizeof nif->arp);
+    net_zero(nif->nd, sizeof nif->nd);
+    net_zero(nif->route, sizeof nif->route);
+    net_zero(&nif->dhcp, sizeof nif->dhcp);
+    net_zero(nif->ip6_link_local, sizeof nif->ip6_link_local);
+    ipv6_init(nif);
+}
+
 int eth_send(struct netif *nif, const uint8_t dst[ETH_ALEN], uint16_t type, uint32_t payload_len) {
     if (payload_len > ETH_MTU) {
         return KERR_INVAL;

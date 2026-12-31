@@ -7,6 +7,8 @@ const (
 	packetWent  byte = 3 // the adapter went
 	toData      byte = 0
 	toMessages  byte = 1
+	linkUp      byte = 2 // not a transfer: the adapter carries the kernel's network from now on
+	linkDown    byte = 3 // the wired card carries it again
 )
 
 // The adapter's product ids.

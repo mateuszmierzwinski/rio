@@ -64,7 +64,10 @@ func Reset() []byte { return Request(MsgReset, nil) }
 func Version() []byte { return Request(MsgVersion, nil) }
 
 // Configure says what this station can do: 802.11n on 20 and 40 MHz with
-// one stream and short guard intervals, 802.11ac and ax as the chip has them.
+// one stream and short guard intervals, 802.11ac and ax as the chip has
+// them. Power save is off: a station that sleeps between beacons answers
+// late or not at all (30 to 60 of 100 pings went unanswered with it on),
+// and this one is not on a battery.
 func Configure() []byte {
 	p := make([]byte, 112)
 	le.PutUint16(p[0:], 0x0963) // HT: LDPC, 20/40 MHz, short GI on both, one stream of RX STBC, long A-MSDUs
@@ -83,8 +86,8 @@ func Configure() []byte {
 		le.PutUint16(p[at:], 0xffff)
 	}
 	copy(p[74:], []byte{0x18, 0x1c, 0x07})
-	le.PutUint16(p[100:], 1000) // a frame's lifetime, ms
-	copy(p[102:], []byte{1, 1, 1, 1, 0, 1, 1, 0})
+	le.PutUint16(p[100:], 1000)                   // a frame's lifetime, ms
+	copy(p[102:], []byte{1, 1, 1, 1, 0, 0, 1, 0}) // 40 MHz at most; n, ac and ax; no power save: this station has mains
 	return Request(MsgConfigure, p)
 }
 
