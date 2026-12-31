@@ -24,6 +24,7 @@ type service struct {
 	sleep       aicboot.Sleeper
 	logger      *log.Logger
 	ssid        string
+	only        band
 	hold        time.Duration // 0: until stopped
 	keepAddress bool
 	ready       bool // the adapter's firmware is known to run: it is not started again for a link that was only lost
@@ -68,10 +69,12 @@ func (s *service) once(ctx context.Context, psk [32]byte, left time.Duration) er
 		s.ready = !errors.Is(err, errNoAdapter) && !errors.Is(err, errNothingCame) // silent or gone: begun again from its firmware
 		return err
 	}
-	l, hs, err := join(m, b, s.ssid, psk, s.random, s.logger)
+	m.say = func(text string) { s.logger.Printf("firmware: %s", text) }
+	l, hs, err := join(m, b, wanted{ssid: s.ssid, only: s.only}, psk, s.random, s.logger)
 	if err != nil {
 		return err
 	}
+	l.note = s.logger.Printf
 	if err := l.carry(m, b, s.keepAddress); err != nil {
 		return err
 	}
@@ -88,7 +91,9 @@ func (s *service) once(ctx context.Context, psk [32]byte, left time.Duration) er
 // taken and installed meanwhile.
 func (l *link) keep(ctx context.Context, m *messenger, b aicfmac.Bringup, hs *wpa.Handshake, left time.Duration) error {
 	const look = time.Second
+	said := map[uint16]bool{}
 	for began := time.Now(); ctx.Err() == nil && (left == 0 || time.Since(began) < left); {
+		l.noteWhatTheFirmwareSaid(m, said)
 		eapol, err := m.nextEAPOL(look)
 		if errors.Is(err, errNothingCame) {
 			continue
@@ -98,6 +103,7 @@ func (l *link) keep(ctx context.Context, m *messenger, b aicfmac.Bringup, hs *wp
 		}
 		reply, keys, err := hs.Take(eapol)
 		if err != nil || keys == nil {
+			l.note("a key frame passed over (%v)", err)
 			continue
 		}
 		if err := l.send(m, b, reply); err != nil {
@@ -106,6 +112,26 @@ func (l *link) keep(ctx context.Context, m *messenger, b aicfmac.Bringup, hs *wp
 		if err := l.install(m, b, keys); err != nil {
 			return err
 		}
+		l.note("the group key was renewed (index %d)", keys.GroupIndex)
 	}
 	return nil
+}
+
+// noteWhatTheFirmwareSaid writes down each kind of message the firmware
+// sent unasked while the link is kept, the first time it comes (a fault's
+// trail when the adapter gives up), and lets them go: all but the word
+// that the link has ended, which stays for whoever waits on the link.
+func (l *link) noteWhatTheFirmwareSaid(m *messenger, said map[uint16]bool) {
+	left := m.kept[:0]
+	for _, r := range m.kept {
+		if r.ID == aicfmac.MsgDisconnected {
+			left = append(left, r) // the link's end: whoever waits for the next frame is to see it
+			continue
+		}
+		if !said[r.ID] && r.ID != aicfmac.MsgScanResult {
+			said[r.ID] = true
+			l.note("the firmware said %04x (%d bytes: % x)", r.ID, len(r.Params), r.Params[:min(len(r.Params), 12)])
+		}
+	}
+	m.kept = left
 }

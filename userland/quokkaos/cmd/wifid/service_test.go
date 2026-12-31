@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/aicboot"
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/aicfmac"
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/wpa"
 )
@@ -228,21 +229,46 @@ func TestTheServiceEndsOnAMissingKeyOrAnotherNetworksName(t *testing.T) {
 	}
 }
 
+func TestWhatTheFirmwareSaysIsNotedOnceAndTheLinksEndKept(t *testing.T) {
+	var notes int
+	l := &link{note: func(string, ...any) { notes++ }}
+	m := &messenger{kept: []aicboot.Reply{{ID: 0x0044}, {ID: 0x0044}, {ID: aicfmac.MsgScanResult}, {ID: aicfmac.MsgDisconnected}, {ID: 0x140b}}}
+	said := map[uint16]bool{}
+	l.noteWhatTheFirmwareSaid(m, said)
+	if notes != 2 || len(m.kept) != 1 || m.kept[0].ID != aicfmac.MsgDisconnected {
+		t.Fatalf("%d notes, kept %+v", notes, m.kept)
+	}
+	m.kept = append(m.kept, aicboot.Reply{ID: 0x0044})
+	l.noteWhatTheFirmwareSaid(m, said)
+	if notes != 2 || len(m.kept) != 1 {
+		t.Fatalf("noted again: %d, kept %d", notes, len(m.kept))
+	}
+}
+
 func TestChoose(t *testing.T) {
 	nets := []aicfmac.Network{{SSID: "a", Security: aicfmac.Open, RSSI: -30}, {SSID: "b", Security: aicfmac.WPA2, RSSI: -50, MHz: 2412},
 		{SSID: "b", Security: aicfmac.WPA2, RSSI: -58, MHz: 5180, Band: aicfmac.Band5G}, {SSID: "c", Security: aicfmac.WPA2, RSSI: -40, MHz: 2437},
 		{SSID: "c", Security: aicfmac.WPA2, RSSI: -75, MHz: 5500, Band: aicfmac.Band5G}}
-	if n, err := choose(nets, "b"); err != nil || n.MHz != 5180 {
+	if n, err := choose(nets, "b", anyBand); err != nil || n.MHz != 5180 {
 		t.Fatalf("5 GHz a little weaker is still chosen: %+v %v", n, err)
 	}
-	if n, err := choose(nets, "c"); err != nil || n.MHz != 2437 {
+	if n, err := choose(nets, "c", anyBand); err != nil || n.MHz != 2437 {
 		t.Fatalf("5 GHz much weaker is not: %+v %v", n, err)
 	}
-	if _, err := choose(nets, "a"); !errors.Is(err, errNotWPA2) {
+	if _, err := choose(nets, "a", anyBand); !errors.Is(err, errNotWPA2) {
 		t.Fatalf("an open network: %v", err)
 	}
+	if n, err := choose(nets, "b", only2G4); err != nil || n.MHz != 2412 {
+		t.Fatalf("2.4 GHz alone: %+v %v", n, err)
+	}
+	if n, err := choose(nets, "c", only5G); err != nil || n.MHz != 5500 {
+		t.Fatalf("5 GHz alone: %+v %v", n, err)
+	}
+	if _, err := choose(nets[:2], "b", only5G); !errors.Is(err, errNotHeard) {
+		t.Fatalf("5 GHz alone, heard on 2.4 only: %v", err)
+	}
 	for _, name := range []string{"d", ""} {
-		if _, err := choose(nets, name); !errors.Is(err, errNotHeard) {
+		if _, err := choose(nets, name, anyBand); !errors.Is(err, errNotHeard) {
 			t.Fatalf("a network not heard (%q): %v", name, err)
 		}
 	}

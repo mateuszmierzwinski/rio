@@ -21,7 +21,8 @@ const (
 type messenger struct {
 	dev    device
 	kept   []aicboot.Reply
-	frames [][]byte // data frames that came, oldest first
+	frames [][]byte          // data frames that came, oldest first
+	say    func(text string) // what the firmware writes of itself is handed here; nil: dropped
 }
 
 // take reads the device once and keeps every message in what came.
@@ -35,6 +36,10 @@ func (m *messenger) take(within time.Duration) error {
 	}
 	switch {
 	case p.kind != packetBytes:
+	case isFirmwareText(p.bytes):
+		if m.say != nil {
+			m.say(firmwareText(p.bytes))
+		}
 	case aicfmac.IsData(p.bytes):
 		if len(m.frames) < keptMessages {
 			m.frames = append(m.frames, p.bytes)

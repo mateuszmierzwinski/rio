@@ -20,7 +20,8 @@ type link struct {
 	net       aicfmac.Network
 	station   byte
 	qos       bool
-	confirmed uint32 // frames sent that asked to be confirmed
+	confirmed uint32                        // frames sent that asked to be confirmed
+	note      func(format string, v ...any) // what happens on the link while it is kept
 }
 
 // fiveBonus is how much weaker, in dB, an access point on 5 GHz may be
@@ -30,8 +31,9 @@ const fiveBonus = 10
 
 // choose picks the access point to join among what was heard: of those
 // with this name that are guarded by WPA2, the strongest, with 5 GHz
-// counted fiveBonus stronger than it is heard.
-func choose(nets []aicfmac.Network, ssid string) (aicfmac.Network, error) {
+// counted fiveBonus stronger than it is heard. With a band named, only
+// access points on it are looked at.
+func choose(nets []aicfmac.Network, ssid string, only band) (aicfmac.Network, error) {
 	best, found, named := aicfmac.Network{}, false, aicfmac.Network{}
 	worth := func(n aicfmac.Network) int {
 		if n.Band == aicfmac.Band5G {
@@ -40,7 +42,7 @@ func choose(nets []aicfmac.Network, ssid string) (aicfmac.Network, error) {
 		return int(n.RSSI)
 	}
 	for _, n := range nets {
-		if n.SSID != ssid {
+		if n.SSID != ssid || !only.has(n) {
 			continue
 		}
 		named = n
@@ -152,12 +154,12 @@ func (l *link) handshake(m *messenger, b aicfmac.Bringup, hs *wpa.Handshake) err
 
 // join joins the network of this name with its key: scan, choose, be let
 // in, agree the keys.
-func join(m *messenger, b aicfmac.Bringup, ssid string, psk [32]byte, random randomSource, logger *log.Logger) (*link, *wpa.Handshake, error) {
+func join(m *messenger, b aicfmac.Bringup, want wanted, psk [32]byte, random randomSource, logger *log.Logger) (*link, *wpa.Handshake, error) {
 	nets, err := scan(m, b)
 	if err != nil {
 		return nil, nil, err
 	}
-	n, err := choose(nets, ssid)
+	n, err := choose(nets, want.ssid, want.only)
 	if err != nil {
 		return nil, nil, err
 	}

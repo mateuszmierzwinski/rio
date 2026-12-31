@@ -36,10 +36,11 @@ func displayName(ssid string) string {
 type settings struct {
 	network     string
 	keepAddress bool
+	only        band
 }
 
 // parseSettings reads the service's settings file: lines of name=value,
-// "network" and "address" (keep or dhcp); blank lines, lines that start
+// "network", "address" (keep or dhcp) and "band" (5 or 2.4); blank lines, lines that start
 // with # and names it does not know are passed over. A network's name is
 // taken as it stands after the "=", spaces inside it kept.
 func parseSettings(text string) settings {
@@ -54,7 +55,45 @@ func parseSettings(text string) settings {
 			s.network = value
 		case "address":
 			s.keepAddress = strings.TrimSpace(value) == "keep"
+		case "band":
+			s.only = parseBand(strings.TrimSpace(value))
 		}
 	}
 	return s
+}
+
+const firmwareTextType = 0x13 // a unit that is the firmware's own log text
+
+// isFirmwareText says whether a transfer is the firmware's log text.
+func isFirmwareText(transfer []byte) bool {
+	return len(transfer) >= 4 && transfer[2]&0x7f == firmwareTextType
+}
+
+// firmwareText is that text, bounded by the length the unit states and
+// with what is not printable left out.
+func firmwareText(transfer []byte) string {
+	if !isFirmwareText(transfer) {
+		return ""
+	}
+	n := min(int(transfer[0])|int(transfer[1])<<8, len(transfer)-4)
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' {
+			return ' '
+		}
+		if r < 0x20 || r > 0x7e {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(string(transfer[4:4+n])))
+}
+
+// parseBand reads a band's name: "5" or "2.4"; anything else is any band.
+func parseBand(text string) band {
+	switch text {
+	case "5":
+		return only5G
+	case "2.4":
+		return only2G4
+	}
+	return anyBand
 }
