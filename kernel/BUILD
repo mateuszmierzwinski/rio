@@ -919,6 +919,27 @@ cc_test(
     ],
 )
 
+# A USB device with no driver in the kernel, in a program's hands: what its
+# written requests say and the queue it reads from (plan K10.13). Pure.
+cc_library(
+    name = "usbraw",
+    srcs = ["src/core/usbraw.c"],
+    hdrs = ["src/core/usbraw.h"],
+    strip_include_prefix = "src",
+    deps = [":core_boot"],
+)
+
+cc_test(
+    name = "usbraw_test",
+    size = "small",
+    srcs = ["test/usbraw_test.c"],
+    deps = [
+        ":core_boot",
+        ":ktest",
+        ":usbraw",
+    ],
+)
+
 # The USB audio class's descriptors and requests (plan K10.2). Pure.
 cc_library(
     name = "usbaudio",
@@ -3162,6 +3183,7 @@ cc_library(
         "src/kernel/pcmdev.c",
         "src/kernel/usbaudio.c",
         "src/kernel/usbbt.c",
+        "src/kernel/usbraw.c",
         "src/kernel/usbvideo.c",
         "src/kernel/namedarea.c",
         "src/kernel/membership.c",
@@ -3254,6 +3276,7 @@ cc_library(
         "src/kernel/pcmdev.h",
         "src/kernel/usbaudio.h",
         "src/kernel/usbbt.h",
+        "src/kernel/usbraw.h",
         "src/kernel/usbvideo.h",
         "src/kernel/namedarea.h",
         "src/kernel/membership.h",
@@ -3310,6 +3333,7 @@ cc_library(
         ":handles",
         ":hibimage",
         ":hcistream",
+        ":usbraw",
         ":jpeghdr",
         ":jpuplan",
         ":kernel_areas",
@@ -3888,6 +3912,7 @@ cc_library(
         ":drivers_dmac",
         ":drivers_temp",
         ":hcistream",
+        ":usbraw",
         ":jpeghdr",
         ":jpuplan",
         ":kernel_procfs",

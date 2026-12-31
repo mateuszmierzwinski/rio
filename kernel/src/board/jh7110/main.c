@@ -68,6 +68,7 @@
 #include "kernel/hiddev.h"
 #include "kernel/usbaudio.h"
 #include "kernel/usbbt.h"
+#include "kernel/usbraw.h"
 #include "kernel/usbconfig.h"
 #include "kernel/usbdisk.h"
 #include "kernel/usbvideo.h"
@@ -2680,6 +2681,7 @@ static void start_the_usb_sound(void) {
     (void)procfs_add("/proc/usbconfig", usbconfig_text);
     (void)procfs_add_writer("/proc/usbconfig", usb_config_asked);
     (void)procfs_add("/proc/usbbt", usbbt_text);
+    (void)procfs_add("/proc/usbraw", usbraw_text);
     for (uint32_t device = 0; device < count; device++) {
         (void)usbaudio_attach(device);
         (void)usbvideo_attach(device);
@@ -2773,6 +2775,7 @@ static void usb_device_went(uint32_t device) {
     (void)usbaudio_gone(device);
     (void)usbvideo_gone(device);
     (void)usbbt_gone(device);
+    (void)usbraw_gone(device);
     usb_devices_waiting &= ~(1u << device);
     if (n >= 0) {
         diskctl_disk_went(usb_disk_name[n], a_volume_of_usb_disk_is_mounted((uint32_t)n), usbdisk_model((uint32_t)n));
@@ -2808,13 +2811,21 @@ static void watch_the_usb(void *arg) {
     }
 }
 
+/* A report from a pipe that is no keyboard's or mouse's: the Bluetooth
+ * dongle's, or a device's that a program holds. Each knows its own pipes. */
+static void reports_that_are_no_keyboards(void *ctx, uint32_t pipe, const uint8_t *data, uint32_t length) {
+    usbbt_report(ctx, pipe, data, length);
+    usbraw_report(ctx, pipe, data, length);
+}
+
 static void start_the_keyboards_and_mice(void) {
     const struct device_owner root_only = {0600u, 0u, 0u};
     int rc = hiddev_install(&root_only, cmdline_has(boot_cmdline, "minikern.hidlog"));
     (void)procfs_add("/proc/usb", hiddev_usb_text); /* whatever was found, a keyboard or not */
     start_the_usb_disks();
     (void)usbbt_install(&root_only); /* before the devices are looked at: a dongle there at boot is taken then */
-    hiddev_other_reports(usbbt_report);
+    (void)usbraw_install(&root_only);
+    hiddev_other_reports(reports_that_are_no_keyboards);
     start_the_usb_sound();
     start_the_disk_tool_files();
     if (sched_start_kernel_thread("usbwatch", watch_the_usb, NULL, USB_WATCH_PRIORITY) != KERR_OK) {
