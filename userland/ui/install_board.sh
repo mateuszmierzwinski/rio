@@ -56,6 +56,7 @@ apps/terminal:rio-terminal
 apps/vlc:rio-vlc
 apps/webcam:rio-webcam
 displayd:displayd:/sbin
+padd:rio-padd:/sbin
 "
 
 # on_board <command>: run it on the board, through the wired machine when one is named.

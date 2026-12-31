@@ -118,6 +118,7 @@ enum window_event_kind {
     EV_TAB = 8,      /* handle, x: the small tab pressed, or WINDOW_TAB_NEW for the "+" (the program switches, or opens one); y: 1 when the press was on the tab's close box (the program closes it) */
     EV_SHOWN = 9,    /* handle: the picture of its last REQ_SHOW has been composed, and the desktop reads the one before
                       * it no more: the program may draw into that one again */
+    EV_PAD = 10,     /* a game controller moved, came or went (pads.h says what each word holds); to the window in front */
     EV_LOOK = 7,     /* the look changed (the control's `look`): the program draws itself again in it */
 };
 

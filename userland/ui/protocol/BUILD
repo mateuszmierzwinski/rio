@@ -78,3 +78,23 @@ cc_test(
     copts = _COPTS,
     deps = [":shortcut"],
 )
+
+# Game controllers: the area the pad service writes and the desktop reads,
+# the Xbox report, and the event a window is handed (plan K10.13).
+cc_library(
+    name = "pads",
+    srcs = ["pads.c"],
+    hdrs = ["pads.h"],
+    copts = _COPTS,
+    includes = ["."],
+    visibility = ["//userland/ui:__subpackages__"],
+    deps = [":protocol"],
+)
+
+cc_test(
+    name = "pads_test",
+    size = "small",
+    srcs = ["pads_test.c"],
+    copts = _COPTS,
+    deps = [":pads"],
+)

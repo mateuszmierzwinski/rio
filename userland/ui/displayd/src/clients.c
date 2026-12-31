@@ -541,6 +541,14 @@ void clients_key(struct clients *c, uint32_t id, uint32_t keysym, bool down) {
     }
 }
 
+void clients_pad(struct clients *c, uint32_t id, uint32_t n, const struct pad *p) {
+    uint32_t i, handle;
+    if (clients_owner(c, id, &i, &handle)) {
+        const struct client_window *w = window_of(&c->client[i], handle);
+        send_event(c, i, pads_event(w != NULL && w->popup ? w->popup_of : handle, n, p));
+    }
+}
+
 uint32_t clients_pid(const struct clients *c, uint32_t id) {
     uint32_t i, handle;
     return clients_owner(c, id, &i, &handle) ? c->control->slot[i].pid : 0; /* the connection's own word of who it is */

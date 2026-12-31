@@ -15,6 +15,7 @@
 #include "desktop.h"
 #include "scene.h"
 #include "text.h"
+#include "pads.h"
 #include "window_proto.h"
 
 #define CLIENT_WINDOWS_MAX 8u
@@ -125,5 +126,9 @@ bool clients_on_close(const struct clients *c, uint32_t id, int32_t x, int32_t y
 
 /* A key for the program whose window `id` is (the focus). */
 void clients_key(struct clients *c, uint32_t id, uint32_t keysym, bool down);
+
+/* A game controller's change for the program whose window `id` is (the
+ * focus): pad `n` as it is now (protocol/pads.h). */
+void clients_pad(struct clients *c, uint32_t id, uint32_t n, const struct pad *p);
 
 #endif

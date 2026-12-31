@@ -13,3 +13,5 @@ areas boot
 # kernel's own DHCP (a script not listed here goes in default, as this does).
 # bluetoothd goes in default too (2026-12-30, plan P1.8): the panel shows its
 # icon only while the service runs; nothing waits for it.
+# padd, the pad service, goes in default too (2026-12-30, plan K10.13; after
+# areas, whose pad area it writes): it sleeps until a game controller reports.

@@ -18,6 +18,7 @@
 #include "canvas.h"
 #include "effects.h"
 #include "icons.h"
+#include "padview.h"
 #include "panes.h"
 #include "text.h"
 #include "ui.h"
@@ -68,6 +69,11 @@
 #define BOX_EDGE canvas_rgba(120, 135, 150, 90)
 #define SIDE_TINT canvas_rgba(80, 100, 130, 22)
 #define LIT canvas_rgba(60, 130, 210, 70)
+#define PAD_BODY (look_dark() ? 0xff2b3446u : 0xffdfe5ebu)  /* the controller's body */
+#define PAD_PLATE (look_dark() ? 0xff48546cu : 0xffb9c4ceu) /* a button nobody holds */
+#define PAD_GLOW canvas_rgba(60, 150, 235, 90)
+#define PAD_KNOB 11       /* a stick's knob: its radius */
+#define PAD_KNOB_REACH 13 /* how far it travels in its well */
 #define REFRESH_MS 2000 /* the rows are read again this often */
 
 static struct {
@@ -158,6 +164,8 @@ static int32_t row_height(const struct control *c) {
         return CHART_BAR_Y + CHART_BAR_H + 14 + (int32_t)c->parts * CHART_PART_ROW + 10;
     case CONTROL_SLIDER:
         return c->beside ? BESIDE_ROW : SLIDER_ROW;
+    case CONTROL_PAD:
+        return PADVIEW_H + 24;
     default:
         return SET_ROW;
     }
@@ -389,6 +397,40 @@ static void draw_named_control(const struct control *c, struct canvas_rect b, in
     }
 }
 
+/* One part of the controller's picture: lit in the accent with a glow
+ * round it while it is held, a quiet plate otherwise; a trigger fills as
+ * far as it is pulled, a stick's knob stands where the stick is. */
+static void draw_pad_part(const struct padview_part *p, const struct pad_state *st, int32_t x, int32_t y) {
+    struct canvas_rect b = {x + p->x, y + p->y, p->w, p->h};
+    int32_t radius = p->h / 2 < p->w / 2 ? p->h / 2 : p->w / 2, dx, dy;
+    bool lit = padview_lit(p, st);
+    if (lit) {
+        canvas_round_rect(&s.win.canvas, (struct canvas_rect){b.x - 5, b.y - 5, b.w + 10, b.h + 10}, radius + 5, PAD_GLOW);
+    }
+    canvas_round_rect(&s.win.canvas, b, radius, lit && p->kind != PADVIEW_TRIGGER ? ACCENT : PAD_PLATE);
+    if (p->kind == PADVIEW_TRIGGER) {
+        canvas_round_rect(&s.win.canvas, (struct canvas_rect){b.x, b.y, b.w * padview_pull(p, st) / 100, b.h}, radius, ACCENT);
+    }
+    if (p->kind == PADVIEW_STICK) {
+        padview_knob(p, st, PAD_KNOB_REACH, &dx, &dy);
+        canvas_round_rect(&s.win.canvas, (struct canvas_rect){b.x + b.w / 2 - PAD_KNOB + dx, b.y + b.h / 2 - PAD_KNOB + dy, 2 * PAD_KNOB, 2 * PAD_KNOB},
+                          PAD_KNOB, lit ? 0xffffffffu : GREY);
+    }
+    if (p->label != NULL) {
+        say(b.x + (b.w - canvas_text_width(&s.font, 12.0f, p->label)) / 2, b.y + b.h / 2 + 4, 12.0f, p->label, lit ? 0xffffffffu : INK);
+    }
+}
+
+/* A controller's picture: its body, then each part as the pad has it. */
+static void draw_pad(const struct control *c, int32_t y) {
+    uint32_t count;
+    const struct padview_part *part = padview_parts(&count);
+    canvas_round_rect(&s.win.canvas, (struct canvas_rect){VIEW_X + 10, y + PADVIEW_BODY_Y, PADVIEW_W - 20, PADVIEW_H - PADVIEW_BODY_Y - 6}, 70, PAD_BODY);
+    for (uint32_t i = 0; i < count; i++) {
+        draw_pad_part(&part[i], c->pad, VIEW_X, y);
+    }
+}
+
 static void draw_row(uint32_t i) {
     const struct control *c = &s.row[i];
     int32_t y = row_top(i);
@@ -404,6 +446,9 @@ static void draw_row(uint32_t i) {
         return;
     case CONTROL_CHART:
         draw_chart(c, y);
+        return;
+    case CONTROL_PAD:
+        draw_pad(c, y);
         return;
     default:
         draw_named_control(c, control_box(i), y, i == s.editing);
@@ -732,6 +777,21 @@ static void take_size(int32_t width, int32_t height) {
     }
 }
 
+/* A game controller changed: kept for its view, which is drawn again at
+ * once when it is the one shown (a pad that came or went changes the rows). */
+static void on_pad(const struct window_event *ev) {
+    struct pad p;
+    uint32_t n = pads_event_pad(ev, &p);
+    if (n < PADS_MAX) {
+        snprintf(p.name, sizeof p.name, "Controller %u", n + 1u);
+    }
+    panes_pad(n, &p);
+    if (strcmp(shown()->name, PANE_CONTROLLERS) == 0 && s.sliding >= s.rows && s.open >= s.rows) {
+        fill();
+        draw();
+    }
+}
+
 static void run(void) {
     struct window_event ev;
     for (;;) {
@@ -747,6 +807,8 @@ static void run(void) {
             take_size(ev.x, ev.y);
         } else if (got == 1 && ev.kind == EV_KEY && ev.down != 0) {
             on_key(ev.keysym);
+        } else if (got == 1 && ev.kind == EV_PAD) {
+            on_pad(&ev);
         } else if (got == 0 && s.sliding >= s.rows && s.open >= s.rows && s.editing >= s.rows) {
             fill(); /* the facts move: uptime, traffic, what is mounted */
             draw();

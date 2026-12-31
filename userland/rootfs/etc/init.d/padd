@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+description="the pad service: game controllers read from the kernel and handed to the desktop (plan K10.13)"
+command=/sbin/rio-padd
+respawn_policy=always
+respawn_delay=1s..10s
+respawn_max=5
+respawn_period=60s
+
+# The pad area the desktop reads is given by the policy the areas service
+# loads; without it the service has nowhere to write.
+depend() {
+	need areas
+	after areas
+}

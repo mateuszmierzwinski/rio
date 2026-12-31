@@ -134,6 +134,24 @@ cc_test(
     deps = [":tzfile"],
 )
 
+# The Xbox controller's layout as a picture's parts. Pure and host-tested.
+cc_library(
+    name = "padview",
+    srcs = ["src/padview.c"],
+    hdrs = ["src/padview.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+    deps = ["//userland/ui/protocol:pads"],
+)
+
+cc_test(
+    name = "padview_test",
+    size = "small",
+    srcs = ["test/padview_test.c"],
+    copts = _COPTS,
+    deps = [":padview"],
+)
+
 # System Settings (plan E4.13): a window of libui with a list of views. The
 # version it shows is the repository's series; a board build stamps the time
 # (build_board.sh), a host build says "not stamped".
@@ -150,9 +168,11 @@ cc_binary(
         "//userland/soundd:usbin",
         "//userland/ui/libui",
         "//userland/ui/protocol:desktop_settings",
+        "//userland/ui/protocol:pads",
         ":facts",
         ":mixer",
         ":netconf",
+        ":padview",
         ":soundapply",
         ":soundeffect",
         ":soundout",

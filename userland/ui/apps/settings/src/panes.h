@@ -16,6 +16,7 @@
 #include "canvas.h"
 #include "facts.h"
 #include "icons.h"
+#include "pads.h"
 
 #define CONTROLS_MAX 24u /* the Sound view: its five rows, an effect's eight parameters and their reset, the programs playing */
 #define OPTIONS_MAX 12u
@@ -31,6 +32,7 @@ enum control_kind {
     CONTROL_THUMBS, /* one of option[], chosen, each shown as its small picture thumb[] with its name */
     CONTROL_LIST,   /* item[0..items): a long list that scrolls; chosen is the one pressed */
     CONTROL_CHART,  /* part[0..parts): one bar divided among them, and each part named with its amount */
+    CONTROL_PAD,    /* a game controller's picture (padview.h): what `pad` holds glows on it */
 };
 
 #define THUMB_W 144 /* a thumbnail's size: a screen's shape */
@@ -73,6 +75,7 @@ struct control {
     uint32_t items;
     struct chart_part part[CHART_PARTS]; /* CHART */
     uint32_t parts;
+    const struct pad_state *pad; /* PAD: what the controller is doing, the view's */
 };
 
 struct pane {
@@ -90,6 +93,12 @@ struct pane {
 
 /* The views, top to bottom, and how many there are. */
 const struct pane *panes(uint32_t *count);
+
+#define PANE_CONTROLLERS "Game Controllers" /* the view's name */
+
+/* A game controller changed, came or went (the desktop's EV_PAD event): kept
+ * for the Game Controllers view. */
+void panes_pad(uint32_t n, const struct pad *p);
 
 /* The mixer: the volumes alone, for the small window the panel's sound icon
  * opens (`rio-settings mixer`). Not one of the views in the list. */

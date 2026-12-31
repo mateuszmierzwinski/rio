@@ -34,6 +34,7 @@
 #include "input.h"
 #include "launch.h"
 #include "menu.h"
+#include "padwatch.h"
 #include "picture.h"
 #include "wallpaper.h"
 #include "icons.h"
@@ -108,6 +109,7 @@ static struct {
     bool has_input;      /* the input ring or /dev/hid is there: the cursor is the pointer's */
     int hid_fd;          /* /dev/hid: a USB keyboard and mouse (E4.5); -1: none */
     struct hid_pointer hid;
+    struct padwatch pads;
     struct wm wm;
     uint32_t pointer_shape; /* the window_pointer the cursor shows */
     struct client_areas areas;
@@ -1251,6 +1253,22 @@ static void take_hid(const struct input_handler *handler) {
     (void)hid_drain(d.hid_fd, &d.hid, handler);
 }
 
+static void tell_a_pad(void *ctx, uint32_t front, uint32_t n, const struct pad *p) {
+    (void)ctx;
+    clients_pad(&d.clients, front, n, p);
+}
+
+/* The game controllers: what changed since the last frame goes to the
+ * focused window. The area is looked for again each few seconds until the
+ * policy gives it (the pad service may be installed after the desktop). */
+static void take_pads(void) {
+    static uint32_t frames;
+    if (d.pads.area == NULL && frames++ % 256u == 0) {
+        d.pads.area = pads_open(false);
+    }
+    (void)padwatch_look(&d.pads, d.wm.focus, tell_a_pad, NULL);
+}
+
 /* The topmost window's id; 0 with none. */
 static uint32_t top_window(void) {
     return d.scene.windows != 0 ? d.scene.window[d.scene.order[d.scene.windows - 1u]].id : 0u;
@@ -1338,6 +1356,7 @@ static void take_input(void) {
     uint32_t top = top_window();
     (void)input_drain(&d.input, &handler);
     take_hid(&handler);
+    take_pads();
     if (top_window() != top) {
         update_panel(); /* a window was raised: the panel's active button follows */
     }

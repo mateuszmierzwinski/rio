@@ -1094,6 +1094,34 @@ static uint32_t about_fill(struct control *out) {
     return n;
 }
 
+/* ── Game Controllers: the pads there are, and what each is doing ──────── */
+
+static struct pad controllers[PADS_MAX];
+
+void panes_pad(uint32_t n, const struct pad *p) {
+    if (n < PADS_MAX) {
+        controllers[n] = *p;
+    }
+}
+
+static uint32_t controllers_fill(struct control *out) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < PADS_MAX; i++) {
+        const struct pad *p = &controllers[i];
+        if (!p->present) {
+            continue;
+        }
+        fact_add(out, &n, FACT_NO_SHARE, p->name, "Xbox layout, by cable (USB %04x:%04x)", p->vendor, p->product);
+        out[n++] = (struct control){.kind = CONTROL_PAD, .id = i, .pad = &p->state};
+    }
+    if (n == 0) {
+        fact_add(out, &n, FACT_NO_SHARE, "", "No controller found. Plug in an Xbox controller by its cable.");
+    } else {
+        fact_add(out, &n, FACT_NO_SHARE, "", "Press a button or move a stick: it lights up here.");
+    }
+    return n;
+}
+
 /* ── Software Update: a button that has nothing to ask yet ─────────────── */
 
 enum { UPDATE_CHECK = 1 };
@@ -1125,6 +1153,7 @@ static const struct pane all_panes[] = {
     {.name = "Storage", .icon = ICON_DRIVE, .about = "The disks in use and how full they are.", .fill = storage_fill},
     {.name = "Memory", .icon = ICON_MEMORY, .about = "Where this computer's memory is right now.", .fill = memory_fill},
     {.name = "Sound", .icon = ICON_MEDIA, .about = "Where sound goes, and how it is shaped.", .fill = sound_fill, .act = sound_act, .say = sound_say},
+    {.name = PANE_CONTROLLERS, .icon = ICON_APP, .about = "The game controllers plugged in, and what they are doing.", .fill = controllers_fill},
     {.name = "This RIO OS", .icon = ICON_HOME, .about = "What this system is.", .fill = about_fill},
     {.name = "Software Update", .icon = ICON_RESTART, .about = "The installed version and where new ones come from.", .fill = update_fill, .act = update_act},
 };

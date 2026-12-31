@@ -224,13 +224,15 @@ func TestTheBoardBootsOnScripts(t *testing.T) {
 	// bluetoothd is in default since 2026-12-30 (plan P1.8: the panel shows a
 	// Bluetooth icon when a dongle is there, which needs the service running);
 	// it waits for nothing and nothing waits for it.
+	// padd, the pad service, is in default since 2026-12-30 (plan K10.13): it
+	// needs areas, whose pad area it writes.
 	// timesyncd is in default since 2026-12-23: the boot no longer waits for
 	// the network's clock (Matt: the logo stayed for minutes).
-	if got := strings.Join(b.services(), " "); got != "areas binnacle bluetoothd displayd hostname network qmcd soundd sshd statsd timesyncd" {
+	if got := strings.Join(b.services(), " "); got != "areas binnacle bluetoothd displayd hostname network padd qmcd soundd sshd statsd timesyncd" {
 		t.Fatalf("services %s", got)
 	}
 	boot, def := b.startOrder("boot"), b.startOrder("default")
-	if fmt.Sprint(boot) != "[[areas hostname]]" || fmt.Sprint(def) != "[[areas bluetoothd network qmcd sshd statsd timesyncd] [binnacle displayd soundd]]" {
+	if fmt.Sprint(boot) != "[[areas hostname]]" || fmt.Sprint(def) != "[[areas bluetoothd network qmcd sshd statsd timesyncd] [binnacle displayd padd soundd]]" {
 		t.Fatalf("start order: boot %v, default %v", boot, def)
 	}
 	for _, levels := range [][][]string{boot, def} {
@@ -286,11 +288,12 @@ func (b *board) checkCommands(t *testing.T) {
 		"soundd":      "supervise-daemon soundd --start " + pid("soundd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/soundd -x -D",
 		"displayd":    "supervise-daemon displayd --start " + pid("displayd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/displayd -g",
 		"binnacle":    "supervise-daemon binnacle --start " + pid("binnacle") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /bin/binnacle -quiet -data /var/lib/binnacle -journal-mode delete -http-addr :8131 -grpc-addr :8132",
+		"padd":        "supervise-daemon padd --start " + pid("padd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/rio-padd",
 		"hostname":    "hostname -F /etc/hostname",
 		"areactl":     "areactl -dir /etc/rio/areas.d",
 		"rio-network": "rio-network boot",
 	}
-	if len(b.procs.runs) != 11 {
+	if len(b.procs.runs) != 12 {
 		t.Fatalf("%d programs ran", len(b.procs.runs))
 	}
 	for _, r := range b.procs.runs {
