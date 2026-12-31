@@ -23,7 +23,7 @@
 #define MENU_WIDTH 264
 #define MENU_SUB_WIDTH 220
 #define MENU_SEARCH_MAX 32u
-#define MENU_ROWS_MAX 12u
+#define MENU_ROWS_MAX (LAUNCH_OWN_ROWS + LAUNCH_SUBMENUS)
 
 struct menu {
     char search[MENU_SEARCH_MAX]; /* what was typed; empty: the Menu's own rows and the submenus */

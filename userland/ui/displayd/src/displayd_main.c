@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <spawn.h>
@@ -547,6 +548,7 @@ static void take_the_desktop_folder(int32_t width, int32_t height) {
     (void)mkdir("/root/.config", 0700);
     (void)mkdir("/root/.config/rio", 0700);
     (void)mkdir(LAUNCH_DESKTOP_DIR, 0755);
+    (void)mkdir(LAUNCH_MENU_DIR, 0755);
     launch_screen(desktop_panel_at(width, height).x, height);
     launch_places_take(text);
 }
@@ -2017,6 +2019,8 @@ struct looked {
     uint32_t volumes;
     struct launch_file file[LAUNCH_FILES]; /* what is in the desktop's folder */
     uint32_t files;
+    struct launch_shortcut shortcut[LAUNCH_SHORTCUTS]; /* the shortcuts of the Menu's folder */
+    uint32_t shortcuts;
     bool pulled_said;                /* the kernel's line about disks pulled out in use was there */
     uint32_t pulled;                 /* its count */
     char pulled_model[LAUNCH_MODEL]; /* and the last such disk */
@@ -2073,12 +2077,70 @@ static void look_at_the_desktop_folder(struct looked *l) {
         }
         snprintf(l->file[l->files].name, LAUNCH_FILE_NAME, "%s", e->d_name);
         l->file[l->files].dir = S_ISDIR(st.st_mode);
+        if (!S_ISDIR(st.st_mode) && shortcut_is(e->d_name)) {
+            char path[sizeof LAUNCH_DESKTOP_DIR + LAUNCH_FILE_NAME + 2u];
+            snprintf(path, sizeof path, "%s/%s", LAUNCH_DESKTOP_DIR, e->d_name);
+            (void)shortcut_read(path, &l->file[l->files].s); /* no target: it stays a file */
+        }
         l->file[l->files++].modified = (long long)st.st_mtime;
     }
     if (dir != NULL) {
         closedir(dir);
     }
     qsort(l->file, l->files, sizeof l->file[0], by_file_name);
+}
+
+static int by_folder_and_name(const void *a, const void *b) {
+    const struct launch_shortcut *x = a, *y = b;
+    int first = strcasecmp(x->folder, y->folder);
+    return first != 0 ? first : strcasecmp(x->s.name, y->s.name);
+}
+
+/* The shortcut files of folder `path` taken as the ones of the Menu's
+ * folder `folder` ("" for the Menu's own), while there is room. Ones that
+ * cannot be read or name no program are passed over. */
+static void look_at_the_shortcuts_in(struct looked *l, const char *path, const char *folder) {
+    DIR *dir = opendir(path);
+    const struct dirent *e;
+    char file[320];
+    while (dir != NULL && l->shortcuts < LAUNCH_SHORTCUTS && (e = readdir(dir)) != NULL) {
+        struct launch_shortcut *s = &l->shortcut[l->shortcuts];
+        if (e->d_name[0] == '.' || !shortcut_is(e->d_name) || snprintf(file, sizeof file, "%s/%s", path, e->d_name) >= (int)sizeof file) {
+            continue;
+        }
+        memset(s, 0, sizeof *s);
+        if (shortcut_read(file, &s->s) == 0) {
+            snprintf(s->folder, sizeof s->folder, "%.*s", (int)sizeof s->folder - 1, folder);
+            l->shortcuts++;
+        }
+    }
+    if (dir != NULL) {
+        closedir(dir);
+    }
+}
+
+/* The Menu's folder read (Matt, 2026-12-30): its shortcuts, and those of
+ * each folder in it, in the order of their folders' and their own names. */
+static void look_at_the_menu_folder(struct looked *l) {
+    DIR *dir = opendir(LAUNCH_MENU_DIR);
+    const struct dirent *e;
+    struct stat st;
+    char path[sizeof LAUNCH_MENU_DIR + LAUNCH_FOLDER_NAME + 2u];
+    memset(l->shortcut, 0, sizeof l->shortcut);
+    l->shortcuts = 0;
+    look_at_the_shortcuts_in(l, LAUNCH_MENU_DIR, "");
+    while (dir != NULL && (e = readdir(dir)) != NULL) {
+        if (e->d_name[0] != '.' && strlen(e->d_name) < LAUNCH_FOLDER_NAME && fstatat(dirfd(dir), e->d_name, &st, 0) == 0 &&
+            S_ISDIR(st.st_mode)) {
+            snprintf(path, sizeof path, "%s/%s", LAUNCH_MENU_DIR, e->d_name);
+            look_at_the_shortcuts_in(l, path, e->d_name);
+        }
+    }
+    if (dir != NULL) {
+        closedir(dir);
+    }
+    memset(&l->shortcut[l->shortcuts], 0, (LAUNCH_SHORTCUTS - l->shortcuts) * sizeof l->shortcut[0]);
+    qsort(l->shortcut, l->shortcuts, sizeof l->shortcut[0], by_folder_and_name);
 }
 
 /* The icons' places, when the frame's thread left some to keep, written to
@@ -2115,6 +2177,7 @@ static void look_at_the_files(struct looked *l) {
     l->zone_changed = stat("/etc/localtime", &st) == 0 ? st.st_mtime : 0;
     look_at_the_disks(l);
     look_at_the_desktop_folder(l);
+    look_at_the_menu_folder(l);
     write_the_places();
 }
 
@@ -2214,6 +2277,9 @@ static void take_the_blank_disks(const struct looked *l) {
     char names[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME];
     bool volumes_changed = launch_take_removable(l->volume, l->volumes), files_changed = launch_take_files(l->file, l->files);
     memcpy(names, l->blank, sizeof names);
+    if (launch_take_shortcuts(l->shortcut, l->shortcuts)) {
+        close_menu(); /* its rows are others now */
+    }
     if (launch_take_unformatted(names, l->blanks) || volumes_changed || files_changed) {
         d.icon = -1; /* the icons are others, and so are their numbers */
         d.grabbed = -1;

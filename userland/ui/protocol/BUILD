@@ -59,3 +59,22 @@ cc_binary(
     copts = _COPTS,
     deps = [":clipboard"],
 )
+
+# A shortcut file (.lnk): the Menu and the desktop show them, Files starts
+# and edits them.
+cc_library(
+    name = "shortcut",
+    srcs = ["shortcut.c"],
+    hdrs = ["shortcut.h"],
+    copts = _COPTS,
+    includes = ["."],
+    visibility = ["//userland/ui:__subpackages__"],
+)
+
+cc_test(
+    name = "shortcut_test",
+    size = "small",
+    srcs = ["shortcut_test.c"],
+    copts = _COPTS,
+    deps = [":shortcut"],
+)

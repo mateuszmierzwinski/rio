@@ -1,6 +1,7 @@
 /* Files' pure part (src/files.h): order, paths, the grid, history, sizes,
  * and names a hostile disk could hold. */
 #include "files.h"
+#include "shortcut_form.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -207,7 +208,35 @@ static void test_opening_never_runs_a_file(void) {
     CHECK(files_opening_of(FILEKIND_UNKNOWN, "data.bin").how == FILES_OPEN_NOTHING && files_opening_of(FILEKIND_UNKNOWN, "x.txt").how == FILES_OPEN_NOTHING);
 }
 
+/* A shortcut's Details: keys go to the field typed into, Tab and the arrows
+ * change it, and it can be saved once it has a name and a program's full path. */
+static void test_a_shortcuts_form_is_typed_into(void) {
+    struct shortcut_form form;
+    uint32_t room = 0;
+    char file[16];
+    memset(&form, 0, sizeof form);
+    CHECK(!shortcut_form_ready(&form) && shortcut_form_key(&form, 'A') && shortcut_form_key(&form, 'b'));
+    CHECK(strcmp(form.s.name, "Ab") == 0 && shortcut_form_key(&form, 0xff08u) && strcmp(form.s.name, "A") == 0);
+    CHECK(shortcut_form_key(&form, 0xff09u) && form.field == FORM_TARGET && shortcut_form_key(&form, 'x') && !shortcut_form_ready(&form));
+    CHECK(shortcut_form_key(&form, 0xff08u) && shortcut_form_key(&form, 0xff08u) && form.s.target[0] == '\0'); /* nothing left to take: nothing happens */
+    CHECK(shortcut_form_key(&form, '/') && !shortcut_form_ready(&form) && shortcut_form_key(&form, 'p') && shortcut_form_ready(&form));
+    CHECK(shortcut_form_key(&form, 0xff52u) && form.field == FORM_NAME && shortcut_form_key(&form, 0xff52u) && form.field == FORM_ICON);
+    CHECK(shortcut_form_key(&form, 0xff54u) && form.field == FORM_NAME && !shortcut_form_key(&form, 0xffe1u)); /* Shift is nobody's */
+    form.field = FORM_ICON;
+    for (uint32_t i = 0; i < 2u * SHORTCUT_ICON; i++) {
+        CHECK(shortcut_form_key(&form, 'i'));
+    }
+    CHECK(strlen(form.s.icon) == SHORTCUT_ICON - 1u); /* never past its room */
+    CHECK(strcmp(shortcut_form_label(FORM_TARGET), "Program") == 0 && shortcut_form_label(9)[0] == '\0');
+    CHECK(shortcut_form_value(&form, FORM_ARGUMENTS, &room) == form.s.arguments && room == SHORTCUT_ARGUMENTS);
+    CHECK(shortcut_form_value(&form, FORM_FIELDS, &room) == NULL);
+    CHECK(shortcut_form_file_name("Paint", file, sizeof file) && strcmp(file, "Paint.lnk") == 0);
+    CHECK(shortcut_form_file_name("Paint.LNK", file, sizeof file) && strcmp(file, "Paint.LNK") == 0);
+    CHECK(!shortcut_form_file_name("", file, sizeof file) && !shortcut_form_file_name("A name that is too long", file, sizeof file));
+}
+
 int main(void) {
+    test_a_shortcuts_form_is_typed_into();
     test_the_content_chooses_the_program();
     test_opening_never_runs_a_file();
     test_disks_that_wait_to_be_opened();

@@ -16,9 +16,10 @@
 #include "canvas.h"
 #include "effects.h"
 #include "icons.h"
+#include "shortcut.h"
 #include "text.h"
 
-#define LAUNCH_ARGS_MAX 4u
+#define LAUNCH_ARGS_MAX (SHORTCUT_ARGV + 1u) /* a program's path and what a shortcut may give it */
 
 struct launch_entry {
     enum icon icon;
@@ -101,8 +102,44 @@ bool launch_pulled(const char *proc_diskctl, uint32_t *count, char model[LAUNCH_
 const struct launch_entry *launch_pulled_warning(const char *model);
 
 
-/* The Menu's submenus (Matt, 2026-12-27; Multimedia 2026-12-29), in the order it shows them. */
+/* The Menu's own submenus (Matt, 2026-12-27; Multimedia 2026-12-29), in the
+ * order it shows them. LAUNCH_CATEGORIES is how many RIO brings; the folders
+ * of the Menu's folder come after them (launch_categories counts them all). */
 enum launch_category { LAUNCH_ACCESSORIES, LAUNCH_GAMES, LAUNCH_GRAPHICS, LAUNCH_MULTIMEDIA, LAUNCH_SYSTEM, LAUNCH_CATEGORIES };
+
+/* ── the Menu's folder (Matt, 2026-12-30) ──────────────────────────────────
+ * "Add menu entries (dynamic). Those should be shortcuts same as Windows
+ * does with their MenuStart directory. Subdir there is subdir in menu.
+ * Shortcut in folder is icon in menu." and "The menu path for user is in
+ * ~/.menu".
+ *
+ * A shortcut file (shortcut.h) in LAUNCH_MENU_DIR is a row of the Menu
+ * itself, after RIO's own; one in a folder there is a row of the submenu of
+ * that name: RIO's own when it has one called so (letters' case aside), a
+ * new one after them otherwise. A shortcut called as a row already there
+ * takes that row's place, so a program RIO brings can be given other
+ * arguments. Folders inside folders are not shown: the Menu has one sheet
+ * beside it, not a chain of them. */
+#define LAUNCH_MENU_DIR "/root/.menu"
+#define LAUNCH_SHORTCUTS 48u     /* shortcuts of the Menu's folder taken, at most */
+#define LAUNCH_FOLDER_NAME 24u
+#define LAUNCH_SUBMENUS 8u       /* submenus in all: RIO's and the folders' */
+#define LAUNCH_OWN_ROWS 6u       /* programs in the Menu itself, at most: with the submenus it must fit a 720-line screen */
+#define LAUNCH_SUBMENU_ROWS 16u  /* a submenu's rows, at most */
+
+struct launch_shortcut {
+    char folder[LAUNCH_FOLDER_NAME]; /* the folder it is in; "": the Menu's own */
+    struct shortcut s;
+};
+
+/* The Menu folder's shortcuts as a look found them (each wholly set, so
+ * that two looks of the same files compare equal), taken into the Menu. The
+ * ones that find no room (a ninth submenu, a seventeenth row) are left out.
+ * True when they are others than before. */
+bool launch_take_shortcuts(const struct launch_shortcut *s, uint32_t count);
+
+/* How many submenus the Menu has now. */
+uint32_t launch_categories(void);
 
 const char *launch_category_name(enum launch_category c);
 enum icon launch_category_icon(enum launch_category c);
@@ -124,10 +161,12 @@ struct launch_file {
     char name[LAUNCH_FILE_NAME];
     bool dir;
     long long modified; /* seconds since 1970 */
+    struct shortcut s;  /* a shortcut file's own words: its icon starts that program; no target for any other file */
 };
 
 /* The desktop folder's entries as a look found them, taken as icons (a
- * folder opens in Files, a file in the editor). True when they changed. */
+ * folder opens in Files, a file in the editor, a shortcut starts its
+ * program under its own name and icon). True when they changed. */
 bool launch_take_files(const struct launch_file *f, uint32_t count);
 
 /* The screen the icons stand on: `width` pixels of it are the desktop's

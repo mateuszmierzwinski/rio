@@ -53,6 +53,12 @@ void icon_draw(struct canvas *c, enum icon which, int32_t x, int32_t y, int32_t 
  * installed: RIO's tree holds none of them. */
 void icon_use_picture(enum icon which, const struct canvas *picture);
 
+/* The icon a shortcut file names ("folder", "terminal", "media", ...: letters'
+ * case aside), or ICON_APP for no name or one that is none of them; and the
+ * name icon `which` goes by, "" for one a shortcut cannot name. */
+enum icon icon_named(const char *name);
+const char *icon_shortcut_name(enum icon which);
+
 /* **The desktop's own icons are pictures** (Matt, 2026-12-28 and -29: the
  * glass style of his sheet, redrawn as RIO's own: userland/ui/icons/). This
  * reads them from `dir` (/usr/share/rio/icons on the board), each in up to

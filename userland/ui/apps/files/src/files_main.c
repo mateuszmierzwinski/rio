@@ -29,6 +29,7 @@
 #include "files.h"
 #include "files_io.h"
 #include "icons.h"
+#include "shortcut_form.h"
 #include "text.h"
 #include "clipboard.h"
 #include "ui.h"
@@ -57,9 +58,10 @@
 #define TERMINAL "/usr/bin/rio-terminal"
 #define EDITOR "/bin/nano"
 
-enum sheet { SHEET_NONE, SHEET_NAME, SHEET_DETAILS };
+enum sheet { SHEET_NONE, SHEET_NAME, SHEET_DETAILS, SHEET_SHORTCUT };
+enum naming { NAMING_A_FOLDER, NAMING_A_TEXT_FILE, NAMING_A_SHORTCUT };
 /* The menu's rows. DO_COMPRESS + n packs the entry as files_compress_kind(n). */
-enum action { DO_OPEN = 1, DO_COPY, DO_PASTE, DO_NEW_FOLDER, DO_NEW_TEXT, DO_DETAILS, DO_EXTRACT, DO_COMPRESS };
+enum action { DO_OPEN = 1, DO_COPY, DO_PASTE, DO_NEW_FOLDER, DO_NEW_TEXT, DO_DETAILS, DO_EXTRACT, DO_NEW_SHORTCUT, DO_COMPRESS };
 #define SHEET_W 380
 #define SHEET_BUTTON_W 100
 #define SHEET_TRACK canvas_rgba(224, 228, 236, 255) /* what a field or a plain button lies on, over the sheet's white */
@@ -68,7 +70,8 @@ static const struct {
     const char *name, *path;
     enum icon icon;
 } places[] = {{"Root", "/", ICON_DRIVE},        {"Home", "/root", ICON_HOME},       {"Boot", "/boot", ICON_DRIVE},
-              {"Volumes", "/volumes", ICON_DISKS}, {"Programs", "/usr/bin", ICON_FOLDER}, {"Temporary", "/tmp", ICON_FOLDER}};
+              {"Volumes", "/volumes", ICON_DISKS}, {"Programs", "/usr/bin", ICON_FOLDER}, {"Temporary", "/tmp", ICON_FOLDER},
+              {"Menu", "/root/.menu", ICON_APPLICATIONS}}; /* the Menu's folder: its shortcuts are the Menu's rows */
 #define PLACES (sizeof places / sizeof places[0])
 
 static struct {
@@ -92,7 +95,8 @@ static struct {
     struct ui_popup popup;    /* the right-click menu */
     struct clipboard_area *clip;
     enum sheet sheet;         /* what is asked or told over the window */
-    bool naming_a_folder;     /* SHEET_NAME: a folder's name, else a text file's */
+    enum naming naming;       /* SHEET_NAME: of what the name is asked */
+    struct shortcut_form form; /* SHEET_SHORTCUT: the shortcut's words as they are typed */
     char new_name[FILES_NAME];
     char about[FILES_PATH];   /* SHEET_DETAILS: of what */
     struct files_details details;
@@ -211,7 +215,7 @@ static void draw_entry(struct canvas *c, uint32_t i) {
     if ((int32_t)i == f.selected) {
         canvas_round_rect(c, (struct canvas_rect){x + 4, y + 2, f.grid.cell_w - 8, f.grid.cell_h - 4}, 9, LIT);
     }
-    icon_draw(c, e->dir ? ICON_FOLDER : ICON_TEXT, x + (f.grid.cell_w - 44) / 2, y + 8, 44);
+    icon_draw(c, e->dir ? ICON_FOLDER : (shortcut_is(e->name) ? ICON_APP : ICON_TEXT), x + (f.grid.cell_w - 44) / 2, y + 8, 44);
     w = canvas_text_width(&f.font, 13.0f, e->name);
     w = w > f.grid.cell_w - 12 ? f.grid.cell_w - 12 : w;
     say_cut(c, x + (f.grid.cell_w - w) / 2, y + 70, 13.0f, e->name, f.grid.cell_w - 12, INK);
@@ -288,8 +292,12 @@ static void draw_foot(void) {
 
 /* ── the sheets: a name asked for, details told ───────────────────────── */
 
+static int32_t sheet_height(void) {
+    return f.sheet == SHEET_NAME ? 160 : 326;
+}
+
 static struct canvas_rect sheet_rect(void) {
-    int32_t h = f.sheet == SHEET_NAME ? 160 : 326;
+    int32_t h = sheet_height();
     if (f.alone) {
         return (struct canvas_rect){0, UI_CONTENT_TOP, WIDTH, HEIGHT - UI_CONTENT_TOP};
     }
@@ -312,7 +320,8 @@ static void draw_button(struct canvas *c, struct canvas_rect r, const char *labe
 static void draw_name_sheet(struct canvas *c, struct canvas_rect r) {
     char shown[FILES_NAME + 2];
     snprintf(shown, sizeof shown, "%s_", f.new_name);
-    canvas_text(c, &f.font, r.x + 18, r.y + 34, 16.0f, f.naming_a_folder ? "New folder" : "New text file", INK);
+    static const char *const titles[] = {"New folder", "New text file", "New shortcut"};
+    canvas_text(c, &f.font, r.x + 18, r.y + 34, 16.0f, titles[f.naming], INK);
     canvas_round_rect(c, (struct canvas_rect){r.x + 18, r.y + 52, r.w - 36, 34}, 8, SHEET_TRACK);
     say_cut(c, r.x + 28, r.y + 74, 13.0f, shown, r.w - 56, INK);
     draw_button(c, sheet_button(0), "Create", true);
@@ -350,6 +359,31 @@ static void draw_details_sheet(struct canvas *c, struct canvas_rect r) {
     draw_button(c, sheet_button(0), "OK", true);
 }
 
+/* Where field `i` of a shortcut's sheet is typed. */
+static struct canvas_rect shortcut_field(uint32_t i) {
+    struct canvas_rect r = sheet_rect();
+    return (struct canvas_rect){r.x + 110, r.y + 56 + (int32_t)i * 50, r.w - 128 - (i == FORM_ICON ? 44 : 0), 32};
+}
+
+/* A shortcut's Details (Matt, 2026-12-30): its name, the program it starts,
+ * what it gives the program, its icon; each can be typed anew and saved. */
+static void draw_shortcut_sheet(struct canvas *c, struct canvas_rect r) {
+    char shown[SHORTCUT_ARGUMENTS + 2];
+    canvas_text(c, &f.font, r.x + 18, r.y + 34, 16.0f, "Shortcut", INK);
+    say_cut(c, r.x + 110, r.y + 34, 12.0f, files_leaf(f.about), r.w - 128, GREY);
+    for (uint32_t i = 0; i < FORM_FIELDS; i++) {
+        struct canvas_rect at = shortcut_field(i);
+        uint32_t room = 0;
+        snprintf(shown, sizeof shown, "%s%s", shortcut_form_value(&f.form, i, &room), i == f.form.field ? "_" : "");
+        canvas_text(c, &f.font, r.x + 18, at.y + 21, 12.5f, shortcut_form_label(i), GREY);
+        canvas_round_rect(c, at, 8, i == f.form.field ? LIT : SHEET_TRACK);
+        say_cut(c, at.x + 10, at.y + 21, 13.0f, shown, at.w - 20, INK);
+    }
+    icon_draw(c, icon_named(f.form.s.icon), r.x + r.w - 18 - 32, shortcut_field(FORM_ICON).y, 32);
+    draw_button(c, sheet_button(0), "Save", shortcut_form_ready(&f.form));
+    draw_button(c, sheet_button(1), "Cancel", false);
+}
+
 static void draw_sheet(void) {
     struct canvas *c = &f.win.canvas;
     struct canvas_rect r = sheet_rect();
@@ -362,6 +396,8 @@ static void draw_sheet(void) {
     canvas_round_rect(c, r, f.alone ? 0 : 12, look_field(255));
     if (f.sheet == SHEET_NAME) {
         draw_name_sheet(c, r);
+    } else if (f.sheet == SHEET_SHORTCUT) {
+        draw_shortcut_sheet(c, r);
     } else {
         draw_details_sheet(c, r);
     }
@@ -529,6 +565,22 @@ static bool open_a_waiting_disk(int32_t i) {
     return true;
 }
 
+/* A shortcut started: its program, with its arguments, not waited for. */
+static void start_shortcut(const char *path) {
+    struct shortcut s;
+    char parts[SHORTCUT_ARGUMENTS];
+    const char *argv[SHORTCUT_ARGV + 2u];
+    if (shortcut_read(path, &s) != 0 || shortcut_argv(&s, parts, argv) == 0u) {
+        snprintf(f.status, sizeof f.status, "   |   %.24s: no program set", files_leaf(path));
+        return;
+    }
+    if (fork() == 0) {
+        (void)setsid();
+        execv(argv[0], (char *const *)argv);
+        _exit(127);
+    }
+}
+
 static void open_entry(int32_t i) {
     char path[FILES_PATH];
     if (i < 0 || (uint32_t)i >= f.list.n || !files_join(f.path, f.list.e[i].name, path)) {
@@ -541,6 +593,8 @@ static void open_entry(int32_t i) {
         show(path, true);
     } else if (f.choose != CHOOSE_NOTHING) {
         choose_file(i);
+    } else if (shortcut_is(f.list.e[i].name)) {
+        start_shortcut(path);
     } else {
         edit(path);
     }
@@ -606,12 +660,13 @@ static void paste_here(void) {
 }
 
 /* The sheet that asks the new thing's name, with the first free one offered. */
-static void ask_a_name(bool folder) {
+static void ask_a_name(enum naming what) {
+    static const char *const first[] = {"New folder", "New file.txt", "New shortcut.lnk"};
     char path[FILES_PATH];
     struct stat st;
-    f.naming_a_folder = folder;
+    f.naming = what;
     for (uint32_t attempt = 0; attempt < 100u; attempt++) {
-        files_free_name(folder ? "New folder" : "New file.txt", attempt, f.new_name);
+        files_free_name(first[what], attempt, f.new_name);
         if (!files_join(f.path, f.new_name, path) || lstat(path, &st) != 0) {
             break;
         }
@@ -619,19 +674,65 @@ static void ask_a_name(bool folder) {
     f.sheet = SHEET_NAME;
 }
 
+/* The shortcut at f.about read into the form and its sheet put up; one
+ * that says nothing yet is named after its file. */
+static void edit_the_shortcut(void) {
+    memset(&f.form, 0, sizeof f.form);
+    (void)shortcut_read(f.about, &f.form.s);
+    f.form.field = f.form.s.target[0] == '\0' ? FORM_TARGET : FORM_NAME;
+    f.sheet = SHEET_SHORTCUT;
+}
+
+/* A new shortcut file called by the name asked (".lnk" after it when it has
+ * none), then its sheet, for the program it is to start. */
+static void create_a_shortcut(void) {
+    char name[FILES_NAME];
+    int rc = shortcut_form_file_name(f.new_name, name, sizeof name) ? files_make_file(f.path, name) : -1;
+    say_status(rc == 0 ? "Made" : "Not made", f.new_name, rc != 0);
+    f.sheet = SHEET_NONE;
+    show_again(rc == 0 ? name : NULL);
+    if (rc == 0 && files_join(f.path, name, f.about)) {
+        edit_the_shortcut();
+    }
+}
+
 static void create_named(void) {
-    int rc = f.naming_a_folder ? files_make_folder(f.path, f.new_name) : files_make_file(f.path, f.new_name);
+    int rc;
+    if (f.naming == NAMING_A_SHORTCUT) {
+        create_a_shortcut();
+        return;
+    }
+    rc = f.naming == NAMING_A_FOLDER ? files_make_folder(f.path, f.new_name) : files_make_file(f.path, f.new_name);
     say_status(rc == 0 ? "Made" : "Not made", f.new_name, rc != 0);
     f.sheet = SHEET_NONE;
     show_again(f.new_name);
 }
 
-/* Details of the selected entry, or of the folder shown when none is. */
+/* The form written to its file. The sheet stays up when it could not be. */
+static void save_the_shortcut(void) {
+    if (!shortcut_form_ready(&f.form)) {
+        return;
+    }
+    if (shortcut_write(f.about, &f.form.s) != 0) {
+        say_status("Not saved", files_leaf(f.about), true);
+        return;
+    }
+    say_status("Saved", files_leaf(f.about), false);
+    f.sheet = SHEET_NONE;
+    if (!f.alone) {
+        show_again(files_leaf(f.about)); /* its size is another now */
+    }
+}
+
+/* Details of the selected entry, or of the folder shown when none is. A
+ * shortcut's are its own words, to be set. */
 static void tell_details(void) {
     if (f.selected < 0 || !files_join(f.path, f.list.e[f.selected].name, f.about)) {
         snprintf(f.about, sizeof f.about, "%s", f.path);
     }
-    if (files_details_of(f.about, &f.details) == 0) {
+    if (files_details_of(f.about, &f.details) == 0 && !f.details.dir && shortcut_is(files_leaf(f.about))) {
+        edit_the_shortcut();
+    } else if (files_details_of(f.about, &f.details) == 0) {
         f.sheet = SHEET_DETAILS;
     } else {
         say_status("No details of", files_leaf(f.about), true);
@@ -674,14 +775,15 @@ static void do_action(uint32_t action) {
     case DO_OPEN: open_entry(f.selected); break;
     case DO_COPY: copy_selected(); break;
     case DO_PASTE: paste_here(); break;
-    case DO_NEW_FOLDER: ask_a_name(true); break;
-    case DO_NEW_TEXT: ask_a_name(false); break;
+    case DO_NEW_FOLDER: ask_a_name(NAMING_A_FOLDER); break;
+    case DO_NEW_TEXT: ask_a_name(NAMING_A_TEXT_FILE); break;
+    case DO_NEW_SHORTCUT: ask_a_name(NAMING_A_SHORTCUT); break;
     case DO_DETAILS: tell_details(); break;
     default: break;
     }
 }
 
-static const struct ui_popup_item new_kinds[] = {{"Text file", DO_NEW_TEXT, false, NULL, 0}};
+static const struct ui_popup_item new_kinds[] = {{"Text file", DO_NEW_TEXT, false, NULL, 0}, {"Shortcut", DO_NEW_SHORTCUT, false, NULL, 0}};
 static const struct ui_popup_item pack_kinds[FILES_COMPRESS_KINDS] = {
     {"Zip (.zip)", DO_COMPRESS + 0, false, NULL, 0},        {"7-Zip (.7z)", DO_COMPRESS + 1, false, NULL, 0},
     {"Tar, gzip (.tar.gz)", DO_COMPRESS + 2, false, NULL, 0}, {"Tar, xz (.tar.xz)", DO_COMPRESS + 3, false, NULL, 0},
@@ -695,7 +797,7 @@ static struct ui_popup_item on_entry[] = {{"Open", DO_OPEN, false, NULL, 0},
                                           {NULL, 0, false, NULL, 0},
                                           {"Details", DO_DETAILS, false, NULL, 0}};
 static struct ui_popup_item on_folder[] = {{"New folder", DO_NEW_FOLDER, false, NULL, 0},
-                                           {"New file", 0, false, new_kinds, 1},
+                                           {"New file", 0, false, new_kinds, 2},
                                            {"Paste", DO_PASTE, false, NULL, 0},
                                            {NULL, 0, false, NULL, 0},
                                            {"Details", DO_DETAILS, false, NULL, 0}};
@@ -724,12 +826,29 @@ static void open_popup(int32_t x, int32_t y) {
     }
 }
 
+/* A press on a shortcut's sheet: a field is the one typed into, Save writes, Cancel leaves it as it was. */
+static void press_shortcut_sheet(int32_t x, int32_t y, bool on_save, bool on_cancel) {
+    for (uint32_t i = 0; i < FORM_FIELDS; i++) {
+        struct canvas_rect at = shortcut_field(i);
+        if (x >= at.x && x < at.x + at.w && y >= at.y && y < at.y + at.h) {
+            f.form.field = i;
+        }
+    }
+    if (on_save) {
+        save_the_shortcut();
+    } else if (on_cancel) {
+        f.sheet = SHEET_NONE;
+    }
+}
+
 /* A press with a sheet up: its buttons. */
 static void press_sheet(int32_t x, int32_t y) {
     struct canvas_rect ok = sheet_button(0), cancel = sheet_button(1);
     bool on_ok = x >= ok.x && x < ok.x + ok.w && y >= ok.y && y < ok.y + ok.h;
     bool on_cancel = x >= cancel.x && x < cancel.x + cancel.w && y >= cancel.y && y < cancel.y + cancel.h;
-    if (f.sheet == SHEET_NAME && on_ok && f.new_name[0] != '\0') {
+    if (f.sheet == SHEET_SHORTCUT) {
+        press_shortcut_sheet(x, y, on_ok, on_cancel);
+    } else if (f.sheet == SHEET_NAME && on_ok && f.new_name[0] != '\0') {
         create_named();
     } else if (on_ok || (f.sheet == SHEET_NAME && on_cancel)) {
         f.sheet = SHEET_NONE;
@@ -740,6 +859,10 @@ static void press_sheet(int32_t x, int32_t y) {
 static void sheet_key(uint32_t keysym) {
     if (keysym == 0xff1bu || (f.sheet == SHEET_DETAILS && keysym == 0xff0du)) {
         f.sheet = SHEET_NONE;
+    } else if (f.sheet == SHEET_SHORTCUT && keysym == 0xff0du) {
+        save_the_shortcut();
+    } else if (f.sheet == SHEET_SHORTCUT) {
+        (void)shortcut_form_key(&f.form, keysym);
     } else if (f.sheet == SHEET_NAME && keysym == 0xff0du && f.new_name[0] != '\0') {
         create_named();
     } else if (f.sheet == SHEET_NAME) {
@@ -954,7 +1077,8 @@ static int without_a_window(int argc, char **argv) {
 }
 
 /* One sheet in a small window of its own: `-new folder|text <folder>` asks
- * the name and makes it there, `-details <path>` tells of it. False when
+ * the name and makes it there (`-new shortcut` then asks what it starts),
+ * `-details <path>` tells of it. False when
  * argv asks neither, or there is nothing to tell. */
 static bool a_sheet_alone(int argc, char **argv) {
     bool naming = argc == 4 && strcmp(argv[1], "-new") == 0, telling = argc == 3 && strcmp(argv[1], "-details") == 0;
@@ -965,7 +1089,7 @@ static bool a_sheet_alone(int argc, char **argv) {
     f.selected = -1;
     snprintf(f.path, sizeof f.path, "%s", naming ? argv[3] : argv[2]);
     if (naming) {
-        ask_a_name(strcmp(argv[2], "folder") == 0);
+        ask_a_name(strcmp(argv[2], "folder") == 0 ? NAMING_A_FOLDER : (strcmp(argv[2], "shortcut") == 0 ? NAMING_A_SHORTCUT : NAMING_A_TEXT_FILE));
     } else {
         tell_details();
     }
@@ -974,9 +1098,9 @@ static bool a_sheet_alone(int argc, char **argv) {
 
 /* The program as one sheet: its small window, until the sheet is done with. */
 static int run_alone(void) {
-    int32_t tall = f.sheet == SHEET_NAME ? 160 : 326;
-    if (ui_connect(&f.ui) != 0 ||
-        ui_window_open(&f.ui, &f.win, SHEET_W, tall + UI_CONTENT_TOP, f.sheet == SHEET_NAME ? "Files: New" : "Files: Details") != 0) {
+    static const char *const titles[] = {"Files", "Files: New", "Files: Details", "Files: Shortcut"};
+    int32_t tall = f.sheet == SHEET_NAME && f.naming != NAMING_A_SHORTCUT ? 160 : 326; /* a new shortcut's own sheet comes after its name's */
+    if (ui_connect(&f.ui) != 0 || ui_window_open(&f.ui, &f.win, SHEET_W, tall + UI_CONTENT_TOP, titles[f.sheet]) != 0) {
         fprintf(stderr, "rio-files: %s\n", strerror(errno));
         return 1;
     }

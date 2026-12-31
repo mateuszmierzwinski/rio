@@ -12,11 +12,20 @@ _COPTS = [
 
 cc_library(
     name = "files",
-    srcs = ["src/files.c"],
-    hdrs = ["src/files.h"],
+    srcs = [
+        "src/files.c",
+        "src/shortcut_form.c",
+    ],
+    hdrs = [
+        "src/files.h",
+        "src/shortcut_form.h",
+    ],
     copts = _COPTS,
     strip_include_prefix = "src",
-    deps = [":filekind"],
+    deps = [
+        "//userland/ui/protocol:shortcut",
+        ":filekind",
+    ],
 )
 
 cc_library(

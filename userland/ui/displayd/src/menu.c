@@ -79,7 +79,7 @@ static uint32_t found(const struct menu *m, struct menu_row *out, uint32_t room)
     uint32_t count = 0, n;
     const struct launch_entry *e = launch_menu(&count);
     n = found_among(m, e, count, out, 0, room);
-    for (int32_t c = 0; c < LAUNCH_CATEGORIES; c++) {
+    for (int32_t c = 0; c < (int32_t)launch_categories(); c++) {
         e = launch_category((enum launch_category)c, &count);
         n = found_among(m, e, count, out, n, room);
     }
@@ -95,7 +95,7 @@ uint32_t menu_rows(const struct menu *m, struct menu_row *out, uint32_t room) {
     for (uint32_t i = 0; i < count && n < room; i++) {
         out[n++] = (struct menu_row){&e[i], -1, e[i].label, e[i].icon};
     }
-    for (int32_t c = 0; c < LAUNCH_CATEGORIES && n < room; c++) {
+    for (int32_t c = 0; c < (int32_t)launch_categories() && n < room; c++) {
         out[n++] = (struct menu_row){NULL, c, launch_category_name((enum launch_category)c),
                                      launch_category_icon((enum launch_category)c)};
     }

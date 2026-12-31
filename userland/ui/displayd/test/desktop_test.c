@@ -170,7 +170,7 @@ static void test_a_mounted_stick_gets_an_icon_and_a_menu(void) {
  * each in a cell it keeps; an icon dropped elsewhere goes there; sorting
  * packs the desktop's own behind the disks. */
 static void test_the_desktop_folders_files_are_icons_that_move(void) {
-    static const struct launch_file files[] = {{"notes.txt", false, 300}, {"Photos", true, 100}, {"a.c", false, 200}};
+    static const struct launch_file files[] = {{.name = "notes.txt", .modified = 300}, {.name = "Photos", .dir = true, .modified = 100}, {.name = "a.c", .modified = 200}};
     struct launch_entry row[LAUNCH_ICON_MENU];
     uint32_t count = 0, fixed = launch_desktop_fixed(), menu = 0, sub = 0;
     const struct launch_entry *e, *m;
@@ -198,11 +198,30 @@ static void test_the_desktop_folders_files_are_icons_that_move(void) {
     CHECK(strcmp(row[2].label, "Details") == 0 && strcmp(row[2].argv[2], "/root/Desktop/notes.txt") == 0);
     m = launch_desktop_menu(&menu);
     CHECK(menu == 6 && strcmp(m[0].label, "New folder") == 0 && strcmp(m[0].argv[3], "/root/Desktop") == 0);
-    CHECK(launch_submenu(m[1].argv[0], &sub) != NULL && sub == 1 && launch_submenu(m[4].argv[0], &sub) != NULL && sub == 3);
+    CHECK(launch_submenu(m[1].argv[0], &sub) != NULL && sub == 2 && launch_submenu(m[4].argv[0], &sub) != NULL && sub == 3);
     CHECK(launch_submenu(m[0].argv[0], &sub) == NULL && strcmp(m[5].argv[1], "desktop") == 0);
     CHECK(launch_take_files(files, 0));
     (void)launch_desktop(&count);
     CHECK(count == fixed);
+}
+
+/* A shortcut file on the desktop is its program's icon: its own name and
+ * icon, a press starts the target with its arguments, Details is of the file. */
+static void test_a_shortcut_on_the_desktop_starts_its_program(void) {
+    static struct launch_file files[2] = {{.name = "a.lnk", .modified = 1}, {.name = "b.lnk", .modified = 2}};
+    struct launch_entry row[LAUNCH_ICON_MENU];
+    uint32_t count = 0, fixed = launch_desktop_fixed();
+    const struct launch_entry *e;
+    CHECK(shortcut_parse("Name=Song\nTarget=/usr/bin/rio-music\nArguments=-play \"my song.wav\"\nIcon=media\n", "a.lnk", &files[0].s));
+    CHECK(shortcut_parse("Name=Song\nTarget=/usr/bin/rio-vlc\n", "b.lnk", &files[1].s)); /* called the same: each keeps its own place */
+    CHECK(launch_take_files(files, 2));
+    e = launch_desktop(&count);
+    CHECK(count == fixed + 2 && e[fixed].icon == ICON_MEDIA && strcmp(e[fixed].label, "Song") == 0);
+    CHECK(strcmp(e[fixed].argv[0], "/usr/bin/rio-music") == 0 && strcmp(e[fixed].argv[2], "my song.wav") == 0 && e[fixed].argv[3] == NULL);
+    CHECK(e[fixed + 1].icon == ICON_APP && strcmp(e[fixed + 1].argv[0], "/usr/bin/rio-vlc") == 0);
+    CHECK(launch_icon_box(720, fixed).y != launch_icon_box(720, fixed + 1).y || launch_icon_box(720, fixed).x != launch_icon_box(720, fixed + 1).x);
+    CHECK(launch_icon_menu(fixed, row) == 3 && strcmp(row[2].argv[2], "/root/Desktop/a.lnk") == 0);
+    CHECK(launch_take_files(files, 0));
 }
 
 static void test_a_pulled_disk_is_read_from_the_kernels_line(void) {
@@ -361,6 +380,7 @@ int main(void) {
     RUN(test_a_disk_that_is_not_formatted_gets_an_icon);
     RUN(test_a_mounted_stick_gets_an_icon_and_a_menu);
     RUN(test_the_desktop_folders_files_are_icons_that_move);
+    RUN(test_a_shortcut_on_the_desktop_starts_its_program);
     RUN(test_a_pulled_disk_is_read_from_the_kernels_line);
     RUN(test_the_panel_stands_on_the_right);
     RUN(test_a_row_names_its_window);

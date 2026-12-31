@@ -33,5 +33,5 @@ done
 "$cc" -std=gnu11 -O3 -mcpu=sifive-u74 \
     -Wall -Wextra -Werror -I"$here/src" -I"$root/third_party/c/stb" -I"$root/userland/ui/canvas/src" \
     -I"$root/userland/ui/protocol" -I"$root/userland/ui/apps/settings/src" -I"$root/userland/soundd/src" -I"$root/kernel/src" -I"$wl/src" -I"$wl/generated" -I"$accel/src" -o "$out/displayd" \
-    "$here"/src/*.c "$root"/userland/ui/protocol/desktop_settings.c "$root"/userland/ui/apps/settings/src/mixer.c "$root"/kernel/src/core/bootlogo.c "$root"/kernel/src/core/bootlogo_art.c "$root"/kernel/src/core/bootlogo_words.c "$root"/userland/ui/canvas/src/*.c "$out"/wl/*.o "$out"/accel/*.o "$staging/usr/lib/libffi.a" -lm -ldl
+    "$here"/src/*.c "$root"/userland/ui/protocol/desktop_settings.c "$root"/userland/ui/protocol/shortcut.c "$root"/userland/ui/apps/settings/src/mixer.c "$root"/kernel/src/core/bootlogo.c "$root"/kernel/src/core/bootlogo_art.c "$root"/kernel/src/core/bootlogo_words.c "$root"/userland/ui/canvas/src/*.c "$out"/wl/*.o "$out"/accel/*.o "$staging/usr/lib/libffi.a" -lm -ldl
 echo "$out/displayd"

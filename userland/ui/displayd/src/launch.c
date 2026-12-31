@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define ICON_X 70 /* the icons' centre line, as desktop_icons draws them */
 
@@ -18,7 +19,7 @@ static const struct launch_entry fixed_desktop[] = {
     {.icon = ICON_TRASH, .label = "Trash", .argv = {NULL}},
 };
 
-static const struct launch_entry menu[] = {
+static const struct launch_entry fixed_menu[] = {
     {.icon = ICON_TERMINAL, .label = "Terminal", .argv = {"/usr/bin/rio-terminal", NULL}},
     {.icon = ICON_TRACKER, .label = "Files", .argv = {"/usr/bin/rio-files", "/root", NULL}},
     {.icon = ICON_FIREFOX, .label = "Firefox", .argv = {"/opt/rio/firefox/rio-firefox", NULL}},
@@ -73,20 +74,119 @@ static const struct launch_entry system_programs[] = {
     {.icon = ICON_DRIVE, .label = "Disk Utility", .argv = {"/usr/bin/rio-disks", NULL}},
 };
 
-struct category {
-    const char *name;
+/* A list of the Menu: its own programs, or a submenu's. */
+struct list {
+    char name[LAUNCH_FOLDER_NAME];
     enum icon icon;
-    const struct launch_entry *entries;
+    struct launch_entry row[LAUNCH_SUBMENU_ROWS];
     uint32_t count;
 };
 
-static const struct category categories[LAUNCH_CATEGORIES] = {
-    [LAUNCH_ACCESSORIES] = {"Accessories", ICON_FOLDER, accessories, sizeof accessories / sizeof accessories[0]},
-    [LAUNCH_GAMES] = {"Games", ICON_APP, games, sizeof games / sizeof games[0]},
-    [LAUNCH_GRAPHICS] = {"Graphics", ICON_MONITOR, graphics, sizeof graphics / sizeof graphics[0]},
-    [LAUNCH_MULTIMEDIA] = {"Multimedia", ICON_MEDIA, multimedia, sizeof multimedia / sizeof multimedia[0]},
-    [LAUNCH_SYSTEM] = {"System", ICON_MEMORY, system_programs, sizeof system_programs / sizeof system_programs[0]},
-};
+#define COUNT(a) ((uint32_t)(sizeof(a) / sizeof(a)[0]))
+
+_Static_assert(COUNT(fixed_menu) <= LAUNCH_OWN_ROWS && COUNT(accessories) <= LAUNCH_SUBMENU_ROWS, "RIO's own rows fit");
+
+/* The Menu as it stands: RIO's lists with the Menu folder's shortcuts put
+ * in. `kept` is what the entries made of shortcuts point into. */
+static struct list own, submenu[LAUNCH_SUBMENUS];
+static uint32_t submenus;
+static struct launch_shortcut kept[LAUNCH_SHORTCUTS];
+static char kept_parts[LAUNCH_SHORTCUTS][SHORTCUT_ARGUMENTS];
+static uint32_t kept_count;
+static bool built;
+
+static void fill(struct list *l, const char *name, enum icon icon, const struct launch_entry *e, uint32_t count) {
+    memset(l, 0, sizeof *l);
+    snprintf(l->name, sizeof l->name, "%.*s", (int)sizeof l->name - 1, name);
+    l->icon = icon;
+    l->count = count < LAUNCH_SUBMENU_ROWS ? count : LAUNCH_SUBMENU_ROWS;
+    if (l->count != 0) {
+        memcpy(l->row, e, l->count * sizeof e[0]);
+    }
+}
+
+static void the_lists_rio_brings(void) {
+    fill(&own, "", ICON_NONE, fixed_menu, COUNT(fixed_menu));
+    fill(&submenu[LAUNCH_ACCESSORIES], "Accessories", ICON_FOLDER, accessories, COUNT(accessories));
+    fill(&submenu[LAUNCH_GAMES], "Games", ICON_APP, games, COUNT(games));
+    fill(&submenu[LAUNCH_GRAPHICS], "Graphics", ICON_MONITOR, graphics, COUNT(graphics));
+    fill(&submenu[LAUNCH_MULTIMEDIA], "Multimedia", ICON_MEDIA, multimedia, COUNT(multimedia));
+    fill(&submenu[LAUNCH_SYSTEM], "System", ICON_MEMORY, system_programs, COUNT(system_programs));
+    submenus = LAUNCH_CATEGORIES;
+}
+
+/* The list a shortcut in `folder` goes into: the Menu's own for "", the
+ * submenu of that name, a new one while there is room; else NULL. */
+static struct list *list_called(const char *folder) {
+    if (folder[0] == '\0') {
+        return &own;
+    }
+    for (uint32_t i = 0; i < submenus; i++) {
+        if (strcasecmp(submenu[i].name, folder) == 0) {
+            return &submenu[i];
+        }
+    }
+    if (submenus == LAUNCH_SUBMENUS) {
+        return NULL;
+    }
+    fill(&submenu[submenus], folder, ICON_FOLDER, NULL, 0);
+    return &submenu[submenus++];
+}
+
+/* `e` in the list: in place of the row called the same, else after the
+ * last while fewer than `room` are there. */
+static void put(struct list *l, uint32_t room, struct launch_entry e) {
+    for (uint32_t i = 0; i < l->count; i++) {
+        if (strcasecmp(l->row[i].label, e.label) == 0) {
+            l->row[i] = e;
+            return;
+        }
+    }
+    if (l->count < room) {
+        l->row[l->count++] = e;
+    }
+}
+
+/* What a shortcut starts, under its name and icon; `parts` is where its
+ * arguments are kept apart. */
+static struct launch_entry entry_of(const struct shortcut *s, char *parts) {
+    struct launch_entry e = {.icon = icon_named(s->icon), .label = s->name};
+    (void)shortcut_argv(s, parts, e.argv);
+    return e;
+}
+
+static void build_the_menu(void) {
+    the_lists_rio_brings();
+    for (uint32_t i = 0; i < kept_count; i++) {
+        struct list *l = list_called(kept[i].folder);
+        if (l != NULL && kept[i].s.target[0] != '\0') {
+            put(l, l == &own ? LAUNCH_OWN_ROWS : LAUNCH_SUBMENU_ROWS, entry_of(&kept[i].s, kept_parts[i]));
+        }
+    }
+    built = true;
+}
+
+bool launch_take_shortcuts(const struct launch_shortcut *s, uint32_t count) {
+    uint32_t n = count < LAUNCH_SHORTCUTS ? count : LAUNCH_SHORTCUTS;
+    bool same = built && n == kept_count && (n == 0 || memcmp(s, kept, n * sizeof kept[0]) == 0);
+    if (same) {
+        return false;
+    }
+    memset(kept, 0, sizeof kept);
+    if (n != 0) {
+        memcpy(kept, s, n * sizeof kept[0]);
+    }
+    kept_count = n;
+    build_the_menu();
+    return true;
+}
+
+uint32_t launch_categories(void) {
+    if (!built) {
+        build_the_menu();
+    }
+    return submenus;
+}
 
 /* What the machine itself does: a row of icons at the Menu's foot, each
  * named under it (Matt, 2026-12-23). */
@@ -145,7 +245,12 @@ static uint32_t files;
 
 #define ICONS (FIXED + LAUNCH_VOLUMES + LAUNCH_UNFORMATTED + LAUNCH_FILES)
 
+static char file_parts[LAUNCH_FILES][SHORTCUT_ARGUMENTS];
+
 static struct launch_entry file_entry(uint32_t i) {
+    if (file[i].s.target[0] != '\0') {
+        return entry_of(&file[i].s, file_parts[i]);
+    }
     if (file[i].dir) {
         return (struct launch_entry){.icon = ICON_FOLDER, .label = file[i].name, .argv = {"/usr/bin/rio-files", file_path[i], NULL}};
     }
@@ -195,8 +300,9 @@ static int32_t row_step(void) {
 /* The key icon `i` is known by to the grid: a fixed one's name, a volume's
  * or a file's with what it is before it (a file called ROOT is not ROOT). */
 static void key_of(uint32_t i, const struct launch_entry *e, char *out) {
-    const char *what = i < FIXED ? "" : (i < FIXED + volumes ? "vol:" : (i < FIXED + volumes + blanks ? "blank:" : "file:"));
-    snprintf(out, DESKGRID_KEY, "%s%s", what, e->label);
+    uint32_t first_file = (uint32_t)FIXED + volumes + blanks;
+    const char *what = i < FIXED ? "" : (i < FIXED + volumes ? "vol:" : (i < first_file ? "blank:" : "file:"));
+    snprintf(out, DESKGRID_KEY, "%s%s", what, i < first_file ? e->label : file[i - first_file].name); /* two shortcuts may be called the same; two files are not */
 }
 
 /* The grid told which icons are there now. */
@@ -306,6 +412,7 @@ static const struct launch_entry desktop_menu[] = {
 
 static const struct launch_entry new_menu[] = {
     {.icon = ICON_TEXT, .label = "Text file", .argv = {"/usr/bin/rio-files", "-new", "text", LAUNCH_DESKTOP_DIR, NULL}},
+    {.icon = ICON_APP, .label = "Shortcut", .argv = {"/usr/bin/rio-files", "-new", "shortcut", LAUNCH_DESKTOP_DIR, NULL}},
 };
 
 static const struct launch_entry sort_menu[] = {
@@ -465,25 +572,26 @@ bool launch_take_unformatted(char names[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME], u
 }
 
 const struct launch_entry *launch_menu(uint32_t *count) {
-    *count = sizeof menu / sizeof menu[0];
-    return menu;
+    (void)launch_categories(); /* builds the lists when nothing has yet */
+    *count = own.count;
+    return own.row;
 }
 
 static bool is_category(enum launch_category c) {
-    return (int)c >= 0 && c < LAUNCH_CATEGORIES;
+    return (int)c >= 0 && (uint32_t)c < launch_categories();
 }
 
 const char *launch_category_name(enum launch_category c) {
-    return is_category(c) ? categories[c].name : "";
+    return is_category(c) ? submenu[c].name : "";
 }
 
 enum icon launch_category_icon(enum launch_category c) {
-    return is_category(c) ? categories[c].icon : ICON_NONE;
+    return is_category(c) ? submenu[c].icon : ICON_NONE;
 }
 
 const struct launch_entry *launch_category(enum launch_category c, uint32_t *count) {
-    *count = is_category(c) ? categories[c].count : 0u;
-    return is_category(c) ? categories[c].entries : NULL;
+    *count = is_category(c) ? submenu[c].count : 0u;
+    return is_category(c) ? submenu[c].row : NULL;
 }
 
 bool launch_refusal(const char *proc_hibernate, char *out) {
@@ -511,9 +619,10 @@ static enum icon icon_among(const struct launch_entry *e, uint32_t count, const 
 }
 
 enum icon launch_icon_for(const char *title) {
-    enum icon found = title != NULL ? icon_among(menu, sizeof menu / sizeof menu[0], title) : ICON_APP;
-    for (uint32_t c = 0; title != NULL && found == ICON_APP && c < LAUNCH_CATEGORIES; c++) {
-        found = icon_among(categories[c].entries, categories[c].count, title);
+    uint32_t lists = launch_categories();
+    enum icon found = title != NULL ? icon_among(own.row, own.count, title) : ICON_APP;
+    for (uint32_t c = 0; title != NULL && found == ICON_APP && c < lists; c++) {
+        found = icon_among(submenu[c].row, submenu[c].count, title);
     }
     return found;
 }

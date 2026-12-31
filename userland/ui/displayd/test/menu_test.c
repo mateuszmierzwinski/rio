@@ -2,6 +2,7 @@
 #include "check.h"
 #include "menu.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #define KEY_BACKSPACE 0xff08u
@@ -147,6 +148,66 @@ static void test_the_pictures_draw(void) {
     CHECK(px[20 * MENU_SUB_WIDTH + 100] != px[60 * MENU_SUB_WIDTH + 100]); /* the first row is picked out, the second not */
 }
 
+static struct launch_shortcut in_folder(const char *folder, const char *text, const char *file) {
+    struct launch_shortcut s;
+    memset(&s, 0, sizeof s);
+    snprintf(s.folder, sizeof s.folder, "%s", folder);
+    (void)shortcut_parse(text, file, &s.s);
+    return s;
+}
+
+/* The Menu's folder: a shortcut there is a row of the Menu, one in a folder
+ * a row of the submenu of that name (RIO's own or a new one), one called as
+ * a row already there takes its place; with the folder empty again the Menu
+ * is RIO's own. */
+static void test_shortcuts_of_the_menu_folder_are_rows(void) {
+    struct launch_shortcut s[5], many[LAUNCH_SHORTCUTS];
+    struct menu m;
+    struct menu_row rows[MENU_ROWS_MAX];
+    uint32_t own = 0, was_own = 0, games = 0, was_games = 0, count = 0, n;
+    const struct launch_entry *e;
+    (void)launch_menu(&was_own);
+    (void)launch_category(LAUNCH_GAMES, &was_games);
+    s[0] = in_folder("", "Name=Notes\nTarget=/usr/bin/rio-edit\nArguments=/root/notes.txt\nIcon=text\n", "n.lnk");
+    s[1] = in_folder("games", "Target=/usr/bin/rio-newgame\nArguments=-quality low\n", "New Game.lnk");
+    s[2] = in_folder("Work", "Name=Ledger\nTarget=/usr/bin/rio-calc\n", "l.lnk");
+    s[3] = in_folder("Games", "Name=kulki\nTarget=/usr/bin/rio-kulki\nArguments=-big\n", "k.lnk");
+    s[4] = in_folder("Work", "Name=Names nothing to start\n", "x.lnk");
+    CHECK(launch_take_shortcuts(s, 5) && !launch_take_shortcuts(s, 5));
+    e = launch_menu(&own);
+    CHECK(own == was_own + 1 && strcmp(e[own - 1].label, "Notes") == 0 && e[own - 1].icon == ICON_TEXT);
+    CHECK(strcmp(e[own - 1].argv[1], "/root/notes.txt") == 0 && e[own - 1].argv[2] == NULL);
+    e = launch_category(LAUNCH_GAMES, &games);
+    CHECK(games == was_games + 1 && strcmp(e[games - 1].label, "New Game") == 0 && strcmp(e[games - 1].argv[2], "low") == 0);
+    for (n = 0; n < games && strcmp(e[n].argv[0], "/usr/bin/rio-kulki") != 0; n++) {
+    }
+    CHECK(n < games - 1 && strcmp(e[n].label, "kulki") == 0 && strcmp(e[n].argv[1], "-big") == 0); /* in the old row's place */
+    CHECK(launch_categories() == LAUNCH_CATEGORIES + 1 && strcmp(launch_category_name((enum launch_category)LAUNCH_CATEGORIES), "Work") == 0);
+    e = launch_category((enum launch_category)LAUNCH_CATEGORIES, &count);
+    CHECK(count == 1 && strcmp(e[0].label, "Ledger") == 0 && launch_category_icon((enum launch_category)LAUNCH_CATEGORIES) == ICON_FOLDER);
+    menu_reset(&m);
+    n = menu_rows(&m, rows, MENU_ROWS_MAX);
+    CHECK(n == own + LAUNCH_CATEGORIES + 1 && strcmp(rows[n - 1].label, "Work") == 0 && rows[n - 1].entry == NULL);
+    snprintf(m.search, sizeof m.search, "ledg");
+    CHECK(menu_rows(&m, rows, MENU_ROWS_MAX) == 1 && strcmp(rows[0].entry->argv[0], "/usr/bin/rio-calc") == 0);
+    CHECK(launch_icon_for("Notes: a") == ICON_TEXT);
+    for (uint32_t i = 0; i < LAUNCH_SHORTCUTS; i++) { /* more folders and rows than there is room for: left out, nothing overrun */
+        char folder[LAUNCH_FOLDER_NAME], text[64];
+        snprintf(folder, sizeof folder, "F%u", i / 2u);
+        snprintf(text, sizeof text, "Name=P%u\nTarget=/bin/p\n", i);
+        many[i] = in_folder(i < 20u ? "" : folder, text, "p.lnk");
+    }
+    CHECK(launch_take_shortcuts(many, LAUNCH_SHORTCUTS + 9u) && launch_categories() == LAUNCH_SUBMENUS);
+    (void)launch_menu(&own);
+    CHECK(own == LAUNCH_OWN_ROWS);
+    menu_reset(&m);
+    CHECK(menu_rows(&m, rows, MENU_ROWS_MAX) == MENU_ROWS_MAX && menu_place(&m, (struct canvas_rect){0, 0, 80, 30}, 720).h <= 704);
+    CHECK(launch_take_shortcuts(NULL, 0) && launch_categories() == LAUNCH_CATEGORIES);
+    (void)launch_menu(&own);
+    (void)launch_category(LAUNCH_GAMES, &games);
+    CHECK(own == was_own && games == was_games);
+}
+
 /* A desktop icon's right-click menu: where the press was, kept on the screen, its rows found by where they lie. */
 static void test_an_icons_menu_lies_where_the_press_was(void) {
     struct canvas_rect at = menu_icon_place(2, 70, 400, 1280, 720);
@@ -165,6 +226,7 @@ int main(void) {
     RUN(test_sheets_stay_on_the_screen);
     RUN(test_keys_move_and_open);
     RUN(test_the_pictures_draw);
+    RUN(test_shortcuts_of_the_menu_folder_are_rows);
     RUN(test_an_icons_menu_lies_where_the_press_was);
     return check_failures != 0;
 }

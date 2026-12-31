@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <strings.h>
 
 #include "effects.h"
 #include "picture.h"
@@ -292,4 +293,27 @@ void icon_draw(struct canvas *c, enum icon which, int32_t x, int32_t y, int32_t 
     } else if ((unsigned)which < ICON_COUNT && painters[which] != NULL && size > 0) {
         painters[which](&p);
     }
+}
+
+/* What a shortcut file calls each icon it may ask for; NULL for the others. */
+static const char *const shortcut_name[ICON_COUNT] = {
+    [ICON_FOLDER] = "folder",       [ICON_DRIVE] = "drive",         [ICON_DISKS] = "computer",     [ICON_HOME] = "home",
+    [ICON_TRASH] = "trash",         [ICON_TRACKER] = "files",       [ICON_MEDIA] = "media",        [ICON_TERMINAL] = "terminal",
+    [ICON_PREFERENCES] = "settings", [ICON_BROWSER] = "browser",    [ICON_MAIL] = "mail",          [ICON_TEXT] = "text",
+    [ICON_MONITOR] = "monitor",     [ICON_CALENDAR] = "calendar",   [ICON_APP] = "app",            [ICON_MEMORY] = "memory",
+    [ICON_FIREFOX] = "firefox",     [ICON_VLC] = "vlc",             [ICON_EXTERNAL] = "external",  [ICON_REMOVABLE] = "removable",
+    [ICON_DOCUMENTS] = "documents", [ICON_APPLICATIONS] = "applications", [ICON_SYSTEM_FOLDER] = "system-folder",
+};
+
+enum icon icon_named(const char *name) {
+    for (uint32_t which = 0; name != NULL && which < ICON_COUNT; which++) {
+        if (shortcut_name[which] != NULL && strcasecmp(shortcut_name[which], name) == 0) {
+            return (enum icon)which;
+        }
+    }
+    return ICON_APP;
+}
+
+const char *icon_shortcut_name(enum icon which) {
+    return (uint32_t)which < ICON_COUNT && shortcut_name[which] != NULL ? shortcut_name[which] : "";
 }

@@ -66,7 +66,17 @@ static void test_files_are_read_where_they_are(void) {
     CHECK(icons_load("/no/such/place") == 0u);
 }
 
+static void test_icons_have_names(void) {
+    CHECK(icon_named("terminal") == ICON_TERMINAL && icon_named("Media") == ICON_MEDIA && icon_named("system-folder") == ICON_SYSTEM_FOLDER);
+    CHECK(icon_named(NULL) == ICON_APP && icon_named("") == ICON_APP && icon_named("no such icon") == ICON_APP);
+    CHECK(strcmp(icon_shortcut_name(ICON_FOLDER), "folder") == 0 && icon_shortcut_name(ICON_NONE)[0] == '\0' && icon_shortcut_name(ICON_COUNT)[0] == '\0');
+    for (uint32_t which = 0; which < ICON_COUNT; which++) {
+        CHECK(icon_shortcut_name((enum icon)which)[0] == '\0' || icon_named(icon_shortcut_name((enum icon)which)) == (enum icon)which);
+    }
+}
+
 int main(void) {
+    test_icons_have_names();
     test_the_picture_that_fits();
     test_files_are_read_where_they_are();
     return check_failures == 0 ? 0 : 1;

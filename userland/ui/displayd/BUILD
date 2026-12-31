@@ -58,6 +58,7 @@ cc_library(
         "//userland/ui/canvas",
         "//userland/ui/protocol",
         "//userland/ui/protocol:desktop_settings",
+        "//userland/ui/protocol:shortcut",
     ],
 )
 
