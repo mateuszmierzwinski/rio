@@ -12,22 +12,24 @@
 
 #define NET_ECHO_PORT 7u
 
-/* **The network moved to another device** (the Wi-Fi adapter, once it has
- * joined a network): the interface takes that device and its hardware
- * address and forgets the old network. With `keep_address`, an address that
- * was set on the wired card (the boot options', a manual one) stays the
- * computer's and the neighbours are told its new hardware address: the
- * same network reached another way. Otherwise, and for a leased address,
- * the new network is asked for one by DHCP.
- * The sink is where that device hands its frames. Sockets stay; what was
- * connected over the old network is no longer reachable. */
+/* **The Wi-Fi adapter joined a network** (plan K11.3): that network is an
+ * interface of its own, "wlan0", beside the wired ports and under the same
+ * sockets, preferred after any wire. It asks its network for an address by
+ * DHCP; with `keep_address`, and while the first port has no cable, it
+ * holds the computer's set address instead (the boot options', a manual
+ * one) and tells the neighbours, so a computer with no wire answers where
+ * it always did. The sink is where the adapter hands its frames. */
 struct frame_sink knet_carry_over(const uint8_t mac[ETH_ALEN], const struct netdev_port *dev, bool keep_address);
 
-/* The network back on the wired card as it was when it left: an address
- * that was set (the boot options', a manual one) is in force again, one
- * that was leased is asked for anew. Nothing when the wired card carries
- * it already. */
+/* The adapter left its network: wlan0 holds nothing, and a set address it
+ * held is the first port's again. Nothing when it was in none. */
 void knet_carry_back(void);
+
+/* A cable came into the first port or left it. In: it is the preferred
+ * wire, and takes the set address back from wlan0, or asks by DHCP. Out:
+ * nothing leaves by it; the set address goes to wlan0 when that may hold
+ * it, a leased one is forgotten. */
+void knet_first_cable(bool in);
 
 /* **The second wired port** (plan K11.1): one more interface, "eth1", over
  * its own device, beside the first and under the same sockets. It has no
@@ -35,20 +37,17 @@ void knet_carry_back(void);
  * Once, after `knet_init`. */
 struct frame_sink knet_add_second(const uint8_t mac[ETH_ALEN], const struct netdev_port *dev);
 
-/* A cable came into the second port (the network there is asked for an
- * address by DHCP) or left it (its address, neighbours and routes are
+/* A cable came into the second port (it is the preferred wire, and the
+ * network there is asked for an address by DHCP) or left it (its address, neighbours and routes are
  * forgotten). Nothing when there is no second port. */
 void knet_second_cable(bool in);
 
 /* The second port's interface, or NULL when there is none. */
 struct netif *knet_second(void);
 
-/* The resolver programs are told: the first interface's, or the second's
- * when the first has none. 0 for none. */
+/* The resolver programs are told: the preferred interface's among those
+ * that have a link and name one. 0 for none. */
 ip4_t knet_resolver(void);
-
-/* Whether a device other than the wired card carries the network now. */
-bool knet_carried_by_another(void);
 
 /* Creates the interface over dev with mac. Returns the sink the device
  * driver must deliver received frames to. */

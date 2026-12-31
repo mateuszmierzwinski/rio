@@ -3,6 +3,7 @@
  * on both, and what a program sends leaves by the interface that reaches
  * the destination, from that interface's address. */
 #include "core/net/net.h"
+#include "core/net/net_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -196,8 +197,43 @@ static void test_each_interface_keeps_its_own_clock_and_neighbours(void) {
     KTEST_CHECK(cap_b.n == 1 && cap_a.n == 0 && fg16(cap_b.frame[0] + 12) == 0x0806);
 }
 
+/* Two interfaces on the same network (a wire and Wi-Fi in one house): the
+ * lower metric is the way out, and one whose link is gone is no way at all. */
+static void test_the_lower_metric_wins_between_equals(void) {
+    fresh();
+    second.ip = IP4(10, 0, 2, 16), second.gateway = GW_A;
+    KTEST_CHECK(net_way_out(&first, 0, FAR_AWAY) == &first); /* equal: the one asked */
+    first.metric = 600, second.metric = 100;
+    KTEST_CHECK(net_way_out(&first, 0, FAR_AWAY) == &second);
+    KTEST_CHECK(net_way_out(&first, 0, GW_A) == &second);
+    KTEST_CHECK(ipv4_source_for(&first, FAR_AWAY) == IP4(10, 0, 2, 16));
+    KTEST_CHECK(net_way_out(&first, ADDR_A, FAR_AWAY) == &first); /* an answer still goes back its way */
+    first.metric = 100, second.metric = 101;
+    KTEST_CHECK(net_way_out(&second, 0, FAR_AWAY) == &first);
+}
+
+static void test_a_more_specific_route_beats_a_better_metric(void) {
+    fresh();
+    first.metric = 100, second.metric = 600;
+    KTEST_CHECK(net_way_out(&first, 0, HOST_B) == &second);
+}
+
+static void test_nothing_leaves_by_an_interface_without_a_link(void) {
+    fresh();
+    second.ip = IP4(10, 0, 2, 16), second.gateway = GW_A;
+    first.metric = 100, second.metric = 600;
+    first.no_carrier = true;
+    KTEST_CHECK(net_way_out(&first, 0, FAR_AWAY) == &second);
+    KTEST_CHECK(ipv4_source_for(&first, FAR_AWAY) == IP4(10, 0, 2, 16));
+    first.no_carrier = false;
+    KTEST_CHECK(net_way_out(&first, 0, FAR_AWAY) == &first);
+}
+
 int main(void) {
     KTEST_RUN(test_the_second_interface_has_its_name_and_its_stack);
+    KTEST_RUN(test_the_lower_metric_wins_between_equals);
+    KTEST_RUN(test_a_more_specific_route_beats_a_better_metric);
+    KTEST_RUN(test_nothing_leaves_by_an_interface_without_a_link);
     KTEST_RUN(test_no_address_anywhere_is_said);
     KTEST_RUN(test_a_port_bound_once_is_heard_on_both);
     KTEST_RUN(test_an_interface_refuses_the_other_ones_address);

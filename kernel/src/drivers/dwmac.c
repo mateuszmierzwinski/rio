@@ -1436,8 +1436,9 @@ int dwmac_second_open(const struct fdt *fdt, const struct netdev_port **port) {
     return KERR_OK;
 }
 
-bool dwmac_second_carrier(const struct fdt *fdt, uint32_t *mbit, bool *full_duplex) {
-    struct dwmac *n = second_unit;
+/* Whether `n` has a link now. One that has just come is taken up: the MAC
+ * told the speed, the PHY its timing for it. */
+static bool unit_carrier(struct dwmac *n, const struct fdt *fdt, uint32_t *mbit, bool *full_duplex) {
     uint16_t status = 0;
     bool up;
     if (!n->present) {
@@ -1456,6 +1457,14 @@ bool dwmac_second_carrier(const struct fdt *fdt, uint32_t *mbit, bool *full_dupl
     *mbit = n->mbit;
     *full_duplex = n->full_duplex;
     return up;
+}
+
+bool dwmac_carrier(const struct fdt *fdt, uint32_t *mbit, bool *full_duplex) {
+    return unit_carrier(boot_unit, fdt, mbit, full_duplex);
+}
+
+bool dwmac_second_carrier(const struct fdt *fdt, uint32_t *mbit, bool *full_duplex) {
+    return unit_carrier(second_unit, fdt, mbit, full_duplex);
 }
 
 /* ── both units, by name ─────────────────────────────────────────────── */

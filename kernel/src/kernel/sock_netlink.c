@@ -189,7 +189,7 @@ static void dump_one_link(struct builder *b, uint32_t seq, uint32_t port, uint32
         /* Broadcast and multicast are what it does: DHCP and ARP broadcast,
          * IPv6 neighbour discovery is multicast. ifconfig shows these. */
         m->ifi_flags = IFF_UP | IFF_BROADCAST | IFF_MULTICAST |
-                       (nif != NULL && nif->ip != 0 ? IFF_RUNNING : 0u);
+                       (nif != NULL && nif->ip != 0 && !nif->no_carrier ? IFF_RUNNING : 0u);
         add_string(b, IFLA_IFNAME, nif != NULL ? nif->name : "eth0");
         if (nif != NULL) {
             for (uint32_t i = 0; i < 6u; i++) {

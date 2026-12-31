@@ -901,9 +901,21 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   takes the address with it. `ifconfig`, `/proc/net/dev`, `/proc/net/arp` and netlink list both (eth1 is index 3).
   `minikern.oneport` is the control (one interface, as before). Not there: a set address for eth1 (DHCP only),
   eth1's own multicast groups and IPv6 for sockets (they are the first interface's), changing eth1 by netlink,
-  the boot port's cable plugged after a boot without one, and Wi-Fi as a third interface (it still takes the first
-  one's place, `knet_carry_over`). A UDP socket bound to no address answers from the address of the route back,
+  and a cable plugged into either port after a boot that found none in both (no controller is then driven at
+  all). A UDP socket bound to no address answers from the address of the route back,
   which with two default routes may not be the one it was asked on (TCP keeps its address).
+- **Which interface is preferred, and Wi-Fi as wlan0** (2026-12-31, plan K11.3; Matt: wire above Wi-Fi, of two
+  wires the one plugged in last). `struct netif` has `metric` (the lower wins between interfaces that reach a
+  place equally well; a more specific route still wins first) and `no_carrier` (nothing leaves by it). The values
+  are `kernel/net.c`'s: 100 for the wire plugged in last, 101 for the other, 600 for Wi-Fi. The Wi-Fi adapter's
+  network is a third interface, `wlan0` (`knet_carry_over` attaches it, `knet_carry_back` empties it), with its
+  own DHCP address; it no longer takes eth0's place. `ethwatch` follows both wired ports (`dwmac_carrier`,
+  `dwmac_second_carrier`); a link seen gone counts at the second look. **The set address (`minikern.ip=`, a
+  manual one) is the computer's, not a port's**: eth0 holds it while eth0 has a cable; with the cable out and
+  the adapter told to keep the address, wlan0 holds it and eth0 holds none; it goes back when the cable does
+  (`settle_the_set_address`). So two interfaces never hold it at once, and a board with no wire answers where
+  it always did. The resolver programs are told is the preferred interface's (`knet_resolver`). An open TCP
+  connection keeps the address it has: one made from wlan0's leased address does not move to a wire.
 - **`minikern.mac=` and `minikern.ip=`: the board's own hardware address and a fixed IPv4 address** (2026-12-28).
   `minikern.mac=aa:bb:cc:dd:ee:ff` replaces the address the firmware gave (`dwmac_use_address`, before
   `dwmac_init`); `minikern.ip=a.b.c.d/n` with `minikern.gw=` and `minikern.dns=` starts the stack with

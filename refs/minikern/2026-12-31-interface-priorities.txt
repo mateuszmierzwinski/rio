@@ -1,0 +1,21 @@
+Interface priorities and Wi-Fi as wlan0 (plan K11.3), 2026-12-31, on the board.
+Matt's rule: wire above Wi-Fi; of two wires, the one plugged in last.
+
+Boot, both cables in, Wi-Fi configured:
+  net: eth0 <the set address>/24 ... (configured, no dhcp)
+  net: eth1 has a cable: 1000 Mbit full duplex        (seen 3 s after eth0: it is "the one plugged in last")
+  net: eth1 <a leased address>/24 ... (dhcp)
+  net: wlan0 is in a network (.., asking by DHCP)
+  net: wlan0 <another leased address>/24 ... (dhcp)
+
+Running system:
+  ifconfig lists lo, eth0, eth1, wlan0, all RUNNING, three different addresses in the house subnet
+  from the workstation: ping to each of the three addresses 5/5 (the wires under 1.4 ms, Wi-Fi 3-126 ms)
+  20 pings from the board to the gateway: transmit packets grew by 20 on eth1, 2 on eth0, 0 on wlan0
+    (the wire plugged in last carries what the board itself starts), 20/20 answered
+
+Checks: kernel host tests 141 pass (netlinks_test: 3 new cases for the rule), quick tier 533 pass,
+Binnacle gate OK, Go gate 40/40 after a power cycle (same picture of the interfaces after it).
+
+NOT checked at this commit: a cable pulled from either port (traffic moving to the other wire, then to
+Wi-Fi; the set address moving to wlan0 and back), a boot with no cable at all on this kernel, hibernation.

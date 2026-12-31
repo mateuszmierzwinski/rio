@@ -220,6 +220,13 @@ struct netif {
     struct netif *stack;
     struct netif *link_next; /* the next interface of the same stack, in the order they came */
     char name[NET_NAME_LEN]; /* "eth0", "eth1": for the log and for programs */
+    /* Which interface is preferred when several reach a destination equally
+     * well: the lower number wins (a wire below Wi-Fi). Whoever owns the
+     * interfaces sets it; 0 everywhere leaves the choice to the caller's. */
+    uint32_t metric;
+    /* Its device has no link now (a pulled cable, a network left): nothing
+     * leaves by it, whatever address it still holds. */
+    bool no_carrier;
     struct netdev_port dev;
     struct net_events events;
     uint8_t mac[ETH_ALEN];
@@ -300,8 +307,9 @@ void net_attach(struct netif *stack, struct netif *link, const char *name, const
  *   - a source that is one interface's address leaves by that interface,
  *     so an answer goes back the way the question came;
  *   - otherwise the interface whose route to `dst` is the most specific
- *     (its own subnet, a route in its table, its gateway last), the one
- *     asked winning a tie and the earlier one after it. */
+ *     (its own subnet, a route in its table, its gateway last); between
+ *     equals the lower `metric`, then the one asked, then the earlier one.
+ * An interface with no address or no link (`no_carrier`) reaches nothing. */
 struct netif *net_way_out(struct netif *nif, ip4_t src, ip4_t dst);
 
 /* Whether any interface of the stack has an IPv4 address. */

@@ -255,7 +255,7 @@ static ip4_t next_hop(const struct netif *nif, ip4_t dst) {
 static int reach(const struct netif *nif, ip4_t dst) {
     uint32_t from_table = NET_ROUTE_NONE;
     int best = nif->gateway != 0 ? 0 : -1;
-    if (nif->ip == 0) {
+    if (nif->ip == 0 || nif->no_carrier) {
         return -1;
     }
     (void)net_route_lookup(nif, dst, &from_table);
@@ -278,9 +278,10 @@ struct netif *net_way_out(struct netif *nif, ip4_t src, ip4_t dst) {
         return owner;
     }
     for (struct netif *l = nif->stack; l != NULL; l = l->link_next) {
-        if (reach(l, dst) > best_reach) {
+        int r = reach(l, dst);
+        if (r > best_reach || (r == best_reach && r >= 0 && l->metric < best->metric)) {
             best = l;
-            best_reach = reach(l, dst);
+            best_reach = r;
         }
     }
     return best;

@@ -4424,26 +4424,49 @@ static void on_second_gmac_interrupt(void *self) {
     (void)dwmac_second_handle_interrupt();
 }
 
-/* The ethwatch thread: a look at the second port's link every second, and
+/* One wired port as the ethwatch thread follows it. A link seen gone is
+ * believed at the second look: one bad read must not move the computer's
+ * address to another interface and back. */
+struct watched_port {
+    const char *name;
+    bool (*carrier)(const struct fdt *fdt, uint32_t *mbit, bool *full_duplex);
+    void (*cable)(bool in);
+    bool watched, was_in;
+    uint32_t misses;
+};
+
+static struct watched_port watched_ports[2] = {
+    {.name = "eth0", .carrier = dwmac_carrier, .cable = knet_first_cable, .was_in = true},
+    {.name = "eth1", .carrier = dwmac_second_carrier, .cable = knet_second_cable},
+};
+
+static void look_at_the_port(struct watched_port *p) {
+    uint32_t mbit = 0;
+    bool full = false, in = p->carrier(&second_port_tree, &mbit, &full);
+    p->misses = in ? 0u : p->misses + 1u;
+    if (in == p->was_in || (!in && p->misses < 2u)) {
+        return;
+    }
+    p->was_in = in;
+    if (in) {
+        kprintf("net: %s has a cable: %u Mbit %s duplex\n", p->name, mbit, full ? "full" : "half");
+    } else {
+        kprintf("net: %s's cable is out\n", p->name);
+    }
+    p->cable(in);
+}
+
+/* The ethwatch thread: a look at each wired port's link every second, and
  * the network told when a cable came or went. Ends never. */
-static void watch_the_second_port(void *arg) {
-    bool was_in = false;
+static void watch_the_wired_ports(void *arg) {
     (void)arg;
     for (;;) {
-        uint32_t mbit = 0;
-        bool full = false, in;
         (void)sched_sleep_until(timer_ns() + SECOND_PORT_LOOK_NS);
-        in = dwmac_second_carrier(&second_port_tree, &mbit, &full);
-        if (in == was_in) {
-            continue;
+        for (uint32_t i = 0; i < 2u; i++) {
+            if (watched_ports[i].watched) {
+                look_at_the_port(&watched_ports[i]);
+            }
         }
-        was_in = in;
-        if (in) {
-            kprintf("net: eth1 has a cable: %u Mbit %s duplex\n", mbit, full ? "full" : "half");
-        } else {
-            kprintf("net: eth1's cable is out\n");
-        }
-        knet_second_cable(in);
     }
 }
 
@@ -4462,18 +4485,13 @@ static void arm_the_second_ports_interrupt(void) {
 }
 
 /* The controller the boot did not take, as the interface eth1: started
- * with or without a cable, and watched for one. `minikern.oneport` leaves
- * it alone (the control: one interface, as before). */
-static void bring_up_the_second_port(uint64_t dtb) {
+ * with or without a cable. `minikern.oneport` leaves it alone (the control:
+ * no second port). */
+static void open_the_second_port(void) {
     static struct frame_sink sink;
     const struct netdev_port *port = NULL;
     uint8_t mac[ETH_ALEN];
-    int rc;
-    if (!net_over_gmac || cmdline_has(boot_cmdline, "minikern.oneport") ||
-        fdt_open(&second_port_tree, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) != KERR_OK) {
-        return;
-    }
-    rc = dwmac_second_open(&second_port_tree, &port);
+    int rc = dwmac_second_open(&second_port_tree, &port);
     if (rc != KERR_OK) {
         kprintf("net: the second Ethernet port is not in use (rc %d)\n", rc);
         return;
@@ -4482,11 +4500,25 @@ static void bring_up_the_second_port(uint64_t dtb) {
     sink = knet_add_second(mac, port);
     dwmac_second_set_sink(&sink);
     arm_the_second_ports_interrupt();
-    if (sched_start_kernel_thread("ethwatch", watch_the_second_port, NULL, 0u) != KERR_OK) {
-        kprintf("net: no thread to watch eth1: a cable plugged into it is not seen\n");
-    }
+    watched_ports[1].watched = true;
     kprintf("net: eth1 is the second Ethernet port, %02x:%02x:%02x:%02x:%02x:%02x, waiting for a cable\n", mac[0],
             mac[1], mac[2], mac[3], mac[4], mac[5]);
+}
+
+/* Both wired ports followed for cables that come and go, the second one
+ * opened first. Nothing on a machine whose network is not the board's own
+ * Ethernet. */
+static void bring_up_the_second_port(uint64_t dtb) {
+    if (!net_over_gmac || fdt_open(&second_port_tree, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) != KERR_OK) {
+        return;
+    }
+    watched_ports[0].watched = true;
+    if (!cmdline_has(boot_cmdline, "minikern.oneport")) {
+        open_the_second_port();
+    }
+    if (sched_start_kernel_thread("ethwatch", watch_the_wired_ports, NULL, 0u) != KERR_OK) {
+        kprintf("net: no thread to watch the wired ports: a cable that comes or goes is not seen\n");
+    }
 }
 
 static void bring_up_network(uint64_t dtb) {

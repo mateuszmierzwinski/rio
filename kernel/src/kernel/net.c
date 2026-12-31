@@ -24,6 +24,13 @@ struct knet {
     bool second_attached;
     uint8_t second_mac[ETH_ALEN];
     struct netdev_port second_dev;
+    /* The Wi-Fi adapter's network (plan K11.3): a third interface, "wlan0",
+     * there once the adapter first joined a network; `wifi_up` while it is
+     * in one, `wifi_keeps` when it may hold the computer's set address. */
+    struct netif wifi;
+    bool wifi_attached, wifi_up, wifi_keeps;
+    uint8_t wifi_mac[ETH_ALEN];
+    struct netdev_port wifi_dev;
     struct tcp_stack tcp;
     uint64_t last_tick_ns;
     uint32_t pings_sent;
@@ -35,25 +42,26 @@ struct knet {
 
 static struct knet knet;
 
-/* **One network at a time** (plan K10.6): the stack has one interface, and
- * it is carried by the wired card or, when a program asks, by another
- * device (the Wi-Fi adapter). Each carrier's device hands its frames to a
- * sink of its own; only the one that carries now is listened to. Having
- * both at once is the second interface's work (plan K11.1). */
-enum { CARRIER_WIRED = 0, CARRIER_OTHER = 1 };
-static const int carrier_tag[2] = {CARRIER_WIRED, CARRIER_OTHER};
-static int carrier = CARRIER_WIRED;
+/* **Which interface is preferred** (plan K11.3; Matt, 2026-12-31): a wire
+ * before Wi-Fi, and of two wires the one plugged in last. The stack takes
+ * the lower number between interfaces that reach a place equally well. */
+enum { METRIC_WIRE_NEWEST = 100, METRIC_WIRE_OLDER = 101, METRIC_WIFI = 600 };
+
+/* The first wired card as it was given, and **the computer's set address**
+ * (the boot options', a manual one): it is the first port's while that has
+ * a cable, and the Wi-Fi network's when the wire is out and the adapter
+ * was told to keep it, so the computer answers at one address whichever of
+ * the two carries it. */
 static struct {
     uint8_t mac[ETH_ALEN];
     struct netdev_port dev;
-    bool fixed; /* its address was set, not leased: put back as it was */
+    bool fixed;
     ip4_t ip, mask, gateway, dns;
 } wired;
 
 static void on_frame(void *self, const uint8_t *frame, uint32_t len) {
-    if (*(const int *)self == carrier) {
-        net_input(&knet.nif, frame, len);
-    }
+    (void)self;
+    net_input(&knet.nif, frame, len);
 }
 
 /* A resolver the command line named, which outlives any lease: a lease
@@ -82,8 +90,8 @@ static void on_bound(void *self, const struct netif *nif) {
         (void)ip6_format(nif->ip6_link_local, ip6);
         kprintf("net: %s %s/64 (IPv6 link-local)\n", nif->name, ip6);
     }
-    if (nif == &knet.nif && dns_override != 0 && knet.nif.dns != dns_override) {
-        knet.nif.dns = dns_override;
+    if (dns_override != 0 && nif->dns != dns_override) {
+        ((struct netif *)(uintptr_t)nif)->dns = dns_override;
         kprintf("net: keeping the resolver the command line named (%s)\n",
                 ip4_format(dns_override, dns));
     }
@@ -116,9 +124,8 @@ static void on_tick(void *self, uint64_t now_ns) {
     }
     k->last_tick_ns = now_ns;
     k->net_ticks++;
-    net_tick(&k->nif, now_ns / 1000000u);
-    if (k->second_attached) {
-        net_tick(&k->second, now_ns / 1000000u);
+    for (struct netif *l = &k->nif; l != NULL; l = l->link_next) {
+        net_tick(l, now_ns / 1000000u);
     }
     tcp_tick(&k->tcp, now_ns / 1000000u);
     maybe_ping(k);
@@ -139,59 +146,134 @@ struct frame_sink knet_init(const uint8_t mac[ETH_ALEN], const struct netdev_por
         wired.mac[i] = mac[i];
     }
     wired.dev = *dev;
-    return (struct frame_sink){.frame = on_frame, .self = (void *)(uintptr_t)&carrier_tag[CARRIER_WIRED]};
+    knet.nif.metric = METRIC_WIRE_NEWEST;
+    return (struct frame_sink){.frame = on_frame, .self = NULL};
 }
 
-/* The interface on a carrier's device, asking that network for an address. */
-static void carry_on(int which, const uint8_t mac[ETH_ALEN], const struct netdev_port *dev) {
+/* `nif` on its device with nothing known of any network, as at its start. */
+static void forget_the_network(struct netif *nif, const uint8_t mac[ETH_ALEN], const struct netdev_port *dev) {
+    net_rebind(nif, mac, dev);
+    nif->now_ms = timer_ns() / 1000000u;
+}
+
+static void ask_for_an_address(struct netif *nif) {
     uint32_t xid = 0;
-    carrier = which;
-    net_rebind(&knet.nif, mac, dev);
     random_fill(&xid, sizeof xid);
-    knet.nif.now_ms = timer_ns() / 1000000u;
-    knet.pings_sent = PING_COUNT; /* the boot's pings are the boot's */
-    dhcp_start(&knet.nif, xid);
+    nif->now_ms = timer_ns() / 1000000u;
+    dhcp_start(nif, xid);
 }
 
-/* The address that was set, in force on whatever device carries now, and
- * said to the neighbours: they still hold the other device's hardware
- * address for it. */
-static void keep_the_set_address(int which, const uint8_t mac[ETH_ALEN], const struct netdev_port *dev) {
-    carrier = which;
-    net_rebind(&knet.nif, mac, dev);
-    knet.nif.now_ms = timer_ns() / 1000000u;
-    knet.nif.ip = wired.ip, knet.nif.mask = wired.mask, knet.nif.gateway = wired.gateway, knet.nif.dns = wired.dns;
-    (void)arp_request(&knet.nif, knet.nif.ip);
-    if (knet.nif.gateway != 0) {
-        (void)arp_request(&knet.nif, knet.nif.gateway);
+/* The set address in force on `nif`, and said to the neighbours: they may
+ * still hold another device's hardware address for it. */
+static void give_the_set_address(struct netif *nif) {
+    nif->ip = wired.ip, nif->mask = wired.mask, nif->gateway = wired.gateway, nif->dns = wired.dns;
+    (void)arp_request(nif, nif->ip);
+    if (nif->gateway != 0) {
+        (void)arp_request(nif, nif->gateway);
     }
+    kprintf("net: %s holds the set address now\n", nif->name);
+}
+
+/* An address set on the first port (not leased) is the one to keep. */
+static void remember_the_set_address(void) {
+    if (knet.nif.dhcp.state != DHCP_OFF || knet.nif.ip == 0) {
+        return;
+    }
+    wired.fixed = true;
+    wired.ip = knet.nif.ip, wired.mask = knet.nif.mask, wired.gateway = knet.nif.gateway, wired.dns = knet.nif.dns;
+}
+
+static bool wifi_is_to_hold_it(void) {
+    return knet.wifi_up && knet.wifi_keeps && knet.nif.no_carrier;
+}
+
+/* The set address moved to where it belongs now, when that changed: to the
+ * Wi-Fi network (the first port then holds none), or back to the first
+ * port (the Wi-Fi network is then asked for one of its own). */
+static void settle_the_set_address(void) {
+    if (!wired.fixed) {
+        return;
+    }
+    if (wifi_is_to_hold_it() && knet.wifi.ip != wired.ip) {
+        forget_the_network(&knet.nif, wired.mac, &wired.dev);
+        forget_the_network(&knet.wifi, knet.wifi_mac, &knet.wifi_dev);
+        give_the_set_address(&knet.wifi);
+    } else if (!wifi_is_to_hold_it() && knet.nif.ip != wired.ip) {
+        if (knet.wifi_up) {
+            forget_the_network(&knet.wifi, knet.wifi_mac, &knet.wifi_dev);
+            ask_for_an_address(&knet.wifi);
+        }
+        give_the_set_address(&knet.nif);
+    }
+}
+
+static void on_wifi_frame(void *self, const uint8_t *frame, uint32_t len) {
+    (void)self;
+    net_input(&knet.wifi, frame, len);
 }
 
 struct frame_sink knet_carry_over(const uint8_t mac[ETH_ALEN], const struct netdev_port *dev, bool keep_address) {
-    if (carrier == CARRIER_WIRED) {
-        wired.fixed = knet.nif.dhcp.state == DHCP_OFF && knet.nif.ip != 0;
-        wired.ip = knet.nif.ip, wired.mask = knet.nif.mask, wired.gateway = knet.nif.gateway, wired.dns = knet.nif.dns;
+    remember_the_set_address();
+    for (uint32_t i = 0; i < ETH_ALEN; i++) {
+        knet.wifi_mac[i] = mac[i];
     }
-    if (keep_address && wired.fixed) {
-        keep_the_set_address(CARRIER_OTHER, mac, dev);
+    knet.wifi_dev = *dev;
+    if (!knet.wifi_attached) {
+        net_attach(&knet.nif, &knet.wifi, "wlan0", mac, dev);
+        knet.wifi_attached = true;
+    }
+    forget_the_network(&knet.wifi, mac, dev);
+    knet.wifi.metric = METRIC_WIFI;
+    knet.wifi.no_carrier = false;
+    knet.wifi_up = true;
+    knet.wifi_keeps = keep_address;
+    if (wired.fixed && wifi_is_to_hold_it()) {
+        settle_the_set_address();
     } else {
-        carry_on(CARRIER_OTHER, mac, dev);
+        ask_for_an_address(&knet.wifi);
     }
-    kprintf("net: the network is now carried by another device (%02x:%02x:%02x:.., %s)\n", mac[0], mac[1], mac[2],
-            keep_address && wired.fixed ? "the set address kept" : "asking by DHCP");
-    return (struct frame_sink){.frame = on_frame, .self = (void *)(uintptr_t)&carrier_tag[CARRIER_OTHER]};
+    kprintf("net: wlan0 is in a network (%02x:%02x:%02x:.., %s)\n", mac[0], mac[1], mac[2],
+            knet.wifi.ip != 0 ? "the set address" : "asking by DHCP");
+    return (struct frame_sink){.frame = on_wifi_frame, .self = NULL};
 }
 
 void knet_carry_back(void) {
-    if (carrier == CARRIER_WIRED || !stack_is_up) {
+    if (!knet.wifi_up || !stack_is_up) {
         return;
     }
-    if (wired.fixed) {
-        keep_the_set_address(CARRIER_WIRED, wired.mac, &wired.dev);
-    } else {
-        carry_on(CARRIER_WIRED, wired.mac, &wired.dev);
+    knet.wifi_up = false;
+    forget_the_network(&knet.wifi, knet.wifi_mac, &knet.wifi_dev);
+    knet.wifi.no_carrier = true;
+    settle_the_set_address();
+    kprintf("net: wlan0 left its network\n");
+}
+
+/* The port a cable just came into is the preferred wire. */
+static void prefer_the_wire_of(struct netif *nif) {
+    knet.nif.metric = METRIC_WIRE_OLDER;
+    if (knet.second_attached) {
+        knet.second.metric = METRIC_WIRE_OLDER;
     }
-    kprintf("net: the network is carried by the wired card again (%s)\n", wired.fixed ? "its set address" : "asking by DHCP");
+    nif->metric = METRIC_WIRE_NEWEST;
+}
+
+void knet_first_cable(bool in) {
+    if (!stack_is_up || knet.nif.no_carrier == !in) {
+        return;
+    }
+    remember_the_set_address();
+    knet.nif.no_carrier = !in;
+    if (in) {
+        prefer_the_wire_of(&knet.nif);
+    }
+    if (wired.fixed) {
+        settle_the_set_address();
+        return;
+    }
+    forget_the_network(&knet.nif, wired.mac, &wired.dev);
+    if (in) {
+        ask_for_an_address(&knet.nif);
+    }
 }
 
 static void on_second_frame(void *self, const uint8_t *frame, uint32_t len) {
@@ -206,20 +288,21 @@ struct frame_sink knet_add_second(const uint8_t mac[ETH_ALEN], const struct netd
     knet.second_dev = *dev;
     net_attach(&knet.nif, &knet.second, "eth1", mac, dev);
     knet.second_attached = true;
+    knet.second.metric = METRIC_WIRE_OLDER;
+    knet.second.no_carrier = true;
     return (struct frame_sink){.frame = on_second_frame, .self = NULL};
 }
 
 void knet_second_cable(bool in) {
-    uint32_t xid = 0;
     if (!knet.second_attached) {
         return;
     }
     /* what the port knew is of the network that was there before */
-    net_rebind(&knet.second, knet.second_mac, &knet.second_dev);
-    knet.second.now_ms = timer_ns() / 1000000u;
+    forget_the_network(&knet.second, knet.second_mac, &knet.second_dev);
+    knet.second.no_carrier = !in;
     if (in) {
-        random_fill(&xid, sizeof xid);
-        dhcp_start(&knet.second, xid);
+        prefer_the_wire_of(&knet.second);
+        ask_for_an_address(&knet.second);
     }
 }
 
@@ -228,14 +311,13 @@ struct netif *knet_second(void) {
 }
 
 ip4_t knet_resolver(void) {
-    if (knet.nif.dns != 0 || !knet.second_attached) {
-        return knet.nif.dns;
+    const struct netif *best = NULL;
+    for (const struct netif *l = &knet.nif; l != NULL; l = l->link_next) {
+        if (l->dns != 0 && !l->no_carrier && (best == NULL || l->metric < best->metric)) {
+            best = l;
+        }
     }
-    return knet.second.dns;
-}
-
-bool knet_carried_by_another(void) {
-    return carrier != CARRIER_WIRED;
+    return best != NULL ? best->dns : knet.nif.dns;
 }
 
 void knet_tick(void) {
@@ -253,9 +335,9 @@ void knet_set_tickless(bool on) {
  * 0 when nothing is pending — an idle network then costs no interrupts at
  * all; frames arrive by the device's interrupt. */
 static uint64_t next_tick_ns(uint64_t now_ns) {
-    uint64_t ms = net_sooner(net_next_deadline_ms(&knet.nif), tcp_next_deadline_ms(&knet.tcp));
-    if (knet.second_attached) {
-        ms = net_sooner(ms, net_next_deadline_ms(&knet.second));
+    uint64_t ms = tcp_next_deadline_ms(&knet.tcp);
+    for (struct netif *l = &knet.nif; l != NULL; l = l->link_next) {
+        ms = net_sooner(ms, net_next_deadline_ms(l));
     }
     if (knet.nif.ip != 0 && knet.nif.gateway != 0 && knet.pings_sent < PING_COUNT) {
         ms = net_sooner(ms, knet.next_ping_ms != 0u ? knet.next_ping_ms : now_ns / 1000000u);
@@ -304,6 +386,7 @@ bool knet_start_alone(void) {
         return false;
     }
     (void)knet_init(no_address, &no_card);
+    knet.nif.no_carrier = true; /* no card: nothing leaves by it */
     seed_ephemeral_ports();
     knet.nif.now_ms = timer_ns() / 1000000u;
     keep_the_stack_ticking();

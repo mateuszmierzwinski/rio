@@ -137,6 +137,9 @@ int dwmac_second_open(const struct fdt *fdt, const struct netdev_port **port);
  * timing for it). */
 bool dwmac_second_carrier(const struct fdt *fdt, uint32_t *mbit, bool *full_duplex);
 
+/* The same for the boot's port, whose cable may leave and come back. */
+bool dwmac_carrier(const struct fdt *fdt, uint32_t *mbit, bool *full_duplex);
+
 /* What the functions of the same names without `second_` do, for it. */
 void dwmac_second_set_sink(const struct frame_sink *sink);
 void dwmac_second_enable_rx_interrupt(void);
