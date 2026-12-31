@@ -916,6 +916,23 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   (`settle_the_set_address`). So two interfaces never hold it at once, and a board with no wire answers where
   it always did. The resolver programs are told is the preferred interface's (`knet_resolver`). An open TCP
   connection keeps the address it has: one made from wlan0's leased address does not move to a wire.
+- **Internet connection sharing, an address giver, and the firewall** (2026-12-31, plan K11.4, K11.5).
+  `core/net/net_share.c`: a packet that arrives on an interface marked `shares` and is not for this host is
+  passed out by the stack's `share->uplink` under that interface's address, its port (or echo identifier)
+  changed to one of 16384..32767 and its sums kept right (`net_share_takes`, called from `deliver` before
+  `is_ours`); an answer on the uplink that matches a conversation held goes back. TCP, UDP and ping only; no
+  fragments, no ICMP errors, 256 conversations found by a walk of the table (the first thing to change if a
+  profile shows it). `net_dhcpd.c`: the shared interface gives addresses of its own network (.10 up, 32 of
+  them) and names itself gateway and the preferred interface's resolver. `net_filter.c`: with the firewall on,
+  a TCP segment that opens a connection, or a datagram, comes in only for a port a rule allows; answers to
+  datagrams this host sent come back for 120 s (`net_filter_sent_udp` in `ipv4_emit`), the address client's
+  port always; over IPv6 by rule only; a shared interface is this host's own side and is not filtered.
+  `kernel/net.c` owns the three: `knet_share_start` gives each output 10.42.<n>.1/24 and **refuses an output
+  that holds a leased address** (it is plugged into a network that gives addresses already: an address giver
+  there would be a rogue one), and the Wi-Fi adapter as an output (no access point yet, plan K11.6).
+  `/proc/net/sharing` and `/proc/net/firewall` (`kernel/netpolicy.c`) are how programs read and set both,
+  root only, one command a write; nothing is kept across a restart, `/sbin/rio-network` writes
+  `/etc/rio/sharing.conf` and `firewall.conf` there at boot. `netshare_test` (15 cases).
 - **`minikern.mac=` and `minikern.ip=`: the board's own hardware address and a fixed IPv4 address** (2026-12-28).
   `minikern.mac=aa:bb:cc:dd:ee:ff` replaces the address the firmware gave (`dwmac_use_address`, before
   `dwmac_init`); `minikern.ip=a.b.c.d/n` with `minikern.gw=` and `minikern.dns=` starts the stack with

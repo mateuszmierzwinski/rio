@@ -22,6 +22,7 @@
 #include "kernel/labels.h"
 #include "kernel/mem.h"
 #include "kernel/procfs.h"
+#include "kernel/netpolicy.h"
 #include "kernel/procnet.h"
 #include "kernel/areas.h"
 #include "kernel/proctext.h"
@@ -806,6 +807,7 @@ void procfiles_install(void) {
     (void)procfs_add("/proc/volumes", volumes_file);
     (void)procfs_add("/proc/version", version_file);
     procnet_install();
+    netpolicy_install();
     (void)procfs_add("/sys/kernel/mm/transparent_hugepage/enabled", thp_enabled_file);
     (void)procfs_add("/sys/kernel/mm/transparent_hugepage/hpage_pmd_size", thp_size_file);
     (void)procfs_add("/sys/devices/system/cpu/online", cpus_file);

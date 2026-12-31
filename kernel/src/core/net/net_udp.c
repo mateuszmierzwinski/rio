@@ -1,5 +1,6 @@
 /* net_udp — UDP (RFC 768): checksummed in and out, one handler per port. */
 #include "core/errno.h"
+#include "core/net/net_dhcpd.h"
 #include "core/net/net_internal.h"
 
 /* The pseudo-header sum: source, destination, protocol and UDP length. */
@@ -73,6 +74,10 @@ void udp_input(struct netif *nif, ip4_t src, ip4_t dst, const uint8_t *p, uint32
     }
     d = (struct udp_datagram){.src = src, .dst = dst, .sport = get16(p), .dport = get16(p + 2),
                               .data = p + UDP_HLEN, .len = ulen - UDP_HLEN};
+    if (d.dport == DHCP_SERVER_PORT && nif->dhcpd != NULL && nif->dhcpd->on) {
+        net_dhcpd_input(nif, &d);
+        return;
+    }
     if (d.dport == DHCP_CLIENT_PORT) {
         dhcp_input(nif, &d);
         return;

@@ -1,6 +1,8 @@
 #!/bin/sh
-# rio-network boot|apply — this computer's address as /etc/rio/network.conf
-# says (System Settings' Network view writes it; netconf.h is its form).
+# rio-network boot|apply|policy — this computer's address as
+# /etc/rio/network.conf says (System Settings' Network view writes it;
+# netconf.h is its form), and its firewall and Internet sharing as
+# /etc/rio/firewall.conf and /etc/rio/sharing.conf say (policyconf.h).
 # Installed as /sbin/rio-network: the network service runs it at each start.
 #
 #   boot    at each start (the network service): what the kernel's DHCP gave
@@ -9,6 +11,8 @@
 #   apply   now: a manual setting is put in place; with "mode=dhcp" what DHCP
 #           gave at this start is put back (the kernel asks DHCP only once,
 #           when it starts: there is nothing to ask again).
+#   policy  now: the firewall and Internet sharing put in force as their
+#           files say (boot does this too).
 #
 # A manual setting is the address and netmask on the interface, the default
 # route through the gateway, and the DNS server in /etc/resolv.conf. The file
@@ -40,11 +44,52 @@ put_in_place() { # the file whose address, netmask, gateway and dns to use
     return 0
 }
 
+# The firewall and Internet sharing as their files say (policyconf.h is their
+# form), told to the kernel through /proc/net. The firewall is switched off
+# while its ports are set anew, so no moment has it on with none open.
+firewall=/etc/rio/firewall.conf
+sharing=/etc/rio/sharing.conf
+
+tell() { printf '%s\n' "$2" > "/proc/net/$1" 2>/dev/null; }
+
+put_the_firewall_in_force() {
+    [ -e /proc/net/firewall ] || return 0
+    tell firewall off
+    tell firewall clear
+    if [ -f "$firewall" ]; then
+        sed -n 's/^allow=\(tcp\|udp\) \([0-9][0-9-]*\)$/\1 \2/p' "$firewall" | while read proto ports; do
+            tell firewall "allow $proto $ports"
+        done
+    else
+        tell firewall "allow tcp 22"
+    fi
+    if [ "$(value ping "$firewall")" = off ]; then tell firewall "ping off"; else tell firewall "ping on"; fi
+    [ "$(value firewall "$firewall")" = on ] && tell firewall on
+    return 0
+}
+
+put_sharing_in_force() {
+    [ -e /proc/net/sharing ] || return 0
+    input=$(value input "$sharing" | sed -n '/^[a-z0-9]\{1,7\}$/p')
+    outputs=$(value outputs "$sharing" | sed -n '/^[a-z0-9,]\{1,40\}$/p')
+    if [ "$(value sharing "$sharing")" = on ] && [ -n "$input" ] && [ -n "$outputs" ]; then
+        tell sharing "from $input to $outputs"
+    else
+        tell sharing off
+    fi
+}
+
 case "$1" in
 boot)
     note_the_lease
     [ "$(value mode "$conf")" = manual ] && put_in_place "$conf"
+    put_the_firewall_in_force
+    put_sharing_in_force
     exit 0
+    ;;
+policy)
+    put_the_firewall_in_force
+    put_sharing_in_force
     ;;
 apply)
     if [ "$(value mode "$conf")" = manual ]; then
@@ -54,7 +99,7 @@ apply)
     fi
     ;;
 *)
-    echo "usage: rio-network boot|apply" >&2
+    echo "usage: rio-network boot|apply|policy" >&2
     exit 2
     ;;
 esac

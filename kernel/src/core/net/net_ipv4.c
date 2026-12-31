@@ -1,6 +1,8 @@
 /* net_ipv4 — IPv4 (RFC 791) in and out, and ICMP echo (RFC 792). */
 #include "core/errno.h"
 #include "core/net/net_internal.h"
+#include "core/net/net_filter.h"
+#include "core/net/net_share.h"
 
 #define IP_VERSION_IHL5  0x45u
 #define IP_FLAG_MF       0x2000u
@@ -157,8 +159,14 @@ static void deliver(struct netif *nif, const uint8_t *p, uint32_t len, bool loca
         nif->stats.drop_fragment++;
         return;
     }
+    if (!local && net_share_takes(nif, p, hlen, total)) {
+        return;
+    }
     if (!is_ours(nif, p, local)) {
         nif->stats.drop_not_ours++;
+        return;
+    }
+    if (!local && !net_filter_admits(nif, p, hlen, total)) {
         return;
     }
     hand_up(nif, p, hlen, total);
@@ -350,6 +358,9 @@ static int ipv4_emit(struct netif *nif, const struct ip_out *o, uint32_t payload
         return KERR_INVAL;
     }
     nif = on_its_way_out(nif, o, payload_len);
+    if (o->proto == IPPROTO_UDP && payload_len >= UDP_HLEN) {
+        net_filter_sent_udp(nif, o->dst, get16(TX_L4(nif)), get16(TX_L4(nif) + 2));
+    }
     hop = next_hop(nif, o->dst);
     write_header(nif, o, payload_len);
     if (net_is_local(nif, o->dst)) {
@@ -366,6 +377,15 @@ static int ipv4_emit(struct netif *nif, const struct ip_out *o, uint32_t payload
         return hold(nif, hop, IP_HLEN + payload_len);
     }
     return eth_send(nif, e->mac, ETHERTYPE_IPV4, IP_HLEN + payload_len);
+}
+
+int ipv4_pass(struct netif *out, uint32_t ip_len) {
+    ip4_t hop = next_hop(out, get32(TX_IP(out) + 16));
+    const struct arp_entry *e = arp_lookup(out, hop);
+    if (e == NULL) {
+        return hold(out, hop, ip_len);
+    }
+    return eth_send(out, e->mac, ETHERTYPE_IPV4, ip_len);
 }
 
 int ipv4_send_as(struct netif *nif, const struct ip_out *o, uint32_t payload_len) {

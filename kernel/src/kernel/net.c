@@ -2,7 +2,10 @@
 #include "kernel/net.h"
 
 #include "core/console.h"
+#include "core/net/net_dhcpd.h"
+#include "core/net/net_filter.h"
 #include "core/net/net_internal.h"
+#include "core/net/net_share.h"
 #include "core/net/tcp.h"
 #include "core/errno.h"
 #include "drivers/virtio_net.h"
@@ -69,6 +72,8 @@ static void on_frame(void *self, const uint8_t *frame, uint32_t len) {
  * there precisely because the lease's resolver is not wanted. */
 static ip4_t dns_override;
 
+static void tell_the_givers_the_resolver(void);
+
 static void on_bound(void *self, const struct netif *nif) {
     char ip[16], gw[16], dns[16];
     uint32_t prefix = 0;
@@ -90,6 +95,7 @@ static void on_bound(void *self, const struct netif *nif) {
         (void)ip6_format(nif->ip6_link_local, ip6);
         kprintf("net: %s %s/64 (IPv6 link-local)\n", nif->name, ip6);
     }
+    tell_the_givers_the_resolver();
     if (dns_override != 0 && nif->dns != dns_override) {
         ((struct netif *)(uintptr_t)nif)->dns = dns_override;
         kprintf("net: keeping the resolver the command line named (%s)\n",
@@ -142,6 +148,8 @@ struct frame_sink knet_init(const uint8_t mac[ETH_ALEN], const struct netdev_por
     random_fill(&seed, sizeof seed);
     (void)tcp_init(&knet.tcp, &knet.nif, seed);
     (void)net_udp_bind(&knet.nif, NET_ECHO_PORT, &echo);
+    net_share_attach(&knet.nif, knet_share_state());
+    net_filter_attach(&knet.nif, knet_filter());
     for (uint32_t i = 0; i < ETH_ALEN; i++) {
         wired.mac[i] = mac[i];
     }
@@ -184,7 +192,7 @@ static void remember_the_set_address(void) {
 }
 
 static bool wifi_is_to_hold_it(void) {
-    return knet.wifi_up && knet.wifi_keeps && knet.nif.no_carrier;
+    return knet.wifi_up && knet.wifi_keeps && !knet.wifi.shares && (knet.nif.no_carrier || knet.nif.shares);
 }
 
 /* The set address moved to where it belongs now, when that changed: to the
@@ -198,7 +206,7 @@ static void settle_the_set_address(void) {
         forget_the_network(&knet.nif, wired.mac, &wired.dev);
         forget_the_network(&knet.wifi, knet.wifi_mac, &knet.wifi_dev);
         give_the_set_address(&knet.wifi);
-    } else if (!wifi_is_to_hold_it() && knet.nif.ip != wired.ip) {
+    } else if (!wifi_is_to_hold_it() && !knet.nif.shares && knet.nif.ip != wired.ip) {
         if (knet.wifi_up) {
             forget_the_network(&knet.wifi, knet.wifi_mac, &knet.wifi_dev);
             ask_for_an_address(&knet.wifi);
@@ -263,6 +271,9 @@ void knet_first_cable(bool in) {
     }
     remember_the_set_address();
     knet.nif.no_carrier = !in;
+    if (knet.nif.shares) {
+        return; /* its address is the one it gives its computers from */
+    }
     if (in) {
         prefer_the_wire_of(&knet.nif);
     }
@@ -274,6 +285,152 @@ void knet_first_cable(bool in) {
     if (in) {
         ask_for_an_address(&knet.nif);
     }
+}
+
+/* ── Internet connection sharing and the firewall (plan K11.4, K11.5) ── */
+
+#define INSIDE_NET(n)   IP4(10, 42, (n), 0)
+#define INSIDE_MASK     IP4(255, 255, 255, 0)
+#define INSIDE_FIRST    10u   /* the first address given out, in the interface's network */
+#define INSIDE_LEASE_S  3600u
+#define KNET_LINKS      3u
+
+static int send_nowhere(void *self, const uint8_t *frame, uint32_t len);
+
+static struct net_share share;
+static struct net_filter filter;
+static struct net_dhcpd givers[KNET_LINKS];
+
+struct net_share *knet_share_state(void) {
+    return &share;
+}
+
+struct net_filter *knet_filter(void) {
+    return &filter;
+}
+
+/* Where `link` stands among the stack's interfaces, from 0. */
+static uint32_t place_of(const struct netif *link) {
+    uint32_t n = 0;
+    for (const struct netif *l = &knet.nif; l != NULL && l != link; l = l->link_next) {
+        n++;
+    }
+    return n;
+}
+
+static void tell_the_givers_the_resolver(void) {
+    ip4_t dns = knet_resolver();
+    for (uint32_t i = 0; i < KNET_LINKS; i++) {
+        givers[i].dns = dns;
+    }
+}
+
+static void forget_all_of(struct netif *l) {
+    uint8_t mac[ETH_ALEN];
+    struct netdev_port dev = l->dev;
+    net_copy(mac, l->mac, ETH_ALEN);
+    forget_the_network(l, mac, &dev);
+}
+
+/* A port that holds a leased address is plugged into a network that gives
+ * addresses already: giving them there too would hand that network's
+ * computers a gateway that is not theirs. */
+static bool gets_its_address_from_a_network(const struct netif *l) {
+    return !l->shares && l->ip != 0 && l->dhcp.state != DHCP_OFF;
+}
+
+/* `l` becomes a shared interface: a network of its own, this host its
+ * gateway and its address giver. */
+static void share_on(struct netif *l) {
+    uint32_t n = place_of(l);
+    forget_all_of(l);
+    l->shares = true;
+    l->ip = INSIDE_NET(n + 1u) | 1u, l->mask = INSIDE_MASK;
+    givers[n] = (struct net_dhcpd){.on = true, .first = INSIDE_NET(n + 1u) | INSIDE_FIRST, .lease_s = INSIDE_LEASE_S};
+    l->dhcpd = &givers[n];
+}
+
+/* `l` is an ordinary interface again and looks for its network as one
+ * whose cable has just come in. */
+static void share_off(struct netif *l) {
+    l->shares = false;
+    l->dhcpd = NULL;
+    forget_all_of(l);
+    if (l == &knet.nif) {
+        remember_the_set_address();
+        if (wired.fixed) {
+            settle_the_set_address();
+            return;
+        }
+    }
+    if (!l->no_carrier && l != &knet.wifi) {
+        ask_for_an_address(l);
+    }
+}
+
+void knet_share_stop(void) {
+    share.on = false;
+    share.uplink = NULL;
+    net_zero(share.flow, sizeof share.flow);
+    for (struct netif *l = &knet.nif; l != NULL; l = l->link_next) {
+        if (l->shares) {
+            share_off(l);
+        }
+    }
+}
+
+int knet_share_start(struct netif *uplink, struct netif *const outputs[], uint32_t n) {
+    if (!stack_is_up || uplink == NULL || n == 0) {
+        return KERR_INVAL;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        if (outputs[i] == NULL || outputs[i] == uplink) {
+            return KERR_INVAL;
+        }
+        if (outputs[i] == &knet.wifi) {
+            return KERR_NOSYS; /* the adapter as an access point: plan K11.6 */
+        }
+        if (gets_its_address_from_a_network(outputs[i])) {
+            return KERR_BUSY;
+        }
+    }
+    knet_share_stop();
+    for (uint32_t i = 0; i < n; i++) {
+        share_on(outputs[i]);
+    }
+    settle_the_set_address();
+    tell_the_givers_the_resolver();
+    share.uplink = uplink;
+    share.on = true;
+    return KERR_OK;
+}
+
+/* wlan0 is there to be named before the adapter has joined anything:
+ * sharing may be set at boot, ahead of the Wi-Fi service. */
+static void have_wlan0(void) {
+    static const uint8_t no_address[ETH_ALEN];
+    static const struct netdev_port no_card = {.send = send_nowhere};
+    if (knet.wifi_attached || !stack_is_up) {
+        return;
+    }
+    net_attach(&knet.nif, &knet.wifi, "wlan0", no_address, &no_card);
+    knet.wifi_attached = true;
+    knet.wifi.metric = METRIC_WIFI;
+    knet.wifi.no_carrier = true;
+}
+
+struct netif *knet_link_named(const char *name, uint32_t len) {
+    have_wlan0();
+    for (struct netif *l = &knet.nif; l != NULL; l = l->link_next) {
+        uint32_t i = 0;
+        while (i < len && l->name[i] != '\0' && l->name[i] == name[i]) {
+            i++;
+        }
+        if (i == len && l->name[i] == '\0') {
+            return l;
+        }
+    }
+    return NULL;
 }
 
 static void on_second_frame(void *self, const uint8_t *frame, uint32_t len) {
@@ -297,9 +454,12 @@ void knet_second_cable(bool in) {
     if (!knet.second_attached) {
         return;
     }
+    knet.second.no_carrier = !in;
+    if (knet.second.shares) {
+        return;
+    }
     /* what the port knew is of the network that was there before */
     forget_the_network(&knet.second, knet.second_mac, &knet.second_dev);
-    knet.second.no_carrier = !in;
     if (in) {
         prefer_the_wire_of(&knet.second);
         ask_for_an_address(&knet.second);

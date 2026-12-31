@@ -49,6 +49,29 @@ struct netif *knet_second(void);
  * that have a link and name one. 0 for none. */
 ip4_t knet_resolver(void);
 
+/* **Internet connection sharing** (plan K11.4): the computers on each of
+ * `outputs` reach the world through `uplink` under its address. Each output
+ * becomes a network of its own (10.42.<n>.0/24, this host at .1) where this
+ * host gives addresses; whatever it held before is dropped. KERR_INVAL for
+ * no output or the uplink among them, KERR_NOSYS for the Wi-Fi adapter as
+ * an output (it is no access point yet), KERR_BUSY for an output that holds
+ * a leased address (it is plugged into a network that gives addresses
+ * already). Replaces any sharing in force. */
+struct net_share;
+struct net_filter;
+int knet_share_start(struct netif *uplink, struct netif *const outputs[], uint32_t n);
+
+/* Sharing ended: the outputs are ordinary interfaces again and look for
+ * their networks. Nothing when it was off. */
+void knet_share_stop(void);
+
+/* The sharing state and the firewall, for whoever reports or sets them. */
+struct net_share *knet_share_state(void);
+struct net_filter *knet_filter(void);
+
+/* The interface called `name` (`len` characters), or NULL. */
+struct netif *knet_link_named(const char *name, uint32_t len);
+
 /* Creates the interface over dev with mac. Returns the sink the device
  * driver must deliver received frames to. */
 struct frame_sink knet_init(const uint8_t mac[ETH_ALEN], const struct netdev_port *dev);

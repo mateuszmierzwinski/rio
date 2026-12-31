@@ -1898,12 +1898,15 @@ cc_library(
     srcs = [
         "src/core/net/net_arp.c",
         "src/core/net/net_dhcp.c",
+        "src/core/net/net_dhcpd.c",
         "src/core/net/net_echo.c",
         "src/core/net/net_eth.c",
+        "src/core/net/net_filter.c",
         "src/core/net/net_group.c",
         "src/core/net/net_ipv4.c",
         "src/core/net/net_ipv6.c",
         "src/core/net/net_route.c",
+        "src/core/net/net_share.c",
         "src/core/net/net_config.c",
         "src/core/net/net_tcp.c",
         "src/core/net/net_tcp_in.c",
@@ -1918,7 +1921,10 @@ cc_library(
         # is told about — a private header left in `srcs` is compiled against
         # its own path and is then unfindable by `#include "core/net/..."`.
         "src/core/net/net.h",
+        "src/core/net/net_dhcpd.h",
+        "src/core/net/net_filter.h",
         "src/core/net/net_internal.h",
+        "src/core/net/net_share.h",
         "src/core/net/tcp.h",
         "src/core/net/tcp_internal.h",
         "src/core/ports.h",
@@ -2012,6 +2018,19 @@ cc_test(
     srcs = [
         "test/net_frames.h",
         "test/netlinks_test.c",
+    ],
+    deps = [
+        ":ktest",
+        ":net",
+    ],
+)
+
+cc_test(
+    name = "netshare_test",
+    size = "small",
+    srcs = [
+        "test/net_frames.h",
+        "test/netshare_test.c",
     ],
     deps = [
         ":ktest",
@@ -3656,6 +3675,7 @@ cc_library(
     srcs = [
         "src/kernel/aliastest.c",
         "src/kernel/cpuwhy.c",
+        "src/kernel/netpolicy.c",
         "src/kernel/procfiles.c",
         "src/kernel/procnet.c",
         "src/kernel/proctext.c",
@@ -3666,6 +3686,7 @@ cc_library(
         "src/kernel/aliastest.h",
         "src/kernel/cpuwhy.h",
         "src/kernel/procfiles.h",
+        "src/kernel/netpolicy.h",
         "src/kernel/procnet.h",
         "src/kernel/proctext.h",
         "src/kernel/sysarea.h",

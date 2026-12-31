@@ -36,6 +36,7 @@
 #include "wallpaper.h"
 #include "theme.h"
 #include "tzfile.h"
+#include "policyconf.h"
 #include "wifistat.h"
 #include <time.h>
 
@@ -1519,12 +1520,288 @@ static void update_act(const struct control *c) {
     update_checked = update_checked || c->id == UPDATE_CHECK;
 }
 
+/* ── Internet Sharing: one interface the Internet comes from, others it goes to ── */
+
+enum { SHARE_SWITCH = 1, SHARE_INPUT, SHARE_OUTPUT }; /* SHARE_OUTPUT + i: the kernel's i-th interface */
+
+#define POLICY_TOOL "/sbin/rio-network" /* puts the two files in force: `rio-network policy` */
+
+static struct {
+    struct sharingconf conf;
+    struct sharingstat stat;
+    char said[FACT_VALUE];
+} sharing;
+
+static void sharing_read(void) {
+    const char *text = text_of(SHARING_CONF_PATH);
+    sharing.conf = sharingconf_parse(text, strlen(text));
+    text = text_of(SHARING_PROC_PATH);
+    sharing.stat = sharingstat_parse(text, strlen(text));
+    if (sharing.conf.input[0] == '\0' && sharing.stat.links != 0) {
+        /* nothing chosen yet: the first interface, as the choice shows */
+        snprintf(sharing.conf.input, sizeof sharing.conf.input, "%s", sharing.stat.link[0]);
+        (void)sharingconf_set_output(&sharing.conf, sharing.conf.input, false);
+    }
+}
+
+/* The two files put in force by the tool that does it at each start. */
+static bool policy_apply(void) {
+    char *argv[] = {POLICY_TOOL, "policy", NULL};
+    return run_tool(argv, true);
+}
+
+/* The choice of where the Internet comes from, and a switch for each other
+ * interface. The Wi-Fi card cannot be shared to yet: it is no access point. */
+static void sharing_choice_rows(struct control *out, uint32_t *n) {
+    struct control *c = row(out, n, CONTROL_SELECT, SHARE_INPUT, "Internet comes from");
+    char title[OPTION_TEXT], label[FACT_LABEL];
+    for (uint32_t i = 0; i < sharing.stat.links; i++) {
+        policy_link_title(sharing.stat.link[i], title, sizeof title);
+        option_add(c, title, strcmp(sharing.stat.link[i], sharing.conf.input) == 0);
+    }
+    for (uint32_t i = 0; i < sharing.stat.links; i++) {
+        const char *name = sharing.stat.link[i];
+        if (strcmp(name, sharing.conf.input) == 0) {
+            continue;
+        }
+        policy_link_title(name, title, sizeof title);
+        snprintf(label, sizeof label, "Share to %.30s", title);
+        c = row(out, n, CONTROL_SWITCH, SHARE_OUTPUT + i, label);
+        if (c != NULL) {
+            c->level = sharingconf_shares_to(&sharing.conf, name) ? 1 : 0;
+            c->dim = strncmp(name, "wlan", 4) == 0;
+        }
+    }
+}
+
+/* What the kernel says of it now: each shared interface and what passes. */
+static void sharing_status_rows(struct control *out, uint32_t *n) {
+    char title[OPTION_TEXT];
+    if (sharing.said[0] != '\0') {
+        fact_add(out, n, FACT_NO_SHARE, "Status", "%s", sharing.said);
+    } else {
+        fact_add(out, n, FACT_NO_SHARE, "Status", "%s", sharing.stat.on ? "Sharing" : "Not sharing");
+    }
+    for (uint32_t i = 0; sharing.stat.on && i < sharing.stat.outputs; i++) {
+        const struct sharing_output *o = &sharing.stat.output[i];
+        policy_link_title(o->name, title, sizeof title);
+        fact_add(out, n, FACT_NO_SHARE, title, "%s, %s, %u computer%s given an address", o->address,
+                 o->link ? "cable in" : "no cable", o->computers, o->computers == 1 ? "" : "s");
+    }
+    if (sharing.stat.on) {
+        fact_add(out, n, FACT_NO_SHARE, "Passing", "%u conversations now; %llu packets out, %llu in",
+                 sharing.stat.conversations, (unsigned long long)sharing.stat.passed_out,
+                 (unsigned long long)sharing.stat.passed_in);
+    }
+    fact_add(out, n, FACT_NO_SHARE, "Wi-Fi as an output", "Not yet: the Wi-Fi card cannot be an access point so far.");
+}
+
+static uint32_t sharing_fill(struct control *out) {
+    uint32_t n = 0;
+    struct control *c;
+    sharing_read();
+    if (!sharing.stat.known) {
+        fact_add(out, &n, FACT_NO_SHARE, "Internet sharing", "This system cannot share its connection.");
+        return n;
+    }
+    c = row(out, &n, CONTROL_SWITCH, SHARE_SWITCH, "Internet sharing");
+    if (c != NULL) {
+        c->level = sharing.conf.on ? 1 : 0;
+    }
+    sharing_choice_rows(out, &n);
+    sharing_status_rows(out, &n);
+    return n;
+}
+
+/* The setting changed as the row says; false for a row that changes none. */
+static bool sharing_change(const struct control *c) {
+    if (c->id == SHARE_SWITCH) {
+        sharing.conf.on = c->level != 0;
+    } else if (c->id == SHARE_INPUT && c->chosen < sharing.stat.links) {
+        snprintf(sharing.conf.input, sizeof sharing.conf.input, "%s", sharing.stat.link[c->chosen]);
+        (void)sharingconf_set_output(&sharing.conf, sharing.conf.input, false);
+    } else if (c->id >= SHARE_OUTPUT && c->id - SHARE_OUTPUT < sharing.stat.links) {
+        (void)sharingconf_set_output(&sharing.conf, sharing.stat.link[c->id - SHARE_OUTPUT], c->level != 0);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+/* The settings kept and put in force; what went wrong, or NULL. Sharing
+ * that cannot be on is kept off, so the next start does not try it. */
+static const char *sharing_put_in_force(void) {
+    char text[POLICY_BYTES];
+    const char *fault = sharing.conf.on ? sharingconf_fault(&sharing.conf) : NULL;
+    bool wanted = sharing.conf.on && fault == NULL;
+    sharing.conf.on = wanted;
+    if (!write_whole(SHARING_CONF_PATH, text, sharingconf_format(&sharing.conf, text))) {
+        return "The setting could not be saved.";
+    }
+    (void)policy_apply();
+    sharing_read();
+    if (wanted && !sharing.stat.on) {
+        sharing.conf.on = false;
+        (void)write_whole(SHARING_CONF_PATH, text, sharingconf_format(&sharing.conf, text));
+        return "Not switched on: an interface to share to is on a network that already gives out addresses. "
+               "Plug the other computer straight into it.";
+    }
+    return fault;
+}
+
+static void sharing_act(const struct control *c) {
+    const char *fault;
+    sharing_read();
+    if (!sharing_change(c)) {
+        return;
+    }
+    fault = sharing_put_in_force();
+    snprintf(sharing.said, sizeof sharing.said, "%s", fault != NULL ? fault : "");
+}
+
+/* ── Firewall: what may come in from the network ──────────────────────── */
+
+enum { FW_SWITCH = 1, FW_PING, FW_LIST, FW_REMOVE, FW_PROTOCOL, FW_PORT, FW_OPEN };
+
+static struct {
+    struct firewallconf conf;
+    struct list_item item[POLICY_RULES];
+    uint32_t chosen; /* the rule picked in the list; past the last: none */
+    bool udp;        /* the protocol of the port being typed */
+    char typed[16];
+    char said[FACT_VALUE];
+} firewall = {.chosen = POLICY_RULES};
+
+static void firewall_read(void) {
+    const char *text = text_of(FIREWALL_CONF_PATH);
+    firewall.conf = firewallconf_parse(text, strlen(text));
+    if (firewall.chosen >= firewall.conf.rules) {
+        firewall.chosen = firewall.conf.rules;
+    }
+}
+
+/* The open ports as a list, and the button that closes the one picked. */
+static void firewall_rule_rows(struct control *out, uint32_t *n) {
+    struct control *c = row(out, n, CONTROL_LIST, FW_LIST, "Open ports");
+    for (uint32_t i = 0; i < firewall.conf.rules; i++) {
+        fwrule_line(&firewall.conf.rule[i], firewall.item[i].name, sizeof firewall.item[i].name);
+        firewall.item[i].folder = false;
+    }
+    if (c != NULL) {
+        c->item = firewall.item, c->items = firewall.conf.rules;
+        c->marked = true, c->chosen = firewall.chosen, c->lines = 5, c->item_icon = ICON_BROWSER;
+        snprintf(c->value, sizeof c->value, "No port is open.");
+    }
+    c = row(out, n, CONTROL_BUTTON, FW_REMOVE, "Close the chosen port");
+    if (c != NULL) {
+        c->dim = firewall.chosen >= firewall.conf.rules;
+    }
+}
+
+/* A port to open: its protocol, its number or range, and the button. */
+static void firewall_new_rows(struct control *out, uint32_t *n) {
+    struct control *c = row(out, n, CONTROL_SELECT, FW_PROTOCOL, "Protocol");
+    option_add(c, "TCP", !firewall.udp);
+    option_add(c, "UDP", firewall.udp);
+    c = row(out, n, CONTROL_FIELD, FW_PORT, "Port or range");
+    if (c != NULL) {
+        snprintf(c->value, sizeof c->value, "%s", firewall.typed);
+    }
+    (void)row(out, n, CONTROL_BUTTON, FW_OPEN, "Open this port");
+}
+
+static uint32_t firewall_fill(struct control *out) {
+    uint32_t n = 0;
+    const char *kernel;
+    struct control *c;
+    firewall_read();
+    kernel = text_of(FIREWALL_PROC_PATH);
+    if (kernel[0] == '\0') {
+        fact_add(out, &n, FACT_NO_SHARE, "Firewall", "This system has no firewall.");
+        return n;
+    }
+    c = row(out, &n, CONTROL_SWITCH, FW_SWITCH, "Firewall");
+    if (c != NULL) {
+        c->level = firewall.conf.on ? 1 : 0;
+    }
+    c = row(out, &n, CONTROL_SWITCH, FW_PING, "Answer ping");
+    if (c != NULL) {
+        c->level = firewall.conf.ping ? 1 : 0;
+    }
+    fact_add(out, &n, FACT_NO_SHARE, "Status", "%s",
+             firewall.said[0] != '\0' ? firewall.said
+                                      : (firewall.conf.on ? "On: only the open ports answer from the network."
+                                                          : "Off: every port a program listens on answers."));
+    firewall_rule_rows(out, &n);
+    firewall_new_rows(out, &n);
+    fact_add(out, &n, FACT_NO_SHARE, "Turned away", "%llu packets since this start", (unsigned long long)firewall_refused(kernel));
+    return n;
+}
+
+/* The port typed added to the open ones; what is wrong with it, or NULL. */
+static const char *firewall_open_typed(void) {
+    struct fwrule rule = {.udp = firewall.udp};
+    if (!fwrule_typed(firewall.typed, &rule)) {
+        return "A port is a number from 1 to 65535, or a range like 5000-5010.";
+    }
+    if (!firewallconf_add(&firewall.conf, &rule)) {
+        return "No room for another open port.";
+    }
+    firewall.typed[0] = '\0';
+    return NULL;
+}
+
+/* The settings changed as the row says; what is wrong, or NULL. */
+static const char *firewall_change(const struct control *c) {
+    switch (c->id) {
+    case FW_SWITCH:
+        firewall.conf.on = c->level != 0;
+        break;
+    case FW_PING:
+        firewall.conf.ping = c->level != 0;
+        break;
+    case FW_REMOVE:
+        firewallconf_remove(&firewall.conf, firewall.chosen);
+        firewall.chosen = POLICY_RULES;
+        break;
+    case FW_OPEN:
+        return firewall_open_typed();
+    default:
+        break;
+    }
+    return NULL;
+}
+
+static void firewall_act(const struct control *c) {
+    char text[POLICY_BYTES];
+    const char *fault;
+    firewall_read();
+    if (c->id == FW_LIST || c->id == FW_PROTOCOL || c->id == FW_PORT) {
+        firewall.chosen = c->id == FW_LIST ? c->chosen : firewall.chosen;
+        firewall.udp = c->id == FW_PROTOCOL ? c->chosen == 1u : firewall.udp;
+        if (c->id == FW_PORT) {
+            snprintf(firewall.typed, sizeof firewall.typed, "%.15s", c->value);
+        }
+        return; /* choosing and typing change nothing yet */
+    }
+    fault = firewall_change(c);
+    if (fault == NULL && !write_whole(FIREWALL_CONF_PATH, text, firewallconf_format(&firewall.conf, text))) {
+        fault = "The setting could not be saved.";
+    }
+    if (fault == NULL && !policy_apply()) {
+        fault = "Saved, but it could not be put in force now.";
+    }
+    snprintf(firewall.said, sizeof firewall.said, "%s", fault != NULL ? fault : "");
+}
+
 static const struct pane all_panes[] = {
     {.name = "Desktop", .icon = ICON_PREFERENCES, .about = "How the desktop looks and tells the time.", .fill = desktop_fill, .act = desktop_act},
     {.name = "Display", .icon = ICON_MONITOR, .about = "The screen this computer shows on.", .fill = display_fill, .act = display_act},
     {.name = "Date & Time", .icon = ICON_CALENDAR, .about = "The time zone this computer keeps.", .fill = time_fill, .act = time_act},
     {.name = "Network", .icon = ICON_BROWSER, .about = "This computer's name, and how it is connected.", .fill = network_fill, .act = network_act},
     {.name = "Wi-Fi", .icon = ICON_BROWSER, .about = "The Wi-Fi card, the networks it hears, and the one this computer is on.", .fill = wifi_fill, .act = wifi_act},
+    {.name = "Internet Sharing", .icon = ICON_BROWSER, .about = "This computer's Internet connection given to others plugged into it.", .fill = sharing_fill, .act = sharing_act},
+    {.name = "Firewall", .icon = ICON_SYSTEM_FOLDER, .about = "What may come in from the network: the ports that are open.", .fill = firewall_fill, .act = firewall_act},
     {.name = "Bluetooth", .icon = ICON_APP, .about = "The Bluetooth dongle and the devices near it.", .fill = bluetooth_fill, .act = bluetooth_act},
     {.name = "Storage", .icon = ICON_DRIVE, .about = "The disks in use and how full they are.", .fill = storage_fill},
     {.name = "Memory", .icon = ICON_MEMORY, .about = "Where this computer's memory is right now.", .fill = memory_fill},

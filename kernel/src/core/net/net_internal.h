@@ -86,6 +86,11 @@ void igmp_input(struct netif *nif, ip4_t dst, const uint8_t *p, uint32_t len);
 void igmp_tick(struct netif *nif);
 uint64_t igmp_next_deadline_ms(const struct netif *nif);
 
+/* Sends the whole IPv4 packet already in out->tx (header and all, `ip_len`
+ * bytes) to its next hop on that interface: another computer's packet
+ * passed on. KERR_AGAIN when it waits for the hop's hardware address. */
+int ipv4_pass(struct netif *out, uint32_t ip_len);
+
 /* ipv4_send with the frame forced to the broadcast MAC (no ARP). */
 int ipv4_send_unresolved(struct netif *nif, ip4_t dst, uint8_t proto, uint32_t payload_len);
 

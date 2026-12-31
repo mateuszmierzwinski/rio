@@ -9,6 +9,7 @@
  * no fragments, no SLAAC — a packet with any other next header is not ours
  * and is counted, not guessed at. */
 #include "core/errno.h"
+#include "core/net/net_filter.h"
 #include "core/net/net_internal.h"
 
 #define IP6_HLEN 40u
@@ -409,6 +410,9 @@ void ipv6_input(struct netif *nif, const uint8_t *p, uint32_t len) {
     }
     if (!ours(nif, p + 24)) {
         nif->stats.drop_not_ours++;
+        return;
+    }
+    if (!net_filter_admits6(nif, p[6], p + IP6_HLEN, payload)) {
         return;
     }
     if (p[6] != IPPROTO_ICMPV6 && p[6] != IPPROTO_UDP) {

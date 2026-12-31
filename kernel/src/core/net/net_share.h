@@ -1,0 +1,43 @@
+/* net_share — Internet connection sharing (plan K11.4): packets from the
+ * computers on the shared interfaces pass out through one interface, the
+ * uplink, under its address (RFC 3022 address and port translation), and
+ * the answers find their way back. Nothing that was not asked for from
+ * inside comes in. TCP, UDP and ping; a fragment is not passed. */
+#ifndef MINIKERN_CORE_NET_NET_SHARE_H
+#define MINIKERN_CORE_NET_NET_SHARE_H
+
+#include "core/net/net.h"
+
+#define SHARE_FLOWS      256u
+#define SHARE_PORT_LO    16384u /* below the stack's own ephemeral ports */
+#define SHARE_PORT_COUNT 16384u
+
+/* One conversation of an inside computer, and the port it wears outside. */
+struct share_flow {
+    uint8_t proto; /* 0: free */
+    ip4_t inside_ip, remote_ip;
+    uint16_t inside_port, remote_port, outside_port;
+    struct netif *inside;
+    uint64_t seen_ms;
+};
+
+struct net_share {
+    bool on;
+    struct netif *uplink;
+    struct share_flow flow[SHARE_FLOWS];
+    uint16_t next_port;
+    uint64_t passed_out, passed_in, refused; /* refused: no room, or not a kind that is passed */
+};
+
+/* Names `share` as the stack's. Interfaces are shared by their `shares`. */
+void net_share_attach(struct netif *stack, struct net_share *share);
+
+/* A checked, unfragmented IPv4 packet that arrived on `nif`: true when it
+ * was another computer's and was dealt with here (passed on, or dropped),
+ * false when it is for this host's own protocols. */
+bool net_share_takes(struct netif *nif, const uint8_t *p, uint32_t hlen, uint32_t total);
+
+/* How many conversations are held now. */
+uint32_t net_share_flows(const struct net_share *share, uint64_t now_ms);
+
+#endif

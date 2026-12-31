@@ -210,6 +210,10 @@ struct net_stats {
     uint32_t drop_ip6_nd;  /* neighbour discovery refused (hop limit, options) */
 };
 
+struct net_share;
+struct net_filter;
+struct net_dhcpd;
+
 struct netif {
     /* **Several links, one set of sockets** (plan K11.1). Each card is an
      * interface of its own: its device, its hardware address, its IPv4
@@ -227,6 +231,13 @@ struct netif {
     /* Its device has no link now (a pulled cable, a network left): nothing
      * leaves by it, whatever address it still holds. */
     bool no_carrier;
+    /* An interface whose computers reach the world through this host
+     * (net_share.h); the three below are the stack's and the interface's
+     * parts of that, NULL when there is none. */
+    bool shares;
+    struct net_share *share;   /* the stack's (first interface) */
+    struct net_filter *filter; /* the stack's (first interface) */
+    struct net_dhcpd *dhcpd;   /* this interface's address giver */
     struct netdev_port dev;
     struct net_events events;
     uint8_t mac[ETH_ALEN];

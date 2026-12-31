@@ -1,0 +1,31 @@
+Internet connection sharing and the firewall (plan K11.4, K11.5, E4.33, E4.34), 2026-12-31, on the board.
+
+Firewall, set by hand through /proc/net/firewall (allow tcp 22, ping off, on), probed from the workstation:
+  port 22 open; ports 8088, 9910, 5900, 8131 no answer; ping 0 of 3
+  from the board outward: ping to the gateway 2 of 2 (what the board starts is not hindered)
+  /proc/net/firewall then said "refused: 18"
+  off again: as before
+rio-network policy (the applier, run by System Settings and at boot) with a firewall.conf of
+  firewall=on, ping=on, allow tcp 22, allow tcp 5900: the kernel's file then listed exactly those;
+  with firewall=off it said off.
+
+Sharing, through /proc/net/sharing:
+  "from wlan0 to eth1" with eth1 on the house network (it holds a lease): refused, "device or resource busy"
+  "from wlan0 to wlan0", "from eth9 to eth1": refused, "Invalid argument"
+  the file lists the interfaces (eth0 eth1 wlan0) and says sharing: off
+
+System Settings: the Internet Sharing and Firewall views open and show the above
+  (refs/ui/2026-12-31-settings-internet-sharing.png, refs/ui/2026-12-31-settings-firewall.png).
+
+Checks: Go gate 40/40 after a power cycle (the boot loaded "allow tcp 22" by itself), quick tier 535 pass,
+Binnacle gate OK for the kernel and for Settings.
+
+Host tests: netshare_test, 15 cases (a datagram, a connection and a ping from inside leave under the uplink's
+address with right checksums and their answers come back; nothing unasked comes in; the address giver offers,
+grants and refuses; the firewall's rules, answers and ping; IPv6). policyconf_test, 9 cases.
+
+NOT checked on the board: a computer on a cable to a port actually reaching the Internet through the board,
+and being given an address by it. Both of the board's ports are on the house switch; sharing onto it would
+make the board a second address giver for the whole house, which is what the kernel refuses. It needs a
+computer plugged straight into one port.
+NOT built: the Wi-Fi card as an access point (K11.6), the captive portal (E4.35).

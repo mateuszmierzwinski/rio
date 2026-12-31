@@ -134,6 +134,24 @@ cc_test(
     deps = [":tzfile"],
 )
 
+# The Internet Sharing and Firewall views' files, and the kernel's word on
+# both. Pure and host-tested (rio-network hands the files' words on).
+cc_library(
+    name = "policyconf",
+    srcs = ["src/policyconf.c"],
+    hdrs = ["src/policyconf.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "policyconf_test",
+    size = "small",
+    srcs = ["test/policyconf_test.c"],
+    copts = _COPTS,
+    deps = [":policyconf"],
+)
+
 # The Wi-Fi view's two files: the service's status and the settings it
 # follows. Pure and host-tested (the status names what is on the air).
 cc_library(
@@ -193,6 +211,7 @@ cc_binary(
         ":mixer",
         ":netconf",
         ":padview",
+        ":policyconf",
         ":soundapply",
         ":soundeffect",
         ":soundout",
