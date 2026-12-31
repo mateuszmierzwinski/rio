@@ -7,6 +7,7 @@
 
 #include <arpa/inet.h>
 #include <dirent.h>
+#include <errno.h>
 #include <spawn.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -36,7 +37,9 @@
 #include "wallpaper.h"
 #include "theme.h"
 #include "tzfile.h"
+#include "hardware.h"
 #include "policyconf.h"
+#include "riogpio.h"
 #include "wifistat.h"
 #include <time.h>
 
@@ -1794,6 +1797,173 @@ static void firewall_act(const struct control *c) {
     snprintf(firewall.said, sizeof firewall.said, "%s", fault != NULL ? fault : "");
 }
 
+/* ── Hardware: every device of this computer, by kind ─────────────────── */
+
+#define HW_FILE_ROOM 4096u
+#define HW_LIST_LINES 13u
+
+static struct {
+    char cpuinfo[HW_FILE_ROOM], meminfo[HW_FILE_ROOM], display[1024], disks[HW_FILE_ROOM];
+    char netdev[HW_FILE_ROOM], usb[HW_FILE_ROOM], sensors[1024], devices[2048];
+    struct hw_line line[HW_LINES];
+    struct list_item item[HW_LINES];
+} hw;
+
+/* A file's text kept in `out` ("" when it cannot be read). */
+static void keep_text(const char *path, char *out, size_t room) {
+    const char *text = text_of(path);
+    size_t n = strlen(text) < room - 1u ? strlen(text) : room - 1u;
+    memcpy(out, text, n);
+    out[n] = '\0';
+}
+
+/* The names in /dev, a space between each. */
+static void device_names(char *out, size_t room) {
+    DIR *dir = opendir("/dev");
+    struct dirent *e;
+    size_t at = 0;
+    out[0] = '\0';
+    while (dir != NULL && (e = readdir(dir)) != NULL) {
+        if (e->d_name[0] != '.' && at + strlen(e->d_name) + 2 < room) {
+            at += (size_t)snprintf(out + at, room - at, "%s ", e->d_name);
+        }
+    }
+    if (dir != NULL) {
+        closedir(dir);
+    }
+}
+
+static void hardware_read(void) {
+    keep_text("/proc/cpuinfo", hw.cpuinfo, sizeof hw.cpuinfo);
+    keep_text("/proc/meminfo", hw.meminfo, sizeof hw.meminfo);
+    keep_text("/proc/display", hw.display, sizeof hw.display);
+    keep_text("/proc/disks", hw.disks, sizeof hw.disks);
+    keep_text("/proc/net/dev", hw.netdev, sizeof hw.netdev);
+    keep_text("/proc/usb", hw.usb, sizeof hw.usb);
+    keep_text("/proc/sensors", hw.sensors, sizeof hw.sensors);
+    device_names(hw.devices, sizeof hw.devices);
+}
+
+static uint32_t hardware_fill(struct control *out) {
+    struct hw_sources from = {hw.cpuinfo, hw.meminfo, hw.display, hw.disks, hw.netdev, hw.usb, hw.sensors, hw.devices};
+    uint32_t n = 0, lines;
+    struct control *c;
+    hardware_read();
+    lines = hardware_list(&from, hw.line);
+    for (uint32_t i = 0; i < lines; i++) {
+        snprintf(hw.item[i].name, sizeof hw.item[i].name, "%s", hw.line[i].text);
+        hw.item[i].folder = hw.line[i].heading;
+    }
+    c = row(out, &n, CONTROL_LIST, 0, "Devices");
+    if (c != NULL) {
+        c->item = hw.item, c->items = lines, c->lines = HW_LIST_LINES, c->item_icon = ICON_APP;
+        c->chosen = lines;
+        snprintf(c->value, sizeof c->value, "Nothing is known of this computer's devices.");
+    }
+    fact_add(out, &n, FACT_NO_SHARE, "Found", "%u devices; USB devices appear and go as they are plugged", hardware_count(hw.line, lines));
+    return n;
+}
+
+/* ── GPIO: the 40-pin header, a pin at a time ─────────────────────────── */
+
+enum { GPIO_LIST = 1, GPIO_HIGH, GPIO_LOW, GPIO_FREE };
+
+#define GPIO_LIST_LINES 10u
+
+static struct {
+    int pads; /* the library's descriptor, kept while the program runs: what it drives stays driven */
+    bool tried;
+    struct gpio_header header;
+    struct list_item item[GPIO_POSITIONS];
+    uint32_t chosen; /* a header position from 0; GPIO_POSITIONS: none */
+    char said[FACT_VALUE];
+} gpio = {.pads = -1, .chosen = GPIO_POSITIONS};
+
+/* A position as a line of the list: "40  GPIO44   output, high". */
+static void gpio_line(uint32_t i, char *out, size_t room) {
+    static const char *const state[] = {"as the board set it", "input", "output"};
+    const struct gpio_position *p = &gpio.header.position[i];
+    char name[12];
+    gpio_position_name(p, name, sizeof name);
+    if (p->pad == GPIO_NO_PAD) {
+        snprintf(out, room, "%2u   %s", i + 1u, name);
+    } else if (p->kind == GPIO_KIND_CONSOLE) {
+        snprintf(out, room, "%2u   %-7s %s: the serial console, not to be taken", i + 1u, name, p->role);
+    } else {
+        snprintf(out, room, "%2u   %-7s %s, reads %s%s%s", i + 1u, name, state[p->state % 3u], p->level ? "high" : "low",
+                 p->role[0] != '\0' ? "   " : "", p->role);
+    }
+}
+
+static bool gpio_ready(void) {
+    if (gpio.pads < 0 && !gpio.tried) {
+        gpio.pads = gpio_open();
+        gpio.tried = true;
+    }
+    return gpio.pads >= 0 && gpio_read_header(gpio.pads, &gpio.header) == 0;
+}
+
+/* The position chosen when it is a pad a program may take; NULL otherwise. */
+static const struct gpio_position *gpio_chosen(void) {
+    const struct gpio_position *p = gpio.chosen < GPIO_POSITIONS ? &gpio.header.position[gpio.chosen] : NULL;
+    return p != NULL && p->kind == GPIO_KIND_PAD ? p : NULL;
+}
+
+static void gpio_button(struct control *out, uint32_t *n, uint32_t id, const char *label) {
+    struct control *c = row(out, n, CONTROL_BUTTON, id, label);
+    if (c != NULL) {
+        c->dim = gpio_chosen() == NULL;
+    }
+}
+
+static uint32_t gpio_fill(struct control *out) {
+    uint32_t n = 0;
+    struct control *c;
+    if (!gpio_ready()) {
+        fact_add(out, &n, FACT_NO_SHARE, "GPIO", "This system does not offer the header's pins.");
+        return n;
+    }
+    for (uint32_t i = 0; i < GPIO_POSITIONS; i++) {
+        gpio_line(i, gpio.item[i].name, sizeof gpio.item[i].name);
+        gpio.item[i].folder = false;
+    }
+    c = row(out, &n, CONTROL_LIST, GPIO_LIST, "The 40-pin header");
+    if (c != NULL) {
+        c->item = gpio.item, c->items = GPIO_POSITIONS, c->lines = GPIO_LIST_LINES, c->item_icon = ICON_MEMORY;
+        c->marked = true, c->chosen = gpio.chosen;
+    }
+    gpio_button(out, &n, GPIO_HIGH, "Switch on (drive high)");
+    gpio_button(out, &n, GPIO_LOW, "Switch off (drive low)");
+    gpio_button(out, &n, GPIO_FREE, "Let go (an input again)");
+    fact_add(out, &n, FACT_NO_SHARE, "Status", "%s",
+             gpio.said[0] != '\0' ? gpio.said : "Choose a pin. What is switched here stays so while System Settings is open.");
+    fact_add(out, &n, FACT_NO_SHARE, "Levels", "3.3 V logic: never put 5 V on a pin.");
+    return n;
+}
+
+static void gpio_act(const struct control *c) {
+    const struct gpio_position *p;
+    char why[FACT_VALUE];
+    int rc;
+    if (c->id == GPIO_LIST) {
+        gpio.chosen = c->chosen;
+        gpio.said[0] = '\0';
+        return;
+    }
+    p = gpio_chosen();
+    if (p == NULL || gpio.pads < 0) {
+        return;
+    }
+    rc = c->id == GPIO_FREE ? gpio_release(gpio.pads, p->pad) : gpio_output(gpio.pads, p->pad, c->id == GPIO_HIGH);
+    if (rc == 0) {
+        snprintf(gpio.said, sizeof gpio.said, "GPIO%u (position %u) is %s.", p->pad, gpio.chosen + 1u,
+                 c->id == GPIO_FREE ? "an input again" : (c->id == GPIO_HIGH ? "driven high" : "driven low"));
+    } else {
+        snprintf(why, sizeof why, "%s", rc == -EBUSY ? "another program is driving it" : strerror(-rc));
+        snprintf(gpio.said, sizeof gpio.said, "GPIO%u was not changed: %.120s.", p->pad, why);
+    }
+}
+
 static const struct pane all_panes[] = {
     {.name = "Desktop", .icon = ICON_PREFERENCES, .about = "How the desktop looks and tells the time.", .fill = desktop_fill, .act = desktop_act},
     {.name = "Display", .icon = ICON_MONITOR, .about = "The screen this computer shows on.", .fill = display_fill, .act = display_act},
@@ -1803,6 +1973,8 @@ static const struct pane all_panes[] = {
     {.name = "Internet Sharing", .icon = ICON_BROWSER, .about = "This computer's Internet connection given to others plugged into it.", .fill = sharing_fill, .act = sharing_act},
     {.name = "Firewall", .icon = ICON_SYSTEM_FOLDER, .about = "What may come in from the network: the ports that are open.", .fill = firewall_fill, .act = firewall_act},
     {.name = "Bluetooth", .icon = ICON_APP, .about = "The Bluetooth dongle and the devices near it.", .fill = bluetooth_fill, .act = bluetooth_act},
+    {.name = "Hardware", .icon = ICON_MEMORY, .about = "Every device of this computer, by kind.", .fill = hardware_fill},
+    {.name = "GPIO", .icon = ICON_MEMORY, .about = "The 40-pin header: a pin switched on, off, or read.", .fill = gpio_fill, .act = gpio_act},
     {.name = "Storage", .icon = ICON_DRIVE, .about = "The disks in use and how full they are.", .fill = storage_fill},
     {.name = "Memory", .icon = ICON_MEMORY, .about = "Where this computer's memory is right now.", .fill = memory_fill},
     {.name = "Sound", .icon = ICON_MEDIA, .about = "Where sound goes, and how it is shaped.", .fill = sound_fill, .act = sound_act, .say = sound_say},

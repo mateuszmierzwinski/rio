@@ -134,6 +134,23 @@ cc_test(
     deps = [":tzfile"],
 )
 
+# The Hardware view's list, made of the kernel's files. Pure and host-tested.
+cc_library(
+    name = "hardware",
+    srcs = ["src/hardware.c"],
+    hdrs = ["src/hardware.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "hardware_test",
+    size = "small",
+    srcs = ["test/hardware_test.c"],
+    copts = _COPTS,
+    deps = [":hardware"],
+)
+
 # The Internet Sharing and Firewall views' files, and the kernel's word on
 # both. Pure and host-tested (rio-network hands the files' words on).
 cc_library(
@@ -202,12 +219,14 @@ cc_binary(
     copts = _COPTS + ['-DRIO_VERSION=\\"' + RIO_VERSION + '\\"'],
     linkopts = ["-lm"],
     deps = [
+        "//userland/gpio:riogpio",
         "//userland/soundd:usbin",
         "//userland/ui/libui",
         "//userland/ui/protocol:btstatus",
         "//userland/ui/protocol:desktop_settings",
         "//userland/ui/protocol:pads",
         ":facts",
+        ":hardware",
         ":mixer",
         ":netconf",
         ":padview",
