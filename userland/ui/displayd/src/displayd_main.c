@@ -1680,6 +1680,29 @@ static void draw_the_panel(void) {
     }
 }
 
+/* The sheets and the tip that stand by the panel's foot, closed. */
+static void close_the_panels_sheets(void) {
+    close_bluetooth();
+    close_volume();
+    close_tip();
+}
+
+/* The panel made as tall as its rows ask (Matt, 2026-12-30: a tab that
+ * "grows with amount of windows being opened"): its pictures are the same
+ * memory, made for the tallest, and the screen under what it no longer
+ * covers is shown anew. */
+static void size_the_panel(void) {
+    int32_t h = desktop_panel_height(d.panel_state.tasks, d.back.height);
+    struct canvas_rect was = d.scene.panel_at;
+    if (h == was.h) {
+        return;
+    }
+    d.scene.panel_at.h = d.panel.height = h;
+    d.panel_glass.height = d.panel_glass.px != NULL ? h : d.panel_glass.height;
+    close_the_panels_sheets(); /* they stand by its foot, which moved */
+    scene_damage(&d.scene, was);
+}
+
 /* The panel redrawn: the time and date now, the meters, the taskbar. */
 static void update_panel(void) {
     time_t t = time(NULL);
@@ -1689,6 +1712,7 @@ static void update_panel(void) {
     date_of(&tm, d.panel_state.date, sizeof d.panel_state.date);
     tasks_now();
     say_the_windows();
+    size_the_panel();
     draw_the_panel();
     scene_damage_from(&d.scene, d.scene.panel_at, d.scene.panel_under ? -1 : (int32_t)SCENE_WINDOWS_MAX);
 }
@@ -1747,7 +1771,7 @@ static int bring_up_desktop(const struct options *o) {
     }
     d.has_demo = o->demo, d.icon = -1, d.grabbed = -1, d.icon_sub_of = -1, d.tip_over = PANEL_STATUS_NONE;
     (void)make_screen_canvas(&d.panel_glass, d.scene.panel_at.w, d.scene.panel_at.h); /* without it the panel stays pixels */
-    if (!make_screen_canvas(&d.panel, d.scene.panel_at.w, d.scene.panel_at.h) ||
+    if (!make_screen_canvas(&d.panel, d.scene.panel_at.w, d.scene.panel_at.h) || /* both as tall as the screen: the panel grows into them */
         (d.has_demo && demo_open(&d.demo, &d.scene, d.panel_state.font) != 0)) {
         return -1;
     }

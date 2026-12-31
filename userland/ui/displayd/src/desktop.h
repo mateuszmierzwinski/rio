@@ -94,15 +94,23 @@ struct canvas_rect desktop_menu_tab_at(void);
 /* Whether screen (x, y) is on the Menu's tab. */
 bool desktop_on_menu_button(int32_t x, int32_t y);
 
-/* Where the panel goes on a screen of that size: the right edge, full height
- * but for a margin. */
+/* **The panel is a tab in the screen's top right corner** (Matt, 2026-12-30:
+ * "taskbar move to top-right corner so it looks like a tab, starting with
+ * screen edges and grows with amount of windows being opened. Only bottom
+ * left corner is rounded this way"). This is the most it takes on a screen
+ * of that size: against the top and right edges, the screen's height. */
 struct canvas_rect desktop_panel_at(int32_t width, int32_t height);
+
+/* How tall it is with `tasks` windows listed: the clock, the meters, a row a
+ * window and the status icons under them; never more than `most`. */
+int32_t desktop_panel_height(uint32_t tasks, int32_t most);
 
 /* The panel's status icons, left to right. */
 enum panel_status { PANEL_STATUS_NONE = -1, PANEL_STATUS_NETWORK, PANEL_STATUS_SOUND, PANEL_STATUS_BLUETOOTH };
 
-/* Where a small sheet of w x h opened from the panel's foot goes: above the
- * foot, its right edge with the panel's, kept on `screen`. The volume
+/* Where a small sheet of w x h opened from the panel's foot goes: under the
+ * panel, its right edge with the panel's, kept on `screen` (a panel that
+ * reaches the screen's foot has the sheet over its last rows). The volume
  * sheet's and the Bluetooth sheet's place. */
 struct canvas_rect desktop_foot_sheet_place(struct canvas_rect panel_at, struct canvas_rect screen, int32_t w, int32_t h);
 

@@ -69,6 +69,20 @@ void canvas_round_corners(struct canvas *c, int32_t radius) {
     }
 }
 
+void canvas_round_bottom_left(struct canvas *c, int32_t radius) {
+    int32_t least = c->width < c->height ? c->width : c->height;
+    if (canvas_say_cannot(c)) {
+        return;
+    }
+    radius = radius < 0 ? 0 : radius > least ? least : radius;
+    for (int32_t y = c->height - radius; y < c->height; y++) {
+        uint32_t *row = c->px + (int64_t)y * c->stride;
+        for (int32_t x = 0; x < radius; x++) {
+            row[x] = covered(row[x], corner_cover(x, y, (float)radius, (float)(c->height - radius), (float)radius));
+        }
+    }
+}
+
 void canvas_round_rect(struct canvas *c, struct canvas_rect r, int32_t radius, canvas_color color) {
     if (canvas_say_round_rect(c, r, radius, color)) {
         return;

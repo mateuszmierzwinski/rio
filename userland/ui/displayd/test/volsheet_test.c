@@ -4,14 +4,14 @@
 
 static const struct canvas_rect screen = {0, 0, 1280, 720};
 
-static void test_it_opens_above_the_panels_foot_on_the_screen(void) {
-    struct canvas_rect panel = {1110, 16, 154, 688}, at = volsheet_place(panel, screen);
+static void test_it_opens_under_the_panel_on_the_screen(void) {
+    struct canvas_rect panel = {1126, 0, 154, 225}, at = volsheet_place(panel, screen);
     CHECK(at.w == VOLSHEET_WIDTH && at.h == VOLSHEET_HEIGHT);
-    CHECK(at.x + at.w == panel.x + panel.w && at.y + at.h < panel.y + panel.h && at.y > panel.y + panel.h - 200);
-    at = volsheet_place((struct canvas_rect){0, 16, 154, 688}, screen); /* a panel at the left edge */
+    CHECK(at.x + at.w == 1280 - 8 && at.y == panel.y + panel.h + 8); /* under the tab, a little in from the screen's edge */
+    at = volsheet_place((struct canvas_rect){0, 0, 154, 225}, screen); /* a panel at the left edge */
     CHECK(at.x >= 8 && at.x + at.w <= 1280);
-    at = volsheet_place((struct canvas_rect){1200, 16, 154, 800}, screen); /* a panel that runs off the screen */
-    CHECK(at.x + at.w <= 1280 - 8 && at.y + at.h <= 720 - 8);
+    at = volsheet_place((struct canvas_rect){1126, 0, 154, 720}, screen); /* a panel down to the screen's foot: over its last rows */
+    CHECK(at.x + at.w <= 1280 - 8 && at.y + at.h == 720 - 8);
     at = volsheet_place(panel, (struct canvas_rect){0, 0, 100, 50}); /* no screen to speak of: it does not move */
     CHECK(at.w == VOLSHEET_WIDTH && at.x == panel.x + panel.w - VOLSHEET_WIDTH);
 }
@@ -49,7 +49,7 @@ static void test_the_picture(void) {
 }
 
 int main(void) {
-    RUN(test_it_opens_above_the_panels_foot_on_the_screen);
+    RUN(test_it_opens_under_the_panel_on_the_screen);
     RUN(test_what_a_place_is);
     RUN(test_what_the_slider_says);
     RUN(test_the_picture);

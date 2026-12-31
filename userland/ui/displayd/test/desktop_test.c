@@ -9,10 +9,15 @@
 #include "check.h"
 #include "icons.h"
 
-static void test_the_panel_stands_on_the_right(void) {
+/* The panel is a tab in the screen's top right corner, against both edges,
+ * as tall as its rows ask and never taller than the screen. */
+static void test_the_panel_is_a_tab_in_the_top_right_corner(void) {
     struct canvas_rect big = desktop_panel_at(1920, 1080), small = desktop_panel_at(1280, 720);
-    CHECK(big.w == 200 && big.x + big.w == 1920 - 24 && big.y == 24 && big.h == 1080 - 48);
-    CHECK(small.w == 154 && small.x + small.w < 1280 && small.h > 600);
+    CHECK(big.w == 200 && big.x + big.w == 1920 && big.y == 0 && big.h == 1080);
+    CHECK(small.w == 154 && small.x + small.w == 1280 && small.y == 0);
+    CHECK(desktop_panel_height(0, 720) == 190 && desktop_panel_height(1, 720) == 225 && desktop_panel_height(3, 720) == 295);
+    CHECK(desktop_panel_height(PANEL_TASKS_MAX, 720) == 610 && desktop_panel_height(99, 720) == 610);
+    CHECK(desktop_panel_height(PANEL_TASKS_MAX, 480) == 480); /* a small screen: no taller than it */
 }
 
 static void test_a_row_names_its_window(void) {
@@ -86,7 +91,8 @@ static void test_the_panel_draws(void) {
     st.task[0] = (struct panel_task){.window = 1, .icon = ICON_NONE, .name = "a"};
     st.task[1] = (struct panel_task){.window = 2, .icon = ICON_NONE, .name = "b"};
     desktop_panel(&panel, &blurred, at, &st);
-    CHECK((panel.px[0] >> 24) == 0 && (panel.px[at.h / 2 * at.w + at.w / 2] >> 24) == 0xffu); /* rounded corner */
+    CHECK((panel.px[(at.h - 1) * at.w] >> 24) == 0 && (panel.px[at.h / 2 * at.w + at.w / 2] >> 24) == 0xffu); /* the bottom left corner is rounded */
+    CHECK((panel.px[0] >> 24) == 0xffu && (panel.px[at.w - 1] >> 24) == 0xffu && (panel.px[at.h * at.w - 1] >> 24) == 0xffu); /* the others are the screen's */
     CHECK((panel.px[(150 + 35 + 16) * at.w + 150] & 0xffu) > (panel.px[(150 + 16) * at.w + 150] & 0xffu));
     free(blurred.px), free(panel.px);
 }
@@ -382,7 +388,7 @@ int main(void) {
     RUN(test_the_desktop_folders_files_are_icons_that_move);
     RUN(test_a_shortcut_on_the_desktop_starts_its_program);
     RUN(test_a_pulled_disk_is_read_from_the_kernels_line);
-    RUN(test_the_panel_stands_on_the_right);
+    RUN(test_the_panel_is_a_tab_in_the_top_right_corner);
     RUN(test_a_row_names_its_window);
     RUN(test_icons_stay_in_their_square);
     RUN(test_the_panel_draws);

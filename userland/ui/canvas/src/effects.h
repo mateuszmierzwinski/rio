@@ -103,4 +103,8 @@ int canvas_glass_finish(struct canvas *patch, struct canvas_rect window, const s
  * edge pixels kept in proportion (as canvas_round_rect's). */
 void canvas_round_corners(struct canvas *c, int32_t radius);
 
+/* The same for the canvas's bottom left corner alone: a tab that stands in
+ * a screen's top right corner has no other corner to round. */
+void canvas_round_bottom_left(struct canvas *c, int32_t radius);
+
 #endif

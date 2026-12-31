@@ -14,6 +14,7 @@
 #define GREY look_grey()
 #define ROW_H 35       /* a task's plate and the gap under it */
 #define TASKS_TOP 150
+#define FOOT_ROOM 40   /* under the last row: the status icons */
 #define TASK_ICON 21   /* two thirds of the 32 it was (Matt, 2026-12-23) */
 #define PAD 12
 #define PANEL_NARROWEST 154 /* two thirds of the 230 it was */
@@ -177,9 +178,15 @@ void panel_add_task(struct panel_state *st, uint32_t window, enum icon icon, con
 }
 
 struct canvas_rect desktop_panel_at(int32_t width, int32_t height) {
-    int32_t w = width * 200 / 1920, margin = width * 24 / 1920;
+    int32_t w = width * 200 / 1920;
     w = w < PANEL_NARROWEST ? PANEL_NARROWEST : w;
-    return (struct canvas_rect){width - w - margin, margin, w, height - 2 * margin};
+    return (struct canvas_rect){width - w, 0, w, height};
+}
+
+int32_t desktop_panel_height(uint32_t tasks, int32_t most) {
+    int32_t rows = (int32_t)(tasks < PANEL_TASKS_MAX ? tasks : PANEL_TASKS_MAX);
+    int32_t h = TASKS_TOP + rows * ROW_H + FOOT_ROOM;
+    return h < most ? h : most;
 }
 
 static struct canvas_rect row_box(int32_t width, uint32_t i) {
@@ -210,9 +217,9 @@ void desktop_panel_glass(struct canvas *panel, const struct canvas *blurred, str
     if (look_themed()) {
         canvas_fill_over(panel, all, look_glass(look_dark() ? 205 : 110)); /* the shade over the frost; plain day stays as it was */
     }
-    canvas_fill_over(panel, (struct canvas_rect){0, 0, panel->width, 1}, look_glass(230));
     canvas_fill_over(panel, (struct canvas_rect){0, 0, 1, panel->height}, canvas_rgba(120, 135, 150, 60));
-    canvas_round_corners(panel, 18);
+    canvas_fill_over(panel, (struct canvas_rect){0, panel->height - 1, panel->width, 1}, canvas_rgba(120, 135, 150, 60));
+    canvas_round_bottom_left(panel, 18); /* a tab out of the screen's corner: its other corners are the screen's */
 }
 
 /* The time and, under it, the date in smaller letters: both centred. */
@@ -271,7 +278,7 @@ static void status_icons(struct canvas *c, const struct panel_state *st, int32_t
 }
 
 struct canvas_rect desktop_foot_sheet_place(struct canvas_rect panel_at, struct canvas_rect screen, int32_t w, int32_t h) {
-    struct canvas_rect at = {panel_at.x + panel_at.w - w, panel_at.y + panel_at.h - 44 - h, w, h};
+    struct canvas_rect at = {panel_at.x + panel_at.w - w, panel_at.y + panel_at.h + FOOT_SHEET_GAP, w, h};
     (void)rect_moved_inside(at, rect_grow(screen, -FOOT_SHEET_GAP), &at); /* a screen smaller than the sheet leaves it where it was */
     return at;
 }
