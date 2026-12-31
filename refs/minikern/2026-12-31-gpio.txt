@@ -36,3 +36,12 @@ Go gate 40/40 after a power cycle, quick tier 540 pass, Binnacle gate OK.
 
 NOT checked: a listener on a signal from another device, the real SPI bus with something wired to it, and
 the view's Listen button pressed by a person (the listener was started from a shell).
+
+The GPIO Manager's window (plan E5.24), the same evening:
+  rio-gpio opened with the Blink example; Run pressed (through the screen-sharing probe): rio-sketch was
+  running, the header's table said GPIO44 "out", the log said "Running." and "blinking GPIO44";
+  Stop pressed: the sketch was gone, GPIO44 an input again, the log said "Stopped: the pins are inputs again."
+  (refs/ui/2026-12-31-gpio-manager.png). It is in the Menu under Accessories.
+Go gate 40/40 after a power cycle, quick tier 540 pass, Binnacle gate OK.
+NOT checked: typing a program into the editor by hand, the Examples menu and Save pressed by a person,
+and an LED seen blinking.

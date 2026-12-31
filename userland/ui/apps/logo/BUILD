@@ -120,6 +120,8 @@ cc_library(
     copts = _COPTS,
     linkopts = ["-lm"],
     strip_include_prefix = "src",
+    # The editor's text, its keys and the log are used by the GPIO Manager too.
+    visibility = ["//userland/ui/apps:__subpackages__"] if name in ("keys", "logbook", "textarea") else None,
     deps = deps,
 ) for name, (more, headers, deps) in _PARTS.items()]
 

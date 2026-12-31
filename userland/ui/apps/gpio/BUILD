@@ -40,3 +40,22 @@ cc_binary(
         ":sketch",
     ],
 )
+
+# rio-gpio: the GPIO Manager's window. An editor, Run and Stop, and what the
+# sketch printed; the sketch itself is run by rio-sketch.
+cc_binary(
+    name = "rio-gpio",
+    srcs = [
+        "src/examples.h",
+        "src/manager_main.c",
+    ],
+    copts = _COPTS,
+    linkopts = ["-lm"],
+    deps = [
+        "//userland/ui/apps/logo:keys",
+        "//userland/ui/apps/logo:logbook",
+        "//userland/ui/apps/logo:textarea",
+        "//userland/ui/canvas",
+        "//userland/ui/libui",
+    ],
+)
