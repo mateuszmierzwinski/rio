@@ -110,6 +110,7 @@
 #include "kernel/cpuwhy.h"
 #include "kernel/govern.h"
 #include "kernel/i2cdev.h"
+#include "kernel/gpiodev.h"
 #include "kernel/pwmdev.h"
 #include "kernel/spidev.h"
 #include "kernel/watchdog.h"
@@ -2398,6 +2399,27 @@ static void route_signals_through_the_jumper(void) {
     }
 }
 
+/* The header's pads for `/dev/gpio`: all of them are the sys controller's. */
+static int header_pad_output(void *self, uint32_t pad, bool high) {
+    (void)self;
+    return gpio_jh7110_set_output(0, pad, high);
+}
+
+static int header_pad_input(void *self, uint32_t pad) {
+    (void)self;
+    return gpio_jh7110_set_input(0, pad);
+}
+
+static int header_pad_read(void *self, uint32_t pad, bool *high) {
+    (void)self;
+    return gpio_jh7110_read(0, pad, high);
+}
+
+static void offer_the_header(void) {
+    static const struct gpio_port port = {header_pad_output, header_pad_input, header_pad_read, NULL};
+    kprintf("gpio: /dev/gpio %s\n", gpiodev_install(&port) == KERR_OK ? "offered" : "refused");
+}
+
 /* `/dev/spidev0.0` and `/dev/pwmchip0`. */
 static void offer_spi_and_pwm(uint64_t dtb) {
     struct fdt fdt;
@@ -2415,6 +2437,7 @@ static void offer_spi_and_pwm(uint64_t dtb) {
                 pwmdev_install(0, &pp) == KERR_OK ? "offered" : "refused");
     }
     route_signals_through_the_jumper();
+    offer_the_header();
 }
 
 /* The watchdog's counter rate on this board (`minikern.wdtprobe`). */

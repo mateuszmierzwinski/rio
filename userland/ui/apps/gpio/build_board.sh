@@ -1,0 +1,18 @@
+#!/bin/sh
+# rio-sketch (and, once it is there, the GPIO Manager's window) for the
+# board, with the B1 musl toolchain at the board's options.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../../../.." && pwd)
+out=${1:-$here/out}
+gcc=$root/.cache/toolchains/riscv64-linux-musl/bin/riscv64-linux-musl-gcc
+lua=$root/third_party/c/lua/src
+mkdir -p "$out/lua"
+for c in "$lua"/*.c; do
+    o=$out/lua/$(basename "$c" .c).o
+    [ "$o" -nt "$c" ] || "$gcc" -std=gnu99 -O2 -mcpu=sifive-u74 -DLUA_USE_POSIX -w -c "$c" -o "$o"
+done
+"$gcc" -static -std=gnu11 -O2 -mcpu=sifive-u74 -Wall -Wextra -Werror -I"$here/src" -I"$lua" \
+    -I"$root/userland/gpio/src" -o "$out/rio-sketch" "$here/src/sketch.c" "$here/src/sketch_main.c" \
+    "$root/userland/gpio/src/riogpio.c" "$out"/lua/*.o -lm
+echo "$out/rio-sketch"

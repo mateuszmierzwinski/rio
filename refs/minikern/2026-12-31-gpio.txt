@@ -1,0 +1,24 @@
+GPIO: the 40-pin header's pads (plan K11.7) and Lua sketches (plan E5.24, the runner), 2026-12-31, on the board.
+
+`gpio` (the tool over the library) printed the header: 40 positions, 26 pads, the console's two marked
+"not given", power and ground named.
+  gpio read 19        Operation not permitted   (the power chip's bus: not on the header)
+  gpio high 5 10      Operation not permitted   (the console)
+  gpio low 44 3000 &  then `gpio read 44` from another program: 0; after it ended: 1 (an input again)
+  gpio high 63 3000 & then `gpio read 63`: 1, and the header's table said "out 1"; after it ended: 0
+  a second program asking for a pad the first drives: Resource busy
+  gpio loop 63 60     "GPIO60 did not follow GPIO63": no wire is between the two positions now
+
+rio-sketch /root/Sketches/blink.lua (init: pinMode(44, OUTPUT); loop: high, 500 ms, low, 500 ms, print):
+  three "blink" lines at 1008, 2015 and 3020 ms; the header's table said GPIO44 "out" while it ran;
+  after SIGTERM the program was gone and GPIO44 was an input again.
+
+Checks: Go gate 40/40 after a power cycle, quick tier 538 pass, Binnacle gate OK (kernel, userland/gpio,
+userland/ui/apps/gpio). Host tests: vf2_header_test (the table against the board's own pads), abi_test,
+sketch_test (7 cases: blink, reading, faults said, nothing outside reachable, a loop that never returns stopped).
+
+NOT checked: a level seen outside the chip (a wire to another pad, a meter, an LED). Every reading above is the
+pad read back by the same controller that drives it, which cannot tell "the level reached the pin" from "the
+controller remembers what it was told".
+NOT built yet: the GPIO Manager's window, the Hardware view and the GPIO card in System Settings, the SPI and
+UART listeners.

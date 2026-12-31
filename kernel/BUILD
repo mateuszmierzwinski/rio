@@ -2026,6 +2026,17 @@ cc_test(
 )
 
 cc_test(
+    name = "vf2_header_test",
+    size = "small",
+    srcs = [
+        "src/core/vf2_header.h",
+        "test/vf2_header_test.c",
+    ],
+    includes = ["src"],
+    deps = [":ktest"],
+)
+
+cc_test(
     name = "netshare_test",
     size = "small",
     srcs = [
@@ -3273,6 +3284,7 @@ cc_library(
         "src/kernel/kdl_cmds.c",
         "src/kernel/spidev.c",
         "src/kernel/pwmdev.c",
+        "src/kernel/gpiodev.c",
         "src/kernel/pcmdev.c",
         "src/kernel/usbaudio.c",
         "src/kernel/usbbt.c",
@@ -3367,6 +3379,8 @@ cc_library(
         "src/kernel/kdl_cmds.h",
         "src/kernel/spidev.h",
         "src/kernel/pwmdev.h",
+        "src/kernel/gpiodev.h",
+        "src/core/vf2_header.h",
         "src/kernel/pcmdev.h",
         "src/kernel/usbaudio.h",
         "src/kernel/usbbt.h",
@@ -4919,3 +4933,14 @@ FUZZ_HARNESSES = {
     tags = ["manual"],
     deps = deps,
 ) for name, (corpus, deps) in FUZZ_HARNESSES.items()]
+
+# The two headers that say what /dev/gpio answers, for the library's test
+# that holds its own copy of the layout to them (userland/gpio).
+filegroup(
+    name = "gpio_abi_headers",
+    srcs = [
+        "src/core/vf2_header.h",
+        "src/kernel/gpiodev.h",
+    ],
+    visibility = ["//userland/gpio:__pkg__"],
+)

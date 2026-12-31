@@ -916,6 +916,16 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   (`settle_the_set_address`). So two interfaces never hold it at once, and a board with no wire answers where
   it always did. The resolver programs are told is the preferred interface's (`knet_resolver`). An open TCP
   connection keeps the address it has: one made from wlan0's leased address does not move to a wire.
+- **`/dev/gpio`: the 40-pin header's pads for programs** (2026-12-31, plan K11.7). `kernel/gpiodev.c` over
+  `gpio_jh7110`: a pad made an output or an input, written, read, released, and the whole header reported in one
+  request (`GPIO_IOC_*`, RIO's own; `userland/gpio` is the library and the `gpio` tool, and its `abi_test` holds
+  its copy of the layout to the kernel's). **Only the pads in `core/vf2_header.h` are given, to anybody**: the
+  table is the header and nothing else, and `vf2_header_test` holds it against the device tree's own pin groups
+  (the power chip's bus on 19 and 20, the SD card, PCIe, the monitor's line, the sound output) and against the
+  console's two pads, which are listed and not given. A pad a descriptor drives is its own until released, and
+  **is made an input when that descriptor goes**: a program that ends leaves nothing driven. Not there: pull-ups
+  and pull-downs, interrupts on an edge, sampling in the kernel (a listener reads a pad a request at a time),
+  and giving a pad back to the function the board's start gave it (I2C0, SPI0, PWM) once a program took it.
 - **Internet connection sharing, an address giver, and the firewall** (2026-12-31, plan K11.4, K11.5).
   `core/net/net_share.c`: a packet that arrives on an interface marked `shares` and is not for this host is
   passed out by the stack's `share->uplink` under that interface's address, its port (or echo identifier)

@@ -45,3 +45,4 @@ __pycache__/
 /.bazelrc.user
 userland/ui/apps/*/out/
 userland/ui/accel/out/
+userland/gpio/out/
