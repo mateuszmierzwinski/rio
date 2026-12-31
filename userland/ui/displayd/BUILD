@@ -30,6 +30,7 @@ cc_library(
         "src/shotkeys.c",
         "src/sysmeter.c",
         "src/volsheet.c",
+        "src/wifisheet.c",
         "src/wm.c",
     ],
     hdrs = [
@@ -49,6 +50,7 @@ cc_library(
         "src/sysmeter.h",
         "src/shotkeys.h",
         "src/volsheet.h",
+        "src/wifisheet.h",
         "src/wm.h",
     ],
     copts = _COPTS,
@@ -57,6 +59,7 @@ cc_library(
     deps = [
         "//userland/ui/accel:drawlist",
         "//userland/ui/accel:fromlist",
+        "//userland/ui/apps/settings:wifistat",
         "//userland/ui/canvas",
         "//userland/ui/protocol",
         "//userland/ui/protocol:btstatus",
@@ -244,4 +247,5 @@ cc_library(
     "volsheet_test",
     "shotkeys_test",
     "btsheet_test",
+    "wifisheet_test",
 ]]

@@ -1116,6 +1116,12 @@ static struct {
     time_t filled;
 } wifi;
 
+void panes_wifi_choose(const char *name) {
+    if (wifi_name_ok(name)) {
+        snprintf(wifi.chosen, sizeof wifi.chosen, "%s", name);
+    }
+}
+
 /* A file made, empty: its being there is the word. */
 static void make_file(const char *path) {
     FILE *f = fopen(path, "w");

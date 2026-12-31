@@ -292,7 +292,9 @@ static void test_status_icons_and_tips(void) {
     int32_t y = at.y + at.h - 16;
     CHECK(desktop_panel_status_at(at, at.x + 16, y) == PANEL_STATUS_NETWORK);
     CHECK(desktop_panel_status_at(at, at.x + 40, y) == PANEL_STATUS_SOUND);
-    CHECK(desktop_panel_status_at(at, at.x + 90, y) == PANEL_STATUS_NONE);
+    CHECK(desktop_panel_status_at(at, at.x + 66, y) == PANEL_STATUS_BLUETOOTH);
+    CHECK(desktop_panel_status_at(at, at.x + 90, y) == PANEL_STATUS_WIFI);
+    CHECK(desktop_panel_status_at(at, at.x + 112, y) == PANEL_STATUS_NONE);
     CHECK(desktop_panel_status_at(at, at.x + 16, y - 60) == PANEL_STATUS_NONE);
     tip = desktop_tip_place(at, PANEL_STATUS_SOUND, 400, 1280); /* wider than the room to the screen's edge */
     CHECK(tip.x + tip.w <= at.x && tip.y >= at.y && tip.y + tip.h <= at.y + at.h && tip.w == 418);

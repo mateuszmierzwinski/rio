@@ -131,6 +131,9 @@ static struct {
     bool full_panel_was_under; /* where the panel was before it took the screen */
     uint32_t btsheet;       /* the Bluetooth sheet's window, when it is open */
     enum btsheet_part bt_lit; /* the part of it under the pointer */
+    uint32_t wifisheet;           /* the sheet the panel's Wi-Fi icon opens; 0: closed */
+    enum wifisheet_part wifi_lit; /* the part of it under the pointer */
+    uint32_t wifi_lit_index;
     uint32_t bt_lit_index;
     uint32_t volume;        /* the volume sheet's window, when it is open */
     bool volume_held, volume_link_lit; /* its slider is being dragged; its link is under the pointer */
@@ -919,6 +922,9 @@ static bool icon_press(int32_t x, int32_t y) {
 /* The status icon at a place on the screen: the Bluetooth one only when it is drawn. */
 static enum panel_status status_icon_at(int32_t x, int32_t y) {
     enum panel_status which = desktop_panel_status_at(d.scene.panel_at, x, y);
+    if (which == PANEL_STATUS_WIFI && !d.panel_state.wifi_there) {
+        return PANEL_STATUS_NONE;
+    }
     return which == PANEL_STATUS_BLUETOOTH && !d.panel_state.bt_there ? PANEL_STATUS_NONE : which;
 }
 
@@ -983,6 +989,108 @@ static bool bluetooth_pointer(int32_t x, int32_t y, uint32_t buttons) {
     return on_sheet;
 }
 
+/* ── the Wi-Fi sheet (plan P1.9) ───────────────────────────────────────── */
+
+#define SETTINGS_PROGRAM "/usr/bin/rio-settings"
+
+static void close_wifi(void) {
+    if (d.wifisheet != 0) {
+        scene_close(&d.scene, d.wifisheet);
+        d.wifisheet = 0;
+    }
+    d.wifi_lit = WIFISHEET_NOTHING;
+}
+
+static void draw_wifi(void) {
+    int32_t h = wifisheet_height(&d.panel_state.wifi);
+    wifisheet_draw(scene_surface(&d.scene, d.wifisheet), d.panel_state.font, &d.panel_state.wifi, d.wifi_lit, d.wifi_lit_index);
+    scene_window_changed(&d.scene, d.wifisheet, (struct canvas_rect){0, 0, WIFISHEET_WIDTH, h});
+}
+
+/* The sheet opened; a fresh list of networks is asked of the service. */
+static void open_wifi(void) {
+    int32_t h = wifisheet_height(&d.panel_state.wifi);
+    FILE *ask = fopen(WIFI_SCAN_PATH, "w");
+    if (ask != NULL) {
+        fclose(ask);
+    }
+    d.wifisheet = scene_open(&d.scene, desktop_foot_sheet_place(d.scene.panel_at, scene_zoom_area(&d.scene), WIFISHEET_WIDTH, h));
+    if (d.wifisheet != 0) {
+        draw_wifi();
+    }
+}
+
+/* The Wi-Fi settings as their file has them. */
+static struct wificonf wifi_settings(void) {
+    char text[WIFI_CONF_BYTES * 2u] = "";
+    FILE *f = fopen(WIFI_CONF_PATH, "r");
+    size_t n = f != NULL ? fread(text, 1, sizeof text - 1u, f) : 0;
+    if (f != NULL) {
+        fclose(f);
+    }
+    return wificonf_parse(text, n);
+}
+
+/* The settings written for the service to follow: beside the file and
+ * renamed over it, so that the service never reads half of them. */
+static void write_wifi_settings(struct wificonf *conf) {
+    char text[WIFI_CONF_BYTES];
+    size_t n;
+    FILE *f;
+    conf->revision++;
+    n = wificonf_format(conf, text);
+    f = n != 0 ? fopen(WIFI_CONF_PATH ".new", "w") : NULL;
+    if (f == NULL) {
+        return;
+    }
+    if (fwrite(text, 1, n, f) == n && fclose(f) == 0) {
+        (void)rename(WIFI_CONF_PATH ".new", WIFI_CONF_PATH);
+    }
+}
+
+/* A press on the sheet done: the settings written, or System Settings
+ * opened on its Wi-Fi view (and on a network, when one is named). */
+static void wifi_press(enum wifisheet_part part, uint32_t index) {
+    struct wificonf conf = wifi_settings();
+    char name[WIFI_NAME];
+    struct launch_entry settings = {.argv = {SETTINGS_PROGRAM, "wi-fi", name, NULL}};
+    enum wifisheet_deed deed = wifisheet_press(&d.panel_state.wifi, part, index, &conf, name);
+    if (deed == WIFISHEET_WRITE) {
+        write_wifi_settings(&conf);
+    } else if (deed == WIFISHEET_OPEN) {
+        settings.argv[2] = name[0] != '\0' ? name : NULL;
+        start(&settings);
+        close_wifi();
+    }
+}
+
+/* The pointer while the Wi-Fi sheet is open. True when the sheet took it:
+ * the row under it is picked out, and a press does what wifi_press says. A
+ * press off the sheet closes it and is then whatever it would have been. */
+static bool wifi_pointer(int32_t x, int32_t y, uint32_t buttons) {
+    struct canvas_rect at;
+    bool fresh = (buttons & 1u) != 0 && (d.wm.buttons & 1u) == 0, on_sheet;
+    uint32_t index = 0;
+    enum wifisheet_part part;
+    if (d.wifisheet == 0 || scene_place(&d.scene, d.wifisheet, &at) != 0) {
+        return false;
+    }
+    on_sheet = rect_overlaps(at, (struct canvas_rect){x, y, 1, 1});
+    part = on_sheet ? wifisheet_part_at(&d.panel_state.wifi, x - at.x, y - at.y, &index) : WIFISHEET_NOTHING;
+    if (fresh && !on_sheet && status_icon_at(x, y) != PANEL_STATUS_WIFI) {
+        close_wifi();
+        return false;
+    }
+    if (fresh && part != WIFISHEET_NOTHING) {
+        wifi_press(part, index);
+    }
+    if (d.wifisheet != 0 && (part != d.wifi_lit || index != d.wifi_lit_index)) {
+        d.wifi_lit = part, d.wifi_lit_index = index;
+        draw_wifi();
+    }
+    return on_sheet;
+}
+
 /* ── the volume sheet (Matt, 2026-12-30, plan P1.10) ───────────────────── */
 
 static void close_volume(void) {
@@ -1019,6 +1127,14 @@ static bool status_press(int32_t x, int32_t y) {
             close_bluetooth();
         } else {
             open_bluetooth();
+        }
+        return true;
+    }
+    if (which == PANEL_STATUS_WIFI) {
+        if (d.wifisheet != 0) {
+            close_wifi();
+        } else {
+            open_wifi();
         }
         return true;
     }
@@ -1138,7 +1254,7 @@ static void on_pointer(void *ctx, int32_t x, int32_t y, uint32_t buttons) {
         d.wm.x = x, d.wm.y = y, d.wm.buttons = buttons; /* held: the release starts nothing */
         return;
     }
-    if (volume_pointer(x, y, buttons) || bluetooth_pointer(x, y, buttons) || launcher_pressed(x, y, buttons)) {
+    if (volume_pointer(x, y, buttons) || bluetooth_pointer(x, y, buttons) || wifi_pointer(x, y, buttons) || launcher_pressed(x, y, buttons)) {
         d.wm.x = x, d.wm.y = y, d.wm.buttons = buttons; /* held: the release starts nothing */
         return;
     }
@@ -1298,7 +1414,7 @@ static void note_hover(void) {
 /* The tip of the icon the pointer has rested on: what the panel last
  * sampled for it (the address; whether a sound server runs). */
 static void show_tip_when_rested(void) {
-    const char *const texts[] = {d.panel_state.net_text, d.panel_state.sound_text, d.panel_state.bt_text};
+    const char *const texts[] = {d.panel_state.net_text, d.panel_state.sound_text, d.panel_state.bt_text, d.panel_state.wifi_text};
     const char *text = d.tip_over >= 0 ? texts[d.tip_over] : "";
     struct canvas_rect at;
     if (d.tip != 0 || d.tip_over == PANEL_STATUS_NONE || now() - d.tip_since < TIP_REST_S) {
@@ -1692,6 +1808,7 @@ static void draw_the_panel(void) {
 /* The sheets and the tip that stand by the panel's foot, closed. */
 static void close_the_panels_sheets(void) {
     close_bluetooth();
+    close_wifi();
     close_volume();
     close_tip();
 }
@@ -2045,6 +2162,9 @@ struct looked {
     char net_text[PANEL_STATUS_TEXT], sound_text[PANEL_STATUS_TEXT];
     bool bt_there, bt_on;
     char bt_text[PANEL_STATUS_TEXT];
+    bool wifi_there, wifi_on;
+    struct wifistat wifi;
+    char wifi_text[PANEL_STATUS_TEXT];
     struct btstatus bt;
     char blank[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME]; /* the disks that are not formatted */
     uint32_t blanks;
@@ -2253,6 +2373,8 @@ static void *keep_looking(void *unused) {
         memcpy(l.sound_text, shadow.sound_text, sizeof l.sound_text);
         l.bt_there = shadow.bt_there, l.bt_on = shadow.bt_on, l.bt = shadow.bt;
         memcpy(l.bt_text, shadow.bt_text, sizeof l.bt_text);
+        l.wifi_there = shadow.wifi_there, l.wifi_on = shadow.wifi_on, l.wifi = shadow.wifi;
+        memcpy(l.wifi_text, shadow.wifi_text, sizeof l.wifi_text);
         atomic_fetch_add(&look.made, 1);
         memcpy(&look.latest, &l, sizeof l);
         atomic_fetch_add(&look.made, 1);
@@ -2364,12 +2486,28 @@ static void take_bluetooth(const struct looked *l) {
     }
 }
 
+/* What the Wi-Fi service says now, taken into the panel, as take_bluetooth
+ * does. True when its icon has to be drawn again. */
+static bool take_wifi(const struct looked *l) {
+    bool changed = memcmp(&d.panel_state.wifi, &l->wifi, sizeof l->wifi) != 0;
+    bool icon = d.panel_state.wifi_there != l->wifi_there || d.panel_state.wifi_on != l->wifi_on ||
+                wifisheet_bars(d.panel_state.wifi.signal) != wifisheet_bars(l->wifi.signal);
+    d.panel_state.wifi_there = l->wifi_there, d.panel_state.wifi_on = l->wifi_on, d.panel_state.wifi = l->wifi;
+    memcpy(d.panel_state.wifi_text, l->wifi_text, sizeof l->wifi_text);
+    if (d.wifisheet != 0 && changed) {
+        close_wifi();
+        open_wifi();
+    }
+    return icon;
+}
+
 /* What a look found, taken into the desktop: the meters as they are, and the
  * settings, the zone and a farewell only when they changed (their files are
  * then read here: once, when the user changed something). */
 static bool take_the_look(const struct looked *l) {
     bool icons_changed = d.panel_state.net_up != l->net_up || d.panel_state.sound_on != l->sound_on ||
                          d.panel_state.bt_there != l->bt_there || d.panel_state.bt_on != l->bt_on;
+    icons_changed = take_wifi(l) || icons_changed;
     take_bluetooth(l);
     memcpy(d.panel_state.meter, l->meter, sizeof l->meter);
     d.panel_state.net_up = l->net_up, d.panel_state.sound_on = l->sound_on;

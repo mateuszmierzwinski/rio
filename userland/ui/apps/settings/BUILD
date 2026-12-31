@@ -142,6 +142,7 @@ cc_library(
     hdrs = ["src/wifistat.h"],
     copts = _COPTS,
     strip_include_prefix = "src",
+    visibility = ["//userland/ui:__subpackages__"],
 )
 
 cc_test(

@@ -863,12 +863,16 @@ static void choose_the_pane_named(const char *name) {
 }
 
 /* `rio-settings mixer` is the small window of volumes alone; `rio-settings
- * <view>` opens the settings on that view (the desktop's Properties). */
+ * <view>` opens the settings on that view (the desktop's Properties);
+ * `rio-settings wi-fi <network>` on the Wi-Fi view with that network chosen. */
 int main(int argc, char **argv) {
     bool mixer = argc > 1 && strcmp(argv[1], "mixer") == 0;
     (void)signal(SIGCHLD, SIG_DFL); /* whoever started us may ignore it; the views wait for the tools they run */
     s.only = mixer ? pane_mixer() : NULL;
     choose_the_pane_named(argc > 1 && !mixer ? argv[1] : "");
+    if (argc > 2 && strcasecmp(argv[1], "wi-fi") == 0) {
+        panes_wifi_choose(argv[2]);
+    }
     if (!load_font("/usr/share/fonts/inter/Inter-Medium.ttf") ||
         !canvas_font_is(&s.font, "/usr/share/fonts/inter/Inter-Medium.ttf")) {
         fprintf(stderr, "rio-settings: no font\n");

@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include "btsheet.h"
+#include "wifisheet.h"
 #include "canvas.h"
 #include "icons.h"
 #include "text.h"
@@ -54,6 +55,9 @@ struct panel_state {
     char net_text[PANEL_STATUS_TEXT], sound_text[PANEL_STATUS_TEXT]; /* what their tips say */
     bool bt_there, bt_on;     /* a Bluetooth controller is there (its icon is drawn only then); its radio is in use */
     char bt_text[PANEL_STATUS_TEXT];
+    bool wifi_there, wifi_on; /* a Wi-Fi card is there (its icon is drawn); a network is joined */
+    struct wifistat wifi;     /* what the Wi-Fi service last said, whole: for the sheet its icon opens */
+    char wifi_text[PANEL_STATUS_TEXT];
     struct btstatus bt;  /* what the Bluetooth service last said, whole: for the sheet its icon opens */
     const struct canvas_font *font; /* NULL: no words */
 };
@@ -106,7 +110,7 @@ struct canvas_rect desktop_panel_at(int32_t width, int32_t height);
 int32_t desktop_panel_height(uint32_t tasks, int32_t most);
 
 /* The panel's status icons, left to right. */
-enum panel_status { PANEL_STATUS_NONE = -1, PANEL_STATUS_NETWORK, PANEL_STATUS_SOUND, PANEL_STATUS_BLUETOOTH };
+enum panel_status { PANEL_STATUS_NONE = -1, PANEL_STATUS_NETWORK, PANEL_STATUS_SOUND, PANEL_STATUS_BLUETOOTH, PANEL_STATUS_WIFI };
 
 /* Where a small sheet of w x h opened from the panel's foot goes: under the
  * panel, its right edge with the panel's, kept on `screen` (a panel that

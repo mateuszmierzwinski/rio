@@ -105,6 +105,11 @@ const struct pane *panes(uint32_t *count);
  * for the Game Controllers view. */
 void panes_pad(uint32_t n, const struct pad *p);
 
+/* The network the Wi-Fi view opens on, chosen in its list (the panel's
+ * Wi-Fi sheet opens System Settings on a network whose password is to be
+ * typed). A name that may not be one is passed over. */
+void panes_wifi_choose(const char *name);
+
 /* The mixer: the volumes alone, for the small window the panel's sound icon
  * opens (`rio-settings mixer`). Not one of the views in the list. */
 const struct pane *pane_mixer(void);

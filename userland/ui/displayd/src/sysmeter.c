@@ -195,6 +195,17 @@ static void sample_bluetooth(struct panel_state *st, const char *status) {
     snprintf(st->bt_text, sizeof st->bt_text, "%s", st->bt_on ? "Bluetooth: on" : "Bluetooth: off");
 }
 
+/* What the Wi-Fi service last wrote: whether there is a card, whether a network is joined, and the words for it. */
+static void sample_wifi(struct panel_state *st, const char *status) {
+    st->wifi_there = wifistat_parse(status, strlen(status), &st->wifi);
+    st->wifi_on = st->wifi_there && strcmp(st->wifi.state, "joined") == 0;
+    if (st->wifi_on) {
+        snprintf(st->wifi_text, sizeof st->wifi_text, "Wi-Fi: %.32s", st->wifi.network);
+    } else {
+        snprintf(st->wifi_text, sizeof st->wifi_text, "%s", st->wifi.off ? "Wi-Fi: off" : "Wi-Fi: not joined");
+    }
+}
+
 void sysmeter_sample(struct sysmeter *m, struct panel_state *st, double now) {
     static char text[8192];
     uint32_t percent;
@@ -214,5 +225,6 @@ void sysmeter_sample(struct sysmeter *m, struct panel_state *st, double now) {
     sample_address(st);
     sample_sound(st, read_file("/proc/areas", text, sizeof text) ? text : "");
     sample_bluetooth(st, read_file("/run/bluetoothd.status", text, sizeof text) ? text : "");
+    sample_wifi(st, read_file(WIFI_STATUS_PATH, text, sizeof text) ? text : "");
     m->primed = true;
 }

@@ -245,6 +245,7 @@ static void clock_and_date(struct canvas *c, const struct panel_state *st) {
 #define STATUS_FOOT 22         /* the icons' top, from the panel's foot */
 #define STATUS_SOUND_X 22      /* the sound icon, from the network icon */
 #define STATUS_BT_X 46         /* the Bluetooth icon, from the network icon */
+#define STATUS_WIFI_X 66       /* the Wi-Fi icon, from the network icon */
 #define FOOT_SHEET_GAP 8       /* between a sheet and the screen's edges */
 #define TIP_PX 13.0f
 #define TIP_PAD 9
@@ -275,6 +276,9 @@ static void status_icons(struct canvas *c, const struct panel_state *st, int32_t
     if (st->bt_there) {
         bluetooth_icon(c, PAD + STATUS_BT_X, y, st->bt_on ? STATUS_INK : STATUS_DIM);
     }
+    if (st->wifi_there) {
+        wifisheet_mark(c, PAD + STATUS_WIFI_X + 7, y - 1, st->wifi_on ? wifisheet_bars(st->wifi.signal) : 0, STATUS_INK, STATUS_DIM);
+    }
 }
 
 struct canvas_rect desktop_foot_sheet_place(struct canvas_rect panel_at, struct canvas_rect screen, int32_t w, int32_t h) {
@@ -285,7 +289,13 @@ struct canvas_rect desktop_foot_sheet_place(struct canvas_rect panel_at, struct 
 
 enum panel_status desktop_panel_status_at(struct canvas_rect at, int32_t x, int32_t y) {
     int32_t px = x - at.x - PAD, py = y - (at.y + at.h - STATUS_FOOT);
-    if (py < -6 || py >= 17 || px < -5 || px >= STATUS_BT_X + 14) {
+    if (py < -6 || py >= 17 || px < -5 || px >= STATUS_WIFI_X + 19) {
+        return PANEL_STATUS_NONE;
+    }
+    if (px >= STATUS_WIFI_X - 5) {
+        return PANEL_STATUS_WIFI; /* the caller knows whether the icon is there */
+    }
+    if (px >= STATUS_BT_X + 14) {
         return PANEL_STATUS_NONE;
     }
     if (px >= STATUS_BT_X - 5) {
