@@ -120,30 +120,59 @@ static int place_for(const struct usbraw_listen *l) {
 /* An endpoint made ready, its device configured, and listened to: the
  * order the xHCI specification gives (kernel/usbbt.c). One listened to
  * already is left as it is. */
-static int32_t listen_to_an_endpoint(const uint8_t *bytes, uint32_t n) {
-    struct usbraw_listen l;
-    struct xhci_setup set;
-    int rc = usbraw_parse_listen(bytes, n, &l), at, pipe;
-    if (rc != KERR_OK || !may_hold(l.device)) {
-        return rc != KERR_OK ? rc : KERR_PERM;
-    }
-    at = place_for(&l);
+static int listen(const struct usbraw_listen *l) {
+    struct xhci_setup set = {0x00u, USB_SET_CONFIGURATION, l->configuration, 0, 0};
+    int at = place_for(l), pipe, rc;
     if (at < 0 || raw.at[at].up) {
-        return at < 0 ? KERR_BUSY : (int32_t)n;
+        return at < 0 ? KERR_BUSY : KERR_OK;
     }
-    pipe = xhci_interrupt_open(l.device, l.endpoint, l.packet, l.interval);
+    pipe = xhci_interrupt_open(l->device, l->endpoint, l->packet, l->interval);
     if (pipe < 0) {
         return pipe;
     }
-    set = (struct xhci_setup){0x00u, USB_SET_CONFIGURATION, l.configuration, 0, 0};
-    rc = xhci_control(l.device, &set, NULL);
+    rc = xhci_control(l->device, &set, NULL);
     if (rc != KERR_OK) {
         return rc;
     }
-    raw.at[at] = (struct listened){true, pipe, l.device, l.endpoint};
+    raw.at[at] = (struct listened){true, pipe, l->device, l->endpoint};
     xhci_interrupt_start(pipe);
-    kprintf("usbraw: device %u endpoint %02x is listened to for a program\n", l.device, l.endpoint);
-    return (int32_t)n;
+    kprintf("usbraw: device %u endpoint %02x is listened to for a program\n", l->device, l->endpoint);
+    return KERR_OK;
+}
+
+/* The listening request written. */
+static int32_t listen_to_an_endpoint(const uint8_t *bytes, uint32_t n) {
+    struct usbraw_listen l;
+    int rc = usbraw_parse_listen(bytes, n, &l);
+    if (rc != KERR_OK || !may_hold(l.device)) {
+        return rc != KERR_OK ? rc : KERR_PERM;
+    }
+    rc = listen(&l);
+    return rc == KERR_OK ? (int32_t)n : rc;
+}
+
+/* **A device a program may hold is configured and listened to as soon as it
+ * is found**: its first configuration, its first interrupt IN endpoint. An
+ * EasySMX X20 pad (045e:028e) answers for a few seconds after it is plugged
+ * in and then refuses every request, the standard ones included, unless it
+ * is configured and its reports are asked for (seen 2026-12-30: configured
+ * alone it still fell silent within a minute; listened to it sent 6,109
+ * reports). The pad service is started on demand and comes later than
+ * that; reports that come for nobody are dropped. One found already
+ * silent (it was there while the board started) has its hub port rested
+ * and comes again as new. */
+void usbraw_came(uint32_t device) {
+    struct xhci_device info;
+    struct usbraw_listen l;
+    uint8_t *config = kmalloc(USBCONFIG_ROOM);
+    uint32_t len = config != NULL && xhci_device_info(device, &info) == KERR_OK ? usbconfig_read(device, config) : 0u;
+    if (len >= 9u && usbraw_may_hold(info.device_class, config, len) && usbraw_first_interrupt_in(config, len, &l)) {
+        l.device = (uint8_t)device;
+        (void)listen(&l);
+    } else if (len == 0u && config != NULL && usbraw_may_hold(info.device_class, NULL, 0)) {
+        (void)xhci_rest(device); /* it will not even say what it is: it has given up, and comes again */
+    }
+    kfree(config);
 }
 
 /* ── /dev/usbraw ───────────────────────────────────────────────────────── */

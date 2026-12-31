@@ -2686,6 +2686,7 @@ static void start_the_usb_sound(void) {
         (void)usbaudio_attach(device);
         (void)usbvideo_attach(device);
         (void)usbbt_attach(device);
+        usbraw_came(device);
     }
 }
 
@@ -2767,6 +2768,7 @@ static void usb_device_came(uint32_t device) {
     (void)usbaudio_attach(device);
     (void)usbvideo_attach(device);
     (void)usbbt_attach(device);
+    usbraw_came(device);
 }
 
 static void usb_device_went(uint32_t device) {

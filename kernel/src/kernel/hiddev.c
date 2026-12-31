@@ -257,7 +257,7 @@ static void list_device(uint32_t device, uint8_t *buf) {
     if (on_the_bus_count == XHCI_DEVICES || xhci_device_info(device, &info) != KERR_OK) {
         return;
     }
-    *d = (struct usblist_device){.root_port = info.port, .route = info.route, .speed = info.speed,
+    *d = (struct usblist_device){.number = device, .root_port = info.port, .route = info.route, .speed = info.speed,
                                  .vendor = info.vendor, .product = info.product, .device_class = info.device_class};
     if (config_read_patiently(device, buf, &len)) {
         usblist_kinds(buf, len, d);

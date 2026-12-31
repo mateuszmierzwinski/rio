@@ -87,6 +87,21 @@ static void test_which_devices_a_program_may_hold(void) {
     KTEST_CHECK(!usbraw_may_hold(0, config, 9)); /* no interface at all */
 }
 
+static void test_the_endpoint_listened_to_when_a_device_comes(void) {
+    uint8_t config[64];
+    struct usbraw_listen l = {0};
+    uint32_t n = a_configuration(config, 0xff, 0);
+    KTEST_CHECK(usbraw_first_interrupt_in(config, n, &l));
+    KTEST_CHECK(l.configuration == 1 && l.endpoint == 0x81 && l.packet == 32 && l.interval == 4);
+    config[9 + 12] = 2; /* a bulk endpoint: nothing to listen to */
+    KTEST_CHECK(!usbraw_first_interrupt_in(config, n, &l));
+    config[9 + 12] = 3, config[9 + 11] = 0x01; /* an OUT endpoint */
+    KTEST_CHECK(!usbraw_first_interrupt_in(config, n, &l));
+    config[9 + 11] = 0x81;
+    KTEST_CHECK(!usbraw_first_interrupt_in(config, 20, &l)); /* cut before the endpoint */
+    KTEST_CHECK(!usbraw_first_interrupt_in(NULL, 0, &l));
+}
+
 static void test_the_queue(void) {
     static struct usbraw_queue q;
     static const uint8_t report[20] = {0x00, 0x14, 0x10, 0x00};
@@ -126,6 +141,7 @@ int main(void) {
     KTEST_RUN(test_requests_that_are_refused);
     KTEST_RUN(test_a_listening_request);
     KTEST_RUN(test_which_devices_a_program_may_hold);
+    KTEST_RUN(test_the_endpoint_listened_to_when_a_device_comes);
     KTEST_RUN(test_the_queue);
     KTEST_RUN(test_the_newest_reports_stay);
     return ktest_failures();

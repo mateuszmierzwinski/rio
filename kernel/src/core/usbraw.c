@@ -10,6 +10,8 @@
 #define TYPE_KIND 0x60u /* bits 5-6 of bmRequestType: 0 is a standard request */
 #define SET_ADDRESS 5u
 #define DESC_INTERFACE 4u
+#define DESC_ENDPOINT 5u
+#define ENDPOINT_INTERRUPT 3u
 #define CLASS_OWN 0xffu
 
 static uint16_t le16(const uint8_t *p) {
@@ -65,6 +67,24 @@ bool usbraw_may_hold(uint8_t device_class, const uint8_t *config, uint32_t len) 
         interfaces++;
     }
     return interfaces != 0u;
+}
+
+bool usbraw_first_interrupt_in(const uint8_t *config, uint32_t len, struct usbraw_listen *out) {
+    uint32_t end;
+    if (config == NULL || len < 9u || config[0] < 9u) {
+        return false;
+    }
+    end = le16(config + 2) < len ? le16(config + 2) : len;
+    for (uint32_t at = config[0]; at + 2u <= end && config[at] >= 2u && config[at] <= end - at; at += config[at]) {
+        const uint8_t *e = config + at;
+        if (e[1] != DESC_ENDPOINT || e[0] < 7u || (e[2] & TYPE_IN) == 0u || (e[3] & 3u) != ENDPOINT_INTERRUPT) {
+            continue;
+        }
+        *out = (struct usbraw_listen){.configuration = config[5], .endpoint = e[2], .interval = e[6],
+                                      .packet = (uint16_t)(le16(e + 4) & 0x7ffu)};
+        return out->packet != 0u && out->packet <= USBRAW_DATA_MAX && out->interval != 0u;
+    }
+    return false;
 }
 
 /* ── the queue: each packet behind two bytes of its length, round the room ─ */

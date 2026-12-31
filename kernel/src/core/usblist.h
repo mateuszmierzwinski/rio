@@ -13,6 +13,7 @@
 #define USBLIST_KINDS 8u
 
 struct usblist_device {
+    uint32_t number;    /* the device's number: what /dev/usbraw and /proc/usbconfig are told */
     uint32_t root_port; /* the root hub's port it is reached through, from 1 */
     uint32_t route;     /* the route string: a hub's port a nibble, lowest first; 0 on a root port */
     uint32_t speed;     /* the port's speed ID: 1 full, 2 low, 3 high, 4 and up super */
@@ -35,7 +36,9 @@ const char *usblist_class_name(uint8_t class_code);
  *
  *     <n> port <root>[.<hub port>...] <vendor>:<product> <low|full|high|super> <kind>[, <kind>...]
  *
- * A device with no interface read says its device class. How many bytes; a
+ * <n> is the device's number, which a pulled device leaves free for the next
+ * (so the lines are not always numbered 0, 1, 2). A device with no interface
+ * read says its device class. How many bytes; a
  * line that does not fit is left out whole. */
 uint32_t usblist_text(const struct usblist_device *d, uint32_t count, char *out, uint32_t room);
 

@@ -69,14 +69,14 @@ static void test_more_kinds_than_are_kept(void) {
 static void test_the_text(void) {
     struct usblist_device d[3] = {
         {.root_port = 1, .speed = 3, .vendor = 0x2109, .product = 0x3431, .device_class = 9},
-        {.root_port = 1, .route = 0x1, .speed = 3, .vendor = 0x046d, .product = 0x085c, .device_class = 0xef,
+        {.number = 1, .root_port = 1, .route = 0x1, .speed = 3, .vendor = 0x046d, .product = 0x085c, .device_class = 0xef,
          .kinds = 2, .kind = {0x0e, 0x01}},
-        {.root_port = 2, .route = 0x32, .speed = 4, .vendor = 0x0781, .product = 0x5581, .kinds = 1, .kind = {0x08}},
+        {.number = 5, .root_port = 2, .route = 0x32, .speed = 4, .vendor = 0x0781, .product = 0x5581, .kinds = 1, .kind = {0x08}},
     };
     KTEST_CHECK(usblist_text(d, 3, text, sizeof text) == strlen(text));
     KTEST_CHECK(strcmp(text, "0 port 1 2109:3431 high hub\n"
                              "1 port 1.1 046d:085c high video, audio\n"
-                             "2 port 2.2.3 0781:5581 super storage\n") == 0);
+                             "5 port 2.2.3 0781:5581 super storage\n") == 0);
     KTEST_CHECK(usblist_text(d, 3, text, 40) == 28u); /* the second line does not fit: left out whole */
     KTEST_CHECK(strcmp(text, "0 port 1 2109:3431 high hub\n") == 0);
     KTEST_CHECK(usblist_text(d, 0, text, sizeof text) == 0u && text[0] == '\0');

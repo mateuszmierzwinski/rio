@@ -23,6 +23,11 @@ int usbraw_install(const struct device_owner *owner);
  * hands it: kept for the holder when the pipe is one of these. */
 void usbraw_report(void *ctx, uint32_t pipe, const uint8_t *data, uint32_t length);
 
+/* Device `device` was found, at boot or plugged in: one a program may hold
+ * is configured and its first interrupt IN endpoint listened to now, since
+ * some stop answering when left alone. Any other is left alone. */
+void usbraw_came(uint32_t device);
+
 /* Device `device` was pulled out: its endpoints are forgotten and the
  * holder is told. KERR_OK when it was listened to. */
 int usbraw_gone(uint32_t device);

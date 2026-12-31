@@ -97,6 +97,13 @@ struct xhci_setup {
     uint16_t length;
 };
 
+/* The hub port device `device` is on has its power taken away and, once
+ * the device is seen gone, given back: the device starts again as if it
+ * had been pulled out and put back, and comes as a new one. For one that
+ * has stopped answering. Once for each plugging in (KERR_AGAIN after
+ * that); KERR_NOENT for a device on a root port or one that is not there. */
+int xhci_rest(uint32_t device);
+
 /* One control transfer to device `device`; `data` is the kernel's (length
  * bytes, at most a page), copied to the device for an OUT request and from it
  * for an IN one. A STALL resets endpoint 0 so later requests still go.

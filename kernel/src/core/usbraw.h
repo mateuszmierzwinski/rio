@@ -75,6 +75,12 @@ int usbraw_parse_control(const uint8_t *bytes, uint32_t n, struct usbraw_control
  * packet of 0 or over USBRAW_DATA_MAX, or an interval of 0. */
 int usbraw_parse_listen(const uint8_t *bytes, uint32_t n, struct usbraw_listen *out);
 
+/* The first interrupt IN endpoint in `len` bytes of a configuration
+ * descriptor, as a listening request for it (the configuration's value, the
+ * endpoint, its packet and interval; the device is the caller's to fill):
+ * false when the configuration has none. */
+bool usbraw_first_interrupt_in(const uint8_t *config, uint32_t len, struct usbraw_listen *out);
+
 /* Whether a device may be held by a program: its device class is its
  * maker's own (0xff), or its configuration (`len` bytes; none: 0) has
  * interfaces and each one's class is. */

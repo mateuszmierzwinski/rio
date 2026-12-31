@@ -964,6 +964,8 @@ struct enumerated {
     bool gone;          /* pulled out: its entry is free for the next device that comes */
     uint32_t seen_ports;   /* a hub's ports with something new on them at the last look, not yet enumerated */
     uint32_t failed_ports; /* a hub's ports whose device would not enumerate: left alone until it goes */
+    uint32_t resting_ports; /* a hub's ports with their power taken away, to be given back once the device is seen gone */
+    uint32_t rested_ports;  /* a hub's ports rested already for the device on them: once for each plugging in */
 };
 
 static struct {
@@ -2388,6 +2390,36 @@ static void ready_a_new_hub(struct enumerated *hub) {
     }
 }
 
+/* **A hub's port rested**: its power taken away, so the device on it starts
+ * again as if it had been pulled out and put back. For a device that has
+ * stopped answering and that a bus reset does not bring back: an EasySMX
+ * X20 pad left unconfigured for some seconds (while the board starts, say)
+ * refuses every request until it loses its power (seen 2026-12-30). Once
+ * for each plugging in, so a device that is simply broken is not rested
+ * for ever; a hub that does not switch its ports' power changes nothing. */
+static int rest_a_port(struct enumerated *hub, uint32_t port) {
+    uint32_t bit = 1u << port;
+    if ((hub->rested_ports & bit) != 0u) {
+        return KERR_AGAIN;
+    }
+    hub->rested_ports |= bit;
+    hub->resting_ports |= bit;
+    kprintf("xhci: hub route %05x port %u is rested: what is on it does not answer\n", hub->route, port);
+    return hub_port_feature(hub, USB_CLEAR_FEATURE, USBHUB_FEATURE_PORT_POWER, port);
+}
+
+/* A port seen empty: one that was resting has its power again, and one
+ * whose device was pulled out by hand may be rested for the next. */
+static void end_a_ports_rest(struct enumerated *hub, uint32_t port) {
+    uint32_t bit = 1u << port;
+    if ((hub->resting_ports & bit) == 0u) {
+        hub->rested_ports &= ~bit;
+        return;
+    }
+    hub->resting_ports &= ~bit;
+    (void)hub_port_feature(hub, USB_SET_FEATURE, USBHUB_FEATURE_PORT_POWER, port);
+}
+
 /* One port of a hub looked at: what was there and is not is dropped; what
  * is there and was not, at two looks running, is enumerated. */
 static uint32_t look_at_a_hub_port(struct enumerated *hub, uint32_t port) {
@@ -2401,6 +2433,7 @@ static uint32_t look_at_a_hub_port(struct enumerated *hub, uint32_t port) {
     if ((status & USBHUB_STATUS_CONNECTION) == 0u) {
         hub->seen_ports &= ~bit;
         hub->failed_ports &= ~bit;
+        end_a_ports_rest(hub, port);
         return dev != NULL ? drop_with_what_is_behind(dev) : 0u;
     }
     if (dev != NULL || (hub->failed_ports & bit) != 0) {
@@ -2414,6 +2447,7 @@ static uint32_t look_at_a_hub_port(struct enumerated *hub, uint32_t port) {
     dev = enumerate_hub_port(hub, port);
     if (dev == NULL) {
         hub->failed_ports |= bit;
+        (void)rest_a_port(hub, port);
         return 0;
     }
     note_came(dev);
@@ -2447,6 +2481,24 @@ uint32_t xhci_rescan(const struct xhci_watch *w) {
         w->came(found.came[i]);
     }
     return changes;
+}
+
+int xhci_rest(uint32_t device) {
+    struct enumerated *dev, *hub;
+    uint32_t shift;
+    int rc = KERR_NOENT;
+    if (device >= usb.count || !is_there(&usb.dev[device]) || usb.dev[device].tier == 0u) {
+        return KERR_NOENT;
+    }
+    dev = &usb.dev[device];
+    shift = 4u * (dev->tier - 1u);
+    bus_take();
+    hub = known_at(dev->root_port, dev->route & ~(0xfu << shift));
+    if (hub != NULL && hub->hub_ready) {
+        rc = rest_a_port(hub, (dev->route >> shift) & 0xfu);
+    }
+    bus_give();
+    return rc;
 }
 
 int xhci_hub_ports(uint32_t *status, uint32_t max) {

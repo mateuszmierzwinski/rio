@@ -94,7 +94,7 @@ uint32_t usblist_text(const struct usblist_device *d, uint32_t count, char *out,
         size_t n;
         (void)put_where(&d[i], where, sizeof where);
         (void)put_kinds(&d[i], kinds, sizeof kinds);
-        n = kfmt_snprintf(out + at, room - at, "%u %s %04x:%04x %s %s\n", i, where, d[i].vendor, d[i].product,
+        n = kfmt_snprintf(out + at, room - at, "%u %s %04x:%04x %s %s\n", d[i].number, where, d[i].vendor, d[i].product,
                           speed_name(d[i].speed), kinds);
         if (n >= room - at) {
             out[at] = '\0';
