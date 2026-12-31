@@ -2797,6 +2797,25 @@ cc_test(
     ],
 )
 
+# The GPU jobs the firmware ended, as /proc/gpujobs tells them (plan K10.14). Pure.
+cc_library(
+    name = "gpuended",
+    srcs = ["src/core/gpuended.c"],
+    hdrs = ["src/core/gpuended.h"],
+    strip_include_prefix = "src",
+    deps = [":kfmt"],
+)
+
+cc_test(
+    name = "gpuended_test",
+    size = "small",
+    srcs = ["test/gpuended_test.c"],
+    deps = [
+        ":gpuended",
+        ":ktest",
+    ],
+)
+
 # A sleep in three steps that loses no wake (plan K4.2, stage 2b).
 cc_library(
     name = "waitmark",
@@ -3332,6 +3351,7 @@ cc_library(
         ":futexop",
         ":handles",
         ":hibimage",
+        ":gpuended",
         ":hcistream",
         ":usbraw",
         ":jpeghdr",
@@ -3911,6 +3931,7 @@ cc_library(
         ":drivers_pwmdac",
         ":drivers_dmac",
         ":drivers_temp",
+        ":gpuended",
         ":hcistream",
         ":usbraw",
         ":jpeghdr",
