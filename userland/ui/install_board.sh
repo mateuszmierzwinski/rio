@@ -43,6 +43,7 @@ apps/games/fields:rio-fields
 apps/games/flipside:rio-flipside
 apps/games/kulki:rio-kulki
 apps/games/riskybirds:rio-riskybirds
+apps/games/leafleap:rio-leafleap
 apps/image:rio-image
 apps/mixer:rio-mixer
 apps/music:rio-music

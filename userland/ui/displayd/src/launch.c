@@ -63,6 +63,7 @@ static const struct launch_entry games[] = {
     {.icon = ICON_APP, .label = "Crownhop", .argv = {"/usr/bin/rio-crownhop", NULL}},
     {.icon = ICON_APP, .label = "Flipside", .argv = {"/usr/bin/rio-flipside", NULL}},
     {.icon = ICON_APP, .label = "Kulki", .argv = {"/usr/bin/rio-kulki", NULL}},
+    {.icon = ICON_APP, .label = "Leafleap", .argv = {"/usr/bin/rio-leafleap", NULL}},
     {.icon = ICON_APP, .label = "Quokka Fields", .argv = {"/usr/bin/rio-fields", NULL}},
     {.icon = ICON_APP, .label = "Risky Birds", .argv = {"/usr/bin/rio-riskybirds", NULL}},
 };
