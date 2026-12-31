@@ -18,5 +18,15 @@ Running system:
 Checks: kernel host tests 141 pass (netlinks_test new: 10 cases), quick tier 533 pass,
 Binnacle gate OK, Go gate 40/40 after a power cycle.
 
-NOT checked: a cable in the second port (nobody has plugged one in). So: no link taken up,
-no DHCP lease on eth1, no traffic over it, and nothing after a hibernation.
+With a cable in the second port (Matt plugged one in, same day, same installed kernel, no reboot):
+  eth1 turned RUNNING and took a DHCP lease in the house subnet, beside eth0's set address
+  from the workstation: ping to eth1's address 20/20, 0.3-1.0 ms (wire); ping to eth0's address 20/20,
+    3-10 ms (eth0 is carried by Wi-Fi); 1400-byte pings to eth1 5/5
+  the workstation's neighbour table holds two different hardware addresses, one for each address
+  ssh to eth1's address works; 30 MB of random bytes sent over it arrive with the same SHA-256;
+    /proc/net/dev: eth1 went to 31 MB received in 21492 packets, 0 errors, while eth0 gained 16 packets
+  from the board: ping to the gateway 3/3
+
+NOT checked: both ports on their cables at once (eth0's traffic was on Wi-Fi during this run; the first
+port's wire was last seen working at the trial boot above), eth1's cable pulled and put back,
+eth1 after a hibernation, a boot with minikern.oneport.
