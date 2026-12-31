@@ -31,6 +31,7 @@
 /* Routes beyond the interface's own subnet and the default gateway, which are
  * rules rather than entries and are not stored here. */
 #define NET_ROUTES 8u
+#define NET_NAME_LEN 8u  /* an interface's name with its ending zero */
 /* Returned by `net_route_lookup` for "no route matched", distinct from the
  * zero-length prefix a matched default route has. */
 #define NET_ROUTE_NONE 0xffffffffu
@@ -210,6 +211,15 @@ struct net_stats {
 };
 
 struct netif {
+    /* **Several links, one set of sockets** (plan K11.1). Each card is an
+     * interface of its own: its device, its hardware address, its IPv4
+     * address, its neighbours, its DHCP conversation. What programs hold
+     * (UDP ports, echo identifiers, the protocols registered, the local
+     * queue) is kept once, in the first interface, which every other one
+     * names as its `stack`. The first names itself. */
+    struct netif *stack;
+    struct netif *link_next; /* the next interface of the same stack, in the order they came */
+    char name[NET_NAME_LEN]; /* "eth0", "eth1": for the log and for programs */
     struct netdev_port dev;
     struct net_events events;
     uint8_t mac[ETH_ALEN];
@@ -274,6 +284,31 @@ ip4_t net_route_lookup(const struct netif *nif, ip4_t dst, uint32_t *found_len);
 
 void net_init(struct netif *nif, const uint8_t mac[ETH_ALEN], const struct netdev_port *dev,
               const struct net_events *events);
+
+/* One more interface for `stack`'s programs: `link` over its own device,
+ * with its own hardware address, named `name`. It hears and answers for
+ * its own address; a datagram or a segment that arrives on it goes to the
+ * same sockets as the first interface's, and what they send leaves by the
+ * interface that reaches the destination (`net_way_out`). */
+void net_attach(struct netif *stack, struct netif *link, const char *name, const uint8_t mac[ETH_ALEN],
+                const struct netdev_port *dev);
+
+/* The interface a packet from `src` (0: not chosen yet) to `dst` leaves
+ * by, asked of any interface of the stack:
+ *   - a broadcast to everybody, a group's packet and a loopback one stay
+ *     on the interface asked;
+ *   - a source that is one interface's address leaves by that interface,
+ *     so an answer goes back the way the question came;
+ *   - otherwise the interface whose route to `dst` is the most specific
+ *     (its own subnet, a route in its table, its gateway last), the one
+ *     asked winning a tie and the earlier one after it. */
+struct netif *net_way_out(struct netif *nif, ip4_t src, ip4_t dst);
+
+/* Whether any interface of the stack has an IPv4 address. */
+bool net_has_address(const struct netif *nif);
+
+/* The interface of the stack whose address `ip` is, or NULL. */
+struct netif *net_link_owning(const struct netif *nif, ip4_t ip);
 
 /* The interface moved to another device: its hardware address and its
  * device are the new ones, and what it knew of the old network is

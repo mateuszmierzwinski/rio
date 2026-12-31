@@ -185,7 +185,7 @@ bool crg_present(enum crg_domain domain) {
 /* Which generator a phandle refers to. The tree's own numbering, resolved
  * rather than guessed: a device on the always-on generator whose clock was
  * switched on in the system one would have its neighbour started instead. */
-static int domain_of_phandle(const struct fdt *fdt, uint32_t phandle, enum crg_domain *out) {
+int crg_domain_of_phandle(const struct fdt *fdt, uint32_t phandle, enum crg_domain *out) {
     char path[64];
     if (fdt_find_phandle(fdt, phandle, path, sizeof path) != KERR_OK) {
         return KERR_NOENT;
@@ -221,7 +221,7 @@ int crg_enable_device(const struct fdt *fdt, const char *path) {
                 fdt_prop_cells(&clocks, at + 1u, 1, &index) != KERR_OK) {
                 return KERR_INVAL;
             }
-            if (domain_of_phandle(fdt, (uint32_t)phandle, &domain) != KERR_OK) {
+            if (crg_domain_of_phandle(fdt, (uint32_t)phandle, &domain) != KERR_OK) {
                 continue; /* a clock from some other provider: not ours to switch */
             }
             rc = crg_enable_clock(domain, (uint32_t)index);
@@ -241,7 +241,7 @@ int crg_enable_device(const struct fdt *fdt, const char *path) {
                 fdt_prop_cells(&resets, at + 1u, 1, &id) != KERR_OK) {
                 return KERR_INVAL;
             }
-            if (domain_of_phandle(fdt, (uint32_t)phandle, &domain) != KERR_OK) {
+            if (crg_domain_of_phandle(fdt, (uint32_t)phandle, &domain) != KERR_OK) {
                 continue;
             }
             rc = crg_release_reset(domain, (uint32_t)id);

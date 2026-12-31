@@ -163,12 +163,12 @@
 #define RING 64u /* descriptors each way: 8 overflowed under a 12 MB/s netfs burst and the hardware drops silently; a 4 KiB page holds 256 */
 #define BUFFER 2048u
 
-/* The one controller this driver drives, and what it needs to remember.
+/* One controller, and what the driver needs to remember of it.
  *
- * Static rather than allocated because there is one of it: the board has
- * two controllers and only one has a cable, and binding both would mean
- * two drivers' worth of rings for a machine with one network. */
-static struct {
+ * The board has two, and each is an instance (plan K11.1): the one the
+ * network came up over at boot (`dwmac_init`) and the other port
+ * (`dwmac_second_open`), whose cable may come later or never. */
+struct dwmac {
     volatile uint32_t *regs;
     /* The rings' **bus** addresses, for the registers and the descriptors
      * that name them. `txd`/`rxd` below are the same memory as this kernel
@@ -218,14 +218,19 @@ static struct {
     uint64_t tx_behind;  /* sends that found the previous frame still the controller's */
     const char *path;    /* the controller in use: what a restart wakes again */
     bool rx_irq_on;      /* the receive interrupt was armed */
-} nic;
+    struct netdev_port port; /* how the stack sends over this controller */
+};
 
-static uint32_t rd(uint32_t off) {
-    return nic.regs[off / 4u];
+static struct dwmac units[2];
+static struct dwmac *const boot_unit = &units[0];
+static struct dwmac *const second_unit = &units[1];
+
+static uint32_t rd(struct dwmac *n, uint32_t off) {
+    return n->regs[off / 4u];
 }
 
-static void wr(uint32_t off, uint32_t value) {
-    nic.regs[off / 4u] = value;
+static void wr(struct dwmac *n, uint32_t off, uint32_t value) {
+    n->regs[off / 4u] = value;
 }
 
 /* One MDIO transfer.
@@ -235,16 +240,16 @@ static void wr(uint32_t off, uint32_t value) {
  * read a PHY identifier successfully with it, so it is known to work on
  * this board, and choosing a divider from a CSR frequency this driver does
  * not measure would be a guess replacing a measurement. */
-static int mdio(uint32_t phy, uint32_t reg, uint32_t op, uint16_t *value) {
+static int mdio(struct dwmac *n, uint32_t phy, uint32_t reg, uint32_t op, uint16_t *value) {
     uint32_t cmd = (phy << 21) | (reg << 16) | op | MDIO_BUSY;
     if (op == MDIO_WRITE) {
-        wr(MAC_MDIO_DATA, *value);
+        wr(n, MAC_MDIO_DATA, *value);
     }
-    wr(MAC_MDIO_ADDR, cmd);
+    wr(n, MAC_MDIO_ADDR, cmd);
     for (uint32_t i = 0; i < 100000u; i++) {
-        if ((rd(MAC_MDIO_ADDR) & MDIO_BUSY) == 0) {
+        if ((rd(n, MAC_MDIO_ADDR) & MDIO_BUSY) == 0) {
             if (op == MDIO_READ) {
-                *value = (uint16_t)rd(MAC_MDIO_DATA);
+                *value = (uint16_t)rd(n, MAC_MDIO_DATA);
             }
             return KERR_OK;
         }
@@ -252,42 +257,42 @@ static int mdio(uint32_t phy, uint32_t reg, uint32_t op, uint16_t *value) {
     return KERR_TIMEDOUT;
 }
 
-static int phy_read(uint32_t reg, uint16_t *value) {
-    return mdio(nic.phy, reg, MDIO_READ, value);
+static int phy_read(struct dwmac *n, uint32_t reg, uint16_t *value) {
+    return mdio(n, n->phy, reg, MDIO_READ, value);
 }
 
-static int phy_write(uint32_t reg, uint16_t value) {
-    return mdio(nic.phy, reg, MDIO_WRITE, &value);
+static int phy_write(struct dwmac *n, uint32_t reg, uint16_t value) {
+    return mdio(n, n->phy, reg, MDIO_WRITE, &value);
 }
 
 /* A Motorcomm PHY's extended register: its address through 0x1e, its value
  * through 0x1f. */
-static uint16_t phy_read_ext(uint16_t reg);
+static uint16_t phy_read_ext(struct dwmac *n, uint16_t reg);
 
 /* Rewrites the bits `mask` of an extended register to `value`. */
-static int phy_modify_ext(uint16_t reg, uint16_t mask, uint16_t value) {
-    uint16_t now = phy_read_ext(reg);
-    int rc = phy_write(0x1eu, reg);
-    return rc != KERR_OK ? rc : phy_write(0x1fu, (uint16_t)((now & ~mask) | (value & mask)));
+static int phy_modify_ext(struct dwmac *n, uint16_t reg, uint16_t mask, uint16_t value) {
+    uint16_t now = phy_read_ext(n, reg);
+    int rc = phy_write(n, 0x1eu, reg);
+    return rc != KERR_OK ? rc : phy_write(n, 0x1fu, (uint16_t)((now & ~mask) | (value & mask)));
 }
 
-static uint16_t phy_read_ext(uint16_t reg) {
+static uint16_t phy_read_ext(struct dwmac *n, uint16_t reg) {
     uint16_t v = 0xffffu;
-    if (phy_write(0x1eu, reg) == KERR_OK) {
-        (void)phy_read(0x1fu, &v);
+    if (phy_write(n, 0x1eu, reg) == KERR_OK) {
+        (void)phy_read(n, 0x1fu, &v);
     }
     return v;
 }
 
-static void dump_phy(void) {
+static void dump_phy(struct dwmac *n) {
     static const uint16_t ext[] = {0xa000u, 0xa001u, 0xa003u, 0xa010u, 0xa012u};
     uint16_t v[3] = {0};
-    (void)phy_read(0u, &v[0]);
-    (void)phy_read(1u, &v[1]);
-    (void)phy_read(0x11u, &v[2]);
+    (void)phy_read(n, 0u, &v[0]);
+    (void)phy_read(n, 1u, &v[1]);
+    (void)phy_read(n, 0x11u, &v[2]);
     kprintf("gmacdump: phy bmcr %04x bmsr %04x status %04x\n", v[0], v[1], v[2]);
     for (uint32_t i = 0; i < sizeof ext / sizeof ext[0]; i++) {
-        kprintf("gmacdump: phy ext %04x = %04x\n", ext[i], phy_read_ext(ext[i]));
+        kprintf("gmacdump: phy ext %04x = %04x\n", ext[i], phy_read_ext(n, ext[i]));
     }
 }
 
@@ -314,10 +319,11 @@ static void dump_syscon(void) {
 }
 
 void dwmac_dump_bringup(void) {
-    if (!nic.present) {
+    struct dwmac *n = boot_unit;
+    if (!n->present) {
         return;
     }
-    dump_phy();
+    dump_phy(n);
     dump_gmac1_clocks();
     dump_syscon();
 }
@@ -329,11 +335,11 @@ void dwmac_dump_bringup(void) {
  * driver that trusted one number would be right by luck. The identifier is
  * the evidence that something is there: an address with nothing on it reads
  * as all-ones or all-zeroes. */
-static int find_phy(void) {
+static int find_phy(struct dwmac *n) {
     for (uint32_t at = 0; at < 32u; at++) {
         uint16_t hi = 0, lo = 0;
-        nic.phy = at;
-        if (phy_read(PHY_ID_HIGH, &hi) != KERR_OK || phy_read(PHY_ID_LOW, &lo) != KERR_OK) {
+        n->phy = at;
+        if (phy_read(n, PHY_ID_HIGH, &hi) != KERR_OK || phy_read(n, PHY_ID_LOW, &lo) != KERR_OK) {
             return KERR_TIMEDOUT;
         }
         if (hi == 0xffffu || (hi == 0 && lo == 0)) {
@@ -394,16 +400,16 @@ static uint16_t yt_drive_code(uint32_t microamp) {
 /* The receive-clock delay the tree asks for (`rx-internal-delay-ps`):
  * under 1.9 ns it is the fine delay alone, otherwise the fixed 2 ns path
  * plus the rest in fine steps. */
-static int yt_set_rx_delay(uint32_t ps) {
+static int yt_set_rx_delay(struct dwmac *n, uint32_t ps) {
     bool fixed = ps >= YT_FIXED_DELAY_PS;
     uint16_t steps = (uint16_t)(((fixed ? ps - YT_FIXED_DELAY_PS : ps) + YT_DELAY_STEP_PS / 2u) /
                                 YT_DELAY_STEP_PS);
-    int rc = phy_modify_ext(YT_CHIP_CONFIG, YT_RXC_DLY_EN, fixed ? YT_RXC_DLY_EN : 0);
+    int rc = phy_modify_ext(n, YT_CHIP_CONFIG, YT_RXC_DLY_EN, fixed ? YT_RXC_DLY_EN : 0);
     if (steps > 0xfu) {
         steps = 0xfu;
     }
     return rc != KERR_OK ? rc
-                         : phy_modify_ext(YT_RGMII_CONFIG1, (uint16_t)(0xfu << YT_RX_DELAY_SHIFT),
+                         : phy_modify_ext(n, YT_RGMII_CONFIG1, (uint16_t)(0xfu << YT_RX_DELAY_SHIFT),
                                           (uint16_t)(steps << YT_RX_DELAY_SHIFT));
 }
 
@@ -418,17 +424,17 @@ static int yt_set_rx_delay(uint32_t ps) {
  * (`minikern.gmacdump`): 0xa001 8020/8120, 0xa003 08f0/00f1, 0xa010
  * cbff/6bff. The gigabit transmit delay is left at its reset value, as
  * U-Boot leaves it. Applied before the PHY's reset, which keeps them. */
-static void phy_apply_tree_timing(const struct fdt *fdt, const char *ctrl) {
+static void phy_apply_tree_timing(struct dwmac *n, const struct fdt *fdt, const char *ctrl) {
     char path[128];
     const char *node = phy_node(fdt, ctrl, path, sizeof path);
     if (node == NULL || phy_prop(fdt, node, "rx-internal-delay-ps", ~0u) == ~0u) {
         return; /* nothing asked for: the PHY keeps whatever it has */
     }
-    (void)yt_set_rx_delay(phy_prop(fdt, node, "rx-internal-delay-ps", 0));
-    (void)phy_modify_ext(YT_RGMII_CONFIG1, YT_GE_TX_DELAY_MASK,
+    (void)yt_set_rx_delay(n, phy_prop(fdt, node, "rx-internal-delay-ps", 0));
+    (void)phy_modify_ext(n, YT_RGMII_CONFIG1, YT_GE_TX_DELAY_MASK,
                          (uint16_t)(phy_prop(fdt, node, "tx-internal-delay-ps", 0) /
                                     YT_DELAY_STEP_PS));
-    (void)phy_modify_ext(YT_PAD_DRIVE, (uint16_t)(0x7u << YT_RX_CLK_DRIVE_SHIFT),
+    (void)phy_modify_ext(n, YT_PAD_DRIVE, (uint16_t)(0x7u << YT_RX_CLK_DRIVE_SHIFT),
                          (uint16_t)(yt_drive_code(phy_prop(fdt, node,
                                                            "motorcomm,rx-clk-drv-microamp", 0))
                                     << YT_RX_CLK_DRIVE_SHIFT));
@@ -461,18 +467,18 @@ static const char *yt_tx_inversion_flag(uint32_t mbit) {
  * `motorcomm,tx-clk-adj-enabled`, and bit 14 is written either way, so a
  * polarity the firmware left behind does not survive. Called once the link
  * is up, since the speed is not known before. */
-static void phy_apply_link_timing(const struct fdt *fdt, const char *ctrl) {
+static void phy_apply_link_timing(struct dwmac *n, const struct fdt *fdt, const char *ctrl) {
     char path[128];
     const char *node = phy_node(fdt, ctrl, path, sizeof path);
     if (!phy_flag(fdt, node, "motorcomm,tx-clk-adj-enabled")) {
         kprintf("dwmac: the tree leaves the transmit clock's polarity alone\n");
         return;
     }
-    bool inverted = phy_flag(fdt, node, yt_tx_inversion_flag(nic.mbit));
-    int rc = phy_modify_ext(YT_RGMII_CONFIG1, (uint16_t)YT_TX_CLK_INVERTED,
+    bool inverted = phy_flag(fdt, node, yt_tx_inversion_flag(n->mbit));
+    int rc = phy_modify_ext(n, YT_RGMII_CONFIG1, (uint16_t)YT_TX_CLK_INVERTED,
                             inverted ? (uint16_t)YT_TX_CLK_INVERTED : 0u);
     kprintf("dwmac: transmit clock %s at %u Mbit, as the tree asks (rc %d)\n",
-            inverted ? "inverted" : "not inverted", nic.mbit, rc);
+            inverted ? "inverted" : "not inverted", n->mbit, rc);
 }
 
 /* Resets the PHY and lets it negotiate.
@@ -482,19 +488,19 @@ static void phy_apply_link_timing(const struct fdt *fdt, const char *ctrl) {
  * ignores everything written while it is set, so configuring a PHY that is
  * still resetting writes into nothing. The bound is generous because a PHY
  * reset is milliseconds and this runs once. */
-static int phy_reset(void) {
+static int phy_reset(struct dwmac *n) {
     uint16_t control = 0;
-    int rc = phy_write(PHY_CONTROL, PHY_CONTROL_RESET);
+    int rc = phy_write(n, PHY_CONTROL, PHY_CONTROL_RESET);
     if (rc != KERR_OK) {
         return rc;
     }
     for (uint32_t i = 0; i < 1000000u; i++) {
-        rc = phy_read(PHY_CONTROL, &control);
+        rc = phy_read(n, PHY_CONTROL, &control);
         if (rc != KERR_OK) {
             return rc;
         }
         if ((control & PHY_CONTROL_RESET) == 0) {
-            return phy_write(PHY_CONTROL, PHY_CONTROL_AUTONEG | PHY_CONTROL_RESTART);
+            return phy_write(n, PHY_CONTROL, PHY_CONTROL_AUTONEG | PHY_CONTROL_RESTART);
         }
     }
     return KERR_TIMEDOUT;
@@ -505,6 +511,22 @@ static int phy_reset(void) {
  * bounded only by a count of reads, and a board that is on Wi-Fi alone
  * (plan K10.6) is not to stand at its start for that. */
 #define LINK_WAIT_NS 6000000000ull
+
+/* The speed and duplex the PHY agreed with its partner, into the unit.
+ * Standard register 10 says whether gigabit was agreed, and registers 5/4
+ * the rest: read in that order so the fastest agreement wins. */
+static void take_what_was_agreed(struct dwmac *n) {
+    uint16_t gig = 0, partner = 0;
+    n->mbit = 10u;
+    n->full_duplex = false;
+    if (phy_read(n, 10u, &gig) == KERR_OK && (gig & 0x0800u) != 0) {
+        n->mbit = 1000u;
+        n->full_duplex = true;
+    } else if (phy_read(n, 5u, &partner) == KERR_OK) {
+        n->mbit = (partner & 0x0180u) != 0 ? 100u : 10u;
+        n->full_duplex = (partner & 0x0140u) != 0;
+    }
+}
 
 /* Waits for the link, and reports what it came up as.
  *
@@ -518,31 +540,18 @@ static int phy_reset(void) {
  * to be told the same thing — a MAC configured for a gigabit link that
  * negotiated a hundred megabits sends at the wrong rate and nothing
  * arrives. */
-static int wait_for_link(void) {
+static int wait_for_link(struct dwmac *n) {
     uint64_t until = timer_ns() + LINK_WAIT_NS;
     for (uint32_t i = 0; i < 2000000u && timer_ns() < until; i++) {
         uint16_t status = 0;
-        if (phy_read(PHY_STATUS, &status) != KERR_OK) {
+        if (phy_read(n, PHY_STATUS, &status) != KERR_OK) {
             return KERR_TIMEDOUT;
         }
-        if (phy_read(PHY_STATUS, &status) != KERR_OK) {
+        if (phy_read(n, PHY_STATUS, &status) != KERR_OK) {
             return KERR_TIMEDOUT;
         }
         if ((status & PHY_STATUS_LINK) != 0 && (status & PHY_STATUS_AUTONEG_DONE) != 0) {
-            /* The YT8531's speed and duplex live in its own register 17,
-             * which is what the probe identified it as. Standard register 10
-             * says whether gigabit was agreed, and registers 5/4 the rest —
-             * read in that order so the fastest agreement wins. */
-            uint16_t gig = 0, partner = 0;
-            nic.mbit = 10u;
-            nic.full_duplex = false;
-            if (phy_read(10u, &gig) == KERR_OK && (gig & 0x0800u) != 0) {
-                nic.mbit = 1000u;
-                nic.full_duplex = true;
-            } else if (phy_read(5u, &partner) == KERR_OK) {
-                nic.mbit = (partner & 0x0180u) != 0 ? 100u : 10u;
-                nic.full_duplex = (partner & 0x0140u) != 0;
-            }
+            take_what_was_agreed(n);
             return KERR_OK;
         }
     }
@@ -560,16 +569,16 @@ static int wait_for_link(void) {
  * the 4-byte FCS, so a full-size frame reads as 1518 bytes and the stack
  * drops it as malformed: small replies worked and every bulk TCP transfer
  * stalled, which is how netfs found it. */
-static void configure_mac(void) {
-    uint32_t cfg = rd(MAC_CONFIG);
+static void configure_mac(struct dwmac *n) {
+    uint32_t cfg = rd(n, MAC_CONFIG);
     cfg &= ~(MAC_CONFIG_PS | MAC_CONFIG_FES | MAC_CONFIG_DM);
-    if (nic.mbit != 1000u) {
+    if (n->mbit != 1000u) {
         cfg |= MAC_CONFIG_PS;
-        cfg |= nic.mbit == 100u ? MAC_CONFIG_FES : 0u;
+        cfg |= n->mbit == 100u ? MAC_CONFIG_FES : 0u;
     }
-    cfg |= nic.full_duplex ? MAC_CONFIG_DM : 0u;
+    cfg |= n->full_duplex ? MAC_CONFIG_DM : 0u;
     cfg |= MAC_CONFIG_CST | MAC_CONFIG_ACS;
-    wr(MAC_CONFIG, cfg);
+    wr(n, MAC_CONFIG, cfg);
 }
 
 /* The MAC address: the one the tree gives, or the one already in the
@@ -600,8 +609,8 @@ static void configure_mac(void) {
  * puts promiscuous mode back, for a capture of other hosts' traffic. */
 /* **Multicast passes**: IPv6 neighbour discovery arrives at a group address
  * (33:33:ff:…), and the stack — which knows its groups — decides. */
-static void set_the_receive_filter(void) {
-    wr(MAC_PACKET_FILTER, nic.strict_filter ? MAC_FILTER_PM : MAC_FILTER_PR);
+static void set_the_receive_filter(struct dwmac *n) {
+    wr(n, MAC_PACKET_FILTER, n->strict_filter ? MAC_FILTER_PM : MAC_FILTER_PR);
 }
 
 /* Programs the address this driver decided on, with the enable bit.
@@ -614,58 +623,59 @@ static void set_the_receive_filter(void) {
  * enable bit stayed as the firmware left it and nothing in this driver ever
  * set it. Writing both registers in one place is what makes the two paths
  * impossible to tell apart, which is the only way this stays fixed. */
-static void program_the_address(void) {
+static void program_the_address(struct dwmac *n) {
     /* **High word first.** The low word's write is what synchronises both
      * into the receive clock domain; written the other way round, the
      * filter matched against a high half it never received. */
-    wr(MAC_ADDR0_HIGH, (uint32_t)nic.mac[4] | ((uint32_t)nic.mac[5] << 8) | MAC_ADDR_AE);
-    wr(MAC_ADDR0_LOW, (uint32_t)nic.mac[0] | ((uint32_t)nic.mac[1] << 8) |
-                          ((uint32_t)nic.mac[2] << 16) | ((uint32_t)nic.mac[3] << 24));
+    wr(n, MAC_ADDR0_HIGH, (uint32_t)n->mac[4] | ((uint32_t)n->mac[5] << 8) | MAC_ADDR_AE);
+    wr(n, MAC_ADDR0_LOW, (uint32_t)n->mac[0] | ((uint32_t)n->mac[1] << 8) |
+                          ((uint32_t)n->mac[2] << 16) | ((uint32_t)n->mac[3] << 24));
 }
 
-static void take_address(const struct fdt *fdt, const char *path) {
+static void take_address(struct dwmac *n, const struct fdt *fdt, const char *path) {
     struct fdt_prop p;
-    uint32_t high = rd(MAC_ADDR0_HIGH);
-    uint32_t low = rd(MAC_ADDR0_LOW);
-    set_the_receive_filter();
-    if (nic.asked) {
+    uint32_t high = rd(n, MAC_ADDR0_HIGH);
+    uint32_t low = rd(n, MAC_ADDR0_LOW);
+    set_the_receive_filter(n);
+    if (n->asked) {
         for (uint32_t i = 0; i < 6u; i++) {
-            nic.mac[i] = nic.asked_mac[i];
+            n->mac[i] = n->asked_mac[i];
         }
     } else if (fdt_get_prop(fdt, path, "local-mac-address", &p) == KERR_OK && p.len == 6u) {
         for (uint32_t i = 0; i < 6u; i++) {
-            nic.mac[i] = p.value[i];
+            n->mac[i] = p.value[i];
         }
     } else {
-        nic.mac[0] = (uint8_t)low;
-        nic.mac[1] = (uint8_t)(low >> 8);
-        nic.mac[2] = (uint8_t)(low >> 16);
-        nic.mac[3] = (uint8_t)(low >> 24);
-        nic.mac[4] = (uint8_t)high;
-        nic.mac[5] = (uint8_t)(high >> 8);
+        n->mac[0] = (uint8_t)low;
+        n->mac[1] = (uint8_t)(low >> 8);
+        n->mac[2] = (uint8_t)(low >> 16);
+        n->mac[3] = (uint8_t)(low >> 24);
+        n->mac[4] = (uint8_t)high;
+        n->mac[5] = (uint8_t)(high >> 8);
     }
-    program_the_address();
+    program_the_address(n);
     kprintf("dwmac: %s, version %08x, address %02x:%02x:%02x:%02x:%02x:%02x\n", path,
-            rd(MAC_VERSION), nic.mac[0], nic.mac[1], nic.mac[2], nic.mac[3], nic.mac[4], nic.mac[5]);
+            rd(n, MAC_VERSION), n->mac[0], n->mac[1], n->mac[2], n->mac[3], n->mac[4], n->mac[5]);
 }
 
-void dwmac_address(uint8_t out[6]) {
+static void unit_address(struct dwmac *n, uint8_t out[6]) {
     for (uint32_t i = 0; i < 6u; i++) {
-        out[i] = nic.mac[i];
+        out[i] = n->mac[i];
     }
 }
 
 bool dwmac_link_up(uint32_t *mbit, bool *full_duplex) {
-    if (!nic.present) {
+    struct dwmac *n = boot_unit;
+    if (!n->present) {
         return false;
     }
-    *mbit = nic.mbit;
-    *full_duplex = nic.full_duplex;
-    return nic.mbit != 0;
+    *mbit = n->mbit;
+    *full_duplex = n->full_duplex;
+    return n->mbit != 0;
 }
 
-void dwmac_set_sink(const struct frame_sink *sink) {
-    nic.sink = sink;
+static void unit_set_sink(struct dwmac *n, const struct frame_sink *sink) {
+    n->sink = sink;
 }
 
 /* ── the descriptor rings ────────────────────────────────────────────── */
@@ -677,11 +687,11 @@ void dwmac_set_sink(const struct frame_sink *sink) {
  * descriptor published before its address was written is one the hardware
  * fills at whatever address happened to be there. This is the same
  * publish-last rule the page tables follow, for the same reason. */
-static void rx_publish(uint32_t i) {
-    volatile uint32_t *d = nic.rxd + i * 4u;
-    /* The bus address of this slot's buffer. `nic.rxb` is where the kernel
+static void rx_publish(struct dwmac *n, uint32_t i) {
+    volatile uint32_t *d = n->rxd + i * 4u;
+    /* The bus address of this slot's buffer. `n->rxb` is where the kernel
      * reaches it; the controller needs where it physically is. */
-    phys_t buf = mmu_virt_to_phys(nic.rxb + i * BUFFER);
+    phys_t buf = mmu_virt_to_phys(n->rxb + i * BUFFER);
     d[0] = (uint32_t)buf;
     d[1] = (uint32_t)(buf >> 32);
     d[2] = 0;
@@ -705,32 +715,32 @@ static void rx_publish(uint32_t i) {
 /* The rings' descriptors cleared, the receive buffers given to the DMA, and
  * the DMA told where they are and started: over memory `rings_up` took,
  * once at the start and again at a restart. */
-static void program_rings(void) {
+static void program_rings(struct dwmac *n) {
     for (uint32_t i = 0; i < RING * 4u; i++) {
-        nic.txd[i] = 0;
-        nic.rxd[i] = 0;
+        n->txd[i] = 0;
+        n->rxd[i] = 0;
     }
     for (uint32_t i = 0; i < RING; i++) {
-        rx_publish(i);
+        rx_publish(n, i);
     }
-    nic.tx_next = 0;
-    nic.rx_next = 0;
-    wr(DMA_SYSBUS_MODE, rd(DMA_SYSBUS_MODE) | DMA_SYS_EAME | DMA_SYS_AAL | DMA_SYS_FB);
-    wr(MTL_TXQ0_OPMODE, MTL_TXQ_ENABLE | MTL_TXQ_STORE_FWD);
-    wr(MTL_RXQ0_OPMODE, MTL_RXQ_STORE_FWD);
-    wr(DMA_CH0_TXLIST_HI, (uint32_t)((uint64_t)nic.txd_phys >> 32));
-    wr(DMA_CH0_TXLIST, (uint32_t)nic.txd_phys);
-    wr(DMA_CH0_RXLIST_HI, (uint32_t)((uint64_t)nic.rxd_phys >> 32));
-    wr(DMA_CH0_RXLIST, (uint32_t)nic.rxd_phys);
-    wr(DMA_CH0_TXRINGLEN, RING - 1u);
-    wr(DMA_CH0_RXRINGLEN, RING - 1u);
-    wr(DMA_CH0_RX_CTRL, (BUFFER << 1) | DMA_RX_START);
-    wr(DMA_CH0_TX_CTRL, rd(DMA_CH0_TX_CTRL) | DMA_TX_START);
-    wr(DMA_CH0_RXTAIL, (uint32_t)(nic.rxd_phys + RING * 16u));
-    wr(MAC_CONFIG, rd(MAC_CONFIG) | MAC_CONFIG_TE | MAC_CONFIG_RE);
+    n->tx_next = 0;
+    n->rx_next = 0;
+    wr(n, DMA_SYSBUS_MODE, rd(n, DMA_SYSBUS_MODE) | DMA_SYS_EAME | DMA_SYS_AAL | DMA_SYS_FB);
+    wr(n, MTL_TXQ0_OPMODE, MTL_TXQ_ENABLE | MTL_TXQ_STORE_FWD);
+    wr(n, MTL_RXQ0_OPMODE, MTL_RXQ_STORE_FWD);
+    wr(n, DMA_CH0_TXLIST_HI, (uint32_t)((uint64_t)n->txd_phys >> 32));
+    wr(n, DMA_CH0_TXLIST, (uint32_t)n->txd_phys);
+    wr(n, DMA_CH0_RXLIST_HI, (uint32_t)((uint64_t)n->rxd_phys >> 32));
+    wr(n, DMA_CH0_RXLIST, (uint32_t)n->rxd_phys);
+    wr(n, DMA_CH0_TXRINGLEN, RING - 1u);
+    wr(n, DMA_CH0_RXRINGLEN, RING - 1u);
+    wr(n, DMA_CH0_RX_CTRL, (BUFFER << 1) | DMA_RX_START);
+    wr(n, DMA_CH0_TX_CTRL, rd(n, DMA_CH0_TX_CTRL) | DMA_TX_START);
+    wr(n, DMA_CH0_RXTAIL, (uint32_t)(n->rxd_phys + RING * 16u));
+    wr(n, MAC_CONFIG, rd(n, MAC_CONFIG) | MAC_CONFIG_TE | MAC_CONFIG_RE);
 }
 
-static int rings_up(void) {
+static int rings_up(struct dwmac *n) {
     phys_t txd = 0, rxd = 0, txb = 0, rxb = 0;
     int rc = mem_alloc_pages(1, 1, &txd);
     rc = rc != KERR_OK ? rc : mem_alloc_pages(1, 1, &rxd);
@@ -739,15 +749,15 @@ static int rings_up(void) {
     if (rc != KERR_OK) {
         return rc;
     }
-    nic.txd_phys = txd;
-    nic.rxd_phys = rxd;
-    nic.txd = (volatile uint32_t *)mmu_phys_to_virt(txd);
-    nic.rxd = (volatile uint32_t *)mmu_phys_to_virt(rxd);
-    nic.txb = (uint8_t *)mmu_phys_to_virt(txb);
-    nic.rxb = (uint8_t *)mmu_phys_to_virt(rxb);
+    n->txd_phys = txd;
+    n->rxd_phys = rxd;
+    n->txd = (volatile uint32_t *)mmu_phys_to_virt(txd);
+    n->rxd = (volatile uint32_t *)mmu_phys_to_virt(rxd);
+    n->txb = (uint8_t *)mmu_phys_to_virt(txb);
+    n->rxb = (uint8_t *)mmu_phys_to_virt(rxb);
     kprintf("dwmac: rings at %llx/%llx, buffers at %llx/%llx\n", (unsigned long long)txd,
             (unsigned long long)rxd, (unsigned long long)txb, (unsigned long long)rxb);
-    program_rings();
+    program_rings(n);
     return KERR_OK;
 }
 
@@ -773,27 +783,27 @@ static bool slot_frees(volatile uint32_t *d) {
  * a time, ~250 ms apart, so a previous frame still pending means the DMA is
  * holding frames — the question behind replies that reached the LAN in bursts
  * a second late (docs/STABILITY.md K2). */
-static void note_if_tx_is_behind(void) {
-    uint32_t prev = (nic.tx_next + RING - 1u) % RING;
-    if (nic.sent != 0 && (nic.txd[prev * 4u + 3u] & DESC_OWN) != 0) {
-        nic.tx_behind++;
+static void note_if_tx_is_behind(struct dwmac *n) {
+    uint32_t prev = (n->tx_next + RING - 1u) % RING;
+    if (n->sent != 0 && (n->txd[prev * 4u + 3u] & DESC_OWN) != 0) {
+        n->tx_behind++;
     }
 }
 
 static int dwmac_send(void *self, const uint8_t *frame, uint32_t len) {
+    struct dwmac *n = self;
     volatile uint32_t *d;
     uint8_t *buf;
-    (void)self;
-    if (!nic.present || len == 0 || len > BUFFER) {
+    if (!n->present || len == 0 || len > BUFFER) {
         return KERR_INVAL;
     }
-    note_if_tx_is_behind();
-    d = nic.txd + nic.tx_next * 4u;
+    note_if_tx_is_behind(n);
+    d = n->txd + n->tx_next * 4u;
     if (!slot_frees(d)) {
-        nic.tx_full++;
+        n->tx_full++;
         return KERR_AGAIN; /* the controller still has this one */
     }
-    buf = nic.txb + nic.tx_next * BUFFER;
+    buf = n->txb + n->tx_next * BUFFER;
     for (uint32_t i = 0; i < len; i++) {
         buf[i] = frame[i];
     }
@@ -809,17 +819,16 @@ static int dwmac_send(void *self, const uint8_t *frame, uint32_t len) {
     d[2] = DESC_TX_IOC | len;
     __asm__ volatile("fence w, w" : : : "memory");
     d[3] = DESC_OWN | DESC_TX_FD | DESC_TX_LD | len;
-    nic.tx_next = (nic.tx_next + 1u) % RING;
+    n->tx_next = (n->tx_next + 1u) % RING;
     /* The tail tells the controller how far it may walk. Writing it is what
      * starts the transfer — a descriptor published without moving the tail
      * sits there for ever, which is the commonest way a dwmac driver
      * appears to do nothing at all. */
-    wr(DMA_CH0_TXTAIL, (uint32_t)(nic.txd_phys + nic.tx_next * 16u));
-    nic.sent++;
+    wr(n, DMA_CH0_TXTAIL, (uint32_t)(n->txd_phys + n->tx_next * 16u));
+    n->sent++;
     return KERR_OK;
 }
 
-static const struct netdev_port dwmac_port = {.send = dwmac_send, .self = NULL};
 
 /* Arms the receive interrupt, and says whether the tree gave us one.
  *
@@ -833,12 +842,12 @@ static const struct netdev_port dwmac_port = {.send = dwmac_send, .self = NULL};
  * fix is not a shorter poll interval — a device that is only looked at when
  * something else happens cannot complete a wait that nothing else will end.
  */
-void dwmac_enable_rx_interrupt(void) {
-    if (!nic.present) {
+static void unit_enable_rx_interrupt(struct dwmac *n) {
+    if (!n->present) {
         return;
     }
-    wr(DMA_CH0_INTR_ENA, DMA_INTR_RIE | DMA_INTR_NIE);
-    nic.rx_irq_on = true;
+    wr(n, DMA_CH0_INTR_ENA, DMA_INTR_RIE | DMA_INTR_NIE);
+    n->rx_irq_on = true;
 }
 
 /* Takes every frame on the wire, for one question only.
@@ -860,70 +869,76 @@ void dwmac_enable_rx_interrupt(void) {
  * once printing them there. A diagnostic that only runs on the good path
  * answers the question nobody is asking. */
 void dwmac_use_strict_filter(bool on) {
-    nic.strict_filter = on;
+    struct dwmac *n = boot_unit;
+    n->strict_filter = on;
 }
 
 void dwmac_use_address(const uint8_t mac[6]) {
+    struct dwmac *n = boot_unit;
     for (uint32_t i = 0; i < 6u; i++) {
-        nic.asked_mac[i] = mac[i];
+        n->asked_mac[i] = mac[i];
     }
-    nic.asked = true;
+    n->asked = true;
 }
 
 void dwmac_trace_destinations(bool on) {
-    nic.trace_dest = on;
+    struct dwmac *n = boot_unit;
+    n->trace_dest = on;
 }
 
 void dwmac_report_filter(void) {
-    if (!nic.present) {
+    struct dwmac *n = boot_unit;
+    if (!n->present) {
         return;
     }
     kprintf("dwmac: filter %08x, addr %08x/%08x, ours %02x:%02x:%02x:%02x:%02x:%02x\n",
-            rd(MAC_PACKET_FILTER), rd(MAC_ADDR0_HIGH), rd(MAC_ADDR0_LOW), nic.mac[0],
-            nic.mac[1], nic.mac[2], nic.mac[3], nic.mac[4], nic.mac[5]);
+            rd(n, MAC_PACKET_FILTER), rd(n, MAC_ADDR0_HIGH), rd(n, MAC_ADDR0_LOW), n->mac[0],
+            n->mac[1], n->mac[2], n->mac[3], n->mac[4], n->mac[5]);
 }
 
-uint32_t dwmac_irq(void) {
-    return nic.present ? nic.irq : 0u;
+static uint32_t unit_irq(struct dwmac *n) {
+    return n->present ? n->irq : 0u;
 }
+
+static uint32_t unit_poll(struct dwmac *n);
 
 /* Acknowledges at the device and drains the ring. Returns how many frames
  * were delivered, so a handler that fires with nothing to show says so. */
-uint32_t dwmac_handle_interrupt(void) {
+static uint32_t unit_handle_interrupt(struct dwmac *n) {
     uint32_t status;
-    if (!nic.present) {
+    if (!n->present) {
         return 0;
     }
-    status = rd(DMA_CH0_STATUS);
+    status = rd(n, DMA_CH0_STATUS);
     /* **Acknowledged before the ring is drained**, and only the bits that
      * were set: writing the register wholesale would clear causes this
      * driver does not handle and has not looked at. */
-    wr(DMA_CH0_STATUS, status & (DMA_STATUS_RI | DMA_STATUS_NIS));
+    wr(n, DMA_CH0_STATUS, status & (DMA_STATUS_RI | DMA_STATUS_NIS));
     {
-        uint32_t delivered = dwmac_poll();
-        nic.irqs++;
-        nic.irq_frames += delivered;
+        uint32_t delivered = unit_poll(n);
+        n->irqs++;
+        n->irq_frames += delivered;
         return delivered;
     }
 }
 
-void dwmac_read_counters(struct dwmac_counters *out) {
+static void unit_read_counters(struct dwmac *n, struct dwmac_counters *out) {
     *out = (struct dwmac_counters){
-        .received = nic.received,
-        .by_interrupt = nic.irq_frames,
-        .interrupts = nic.irqs,
-        .resumed = nic.rx_resumed,
-        .dropped = nic.dropped,
-        .sent = nic.sent,
-        .tx_full = nic.tx_full,
-        .overlaps = nic.overlaps,
-        .tx_behind = nic.tx_behind,
-        .mac_debug = nic.present ? rd(MAC_DEBUG) : 0u,
-        .txq_debug = nic.present ? rd(MTL_TXQ0_DEBUG) : 0u,
-        .tx_flow = nic.present ? rd(MAC_Q0_TX_FLOW) : 0u,
-        .rx_flow = nic.present ? rd(MAC_RX_FLOW) : 0u,
-        .mbit = nic.mbit,
-        .present = nic.present,
+        .received = n->received,
+        .by_interrupt = n->irq_frames,
+        .interrupts = n->irqs,
+        .resumed = n->rx_resumed,
+        .dropped = n->dropped,
+        .sent = n->sent,
+        .tx_full = n->tx_full,
+        .overlaps = n->overlaps,
+        .tx_behind = n->tx_behind,
+        .mac_debug = n->present ? rd(n, MAC_DEBUG) : 0u,
+        .txq_debug = n->present ? rd(n, MTL_TXQ0_DEBUG) : 0u,
+        .tx_flow = n->present ? rd(n, MAC_Q0_TX_FLOW) : 0u,
+        .rx_flow = n->present ? rd(n, MAC_RX_FLOW) : 0u,
+        .mbit = n->mbit,
+        .present = n->present,
     };
 }
 
@@ -940,38 +955,38 @@ void dwmac_read_counters(struct dwmac_counters *out) {
  * in 8. Linux gets out of it because the RBU interrupt runs its refill;
  * here the poll checks for it. The tail goes one slot behind the driver,
  * off the DMA's position, and writing it resumes the DMA. */
-static void resume_if_suspended(void) {
-    if ((rd(DMA_CH0_STATUS) & DMA_STATUS_RBU) == 0) {
+static void resume_if_suspended(struct dwmac *n) {
+    if ((rd(n, DMA_CH0_STATUS) & DMA_STATUS_RBU) == 0) {
         return;
     }
-    wr(DMA_CH0_STATUS, DMA_STATUS_RBU); /* write-one-to-clear */
-    wr(DMA_CH0_RXTAIL, (uint32_t)(nic.rxd_phys + ((nic.rx_next + RING - 1u) % RING) * 16u));
-    nic.rx_resumed++;
+    wr(n, DMA_CH0_STATUS, DMA_STATUS_RBU); /* write-one-to-clear */
+    wr(n, DMA_CH0_RXTAIL, (uint32_t)(n->rxd_phys + ((n->rx_next + RING - 1u) % RING) * 16u));
+    n->rx_resumed++;
 }
 
-static uint32_t poll_ring(void);
+static uint32_t poll_ring(struct dwmac *n);
 
 /* The ring and the stack behind it are one caller's at a time. Counted, so
  * a second caller — another hart's beat while the boot hart polls without
  * the kernel lock — shows up as a number rather than as a corrupt stream. */
-uint32_t dwmac_poll(void) {
+static uint32_t unit_poll(struct dwmac *n) {
     uint32_t delivered;
-    if (!nic.present) {
+    if (!n->present) {
         return 0;
     }
-    if (__atomic_fetch_add(&nic.polling, 1u, __ATOMIC_ACQ_REL) != 0) {
-        nic.overlaps++;
+    if (__atomic_fetch_add(&n->polling, 1u, __ATOMIC_ACQ_REL) != 0) {
+        n->overlaps++;
     }
-    delivered = poll_ring();
-    __atomic_fetch_sub(&nic.polling, 1u, __ATOMIC_ACQ_REL);
+    delivered = poll_ring(n);
+    __atomic_fetch_sub(&n->polling, 1u, __ATOMIC_ACQ_REL);
     return delivered;
 }
 
-static uint32_t poll_ring(void) {
+static uint32_t poll_ring(struct dwmac *n) {
     uint32_t delivered = 0;
-    resume_if_suspended();
-    for (uint32_t n = 0; n < RING; n++) {
-        volatile uint32_t *d = nic.rxd + nic.rx_next * 4u;
+    resume_if_suspended(n);
+    for (uint32_t turn = 0; turn < RING; turn++) {
+        volatile uint32_t *d = n->rxd + n->rx_next * 4u;
         uint32_t status = d[3];
         uint32_t len;
         if ((status & DESC_OWN) != 0) {
@@ -979,46 +994,47 @@ static uint32_t poll_ring(void) {
         }
         len = status & 0x7fffu;
         if ((status & DESC_RX_ERROR) != 0 || len == 0 || len > BUFFER) {
-            nic.dropped++;
-        } else if (nic.sink != NULL) {
+            n->dropped++;
+        } else if (n->sink != NULL) {
             /* **The frame is valid only during the call**, which is the
              * port's contract and why the descriptor is handed back
              * afterwards rather than before: giving it to the controller
              * first would let the next frame overwrite this one while the
              * stack was still reading it. */
-            const uint8_t *f = nic.rxb + nic.rx_next * BUFFER;
-            if (nic.trace_dest && nic.traced < 12u && len >= 14u) {
-                nic.traced++;
+            const uint8_t *f = n->rxb + n->rx_next * BUFFER;
+            if (n->trace_dest && n->traced < 12u && len >= 14u) {
+                n->traced++;
                 kprintf("dwmac: frame to %02x:%02x:%02x:%02x:%02x:%02x type %02x%02x len %u\n",
                         f[0], f[1], f[2], f[3], f[4], f[5], f[12], f[13], len);
             }
-            nic.sink->frame(nic.sink->self, f, len);
-            nic.received++;
+            n->sink->frame(n->sink->self, f, len);
+            n->received++;
             delivered++;
         }
-        rx_publish(nic.rx_next);
-        nic.rx_next = (nic.rx_next + 1u) % RING;
-        wr(DMA_CH0_RXTAIL, (uint32_t)(nic.rxd_phys + nic.rx_next * 16u));
+        rx_publish(n, n->rx_next);
+        n->rx_next = (n->rx_next + 1u) % RING;
+        wr(n, DMA_CH0_RXTAIL, (uint32_t)(n->rxd_phys + n->rx_next * 16u));
     }
     return delivered;
 }
 
 void dwmac_report(void) {
+    struct dwmac *n = boot_unit;
     uint32_t owned = 0;
-    if (!nic.present) {
+    if (!n->present) {
         return;
     }
     for (uint32_t i = 0; i < RING; i++) {
-        owned += (nic.rxd[i * 4u + 3u] & DESC_OWN) != 0 ? 1u : 0u;
+        owned += (n->rxd[i * 4u + 3u] & DESC_OWN) != 0 ? 1u : 0u;
     }
     kprintf("dwmac: rx dma status %08x (RBU bit 7, RPS bit 8, FBE bit 12), rx state %x, "
             "current %08x tail %08x, driver at %u, %u of %u owned by the controller; "
             "%llu suspensions resumed, %llu overlapping polls\n",
-            rd(DMA_CH0_STATUS), (rd(DMA_DEBUG_STATUS0) >> 8) & 0xfu, rd(DMA_CH0_CUR_RXDESC),
-            rd(DMA_CH0_RXTAIL), nic.rx_next, owned, RING, (unsigned long long)nic.rx_resumed,
-            (unsigned long long)nic.overlaps);
-    kprintf("dwmac: rx queue missed/overflow %08x, debug %08x\n", rd(MTL_RXQ0_MISSED),
-            rd(MTL_RXQ0_DEBUG));
+            rd(n, DMA_CH0_STATUS), (rd(n, DMA_DEBUG_STATUS0) >> 8) & 0xfu, rd(n, DMA_CH0_CUR_RXDESC),
+            rd(n, DMA_CH0_RXTAIL), n->rx_next, owned, RING, (unsigned long long)n->rx_resumed,
+            (unsigned long long)n->overlaps);
+    kprintf("dwmac: rx queue missed/overflow %08x, debug %08x\n", rd(n, MTL_RXQ0_MISSED),
+            rd(n, MTL_RXQ0_DEBUG));
 }
 
 /* Loops the MAC back on itself, so a frame sent is a frame received.
@@ -1036,15 +1052,17 @@ void dwmac_report(void) {
  * test that depends on what else is plugged in is not a test of this
  * driver. */
 void dwmac_set_loopback(bool on) {
-    if (!nic.present && nic.regs == NULL) {
+    struct dwmac *n = boot_unit;
+    if (!n->present && n->regs == NULL) {
         return;
     }
-    wr(MAC_CONFIG, on ? (rd(MAC_CONFIG) | MAC_CONFIG_LM)
-                      : (rd(MAC_CONFIG) & ~(uint32_t)MAC_CONFIG_LM));
+    wr(n, MAC_CONFIG, on ? (rd(n, MAC_CONFIG) | MAC_CONFIG_LM)
+                      : (rd(n, MAC_CONFIG) & ~(uint32_t)MAC_CONFIG_LM));
 }
 
 uint32_t dwmac_dma_status(void) {
-    return nic.present ? rd(DMA_CH0_STATUS) : 0;
+    struct dwmac *n = boot_unit;
+    return n->present ? rd(n, DMA_CH0_STATUS) : 0;
 }
 
 /* Whether the controller has finished with the last descriptor posted, and
@@ -1055,14 +1073,16 @@ uint32_t dwmac_dma_status(void) {
  * wire silent, which is exactly the failure a tail pointer left unwritten
  * produces. The ownership bit clearing is the hardware saying it is done. */
 uint32_t dwmac_last_tx_status(void) {
-    uint32_t i = (nic.tx_next + RING - 1u) % RING;
-    return nic.present ? nic.txd[i * 4u + 3u] : 0;
+    struct dwmac *n = boot_unit;
+    uint32_t i = (n->tx_next + RING - 1u) % RING;
+    return n->present ? n->txd[i * 4u + 3u] : 0;
 }
 
 void dwmac_counters(uint64_t *sent, uint64_t *received, uint64_t *dropped) {
-    *sent = nic.sent;
-    *received = nic.received;
-    *dropped = nic.dropped + nic.tx_full;
+    struct dwmac *n = boot_unit;
+    *sent = n->sent;
+    *received = n->received;
+    *dropped = n->dropped + n->tx_full;
 }
 
 /* ── bringing one up ─────────────────────────────────────────────────── */
@@ -1121,18 +1141,18 @@ static uint32_t interrupt_from_tree(const struct fdt *fdt, const char *path) {
 
 /* Clocks and resets on, the controller answering, its DMA soft-reset: once
  * at the start and again at a restart. */
-static int wake_the_controller(const struct fdt *fdt, const char *path) {
+static int wake_the_controller(struct dwmac *n, const struct fdt *fdt, const char *path) {
     int rc = crg_enable_device(fdt, path);
     if (rc != KERR_OK) {
         return rc;
     }
-    if ((rd(MAC_VERSION) & 0xffu) == 0) {
+    if ((rd(n, MAC_VERSION) & 0xffu) == 0) {
         kprintf("dwmac: %s reads version 0 — mapped but not running\n", path);
         return KERR_IO;
     }
-    wr(DMA_BUS_MODE, rd(DMA_BUS_MODE) | DMA_BUS_MODE_SWR);
+    wr(n, DMA_BUS_MODE, rd(n, DMA_BUS_MODE) | DMA_BUS_MODE_SWR);
     for (uint32_t i = 0; i < 1000000u; i++) {
-        if ((rd(DMA_BUS_MODE) & DMA_BUS_MODE_SWR) == 0) {
+        if ((rd(n, DMA_BUS_MODE) & DMA_BUS_MODE_SWR) == 0) {
             return KERR_OK;
         }
     }
@@ -1140,7 +1160,7 @@ static int wake_the_controller(const struct fdt *fdt, const char *path) {
     return KERR_TIMEDOUT;
 }
 
-static int open_controller(const struct fdt *fdt, const char *path) {
+static int open_controller(struct dwmac *n, const struct fdt *fdt, const char *path) {
     phys_t base = 0;
     uint64_t size = 0;
     void *at;
@@ -1152,9 +1172,9 @@ static int open_controller(const struct fdt *fdt, const char *path) {
     if (at == NULL) {
         return KERR_NOMEM;
     }
-    nic.regs = (volatile uint32_t *)at;
-    nic.irq = interrupt_from_tree(fdt, path);
-    return wake_the_controller(fdt, path);
+    n->regs = (volatile uint32_t *)at;
+    n->irq = interrupt_from_tree(fdt, path);
+    return wake_the_controller(n, fdt, path);
 }
 
 /* **Said out loud, because nothing in this tree maintains caches.** NVMe
@@ -1162,53 +1182,84 @@ static int open_controller(const struct fdt *fdt, const char *path) {
  * because their masters are coherent. If this one is not, frames will
  * arrive as stale bytes rather than not at all — so the tree's own answer
  * is printed, and a corrupt frame has a first suspect instead of a mystery. */
-static void take_coherence(const struct fdt *fdt, const char *path) {
+static void take_coherence(struct dwmac *n, const struct fdt *fdt, const char *path) {
     struct fdt_prop nc;
-    nic.noncoherent = fdt_get_prop(fdt, path, "dma-noncoherent", &nc) == KERR_OK;
+    n->noncoherent = fdt_get_prop(fdt, path, "dma-noncoherent", &nc) == KERR_OK;
     kprintf("dwmac: the tree says this controller is %s\n",
-            nic.noncoherent ? "dma-noncoherent — caches are NOT maintained here" : "cache-coherent");
+            n->noncoherent ? "dma-noncoherent — caches are NOT maintained here" : "cache-coherent");
+}
+
+static void select_rgmii(const struct fdt *fdt, const char *path);
+static void take_the_transmit_clock_source(const struct fdt *fdt, const char *path);
+
+/* The second port after a restore, whose controller the reboot reset as it
+ * did the first's: awake, set as at its start, its rings programmed again.
+ * Its link is taken up anew by the next `dwmac_second_carrier`. Said when it
+ * does not come back; the first port's restart is not failed for it. */
+static void restart_the_second(const struct fdt *fdt) {
+    struct dwmac *n = second_unit;
+    if (!n->present) {
+        return;
+    }
+    n->mbit = 0;
+    if (wake_the_controller(n, fdt, n->path) != KERR_OK || find_phy(n) != KERR_OK) {
+        kprintf("dwmac: the second port did not come back\n");
+        return;
+    }
+    select_rgmii(fdt, n->path);
+    take_the_transmit_clock_source(fdt, n->path);
+    set_the_receive_filter(n);
+    program_the_address(n);
+    phy_apply_tree_timing(n, fdt, n->path);
+    (void)phy_reset(n);
+    program_rings(n);
+    if (n->rx_irq_on) {
+        unit_enable_rx_interrupt(n);
+    }
 }
 
 /* The PHY found, timed and reset, the link waited for, the MAC set to it:
  * once at the start and again at a restart. Says what failed. */
-static int bring_up_the_link(const struct fdt *fdt, const char *path) {
-    if (find_phy() != KERR_OK) {
+static int bring_up_the_link(struct dwmac *n, const struct fdt *fdt, const char *path) {
+    if (find_phy(n) != KERR_OK) {
         kprintf("dwmac: no PHY answered\n");
         return KERR_NODEV;
     }
-    phy_apply_tree_timing(fdt, path);
-    if (phy_reset() != KERR_OK) {
+    phy_apply_tree_timing(n, fdt, path);
+    if (phy_reset(n) != KERR_OK) {
         kprintf("dwmac: the PHY would not come out of reset\n");
         return KERR_IO;
     }
-    if (wait_for_link() != KERR_OK) {
+    if (wait_for_link(n) != KERR_OK) {
         kprintf("dwmac: no link on %s\n", path);
         return KERR_TIMEDOUT;
     }
-    configure_mac();
-    phy_apply_link_timing(fdt, path);
+    configure_mac(n);
+    phy_apply_link_timing(n, fdt, path);
     return KERR_OK;
 }
 
 int dwmac_restart(const struct fdt *fdt) {
+    struct dwmac *n = boot_unit;
     int rc;
-    if (!nic.present || nic.path == NULL) {
+    if (!n->present || n->path == NULL) {
         return KERR_NODEV;
     }
-    rc = wake_the_controller(fdt, nic.path);
+    rc = wake_the_controller(n, fdt, n->path);
     if (rc != KERR_OK) {
         return rc;
     }
-    set_the_receive_filter();
-    program_the_address();
-    rc = bring_up_the_link(fdt, nic.path);
+    set_the_receive_filter(n);
+    program_the_address(n);
+    rc = bring_up_the_link(n, fdt, n->path);
     if (rc != KERR_OK) {
         return rc;
     }
-    program_rings();
-    if (nic.rx_irq_on) {
-        dwmac_enable_rx_interrupt();
+    program_rings(n);
+    if (n->rx_irq_on) {
+        unit_enable_rx_interrupt(n);
     }
+    restart_the_second(fdt);
     return KERR_OK;
 }
 
@@ -1216,33 +1267,251 @@ int dwmac_restart(const struct fdt *fdt) {
  * Runs to 28 lines: each step's failure goes on to the next controller, and
  * a callee would need a sentinel for that `continue` (Rule 11, Control flow). */
 int dwmac_init(const struct fdt *fdt, const struct netdev_port **port) {
+    struct dwmac *n = boot_unit;
     for (uint32_t i = 0; i < sizeof CONTROLLERS / sizeof CONTROLLERS[0]; i++) {
         struct fdt_prop exists;
         int rc;
         if (fdt_get_prop(fdt, CONTROLLERS[i], "compatible", &exists) != KERR_OK) {
             continue;
         }
-        rc = open_controller(fdt, CONTROLLERS[i]);
+        rc = open_controller(n, fdt, CONTROLLERS[i]);
         if (rc != KERR_OK) {
             kprintf("dwmac: %s would not start (rc %d)\n", CONTROLLERS[i], rc);
             continue;
         }
-        take_address(fdt, CONTROLLERS[i]);
-        if (bring_up_the_link(fdt, CONTROLLERS[i]) != KERR_OK) {
+        take_address(n, fdt, CONTROLLERS[i]);
+        if (bring_up_the_link(n, fdt, CONTROLLERS[i]) != KERR_OK) {
             continue; /* the other controller may be the one with the cable */
         }
-        take_coherence(fdt, CONTROLLERS[i]);
-        if (rings_up() != KERR_OK) {
+        take_coherence(n, fdt, CONTROLLERS[i]);
+        if (rings_up(n) != KERR_OK) {
             kprintf("dwmac: the rings would not come up\n");
             continue;
         }
-        nic.present = true;
-        nic.path = CONTROLLERS[i];
-        *port = &dwmac_port;
-        kprintf("dwmac: link up at %u Mbit, %s duplex\n", nic.mbit,
-                nic.full_duplex ? "full" : "half");
+        n->present = true;
+        n->path = CONTROLLERS[i];
+        n->port = (struct netdev_port){.send = dwmac_send, .self = n};
+        *port = &n->port;
+        kprintf("dwmac: link up at %u Mbit, %s duplex\n", n->mbit,
+                n->full_duplex ? "full" : "half");
         return KERR_OK;
     }
     return KERR_NODEV;
 }
 
+/* ── the other port (plan K11.1) ─────────────────────────────────────── */
+
+#define SYSCON_MODE_RGMII 1u /* the interface-select field's value for RGMII; 3 bits wide */
+
+/* The interface select the node's `starfive,syscon` names (the controller's
+ * node, the register's offset, the field's shift), set to RGMII. The boot
+ * port has it from the firmware, which used that port; nothing has to have
+ * set the other's. Said when it changes a word, so the log shows what the
+ * firmware had left. */
+static void select_rgmii(const struct fdt *fdt, const char *path) {
+    struct fdt_prop p;
+    uint64_t handle = 0, offset = 0, shift = 0;
+    char node[96];
+    phys_t base = 0;
+    uint64_t size = 0;
+    volatile uint32_t *regs;
+    uint32_t was, now;
+    if (fdt_get_prop(fdt, path, "starfive,syscon", &p) != KERR_OK || fdt_prop_cells(&p, 0, 1, &handle) != KERR_OK ||
+        fdt_prop_cells(&p, 1, 1, &offset) != KERR_OK || fdt_prop_cells(&p, 2, 1, &shift) != KERR_OK ||
+        fdt_find_phandle(fdt, (uint32_t)handle, node, sizeof node) != KERR_OK ||
+        fdt_device_reg(fdt, node, 0, &base, &size) != KERR_OK || offset + 4u > size || shift > 29u) {
+        kprintf("dwmac: %s names no interface select; left as the firmware had it\n", path);
+        return;
+    }
+    regs = mmu_map_device(base, size);
+    if (regs == NULL) {
+        return;
+    }
+    was = regs[offset / 4u];
+    now = (was & ~(7u << shift)) | (SYSCON_MODE_RGMII << shift);
+    regs[offset / 4u] = now;
+    kprintf("dwmac: %s interface select %08x -> %08x\n", path, was, now);
+}
+
+/* The transmit clock's source as the node's `assigned-clocks` and
+ * `assigned-clock-parents` name it. The tree gives the parent as a clock's
+ * number; the mux wants its place among the sources, which for both ports'
+ * transmit clocks is 0 for the generator's own 125 MHz and 1 for the clock
+ * the PHY's side supplies, the one numbered just below it or four below
+ * (aoncrg 5 from 4; syscrg 105 from 101). Another parent is said and left. */
+static void take_the_transmit_clock_source(const struct fdt *fdt, const char *path) {
+    struct fdt_prop clocks, parents;
+    uint64_t handle = 0, clock = 0, parent = 0;
+    enum crg_domain domain;
+    if (fdt_get_prop(fdt, path, "assigned-clocks", &clocks) != KERR_OK ||
+        fdt_get_prop(fdt, path, "assigned-clock-parents", &parents) != KERR_OK ||
+        fdt_prop_cells(&clocks, 0, 1, &handle) != KERR_OK || fdt_prop_cells(&clocks, 1, 1, &clock) != KERR_OK ||
+        fdt_prop_cells(&parents, 1, 1, &parent) != KERR_OK ||
+        crg_domain_of_phandle(fdt, (uint32_t)handle, &domain) != KERR_OK) {
+        return; /* the tree asks for nothing */
+    }
+    if (parent + 1u != clock && parent + 4u != clock) {
+        kprintf("dwmac: %s wants clock %u from %u, a source this driver does not know; left\n", path,
+                (uint32_t)clock, (uint32_t)parent);
+        return;
+    }
+    kprintf("dwmac: %s transmit clock %u takes the PHY side's clock (rc %d)\n", path, (uint32_t)clock,
+            crg_select_parent(domain, (uint32_t)clock, 1u));
+}
+
+/* An address for the second port when the tree and the firmware gave none
+ * that can be used (none at all, everybody's, or the boot port's own): the
+ * boot port's with its last byte one further. */
+static void give_the_second_an_address_of_its_own(struct dwmac *n) {
+    bool none = true, all = true, same = true;
+    for (uint32_t i = 0; i < 6u; i++) {
+        none = none && n->mac[i] == 0u;
+        all = all && n->mac[i] == 0xffu;
+        same = same && n->mac[i] == boot_unit->mac[i];
+    }
+    if (!none && !all && !same && (n->mac[0] & 1u) == 0u) {
+        return;
+    }
+    for (uint32_t i = 0; i < 6u; i++) {
+        n->mac[i] = boot_unit->mac[i];
+    }
+    n->mac[5]++;
+    program_the_address(n);
+    kprintf("dwmac: the second port had no address of its own; it takes %02x:%02x:%02x:%02x:%02x:%02x\n",
+            n->mac[0], n->mac[1], n->mac[2], n->mac[3], n->mac[4], n->mac[5]);
+}
+
+/* The controller's own side of the second port: answering, its clocks and
+ * interface as the tree says, an address, its PHY reset and asked to
+ * negotiate, its rings. Says what failed. */
+static int start_the_second(struct dwmac *n, const struct fdt *fdt, const char *path) {
+    int rc = open_controller(n, fdt, path);
+    if (rc != KERR_OK) {
+        kprintf("dwmac: %s would not start (rc %d)\n", path, rc);
+        return rc;
+    }
+    select_rgmii(fdt, path);
+    take_the_transmit_clock_source(fdt, path);
+    n->strict_filter = boot_unit->strict_filter;
+    take_address(n, fdt, path);
+    give_the_second_an_address_of_its_own(n);
+    if (find_phy(n) != KERR_OK) {
+        kprintf("dwmac: no PHY answered on %s\n", path);
+        return KERR_NODEV;
+    }
+    phy_apply_tree_timing(n, fdt, path);
+    if (phy_reset(n) != KERR_OK) {
+        kprintf("dwmac: the PHY of %s would not come out of reset\n", path);
+        return KERR_IO;
+    }
+    take_coherence(n, fdt, path);
+    return rings_up(n);
+}
+
+int dwmac_second_open(const struct fdt *fdt, const struct netdev_port **port) {
+    struct dwmac *n = second_unit;
+    const char *path = NULL;
+    struct fdt_prop exists;
+    int rc;
+    if (!boot_unit->present || n->present) {
+        return KERR_NODEV;
+    }
+    for (uint32_t i = 0; i < sizeof CONTROLLERS / sizeof CONTROLLERS[0]; i++) {
+        if (CONTROLLERS[i] != boot_unit->path) {
+            path = CONTROLLERS[i];
+        }
+    }
+    if (path == NULL || fdt_get_prop(fdt, path, "compatible", &exists) != KERR_OK) {
+        return KERR_NODEV;
+    }
+    rc = start_the_second(n, fdt, path);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    n->present = true;
+    n->path = path;
+    n->mbit = 0; /* no cable known yet: `dwmac_second_carrier` */
+    n->port = (struct netdev_port){.send = dwmac_send, .self = n};
+    *port = &n->port;
+    return KERR_OK;
+}
+
+bool dwmac_second_carrier(const struct fdt *fdt, uint32_t *mbit, bool *full_duplex) {
+    struct dwmac *n = second_unit;
+    uint16_t status = 0;
+    bool up;
+    if (!n->present) {
+        return false;
+    }
+    /* read twice: the link bit latches a past loss until it is read */
+    up = phy_read(n, PHY_STATUS, &status) == KERR_OK && phy_read(n, PHY_STATUS, &status) == KERR_OK &&
+         (status & PHY_STATUS_LINK) != 0 && (status & PHY_STATUS_AUTONEG_DONE) != 0;
+    if (up && n->mbit == 0) {
+        take_what_was_agreed(n);
+        configure_mac(n);
+        phy_apply_link_timing(n, fdt, n->path);
+    } else if (!up) {
+        n->mbit = 0;
+    }
+    *mbit = n->mbit;
+    *full_duplex = n->full_duplex;
+    return up;
+}
+
+/* ── both units, by name ─────────────────────────────────────────────── */
+
+void dwmac_set_sink(const struct frame_sink *sink) {
+    unit_set_sink(boot_unit, sink);
+}
+
+void dwmac_second_set_sink(const struct frame_sink *sink) {
+    unit_set_sink(second_unit, sink);
+}
+
+void dwmac_enable_rx_interrupt(void) {
+    unit_enable_rx_interrupt(boot_unit);
+}
+
+void dwmac_second_enable_rx_interrupt(void) {
+    unit_enable_rx_interrupt(second_unit);
+}
+
+uint32_t dwmac_irq(void) {
+    return unit_irq(boot_unit);
+}
+
+uint32_t dwmac_second_irq(void) {
+    return unit_irq(second_unit);
+}
+
+uint32_t dwmac_handle_interrupt(void) {
+    return unit_handle_interrupt(boot_unit);
+}
+
+uint32_t dwmac_second_handle_interrupt(void) {
+    return unit_handle_interrupt(second_unit);
+}
+
+uint32_t dwmac_poll(void) {
+    return unit_poll(boot_unit);
+}
+
+uint32_t dwmac_second_poll(void) {
+    return unit_poll(second_unit);
+}
+
+void dwmac_read_counters(struct dwmac_counters *out) {
+    unit_read_counters(boot_unit, out);
+}
+
+void dwmac_second_read_counters(struct dwmac_counters *out) {
+    unit_read_counters(second_unit, out);
+}
+
+void dwmac_address(uint8_t out[6]) {
+    unit_address(boot_unit, out);
+}
+
+void dwmac_second_address(uint8_t out[6]) {
+    unit_address(second_unit, out);
+}

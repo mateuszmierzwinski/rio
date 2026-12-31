@@ -1714,6 +1714,7 @@ static void report_no_address(void) {
 static void poll_net_from_tick(void) {
     if (net_over_gmac) {
         (void)dwmac_poll();
+        (void)dwmac_second_poll();
         return;
     }
     virtio_net_poll(knet_interface());
@@ -4412,6 +4413,82 @@ static bool start_with_a_fixed_address(void) {
     return true;
 }
 
+/* ── the second Ethernet port (plan K11.1) ───────────────────────────── */
+
+#define SECOND_PORT_LOOK_NS 1000000000ull
+
+static struct fdt second_port_tree; /* the device tree, for a link that comes later */
+
+static void on_second_gmac_interrupt(void *self) {
+    (void)self;
+    (void)dwmac_second_handle_interrupt();
+}
+
+/* The ethwatch thread: a look at the second port's link every second, and
+ * the network told when a cable came or went. Ends never. */
+static void watch_the_second_port(void *arg) {
+    bool was_in = false;
+    (void)arg;
+    for (;;) {
+        uint32_t mbit = 0;
+        bool full = false, in;
+        (void)sched_sleep_until(timer_ns() + SECOND_PORT_LOOK_NS);
+        in = dwmac_second_carrier(&second_port_tree, &mbit, &full);
+        if (in == was_in) {
+            continue;
+        }
+        was_in = in;
+        if (in) {
+            kprintf("net: eth1 has a cable: %u Mbit %s duplex\n", mbit, full ? "full" : "half");
+        } else {
+            kprintf("net: eth1's cable is out\n");
+        }
+        knet_second_cable(in);
+    }
+}
+
+/* The second port's receive interrupt, as the first's has its own. Without
+ * one the beat's poll is what reads it (`poll_net_from_tick`). */
+static void arm_the_second_ports_interrupt(void) {
+    static const struct irq_handler gmac = {.handle = on_second_gmac_interrupt, .name = "gmac0_irq"};
+    uint32_t source = dwmac_second_irq();
+    if (source != 0 && irq_register(source, &gmac) == KERR_OK) {
+        dwmac_second_enable_rx_interrupt();
+        kprintf("net: eth1 receive interrupt %u armed\n", source);
+        return;
+    }
+    kprintf("net: no interrupt for eth1 (source %u): it is read on the beat\n", source);
+    (void)timer_add_housekeeping_hook(poll_net_from_tick);
+}
+
+/* The controller the boot did not take, as the interface eth1: started
+ * with or without a cable, and watched for one. `minikern.oneport` leaves
+ * it alone (the control: one interface, as before). */
+static void bring_up_the_second_port(uint64_t dtb) {
+    static struct frame_sink sink;
+    const struct netdev_port *port = NULL;
+    uint8_t mac[ETH_ALEN];
+    int rc;
+    if (!net_over_gmac || cmdline_has(boot_cmdline, "minikern.oneport") ||
+        fdt_open(&second_port_tree, (const void *)(uintptr_t)dtb, FDT_MAX_BYTES) != KERR_OK) {
+        return;
+    }
+    rc = dwmac_second_open(&second_port_tree, &port);
+    if (rc != KERR_OK) {
+        kprintf("net: the second Ethernet port is not in use (rc %d)\n", rc);
+        return;
+    }
+    dwmac_second_address(mac);
+    sink = knet_add_second(mac, port);
+    dwmac_second_set_sink(&sink);
+    arm_the_second_ports_interrupt();
+    if (sched_start_kernel_thread("ethwatch", watch_the_second_port, NULL, 0u) != KERR_OK) {
+        kprintf("net: no thread to watch eth1: a cable plugged into it is not seen\n");
+    }
+    kprintf("net: eth1 is the second Ethernet port, %02x:%02x:%02x:%02x:%02x:%02x, waiting for a cable\n", mac[0],
+            mac[1], mac[2], mac[3], mac[4], mac[5]);
+}
+
 static void bring_up_network(uint64_t dtb) {
     static bool up;
     if (up) {
@@ -4516,6 +4593,7 @@ static void bring_up_network(uint64_t dtb) {
             (void)timer_add_housekeeping_hook(poll_net_from_tick);
         }
     }
+    bring_up_the_second_port(dtb);
     random_fill(&xid, sizeof xid);
     if (start_with_a_fixed_address()) {
         knet_report();

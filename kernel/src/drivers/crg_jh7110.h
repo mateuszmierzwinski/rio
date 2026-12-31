@@ -157,6 +157,10 @@ uint64_t crg_pll2_hz(void);
  * here is a block that really is not running. */
 int crg_enable_device(const struct fdt *fdt, const char *path);
 
+/* Which generator a phandle in a `clocks` or `assigned-clocks` list names.
+ * KERR_NOENT for a node that is no generator this driver found. */
+int crg_domain_of_phandle(const struct fdt *fdt, uint32_t phandle, enum crg_domain *out);
+
 /* Where a generator was found. */
 phys_t crg_base(enum crg_domain domain);
 

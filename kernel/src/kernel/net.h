@@ -29,6 +29,24 @@ struct frame_sink knet_carry_over(const uint8_t mac[ETH_ALEN], const struct netd
  * it already. */
 void knet_carry_back(void);
 
+/* **The second wired port** (plan K11.1): one more interface, "eth1", over
+ * its own device, beside the first and under the same sockets. It has no
+ * address until a cable is in. Returns the sink its driver hands frames to.
+ * Once, after `knet_init`. */
+struct frame_sink knet_add_second(const uint8_t mac[ETH_ALEN], const struct netdev_port *dev);
+
+/* A cable came into the second port (the network there is asked for an
+ * address by DHCP) or left it (its address, neighbours and routes are
+ * forgotten). Nothing when there is no second port. */
+void knet_second_cable(bool in);
+
+/* The second port's interface, or NULL when there is none. */
+struct netif *knet_second(void);
+
+/* The resolver programs are told: the first interface's, or the second's
+ * when the first has none. 0 for none. */
+ip4_t knet_resolver(void);
+
 /* Whether a device other than the wired card carries the network now. */
 bool knet_carried_by_another(void);
 

@@ -13,7 +13,8 @@ static uint32_t pseudo_sum(ip4_t src, ip4_t dst, uint32_t len) {
     return net_sum(ph, sizeof ph, 0);
 }
 
-static int find_port(const struct netif *nif, uint16_t port) {
+static int find_port(const struct netif *link, uint16_t port) {
+    const struct netif *nif = link->stack;
     for (uint32_t i = 0; i < NET_UDP_PORTS; i++) {
         if (nif->udp[i].receive != NULL && nif->udp_port[i] == port) {
             return (int)i;
@@ -22,7 +23,8 @@ static int find_port(const struct netif *nif, uint16_t port) {
     return -1;
 }
 
-int net_udp_bind(struct netif *nif, uint16_t port, const struct udp_handler *h) {
+int net_udp_bind(struct netif *link, uint16_t port, const struct udp_handler *h) {
+    struct netif *nif = link->stack;
     if (find_port(nif, port) >= 0) {
         return KERR_EXIST;
     }
@@ -36,7 +38,8 @@ int net_udp_bind(struct netif *nif, uint16_t port, const struct udp_handler *h) 
     return KERR_NOMEM;
 }
 
-void net_udp_unbind(struct netif *nif, uint16_t port) {
+void net_udp_unbind(struct netif *link, uint16_t port) {
+    struct netif *nif = link->stack;
     int slot = find_port(nif, port);
     if (slot >= 0) {
         nif->udp[slot] = (struct udp_handler){0};
@@ -44,7 +47,8 @@ void net_udp_unbind(struct netif *nif, uint16_t port) {
     }
 }
 
-uint16_t net_udp_ephemeral(struct netif *nif) {
+uint16_t net_udp_ephemeral(struct netif *link) {
+    struct netif *nif = link->stack;
     uint32_t span = 65536u - NET_EPHEMERAL_LO;
     for (uint32_t i = 0; i < span; i++) {
         uint16_t port = (uint16_t)(NET_EPHEMERAL_LO + (nif->next_ephemeral + i) % span);
@@ -85,7 +89,7 @@ void udp_dispatch(struct netif *nif, const struct udp_datagram *d) {
         nif->stats.drop_no_port++;
         return;
     }
-    nif->udp[slot].receive(nif->udp[slot].self, nif, d);
+    nif->stack->udp[slot].receive(nif->stack->udp[slot].self, nif, d);
 }
 
 /* Writes the datagram into nif->tx and returns its total length, or a
@@ -110,7 +114,9 @@ static int32_t udp_build(struct netif *nif, ip4_t src, ip4_t dst, uint16_t sport
 int net_udp_send_as(struct netif *nif, const struct udp_out *o, const void *data, uint32_t len) {
     struct ip_out ip = {.src = o->src != 0 ? o->src : ipv4_source_for(nif, o->dst), .dst = o->dst,
                         .proto = IPPROTO_UDP, .ttl = o->ttl, .loop = o->loop};
-    int32_t total = udp_build(nif, ip.src, o->dst, o->sport, o->dport, data, len);
+    int32_t total;
+    nif = net_way_out(nif, ip.src, o->dst);
+    total = udp_build(nif, ip.src, o->dst, o->sport, o->dport, data, len);
     return total < 0 ? (int)total : ipv4_send_as(nif, &ip, (uint32_t)total);
 }
 

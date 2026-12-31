@@ -367,9 +367,9 @@ int net_ip6_send(struct netif *nif, const uint8_t dst[16], uint8_t proto, uint32
 /* Hands a packet to the protocol that registered for it over IPv6. */
 static void deliver_upper6(struct netif *nif, const uint8_t *h, const uint8_t *p, uint32_t len) {
     for (uint32_t i = 0; i < NET_IP_PROTOS; i++) {
-        if (nif->ip_handler[i].input6 != NULL && nif->ip_proto[i] == h[6]) {
+        if (nif->stack->ip_handler[i].input6 != NULL && nif->stack->ip_proto[i] == h[6]) {
             nif->stats.rx_ip6++;
-            nif->ip_handler[i].input6(nif->ip_handler[i].self, nif, h + 8, h + 24, p, len);
+            nif->stack->ip_handler[i].input6(nif->stack->ip_handler[i].self, nif, h + 8, h + 24, p, len);
             return;
         }
     }

@@ -886,6 +886,24 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   SMART / Health log page (`nvme_temperatures`: Get Log Page 02h on the admin queue, **behind the I/O path's
   lock**, asked at most once in five seconds because the command's wait lets the kernel lock go). The board's
   drive (TS128GMTE110S) reports the composite one alone. `/proc/thermal` stays the SoC's.
+- **Two interfaces under one set of sockets, and the second Ethernet port** (2026-12-31, plan K11.1).
+  `core/net`: every card is a `struct netif` of its own (device, hardware address, IPv4 address, neighbours, DHCP,
+  routes); what programs hold (UDP ports, echo identifiers, registered protocols, the local queue) is kept once, in
+  the first, which the others name as their `stack` (`net_attach`). A packet leaves by `net_way_out`: a source that
+  is one interface's address goes out by that interface (so a TCP answer goes back the way the question came),
+  otherwise the most specific route wins, the interface asked on a tie. **A function that reads a port table reads
+  `nif->stack`'s; one that sends must expect to leave by another interface than it was called with** (the payload is
+  moved to that one's buffer in `ipv4_emit`). `netlinks_test`. The driver (`drivers/dwmac.c`) is an instance a
+  controller: `dwmac_init` takes the port with a cable at boot (eth0), `dwmac_second_open` starts the other (eth1)
+  without waiting for a link, with its interface select (`starfive,syscon`) and transmit clock source
+  (`assigned-clock-parents`) from the tree, and the `ethwatch` thread asks `dwmac_second_carrier` once a second:
+  a cable that comes gets the MAC set to what was agreed and DHCP asked (`knet_second_cable`), one that goes
+  takes the address with it. `ifconfig`, `/proc/net/dev`, `/proc/net/arp` and netlink list both (eth1 is index 3).
+  `minikern.oneport` is the control (one interface, as before). Not there: a set address for eth1 (DHCP only),
+  eth1's own multicast groups and IPv6 for sockets (they are the first interface's), changing eth1 by netlink,
+  the boot port's cable plugged after a boot without one, and Wi-Fi as a third interface (it still takes the first
+  one's place, `knet_carry_over`). A UDP socket bound to no address answers from the address of the route back,
+  which with two default routes may not be the one it was asked on (TCP keeps its address).
 - **`minikern.mac=` and `minikern.ip=`: the board's own hardware address and a fixed IPv4 address** (2026-12-28).
   `minikern.mac=aa:bb:cc:dd:ee:ff` replaces the address the firmware gave (`dwmac_use_address`, before
   `dwmac_init`); `minikern.ip=a.b.c.d/n` with `minikern.gw=` and `minikern.dns=` starts the stack with

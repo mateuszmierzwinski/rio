@@ -18,6 +18,12 @@
 /* The interface plus what the boot-time ping is doing. */
 struct knet {
     struct netif nif;
+    /* The second wired port (plan K11.1): an interface of its own beside the
+     * first, under the same sockets. Attached or not, by `second_attached`. */
+    struct netif second;
+    bool second_attached;
+    uint8_t second_mac[ETH_ALEN];
+    struct netdev_port second_dev;
     struct tcp_stack tcp;
     uint64_t last_tick_ns;
     uint32_t pings_sent;
@@ -65,18 +71,18 @@ static void on_bound(void *self, const struct netif *nif) {
     /* Where the address came from, because "dhcp, lease 0 s" for an address
      * nobody leased is a line that makes a reader doubt the rest. */
     if (nif->dhcp.state == DHCP_OFF) {
-        kprintf("net: eth0 %s/%u gw %s dns %s (configured, no dhcp)\n", ip4_format(nif->ip, ip), prefix,
+        kprintf("net: %s %s/%u gw %s dns %s (configured, no dhcp)\n", nif->name, ip4_format(nif->ip, ip), prefix,
                 ip4_format(nif->gateway, gw), ip4_format(nif->dns, dns));
     } else {
-        kprintf("net: eth0 %s/%u gw %s dns %s (dhcp, lease %u s)\n", ip4_format(nif->ip, ip), prefix,
+        kprintf("net: %s %s/%u gw %s dns %s (dhcp, lease %u s)\n", nif->name, ip4_format(nif->ip, ip), prefix,
                 ip4_format(nif->gateway, gw), ip4_format(nif->dns, dns), nif->lease_s);
     }
     {
         char ip6[40];
         (void)ip6_format(nif->ip6_link_local, ip6);
-        kprintf("net: eth0 %s/64 (IPv6 link-local)\n", ip6);
+        kprintf("net: %s %s/64 (IPv6 link-local)\n", nif->name, ip6);
     }
-    if (dns_override != 0 && knet.nif.dns != dns_override) {
+    if (nif == &knet.nif && dns_override != 0 && knet.nif.dns != dns_override) {
         knet.nif.dns = dns_override;
         kprintf("net: keeping the resolver the command line named (%s)\n",
                 ip4_format(dns_override, dns));
@@ -111,6 +117,9 @@ static void on_tick(void *self, uint64_t now_ns) {
     k->last_tick_ns = now_ns;
     k->net_ticks++;
     net_tick(&k->nif, now_ns / 1000000u);
+    if (k->second_attached) {
+        net_tick(&k->second, now_ns / 1000000u);
+    }
     tcp_tick(&k->tcp, now_ns / 1000000u);
     maybe_ping(k);
 }
@@ -185,6 +194,46 @@ void knet_carry_back(void) {
     kprintf("net: the network is carried by the wired card again (%s)\n", wired.fixed ? "its set address" : "asking by DHCP");
 }
 
+static void on_second_frame(void *self, const uint8_t *frame, uint32_t len) {
+    (void)self;
+    net_input(&knet.second, frame, len);
+}
+
+struct frame_sink knet_add_second(const uint8_t mac[ETH_ALEN], const struct netdev_port *dev) {
+    for (uint32_t i = 0; i < ETH_ALEN; i++) {
+        knet.second_mac[i] = mac[i];
+    }
+    knet.second_dev = *dev;
+    net_attach(&knet.nif, &knet.second, "eth1", mac, dev);
+    knet.second_attached = true;
+    return (struct frame_sink){.frame = on_second_frame, .self = NULL};
+}
+
+void knet_second_cable(bool in) {
+    uint32_t xid = 0;
+    if (!knet.second_attached) {
+        return;
+    }
+    /* what the port knew is of the network that was there before */
+    net_rebind(&knet.second, knet.second_mac, &knet.second_dev);
+    knet.second.now_ms = timer_ns() / 1000000u;
+    if (in) {
+        random_fill(&xid, sizeof xid);
+        dhcp_start(&knet.second, xid);
+    }
+}
+
+struct netif *knet_second(void) {
+    return knet.second_attached ? &knet.second : NULL;
+}
+
+ip4_t knet_resolver(void) {
+    if (knet.nif.dns != 0 || !knet.second_attached) {
+        return knet.nif.dns;
+    }
+    return knet.second.dns;
+}
+
 bool knet_carried_by_another(void) {
     return carrier != CARRIER_WIRED;
 }
@@ -205,6 +254,9 @@ void knet_set_tickless(bool on) {
  * all; frames arrive by the device's interrupt. */
 static uint64_t next_tick_ns(uint64_t now_ns) {
     uint64_t ms = net_sooner(net_next_deadline_ms(&knet.nif), tcp_next_deadline_ms(&knet.tcp));
+    if (knet.second_attached) {
+        ms = net_sooner(ms, net_next_deadline_ms(&knet.second));
+    }
     if (knet.nif.ip != 0 && knet.nif.gateway != 0 && knet.pings_sent < PING_COUNT) {
         ms = net_sooner(ms, knet.next_ping_ms != 0u ? knet.next_ping_ms : now_ns / 1000000u);
     }

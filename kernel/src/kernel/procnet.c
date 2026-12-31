@@ -75,17 +75,24 @@ static void put_dev_line(struct text *t, const struct dev_line *d) {
  * fragment this stack does not reassemble); drops are packets read and
  * then refused (no port, rate limit, a full loopback queue). Frames for
  * another host are neither, as on Linux. */
+static void put_link_line(struct text *t, const struct netif *nif) {
+    const struct net_stats *st = &nif->stats;
+    uint32_t errs = st->drop_malformed + st->drop_checksum + st->drop_fragment;
+    uint32_t drop = st->drop_no_port + st->drop_rate_limited + st->drop_loop_full;
+    put_dev_line(t, &(struct dev_line){nif->name, st->rx_bytes, st->rx_frames, errs, drop, st->tx_bytes,
+                                       st->tx_frames});
+}
+
 static uint32_t dev_file(char *out, uint32_t room) {
     struct text t = {out, room, 0};
     const struct net_stats *st = &knet_interface()->stats;
-    uint32_t errs = st->drop_malformed + st->drop_checksum + st->drop_fragment;
-    uint32_t drop = st->drop_no_port + st->drop_rate_limited + st->drop_loop_full;
     put(&t, "Inter-|   Receive                                                |  Transmit\n");
     put(&t, " face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs "
             "drop fifo colls carrier compressed\n");
     put_dev_line(&t, &(struct dev_line){"lo", st->lo_bytes, st->lo_packets, 0, 0, st->lo_bytes, st->lo_packets});
-    put_dev_line(&t, &(struct dev_line){"eth0", st->rx_bytes, st->rx_frames, errs, drop, st->tx_bytes,
-                                        st->tx_frames});
+    for (const struct netif *nif = knet_interface(); nif != NULL; nif = nif->link_next) {
+        put_link_line(&t, nif);
+    }
     return t.at;
 }
 
@@ -99,10 +106,7 @@ static void mac_text(const uint8_t mac[ETH_ALEN], char out[18]) {
 
 /* Every entry known or asked for: an asked-for one is incomplete, with the
  * zero address, as Linux lists it. */
-static uint32_t arp_file(char *out, uint32_t room) {
-    struct text t = {out, room, 0};
-    const struct netif *nif = knet_interface();
-    put(&t, "IP address       HW type     Flags       HW address            Mask     Device\n");
+static void put_arp_of(struct text *t, const struct netif *nif) {
     for (uint32_t i = 0; i < NET_ARP_ENTRIES; i++) {
         const struct arp_entry *e = &nif->arp[i];
         char ip[16], hw[18];
@@ -111,8 +115,16 @@ static uint32_t arp_file(char *out, uint32_t room) {
         }
         (void)ip4_format(e->ip, ip);
         mac_text(e->valid ? e->mac : (const uint8_t[ETH_ALEN]){0}, hw);
-        put(&t, "%-16s 0x%-9x 0x%-9x %-21s *        eth0\n", ip, ARP_HW_ETHER,
-            e->valid ? ARP_FLAG_COMPLETE : 0u, hw);
+        put(t, "%-16s 0x%-9x 0x%-9x %-21s *        %s\n", ip, ARP_HW_ETHER, e->valid ? ARP_FLAG_COMPLETE : 0u, hw,
+            nif->name);
+    }
+}
+
+static uint32_t arp_file(char *out, uint32_t room) {
+    struct text t = {out, room, 0};
+    put(&t, "IP address       HW type     Flags       HW address            Mask     Device\n");
+    for (const struct netif *nif = knet_interface(); nif != NULL; nif = nif->link_next) {
+        put_arp_of(&t, nif);
     }
     return t.at;
 }

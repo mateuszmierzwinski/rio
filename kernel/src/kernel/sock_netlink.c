@@ -157,6 +157,16 @@ static void add_string(struct builder *b, uint16_t type, const char *s) {
 #define LO_MTU 65536u
 #define ETH_MTU 1500u
 
+/* The interface an index names: the first is ETH_INDEX, each further one
+ * the next number, in the order the stack has them. NULL for none. */
+static struct netif *link_at(uint32_t index) {
+    struct netif *nif = socket_netif();
+    for (uint32_t i = ETH_INDEX; nif != NULL && i < index; i++) {
+        nif = nif->link_next;
+    }
+    return index >= ETH_INDEX ? nif : NULL;
+}
+
 static void dump_one_link(struct builder *b, uint32_t seq, uint32_t port, uint32_t index) {
     struct ifinfomsg *m = begin_message(b, RTM_NEWLINK, seq, port, sizeof *m, true);
     if (m == NULL) {
@@ -170,7 +180,7 @@ static void dump_one_link(struct builder *b, uint32_t seq, uint32_t port, uint32
         add_u32(b, IFLA_MTU, LO_MTU);
     } else {
         uint8_t mac[6] = {0};
-        struct netif *nif = socket_netif();
+        struct netif *nif = link_at(index);
         m->ifi_type = (uint16_t)ARPHRD_ETHER;
         /* **Running only when it has an address.** A caller choosing an
          * interface to bind to reads these flags, and reporting a link as
@@ -180,7 +190,7 @@ static void dump_one_link(struct builder *b, uint32_t seq, uint32_t port, uint32
          * IPv6 neighbour discovery is multicast. ifconfig shows these. */
         m->ifi_flags = IFF_UP | IFF_BROADCAST | IFF_MULTICAST |
                        (nif != NULL && nif->ip != 0 ? IFF_RUNNING : 0u);
-        add_string(b, IFLA_IFNAME, "eth0");
+        add_string(b, IFLA_IFNAME, nif != NULL ? nif->name : "eth0");
         if (nif != NULL) {
             for (uint32_t i = 0; i < 6u; i++) {
                 mac[i] = nif->mac[i];
@@ -203,9 +213,9 @@ static uint8_t prefix_of(ip4_t mask) {
 }
 
 static void dump_one_addr(struct builder *b, uint32_t seq, uint32_t port, uint32_t index) {
-    struct netif *nif = socket_netif();
+    struct netif *nif = link_at(index);
     struct ifaddrmsg *m;
-    if (index == ETH_INDEX && (nif == NULL || nif->ip == 0)) {
+    if (index >= ETH_INDEX && (nif == NULL || nif->ip == 0)) {
         return; /* no address yet: reporting one would be inventing it */
     }
     m = begin_message(b, RTM_NEWADDR, seq, port, sizeof *m, true);
@@ -225,15 +235,15 @@ static void dump_one_addr(struct builder *b, uint32_t seq, uint32_t port, uint32
         m->ifa_scope = (uint8_t)RT_SCOPE_UNIVERSE;
         add_ip(b, IFA_ADDRESS, nif->ip);
         add_ip(b, IFA_LOCAL, nif->ip);
-        add_string(b, IFA_LABEL, "eth0");
+        add_string(b, IFA_LABEL, nif->name);
     }
     end_message(b);
 }
 
 /* The interface's IPv6 link-local address (fe80::/64, from the MAC), which
  * it has from boot: `ifconfig` and `ip addr` list it as `inet6 … scope link`. */
-static void dump_link_local6(struct builder *b, uint32_t seq, uint32_t port) {
-    struct netif *nif = socket_netif();
+static void dump_link_local6(struct builder *b, uint32_t seq, uint32_t port, uint32_t index) {
+    struct netif *nif = link_at(index);
     struct ifaddrmsg *m;
     if (nif == NULL) {
         return;
@@ -245,7 +255,7 @@ static void dump_link_local6(struct builder *b, uint32_t seq, uint32_t port) {
     m->ifa_family = AF_INET6;
     m->ifa_prefixlen = 64;
     m->ifa_scope = (uint8_t)RT_SCOPE_LINK;
-    m->ifa_index = ETH_INDEX;
+    m->ifa_index = index;
     add_attr(b, IFA_ADDRESS, nif->ip6_link_local, 16u);
     end_message(b);
 }
@@ -253,9 +263,15 @@ static void dump_link_local6(struct builder *b, uint32_t seq, uint32_t port) {
 /* One route. `gateway` of zero means on-link, which is reported by *omitting*
  * `RTA_GATEWAY` and setting a link scope — not by sending a zero gateway,
  * which a reader would take as a route via 0.0.0.0. */
-static void dump_one_route(struct builder *b, uint32_t seq, uint32_t port, ip4_t dst,
-                           uint8_t dst_len, ip4_t gateway) {
-    struct rtmsg *m = begin_message(b, RTM_NEWROUTE, seq, port, sizeof *m, true);
+/* Where a dump's messages go and which interface they are about. */
+struct route_dump {
+    struct builder *b;
+    uint32_t seq, port, index;
+};
+
+static void dump_one_route(const struct route_dump *d, ip4_t dst, uint8_t dst_len, ip4_t gateway) {
+    struct builder *b = d->b;
+    struct rtmsg *m = begin_message(b, RTM_NEWROUTE, d->seq, d->port, sizeof *m, true);
     if (m == NULL) {
         return;
     }
@@ -271,7 +287,7 @@ static void dump_one_route(struct builder *b, uint32_t seq, uint32_t port, ip4_t
     if (gateway != 0) {
         add_ip(b, RTA_GATEWAY, gateway);
     }
-    add_u32(b, RTA_OIF, ETH_INDEX);
+    add_u32(b, RTA_OIF, d->index);
     end_message(b);
 }
 
@@ -280,20 +296,28 @@ static void dump_one_route(struct builder *b, uint32_t seq, uint32_t port, ip4_t
  * been given. Reported in that order because it is the order they are
  * *ranked* in, and a reader printing them in receipt order then sees the
  * same picture the kernel uses. */
-static void dump_routes(struct builder *b, uint32_t seq, uint32_t port) {
-    struct netif *nif = socket_netif();
-    if (nif == NULL || nif->ip == 0) {
+static void dump_routes_of(const struct route_dump *d, const struct netif *nif) {
+    if (nif->ip == 0) {
         return;
     }
-    dump_one_route(b, seq, port, nif->ip & nif->mask, prefix_of(nif->mask), 0);
+    dump_one_route(d, nif->ip & nif->mask, prefix_of(nif->mask), 0);
     if (nif->gateway != 0) {
-        dump_one_route(b, seq, port, 0, 0, nif->gateway);
+        dump_one_route(d, 0, 0, nif->gateway);
     }
     for (uint32_t i = 0; i < NET_ROUTES; i++) {
         const struct route *r = net_route_at(nif, i);
         if (r != NULL) {
-            dump_one_route(b, seq, port, r->dst, prefix_of(r->mask), r->gateway);
+            dump_one_route(d, r->dst, prefix_of(r->mask), r->gateway);
         }
+    }
+}
+
+/* Every interface's routes, the first interface's first: the order a tie
+ * between two default routes is settled in. */
+static void dump_routes(struct builder *b, uint32_t seq, uint32_t port) {
+    for (uint32_t index = ETH_INDEX; link_at(index) != NULL; index++) {
+        struct route_dump d = {b, seq, port, index};
+        dump_routes_of(&d, link_at(index));
     }
 }
 
@@ -342,13 +366,17 @@ static void answer(struct builder *b, struct sock *s, const struct nlmsghdr *req
     switch (req->nlmsg_type) {
     case RTM_GETLINK:
         dump_one_link(b, seq, port, LO_INDEX);
-        dump_one_link(b, seq, port, ETH_INDEX);
+        for (uint32_t index = ETH_INDEX; link_at(index) != NULL; index++) {
+            dump_one_link(b, seq, port, index);
+        }
         finish_dump(b, seq, port);
         return;
     case RTM_GETADDR:
         dump_one_addr(b, seq, port, LO_INDEX);
-        dump_one_addr(b, seq, port, ETH_INDEX);
-        dump_link_local6(b, seq, port);
+        for (uint32_t index = ETH_INDEX; link_at(index) != NULL; index++) {
+            dump_one_addr(b, seq, port, index);
+            dump_link_local6(b, seq, port, index);
+        }
         finish_dump(b, seq, port);
         return;
     case RTM_GETROUTE:

@@ -1,0 +1,22 @@
+The second Ethernet port as eth1 (plan K11.1), 2026-12-31, on the board.
+
+Boot (trial boot through U-Boot, then installed):
+  dwmac: /soc/ethernet@16040000 ... link up at 1000 Mbit, full duplex          (eth0, the port with the cable)
+  dwmac: /soc/ethernet@16030000 interface select 0004d540 -> 0004d540           (already RGMII as the firmware left it)
+  dwmac: /soc/ethernet@16030000 transmit clock 5 takes the PHY side's clock (rc 0)
+  dwmac: /soc/ethernet@16030000, version 00004152, address <the tree's own, one below eth0's factory address>
+  dwmac: PHY at 0, id 4f51e91b
+  dwmac: PHY timing from the tree: rx delay 1500 ps, tx delay 1500 ps
+  net: eth1 receive interrupt 7 armed
+  net: eth1 is the second Ethernet port, ..., waiting for a cable
+
+Running system:
+  ifconfig lists lo, eth0 (RUNNING, the set address) and eth1 (UP, no RUNNING, its IPv6 link-local, no IPv4)
+  /proc/net/dev has a line for eth1 (all zero: no cable)
+  Wi-Fi took the first interface's place as before (state=joined, channel 44)
+
+Checks: kernel host tests 141 pass (netlinks_test new: 10 cases), quick tier 533 pass,
+Binnacle gate OK, Go gate 40/40 after a power cycle.
+
+NOT checked: a cable in the second port (nobody has plugged one in). So: no link taken up,
+no DHCP lease on eth1, no traffic over it, and nothing after a hibernation.

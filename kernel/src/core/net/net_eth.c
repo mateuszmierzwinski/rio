@@ -9,7 +9,27 @@ void net_init(struct netif *nif, const uint8_t mac[ETH_ALEN], const struct netde
     nif->dev = *dev;
     nif->events = *events;
     nif->icmp_tokens = NET_ICMP_BURST;
+    nif->stack = nif;
+    net_copy(nif->name, "eth0", 5u);
     ipv6_init(nif);
+}
+
+void net_attach(struct netif *stack, struct netif *link, const char *name, const uint8_t mac[ETH_ALEN],
+                const struct netdev_port *dev) {
+    struct netif *last = stack;
+    uint32_t n = 0;
+    net_init(link, mac, dev, &stack->events);
+    link->stack = stack;
+    link->now_ms = stack->now_ms;
+    while (name[n] != '\0' && n < NET_NAME_LEN - 1u) {
+        link->name[n] = name[n];
+        n++;
+    }
+    link->name[n] = '\0';
+    while (last->link_next != NULL) {
+        last = last->link_next;
+    }
+    last->link_next = link;
 }
 
 void net_rebind(struct netif *nif, const uint8_t mac[ETH_ALEN], const struct netdev_port *dev) {
@@ -58,7 +78,7 @@ void net_input(struct netif *nif, const uint8_t *frame, uint32_t len) {
         return;
     }
     type = get16(frame + 12);
-    nif->input_depth++;
+    nif->stack->input_depth++;
     if (type == ETHERTYPE_ARP) {
         arp_input(nif, frame + ETH_HLEN, len - ETH_HLEN);
     } else if (type == ETHERTYPE_IPV4) {
@@ -68,9 +88,9 @@ void net_input(struct netif *nif, const uint8_t *frame, uint32_t len) {
     } else {
         nif->stats.drop_not_ours++;
     }
-    nif->input_depth--;
-    if (nif->input_depth == 0) {
-        ipv4_drain_loop(nif);
+    nif->stack->input_depth--;
+    if (nif->stack->input_depth == 0) {
+        ipv4_drain_loop(nif->stack);
     }
 }
 

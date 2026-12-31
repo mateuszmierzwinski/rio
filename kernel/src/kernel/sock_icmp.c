@@ -149,7 +149,7 @@ static int32_t icmp_send(struct sock *s, const void *buf, uint32_t n, const stru
     if (n > (dst->v6 ? NET_L4_MAX6 : NET_ICMP_MAX)) {
         return EMSGSIZE;
     }
-    if (!dst->v6 && nif->ip == 0 && (dst->ip >> 24) != 127u) {
+    if (!dst->v6 && !net_has_address(nif) && (dst->ip >> 24) != 127u) {
         return ENETUNREACH;
     }
     rc = autobind(s);

@@ -302,14 +302,14 @@ static void fill_resolv_snapshot(struct snapshot *snap) {
     const char *prefix = "nameserver ";
     struct netif *nif = knet_interface();
     uint32_t at = 0;
-            if (nif == NULL || nif->dns == 0) {
+    if (nif == NULL || knet_resolver() == 0) {
         return; /* nothing learned: an empty file, which is a true answer */
     }
     while (prefix[at] != '\0') {
         snap->text[at] = prefix[at];
         at++;
     }
-    (void)ip4_format(nif->dns, ip);
+    (void)ip4_format(knet_resolver(), ip);
     for (uint32_t i = 0; ip[i] != '\0' && at < RESOLV_SNAPSHOT_BYTES - 2u; i++) {
         snap->text[at++] = ip[i];
     }

@@ -120,4 +120,30 @@ uint32_t dwmac_last_tx_status(void);
 /* The MAC address the controller was given. */
 void dwmac_address(uint8_t out[6]);
 
+/* ── the other port (plan K11.1) ──────────────────────────────────────────
+ *
+ * The board has two controllers. `dwmac_init` takes the one with a cable
+ * at boot; these drive the other beside it, whether or not anything is
+ * plugged into it: it is started without waiting for a link, and
+ * `dwmac_second_carrier` (asked now and then) says when a cable has come or
+ * gone and sets the controller to what the PHY agreed. */
+
+/* Starts the controller `dwmac_init` did not take. KERR_NODEV when there is
+ * none, or when no boot port was taken (then there is no "other"). */
+int dwmac_second_open(const struct fdt *fdt, const struct netdev_port **port);
+
+/* Whether the second port has a link now, and at what speed. A link that
+ * has just come is taken up here (the MAC told the speed, the PHY its
+ * timing for it). */
+bool dwmac_second_carrier(const struct fdt *fdt, uint32_t *mbit, bool *full_duplex);
+
+/* What the functions of the same names without `second_` do, for it. */
+void dwmac_second_set_sink(const struct frame_sink *sink);
+void dwmac_second_enable_rx_interrupt(void);
+uint32_t dwmac_second_irq(void);
+uint32_t dwmac_second_handle_interrupt(void);
+uint32_t dwmac_second_poll(void);
+void dwmac_second_read_counters(struct dwmac_counters *out);
+void dwmac_second_address(uint8_t out[6]);
+
 #endif

@@ -14,7 +14,8 @@
 #define IPPROTO_ICMPV6_NUM 58u
 
 /* The slot holding id, or -1. */
-static int find_id(const struct netif *nif, uint16_t id) {
+static int find_id(const struct netif *link, uint16_t id) {
+    const struct netif *nif = link->stack;
     for (uint32_t i = 0; i < NET_ICMP_IDS; i++) {
         if (nif->icmp[i].receive != NULL && nif->icmp_id[i] == id) {
             return (int)i;
@@ -30,6 +31,7 @@ int net_icmp_bind(struct netif *nif, uint16_t id, const struct icmp_handler *h) 
     if (find_id(nif, id) >= 0) {
         return KERR_EXIST;
     }
+    nif = nif->stack;
     for (uint32_t i = 0; i < NET_ICMP_IDS; i++) {
         if (nif->icmp[i].receive == NULL) {
             nif->icmp_id[i] = id;
@@ -42,6 +44,7 @@ int net_icmp_bind(struct netif *nif, uint16_t id, const struct icmp_handler *h) 
 
 void net_icmp_unbind(struct netif *nif, uint16_t id) {
     int slot = find_id(nif, id);
+    nif = nif->stack;
     if (slot >= 0) {
         nif->icmp[slot] = (struct icmp_handler){0};
         nif->icmp_id[slot] = 0;
@@ -49,7 +52,9 @@ void net_icmp_unbind(struct netif *nif, uint16_t id) {
 }
 
 int net_icmp_echo(struct netif *nif, ip4_t dst, uint16_t id, const uint8_t *msg, uint32_t len) {
-    uint8_t *r = TX_L4(nif);
+    uint8_t *r;
+    nif = net_way_out(nif, 0, dst);
+    r = TX_L4(nif);
     if (msg == NULL || len < ICMP_HEADER || len > NET_ICMP_MAX || msg[0] != ICMP_ECHO_REQUEST_TYPE ||
         msg[1] != 0 || find_id(nif, id) < 0) {
         return KERR_INVAL;
@@ -69,7 +74,7 @@ bool icmp_deliver_reply(struct netif *nif, const struct icmp_origin *from, const
     if (slot < 0) {
         return false;
     }
-    nif->icmp[slot].receive(nif->icmp[slot].self, from, p, len);
+    nif->stack->icmp[slot].receive(nif->stack->icmp[slot].self, from, p, len);
     return true;
 }
 

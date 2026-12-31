@@ -180,7 +180,7 @@ static int check_destination(const struct sock *s, const struct netif *nif, cons
     if (dst->v6 ? s->local.ip != 0 : s->v6only || s->local.v6) {
         return ENETUNREACH; /* bound to the other family's address */
     }
-    if (!dst->v6 && nif->ip == 0 && dst->ip != IP4_BROADCAST && (dst->ip >> 24) != 127u) {
+    if (!dst->v6 && !net_has_address(nif) && dst->ip != IP4_BROADCAST && (dst->ip >> 24) != 127u) {
         return ENETUNREACH;
     }
     return KERR_OK;

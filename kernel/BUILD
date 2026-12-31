@@ -2007,6 +2007,19 @@ cc_test(
 )
 
 cc_test(
+    name = "netlinks_test",
+    size = "small",
+    srcs = [
+        "test/net_frames.h",
+        "test/netlinks_test.c",
+    ],
+    deps = [
+        ":ktest",
+        ":net",
+    ],
+)
+
+cc_test(
     name = "tcp_test",
     size = "small",
     srcs = [

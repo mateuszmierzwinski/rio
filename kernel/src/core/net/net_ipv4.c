@@ -72,20 +72,39 @@ static int validate(const struct netif *nif, const uint8_t *p, uint32_t len, uin
     return net_checksum(p, *hlen, 0) == 0 ? KERR_OK : KERR_FAULT;
 }
 
+struct netif *net_link_owning(const struct netif *nif, ip4_t ip) {
+    for (struct netif *l = nif->stack; l != NULL && ip != 0; l = l->link_next) {
+        if (l->ip == ip) {
+            return l;
+        }
+    }
+    return NULL;
+}
+
+bool net_has_address(const struct netif *nif) {
+    for (const struct netif *l = nif->stack; l != NULL; l = l->link_next) {
+        if (l->ip != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool net_is_local(const struct netif *nif, ip4_t ip) {
-    return (ip >> 24) == 127u || (nif->ip != 0 && ip == nif->ip);
+    return (ip >> 24) == 127u || net_link_owning(nif, ip) != NULL;
 }
 
 /* Queues a locally addressed packet; it is delivered after the current
  * input (or right away from a send outside input), never re-entrantly. */
-static int loop_queue(struct netif *nif, uint32_t ip_len) {
+static int loop_queue(struct netif *from, uint32_t ip_len) {
+    struct netif *nif = from->stack; /* one queue for every interface's local packets */
     uint32_t slot;
     if (nif->loop_count == NET_LOOP_QUEUE) {
         nif->stats.drop_loop_full++;
         return KERR_AGAIN;
     }
     slot = (nif->loop_head + nif->loop_count++) % NET_LOOP_QUEUE;
-    net_copy(nif->loop[slot], TX_IP(nif), ip_len);
+    net_copy(nif->loop[slot], TX_IP(from), ip_len);
     nif->loop_len[slot] = ip_len;
     nif->stats.lo_packets++;
     nif->stats.lo_bytes += ip_len;
@@ -149,15 +168,16 @@ static void deliver(struct netif *nif, const uint8_t *p, uint32_t len, bool loca
 static void deliver_upper(struct netif *nif, uint8_t proto, ip4_t src, ip4_t dst, const uint8_t *p,
                           uint32_t len) {
     for (uint32_t i = 0; i < NET_IP_PROTOS; i++) {
-        if (nif->ip_handler[i].input != NULL && nif->ip_proto[i] == proto) {
-            nif->ip_handler[i].input(nif->ip_handler[i].self, nif, src, dst, p, len);
+        if (nif->stack->ip_handler[i].input != NULL && nif->stack->ip_proto[i] == proto) {
+            nif->stack->ip_handler[i].input(nif->stack->ip_handler[i].self, nif, src, dst, p, len);
             return;
         }
     }
     nif->stats.drop_not_ours++;
 }
 
-int net_ip_register(struct netif *nif, uint8_t proto, const struct ip_handler *h) {
+int net_ip_register(struct netif *link, uint8_t proto, const struct ip_handler *h) {
+    struct netif *nif = link->stack;
     for (uint32_t i = 0; i < NET_IP_PROTOS; i++) {
         if (nif->ip_handler[i].input != NULL && nif->ip_proto[i] == proto) {
             return KERR_EXIST;
@@ -229,8 +249,45 @@ static ip4_t next_hop(const struct netif *nif, ip4_t dst) {
     return nif->gateway != 0 ? nif->gateway : dst;
 }
 
+/* How well `nif` reaches dst: -1 not at all, 0 by its gateway, more for a
+ * route that names dst's network (its own subnet or its table's), by how
+ * specific that route is. */
+static int reach(const struct netif *nif, ip4_t dst) {
+    uint32_t from_table = NET_ROUTE_NONE;
+    int best = nif->gateway != 0 ? 0 : -1;
+    if (nif->ip == 0) {
+        return -1;
+    }
+    (void)net_route_lookup(nif, dst, &from_table);
+    if (from_table != NET_ROUTE_NONE && (int)from_table + 1 > best) {
+        best = (int)from_table + 1;
+    }
+    if (nif->mask != 0 && (dst & nif->mask) == (nif->ip & nif->mask) && (int)on_link_len(nif) + 1 > best) {
+        best = (int)on_link_len(nif) + 1;
+    }
+    return best;
+}
+
+struct netif *net_way_out(struct netif *nif, ip4_t src, ip4_t dst) {
+    struct netif *best = nif, *owner = net_link_owning(nif, src);
+    int best_reach = reach(nif, dst);
+    if (dst == IP4_BROADCAST || ip4_is_multicast(dst) || (dst >> 24) == 127u) {
+        return nif;
+    }
+    if (owner != NULL) {
+        return owner;
+    }
+    for (struct netif *l = nif->stack; l != NULL; l = l->link_next) {
+        if (reach(l, dst) > best_reach) {
+            best = l;
+            best_reach = reach(l, dst);
+        }
+    }
+    return best;
+}
+
 ip4_t ipv4_source_for(const struct netif *nif, ip4_t dst) {
-    return (dst >> 24) == 127u ? IP4(127, 0, 0, 1) : nif->ip;
+    return (dst >> 24) == 127u ? IP4(127, 0, 0, 1) : net_way_out((struct netif *)(uintptr_t)nif, 0, dst)->ip;
 }
 
 static void write_header(struct netif *nif, const struct ip_out *o, uint32_t payload_len) {
@@ -243,7 +300,7 @@ static void write_header(struct netif *nif, const struct ip_out *o, uint32_t pay
     h[8] = o->ttl;
     h[9] = o->proto;
     put16(h + 10, 0);
-    put32(h + 12, o->src != 0 ? o->src : ipv4_source_for(nif, o->dst));
+    put32(h + 12, o->src != 0 ? o->src : ((o->dst >> 24) == 127u ? IP4(127, 0, 0, 1) : nif->ip));
     put32(h + 16, o->dst);
     put16(h + 10, net_checksum(h, IP_HLEN, 0));
 }
@@ -273,13 +330,26 @@ static int emit_to_group(struct netif *nif, const struct ip_out *o, uint32_t ip_
     return rc;
 }
 
+/* The interface the packet in `asked`'s buffer leaves by, the payload moved
+ * into that interface's own buffer when it is another one. A packet forced
+ * to the broadcast hardware address (DHCP before an address) stays. */
+static struct netif *on_its_way_out(struct netif *asked, const struct ip_out *o, uint32_t payload_len) {
+    struct netif *out = o->unresolved ? asked : net_way_out(asked, o->src, o->dst);
+    if (out != asked) {
+        net_copy(TX_L4(out), TX_L4(asked), payload_len);
+    }
+    return out;
+}
+
 /* Sends what is in nif->tx. */
 static int ipv4_emit(struct netif *nif, const struct ip_out *o, uint32_t payload_len) {
-    ip4_t hop = next_hop(nif, o->dst);
+    ip4_t hop;
     const struct arp_entry *e;
     if (payload_len > ETH_MTU - IP_HLEN) {
         return KERR_INVAL;
     }
+    nif = on_its_way_out(nif, o, payload_len);
+    hop = next_hop(nif, o->dst);
     write_header(nif, o, payload_len);
     if (net_is_local(nif, o->dst)) {
         return loop_queue(nif, IP_HLEN + payload_len);
@@ -331,7 +401,7 @@ void ipv4_release_held(struct netif *nif, ip4_t hop) {
 }
 
 /* Echo request: the same identifier, sequence and data come back. */
-static void echo_reply(struct netif *nif, ip4_t src, const uint8_t *p, uint32_t len) {
+static void echo_reply(struct netif *nif, ip4_t src, ip4_t asked, const uint8_t *p, uint32_t len) {
     uint8_t *r = TX_L4(nif);
     if (nif->icmp_tokens == 0) {
         nif->stats.drop_rate_limited++;
@@ -342,7 +412,7 @@ static void echo_reply(struct netif *nif, ip4_t src, const uint8_t *p, uint32_t 
     r[0] = ICMP_ECHO_REPLY;
     put16(r + 2, 0);
     put16(r + 2, net_checksum(r, len, 0));
-    (void)ipv4_send(nif, src, IPPROTO_ICMP, len);
+    (void)ipv4_send_from(nif, asked, src, IPPROTO_ICMP, len); /* from the address that was asked */
 }
 
 /* Echo requests to a broadcast address are ignored (no smurf amplifier). */
@@ -357,7 +427,7 @@ void icmp_input(struct netif *nif, ip4_t src, ip4_t dst, uint8_t ttl, const uint
         return;
     }
     if (p[0] == ICMP_ECHO_REQUEST && src != 0 && !is_broadcast(nif, dst) && !ip4_is_multicast(dst)) {
-        echo_reply(nif, src, p, len);
+        echo_reply(nif, src, dst, p, len);
     } else if (p[0] == ICMP_ECHO_REPLY && icmp_deliver_reply(nif, &from, p, len)) {
         return;
     } else if (p[0] == ICMP_ECHO_REPLY && nif->events.echo_reply != NULL) {
