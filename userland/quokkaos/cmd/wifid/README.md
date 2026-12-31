@@ -27,10 +27,34 @@ wifid -off                          the adapter back to waiting for its firmware
 network=<the network's name>
 address=keep        # the computer's set address stays in force over Wi-Fi; "dhcp" asks the network for one
 band=5              # optional: join only on 5 GHz ("2.4": only there); without it 5 GHz is preferred unless much weaker
+wifi=off            # optional: the radio is left alone (no network joined, none listened for)
+revision=7          # optional: a number whoever writes the file raises, so the same wish written again is a new one
 ```
 
-With no network named the service waits. Keys are in `/var/lib/wifi`, readable by root alone: what a password
-and a network's name make, never the password.
+The service follows the file as it changes: it looks at it about once a second, leaves the network it is on and
+does what the file now says, with no restart. With no network named it listens for networks and waits. Keys are in
+`/var/lib/wifi`, readable by root alone: what a password and a network's name make, never the password.
+
+## What it says of itself
+
+System Settings' Wi-Fi view (`userland/ui/apps/settings`, `wifistat.h`) writes the settings file and reads
+`/run/wifi/status`, which the service writes whole at each change:
+
+```
+adapter=yes|no      # a card is there and its firmware runs
+wifi=on|off
+state=joined        # or no-adapter, off, idle, joining, no-key, wrong-password, not-heard, not-wpa2, refused, fault, stopped
+network=<name>      # the one joined or being joined, with channel= and signal=
+address=<the card's own>
+net=<signal> <channel> <security> <1 when its key is kept> <name>     # one line a network heard, 24 at most
+
+While no network is joined the networks are heard anew every 20 s; a file made at `/run/wifi/scan` asks for a
+fresh list at once (while joined too: the radio leaves its channel for about two seconds). A network's name is
+whatever its owner chose: one with a control character in it is never listed, so no name can add a line of its
+own to the status.
+
+A password the access point does not accept shows as the access point not going on with the key handshake.
+A weak signal can look the same, so the service says `wrong-password` and still tries again every minute.
 
 ## One network at a time
 

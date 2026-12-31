@@ -21,3 +21,17 @@ type keyStore interface {
 	Save(ssid string, psk [32]byte) error
 	Load(ssid string) ([32]byte, error)
 }
+
+// desk is where the person's wishes come from and where the service says
+// how it stands: for the system's service two small files, for a run from
+// the command line the flags and nothing.
+type desk interface {
+	// Settings gives the settings as they are now.
+	Settings() settings
+	// Changed says whether they differ from what Settings last gave.
+	Changed() bool
+	// ScanAsked says, once, that a fresh list of networks was asked for.
+	ScanAsked() bool
+	// Post shows the status.
+	Post(s status)
+}

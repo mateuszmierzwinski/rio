@@ -27,8 +27,9 @@ var (
 	password    = flag.String("password", "", "keep the key of the network of this name: its password is read from the standard input, and only the key it makes is kept")
 	joinName    = flag.String("join", "", "join the network of this name (its key kept by -password before) and carry the system's network over it, joining again whenever the link is lost")
 	keepAddress = flag.Bool("keep-address", false, "with -join: the computer's set address stays in force over Wi-Fi (the same network reached without the cable); without it the network is asked for an address")
-	asService   = flag.Bool("service", false, "run as the system's service: the network to keep and whether the set address stays are read from -settings; with no network named there it waits to be stopped")
-	settingsAt  = flag.String("settings", "/etc/rio/wifi.conf", "with -service: the settings file (network=<name>, address=keep|dhcp, band=5|2.4)")
+	asService   = flag.Bool("service", false, "run as the system's service: the network to keep and whether the set address stays are read from -settings; with no network named there it listens for networks and waits")
+	settingsAt  = flag.String("settings", "/etc/rio/wifi.conf", "with -service: the settings file (network=<name>, address=keep|dhcp, band=5|2.4, wifi=on|off), followed as it changes")
+	statusDir   = flag.String("status", "/run/wifi", "with -service: the directory where the service's status is written, and where a file named scan asks for a fresh list")
 	onlyBand    = flag.String("band", "", "with -join: join only on this band, 5 or 2.4 (any when not given)")
 	off         = flag.Bool("off", false, "send the adapter back to where it waits for its firmware: its radio is then off")
 	hold        = flag.Duration("hold", 0, "with -join: leave after this long, the network back on the wired card (0: stay until stopped)")
@@ -83,23 +84,14 @@ func run(path, firmware string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	only := parseBand(*onlyBand)
+	var d desk = flagDesk{told: settings{network: *joinName, keepAddress: *keepAddress, only: parseBand(*onlyBand)}}
 	if *asService {
-		text, _ := os.ReadFile(*settingsAt)
-		told := parseSettings(string(text))
-		*joinName, *keepAddress = told.network, told.keepAddress
-		only = told.only
-		if told.network == "" {
-			logger.Printf("no network is named in %s: waiting", *settingsAt)
-			<-ctx.Done()
-			return nil
-		}
-	}
-	if *joinName == "" {
+		d = &fileDesk{settingsPath: *settingsAt, dir: *statusDir}
+	} else if *joinName == "" {
 		return listOnce(dev, files, logger)
 	}
 	s := &service{dev: dev, files: files, keys: dirKeys{dir: *keysDir}, random: systemRandom{}, sleep: realSleep{}, logger: logger,
-		ssid: *joinName, only: only, hold: *hold, keepAddress: *keepAddress}
+		desk: d, hold: *hold, oneWish: !*asService}
 	return s.serve(ctx)
 }
 

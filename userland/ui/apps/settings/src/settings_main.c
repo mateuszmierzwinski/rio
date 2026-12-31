@@ -61,9 +61,9 @@
 #define CHART_PART_ROW 26 /* a part's line under the bar */
 #define NO_ROW UINT32_MAX
 #define PAPER UI_PAPER
-#define INK look_ink()
+#define INK (s.dim ? look_grey() : look_ink()) /* a dim row is all in grey */
 #define GREY look_grey()
-#define ACCENT (look_dark() ? 0xff5fa8d3u : 0xff2d6f93u)
+#define ACCENT (s.dim ? TRACK : (look_dark() ? 0xff5fa8d3u : 0xff2d6f93u))
 #define TRACK (look_dark() ? 0xff48546cu : 0xffc9d2dau)
 #define BOX look_field(200)
 #define BOX_EDGE canvas_rgba(120, 135, 150, 90)
@@ -91,6 +91,7 @@ static struct {
     uint32_t list_first; /* the first line shown of the view's long list */
     uint32_t first;      /* the first row shown: the wheel moves a view that is longer than the window */
     uint32_t buttons;
+    bool dim; /* the row being drawn is a dim one */
 } s;
 
 static bool load_font(const char *path) {
@@ -144,6 +145,11 @@ static void fill(void) {
     s.rows = p->fill != NULL ? p->fill(s.row) : 0;
     s.rows = s.rows > CONTROLS_MAX ? CONTROLS_MAX : s.rows;
     s.first = s.first < s.rows ? s.first : 0;
+    for (uint32_t i = 0; i < s.rows; i++) {
+        if (s.row[i].kind == CONTROL_LIST && s.list_first >= s.row[i].items) {
+            s.list_first = 0; /* the list grew shorter than where it was looked at */
+        }
+    }
 }
 
 /* How many thumbnails stand side by side in the view as wide as it is. */
@@ -152,12 +158,17 @@ static int32_t thumbs_a_row(void) {
     return n < 1 ? 1 : n;
 }
 
+/* How many lines of a long list are shown at once. */
+static int32_t list_lines(const struct control *c) {
+    return c->lines != 0 ? (int32_t)c->lines : LIST_ROWS;
+}
+
 static int32_t row_height(const struct control *c) {
     switch (c->kind) {
     case CONTROL_THUMBS:
         return THUMBS_HEAD + ((int32_t)c->options + thumbs_a_row() - 1) / thumbs_a_row() * (THUMB_H + THUMB_NAME + THUMB_GAP);
     case CONTROL_LIST:
-        return LIST_HEAD + LIST_ROWS * LIST_ROW + 12;
+        return LIST_HEAD + list_lines(c) * LIST_ROW + 12;
     case CONTROL_FACT:
         return c->share >= 0 ? FACT_BAR_ROW : FACT_ROW;
     case CONTROL_CHART:
@@ -305,10 +316,18 @@ static void draw_slider_row(const struct control *c, struct canvas_rect t, int32
 }
 
 /* A text field: its text (the end of it, when it is longer than the box),
- * and a caret after it while it is being typed in. */
+ * and a caret after it while it is being typed in. A secret one shows a
+ * mark for each character. */
 static void draw_field(const struct control *c, struct canvas_rect b, bool editing) {
+    char marks[FACT_VALUE];
     const char *text = c->value;
     int32_t room = b.w - 22, w;
+    if (c->secret) {
+        size_t n = strlen(c->value);
+        memset(marks, '*', n);
+        marks[n] = '\0';
+        text = marks;
+    }
     draw_box(b);
     while (*text != '\0' && canvas_text_width(&s.font, 14.0f, text) > room) {
         text++;
@@ -320,7 +339,6 @@ static void draw_field(const struct control *c, struct canvas_rect b, bool editi
     }
 }
 
-/* Where thumbnail k of row i is. */
 static struct canvas_rect thumb_box(uint32_t i, uint32_t k) {
     int32_t per = thumbs_a_row();
     return (struct canvas_rect){VIEW_X + (int32_t)(k % (uint32_t)per) * (THUMB_W + THUMB_GAP),
@@ -351,24 +369,29 @@ static void draw_thumbs(uint32_t i) {
 
 /* Where row i's long list shows its lines. */
 static struct canvas_rect list_area(uint32_t i) {
-    return (struct canvas_rect){VIEW_X, row_top(i) + LIST_HEAD, WIDTH - VIEW_X - PAD, LIST_ROWS * LIST_ROW + 8};
+    return (struct canvas_rect){VIEW_X, row_top(i) + LIST_HEAD, WIDTH - VIEW_X - PAD, list_lines(&s.row[i]) * LIST_ROW + 8};
 }
 
 /* A long list: its name, and the lines from the first shown on, a folder or
- * a thing with its icon. */
+ * a thing with its icon; the chosen line picked out when the list marks it.
+ * An empty one says so, in the view's words when it has some. */
 static void draw_long_list(uint32_t i) {
     const struct control *c = &s.row[i];
     struct canvas_rect a = list_area(i);
+    enum icon thing = c->item_icon != ICON_NONE ? c->item_icon : ICON_TEXT;
     say(VIEW_X, row_top(i) + 18, 15.0f, c->label, INK);
     draw_box(a);
-    for (uint32_t k = 0; k < LIST_ROWS && s.list_first + k < c->items; k++) {
+    for (uint32_t k = 0; k < (uint32_t)list_lines(c) && s.list_first + k < c->items; k++) {
         const struct list_item *item = &c->item[s.list_first + k];
         int32_t y = a.y + 4 + (int32_t)k * LIST_ROW;
-        icon_draw(&s.win.canvas, item->folder ? ICON_FOLDER : ICON_TEXT, a.x + 10, y + 4, 20);
+        if (c->marked && s.list_first + k == c->chosen && !c->dim) {
+            canvas_round_rect(&s.win.canvas, (struct canvas_rect){a.x + 4, y, a.w - 8, LIST_ROW}, 6, LIT);
+        }
+        icon_draw(&s.win.canvas, item->folder ? ICON_FOLDER : thing, a.x + 10, y + 4, 20);
         say(a.x + 40, y + 19, 14.0f, item->name, INK);
     }
     if (c->items == 0) {
-        say(a.x + 12, a.y + 23, 13.0f, "Nothing here to choose.", GREY);
+        say(a.x + 12, a.y + 23, 13.0f, c->value[0] != '\0' ? c->value : "Nothing here to choose.", GREY);
     }
 }
 
@@ -431,7 +454,7 @@ static void draw_pad(const struct control *c, int32_t y) {
     }
 }
 
-static void draw_row(uint32_t i) {
+static void draw_row_as_it_is(uint32_t i) {
     const struct control *c = &s.row[i];
     int32_t y = row_top(i);
     switch (c->kind) {
@@ -454,6 +477,13 @@ static void draw_row(uint32_t i) {
         draw_named_control(c, control_box(i), y, i == s.editing);
         return;
     }
+}
+
+/* Row i drawn: a dim one all in grey. */
+static void draw_row(uint32_t i) {
+    s.dim = s.row[i].dim;
+    draw_row_as_it_is(i);
+    s.dim = false;
 }
 
 /* The open select's list, over the rows under it. */
@@ -573,7 +603,8 @@ static bool press_a_line(uint32_t i, int32_t x, int32_t y) {
     if (!inside(a, x, y, 0) || y < a.y + 4 || line >= s.row[i].items) {
         return false;
     }
-    s.row[i].chosen = line, s.list_first = 0;
+    s.row[i].chosen = line;
+    s.list_first = s.row[i].marked ? s.list_first : 0; /* a list that keeps its choice stays where it is */
     set(i);
     return true;
 }
@@ -592,12 +623,12 @@ static void wheel_the_rows(uint32_t buttons) {
     draw();
 }
 
-/* The wheel over a view with a long list: its lines move by three; over
- * any other view, its rows move. */
-static void wheel(uint32_t buttons) {
-    for (uint32_t i = 0; i < s.rows; i++) {
-        uint32_t most = s.row[i].items > LIST_ROWS ? s.row[i].items - LIST_ROWS : 0;
-        if (s.row[i].kind != CONTROL_LIST) {
+/* The wheel over a long list: its lines move by three; anywhere else, the
+ * view's rows move. */
+static void wheel(uint32_t buttons, int32_t x, int32_t y) {
+    for (uint32_t i = s.first; i < s.rows; i++) {
+        uint32_t lines = (uint32_t)list_lines(&s.row[i]), most = s.row[i].items > lines ? s.row[i].items - lines : 0;
+        if (s.row[i].kind != CONTROL_LIST || !inside(list_area(i), x, y, 0)) {
             continue;
         }
         if ((buttons & WHEEL_UP) != 0) {
@@ -616,6 +647,9 @@ static void wheel(uint32_t buttons) {
 static void press_on_rows(int32_t x, int32_t y) {
     for (uint32_t i = s.first; i < s.rows; i++) {
         struct control *c = &s.row[i];
+        if (c->dim) {
+            continue;
+        }
         if ((c->kind == CONTROL_THUMBS && press_a_thumb(i, x, y)) || (c->kind == CONTROL_LIST && press_a_line(i, x, y))) {
             return;
         }
@@ -752,7 +786,7 @@ static void on_pointer(const struct window_event *ev) {
     bool down = (ev->buttons & 1u) != 0, pressed = down && (s.buttons & 1u) == 0;
     s.buttons = ev->buttons;
     if ((ev->buttons & (WHEEL_UP | WHEEL_DOWN)) != 0) {
-        wheel(ev->buttons);
+        wheel(ev->buttons, ev->x, ev->y);
         return;
     }
     if (pressed) {

@@ -33,6 +33,25 @@ cc_test(
     deps = [":desktop_settings"],
 )
 
+# The Bluetooth service's status file, read: the panel's sheet and System
+# Settings' Bluetooth view.
+cc_library(
+    name = "btstatus",
+    srcs = ["btstatus.c"],
+    hdrs = ["btstatus.h"],
+    copts = _COPTS,
+    includes = ["."],
+    visibility = ["//userland/ui:__subpackages__"],
+)
+
+cc_test(
+    name = "btstatus_test",
+    size = "small",
+    srcs = ["btstatus_test.c"],
+    copts = _COPTS,
+    deps = [":btstatus"],
+)
+
 # The desktop's clipboard: one text in a named area, put and taken by the
 # programs themselves.
 cc_library(

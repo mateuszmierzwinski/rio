@@ -37,7 +37,7 @@ enum control_kind {
 
 #define THUMB_W 144 /* a thumbnail's size: a screen's shape */
 #define THUMB_H 81
-#define LIST_NAME 64u
+#define LIST_NAME 96u
 
 /* One line of a CONTROL_LIST: a folder to go into, or a thing to pick. */
 struct list_item {
@@ -76,6 +76,11 @@ struct control {
     struct chart_part part[CHART_PARTS]; /* CHART */
     uint32_t parts;
     const struct pad_state *pad; /* PAD: what the controller is doing, the view's */
+    bool dim;    /* drawn grey and not to be pressed: what it sets is not there now (a card that is not plugged in) */
+    bool secret; /* FIELD: a password; a mark is shown for each character typed */
+    bool marked; /* LIST: line `chosen` is picked out (one past the last: none) */
+    uint32_t lines;      /* LIST: how many lines are shown at once; 0: the usual nine */
+    enum icon item_icon; /* LIST: the icon of a line that is no folder; ICON_NONE: a page */
 };
 
 struct pane {

@@ -189,3 +189,32 @@ func TestVisitingADeviceNeverHeard(t *testing.T) {
 		t.Errorf("%q", out.last())
 	}
 }
+
+// Switching Bluetooth on, and asking for a search, both look for devices
+// afresh: the status says a search is going on, and what is heard is listed.
+func TestEnablingAndSearchingLookForDevices(t *testing.T) {
+	for _, verb := range []string{btstate.VerbEnable, btstate.VerbSearch} {
+		out := &keptStatus{}
+		fake := aRoom(&fakePeer{})
+		s := served(fake, out)
+		runFor(t, s, 450*time.Millisecond, btstate.Command{Verb: btstate.VerbDisable}, btstate.Command{Verb: verb})
+		if last := out.last(); !strings.Contains(last, "enabled 1\n") || !strings.Contains(last, "searching 1\n") || !strings.Contains(last, " Mouse\n") {
+			t.Errorf("%s: %q", verb, last)
+		}
+		s.now = func() time.Time { return time.Now().Add(searchFor + time.Second) }
+		s.until = time.Now()
+		runFor(t, s, 450*time.Millisecond)
+		if last := out.last(); strings.Contains(last, "searching") || !strings.Contains(last, " Mouse\n") {
+			t.Errorf("%s, the search over: %q", verb, last)
+		}
+	}
+}
+
+func TestSwitchingOffEndsASearch(t *testing.T) {
+	out := &keptStatus{}
+	s := served(aRoom(&fakePeer{}), out)
+	runFor(t, s, 450*time.Millisecond, btstate.Command{Verb: btstate.VerbSearch}, btstate.Command{Verb: btstate.VerbDisable})
+	if last := out.last(); strings.Contains(last, "searching") || !strings.Contains(last, "enabled 0\n") {
+		t.Errorf("%q", last)
+	}
+}

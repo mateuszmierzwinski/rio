@@ -111,3 +111,53 @@ func (k dirKeys) Load(ssid string) ([32]byte, error) {
 	}
 	return psk, nil
 }
+
+// fileDesk is the service's desk: the settings file System Settings
+// writes, and a directory where the service's status is written and a
+// fresh list is asked for by making a file named "scan".
+type fileDesk struct {
+	settingsPath string
+	dir          string
+	last         string // the settings' text as Settings last read it
+}
+
+func (d *fileDesk) read() string {
+	text, _ := os.ReadFile(d.settingsPath)
+	return string(text)
+}
+
+func (d *fileDesk) Settings() settings {
+	d.last = d.read()
+	return parseSettings(d.last)
+}
+
+func (d *fileDesk) Changed() bool { return d.read() != d.last }
+
+func (d *fileDesk) ScanAsked() bool {
+	return os.Remove(filepath.Join(d.dir, "scan")) == nil
+}
+
+// Post writes the status beside its place and renames it there, so that
+// nobody reads half of it. It is everybody's to read: it names networks,
+// never a key.
+func (d *fileDesk) Post(s status) {
+	if err := os.MkdirAll(d.dir, 0o755); err != nil { // #nosec G301 -- the status is for every program to read
+		return
+	}
+	beside := filepath.Join(d.dir, "status.new")
+	if err := os.WriteFile(beside, []byte(formatStatus(s)), 0o644); err != nil { // #nosec G306 -- the same
+		return
+	}
+	_ = os.Rename(beside, filepath.Join(d.dir, "status"))
+}
+
+// flagDesk is the desk of a run from the command line: the settings its
+// flags made, which never change, and nobody to show a status to.
+type flagDesk struct{ told settings }
+
+func (d flagDesk) Settings() settings { return d.told }
+func (flagDesk) Changed() bool        { return false }
+func (flagDesk) ScanAsked() bool      { return false }
+func (flagDesk) Post(status) {
+	// Nobody reads a status from a run at the command line: its log says how it went.
+}

@@ -30,11 +30,13 @@
 #include "soundeffect.h"
 #include "soundout.h"
 #include "usbin.h"
+#include "btstatus.h"
 #include "netconf.h"
 #include "picture.h"
 #include "wallpaper.h"
 #include "theme.h"
 #include "tzfile.h"
+#include "wifistat.h"
 #include <time.h>
 
 extern char **environ;
@@ -1094,6 +1096,372 @@ static uint32_t about_fill(struct control *out) {
     return n;
 }
 
+/* ── Wi-Fi: the card, the networks heard, and how one is joined ────────── */
+
+enum { WIFI_SWITCH = 1, WIFI_LIST, WIFI_PASSWORD, WIFI_JOIN, WIFI_BAND, WIFI_ADDRESS, WIFI_SCAN };
+
+#define WIFI_TOOL "/sbin/wifid" /* keeps a network's key: the password is read from its standard input */
+#define WIFI_LIST_LINES 5u
+#define VIEW_REOPENED_S 5 /* a view not filled for this long was away: it is looked at afresh */
+
+/* What the view shows and what the person has chosen in it and not joined
+ * yet: kept here, since the rows are made anew every two seconds. */
+static struct {
+    struct wificonf conf;
+    struct wifistat stat;
+    char chosen[WIFI_NAME];
+    char password[FACT_VALUE];
+    char said[FACT_VALUE]; /* what the last press came to; "" when nothing is to be said */
+    struct list_item item[WIFI_NETS];
+    time_t filled;
+} wifi;
+
+/* A file made, empty: its being there is the word. */
+static void make_file(const char *path) {
+    FILE *f = fopen(path, "w");
+    if (f != NULL) {
+        fclose(f);
+    }
+}
+
+/* The settings and the service's status read; a fresh list of networks is
+ * asked for when the view was away. */
+static void wifi_read(void) {
+    const char *text = text_of(WIFI_CONF_PATH);
+    time_t now = time(NULL);
+    wifi.conf = wificonf_parse(text, strlen(text));
+    text = text_of(WIFI_STATUS_PATH);
+    (void)wifistat_parse(text, strlen(text), &wifi.stat);
+    if (now - wifi.filled > VIEW_REOPENED_S) {
+        make_file(WIFI_SCAN_PATH);
+    }
+    wifi.filled = now;
+}
+
+/* The settings written for the service to follow; false when they could not be. */
+static bool wifi_write(void) {
+    char text[WIFI_CONF_BYTES];
+    size_t n;
+    wifi.conf.revision++;
+    n = wificonf_format(&wifi.conf, text);
+    return n != 0 && write_whole(WIFI_CONF_PATH, text, n);
+}
+
+/* The network chosen in the list, as it is heard now; NULL when none is
+ * chosen or it is heard no longer. Its place in the list into *at. */
+static const struct wifi_net *wifi_chosen(uint32_t *at) {
+    for (uint32_t i = 0; i < wifi.stat.count; i++) {
+        if (wifi.chosen[0] != '\0' && strcmp(wifi.stat.net[i].name, wifi.chosen) == 0) {
+            *at = i;
+            return &wifi.stat.net[i];
+        }
+    }
+    *at = wifi.stat.count;
+    return NULL;
+}
+
+/* The card, the switch and how things stand. */
+static void wifi_card_rows(struct control *out, uint32_t *n) {
+    char line[WIFI_LINE];
+    struct control *c;
+    if (wifi.stat.adapter) {
+        fact_add(out, n, FACT_NO_SHARE, "Wi-Fi card", "USB Wi-Fi card (AIC8800), address %s", wifi.stat.address);
+    } else if (strcmp(wifi.stat.state, "stopped") == 0) {
+        fact_add(out, n, FACT_NO_SHARE, "Wi-Fi card", "Not looked for: the Wi-Fi service is not running.");
+    } else {
+        fact_add(out, n, FACT_NO_SHARE, "Wi-Fi card", "USB Wi-Fi card is not detected. Plug it in: it is found by itself.");
+    }
+    c = row(out, n, CONTROL_SWITCH, WIFI_SWITCH, "Wi-Fi");
+    if (c != NULL) {
+        c->level = wifi.stat.adapter && !wifi.conf.off ? 1 : 0;
+    }
+    wifistat_says(&wifi.stat, line);
+    fact_add(out, n, FACT_NO_SHARE, "Status", "%s", wifi.said[0] != '\0' ? wifi.said : line);
+}
+
+/* The networks heard, the password's field and the button that joins. */
+static void wifi_network_rows(struct control *out, uint32_t *n) {
+    struct control *c = row(out, n, CONTROL_LIST, WIFI_LIST, "Networks");
+    uint32_t at = 0;
+    const struct wifi_net *chosen = wifi_chosen(&at);
+    for (uint32_t i = 0; i < wifi.stat.count; i++) {
+        wifistat_net_line(&wifi.stat, &wifi.stat.net[i], wifi.item[i].name, sizeof wifi.item[i].name);
+        wifi.item[i].folder = false;
+    }
+    if (c != NULL) {
+        c->item = wifi.item, c->items = wifi.conf.off || !wifi.stat.adapter ? 0 : wifi.stat.count;
+        c->marked = true, c->chosen = at, c->lines = WIFI_LIST_LINES, c->item_icon = ICON_BROWSER;
+        snprintf(c->value, sizeof c->value, "%s",
+                 !wifi.stat.adapter ? "No Wi-Fi card." : (wifi.conf.off ? "Wi-Fi is off." : "Listening for networks..."));
+    }
+    c = row(out, n, CONTROL_FIELD, WIFI_PASSWORD, chosen != NULL && chosen->known ? "New password" : "Password");
+    if (c != NULL) {
+        snprintf(c->value, sizeof c->value, "%s", wifi.password);
+        c->secret = true;
+    }
+    c = row(out, n, CONTROL_BUTTON, WIFI_JOIN, "Join");
+    if (c != NULL && chosen != NULL) {
+        snprintf(c->label, sizeof c->label, "Join %.32s", chosen->name);
+    }
+}
+
+/* The card's configuration: the band, and how the address is got. */
+static void wifi_setup_rows(struct control *out, uint32_t *n) {
+    struct control *c = row(out, n, CONTROL_SELECT, WIFI_BAND, "Band");
+    option_add(c, "Automatic (5 GHz preferred)", wifi.conf.band == WIFI_BAND_ANY);
+    option_add(c, "5 GHz only", wifi.conf.band == WIFI_BAND_5);
+    option_add(c, "2.4 GHz only", wifi.conf.band == WIFI_BAND_2G4);
+    c = row(out, n, CONTROL_SELECT, WIFI_ADDRESS, "IP address");
+    option_add(c, "This computer's own", wifi.conf.keep);
+    option_add(c, "From the network (DHCP)", !wifi.conf.keep);
+    (void)row(out, n, CONTROL_BUTTON, WIFI_SCAN, "Scan again");
+}
+
+/* Rows from..n made dim: what they set is not there now. */
+static void dim_from(struct control *out, uint32_t from, uint32_t n) {
+    for (uint32_t i = from; i < n; i++) {
+        out[i].dim = true;
+    }
+}
+
+static uint32_t wifi_fill(struct control *out) {
+    uint32_t n = 0;
+    wifi_read();
+    wifi_card_rows(out, &n);
+    wifi_network_rows(out, &n);
+    wifi_setup_rows(out, &n);
+    if (!wifi.stat.adapter) {
+        dim_from(out, 1, n); /* all but the line that says the card is not there */
+    }
+    return n;
+}
+
+/* A program run with `text` and a line's end as its standard input, and
+ * waited for: true when it ended well. The program is started itself: no
+ * shell reads its arguments. */
+static bool fed_to(char *const argv[], const char *text) {
+    posix_spawn_file_actions_t from_the_pipe;
+    int ends[2], status = 0;
+    pid_t pid = 0;
+    bool started = false;
+    if (pipe(ends) != 0) {
+        return false;
+    }
+    if (posix_spawn_file_actions_init(&from_the_pipe) == 0) {
+        (void)posix_spawn_file_actions_adddup2(&from_the_pipe, ends[0], STDIN_FILENO);
+        (void)posix_spawn_file_actions_addclose(&from_the_pipe, ends[1]);
+        started = posix_spawn(&pid, argv[0], &from_the_pipe, NULL, argv, environ) == 0;
+        (void)posix_spawn_file_actions_destroy(&from_the_pipe);
+    }
+    close(ends[0]);
+    if (started) {
+        started = write(ends[1], text, strlen(text)) == (ssize_t)strlen(text) && write(ends[1], "\n", 1) == 1;
+    }
+    close(ends[1]);
+    return pid != 0 && waitpid(pid, &status, 0) == pid && started && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+/* The typed password made into the network's key and kept by the service's
+ * own tool; the password is then wiped here, and was written nowhere.
+ * NULL, or what is wrong. */
+static const char *wifi_keep_password(const char *network) {
+    char *const argv[] = {(char *)WIFI_TOOL, (char *)"-password", (char *)network, NULL};
+    size_t typed = strlen(wifi.password);
+    bool kept = typed >= 8u && typed <= 63u && fed_to(argv, wifi.password);
+    explicit_bzero(wifi.password, sizeof wifi.password);
+    if (typed < 8u || typed > 63u) {
+        return "A Wi-Fi password is 8 to 63 characters.";
+    }
+    return kept ? NULL : "The password could not be kept. Nothing was changed.";
+}
+
+/* Join: the chosen network, with the password typed or the key kept. */
+static const char *wifi_join(void) {
+    uint32_t at = 0;
+    const struct wifi_net *net = wifi_chosen(&at);
+    const char *fault = NULL;
+    if (net == NULL) {
+        return "Choose a network in the list first.";
+    }
+    if (!net->wpa2) {
+        return "This network is not guarded by WPA2 with a password: it cannot be joined yet.";
+    }
+    if (wifi.password[0] != '\0') {
+        fault = wifi_keep_password(net->name);
+    } else if (!net->known) {
+        fault = "Type this network's password first.";
+    }
+    if (fault != NULL) {
+        return fault;
+    }
+    snprintf(wifi.conf.network, sizeof wifi.conf.network, "%s", net->name);
+    wifi.conf.off = false;
+    return wifi_write() ? NULL : "The setting could not be saved.";
+}
+
+/* A setting changed and written at once: the service follows it. */
+static const char *wifi_set(const struct control *c) {
+    switch (c->id) {
+    case WIFI_SWITCH:
+        wifi.conf.off = c->level == 0;
+        break;
+    case WIFI_BAND:
+        wifi.conf.band = c->chosen == 1u ? WIFI_BAND_5 : (c->chosen == 2u ? WIFI_BAND_2G4 : WIFI_BAND_ANY);
+        break;
+    default:
+        wifi.conf.keep = c->chosen == 0u;
+        break;
+    }
+    return wifi_write() ? NULL : "The setting could not be saved.";
+}
+
+static void wifi_act(const struct control *c) {
+    const char *fault = NULL;
+    switch (c->id) {
+    case WIFI_LIST:
+        if (c->chosen < wifi.stat.count && strcmp(wifi.chosen, wifi.stat.net[c->chosen].name) != 0) {
+            snprintf(wifi.chosen, sizeof wifi.chosen, "%s", wifi.stat.net[c->chosen].name);
+            explicit_bzero(wifi.password, sizeof wifi.password);
+        }
+        break;
+    case WIFI_PASSWORD:
+        snprintf(wifi.password, sizeof wifi.password, "%s", c->value);
+        return; /* typing leaves what was said standing */
+    case WIFI_JOIN:
+        fault = wifi_join();
+        break;
+    case WIFI_SCAN:
+        make_file(WIFI_SCAN_PATH);
+        break;
+    default:
+        fault = wifi_set(c);
+        break;
+    }
+    snprintf(wifi.said, sizeof wifi.said, "%s", fault != NULL ? fault : "");
+}
+
+/* ── Bluetooth: the dongle, the devices found, and a search for them ───── */
+
+enum { BT_SWITCH = 1, BT_LIST, BT_CONNECT, BT_SEARCH };
+
+#define BT_LIST_LINES 6u
+
+static struct {
+    struct btstatus stat;
+    char chosen[BTSTATUS_ADDRESS];
+    struct list_item item[BTSTATUS_DEVICES];
+    uint32_t told; /* commands given so far: each one's file has a name of its own */
+} bt;
+
+/* The device chosen in the list, as it is listed now; NULL when none is.
+ * Its place in the list into *at. */
+static const struct btstatus_device *bt_chosen(uint32_t *at) {
+    for (uint32_t i = 0; i < bt.stat.count; i++) {
+        if (bt.chosen[0] != '\0' && strcmp(bt.stat.device[i].address, bt.chosen) == 0) {
+            *at = i;
+            return &bt.stat.device[i];
+        }
+    }
+    *at = bt.stat.count;
+    return NULL;
+}
+
+/* How Bluetooth stands, in a line, into out. */
+static void bt_says(char *out, size_t room) {
+    if (!bt.stat.present) {
+        snprintf(out, room, "USB Bluetooth dongle is not detected.");
+    } else if (!bt.stat.enabled) {
+        snprintf(out, room, "Bluetooth is off.");
+    } else if (bt.stat.searching) {
+        snprintf(out, room, "Searching for devices...");
+    } else if (bt.stat.note[0] != '\0') {
+        snprintf(out, room, "%s", bt.stat.note);
+    } else {
+        snprintf(out, room, "%u device%s found.", (unsigned)bt.stat.count, bt.stat.count == 1u ? "" : "s");
+    }
+}
+
+/* The devices found, each with what is known of it. */
+static void bt_list_row(struct control *out, uint32_t *n) {
+    struct control *c = row(out, n, CONTROL_LIST, BT_LIST, "Devices");
+    uint32_t at = 0;
+    (void)bt_chosen(&at);
+    for (uint32_t i = 0; i < bt.stat.count; i++) {
+        const struct btstatus_device *d = &bt.stat.device[i];
+        snprintf(bt.item[i].name, sizeof bt.item[i].name, "%s%s", d->name, d->connected ? "  (connected)" : (d->paired ? "  (paired)" : ""));
+        bt.item[i].folder = false;
+    }
+    if (c != NULL) {
+        c->item = bt.item, c->items = bt.stat.enabled ? bt.stat.count : 0;
+        c->marked = true, c->chosen = at, c->lines = BT_LIST_LINES, c->item_icon = ICON_APP;
+        snprintf(c->value, sizeof c->value, "%s",
+                 !bt.stat.present ? "No Bluetooth dongle." : !bt.stat.enabled ? "Bluetooth is off." : (bt.stat.searching ? "Searching for devices..." : "No devices found. Put the device into pairing mode and search again."));
+    }
+}
+
+static uint32_t bluetooth_fill(struct control *out) {
+    char line[FACT_VALUE];
+    uint32_t n = 0, at = 0;
+    struct control *c;
+    const struct btstatus_device *chosen;
+    (void)btstatus_parse(text_of(BTSTATUS_PATH), &bt.stat);
+    chosen = bt_chosen(&at);
+    if (bt.stat.present) {
+        fact_add(out, &n, FACT_NO_SHARE, "Bluetooth dongle", "USB Bluetooth dongle, address %s", bt.stat.address);
+    } else {
+        fact_add(out, &n, FACT_NO_SHARE, "Bluetooth dongle", "USB Bluetooth dongle is not detected.");
+    }
+    c = row(out, &n, CONTROL_SWITCH, BT_SWITCH, "Bluetooth");
+    if (c != NULL) {
+        c->level = bt.stat.present && bt.stat.enabled ? 1 : 0;
+    }
+    bt_says(line, sizeof line);
+    fact_add(out, &n, FACT_NO_SHARE, "Status", "%s", line);
+    bt_list_row(out, &n);
+    c = row(out, &n, CONTROL_BUTTON, BT_CONNECT, "Connect");
+    if (c != NULL && chosen != NULL) {
+        snprintf(c->label, sizeof c->label, "Connect %.30s", chosen->name);
+    }
+    if (c != NULL) {
+        c->dim = chosen == NULL || chosen->connected;
+    }
+    (void)row(out, &n, CONTROL_BUTTON, BT_SEARCH, "Search devices");
+    if (!bt.stat.present) {
+        dim_from(out, 1, n);
+    }
+    return n;
+}
+
+/* One command for the Bluetooth service. */
+static void bt_tell(const char *command) {
+    (void)btstatus_tell(BTSTATUS_COMMANDS, 's', bt.told++, command);
+}
+
+static void bluetooth_act(const struct control *c) {
+    char command[48];
+    uint32_t at = 0;
+    const struct btstatus_device *chosen = bt_chosen(&at);
+    switch (c->id) {
+    case BT_SWITCH:
+        bt_tell(c->level != 0 ? "enable\n" : "disable\n");
+        return;
+    case BT_SEARCH:
+        bt_tell("search\n");
+        return;
+    case BT_LIST:
+        if (c->chosen < bt.stat.count) {
+            snprintf(bt.chosen, sizeof bt.chosen, "%s", bt.stat.device[c->chosen].address);
+        }
+        return;
+    default:
+        if (chosen != NULL) {
+            snprintf(command, sizeof command, "connect %s\n", chosen->address);
+            bt_tell(command);
+        }
+        return;
+    }
+}
+
 /* ── Game Controllers: the pads there are, and what each is doing ──────── */
 
 static struct pad controllers[PADS_MAX];
@@ -1150,6 +1518,8 @@ static const struct pane all_panes[] = {
     {.name = "Display", .icon = ICON_MONITOR, .about = "The screen this computer shows on.", .fill = display_fill, .act = display_act},
     {.name = "Date & Time", .icon = ICON_CALENDAR, .about = "The time zone this computer keeps.", .fill = time_fill, .act = time_act},
     {.name = "Network", .icon = ICON_BROWSER, .about = "This computer's name, and how it is connected.", .fill = network_fill, .act = network_act},
+    {.name = "Wi-Fi", .icon = ICON_BROWSER, .about = "The Wi-Fi card, the networks it hears, and the one this computer is on.", .fill = wifi_fill, .act = wifi_act},
+    {.name = "Bluetooth", .icon = ICON_APP, .about = "The Bluetooth dongle and the devices near it.", .fill = bluetooth_fill, .act = bluetooth_act},
     {.name = "Storage", .icon = ICON_DRIVE, .about = "The disks in use and how full they are.", .fill = storage_fill},
     {.name = "Memory", .icon = ICON_MEMORY, .about = "Where this computer's memory is right now.", .fill = memory_fill},
     {.name = "Sound", .icon = ICON_MEDIA, .about = "Where sound goes, and how it is shaped.", .fill = sound_fill, .act = sound_act, .say = sound_say},

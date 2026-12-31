@@ -924,7 +924,7 @@ static enum panel_status status_icon_at(int32_t x, int32_t y) {
 
 /* ── the Bluetooth sheet (Matt, 2026-12-30, plan P1.8) ─────────────────── */
 
-#define BT_COMMANDS "/run/bluetoothd.cmd.d"
+#define BT_COMMANDS BTSTATUS_COMMANDS
 
 static void close_bluetooth(void) {
     if (d.btsheet != 0) {
@@ -948,20 +948,10 @@ static void open_bluetooth(void) {
     }
 }
 
-/* One command for the Bluetooth service: a file in its directory, written
- * under a hidden name and renamed, so the service never reads half of one. */
+/* One command for the Bluetooth service (btstatus.h). */
 static void tell_bluetooth(const char *command) {
     static uint32_t serial;
-    char part[96], whole[96];
-    FILE *f;
-    snprintf(part, sizeof part, BT_COMMANDS "/.d%u", serial);
-    snprintf(whole, sizeof whole, BT_COMMANDS "/d%08u", serial++);
-    f = fopen(part, "w");
-    if (f != NULL) {
-        fputs(command, f);
-        fclose(f);
-        (void)rename(part, whole);
-    }
+    (void)btstatus_tell(BT_COMMANDS, 'd', serial++, command);
 }
 
 /* The pointer while the Bluetooth sheet is open. True when the sheet took
@@ -2055,7 +2045,7 @@ struct looked {
     char net_text[PANEL_STATUS_TEXT], sound_text[PANEL_STATUS_TEXT];
     bool bt_there, bt_on;
     char bt_text[PANEL_STATUS_TEXT];
-    struct btsheet_state bt;
+    struct btstatus bt;
     char blank[LAUNCH_UNFORMATTED][LAUNCH_DISK_NAME]; /* the disks that are not formatted */
     uint32_t blanks;
     struct launch_volume volume[LAUNCH_VOLUMES]; /* the mounted volumes of disks that may be pulled out */

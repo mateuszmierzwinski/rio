@@ -20,6 +20,7 @@ type link struct {
 	net       aicfmac.Network
 	station   byte
 	qos       bool
+	b         aicfmac.Bringup               // the station it was joined as
 	confirmed uint32                        // frames sent that asked to be confirmed
 	note      func(format string, v ...any) // what happens on the link while it is kept
 }
@@ -59,8 +60,22 @@ func choose(nets []aicfmac.Network, ssid string, only band) (aicfmac.Network, er
 	return aicfmac.Network{}, errNotHeard
 }
 
+// forgetTheLastLink drops what is left of a link that ended: the firmware's
+// word that it ended (it comes after a leaving this side asked for, too)
+// and frames that came on it. Left in place they would end the next link
+// as it begins.
+func (m *messenger) forgetTheLastLink() {
+	for {
+		if _, more := m.pull(aicfmac.MsgDisconnected); !more {
+			break
+		}
+	}
+	m.frames = nil
+}
+
 // associate asks the firmware to join and waits for what became of it.
 func associate(m *messenger, b aicfmac.Bringup, n aicfmac.Network) (*link, error) {
+	m.forgetTheLastLink()
 	status, err := m.Ask(aicfmac.Connect(b.Interface, n, wpa.RSNElement), aicfmac.MsgConnect+1)
 	if err != nil {
 		return nil, err
@@ -77,7 +92,7 @@ func associate(m *messenger, b aicfmac.Bringup, n aicfmac.Network) (*link, error
 			if c.Status != 0 {
 				return nil, fmt.Errorf("%w (802.11 status %d)", errRefused, c.Status)
 			}
-			return &link{net: n, station: c.Station, qos: c.QoS}, nil
+			return &link{net: n, b: b, station: c.Station, qos: c.QoS}, nil
 		}
 		if err := m.take(time.Until(deadline)); err != nil {
 			return nil, fmt.Errorf("%w (waiting to be let in)", err)
@@ -125,10 +140,16 @@ func (m *messenger) nextEAPOL(within time.Duration) ([]byte, error) {
 
 // handshake does the four messages with the access point and installs the
 // keys they agree. A frame the handshake refuses is passed over, as one
-// sent twice is; a wrong password shows as the third message's code being wrong.
+// sent twice is. A wrong password shows as the access point not going on
+// once it was answered (it says nothing, or drops the station), or as the
+// third message's code being wrong.
 func (l *link) handshake(m *messenger, b aicfmac.Bringup, hs *wpa.Handshake) error {
+	answered := false
 	for deadline := time.Now().Add(handshakeWithin); !hs.Done(); {
 		eapol, err := m.nextEAPOL(time.Until(deadline))
+		if answered && (errors.Is(err, errNothingCame) || errors.Is(err, errDropped)) {
+			return fmt.Errorf("%w (the access point did not go on after the answer: %s)", errWrongPassword, err.Error())
+		}
 		if err != nil {
 			return fmt.Errorf("the key handshake: %w", err)
 		}
@@ -139,26 +160,32 @@ func (l *link) handshake(m *messenger, b aicfmac.Bringup, hs *wpa.Handshake) err
 		if err != nil {
 			continue
 		}
-		if err := l.send(m, b, reply); err != nil {
+		if err := l.answer(m, b, reply, keys); err != nil {
 			return err
 		}
-		if keys != nil {
-			if err := l.install(m, b, keys); err != nil {
-				return fmt.Errorf("installing the keys: %w", err)
-			}
-		}
+		answered = true
 	}
 	_, err := m.Ask(aicfmac.OpenPort(l.station), aicfmac.MsgControlPort+1)
 	return err
 }
 
-// join joins the network of this name with its key: scan, choose, be let
-// in, agree the keys.
-func join(m *messenger, b aicfmac.Bringup, want wanted, psk [32]byte, random randomSource, logger *log.Logger) (*link, *wpa.Handshake, error) {
-	nets, err := scan(m, b)
-	if err != nil {
-		return nil, nil, err
+// answer sends a handshake frame's reply and installs the keys it brought, if any.
+func (l *link) answer(m *messenger, b aicfmac.Bringup, reply []byte, keys *wpa.Keys) error {
+	if err := l.send(m, b, reply); err != nil {
+		return err
 	}
+	if keys == nil {
+		return nil
+	}
+	if err := l.install(m, b, keys); err != nil {
+		return fmt.Errorf("installing the keys: %w", err)
+	}
+	return nil
+}
+
+// join joins the network of this name, among those just heard, with its
+// key: choose, be let in, agree the keys.
+func join(m *messenger, b aicfmac.Bringup, nets []aicfmac.Network, want wanted, psk [32]byte, random randomSource, logger *log.Logger) (*link, *wpa.Handshake, error) {
 	n, err := choose(nets, want.ssid, want.only)
 	if err != nil {
 		return nil, nil, err

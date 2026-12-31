@@ -185,3 +185,35 @@ func BenchmarkParseCommand(b *testing.B) {
 		_, _ = ParseCommand("connect a1:b2:c3:d4:e5:f6")
 	}
 }
+
+func TestASearchIsACommandAndIsSaidInTheStatus(t *testing.T) {
+	if c, err := ParseCommand("search\n"); err != nil || c.Verb != VerbSearch {
+		t.Errorf("%+v %v", c, err)
+	}
+	if _, err := ParseCommand("search everything"); !errors.Is(err, ErrNotACommand) {
+		t.Errorf("a search with words after it: %v", err)
+	}
+	got := Status{Present: true, Enabled: true, Searching: true}.Text()
+	if got != "present 1\nenabled 1\naddress 00:00:00:00:00:00\nsearching 1\n" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestClearBeginsTheListAgainButKeepsWhatIsInUse(t *testing.T) {
+	table := NewTable()
+	table.Note(named(1, "mouse", -40), t0)
+	table.Note(named(2, "other", -50), t0)
+	table.MarkConnected(hci.Address{1, 2, 3, 4, 5, 1}, true)
+	table.Clear()
+	if got := table.Listed(); len(got) != 1 || got[0].Name != "mouse" {
+		t.Errorf("%+v", got)
+	}
+}
+
+func BenchmarkClear(b *testing.B) {
+	table := NewTable()
+	for b.Loop() {
+		table.Note(named(1, "mouse", -40), t0)
+		table.Clear()
+	}
+}

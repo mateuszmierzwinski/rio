@@ -190,7 +190,7 @@ static void sample_sound(struct panel_state *st, const char *areas) {
 
 /* What the Bluetooth service last wrote: whether there is a controller, whether it is on, and the words for it. */
 static void sample_bluetooth(struct panel_state *st, const char *status) {
-    st->bt_there = btsheet_parse(status, &st->bt);
+    st->bt_there = btstatus_parse(status, &st->bt);
     st->bt_on = st->bt_there && st->bt.enabled;
     snprintf(st->bt_text, sizeof st->bt_text, "%s", st->bt_on ? "Bluetooth: on" : "Bluetooth: off");
 }

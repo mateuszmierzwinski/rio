@@ -38,11 +38,12 @@ type Table struct {
 
 // Status is everything the desktop is told.
 type Status struct {
-	Present bool // there is a controller
-	Enabled bool // its radio is in use
-	Address hci.Address
-	Devices []Device
-	Note    string // the last thing that happened, for a person: "" when nothing
+	Present   bool // there is a controller
+	Enabled   bool // its radio is in use
+	Searching bool // a search a person asked for is going on
+	Address   hci.Address
+	Devices   []Device
+	Note      string // the last thing that happened, for a person: "" when nothing
 }
 
 // The commands the desktop may give.
@@ -50,6 +51,7 @@ const (
 	VerbEnable  = "enable"
 	VerbDisable = "disable"
 	VerbConnect = "connect"
+	VerbSearch  = "search" // look for devices afresh: the list begins again
 )
 
 // Command is one line the desktop wrote.

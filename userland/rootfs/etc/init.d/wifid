@@ -3,8 +3,9 @@ description="Wi-Fi: the adapter's firmware loaded, and the system's network kept
 command=/sbin/wifid
 command_args="-service"
 # In the background, in the default runlevel: nothing waits for it. With no
-# adapter it cannot open /dev/wifi and leaves; it is tried again a few times
-# and then left alone until the next boot. With no network named it waits.
+# adapter it waits for one to be plugged in; with no network named it listens
+# for networks. It follows /etc/rio/wifi.conf as System Settings changes it,
+# and says how it stands in /run/wifi/status.
 respawn_policy=always
 respawn_delay=2s..30s
 respawn_max=5

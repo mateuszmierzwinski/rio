@@ -134,6 +134,24 @@ cc_test(
     deps = [":tzfile"],
 )
 
+# The Wi-Fi view's two files: the service's status and the settings it
+# follows. Pure and host-tested (the status names what is on the air).
+cc_library(
+    name = "wifistat",
+    srcs = ["src/wifistat.c"],
+    hdrs = ["src/wifistat.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "wifistat_test",
+    size = "small",
+    srcs = ["test/wifistat_test.c"],
+    copts = _COPTS,
+    deps = [":wifistat"],
+)
+
 # The Xbox controller's layout as a picture's parts. Pure and host-tested.
 cc_library(
     name = "padview",
@@ -167,6 +185,7 @@ cc_binary(
     deps = [
         "//userland/soundd:usbin",
         "//userland/ui/libui",
+        "//userland/ui/protocol:btstatus",
         "//userland/ui/protocol:desktop_settings",
         "//userland/ui/protocol:pads",
         ":facts",
@@ -177,5 +196,6 @@ cc_binary(
         ":soundeffect",
         ":soundout",
         ":tzfile",
+        ":wifistat",
     ],
 )

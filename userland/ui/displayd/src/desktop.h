@@ -54,7 +54,7 @@ struct panel_state {
     char net_text[PANEL_STATUS_TEXT], sound_text[PANEL_STATUS_TEXT]; /* what their tips say */
     bool bt_there, bt_on;     /* a Bluetooth controller is there (its icon is drawn only then); its radio is in use */
     char bt_text[PANEL_STATUS_TEXT];
-    struct btsheet_state bt;  /* what the Bluetooth service last said, whole: for the sheet its icon opens */
+    struct btstatus bt;  /* what the Bluetooth service last said, whole: for the sheet its icon opens */
     const struct canvas_font *font; /* NULL: no words */
 };
 

@@ -32,6 +32,17 @@ It pairs with nothing yet: the security manager, notifications and HID over GATT
 outlasts every deadline here whenever the controller has nothing to say; two runs hung that way before it was found
 (the Go runtime's own stack dump showed the read).
 
+## What the desktop asks
+
+While it serves, the service writes its status to `/run/bluetoothd.status` and takes commands as files in
+`/run/bluetoothd.cmd.d`, one line each: `enable`, `disable`, `connect <address>` and `search`. The panel's
+Bluetooth sheet and System Settings' Bluetooth view both read the one and write the other
+(`userland/ui/protocol/btstatus.h`).
+
+**Switching Bluetooth on searches for devices, and so does `search`** (Matt, 2026-12-31): the list begins again,
+the scan is started anew, and for ten seconds the status carries `searching 1`. The search hears low-energy
+devices; classic ones are not listed, since nothing here can use one yet.
+
 ## The firmware
 
 Realtek's files are not in this repository and never will be. On the build machine they are fetched into

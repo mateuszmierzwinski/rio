@@ -16,6 +16,8 @@ const (
 	hearFor = 300 * time.Millisecond
 	// forgetAfter is how long a device stays listed once it is no longer heard.
 	forgetAfter = 30 * time.Second
+	// searchFor is how long a search a person asked for is said to be going on.
+	searchFor = 10 * time.Second
 )
 
 var (
@@ -39,6 +41,7 @@ type service struct {
 	now     func() time.Time
 	id      identity
 	enabled bool
+	until   time.Time // a search a person asked for goes on until then
 	note    string
 	said    string // the status as last written: written again only when it changes
 }
@@ -129,7 +132,7 @@ func (s *service) note1(e hci.Event) {
 // publish writes the status when it differs from the one last written.
 func (s *service) publish() {
 	s.table.Forget(s.now().Add(-forgetAfter))
-	status := btstate.Status{Present: true, Enabled: s.enabled, Address: s.id.Address, Note: s.note}
+	status := btstate.Status{Present: true, Enabled: s.enabled, Searching: s.enabled && s.now().Before(s.until), Address: s.id.Address, Note: s.note}
 	if s.enabled {
 		status.Devices = s.table.Listed()
 	}
@@ -145,14 +148,15 @@ func (s *service) publish() {
 }
 
 // obey does one thing the desktop asked. What came of it is the note.
+// Switching Bluetooth on searches for devices, as asking for a search
+// does (Matt, 2026-12-31).
 func (s *service) obey(ctx context.Context, cmd btstate.Command) {
 	var err error
 	switch cmd.Verb {
-	case btstate.VerbEnable:
-		s.enabled = true
-		err = s.scan(ctx, true)
+	case btstate.VerbEnable, btstate.VerbSearch:
+		err = s.search(ctx)
 	case btstate.VerbDisable:
-		s.enabled = false
+		s.enabled, s.until = false, time.Time{}
 		err = s.scan(ctx, false)
 	case btstate.VerbConnect:
 		err = s.visit(ctx, cmd.Address)
@@ -160,6 +164,19 @@ func (s *service) obey(ctx context.Context, cmd btstate.Command) {
 	if err != nil {
 		s.note = fmt.Sprintf("%s: %v", cmd.Verb, err)
 	}
+}
+
+// search looks for devices afresh: Bluetooth is on from here, the list
+// begins again, the scan is started anew, and for searchFor the status
+// says a search is going on.
+func (s *service) search(ctx context.Context) error {
+	s.enabled, s.note = true, ""
+	s.table.Clear()
+	if err := s.scan(ctx, false); err != nil {
+		return err
+	}
+	s.until = s.now().Add(searchFor)
+	return s.scan(ctx, true)
 }
 
 // retryAfter is how long the service leaves a paired device alone after going to it by itself.

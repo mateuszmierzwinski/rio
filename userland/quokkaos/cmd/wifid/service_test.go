@@ -18,18 +18,20 @@ import (
 // in, does its side of the key handshake, and then stays or drops it.
 type network struct {
 	adapter
-	psk         [32]byte
-	station     wpa.Address
-	bssid       wpa.Address
-	anonce      wpa.Nonce
-	kck, kek    wpa.Key
-	replay      uint64
-	keys        int  // keys the station installed
-	open        bool // the port
-	linkUps     [][]byte
-	linkDowns   int
-	drops       bool // once joined, the access point drops the station
-	disconnects int
+	psk             [32]byte
+	station         wpa.Address
+	bssid           wpa.Address
+	anonce          wpa.Nonce
+	kck, kek        wpa.Key
+	replay          uint64
+	keys            int  // keys the station installed
+	open            bool // the port
+	linkUps         [][]byte
+	linkDowns       int
+	drops           bool // once joined, the access point drops the station
+	bringUps        int
+	pulledAfterScan bool // the card goes once a scan was answered
+	disconnects     int
 }
 
 func newNetwork(t *testing.T, passphrase string) *network {
@@ -109,6 +111,9 @@ func (n *network) Write(to byte, t []byte) error {
 	case aicfmac.MsgScanStart:
 		n.inbox = append(n.inbox, packet{kind: packetBytes, bytes: message(aicfmac.MsgScanAccepted, nil)},
 			packet{kind: packetBytes, bytes: secured("Home net", n.bssid)}, packet{kind: packetBytes, bytes: message(aicfmac.MsgScanDone, nil)})
+		if n.pulledAfterScan {
+			n.inbox = append(n.inbox, packet{kind: packetWent})
+		}
 	case aicfmac.MsgConnect:
 		ind := make([]byte, 20)
 		copy(ind[2:], n.bssid[:])
@@ -123,8 +128,10 @@ func (n *network) Write(to byte, t []byte) error {
 		n.inbox = append(n.inbox, packet{kind: packetBytes, bytes: message(id+1, nil)})
 	case aicfmac.MsgDisconnect:
 		n.disconnects++
-		n.inbox = append(n.inbox, packet{kind: packetBytes, bytes: message(id+1, nil)})
+		n.inbox = append(n.inbox, packet{kind: packetBytes, bytes: message(id+1, nil)},
+			packet{kind: packetBytes, bytes: message(aicfmac.MsgDisconnected, make([]byte, 6))}) // as the firmware does: the leaving asked for is also told
 	case aicfmac.MsgGetAddress:
+		n.bringUps++
 		n.inbox = append(n.inbox, packet{kind: packetBytes, bytes: message(id+1, n.station[:])})
 	default:
 		return n.adapter.Write(to, t)
@@ -180,7 +187,7 @@ func (c *counted) Sleep(time.Duration) {
 
 func serviceOver(n *network, psk [32]byte, hold time.Duration, c *counted) *service {
 	return &service{dev: n, files: noFiles{}, keys: oneKey{psk: psk}, random: fixedRandom{}, sleep: c,
-		logger: log.New(io.Discard, "", 0), ssid: "Home net", hold: hold, keepAddress: true}
+		logger: log.New(io.Discard, "", 0), desk: flagDesk{told: settings{network: "Home net", keepAddress: true}}, hold: hold, oneWish: true}
 }
 
 func TestTheServiceJoinsAndGivesTheLinkToTheKernel(t *testing.T) {
@@ -223,9 +230,160 @@ func TestTheServiceEndsOnAMissingKeyOrAnotherNetworksName(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	c := &counted{stop: stop, after: 1}
 	s = serviceOver(newNetwork(t, "the right one"), n.psk, 0, c)
-	s.ssid = "Another net"
+	s.desk = flagDesk{told: settings{network: "Another net"}}
 	if err := s.serve(ctx); err != nil || c.sleeps != 1 {
 		t.Fatalf("a network that is not heard is waited for: %v, %d waits", err, c.sleeps)
+	}
+}
+
+// scripted is a desk whose settings change as written: each call of
+// Settings gives the next of them, Changed says yes at every `every`th
+// asking, and after the last settings were given the next change stops
+// the service instead.
+type scripted struct {
+	told   []settings
+	given  int
+	asked  int
+	every  int
+	scans  int // fresh lists still to be asked for
+	posts  []status
+	stop   context.CancelFunc
+	states []string
+}
+
+// standing is the last status posted while the service ran: the one
+// before its word that it stopped.
+func (d *scripted) standing() status { return d.posts[len(d.posts)-2] }
+
+func (d *scripted) Settings() settings {
+	d.given++
+	return d.told[min(d.given, len(d.told))-1]
+}
+
+func (d *scripted) Changed() bool {
+	d.asked++
+	if d.asked%d.every != 0 {
+		return false
+	}
+	if d.given >= len(d.told) {
+		d.stop()
+		return false
+	}
+	return true
+}
+
+func (d *scripted) ScanAsked() bool {
+	d.scans--
+	return d.scans >= 0
+}
+
+func (d *scripted) Post(s status) {
+	d.posts = append(d.posts, s)
+	if len(d.states) == 0 || d.states[len(d.states)-1] != s.state {
+		d.states = append(d.states, s.state)
+	}
+}
+
+func followed(n device, psk [32]byte, d *scripted) (*service, context.Context) {
+	ctx, stop := context.WithCancel(context.Background())
+	d.stop = stop
+	return &service{dev: n, files: noFiles{}, keys: oneKey{psk: psk}, random: fixedRandom{}, sleep: &counted{stop: stop, after: 3},
+		logger: log.New(io.Discard, "", 0), desk: d}, ctx
+}
+
+func TestWithNoNetworkNamedTheServiceListensAndSaysWhatItHears(t *testing.T) {
+	n := newNetwork(t, "the right one")
+	d := &scripted{told: []settings{{}}, every: 3}
+	s, ctx := followed(n, n.psk, d)
+	if err := s.serve(ctx); err != nil {
+		t.Fatal(err)
+	}
+	last := d.standing()
+	if last.state != stateIdle || !last.adapter || last.address != "02:00:00:00:00:09" || len(n.linkUps) != 0 {
+		t.Fatalf("%+v, link ups %d", last, len(n.linkUps))
+	}
+	if len(last.heard) != 1 || last.heard[0].name != "Home net" || !last.heard[0].known || last.heard[0].channel != 44 || last.heard[0].security != "WPA2" {
+		t.Fatalf("heard %+v", last.heard)
+	}
+}
+
+func TestTheServiceFollowsTheSettingsAsTheyChange(t *testing.T) {
+	n := newNetwork(t, "the right one")
+	d := &scripted{told: []settings{{}, {network: "Home net", keepAddress: true}, {network: "Home net", off: true}}, every: 2, scans: 1}
+	s, ctx := followed(n, n.psk, d)
+	if err := s.serve(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{stateIdle, stateJoining, stateJoined, stateOff, stateStopped}
+	if len(d.states) != len(want) {
+		t.Fatalf("states %v", d.states)
+	}
+	for i := range want {
+		if d.states[i] != want[i] {
+			t.Fatalf("states %v", d.states)
+		}
+	}
+	if len(n.linkUps) != 1 || n.linkDowns != 1 || n.disconnects != 1 || n.bringUps != 1 {
+		t.Fatalf("link ups %d, downs %d, disconnects %d, bring-ups %d", len(n.linkUps), n.linkDowns, n.disconnects, n.bringUps)
+	}
+	for _, p := range d.posts {
+		if p.state == stateJoined && (len(p.heard) != 1 || p.heard[0].channel != 44 || p.channel != 44) {
+			t.Fatalf("joined: %+v", p)
+		}
+	}
+	if last := d.posts[len(d.posts)-2]; !last.off || last.channel != 0 {
+		t.Fatalf("off: %+v", last)
+	}
+}
+
+// The firmware tells of a link's end also when this side asked for it:
+// that word must not end the link joined next.
+func TestALinkLeftOnASettingIsJoinedAgain(t *testing.T) {
+	n := newNetwork(t, "the right one")
+	d := &scripted{told: []settings{{network: "Home net"}, {network: "Home net", only: only5G}, {network: "Home net", revision: "2"}}, every: 3}
+	s, ctx := followed(n, n.psk, d)
+	if err := s.serve(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.linkUps) != 3 || n.bringUps != 1 || d.standing().state != stateJoined {
+		t.Fatalf("link ups %d, bring-ups %d, last %+v", len(n.linkUps), n.bringUps, d.standing())
+	}
+}
+
+func TestAWrongPasswordIsSaidAndAnotherWishWaitedFor(t *testing.T) {
+	n := newNetwork(t, "the right one")
+	wrong, _ := wpa.PSK("the wrong one", "Home net")
+	d := &scripted{told: []settings{{network: "Home net"}}, every: 4}
+	s, ctx := followed(n, wrong, d)
+	if err := s.serve(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if last := d.standing(); last.state != stateKeyRefused || len(n.linkUps) != 0 || d.given != 1 {
+		t.Fatalf("%+v, link ups %d, settings read %d times", last, len(n.linkUps), d.given)
+	}
+}
+
+func TestWithNoCardTheServiceSaysSoAndTriesAgain(t *testing.T) {
+	d := &scripted{told: []settings{{network: "Home net"}}, every: 1}
+	s, ctx := followed(&fakeDevice{}, [32]byte{}, d)
+	if err := s.serve(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.posts) != 4 || d.posts[0].state != stateNoAdapter || d.posts[0].adapter {
+		t.Fatalf("%+v", d.posts)
+	}
+}
+
+func TestACardPulledWhileWaitingIsNoticed(t *testing.T) {
+	n := newNetwork(t, "the right one")
+	n.pulledAfterScan = true
+	d := &scripted{told: []settings{{}}, every: 99}
+	s, ctx := followed(n, n.psk, d)
+	if err := s.serve(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if last := d.standing(); last.state != stateNoAdapter || last.adapter || len(last.heard) != 0 {
+		t.Fatalf("%+v", last)
 	}
 }
 

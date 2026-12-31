@@ -59,6 +59,7 @@ cc_library(
         "//userland/ui/accel:fromlist",
         "//userland/ui/canvas",
         "//userland/ui/protocol",
+        "//userland/ui/protocol:btstatus",
         "//userland/ui/protocol:desktop_settings",
         "//userland/ui/protocol:pads",
         "//userland/ui/protocol:shortcut",

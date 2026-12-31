@@ -59,6 +59,16 @@ func (t *Table) Forget(before time.Time) {
 	}
 }
 
+// Clear drops every device but the connected ones: a search begins the
+// list again, so that what it then shows was heard just now.
+func (t *Table) Clear() {
+	for a, d := range t.devices {
+		if !d.Connected {
+			delete(t.devices, a)
+		}
+	}
+}
+
 // MarkPaired says whether a device's keys are kept, when it is in the table.
 func (t *Table) MarkPaired(a hci.Address, paired bool) {
 	if d, ok := t.devices[a]; ok {
@@ -119,6 +129,9 @@ func (t *Table) Listed() []Device {
 func (s Status) Text() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "present %d\nenabled %d\naddress %s\n", flag(s.Present), flag(s.Enabled), s.Address.Text())
+	if s.Searching {
+		b.WriteString("searching 1\n")
+	}
 	if s.Note != "" {
 		fmt.Fprintf(&b, "note %s\n", oneLine(s.Note))
 	}
@@ -146,11 +159,11 @@ func oneLine(text string) string {
 }
 
 // ParseCommand reads one line the desktop wrote: "enable", "disable", or
-// "connect" and an address.
+// "search", or "connect" and an address.
 func ParseCommand(line string) (Command, error) {
 	words := strings.Fields(line)
 	switch {
-	case len(words) == 1 && (words[0] == VerbEnable || words[0] == VerbDisable):
+	case len(words) == 1 && (words[0] == VerbEnable || words[0] == VerbDisable || words[0] == VerbSearch):
 		return Command{Verb: words[0]}, nil
 	case len(words) == 2 && words[0] == VerbConnect:
 		a, err := hci.AddressFromText(words[1])

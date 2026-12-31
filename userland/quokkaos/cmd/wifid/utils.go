@@ -1,6 +1,12 @@
 package main
 
-import "strings"
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/aicfmac"
+)
 
 // parsePacket reads one packet as the kernel gives it: its kind, then what
 // that kind carries. ok is false for an empty read, an arrival with no
@@ -31,18 +37,11 @@ func displayName(ssid string) string {
 	return ssid
 }
 
-// settings are what the service is told to do: which network to keep the
-// system on, and whether the computer's set address stays in force there.
-type settings struct {
-	network     string
-	keepAddress bool
-	only        band
-}
-
 // parseSettings reads the service's settings file: lines of name=value,
-// "network", "address" (keep or dhcp) and "band" (5 or 2.4); blank lines, lines that start
-// with # and names it does not know are passed over. A network's name is
-// taken as it stands after the "=", spaces inside it kept.
+// "network", "address" (keep or dhcp), "band" (5 or 2.4), "wifi" (off: the
+// radio is left alone) and "revision"; blank lines, lines that start with #
+// and names it does not know are passed over. A network's name is taken as
+// it stands after the "=", spaces inside it kept.
 func parseSettings(text string) settings {
 	var s settings
 	for _, line := range strings.Split(text, "\n") {
@@ -57,9 +56,102 @@ func parseSettings(text string) settings {
 			s.keepAddress = strings.TrimSpace(value) == "keep"
 		case "band":
 			s.only = parseBand(strings.TrimSpace(value))
+		case "wifi":
+			s.off = strings.TrimSpace(value) == "off"
+		case "revision":
+			s.revision = strings.TrimSpace(value)
 		}
 	}
 	return s
+}
+
+// plainName says whether a network's name can stand on a line of its own:
+// not empty, and with no control character in it. A name heard on the air
+// is anybody's to have chosen, a line break in it included.
+func plainName(ssid string) bool {
+	for _, c := range []byte(ssid) {
+		if c < 0x20 || c == 0x7f {
+			return false
+		}
+	}
+	return ssid != ""
+}
+
+// maxListed bounds the networks one status names.
+const maxListed = 24
+
+// listed makes the status' list of what was heard: each plainly named
+// network once, as it was heard strongest (nets come strongest first),
+// maxListed at most.
+func listed(nets []aicfmac.Network, known func(ssid string) bool) []heardNetwork {
+	var out []heardNetwork
+	seen := map[string]bool{}
+	for _, n := range nets {
+		if !plainName(n.SSID) || seen[n.SSID] || len(out) == maxListed {
+			continue
+		}
+		seen[n.SSID] = true
+		out = append(out, heardNetwork{name: n.SSID, signal: int(n.RSSI), channel: aicfmac.ChannelNumber(n.MHz),
+			security: fmt.Sprint(n.Security), known: known(n.SSID)})
+	}
+	return out
+}
+
+// formatStatus is the status file's text: name=value lines, then one
+// "net=" line for each network heard (signal, channel, security, whether
+// its key is kept, and the name last, since it may hold spaces).
+func formatStatus(s status) string {
+	word := func(on bool, yes, no string) string {
+		if on {
+			return yes
+		}
+		return no
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "adapter=%s\nwifi=%s\nstate=%s\n", word(s.adapter, "yes", "no"), word(s.off, "off", "on"), s.state)
+	if plainName(s.network) {
+		fmt.Fprintf(&b, "network=%s\nchannel=%d\nsignal=%d\n", s.network, s.channel, s.signal)
+	}
+	if s.adapter {
+		fmt.Fprintf(&b, "address=%s\nfirmware=%s\n", s.address, strings.Map(printable, s.firmware))
+	}
+	for _, n := range s.heard {
+		fmt.Fprintf(&b, "net=%d %d %s %s %s\n", n.signal, n.channel, strings.ReplaceAll(n.security, " ", "-"), word(n.known, "1", "0"), n.name)
+	}
+	return b.String()
+}
+
+// printable drops what is not a printable ASCII character.
+func printable(r rune) rune {
+	if r < 0x20 || r > 0x7e {
+		return -1
+	}
+	return r
+}
+
+// The faults that say plainly what is wrong, and the state each shows as.
+var faultStates = []struct {
+	err   error
+	state string
+}{
+	{errNoAdapter, stateNoAdapter}, {errWrongPassword, stateKeyRefused}, {errNoKey, stateNoKey},
+	{errNotHeard, stateNotHeard}, {errNotWPA2, stateNotWPA2}, {errRefused, stateRefused},
+}
+
+// stateOf is the state a fault shows as.
+func stateOf(err error) string {
+	for _, f := range faultStates {
+		if errors.Is(err, f.err) {
+			return f.state
+		}
+	}
+	return stateFault
+}
+
+// waitsForAnotherWish says whether a fault is one that trying again would
+// not mend: the person has to change something first.
+func waitsForAnotherWish(err error) bool {
+	return errors.Is(err, errWrongPassword) || errors.Is(err, errNoKey) || errors.Is(err, errNotWPA2)
 }
 
 const firmwareTextType = 0x13 // a unit that is the firmware's own log text
