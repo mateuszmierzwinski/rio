@@ -1509,6 +1509,7 @@ int xhci_enumerate_first_port(struct xhci_device *out) {
  * keyboard's or mouse's packet is 8 bytes or less. */
 #define PIPE_TRANSFERS 4u
 #define PIPE_BUFFER 256u
+#define PIPE_WIDE (XHCI_BULK_MAX / PIPE_TRANSFERS) /* a wide pipe's transfer: 16 KiB, four to a run */
 #define POLL_EVENTS_MAX 64u /* events taken by one poll: bounds the time under the lock */
 
 struct pipe {
@@ -1518,6 +1519,7 @@ struct pipe {
     phys_t data_phys;
     uint32_t dci;
     uint32_t length;  /* what each transfer asks for */
+    uint32_t stride;  /* each transfer's room in `data`: PIPE_BUFFER in a page, PIPE_WIDE in a run */
     uint32_t packet;  /* the endpoint's largest packet */
     uint32_t type;    /* the endpoint context's type: interrupt IN, or bulk IN for one that is listened to the same way */
     bool halted;
@@ -1595,13 +1597,17 @@ static void pipe_queue(struct pipe *p, phys_t buffer); /* below, with the poll *
 
 /* An interrupt pipe's entry: one a device left (its page and ring kept), or
  * the next never used. NULL when every one is in use. */
-static struct pipe *spare_pipe(void) {
+static struct pipe *spare_pipe_of(uint32_t stride) {
     for (uint32_t i = 0; i < pipes.count; i++) {
-        if (pipes.p[i].gone) {
+        if (pipes.p[i].gone && pipes.p[i].stride == stride) { /* its memory is of the size wanted */
             return &pipes.p[i];
         }
     }
     return pipes.count < XHCI_PIPES ? &pipes.p[pipes.count] : NULL;
+}
+
+static struct pipe *spare_pipe(void) {
+    return spare_pipe_of(PIPE_BUFFER);
 }
 
 static int interrupt_args_ok(uint32_t device, uint8_t endpoint, uint16_t max_packet) {
@@ -1622,7 +1628,7 @@ static int interrupt_args_ok(uint32_t device, uint8_t endpoint, uint16_t max_pac
  * emptied, or new ones. */
 static int ready_the_pipes_memory(struct pipe *p) {
     if (p->data == NULL) {
-        p->data = dma_page(&p->data_phys);
+        p->data = p->stride == PIPE_BUFFER ? dma_page(&p->data_phys) : xhci_dma_run(&p->data_phys);
     }
     if (p->data == NULL) {
         return KERR_NOMEM;
@@ -1641,18 +1647,22 @@ static int ready_the_pipes_memory(struct pipe *p) {
 /* What a listened-to pipe is opened as. */
 struct pipe_shape {
     uint8_t endpoint;
-    uint32_t type, packet, length;
+    uint32_t type, packet, length; /* a length over PIPE_BUFFER is a wide pipe's: PIPE_WIDE */
     uint8_t interval; /* the context's, already in the controller's units */
 };
 
 /* A pipe that is listened to, made and its endpoint configured: its handle,
  * or an error. The arguments are the caller's to have checked. */
 static int open_a_listened_pipe(uint32_t device, const struct pipe_shape *shape) {
-    struct pipe *p = spare_pipe(), kept;
+    uint32_t stride = shape->length > PIPE_BUFFER ? PIPE_WIDE : PIPE_BUFFER;
+    struct pipe *p = spare_pipe_of(stride), kept;
     int rc;
+    if (p == NULL) {
+        return KERR_NOMEM;
+    }
     kept = p->gone ? *p : (struct pipe){0};
     *p = (struct pipe){.dev = &usb.dev[device], .dci = usbdesc_dci(shape->endpoint), .length = shape->length,
-                       .packet = shape->packet, .type = shape->type, .data = kept.data, .data_phys = kept.data_phys,
+                       .stride = stride, .packet = shape->packet, .type = shape->type, .data = kept.data, .data_phys = kept.data_phys,
                        .ring = kept.ring, .gone = kept.gone};
     rc = ready_the_pipes_memory(p);
     if (rc == KERR_OK) {
@@ -1688,6 +1698,16 @@ int xhci_bulk_listen_open(uint32_t device, uint8_t endpoint, uint16_t max_packet
     return open_a_listened_pipe(device, &(struct pipe_shape){endpoint, EP_TYPE_BULK_IN, max_packet, PIPE_BUFFER, 0});
 }
 
+int xhci_bulk_listen_open_wide(uint32_t device, uint8_t endpoint, uint16_t max_packet) {
+    if (device >= usb.count) {
+        return KERR_NOENT;
+    }
+    if ((endpoint & 0x80u) == 0 || usbdesc_dci(endpoint) == 0 || max_packet == 0 || PIPE_WIDE % max_packet != 0u) {
+        return KERR_INVAL;
+    }
+    return open_a_listened_pipe(device, &(struct pipe_shape){endpoint, EP_TYPE_BULK_IN, max_packet, PIPE_WIDE, 0});
+}
+
 uint32_t xhci_listen_asks(int pipe) {
     return pipe >= 0 && (uint32_t)pipe < pipes.count ? pipes.p[pipe].length : 0u;
 }
@@ -1699,7 +1719,7 @@ void xhci_interrupt_start(int pipe) {
     }
     bus_take();
     for (uint32_t t = 0; t < PIPE_TRANSFERS; t++) {
-        pipe_queue(p, p->data_phys + t * PIPE_BUFFER);
+        pipe_queue(p, p->data_phys + t * p->stride);
     }
     ring_doorbell(p->dev->slot, p->dci);
     bus_give();
@@ -2151,7 +2171,7 @@ int xhci_poll_start(void) {
             continue;
         }
         for (uint32_t t = 0; t < PIPE_TRANSFERS; t++) {
-            pipe_queue(&pipes.p[i], pipes.p[i].data_phys + t * PIPE_BUFFER);
+            pipe_queue(&pipes.p[i], pipes.p[i].data_phys + t * pipes.p[i].stride);
         }
         ring_doorbell(pipes.p[i].dev->slot, pipes.p[i].dci);
     }
@@ -2179,8 +2199,7 @@ static bool buffer_of(const struct pipe *p, uint64_t trb_phys, phys_t *buffer) {
     }
     *buffer = p->ring.trbs[off / sizeof(struct trb)].parameter;
     in_data = *buffer - p->data_phys;
-    return *buffer >= p->data_phys && in_data < PIPE_TRANSFERS * PIPE_BUFFER &&
-           in_data % PIPE_BUFFER == 0;
+    return *buffer >= p->data_phys && in_data < PIPE_TRANSFERS * p->stride && in_data % p->stride == 0;
 }
 
 /* A transfer event for an interrupt endpoint: the report handed on and the
@@ -2430,6 +2449,13 @@ static uint32_t look_at_a_hub_port(struct enumerated *hub, uint32_t port) {
         return 0;
     }
     dev = known_at(hub->root_port, route);
+    if (dev != NULL && (change & USBHUB_CHANGE_CONNECTION) != 0u) {
+        /* It went and came back between two looks (a Wi-Fi adapter starting its firmware does, in
+         * well under a second): what is there now is another device, to be met as new. */
+        (void)hub_port_feature(hub, USB_CLEAR_FEATURE, USBHUB_FEATURE_C_PORT_CONNECTION, port);
+        hub->seen_ports &= ~bit;
+        return drop_with_what_is_behind(dev);
+    }
     if ((status & USBHUB_STATUS_CONNECTION) == 0u) {
         hub->seen_ports &= ~bit;
         hub->failed_ports &= ~bit;

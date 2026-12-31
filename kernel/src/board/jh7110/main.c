@@ -69,6 +69,7 @@
 #include "kernel/usbaudio.h"
 #include "kernel/usbbt.h"
 #include "kernel/usbraw.h"
+#include "kernel/usbwifi.h"
 #include "kernel/usbconfig.h"
 #include "kernel/usbdisk.h"
 #include "kernel/usbvideo.h"
@@ -2682,11 +2683,14 @@ static void start_the_usb_sound(void) {
     (void)procfs_add_writer("/proc/usbconfig", usb_config_asked);
     (void)procfs_add("/proc/usbbt", usbbt_text);
     (void)procfs_add("/proc/usbraw", usbraw_text);
+    (void)procfs_add("/proc/usbwifi", usbwifi_text);
     for (uint32_t device = 0; device < count; device++) {
         (void)usbaudio_attach(device);
         (void)usbvideo_attach(device);
         (void)usbbt_attach(device);
-        usbraw_came(device);
+        if (usbwifi_attach(device) == KERR_NOENT) {
+            usbraw_came(device); /* a Wi-Fi adapter is its maker's own too, and is not a program's to hold raw */
+        }
     }
 }
 
@@ -2768,7 +2772,9 @@ static void usb_device_came(uint32_t device) {
     (void)usbaudio_attach(device);
     (void)usbvideo_attach(device);
     (void)usbbt_attach(device);
-    usbraw_came(device);
+    if (usbwifi_attach(device) == KERR_NOENT) {
+        usbraw_came(device);
+    }
 }
 
 static void usb_device_went(uint32_t device) {
@@ -2778,6 +2784,7 @@ static void usb_device_went(uint32_t device) {
     (void)usbvideo_gone(device);
     (void)usbbt_gone(device);
     (void)usbraw_gone(device);
+    (void)usbwifi_gone(device);
     usb_devices_waiting &= ~(1u << device);
     if (n >= 0) {
         diskctl_disk_went(usb_disk_name[n], a_volume_of_usb_disk_is_mounted((uint32_t)n), usbdisk_model((uint32_t)n));
@@ -2818,6 +2825,7 @@ static void watch_the_usb(void *arg) {
 static void reports_that_are_no_keyboards(void *ctx, uint32_t pipe, const uint8_t *data, uint32_t length) {
     usbbt_report(ctx, pipe, data, length);
     usbraw_report(ctx, pipe, data, length);
+    usbwifi_report(ctx, pipe, data, length);
 }
 
 static void start_the_keyboards_and_mice(void) {
@@ -2827,6 +2835,7 @@ static void start_the_keyboards_and_mice(void) {
     start_the_usb_disks();
     (void)usbbt_install(&root_only); /* before the devices are looked at: a dongle there at boot is taken then */
     (void)usbraw_install(&root_only);
+    (void)usbwifi_install(&root_only);
     hiddev_other_reports(reports_that_are_no_keyboards);
     start_the_usb_sound();
     start_the_disk_tool_files();

@@ -200,6 +200,13 @@ int xhci_interrupt_open(uint32_t device, uint8_t endpoint, uint16_t max_packet, 
  * 512: none is needed yet). Started as an interrupt pipe is. */
 int xhci_bulk_listen_open(uint32_t device, uint8_t endpoint, uint16_t max_packet);
 
+/* The same for an endpoint whose transfers are long (a Wi-Fi adapter's
+ * frames, several to a transfer): each transfer asks for 16 KiB, which a
+ * high-speed endpoint's 512-byte packets divide. A transfer ends at the
+ * device's short packet, so one report is one of the device's transfers
+ * unless that was a whole 16 KiB. */
+int xhci_bulk_listen_open_wide(uint32_t device, uint8_t endpoint, uint16_t max_packet);
+
 /* How many bytes each transfer of a listened-to pipe asks for: a report
  * shorter than this ended its transfer. 0 for no such pipe. */
 uint32_t xhci_listen_asks(int pipe);

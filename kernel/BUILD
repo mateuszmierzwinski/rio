@@ -919,6 +919,27 @@ cc_test(
     ],
 )
 
+# A USB Wi-Fi adapter's transport: its endpoints and the queue /dev/wifi is
+# read from (plan K10.6). Pure.
+cc_library(
+    name = "wifiusb",
+    srcs = ["src/core/wifiusb.c"],
+    hdrs = ["src/core/wifiusb.h"],
+    strip_include_prefix = "src",
+    deps = [":core_boot"],
+)
+
+cc_test(
+    name = "wifiusb_test",
+    size = "small",
+    srcs = ["test/wifiusb_test.c"],
+    deps = [
+        ":core_boot",
+        ":ktest",
+        ":wifiusb",
+    ],
+)
+
 # A USB device with no driver in the kernel, in a program's hands: what its
 # written requests say and the queue it reads from (plan K10.13). Pure.
 cc_library(
@@ -3203,6 +3224,7 @@ cc_library(
         "src/kernel/usbaudio.c",
         "src/kernel/usbbt.c",
         "src/kernel/usbraw.c",
+        "src/kernel/usbwifi.c",
         "src/kernel/usbvideo.c",
         "src/kernel/namedarea.c",
         "src/kernel/membership.c",
@@ -3296,6 +3318,7 @@ cc_library(
         "src/kernel/usbaudio.h",
         "src/kernel/usbbt.h",
         "src/kernel/usbraw.h",
+        "src/kernel/usbwifi.h",
         "src/kernel/usbvideo.h",
         "src/kernel/namedarea.h",
         "src/kernel/membership.h",
@@ -3354,6 +3377,7 @@ cc_library(
         ":gpuended",
         ":hcistream",
         ":usbraw",
+        ":wifiusb",
         ":jpeghdr",
         ":jpuplan",
         ":kernel_areas",
@@ -3934,6 +3958,7 @@ cc_library(
         ":gpuended",
         ":hcistream",
         ":usbraw",
+        ":wifiusb",
         ":jpeghdr",
         ":jpuplan",
         ":kernel_procfs",
