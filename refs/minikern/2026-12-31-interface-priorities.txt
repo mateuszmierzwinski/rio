@@ -17,5 +17,19 @@ Running system:
 Checks: kernel host tests 141 pass (netlinks_test: 3 new cases for the rule), quick tier 533 pass,
 Binnacle gate OK, Go gate 40/40 after a power cycle (same picture of the interfaces after it).
 
-NOT checked at this commit: a cable pulled from either port (traffic moving to the other wire, then to
-Wi-Fi; the set address moving to wlan0 and back), a boot with no cable at all on this kernel, hibernation.
+Cables pulled and put back by Matt, the same evening, on the installed kernel (no restart between steps).
+"Way out" is where 20 pings from the board to the gateway left, by the growth of each interface's
+transmit packets; all 20 were answered in every step.
+
+  step                          eth0            eth1            wlan0            way out
+  both cables in                set address     leased          leased           eth1 (seen last at boot)
+  eth1's cable out              set address     no link, none   leased           eth0 20, wlan0 0
+  both cables out               no link, none   no link, none   set address      wlan0 20
+  eth1's cable in again         no link, none   leased again    set address      eth1 20, wlan0 2
+  eth0's cable in again         set address     leased          leased again     eth0 20, eth1 1, wlan0 0
+
+  With both cables out the workstation reached the set address at the Wi-Fi adapter's hardware address
+  (ping 5/5, ssh works); with eth0's cable in again it reached it at eth0's (ping 5/5 under 1.7 ms).
+  Wi-Fi switched off and on: wlan0 loses its address and takes a lease again.
+
+NOT checked: a boot with no cable at all on this kernel, hibernation, a boot with minikern.oneport.
