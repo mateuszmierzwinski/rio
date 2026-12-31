@@ -388,11 +388,14 @@ static void draw_the_programs(void) {
 /* All of the window under its tab, the menu last (its open list lies over the groups). */
 static void draw_everything(void) {
     struct canvas_rect content = {0, UI_CONTENT_TOP, WIN_W, WIN_H - UI_CONTENT_TOP};
-    canvas_fill(&s.win.canvas, content, UI_PAPER);
-    draw_the_outputs();
-    draw_the_inputs();
-    draw_the_programs();
-    ui_menu_draw(&s.menu, &s.win.canvas);
+    do { /* said as a list where the desktop takes one (plan E2.17) */
+        ui_draw_begin(&s.ui, &s.win);
+        canvas_fill(&s.win.canvas, content, UI_PAPER);
+        draw_the_outputs();
+        draw_the_inputs();
+        draw_the_programs();
+        ui_menu_draw(&s.menu, &s.win.canvas);
+    } while (!ui_draw_end(&s.ui, &s.win));
     ui_damage(&s.ui, &s.win, content);
 }
 

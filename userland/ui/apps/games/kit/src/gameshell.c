@@ -107,14 +107,19 @@ struct gamekit_grid gameshell_board(void) {
     return gamekit_grid_fit(gameshell_under_the_strip(room), GAMESHELL_BOARD_SIDE, GAMESHELL_BOARD_SIDE, GAMESHELL_BOARD_CELL);
 }
 
-/* The game, the menu over it, the sheet over both; then the change is said. */
+/* The game, the menu over it, the sheet over both; then the change is
+ * told. Said as a list where the desktop takes one (plan E2.17): a game
+ * that draws what a list cannot hold is drawn once more as pixels. */
 static void draw_everything(void) {
     struct canvas *c = &shell.win.canvas;
     struct canvas_rect all = {0, UI_CONTENT_TOP, c->width, c->height - UI_CONTENT_TOP};
-    canvas_fill(c, all, UI_PAPER);
-    shell.game->draw(c, &shell.font, gameshell_room(shell.game->width, shell.game->height));
-    ui_menu_draw(&shell.menu, c);
-    ui_popup_draw(&shell.help, c);
+    do {
+        ui_draw_begin(&shell.ui, &shell.win);
+        canvas_fill(c, all, UI_PAPER);
+        shell.game->draw(c, &shell.font, gameshell_room(shell.game->width, shell.game->height));
+        ui_menu_draw(&shell.menu, c);
+        ui_popup_draw(&shell.help, c);
+    } while (!ui_draw_end(&shell.ui, &shell.win));
     ui_damage(&shell.ui, &shell.win, all);
 }
 

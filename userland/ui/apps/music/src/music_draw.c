@@ -228,8 +228,8 @@ void draw_the_moment(void) {
     damage(layout_sheet(0));
 }
 
-void draw_everything(void) {
-    struct canvas_rect all = {0, UI_CONTENT_TOP, LAYOUT_W, LAYOUT_H - UI_CONTENT_TOP};
+/* Everything under the tab, the menu last. */
+static void draw_it_all_once(struct canvas_rect all) {
     canvas_fill(&app.win.canvas, all, UI_PAPER);
     for (uint32_t sheet = 0; sheet < 3u; sheet++) {
         canvas_round_rect(&app.win.canvas, layout_sheet(sheet), SHEET_RADIUS, look_field(SHEET_ALPHA));
@@ -241,5 +241,13 @@ void draw_everything(void) {
     draw_the_playlist();
     draw_the_note();
     ui_menu_draw(&app.menu, &app.win.canvas);
+}
+
+void draw_everything(void) {
+    struct canvas_rect all = {0, UI_CONTENT_TOP, LAYOUT_W, LAYOUT_H - UI_CONTENT_TOP};
+    do { /* said as a list where the desktop takes one (plan E2.17) */
+        ui_draw_begin(&app.ui, &app.win);
+        draw_it_all_once(all);
+    } while (!ui_draw_end(&app.ui, &app.win));
     damage(all);
 }
