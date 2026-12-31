@@ -23,18 +23,36 @@ type link struct {
 	confirmed uint32 // frames sent that asked to be confirmed
 }
 
-// choose picks the access point to join among what was heard: the
-// strongest that has this name and is guarded by WPA2.
+// fiveBonus is how much weaker, in dB, an access point on 5 GHz may be
+// heard and still be chosen over one on 2.4 GHz: that band is less crowded
+// and carries more, so a little signal is worth giving for it.
+const fiveBonus = 10
+
+// choose picks the access point to join among what was heard: of those
+// with this name that are guarded by WPA2, the strongest, with 5 GHz
+// counted fiveBonus stronger than it is heard.
 func choose(nets []aicfmac.Network, ssid string) (aicfmac.Network, error) {
-	for _, n := range nets { // strongest first
-		if n.SSID == ssid && n.Security == aicfmac.WPA2 {
-			return n, nil
+	best, found, named := aicfmac.Network{}, false, aicfmac.Network{}
+	worth := func(n aicfmac.Network) int {
+		if n.Band == aicfmac.Band5G {
+			return int(n.RSSI) + fiveBonus
 		}
+		return int(n.RSSI)
 	}
 	for _, n := range nets {
-		if n.SSID == ssid {
-			return n, fmt.Errorf("%w (it is %s)", errNotWPA2, n.Security)
+		if n.SSID != ssid {
+			continue
 		}
+		named = n
+		if n.Security == aicfmac.WPA2 && (!found || worth(n) > worth(best)) {
+			best, found = n, true
+		}
+	}
+	switch {
+	case found:
+		return best, nil
+	case named.SSID == ssid && ssid != "":
+		return named, fmt.Errorf("%w (it is %s)", errNotWPA2, named.Security)
 	}
 	return aicfmac.Network{}, errNotHeard
 }

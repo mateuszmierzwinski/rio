@@ -245,16 +245,17 @@ static int send_nowhere(void *self, const uint8_t *frame, uint32_t len) {
     return KERR_NETUNREACH;
 }
 
-void knet_start_alone(void) {
+bool knet_start_alone(void) {
     static const struct netdev_port no_card = {.send = send_nowhere};
     static const uint8_t no_address[ETH_ALEN];
     if (stack_is_up) {
-        return;
+        return false;
     }
     (void)knet_init(no_address, &no_card);
     seed_ephemeral_ports();
     knet.nif.now_ms = timer_ns() / 1000000u;
     keep_the_stack_ticking();
+    return true;
 }
 
 void knet_start_static(ip4_t addr, uint32_t prefix, ip4_t gateway, ip4_t dns) {

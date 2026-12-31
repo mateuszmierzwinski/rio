@@ -229,15 +229,21 @@ func TestTheServiceEndsOnAMissingKeyOrAnotherNetworksName(t *testing.T) {
 }
 
 func TestChoose(t *testing.T) {
-	nets := []aicfmac.Network{{SSID: "a", Security: aicfmac.Open, RSSI: -30}, {SSID: "b", Security: aicfmac.WPA2, RSSI: -50, MHz: 5180},
-		{SSID: "b", Security: aicfmac.WPA2, RSSI: -70, MHz: 2412}}
+	nets := []aicfmac.Network{{SSID: "a", Security: aicfmac.Open, RSSI: -30}, {SSID: "b", Security: aicfmac.WPA2, RSSI: -50, MHz: 2412},
+		{SSID: "b", Security: aicfmac.WPA2, RSSI: -58, MHz: 5180, Band: aicfmac.Band5G}, {SSID: "c", Security: aicfmac.WPA2, RSSI: -40, MHz: 2437},
+		{SSID: "c", Security: aicfmac.WPA2, RSSI: -75, MHz: 5500, Band: aicfmac.Band5G}}
 	if n, err := choose(nets, "b"); err != nil || n.MHz != 5180 {
-		t.Fatalf("%+v %v", n, err)
+		t.Fatalf("5 GHz a little weaker is still chosen: %+v %v", n, err)
+	}
+	if n, err := choose(nets, "c"); err != nil || n.MHz != 2437 {
+		t.Fatalf("5 GHz much weaker is not: %+v %v", n, err)
 	}
 	if _, err := choose(nets, "a"); !errors.Is(err, errNotWPA2) {
 		t.Fatalf("an open network: %v", err)
 	}
-	if _, err := choose(nets, "c"); !errors.Is(err, errNotHeard) {
-		t.Fatalf("a network not heard: %v", err)
+	for _, name := range []string{"d", ""} {
+		if _, err := choose(nets, name); !errors.Is(err, errNotHeard) {
+			t.Fatalf("a network not heard (%q): %v", name, err)
+		}
 	}
 }

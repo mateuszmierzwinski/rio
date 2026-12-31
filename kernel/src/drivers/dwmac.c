@@ -13,6 +13,7 @@
 #include <stddef.h>
 
 #include "arch/riscv/mmu.h"
+#include "arch/riscv/timer.h"
 #include "core/console.h"
 #include "core/errno.h"
 #include "core/fdt.h"
@@ -499,6 +500,12 @@ static int phy_reset(void) {
     return KERR_TIMEDOUT;
 }
 
+/* How long a link is waited for when the card is brought up: agreeing a
+ * speed takes two to three seconds with a cable in. With none the wait was
+ * bounded only by a count of reads, and a board that is on Wi-Fi alone
+ * (plan K10.6) is not to stand at its start for that. */
+#define LINK_WAIT_NS 6000000000ull
+
 /* Waits for the link, and reports what it came up as.
  *
  * **The link status bit is latching-low on every PHY**: it reads zero once
@@ -512,7 +519,8 @@ static int phy_reset(void) {
  * negotiated a hundred megabits sends at the wrong rate and nothing
  * arrives. */
 static int wait_for_link(void) {
-    for (uint32_t i = 0; i < 2000000u; i++) {
+    uint64_t until = timer_ns() + LINK_WAIT_NS;
+    for (uint32_t i = 0; i < 2000000u && timer_ns() < until; i++) {
         uint16_t status = 0;
         if (phy_read(PHY_STATUS, &status) != KERR_OK) {
             return KERR_TIMEDOUT;

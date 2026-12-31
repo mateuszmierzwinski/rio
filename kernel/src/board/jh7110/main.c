@@ -4441,9 +4441,9 @@ static void bring_up_network(uint64_t dtb) {
         /* Before probing: the filter is written while the address is taken. */
         dwmac_use_strict_filter(!cmdline_has(boot_cmdline, "minikern.netpromisc"));
         use_the_hardware_address_asked_for();
-        rc = dwmac_init(&fdt, &port);
+        rc = cmdline_has(boot_cmdline, "minikern.nocable") ? KERR_TIMEDOUT : dwmac_init(&fdt, &port);
         if (rc != KERR_OK) {
-            kprintf("net: no network device in the tree (rc %d)\n", rc);
+            kprintf("net: the wired card is not in use (rc %d: no cable, or minikern.nocable)\n", rc);
             return;
         }
         dwmac_address(mac);
@@ -6517,7 +6517,9 @@ static bool run_init_from_disk(const char *path) {
     struct exec_files files;
     int64_t status;
     int rc;
-    knet_start_alone(); /* unless a card brought the stack up */
+    if (knet_start_alone()) { /* unless a card brought the stack up */
+        (void)start_with_a_fixed_address(); /* no cable: the set address waits for Wi-Fi to carry it */
+    }
     if (proc == NULL) {
         kprintf("init: no free process slot\n");
         return true;
