@@ -6,6 +6,32 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2027-01-01 — 1.1.1798799140
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 124 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2027-01-01T05:20:59-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+- **What this run covers:** two services changed for hibernation (commit 8205a32): `cmd/wifid` asks the kernel
+  what is plugged in before it waits for a notice (`/proc/usbwifi`, a fixed path, its product number parsed as 16
+  bits), and `cmd/timesyncd` reads a count from `/proc/hibernate` every five seconds of its wait and sets the
+  clock again when it changes. Neither takes anything from outside the machine.
+- **New code: zero** from every scanner; 124 targets pass under the race detector (the new wait in `timesyncd`
+  starts no goroutine).
+- **Older, unchanged:** gosec's 9 medium and 1 low and gitleaks' test fixture, as on 2026-12-30.
+
 ## 2026-12-31 — 1.1.1798779327
 
 | Check | Result |
