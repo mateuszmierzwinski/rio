@@ -2,6 +2,7 @@
 
 #include "kernel/wallclock.h"
 
+#include "kernel/hwhash.h"
 #include "lib/sha256.h"
 
 #include <stddef.h>
@@ -176,7 +177,7 @@ int32_t xfsmount_list_root(void) {
 
 /* Every byte of `ip` into `state`, HASH_CHUNK at a time through `buf`. */
 static int hash_every_chunk(struct xfs *vol, const struct xfs_inode *ip, uint8_t *buf,
-                            struct sha256 *state) {
+                            struct hwhash *state) {
     uint64_t at = 0;
     while (at < ip->size) {
         uint64_t left = ip->size - at;
@@ -186,17 +187,26 @@ static int hash_every_chunk(struct xfs *vol, const struct xfs_inode *ip, uint8_t
         if (rc != KERR_OK || got == 0) {
             return rc != KERR_OK ? rc : KERR_IO;
         }
-        sha256_update(state, buf, got);
+        hwhash_update(state, buf, got);
         at += got;
         klock_let_others_in(); /* a 10 MB program is 160 chunks: not one hold (K4) */
     }
     return KERR_OK;
 }
 
-/* The hash of a file on `vol`, entered. */
+/* One pass over the file: by the chip's engine when `engine` and it is to be had (kernel/hwhash.h). */
+static int hash_once(struct xfs *vol, const struct xfs_inode *ip, uint8_t *buf, bool engine, uint8_t digest[32]) {
+    struct hwhash state;
+    int rc, ended;
+    hwhash_begin(&state, engine);
+    rc = hash_every_chunk(vol, ip, buf, &state);
+    ended = hwhash_final(&state, digest); /* always: it gives the engine back */
+    return rc != KERR_OK ? rc : ended;
+}
+
+/* The hash of a file on `vol`, entered. An engine that failed on the way costs a second pass by the processor. */
 static int hash_in(struct xfs *vol, const char *path, uint8_t digest[32], uint64_t *size) {
     struct xfs_inode ip;
-    struct sha256 state;
     uint8_t *buf;
     int rc = xfs_path_lookup(vol, path, &ip);
     if (rc != KERR_OK) {
@@ -206,10 +216,11 @@ static int hash_in(struct xfs *vol, const char *path, uint8_t digest[32], uint64
     if (buf == NULL) {
         return KERR_NOMEM;
     }
-    sha256_init(&state);
-    rc = hash_every_chunk(vol, &ip, buf, &state);
+    rc = hash_once(vol, &ip, buf, true, digest);
+    if (rc == KERR_IO) {
+        rc = hash_once(vol, &ip, buf, false, digest);
+    }
     if (rc == KERR_OK) {
-        sha256_final(&state, digest);
         *size = ip.size;
     }
     kfree(buf);

@@ -1,0 +1,50 @@
+The JH7110's crypto engine under RIO (plan K11.2), measured on the board, 2027-01-01
+====================================================================================
+
+What the chip has (crypto@16000000): an AES part (ECB, CBC, CFB, OFB, CTR, CCM, GCM; 128/192/256-bit keys),
+a hash part (SHA-224/256/384/512, SM3, and HMAC over them), a public-key part (modular arithmetic for RSA),
+each fed by a processor word by word or by a DMA controller of its own (dma@16008000). The random-number
+block beside it (rng@1600c000) is the first half of this card: refs/minikern/2026-12-31-hardware-rng.txt.
+
+Where the facts come from: Linux's driver for the block (drivers/crypto/starfive, mainline, and StarFive's own
+branch of it for feeding the hash part without DMA), GPL-2.0, read for facts with Matt's word of 2027-01-01
+("Approved reading the code and recreating"); nothing copied. Place, clocks and reset from the device tree.
+One fact is the board's own: the hash part takes nothing while it works a block off. Fed without a wait after
+each block, every message longer than one block came out wrong, and byte writes then hung the engine until
+power-off. The vendor's branch waits 2 us after every word (2 MiB/s); waiting for "not busy" after each block
+is enough and 36 times faster.
+
+What is driven here: SHA-256 (and the other digests by the same steps), AES-ECB/CBC/CTR; by a processor,
+no DMA, no interrupt. At every boot the engine is asked SHA-256 of 3 bytes, of 64 bytes and of 64 KiB, and the
+AES-128 example of FIPS 197; one wrong answer and it is not used.
+
+  crypto: the chip's engine: sha256 of three bytes right, of whole blocks right, aes right
+
+Figures (MiB a second; /proc/hwcryptobench for the engine and the kernel's own code, a Go program for Go's):
+
+                      the engine     the kernel's own C     Go's crypto (what sshd and the tools use)
+  SHA-256             72.9           25.4                   23.6
+  SHA-512             not measured   -                      35.9
+  AES-128 ECB         16.6           (none in the kernel)   13.1
+  AES-128 CTR         16.6 (as ECB)  -                      12.6
+  AES-128 GCM         not driven     -                      7.3
+
+Where it is used: SHA-256 of a program's file, which the kernel takes the first time a measured program asks
+for one of its areas (kernel/membership.c) and for `minikern.sha=`. One boot, the same file both ways:
+
+  xfs: /usr/bin/librespot is 20289632 bytes, sha256 fae37c48...f4c256 (read and hashed in 939 ms)   <- processor
+  xfs: /usr/bin/librespot is 20289632 bytes, sha256 fae37c48...f4c256 (read and hashed in 343 ms)   <- engine
+
+and it is the digest `sha256sum` gives on the board. /proc/hwcrypto after a boot: file_hashes_by_the_engine 4,
+by_the_processor 0 (displayd and the desktop's programs). `minikern.nohwcrypto` is the control: 0 and 5.
+
+Where it is not used, and why:
+- AES: 1.27 times Go's speed before a program would pay a system call and two copies for every buffer, and
+  the kernel itself encrypts nothing. Not worth a device file as it stands. Fed by its DMA controller the
+  engine should do several times more (one block now costs eight register accesses and a wait); that is a
+  PL080 driver and a further card, if wanted.
+- Short hashes (the entropy pool's): the set-up costs more than the hash.
+- The public-key part: not driven.
+
+There is one engine: a hash that finds it taken is done by the processor (counted in /proc/hwcrypto), and an
+engine that fails on the way is not asked again (the file is hashed anew by the processor).

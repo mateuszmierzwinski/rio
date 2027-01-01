@@ -2711,6 +2711,70 @@ cc_library(
     ],
 )
 
+# The JH7110's crypto engine (plan K11.2): its steps over the registers,
+# host-tested against a model that really hashes and encrypts, and its
+# bring-up from the tree.
+cc_library(
+    name = "crypto_step",
+    srcs = ["src/drivers/crypto_jh7110_step.c"],
+    hdrs = ["src/drivers/crypto_jh7110.h"],
+    strip_include_prefix = "src",
+    deps = [":core_boot"],
+)
+
+# SHA-256 by the engine when it is to be had, by the processor otherwise.
+cc_library(
+    name = "kernel_hwhash",
+    srcs = ["src/kernel/hwhash.c"],
+    hdrs = ["src/kernel/hwhash.h"],
+    strip_include_prefix = "src",
+    deps = [
+        ":core_boot",
+        ":crypto_hash",
+        ":crypto_step",
+    ],
+)
+
+# The same two sources with the registers played by the test's model.
+cc_library(
+    name = "crypto_headers",
+    hdrs = [
+        "src/drivers/crypto_jh7110.h",
+        "src/kernel/hwhash.h",
+    ],
+    strip_include_prefix = "src",
+    deps = [":core_boot"],
+)
+
+cc_test(
+    name = "crypto_jh7110_test",
+    size = "small",
+    srcs = [
+        "src/drivers/crypto_jh7110_step.c",
+        "src/kernel/hwhash.c",
+        "test/crypto_jh7110_test.c",
+    ],
+    local_defines = ["CRYPTO_JH7110_MODEL"],
+    deps = [
+        ":crypto_hash",
+        ":crypto_headers",
+        ":ktest",
+    ],
+)
+
+cc_library(
+    name = "drivers_crypto",
+    srcs = ["src/drivers/crypto_jh7110.c"],
+    strip_include_prefix = "src",
+    target_compatible_with = ["//kernel/platforms:riscv64"],
+    deps = [
+        ":arch_riscv",
+        ":core_boot",
+        ":crypto_step",
+        ":drivers_gpio",
+    ],
+)
+
 cc_library(
     name = "drivers_i2c",
     srcs = ["src/drivers/i2c_dw.c"],
@@ -3954,6 +4018,7 @@ cc_library(
         ":console",
         ":crypto_hash",
         ":kernel_disk",
+        ":kernel_hwhash",
         ":kernel_mem",
         ":netfs",
         ":vfs",
@@ -4082,6 +4147,7 @@ cc_library(
         ":drivers_pwmdac",
         ":drivers_dmac",
         ":drivers_temp",
+        ":drivers_crypto",
         ":drivers_trng",
         ":gpuended",
         ":hcistream",

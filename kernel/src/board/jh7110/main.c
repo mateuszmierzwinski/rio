@@ -132,6 +132,8 @@
 #include "kernel/procfs.h"
 #include "kernel/wallclock.h"
 #include "drivers/temp_jh7110.h"
+#include "drivers/crypto_jh7110.h"
+#include "kernel/hwhash.h"
 #include "drivers/trng_jh7110.h"
 #include "kernel/entropy.h"
 #include "drivers/xhci.h"
@@ -1296,7 +1298,7 @@ static void checksum_a_file(void) {
     const char *path = cmdline_value(boot_cmdline, "minikern.sha", &len);
     static char name[128];
     uint8_t digest[32];
-    uint64_t size = 0;
+    uint64_t size = 0, took;
     int rc;
     if (path == NULL || len == 0 || len >= sizeof name) {
         return;
@@ -1305,7 +1307,9 @@ static void checksum_a_file(void) {
         name[i] = path[i] == '+' ? ' ' : path[i];
     }
     name[len] = '\0';
+    took = timer_ns();
     rc = xfsmount_hash_file(name, digest, &size);
+    took = timer_ns() - took;
     if (rc != KERR_OK) {
         kprintf("xfs: %s could not be read (rc %d)\n", name, rc);
         return;
@@ -1313,7 +1317,8 @@ static void checksum_a_file(void) {
     {
         char hex[65];
         sha256_format(digest, hex);
-        kprintf("xfs: %s is %llu bytes, sha256 %s\n", name, (unsigned long long)size, hex);
+        kprintf("xfs: %s is %llu bytes, sha256 %s (read and hashed in %llu ms)\n", name, (unsigned long long)size, hex,
+                (unsigned long long)(took / 1000000u));
     }
 }
 
@@ -4103,6 +4108,100 @@ static void start_the_random_number_block(const struct fdt *fdt) {
     kprintf("trng: the chip's random-number block feeds the pool\n");
 }
 
+/* The chip's crypto engine (plan K11.2). At boot it is asked three things whose answers are published (SHA-256 of
+ * "abc", of 64 bytes, and the AES-128 example of FIPS 197); what it answered is kept for `/proc/hwcrypto`. An engine
+ * that answered any of them wrongly is not used. */
+static struct crypto_jh7110 soc_crypto;
+static bool crypto_answers_right;
+static uint8_t crypto_trial[65536];
+
+static bool the_engine_hashes_as_the_processors_do(const void *data, size_t len) {
+    uint8_t ours[SHA256_DIGEST], its[SHA256_DIGEST] = {0};
+    sha256(data, len, ours);
+    return crypto_jh7110_hash(&soc_crypto, CRYPTO_HASH_SHA256, data, len, its, 8) == KERR_OK && sha256_equal(ours, its) != 0;
+}
+
+static bool the_engine_encrypts_the_published_block(void) {
+    static const uint8_t want[16] = {0x69, 0xc4, 0xe0, 0xd8, 0x6a, 0x7b, 0x04, 0x30, 0xd8, 0xcd, 0xb7, 0x80, 0x70, 0xb4, 0xc5, 0x5a};
+    uint8_t key[16], block[16];
+    int rc;
+    for (uint32_t i = 0; i < 16u; i++) {
+        key[i] = (uint8_t)i;
+        block[i] = (uint8_t)(i * 0x11u);
+    }
+    rc = crypto_jh7110_aes_begin(&soc_crypto, key, sizeof key, CRYPTO_AES_ECB, false, NULL);
+    rc = rc == KERR_OK ? crypto_jh7110_aes_blocks(&soc_crypto, block, block, 1) : rc;
+    crypto_jh7110_aes_end(&soc_crypto);
+    return rc == KERR_OK && __builtin_memcmp(block, want, sizeof want) == 0;
+}
+
+/* `/proc/hwcrypto`: whether the engine is there and right, and what it has done. */
+static uint32_t hwcrypto_file(char *out, uint32_t room) {
+    uint64_t by_engine = 0, by_processor = 0;
+    hwhash_counts(&by_engine, &by_processor);
+    return (uint32_t)kfmt_snprintf(out, room,
+                                   "present: %s\nanswers_right: %s\nfile_hashes_by_the_engine: %llu\nfile_hashes_by_the_processor: %llu\n"
+                                   "hashes: %llu\naes_blocks: %llu\ntimeouts: %llu\nfound_taken: %llu\n",
+                                   soc_crypto.regs != NULL ? "yes" : "no", crypto_answers_right ? "yes" : "no",
+                                   (unsigned long long)by_engine, (unsigned long long)by_processor,
+                                   (unsigned long long)soc_crypto.hashes, (unsigned long long)soc_crypto.aes_blocks,
+                                   (unsigned long long)soc_crypto.timeouts, (unsigned long long)soc_crypto.found_taken);
+}
+
+/* `/proc/hwcryptobench`: 1 MiB through the engine and through the processor, in microseconds. */
+static uint32_t hwcryptobench_file(char *out, uint32_t room) {
+    uint8_t digest[SHA256_DIGEST], key[16] = {1, 2, 3};
+    uint64_t t0, hash_hw, hash_sw, aes_hw;
+    if (!crypto_answers_right || !crypto_jh7110_take(&soc_crypto)) {
+        return (uint32_t)kfmt_snprintf(out, room, "engine: not to be had\n");
+    }
+    t0 = timer_ns();
+    for (uint32_t i = 0; i < 16u; i++) {
+        (void)crypto_jh7110_hash(&soc_crypto, CRYPTO_HASH_SHA256, crypto_trial, sizeof crypto_trial, digest, 8);
+    }
+    hash_hw = timer_ns() - t0;
+    t0 = timer_ns();
+    for (uint32_t i = 0; i < 16u; i++) {
+        sha256(crypto_trial, sizeof crypto_trial, digest);
+    }
+    hash_sw = timer_ns() - t0;
+    t0 = timer_ns();
+    (void)crypto_jh7110_aes_begin(&soc_crypto, key, sizeof key, CRYPTO_AES_ECB, false, NULL);
+    for (uint32_t i = 0; i < 16u; i++) {
+        (void)crypto_jh7110_aes_blocks(&soc_crypto, crypto_trial, crypto_trial, sizeof crypto_trial / CRYPTO_AES_BLOCK);
+    }
+    crypto_jh7110_aes_end(&soc_crypto);
+    aes_hw = timer_ns() - t0;
+    crypto_jh7110_give(&soc_crypto);
+    return (uint32_t)kfmt_snprintf(out, room, "sha256_engine_us_per_mib: %llu\nsha256_processor_us_per_mib: %llu\naes128_engine_us_per_mib: %llu\n",
+                                   (unsigned long long)(hash_hw / 1000u), (unsigned long long)(hash_sw / 1000u),
+                                   (unsigned long long)(aes_hw / 1000u));
+}
+
+static void start_the_crypto_engine(const struct fdt *fdt) {
+    int rc = crypto_jh7110_init(&soc_crypto, fdt);
+    bool abc, block, aes;
+    (void)procfs_add("/proc/hwcrypto", hwcrypto_file);
+    (void)procfs_add("/proc/hwcryptobench", hwcryptobench_file);
+    if (rc != KERR_OK) {
+        kprintf("crypto: no crypto engine (rc %d)\n", rc);
+        return;
+    }
+    for (uint32_t i = 0; i < sizeof crypto_trial; i++) {
+        crypto_trial[i] = (uint8_t)(i * 31u + 7u);
+    }
+    abc = the_engine_hashes_as_the_processors_do("abc", 3);
+    block = the_engine_hashes_as_the_processors_do(crypto_trial, 64) && the_engine_hashes_as_the_processors_do(crypto_trial, sizeof crypto_trial);
+    aes = the_engine_encrypts_the_published_block();
+    crypto_answers_right = abc && block && aes;
+    if (crypto_answers_right && !cmdline_has(boot_cmdline, "minikern.nohwcrypto")) {
+        hwhash_use(&soc_crypto); /* the long hashes go to it from here (kernel/hwhash.h) */
+        checksum_a_file();       /* minikern.sha's file once more, now by the engine: the two times side by side */
+    }
+    kprintf("crypto: the chip's engine: sha256 of three bytes %s, of whole blocks %s, aes %s\n", abc ? "right" : "WRONG",
+            block ? "right" : "WRONG", aes ? "right" : "WRONG");
+}
+
 static void sample_thermal_from_beat(void) {
     temp_jh7110_sample(&soc_temp);
 }
@@ -4454,6 +4553,7 @@ static void bring_up_thermal(uint64_t dtb) {
      * idle machine taking 100 interrupts a second (ROADMAP §5). */
     (void)timer_add_housekeeping_every(sample_thermal_from_beat, 100000000ull);
     start_the_random_number_block(&fdt);
+    start_the_crypto_engine(&fdt);
     (void)timer_add_housekeeping_every(watch_for_borrowed_writes_from_beat, 1000000000ull);
     start_the_governor(&fdt);
     {
