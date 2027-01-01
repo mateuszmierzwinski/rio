@@ -869,6 +869,64 @@ and the desktop:
 - **Pings from a laptop on Wi-Fi are no measure of the board**: during a film it lost 100% of them while the
   wired workstation lost none in the same seconds.
 
+### Where the time goes on a page with nothing in it (2027-01-01)
+
+Matt's note on plan E4.16 (2026-12-31): Firefox "would have trouble opening quickly even simple webpage with couple
+GIFs, PNGs and very basic CSS... validate what we can do with Firefox itself." Measured on the board, Firefox
+153.9.0esr as installed, a warmed profile, every figure from three runs after a first that is thrown away.
+
+*The page:* 1 KiB of HTML with a style sheet, two PNGs, an animated GIF and a table, read from the disk
+(`file://`): no network, no script of its own. *The harness:* a second page that loads the first in a frame ten
+times, one after another, times each from the request to two animation frames after its load event, prints the
+figures on Firefox's standard output (`devtools.console.stdout.content`) and closes the window
+(`dom.allow_scripts_to_close_windows`), which ends Firefox. The launch and the exit are timed from outside.
+
+| | launch to the first navigation | the ten loads, each (median) | exit | CPU: Firefox's own / the kernel's |
+|---|---|---|---|---|
+| Firefox's own headless mode, no window, no GPU | 7.7 s | 0.33 to 0.45 s | 4.3 s | 25 s / 30 s |
+| RIO's window, software drawing | 8.5 s | 0.62 to 0.86 s | 3.6 s | 26 s / 32 s |
+| **RIO's window, GPU drawing (as installed)** | **13.3 s** | 0.41 to 0.55 s | 6.6 s | 38 s / 47 s |
+| the same, a new profile's first start | 18 s | | | |
+
+**So the page is not what is slow: a simple page takes half a second once Firefox runs. Starting Firefox is:**
+13 s before it begins to load anything, and another 2 s for the first page, with the GPU; 8.5 s with software
+drawing. What that start is made of, as far as it was measured:
+
+- *Firefox's own front end.* 22 s after a launch the parent's main thread has used 16 to 19 s of processor: it is
+  busy nearly all the time, in Firefox's own start-up (its interface is script). Its DOM workers used 5 to 9 s
+  more, IndexedDB's threads 2.5 s, the extensions' process 1.3 to 3.3 s. None of that is the page.
+- *The GPU path: 4.8 s of the start, 3 s of the exit.* A bare GL program has its context in 0.6 s (`glinfo`), so
+  about 4 s is WebRender starting on this driver. Not found which part (its shaders through Zink and the PowerVR
+  compiler are the likely one: not measured). `gfx.webrender.program-binary-disk` changes nothing (13.1 s), nor
+  does `mesa_glthread=false` (13.1 s).
+- *The kernel.* In every run the kernel's processor time is larger than Firefox's own. One GPU run (31.7 s):
+  the kernel lock taken 1.2 million times, 73% of them after a wait; held 14.2 s, **waited for 20.6 s**, beside
+  37.6 s of Firefox's own. Who held it: page faults 3.1 s (272,000 of them), traps with no tag 2.5 s, the timer
+  1.6 s (145,000 interrupts), `mmap` and `munmap` 1.4 s, `read` 0.85 s, `openat` 0.59 s (152 us each). With a
+  lock for each address space (plan K4.3 step 4b, `minikern.spacelock`) the launch is 13.0 s where it is 13.8 s
+  in the same session without: 6%.
+- *Firefox's processes and its start-up services: next to nothing.* One content process and no prelaunch
+  (`dom.ipc.processCount` 1, `fission.autostart` false, ...): 12.7 s, and each load slower (0.64 to 0.85 s).
+  Thirty preferences that switch off what a start asks the network and the profile for (updates, safe browsing,
+  the new-tab page, remote settings' polling, Normandy, ...): 13.3 s, no change. Both together: 12.8 s.
+
+**What can be done, by what it would give:**
+
+| What | Gives | Costs |
+|---|---|---|
+| Keep Firefox running: started with the desktop, or left running when its last window closes, its window shown when asked | the 13 s, all of it: a window and a simple page in under a second | some 300 MiB held all the time; a decision about what "closed" means |
+| Find what WebRender does for 4 s at its start on this GPU (a trace of its shader compiles) and cache or trim it | up to 4 s of the start, 3 s of the exit | unknown until looked at |
+| Start with software drawing | 4.8 s of the start | scrolling and film on the processor again: a step back |
+| The kernel's lock taken apart further (K4.3 and on) | not known: the lock is waited for 20 s in a 30 s run, but step 4b alone gave 6% | weeks; it is every program's gain, not Firefox's only |
+| Preferences | under a second | nothing |
+
+None of these makes Firefox's own start-up work smaller: 16 s of one processor in its main thread is what this
+version does before it shows a page, on a core of this speed. That part is Firefox's, and short of another
+browser or a much lighter profile of this one it stays.
+
+The scripts are a few lines each and are not kept in the tree: the harness page is described above; the runs set
+`RIO_FIREFOX_PROFILE` and `RIO_FIREFOX_GPU` and call `rio-firefox` with the harness's address.
+
 ## 5. Checklist for a new Firefox release
 
 **How 151.0.3 became 153.9.0esr (2026-12-26), as a worked example.** The recipe takes a release beside the
