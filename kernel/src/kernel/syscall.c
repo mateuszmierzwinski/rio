@@ -1066,8 +1066,38 @@ static int kernel_readlink(void *self, const char *path, char *buf, uint32_t max
  * place (core/pathres.c says why it is not done as text): links before the
  * last component always, the last one too when `follow`. `room` is the
  * caller's buffer, at most OPEN_MAX_PATH. */
+/* **The resolver's scratch is kept, not made for each path** (the Firefox investigation, 2027-01-01: every
+ * `open` and `stat` resolves its path two or three times, and each asked the heap for these bytes and gave
+ * them back). A few wait here, cleared as they are taken; a taker that finds none asks the heap. Single
+ * exchanges, whatever locks the caller holds. */
+#define SCRATCHES_KEPT 8u
+static char *kept_scratch[SCRATCHES_KEPT];
+
+static char *take_a_scratch(void) {
+    for (uint32_t i = 0; i < SCRATCHES_KEPT; i++) {
+        char *s = __atomic_exchange_n(&kept_scratch[i], NULL, __ATOMIC_ACQ_REL);
+        if (s != NULL) {
+            for (uint32_t k = 0; k < PATHRES_SCRATCH + OPEN_MAX_PATH; k++) {
+                s[k] = '\0';
+            }
+            return s;
+        }
+    }
+    return kzalloc(PATHRES_SCRATCH + OPEN_MAX_PATH);
+}
+
+static void give_a_scratch(char *s) {
+    for (uint32_t i = 0; i < SCRATCHES_KEPT; i++) {
+        char *none = NULL;
+        if (__atomic_compare_exchange_n(&kept_scratch[i], &none, s, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+            return;
+        }
+    }
+    kfree(s);
+}
+
 static int resolve_path_into(char *path, uint32_t room, bool follow) {
-    char *scratch = kzalloc(PATHRES_SCRATCH + OPEN_MAX_PATH);
+    char *scratch = take_a_scratch();
     char *out;
     int rc;
     if (scratch == NULL) {
@@ -1082,7 +1112,7 @@ static int resolve_path_into(char *path, uint32_t room, bool follow) {
             break;
         }
     }
-    kfree(scratch);
+    give_a_scratch(scratch);
     return rc;
 }
 
@@ -1114,27 +1144,17 @@ static int join_onto_cwd(char *path) {
     return rc != KERR_OK ? rc : resolve_path(path);
 }
 
+/* **Relative paths resolve**, against the process's working directory. An empty path stays an error: it
+ * names nothing, and `openat`'s `AT_EMPTY_PATH` is a different request this does not implement. */
 static int copy_in_path(struct trapframe *tf, uint32_t argno, char *path) {
-    virt_t at = sysarg(tf, argno);
-    for (uint32_t i = 0;; i++) {
-        if (i == OPEN_MAX_PATH) {
-            return KERR_NAMETOOLONG;
-        }
-        if (uspace_copy_in(&path[i], at + i, 1) != KERR_OK) {
-            return KERR_FAULT;
-        }
-        if (path[i] == '\0') {
-            /* **Relative paths resolve now**, against the process's working
-             * directory, rather than being refused as they were. An empty
-             * path stays an error: it names nothing, and `openat`'s
-             * `AT_EMPTY_PATH` is a different request this does not
-             * implement. */
-            if (path[0] == '/') {
-                return resolve_path(path);
-            }
-            return path[0] == '\0' ? KERR_NOENT : join_onto_cwd(path);
-        }
+    int rc = uspace_copy_in_string(path, sysarg(tf, argno), OPEN_MAX_PATH);
+    if (rc != KERR_OK) {
+        return rc;
     }
+    if (path[0] == '/') {
+        return resolve_path(path);
+    }
+    return path[0] == '\0' ? KERR_NOENT : join_onto_cwd(path);
 }
 
 static int64_t sys_mkdirat(struct trapframe *tf) {
@@ -1186,15 +1206,7 @@ static int64_t sys_unlinkat(struct trapframe *tf) {
 /* A NUL-terminated user string of fewer than `room` bytes, into out.
  * KERR_FAULT for an unreadable byte, KERR_NAMETOOLONG for no terminator. */
 static int copy_in_string(virt_t at, char *out, uint32_t room) {
-    for (uint32_t i = 0; i < room; i++) {
-        if (uspace_copy_in(&out[i], at + i, 1) != KERR_OK) {
-            return KERR_FAULT;
-        }
-        if (out[i] == '\0') {
-            return KERR_OK;
-        }
-    }
-    return KERR_NAMETOOLONG;
+    return uspace_copy_in_string(out, at, room);
 }
 
 /* `AT_FDCWD`: a *at call's "relative to the working directory". */

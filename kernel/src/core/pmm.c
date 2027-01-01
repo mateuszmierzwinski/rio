@@ -9,6 +9,9 @@ static bool page_used(const struct pmm *p, uint32_t i) {
 }
 
 static void set_page(struct pmm *p, uint32_t i, bool used) {
+    if (!used && i / 32u < p->low) {
+        p->low = i / 32u; /* wherever a frame becomes free, a run may start there again */
+    }
     uint32_t bit = 1u << (i % 32u);
     if (used && !page_used(p, i)) {
         p->bitmap[i / 32u] |= bit;
@@ -127,8 +130,16 @@ static uint32_t next_free(const struct pmm *p, uint32_t i) {
  * used frame, and no run can start before that one: the search goes on after
  * it. (Going on one frame further counted the same run again for each of its
  * frames: 94 ms for 4 MiB on the board, with the kernel lock held.) */
-static int alloc_run(const struct pmm *p, uint32_t npages, uint32_t align, uint32_t *index) {
-    uint64_t i = 0;
+static int alloc_run(struct pmm *p, uint32_t npages, uint32_t align, uint32_t *index) {
+    uint64_t i;
+    /* **From the lowest word that may have a free frame, not from frame 0** (the Firefox investigation,
+     * 2027-01-01: a read of one cached page asked for a run and walked 2,500 full words of the bitmap to
+     * reach the first free one, every time). `low` only ever says too little: a free lowers it, and this
+     * raises it past words found full. */
+    while (p->low < PMM_BITMAP_WORDS(p->npages) && p->bitmap[p->low] == ~0u) {
+        p->low++;
+    }
+    i = (uint64_t)p->low * 32u;
     while (i + npages <= p->npages) {
         uint32_t free_at = next_free(p, (uint32_t)i);
         uint32_t n;
@@ -182,6 +193,7 @@ int pmm_free(struct pmm *p, phys_t phys, uint32_t npages) {
         npages > p->npages - index) {
         return KERR_INVAL;
     }
+    p->low = index / 32u < p->low ? index / 32u : p->low;
     for (uint32_t k = 0; k < npages; k++) {
         if (!page_used(p, index + k)) {
             return KERR_INVAL;

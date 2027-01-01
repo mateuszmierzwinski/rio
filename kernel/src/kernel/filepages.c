@@ -174,8 +174,43 @@ void filepages_close(struct pagecache_file *f) {
 
 #define BOUNCE 65536u
 
+/* **The bounce buffers are kept, not made for each call** (the Firefox investigation, 2027-01-01: a read
+ * of one cached page asked the heap for a zeroed buffer, which asked the page allocator for a run, and gave it
+ * back: most of the call). A few whole ones wait here; a taker that finds none asks the heap as before. They
+ * are not zeroed: only what the cache or the program wrote into one is ever copied out of it. Taken and
+ * given with single exchanges, so it does not matter which locks the caller holds. */
+#define BOUNCES_KEPT 8u
+static uint8_t *kept_bounce[BOUNCES_KEPT];
+static uint64_t bounces_from_the_kept, bounces_from_the_heap;
+
+void filepages_bounce_counts(uint64_t *kept, uint64_t *heap) {
+    *kept = bounces_from_the_kept, *heap = bounces_from_the_heap;
+}
+
+static uint8_t *take_a_bounce(void) {
+    for (uint32_t i = 0; i < BOUNCES_KEPT; i++) {
+        uint8_t *b = __atomic_exchange_n(&kept_bounce[i], NULL, __ATOMIC_ACQ_REL);
+        if (b != NULL) {
+            bounces_from_the_kept++;
+            return b;
+        }
+    }
+    bounces_from_the_heap++;
+    return kzalloc(BOUNCE);
+}
+
+static void give_a_bounce(uint8_t *b) {
+    for (uint32_t i = 0; b != NULL && i < BOUNCES_KEPT; i++) {
+        uint8_t *none = NULL;
+        if (__atomic_compare_exchange_n(&kept_bounce[i], &none, b, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+            return;
+        }
+    }
+    kfree(b);
+}
+
 int32_t filepages_read(struct pagecache_file *f, void *buf, uint32_t n, uint64_t off) {
-    uint8_t *bounce = kzalloc(n < BOUNCE ? (n == 0 ? 1u : n) : BOUNCE);
+    uint8_t *bounce = take_a_bounce();
     uint32_t done = 0;
     int32_t got = bounce == NULL ? KERR_NOMEM : 0;
     while (got >= 0 && done < n) {
@@ -190,7 +225,7 @@ int32_t filepages_read(struct pagecache_file *f, void *buf, uint32_t n, uint64_t
         }
         klock_let_others_in_when_long(); /* megabytes in one call were 5 ms in one hold (K4.2) */
     }
-    kfree(bounce);
+    give_a_bounce(bounce);
     return got < 0 ? got : (int32_t)done;
 }
 
@@ -210,7 +245,7 @@ static int through_now(struct pagecache_file *f) {
 }
 
 int32_t filepages_write(struct pagecache_file *f, const void *buf, uint32_t n, uint64_t off) {
-    uint8_t *bounce = kzalloc(n < BOUNCE ? (n == 0 ? 1u : n) : BOUNCE);
+    uint8_t *bounce = take_a_bounce();
     uint32_t done = 0;
     int32_t rc = bounce == NULL ? KERR_NOMEM : 0;
     while (rc >= 0 && done < n) {
@@ -221,7 +256,7 @@ int32_t filepages_write(struct pagecache_file *f, const void *buf, uint32_t n, u
         done += chunk;
         klock_let_others_in_when_long();
     }
-    kfree(bounce);
+    give_a_bounce(bounce);
     rc = rc < 0 ? rc : through_now(f);
     return rc < 0 ? rc : (int32_t)n;
 }

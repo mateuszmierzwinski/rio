@@ -26,6 +26,7 @@ struct pmm {
     uint32_t *bitmap;  /* npages bits, 1 = used */
     uint32_t free;     /* frames currently free */
     uint32_t hint;     /* word index where the next single-page search starts */
+    uint32_t low;      /* no word below this one has a free frame: where a search for a run starts */
 
     /* **How many address spaces are using each frame**, when the caller has
      * given the allocator somewhere to keep it.

@@ -221,7 +221,17 @@ bool procfs_translate(const char *path, char *out, uint32_t *pid) {
     return false;
 }
 
+/* Every file here is under /proc or /sys: a path under neither is none of them, said without looking
+ * (an `open` of a disk file asked this table several times over, a string compare an entry each time). */
+static bool could_be_here(const char *path) {
+    return path[0] == '/' && ((path[1] == 'p' && path[2] == 'r' && path[3] == 'o' && path[4] == 'c') ||
+                              (path[1] == 's' && path[2] == 'y' && path[3] == 's'));
+}
+
 static int find(const char *path) {
+    if (!could_be_here(path)) {
+        return -1;
+    }
     for (uint32_t i = 0; i < count; i++) {
         if (same(files[i].path, path)) {
             return (int)i;

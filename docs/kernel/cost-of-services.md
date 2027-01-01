@@ -73,6 +73,20 @@ With the fourth: headless 6.6 s, Firefox's own time 23 s where it was 26, the ke
    lock now (`idle_once`); `minikern.idleretake` is the control. The spinning is gone; Firefox's start did not
    move for it (6.65 s), which says the waiting is behind work, not behind idle harts.
 
+6. **File services** (Matt: "filesystem is next to check"), all kept in for every program's sake though a
+   browser's start did not move for them (6.5 to 6.7 s):
+   - a `pread` of one cached page asked the heap for a zeroed 4 KiB bounce buffer, the heap asked the page
+     allocator for a run, and the allocator searched its bitmap from frame 0 every time (2,500 steps). The
+     search starts at the lowest word that may have a free frame (`core/pmm.c`, `low`), and reads and writes
+     take their bounce buffer from eight kept ones (`filepages.c`). **52.7 to 11.6 us** (Linux 2.6); with four
+     threads 221 to 58 us.
+   - every path asked of the proc filesystem's table was compared with each of its entries, several times an
+     `open`; a path not under `/proc` or `/sys` is now none of them at once (`procfs.c`).
+   - a path was copied in from the program a byte at a time, the page tables asked for each byte; now a page
+     at a time (`uspace_copy_in_string`). The resolver's scratch is kept like the bounce buffers.
+   - together: a file opened and closed **133 to 70 us** (Linux 5), a file asked about **75 to 40 us**
+     (Linux 3).
+
 Tried and not kept as a default: a wake telling one idle hart instead of all (`minikern.pokeone`): 6.7 s both
 ways.
 
@@ -94,7 +108,9 @@ pages, the idle hart's own turns), which is plan K4.3's next steps and the work 
 
 | What | Seen | Where |
 |---|---|---|
-| File services are 20 to 35 times Linux's | every `open` asks the proc filesystem's table by string compare several times (1,200 compare steps an open) before the disk's own lookup, which has no name cache; a `pread` of one cached page walks the page allocator 2,500 steps; a mapped file page costs 220 extent lookups | `kernel/procfs.c` `find`, `fdobjects_open_path_mode`, the `pread` path, `extents_lookup` |
+| `open` and `stat` are still 13 times Linux's | nothing stands out any more: the resolver asks of every directory in a path "is this a link?", each question through the mount table, the proc table and the kept names, and the `open` resolves its path three times. It wants one pass that answers from the kept names, not a faster layer | `resolve_path_into`, `core/pathres.c`, `kernel_readlink` |
+| Mapping a file works out the file's whole layout again | for the 240 MB library, 1,300 block-map lookups a mapping, some of them waited for from the disk; and the bytes a mapping read are given up when it is dropped | the file cache behind `mmap` (`fdobjects.c`, `filecache.c`) |
+| File services were 20 to 35 times Linux's (see 6 above for what is done) | every `open` asks the proc filesystem's table by string compare several times (1,200 compare steps an open) before the disk's own lookup, which has no name cache; a `pread` of one cached page walks the page allocator 2,500 steps; a mapped file page costs 220 extent lookups | `kernel/procfs.c` `find`, `fdobjects_open_path_mode`, the `pread` path, `extents_lookup` |
 | Mapping a file and dropping it gets slower the more often it is done | 16 us a page after 500 rounds, 72 us after 3,000 | not found yet |
 | The timer interrupts and pokes | 12,000 a second during a start; an idle machine takes 2,300 timer interrupts and 3,100 pokes a second | the scheduler's arming and `poke_idle_harts` |
 | Idle harts queue for the kernel lock | 6 s of spinning in two minutes of uptime (`idle_lock_retake_cycles`) | the idle loop |

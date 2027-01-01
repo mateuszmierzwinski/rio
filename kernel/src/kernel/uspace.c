@@ -2938,6 +2938,28 @@ int uspace_copy_in(void *to, virt_t from, uint32_t n) {
     return KERR_OK;
 }
 
+/* A string from the program, its end included: the pages it lies in are asked about once each, not once for
+ * every byte (the Firefox investigation, 2027-01-01: a path of 27 letters was 27 walks of the page tables,
+ * and an `open` copies its path in three times). */
+int uspace_copy_in_string(char *to, virt_t from, uint32_t room) {
+    uint32_t i = 0;
+    while (i < room) {
+        uint32_t in_page = PAGE_SIZE - (uint32_t)((from + i) & (PAGE_SIZE - 1u));
+        uint32_t most = room - i < in_page ? room - i : in_page;
+        const volatile uint8_t *at = (const volatile uint8_t *)(uintptr_t)(from + i);
+        if (!uspace_can_read(from + i, most)) {
+            return KERR_FAULT;
+        }
+        for (uint32_t k = 0; k < most; k++, i++) {
+            to[i] = (char)at[k];
+            if (to[i] == '\0') {
+                return KERR_OK;
+            }
+        }
+    }
+    return KERR_NAMETOOLONG;
+}
+
 int uspace_copy_out(virt_t to, const void *from, uint32_t n) {
     if (!uspace_can_write(to, n)) {
         return KERR_FAULT;

@@ -545,6 +545,10 @@ void uspace_join(struct uproc *p);
  * from the start.
  */
 int uspace_copy_in(void *to, virt_t from, uint32_t n);
+
+/* A NUL-ended string of the program's into `to` (`room` bytes, the end included): KERR_OK, KERR_FAULT for
+ * memory the program may not read, KERR_NAMETOOLONG when no end came within the room. */
+int uspace_copy_in_string(char *to, virt_t from, uint32_t room);
 int uspace_copy_out(virt_t to, const void *from, uint32_t n);
 
 /* Whether a range is readable, or writable, by the process — for a caller
