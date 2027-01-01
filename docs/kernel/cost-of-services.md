@@ -87,6 +87,15 @@ With the fourth: headless 6.6 s, Firefox's own time 23 s where it was 26, the ke
    - together: a file opened and closed **133 to 70 us** (Linux 5), a file asked about **75 to 40 us**
      (Linux 3).
 
+7. **A file's page under the process's lock alone.** The cache's own frame mapped as one more user of it,
+   with no kernel lock (`back_a_file_page`): the region holds the file, the frame behind a byte is asked
+   with the spread-files table's change count read before and after (`filecache_frame_steady`), the share
+   of the frame is the allocator's own lock. 442,000 of them in a few browser starts, the stress and the
+   gate clean, a 240 MB file's checksum as before. A file's page mapped and read: **4.2 us where it was 16
+   to 72** (Linux 2.1). A windowed start of Firefox 7.75 s where it was 7.9. `minikern.nofilefaults` is the
+   control. Still the long way: a window a 2 MiB file page could take, and the store into a private file
+   page (two faults: the page read-only, then its copy).
+
 Tried and not kept as a default: a wake telling one idle hart instead of all (`minikern.pokeone`): 6.7 s both
 ways.
 
@@ -115,7 +124,7 @@ pages, the idle hart's own turns), which is plan K4.3's next steps and the work 
 | The timer interrupts and pokes | 12,000 a second during a start; an idle machine takes 2,300 timer interrupts and 3,100 pokes a second | the scheduler's arming and `poke_idle_harts` |
 | Idle harts queue for the kernel lock | 6 s of spinning in two minutes of uptime (`idle_lock_retake_cycles`) | the idle loop |
 | Idle harts work under the kernel lock | an idle hart still takes it to arm its timer and to zero pages ahead before it waits (no longer when it wakes) | `idle_once` in `kernel/sched.c` |
-| **File-page faults: the next step out of the lock, and what it needs** | one windowed start declines 75,000 faults for "a file's region" and 12,700 for "already mapped" (copies on write); every other reason together under 1,000 (`faults_declined` in `/proc/trapcost`). The ordinary path for a file's page is four steps (`back_file_page`, `map_cache_frame`): the file's cached bytes asked of the object (plain reads, stable while the region holds the file), the frame of those bytes (`filecache_frame`: **a walk of the spread-files table, which other harts change under the kernel lock**), one more share of the frame (the allocator's own lock), and the page-table entry (as for a fresh page). So it can go under the process's lock once the frame lookup is made safe: the file's own entry remembered in its object when it is mapped, instead of found by address each time. Decline, as now: a window a 2 MiB file page could take, a page past the file's end, a file whose bytes are not frames | `uspace_fault_without_the_lock`, `kernel/filecache.c` |
+| Copies on write still under the kernel lock | after 7 above, the faults still declined in a few starts: 153,000 "already mapped" (the store into a page mapped read-only: a copy on write) and 97,000 in a file's region that the new path does not take (a 2 MiB window, a store) | `uspace_break_cow`, `file_region_at` |
 | Page faults still under the kernel lock (the counts above say which) | 300,000 declined to 470,000 served without it, over three starts: file pages and copies on write | `uspace_fault_without_the_lock` |
 | What every call still pays | about 3,400 cycles in the handler for a call that does nothing: the lock's statistics and tags, the lockless ways asked first, the dispatcher's counts | `arch/riscv/trap.c`, `kernel/klock.c`, `kernel/syscall.c` |
 | The GPU's part of a start | 3.3 s more than headless; 11,900 `ioctl`s at 307 us each; "Failed to create EGLConfig for WebRender" in every log | not looked at yet |

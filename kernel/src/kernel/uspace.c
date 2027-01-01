@@ -4413,6 +4413,62 @@ static bool back_a_fresh_page(struct uproc *me, virt_t page, uint32_t prot) {
     return true;
 }
 
+/* **A file's page under the process's lock alone** (the Firefox investigation, 2027-01-01: one start of a
+ * browser took the kernel lock 75,000 times for these). The ordinary answer (`back_file_page`,
+ * `map_cache_frame`) is the cache's own frame mapped as one more user of it, never writable, and each of its
+ * steps is safe here: the region holds the file, so its bytes stay; the frame behind a byte is asked with the
+ * table's change count read before and after (`filecache_frame_steady`); a share of a frame is the
+ * allocator's own lock; the table entry is this process's. Everything else goes the long way, as before: a
+ * shared or huge region, a window a 2 MiB file page could take, a page past the file's end or already there,
+ * bytes that are not the cache's frames. `minikern.nofilefaults` is the control. */
+static bool file_faults_free = true;
+static uint64_t file_pages_without_the_lock;
+
+void uspace_file_faults_without_the_lock(bool on) {
+    file_faults_free = on;
+}
+
+uint64_t uspace_file_pages_without_the_lock(void) {
+    return __atomic_load_n(&file_pages_without_the_lock, __ATOMIC_RELAXED);
+}
+
+static const struct vma *file_region_at(const struct uproc *me, virt_t at, uint32_t want) {
+    const struct vma *r = vma_find(&me->vmas, at);
+    virt_t base = at & ~(virt_t)(MEGAPAGE_SIZE - 1u);
+    if (!file_faults_free || r == NULL || r->file == NULL || (r->prot & want) == 0 ||
+        (r->flags & (VMA_SHARED | VMA_HUGE)) != 0) {
+        return NULL;
+    }
+    if (base >= r->start && r->end - base >= MEGAPAGE_SIZE && pgtable_megapage_free(&me->pt, base)) {
+        return NULL; /* a 2 MiB page of the file may be given: the long way decides */
+    }
+    return r;
+}
+
+static bool back_a_file_page(struct uproc *me, const struct vma *r, virt_t page) {
+    const uint8_t *bytes = NULL;
+    uint32_t size = 0, slot = 0;
+    uint64_t at = r->offset + (page - r->start), flags = 0, span = 0, bits = prot_bits(r->prot);
+    phys_t frame = 0, there = 0;
+    bool frames = false;
+    if (fdobjects_file_of_object(r->file, &bytes, &size, &frames) != KERR_OK || !frames || !share_file_pages ||
+        at >= size || (at & (PAGE_SIZE - 1u)) != 0 || pgtable_lookup(&me->pt, page, &there, &flags, &span) ||
+        pgtable_swapped_slot(&me->pt, page, &slot) || !filecache_frame_steady(bytes + at, &frame)) {
+        return false;
+    }
+    if (mem_share_page(frame) != KERR_OK) {
+        return false;
+    }
+    bits = (bits & PTE_W) != 0 ? (bits & ~(uint64_t)PTE_W) | PTE_COW : bits;
+    if (pgtable_map(&me->pt, page, frame, PAGE_SIZE, bits) != KERR_OK) {
+        (void)mem_free_pages(frame, 1);
+        return false;
+    }
+    mmu_flush_tlb_local_page(page);
+    __atomic_add_fetch(&file_pages_without_the_lock, 1u, __ATOMIC_RELAXED);
+    return true;
+}
+
 bool uspace_fault_without_the_lock(struct trapframe *tf) {
     struct uproc *me = sched_current_proc();
     uint32_t want = tf->scause == EXC_STORE_PAGE_FAULT ? PROT_WRITE : PROT_READ;
@@ -4426,9 +4482,14 @@ bool uspace_fault_without_the_lock(struct trapframe *tf) {
     }
     lock = space_lock_of(me);
     spin_lock(lock);
-    region = plain_region_at(me, tf->stval, want);
+    region = file_region_at(me, tf->stval, want);
     if (region != NULL) {
-        served = back_a_fresh_page(me, tf->stval & ~(virt_t)(PAGE_SIZE - 1u), region->prot);
+        served = back_a_file_page(me, region, tf->stval & ~(virt_t)(PAGE_SIZE - 1u));
+    } else {
+        region = plain_region_at(me, tf->stval, want);
+        if (region != NULL) {
+            served = back_a_fresh_page(me, tf->stval & ~(virt_t)(PAGE_SIZE - 1u), region->prot);
+        }
     }
     spin_unlock(lock);
     __atomic_add_fetch(served ? &fresh_without_the_lock : &fresh_declined, 1u, __ATOMIC_RELAXED);

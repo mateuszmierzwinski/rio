@@ -9,7 +9,8 @@ port itself is `docs/ui/firefox-port.md`.
 
 The same Firefox binary, headless, same profile, same board: **2.5 s to its first navigation under Linux,
 7.6 s under RIO as it was, 6.6 s after 2027-01-01's kernel fixes.** In RIO's window on the GPU: 11.35 s
-before, 9.95 s after the kernel fixes, 9.24 s with the allocator preloaded, 8.0 s with the shader cache. So of a windowed start today, about 2.5 s is what Firefox costs on this processor, about
+before, 9.95 s after the kernel fixes, 9.24 s with the allocator preloaded, 8.0 s with the shader cache, 7.75 s with a file's pages
+given without the kernel lock. So of a windowed start today, about 2.5 s is what Firefox costs on this processor, about
 4 s is this kernel, and about 3.3 s is the GPU path.
 
 ## The pieces

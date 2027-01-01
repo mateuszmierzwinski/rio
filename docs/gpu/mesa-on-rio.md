@@ -98,7 +98,7 @@ cached (it makes its pipelines with a render pass) and composes as before; `rio-
 second. The Go gate passes with it.
 
 
-**Why.** A sampling profile of Firefox starting (2026-12-31, `docs/ui/firefox-optimisation-plan.md`) had its render
+**Why.** A sampling profile of Firefox starting (2027-01-01, `docs/ui/firefox-optimisation-plan.md`) had its render
 thread inside `libvulkan_powervr_mesa.so` for 1,800 of 2,970 samples, about 2 s: `nir_opt_*`, `nir_algebraic_impl`,
 `match_expression`, then `pco_ra_func`, `ra_allocate`, `pco_opt`, `pco_dce`. The driver is built `-O3`; the time is
 the work, and the work was the same at every start.

@@ -56,6 +56,10 @@ bool filecache_frames(const uint8_t *bytes);
  * frames, seen through the kernel's window for areas. */
 phys_t filecache_frame(const uint8_t *at);
 
+/* The same for a caller that holds no kernel lock, of a file it holds mapped: false when the table of spread
+ * files was changing meanwhile (then the caller goes the long way), true with the frame otherwise. */
+bool filecache_frame_steady(const uint8_t *at, phys_t *frame);
+
 void filecache_enable(bool on);
 
 /* Bytes held, and bytes held that nobody uses (what a shrink can free). */

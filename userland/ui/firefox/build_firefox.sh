@@ -36,6 +36,7 @@ ports=$root/.cache/ports
 hosttools=$ports/firefox/host   # Node.js, for every release
 work=$ports/firefox-$version
 src=$work/firefox-${version%esr}   # an esr tarball unpacks without the suffix
+objdir=${RIO_FIREFOX_OBJDIR:-obj-rio}   # another name builds beside the installed build (a tuned one, say)
 sysroot=$ports/alpine/root
 export RUSTUP_HOME=$root/.cache/rust/rustup CARGO_HOME=$root/.cache/rust/cargo
 export PATH=$hosttools/cbindgen-$cbindgen/bin:$hosttools/node-$node-linux-x64/bin:$CARGO_HOME/bin:/usr/bin:/bin
@@ -202,7 +203,7 @@ ac_add_options --prefix=/usr
 ac_add_options --with-libclang-path=/usr/lib64
 ac_add_options --target=riscv64-alpine-linux-musl
 ac_add_options --with-sysroot=$sysroot
-mk_add_options MOZ_OBJDIR=$work/obj-rio
+mk_add_options MOZ_OBJDIR=$work/$objdir
 MOZ
     for lib in $own_libraries; do
         sed -i "/--with-system-$lib\$/d" "$work/mozconfig-rio"
@@ -246,5 +247,5 @@ case $step in
 rebuild) mozconfig && environment && mach build ;;
 esac
 case $step in
-package | all) environment && mach package && echo "$work/obj-rio/dist/firefox" ;;
+package | all) environment && mach package && echo "$work/$objdir/dist/firefox" ;;
 esac

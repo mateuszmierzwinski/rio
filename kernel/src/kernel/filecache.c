@@ -57,6 +57,15 @@ static struct spread_file {
 
 static uint64_t files_spread;
 
+/* Counts up once before the table above is changed and once after: odd while it changes. A reader that holds
+ * no kernel lock (`filecache_frame_steady`) reads it before and after and takes no answer that a change
+ * could have touched. */
+static uint64_t spread_changes;
+
+static void the_table_changes(void) {
+    (void)__atomic_add_fetch(&spread_changes, 1u, __ATOMIC_ACQ_REL);
+}
+
 /* The spread file `at` lies in, or NULL: then it is in a run of its own. */
 static struct spread_file *spread_of(const uint8_t *at) {
     for (uint32_t i = 0; i < SPREAD_FILES; i++) {
@@ -78,6 +87,20 @@ phys_t filecache_frame(const uint8_t *at) {
     return area_phys(s->area, (uint64_t)(at - s->bytes), &frame, &run) == KERR_OK ? frame : 0;
 }
 
+bool filecache_frame_steady(const uint8_t *at, phys_t *frame) {
+    uint64_t before = __atomic_load_n(&spread_changes, __ATOMIC_ACQUIRE);
+    phys_t found;
+    if ((before & 1u) != 0u) {
+        return false;
+    }
+    found = filecache_frame(at);
+    if (__atomic_load_n(&spread_changes, __ATOMIC_ACQUIRE) != before || found == 0) {
+        return false;
+    }
+    *frame = found;
+    return true;
+}
+
 /* How many page frames hold `size` bytes of a file: at least one. */
 static uint32_t pages_of(uint32_t size) {
     return size == 0 ? 1u : (uint32_t)(((uint64_t)size + PAGE_BYTES - 1u) / PAGE_BYTES);
@@ -88,8 +111,10 @@ static uint32_t pages_of(uint32_t size) {
 static void free_contents(const uint8_t *bytes, uint32_t size) {
     struct spread_file *s = bytes != NULL ? spread_of(bytes) : NULL;
     if (s != NULL) {
+        the_table_changes();
         (void)area_delete(s->area); /* each frame goes when its last program lets it go */
         *s = (struct spread_file){0};
+        the_table_changes();
     } else if (bytes != NULL) {
         (void)mem_free_pages(mmu_virt_to_phys(bytes), pages_of(size));
     }
@@ -180,15 +205,22 @@ static uint8_t *spread_frames(uint32_t pages) {
     for (uint32_t i = 0; i < SPREAD_FILES && slot == NULL; i++) {
         slot = spread[i].bytes == NULL ? &spread[i] : NULL;
     }
-    if (slot == NULL || area_create(&want, &slot->area) != KERR_OK) {
+    if (slot == NULL) {
+        return NULL;
+    }
+    the_table_changes();
+    if (area_create(&want, &slot->area) != KERR_OK) {
+        the_table_changes();
         return NULL;
     }
     if (area_map_kernel(slot->area, &seen) != KERR_OK) {
         (void)area_delete(slot->area);
+        the_table_changes();
         return NULL;
     }
-    slot->bytes = seen;
     slot->pages = pages;
+    slot->bytes = seen;
+    the_table_changes();
     files_spread++;
     return seen;
 }

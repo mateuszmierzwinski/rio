@@ -4170,9 +4170,10 @@ static uint32_t trapcost_file(char *out, uint32_t room) {
         uint64_t why[10];
         uspace_declined_faults(why);
         at += (uint32_t)kfmt_snprintf(out + at, room - at,
-                                      "faults_declined: no_region %llu file %llu shared %llu executable %llu rights_or_huge %llu megapage %llu "
+                                      "file_pages_without_the_kernel_lock: %llu\nfaults_declined: no_region %llu file %llu shared %llu executable %llu rights_or_huge %llu megapage %llu "
                                       "already_mapped %llu no_frame %llu shared_table %llu other %llu\n",
-                                      (unsigned long long)why[0], (unsigned long long)why[1], (unsigned long long)why[2], (unsigned long long)why[3],
+                                      (unsigned long long)uspace_file_pages_without_the_lock(), (unsigned long long)why[0], (unsigned long long)why[1],
+                                      (unsigned long long)why[2], (unsigned long long)why[3],
                                       (unsigned long long)why[4], (unsigned long long)why[5], (unsigned long long)why[6], (unsigned long long)why[7],
                                       (unsigned long long)why[8], (unsigned long long)why[9]);
     }
@@ -4630,6 +4631,7 @@ static void bring_up_thermal(uint64_t dtb) {
     start_the_random_number_block(&fdt);
     start_the_crypto_engine(&fdt);
     timer_answer_from_the_cycles(!cmdline_has(boot_cmdline, "minikern.slowclock"));
+    uspace_file_faults_without_the_lock(!cmdline_has(boot_cmdline, "minikern.nofilefaults"));
     sched_idle_retakes_the_lock(cmdline_has(boot_cmdline, "minikern.idleretake"));
     mmu_fence_the_whole_for_a_page(cmdline_has(boot_cmdline, "minikern.tlbwhole"));
     sched_poke_every_idle_hart(!cmdline_has(boot_cmdline, "minikern.pokeone")); /* one hart told: no gain shown yet, so asked for */

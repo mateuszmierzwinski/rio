@@ -552,6 +552,11 @@ int uspace_copy_in_string(char *to, virt_t from, uint32_t room);
 
 /* Faults not served under the process's own lock, by why (uspace.c, `declined_why`). */
 void uspace_declined_faults(uint64_t out[10]);
+
+/* A file's page given under the process's own lock (on, the default) or the long way only
+ * (`minikern.nofilefaults`), and how many were. */
+void uspace_file_faults_without_the_lock(bool on);
+uint64_t uspace_file_pages_without_the_lock(void);
 int uspace_copy_out(virt_t to, const void *from, uint32_t n);
 
 /* Whether a range is readable, or writable, by the process — for a caller
