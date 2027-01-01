@@ -796,9 +796,10 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   the thread, under the scheduler's lock; then the program goes on, or the way back alone is made under the
   kernel lock. Made the default after an hour of stress with it and `minikern.plainreturn` on (867 rounds of
   `mapguard`, `faultrace`, `flock_test`, `pollwait_test`, `unixfd_test`, `fastcalls_test`, `vdso_test` beside
-  programs starting: no failure), four boots of the Go gate with it alone (40 of 40 each), and a film in
-  Firefox: 23 frames a second of 30 reach the screen without it, 25 to 27 with (nine ticks in ten go the short
-  way). `minikern.plainreturn`, which rests on the same look, **is still off**: its one unexplained gate
+  programs starting: no failure), four boots of the Go gate with it alone (40 of 40 each). What it gives, measured
+  six times: an ordinary sleeper under a browser wakes within 15 ms where it took 41 (a sleeper is woken by a
+  tick). Nine ticks in ten go the short way. (A gain for a film in Firefox was also written here that night and
+  was wrong: measured once the browser had settled, the film is the same either way.) `minikern.plainreturn`, which rests on the same look, **is still off**: its one unexplained gate
   failure of 2026-12-28 has not been found, and with the tick free it adds nothing that two runs can tell.
 - **USB cameras keep their rate in dim light**: `usbvideo.c` tells the camera terminal's auto-exposure priority
   0 at each start (a C922 sent 15 pictures a second at dusk and 29 after). **A sound device's microphone is
@@ -934,16 +935,16 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   to the SPI controller with the signal numbers of the device tree's spi0 group, for `/dev/spidev0.0`. Not
   there: pull-ups and pull-downs, interrupts on an edge, sampling in the kernel with its own clock (what faster
   lines need), and I2C0 and PWM given their pads back once a program took them.
-- **A pre-emption without the kernel lock, behind `minikern.freepreempt`, and worse for it** (2027-01-01,
-  K4.2 stage 3; `after_a_free_tick`, `sched_poke_free`, `a_poke_without_the_lock` in `trap.c`). A thread taken off
-  its hart in its program takes the kernel lock to leave and again when it is resumed (13,800 resumes a second
-  under a film in Firefox, a third of the lock's takes). With the option it gives the hart up under the
+- **A pre-emption without the kernel lock, behind `minikern.freepreempt`** (2027-01-01, K4.2 stage 3;
+  `after_a_free_tick`, `sched_poke_free`, `a_poke_without_the_lock` in `trap.c`; **off**). A thread taken off its
+  hart in its program takes the kernel lock to leave and again when it is resumed (13,800 resumes a second under
+  a browser starting a film, a third of the lock's takes). With the option it gives the hart up under the
   scheduler's lock alone, from a free tick or a poke, and resumed takes none. Sound as far as tried (the gate's
-  40 checks, `faultrace`, `flock`, `mapguard`, `pollwait`, `unixfd` three rounds, 268,000 such pre-emptions, no
-  lock-order breach). **And the film dropped 20 and 24% of its frames with it where the same kernel drops 7 and
-  8% without**, Firefox's own processor time up by half (91 to 101 s against 62 to 66): threads that got their
-  hart back after a wait for the kernel lock get it back at once, and something in the browser burns what it is
-  given. Why is not found. **Off; a shorter path is not by itself a faster system.**
+  40 checks, `faultrace`, `flock`, `mapguard`, `pollwait`, `unixfd` three rounds, 350,000 such pre-emptions, no
+  lock-order breach). **No gain shown yet**: a settled film in Firefox is 4% of frames dropped with it and
+  without. (It was first written down here as making the film worse: that came from runs counted while the
+  browser was still starting, whose spread is larger than any difference. **A measurement of a browser starts
+  after the browser has.**) Not tried: the sleeper's lateness with it, an hour of stress.
 - **`flock`** (2027-01-01; `core/filelock.h` the table, `kernel/flock.c`, `tests/userland/flock`, Linux the
   reference). Whole-file advisory locks of an **open file description** (shared by `dup` and `fork`, gone when
   the description goes: `file_put`, not the first `close`), many shared or one exclusive, a holder's second ask

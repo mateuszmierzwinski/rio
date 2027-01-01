@@ -586,9 +586,9 @@ with 4b, and file pages (4e) are a fifth: worth doing, after the rest. A fresh p
 page and the look for memory to reclaim, both of which leave the kernel lock with it.
 
 *Known since 2027-01-01:* the timer interrupt's share was worth taking first. `minikern.freetick` (the tick taken in a
-program under the scheduler's lock alone) was run that night for the first time, under a film in Firefox: 25 to 27 frames
-a second shown where 23 were, the kernel's time down by a fifth, while the lock for each address space changed nothing
-there. It is the default now (`minikern.tickheld` is the control); `kernel/CLAUDE.md` has what it was tested with.
+program under the scheduler's lock alone) was run that night for the first time. (A gain for a film in Firefox was
+claimed here at first and withdrawn: counted once the browser has settled, the film is the same with it and without.)
+What it gives is the paragraph below. It is the default now (`minikern.tickheld` is the control); `kernel/CLAUDE.md` has what it was tested with.
 **And it is what the ordinary sleeper was waiting for.** K4.2's test on the kernel that has it as its default, two runs
 (a browser from a fresh profile on a heavy page for 60 s): the ordinary-priority sleeper's worst wake **14.8 and 12.2 ms**,
 none over 20 ms (40 and 50 over 5 ms of 5,760), where it was 40.6 and 40.8 ms the same night without it; the real-time

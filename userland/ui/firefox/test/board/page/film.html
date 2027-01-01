@@ -9,7 +9,9 @@ v.addEventListener("error", () => say("FILM error " + (v.error && v.error.code) 
 v.addEventListener("playing", () => {
   if (began) return;
   began = performance.now(); say("FILM playing after_ms " + Math.round(began) + " size " + v.videoWidth + "x" + v.videoHeight);
+  const settle = new URLSearchParams(location.search).get("settle") | 0; let waited = 0;
   const t = setInterval(() => {
+    if (waited++ < settle) return; /* the browser's own start-up work is let finish before anything is counted */
     const q = v.getVideoPlaybackQuality();
     rows.push([Math.round(performance.now() - began), Math.round(v.currentTime * 1000), q.totalVideoFrames, q.droppedVideoFrames]);
     if (rows.length === 60) { clearInterval(t); say("FILM rows " + JSON.stringify(rows)); setTimeout(() => window.close(), 300); }

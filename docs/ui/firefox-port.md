@@ -945,44 +945,46 @@ VLC's is". The check (`test/board/page/film.html`, `film_timing.sh`): the 1080p3
 `<video>` that fills the window, and each second for a minute the film's clock and
 `getVideoPlaybackQuality()`; the video unit's own count (`node_frames_given`) before and after.
 
+**Read this first: the check must let the browser settle, and the first version did not.** Counted from the
+moment the film began, a run dropped anything from 6% to 30% of its frames, and the spread between two runs of
+one configuration was as large as any difference between configurations. Three conclusions were drawn from such
+runs that night, written into this file and the kernel's notes, and were wrong (below). With 45 s of playing
+let pass before the minute is counted (`film_timing.sh 1 45`) and a profile that is not new, runs agree to
+within a frame or two a second.
+
+| Settled, a warm profile, a minute | Dropped | Shown a second, of 30 |
+|---|---|---|
+| the kernel as installed (the timer tick without the kernel lock) | 4%, 4% | 28.8, 28.7 |
+| the tick under the kernel lock, as before (`minikern.tickheld`) | 5%, 4% | 28.4, 28.7 |
+| a pre-emption without the kernel lock too (`minikern.freepreempt`) | 4%, 4%, 4% | 28.7, 28.8, 28.8 |
+| any of them, the first run after a boot or with a new profile | 26 to 33% | 20 to 22 |
+
 | | |
 |---|---|
-| Decoded by the video unit | yes: it handed out 1,819 to 1,849 frames in a run |
-| The film's clock against the wall's | 59.2 s in 59.2 s: it plays at its own rate |
-| Frames in a minute, and dropped | 1,775, of them 415 dropped (23%; 20 to 30% over five runs): **about 23 frames a second reach the screen, of 30** |
-| The processors over the run | Firefox's own 63 to 100 s, **the kernel's 205 to 216 s**, idle 45 to 70 s |
-| The kernel lock over the run (about 90 s) | taken 3.8 million times, 87% of them after a wait; **held 47 s, waited for 90 s** |
+| Decoded by the video unit | yes: about 30 frames a second handed out for as long as it plays |
+| The film's clock against the wall's | 59.3 s in 59.3 s: it plays at its own rate |
+| Frames late | about 70 of 1,780 in a settled minute; in the first 45 s after Firefox starts, one in four |
+| The processors over a settled run (105 s) | Firefox's own about 84 s, the kernel's about 260 s, idle about 150 s |
 
-So the first two parts of the card are met and the third is not: a quarter of the frames do not get to the
-screen, and what stands in the way is the kernel's lock, not the decoder and not Firefox's script. Who holds
-it, of the 47 s: threads coming back from a sleep 11.0 s (746,000 wake-ups), the timer 4.5 s, `mmap` 4.1 s,
-`ioctl` 3.7 s (190,000: the GPU's and the video unit's), `read` 3.3 s, store page faults 2.9 s, `epoll_pwait`
-2.5 s. And Firefox asks a great deal of it for each frame: in a steady second of the film 3,600 `ioctl`, 2,300
-`fcntl`, 1,650 `close`, 1,400 `recvmsg`, 1,100 `sched_yield`: some 120 `ioctl`, 75 `fcntl` and 55 `close` a
-frame, which is descriptors (buffers, and the GPU's fences) made, passed between its processes and closed for
-every picture. A lock for each address space (`minikern.spacelock`) changes nothing here (20% and 30% dropped
-in two runs): the faults are a small part.
+So: the unit decodes it, it keeps its clock, and once the browser has finished starting about one frame in
+twenty-five is late. **What drops frames by the quarter is Firefox's own first minute** (its privileged content
+process with the new-tab page used half a processor during the film, its DOM worker, IndexedDB and telemetry
+dispatcher more: 22 threads' times are in the night's notes), not the decoder and not a kernel option.
 
-**The timer tick without the kernel lock moves it** (the kernel's `minikern.freetick`, built on 2026-12-29 and
-never run; the default since this measurement): 15% and 9% dropped in two runs where it was 20 to 30%, so 25
-to 27 frames a second shown, and the kernel's time 168 to 188 s where it was 205 to 216 s. With
-`minikern.plainreturn` as well 11% and 7%; with the per-process lock too, 7%. As installed afterwards (the tick
-alone), a first run after a boot: 17%.
+**Three things said here earlier the same night that the settled check does not bear out:**
+- "the timer tick without the kernel lock moves it (25 to 27 frames where 23 were)": no difference once settled.
+  That change stays the default for another reason, which was measured six times and held: an ordinary sleeper
+  under a browser wakes within 15 ms where it took 41 (`docs/kernel/locking.md`).
+- "a pre-emption without the kernel lock makes it worse (20 and 24% against 7 and 8)": no difference either way.
+- "the kernel's lock stands in the way of a quarter of the frames": it is held and waited for as measured
+  (47 s and 90 s in a 90 s run from a cold start), but the quarter was the start, not the steady film.
 
-*What the 85 GPU requests a frame are* (`/proc/drmcalls`, 20 s of the film): 27 `SYNCOBJ_TRANSFER`, 20
-`SYNCOBJ_CREATE` and 20 `SYNCOBJ_DESTROY` (0xcc, 0xbf, 0xc0), 4 timeline waits, 3.5 buffers exported, 3 waits and
-3 job submissions. So four requests in five are Mesa's Vulkan runtime making, filling and throwing away
-temporary fences around each of three submissions a frame: cheap on Linux, and here 2,000 takes of the kernel
-lock a second among the 42,000.
+What was measured from a cold start and is still true as a description of that first minute: the kernel lock
+taken 3.8 million times in 90 s, 87% of them after a wait; per frame some 85 GPU requests (27
+`SYNCOBJ_TRANSFER`, 20 `SYNCOBJ_CREATE`, 20 `SYNCOBJ_DESTROY`: Mesa's Vulkan runtime making and throwing away
+temporary fences around three submissions), 75 `fcntl` and 55 `close`.
 
-**A pre-emption without the kernel lock makes it worse** (`minikern.freepreempt`, written the same night for
-the 13,800 resumes a second that take the kernel lock under the film): 24% and 20% dropped with it, 7% and 8%
-on the same kernel without (warm runs), and Firefox's own processor time up by half. It stays off; why is not
-found (`kernel/CLAUDE.md`).
-
-What else would move it, neither tried: the short calls a frame makes many of (`fcntl`, `close`, `sched_yield`) served
-without the kernel lock, as `getpid` and the futex calls are; and fewer descriptors a frame in the GPU path
-(which part of Mesa or of Firefox makes them is not found).
+Not measured: the sound beside the picture, and whether the page still answers while it plays.
 
 ## 5. Checklist for a new Firefox release
 
