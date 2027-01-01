@@ -589,6 +589,13 @@ page and the look for memory to reclaim, both of which leave the kernel lock wit
 program under the scheduler's lock alone) was run that night for the first time, under a film in Firefox: 25 to 27 frames
 a second shown where 23 were, the kernel's time down by a fifth, while the lock for each address space changed nothing
 there. It is the default now (`minikern.tickheld` is the control); `kernel/CLAUDE.md` has what it was tested with.
+**And it is what the ordinary sleeper was waiting for.** K4.2's test on the kernel that has it as its default, two runs
+(a browser from a fresh profile on a heavy page for 60 s): the ordinary-priority sleeper's worst wake **14.8 and 12.2 ms**,
+none over 20 ms (40 and 50 over 5 ms of 5,760), where it was 40.6 and 40.8 ms the same night without it; the real-time
+sleeper 7.7 and 8.6 ms; the lock held 29 s and waited for 39 s of the 60, as before. A sleeper is woken by a tick, and a
+tick that had to wait its turn for the kernel lock behind a browser's faults and calls was the lateness. So stage 4's
+figure (15 ms) is reached by the tick, not by the lock for each address space, whose steps 4c to 4e would still take
+work off the kernel lock but are no longer what this figure needs.
 
 *Not known yet, and said so:* whether the timer interrupt's 2.7 s is better taken first (`minikern.freetick` is written,
 off, and has not run on the board); and how much of `mmap`/`munmap`'s 3.9 s is anonymous memory (4d) and how much is
