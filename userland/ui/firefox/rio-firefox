@@ -19,5 +19,12 @@ if [ "${RIO_FIREFOX_GPU:-1}" != 0 ]; then
 else
     unset RIO_FIREFOX_GPU
 fi
+# Another allocator under Firefox, when it lies beside it (mimalloc, from Alpine's `mimalloc2-insecure`
+# package: the ordinary build, "insecure" only beside their hardened one). Our build has Firefox's own
+# allocator off, and the C library's makes 100,000 mapping calls a start: 0.6 s of a windowed start
+# (docs/ui/firefox-optimisation-plan.md). RIO_FIREFOX_MALLOC=0 is the control.
+if [ "${RIO_FIREFOX_MALLOC:-1}" != 0 ] && [ -f /opt/rio/firefox/libmimalloc.so ]; then
+    export LD_PRELOAD=/opt/rio/firefox/libmimalloc.so${LD_PRELOAD:+:$LD_PRELOAD}
+fi
 export MOZ_RIO=1 MOZ_HEADLESS_WIDTH=${width:-1280} MOZ_HEADLESS_HEIGHT=${height:-720} MOZ_CRASHREPORTER_DISABLE=1
 exec ./firefox --headless --no-remote --profile "$profile" "${1:-about:home}"
