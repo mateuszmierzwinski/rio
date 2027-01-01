@@ -969,6 +969,12 @@ to 27 frames a second shown, and the kernel's time 168 to 188 s where it was 205
 `minikern.plainreturn` as well 11% and 7%; with the per-process lock too, 7%. As installed afterwards (the tick
 alone), a first run after a boot: 17%.
 
+*What the 85 GPU requests a frame are* (`/proc/drmcalls`, 20 s of the film): 27 `SYNCOBJ_TRANSFER`, 20
+`SYNCOBJ_CREATE` and 20 `SYNCOBJ_DESTROY` (0xcc, 0xbf, 0xc0), 4 timeline waits, 3.5 buffers exported, 3 waits and
+3 job submissions. So four requests in five are Mesa's Vulkan runtime making, filling and throwing away
+temporary fences around each of three submissions a frame: cheap on Linux, and here 2,000 takes of the kernel
+lock a second among the 42,000.
+
 What else would move it, neither tried: the short calls a frame makes many of (`fcntl`, `close`, `sched_yield`) served
 without the kernel lock, as `getpid` and the futex calls are; and fewer descriptors a frame in the GPU path
 (which part of Mesa or of Firefox makes them is not found).
