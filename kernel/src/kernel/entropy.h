@@ -37,6 +37,16 @@
  * the hashing left for when the pool is read. */
 void entropy_add_timing(uint32_t cycles);
 
+/* Mixes words from a hardware random-number generator in (the JH7110's,
+ * plan K11.2): each counts as a sample, and how many came that way is kept
+ * for whoever asks where the pool's randomness is from. They are mixed
+ * with the timings, never used in their place: a generator that fails, or
+ * lies, leaves the pool no worse than it was. */
+void entropy_add_hardware(const uint32_t *words, uint32_t count);
+
+/* How many words a hardware generator has given since the boot. */
+uint64_t entropy_hardware_words(void);
+
 /* Fills buf from the pool. True when the pool had its fill of samples
  * first; false when it did not, and the caller is getting something
  * weaker than it asked for. */

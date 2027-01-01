@@ -1,0 +1,37 @@
+The JH7110's random-number generator feeds the kernel's pool (plan K11.2, first half), 2026-12-31
+
+Matt, on the card, 2026-12-31: "Do random-number generator (hardware if supported by board) and import crypto
+with hardware acceleration where available on this chip."
+
+What the JH7110 has (from the device tree of StarFive's and of mainline, both dual-licensed)
+- rng@1600c000, "starfive,jh7110-trng": a true random-number generator. Driven now.
+- crypto@16000000, "starfive,jh7110-sec", with a DMA controller at 16008000: AES, hashes and big-number
+  arithmetic. NOT driven: the only descriptions of its registers known to me are Linux's and U-Boot's drivers,
+  both GPL. OpenBSD, whose ISC-licensed driver gave the generator's registers, has none for it. It waits for
+  Matt's word on reading a GPL driver for facts, as he gave for the Bluetooth loader and the Wi-Fi driver.
+- The processors (U74) have no cryptography instructions (no Zk*): software AES and SHA are plain integer code.
+
+Built
+- drivers/trng_jh7110: own code; the registers from OpenBSD's stfrng.c (ISC: read for facts, nothing copied),
+  the block's place, clocks and reset from its own node in the tree. 256 bits a second into the pool
+  (kernel/entropy: entropy_add_hardware), mixed with the interrupts' timings, never in their place.
+  /proc/trng says what it has given.
+
+Checked
+- Host: trng_jh7110_test (the block played in memory: begun, not seeded, a number taken, a lock-up seeded
+  anew, no block). Kernel tests 144 of 144; quick tier 549 of 549; quality gate OK.
+- Board, first as a trial boot of an image that was not installed (a block that is not clocked stops the bus):
+  "present: yes, numbers: 117, words_into_the_pool: 936, reseeds: 0, not_ready: 0" two minutes after power-on,
+  three more numbers three seconds later. Then installed.
+- Go gate: the first run after the install failed one check of forty, `date`, again: the clock was set 29 s
+  after power-on. The time service logs every failed attempt and had logged none: its first attempt simply
+  came late. Cause: gcupsd and portald (added today, 13 MB and 10 MB of Go each) were started beside sshd and
+  timesyncd and took their processor time. They now start after the desktop and the boot's own services
+  (`depend() { after displayd soundd sshd timesyncd }`); the clock is set 24 s after power-on as it was
+  before them, and the gate passes 40 of 40 (.cache/goregress/20270101T024724Z-workstation.json).
+  (The change of timesyncd's retry from 5 s to 2 s, made earlier tonight on the wrong guess, is left in:
+  it is harmless and shortens the wait when a server really does not answer.)
+
+Not done
+- The crypto engine (above). No figures of software against hardware, therefore.
+- Nothing measures the quality of the generator's numbers; they are only ever mixed into the pool.

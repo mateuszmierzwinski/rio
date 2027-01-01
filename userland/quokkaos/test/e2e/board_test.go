@@ -236,7 +236,7 @@ func TestTheBoardBootsOnScripts(t *testing.T) {
 		t.Fatalf("services %s", got)
 	}
 	boot, def := b.startOrder("boot"), b.startOrder("default")
-	if fmt.Sprint(boot) != "[[areas hostname]]" || fmt.Sprint(def) != "[[areas bluetoothd gcupsd network portald qmcd sshd statsd timesyncd wifid] [binnacle displayd padd soundd]]" {
+	if fmt.Sprint(boot) != "[[areas hostname]]" || fmt.Sprint(def) != "[[areas bluetoothd network qmcd sshd statsd timesyncd wifid] [binnacle displayd padd soundd] [gcupsd portald]]" {
 		t.Fatalf("start order: boot %v, default %v", boot, def)
 	}
 	for _, levels := range [][][]string{boot, def} {

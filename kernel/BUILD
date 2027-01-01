@@ -2657,6 +2657,39 @@ cc_library(
     ],
 )
 
+# The JH7110's random-number block (plan K11.2): its step over the
+# registers as plain memory, host-tested, and its bring-up from the tree.
+cc_library(
+    name = "trng_step",
+    srcs = ["src/drivers/trng_jh7110_step.c"],
+    hdrs = ["src/drivers/trng_jh7110.h"],
+    strip_include_prefix = "src",
+    deps = [":core_boot"],
+)
+
+cc_test(
+    name = "trng_jh7110_test",
+    size = "small",
+    srcs = ["test/trng_jh7110_test.c"],
+    deps = [
+        ":ktest",
+        ":trng_step",
+    ],
+)
+
+cc_library(
+    name = "drivers_trng",
+    srcs = ["src/drivers/trng_jh7110.c"],
+    strip_include_prefix = "src",
+    target_compatible_with = ["//kernel/platforms:riscv64"],
+    deps = [
+        ":arch_riscv",
+        ":core_boot",
+        ":drivers_gpio",
+        ":trng_step",
+    ],
+)
+
 cc_library(
     name = "drivers_i2c",
     srcs = ["src/drivers/i2c_dw.c"],
@@ -4025,6 +4058,7 @@ cc_library(
         ":drivers_pwmdac",
         ":drivers_dmac",
         ":drivers_temp",
+        ":drivers_trng",
         ":gpuended",
         ":hcistream",
         ":usbraw",

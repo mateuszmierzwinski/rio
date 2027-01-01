@@ -8,3 +8,10 @@ respawn_policy=always
 respawn_delay=2s..30s
 respawn_max=5
 respawn_period=120s
+
+# Started after the desktop and the services a boot is judged by (2026-12-31):
+# started beside them, this one's loading took their processor time, and the
+# clock was set five seconds later than before.
+depend() {
+	after displayd soundd sshd timesyncd
+}

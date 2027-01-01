@@ -131,6 +131,8 @@
 #include "kernel/procfs.h"
 #include "kernel/wallclock.h"
 #include "drivers/temp_jh7110.h"
+#include "drivers/trng_jh7110.h"
+#include "kernel/entropy.h"
 #include "drivers/xhci.h"
 #include "kernel/pvr_sched.h"
 #include "kernel/vpu_node.h"
@@ -4020,6 +4022,40 @@ static void bring_up_display(uint64_t dtb) {
  * board is busy rather than while something is asking about it. A reader
  * that samples every few seconds sees neither the spike nor the recovery,
  * so the kernel takes the readings and the reader collects the extremes. */
+/* The chip's random-number block (plan K11.2): once a second a 256-bit number, when it has one, goes into the
+ * kernel's pool with the interrupts' timings. */
+static struct trng_jh7110 soc_trng;
+
+static void take_a_random_number_from_beat(void) {
+    uint32_t number[TRNG_WORDS];
+    if (trng_jh7110_take(&soc_trng, number)) {
+        entropy_add_hardware(number, TRNG_WORDS);
+    }
+    for (uint32_t i = 0; i < TRNG_WORDS; i++) {
+        number[i] = 0; /* not left on the stack */
+    }
+}
+
+/* `/proc/trng`: whether the block is there and what it has given. */
+static uint32_t trng_file(char *out, uint32_t room) {
+    return (uint32_t)kfmt_snprintf(out, room, "present: %s\nnumbers: %llu\nwords_into_the_pool: %llu\nreseeds: %llu\nnot_ready: %llu\n",
+                                   soc_trng.regs != NULL ? "yes" : "no", (unsigned long long)soc_trng.numbers,
+                                   (unsigned long long)entropy_hardware_words(), (unsigned long long)soc_trng.reseeds,
+                                   (unsigned long long)soc_trng.not_ready);
+}
+
+/* The random-number block found and begun; without one the pool has the timings alone, as before. */
+static void start_the_random_number_block(const struct fdt *fdt) {
+    int rc = trng_jh7110_init(&soc_trng, fdt);
+    (void)procfs_add("/proc/trng", trng_file);
+    if (rc != KERR_OK) {
+        kprintf("trng: no random-number block (rc %d): the pool has the interrupts' timings alone\n", rc);
+        return;
+    }
+    (void)timer_add_housekeeping_every(take_a_random_number_from_beat, 1000000000ull);
+    kprintf("trng: the chip's random-number block feeds the pool\n");
+}
+
 static void sample_thermal_from_beat(void) {
     temp_jh7110_sample(&soc_temp);
 }
@@ -4370,6 +4406,7 @@ static void bring_up_thermal(uint64_t dtb) {
     /* Each on its own interval: a beat for one every 10 ms was what kept an
      * idle machine taking 100 interrupts a second (ROADMAP §5). */
     (void)timer_add_housekeeping_every(sample_thermal_from_beat, 100000000ull);
+    start_the_random_number_block(&fdt);
     (void)timer_add_housekeeping_every(watch_for_borrowed_writes_from_beat, 1000000000ull);
     start_the_governor(&fdt);
     {

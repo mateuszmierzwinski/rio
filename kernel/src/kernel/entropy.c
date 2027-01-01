@@ -27,6 +27,19 @@ void entropy_add_timing(uint32_t cycles) {
     samples += samples < 0xffffffffu ? 1u : 0u;
 }
 
+static uint64_t hardware_words;
+
+void entropy_add_hardware(const uint32_t *words, uint32_t count) {
+    for (uint32_t i = 0; i < count; i++) {
+        entropy_add_timing(words[i]);
+    }
+    hardware_words += count;
+}
+
+uint64_t entropy_hardware_words(void) {
+    return hardware_words;
+}
+
 /* Reads the pool through SHA-256, in counter mode so that a longer request
  * is not the same block repeated — and so that reading it does not hand out
  * the pool itself. */
