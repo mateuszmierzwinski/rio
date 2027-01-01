@@ -19,6 +19,8 @@
 #include "kernel/fdobjects.h"
 #include "kernel/filecache.h"
 #include "kernel/file.h"
+#include "arch/riscv/smp.h"
+#include "arch/riscv/spinlock.h"
 #include "kernel/klock.h"
 #include "kernel/sched.h"
 #include "kernel/swap.h"
@@ -4279,6 +4281,132 @@ static int back_for_region_traced(struct uproc *p, const struct vma *r, virt_t b
     }
     rc = r->file != NULL ? back_file_page(p, r, page) : back_one_page(p, page, r->prot);
     return rc == KERR_EXIST ? KERR_OK : rc; /* somebody else backed it; its contents are theirs */
+}
+
+/* ── a lock for each address space (plan K4.3, step 4b) ──────────────────
+ *
+ * **What it is.** A spinning lock for each page table, found by the table's
+ * root (so a `vfork` child, which runs on its parent's table, has its
+ * parent's). Two rules make it:
+ *
+ *   1. Whoever holds the kernel lock holds the lock of the process it runs
+ *      as, from the moment it has the kernel lock to the moment it gives it
+ *      (`klock_set_companion`: every take and give there is).
+ *   2. The one path that takes this lock alone is `uspace_fault_without_the_lock`.
+ *
+ * So everything the kernel lock's holders do to a process's regions and
+ * table is kept apart from that path with no change to any of them. What
+ * rule 1 rests on: a process's regions and table are changed only by its
+ * own threads (`mmap`, `munmap`, `mprotect`, a fault, `fork` reading the
+ * parent's, `execve`, exit) or when it has no thread left to fault (a
+ * reaper freeing a zombie). A new path that changes ANOTHER live process's
+ * regions or table must take that process's lock itself.
+ *
+ * **What the short path serves**: a load or a store on a page that is not
+ * there, in an ordinary private region with no file behind it, with the
+ * right to do what was tried, where no 2 MiB page would be given, with
+ * memory not short and no swap. Three quarters of a browser's fault time
+ * (docs/kernel/locking.md, stage 4). Everything else is declined and goes
+ * the long way, as before.
+ *
+ * In the order of locks: kernel lock, then this, then the allocator's.
+ * `minikern.spacelock` switches it on; off, no lock is taken anywhere. */
+#define SPACE_LOCKS 64u
+
+static struct spinlock space_locks[SPACE_LOCKS];
+static struct spinlock *space_lock_held[SMP_MAX_HARTS]; /* the one this hart took with the kernel lock */
+static bool space_locks_on;
+static uint64_t fresh_without_the_lock, fresh_declined;
+
+static struct spinlock *space_lock_of(const struct uproc *p) {
+    return &space_locks[((uintptr_t)p->pt.root >> 12) % SPACE_LOCKS];
+}
+
+/* With the kernel lock just taken: the lock of the process this hart runs as, when it runs as one. */
+static void take_the_space_lock(void) {
+    const struct uproc *me = sched_current_proc();
+    uint32_t h = smp_hart_index();
+    if (!space_locks_on || me == NULL || me->pt.root == NULL || h >= SMP_MAX_HARTS) {
+        return;
+    }
+    space_lock_held[h] = space_lock_of(me);
+    spin_lock(space_lock_held[h]);
+}
+
+/* With the kernel lock about to be given: the lock taken with it, if one was. */
+static void give_the_space_lock(void) {
+    uint32_t h = smp_hart_index();
+    if (h < SMP_MAX_HARTS && space_lock_held[h] != NULL) {
+        spin_unlock(space_lock_held[h]);
+        space_lock_held[h] = NULL;
+    }
+}
+
+/* The region a simple fault at `at` may be served in, for an access that needs `want`; NULL for any other. */
+static const struct vma *plain_region_at(const struct uproc *me, virt_t at, uint32_t want) {
+    const struct vma *r = vma_find(&me->vmas, at);
+    virt_t base = at & ~(virt_t)(MEGAPAGE_SIZE - 1u);
+    if (r == NULL || r->file != NULL || (r->prot & want) == 0 || (r->prot & PROT_EXEC) != 0 ||
+        (r->flags & (VMA_SHARED | VMA_HUGE)) != 0) {
+        return NULL;
+    }
+    if (transparent_window(r, base) && pgtable_megapage_free(&me->pt, base)) {
+        return NULL; /* a 2 MiB page would be given: the long way knows how */
+    }
+    return r;
+}
+
+/* A fresh page for `page` of the process, under its lock alone: true when it is there now. */
+static bool back_a_fresh_page(struct uproc *me, virt_t page, uint32_t prot) {
+    phys_t frame = 0, there = 0;
+    uint64_t flags = 0, span = 0;
+    uint32_t slot = 0;
+    if (pgtable_lookup(&me->pt, page, &there, &flags, &span) || pgtable_swapped_slot(&me->pt, page, &slot)) {
+        return false; /* mapped (a copy-on-write store, a stale translation) or out in swap: the long way */
+    }
+    if (mem_alloc_user_page_when_plenty(&frame) != KERR_OK) {
+        return false;
+    }
+    zero_frames(frame, PAGE_SIZE);
+    if (pgtable_map(&me->pt, page, frame, PAGE_SIZE, prot_bits(prot)) != KERR_OK) {
+        mem_free_pages(frame, 1);
+        return false;
+    }
+    mmu_flush_tlb_local();
+    return true;
+}
+
+bool uspace_fault_without_the_lock(struct trapframe *tf) {
+    struct uproc *me = sched_current_proc();
+    uint32_t want = tf->scause == EXC_STORE_PAGE_FAULT ? PROT_WRITE : PROT_READ;
+    const struct vma *region;
+    struct spinlock *lock;
+    bool served = false;
+    if (!space_locks_on || me == NULL || me->pt.root == NULL || me->shares_pt || swap_enabled() ||
+        sched_current_is_ended() || sched_signal_pending()) {
+        return false;
+    }
+    lock = space_lock_of(me);
+    spin_lock(lock);
+    region = plain_region_at(me, tf->stval, want);
+    if (region != NULL) {
+        served = back_a_fresh_page(me, tf->stval & ~(virt_t)(PAGE_SIZE - 1u), region->prot);
+    }
+    spin_unlock(lock);
+    __atomic_add_fetch(served ? &fresh_without_the_lock : &fresh_declined, 1u, __ATOMIC_RELAXED);
+    return served;
+}
+
+void uspace_space_locks(bool on) {
+    space_locks_on = on;
+    if (on) {
+        klock_set_companion(take_the_space_lock, give_the_space_lock);
+    }
+}
+
+void uspace_space_lock_counts(uint64_t *served, uint64_t *declined) {
+    *served = __atomic_load_n(&fresh_without_the_lock, __ATOMIC_RELAXED);
+    *declined = __atomic_load_n(&fresh_declined, __ATOMIC_RELAXED);
 }
 
 /* Mappings placed on a range the address-space record says is taken. Always

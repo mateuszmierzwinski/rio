@@ -216,4 +216,8 @@ uint64_t klock_worst_syscall(void);
 /* The worst hold's last tags, oldest first, into `out`; returns how many. */
 uint32_t klock_worst_trail(uint64_t out[], uint32_t cap);
 
+/* A lock taken right after this one and given right before it, at every
+ * take and give (plan K4.3, step 4b: the address spaces' locks). */
+void klock_set_companion(void (*take)(void), void (*give)(void));
+
 #endif

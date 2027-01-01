@@ -4048,10 +4048,14 @@ static uint32_t trng_file(char *out, uint32_t room) {
  * once, which the lock makes impossible: anything but 0 is a fault of the lock. */
 static uint32_t allocator_file(char *out, uint32_t room) {
     uint64_t takes = 0, waits = 0;
+    uint64_t served = 0, declined = 0;
     mem_allocator_lock_counts(&takes, &waits);
-    return (uint32_t)kfmt_snprintf(out, room, "takes: %llu\nwaits: %llu\ncollisions: %u\nfree_pages: %u\n",
+    uspace_space_lock_counts(&served, &declined);
+    return (uint32_t)kfmt_snprintf(out, room,
+                                   "takes: %llu\nwaits: %llu\ncollisions: %u\nfree_pages: %u\n"
+                                   "faults_without_the_kernel_lock: %llu\nfaults_declined: %llu\n",
                                    (unsigned long long)takes, (unsigned long long)waits, mem_allocator_collisions(),
-                                   mem_free_pages_count());
+                                   mem_free_pages_count(), (unsigned long long)served, (unsigned long long)declined);
 }
 
 /* The random-number block found and begun; without one the pool has the timings alone, as before. */
@@ -6980,6 +6984,11 @@ static void run_user_programs(void) {
     sched_wait_without_the_kernel_lock(!cmdline_has(boot_cmdline, "minikern.waitheld"));
     /* A timer tick taken in a program is served without the kernel lock: off while it is new. */
     sched_tick_without_the_kernel_lock(cmdline_has(boot_cmdline, "minikern.freetick"));
+    if (cmdline_has(boot_cmdline, "minikern.spacelock")) {
+        uspace_space_locks(true); /* before any program runs: a lock taken with the kernel lock must be given with it */
+        trap_set_fast_fault(uspace_fault_without_the_lock);
+        kprintf("uspace: a lock for each address space; simple page faults take no kernel lock (minikern.spacelock)\n");
+    }
     sched_every_return_in_full(!cmdline_has(boot_cmdline, "minikern.plainreturn"));
     sched_set_run_queues((uint32_t)cmdline_number(boot_cmdline, "minikern.runqueues", 1));
     /* `minikern.cooperative` stops the tick taking a hart from a running

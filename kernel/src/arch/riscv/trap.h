@@ -143,6 +143,10 @@ void trap_set_lock(bool (*enter)(void), void (*exit)(bool));
  * false that the call goes the usual way, untouched. */
 void trap_set_fast_call(bool (*call)(struct trapframe *tf));
 
+/* A page fault from a program offered to `fault` before the kernel lock is
+ * taken (plan K4.3, step 4b): true when it served it and the program goes on. */
+void trap_set_fast_fault(bool (*fault)(struct trapframe *tf));
+
 /* Names who is told the time since boot whenever a hart goes back to a
  * program: called with no lock, from every hart. */
 void trap_set_time_sink(void (*sink)(uint64_t now_ns));

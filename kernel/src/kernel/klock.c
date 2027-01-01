@@ -449,6 +449,18 @@ static void spin_lock_reporting(uint64_t *waited_cycles) {
     *waited_cycles = ended - began;
 }
 
+/* **A lock that goes with this one** (plan K4.3, step 4b): taken right after the kernel lock and given right
+ * before it, at every take and give there is. The address spaces' locks use it: a thread that holds the kernel
+ * lock holds its own process's lock too, so that the one path that takes only the process's lock (a simple page
+ * fault) is kept out of everything the kernel lock's holders do to that process. NULL: none. */
+static void (*companion_take)(void);
+static void (*companion_give)(void);
+
+void klock_set_companion(void (*take)(void), void (*give)(void)) {
+    companion_take = take;
+    companion_give = give;
+}
+
 bool klock_enter(void) {
     uint64_t was;
     uint64_t began = 0; /* cycles waited, which `spin_lock_counting` fills */
@@ -484,6 +496,9 @@ bool klock_enter(void) {
     was = __atomic_exchange_n(&owner_plus_one, smp_this_hart() + 1u, __ATOMIC_ACQ_REL);
     if (was != 0u) {
         __atomic_add_fetch(&lock_breaches, 1u, __ATOMIC_RELAXED);
+    }
+    if (companion_take != NULL) {
+        companion_take();
     }
     return true;
 }
@@ -679,6 +694,9 @@ void klock_exit(bool took) {
             }
             account_the_hold(me, now - since);
         }
+    }
+    if (companion_give != NULL) {
+        companion_give();
     }
     __atomic_store_n(&owner_plus_one, 0u, __ATOMIC_RELEASE);
     spin_unlock(&the_lock);

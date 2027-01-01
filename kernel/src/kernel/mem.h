@@ -57,6 +57,11 @@ uint64_t mem_runs_made_room_for(void);
 
 /* One such frame, full of zeroes: for an object programs will map. */
 int mem_alloc_zeroed_user_page(phys_t *phys);
+
+/* One page for a program when memory is not short, and KERR_NOMEM without
+ * asking anybody to give memory back when it is: for a path that holds no
+ * kernel lock and so may not call the caches (plan K4.3, step 4b). */
+int mem_alloc_user_page_when_plenty(phys_t *phys);
 uint64_t mem_user_refusals(void);
 
 /* Names who is asked for memory before a user allocation is refused: called

@@ -356,6 +356,13 @@ int mem_alloc_user_pages(uint32_t npages, uint32_t align_pages, phys_t *phys) {
     return mem_alloc_pages(npages, align_pages, phys);
 }
 
+int mem_alloc_user_page_when_plenty(phys_t *phys) {
+    if (user_pages_are_short(1)) {
+        return KERR_NOMEM; /* the caller goes the long way, where the caches can be asked */
+    }
+    return mem_alloc_pages(1, 1, phys);
+}
+
 static uint64_t runs_made_room_for;
 
 uint64_t mem_runs_made_room_for(void) {

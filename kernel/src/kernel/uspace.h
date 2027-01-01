@@ -556,6 +556,17 @@ bool uspace_can_write(virt_t at, uint32_t n);
  * at a time until there is a scheduler. */
 struct uproc *uspace_current(void);
 
+/* A lock for each address space (plan K4.3, step 4b; `minikern.spacelock`):
+ * switched on once, at boot, before any program runs. With it on, a load
+ * or store on an absent page of an ordinary private region is served by
+ * `uspace_fault_without_the_lock` under the process's own lock, with no
+ * kernel lock (the trap handler asks it first, `trap_set_fast_fault`); it
+ * answers false for any fault it does not serve. The counts are of faults
+ * it served and faults it was offered and declined. */
+void uspace_space_locks(bool on);
+bool uspace_fault_without_the_lock(struct trapframe *tf);
+void uspace_space_lock_counts(uint64_t *served, uint64_t *declined);
+
 /* Ends the running process with a status, from inside a syscall. Does not
  * return: it unwinds to whoever called `uspace_run`. */
 void uspace_exit(int64_t status);

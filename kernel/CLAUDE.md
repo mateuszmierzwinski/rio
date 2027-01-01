@@ -929,6 +929,14 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   to the SPI controller with the signal numbers of the device tree's spi0 group, for `/dev/spidev0.0`. Not
   there: pull-ups and pull-downs, interrupts on an edge, sampling in the kernel with its own clock (what faster
   lines need), and I2C0 and PWM given their pads back once a program took them.
+- **A lock for each address space, behind `minikern.spacelock`** (2026-12-31, plan K4.3 steps 4a and 4b;
+  `docs/kernel/locking.md` stage 4). The frame allocator has a spinning lock of its own (`kernel/mem.c`,
+  interrupts off while held; `/proc/allocator`). With the option on, whoever holds the kernel lock also holds the
+  lock of the process it runs as (`klock_set_companion`, found by the page table's root), and a load or store on an
+  absent page of a plain private region is served under that lock alone (`uspace_fault_without_the_lock`, offered
+  the fault by the trap handler before the kernel lock is asked for). **A path that changes another live process's
+  regions or page table must take that process's lock itself**: nothing does today. Off by default until the
+  browser measurement and the hour of stress are done.
 - **The Wi-Fi adapter as an access point** (2026-12-31, plan K11.6). The service (`wifid`) does the joining and the
   key handshake; the kernel carries the traffic: `core/wififrame.c` picks the station index a frame goes to from a
   table of eight (`wififrame_out_ap`; frames to everybody go to the firmware's broadcast index), and takes only frames

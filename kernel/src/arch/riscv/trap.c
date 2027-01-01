@@ -670,6 +670,23 @@ static void way_back_with_the_lock(struct trapframe *tf) {
     }
 }
 
+/* **A page fault answered without the kernel lock** (plan K4.3, step 4b): the memory code is asked first
+ * whether this is the simple kind it can serve under the process's own lock; one it declines goes on as
+ * every other. NULL: none is. */
+static bool (*fast_fault)(struct trapframe *tf);
+
+void trap_set_fast_fault(bool (*fault)(struct trapframe *tf)) {
+    fast_fault = fault;
+}
+
+static bool a_fault_without_the_lock(struct trapframe *tf) {
+    uint64_t code = tf->scause;
+    if (fast_fault == NULL || !came_from_user(tf) || (code != EXC_LOAD_PAGE_FAULT && code != EXC_STORE_PAGE_FAULT)) {
+        return false;
+    }
+    return fast_fault(tf);
+}
+
 static bool a_tick_without_the_lock(struct trapframe *tf) {
     int how;
     if (tf->scause != (SCAUSE_INTERRUPT | IRQ_S_TIMER) || !came_from_user(tf) || free_tick == NULL) {
@@ -701,6 +718,10 @@ void trap_handle(struct trapframe *tf) {
         return;
     }
     if (a_poke_in_the_kernel(tf)) {
+        note_returning_to_user(tf);
+        return;
+    }
+    if (a_fault_without_the_lock(tf)) {
         note_returning_to_user(tf);
         return;
     }

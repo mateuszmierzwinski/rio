@@ -449,13 +449,27 @@ browser's held time and the place where a mistake costs data.
 
 ### Stage 4: a lock for each address space (plan K4.3)
 
-**Proposed 2026-12-29; approved in the panel 2026-12-31. Step 4a is in (2026-12-31); 4b to 4e are not started.**
+**Proposed 2026-12-29; approved in the panel 2026-12-31. Step 4a is in, and a first 4b behind `minikern.spacelock` (off), both 2026-12-31; 4c to 4e are not started.**
 
 *Step 4a as built.* `kernel/mem.c`: a spinning lock of the allocator's own around every allocation, free and share
 count, with the hart's interrupts off while it is held; the old "is anybody else in here" flag stays inside it as the
 check that it works. `/proc/allocator` gives takes, waits and collisions. On the board: 437,000 takes through a boot,
 the Go gate and the desktop, 0 waits (everything still comes through the kernel lock), 0 collisions. The counters
 the fault path bumps are not yet per-hart or atomic: that goes with 4b, which is what needs it.
+
+*Step 4b as built, and how it differs from the plan above.* The plan had every path that changes a process's regions or
+table take the process's lock where it does so: 74 places. What is built has one rule in their place: **whoever holds
+the kernel lock holds the lock of the process it runs as**, from the take to the give (`klock_set_companion`; the lock
+is found by the page table's root, so a `vfork` child has its parent's). It rests on a process's regions and table
+being changed only by its own threads, or when it has none left; `kernel/uspace.c` says so where the locks are, and a
+new path that reaches into another live process must take that lock itself. The one path that takes the process's lock
+alone is `uspace_fault_without_the_lock`: a load or a store on an absent page of an ordinary private region with no
+file, where no 2 MiB page would be given, memory is not short and there is no swap. The counts it bumps are its own
+and atomic. On the board, as a trial boot with the option on: a boot to the desktop, the Go gate's 40 checks against the
+running system, `mapguard` eight times under a parallel load and two native windows: 49,356 faults served with no
+kernel lock and 11,337 declined to the long way, the allocator's lock waited for 670 times of 544,523 (it is now really
+shared) with 0 collisions, 0 lock-order breaches. **Not done: the measurement the stage is judged by** (a browser for
+60 s, the ordinary sleeper's lateness) and the hour of stress; until both, it stays off.
 
 *Why.* After stage 3 the longest hold under a browser's start is 5.5 ms and a real-time sleeper wakes within 15 ms, but
 an ordinary-priority sleeper is still 34 to 46 ms late under the same load. Measured that day: the kernel lock is taken

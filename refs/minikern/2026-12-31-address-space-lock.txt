@@ -1,0 +1,27 @@
+A lock for each address space: steps 4a and 4b (plan K4.3), 2026-12-31
+
+Approved design: docs/kernel/locking.md, stage 4 (Matt, in the panel, 2026-12-31).
+
+4a. The frame allocator's own lock (commit db3e525). 437,000 takes through a boot and the gate, 0 collisions.
+
+4b. Behind minikern.spacelock (off by default). Whoever holds the kernel lock holds the lock of the process it
+    runs as; a load or store on an absent page of a plain private region is served under that lock alone.
+
+Trial boot with the option on (an image not installed, options from the kept command line plus the option):
+- boots to the desktop; wlan0 and both wired ports up as usual.
+- Go gate's checks against the running system (no power cycle): 40 of 40, a native window opened among them.
+- mapguard (unmap a shared file while another thread maps: the test that lost memory before 2026-12-27)
+  eight times, each beside sha256sum of three large programs, ls -R of /usr and /lib and lpstat: all passed.
+- rio-settings and rio-files opened and closed.
+- /proc/allocator after it: takes 544,523, waits 670, collisions 0; faults_without_the_kernel_lock 49,356,
+  faults_declined 11,337. /proc/schedlock: unmarked_changes 0, lock_order_breaches 0, lock_stuck 0.
+
+Installed with the option off: Go gate 40 of 40 (.cache/goregress/20270101T031126Z-workstation.json);
+faults_without_the_kernel_lock 0, as it must be with the option off. Kernel tests 144 of 144, quick tier 550
+of 550, quality gate OK.
+
+Not done
+- The measurement the stage is judged by: a browser on a heavy page for 60 s and an ordinary sleeper's
+  lateness, before and after. No figure of the gain is claimed.
+- The one-hour stress with the option on, and the shared-area checks (tests/areas/run_on_board.sh).
+- Steps 4c (copy-on-write), 4d (mmap, munmap, mprotect without the kernel lock), 4e (file pages).
