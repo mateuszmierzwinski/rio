@@ -1,0 +1,30 @@
+The desktop composed by the GPU, measured again (plan E2.16), 2027-01-01
+
+The display server as it starts on the board (-g; page flips since 2026-12-28):
+    composing: on the GPU (the accelerant: Vulkan, into the display's two buffers, shown by page flips)
+    displayd: the cursor on the display's cursor plane
+    displayd: frames small and plain enough for a processor: 0
+
+The same actions through the board's VNC server each way (a terminal opened, a line typed into it, its window
+dragged four times across the desktop), the display server's own figures (kill -USR1):
+
+                               GPU (as installed)            software (DISPLAYD_ARGS="")
+    a dragged window           9.73 ms a frame (49 frames)   38.76 ms a frame (20 frames)
+    late frames in the run     0 of 1,645                    57 of 1,662
+    a key to its picture       19.95 ms (21.6 at most)       17.70 ms (17.8 at most)
+    composing, a frame         0.52 ms (13.9 at most)        0.75 ms (52.5 at most)
+
+A GPU frame: 0.63 ms recording the commands, 0.96 ms handing them over, 6.92 ms waiting for the GPU. The key is
+2 ms slower on the GPU: a frame there costs those milliseconds before its first pixel, and with page flips no
+frame is left to a processor (in the copy mode of 2026-12-27 small plain frames were).
+The Go gate passed on this system six times this night (the last: 20270101T074143Z).
+
+What a processor still draws (none of it a frame's composing)
+- A program's own window, unless it says its drawing (plan E2.17: RIO_SAY, opt-in).
+- The wallpaper's picture with the desktop's icons and the Menu tab laid into it: once, when they change.
+- The panel's glass (the wallpaper blurred and frosted): once, when the wallpaper or the look changes. What is
+  on it (clock, meters, tasks) is a list the GPU draws.
+- Glass under a window is made on the GPU; DISPLAYD_GPU_WHOLE_GLASS is the control.
+- With no GPU (minikern.pvr off, or a frame that fails) everything falls back to a processor.
+
+Not measured here: a film on the overlay plane under this (E2.15 covers it), GTK programs, Firefox.
