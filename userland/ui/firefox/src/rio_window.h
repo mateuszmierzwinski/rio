@@ -29,6 +29,9 @@ enum rio_event_kind {
     RIO_RESIZE,      /* the desktop asks for a content of x by y (maximized, or put back) */
     RIO_LOOK,        /* light or dark changed: dark says which */
     RIO_TAB,         /* a small tab beside the window's own was pressed: x says which, RIO_TAB_NEW the "+"; y is 1 for its close box */
+    RIO_PAD,         /* a game controller moved, came or went: keysym says which, down 1 while it is there, buttons its buttons
+                        (and the triggers: left << 16, right << 24), x the left stick (x low 16 bits, y high), y the right
+                        one the same way: the desktop's pad event as it is (protocol/pads.h) */
 };
 
 /* The small tabs a window may show beside its own (a browser's tabs), and

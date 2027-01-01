@@ -201,6 +201,7 @@ static bool as_ours(const struct window_event *from, struct rio_event *to) {
     case EV_CLOSE: to->kind = RIO_CLOSE; return true;
     case EV_LOOK: to->kind = RIO_LOOK; return true;
     case EV_TAB: to->kind = RIO_TAB; return true;
+    case EV_PAD: to->kind = RIO_PAD; return true;
     default: return false;
     }
 }
