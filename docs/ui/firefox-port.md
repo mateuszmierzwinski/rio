@@ -884,19 +884,19 @@ figures on Firefox's standard output (`devtools.console.stdout.content`) and clo
 | | launch to the first navigation | the ten loads, each (median) | exit | CPU: Firefox's own / the kernel's |
 |---|---|---|---|---|
 | Firefox's own headless mode, no window, no GPU | 7.7 s | 0.33 to 0.45 s | 4.3 s | 25 s / 30 s |
-| RIO's window, software drawing | 8.5 s | 0.62 to 0.86 s | 3.6 s | 26 s / 32 s |
+| RIO's window, software drawing (with the fewer-processes and quiet-start preferences below; 9.9 s in the one run without them) | 8.5 s | 0.62 to 0.86 s | 3.6 s | 26 s / 32 s |
 | **RIO's window, GPU drawing (as installed)** | **13.3 s** | 0.41 to 0.55 s | 6.6 s | 38 s / 47 s |
 | the same, a new profile's first start | 18 s | | | |
 
 **So the page is not what is slow: a simple page takes half a second once Firefox runs. Starting Firefox is:**
-13 s before it begins to load anything, and another 2 s for the first page, with the GPU; 8.5 s with software
-drawing. What that start is made of, as far as it was measured:
+13 s before it begins to load anything, and another 2 s for the first page, with the GPU; 8.5 to 10 s with
+software drawing. What that start is made of, as far as it was measured:
 
 - *Firefox's own front end.* 22 s after a launch the parent's main thread has used 16 to 19 s of processor: it is
   busy nearly all the time, in Firefox's own start-up (its interface is script). Its DOM workers used 5 to 9 s
   more, IndexedDB's threads 2.5 s, the extensions' process 1.3 to 3.3 s. None of that is the page.
-- *The GPU path: 4.8 s of the start, 3 s of the exit.* A bare GL program has its context in 0.6 s (`glinfo`), so
-  about 4 s is WebRender starting on this driver. Not found which part (its shaders through Zink and the PowerVR
+- *The GPU path: 4.3 s of the start, 3 s of the exit* (12.8 s against 8.5 s, the same preferences both ways). A
+  bare GL program has its context in 0.6 s (`glinfo`), so most of it is WebRender starting on this driver. Not found which part (its shaders through Zink and the PowerVR
   compiler are the likely one: not measured). `gfx.webrender.program-binary-disk` changes nothing (13.1 s), nor
   does `mesa_glthread=false` (13.1 s).
 - *The kernel.* In every run the kernel's processor time is larger than Firefox's own. One GPU run (31.7 s):
@@ -916,7 +916,7 @@ drawing. What that start is made of, as far as it was measured:
 |---|---|---|
 | Keep Firefox running: started with the desktop, or left running when its last window closes, its window shown when asked | the 13 s, all of it: a window and a simple page in under a second | some 300 MiB held all the time; a decision about what "closed" means |
 | Find what WebRender does for 4 s at its start on this GPU (a trace of its shader compiles) and cache or trim it | up to 4 s of the start, 3 s of the exit | unknown until looked at |
-| Start with software drawing | 4.8 s of the start | scrolling and film on the processor again: a step back |
+| Start with software drawing | 4.3 s of the start | scrolling and film on the processor again: a step back |
 | The kernel's lock taken apart further (K4.3 and on) | not known: the lock is waited for 20 s in a 30 s run, but step 4b alone gave 6% | weeks; it is every program's gain, not Firefox's only |
 | Preferences | under a second | nothing |
 
