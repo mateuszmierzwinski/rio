@@ -66,5 +66,5 @@ func main() {
 // newSystemSyncer is the service over the real network and the system clock.
 func newSystemSyncer(list []string, timeout time.Duration, readyFile string) *syncer {
 	return &syncer{net: udpExchanger{timeout: timeout}, clock: systemClock{}, servers: list,
-		log: log.New(os.Stderr, "", log.LstdFlags), ready: fileMarker{path: readyFile}}
+		log: log.New(os.Stderr, "", log.LstdFlags), ready: fileMarker{path: readyFile}, woke: kernelRestores{}}
 }

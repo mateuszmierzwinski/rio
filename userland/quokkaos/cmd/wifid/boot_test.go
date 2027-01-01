@@ -90,3 +90,48 @@ func TestRadioOff(t *testing.T) {
 		t.Fatalf("no adapter: %v", err)
 	}
 }
+
+// standingDevice is a device with nothing to read that says what is plugged in.
+type standingDevice struct {
+	fakeDevice
+	product uint16
+	there   bool
+}
+
+func (s *standingDevice) Present() (uint16, bool) { return s.product, s.there }
+
+func TestAnAdapterWhoseComingWasMissedIsFoundByAsking(t *testing.T) {
+	dev := &standingDevice{product: productBoot, there: true}
+	if got, err := waitFor(dev, 10*time.Millisecond, productBoot, productRunning); err != nil || got != productBoot {
+		t.Fatalf("there, its coming never read: %04x %v", got, err)
+	}
+	if _, err := waitFor(dev, 10*time.Millisecond, productRunning); !errors.Is(err, errNoAdapter) {
+		t.Fatalf("there as another product than the one wanted: %v", err)
+	}
+	dev.there = false
+	if _, err := waitFor(dev, 10*time.Millisecond, productBoot); !errors.Is(err, errNoAdapter) {
+		t.Fatalf("not there: %v", err)
+	}
+}
+
+func TestTheKernelsAccountOfTheAdapter(t *testing.T) {
+	for text, want := range map[string]uint16{
+		"present: yes\ndevice: 4\nproduct: 8800\nheld: yes\n": 0x8800,
+		"present: yes\nproduct: 8801\n":                       0x8801,
+		"present: no\nproduct: 8801\n":                        0,
+		"present: yes\n":                                      0,
+		"":                                                    0,
+		"present: yes\nproduct: zz\n":                         0,
+	} {
+		got, there := presentIn(text)
+		if there != (want != 0) || (there && got != want) {
+			t.Errorf("%q: %04x %v", text, got, there)
+		}
+	}
+}
+
+func BenchmarkPresentIn(b *testing.B) {
+	for b.Loop() {
+		_, _ = presentIn("present: yes\ndevice: 4\nproduct: 8800\nheld: yes\n")
+	}
+}

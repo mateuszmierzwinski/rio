@@ -61,6 +61,18 @@ func (d *wifiDevice) Read(within time.Duration) (packet, error) {
 
 func (d *wifiDevice) Close() error { return unix.Close(d.fd) }
 
+// statusPath is the kernel's account of the adapter.
+const statusPath = "/proc/usbwifi"
+
+// Present asks the kernel what is plugged in now.
+func (d *wifiDevice) Present() (uint16, bool) {
+	text, err := os.ReadFile(statusPath)
+	if err != nil {
+		return 0, false
+	}
+	return presentIn(string(text))
+}
+
 // dirFirmware reads the maker's files from one directory.
 type dirFirmware struct{ dir string }
 

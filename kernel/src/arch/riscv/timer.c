@@ -680,3 +680,7 @@ void timer_continue_from(uint64_t ns) {
     __asm__ volatile("rdtime %0" : "=r"(raw));
     counter_offset = want > raw ? want - raw : 0u;
 }
+
+uint64_t timer_counter_offset(void) {
+    return counter_offset;
+}

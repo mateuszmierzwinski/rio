@@ -28,6 +28,7 @@ static struct {
     uint8_t *page;                 /* a packet on its way out, where the controller can reach it */
     phys_t page_phys;
     struct file *holder;
+    bool left_unsaid; /* the dongle went while this holder had it, and the holder has not been told */
     struct hci_stream from_events, from_data;
     struct hci_queue queue;
     uint64_t commands, sent, events_in, data_in;
@@ -111,7 +112,9 @@ int usbbt_gone(uint32_t device) {
     bt.up = false;
     bt.events = bt.in = bt.out = -1;
     if (bt.holder != NULL) {
-        chardev_wake(bt.holder); /* its next read says the dongle is gone */
+        bt.left_unsaid = true;
+        hci_queue_begin(&bt.queue); /* what it sent before it went is no answer to anything asked of the next */
+        chardev_wake(bt.holder);    /* its next read says the dongle is gone */
     }
     kprintf("usbbt: the Bluetooth controller was pulled out\n");
     return KERR_OK;
@@ -124,6 +127,7 @@ static int32_t bt_open(struct file *f) {
         return KERR_BUSY;
     }
     bt.holder = f;
+    bt.left_unsaid = false;
     hci_queue_begin(&bt.queue); /* what came for nobody is not this holder's */
     return KERR_OK;
 }
@@ -139,6 +143,13 @@ static int32_t bt_read(struct file *f, void *buf, uint32_t n) {
     static uint8_t packet[WRITE_MAX];
     uint32_t next = hci_queue_next(&bt.queue), got;
     (void)f;
+    /* **Said once, whatever came since.** A dongle that went and came back while its holder was not
+     * reading (frozen through a hibernation, 2027-01-01) is another dongle to the holder: it has lost its
+     * patch and its connections, and a holder that was never told went on speaking to the old one. */
+    if (bt.left_unsaid) {
+        bt.left_unsaid = false;
+        return KERR_NODEV;
+    }
     if (next == 0u) {
         return bt.up ? KERR_AGAIN : KERR_NODEV;
     }
@@ -187,7 +198,7 @@ static int32_t bt_write(struct file *f, const void *buf, uint32_t n) {
 
 static uint32_t bt_poll(struct file *f) {
     (void)f;
-    return hci_queue_next(&bt.queue) != 0u || !bt.up ? EPOLLIN : 0u;
+    return hci_queue_next(&bt.queue) != 0u || !bt.up || bt.left_unsaid ? EPOLLIN : 0u;
 }
 
 static const struct file_ops bt_ops = {

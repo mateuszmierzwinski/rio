@@ -15,6 +15,7 @@ _Static_assert(offsetof(struct vvar, frequency) == 32, "vdso.S reads the rate at
 _Static_assert(offsetof(struct wallclock_view, epoch_at_ns) == 24, "vdso.S reads the epoch's words at 8, 16, 24");
 
 _Static_assert(offsetof(struct vvar, coarse_ns) == 40, "vdso.S reads the coarse time at 40");
+_Static_assert(offsetof(struct vvar, counter_offset) == 48, "vdso.S reads the counter's offset at 48");
 
 static phys_t data_frame, image_frame;
 static bool installed;
@@ -22,6 +23,12 @@ static struct vvar *page;
 
 /* **Only forward**: two harts tell their times in either order, and the
  * later one must stay. One word, so a program reads it whole. */
+void vdso_note_offset(uint64_t counter_ticks) {
+    if (page != NULL) {
+        __atomic_store_n(&page->counter_offset, counter_ticks, __ATOMIC_RELAXED);
+    }
+}
+
 void vdso_note_time(uint64_t now_ns) {
     uint64_t seen;
     if (page == NULL) {

@@ -42,6 +42,11 @@ uint64_t timer_now(void);
  * comparator follows; the time asleep is not counted. */
 void timer_continue_from(uint64_t ns);
 
+/* What is added to the counter's reading since `timer_continue_from`, in its
+ * ticks (0 on a kernel that booted): whoever reads the counter itself, as
+ * the vDSO does, must add it to agree with `timer_ns`. */
+uint64_t timer_counter_offset(void);
+
 /* Nanoseconds since boot, from the counter and the frequency. */
 uint64_t timer_ns(void);
 

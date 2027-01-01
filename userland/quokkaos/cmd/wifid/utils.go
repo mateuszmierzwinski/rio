@@ -243,3 +243,22 @@ func interfaceNames(text string, most int, several bool) bool {
 	}
 	return true
 }
+
+// presentIn reads the kernel's account of the adapter: its product number
+// when the account says one is there.
+func presentIn(status string) (uint16, bool) {
+	there, product := false, uint64(0)
+	for _, line := range strings.Split(status, "\n") {
+		name, value, found := strings.Cut(line, ": ")
+		if !found {
+			continue
+		}
+		switch name {
+		case "present":
+			there = value == "yes"
+		case "product":
+			product, _ = strconv.ParseUint(strings.TrimSpace(value), 16, 16)
+		}
+	}
+	return uint16(product), there && product != 0 // #nosec G115 -- parsed as 16 bits
+}

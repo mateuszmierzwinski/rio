@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/aicboot"
@@ -32,6 +33,11 @@ func (l *bootLink) Receive(within time.Duration) ([]byte, error) {
 
 // waitFor reads until an adapter with one of these product ids is there.
 func waitFor(dev device, within time.Duration, products ...uint16) (uint16, error) {
+	if s, asks := dev.(standing); asks {
+		if there, ok := s.Present(); ok && slices.Contains(products, there) {
+			return there, nil
+		}
+	}
 	for deadline := time.Now().Add(within); time.Now().Before(deadline); {
 		p, err := dev.Read(time.Until(deadline))
 		if err != nil {

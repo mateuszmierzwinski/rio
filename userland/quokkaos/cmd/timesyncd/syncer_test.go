@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -179,5 +180,38 @@ func TestFileMarkerWithNoPathDoesNothing(t *testing.T) {
 func TestFileMarkerReportsAnUnwritablePath(t *testing.T) {
 	if err := (fileMarker{path: filepath.Join(t.TempDir(), "missing", "x")}).MarkReady(); err == nil {
 		t.Fatal("no error for a path whose directory does not exist")
+	}
+}
+
+// fakeRestores counts up when told.
+type fakeRestores struct{ n atomic.Uint64 }
+
+func (f *fakeRestores) Count() uint64 { return f.n.Load() }
+
+func TestTheClockIsSetAgainAfterAHibernation(t *testing.T) {
+	net, clock, woke := &fakeNet{}, &fakeClock{}, &fakeRestores{}
+	s := newSyncer(net, clock, "a:123")
+	s.woke, s.look = woke, 5*time.Millisecond
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	done := make(chan bool, 1) // buffered for one answer: the test may end before it is read
+	go func() { done <- s.sleep(ctx, time.Hour) }()
+	time.Sleep(100 * time.Millisecond) // the wait has taken its first look by now
+	woke.n.Add(1)
+	select {
+	case went := <-done:
+		if !went {
+			t.Fatal("the wait ended as if the service was stopping")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("an hour's wait did not end when the machine came back from hibernation")
+	}
+}
+
+func TestTheKernelsCountOfRestores(t *testing.T) {
+	for text, want := range map[string]uint64{"result: 0\nstate: restored\nrestores: 3\n": 3, "result: 0\n": 0, "": 0, "restores: x\n": 0} {
+		if got := restoresIn(text); got != want {
+			t.Errorf("%q: %d, want %d", text, got, want)
+		}
 	}
 }

@@ -547,8 +547,13 @@ static uint64_t move_to_the_boot_hart(void) {
 
 /* The snapshot came back in a restored kernel: its devices, reset by the
  * reboot, are started again before the programs thaw. */
+static uint64_t restores; /* how many times this system came back from an image: a program that must
+                           * do something after each (set the clock again: there is no clock chip)
+                           * watches it in /proc/hibernate */
+
 static int carry_on_restored(void) {
     last.why = "restored";
+    restores++;
     if (ports.restart_devices != NULL) {
         ports.restart_devices();
     }
@@ -586,9 +591,10 @@ int hibernate(const char *path, enum hib_after after) {
 uint32_t hibernate_file(char *out, uint32_t room) {
     size_t n = kfmt_snprintf(out, room,
                              "result: %d\nstate: %s\npages: %llu\nstored: %llu\nfreeze_us: %llu\nsync_us: %llu\n"
-                             "snapshot_us: %llu\nwrite_us: %llu\n",
+                             "snapshot_us: %llu\nwrite_us: %llu\nrestores: %llu\n",
                              last.result, last.why, (unsigned long long)last.pages, (unsigned long long)last.stored,
                              (unsigned long long)last.freeze_us, (unsigned long long)last.sync_us,
-                             (unsigned long long)last.snapshot_us, (unsigned long long)last.write_us);
+                             (unsigned long long)last.snapshot_us, (unsigned long long)last.write_us,
+                             (unsigned long long)restores);
     return n < room ? (uint32_t)n : (room == 0u ? 0u : room - 1u);
 }

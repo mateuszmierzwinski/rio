@@ -23,6 +23,7 @@ struct vvar {
     struct wallclock_view clock; /* 0..31 */
     uint64_t frequency;          /* 32: the counter's ticks a second */
     uint64_t coarse_ns;          /* 40: a recent time since boot, for the coarse clocks */
+    uint64_t counter_offset;     /* 48: added to the counter's reading (a restored kernel's: `vdso_note_offset`) */
 };
 
 /* Takes the two frames, copies the image, starts keeping the epoch in the
@@ -33,6 +34,13 @@ int vdso_install(void);
  * return to a program and by the housekeeping beat, from any hart and with
  * no lock. The page's time only goes forward. */
 void vdso_note_time(uint64_t now_ns);
+
+/* The counter's offset changed (a restore: `timer_continue_from`): the page
+ * says it from here on, so that the clocks programs read themselves agree
+ * with the kernel's. Without it every such clock fell back to the time
+ * since the reboot after a restore, and a wall clock set after one stood
+ * still until the counter caught up with the snapshot's (2027-01-01). */
+void vdso_note_offset(uint64_t counter_ticks);
 
 /* The frames to map: the data page and, after it, the image. False when
  * there is no vDSO. */

@@ -11,6 +11,14 @@ type device interface {
 	Close() error
 }
 
+// standing is a device that can say what is plugged in now, and not only
+// what came: a "came" may have been read and passed over while the service
+// was busy with something else, or frozen through a hibernation.
+type standing interface {
+	// Present gives the adapter's product number, and whether one is there.
+	Present() (uint16, bool)
+}
+
 // randomSource gives random bytes.
 type randomSource interface {
 	Fill(b []byte) error

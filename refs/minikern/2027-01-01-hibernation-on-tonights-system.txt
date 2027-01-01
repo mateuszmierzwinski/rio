@@ -1,6 +1,7 @@
 Hibernation tried on the system as it is on 2027-01-01 (plan S1.8 is Matt's: "by the power button, by hand")
 
-Tried because the row asks for Matt's hands and should be ready for them. It was not: three things, one fixed.
+Tried because the row asks for Matt's hands and should be ready for them. It was not, and by the end of the
+night it is: six defects found by trying it, all of them fixed but one seen once and not again.
 
 1. Fixed. A hibernation after file activity was refused.
    echo disk > /sys/power/state   ->  "write error: cannot allocate memory"
@@ -16,20 +17,41 @@ Tried because the row asks for Matt's hands and should be ready for them. It was
    or fit". It is 4 GiB now, as docs/power/hibernate-plan.md proposed; the old file is kept beside it as
    /hibernate.prev-20270101 (Matt's to delete).
 
-3. NOT fixed: what a restore leaves wrong. One full cycle (hibernate -mode reboot): the image is read, programs
-   go on where they were ("result: 0, state: restored", the same uptime and processes, both wired ports
-   answering), and:
-   a. The display server composes on a processor from then on: "displayd: the GPU's frame failed; composing on
-      a processor from here". Its Vulkan device does not survive the GPU's restart and it has no way back but
-      a restart of the desktop (which closes every window).
-   b. USB behind the controller does not come back. Of five devices one is listed after the restore (the
-      controller's own hub). The log:
-        xhci: port 1: connected, enabled, speed 3, link U0      xhci: port 4: connected, enabled, speed 4
-        xhci: slot 2 got no transfer event ... port 4 would not enumerate (rc -110)
-        xhci: the hub on port 1 would not be configured
-      so the Wi-Fi adapter and the Bluetooth dongle (behind hubs) are gone until a reboot, and wlan0 keeps an
-      address it can no longer use. A keyboard or mouse behind that hub would be gone too. On 2026-12-23
-      this passed with a keyboard and a mouse; hubs, hot-plug and the event routing came after.
-   Both need work before the power button is worth pressing by hand.
+3. Fixed, later the same night: what a restore left wrong. The first full cycle restored the programs and
+   left four things broken, each a thing added to the system after hibernation was written:
+   a. USB behind the controller did not come back (one device of five listed; "slot 2 got no transfer event",
+      "the hub on port 1 would not be configured"). The hot-plug watcher thread, which a boot starts after the
+      first enumeration and a restore finds alive, enumerated the same ports at the same moment as the
+      restart. It now stays out until the restart's enumeration is through (xhci.c, `restarting`), and the
+      restore tells the sound, camera, Bluetooth, Wi-Fi and program-held drivers that every device went and
+      came (main.c, restart_usb_after_a_restore).
+   b. Wi-Fi stayed dead: the adapter comes back waiting for its firmware, and wifid had missed its "came"
+      while frozen. wifid now asks the kernel what is plugged in before it waits for a "came" (/proc/usbwifi).
+   c. Bluetooth stayed dead: the dongle went and came while bluetoothd was frozen, and its next read never
+      said so. The device now says "gone" once to a holder that was not told (usbbt.c, `left_unsaid`);
+      bluetoothd exits on that, is started again and loads the dongle's patch.
+   d. The clocks programs read themselves were wrong: the vDSO read the counter, which begins at nothing again
+      at the reboot, without what a restored kernel adds to it. Every such clock fell back to the time since
+      the reboot, and a wall clock set after a restore stood still until the counter caught up (date printed
+      the same second for minutes; tests/userland/vdso FAILED). The clock page carries the offset now
+      (vvar.counter_offset, vdso.S). And the wall clock is behind by as long as the machine was off, with no
+      clock chip to ask: /proc/hibernate counts `restores`, and timesyncd sets the clock again when it changes.
+   Seen once and not again in five later cycles: "displayd: the GPU's frame failed; composing on a processor
+   from here" after the first restore. Not explained; if it comes back, displayd needs a way to take the GPU
+   up again without a restart.
 
-The Go gate after all of it: 40 of 40 (20270101T093923Z).
+4. The whole of it, at the end of the night. With a window open (rio-files):
+      /sbin/hibernate -mode shutdown     the board off: no answer to ping from 40 s on, for two minutes
+      the power switched on by the relay (the gate's power cycle, standing for the button)
+   and the gate's forty checks run on what came up:
+      GATE rc=0 20270101T101810Z   40 of 40
+      uptime 90 (it was 66 when it went down: the same system), restores: 1, state: restored
+      rio-files still running; 5 USB devices; composing on the GPU; vdso: all ok; the board's clock and the
+      workstation's read the same second; wlan0 has its address again within a minute.
+   Four more cycles through a reboot (hibernate -mode reboot) on the way, each restored.
+
+What is left for Matt's hands: the power button itself (here the relay stood for it), and a look at the screen.
+Not tried: a keyboard and mouse plugged in (none is attached tonight), a film playing, a USB disk mounted.
+
+The Go gate after the first fix: 40 of 40 (20270101T093923Z); on a system restored after a power-off: 40 of 40
+(20270101T101810Z).

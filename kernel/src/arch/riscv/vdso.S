@@ -24,6 +24,9 @@
  *   32  frequency      the counter's ticks a second
  *   40  coarse_ns      a recent time since boot (the coarse clocks': no
  *                      read of the counter, which the firmware emulates)
+ *   48  counter_offset what is added to the counter: a kernel restored from
+ *                      hibernation goes on from the time of its snapshot, and
+ *                      the counter began at nothing again at the reboot
  */
     .section .rodata.vdso, "a"
     .option norelax
@@ -124,6 +127,8 @@ clock_gettime_code:
     remu    t0, t0, t4
     j       7f
 6:  rdtime  t0
+    ld      t1, 48(t2)               /* what a restored kernel adds to the counter: 0 on one that booted */
+    add     t0, t0, t1
     divu    t1, t0, t3               /* t1: whole seconds since boot */
     remu    t0, t0, t3
     mul     t0, t0, t4

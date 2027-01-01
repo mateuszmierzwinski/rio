@@ -2730,6 +2730,8 @@ static int free_poke_for_the_trap(bool really) {
 }
 
 /* The USB sound devices and the camera plugged in at boot (plans K10.2, K10.3). */
+static void offer_to_the_other_drivers(uint32_t device);
+
 static void start_the_usb_sound(void) {
     uint32_t count = xhci_enumerate_all();
     (void)procfs_add("/proc/usbaudio", usbaudio_text);
@@ -2741,13 +2743,7 @@ static void start_the_usb_sound(void) {
     (void)procfs_add("/proc/usbbulk", usbbulk_text);
     (void)procfs_add("/proc/usbwifi", usbwifi_text);
     for (uint32_t device = 0; device < count; device++) {
-        (void)usbaudio_attach(device);
-        (void)usbvideo_attach(device);
-        (void)usbbt_attach(device);
-        if (usbwifi_attach(device) == KERR_NOENT) {
-            usbraw_came(device); /* a Wi-Fi adapter is its maker's own too, and is not a program's to hold raw */
-            usbbulk_came(device);
-        }
+        offer_to_the_other_drivers(device);
     }
 }
 
@@ -2823,27 +2819,37 @@ static void settle_the_usb_disks(void) {
     }
 }
 
-static void usb_device_came(uint32_t device) {
-    hiddev_usb_came(device);
-    bring_a_usb_disk(device);
+/* A device offered to the drivers of what is no keyboard and no disk. */
+static void offer_to_the_other_drivers(uint32_t device) {
     (void)usbaudio_attach(device);
     (void)usbvideo_attach(device);
     (void)usbbt_attach(device);
     if (usbwifi_attach(device) == KERR_NOENT) {
-        usbraw_came(device);
+        usbraw_came(device); /* a Wi-Fi adapter is its maker's own too, and is not a program's to hold raw */
         usbbulk_came(device);
     }
 }
 
-static void usb_device_went(uint32_t device) {
-    int n = usbdisk_gone(device);
-    hiddev_usb_went(device);
+/* The same drivers told a device is gone. */
+static void take_from_the_other_drivers(uint32_t device) {
     (void)usbaudio_gone(device);
     (void)usbvideo_gone(device);
     (void)usbbt_gone(device);
     (void)usbraw_gone(device);
     (void)usbbulk_gone(device);
     (void)usbwifi_gone(device);
+}
+
+static void usb_device_came(uint32_t device) {
+    hiddev_usb_came(device);
+    bring_a_usb_disk(device);
+    offer_to_the_other_drivers(device);
+}
+
+static void usb_device_went(uint32_t device) {
+    int n = usbdisk_gone(device);
+    hiddev_usb_went(device);
+    take_from_the_other_drivers(device);
     usb_devices_waiting &= ~(1u << device);
     if (n >= 0) {
         diskctl_disk_went(usb_disk_name[n], a_volume_of_usb_disk_is_mounted((uint32_t)n), usbdisk_model((uint32_t)n));
@@ -3708,6 +3714,7 @@ static void resumed_from_an_image(uint64_t snapshot_ns) {
     trap_init_cpu();
     fp_enable();
     timer_continue_from(snapshot_ns);
+    vdso_note_offset(timer_counter_offset()); /* the clocks programs read themselves go on from the same time */
     timer_init_cpu();
     plic_this_hart_takes_externals(smp_this_hart());
     irq_enable_registered();
@@ -3742,11 +3749,17 @@ static void restart_usb_after_a_restore(void) {
     if (!xhci_running()) {
         return;
     }
+    for (uint32_t device = 0; device < XHCI_DEVICES; device++) {
+        take_from_the_other_drivers(device); /* the sound, the camera, Bluetooth, Wi-Fi: each as if pulled out */
+    }
     rc = xhci_restart();
     kprintf("hibernate: usb controller %s (rc %d)\n", rc == KERR_OK ? "restarted" : "NOT restarted", rc);
     if (rc == KERR_OK) {
         rc = hiddev_restart();
         kprintf("hibernate: keyboards and mice %s (rc %d)\n", rc == KERR_OK ? "found again" : "NOT found again", rc);
+        for (uint32_t device = 0, count = xhci_enumerate_all(); device < count; device++) {
+            offer_to_the_other_drivers(device); /* and as if plugged in again */
+        }
         for (uint32_t n = 0, lost = usbdisk_restart(); n < USBDISK_MAX; n++) {
             if ((lost & (1u << n)) != 0) {
                 kprintf("hibernate: the usb disk %s is not there any more\n", usb_disk_name[n]);

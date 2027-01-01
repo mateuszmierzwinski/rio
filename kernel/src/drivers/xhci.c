@@ -498,12 +498,24 @@ static uint8_t xhci_port_major(uint32_t n) {
 
 
 static void forget_the_devices(void);
+static void bus_take(void);
+static void bus_give(void);
+
+/* **The hot-plug look stays out while the controller is restarted** (2027-01-01). A restored kernel
+ * restarts the controller and enumerates as a boot does, and the watcher thread, which a boot starts only
+ * after that and a restore finds alive, enumerated the same ports at the same moment: each reset the port
+ * the other was speaking to, requests got no answer, and nothing behind the controller came back. Set
+ * from the restart until `xhci_enumerate_all` has been through; a look already on the bus is waited for. */
+static bool restarting;
 
 int xhci_restart(void) {
     int rc;
     if (xhci.cap == NULL) {
         return KERR_NODEV;
     }
+    restarting = true;
+    bus_take(); /* a look in flight holds the bus for its whole pass: it ends first */
+    bus_give();
     forget_the_devices();
     xhci.running = false;
     rc = xhci_init();
@@ -1483,6 +1495,7 @@ uint32_t xhci_enumerate_all(void) {
         }
     }
     enumerate_behind_hubs();
+    restarting = false;
     return usb.count;
 }
 
@@ -2482,12 +2495,16 @@ static uint32_t look_at_a_hub_port(struct enumerated *hub, uint32_t port) {
 
 uint32_t xhci_rescan(const struct xhci_watch *w) {
     uint32_t changes;
-    if (!xhci.running || !usb.done) {
+    if (!xhci.running || !usb.done || restarting) {
         return 0;
     }
     found.went_count = found.came_count = 0;
     seen_and_not_taken = false;
     bus_take();
+    if (restarting) { /* a restart began while this waited for the bus */
+        bus_give();
+        return 0;
+    }
     changes = drop_what_left_the_roots() + take_what_came_to_the_roots();
     for (uint32_t i = 0; i < usb.count; i++) {
         struct enumerated *hub = &usb.dev[i];

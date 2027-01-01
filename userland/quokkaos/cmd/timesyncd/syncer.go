@@ -18,7 +18,9 @@ type syncer struct {
 	servers []string
 	log     *log.Logger
 	ready   Marker
-	gate    sync.Once // the boot gate opens once, from run or from the boot-wait timer
+	woke    Restores      // nil: nobody to ask
+	look    time.Duration // how often a wait looks at woke; 0: lookEvery
+	gate    sync.Once     // the boot gate opens once, from run or from the boot-wait timer
 }
 
 // once asks each server in turn until one answers believably, then sets
@@ -66,12 +68,43 @@ func (s *syncer) run(ctx context.Context, retry, every, bootWait time.Duration) 
 			s.openGate(nil)
 			wait = every
 		}
-		select {
-		case <-ctx.Done():
+		if !s.sleep(ctx, wait) {
 			return
-		case <-time.After(wait):
 		}
 	}
+}
+
+// lookEvery is how often a wait looks whether the machine hibernated meanwhile.
+const lookEvery = 5 * time.Second
+
+// restoresNow gives the count of restores, 0 with nobody to ask.
+func (s *syncer) restoresNow() uint64 {
+	if s.woke == nil {
+		return 0
+	}
+	return s.woke.Count()
+}
+
+// sleep waits `wait`, or less when the machine comes back from hibernation
+// meanwhile: its clock is then behind by as long as it was off. False when
+// ctx ended.
+func (s *syncer) sleep(ctx context.Context, wait time.Duration) bool {
+	seen, step := s.restoresNow(), s.look
+	if step <= 0 {
+		step = lookEvery
+	}
+	for left := wait; left > 0; left -= step {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(min(left, step)):
+		}
+		if s.restoresNow() != seen {
+			s.log.Printf("timesyncd: back from hibernation: setting the clock again")
+			return true
+		}
+	}
+	return true
 }
 
 // openGate marks the service ready, once. why is nil when the clock was

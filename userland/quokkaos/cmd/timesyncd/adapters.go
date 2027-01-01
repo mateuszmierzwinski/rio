@@ -4,6 +4,8 @@ import (
 	"context"
 	"net"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/adapters/coreos"
@@ -48,4 +50,30 @@ func (m fileMarker) MarkReady() error {
 		return nil
 	}
 	return os.WriteFile(m.path, nil, 0o644) // #nosec G306 -- a readiness flag with no content; anyone may see that the clock is set
+}
+
+// hibernatePath is the kernel's account of its hibernations.
+const hibernatePath = "/proc/hibernate"
+
+// kernelRestores reads the count of restores from the kernel.
+type kernelRestores struct{}
+
+// Count gives the number after "restores:", 0 when the file or the line is not there.
+func (kernelRestores) Count() uint64 {
+	text, err := os.ReadFile(hibernatePath)
+	if err != nil {
+		return 0
+	}
+	return restoresIn(string(text))
+}
+
+// restoresIn finds the count in the kernel's text.
+func restoresIn(text string) uint64 {
+	for _, line := range strings.Split(text, "\n") {
+		if value, found := strings.CutPrefix(line, "restores: "); found {
+			n, _ := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+			return n
+		}
+	}
+	return 0
 }
