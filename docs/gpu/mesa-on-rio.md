@@ -44,6 +44,7 @@ proportion to its draws has found another place like patch 0005's.
 | 0011 pco: a strided texture's second state word is read in its own layout | `src/imagination/pco/usclib/tex.cl` | **A wrong answer.** `textureSize()` of a linear image, which every imported dma-buf is, was half the image's size (and `textureQueryLevels()` the low bits of its stride): the shader library unpacked `TEXSTATE_STRIDE_IMAGE_WORD1` as the ordinary second word. Found 2026-12-27 when Firefox drew a video frame taken as a GPU buffer into the top left quarter of its place and smeared the rest (WebRender divides texel coordinates by `textureSize()`). `tests/gpu/gl/vpuframe` asks it in both shader stages and fails on the driver before; stills, the ladder and the 519 chosen Khronos cases are the same with and without. | none |
 | 0012 pvr: a queue may be asked for at high global priority | `src/imagination/vulkan/pvr_arch_queue.c`, `pvr_physical_device.c` | `VK_QUEUE_GLOBAL_PRIORITY_HIGH` is offered and passed to the kernel (which wants CAP_SYS_NICE); it was refused in the driver. displayd's renderer asks for it (`gh_vk_options.high_priority`; `ACCEL_USUAL_PRIORITY=1` is the way it was): its contexts are priority 2 in KDL's `pvr_ctx`. By itself it did not change displayd's frame rate under a busy client. | none measured |
 | 0013 pvr: a null texture is one texel of zeroes, and reads of a texture are not guarded | `src/imagination/pco/pco_nir.c`, `pco_nir_lower_null_descriptors.c`, `pco_internal.h`, `src/imagination/vulkan/pvr_arch_descriptor_set.c`, `pvr_arch_device.c`, `pvr_device.h` | The texture half of 0009. With `nullDescriptor` on, every sample was wrapped in a test of its descriptor's four state words and an if. A null sampled image (alone or with a sampler) is now written as the state of one texel of the device's zero page, which reads (0, 0, 0, 0) untested; samples, fetches and gathers are not guarded, `textureSize` and the other questions are (and answer 1x1 for a null texture, where they answered 0). **`tests/gpu/gl/vpuframe -time` (two textures a fragment, 1080p, decode included): 50.1 ms -> 37.6 ms a frame.** Stills, the video frame's checksum, the list picture, the ladder, the 519 chosen Khronos cases and 220 of its sampler cases (`binding_model.shader_access…sampler`) are the same with and without; `tests/gpu/gl/nulltex` samples with nothing bound and reads the same, no GPU reset. A descriptor never written is not covered, as before. | `PVR_GUARD_TEXTURE_READS=1` |
+| 0014 pvr: compiled shaders kept in the pipeline cache | `src/imagination/vulkan/pvr_arch_pipeline.c`, `pvr_arch_device.c`, `pvr_device.h` | **Processor time when a program starts.** Every pipeline compiled its shaders from SPIR-V each time it was created, in every run: the NIR passes and the PowerVR compiler. The driver was handed the application's pipeline cache and did not look at it. What the compile leaves behind (each stage's binary, its `pco_data`, its statistics, and the fragment shader's inputs) is now an object of that cache, under a key of everything the compile reads. See "Compiled shaders kept (0014)" below | `PVR_SHADER_CACHE=0` |
 
 Each control restores Mesa's behaviour in a running program, so a suspected regression is checked in one run.
 
@@ -84,6 +85,70 @@ generator said which two ran every frame.
 "Unpatched" is the same libraries with the first three controls set; all but the last column are with the GPU's
 core at 409.6 MHz. The last is the kernel's change of the same day (`minikern.pvrclk=3` is the old clock), not
 Mesa's. Four windows gained from none of these: their time was the processor's, which 0005 cured.
+
+### Compiled shaders kept (0014)
+
+**Measured on the board, 2027-01-01** (Firefox 153.9 in RIO's window on the GPU, launch to its first
+navigation, three starts each on a warm profile): **8.0 s with it, 9.1 s with `PVR_SHADER_CACHE=0`**. A start
+makes 26 graphics pipelines: all misses the first time, 4 and then 8 hits in the next two, and all 26 hits from
+the third start on and after a reboot (7.8 to 7.9 s). The picture is the same: of four screenshots drawn from
+hits, three are byte for byte the one drawn with the cache off (outside an animated picture) and the fourth
+differs in the toolbar alone; eighteen shots in all show the page whole. The desktop's own renderer is not
+cached (it makes its pipelines with a render pass) and composes as before; `rio-gears` runs at 247 frames a
+second. The Go gate passes with it.
+
+
+**Why.** A sampling profile of Firefox starting (2026-12-31, `docs/ui/firefox-optimisation-plan.md`) had its render
+thread inside `libvulkan_powervr_mesa.so` for 1,800 of 2,970 samples, about 2 s: `nir_opt_*`, `nir_algebraic_impl`,
+`match_expression`, then `pco_ra_func`, `ra_allocate`, `pco_opt`, `pco_dce`. The driver is built `-O3`; the time is
+the work, and the work was the same at every start.
+
+**What is kept, and where.** One object for a pipeline's shaders (`struct pvr_compiled_shaders`): for each stage the
+`pco_data` with its bindings and `xfb_info`, the binary and the statistics, and the fragment shader's inputs with
+their interpolation. The runtime's pipeline cache (`vk_pipeline_cache`) keeps it three ways:
+- in memory, for as long as the application's `VkPipelineCache` lives;
+- in `vkGetPipelineCacheData()`. Zink has one `VkPipelineCache` a GL program, saves its data in zink's own disk
+  cache and gives it back when the program is made again in a later run. No change to zink was needed;
+- in Mesa's disk cache (`~/.cache/mesa_shader_cache`, or `MESA_SHADER_CACHE_DIR`), which the runtime reads on a
+  miss and writes when an object is added. A pipeline made with no `VkPipelineCache` reaches it too, through a cache
+  of the device's own that holds nothing in memory.
+
+**The key** is a BLAKE3 of everything the compile reads. The list is the comment at `pvr_graphics_shaders_key` and
+`pvr_shaders_key_begin` in `pvr_arch_pipeline.c`: the cache's version, the driver's build id, the GPU, every enabled
+device feature, the switches of patches 0001, 0003, 0004, 0009 and 0013, the pipeline's flags, each stage as the
+runtime hashes it, the pipeline layout (set layouts, bindings, immutable samplers' conversions, push constant
+ranges), the vertex input state, the render's formats and view mask with the MRT setup made from them, the blend
+and multisample state, and which state is dynamic. **A wrong hit is a wrong picture; a miss only costs time.** So
+what the key cannot cover is not cached:
+- a pipeline made for a `VkRenderPass`. Its compile reads the pass, the subpass and the hardware setup made for
+  them. Zink renders dynamically, so its pipelines are cached. The display server's renderer
+  (`userland/ui/accel/src/accel_vk.c`) and the ladder have a render pass: theirs compile every time, as before.
+  To cache them the key needs the fields `pvr_init_fs_outputs`, `pvr_setup_fs_outputs` and the two input
+  attachment functions read of the pass;
+- a pipeline that captures its internal representations (it needs the NIR);
+- everything, while `PCO_DEBUG`, `PCO_DEBUG_PRINT`, `PCO_SKIP_PASSES`, `NIR_DEBUG` or a `MESA_SPIRV_*` debug variable
+  is set. `PCO_DEBUG_PRINT=fs,stats` therefore still prints every shader.
+
+After the lookup a hit and a miss go the same way: the rest of pipeline creation reads the object, never the NIR or
+the compiler's shader. A pipeline from a stored compile is built by the same code from the same bytes as one from a
+fresh compile.
+
+**Controls.** `PVR_SHADER_CACHE=0`: nothing is looked up or kept, every pipeline compiles.
+`PVR_SHADER_CACHE_STATS=1` prints one line when the device is destroyed
+(`pvr: shader cache: H hits (.. ms), M misses and N not cached (.. ms compiling)`); `=2` also prints a line for every
+pipeline, for a program that exits without destroying its device. `MESA_SHADER_CACHE_DISABLE=true` takes Mesa's disk
+cache away and leaves zink's saved data.
+
+**How to measure.** Run a GL program twice with `PVR_SHADER_CACHE_STATS=2`. The first run is all misses and their
+compile time; the second must be all hits, a few tenths of a millisecond each. Then the pictures: every still
+compared to the byte between `PVR_SHADER_CACHE=0`, a first run, and a second run (gears and teapot at a fixed angle,
+the accelerant's scenes, `vpuframe`, `eglprobe`, `eglscanout`), and Firefox's start timed with and without.
+
+**State on 2027-01-01: built, not measured.** The patch applies after 0001 to 0013 and the driver cross-builds. On
+the build host a test program built with the driver's sources (not in the repository) wrote the stored blob, read
+it back and compared, and read 22,385 cut blobs and 80,000 damaged ones under the address and undefined-behaviour
+sanitizers: the cut ones are all turned away, none reads outside its bytes. **It has not run on the board**: no
+hit has been seen on the GPU, and no picture compared.
 
 ### Correctness checked
 
@@ -172,6 +237,17 @@ and run the cases that exercise what the patch touches.**
      compare with `pvr_usc_eot_key` and `pvr_usc_loadop_key`; a field they read that the key lacks gives a render
      another shape's program. Check with gears: 241 frames a second kept, 174 with `PVR_NO_KEPT_PROGRAMS=1`, and
      Khronos' render-pass and attachment-load cases the same both ways.
+   - **0014**: look whether upstream has begun to use the `cache` argument of `pvr_graphics_pipeline_compile`; if it
+     has, drop the patch. Otherwise **read the compile again from `vk_pipeline_shader_stage_to_nir` to
+     `pco_encode_ir`, with every function it calls in `pvr_arch_pipeline.c`, and compare what they read with the
+     list at `pvr_graphics_shaders_key`**: a new field of the pipeline's state, of the layout or of the device that
+     the compile reads and the key lacks gives one pipeline another's shaders. Do the same for what is read after
+     the compile: anything taken from the NIR or from the `pco_shader` there must be stored in
+     `struct pvr_compiled_shaders` instead. A new `pco_data` pointer must be copied in `pvr_shader_data_clone` and
+     written in `pvr_compiled_stage_serialize`. A new switch in a RIO patch that changes a compiled shader goes into
+     `pvr_shaders_key_begin`. Raise `PVR_SHADER_CACHE_VERSION` when what is stored changes. Check with
+     `PVR_SHADER_CACHE_STATS=2`: a second run is all hits, and the pictures are the same as with
+     `PVR_SHADER_CACHE=0`.
    - **0002**: look in `zink_screen.c` whether the device is still created with every supported feature
      (`pEnabledFeatures = &screen->info.feats.features`) and whether `have_EXT_color_write_enable` still decides
      the dynamic state. Carry the two assignments to a place that runs after the driver is identified and before

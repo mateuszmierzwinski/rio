@@ -215,8 +215,11 @@ environment() {
     export CC="clang --target=riscv64-alpine-linux-musl" CXX="clang++ --target=riscv64-alpine-linux-musl"
     export HOST_CC=clang HOST_CXX=clang++
     export PKG_CONFIG_SYSROOT_DIR=$sysroot PKG_CONFIG_LIBDIR=$sysroot/usr/lib/pkgconfig:$sysroot/usr/share/pkgconfig
-    export RUSTFLAGS="-C target-feature=-crt-static"
-    export CFLAGS="-g0 -O2" CXXFLAGS="-g0 -O2 -Wno-deprecated-builtins -Wno-deprecated-declarations"
+    # RIO_FIREFOX_CFLAGS and RIO_FIREFOX_RUSTFLAGS add to these, for a build tuned for the board's core
+    # (docs/ui/firefox-optimisation-plan.md): "-mcpu=sifive-u74" and "-C target-cpu=sifive-u74".
+    export RUSTFLAGS="-C target-feature=-crt-static ${RIO_FIREFOX_RUSTFLAGS:-}"
+    export CFLAGS="-g0 -O2 ${RIO_FIREFOX_CFLAGS:-}"
+    export CXXFLAGS="-g0 -O2 ${RIO_FIREFOX_CFLAGS:-} -Wno-deprecated-builtins -Wno-deprecated-declarations"
     export LDFLAGS="-Wl,-rpath,/opt/rio/firefox"
     export RIO_RUST_HOST=x86_64-unknown-linux-gnu RIO_RUST_TARGET=riscv64gc-unknown-linux-musl
 }
