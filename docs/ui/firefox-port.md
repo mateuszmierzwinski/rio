@@ -899,6 +899,11 @@ software drawing. What that start is made of, as far as it was measured:
   bare GL program has its context in 0.6 s (`glinfo`), so most of it is WebRender starting on this driver. Not found which part (its shaders through Zink and the PowerVR
   compiler are the likely one: not measured). `gfx.webrender.program-binary-disk` changes nothing (13.1 s), nor
   does `mesa_glthread=false` (13.1 s).
+  **Mesa's shader cache is opened and never asked:** with `MESA_SHADER_CACHE_SHOW_STATS=1` both of Firefox's GL
+  contexts end with "disk shader cache: hits = 0, misses = 0", and `/root/.cache/mesa_shader_cache` has not
+  been written since 2026-12-30. So each start compiles every shader again, through Zink and the PowerVR
+  compiler. Why it is not asked (Zink's front end, or how our Mesa is built) is the next thing to find; what a
+  warm cache would give is not known until it works.
 - *The kernel.* In every run the kernel's processor time is larger than Firefox's own. One GPU run (31.7 s):
   the kernel lock taken 1.2 million times, 73% of them after a wait; held 14.2 s, **waited for 20.6 s**, beside
   37.6 s of Firefox's own. Who held it: page faults 3.1 s (272,000 of them), traps with no tag 2.5 s, the timer
