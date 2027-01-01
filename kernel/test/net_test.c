@@ -410,6 +410,37 @@ static void test_udp_waits_for_arp_then_sends(void) {
     KTEST_CHECK(memcmp(cap.frame[2], gw_mac, 6) == 0 && fg32(cap.frame[2] + 30) == IP4(8, 8, 8, 8));
 }
 
+/* Two questions at once to a neighbour whose hardware address is not known (a resolver asking for a name's
+ * IPv4 and IPv6 addresses): both are kept, and both go when the neighbour answers. One used to overwrite the other. */
+static void test_several_packets_wait_for_one_arp_answer(void) {
+    uint8_t f[64];
+    configured();
+    KTEST_CHECK(net_udp_send(&nif, IP4(10, 0, 2, 2), 1000, 53, "a?", 2) == KERR_AGAIN);
+    KTEST_CHECK(net_udp_send(&nif, IP4(10, 0, 2, 2), 1001, 53, "aaaa?", 5) == KERR_AGAIN);
+    net_input(&nif, f, arp_frame(f, 2, IP4(10, 0, 2, 2), IP4(10, 0, 2, 15)));
+    KTEST_CHECK(cap.n == 4); /* two ARP requests, then both datagrams */
+    KTEST_CHECK(fg16(cap.frame[2] + 12) == 0x0800 && fg16(cap.frame[2] + 34) == 1000);
+    KTEST_CHECK(fg16(cap.frame[3] + 12) == 0x0800 && fg16(cap.frame[3] + 34) == 1001);
+    net_input(&nif, f, arp_frame(f, 2, IP4(10, 0, 2, 2), IP4(10, 0, 2, 15)));
+    KTEST_CHECK(cap.n == 4); /* sent once, not again at the next answer */
+}
+
+/* More wait than there is room for: the oldest give way, the newest are sent, nothing is written past the room. */
+static void test_the_oldest_waiting_packet_gives_way(void) {
+    uint8_t f[64];
+    uint32_t sent = 0;
+    configured();
+    for (uint16_t port = 2000; port < 2000 + NET_HELD + 2u; port++) {
+        KTEST_CHECK(net_udp_send(&nif, IP4(10, 0, 2, 2), port, 53, "q", 1) == KERR_AGAIN);
+    }
+    cap.n = 0;
+    net_input(&nif, f, arp_frame(f, 2, IP4(10, 0, 2, 2), IP4(10, 0, 2, 15)));
+    for (uint32_t i = 0; i < cap.n; i++) {
+        sent += fg16(cap.frame[i] + 12) == 0x0800 && fg16(cap.frame[i] + 34) >= 2002 ? 1u : 0u;
+    }
+    KTEST_CHECK(cap.n == NET_HELD && sent == NET_HELD); /* the first two gave way */
+}
+
 /* An ICMP echo request; corrupt breaks its checksum. */
 static uint32_t ping_frame(uint8_t *f, uint16_t seq, bool corrupt) {
     uint8_t *ic = ip_frame(f, our_mac, IP4(10, 0, 2, 2), IP4(10, 0, 2, 15), 1, 16);
@@ -803,6 +834,8 @@ int main(void) {
     KTEST_RUN(test_dhcp_nak_restarts);
     KTEST_RUN(test_arp_answers_and_resists_poisoning);
     KTEST_RUN(test_udp_waits_for_arp_then_sends);
+    KTEST_RUN(test_several_packets_wait_for_one_arp_answer);
+    KTEST_RUN(test_the_oldest_waiting_packet_gives_way);
     KTEST_RUN(test_icmp_echo);
     KTEST_RUN(test_icmp_is_rate_limited);
     KTEST_RUN(test_echo_reply_event);

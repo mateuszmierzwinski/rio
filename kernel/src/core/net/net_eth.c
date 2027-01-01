@@ -37,7 +37,10 @@ void net_rebind(struct netif *nif, const uint8_t mac[ETH_ALEN], const struct net
     nif->dev = *dev;
     nif->ip = nif->mask = nif->gateway = nif->dns = 0;
     nif->lease_s = 0;
-    nif->held_len = nif->held6_len = 0;
+    nif->held6_len = 0;
+    for (uint32_t i = 0; i < NET_HELD; i++) {
+        nif->held_len[i] = 0;
+    }
     net_zero(nif->arp, sizeof nif->arp);
     net_zero(nif->nd, sizeof nif->nd);
     net_zero(nif->route, sizeof nif->route);

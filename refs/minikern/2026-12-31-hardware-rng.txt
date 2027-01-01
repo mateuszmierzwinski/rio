@@ -35,3 +35,17 @@ Checked
 Not done
 - The crypto engine (above). No figures of software against hardware, therefore.
 - Nothing measures the quality of the generator's numbers; they are only ever mixed into the pool.
+
+Later the same night: the gate's clock race, its real cause
+- The `date` check failed once more after a further kernel install (the clock set 30 s after power-on; 24 s in
+  the boots before and after). The time service logs every failed attempt and logged none, so one attempt was
+  simply taking five seconds longer in some boots: a name query lost and asked again.
+- Cause: an interface held ONE IPv4 packet while it asked for a neighbour's hardware address. Go's resolver
+  sends the questions for a name's IPv4 and IPv6 addresses together; when the name server's address was not
+  known yet, the second question overwrote the first, and the resolver waited its five seconds for an answer
+  that could not come. Whether the address was already known depended on what else had spoken to the router
+  by then, which is why it came and went.
+- Fix: an interface holds four (NET_HELD), the oldest giving way; all of a neighbour's go when it answers.
+  net_test: two questions at once both go; six at once, the newest four go.
+- After it: two gate runs in a row 40 of 40, the clock set 23.8 s and 24.1 s after power-on
+  (.cache/goregress/20270101T025920Z-workstation.json, 20270101T030012Z-workstation.json).

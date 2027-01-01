@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 #include "arch/riscv/pgtable.h"
+#include "arch/riscv/spinlock.h"
 #include "core/console.h"
 #include "core/errno.h"
 #include "core/kheap.h"
@@ -70,11 +71,17 @@ void mem_heap_traffic(uint64_t *taken, uint64_t *given_back) {
     *given_back = heap_pages_given_back;
 }
 
+static unsigned long enter_the_allocator(void);
+static void leave_the_allocator(unsigned long was);
+
 static int heap_alloc_page(void *self, uint32_t npages, void **virt) {
     phys_t phys = 0;
+    unsigned long was;
     int rc;
     (void)self;
+    was = enter_the_allocator();
     rc = pmm_alloc(&frames, npages, 1, &phys);
+    leave_the_allocator(was);
     if (rc != KERR_OK) {
         return rc;
     }
@@ -110,7 +117,11 @@ static void heap_free_page(void *self, void *virt, uint32_t npages) {
     if (frees_kept_frames(mmu_virt_to_phys(virt), npages, __builtin_return_address(0))) {
         return;
     }
-    (void)pmm_free(&frames, mmu_virt_to_phys(virt), npages);
+    {
+        unsigned long was = enter_the_allocator();
+        (void)pmm_free(&frames, mmu_virt_to_phys(virt), npages);
+        leave_the_allocator(was);
+    }
 }
 
 /* What must never be handed out.
@@ -240,41 +251,64 @@ const struct pmm *mem_frames(void) {
     return &frames;
 }
 
-/* **Is anybody else in here?**
+/* **The frame allocator's own lock** (plan K4.3, step 4a).
  *
- * The frame allocator's bitmap is a read-modify-write on a shared word, and
- * what makes that safe is the kernel lock: one hart inside the kernel at a
- * time. Every theory about the four-hart race that ends "but the lock
- * prevents that" rests on it, and nothing had ever checked it — so this
- * does, at the one place where a lost update means a frame with two owners.
+ * The allocator's bitmap and its share counts are read-modify-writes on
+ * shared words. Until now what kept two harts out of them was the kernel
+ * lock, and a flag here only *counted* a second hart that got in. A page
+ * fault is to be taken without the kernel lock (step 4b), so the allocator
+ * keeps harts apart itself: a spinning lock, held for the few dozen
+ * instructions of one allocation, one free or one change of a share count,
+ * with interrupts off for that time (an interrupt's handler on the same
+ * hart may allocate, and would wait for its own hart for ever).
  *
- * A flag rather than a count, and set with an exchange rather than a store:
- * the question is only ever "was it already taken?". */
+ * In the order of locks it is inside the kernel lock and an address
+ * space's, and outside the scheduler's: nothing is called with it held.
+ *
+ * The flag stays, inside the lock, as the check that the lock works:
+ * `mem_allocator_collisions` must read 0 for ever now. */
+static struct spinlock allocator_lock = SPINLOCK_INIT;
 static uint32_t inside_the_allocator;
 static uint32_t allocator_collisions;
+static uint64_t allocator_takes, allocator_waits;
+
+#define SSTATUS_SIE 2ul
 
 uint32_t mem_allocator_collisions(void) {
     return allocator_collisions;
 }
 
-static bool enter_the_allocator(void) {
-    if (__atomic_exchange_n(&inside_the_allocator, 1u, __ATOMIC_ACQ_REL) == 0u) {
-        return true;
-    }
-    allocator_collisions++;
-    return false;
+void mem_allocator_lock_counts(uint64_t *takes, uint64_t *waits) {
+    *takes = allocator_takes;
+    *waits = allocator_waits;
 }
 
-static void leave_the_allocator(bool mine) {
-    if (mine) {
-        __atomic_store_n(&inside_the_allocator, 0u, __ATOMIC_RELEASE);
+/* The allocator taken: this hart's interrupts off, then the lock. What is returned goes to `leave_the_allocator`. */
+static unsigned long enter_the_allocator(void) {
+    unsigned long was;
+    uint64_t waited = 0;
+    __asm__ volatile("csrrci %0, sstatus, 2" : "=r"(was));
+    spin_lock_counting(&allocator_lock, &waited);
+    allocator_takes++;
+    allocator_waits += waited != 0 ? 1u : 0u;
+    if (__atomic_exchange_n(&inside_the_allocator, 1u, __ATOMIC_ACQ_REL) != 0u) {
+        allocator_collisions++;
+    }
+    return was;
+}
+
+static void leave_the_allocator(unsigned long was) {
+    __atomic_store_n(&inside_the_allocator, 0u, __ATOMIC_RELEASE);
+    spin_unlock(&allocator_lock);
+    if ((was & SSTATUS_SIE) != 0ul) {
+        __asm__ volatile("csrsi sstatus, 2");
     }
 }
 
 int mem_alloc_pages(uint32_t npages, uint32_t align_pages, phys_t *phys) {
-    bool mine = enter_the_allocator();
+    unsigned long was = enter_the_allocator();
     int rc = pmm_alloc(&frames, npages, align_pages, phys);
-    leave_the_allocator(mine);
+    leave_the_allocator(was);
     return rc;
 }
 
@@ -355,7 +389,7 @@ int mem_alloc_zeroed_user_page(phys_t *phys) {
 }
 
 int mem_free_pages(phys_t phys, uint32_t npages) {
-    bool mine;
+    unsigned long was;
     int rc;
     phys = mmu_frame_of(phys); /* an uncached page's entry holds its alias */
     if (never_reuse) {
@@ -364,18 +398,24 @@ int mem_free_pages(phys_t phys, uint32_t npages) {
     if (frees_kept_frames(phys, npages, __builtin_return_address(0))) {
         return KERR_INVAL;
     }
-    mine = enter_the_allocator();
+    was = enter_the_allocator();
     rc = pmm_free(&frames, phys, npages);
-    leave_the_allocator(mine);
+    leave_the_allocator(was);
     return rc;
 }
 
 int mem_share_page(phys_t phys) {
-    return pmm_share(&frames, mmu_frame_of(phys));
+    unsigned long was = enter_the_allocator();
+    int rc = pmm_share(&frames, mmu_frame_of(phys));
+    leave_the_allocator(was);
+    return rc;
 }
 
 uint32_t mem_page_shares(phys_t phys) {
-    return pmm_shares(&frames, mmu_frame_of(phys));
+    unsigned long was = enter_the_allocator();
+    uint32_t shares = pmm_shares(&frames, mmu_frame_of(phys));
+    leave_the_allocator(was);
+    return shares;
 }
 
 void *kmalloc(uint32_t bytes) {

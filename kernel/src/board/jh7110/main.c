@@ -4044,10 +4044,21 @@ static uint32_t trng_file(char *out, uint32_t room) {
                                    (unsigned long long)soc_trng.not_ready);
 }
 
+/* `/proc/allocator`: the frame allocator's own lock (plan K4.3, step 4a). `collisions` is two harts inside at
+ * once, which the lock makes impossible: anything but 0 is a fault of the lock. */
+static uint32_t allocator_file(char *out, uint32_t room) {
+    uint64_t takes = 0, waits = 0;
+    mem_allocator_lock_counts(&takes, &waits);
+    return (uint32_t)kfmt_snprintf(out, room, "takes: %llu\nwaits: %llu\ncollisions: %u\nfree_pages: %u\n",
+                                   (unsigned long long)takes, (unsigned long long)waits, mem_allocator_collisions(),
+                                   mem_free_pages_count());
+}
+
 /* The random-number block found and begun; without one the pool has the timings alone, as before. */
 static void start_the_random_number_block(const struct fdt *fdt) {
     int rc = trng_jh7110_init(&soc_trng, fdt);
     (void)procfs_add("/proc/trng", trng_file);
+    (void)procfs_add("/proc/allocator", allocator_file);
     if (rc != KERR_OK) {
         kprintf("trng: no random-number block (rc %d): the pool has the interrupts' timings alone\n", rc);
         return;

@@ -314,11 +314,19 @@ static void write_header(struct netif *nif, const struct ip_out *o, uint32_t pay
     put16(h + 10, net_checksum(h, IP_HLEN, 0));
 }
 
-/* Keeps the packet in nif->tx until hop's MAC is known (one at a time). */
+/* Keeps the packet in nif->tx until hop's MAC is known: in a free place, or in the oldest one's when none is. */
 static int hold(struct netif *nif, ip4_t hop, uint32_t ip_len) {
-    net_copy(nif->held, TX_IP(nif), ip_len);
-    nif->held_len = ip_len;
-    nif->held_hop = hop;
+    uint32_t at = nif->held_next % NET_HELD;
+    for (uint32_t i = 0; i < NET_HELD; i++) {
+        if (nif->held_len[i] == 0) {
+            at = i;
+            break;
+        }
+    }
+    nif->held_next = at + 1u;
+    net_copy(nif->held[at], TX_IP(nif), ip_len);
+    nif->held_len[at] = ip_len;
+    nif->held_hop[at] = hop;
     (void)arp_request(nif, hop);
     return KERR_AGAIN;
 }
@@ -413,12 +421,14 @@ int ipv4_send_unresolved(struct netif *nif, ip4_t dst, uint8_t proto, uint32_t p
 
 void ipv4_release_held(struct netif *nif, ip4_t hop) {
     const struct arp_entry *e = arp_lookup(nif, hop);
-    if (nif->held_len == 0 || nif->held_hop != hop || e == NULL) {
-        return;
+    for (uint32_t i = 0; e != NULL && i < NET_HELD; i++) {
+        if (nif->held_len[i] == 0 || nif->held_hop[i] != hop) {
+            continue;
+        }
+        net_copy(TX_IP(nif), nif->held[i], nif->held_len[i]);
+        (void)eth_send(nif, e->mac, ETHERTYPE_IPV4, nif->held_len[i]);
+        nif->held_len[i] = 0;
     }
-    net_copy(TX_IP(nif), nif->held, nif->held_len);
-    (void)eth_send(nif, e->mac, ETHERTYPE_IPV4, nif->held_len);
-    nif->held_len = 0;
 }
 
 /* Echo request: the same identifier, sequence and data come back. */

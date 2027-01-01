@@ -71,6 +71,10 @@ const struct pmm *mem_frames(void);
  * is what makes that impossible; any value but zero means it does not. */
 uint32_t mem_allocator_collisions(void);
 
+/* How often the allocator's own lock was taken, and how often a hart had to
+ * wait for it (plan K4.3, step 4a). */
+void mem_allocator_lock_counts(uint64_t *takes, uint64_t *waits);
+
 /* Pages the kernel heap has taken from the frame allocator and given back.
  * The heap and user mappings draw on one pool, so a page the heap gives
  * back while something still points into it returns as somebody's fresh

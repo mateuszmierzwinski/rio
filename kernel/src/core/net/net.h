@@ -214,6 +214,8 @@ struct net_share;
 struct net_filter;
 struct net_dhcpd;
 
+#define NET_HELD 4u /* packets an interface keeps while it asks for a neighbour's hardware address */
+
 struct netif {
     /* **Several links, one set of sockets** (plan K11.1). Each card is an
      * interface of its own: its device, its hardware address, its IPv4
@@ -265,9 +267,14 @@ struct netif {
     uint16_t next_ephemeral;
     uint32_t icmp_tokens;
     uint64_t icmp_refill_ms;
-    uint8_t held[ETH_FRAME_MAX];  /* one IPv4 packet waiting for ARP */
-    uint32_t held_len;
-    ip4_t held_hop;
+    /* IPv4 packets waiting for ARP, the oldest given up for a new one when all are taken. There were
+     * one: a resolver that asks for a name's IPv4 and IPv6 addresses at once lost the first question to
+     * the second whenever the name server's hardware address was not known yet, and waited five seconds
+     * to ask again (2026-12-31: the clock was set that much later after some boots). */
+    uint8_t held[NET_HELD][ETH_FRAME_MAX];
+    uint32_t held_len[NET_HELD]; /* 0: the place is free */
+    ip4_t held_hop[NET_HELD];
+    uint32_t held_next;          /* the place the next one takes when none is free */
     struct net_group group[NET_GROUPS];
     uint8_t tx[ETH_FRAME_MAX];
     uint8_t loop[NET_LOOP_QUEUE][ETH_MTU];  /* IP packets to ourselves */

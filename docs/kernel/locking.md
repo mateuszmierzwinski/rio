@@ -449,7 +449,13 @@ browser's held time and the place where a mistake costs data.
 
 ### Stage 4: a lock for each address space (plan K4.3)
 
-**Proposed 2026-12-29; not started. For Matt's decision before any code.**
+**Proposed 2026-12-29; approved in the panel 2026-12-31. Step 4a is in (2026-12-31); 4b to 4e are not started.**
+
+*Step 4a as built.* `kernel/mem.c`: a spinning lock of the allocator's own around every allocation, free and share
+count, with the hart's interrupts off while it is held; the old "is anybody else in here" flag stays inside it as the
+check that it works. `/proc/allocator` gives takes, waits and collisions. On the board: 437,000 takes through a boot,
+the Go gate and the desktop, 0 waits (everything still comes through the kernel lock), 0 collisions. The counters
+the fault path bumps are not yet per-hart or atomic: that goes with 4b, which is what needs it.
 
 *Why.* After stage 3 the longest hold under a browser's start is 5.5 ms and a real-time sleeper wakes within 15 ms, but
 an ordinary-priority sleeper is still 34 to 46 ms late under the same load. Measured that day: the kernel lock is taken
