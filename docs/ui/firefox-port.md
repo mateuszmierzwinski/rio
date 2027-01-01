@@ -963,7 +963,13 @@ frame, which is descriptors (buffers, and the GPU's fences) made, passed between
 every picture. A lock for each address space (`minikern.spacelock`) changes nothing here (20% and 30% dropped
 in two runs): the faults are a small part.
 
-What would move it, neither tried: the short calls a frame makes many of (`fcntl`, `close`, `sched_yield`) served
+**The timer tick without the kernel lock moves it** (the kernel's `minikern.freetick`, built on 2026-12-29 and
+never run; the default since this measurement): 15% and 9% dropped in two runs where it was 20 to 30%, so 25
+to 27 frames a second shown, and the kernel's time 168 to 188 s where it was 205 to 216 s. With
+`minikern.plainreturn` as well 11% and 7%; with the per-process lock too, 7%. As installed afterwards (the tick
+alone), a first run after a boot: 17%.
+
+What else would move it, neither tried: the short calls a frame makes many of (`fcntl`, `close`, `sched_yield`) served
 without the kernel lock, as `getpid` and the futex calls are; and fewer descriptors a frame in the GPU path
 (which part of Mesa or of Firefox makes them is not found).
 

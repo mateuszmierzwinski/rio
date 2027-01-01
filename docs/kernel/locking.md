@@ -585,6 +585,11 @@ So step 4b alone is three quarters of the fault time, copy-on-write (4c) is hard
 with 4b, and file pages (4e) are a fifth: worth doing, after the rest. A fresh page's 12 µs is mostly the zeroing of the
 page and the look for memory to reclaim, both of which leave the kernel lock with it.
 
+*Known since 2027-01-01:* the timer interrupt's share was worth taking first. `minikern.freetick` (the tick taken in a
+program under the scheduler's lock alone) was run that night for the first time, under a film in Firefox: 25 to 27 frames
+a second shown where 23 were, the kernel's time down by a fifth, while the lock for each address space changed nothing
+there. It is the default now (`minikern.tickheld` is the control); `kernel/CLAUDE.md` has what it was tested with.
+
 *Not known yet, and said so:* whether the timer interrupt's 2.7 s is better taken first (`minikern.freetick` is written,
 off, and has not run on the board); and how much of `mmap`/`munmap`'s 3.9 s is anonymous memory (4d) and how much is
 files and shared areas, which stay under the kernel lock.

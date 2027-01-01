@@ -789,12 +789,17 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   anybody having meant it to; with the areas' flush made outside that lock two harts can be at the one register.
   (Whether a write there can be lost was not proved: the dashes Matt saw in the WebCam window had another cause
   too, the program drawing into the window's pixels in two steps. The lock is kept as the safe reading.)
-- **A timer tick taken in a program without the kernel lock** (2026-12-29, K4.2; `minikern.freetick`, **off**):
+- **A timer tick taken in a program without the kernel lock** (2026-12-29, K4.2; **the default since 2027-01-01**,
+  `minikern.tickheld` is the control and `minikern.freetick` means nothing now):
   `trap.c` `a_tick_without_the_lock` asks the scheduler (`sched_tick_free`): the timer's own part
   (`timer_tick_quietly`, nothing when a beat's hook is due), the timer armed, and whether anything is wanted of
   the thread, under the scheduler's lock; then the program goes on, or the way back alone is made under the
-  kernel lock. Not yet run on the board. It rests on the same look as `minikern.plainreturn`, which passed the
-  Go gate on five boots that day and 47 minutes of the stress (cut short), and is still off.
+  kernel lock. Made the default after an hour of stress with it and `minikern.plainreturn` on (867 rounds of
+  `mapguard`, `faultrace`, `flock_test`, `pollwait_test`, `unixfd_test`, `fastcalls_test`, `vdso_test` beside
+  programs starting: no failure), four boots of the Go gate with it alone (40 of 40 each), and a film in
+  Firefox: 23 frames a second of 30 reach the screen without it, 25 to 27 with (nine ticks in ten go the short
+  way). `minikern.plainreturn`, which rests on the same look, **is still off**: its one unexplained gate
+  failure of 2026-12-28 has not been found, and with the tick free it adds nothing that two runs can tell.
 - **USB cameras keep their rate in dim light**: `usbvideo.c` tells the camera terminal's auto-exposure priority
   0 at each start (a C922 sent 15 pictures a second at dusk and 29 after). **A sound device's microphone is
   chosen and unmuted** when the device is taken (`usbaudio_capture_controls`: the selector and feature units

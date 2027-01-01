@@ -6988,8 +6988,10 @@ static void run_user_programs(void) {
     /* A private futex wait sleeps and wakes with no kernel lock: the default since 2026-12-29, after an hour
      * of the stress each way with no failure and no ping lost on either. `minikern.waitheld` is the control. */
     sched_wait_without_the_kernel_lock(!cmdline_has(boot_cmdline, "minikern.waitheld"));
-    /* A timer tick taken in a program is served without the kernel lock: off while it is new. */
-    sched_tick_without_the_kernel_lock(cmdline_has(boot_cmdline, "minikern.freetick"));
+    /* A timer tick taken in a program is served without the kernel lock: the default since 2027-01-01, after
+     * an hour of the stress and four boots of the Go gate with it (a film in Firefox: 23 frames a second of 30
+     * shown without it, 25 to 27 with). `minikern.tickheld` is the control; `minikern.freetick` means nothing now. */
+    sched_tick_without_the_kernel_lock(!cmdline_has(boot_cmdline, "minikern.tickheld"));
     if (cmdline_has(boot_cmdline, "minikern.spacelock")) {
         uspace_space_locks(true); /* before any program runs: a lock taken with the kernel lock must be given with it */
         trap_set_fast_fault(uspace_fault_without_the_lock);
