@@ -4165,6 +4165,7 @@ static uint32_t trapcost_file(char *out, uint32_t room) {
         at += (uint32_t)kfmt_snprintf(out + at, room - at, "pokes: of_one %llu of_all %llu passed_on %llu missed %u\n", (unsigned long long)one,
                                       (unsigned long long)all, (unsigned long long)passed, sched_missed_pokes());
     }
+    at += (uint32_t)kfmt_snprintf(out + at, room - at, "page_fences: %llu\n", (unsigned long long)mmu_page_fences());
     {
         uint64_t hk[3];
         timer_housekeeping_looks(hk);
@@ -4619,6 +4620,7 @@ static void bring_up_thermal(uint64_t dtb) {
     start_the_random_number_block(&fdt);
     start_the_crypto_engine(&fdt);
     timer_answer_from_the_cycles(!cmdline_has(boot_cmdline, "minikern.slowclock"));
+    mmu_fence_the_whole_for_a_page(cmdline_has(boot_cmdline, "minikern.tlbwhole"));
     sched_poke_every_idle_hart(!cmdline_has(boot_cmdline, "minikern.pokeone")); /* one hart told: no gain shown yet, so asked for */
     (void)timer_add_housekeeping_every(watch_for_borrowed_writes_from_beat, 1000000000ull);
     start_the_governor(&fdt);

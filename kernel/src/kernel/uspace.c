@@ -744,7 +744,7 @@ static bool copy_for_the_writer(struct uproc *me, virt_t va, phys_t phys, uint64
     if (sched_space_is_elsewhere(me)) {
         mmu_flush_tlb_everywhere();
     } else {
-        mmu_flush_tlb_local();
+        mmu_flush_tlb_local_page(va);
     }
     (void)mem_free_pages(phys, 1); /* one holder fewer, not necessarily freed */
     cow_copies++;
@@ -797,7 +797,7 @@ static bool uspace_break_cow(struct uproc *me, virt_t va) {
             return false;
         }
         cow_takeovers++;
-        mmu_flush_tlb_local();
+        mmu_flush_tlb_local_page(va);
         return true;
     }
     return copy_for_the_writer(me, va, phys, (prot & ~PTE_COW) | PTE_W);
@@ -1031,12 +1031,12 @@ static bool retry_after_stale_translation(struct trapframe *tf) {
         struct uproc *me = uspace_current();
         if (me != NULL && pgtable_set_accessed(&me->pt, tf->stval, code == EXC_STORE_PAGE_FAULT)) {
             accessed_faults++;
-            mmu_flush_tlb_local();
+            mmu_flush_tlb_local_page(tf->stval);
             return true;
         }
     }
     stale_faults++;
-    mmu_flush_tlb_local();
+    mmu_flush_tlb_local_page(tf->stval);
     return true;
 }
 
@@ -4372,7 +4372,7 @@ static bool back_a_fresh_page(struct uproc *me, virt_t page, uint32_t prot) {
         mem_free_pages(frame, 1);
         return false;
     }
-    mmu_flush_tlb_local();
+    mmu_flush_tlb_local_page(page);
     return true;
 }
 

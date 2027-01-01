@@ -352,6 +352,26 @@ void mmu_flush_tlb_local(void) {
     __asm__ volatile("sfence.vma zero, zero" : : : "memory");
 }
 
+static bool whole_for_a_page; /* `minikern.tlbwhole`: the control */
+static uint64_t page_fences;
+
+void mmu_fence_the_whole_for_a_page(bool on) {
+    whole_for_a_page = on;
+}
+
+uint64_t mmu_page_fences(void) {
+    return page_fences;
+}
+
+void mmu_flush_tlb_local_page(virt_t va) {
+    page_fences++;
+    if (whole_for_a_page) {
+        __asm__ volatile("sfence.vma zero, zero" : : : "memory");
+        return;
+    }
+    __asm__ volatile("sfence.vma %0, zero" : : "r"(va) : "memory");
+}
+
 void mmu_flush_tlb_everywhere(void) {
     /* This hart, then the rest. The local fence is not redundant: the
      * firmware call covers the other harts, and an implementation may cache

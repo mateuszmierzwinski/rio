@@ -146,6 +146,15 @@ void mmu_sync_code_everywhere(void);
  * hart. */
 void mmu_flush_tlb_local(void);
 
+/* This hart's translation of **one page** only, after that page's entry was added or changed by the fault
+ * that is being answered (the Firefox investigation, 2027-01-01). A fault used to discard every translation
+ * the hart had: 240,000 times in one start of a browser, each followed by a walk of the tables for every page
+ * the program touched next. `minikern.tlbwhole` is the control (`mmu_fence_the_whole_for_a_page`), and
+ * `mmu_page_fences` counts them. */
+void mmu_flush_tlb_local_page(virt_t va);
+void mmu_fence_the_whole_for_a_page(bool on);
+uint64_t mmu_page_fences(void);
+
 /* Whether the cross-hart part is actually available. A machine whose
  * firmware has no RFENCE cannot be made safe for more than one hart by this
  * kernel. */

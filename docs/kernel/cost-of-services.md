@@ -56,8 +56,17 @@ Linux's own run is `refs/linux-oracle/2027-01-01-kbench-linux-7.3.9.txt`.
 3. **A lock for each address space** (plan K4.3 step 4b) likewise: simple page faults take no kernel lock. The
    default now; `minikern.nospacelock` is the control.
 
+4. **A page fault discarded every translation the hart had.** Each fault ended in `sfence.vma` with no
+   address: 240,000 times in one start, each followed by a walk of the page tables for whatever the program
+   touched next. A fault now fences its own page (`mmu_flush_tlb_local_page`). A fresh page written costs
+   5.3 us where it cost 13.5, under Linux's 5.7; with four threads 31 us where it was 69 (Linux 16).
+   `minikern.tlbwhole` is the control. Not done: an unmap or a change of rights still discards everything on
+   every hart that runs the process.
+
 Together: a do-nothing call 7.4 to 3.2 us; headless Firefox 7.6 to 6.8 s to navigation and the kernel's time
 32 to 24 s; Firefox in RIO's window on the GPU 11.35 to 10.1 s and 41 to 34 s.
+
+With the fourth: headless 6.6 s, Firefox's own time 23 s where it was 26, the kernel's 21 to 23 s.
 
 Tried and not kept as a default: a wake telling one idle hart instead of all (`minikern.pokeone`): 6.7 s both
 ways.
@@ -68,12 +77,23 @@ One Firefox start (headless, 20 s) takes the kernel lock 850,000 times, holds it
 7 to 12 s**; it takes 125,000 timer interrupts and 148,000 inter-processor pokes where Linux takes 28,000
 interrupts of every kind, and 240,000 page faults (Linux: 200,000).
 
+**There is no single culprit left in the lock, and the lock itself is what is left.** By the place that took
+it (`/proc/klocksites`, one start): holds with no tag 1.6 s (41,000 of them, 39 us each), `mmap` 0.5 s,
+`openat` 0.6 s, `read` 0.5 s, the timer's interrupts 0.3 s, page faults 0.65 s, `munmap` 0.26 s, `stat`
+0.19 s, `write` 0.18 s, and so on down: 7 s held in all, and 7 to 10 s waited for behind it. (The phase table
+of the same run, `/proc/klockphases`, says the step after the scheduler's tick has 5.9 s: the site table does
+not bear that out, and it is read here as the table's own artefact, not as a finding.) Linux spends 3.3 s in
+its kernel on this work with no lock of this kind. So the order is: make what is done under the lock
+cheaper (the rows below), and take the commonest work out from under it (file page faults, reads of cached
+pages, the idle hart's own turns), which is plan K4.3's next steps and the work of weeks, not of an evening.
+
 | What | Seen | Where |
 |---|---|---|
 | File services are 20 to 35 times Linux's | every `open` asks the proc filesystem's table by string compare several times (1,200 compare steps an open) before the disk's own lookup, which has no name cache; a `pread` of one cached page walks the page allocator 2,500 steps; a mapped file page costs 220 extent lookups | `kernel/procfs.c` `find`, `fdobjects_open_path_mode`, the `pread` path, `extents_lookup` |
 | Mapping a file and dropping it gets slower the more often it is done | 16 us a page after 500 rounds, 72 us after 3,000 | not found yet |
 | The timer interrupts and pokes | 12,000 a second during a start; an idle machine takes 2,300 timer interrupts and 3,100 pokes a second | the scheduler's arming and `poke_idle_harts` |
 | Idle harts queue for the kernel lock | 6 s of spinning in two minutes of uptime (`idle_lock_retake_cycles`) | the idle loop |
+| Idle harts work under the kernel lock | an idle hart takes it to arm its timer and to zero pages ahead, and again each time it is woken | `idle_once` in `kernel/sched.c` |
 | Page faults still under the kernel lock | 300,000 declined to 470,000 served without it, over three starts: file pages and copies on write | `uspace_fault_without_the_lock` |
 | What every call still pays | about 3,400 cycles in the handler for a call that does nothing: the lock's statistics and tags, the lockless ways asked first, the dispatcher's counts | `arch/riscv/trap.c`, `kernel/klock.c`, `kernel/syscall.c` |
 | The GPU's part of a start | 3.3 s more than headless; 11,900 `ioctl`s at 307 us each; "Failed to create EGLConfig for WebRender" in every log | not looked at yet |
