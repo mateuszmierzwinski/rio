@@ -29,6 +29,9 @@ address=keep        # the computer's set address stays in force over Wi-Fi; "dhc
 band=5              # optional: join only on 5 GHz ("2.4": only there); without it 5 GHz is preferred unless much weaker
 wifi=off            # optional: the radio is left alone (no network joined, none listened for)
 revision=7          # optional: a number whoever writes the file raises, so the same wish written again is a new one
+hotspot=on          # optional: the card is an access point (below); no network is joined meanwhile
+hotspot_name=<the name the hotspot's network has>
+hotspot_channel=6   # optional: 1 to 13 on 2.4 GHz; 6 when not given
 ```
 
 The service follows the file as it changes: it looks at it about once a second, leaves the network it is on and
@@ -43,7 +46,8 @@ System Settings' Wi-Fi view (`userland/ui/apps/settings`, `wifistat.h`) writes t
 ```
 adapter=yes|no      # a card is there and its firmware runs
 wifi=on|off
-state=joined        # or no-adapter, off, idle, joining, no-key, wrong-password, not-heard, not-wpa2, refused, fault, stopped
+state=joined        # or no-adapter, off, idle, joining, no-key, wrong-password, not-heard, not-wpa2, refused, fault, stopped,
+                    # hotspot (with stations=<n>), hotspot-no-key
 network=<name>      # the one joined or being joined, with channel= and signal=
 address=<the card's own>
 net=<signal> <channel> <security> <1 when its key is kept> <name>     # one line a network heard, 24 at most
@@ -61,6 +65,36 @@ A weak signal can look the same, so the service says `wrong-password` and still 
 The kernel's stack has one interface. While the service holds a link the network is carried by Wi-Fi and the
 wired card is not listened to; when the link ends the wired card has the network again as it was. Both at once
 is the second interface's work (plan K11.1).
+
+## The card as a hotspot (plan K11.6)
+
+With `hotspot=on` the card offers a network of its own instead of joining one: WPA2 with a password, CCMP, on a
+2.4 GHz channel. Its password is kept like any network's: `wifid -password <the hotspot's name> < password`; System
+Settings' Wi-Fi view and the panel's Wi-Fi sheet do both. Who joins gets an address and the Internet from Internet
+sharing (`/etc/rio/sharing.conf` with `outputs=wlan0`), which the service puts in force anew when the hotspot comes
+and goes (it tells the kernel itself, as `rio-network policy` does: `-sharing`, `-sharing-kernel`).
+
+The firmware only sends the beacon it is given and ciphers traffic. The rest is here and in the kernel:
+
+| Step | Who |
+|---|---|
+| The card's one interface made an access point's; the beacon (name, rates, channel, RSN element) given; the network started; the key for frames to everybody made and installed | `hotspot.begin` |
+| Probe requests for this network answered; authentication (the open kind) answered; association requests read and answered, a station told to the firmware (`internal/aicfmac`, `ap.go`, `apframes.go`) | `hotspot.management`, `associate` |
+| The key handshake, the access point's side (`internal/wpa`, `authenticator.go`); a station's key installed and its port opened | `hotspot.keyFrame`, `letIn` |
+| Frames to the station its address names, frames to everybody, frames from one station to another | the kernel (`core/wififrame.c`, `kernel/usbwifi.c`), told of each station |
+| A station that left, was lost by the firmware, never answers, or keeps proving a wrong password: forgotten | `hotspot.remove` |
+
+The status says `state=hotspot`, the network's name and channel, and `stations=<how many have joined>`.
+`state=hotspot-no-key` when no name is given or no password kept.
+
+**Seen on the board (2026-12-31):** the hotspot's network is on the air (a laptop's scan lists it: channel 6, WPA2);
+the firmware hands probe requests and other networks' beacons up; switching the hotspot off gives the card back to
+the network it was on before. **Not seen: a device joining.** The joining, the key handshake and the traffic are
+tested against a simulated phone (`hotspot_test.go`) and the station side of this same code, not against a real one.
+
+Not built for the hotspot: 5 GHz, 802.11n rates and QoS (stations are added as plain ones: 54 Mb/s at the most),
+holding frames for stations that sleep (the firmware's notices of sleep are passed over; a phone that dozes may
+stall), a second interface so that the card is a station and a hotspot at once, WPA3, more than eight stations.
 
 ## Firmware
 

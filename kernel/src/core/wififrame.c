@@ -11,6 +11,7 @@
 #define IN_HEAD 60u
 #define IN_FLAGS 48u
 #define IN_UPLOAD (1u << 6)
+#define IN_MANAGEMENT (1u << 1) /* the frame is a management frame, whole */
 #define FRAME_HEAD 24u
 #define TYPE_MASK 0x0cu
 #define TYPE_IS_DATA 0x08u
@@ -101,7 +102,10 @@ static uint32_t body_of(const uint8_t *f, uint32_t n, bool *bundle) {
     return at + SNAP <= n ? at : 0u;
 }
 
-enum wififrame_kind wififrame_in(const uint8_t *transfer, uint32_t len, uint8_t *scratch, wififrame_fn fn, void *ctx) {
+/* A transfer from the firmware read for frames going `way` (FROM_DS: from
+ * an access point to this station; TO_DS: from a station to this access point). */
+static enum wififrame_kind frames_in(const uint8_t *transfer, uint32_t len, uint8_t way, uint8_t *scratch, wififrame_fn fn,
+                                     void *ctx) {
     const uint8_t *f = transfer + IN_HEAD;
     uint32_t n, at;
     bool bundle;
@@ -112,7 +116,7 @@ enum wififrame_kind wififrame_in(const uint8_t *transfer, uint32_t len, uint8_t 
         return WIFIFRAME_NOTHING;
     }
     n = le16(transfer) >= FRAME_HEAD && le16(transfer) <= len - IN_HEAD ? le16(transfer) : len - IN_HEAD;
-    if ((f[0] & TYPE_MASK) != TYPE_IS_DATA || (f[0] & SUBTYPE_NO_DATA) != 0u || (f[1] & (TO_DS | FROM_DS)) != FROM_DS) {
+    if ((f[0] & TYPE_MASK) != TYPE_IS_DATA || (f[0] & SUBTYPE_NO_DATA) != 0u || (f[1] & (TO_DS | FROM_DS)) != way) {
         return WIFIFRAME_NOTHING;
     }
     at = body_of(f, n, &bundle);
@@ -129,6 +133,89 @@ enum wififrame_kind wififrame_in(const uint8_t *transfer, uint32_t len, uint8_t 
     if ((((uint32_t)f[at + 6u] << 8) | f[at + 7u]) == WIFIFRAME_ETHERTYPE_EAPOL) {
         return WIFIFRAME_HANDSHAKE;
     }
-    hand_on(f + 4, f + 16, f + at + 6u, n - at - 6u, scratch, fn, ctx);
+    hand_on(way == TO_DS ? f + 16 : f + 4, way == TO_DS ? f + 10 : f + 16, f + at + 6u, n - at - 6u, scratch, fn, ctx);
     return WIFIFRAME_TRAFFIC;
+}
+
+enum wififrame_kind wififrame_in(const uint8_t *transfer, uint32_t len, uint8_t *scratch, wififrame_fn fn, void *ctx) {
+    return frames_in(transfer, len, FROM_DS, scratch, fn, ctx);
+}
+
+
+static bool same_address(const uint8_t *a, const uint8_t *b) {
+    bool same = true;
+    for (uint32_t i = 0; i < 6u; i++) {
+        same = same && a[i] == b[i];
+    }
+    return same;
+}
+
+void wififrame_ap_drop(struct wififrame_ap *ap, uint8_t index) {
+    for (uint32_t i = 0; i < WIFIFRAME_STATIONS; i++) {
+        if (ap->there[i] && ap->index[i] == index) {
+            ap->there[i] = false;
+        }
+    }
+}
+
+bool wififrame_ap_put(struct wififrame_ap *ap, uint8_t index, const uint8_t mac[6]) {
+    int32_t was = wififrame_ap_station(ap, mac);
+    if (was >= 0) {
+        wififrame_ap_drop(ap, (uint8_t)was);
+    }
+    wififrame_ap_drop(ap, index);
+    for (uint32_t i = 0; i < WIFIFRAME_STATIONS; i++) {
+        if (!ap->there[i]) {
+            ap->there[i] = true;
+            ap->index[i] = index;
+            memcpy(ap->mac[i], mac, 6);
+            return true;
+        }
+    }
+    return false;
+}
+
+int32_t wififrame_ap_station(const struct wififrame_ap *ap, const uint8_t mac[6]) {
+    for (uint32_t i = 0; i < WIFIFRAME_STATIONS; i++) {
+        if (ap->there[i] && same_address(ap->mac[i], mac)) {
+            return ap->index[i];
+        }
+    }
+    return -1;
+}
+
+/* Whether a transfer holds a frame one of the access point's stations sent to it. */
+static bool from_one_of_ours(const struct wififrame_ap *ap, const uint8_t *transfer, uint32_t len) {
+    const uint8_t *f = transfer + IN_HEAD;
+    return len >= IN_HEAD + FRAME_HEAD && same_address(f + 4, ap->own) && wififrame_ap_station(ap, f + 10) >= 0;
+}
+
+enum wififrame_kind wififrame_in_ap(const struct wififrame_ap *ap, const uint8_t *transfer, uint32_t len, uint8_t *scratch,
+                                    wififrame_fn fn, void *ctx) {
+    if (transfer == NULL || len < 4u || (transfer[2] & TYPE_NOT_DATA) != 0u) {
+        return WIFIFRAME_MESSAGE;
+    }
+    if (len > IN_FLAGS && (transfer[IN_FLAGS] & IN_MANAGEMENT) != 0u) {
+        return WIFIFRAME_MESSAGE;
+    }
+    if (!from_one_of_ours(ap, transfer, len)) {
+        return WIFIFRAME_NOTHING;
+    }
+    return frames_in(transfer, len, TO_DS, scratch, fn, ctx);
+}
+
+uint32_t wififrame_out_ap(const struct wififrame_ap *ap, const uint8_t *eth, uint32_t len, uint8_t *out, uint32_t room) {
+    struct wififrame_link to = {.interface = ap->interface, .station = ap->broadcast, .qos = false};
+    int32_t station;
+    if (len < ETH_HEAD) {
+        return 0;
+    }
+    if ((eth[0] & 1u) == 0u) {
+        station = wififrame_ap_station(ap, eth);
+        if (station < 0) {
+            return 0;
+        }
+        to.station = (uint8_t)station;
+    }
+    return wififrame_out(&to, eth, len, out, room);
 }

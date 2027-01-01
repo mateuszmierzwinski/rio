@@ -163,26 +163,14 @@ func IsData(transfer []byte) bool {
 	return len(transfer) >= 4 && transfer[2]&0x10 == 0
 }
 
-// DataFrame reads a received data unit: the firmware's head, then the
-// 802.11 frame, already deciphered but with its cipher's head left in. ok is
-// false for a frame that is not for the host, is no plain data frame from
-// the access point (several frames in one are the kernel's to split), or is
-// cut short.
-func DataFrame(transfer []byte) (in Incoming, ok bool) {
-	if len(transfer) < rxHead+24 || !IsData(transfer) || transfer[48]&rxFlagUpload == 0 {
-		return in, false
-	}
-	f := transfer[rxHead:]
-	if n := int(le.Uint16(transfer)); n >= 24 && n <= len(f) {
-		f = f[:n]
-	}
-	if f[0]&frameTypeMask != frameTypeData || f[0]&subtypeNoData != 0 || f[1]&(flagToDS|flagFromDS) != flagFromDS {
-		return in, false
-	}
-	at := 24
+// bodyAt says where a plain data frame's payload begins: past its head,
+// what QoS adds, the cipher's head and the LLC/SNAP head that must be
+// there. ok is false for several frames in one and for a frame cut short.
+func bodyAt(f []byte) (at int, ok bool) {
+	at = 24
 	if f[0]&subtypeQoS != 0 {
 		if len(f) < 26 || f[24]&qosAMSDU != 0 {
-			return in, false
+			return 0, false
 		}
 		at += 2
 		if f[1]&flagOrder != 0 {
@@ -193,10 +181,44 @@ func DataFrame(transfer []byte) (in Incoming, ok bool) {
 		at += ccmpHeaderBytes
 	}
 	if len(f) < at+snapBytes || string(f[at:at+6]) != "\xaa\xaa\x03\x00\x00\x00" {
+		return 0, false
+	}
+	return at, true
+}
+
+// DataFrame reads a received data unit: the firmware's head, then the
+// 802.11 frame, already deciphered but with its cipher's head left in. ok is
+// false for a frame that is not for the host, is no plain data frame from
+// the access point (several frames in one are the kernel's to split), or is
+// cut short.
+func DataFrame(transfer []byte) (in Incoming, ok bool) {
+	return dataFrame(transfer, flagFromDS)
+}
+
+// dataFrame reads a received data unit going the way `way` says (from the
+// network to a station, or from a station to the network): the addresses
+// stand in different places for the two.
+func dataFrame(transfer []byte, way byte) (in Incoming, ok bool) {
+	if len(transfer) < rxHead+24 || !IsData(transfer) || transfer[48]&rxFlagUpload == 0 {
+		return in, false
+	}
+	f := transfer[rxHead:]
+	if n := int(le.Uint16(transfer)); n >= 24 && n <= len(f) {
+		f = f[:n]
+	}
+	if f[0]&frameTypeMask != frameTypeData || f[0]&subtypeNoData != 0 || f[1]&(flagToDS|flagFromDS) != way {
+		return in, false
+	}
+	at, ok := bodyAt(f)
+	if !ok {
 		return in, false
 	}
 	copy(in.To[:], f[4:10])
 	copy(in.From[:], f[16:22])
+	if way == flagToDS {
+		copy(in.To[:], f[16:22])
+		copy(in.From[:], f[10:16])
+	}
 	in.EtherType = uint16(f[at+6])<<8 | uint16(f[at+7])
 	in.Payload, in.Station = f[at+snapBytes:], transfer[50]
 	return in, true

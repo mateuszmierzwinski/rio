@@ -1,12 +1,16 @@
 #!/sbin/openrc-run
 description="the wall clock from a time server (the board has no RTC): analysis dates depend on it"
 command=/sbin/timesyncd
-command_args="-retry ${TIMESYNCD_RETRY:-5s}"
+command_args="-retry ${TIMESYNCD_RETRY:-2s}"
 # In the background, in the default runlevel: nothing waits for the first
 # answer, so the desktop never waits for the network (Matt, 2026-12-23: a
 # slow network after a reboot kept the boot logo up for minutes). The clock
 # is set when a server answers; a service that wants the date orders itself
 # after `clock` and copes with it being unset until then.
+# It asks again every two seconds until a server has answered (2026-12-31:
+# at five, one attempt that fell into the moment the network's interfaces
+# settle cost five seconds more of a clock that reads 1970, 23 to 29 s
+# after power-on; the Go gate's date check fell into that twice).
 respawn_policy=always
 respawn_delay=1s..10s
 respawn_max=5

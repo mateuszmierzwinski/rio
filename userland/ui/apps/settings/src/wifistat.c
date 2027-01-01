@@ -93,6 +93,8 @@ static void take_status_line(char *line, struct wifistat *out) {
         (void)number(v, &out->channel);
     } else if ((v = value_of(line, "signal")) != NULL) {
         (void)number(v, &out->signal);
+    } else if ((v = value_of(line, "stations")) != NULL) {
+        (void)number(v, &out->stations);
     } else if ((v = value_of(line, "address")) != NULL && strlen(v) < WIFI_WORD) {
         snprintf(out->address, sizeof out->address, "%s", v);
     } else if (value_of(line, "net") != NULL) {
@@ -133,6 +135,7 @@ static const struct {
     {"not-heard", "", " is not heard here. Trying again."},
     {"not-wpa2", "", " is not guarded by WPA2 with a password: it cannot be joined yet."},
     {"refused", "", " refused this computer. Trying again."},
+    {"hotspot-no-key", NULL, "The hotspot has no name or no password yet: give both below."},
 };
 
 void wifistat_says(const struct wifistat *s, char out[WIFI_LINE]) {
@@ -143,6 +146,10 @@ void wifistat_says(const struct wifistat *s, char out[WIFI_LINE]) {
     }
     if (!s->adapter) {
         snprintf(out, WIFI_LINE, "USB Wi-Fi card is not detected.");
+        return;
+    }
+    if (strcmp(s->state, "hotspot") == 0) {
+        snprintf(out, WIFI_LINE, "Hotspot %s is on: channel %d, %d joined", name, (int)s->channel, (int)s->stations);
         return;
     }
     if (strcmp(s->state, "joined") == 0) {
@@ -171,6 +178,19 @@ void wifistat_net_line(const struct wifistat *s, const struct wifi_net *net, cha
     snprintf(out, room, "%s  (%s, %s%s)", net->name, heard_as(net->signal), band_of(net->channel), mark);
 }
 
+/* One of the hotspot's three lines taken, when the line is one. */
+static void take_hotspot_line(const char *line, struct wificonf *c) {
+    const char *v;
+    int32_t channel = 0;
+    if ((v = value_of(line, "hotspot")) != NULL) {
+        c->hotspot = strcmp(v, "on") == 0;
+    } else if ((v = value_of(line, "hotspot_name")) != NULL && wifi_name_ok(v)) {
+        snprintf(c->hotspot_name, sizeof c->hotspot_name, "%s", v);
+    } else if ((v = value_of(line, "hotspot_channel")) != NULL && number(v, &channel) && channel >= 1 && channel <= 13) {
+        c->hotspot_channel = channel;
+    }
+}
+
 static void take_conf_line(const char *line, struct wificonf *c) {
     const char *v;
     int32_t revision = 0;
@@ -184,6 +204,8 @@ static void take_conf_line(const char *line, struct wificonf *c) {
         c->off = strcmp(v, "off") == 0;
     } else if ((v = value_of(line, "revision")) != NULL && number(v, &revision) && revision >= 0) {
         c->revision = (uint32_t)revision;
+    } else {
+        take_hotspot_line(line, c);
     }
 }
 
@@ -203,7 +225,12 @@ size_t wificonf_format(const struct wificonf *c, char *out) {
     if (c->network[0] != '\0' && !wifi_name_ok(c->network)) {
         return 0;
     }
-    n = snprintf(out, WIFI_CONF_BYTES, "wifi=%s\nnetwork=%s\naddress=%s\n%srevision=%u\n", c->off ? "off" : "on", c->network,
-                 c->keep ? "keep" : "dhcp", band[c->band <= WIFI_BAND_2G4 ? c->band : WIFI_BAND_ANY], (unsigned)(c->revision % 100000u));
+    if (c->hotspot_name[0] != '\0' && !wifi_name_ok(c->hotspot_name)) {
+        return 0;
+    }
+    n = snprintf(out, WIFI_CONF_BYTES, "wifi=%s\nnetwork=%s\naddress=%s\n%srevision=%u\nhotspot=%s\nhotspot_name=%s\nhotspot_channel=%d\n",
+                 c->off ? "off" : "on", c->network, c->keep ? "keep" : "dhcp", band[c->band <= WIFI_BAND_2G4 ? c->band : WIFI_BAND_ANY],
+                 (unsigned)(c->revision % 100000u), c->hotspot ? "on" : "off", c->hotspot_name,
+                 (int)(c->hotspot_channel >= 1 && c->hotspot_channel <= 13 ? c->hotspot_channel : 0));
     return n > 0 && (size_t)n < WIFI_CONF_BYTES ? (size_t)n : 0;
 }

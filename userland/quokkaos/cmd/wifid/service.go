@@ -42,6 +42,11 @@ type service struct {
 	heard   []aicfmac.Network
 	joined  *link
 	lastSay string
+	spot    *hotspot // the access point, while the adapter is one
+	// afterHotspot is run once the adapter is an access point and again when
+	// it is none: Internet sharing is put in force anew (its output may be
+	// the hotspot, which was not there to be shared to before). nil: nothing.
+	afterHotspot func()
 }
 
 // serve follows the settings, round after round. It ends when the context
@@ -104,6 +109,9 @@ func (s *service) follow(ctx context.Context, left time.Duration) error {
 	if s.told.off {
 		return s.wait(ctx, stateOff, left)
 	}
+	if s.told.hotspot {
+		return s.offer(ctx, left)
+	}
 	if s.told.network == "" {
 		return s.wait(ctx, stateIdle, left)
 	}
@@ -154,6 +162,9 @@ func (s *service) post(state string) {
 	}
 	if s.joined != nil {
 		out.channel, out.signal = aicfmac.ChannelNumber(s.joined.net.MHz), int(s.joined.net.RSSI)
+	}
+	if s.spot != nil {
+		out.network, out.channel, out.stations = s.spot.ap.SSID, s.spot.ap.Channel, s.spot.joined()
 	}
 	out.heard = listed(s.joinedFirst(), func(ssid string) bool {
 		_, err := s.keys.Load(ssid)
@@ -318,4 +329,76 @@ func (l *link) noteWhatTheFirmwareSaid(m *messenger, said map[uint16]bool) {
 		}
 	}
 	m.kept = left
+}
+
+// hotspotOf makes the access point the settings ask for, not yet begun.
+func (s *service) hotspotOf(psk [32]byte) *hotspot {
+	channel := s.told.hotspotChannel
+	if channel == 0 {
+		channel = defaultAPChannel
+	}
+	return &hotspot{
+		m: s.st.m, psk: psk, random: s.random, note: s.logger.Printf, now: time.Now,
+		ap:      aicfmac.AccessPoint{SSID: s.told.hotspotName, Address: s.st.b.Address, Channel: channel},
+		clients: map[aicfmac.Address]*client{},
+	}
+}
+
+// offer makes the adapter an access point and serves its stations until
+// the settings change (errToldAnew), the context ends or the time is up
+// (nil), or the adapter goes. The adapter is a station again afterwards.
+func (s *service) offer(ctx context.Context, left time.Duration) error {
+	if !plainName(s.told.hotspotName) || len(s.told.hotspotName) > 32 {
+		return s.wait(ctx, stateHotspotNoKey, left)
+	}
+	psk, err := s.keys.Load(s.told.hotspotName)
+	if err != nil {
+		return s.wait(ctx, stateHotspotNoKey, left)
+	}
+	h := s.hotspotOf(psk)
+	if err := h.begin(s.st.b.Interface); err != nil {
+		s.st = nil // the adapter's interfaces are not known any more: it is brought up anew
+		return err
+	}
+	s.spot = h
+	s.sayOnce(fmt.Sprintf("offering a network on channel %d", h.ap.Channel))
+	s.hotspotChanged()
+	err = s.serveStations(ctx, h, left)
+	s.spot = nil
+	if station, endErr := h.end(); endErr == nil {
+		s.st.b.Interface = station
+	} else {
+		s.st = nil
+	}
+	s.hotspotChanged()
+	return err
+}
+
+// hotspotChanged runs what follows the access point coming or going.
+func (s *service) hotspotChanged() {
+	if s.afterHotspot != nil {
+		s.afterHotspot()
+	}
+}
+
+// serveStations is the access point's loop: what came is read about once a
+// second at the least, every frame answered, and the status kept true.
+func (s *service) serveStations(ctx context.Context, h *hotspot, left time.Duration) error {
+	shown := -1
+	for began := time.Now(); ctx.Err() == nil && (left == 0 || time.Since(began) < left); {
+		if s.desk.Changed() {
+			return errToldAnew
+		}
+		if err := h.m.take(look); err != nil && !errors.Is(err, errNothingCame) {
+			return err
+		}
+		h.frames()
+		h.messages()
+		h.handshakes()
+		if n := h.joined(); n != shown {
+			shown = n
+			s.post(stateHotspot)
+		}
+	}
+	return nil
 }

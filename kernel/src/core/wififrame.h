@@ -56,4 +56,43 @@ typedef void (*wififrame_fn)(void *ctx, const uint8_t *eth, uint32_t len);
  * handed to `fn`. */
 enum wififrame_kind wififrame_in(const uint8_t *transfer, uint32_t len, uint8_t *scratch, wififrame_fn fn, void *ctx);
 
+/* ── the adapter as an access point (plan K11.6) ──────────────────────────
+ *
+ * Out, a frame goes to the station its Ethernet head names, by the index
+ * the firmware gave that station, and a frame to everybody goes to the
+ * index the firmware gave for those. In, a station's frames name the
+ * network's side first: their addresses stand the other way round. The
+ * frames by which a station joins (management frames) are the program's. */
+#define WIFIFRAME_STATIONS 8u
+
+struct wififrame_ap {
+    uint8_t interface; /* the access-point interface's index */
+    uint8_t broadcast; /* the index frames to everybody are sent to */
+    uint8_t own[6];    /* the access point's address: the network's id */
+    bool there[WIFIFRAME_STATIONS];
+    uint8_t index[WIFIFRAME_STATIONS];
+    uint8_t mac[WIFIFRAME_STATIONS][6];
+};
+
+/* A station that joined, by the firmware's index for it; one already there
+ * by that index or that address is replaced. False when there is no room. */
+bool wififrame_ap_put(struct wififrame_ap *ap, uint8_t index, const uint8_t mac[6]);
+
+/* A station that left. */
+void wififrame_ap_drop(struct wififrame_ap *ap, uint8_t index);
+
+/* The firmware's index of the station with this address; -1 for none. */
+int32_t wififrame_ap_station(const struct wififrame_ap *ap, const uint8_t mac[6]);
+
+/* As wififrame_out, to the station the frame names or to everybody; 0 too
+ * for a frame to an address that is no station of this access point. */
+uint32_t wififrame_out_ap(const struct wififrame_ap *ap, const uint8_t *eth, uint32_t len, uint8_t *out, uint32_t room);
+
+/* As wififrame_in, for transfers an access point receives: frames sent to
+ * this access point by stations that have joined it (any other data frame
+ * is WIFIFRAME_NOTHING: the air is everybody's); a management frame is
+ * WIFIFRAME_MESSAGE. */
+enum wififrame_kind wififrame_in_ap(const struct wififrame_ap *ap, const uint8_t *transfer, uint32_t len, uint8_t *scratch,
+                                    wififrame_fn fn, void *ctx);
+
 #endif

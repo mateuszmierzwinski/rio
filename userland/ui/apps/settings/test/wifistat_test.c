@@ -83,21 +83,43 @@ static void test_hostile_status(void) {
 }
 
 static void test_conf(void) {
-    const char *text = "wifi=off\nnetwork=Home net\naddress=keep\nband=2.4\nrevision=41\n";
+    const char *text = "wifi=off\nnetwork=Home net\naddress=keep\nband=2.4\nrevision=41\nhotspot=off\nhotspot_name=\nhotspot_channel=0\n";
     struct wificonf c = wificonf_parse(text, strlen(text)), none = wificonf_parse("", 0);
     char out[WIFI_CONF_BYTES];
     CHECK(c.off && strcmp(c.network, "Home net") == 0 && c.keep && c.band == WIFI_BAND_2G4 && c.revision == 41);
     CHECK(!none.off && none.network[0] == '\0' && !none.keep && none.band == WIFI_BAND_ANY && none.revision == 0);
     CHECK(wificonf_format(&c, out) == strlen(text) && strcmp(out, text) == 0);
     c.band = WIFI_BAND_ANY, c.off = false, c.keep = false;
-    CHECK(wificonf_format(&c, out) > 0 && strcmp(out, "wifi=on\nnetwork=Home net\naddress=dhcp\nrevision=41\n") == 0);
+    CHECK(wificonf_format(&c, out) > 0 && strcmp(out, "wifi=on\nnetwork=Home net\naddress=dhcp\nrevision=41\nhotspot=off\nhotspot_name=\nhotspot_channel=0\n") == 0);
     strcpy(c.network, "a\nwifi=off");
     CHECK(wificonf_format(&c, out) == 0);
     c = wificonf_parse("network=a\tb\nband=6\nrevision=-3\nrevision=x\n", 43);
     CHECK(c.network[0] == '\0' && c.band == WIFI_BAND_ANY && c.revision == 0);
 }
 
+static void test_the_hotspots_lines_and_states(void) {
+    const char *text = "wifi=on\nnetwork=Home net\nhotspot=on\nhotspot_name=RIO spot\nhotspot_channel=11\nhotspot_extra=1\n";
+    struct wificonf c = wificonf_parse(text, strlen(text));
+    char out[WIFI_CONF_BYTES], line[WIFI_LINE];
+    struct wifistat s;
+    CHECK(c.hotspot && strcmp(c.hotspot_name, "RIO spot") == 0 && c.hotspot_channel == 11 && strcmp(c.network, "Home net") == 0);
+    CHECK(wificonf_format(&c, out) > 0 && strstr(out, "hotspot=on\nhotspot_name=RIO spot\nhotspot_channel=11\n") != NULL);
+    c = wificonf_parse("hotspot=yes\nhotspot_channel=14\nhotspot_name=a\tb\n", 44);
+    CHECK(!c.hotspot && c.hotspot_channel == 0 && c.hotspot_name[0] == '\0'); /* only "on"; 1 to 13; a plain name */
+    snprintf(c.hotspot_name, sizeof c.hotspot_name, "bad\nname");
+    CHECK(wificonf_format(&c, out) == 0);
+    text = "adapter=yes\nwifi=on\nstate=hotspot\nnetwork=RIO spot\nchannel=6\nsignal=0\nstations=2\n";
+    (void)wifistat_parse(text, strlen(text), &s);
+    wifistat_says(&s, line);
+    CHECK(s.stations == 2 && strcmp(line, "Hotspot RIO spot is on: channel 6, 2 joined") == 0);
+    text = "adapter=yes\nwifi=on\nstate=hotspot-no-key\n";
+    (void)wifistat_parse(text, strlen(text), &s);
+    wifistat_says(&s, line);
+    CHECK(strstr(line, "no name or no password") != NULL);
+}
+
 int main(void) {
+    test_the_hotspots_lines_and_states();
     test_names();
     test_status();
     test_no_card_and_states();

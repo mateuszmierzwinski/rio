@@ -1,0 +1,46 @@
+The Wi-Fi card as an access point with WPA2 (plans K11.6, P1.9), 2026-12-31
+
+Matt, 2026-12-31: "so device can be WiFi access point", and "In AP mode when internet comes via Ethernet port and
+computers are connected via WiFi add also auth options using WPA2 and Captive portal" (the portal is card E4.35).
+P1.9's card: "'Make this device internet hotspot' switch (when clicked asks to type password, rest is automated)".
+
+Built
+- internal/wpa: the access point's side of the key handshake (authenticator.go).
+- internal/aicfmac: the firmware's access-point messages, the beacon, and the joining frames (ap.go, apframes.go).
+- cmd/wifid: hotspot mode (hotspot.go): stations authenticate and associate, each one's handshake, its key
+  installed and its port opened; stations that leave, are lost, never answer or have the wrong password are
+  forgotten; Internet sharing is told to the kernel anew when the hotspot comes and goes.
+- Kernel: frames to the station their address names, frames to everybody, frames from one station to another;
+  only frames sent to this access point by its own stations are taken; wlan0 may be an output of sharing while
+  the card is an access point.
+- System Settings > Wi-Fi: the hotspot's switch, name, password and channel; switching it on points Internet
+  sharing at it. Page Up and Page Down now move a long view. The panel's Wi-Fi sheet: an "Internet hotspot" switch.
+
+Checked
+- Host: wpa (the access point's side against the station's side of the same package: same keys; a wrong password
+  seen at the second message), aicfmac (beacon, start, frames), wifid's hotspot against a simulated phone (joins
+  with the right password, sent away with a wrong one, refused for another network's name or no WPA2, asked again
+  and then sent away when silent, forgotten when it leaves or the firmware loses it), the kernel's frame tests.
+  Quick tier 547 of 547. Quality gate OK: kernel, quokkaos, settings, displayd.
+- Board: with hotspot=on the status says "hotspot", /proc/usbwifi says "link: access point", and a laptop's scan
+  lists the network (channel 6, WPA2, signal 32). The firmware hands probe requests (kind 40) and other networks'
+  beacons (kind 80) up to the service: the probes for this network are answered here. Switched off, the card was
+  a station again and joined the house network by itself (channel 44). The trial's name and key were removed.
+- Go gate: two runs failed one check of forty, `date` (the clock read 1969): the gate reached that check before
+  the time service had set the clock. The time service's log shows it has needed 23 to 29 s after power-on in
+  every boot of the day, passing gates included (28.2 s in one that passed): a race that was there before, not
+  something this change made. The time service now asks again every 2 s, not 5, until a server answers; the third
+  run passed 40 of 40 with the clock set 24 s after power-on (.cache/goregress/20270101T015506Z-workstation.json).
+
+Not checked
+- A device joining. Nothing here had a second Wi-Fi card that could be pointed at the hotspot (the workstation's
+  needs its owner's password to change networks; the laptop's carries this session). The handshake, the keys and
+  the traffic to and from a station have only met the simulated phone.
+- Internet through the hotspot (sharing with wlan0 as the output).
+
+Known gaps: 2.4 GHz only; plain stations (no 802.11n, 54 Mb/s at most); frames are not held for a station that
+sleeps (the firmware's sleep notices are passed over), so a dozing phone may stall; the card cannot be a station
+and a hotspot at once; eight stations.
+
+To try: System Settings > Wi-Fi, page down: give the hotspot a name and a password, switch it on. Join from a
+phone. /var/log/wifid.log says each step ("station xx:xx:xx:.. associated", "a station joined").

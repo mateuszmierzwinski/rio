@@ -12,16 +12,22 @@
 #define SWITCH_W 38
 #define SWITCH_H 20
 #define ACCENT 0xff2fc8b0u
-#define LIST_TOP (SWITCH_ROW + ROW + 9) /* under the switch, the status and the dividing line */
+#define SPOT_TOP (SWITCH_ROW + ROW)      /* the hotspot's row: under the switch and the status */
+#define LIST_TOP (SPOT_TOP + ROW + 9)    /* under that and the dividing line */
 
 static bool usable(const struct wifistat *s) {
     return s->adapter && !s->off;
 }
 
+/* Whether the card is a hotspot now, or set to be one. */
+static bool is_hotspot(const struct wifistat *s) {
+    return s->adapter && strncmp(s->state, "hotspot", 7) == 0;
+}
+
 /* The rows of the list: the networks, or one line of words. */
 static uint32_t list_rows(const struct wifistat *s) {
     uint32_t n = s->count < WIFISHEET_NETS ? s->count : WIFISHEET_NETS;
-    return usable(s) && n != 0 ? n : 1u;
+    return usable(s) && n != 0 && !is_hotspot(s) ? n : 1u;
 }
 
 static int32_t foot_top(const struct wifistat *s) {
@@ -39,10 +45,13 @@ enum wifisheet_part wifisheet_part_at(const struct wifistat *s, int32_t x, int32
     if (y < SWITCH_ROW) {
         return WIFISHEET_SWITCH;
     }
+    if (y >= SPOT_TOP && y < SPOT_TOP + ROW) {
+        return WIFISHEET_HOTSPOT;
+    }
     if (y >= foot_top(s)) {
         return WIFISHEET_SETTINGS;
     }
-    if (usable(s) && s->count != 0 && y >= LIST_TOP && (uint32_t)((y - LIST_TOP) / ROW) < list_rows(s)) {
+    if (usable(s) && !is_hotspot(s) && s->count != 0 && y >= LIST_TOP && (uint32_t)((y - LIST_TOP) / ROW) < list_rows(s)) {
         *index = (uint32_t)((y - LIST_TOP) / ROW);
         return WIFISHEET_NETWORK;
     }
@@ -60,10 +69,25 @@ static enum wifisheet_deed press_network(const struct wifi_net *net, struct wifi
     return WIFISHEET_WRITE;
 }
 
+/* The hotspot's switch pressed: off when it is on; on when it was set up before; else System Settings' to set it up. */
+static enum wifisheet_deed press_hotspot(const struct wifistat *s, struct wificonf *conf) {
+    if (!s->adapter) {
+        return WIFISHEET_NO_DEED;
+    }
+    if (!conf->hotspot && conf->hotspot_name[0] == '\0') {
+        return WIFISHEET_OPEN;
+    }
+    conf->hotspot = !conf->hotspot;
+    conf->off = conf->hotspot ? false : conf->off;
+    return WIFISHEET_WRITE;
+}
+
 enum wifisheet_deed wifisheet_press(const struct wifistat *s, enum wifisheet_part part, uint32_t index, struct wificonf *conf,
                                     char name[WIFI_NAME]) {
     name[0] = '\0';
     switch (part) {
+    case WIFISHEET_HOTSPOT:
+        return press_hotspot(s, conf);
     case WIFISHEET_SWITCH:
         if (!s->adapter) {
             return WIFISHEET_NO_DEED;
@@ -99,8 +123,8 @@ static void words(struct canvas *c, const struct canvas_font *font, int32_t x, i
     }
 }
 
-static void draw_switch(struct canvas *c, bool on) {
-    struct canvas_rect pill = {WIFISHEET_WIDTH - PAD - SWITCH_W, (SWITCH_ROW - SWITCH_H) / 2, SWITCH_W, SWITCH_H};
+static void draw_switch(struct canvas *c, int32_t row_top, int32_t row_tall, bool on) {
+    struct canvas_rect pill = {WIFISHEET_WIDTH - PAD - SWITCH_W, row_top + (row_tall - SWITCH_H) / 2, SWITCH_W, SWITCH_H};
     canvas_round_rect(c, pill, SWITCH_H / 2, on ? ACCENT : look_field(255));
     canvas_round_rect(c, (struct canvas_rect){pill.x + (on ? SWITCH_W - SWITCH_H + 3 : 3), pill.y + 3, SWITCH_H - 6, SWITCH_H - 6},
                       (SWITCH_H - 6) / 2, on ? 0xffffffffu : look_grey());
@@ -129,8 +153,9 @@ static const char *beside(const struct wifistat *s, const struct wifi_net *net) 
 }
 
 static void draw_list(struct canvas *c, const struct canvas_font *font, const struct wifistat *s, bool lit, uint32_t lit_index) {
-    if (!usable(s) || s->count == 0) {
-        words(c, font, PAD, LIST_TOP + 20, !s->adapter ? "No Wi-Fi card" : (s->off ? "Wi-Fi is off" : "Listening for networks..."), look_grey());
+    if (!usable(s) || s->count == 0 || is_hotspot(s)) {
+        const char *say = !s->adapter ? "No Wi-Fi card" : (s->off ? "Wi-Fi is off" : "Listening for networks...");
+        words(c, font, PAD, LIST_TOP + 20, is_hotspot(s) ? "Others can join this computer's network" : say, look_grey());
         return;
     }
     for (uint32_t i = 0; i < list_rows(s); i++) {
@@ -152,9 +177,14 @@ void wifisheet_draw(struct canvas *surface, const struct canvas_font *font, cons
     standing(s, line, sizeof line);
     canvas_fill(surface, (struct canvas_rect){0, 0, surface->width, surface->height}, look_glass(235));
     words(surface, font, PAD, 25, "Wi-Fi", look_ink());
-    draw_switch(surface, usable(s));
+    draw_switch(surface, 0, SWITCH_ROW, usable(s));
     words(surface, font, PAD, SWITCH_ROW + 19, line, look_grey());
-    canvas_fill(surface, (struct canvas_rect){PAD, SWITCH_ROW + ROW + 4, WIFISHEET_WIDTH - 2 * PAD, 1}, look_field(255));
+    if (lit == WIFISHEET_HOTSPOT) {
+        canvas_round_rect(surface, (struct canvas_rect){6, SPOT_TOP, WIFISHEET_WIDTH - 12, ROW}, 6, look_field(200));
+    }
+    words(surface, font, PAD, SPOT_TOP + 20, "Internet hotspot", look_ink());
+    draw_switch(surface, SPOT_TOP, ROW, is_hotspot(s));
+    canvas_fill(surface, (struct canvas_rect){PAD, SPOT_TOP + ROW + 4, WIFISHEET_WIDTH - 2 * PAD, 1}, look_field(255));
     draw_list(surface, font, s, lit == WIFISHEET_NETWORK, lit_index);
     canvas_fill(surface, (struct canvas_rect){PAD, foot - 5, WIFISHEET_WIDTH - 2 * PAD, 1}, look_field(255));
     if (lit == WIFISHEET_SETTINGS) {

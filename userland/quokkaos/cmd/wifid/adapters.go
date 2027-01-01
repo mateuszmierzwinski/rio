@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,4 +161,22 @@ func (flagDesk) Changed() bool        { return false }
 func (flagDesk) ScanAsked() bool      { return false }
 func (flagDesk) Post(status) {
 	// Nobody reads a status from a run at the command line: its log says how it went.
+}
+
+// sharingFiles puts Internet sharing in force as /etc/rio/sharing.conf
+// asks, by telling the kernel (/proc/net/sharing): what `rio-network
+// policy` does for sharing, done here when the hotspot comes and goes,
+// since a hotspot can only be shared to while it is there.
+type sharingFiles struct {
+	conf   string // the settings: sharing=on|off, input=<interface>, outputs=<interface,...>
+	kernel string // where the kernel is told
+	logger *log.Logger
+}
+
+// Apply reads the settings and tells the kernel; a failure is written down, not more.
+func (f sharingFiles) Apply() {
+	text, _ := os.ReadFile(f.conf)
+	if err := os.WriteFile(f.kernel, []byte(sharingWord(string(text))+"\n"), 0o600); err != nil {
+		f.logger.Printf("Internet sharing was not put in force: %v", err)
+	}
 }

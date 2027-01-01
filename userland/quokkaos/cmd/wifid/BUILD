@@ -8,6 +8,7 @@ go_library(
         "adapters.go",
         "boot.go",
         "errors.go",
+        "hotspot.go",
         "interfaces.go",
         "join.go",
         "main.go",
@@ -53,7 +54,9 @@ go_test(
     name = "wifid_test",
     size = "small",
     srcs = [
+        "adapters_sharing_test.go",
         "boot_test.go",
+        "hotspot_test.go",
         "service_test.go",
         "station_test.go",
         "utils_test.go",

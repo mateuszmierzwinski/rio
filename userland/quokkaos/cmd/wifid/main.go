@@ -28,10 +28,12 @@ var (
 	joinName    = flag.String("join", "", "join the network of this name (its key kept by -password before) and carry the system's network over it, joining again whenever the link is lost")
 	keepAddress = flag.Bool("keep-address", false, "with -join: the computer's set address stays in force over Wi-Fi (the same network reached without the cable); without it the network is asked for an address")
 	asService   = flag.Bool("service", false, "run as the system's service: the network to keep and whether the set address stays are read from -settings; with no network named there it listens for networks and waits")
-	settingsAt  = flag.String("settings", "/etc/rio/wifi.conf", "with -service: the settings file (network=<name>, address=keep|dhcp, band=5|2.4, wifi=on|off), followed as it changes")
+	settingsAt  = flag.String("settings", "/etc/rio/wifi.conf", "with -service: the settings file (network=<name>, address=keep|dhcp, band=5|2.4, wifi=on|off, hotspot=on|off, hotspot_name=<name>, hotspot_channel=1..13), followed as it changes")
 	statusDir   = flag.String("status", "/run/wifi", "with -service: the directory where the service's status is written, and where a file named scan asks for a fresh list")
 	onlyBand    = flag.String("band", "", "with -join: join only on this band, 5 or 2.4 (any when not given)")
 	off         = flag.Bool("off", false, "send the adapter back to where it waits for its firmware: its radio is then off")
+	sharingAt   = flag.String("sharing", "/etc/rio/sharing.conf", "with -service: Internet sharing's settings, put in force anew when the adapter becomes an access point and when it stops being one (empty: not)")
+	sharingTold = flag.String("sharing-kernel", "/proc/net/sharing", "with -sharing: where the kernel is told")
 	hold        = flag.Duration("hold", 0, "with -join: leave after this long, the network back on the wired card (0: stay until stopped)")
 )
 
@@ -92,6 +94,9 @@ func run(path, firmware string) error {
 	}
 	s := &service{dev: dev, files: files, keys: dirKeys{dir: *keysDir}, random: systemRandom{}, sleep: realSleep{}, logger: logger,
 		desk: d, hold: *hold, oneWish: !*asService}
+	if *asService && *sharingAt != "" {
+		s.afterHotspot = sharingFiles{conf: *sharingAt, kernel: *sharingTold, logger: logger}.Apply
+	}
 	return s.serve(ctx)
 }
 

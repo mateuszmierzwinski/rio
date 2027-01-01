@@ -32,6 +32,7 @@ struct knet {
      * in one, `wifi_keeps` when it may hold the computer's set address. */
     struct netif wifi;
     bool wifi_attached, wifi_up, wifi_keeps;
+    bool wifi_serves; /* the adapter is an access point: wlan0 may be an output of sharing (plan K11.6) */
     uint8_t wifi_mac[ETH_ALEN];
     struct netdev_port wifi_dev;
     struct tcp_stack tcp;
@@ -234,6 +235,7 @@ struct frame_sink knet_carry_over(const uint8_t mac[ETH_ALEN], const struct netd
     knet.wifi.metric = METRIC_WIFI;
     knet.wifi.no_carrier = false;
     knet.wifi_up = true;
+    knet.wifi_serves = false;
     knet.wifi_keeps = keep_address;
     if (wired.fixed && wifi_is_to_hold_it()) {
         settle_the_set_address();
@@ -245,11 +247,34 @@ struct frame_sink knet_carry_over(const uint8_t mac[ETH_ALEN], const struct netd
     return (struct frame_sink){.frame = on_wifi_frame, .self = NULL};
 }
 
+struct frame_sink knet_serve_over(const uint8_t mac[ETH_ALEN], const struct netdev_port *dev) {
+    for (uint32_t i = 0; i < ETH_ALEN; i++) {
+        knet.wifi_mac[i] = mac[i];
+    }
+    knet.wifi_dev = *dev;
+    if (!knet.wifi_attached) {
+        net_attach(&knet.nif, &knet.wifi, "wlan0", mac, dev);
+        knet.wifi_attached = true;
+    }
+    if (!knet.wifi.shares) {
+        forget_the_network(&knet.wifi, mac, dev);
+    }
+    knet.wifi.metric = METRIC_WIFI;
+    knet.wifi.no_carrier = false;
+    knet.wifi_up = true;
+    knet.wifi_keeps = false;
+    knet.wifi_serves = true;
+    settle_the_set_address();
+    kprintf("net: wlan0 is an access point (%02x:%02x:%02x:..)\n", mac[0], mac[1], mac[2]);
+    return (struct frame_sink){.frame = on_wifi_frame, .self = NULL};
+}
+
 void knet_carry_back(void) {
     if (!knet.wifi_up || !stack_is_up) {
         return;
     }
     knet.wifi_up = false;
+    knet.wifi_serves = false;
     forget_the_network(&knet.wifi, knet.wifi_mac, &knet.wifi_dev);
     knet.wifi.no_carrier = true;
     settle_the_set_address();
@@ -387,8 +412,8 @@ int knet_share_start(struct netif *uplink, struct netif *const outputs[], uint32
         if (outputs[i] == NULL || outputs[i] == uplink) {
             return KERR_INVAL;
         }
-        if (outputs[i] == &knet.wifi) {
-            return KERR_NOSYS; /* the adapter as an access point: plan K11.6 */
+        if (outputs[i] == &knet.wifi && !knet.wifi_serves) {
+            return KERR_NOSYS; /* only while the adapter is an access point: plan K11.6 */
         }
         if (gets_its_address_from_a_network(outputs[i])) {
             return KERR_BUSY;

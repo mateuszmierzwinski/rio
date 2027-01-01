@@ -122,6 +122,71 @@ static void test_units_with_nothing_for_anyone(void) {
     KTEST_CHECK(got.count == 0);
 }
 
+static void test_an_access_points_stations(void) {
+    static struct wififrame_ap ap;
+    const uint8_t one[6] = {2, 0, 0, 0, 0, 1}, two[6] = {2, 0, 0, 0, 0, 2}, none[6] = {2, 0, 0, 0, 0, 9};
+    uint8_t mac[6] = {2, 0, 0, 0, 1, 0};
+    memset(&ap, 0, sizeof ap);
+    KTEST_CHECK(wififrame_ap_station(&ap, one) == -1);
+    KTEST_CHECK(wififrame_ap_put(&ap, 3, one) && wififrame_ap_put(&ap, 0, two));
+    KTEST_CHECK(wififrame_ap_station(&ap, one) == 3 && wififrame_ap_station(&ap, two) == 0 && wififrame_ap_station(&ap, none) == -1);
+    KTEST_CHECK(wififrame_ap_put(&ap, 5, one) && wififrame_ap_station(&ap, one) == 5); /* it joined anew: one place, the new index */
+    KTEST_CHECK(wififrame_ap_put(&ap, 5, none) && wififrame_ap_station(&ap, one) == -1 && wififrame_ap_station(&ap, none) == 5);
+    wififrame_ap_drop(&ap, 5);
+    wififrame_ap_drop(&ap, 7); /* nobody's: nothing happens */
+    KTEST_CHECK(wififrame_ap_station(&ap, none) == -1 && wififrame_ap_station(&ap, two) == 0);
+    for (uint8_t i = 1; i < WIFIFRAME_STATIONS; i++) {
+        mac[5] = i;
+        KTEST_CHECK(wififrame_ap_put(&ap, i, mac));
+    }
+    mac[5] = 99;
+    KTEST_CHECK(!wififrame_ap_put(&ap, 20, mac)); /* no room for a ninth */
+}
+
+static void test_an_access_points_frames_out(void) {
+    static struct wififrame_ap ap;
+    const uint8_t phone[6] = {2, 0, 0, 0, 0, 1};
+    uint8_t eth[14 + 2] = {2, 0, 0, 0, 0, 1, 2, 2, 2, 2, 2, 2, 0x08, 0x00, 7, 8};
+    memset(&ap, 0, sizeof ap);
+    ap.interface = 1, ap.broadcast = 9;
+    KTEST_CHECK(wififrame_out_ap(&ap, eth, sizeof eth, out, sizeof out) == 0u); /* to nobody of this network */
+    (void)wififrame_ap_put(&ap, 4, phone);
+    KTEST_CHECK(wififrame_out_ap(&ap, eth, sizeof eth, out, sizeof out) == 34u && out[28] == 1 && out[29] == 4 && out[27] == 0xff);
+    memset(eth, 0xff, 6); /* to everybody */
+    KTEST_CHECK(wififrame_out_ap(&ap, eth, sizeof eth, out, sizeof out) == 34u && out[29] == 9 && out[26] == 1);
+    eth[0] = 0x01, eth[1] = 0x00, eth[2] = 0x5e; /* to a group */
+    KTEST_CHECK(wififrame_out_ap(&ap, eth, sizeof eth, out, sizeof out) == 34u && out[29] == 9);
+    KTEST_CHECK(wififrame_out_ap(&ap, eth, 10, out, sizeof out) == 0u);
+}
+
+static void test_an_access_points_frames_in(void) {
+    static uint8_t u[256];
+    static struct wififrame_ap ap;
+    const uint8_t eapol[] = {0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e, 1, 3};
+    const uint8_t station[6] = {0x33, 0x33, 0x33, 0x33, 0x33, 0x33};
+    uint32_t n = unit(u, 0x08, 0x01, ip_body, sizeof ip_body); /* from a station (0x33..) to the access point (0x22..) */
+    memset(&ap, 0, sizeof ap);
+    memset(ap.own, 0x22, 6);
+    got.count = 0;
+    KTEST_CHECK(wififrame_in_ap(&ap, u, n, scratch, keep, NULL) == WIFIFRAME_NOTHING && got.count == 0u); /* nobody has joined */
+    (void)wififrame_ap_put(&ap, 4, station);
+    KTEST_CHECK(wififrame_in_ap(&ap, u, n, scratch, keep, NULL) == WIFIFRAME_TRAFFIC && got.count == 1u && got.len == 14u + 3u);
+    KTEST_CHECK(got.eth[0] == 0x44 && got.eth[6] == 0x33 && got.eth[12] == 0x08 && got.eth[14] == 5); /* to: the third address; from: the second */
+    KTEST_CHECK(wififrame_in(u, n, scratch, keep, NULL) == WIFIFRAME_NOTHING && got.count == 1u); /* a station does not take it */
+    ap.own[0] = 0x23; /* a frame to another access point on the same channel */
+    KTEST_CHECK(wififrame_in_ap(&ap, u, n, scratch, keep, NULL) == WIFIFRAME_NOTHING && got.count == 1u);
+    ap.own[0] = 0x22;
+    n = unit(u, 0x08, 0x02, ip_body, sizeof ip_body); /* from another access point */
+    KTEST_CHECK(wififrame_in_ap(&ap, u, n, scratch, keep, NULL) == WIFIFRAME_NOTHING && got.count == 1u);
+    n = unit(u, 0x08, 0x01, eapol, sizeof eapol);
+    KTEST_CHECK(wififrame_in_ap(&ap, u, n, scratch, keep, NULL) == WIFIFRAME_HANDSHAKE && got.count == 1u);
+    n = unit(u, 0xb0, 0x00, ip_body, 6); /* an authentication frame, from anybody */
+    u[48] |= 1u << 1;
+    KTEST_CHECK(wififrame_in_ap(&ap, u, n, scratch, keep, NULL) == WIFIFRAME_MESSAGE && got.count == 1u);
+    KTEST_CHECK(wififrame_in_ap(&ap, u, 40, scratch, keep, NULL) == WIFIFRAME_NOTHING);
+    KTEST_CHECK(wififrame_in_ap(&ap, NULL, 0, scratch, keep, NULL) == WIFIFRAME_MESSAGE);
+}
+
 int main(void) {
     KTEST_RUN(test_a_frame_out);
     KTEST_RUN(test_frames_out_that_are_refused_and_the_packets_edge);
@@ -129,5 +194,8 @@ int main(void) {
     KTEST_RUN(test_the_handshakes_frames_and_messages);
     KTEST_RUN(test_several_frames_in_one);
     KTEST_RUN(test_units_with_nothing_for_anyone);
+    KTEST_RUN(test_an_access_points_stations);
+    KTEST_RUN(test_an_access_points_frames_out);
+    KTEST_RUN(test_an_access_points_frames_in);
     return ktest_failures();
 }

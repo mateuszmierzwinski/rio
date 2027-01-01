@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/aicfmac"
@@ -39,7 +40,8 @@ func displayName(ssid string) string {
 
 // parseSettings reads the service's settings file: lines of name=value,
 // "network", "address" (keep or dhcp), "band" (5 or 2.4), "wifi" (off: the
-// radio is left alone) and "revision"; blank lines, lines that start with #
+// radio is left alone), "revision", and the hotspot's three ("hotspot" on,
+// "hotspot_name", "hotspot_channel"); blank lines, lines that start with #
 // and names it does not know are passed over. A network's name is taken as
 // it stands after the "=", spaces inside it kept.
 func parseSettings(text string) settings {
@@ -60,9 +62,24 @@ func parseSettings(text string) settings {
 			s.off = strings.TrimSpace(value) == "off"
 		case "revision":
 			s.revision = strings.TrimSpace(value)
+		case "hotspot":
+			s.hotspot = strings.TrimSpace(value) == "on"
+		case "hotspot_name":
+			s.hotspotName = value
+		case "hotspot_channel":
+			s.hotspotChannel = hotspotChannel(strings.TrimSpace(value))
 		}
 	}
 	return s
+}
+
+// hotspotChannel reads a 2.4 GHz channel of 1 to 13; anything else is 0: the usual one.
+func hotspotChannel(text string) int {
+	n, err := strconv.Atoi(text)
+	if err != nil || n < 1 || n > 13 {
+		return 0
+	}
+	return n
 }
 
 // plainName says whether a network's name can stand on a line of its own:
@@ -114,6 +131,9 @@ func formatStatus(s status) string {
 	}
 	if s.adapter {
 		fmt.Fprintf(&b, "address=%s\nfirmware=%s\n", s.address, strings.Map(printable, s.firmware))
+	}
+	if s.state == stateHotspot {
+		fmt.Fprintf(&b, "stations=%d\n", s.stations)
 	}
 	for _, n := range s.heard {
 		fmt.Fprintf(&b, "net=%d %d %s %s %s\n", n.signal, n.channel, strings.ReplaceAll(n.security, " ", "-"), word(n.known, "1", "0"), n.name)
@@ -188,4 +208,36 @@ func parseBand(text string) band {
 		return only2G4
 	}
 	return anyBand
+}
+
+// sharingWord is what the kernel is told of Internet sharing for a
+// settings file's text: "from <input> to <outputs>" when sharing is on and
+// both are named in letters and digits, "off" otherwise.
+func sharingWord(conf string) string {
+	value := map[string]string{}
+	for _, line := range strings.Split(conf, "\n") {
+		if name, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			if _, said := value[name]; !said {
+				value[name] = v
+			}
+		}
+	}
+	input, outputs := value["input"], value["outputs"]
+	if value["sharing"] != "on" || !interfaceNames(input, 7, false) || !interfaceNames(outputs, 40, true) {
+		return "off"
+	}
+	return "from " + input + " to " + outputs
+}
+
+// interfaceNames says whether text is 1 to `most` lower-case letters and digits, with commas when several may be named.
+func interfaceNames(text string, most int, several bool) bool {
+	if text == "" || len(text) > most {
+		return false
+	}
+	for _, r := range text {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || several && r == ',') {
+			return false
+		}
+	}
+	return true
 }

@@ -199,7 +199,9 @@ static void sample_bluetooth(struct panel_state *st, const char *status) {
 static void sample_wifi(struct panel_state *st, const char *status) {
     st->wifi_there = wifistat_parse(status, strlen(status), &st->wifi);
     st->wifi_on = st->wifi_there && strcmp(st->wifi.state, "joined") == 0;
-    if (st->wifi_on) {
+    if (st->wifi_there && strcmp(st->wifi.state, "hotspot") == 0) {
+        snprintf(st->wifi_text, sizeof st->wifi_text, "Hotspot: %.26s (%d)", st->wifi.network, (int)(st->wifi.stations % 100));
+    } else if (st->wifi_on) {
         snprintf(st->wifi_text, sizeof st->wifi_text, "Wi-Fi: %.32s", st->wifi.network);
     } else {
         snprintf(st->wifi_text, sizeof st->wifi_text, "%s", st->wifi.off ? "Wi-Fi: off" : "Wi-Fi: not joined");

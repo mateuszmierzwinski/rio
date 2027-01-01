@@ -25,6 +25,12 @@ struct frame_sink knet_carry_over(const uint8_t mac[ETH_ALEN], const struct netd
  * held is the first port's again. Nothing when it was in none. */
 void knet_carry_back(void);
 
+/* The Wi-Fi adapter is an access point (plan K11.6): wlan0 carries a
+ * network of this computer's own, asks nobody for an address, and may be
+ * an output of Internet sharing, which gives it its address and its
+ * stations theirs. knet_carry_back ends it. */
+struct frame_sink knet_serve_over(const uint8_t mac[ETH_ALEN], const struct netdev_port *dev);
+
 /* A cable came into the first port or left it. In: it is the preferred
  * wire, and takes the set address back from wlan0, or asks by DHCP. Out:
  * nothing leaves by it; the set address goes to wlan0 when that may hold

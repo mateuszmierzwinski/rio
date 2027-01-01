@@ -288,7 +288,7 @@ func (b *board) checkCommands(t *testing.T) {
 		"sshd":        "supervise-daemon sshd --start " + pid("sshd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/sshd -addr :22",
 		"statsd":      "supervise-daemon statsd --start " + pid("statsd") + "--respawn-policy always --respawn-delay 500ms..5s --respawn-max 10 --respawn-period 60s -- /bin/statsd -addr :8088",
 		"bluetoothd":  "supervise-daemon bluetoothd --start " + pid("bluetoothd") + "--respawn-policy always --respawn-delay 2s..30s --respawn-max 5 --respawn-period 120s -- /sbin/bluetoothd",
-		"timesyncd":   "supervise-daemon timesyncd --start " + pid("timesyncd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/timesyncd -retry 5s",
+		"timesyncd":   "supervise-daemon timesyncd --start " + pid("timesyncd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/timesyncd -retry 2s",
 		"soundd":      "supervise-daemon soundd --start " + pid("soundd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/soundd -x -D",
 		"displayd":    "supervise-daemon displayd --start " + pid("displayd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/displayd -g",
 		"binnacle":    "supervise-daemon binnacle --start " + pid("binnacle") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /bin/binnacle -quiet -data /var/lib/binnacle -journal-mode delete -http-addr :8131 -grpc-addr :8132",

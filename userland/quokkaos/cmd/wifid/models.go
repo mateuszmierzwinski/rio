@@ -73,6 +73,13 @@ type settings struct {
 	keepAddress bool
 	only        band
 	revision    string
+	// The adapter as an access point (plan K11.6): while hotspot is set no
+	// network is joined; the adapter offers one of this name instead, on
+	// this 2.4 GHz channel (0: the usual one), guarded by the password kept
+	// for that name.
+	hotspot        bool
+	hotspotName    string
+	hotspotChannel int
 }
 
 // heardNetwork is one network's line in the status: as it was heard
@@ -96,6 +103,7 @@ type status struct {
 	address  string // the card's own
 	firmware string
 	heard    []heardNetwork
+	stations int // of the hotspot: the ones whose keys are in place
 }
 
 // station is the adapter brought up: its messenger and what it said of itself.

@@ -5,6 +5,8 @@ load("@io_bazel_rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "aicfmac",
     srcs = [
+        "ap.go",
+        "apframes.go",
         "bringup.go",
         "errors.go",
         "join.go",
@@ -19,6 +21,7 @@ go_test(
     name = "aicfmac_test",
     size = "small",
     srcs = [
+        "ap_test.go",
         "bringup_test.go",
         "join_test.go",
         "utils_test.go",

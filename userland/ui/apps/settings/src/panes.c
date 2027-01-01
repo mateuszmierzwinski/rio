@@ -1105,7 +1105,10 @@ static uint32_t about_fill(struct control *out) {
 
 /* ── Wi-Fi: the card, the networks heard, and how one is joined ────────── */
 
-enum { WIFI_SWITCH = 1, WIFI_LIST, WIFI_PASSWORD, WIFI_JOIN, WIFI_BAND, WIFI_ADDRESS, WIFI_SCAN };
+enum {
+    WIFI_SWITCH = 1, WIFI_LIST, WIFI_PASSWORD, WIFI_JOIN, WIFI_BAND, WIFI_ADDRESS, WIFI_SCAN,
+    WIFI_SPOT, WIFI_SPOT_NAME, WIFI_SPOT_PASSWORD, WIFI_SPOT_CHANNEL
+};
 
 #define WIFI_TOOL "/sbin/wifid" /* keeps a network's key: the password is read from its standard input */
 #define WIFI_LIST_LINES 5u
@@ -1121,6 +1124,8 @@ static struct {
     char said[FACT_VALUE]; /* what the last press came to; "" when nothing is to be said */
     struct list_item item[WIFI_NETS];
     time_t filled;
+    char spot_name[WIFI_NAME];      /* the hotspot's name as typed, before it is switched on */
+    char spot_password[FACT_VALUE]; /* and its password: wiped once its key is kept */
 } wifi;
 
 void panes_wifi_choose(const char *name) {
@@ -1230,6 +1235,30 @@ static void wifi_setup_rows(struct control *out, uint32_t *n) {
     (void)row(out, n, CONTROL_BUTTON, WIFI_SCAN, "Scan again");
 }
 
+/* The card as a hotspot (plan K11.6, P1.9): the switch, the network's name, its password and its channel.
+ * With the switch on the card joins no network: it offers this one, and Internet sharing gives it to those who join. */
+static void wifi_hotspot_rows(struct control *out, uint32_t *n) {
+    static const char *const channels[] = {"Channel 1", "Channel 6", "Channel 11"};
+    static const int32_t number[] = {1, 6, 11};
+    struct control *c = row(out, n, CONTROL_SWITCH, WIFI_SPOT, "Make this computer a hotspot");
+    if (c != NULL) {
+        c->level = wifi.conf.hotspot ? 1 : 0;
+    }
+    c = row(out, n, CONTROL_FIELD, WIFI_SPOT_NAME, "Hotspot's name");
+    if (c != NULL) {
+        snprintf(c->value, sizeof c->value, "%s", wifi.spot_name[0] != '\0' ? wifi.spot_name : wifi.conf.hotspot_name);
+    }
+    c = row(out, n, CONTROL_FIELD, WIFI_SPOT_PASSWORD, "Hotspot's password (WPA2)");
+    if (c != NULL) {
+        snprintf(c->value, sizeof c->value, "%s", wifi.spot_password);
+        c->secret = true;
+    }
+    c = row(out, n, CONTROL_SELECT, WIFI_SPOT_CHANNEL, "Hotspot's channel");
+    for (uint32_t i = 0; i < 3u; i++) {
+        option_add(c, channels[i], wifi.conf.hotspot_channel == number[i] || (i == 1u && wifi.conf.hotspot_channel == 0));
+    }
+}
+
 /* Rows from..n made dim: what they set is not there now. */
 static void dim_from(struct control *out, uint32_t from, uint32_t n) {
     for (uint32_t i = from; i < n; i++) {
@@ -1243,6 +1272,7 @@ static uint32_t wifi_fill(struct control *out) {
     wifi_card_rows(out, &n);
     wifi_network_rows(out, &n);
     wifi_setup_rows(out, &n);
+    wifi_hotspot_rows(out, &n);
     if (!wifi.stat.adapter) {
         dim_from(out, 1, n); /* all but the line that says the card is not there */
     }
@@ -1328,9 +1358,83 @@ static const char *wifi_set(const struct control *c) {
     return wifi_write() ? NULL : "The setting could not be saved.";
 }
 
+static bool policy_apply(void);
+
+/* Internet sharing set to give the Internet to the hotspot, from the wired port that has it, and put in force
+ * (the Wi-Fi service does that again once the hotspot is up: before that the kernel has nowhere to share to). */
+static void share_to_the_hotspot(void) {
+    char text[POLICY_BYTES];
+    const char *was = text_of(SHARING_CONF_PATH);
+    struct sharingconf share = sharingconf_parse(was, strlen(was));
+    if (share.input[0] == '\0' || strcmp(share.input, "wlan0") == 0) {
+        snprintf(share.input, sizeof share.input, "eth0"); /* unless another port was chosen in Internet Sharing */
+    }
+    share.on = true, share.outputs = 1;
+    snprintf(share.output[0], sizeof share.output[0], "wlan0");
+    if (write_whole(SHARING_CONF_PATH, text, sharingconf_format(&share, text))) {
+        (void)policy_apply();
+    }
+}
+
+/* The hotspot switched on: its name and password are needed first; then the settings are written and Internet
+ * sharing pointed at it. NULL, or what is wrong. */
+static const char *wifi_hotspot_on(void) {
+    char *const argv[] = {(char *)WIFI_TOOL, (char *)"-password", wifi.conf.hotspot_name, NULL};
+    size_t typed = strlen(wifi.spot_password);
+    bool kept = false;
+    if (wifi.spot_name[0] != '\0') {
+        snprintf(wifi.conf.hotspot_name, sizeof wifi.conf.hotspot_name, "%s", wifi.spot_name);
+    }
+    if (!wifi_name_ok(wifi.conf.hotspot_name)) {
+        return "Give the hotspot a name first.";
+    }
+    if (typed != 0u) {
+        kept = typed >= 8u && typed <= 63u && fed_to(argv, wifi.spot_password);
+        explicit_bzero(wifi.spot_password, sizeof wifi.spot_password);
+        if (!kept) {
+            return typed < 8u || typed > 63u ? "A hotspot's password is 8 to 63 characters." : "The password could not be kept.";
+        }
+    }
+    wifi.conf.hotspot = true;
+    share_to_the_hotspot();
+    return wifi_write() ? NULL : "The setting could not be saved.";
+}
+
+/* One of the hotspot's rows changed; NULL, or what is wrong. */
+static const char *wifi_hotspot_set(const struct control *c) {
+    static const int32_t number[] = {1, 6, 11};
+    switch (c->id) {
+    case WIFI_SPOT_NAME:
+        snprintf(wifi.spot_name, sizeof wifi.spot_name, "%.32s", c->value);
+        return NULL;
+    case WIFI_SPOT_PASSWORD:
+        snprintf(wifi.spot_password, sizeof wifi.spot_password, "%.63s", c->value);
+        return NULL;
+    case WIFI_SPOT_CHANNEL:
+        wifi.conf.hotspot_channel = number[c->chosen < 3u ? c->chosen : 1u];
+        break;
+    default:
+        if (c->level != 0) {
+            return wifi_hotspot_on();
+        }
+        wifi.conf.hotspot = false;
+        break;
+    }
+    return wifi_write() ? NULL : "The setting could not be saved.";
+}
+
 static void wifi_act(const struct control *c) {
     const char *fault = NULL;
     switch (c->id) {
+    case WIFI_SPOT:
+    case WIFI_SPOT_NAME:
+    case WIFI_SPOT_PASSWORD:
+    case WIFI_SPOT_CHANNEL:
+        fault = wifi_hotspot_set(c);
+        if (c->id == WIFI_SPOT_NAME || c->id == WIFI_SPOT_PASSWORD) {
+            return; /* typing leaves what was said standing */
+        }
+        break;
     case WIFI_LIST:
         if (c->chosen < wifi.stat.count && strcmp(wifi.chosen, wifi.stat.net[c->chosen].name) != 0) {
             snprintf(wifi.chosen, sizeof wifi.chosen, "%s", wifi.stat.net[c->chosen].name);

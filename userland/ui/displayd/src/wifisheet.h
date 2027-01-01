@@ -1,6 +1,7 @@
 /* wifisheet — the sheet the panel's Wi-Fi icon opens (plan P1.9): a switch
- * for Wi-Fi at the top, how it stands, a line, the networks heard, and a
- * way to System Settings' Wi-Fi view at the foot.
+ * for Wi-Fi at the top, how it stands, a switch that makes this computer a
+ * hotspot, a line, the networks heard, and a way to System Settings' Wi-Fi
+ * view at the foot.
  *
  * What it shows is what the Wi-Fi service posts (wifistat.h, System
  * Settings' own reading of it); what a press means is a change to the
@@ -20,7 +21,7 @@
 #define WIFISHEET_WIDTH 300
 #define WIFISHEET_NETS 8u /* the networks it has room for: the strongest */
 
-enum wifisheet_part { WIFISHEET_NOTHING, WIFISHEET_SWITCH, WIFISHEET_NETWORK, WIFISHEET_SETTINGS };
+enum wifisheet_part { WIFISHEET_NOTHING, WIFISHEET_SWITCH, WIFISHEET_NETWORK, WIFISHEET_SETTINGS, WIFISHEET_HOTSPOT };
 
 /* What a press comes to. */
 enum wifisheet_deed {
@@ -36,7 +37,10 @@ int32_t wifisheet_height(const struct wifistat *s);
  * its place in the list into *index. */
 enum wifisheet_part wifisheet_part_at(const struct wifistat *s, int32_t x, int32_t y, uint32_t *index);
 
-/* A press on that part: the switch turns Wi-Fi off or on; a network whose
+/* A press on that part: the switch turns Wi-Fi off or on; the hotspot's
+ * switch turns the hotspot off, or on when its name was given before (its
+ * name and password are given in System Settings, which a first press
+ * opens); a network whose
  * key is kept is the one to join; one whose key is not kept, and the foot,
  * open System Settings (the password is typed there). *conf is the
  * settings as they are, changed when the deed is WIFISHEET_WRITE; `name`

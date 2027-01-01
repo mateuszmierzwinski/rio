@@ -21,7 +21,7 @@
 #define WIFI_NAME 33u /* a network's name is 32 bytes at most */
 #define WIFI_NETS 24u
 #define WIFI_WORD 20u
-#define WIFI_CONF_BYTES 160u
+#define WIFI_CONF_BYTES 256u
 #define WIFI_LINE 96u /* a line for a person */
 
 struct wifi_net {
@@ -41,6 +41,7 @@ struct wifistat {
     char address[WIFI_WORD]; /* the card's own */
     uint32_t count;
     struct wifi_net net[WIFI_NETS];
+    int32_t stations; /* of the hotspot: computers that have joined it */
 };
 
 enum wifi_band { WIFI_BAND_ANY, WIFI_BAND_5, WIFI_BAND_2G4 };
@@ -51,6 +52,12 @@ struct wificonf {
     bool keep; /* the computer's set address stays in force over Wi-Fi */
     enum wifi_band band;
     uint32_t revision; /* raised at each writing, so the same wish written again is a new one */
+    /* The card as an access point (plan K11.6): while on, no network is
+     * joined; the card offers one of this name, guarded by the password
+     * kept for that name, on this 2.4 GHz channel (0: the usual one). */
+    bool hotspot;
+    char hotspot_name[WIFI_NAME];
+    int32_t hotspot_channel;
 };
 
 /* Whether `name` may be a network's name on a line of a file: 1..32 bytes,

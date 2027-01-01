@@ -680,6 +680,8 @@ static void press_on_rows(int32_t x, int32_t y) {
 #define KEY_TAB 0xff09u
 #define KEY_RETURN 0xff0du
 #define KEY_ESCAPE 0xff1bu
+#define KEY_PAGE_UP 0xff55u
+#define KEY_PAGE_DOWN 0xff56u
 
 /* The field being typed in is left: its text given back as the system has
  * it (a press elsewhere, Escape). */
@@ -717,10 +719,21 @@ static void on_to_the_next_field(void) {
 /* A key while a field is typed in: a printable one is added, Backspace
  * takes the last away, Return and Tab set the field, Escape leaves it as it
  * was. */
+/* Page Up and Page Down move a long view's rows by three, as three turns of the wheel do: for a keyboard alone. */
+static bool paged(uint32_t keysym) {
+    if (keysym != KEY_PAGE_UP && keysym != KEY_PAGE_DOWN) {
+        return false;
+    }
+    for (uint32_t i = 0; i < 3u; i++) {
+        wheel_the_rows(keysym == KEY_PAGE_UP ? WHEEL_UP : WHEEL_DOWN);
+    }
+    return true;
+}
+
 static void on_key(uint32_t keysym) {
     struct control *c = s.editing < s.rows ? &s.row[s.editing] : NULL;
     size_t len = c != NULL ? strlen(c->value) : 0;
-    if (c == NULL) {
+    if (paged(keysym) || c == NULL) {
         return;
     }
     if (keysym == KEY_RETURN) {

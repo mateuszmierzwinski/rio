@@ -37,6 +37,8 @@ static struct {
     uint64_t sent, received;
     /* the link, once the program has joined a network */
     bool link_up;
+    bool serving;            /* the link is an access point's: frames go by station (plan K11.6) */
+    struct wififrame_ap ap;
     struct wififrame_link link;
     uint8_t mac[6];
     struct usbwifi_network network;
@@ -74,15 +76,41 @@ static void to_the_network(void *ctx, const uint8_t *eth, uint32_t len) {
     wifi.sink.frame(wifi.sink.self, eth, len);
 }
 
-void usbwifi_report(void *ctx, uint32_t pipe, const uint8_t *data, uint32_t length) {
+static int send_a_frame(void *self, const uint8_t *frame, uint32_t len);
+
+/* A frame a station of the access point sent. One for everybody is the
+ * network's and the other stations' too; one for another station is only
+ * sent on to it (the firmware passes nothing between stations); any other
+ * is the network's. */
+static void from_a_station(void *ctx, const uint8_t *eth, uint32_t len) {
+    bool for_everybody = (eth[0] & 1u) != 0u;
+    (void)ctx;
+    if (for_everybody || wififrame_ap_station(&wifi.ap, eth) >= 0) {
+        (void)send_a_frame(NULL, eth, len);
+    }
+    if (for_everybody || wififrame_ap_station(&wifi.ap, eth) < 0) {
+        wifi.frames_in++;
+        wifi.sink.frame(wifi.sink.self, eth, len);
+    }
+}
+
+/* What a transfer is, its data frames handed on: as a station's link or as an access point's. */
+static enum wififrame_kind take_a_transfer(const uint8_t *data, uint32_t length) {
     static uint8_t scratch[WIFIFRAME_ETH_MAX];
+    if (wifi.serving) {
+        return wififrame_in_ap(&wifi.ap, data, length, scratch, from_a_station, NULL);
+    }
+    return wififrame_in(data, length, scratch, to_the_network, NULL);
+}
+
+void usbwifi_report(void *ctx, uint32_t pipe, const uint8_t *data, uint32_t length) {
     (void)ctx;
     if (!wifi.up || (int)pipe != wifi.in) {
         return;
     }
     wifi.received++;
-    if (!wifi.link_up || wififrame_in(data, length, scratch, to_the_network, NULL) <= WIFIFRAME_HANDSHAKE) {
-        keep(WIFIUSB_BYTES, data, length); /* a message or the key handshake: the program's */
+    if (!wifi.link_up || take_a_transfer(data, length) <= WIFIFRAME_HANDSHAKE) {
+        keep(WIFIUSB_BYTES, data, length); /* a message, a station joining, or the key handshake: the program's */
     }
 }
 
@@ -112,9 +140,10 @@ static int send_a_frame(void *self, const uint8_t *frame, uint32_t len) {
         wifi.frames_dropped++;
         return wifi.link_up ? KERR_AGAIN : KERR_NETUNREACH;
     }
-    n = wififrame_out(&wifi.link, frame, len, wifi.out[at], WIFIFRAME_OUT_MAX);
+    n = wifi.serving ? wififrame_out_ap(&wifi.ap, frame, len, wifi.out[at], WIFIFRAME_OUT_MAX)
+                     : wififrame_out(&wifi.link, frame, len, wifi.out[at], WIFIFRAME_OUT_MAX);
     if (n == 0u) {
-        return KERR_INVAL;
+        return KERR_INVAL; /* no frame, or for an access point: to nobody who has joined */
     }
     wifi.out_len[at] = n;
     wifi.out_count++;
@@ -150,6 +179,7 @@ static void link_down(void) {
         return;
     }
     wifi.link_up = false;
+    wifi.serving = false;
     wifi.out_count = 0;
     wifi.network.down();
 }
@@ -166,6 +196,53 @@ static int32_t link_up(const uint8_t *p, uint32_t n) {
     wifi.link_up = true;
     wifi.sink = wifi.network.up(wifi.mac, &port, p[10] != 0u);
     return (int32_t)n;
+}
+
+/* "The adapter is an access point": it carries a network of this computer's own from here. */
+static int32_t ap_up(const uint8_t *p, uint32_t n) {
+    static const struct netdev_port port = {.send = send_a_frame};
+    if (n != WIFIUSB_AP_BYTES || wifi.network.serve == NULL || wifi.out == NULL) {
+        return KERR_INVAL;
+    }
+    link_down();
+    memset(&wifi.ap, 0, sizeof wifi.ap);
+    wifi.ap.interface = p[1], wifi.ap.broadcast = p[2];
+    memcpy(wifi.ap.own, p + 3, 6);
+    memcpy(wifi.mac, p + 3, 6);
+    wifi.out_first = wifi.out_count = 0;
+    wifi.link_up = true;
+    wifi.serving = true;
+    wifi.sink = wifi.network.serve(wifi.mac, &port);
+    return (int32_t)n;
+}
+
+/* "A station joined", or left: where its frames go. */
+static int32_t ap_station(const uint8_t *p, uint32_t n) {
+    if (n != WIFIUSB_AP_BYTES || !wifi.serving) {
+        return KERR_INVAL;
+    }
+    if (p[1] == 0u) {
+        wififrame_ap_drop(&wifi.ap, p[2]);
+        return (int32_t)n;
+    }
+    return wififrame_ap_put(&wifi.ap, p[2], p + 3) ? (int32_t)n : KERR_NOSPC;
+}
+
+/* A write that is no transfer but a word about the link; KERR_NOENT for one that is a transfer. */
+static int32_t a_word_about_the_link(const uint8_t *packet, uint32_t n) {
+    switch (packet[0]) {
+    case WIFIUSB_LINK_UP:
+        return link_up(packet, n);
+    case WIFIUSB_LINK_DOWN:
+        link_down();
+        return (int32_t)n;
+    case WIFIUSB_AP_UP:
+        return ap_up(packet, n);
+    case WIFIUSB_AP_STATION:
+        return ap_station(packet, n);
+    default:
+        return KERR_NOENT;
+    }
 }
 
 /* ── coming and going ──────────────────────────────────────────────────── */
@@ -286,11 +363,9 @@ static int32_t wifi_write(struct file *f, const void *buf, uint32_t n) {
     if (n < 1u || n > WIFIUSB_WRITE_MAX || uspace_copy_in(packet, (virt_t)(uintptr_t)buf, n) != KERR_OK) {
         return n < 1u || n > WIFIUSB_WRITE_MAX ? KERR_INVAL : KERR_FAULT;
     }
-    if (packet[0] == WIFIUSB_LINK_UP || packet[0] == WIFIUSB_LINK_DOWN) {
-        if (packet[0] == WIFIUSB_LINK_DOWN) {
-            link_down();
-        }
-        return packet[0] == WIFIUSB_LINK_UP ? link_up(packet, n) : (int32_t)n;
+    rc = a_word_about_the_link(packet, n);
+    if (rc != KERR_NOENT) {
+        return rc;
     }
     if (packet[0] != WIFIUSB_TO_DATA && packet[0] != WIFIUSB_TO_MESSAGES) {
         return KERR_INVAL;
@@ -339,7 +414,7 @@ uint32_t usbwifi_text(char *out, uint32_t room) {
                                    "link: %s\nframes_out: %llu\nframes_in: %llu\nframes_dropped: %llu\n",
                                    wifi.up ? "yes" : "no", wifi.device, wifi.product, wifi.holder != NULL ? "yes" : "no",
                                    (unsigned long long)wifi.sent, (unsigned long long)wifi.received, wifi.queue.packets,
-                                   (unsigned long long)wifi.queue.lost, wifi.link_up ? "up" : "down",
+                                   (unsigned long long)wifi.queue.lost, wifi.serving ? "access point" : (wifi.link_up ? "up" : "down"),
                                    (unsigned long long)wifi.frames_out, (unsigned long long)wifi.frames_in,
                                    (unsigned long long)wifi.frames_dropped);
 }

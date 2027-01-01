@@ -26,6 +26,14 @@
  *                           keep 1: the computer's set address stays (the same
  *                           network reached another way); 0: DHCP asks anew
  *     03                    the link is down: the wired card carries the network again
+ *     04 <interface> <broadcast> <address:6>
+ *                           the adapter is an access point (plan K11.6): it carries
+ *                           a network of this computer's own, with this address;
+ *                           frames to everybody go to the station index `broadcast`.
+ *                           03 ends it
+ *     05 <1 joined, 0 left> <station> <address:6>
+ *                           a station of the access point joined (its frames go to
+ *                           the firmware's index `station`) or left
  *
  * Pure: which endpoints a configuration has, and the queue of what is to
  * be read. */
@@ -47,6 +55,9 @@
 #define WIFIUSB_LINK_UP 2u
 #define WIFIUSB_LINK_DOWN 3u
 #define WIFIUSB_LINK_UP_BYTES 11u /* the whole write */
+#define WIFIUSB_AP_UP 4u
+#define WIFIUSB_AP_STATION 5u
+#define WIFIUSB_AP_BYTES 9u /* either of the two, whole */
 
 #define WIFIUSB_TRANSFER_MAX 16384u /* one transfer in */
 #define WIFIUSB_WRITE_MAX 4096u     /* one transfer out, with the byte that leads it */

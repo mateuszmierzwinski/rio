@@ -29,13 +29,13 @@ static void test_places(void) {
     uint32_t index = 99;
     int32_t h = wifisheet_height(&s);
     CHECK(wifisheet_part_at(&s, 100, 10, &index) == WIFISHEET_SWITCH);
-    CHECK(wifisheet_part_at(&s, 100, 85, &index) == WIFISHEET_NETWORK && index == 0);
-    CHECK(wifisheet_part_at(&s, 100, 85 + 3 * 30, &index) == WIFISHEET_NETWORK && index == 3);
+    CHECK(wifisheet_part_at(&s, 100, 115, &index) == WIFISHEET_NETWORK && index == 0);
+    CHECK(wifisheet_part_at(&s, 100, 115 + 3 * 30, &index) == WIFISHEET_NETWORK && index == 3);
     CHECK(wifisheet_part_at(&s, 100, h - 10, &index) == WIFISHEET_SETTINGS);
     CHECK(wifisheet_part_at(&s, 100, 55, &index) == WIFISHEET_NOTHING && wifisheet_part_at(&s, 100, h, &index) == WIFISHEET_NOTHING);
     CHECK(wifisheet_part_at(&s, -1, 10, &index) == WIFISHEET_NOTHING && wifisheet_part_at(&s, WIFISHEET_WIDTH, 10, &index) == WIFISHEET_NOTHING);
     CHECK(wifisheet_height(&s) == wifisheet_height(&none) + 3 * 30); /* four networks against one line of words */
-    CHECK(wifisheet_part_at(&none, 100, 85, &index) == WIFISHEET_NOTHING);
+    CHECK(wifisheet_part_at(&none, 100, 115, &index) == WIFISHEET_NOTHING);
     CHECK(wifisheet_part_at(&none, 100, wifisheet_height(&none) - 10, &index) == WIFISHEET_SETTINGS);
 }
 
@@ -71,9 +71,9 @@ static void test_the_picture(void) {
     }
     s = parsed(many);
     CHECK(s.count == 20 && wifisheet_height(&s) == wifisheet_height(&off) + 7 * 30 && wifisheet_height(&s) <= 500);
-    CHECK(wifisheet_part_at(&s, 100, 85 + 7 * 30, &index) == WIFISHEET_NETWORK && index == 7);
-    CHECK(wifisheet_part_at(&s, 100, 85 + 8 * 30 + 12, &index) == WIFISHEET_SETTINGS);
-    CHECK(wifisheet_part_at(&off, 100, 85, &index) == WIFISHEET_NOTHING); /* off: its networks are not there to press */
+    CHECK(wifisheet_part_at(&s, 100, 115 + 7 * 30, &index) == WIFISHEET_NETWORK && index == 7);
+    CHECK(wifisheet_part_at(&s, 100, 115 + 8 * 30 + 12, &index) == WIFISHEET_SETTINGS);
+    CHECK(wifisheet_part_at(&off, 100, 115, &index) == WIFISHEET_NOTHING); /* off: its networks are not there to press */
     c.height = wifisheet_height(&s);
     px[0] = px[WIFISHEET_WIDTH * c.height + 1] = 0x12345678u;
     wifisheet_draw(&c, NULL, &s, WIFISHEET_NETWORK, 7);
@@ -82,7 +82,28 @@ static void test_the_picture(void) {
     CHECK(wifisheet_bars(-40) == 3 && wifisheet_bars(-60) == 3 && wifisheet_bars(-61) == 2 && wifisheet_bars(-75) == 2 && wifisheet_bars(-90) == 1);
 }
 
+static void test_the_hotspots_switch(void) {
+    struct wifistat s = {.adapter = true};
+    struct wificonf conf = {0};
+    char name[WIFI_NAME] = "x";
+    uint32_t index = 9;
+    snprintf(s.state, sizeof s.state, "idle");
+    CHECK(wifisheet_part_at(&s, 100, 85, &index) == WIFISHEET_HOTSPOT);
+    /* never set up: its name and password are given in System Settings */
+    CHECK(wifisheet_press(&s, WIFISHEET_HOTSPOT, 0, &conf, name) == WIFISHEET_OPEN && !conf.hotspot && name[0] == '\0');
+    snprintf(conf.hotspot_name, sizeof conf.hotspot_name, "RIO spot");
+    conf.off = true;
+    CHECK(wifisheet_press(&s, WIFISHEET_HOTSPOT, 0, &conf, name) == WIFISHEET_WRITE && conf.hotspot && !conf.off);
+    snprintf(s.state, sizeof s.state, "hotspot");
+    s.count = 3; /* networks heard before: not listed while it is a hotspot */
+    CHECK(wifisheet_part_at(&s, 100, 115, &index) == WIFISHEET_NOTHING);
+    CHECK(wifisheet_press(&s, WIFISHEET_HOTSPOT, 0, &conf, name) == WIFISHEET_WRITE && !conf.hotspot);
+    s.adapter = false;
+    CHECK(wifisheet_press(&s, WIFISHEET_HOTSPOT, 0, &conf, name) == WIFISHEET_NO_DEED);
+}
+
 int main(void) {
+    test_the_hotspots_switch();
     test_places();
     test_presses();
     test_the_picture();

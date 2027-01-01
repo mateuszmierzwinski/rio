@@ -5,6 +5,7 @@ load("@io_bazel_rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "wpa",
     srcs = [
+        "authenticator.go",
         "errors.go",
         "handshake.go",
         "models.go",
@@ -17,6 +18,9 @@ go_library(
 go_test(
     name = "wpa_test",
     size = "small",
-    srcs = ["wpa_test.go"],
+    srcs = [
+        "authenticator_test.go",
+        "wpa_test.go",
+    ],
     embed = [":wpa"],
 )

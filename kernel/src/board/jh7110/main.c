@@ -2883,7 +2883,7 @@ static void start_the_keyboards_and_mice(void) {
     start_the_usb_disks();
     (void)usbbt_install(&root_only); /* before the devices are looked at: a dongle there at boot is taken then */
     (void)usbraw_install(&root_only);
-    (void)usbwifi_install_with(&root_only, &(struct usbwifi_network){.up = knet_carry_over, .down = knet_carry_back});
+    (void)usbwifi_install_with(&root_only, &(struct usbwifi_network){.up = knet_carry_over, .down = knet_carry_back, .serve = knet_serve_over});
     hiddev_other_reports(reports_that_are_no_keyboards);
     start_the_usb_sound();
     start_the_disk_tool_files();

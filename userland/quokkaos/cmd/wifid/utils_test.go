@@ -211,3 +211,28 @@ func TestTheFileDesk(t *testing.T) {
 		t.Fatal("a scan is asked for once")
 	}
 }
+
+func TestWhatTheKernelIsToldOfSharing(t *testing.T) {
+	cases := map[string]string{
+		"sharing=on\ninput=eth0\noutputs=wlan0\n":           "from eth0 to wlan0",
+		"sharing=on\ninput=eth0\noutputs=wlan0,eth1\n":      "from eth0 to wlan0,eth1",
+		"sharing=off\ninput=eth0\noutputs=wlan0\n":          "off",
+		"sharing=on\ninput=eth0\n":                          "off",
+		"sharing=on\ninput=eth0; rm -rf /\noutputs=wlan0\n": "off",
+		"sharing=on\ninput=eth0\noutputs=wlan0 off\n":       "off",
+		"sharing=on\ninput=a,b\noutputs=wlan0\n":            "off",
+		"sharing=on\ninput=eth0\ninput=eth1\noutputs=w\n":   "from eth0 to w",
+		"": "off",
+	}
+	for conf, want := range cases {
+		if got := sharingWord(conf); got != want {
+			t.Errorf("%q: %q, wanted %q", conf, got, want)
+		}
+	}
+}
+
+func BenchmarkSharingWord(b *testing.B) {
+	for b.Loop() {
+		sharingWord("sharing=on\ninput=eth0\noutputs=wlan0\n")
+	}
+}

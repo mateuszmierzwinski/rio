@@ -28,10 +28,14 @@
  * the link is joined: it is given the adapter's address, the port frames
  * are sent through and whether the computer's set address is to stay, and
  * gives the sink received frames go to.
- * `down` when the link is gone. */
+ * `serve` is called instead when the program says the adapter is an access
+ * point (plan K11.6): the interface then carries a network of this
+ * computer's own and asks nobody for an address. NULL: no access point.
+ * `down` when the link, or the access point, is gone. */
 struct usbwifi_network {
     struct frame_sink (*up)(const uint8_t mac[6], const struct netdev_port *port, bool keep_address);
     void (*down)(void);
+    struct frame_sink (*serve)(const uint8_t mac[6], const struct netdev_port *port);
 };
 
 /* /dev/wifi made, and the thread that sends the network's frames started. Once. */

@@ -929,6 +929,14 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   to the SPI controller with the signal numbers of the device tree's spi0 group, for `/dev/spidev0.0`. Not
   there: pull-ups and pull-downs, interrupts on an edge, sampling in the kernel with its own clock (what faster
   lines need), and I2C0 and PWM given their pads back once a program took them.
+- **The Wi-Fi adapter as an access point** (2026-12-31, plan K11.6). The service (`wifid`) does the joining and the
+  key handshake; the kernel carries the traffic: `core/wififrame.c` picks the station index a frame goes to from a
+  table of eight (`wififrame_out_ap`; frames to everybody go to the firmware's broadcast index), and takes only frames
+  sent to this access point by stations in the table (`wififrame_in_ap`: the air is everybody's). `kernel/usbwifi.c`
+  sends a station's frame on to another station or to all (the firmware passes nothing between stations), and is told
+  by two writes to `/dev/wifi` (04: an access point is up; 05: a station joined or left). `knet_serve_over` makes
+  `wlan0` an interface that asks nobody for an address; only then may it be an output of sharing. Frames held for
+  sleeping stations are not built.
 - **Internet connection sharing, an address giver, and the firewall** (2026-12-31, plan K11.4, K11.5).
   `core/net/net_share.c`: a packet that arrives on an interface marked `shares` and is not for this host is
   passed out by the stack's `share->uplink` under that interface's address, its port (or echo identifier)
