@@ -131,13 +131,9 @@ static void test_the_words_say_what_the_camera_needs(void) {
     struct motion_camera_view view = {.state = MOTION_CAMERA_ON};
     char words[STEER_WORDS];
     steer_words(&view, words);
-    CHECK(strstr(words, "Step out of the picture") != NULL);
+    CHECK(strstr(words, "Wave!") != NULL && strstr(words, "keys") != NULL && strstr(words, "still") == NULL);
     view.moves.room_known = true;
-    steer_words(&view, words);
-    CHECK(strcmp(words, "Stand where you can see yourself, or play with the keys.") == 0);
     view.moves.present = true;
-    steer_words(&view, words);
-    CHECK(strstr(words, "Stand still") != NULL);
     view.moves.ready = true;
     steer_words(&view, words);
     CHECK(words[0] == '\0');

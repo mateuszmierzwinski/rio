@@ -46,3 +46,4 @@ __pycache__/
 userland/ui/apps/*/out/
 userland/ui/accel/out/
 userland/gpio/out/
+userland/ui/padd/out/

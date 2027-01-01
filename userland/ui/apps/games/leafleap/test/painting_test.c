@@ -136,6 +136,17 @@ static void test_a_climb_s_end_is_kip_under_a_parachute(void) {
     CHECK(frames_guard_is_whole(pixels, GUARD, GUARD_COLOUR));
 }
 
+/* The outline's own colour, counted in a part of the field. */
+static uint32_t lit_in(struct canvas_rect part) {
+    uint32_t lit = 0;
+    for (int32_t y = part.y; y < part.y + part.h; y++) {
+        for (int32_t x = part.x; x < part.x + part.w; x++) {
+            lit += canvas_get(&field, x, y) == canvas_rgba(150, 255, 214, 255) ? 1u : 0u;
+        }
+    }
+    return lit;
+}
+
 static void test_the_panel_shows_the_outline_and_the_signs(void) {
     struct painting_panel panel = {.outline = kit.outline};
     struct canvas_rect whole = painting_panel_place(false), small = painting_panel_place(true);
@@ -146,8 +157,8 @@ static void test_the_panel_shows_the_outline_and_the_signs(void) {
     keep();
     painting_panel(&field, &panel);
     CHECK(differing() == differing_in(framed) && differing() > (uint32_t)(whole.w * whole.h) * 9u / 10u); /* the plate in its frame, and nothing else */
-    CHECK(canvas_get(&field, whole.x + 4 + MOTION_W / 2, whole.y + 4 + 70) == canvas_rgba(150, 255, 214, 255)); /* the player, in the middle */
-    CHECK(canvas_get(&field, whole.x + 4 + 10, whole.y + 4 + 70) != canvas_rgba(150, 255, 214, 255));
+    CHECK(lit_in((struct canvas_rect){whole.x + 4 + MOTION_W / 2 - 16, whole.y + 4 + 30, 32, 80}) > 100u); /* the player, in the middle */
+    CHECK(lit_in((struct canvas_rect){whole.x + 4, whole.y + 4 + 30, 32, 80}) == 0);
     keep();
     panel.reading = (struct steer_reading){.left = true, .jump = true, .crouch = true, .right = true};
     painting_field(&field, &climb);

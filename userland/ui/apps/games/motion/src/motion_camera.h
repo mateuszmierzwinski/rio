@@ -67,6 +67,7 @@ struct motion_camera_view {
     enum motion_camera_state state;
     struct motion_moves moves;             /* all nought while the state is not MOTION_CAMERA_ON */
     uint8_t outline[MOTION_OUTLINE_BYTES]; /* motion_outline_at reads it; empty while not on */
+    struct motion_vector vectors[MOTION_CELLS]; /* each square's movement in the last second, as a mirror shows it, row by row */
     uint32_t pictures;          /* read since the reader started */
     uint32_t pictures_a_second; /* in the last whole second */
     uint32_t cost_us;           /* the mean time one picture took to reduce and judge in that second, in microseconds */

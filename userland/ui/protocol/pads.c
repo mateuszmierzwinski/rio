@@ -7,6 +7,8 @@
 
 #define READER_TRIES 8u
 #define XBOX360_REPORT 20u
+#define ANY_PROTOCOL 0x100u
+#define ORIGINAL_PRESSED 0x20u /* of 255: a button of the first Xbox pad pressed harder than this is held */
 
 struct pads_area *pads_open(bool writer) {
     int fd = open(PADS_DEVICE, (writer ? O_RDWR : O_RDONLY) | O_CLOEXEC);
@@ -100,7 +102,9 @@ bool pads_xbox360_report(const uint8_t *report, uint32_t length, struct pad_stat
     return true;
 }
 
-bool pads_is_xbox360(const uint8_t *config, uint32_t length) {
+/* Whether a USB configuration descriptor has an interface of this class and subclass (and protocol, unless
+ * ANY_PROTOCOL is asked). */
+static bool has_interface(const uint8_t *config, uint32_t length, uint8_t class, uint8_t subclass, uint32_t protocol) {
     uint32_t end;
     if (config == NULL || length < 9u || config[0] < 9u) {
         return false;
@@ -108,11 +112,37 @@ bool pads_is_xbox360(const uint8_t *config, uint32_t length) {
     end = (uint32_t)(config[2] | (config[3] << 8)) < length ? (uint32_t)(config[2] | (config[3] << 8)) : length;
     for (uint32_t at = config[0]; at + 2u <= end && config[at] >= 2u && config[at] <= end - at; at += config[at]) {
         const uint8_t *d = config + at;
-        if (d[1] == 4u && d[0] >= 9u && d[5] == 0xffu && d[6] == 0x5du && d[7] == 0x01u) {
+        if (d[1] == 4u && d[0] >= 9u && d[5] == class && d[6] == subclass && (protocol == ANY_PROTOCOL || d[7] == protocol)) {
             return true;
         }
     }
     return false;
+}
+
+bool pads_is_xbox360(const uint8_t *config, uint32_t length) {
+    return has_interface(config, length, 0xffu, 0x5du, 0x01u);
+}
+
+bool pads_is_xbox_original(const uint8_t *config, uint32_t length) {
+    return has_interface(config, length, 0x58u, 0x42u, ANY_PROTOCOL);
+}
+
+/* One of the first Xbox pad's buttons, which say how hard they are pressed: held past a light touch. */
+static uint16_t pressed(uint8_t how_hard, uint16_t button) {
+    return how_hard > ORIGINAL_PRESSED ? button : 0u;
+}
+
+bool pads_xbox_original_report(const uint8_t *report, uint32_t length, struct pad_state *out) {
+    uint16_t buttons;
+    if (report == NULL || length < XBOX360_REPORT || report[0] != 0x00 || report[1] != XBOX360_REPORT) {
+        return false;
+    }
+    buttons = (uint16_t)(report[2] | pressed(report[4], PAD_A) | pressed(report[5], PAD_B) | pressed(report[6], PAD_X) |
+                         pressed(report[7], PAD_Y) | pressed(report[8], PAD_RIGHT_BUMPER) | pressed(report[9], PAD_LEFT_BUMPER));
+    *out = (struct pad_state){.buttons = buttons, .left_trigger = report[10], .right_trigger = report[11],
+                              .left_x = le16s(report + 12), .left_y = le16s(report + 14),
+                              .right_x = le16s(report + 16), .right_y = le16s(report + 18)};
+    return true;
 }
 
 static int32_t two(int16_t low, int16_t high) {
@@ -136,4 +166,48 @@ uint32_t pads_event_pad(const struct window_event *e, struct pad *out) {
                                   .left_x = (int16_t)(uint16_t)lx, .left_y = (int16_t)(uint16_t)(lx >> 16),
                                   .right_x = (int16_t)(uint16_t)rx, .right_y = (int16_t)(uint16_t)(rx >> 16)}};
     return e->keysym;
+}
+
+#define KEYSYM_LEFT 0xff51u
+#define KEYSYM_UP 0xff52u
+#define KEYSYM_RIGHT 0xff53u
+#define KEYSYM_DOWN 0xff54u
+#define KEYSYM_RETURN 0xff0du
+#define KEYSYM_ESCAPE 0xff1bu
+
+/* Which of the table's keys a pad holds: a bit each, in the order of `keysym_of`. */
+static uint32_t keys_held(const struct pad *p) {
+    const struct pad_state *s = &p->state;
+    const bool held[PADS_KEYS] = {
+        (s->buttons & PAD_LEFT) != 0 || s->left_x <= -PADS_STICK_AS_KEY,
+        (s->buttons & PAD_RIGHT) != 0 || s->left_x >= PADS_STICK_AS_KEY,
+        (s->buttons & PAD_UP) != 0 || s->left_y >= PADS_STICK_AS_KEY,
+        (s->buttons & PAD_DOWN) != 0 || s->left_y <= -PADS_STICK_AS_KEY,
+        (s->buttons & PAD_A) != 0,
+        (s->buttons & PAD_B) != 0,
+        (s->buttons & PAD_START) != 0,
+        (s->buttons & PAD_BACK) != 0,
+        (s->buttons & PAD_X) != 0,
+    };
+    uint32_t bits = 0;
+    for (uint32_t i = 0; p->present && i < PADS_KEYS; i++) {
+        bits |= held[i] ? 1u << i : 0u;
+    }
+    return bits;
+}
+
+uint32_t pads_keys_changed(struct pads_keys *k, const struct window_event *e, struct pads_key_change out[PADS_KEYS]) {
+    static const uint32_t keysym_of[PADS_KEYS] = {KEYSYM_LEFT, KEYSYM_RIGHT, KEYSYM_UP, KEYSYM_DOWN, ' ',
+                                                  KEYSYM_ESCAPE, KEYSYM_RETURN, 'p', 'n'};
+    struct pad pad;
+    uint32_t now, count = 0;
+    (void)pads_event_pad(e, &pad);
+    now = keys_held(&pad);
+    for (uint32_t i = 0; i < PADS_KEYS; i++) {
+        if (((now ^ k->held) >> i & 1u) != 0) {
+            out[count++] = (struct pads_key_change){keysym_of[i], (now >> i & 1u) != 0};
+        }
+    }
+    k->held = now;
+    return count;
 }

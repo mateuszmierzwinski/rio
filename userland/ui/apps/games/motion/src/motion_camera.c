@@ -140,6 +140,9 @@ static void publish(struct motion_camera *c, int64_t cost_us) {
     pthread_mutex_lock(&c->lock);
     c->view.moves = c->motion.moves;
     memcpy(c->view.outline, c->motion.outline, sizeof c->view.outline);
+    for (int32_t cell = 0; cell < MOTION_CELLS; cell++) {
+        c->view.vectors[cell] = motion_vector_at(&c->motion, cell % MOTION_CELLS_ACROSS, cell / MOTION_CELLS_ACROSS);
+    }
     c->view.pictures++;
     count_the_second(c, cost_us);
     pthread_mutex_unlock(&c->lock);

@@ -1,0 +1,31 @@
+Camera play's motion kit on vectors, and pads in the games (plans E5.23, K10.13), 2026-12-31
+
+Matt, on the board's card E5.23, 2026-12-31: "the position is hold too long. This makes moving vectors hard
+to calculate. I would assume this needs like 1 s max frame comparision to draw those vectrors. CHeck
+.../src/c/experiments/motrack/".
+
+What changed
+- The kit keeps no picture of the room and learns no place of rest. Each picture is compared with the one
+  before it; a sample that changed is remembered for one second; each 8x8 square that changed is looked for
+  in the picture before (block matching, 6 samples to the sides, 8 up and down), as motrack does, without its
+  camera-motion step (this camera stands).
+- Lean: the body's middle against the picture's middle, pushed on by its speed sideways. Jump: the body's
+  vectors going up at 60 samples a second or more for 5 samples. Crouch: gone down 12 samples, believed 3 s.
+- Nobody is asked to step out of the picture or to stand still; somebody quite still is gone after a second.
+- Leafleap draws a dart on every square that moved in the last second, over the outline.
+- Leafleap and Risky Birds take a game controller: direction pad and left stick are the arrows, A Space,
+  B Escape, Start Return, Back P, X N.
+- The pad service knows the first Xbox pad (interface class 58/42; its own report layout), and the kernel
+  lets a program hold a device of that class.
+
+Checked
+- Host: motion_test (23 cases: steps, vectors, jumps, crouch, nothing kept past a second, light, a thing at
+  the side), motion_camera_test, Leafleap's tests, pads_test (a pad as keys; the first Xbox pad), usbraw_test.
+  Quick tier 540 of 540.
+- Cost on the laptop: 170 us a picture judged (213 us reduced). On the board: not measured with a camera.
+- Board: kernel and the three programs installed; Leafleap starts and draws 29-30 frames a second with no
+  camera; Go gate 40 of 40 (.cache/goregress/20270101T004954Z-workstation.json).
+
+Not checked (nothing was plugged in: /proc/usb showed neither the webcam nor a pad)
+- The kit with a real camera and a person: every threshold is set against made pictures.
+- A game played with a pad; the first Xbox pad (none here; its report is laid out from its public description).

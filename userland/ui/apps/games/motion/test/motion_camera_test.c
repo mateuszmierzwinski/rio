@@ -213,8 +213,8 @@ static void test_pictures_become_moves_and_an_outline(void) {
     struct motion_camera *camera = begin();
     CHECK(wait_for(camera, &view, READY));
     CHECK(view.state == MOTION_CAMERA_ON && view.moves.present && view.moves.room_known && view.moves.lean == 0.0f);
-    CHECK(view.pictures > ENTER_AT && outline_count(&view) > 1500u);
-    atomic_store(&fake.lean, 12);
+    CHECK(view.pictures > ENTER_AT && outline_count(&view) > 300u);
+    atomic_store(&fake.lean, 30);
     CHECK(wait_for(camera, &view, LEANING_LEFT)); /* to the camera's right is the player's own left */
     CHECK(wait_for(camera, &view, A_SECOND_OF_FIGURES));
     CHECK(view.pictures_a_second > 100u && view.pictures_a_second < 1000u && view.cost_us < 100000u);

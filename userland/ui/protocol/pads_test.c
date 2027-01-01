@@ -81,7 +81,50 @@ static void test_the_event_there_and_back(void) {
     assert(!back.present);
 }
 
+static void test_a_pad_as_keys(void) {
+    struct pad p = {.present = true, .state = {.buttons = PAD_LEFT | PAD_A}};
+    struct pads_keys keys = {0};
+    struct pads_key_change change[PADS_KEYS];
+    struct window_event e = pads_event(1, 0, &p);
+    assert(pads_keys_changed(&keys, &e, change) == 2u);
+    assert(change[0].keysym == 0xff51u && change[0].down && change[1].keysym == ' ' && change[1].down);
+    assert(pads_keys_changed(&keys, &e, change) == 0u); /* held: nothing new */
+    p.state = (struct pad_state){.left_x = 20000, .left_y = -20000, .buttons = PAD_A};
+    e = pads_event(1, 0, &p);
+    assert(pads_keys_changed(&keys, &e, change) == 3u); /* left let go; the stick is right and down */
+    assert(change[0].keysym == 0xff51u && !change[0].down && change[1].keysym == 0xff53u && change[1].down);
+    assert(change[2].keysym == 0xff54u && change[2].down);
+    p.state = (struct pad_state){.left_x = 9000, .buttons = PAD_A}; /* a stick barely leaned is no key */
+    e = pads_event(1, 0, &p);
+    assert(pads_keys_changed(&keys, &e, change) == 2u && !change[0].down && !change[1].down);
+    p.state = (struct pad_state){.buttons = PAD_A | PAD_B | PAD_START | PAD_BACK | PAD_X | PAD_UP};
+    e = pads_event(1, 0, &p);
+    assert(pads_keys_changed(&keys, &e, change) == 5u);
+    assert(change[0].keysym == 0xff52u && change[1].keysym == 0xff1bu && change[2].keysym == 0xff0du);
+    assert(change[3].keysym == 'p' && change[4].keysym == 'n');
+    p.present = false; /* pulled out with buttons held: every key is let go */
+    e = pads_event(1, 0, &p);
+    assert(pads_keys_changed(&keys, &e, change) == 6u && !change[0].down && !change[5].down && keys.held == 0);
+}
+
+static void test_the_first_xbox_pad(void) {
+    const uint8_t config[] = {9, 2, 32, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 2, 0x58, 0x42, 0, 0,
+                              7, 5, 0x81, 3, 32, 0, 4, 7, 5, 0x02, 3, 32, 0, 4};
+    const uint8_t report[20] = {0x00, 0x14, 0x11, 0x00, 0xff, 0x10, 0x00, 0x80, 0x30, 0x00, 200, 7,
+                                0x00, 0x80, 0xff, 0x7f, 0xff, 0xff, 0x01, 0x00};
+    struct pad_state s;
+    assert(pads_is_xbox_original(config, sizeof config) && !pads_is_xbox360(config, sizeof config));
+    assert(!pads_is_xbox_original(config, 8) && !pads_is_xbox_original(NULL, 32));
+    assert(pads_xbox_original_report(report, sizeof report, &s));
+    assert(s.buttons == (PAD_UP | PAD_START | PAD_A | PAD_Y | PAD_RIGHT_BUMPER)); /* B is only touched: not held */
+    assert(s.left_trigger == 200 && s.right_trigger == 7);
+    assert(s.left_x == -32768 && s.left_y == 32767 && s.right_x == -1 && s.right_y == 1);
+    assert(!pads_xbox_original_report(report, 19, &s) && !pads_xbox_original_report(NULL, 20, &s));
+}
+
 int main(void) {
+    test_the_first_xbox_pad();
+    test_a_pad_as_keys();
     test_a_report_read();
     test_other_packets_refused();
     test_which_device_is_a_pad();

@@ -102,6 +102,15 @@ bool pads_xbox360_report(const uint8_t *report, uint32_t length, struct pad_stat
  * interface of class ff, subclass 5d, protocol 01. */
 bool pads_is_xbox360(const uint8_t *config, uint32_t length);
 
+/* The first Xbox pad (2001, on its cable's USB adapter): an interface of
+ * class 58, subclass 42. Its report is 20 bytes too (00 14), laid out
+ * otherwise: the direction pad, Start, Back and the sticks' presses as
+ * bits, then A B X Y Black White and the triggers as how hard each is
+ * pressed, then the sticks. Black is given as the right bumper and White
+ * as the left one, which took their places on later pads. */
+bool pads_is_xbox_original(const uint8_t *config, uint32_t length);
+bool pads_xbox_original_report(const uint8_t *report, uint32_t length, struct pad_state *out);
+
 /* A pad as the event a window is handed (EV_PAD), and back:
  *   keysym: which pad (0..PADS_MAX-1)    down: 1 here, 0 gone
  *   buttons: the buttons, the left trigger << 16, the right << 24
@@ -109,5 +118,25 @@ bool pads_is_xbox360(const uint8_t *config, uint32_t length);
  *   y: right stick the same way          ok: vendor << 16 | product */
 struct window_event pads_event(uint32_t handle, uint32_t n, const struct pad *p);
 uint32_t pads_event_pad(const struct window_event *e, struct pad *out);
+
+/* A pad as keys, for a game that knows only keys (Matt's K10.13: "a game is
+ * played with one"): the direction pad and the left stick are the arrow
+ * keys, A is Space, B is Escape, Start is Return, Back is P (a game's
+ * pause), X is N (a new game). */
+#define PADS_KEYS 9u
+#define PADS_STICK_AS_KEY 14000 /* of 32767: the stick this far over is an arrow key held */
+
+struct pads_keys {
+    uint32_t held; /* a bit a key of the table, as last said */
+};
+
+struct pads_key_change {
+    uint32_t keysym;
+    bool down;
+};
+
+/* The keys that went down or up with an EV_PAD event, into `out`: how
+ * many. A pad that is gone lets every key go. */
+uint32_t pads_keys_changed(struct pads_keys *k, const struct window_event *e, struct pads_key_change out[PADS_KEYS]);
 
 #endif

@@ -26,15 +26,16 @@ rio-leafleap [-figures] [-nocamera] [-auto] [-seed N]
 | Crouch | Crouch | Down or S |
 | | | P pauses, N is a new climb, Escape pauses |
 
-**The start ends by itself.** The game says what the motion kit needs, in a plate at the top: "Step out of the picture
-for a moment: Kip is looking at the room" (a second and a half with nothing moving, eight seconds at the most), then
-"Stand where you can see yourself, or play with the keys", then "There you are! Stand still for a moment" (a second).
-After that the camera steers and the plate is gone. Nothing waits for it: Kip stands on the meadow, which cannot be
-fallen from, and the keys play from the first frame.
+**There is no start to wait through** (Matt, 2026-12-31: the first kit held positions too long). The motion kit keeps
+no picture of the room and asks nobody to step aside or to stand still: whoever moves in front of the camera steers
+within a third of a second. While it sees nobody the plate at the top says "Wave! Kip goes where you go: step left,
+step right, jump. Or play with the keys." Kip runs to the side of the picture the player stands on, the further from
+the middle the faster, and a step is read while it is made. The keys play from the first frame.
 
 **The player sees what the game sees.** The lower left corner shows the player's own outline as the kit has it (a
 mirror), in an amber frame and whole while they find their place, in a green frame and smaller once the kit steers.
-Under it four signs light up with what the game reads just now: left, jump, crouch, right.
+Over the outline a dart stands on every square that moved in the last second, pointing where it went. Under it four
+signs light up with what the game reads just now: left, jump, crouch, right.
 
 **No camera, a camera the WebCam program holds, or one pulled out in the middle of a climb** is said in the same
 plate with the keys that play, and the game goes on; a camera plugged in or let go later is found within a second,

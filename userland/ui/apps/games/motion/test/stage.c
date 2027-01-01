@@ -1,6 +1,13 @@
 #include "stage.h"
 
-#define PLAYER_LEVEL 232
+#define PLAYER_LEVEL 150
+
+/* The player's clothes (and the small thing's sides) at a sample counted from their own corner: patches four samples a side, so that
+ * the kit can tell which way they moved, as it can of anybody who is not one flat colour. */
+static int32_t patched_level(int32_t x, int32_t y) {
+    uint32_t patch = (uint32_t)((x + 64) / 4) * 2246822519u ^ (uint32_t)((y + 64) / 4) * 3266489917u;
+    return PLAYER_LEVEL + (int32_t)((patch >> 9) % 90u);
+}
 
 void stage_begin(struct stage *s, uint64_t seed) {
     *s = (struct stage){.chance = seed * 2862933555777941757u + 3037000493u, .noise = STAGE_NOISE};
@@ -37,8 +44,10 @@ static int32_t noise(struct stage *s) {
 void stage_picture(struct stage *s, uint8_t luma[MOTION_PIXELS]) {
     for (int32_t y = 0; y < MOTION_H; y++) {
         for (int32_t x = 0; x < MOTION_W; x++) {
-            bool covered = player_covers(s, x, y) || thing_covers(s, x, y);
-            int32_t level = (covered ? PLAYER_LEVEL : stage_wall(x, y)) + s->light + noise(s);
+            int32_t level = stage_wall(x, y);
+            level = thing_covers(s, x, y) ? patched_level(x - s->thing_x, y - s->thing_y) : level;
+            level = player_covers(s, x, y) ? patched_level(x - s->x, y - s->top) : level;
+            level += s->light + noise(s);
             luma[y * MOTION_W + x] = (uint8_t)(level < 0 ? 0 : (level > 255 ? 255 : level));
         }
     }

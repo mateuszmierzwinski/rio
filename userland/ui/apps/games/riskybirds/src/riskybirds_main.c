@@ -36,6 +36,7 @@
 #include "scene.h"
 #include "scorefile.h"
 #include "text.h"
+#include "pads.h"
 #include "ui.h"
 #include "ui_menu.h"
 #include "ui_popup.h"
@@ -406,6 +407,19 @@ static void on_command_key(uint32_t keysym) {
     draw_everything();
 }
 
+/* A game controller moved: it plays as the keys do (the direction pad and the left stick are the arrows, A is
+ * Space, B Escape, Start Return, Back P, X N). */
+static void on_pad(const struct window_event *ev) {
+    static struct pads_keys keys;
+    struct pads_key_change change[PADS_KEYS];
+    uint32_t count = pads_keys_changed(&keys, ev, change);
+    for (uint32_t i = 0; i < count; i++) {
+        if (!on_steering_key(change[i].keysym, change[i].down) && change[i].down) {
+            on_command_key(change[i].keysym);
+        }
+    }
+}
+
 /* A key while the opening is shown: any key going down leaves it, and does nothing else. */
 static bool on_opening_key(const struct window_event *ev) {
     if (!s.opening || ev->kind != EV_KEY) {
@@ -426,6 +440,8 @@ static void on_event(const struct window_event *ev) {
         on_pointer(ev);
     } else if (ev->kind == EV_KEY && !on_steering_key(ev->keysym, ev->down != 0) && ev->down != 0) {
         on_command_key(ev->keysym);
+    } else if (ev->kind == EV_PAD) {
+        on_pad(ev);
     } else if (ev->kind == EV_LOOK) {
         draw_everything();
     }

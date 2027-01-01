@@ -46,7 +46,8 @@ static int64_t microseconds(void) {
 
 /* A frame as the game draws one: the field, the panel for what the camera's reader says, the cards. */
 static void frame(const struct motion_camera_view *view, struct steer_reading reading, uint32_t best) {
-    const struct painting_panel panel = {.outline = view->state == MOTION_CAMERA_ON ? view->outline : NULL, .reading = reading,
+    const struct painting_panel panel = {.outline = view->state == MOTION_CAMERA_ON ? view->outline : NULL,
+                                         .vectors = view->state == MOTION_CAMERA_ON ? view->vectors : NULL, .reading = reading,
                                          .steering = view->moves.ready};
     char words[STEER_WORDS];
     steer_words(view, words);
@@ -67,6 +68,9 @@ static void frame(const struct motion_camera_view *view, struct steer_reading re
 static struct motion_camera_view view_of_the_kit(void) {
     struct motion_camera_view view = {.state = MOTION_CAMERA_ON, .moves = kit.moves};
     memcpy(view.outline, kit.outline, sizeof view.outline);
+    for (int32_t cell = 0; cell < MOTION_CELLS; cell++) {
+        view.vectors[cell] = motion_vector_at(&kit, cell % MOTION_CELLS_ACROSS, cell / MOTION_CELLS_ACROSS);
+    }
     return view;
 }
 

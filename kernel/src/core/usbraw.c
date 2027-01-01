@@ -13,6 +13,7 @@
 #define DESC_ENDPOINT 5u
 #define ENDPOINT_INTERRUPT 3u
 #define CLASS_OWN 0xffu
+#define CLASS_FIRST_XBOX 0x58u /* the first Xbox pad's interfaces: a class of its maker's, outside the USB ones */
 
 static uint16_t le16(const uint8_t *p) {
     return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
@@ -61,7 +62,7 @@ bool usbraw_may_hold(uint8_t device_class, const uint8_t *config, uint32_t len) 
         if (config[at + 1u] != DESC_INTERFACE) {
             continue;
         }
-        if (config[at] < 9u || config[at + 5u] != CLASS_OWN) {
+        if (config[at] < 9u || (config[at + 5u] != CLASS_OWN && config[at + 5u] != CLASS_FIRST_XBOX)) {
             return false;
         }
         interfaces++;

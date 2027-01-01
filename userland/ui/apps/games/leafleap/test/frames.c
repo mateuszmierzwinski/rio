@@ -81,7 +81,7 @@ void frames_player(struct motion *kit, bool leaning) {
             stage_enter(&stage);
         }
         if (stage.player) {
-            stage.x = MOTION_W / 2 + (int32_t)(i / 8u % 2u) + (leaning && i > 200u ? 12 : 0);
+            stage.x = MOTION_W / 2 + (int32_t)(i / 8u % 2u) + (leaning && i > 228u ? (int32_t)(i - 228u) * 3 : 0); /* stepping aside as the last picture is taken */
         }
         stage_picture(&stage, picture);
         (void)motion_frame(kit, picture, sizeof picture, (int64_t)i * 33);

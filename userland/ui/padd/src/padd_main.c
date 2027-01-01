@@ -4,7 +4,8 @@
  * Holds the kernel's /dev/usbraw and sleeps in a read of it. The kernel
  * listens to a pad the moment it is plugged in, so the first report from a
  * device this service has not met is how it learns of one: it asks the
- * device for its configuration, and one that is an Xbox 360 pad is given a
+ * device for its configuration, and one that is an Xbox 360 pad or the first
+ * Xbox's is given a
  * place in the pad area (protocol/pads.h), where the desktop reads what it
  * is doing. Only Xbox pads are known (Matt: "we should support only xbox
  * controllers only").
@@ -34,6 +35,7 @@ struct service {
     struct pads_area *area;
     struct padset set;
     struct pad_state last[PADS_MAX];
+    bool first_xbox[PADS_MAX]; /* the pad in this place is the first Xbox's: its report is laid out its own way */
 };
 
 /* A device's vendor and product from the kernel's list ("7 port 1.3.2 045e:028e full ..."). */
@@ -81,7 +83,8 @@ static void meet(struct service *s, uint32_t device) {
     uint16_t vendor = 0, product = 0;
     char name[PAD_NAME_MAX];
     uint32_t n = ask_the_configuration(s, device, config);
-    int place = pads_is_xbox360(config, n) ? padset_add(&s->set, device) : -1;
+    bool first_xbox = pads_is_xbox_original(config, n);
+    int place = first_xbox || pads_is_xbox360(config, n) ? padset_add(&s->set, device) : -1;
     if (place < 0) {
         padset_refuse(&s->set, device);
         return;
@@ -90,7 +93,13 @@ static void meet(struct service *s, uint32_t device) {
     snprintf(name, sizeof name, "Xbox controller %d", place + 1);
     pads_put(s->area, (uint32_t)place, vendor, product, name);
     s->last[place] = (struct pad_state){0};
+    s->first_xbox[place] = first_xbox;
     printf("rio-padd: device %u (%04x:%04x) is pad %d\n", device, vendor, product, place + 1);
+}
+
+/* A pad's report as a state, read the way its kind lays it out. */
+static bool read_the_report(const struct service *s, int place, const uint8_t *bytes, uint32_t n, struct pad_state *now) {
+    return s->first_xbox[place] ? pads_xbox_original_report(bytes, n, now) : pads_xbox360_report(bytes, n, now);
 }
 
 static void a_report(struct service *s, uint32_t device, const uint8_t *bytes, uint32_t n) {
@@ -100,7 +109,7 @@ static void a_report(struct service *s, uint32_t device, const uint8_t *bytes, u
         meet(s, device);
     }
     place = padset_place(&s->set, device);
-    if (place < 0 || !pads_xbox360_report(bytes, n, &now) || memcmp(&now, &s->last[place], sizeof now) == 0) {
+    if (place < 0 || !read_the_report(s, place, bytes, n, &now) || memcmp(&now, &s->last[place], sizeof now) == 0) {
         return;
     }
     s->last[place] = now;

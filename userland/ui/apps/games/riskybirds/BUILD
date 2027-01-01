@@ -166,6 +166,7 @@ cc_binary(
         "//userland/ui/apps/games/kulki:scorefile",
         "//userland/ui/canvas",
         "//userland/ui/libui",
+        "//userland/ui/protocol:pads",
         ":look",
         ":painting",
         ":riskybirds",

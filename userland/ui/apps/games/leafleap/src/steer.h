@@ -49,7 +49,7 @@ struct leafleap_input steer_step(struct steer *s, const struct motion_moves *mov
 
 /* What the game says about the camera, into `words` (STEER_WORDS bytes):
  * why there is none, with the keys that play; what the player is to do
- * while the kit gets to know the room and them; nothing once it steers. */
+ * while the kit sees nobody; nothing once it steers. */
 void steer_words(const struct motion_camera_view *view, char *words);
 
 #endif

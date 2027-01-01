@@ -42,6 +42,7 @@
 #include "scorefile.h"
 #include "steer.h"
 #include "text.h"
+#include "pads.h"
 #include "ui.h"
 #include "ui_menu.h"
 #include "ui_popup.h"
@@ -145,7 +146,7 @@ static void draw_the_cards(struct canvas *field) {
 static void draw_the_field(void) {
     struct canvas field = the_field();
     bool on = s.view.state == MOTION_CAMERA_ON;
-    const struct painting_panel panel = {.outline = on ? s.view.outline : NULL, .reading = s.steer.reading,
+    const struct painting_panel panel = {.outline = on ? s.view.outline : NULL, .vectors = on ? s.view.vectors : NULL, .reading = s.steer.reading,
                                          .steering = s.view.moves.ready};
     int64_t began = microseconds();
     painting_field(&field, &s.climb);
@@ -353,11 +354,26 @@ static void on_command_key(uint32_t keysym) {
     draw_everything();
 }
 
+/* A game controller moved: it plays as the keys do (the direction pad and the left stick are the arrows, A is
+ * Space, B Escape, Start Return, Back P, X N). */
+static void on_pad(const struct window_event *ev) {
+    static struct pads_keys keys;
+    struct pads_key_change change[PADS_KEYS];
+    uint32_t count = pads_keys_changed(&keys, ev, change);
+    for (uint32_t i = 0; i < count; i++) {
+        if (!on_steering_key(change[i].keysym, change[i].down) && change[i].down) {
+            on_command_key(change[i].keysym);
+        }
+    }
+}
+
 static void on_event(const struct window_event *ev) {
     if (ev->kind == EV_POINTER) {
         on_pointer(ev);
     } else if (ev->kind == EV_KEY && !on_steering_key(ev->keysym, ev->down != 0) && ev->down != 0) {
         on_command_key(ev->keysym);
+    } else if (ev->kind == EV_PAD) {
+        on_pad(ev);
     } else if (ev->kind == EV_LOOK) {
         draw_everything();
     }

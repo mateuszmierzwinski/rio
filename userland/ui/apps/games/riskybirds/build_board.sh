@@ -15,6 +15,6 @@ mkdir -p "$out"
     -Wall -Wextra -Werror -DRIO_VERSION="\"$series\"" -DRIO_BUILD="$(date +%s)" \
     -I"$here/src" -I"$kulki" -I"$ui/libui/src" -I"$ui/canvas/src" -I"$ui/protocol" \
     -I"$root/third_party/c/stb" -o "$out/rio-riskybirds" "$here"/src/*.c "$kulki/dice.c" "$kulki/scorefile.c" \
-    "$ui/libui/src/ui.c" "$ui/libui/src/ui_menu.c" "$ui/libui/src/ui_popup.c" \
+    "$ui/protocol/pads.c" "$ui/libui/src/ui.c" "$ui/libui/src/ui_menu.c" "$ui/libui/src/ui_popup.c" \
     "$ui"/canvas/src/*.c -lm
 echo "$out/rio-riskybirds"

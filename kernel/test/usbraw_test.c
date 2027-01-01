@@ -80,6 +80,8 @@ static void test_which_devices_a_program_may_hold(void) {
     KTEST_CHECK(usbraw_may_hold(0, config, n));
     n = a_configuration(config, 0xff, 3); /* its maker's own and a keyboard: the keyboard is the kernel's */
     KTEST_CHECK(!usbraw_may_hold(0, config, n));
+    n = a_configuration(config, 0x58, 0); /* the first Xbox pad */
+    KTEST_CHECK(usbraw_may_hold(0, config, n));
     n = a_configuration(config, 8, 0);
     KTEST_CHECK(!usbraw_may_hold(0, config, n) && !usbraw_may_hold(9, config, n));
     KTEST_CHECK(!usbraw_may_hold(0, NULL, 0) && !usbraw_may_hold(0, config, 8));

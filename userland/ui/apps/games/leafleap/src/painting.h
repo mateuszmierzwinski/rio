@@ -30,6 +30,7 @@ struct painting {
 /* The player's outline and what the game reads of it. */
 struct painting_panel {
     const uint8_t *outline;       /* the kit's, MOTION_OUTLINE_BYTES; NULL: no camera, and no panel */
+    const struct motion_vector *vectors; /* the kit's, MOTION_CELLS of them as a mirror shows; NULL: none drawn */
     struct steer_reading reading; /* which signs are lit */
     bool steering;                /* the kit knows where the player rests: the frame turns green */
 };

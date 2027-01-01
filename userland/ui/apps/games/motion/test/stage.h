@@ -1,6 +1,6 @@
 /* stage: pictures made in code for the kit's tests, as a camera would give
  * them: a room with a busy wall that does not move, the camera's noise, the
- * light, a bright player (a head on a body) who can be put anywhere, and a
+ * light, a player in patched clothes (a head on a body) who can be put anywhere, and a
  * small thing that can move far to one side. No picture here ever came from
  * a camera. Host only. */
 #ifndef RIO_GAMES_MOTION_TEST_STAGE_H

@@ -155,6 +155,7 @@ cc_binary(
         "//userland/ui/apps/games/motion:camera",
         "//userland/ui/canvas",
         "//userland/ui/libui",
+        "//userland/ui/protocol:pads",
         ":leafleap",
         ":painting",
         ":play",

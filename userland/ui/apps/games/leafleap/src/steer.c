@@ -67,15 +67,13 @@ struct leafleap_input steer_step(struct steer *s, const struct motion_moves *mov
     return in;
 }
 
-/* What the player is to do while the camera is on and the kit does not steer yet; nothing once it does. */
+/* What the player is to do while the camera is on and the kit does not steer yet; nothing once it does. Nobody
+ * is asked to step aside or to stand still: the kit sees whoever moves. */
 static const char *what_to_do(const struct motion_moves *moves) {
-    if (!moves->room_known) {
-        return "Step out of the picture for a moment: Kip is looking at the room.";
-    }
     if (!moves->present) {
-        return "Stand where you can see yourself, or play with the keys.";
+        return "Wave! Kip goes where you go: step left, step right, jump. Or play with the keys.";
     }
-    return moves->ready ? "" : "There you are! Stand still for a moment.";
+    return "";
 }
 
 void steer_words(const struct motion_camera_view *view, char *words) {
