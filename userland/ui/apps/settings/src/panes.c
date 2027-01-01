@@ -40,6 +40,8 @@
 #include "tzfile.h"
 #include "hardware.h"
 #include "policyconf.h"
+#include "png.h"
+#include "printersconf.h"
 #include "riogpio.h"
 #include "wifistat.h"
 #include <time.h>
@@ -1798,6 +1800,165 @@ static void firewall_act(const struct control *c) {
     snprintf(firewall.said, sizeof firewall.said, "%s", fault != NULL ? fault : "");
 }
 
+/* ── Printers: the print service's printers ───────────────────────────── */
+
+enum { PRINT_LIST = 1, PRINT_DEFAULT, PRINT_REMOVE, PRINT_TEST, PRINT_NAME, PRINT_ADDRESS, PRINT_ADD };
+
+#define LPADMIN_TOOL "/usr/bin/lpadmin"
+#define LP_TOOL "/usr/bin/lp"
+#define TEST_PAGE_PATH "/tmp/rio-test-page.png"
+#define TEST_PAGE_W 620 /* A4 at 75 dots an inch */
+#define TEST_PAGE_H 877
+
+static struct {
+    struct printersconf conf;
+    struct list_item item[PRINTERS_MOST];
+    uint32_t chosen; /* the printer picked in the list; past the last: none */
+    char name[PRINTER_NAME];
+    char address[PRINTER_ADDRESS];
+    char said[FACT_VALUE];
+} printers = {.chosen = PRINTERS_MOST};
+
+static void printers_read(void) {
+    const char *text = text_of(PRINTERS_CONF_PATH);
+    printers.conf = printersconf_parse(text, strlen(text));
+    if (printers.chosen >= printers.conf.printers) {
+        printers.chosen = printers.conf.printers;
+    }
+}
+
+/* The printers as a list (the default one marked), and what can be done with the one picked. */
+static void printers_list_rows(struct control *out, uint32_t *n) {
+    struct control *c = row(out, n, CONTROL_LIST, PRINT_LIST, "Printers");
+    bool none = printers.chosen >= printers.conf.printers;
+    for (uint32_t i = 0; i < printers.conf.printers; i++) {
+        const struct printer *p = &printers.conf.printer[i];
+        bool is_default = strcmp(p->name, printers.conf.chosen) == 0;
+        snprintf(printers.item[i].name, sizeof printers.item[i].name, "%.40s%s   %.40s", p->name, is_default ? " (default)" : "", p->address);
+        printers.item[i].folder = false;
+    }
+    if (c != NULL) {
+        c->item = printers.item, c->items = printers.conf.printers;
+        c->marked = true, c->chosen = printers.chosen, c->lines = 4, c->item_icon = ICON_APP;
+        snprintf(c->value, sizeof c->value, "No printer has been added.");
+    }
+    c = row(out, n, CONTROL_BUTTON, PRINT_TEST, "Print a test page");
+    c != NULL ? (void)(c->dim = none) : (void)0;
+    c = row(out, n, CONTROL_BUTTON, PRINT_DEFAULT, "Make it the default");
+    c != NULL ? (void)(c->dim = none) : (void)0;
+    c = row(out, n, CONTROL_BUTTON, PRINT_REMOVE, "Remove the chosen printer");
+    c != NULL ? (void)(c->dim = none) : (void)0;
+}
+
+/* A printer to add: what to call it, where it is, and the button. */
+static void printers_new_rows(struct control *out, uint32_t *n) {
+    struct control *c = row(out, n, CONTROL_FIELD, PRINT_NAME, "New printer's name");
+    if (c != NULL) {
+        snprintf(c->value, sizeof c->value, "%.30s", printers.name);
+    }
+    c = row(out, n, CONTROL_FIELD, PRINT_ADDRESS, "Its address");
+    if (c != NULL) {
+        snprintf(c->value, sizeof c->value, "%.30s", printers.address);
+    }
+    (void)row(out, n, CONTROL_BUTTON, PRINT_ADD, "Add this printer");
+}
+
+static uint32_t printers_fill(struct control *out) {
+    uint32_t n = 0;
+    printers_read();
+    fact_add(out, &n, FACT_NO_SHARE, "Printing", "%s",
+             printers.said[0] != '\0' ? printers.said : "Network printers that need no driver (IPP Everywhere, AirPrint).");
+    printers_list_rows(out, &n);
+    printers_new_rows(out, &n);
+    fact_add(out, &n, FACT_NO_SHARE, "Address", "%s", "The printer's network address, such as 192.168.1.50");
+    return n;
+}
+
+/* A test page made and kept as a picture: a frame, six bars of colour and a ramp of greys. */
+static bool make_the_test_page(void) {
+    static const uint8_t bar[6][3] = {{0, 174, 239}, {236, 0, 140}, {255, 242, 0}, {0, 0, 0}, {230, 60, 40}, {40, 160, 70}};
+    struct canvas page = {calloc((size_t)TEST_PAGE_W * TEST_PAGE_H, sizeof(uint32_t)), TEST_PAGE_W, TEST_PAGE_H, TEST_PAGE_W};
+    bool saved;
+    if (page.px == NULL) {
+        return false;
+    }
+    canvas_fill(&page, (struct canvas_rect){0, 0, TEST_PAGE_W, TEST_PAGE_H}, canvas_rgba(255, 255, 255, 255));
+    canvas_fill(&page, (struct canvas_rect){40, 40, TEST_PAGE_W - 80, 4}, canvas_rgba(0, 0, 0, 255));
+    canvas_fill(&page, (struct canvas_rect){40, TEST_PAGE_H - 44, TEST_PAGE_W - 80, 4}, canvas_rgba(0, 0, 0, 255));
+    for (int32_t i = 0; i < 6; i++) {
+        canvas_fill(&page, (struct canvas_rect){60 + i * 84, 120, 76, 220}, canvas_rgba(bar[i][0], bar[i][1], bar[i][2], 255));
+    }
+    for (int32_t i = 0; i < 16; i++) {
+        uint8_t grey = (uint8_t)(i * 17);
+        canvas_fill(&page, (struct canvas_rect){60 + i * 31, 420, 31, 120}, canvas_rgba(grey, grey, grey, 255));
+    }
+    saved = png_save(&page, TEST_PAGE_PATH) == 0;
+    free(page.px);
+    return saved;
+}
+
+/* What the buttons about the chosen printer do; what is wrong, or NULL. */
+static const char *printers_do(uint32_t id, const char *name) {
+    char chosen[PRINTER_NAME];
+    char *make_default[] = {LPADMIN_TOOL, "-d", chosen, NULL}, *remove_it[] = {LPADMIN_TOOL, "-x", chosen, NULL};
+    char *test[] = {LP_TOOL, "-d", chosen, "-t", "Test page", TEST_PAGE_PATH, NULL};
+    snprintf(chosen, sizeof chosen, "%s", name);
+    switch (id) {
+    case PRINT_DEFAULT:
+        return run_tool(make_default, true) ? NULL : "The default could not be changed.";
+    case PRINT_REMOVE:
+        printers.chosen = PRINTERS_MOST;
+        return run_tool(remove_it, true) ? NULL : "The printer could not be removed.";
+    default:
+        if (!make_the_test_page()) {
+            return "The test page could not be made.";
+        }
+        return run_tool(test, true) ? "The test page was sent to the printer." : "The print service did not take the test page.";
+    }
+}
+
+/* The printer typed in the two fields added; what is wrong, or NULL. */
+static const char *printers_add(void) {
+    char address[PRINTER_ADDRESS];
+    char *add[] = {LPADMIN_TOOL, "-p", printers.name, "-v", address, NULL};
+    if (!printersconf_name_ok(printers.name)) {
+        return "Give the printer a name of letters, digits, - or _.";
+    }
+    if (!printersconf_address(printers.address, address)) {
+        return "Give the printer's address, such as 192.168.1.50.";
+    }
+    if (!run_tool(add, true)) {
+        return "The print service did not take the printer (is it running?).";
+    }
+    printers.name[0] = '\0', printers.address[0] = '\0';
+    return NULL;
+}
+
+static void printers_act(const struct control *c) {
+    const char *fault = NULL;
+    printers_read();
+    switch (c->id) {
+    case PRINT_LIST:
+        printers.chosen = c->chosen;
+        return;
+    case PRINT_NAME:
+        snprintf(printers.name, sizeof printers.name, "%.63s", c->value);
+        return;
+    case PRINT_ADDRESS:
+        snprintf(printers.address, sizeof printers.address, "%.127s", c->value);
+        return;
+    case PRINT_ADD:
+        fault = printers_add();
+        break;
+    default:
+        if (printers.chosen < printers.conf.printers) {
+            fault = printers_do(c->id, printers.conf.printer[printers.chosen].name);
+        }
+        break;
+    }
+    snprintf(printers.said, sizeof printers.said, "%s", fault != NULL ? fault : "");
+}
+
 /* ── Hardware: every device of this computer, by kind ─────────────────── */
 
 #define HW_FILE_ROOM 4096u
@@ -2066,6 +2227,7 @@ static const struct pane all_panes[] = {
     {.name = "Internet Sharing", .icon = ICON_BROWSER, .about = "This computer's Internet connection given to others plugged into it.", .fill = sharing_fill, .act = sharing_act},
     {.name = "Firewall", .icon = ICON_SYSTEM_FOLDER, .about = "What may come in from the network: the ports that are open.", .fill = firewall_fill, .act = firewall_act},
     {.name = "Bluetooth", .icon = ICON_APP, .about = "The Bluetooth dongle and the devices near it.", .fill = bluetooth_fill, .act = bluetooth_act},
+    {.name = "Printers", .icon = ICON_APP, .about = "The printers this computer prints on.", .fill = printers_fill, .act = printers_act},
     {.name = "Hardware", .icon = ICON_MEMORY, .about = "Every device of this computer, by kind.", .fill = hardware_fill},
     {.name = "GPIO", .icon = ICON_MEMORY, .about = "The 40-pin header: a pin switched on, off, or read.", .fill = gpio_fill, .act = gpio_act},
     {.name = "Storage", .icon = ICON_DRIVE, .about = "The disks in use and how full they are.", .fill = storage_fill},

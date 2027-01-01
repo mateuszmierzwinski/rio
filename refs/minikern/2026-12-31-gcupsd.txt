@@ -1,0 +1,33 @@
+gcupsd: RIO's print service in Go (plan E5.7), 2026-12-31
+
+Matt, on the board's card, 2026-12-31: "Port CUPS to Golang and make it system service with proper drivers for
+IPP printers. We need to support CUPS drivers but without dragging C-oriented unix server. Make it 'gcupsd'."
+
+Built
+- internal/ipp: IPP messages written and read (RFC 8010), with limits.
+- internal/raster: PWG Raster and URF pages written; a picture fitted on A4, turned, grey or colour.
+- internal/printing: printers, queue (one worker), drivers "everywhere" and "raw", a job sent and followed.
+- cmd/gcupsd: IPP over HTTP on 127.0.0.1:631, /etc/rio/printers.conf, /var/spool/gcups, the administrator's
+  word in /run/gcups/admin; init script, default runlevel.
+- cmd/lp: lp, lpstat, lpadmin, cancel (one program, four names).
+- Pictures: File > Print. System Settings: a Printers view (add by address, default, remove, test page).
+
+Checked
+- Host: ipp 8 tests, raster 9, printing 21 (on a stand-in printer; queue and document limits), gcupsd 14
+  (the whole chain over HTTP to a stand-in printer; the security cases of its README), lp 4, print_test,
+  printersconf_test. Quick tier 547 of 547. Quality gate OK: quokkaos, settings, pictures.
+- Board: gcupsd starts at boot; lpadmin adds, lpstat lists; a PNG of 807,088 bytes handed to lp was made into
+  35,285 bytes of PWG Raster and taken by a second gcupsd standing in for a printer (Print-Job accepted, job
+  followed until it ended there); the job's failure at the stand-in (its own printer was an address nobody
+  has) came back as "failed, the printer did not answer". Settings > Printers > Print a test page, pressed
+  through the screen, put "Test page" in the queue.
+- Go gate 40 of 40 with the service in the default runlevel (.cache/goregress/20270101T011106Z-workstation.json).
+  After the gate three repeated texts were named as constants (no behaviour changed); the board runs the
+  build from before that.
+
+Not checked
+- A sheet of paper. The house's printer did not answer discovery from the workstation that night. No
+  printer has read the raster this writes; URF is written from what is publicly known of it.
+- Pictures > File > Print pressed by hand (its module is host-tested; lp is what it runs).
+
+Left on the board: no printer added (the trial's were removed), /etc/rio/printers.conf with an empty default.

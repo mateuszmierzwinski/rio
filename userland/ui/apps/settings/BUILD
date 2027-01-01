@@ -169,6 +169,24 @@ cc_test(
     deps = [":policyconf"],
 )
 
+# The Printers view's file: the print service's printers. Pure and
+# host-tested (an address is typed by a person and handed to lpadmin).
+cc_library(
+    name = "printersconf",
+    srcs = ["src/printersconf.c"],
+    hdrs = ["src/printersconf.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "printersconf_test",
+    size = "small",
+    srcs = ["test/printersconf_test.c"],
+    copts = _COPTS,
+    deps = [":printersconf"],
+)
+
 # The Wi-Fi view's two files: the service's status and the settings it
 # follows. Pure and host-tested (the status names what is on the air).
 cc_library(
@@ -221,6 +239,7 @@ cc_binary(
     deps = [
         "//userland/gpio:riogpio",
         "//userland/soundd:usbin",
+        "//userland/ui/apps/paint:png",
         "//userland/ui/libui",
         "//userland/ui/protocol:btstatus",
         "//userland/ui/protocol:desktop_settings",
@@ -231,6 +250,7 @@ cc_binary(
         ":netconf",
         ":padview",
         ":policyconf",
+        ":printersconf",
         ":soundapply",
         ":soundeffect",
         ":soundout",

@@ -1,0 +1,10 @@
+#!/sbin/openrc-run
+description="Printing: the printers of /etc/rio/printers.conf, the jobs, and IPP for this machine's programs (lp, lpstat, lpadmin) (plan E5.7)"
+command=/sbin/gcupsd
+# In the background, in the default runlevel: nothing waits for it. It
+# listens on the machine's own address only (127.0.0.1:631); with no printer
+# added it waits for lpadmin or System Settings to add one.
+respawn_policy=always
+respawn_delay=2s..30s
+respawn_max=5
+respawn_period=120s

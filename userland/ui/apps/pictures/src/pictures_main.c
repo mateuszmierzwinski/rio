@@ -20,6 +20,7 @@
 #include "effects.h"
 #include "look.h"
 #include "picture.h"
+#include "print.h"
 #include "text.h"
 #include "ui.h"
 #include "ui_menu.h"
@@ -42,7 +43,7 @@
 enum button { PREVIOUS, NEXT, BUTTONS };
 
 /* What can be asked for, by a menu's item, a key or a button alike. */
-enum { ID_CLOSE = 1, ID_ZOOM_IN, ID_ZOOM_OUT, ID_FIT, ID_ACTUAL, ID_PREVIOUS, ID_NEXT, ID_FIRST, ID_LAST };
+enum { ID_CLOSE = 1, ID_PRINT, ID_ZOOM_IN, ID_ZOOM_OUT, ID_FIT, ID_ACTUAL, ID_PREVIOUS, ID_NEXT, ID_FIRST, ID_LAST };
 
 static struct {
     struct ui ui;
@@ -55,6 +56,7 @@ static struct {
     struct canvas picture;  /* the one decoded; px NULL when none shows */
     struct view view;
     char note[128];         /* said in the middle of the window when no picture shows */
+    char said[PRINT_SAID];  /* what came of File, Print: shown under the picture until something else is asked for */
     uint32_t buttons;       /* the pointer's, at the last event */
     bool dragging;          /* the picture is held by the pointer */
     int32_t held_x, held_y; /* where the pointer held it last */
@@ -65,13 +67,13 @@ static struct {
 static const char *const labels[BUTTONS] = {"Previous", "Next"};
 static const uint32_t button_ids[BUTTONS] = {ID_PREVIOUS, ID_NEXT};
 
-static struct ui_menu_item file_items[] = {{"Close", ID_CLOSE, false}};
+static struct ui_menu_item file_items[] = {{"Print", ID_PRINT, false}, {NULL, 0, false}, {"Close", ID_CLOSE, false}};
 static struct ui_menu_item view_items[] = {{"Zoom in  (+)", ID_ZOOM_IN, false},   {"Zoom out  (-)", ID_ZOOM_OUT, false},
                                            {"Fit  (0)", ID_FIT, true},            {"Actual size  (1)", ID_ACTUAL, false},
                                            {NULL, 0, false},                      {"Previous  (Left)", ID_PREVIOUS, false},
                                            {"Next  (Right)", ID_NEXT, false}};
 #define FIT_ITEM 2u
-static struct ui_menu_title titles[] = {{"File", file_items, 1}, {"View", view_items, 7}};
+static struct ui_menu_title titles[] = {{"File", file_items, 3}, {"View", view_items, 7}};
 
 /* The keys, each with what it asks for (X keysyms, as the desktop sends them). */
 static const struct {
@@ -165,6 +167,18 @@ static void draw_in_the_middle(const char *words, int32_t down, float px, canvas
     (void)canvas_text(&s.win.canvas, &s.font, x, space.y + space.h / 2 + down, px, words, colour);
 }
 
+/* What came of printing, on a plate at the foot of the picture's space. */
+static void draw_what_printing_said(void) {
+    struct canvas_rect space = picture_space();
+    int32_t wide = canvas_text_width(&s.font, 13.0f, s.said) + 24;
+    struct canvas_rect plate = {space.x + (space.w - wide) / 2, space.y + space.h - 40, wide, 28};
+    if (s.said[0] == '\0') {
+        return;
+    }
+    canvas_round_rect(&s.win.canvas, plate, 8, canvas_rgba(20, 24, 36, 220));
+    (void)canvas_text(&s.win.canvas, &s.font, plate.x + 12, plate.y + 19, 13.0f, s.said, canvas_rgba(255, 255, 255, 255));
+}
+
 /* What is said when no picture shows; under it, for a file that is there, why it may not have decoded. */
 static void draw_the_note(void) {
     if (s.picture.px != NULL) {
@@ -215,6 +229,7 @@ static void draw_everything(void) {
     canvas_fill(c, all, UI_PAPER);
     draw_the_picture();
     draw_the_note();
+    draw_what_printing_said();
     draw_the_strip();
     ui_menu_draw(&s.menu, c);
     ui_damage(&s.ui, &s.win, all);
@@ -232,11 +247,24 @@ static void step_to(enum view_move move) {
     }
 }
 
+/* The picture that shows handed to the print service (File, Print), and what came of it said. */
+static void print_the_picture(void) {
+    char path[DIR_ROOM + VIEW_NAME + 2u];
+    if (s.list.count == 0) {
+        snprintf(s.said, sizeof s.said, "No picture is open.");
+        return;
+    }
+    snprintf(path, sizeof path, "%s/%s", s.dir, s.list.name[s.list.at]);
+    (void)print_file(PRINT_TOOL, path, s.said);
+}
+
 /* One of the things that can be asked for, done. */
 static void act(uint32_t id) {
     struct canvas_rect space = picture_space();
+    s.said[0] = '\0';
     switch (id) {
     case ID_CLOSE: s.closing = true; break;
+    case ID_PRINT: print_the_picture(); break;
     case ID_ZOOM_IN: (void)view_zoom_by(&s.view, space, 1); break;
     case ID_ZOOM_OUT: (void)view_zoom_by(&s.view, space, -1); break;
     case ID_FIT: view_zoom_to(&s.view, space, VIEW_ZOOM_FIT); break;

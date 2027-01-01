@@ -27,6 +27,24 @@ cc_test(
     deps = [":view"],
 )
 
+# A file handed to the print service: the lp tool run, what it said kept
+# (plan E5.7). Host-tested with the system's own small tools.
+cc_library(
+    name = "print",
+    srcs = ["src/print.c"],
+    hdrs = ["src/print.h"],
+    copts = _COPTS,
+    strip_include_prefix = "src",
+)
+
+cc_test(
+    name = "print_test",
+    size = "small",
+    srcs = ["test/print_test.c"],
+    copts = _COPTS,
+    deps = [":print"],
+)
+
 # E5.6: pictures shown, stepped through and zoomed. Built for the board by
 # build_board.sh; this target keeps it compiling.
 cc_binary(
@@ -37,6 +55,7 @@ cc_binary(
     deps = [
         "//userland/ui/canvas",
         "//userland/ui/libui",
+        ":print",
         ":view",
     ],
 )
