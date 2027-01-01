@@ -138,7 +138,84 @@ static void test_the_newest_reports_stay(void) {
     KTEST_CHECK(usbraw_queue_put(&q, USBRAW_REPORT, 1, 0x81, out, USBRAW_DATA_MAX) && usbraw_queue_take(&q, out, sizeof out) == USBRAW_PACKET_MAX);
 }
 
+static void test_bulk_requests(void) {
+    static const uint8_t open[] = {4, 5, 1, 0x01, 0x81, 0x00, 0x02, 0x00, 0x02};
+    static const uint8_t swapped[] = {4, 5, 1, 0x81, 0x01, 0x00, 0x02, 0x00, 0x02};
+    static const uint8_t zero_endpoint[] = {4, 5, 1, 0x00, 0x81, 0x00, 0x02, 0x00, 0x02};
+    static const uint8_t wide[] = {4, 5, 1, 0x01, 0x81, 0x01, 0x04, 0x00, 0x02};
+    static const uint8_t send[] = {5, 5, 0xaa, 0xbb, 0xcc};
+    static const uint8_t empty[] = {5, 5};
+    static const uint8_t take[] = {6, 5, 0x00, 0x80, 0x00, 0x00};
+    static const uint8_t take_none[] = {6, 5, 0, 0, 0, 0};
+    static const uint8_t take_much[] = {6, 5, 0x01, 0x80, 0x00, 0x00};
+    struct usbraw_bulk_open o;
+    struct usbraw_bulk_move m;
+    KTEST_CHECK(usbraw_parse_bulk_open(open, sizeof open, &o) == KERR_OK && o.device == 5 && o.configuration == 1);
+    KTEST_CHECK(o.out == 0x01 && o.in == 0x81 && o.packet_out == 512 && o.packet_in == 512);
+    KTEST_CHECK(usbraw_parse_bulk_open(swapped, sizeof swapped, &o) == KERR_INVAL);
+    KTEST_CHECK(usbraw_parse_bulk_open(zero_endpoint, sizeof zero_endpoint, &o) == KERR_INVAL);
+    KTEST_CHECK(usbraw_parse_bulk_open(wide, sizeof wide, &o) == KERR_INVAL);
+    KTEST_CHECK(usbraw_parse_bulk_open(open, sizeof open - 1, &o) == KERR_INVAL);
+    KTEST_CHECK(usbraw_parse_bulk_out(send, sizeof send, &m) == KERR_OK && m.device == 5 && m.length == 3 && m.data[2] == 0xcc);
+    KTEST_CHECK(usbraw_parse_bulk_out(empty, sizeof empty, &m) == KERR_INVAL);
+    KTEST_CHECK(usbraw_parse_bulk_out(send, 2u + USBRAW_BULK_MAX + 1u, &m) == KERR_INVAL);
+    KTEST_CHECK(usbraw_parse_bulk_in(take, sizeof take, &m) == KERR_OK && m.length == USBRAW_BULK_MAX && m.data == NULL);
+    KTEST_CHECK(usbraw_parse_bulk_in(take_none, sizeof take_none, &m) == KERR_INVAL);
+    KTEST_CHECK(usbraw_parse_bulk_in(take_much, sizeof take_much, &m) == KERR_INVAL);
+    KTEST_CHECK(usbraw_parse_bulk_in(send, sizeof send, &m) == KERR_INVAL);
+}
+
+/* A configuration of one interface of class `c` with two bulk endpoints. */
+static uint32_t one_interface_of(uint8_t *config, uint8_t c) {
+    static const uint8_t made[] = {9, 2, 32, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 2, 0, 1, 1, 0,
+                                   7, 5, 0x01, 2, 0, 2, 0, 7, 5, 0x81, 2, 0, 2, 0};
+    memcpy(config, made, sizeof made);
+    config[14] = c;
+    return sizeof made;
+}
+
+static void test_which_devices_may_be_held_in_bulk(void) {
+    uint8_t config[64];
+    uint32_t n = one_interface_of(config, 6); /* a camera, a phone giving pictures */
+    KTEST_CHECK(usbraw_may_hold_in_bulk(0, config, n) && !usbraw_may_hold(0, config, n));
+    n = one_interface_of(config, 0xff); /* Android's debugger */
+    KTEST_CHECK(usbraw_may_hold_in_bulk(0, config, n));
+    n = one_interface_of(config, 8); /* a disk is the kernel's */
+    KTEST_CHECK(!usbraw_may_hold_in_bulk(0, config, n));
+    n = one_interface_of(config, 0x58); /* a pad is the pad service's */
+    KTEST_CHECK(!usbraw_may_hold_in_bulk(0, config, n));
+    KTEST_CHECK(!usbraw_may_hold_in_bulk(0, NULL, 0) && usbraw_may_hold_in_bulk(0xff, NULL, 0));
+}
+
+static void test_the_interfaces_a_program_opens(void) {
+    /* a phone: files (class 6, with an interrupt endpoint between), then the debugger (ff/42/01) */
+    static const uint8_t phone[] = {9, 2, 62, 0, 2, 1, 0, 0x80, 250,
+                                    9, 4, 0, 0, 3, 6, 1, 1, 0,
+                                    7, 5, 0x81, 2, 0x00, 0x02, 0, 7, 5, 0x83, 3, 28, 0, 6, 7, 5, 0x01, 2, 0x00, 0x02, 0,
+                                    9, 4, 1, 0, 2, 0xff, 0x42, 1, 0,
+                                    7, 5, 0x02, 2, 0x00, 0x04, 0, 7, 5, 0x82, 2, 0x00, 0x04, 0};
+    struct usbraw_bulk_interface found[4];
+    uint8_t cut[sizeof phone];
+    KTEST_CHECK(usbraw_bulk_interfaces(phone, sizeof phone, found, 4) == 2);
+    KTEST_CHECK(found[0].number == 0 && found[0].class == 6 && found[0].subclass == 1 && found[0].protocol == 1 && found[0].configuration == 1);
+    KTEST_CHECK(found[0].out == 0x01 && found[0].in == 0x81 && found[0].packet_out == 512 && found[0].packet_in == 512);
+    KTEST_CHECK(found[1].number == 1 && found[1].class == 0xff && found[1].subclass == 0x42 && found[1].out == 0x02 && found[1].in == 0x82);
+    KTEST_CHECK(found[1].packet_in == 1024);
+    KTEST_CHECK(usbraw_bulk_interfaces(phone, sizeof phone, found, 1) == 1);
+    KTEST_CHECK(usbraw_bulk_interfaces(phone, 8, found, 4) == 0 && usbraw_bulk_interfaces(NULL, 0, found, 4) == 0);
+    for (uint32_t n = 9; n < sizeof phone; n++) { /* cut anywhere: fewer interfaces, never a read past the cut */
+        memcpy(cut, phone, n);
+        KTEST_CHECK(usbraw_bulk_interfaces(cut, n, found, 4) <= 2);
+    }
+    memcpy(cut, phone, sizeof phone);
+    cut[18] = 0; /* a descriptor of length 0 ends the walk */
+    KTEST_CHECK(usbraw_bulk_interfaces(cut, sizeof cut, found, 4) == 0);
+}
+
 int main(void) {
+    KTEST_RUN(test_the_interfaces_a_program_opens);
+    KTEST_RUN(test_bulk_requests);
+    KTEST_RUN(test_which_devices_may_be_held_in_bulk);
     KTEST_RUN(test_a_control_request);
     KTEST_RUN(test_requests_that_are_refused);
     KTEST_RUN(test_a_listening_request);

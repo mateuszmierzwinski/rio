@@ -12,11 +12,20 @@
 #define DESC_INTERFACE 4u
 #define DESC_ENDPOINT 5u
 #define ENDPOINT_INTERRUPT 3u
+#define ENDPOINT_BULK 2u
 #define CLASS_OWN 0xffu
+#define CLASS_STILL_IMAGE 6u /* cameras and phones: PTP and MTP */
+#define BULK_OPEN_BYTES 9u
+#define BULK_HEAD 2u
+#define BULK_IN_BYTES 6u
 #define CLASS_FIRST_XBOX 0x58u /* the first Xbox pad's interfaces: a class of its maker's, outside the USB ones */
 
 static uint16_t le16(const uint8_t *p) {
     return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint32_t le32(const uint8_t *p) {
+    return (uint32_t)le16(p) | ((uint32_t)le16(p + 2) << 16);
 }
 
 int usbraw_parse_control(const uint8_t *bytes, uint32_t n, struct usbraw_control *out) {
@@ -49,7 +58,19 @@ int usbraw_parse_listen(const uint8_t *bytes, uint32_t n, struct usbraw_listen *
     return KERR_OK;
 }
 
-bool usbraw_may_hold(uint8_t device_class, const uint8_t *config, uint32_t len) {
+/* Whether an interface of class `c` is one of the `n` in `classes`. */
+static bool class_is_among(uint8_t c, const uint8_t *classes, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) {
+        if (classes[i] == c) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Whether a device is its maker's own by its device class, or its configuration has interfaces and
+ * each one's class is among `classes`. */
+static bool every_interface_is_among(uint8_t device_class, const uint8_t *config, uint32_t len, const uint8_t *classes, uint32_t n) {
     uint32_t interfaces = 0, end;
     if (device_class == CLASS_OWN) {
         return true;
@@ -62,12 +83,93 @@ bool usbraw_may_hold(uint8_t device_class, const uint8_t *config, uint32_t len) 
         if (config[at + 1u] != DESC_INTERFACE) {
             continue;
         }
-        if (config[at] < 9u || (config[at + 5u] != CLASS_OWN && config[at + 5u] != CLASS_FIRST_XBOX)) {
+        if (config[at] < 9u || !class_is_among(config[at + 5u], classes, n)) {
             return false;
         }
         interfaces++;
     }
     return interfaces != 0u;
+}
+
+bool usbraw_may_hold(uint8_t device_class, const uint8_t *config, uint32_t len) {
+    static const uint8_t pads[] = {CLASS_OWN, CLASS_FIRST_XBOX};
+    return every_interface_is_among(device_class, config, len, pads, sizeof pads);
+}
+
+bool usbraw_may_hold_in_bulk(uint8_t device_class, const uint8_t *config, uint32_t len) {
+    static const uint8_t phones[] = {CLASS_OWN, CLASS_STILL_IMAGE};
+    return every_interface_is_among(device_class, config, len, phones, sizeof phones);
+}
+
+/* Whether `e` is the address of an endpoint other than 0 in the direction asked. */
+static bool is_endpoint(uint8_t e, bool in) {
+    return ((e & TYPE_IN) != 0u) == in && (e & 0x0fu) != 0u && (e & 0x70u) == 0u;
+}
+
+int usbraw_parse_bulk_open(const uint8_t *bytes, uint32_t n, struct usbraw_bulk_open *out) {
+    if (n != BULK_OPEN_BYTES || bytes[0] != USBRAW_BULK_OPEN) {
+        return KERR_INVAL;
+    }
+    *out = (struct usbraw_bulk_open){.device = bytes[1], .configuration = bytes[2], .out = bytes[3], .in = bytes[4],
+                                     .packet_out = le16(bytes + 5), .packet_in = le16(bytes + 7)};
+    if (!is_endpoint(out->out, false) || !is_endpoint(out->in, true) || out->packet_out == 0u ||
+        out->packet_out > USBRAW_BULK_PACKET_MAX || out->packet_in == 0u || out->packet_in > USBRAW_BULK_PACKET_MAX) {
+        return KERR_INVAL;
+    }
+    return KERR_OK;
+}
+
+int usbraw_parse_bulk_out(const uint8_t *bytes, uint32_t n, struct usbraw_bulk_move *out) {
+    if (n <= BULK_HEAD || n > BULK_HEAD + USBRAW_BULK_MAX || bytes[0] != USBRAW_BULK_OUT) {
+        return KERR_INVAL;
+    }
+    *out = (struct usbraw_bulk_move){.device = bytes[1], .length = n - BULK_HEAD, .data = bytes + BULK_HEAD};
+    return KERR_OK;
+}
+
+int usbraw_parse_bulk_in(const uint8_t *bytes, uint32_t n, struct usbraw_bulk_move *out) {
+    if (n != BULK_IN_BYTES || bytes[0] != USBRAW_BULK_IN) {
+        return KERR_INVAL;
+    }
+    *out = (struct usbraw_bulk_move){.device = bytes[1], .length = le32(bytes + 2), .data = NULL};
+    return out->length == 0u || out->length > USBRAW_BULK_MAX ? KERR_INVAL : KERR_OK;
+}
+
+/* A bulk endpoint descriptor `e` taken into the interface being read: the first of each direction. */
+static void take_bulk_endpoint(struct usbraw_bulk_interface *i, const uint8_t *e) {
+    uint16_t packet = (uint16_t)(le16(e + 4) & 0x7ffu);
+    if (e[0] < 7u || (e[3] & 3u) != ENDPOINT_BULK || packet == 0u) {
+        return;
+    }
+    if ((e[2] & TYPE_IN) != 0u && i->in == 0u) {
+        i->in = e[2], i->packet_in = packet;
+    } else if ((e[2] & TYPE_IN) == 0u && i->out == 0u) {
+        i->out = e[2], i->packet_out = packet;
+    }
+}
+
+uint32_t usbraw_bulk_interfaces(const uint8_t *config, uint32_t len, struct usbraw_bulk_interface *out, uint32_t max) {
+    struct usbraw_bulk_interface now = {0};
+    uint32_t found = 0, end;
+    bool reading = false;
+    if (config == NULL || len < 9u || config[0] < 9u) {
+        return 0;
+    }
+    end = le16(config + 2) < len ? le16(config + 2) : len;
+    for (uint32_t at = config[0]; at + 2u <= end && config[at] >= 2u && config[at] <= end - at && found < max; at += config[at]) {
+        const uint8_t *d = config + at;
+        if (d[1] == DESC_INTERFACE && d[0] >= 9u) {
+            reading = d[3] == 0u; /* its first setting only */
+            now = (struct usbraw_bulk_interface){.number = d[2], .class = d[5], .subclass = d[6], .protocol = d[7], .configuration = config[5]};
+        } else if (d[1] == DESC_ENDPOINT && reading) {
+            take_bulk_endpoint(&now, d);
+            if (now.in != 0u && now.out != 0u) {
+                out[found++] = now;
+                reading = false;
+            }
+        }
+    }
+    return found;
 }
 
 bool usbraw_first_interrupt_in(const uint8_t *config, uint32_t len, struct usbraw_listen *out) {

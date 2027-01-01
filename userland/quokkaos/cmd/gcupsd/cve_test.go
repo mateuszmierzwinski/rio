@@ -53,7 +53,7 @@ func TestCVE_2022_26691_OnlyTheWholeWordIsTheWord(t *testing.T) {
 			continue // a header Go will not send is not sent
 		}
 		m, _ := ipp.Decode(answer.Body)
-		answer.Body.Close()
+		_ = answer.Body.Close()
 		if m.Code != ipp.StatusForbidden {
 			t.Errorf("the word %q removed a printer: %#x", word, m.Code)
 		}
@@ -104,7 +104,7 @@ func TestCVE_2020_3898_RequestsCutAnywhereAreRefusedWithoutHarm(t *testing.T) {
 		if err != nil {
 			t.Fatalf("cut at %d: the service stopped answering: %v", cut, err)
 		}
-		answer.Body.Close()
+		_ = answer.Body.Close()
 		if answer.StatusCode != http.StatusBadRequest {
 			t.Fatalf("cut at %d: HTTP %d", cut, answer.StatusCode)
 		}

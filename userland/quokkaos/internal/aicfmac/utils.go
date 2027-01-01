@@ -11,12 +11,12 @@ var le = binary.LittleEndian
 // It goes to the task its id names.
 func Request(id uint16, params []byte) []byte {
 	out := make([]byte, headBytes+len(params))
-	le.PutUint16(out[0:], uint16(len(out)-4)&0x0fff)
+	le.PutUint16(out[0:], uint16(len(out)-4)&0x0fff) // #nosec G115 -- a request's parameters are fixed structures: under 4 KiB, and masked to 12 bits
 	out[2] = frameType
 	le.PutUint16(out[8:], id)
 	le.PutUint16(out[10:], id>>10)
 	le.PutUint16(out[12:], hostTask)
-	le.PutUint16(out[14:], uint16(len(params)))
+	le.PutUint16(out[14:], uint16(len(params))) // #nosec G115 -- a request's parameters are fixed structures: under 4 KiB
 	copy(out[headBytes:], params)
 	return out
 }
@@ -136,7 +136,7 @@ func ChannelConfig(with5G bool) []byte {
 	for i, c := range five {
 		putChannel(p[channelBytes*(channelsMax2G+i):], c)
 	}
-	p[252], p[253] = byte(len(two)), byte(len(five))
+	p[252], p[253] = byte(len(two)), byte(len(five)) // #nosec G115 -- the two bands' channel lists: 14 and 25 entries at most
 	return Request(MsgChannels, p)
 }
 
@@ -179,7 +179,7 @@ func ScanStart(iface byte, channels []Channel) []byte {
 	for i := 352; i < 358; i++ {
 		p[i] = 0xff // any access point
 	}
-	p[366], p[367], p[368] = iface, byte(len(channels)), 1 // one name, of no length: any
+	p[366], p[367], p[368] = iface, byte(len(channels)), 1 // #nosec G115 -- a band's channel list: 25 entries at most (and one name, of no length: any)
 	return Request(MsgScanStart, p)
 }
 

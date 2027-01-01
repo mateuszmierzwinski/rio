@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/ipp"
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/printing"
@@ -44,10 +45,22 @@ func printerAddress(host, name string) string { return "ipp://" + host + "/print
 
 func jobAddress(host string, id int) string { return fmt.Sprintf("ipp://%s/jobs/%d", host, id) }
 
+// whole32 gives n as IPP's 32-bit integer; one that does not fit stops at
+// the largest or the smallest there is.
+func whole32(n int64) int32 {
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if n < math.MinInt32 {
+		return math.MinInt32
+	}
+	return int32(n) // #nosec G115 -- inside 32 bits by the two checks above
+}
+
 // addJob puts a job's attributes in a new job group.
 func addJob(m *ipp.Message, host string, j printing.Job) {
 	m.NewGroup(ipp.TagJob)
-	m.Add(ipp.TagJob, "job-id", ipp.Integer(int32(j.ID)))
+	m.Add(ipp.TagJob, "job-id", ipp.Integer(whole32(int64(j.ID))))
 	m.Add(ipp.TagJob, "job-uri", ipp.String(ipp.TagURI, jobAddress(host, j.ID)))
 	m.Add(ipp.TagJob, "job-printer-uri", ipp.String(ipp.TagURI, printerAddress(host, j.Printer)))
 	m.Add(ipp.TagJob, "job-state", ipp.Enum(j.State))
@@ -55,8 +68,8 @@ func addJob(m *ipp.Message, host string, j printing.Job) {
 	m.Add(ipp.TagJob, "job-state-message", ipp.String(ipp.TagText, j.Said))
 	m.Add(ipp.TagJob, "job-name", ipp.String(ipp.TagName, j.Title))
 	m.Add(ipp.TagJob, "job-originating-user-name", ipp.String(ipp.TagName, j.User))
-	m.Add(ipp.TagJob, "job-k-octets", ipp.Integer(int32((j.Bytes+1023)/1024)))
-	m.Add(ipp.TagJob, "time-at-creation", ipp.Integer(int32(j.Created.Unix())))
+	m.Add(ipp.TagJob, "job-k-octets", ipp.Integer(whole32((j.Bytes+1023)/1024)))
+	m.Add(ipp.TagJob, "time-at-creation", ipp.Integer(whole32(j.Created.Unix())))
 }
 
 // addPrinter puts a printer's attributes in a new printer group: what the

@@ -94,7 +94,7 @@ func TestTheNameServiceAnswersOnItsSocketUntilToldToStop(t *testing.T) {
 		close(done)
 	}()
 	client, _ := net.Dial("udp", socket.LocalAddr().String())
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	_, _ = client.Write(aQuery(1))
 	_ = client.SetReadDeadline(time.Now().Add(3 * time.Second))
 	answer := make([]byte, 600)

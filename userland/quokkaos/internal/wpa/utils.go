@@ -101,12 +101,12 @@ func micOK(kck Key, f Frame) bool {
 func BuildFrame(info uint16, replay uint64, nonce Nonce, data []byte, kck Key) []byte {
 	out := make([]byte, offData+len(data))
 	out[0], out[1] = eapolVersion, eapolKeyType
-	be.PutUint16(out[2:], uint16(keyFixed+len(data)))
+	be.PutUint16(out[2:], uint16(keyFixed+len(data))) // #nosec G115 -- key data is an element and a wrapped key: under 256 bytes
 	out[eapolHead] = descriptorRSN
 	be.PutUint16(out[offInfo:], info)
 	be.PutUint64(out[offReplay:], replay)
 	copy(out[offNonce:], nonce[:])
-	be.PutUint16(out[offDataLen:], uint16(len(data)))
+	be.PutUint16(out[offDataLen:], uint16(len(data))) // #nosec G115 -- key data is an element and a wrapped key: under 256 bytes
 	copy(out[offData:], data)
 	code := mic(kck, out)
 	copy(out[offMIC:], code[:])
@@ -159,7 +159,7 @@ func Unwrap(kek Key, wrapped []byte) ([]byte, error) {
 	for j := 5; j >= 0; j-- {
 		for i := n; i >= 1; i-- {
 			copy(b[:8], a[:])
-			be.PutUint64(b[:8], be.Uint64(b[:8])^uint64(n*j+i))
+			be.PutUint64(b[:8], be.Uint64(b[:8])^uint64(n*j+i)) // #nosec G115 -- the key wrap's counter: blocks times six rounds, a few hundred
 			copy(b[8:], r[8*(i-1):8*i])
 			block.Decrypt(b[:], b[:])
 			copy(a[:], b[:8])

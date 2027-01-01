@@ -116,7 +116,7 @@ func managementHead(subtype byte, to, from, network Address) []byte {
 }
 
 func element(id byte, body []byte) []byte {
-	return append([]byte{id, byte(len(body))}, body...)
+	return append([]byte{id, byte(len(body))}, body...) // #nosec G115 -- an element's body is built here from fixed parts: under 255 bytes
 }
 
 // capability is what the network says of itself in two bytes: an access point's, with short slots, and guarded unless it is open.
@@ -125,7 +125,7 @@ func (a AccessPoint) capability() []byte {
 	if !a.Open {
 		c |= capabilityPrivacy
 	}
-	return []byte{byte(c), byte(c >> 8)}
+	return []byte{byte(c), byte(c >> 8)} // #nosec G115 -- a 16-bit value written low byte first
 }
 
 // describes is what a beacon and a probe response have in common before
@@ -137,7 +137,7 @@ func (a AccessPoint) describes(subtype byte, to Address) []byte {
 	f = append(f, a.capability()...)
 	f = append(f, element(elementSSID, []byte(a.SSID))...)
 	f = append(f, element(elementRates, firstRates)...)
-	return append(f, element(elementChannel, []byte{byte(a.Channel)})...)
+	return append(f, element(elementChannel, []byte{byte(a.Channel)})...) // #nosec G115 -- a channel is 1 to 13, checked when the settings are read
 }
 
 // follows is what comes after the traffic map: how old stations are
@@ -196,7 +196,7 @@ func (a AccessPoint) Start() []byte {
 	beacon, mapAt := a.Beacon()
 	p := make([]byte, apStartBytes)
 	basic := basicRates(append(append([]byte{}, firstRates...), moreRates...))
-	p[0] = byte(copy(p[1:13], basic))
+	p[0] = byte(copy(p[1:13], basic)) // #nosec G115 -- copy gives at most the twelve bytes of room
 	le.PutUint16(p[14:], a.MHz())
 	p[16], p[18] = Band2G4, txPowerDBm
 	le.PutUint32(p[20:], uint32(a.MHz()))

@@ -106,7 +106,7 @@ func (a AccessPoint) Deauth(to Address, reason uint16) []byte {
 func StationAdd(iface byte, station Address, rates []byte, aid uint16) []byte {
 	p := make([]byte, stationAddBytes)
 	copy(p[0:], station[:])
-	p[6] = byte(copy(p[7:7+ratesMost], rates))
+	p[6] = byte(copy(p[7:7+ratesMost], rates)) // #nosec G115 -- copy gives at most ratesMost
 	le.PutUint32(p[120:], stationFlagsPlain)
 	le.PutUint16(p[124:], aid)
 	p[129] = iface

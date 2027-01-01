@@ -18,7 +18,7 @@ func flagsFor(name, usage, about string, out io.Writer) *flag.FlagSet {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(out)
 	flags.Usage = func() {
-		fmt.Fprintf(out, "Usage: %s %s\n\n%s\n\nOptions:\n", name, usage, about)
+		_, _ = fmt.Fprintf(out, "Usage: %s %s\n\n%s\n\nOptions:\n", name, usage, about)
 		flags.PrintDefaults()
 	}
 	return flags
@@ -41,12 +41,12 @@ func (t lpTool) Run(args []string, out io.Writer) error {
 		return t.print(*printer, orElse(*title, "(standard input)"), os.Stdin, out)
 	}
 	for _, path := range flags.Args() {
-		file, err := os.Open(path)
+		file, err := os.Open(path) // #nosec G304 -- the file its user names on the command line
 		if err != nil {
 			return err
 		}
 		err = t.print(*printer, orElse(*title, filepath.Base(path)), file, out)
-		file.Close()
+		_ = file.Close()
 		if err != nil {
 			return err
 		}
@@ -71,7 +71,7 @@ func (t lpTool) print(printer, title string, document io.Reader, out io.Writer) 
 		return err
 	}
 	id, _ := answer.Number(attrJobID)
-	fmt.Fprintf(out, "request id is %d (1 file(s))\n", id)
+	_, _ = fmt.Fprintf(out, "request id is %d (1 file(s))\n", id)
 	return nil
 }
 
@@ -108,10 +108,10 @@ func (t lpstatTool) Run(args []string, out io.Writer) error {
 func (t lpstatTool) showDefault(out io.Writer) {
 	answer, err := t.service.Ask(t.client.request(ipp.OpCupsGetDefault, ""), nil)
 	if err != nil {
-		fmt.Fprintln(out, "no system default destination")
+		_, _ = fmt.Fprintln(out, "no system default destination")
 		return
 	}
-	fmt.Fprintf(out, "system default destination: %s\n", answer.Text("printer-name"))
+	_, _ = fmt.Fprintf(out, "system default destination: %s\n", answer.Text("printer-name"))
 }
 
 func (t lpstatTool) showPrinters(out io.Writer) error {
@@ -124,7 +124,7 @@ func (t lpstatTool) showPrinters(out io.Writer) error {
 			continue
 		}
 		one := ipp.Message{Groups: []ipp.Group{g}}
-		fmt.Fprintf(out, "printer %s  driver %s  device %s\n", one.Text("printer-name"), one.Text("printer-make-and-model"), one.Text("device-uri"))
+		_, _ = fmt.Fprintf(out, "printer %s  driver %s  device %s\n", one.Text("printer-name"), one.Text("printer-make-and-model"), one.Text("device-uri"))
 	}
 	return nil
 }
@@ -143,7 +143,7 @@ func (t lpstatTool) showJobs(which string, out io.Writer) error {
 		one := ipp.Message{Groups: []ipp.Group{g}}
 		id, _ := one.Number(attrJobID)
 		state, _ := one.Number("job-state")
-		fmt.Fprintf(out, "%d  %s  %s  %s  %s\n", id, one.Text("job-originating-user-name"), stateWord(state), one.Text("job-name"), one.Text("job-state-message"))
+		_, _ = fmt.Fprintf(out, "%d  %s  %s  %s  %s\n", id, one.Text("job-originating-user-name"), stateWord(state), one.Text("job-name"), one.Text("job-state-message"))
 	}
 	return nil
 }
@@ -208,12 +208,12 @@ func (t cancelTool) Run(args []string, out io.Writer) error {
 		return errUsage
 	}
 	for _, arg := range flags.Args() {
-		id, err := strconv.Atoi(arg)
+		id, err := strconv.ParseInt(arg, 10, 32)
 		if err != nil {
 			return fmt.Errorf("%q is no job's number", arg)
 		}
 		request := t.client.request(ipp.OpCancelJob, "")
-		request.Add(ipp.TagOperation, attrJobID, ipp.Integer(int32(id)))
+		request.Add(ipp.TagOperation, attrJobID, ipp.Integer(int32(id))) // #nosec G115 -- parsed as 32 bits above
 		if _, err := t.service.Ask(request, nil); err != nil {
 			return err
 		}

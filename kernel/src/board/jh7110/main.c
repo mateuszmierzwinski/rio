@@ -68,6 +68,7 @@
 #include "kernel/hiddev.h"
 #include "kernel/usbaudio.h"
 #include "kernel/usbbt.h"
+#include "kernel/usbbulk.h"
 #include "kernel/usbraw.h"
 #include "kernel/usbwifi.h"
 #include "kernel/usbconfig.h"
@@ -2733,6 +2734,7 @@ static void start_the_usb_sound(void) {
     (void)procfs_add_writer("/proc/usbconfig", usb_config_asked);
     (void)procfs_add("/proc/usbbt", usbbt_text);
     (void)procfs_add("/proc/usbraw", usbraw_text);
+    (void)procfs_add("/proc/usbbulk", usbbulk_text);
     (void)procfs_add("/proc/usbwifi", usbwifi_text);
     for (uint32_t device = 0; device < count; device++) {
         (void)usbaudio_attach(device);
@@ -2740,6 +2742,7 @@ static void start_the_usb_sound(void) {
         (void)usbbt_attach(device);
         if (usbwifi_attach(device) == KERR_NOENT) {
             usbraw_came(device); /* a Wi-Fi adapter is its maker's own too, and is not a program's to hold raw */
+            usbbulk_came(device);
         }
     }
 }
@@ -2824,6 +2827,7 @@ static void usb_device_came(uint32_t device) {
     (void)usbbt_attach(device);
     if (usbwifi_attach(device) == KERR_NOENT) {
         usbraw_came(device);
+        usbbulk_came(device);
     }
 }
 
@@ -2834,6 +2838,7 @@ static void usb_device_went(uint32_t device) {
     (void)usbvideo_gone(device);
     (void)usbbt_gone(device);
     (void)usbraw_gone(device);
+    (void)usbbulk_gone(device);
     (void)usbwifi_gone(device);
     usb_devices_waiting &= ~(1u << device);
     if (n >= 0) {
@@ -2885,6 +2890,7 @@ static void start_the_keyboards_and_mice(void) {
     start_the_usb_disks();
     (void)usbbt_install(&root_only); /* before the devices are looked at: a dongle there at boot is taken then */
     (void)usbraw_install(&root_only);
+    (void)usbbulk_install(&root_only);
     (void)usbwifi_install_with(&root_only, &(struct usbwifi_network){.up = knet_carry_over, .down = knet_carry_back, .serve = knet_serve_over});
     hiddev_other_reports(reports_that_are_no_keyboards);
     start_the_usb_sound();

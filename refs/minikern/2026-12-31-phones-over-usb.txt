@@ -1,0 +1,46 @@
+Phones over USB: MTP, adb, fastboot (plan K10.4), 2026-12-31
+
+What was built
+- kernel: /dev/usbbulk (kernel/src/kernel/usbbulk.c; the requests and the rule of which devices may be held in
+  core/usbraw.{h,c}). Control requests, a pair of bulk endpoints made ready, transfers of up to 32 KiB each way,
+  each waited for. /proc/usbbulk lists every interface a program may open, with its endpoints. Only devices
+  whose every interface is its maker's own (0xff) or a still-image one (6), and that no kernel driver took.
+- QuokkaOS: internal/adapters/usbbulk (the node), internal/ptp (PTP and MTP, reading only), internal/adb (the
+  debugger's protocol: connection, the RSA key a person allows on the phone, a shell command), internal/fastboot
+  (the boot loader's asking commands), cmd/mtp, cmd/adb (which is fastboot too, by its name).
+
+What is proved, and how
+- Against an MTP implementation that is not ours: kernel/test/mtp_qemu_test.sh on the workstation. QEMU 10.1.5's
+  usb-mtp device on a qemu-xhci root port, QuokkaOS's mtpcheck as /init:
+      usb: port 5 slot 1 speed 3: 46f4:0004, class 00, ep0 packet 64
+      mtpcheck: device "QEMU filesharing" by "QEMU"
+      mtpcheck: hello.txt ok 20
+      mtpcheck: big.bin ok 300000
+      mtpcheck: even.bin ok 65536
+      mtpcheck: DCIM/IMG_1.JPG ok 5000
+      mtpcheck: all ok
+      init: /init exited with 0 after 699 syscalls
+  Every byte compared. That run goes through the kernel's listing, the endpoints' opening, bulk transfers both
+  ways from a program, and the session (open, device info, storages, handles, object info, object).
+- Host tests: usbraw_test (the bulk requests, the hold rule, a phone's configuration walked, cut anywhere);
+  ptp (a simulated phone: data in one transfer, in packets, with an empty transfer after, with no length told;
+  a device that lies about counts and lengths, datasets cut at every byte); usbbulk (the node's requests and
+  answers); adb (a simulated phone that checks the signature with the key it was sent, as a device does: a new
+  computer allowed once and known after; a refusal; headers that lie; the key's stored form checked by
+  arithmetic: n0inv and R^2 mod n); fastboot (variables, INFO lines, FAIL, lines without end); mtp and adb
+  commands (names from the device made safe, a second run copies nothing, half a file is not kept).
+
+What is not proved
+- No phone has been plugged in. Not an Android phone's MTP (its vendor extensions, a locked screen, two
+  storages), not an iPhone's pictures (its "Allow" prompt), not adb's key exchange with a real device, not
+  fastboot. QEMU has no adb or fastboot device: those two are proved against our own simulation only.
+- SuperSpeed endpoints with a burst are opened with burst 0 (slower, allowed).
+- One holder at a time: mtp and adb cannot run together.
+- Nothing writes to a device, by design: no push, install, flash or erase.
+
+For Matt, with a phone
+    mtp                        (Android: unlocked, USB set to "File transfer"; iPhone: unlocked, "Allow")
+    mtp ls DCIM
+    mtp pictures /root/Phone
+    adb devices; adb shell getprop ro.product.model     (USB debugging on; allow the key on the screen)
+    fastboot devices; fastboot getvar product           (the phone in its boot loader)

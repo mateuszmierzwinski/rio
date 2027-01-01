@@ -15,7 +15,7 @@ const (
 
 // The names printers give the formats in document-format-supported.
 const (
-	MimePWG = "image/pwg-raster"
+	MimePWG = "image/pwg-raster" // #nosec G101 -- a document format's name
 	MimeURF = "image/urf"
 )
 

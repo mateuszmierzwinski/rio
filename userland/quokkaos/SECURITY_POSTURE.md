@@ -6,6 +6,137 @@ is dated and carries the version it was measured at (MAJOR.MINOR.BUILD, Rule
 28); the entry of a release says RELEASE. The counts are the scanners'; the
 triage beneath them is a person's, or an agent's, reading of the raw reports.
 
+## 2026-12-31 — 1.1.1798779327
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 124 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-31T23:16:40-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+- **What this run covers:** the code as it is committed. The third run was started while two functions were
+  still being split (`ptp`'s exchange, `adb`'s Shell) and a tool's error words changed after it: this run is of
+  the final text.
+- **New code: zero** from every scanner; 124 targets pass under the race detector.
+- **Older, unchanged:** gosec's 9 medium and 1 low (`internal/adapters/osfs`, `internal/adapters/proc`,
+  `cmd/init`, `cmd/qservice`, `cmd/xfscheck`) and gitleaks' test fixture, as on 2026-12-30.
+- **Binnacle:** gate OK on the analysis of 23:16, made after the split; the scan made for the commit is named in
+  its message.
+
+## 2026-12-31 — 1.1.1798776681
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 0 high, 9 medium, 1 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 0 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 124 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-31T21:33:56-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+- **What this run covers:** the second run's findings in the phone tools, fixed (below), and two functions split
+  to the 25-line rule (`ptp`'s exchange, `adb`'s Shell); a response is now checked to be its own request's.
+- **New code: zero** from every scanner; 124 targets pass under the race detector.
+- **Older, unchanged:** gosec's 9 medium and 1 low (`internal/adapters/osfs`, `internal/adapters/proc`, `cmd/init`,
+  `cmd/qservice`, `cmd/xfscheck`: the counts of 2026-12-30) and gitleaks' one, a test fixture's made-up key in
+  `fssd/internal/proto/s3/harness_test.go` (there since the seed commit).
+- **Binnacle:** the line above read an analysis from before this work (21:33). The scan made for the commit is the
+  one that counts; its result is in the commit's message.
+
+## 2026-12-31 — 1.1.1798776103
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 1 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 6 high, 12 medium, 4 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 18 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 0: 124 target(s) passed, 0 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-31T21:33:56-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+- **What this run covers:** the fixes for the first run, and new code: plan K10.4's phone tools (`internal/ptp`,
+  `internal/adb`, `internal/fastboot`, `internal/adapters/usbbulk`, `cmd/mtp`, `cmd/adb`).
+- **The first run's findings are gone** but one: a `#nosec` that stood after another comment on its line was not
+  read (`aicfmac/utils.go`); the reason now leads the comment.
+- **New code, fixed for the third run:** 5 high (G115: lengths and one RSA exponent written as 32 bits: each
+  bounded, said on its line; the exponent is now checked to be positive and inside 32 bits, a key that is not is
+  refused). 3 medium and 3 low in `cmd/mtp` (the files it writes are where its user says, as any file they make:
+  said on the line; three closes whose error changes nothing are marked so). 15 errcheck (prints to the tool's
+  own output), 2 conditions rewritten without a negated group, one unused field of a test, one constant with no
+  comment of its own (golint).
+- **Race detector: clean**, 124 targets: the first run's failure was a test's five-second wait, not a race.
+- **Older, unchanged:** as in the third run's entry.
+
+## 2026-12-31 — 1.1.1798774829
+
+| Check | Result |
+|---|---|
+| run | complete |
+| `golint` | 0 finding(s) |
+| `go vet` | 0 finding(s) |
+| `govulncheck` | 0 called by this code; 0 more in required modules, not called |
+| `gosec` | 47 high, 13 medium, 5 low |
+| `semgrep` (p/golang, p/owasp-top-ten, p/secrets) | 0 finding(s), 0 scan error(s), exit 0 |
+| `golangci-lint` | 26 issue(s) |
+| race detector (`bazel test` with rules_go's race config) | exit 3: 117 target(s) passed, 1 failed, 0 data race report(s) |
+| `gitleaks` | 1 in the working tree, 0 in this path's history |
+| Binnacle (the gate, `gen_binnacle.sh`) | 0 open issue(s), 0 hotspot(s) to review, quality gate OK (analysis of 2026-12-31T21:33:56-0500) |
+| SonarQube (optional) | not read (no sonartoken.txt or no sonar-project.properties) |
+
+### Triage
+
+- **What this run covers:** everything since the run of 2026-12-30: the print service (`cmd/gcupsd`, `cmd/lp`,
+  `internal/ipp`, `internal/raster`, `internal/printing`), Wi-Fi's access point and the welcome page
+  (`internal/aicfmac`, `internal/wpa`, `cmd/wifid`, `cmd/portald`), Bluetooth mice read by their report map
+  (`internal/hidmap`). **This run should have been made with each of those commits and was not**: they went in
+  on Binnacle's gate and the tests alone. Nothing below was exploitable as far as was found, and two things were
+  wrong.
+- **Fixed, real:**
+  - `cmd/gcupsd`'s administrator token was kept in a struct for the life of the service (Rule 22.1). It is in its
+    file only now (root's, 0600, in a folder that is 0750), read for each request that shows one; a file that
+    cannot be read matches nothing (tested).
+  - `/etc/rio/printers.conf` was written 0644. A printer's address may carry a name and a password: 0600.
+  - `cmd/lp cancel` read a job's number with `Atoi` and cut it to 32 bits (G109): parsed as 32 bits, so a number
+    too large is refused where it was wrapped.
+  - A job's number, size and time are IPP 32-bit integers: one that does not fit stops at the largest
+    (`whole32`) where it wrapped (a job made after 2038 would have said 1901).
+  - An IPP name or value longer than 65,535 bytes is cut to that where its length wrapped and the message no
+    longer parsed.
+  - 21 errcheck findings (closes and removes whose error changes nothing, marked so; prints to the tool's own
+    output), 4 conditions rewritten without a negated group, one error value nothing returned, removed.
+- **Said on the line, not changed (38 G115, 2 G101, 1 G304, 1 G301):** conversions bounded by what is built
+  just above them (lengths of fixed structures, copy counts into fixed room, a colour part shifted to a byte,
+  IPP's two's-complement integers), each with its own reason; two constants gosec took for credentials (a
+  path, a MIME type); the file `lp` is told to print; `/etc/rio`'s mode.
+- **Race detector:** `internal/printing`'s two tests that follow a job failed: they waited five seconds for a job
+  that, with the detector on and eight tests beside it, takes longer to turn a page into raster. No race was
+  reported. The wait is a minute now.
+- **Older, unchanged:** gosec's 9 medium and 1 low and gitleaks' test fixture, as on 2026-12-30.
+
 ## 2026-12-30 — 1.1.1798640673
 
 | Check | Result |

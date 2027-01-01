@@ -237,7 +237,7 @@ func interfaceNames(text string, most int, several bool) bool {
 		return false
 	}
 	for _, r := range text {
-		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || several && r == ',') {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && (!several || r != ',') {
 			return false
 		}
 	}

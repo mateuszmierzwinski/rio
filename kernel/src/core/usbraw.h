@@ -86,6 +86,69 @@ bool usbraw_first_interrupt_in(const uint8_t *config, uint32_t len, struct usbra
  * interfaces and each one's class is. */
 bool usbraw_may_hold(uint8_t device_class, const uint8_t *config, uint32_t len);
 
+/* ── bulk transfers: /dev/usbbulk (plan K10.4: phones) ───────────────────
+ *
+ * A second node with a holder of its own (a pad service holds /dev/usbraw
+ * all day), for devices that speak over a pair of bulk endpoints: a phone
+ * or a camera that gives its files (PTP, MTP), Android's debugger and its
+ * boot loader. Written there, one request a write, each answered by one
+ * packet that is there when the write returns:
+ *
+ *     01 ...                     a control request, as above; answered 03
+ *     04 <device> <configuration> <out> <in> <out packet:2> <in packet:2>
+ *         the two bulk endpoints made ready and the device given the
+ *         configuration. Answered `04 <device> <result>`.
+ *     05 <device> <data>         the data (1 to USBRAW_BULK_MAX bytes) sent.
+ *                                Answered `05 <device> <result> <moved:4>`.
+ *     06 <device> <length:4>     up to `length` bytes asked of the device.
+ *                                Answered `06 <device> <result> <bytes>`.
+ *
+ * A result is 0 or the kernel's error made positive: 32 for an endpoint
+ * that stalled (its halt is the program's to clear, by a control request),
+ * 110 for a device that did not answer in thirty seconds. */
+#define USBRAW_BULK_OPEN 4u
+#define USBRAW_BULK_OUT 5u
+#define USBRAW_BULK_IN 6u
+#define USBRAW_BULK_MAX 32768u       /* one transfer */
+#define USBRAW_BULK_PACKET_MAX 1024u /* an endpoint's largest packet: SuperSpeed's */
+#define USBRAW_BULK_ANSWER_MAX (USBRAW_HEAD + USBRAW_BULK_MAX)
+
+struct usbraw_bulk_open {
+    uint8_t device, configuration, out, in;
+    uint16_t packet_out, packet_in;
+};
+
+struct usbraw_bulk_move {
+    uint8_t device;
+    uint32_t length;     /* bytes to send, or the most to take */
+    const uint8_t *data; /* what to send, inside what was written; NULL for a request to take */
+};
+
+/* The request in the `n` bytes written: KERR_OK, or KERR_INVAL for one that
+ * is not whole, names endpoint 0 or an endpoint of the wrong direction, a
+ * packet of 0 or over USBRAW_BULK_PACKET_MAX, or no data or more than
+ * USBRAW_BULK_MAX. */
+int usbraw_parse_bulk_open(const uint8_t *bytes, uint32_t n, struct usbraw_bulk_open *out);
+int usbraw_parse_bulk_out(const uint8_t *bytes, uint32_t n, struct usbraw_bulk_move *out);
+int usbraw_parse_bulk_in(const uint8_t *bytes, uint32_t n, struct usbraw_bulk_move *out);
+
+/* Whether a device may be held through /dev/usbbulk: its device class is
+ * its maker's own (0xff), or its configuration has interfaces and each is
+ * its maker's own or a still-image one (6: PTP, MTP). A phone that also
+ * shows a disk or a sound card is the kernel's. */
+bool usbraw_may_hold_in_bulk(uint8_t device_class, const uint8_t *config, uint32_t len);
+
+/* An interface with a bulk endpoint each way: what a program opens. */
+struct usbraw_bulk_interface {
+    uint8_t number, class, subclass, protocol, configuration, out, in;
+    uint16_t packet_out, packet_in;
+};
+
+/* The interfaces in `len` bytes of a configuration descriptor that have a
+ * bulk OUT and a bulk IN endpoint (their first setting, the first endpoint
+ * of each direction), into `out`: how many, at most `max`. */
+uint32_t usbraw_bulk_interfaces(const uint8_t *config, uint32_t len, struct usbraw_bulk_interface *out, uint32_t max);
+
 /* The packets waiting to be read, oldest first. One that finds no room
  * pushes the oldest out (a pad's newest report is the one that matters) and
  * each pushed out is counted. */

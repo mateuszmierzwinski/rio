@@ -12,12 +12,12 @@ var le = binary.LittleEndian
 // bytes, the message's id, to and from, its parameters' length, and them.
 func Request(id uint16, params []byte) []byte {
 	out := make([]byte, headBytes+len(params))
-	le.PutUint16(out[0:], uint16(len(out)-4)&0x0fff)
+	le.PutUint16(out[0:], uint16(len(out)-4)&0x0fff) // #nosec G115 -- the boot ROM's requests are a block at most: under 4 KiB, and masked to 12 bits
 	out[2] = frameType
 	le.PutUint16(out[8:], id)
 	le.PutUint16(out[10:], debugTask)
 	le.PutUint16(out[12:], hostTask)
-	le.PutUint16(out[14:], uint16(len(params)))
+	le.PutUint16(out[14:], uint16(len(params))) // #nosec G115 -- the boot ROM's requests are a block at most: under 4 KiB
 	copy(out[headBytes:], params)
 	return out
 }
@@ -52,7 +52,7 @@ func BlockWriteRequest(addr uint32, data []byte) ([]byte, error) {
 	}
 	params := make([]byte, 8+BlockBytes)
 	le.PutUint32(params[0:], addr)
-	le.PutUint32(params[4:], uint32(len(data)))
+	le.PutUint32(params[4:], uint32(len(data))) // #nosec G115 -- at most BlockBytes, checked above
 	copy(params[8:], data)
 	return Request(MsgBlockWrite, params), nil
 }
@@ -79,7 +79,7 @@ func Replies(transfer []byte) []Reply {
 
 // SiliconFrom is the chip from its revision register and the word at address 4.
 func SiliconFrom(revisionWord, subWord uint32) Silicon {
-	return Silicon{Revision: byte(revisionWord >> 16), SubRevision: byte(subWord >> 4)}
+	return Silicon{Revision: byte(revisionWord >> 16), SubRevision: byte(subWord >> 4)} // #nosec G115 -- a field of the word shifted into a byte, its high bits not wanted
 }
 
 // NamesFor are the maker's file names for this chip.

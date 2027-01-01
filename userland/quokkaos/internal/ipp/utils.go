@@ -12,7 +12,7 @@ func Integer(n int32) Value { return four(TagInteger, n) }
 func Enum(n int32) Value { return four(TagEnum, n) }
 
 func four(tag Tag, n int32) Value {
-	return Value{Tag: tag, Bytes: binary.BigEndian.AppendUint32(nil, uint32(n))}
+	return Value{Tag: tag, Bytes: binary.BigEndian.AppendUint32(nil, uint32(n))} // #nosec G115 -- IPP's integers are 32 bits in two's complement on the wire
 }
 
 // Boolean is a value of one byte.
@@ -37,9 +37,9 @@ func Strings(tag Tag, texts ...string) []Value {
 
 // Resolution is dots across and down an inch.
 func Resolution(across, down int32) Value {
-	b := binary.BigEndian.AppendUint32(nil, uint32(across))
-	b = binary.BigEndian.AppendUint32(b, uint32(down))
-	return Value{Tag: TagResolution, Bytes: append(b, 3)} // 3: dots an inch
+	b := binary.BigEndian.AppendUint32(nil, uint32(across)) // #nosec G115 -- IPP's integers are 32 bits in two's complement on the wire
+	b = binary.BigEndian.AppendUint32(b, uint32(down))      // #nosec G115 -- IPP's integers are 32 bits in two's complement on the wire
+	return Value{Tag: TagResolution, Bytes: append(b, 3)}   // 3: dots an inch
 }
 
 // Int reads a number or an enum.
@@ -47,7 +47,7 @@ func (v Value) Int() (int32, error) {
 	if len(v.Bytes) != 4 {
 		return 0, ErrWrongLength
 	}
-	return int32(binary.BigEndian.Uint32(v.Bytes)), nil
+	return int32(binary.BigEndian.Uint32(v.Bytes)), nil // #nosec G115 -- IPP's integers are 32 bits in two's complement on the wire
 }
 
 // Text reads a value as its text.
@@ -58,7 +58,7 @@ func (v Value) DotsAnInch() (across, down int32, err error) {
 	if v.Tag != TagResolution || len(v.Bytes) != 9 {
 		return 0, 0, ErrWrongLength
 	}
-	return int32(binary.BigEndian.Uint32(v.Bytes)), int32(binary.BigEndian.Uint32(v.Bytes[4:])), nil
+	return int32(binary.BigEndian.Uint32(v.Bytes)), int32(binary.BigEndian.Uint32(v.Bytes[4:])), nil // #nosec G115 -- IPP's integers are 32 bits in two's complement on the wire
 }
 
 // NewRequest is a request for an operation, with the two attributes every
@@ -155,6 +155,9 @@ func (m Message) Encode() []byte {
 	return append(b, byte(TagEnd))
 }
 
+// lengthMost is the longest name or value the wire's 16-bit length carries.
+const lengthMost = 0xffff
+
 // appendAttribute writes an attribute: its first value with the name, the others with none.
 func appendAttribute(b []byte, a Attribute) []byte {
 	for i, v := range a.Values {
@@ -162,11 +165,18 @@ func appendAttribute(b []byte, a Attribute) []byte {
 		if i > 0 {
 			name = ""
 		}
+		value := v.Bytes
+		if len(name) > lengthMost {
+			name = name[:lengthMost]
+		}
+		if len(value) > lengthMost {
+			value = value[:lengthMost]
+		}
 		b = append(b, byte(v.Tag))
-		b = binary.BigEndian.AppendUint16(b, uint16(len(name)))
+		b = binary.BigEndian.AppendUint16(b, uint16(len(name))) // #nosec G115 -- cut to lengthMost above
 		b = append(b, name...)
-		b = binary.BigEndian.AppendUint16(b, uint16(len(v.Bytes)))
-		b = append(b, v.Bytes...)
+		b = binary.BigEndian.AppendUint16(b, uint16(len(value))) // #nosec G115 -- cut to lengthMost above
+		b = append(b, value...)
 	}
 	return b
 }

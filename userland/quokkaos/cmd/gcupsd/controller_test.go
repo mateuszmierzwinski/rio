@@ -105,7 +105,7 @@ func (h *house) ask(t *testing.T, request ipp.Message, document []byte, word str
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer answer.Body.Close()
+	defer func() { _ = answer.Body.Close() }()
 	m, err := ipp.Decode(answer.Body)
 	if err != nil {
 		t.Fatalf("the answer is not IPP: %v", err)

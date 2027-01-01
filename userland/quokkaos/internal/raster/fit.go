@@ -59,7 +59,7 @@ func (f *Fitted) Line(y int, into []byte) {
 func onWhite(c color.Color) color.RGBA {
 	r, g, b, a := c.RGBA() // each already multiplied by a, of 65535
 	white := 0xffff - a
-	return color.RGBA{R: uint8((r + white) >> 8), G: uint8((g + white) >> 8), B: uint8((b + white) >> 8), A: 0xff}
+	return color.RGBA{R: uint8((r + white) >> 8), G: uint8((g + white) >> 8), B: uint8((b + white) >> 8), A: 0xff} // #nosec G115 -- a 16-bit colour part and white under it, shifted down to eight bits
 }
 
 // putDot writes a dot in colour, or as the grey it is as bright as.
@@ -68,7 +68,7 @@ func putDot(into []byte, c color.RGBA, colour bool) {
 		into[0], into[1], into[2] = c.R, c.G, c.B
 		return
 	}
-	into[0] = uint8((299*int(c.R) + 587*int(c.G) + 114*int(c.B)) / 1000)
+	into[0] = uint8((299*int(c.R) + 587*int(c.G) + 114*int(c.B)) / 1000) // #nosec G115 -- a weighted mean of three bytes is a byte
 }
 
 // IsGrey says whether a picture has no colour in it, looking at a grid of

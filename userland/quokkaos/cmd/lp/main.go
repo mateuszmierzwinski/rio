@@ -13,7 +13,7 @@ import (
 
 const (
 	serverAddress = "127.0.0.1:631"
-	tokenPath     = "/run/gcups/admin"
+	tokenPath     = "/run/gcups/admin" // #nosec G101 -- where the token is kept, not a token
 )
 
 // toolsOf gives the tools by the names the program is run under.

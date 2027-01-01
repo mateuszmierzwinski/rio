@@ -14,5 +14,4 @@ var (
 	errNoKey            = errors.New("no key is kept for that network: wifid -password <name>")
 	errAPRefused        = errors.New("the adapter would not become an access point")
 	errBeaconTooLong    = errors.New("the network's name makes its beacon longer than the adapter takes")
-	errNoHotspotKey     = errors.New("no password is kept for the hotspot: wifid -password <its name>")
 )

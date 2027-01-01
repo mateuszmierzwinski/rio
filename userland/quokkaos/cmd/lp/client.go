@@ -64,7 +64,7 @@ func (c *client) Ask(request ipp.Message, document io.Reader) (ipp.Message, erro
 	if err != nil {
 		return ipp.Message{}, errNoService
 	}
-	defer answer.Body.Close()
+	defer func() { _ = answer.Body.Close() }()
 	m, err := ipp.Decode(io.LimitReader(answer.Body, answerMost))
 	if err != nil {
 		return ipp.Message{}, err

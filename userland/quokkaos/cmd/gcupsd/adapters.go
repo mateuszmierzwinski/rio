@@ -56,7 +56,7 @@ func (t *httpTransport) Do(ctx context.Context, uri string, request ipp.Message,
 	if err != nil {
 		return ipp.Message{}, err
 	}
-	defer answer.Body.Close()
+	defer func() { _ = answer.Body.Close() }()
 	if answer.StatusCode != http.StatusOK {
 		return ipp.Message{}, fmt.Errorf("%w: HTTP %d", errPrinterHTTP, answer.StatusCode)
 	}
@@ -94,7 +94,7 @@ func (f fileStore) Load() ([]printing.Printer, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	var printers []printing.Printer
 	def := ""
 	lines := bufio.NewScanner(file)
@@ -121,10 +121,10 @@ func (f fileStore) Save(printers []printing.Printer, def string) error {
 	for _, p := range printers {
 		fmt.Fprintf(&b, "printer=%s %s %s\n", p.Name, p.Driver, p.URI)
 	}
-	if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil { // #nosec G301 -- /etc/rio is the system's settings folder, read by every program
 		return err
 	}
-	if err := os.WriteFile(f.path+".new", []byte(b.String()), 0o644); err != nil {
+	if err := os.WriteFile(f.path+".new", []byte(b.String()), 0o600); err != nil {
 		return err
 	}
 	return os.Rename(f.path+".new", f.path)
@@ -148,7 +148,7 @@ func (d dirSpool) Put(job int, document io.Reader, most int64) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	n, err := io.Copy(file, io.LimitReader(document, most+1))
 	if err == nil && n > most {
 		err = printing.ErrTooLarge
@@ -168,14 +168,14 @@ func (d dirSpool) Work(job int) (io.ReadWriteSeeker, func(), error) {
 		return nil, nil, err
 	}
 	return file, func() {
-		file.Close()
-		os.Remove(file.Name())
+		_ = file.Close()
+		_ = os.Remove(file.Name())
 	}, nil
 }
 
 // Remove forgets a job's document.
 func (d dirSpool) Remove(job int) {
-	os.Remove(d.name(job, "d"))
+	_ = os.Remove(d.name(job, "d"))
 }
 
 // wallClock is the system's clock.

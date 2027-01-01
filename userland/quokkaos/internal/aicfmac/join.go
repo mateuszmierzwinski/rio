@@ -35,14 +35,14 @@ const EtherTypeEAPOL uint16 = 0x888e
 // itself (the RSN element). The key handshake's frames stay the host's.
 func Connect(iface byte, n Network, elements []byte) []byte {
 	p := make([]byte, connectBytes)
-	p[0] = byte(copy(p[1:33], n.SSID))
+	p[0] = byte(copy(p[1:33], n.SSID)) // #nosec G115 -- copy gives at most the 32 bytes of room
 	copy(p[34:], n.BSSID[:])
 	le.PutUint16(p[40:], n.MHz)
 	p[42] = n.Band
 	le.PutUint32(p[48:], flagHostPort|flagWPAInUse)
 	p[52], p[53] = byte(EtherTypeEAPOL>>8), byte(EtherTypeEAPOL&0xff)
-	le.PutUint16(p[54:], uint16(copy(p[64:64+connectElements], elements)))
-	p[60] = 1 // U-APSD for voice alone
+	le.PutUint16(p[54:], uint16(copy(p[64:64+connectElements], elements))) // #nosec G115 -- copy gives at most connectElements
+	p[60] = 1                                                              // U-APSD for voice alone
 	p[61] = iface
 	return Request(MsgConnect, p)
 }
@@ -110,7 +110,7 @@ type Outgoing struct {
 func DataUnit(o Outgoing) []byte {
 	out := make([]byte, 4+descriptorBytes+len(o.Payload))
 	d := out[4:]
-	le.PutUint16(d[0:], uint16(len(o.Payload)))
+	le.PutUint16(d[0:], uint16(len(o.Payload))) // #nosec G115 -- a frame is an Ethernet payload: at most 1,500 bytes
 	copy(d[8:], o.To[:])
 	copy(d[14:], o.From[:])
 	d[20], d[21] = byte(o.EtherType>>8), byte(o.EtherType&0xff)
@@ -130,7 +130,7 @@ func DataUnit(o Outgoing) []byte {
 			out = append(out, 0)
 		}
 	}
-	le.PutUint16(out[0:], uint16(len(out))&0x0fff)
+	le.PutUint16(out[0:], uint16(len(out))&0x0fff) // #nosec G115 -- a frame and its description: under 4 KiB, and masked to 12 bits
 	out[2] = dataType
 	return out
 }

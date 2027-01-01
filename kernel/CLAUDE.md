@@ -929,6 +929,15 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   to the SPI controller with the signal numbers of the device tree's spi0 group, for `/dev/spidev0.0`. Not
   there: pull-ups and pull-downs, interrupts on an edge, sampling in the kernel with its own clock (what faster
   lines need), and I2C0 and PWM given their pads back once a program took them.
+- **`/dev/usbbulk`: a phone or a camera in a program's hands** (2026-12-31, plan K10.4; `kernel/usbbulk.c`, the
+  requests in `core/usbraw.h`). A second node beside `/dev/usbraw` (which the pad service holds all day), for devices
+  spoken to over a pair of bulk endpoints: control requests, the pair made ready, and transfers of up to 32 KiB each
+  way, each waited for with the kernel lock let go (`busy` keeps a second request out meanwhile). One holder, root's.
+  **Only a device whose every interface is its maker's own (0xff) or a still-image one (6)** and that no driver of
+  the kernel's took; `/proc/usbbulk` lists each such interface with its endpoints, which is all a program needs to
+  open one (`usbraw_bulk_interfaces`, host-tested). A stalled endpoint is the program's to clear. The programs are
+  QuokkaOS's `mtp`, `adb` and `fastboot`. Not proved on a phone: the tests are the parsers' and the programs' own,
+  against simulated devices.
 - **A lock for each address space, behind `minikern.spacelock`** (2026-12-31, plan K4.3 steps 4a and 4b;
   `docs/kernel/locking.md` stage 4). The frame allocator has a spinning lock of its own (`kernel/mem.c`,
   interrupts off while held; `/proc/allocator`). With the option on, whoever holds the kernel lock also holds the

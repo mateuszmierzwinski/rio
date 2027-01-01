@@ -65,7 +65,7 @@ func (r *reader) global(tag byte, data []byte) {
 	case globalReportSize:
 		r.size = int(unsigned & 0xff)
 	case globalReportID:
-		r.id = byte(unsigned)
+		r.id = byte(unsigned) // #nosec G115 -- a report's id is one byte: the item's low byte
 	case globalReportCnt:
 		r.count = int(unsigned & 0xff)
 	}

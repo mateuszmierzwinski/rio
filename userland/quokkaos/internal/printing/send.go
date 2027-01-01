@@ -48,7 +48,7 @@ func (s *service) convert(job Job, p Printer, caps Capabilities, work io.ReadWri
 	if err != nil {
 		return "", err
 	}
-	defer document.Close()
+	defer func() { _ = document.Close() }()
 	format, err := s.parts.Drivers[p.Driver].Convert(document, job.Format, caps, work)
 	if err != nil {
 		return "", err

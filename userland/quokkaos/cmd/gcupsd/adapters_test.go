@@ -61,7 +61,7 @@ func TestTheSpoolKeepsADocumentForRootAloneAndRefusesALongOne(t *testing.T) {
 	}
 	file, _ := spool.Open(7)
 	back, _ := io.ReadAll(file)
-	file.Close()
+	_ = file.Close()
 	if string(back) != "a document" {
 		t.Fatalf("%q", back)
 	}
@@ -122,8 +122,11 @@ func TestTheAdministratorsWordIsRootsFileAndTheDoorIsThisMachinesOnly(t *testing
 	if string(written) != token.Token() || len(token.Token()) != 48 || info.Mode().Perm() != 0o600 {
 		t.Fatalf("token %q, mode %v", written, info.Mode())
 	}
-	if other, _ := newFileToken(path); other.Token() == token.Token() {
-		t.Fatal("two starts made the same word")
+	if other, _ := newFileToken(path); other.Token() == string(written) || other.Token() != token.Token() {
+		t.Fatal("two starts made the same word, or the word is kept somewhere but in the file")
+	}
+	if _ = os.Remove(path); token.Token() != "" {
+		t.Fatal("a word with no file behind it")
 	}
 	if loopbackOnly("127.0.0.1:631") != nil || loopbackOnly("[::1]:631") != nil {
 		t.Fatal("a loopback address was refused")

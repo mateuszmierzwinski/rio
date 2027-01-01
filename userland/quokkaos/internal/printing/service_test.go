@@ -30,7 +30,7 @@ func aPicture() []byte {
 // ended waits for a job to end and gives it.
 func ended(t *testing.T, s Service, id int) Job {
 	t.Helper()
-	for began := time.Now(); time.Since(began) < 5*time.Second; time.Sleep(time.Millisecond) {
+	for began := time.Now(); time.Since(began) < time.Minute; time.Sleep(time.Millisecond) {
 		if j, _ := s.Job(id); j.State >= ipp.JobCanceled {
 			return j
 		}

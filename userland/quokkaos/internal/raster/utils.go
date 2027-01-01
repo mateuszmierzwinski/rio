@@ -19,14 +19,14 @@ const (
 // FileHeader is what a file of `pages` pages begins with.
 func FileHeader(format Format, pages int) []byte {
 	if format == URF {
-		return binary.BigEndian.AppendUint32([]byte("UNIRAST\x00"), uint32(pages))
+		return binary.BigEndian.AppendUint32([]byte("UNIRAST\x00"), uint32(pages)) // #nosec G115 -- a job's pages, counted here: one
 	}
 	return []byte("RaS2")
 }
 
 // put writes a number of four bytes at an offset of a header.
 func put(header []byte, at int, value int) {
-	binary.BigEndian.PutUint32(header[at:], uint32(value))
+	binary.BigEndian.PutUint32(header[at:], uint32(value)) // #nosec G115 -- a page's measures, limited when the page is made (120 million dots)
 }
 
 // pwgSizes fills the fields of a PWG header that say the page's size and how its dots are laid out.
@@ -68,7 +68,7 @@ func PageHeader(format Format, p Page, pages int) []byte {
 // urfPageHeader is a URF page's 32 bytes.
 func urfPageHeader(p Page) []byte {
 	h := make([]byte, urfHeaderBytes)
-	h[0] = byte(8 * p.BytesPerDot())
+	h[0] = byte(8 * p.BytesPerDot()) // #nosec G115 -- a dot is one byte or three
 	h[1] = urfGrey
 	if p.Colour {
 		h[1] = urfColour
@@ -103,7 +103,7 @@ func repeated(line []byte, at, dots, size int) int {
 // literal counts the dots from `at` before two equal ones begin, up to a run's most.
 func literal(line []byte, at, dots, size int) int {
 	n := 1
-	for at+n < dots && n < runMost && !(at+n+1 < dots && sameDot(line, at+n, at+n+1, size)) {
+	for at+n < dots && n < runMost && (at+n+1 >= dots || !sameDot(line, at+n, at+n+1, size)) {
 		n++
 	}
 	return n
@@ -115,7 +115,7 @@ func PackLine(to, line []byte, size int) []byte {
 	dots := len(line) / size
 	for at := 0; at < dots; {
 		if n := repeated(line, at, dots, size); n > 1 {
-			to = append(to, byte(n-1))
+			to = append(to, byte(n-1)) // #nosec G115 -- a literal run is 1 to 128 dots
 			to = append(to, line[at*size:(at+1)*size]...)
 			at += n
 			continue
@@ -124,7 +124,7 @@ func PackLine(to, line []byte, size int) []byte {
 		if n == 1 {
 			to = append(to, 0)
 		} else {
-			to = append(to, byte(257-n))
+			to = append(to, byte(257-n)) // #nosec G115 -- a run is 2 to 128 dots: 257-n is 129 to 255
 		}
 		to = append(to, line[at*size:(at+n)*size]...)
 		at += n

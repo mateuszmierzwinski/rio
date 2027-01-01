@@ -47,7 +47,7 @@ func (f fileResolver) Resolve(query []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(upstreamWait))
 	if _, err := conn.Write(query); err != nil {
 		return nil, err
