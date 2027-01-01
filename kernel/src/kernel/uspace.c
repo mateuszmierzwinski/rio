@@ -4364,15 +4364,28 @@ static void give_the_space_lock(void) {
     }
 }
 
+/* Why a fault was not served under the process's own lock, loosely counted (`/proc/allocator`): no region, a
+ * file's, a shared one, an executable one, other rights or a huge one, a 2 MiB window, a page already mapped
+ * (a copy on write, a stale translation), no frame to spare, a table shared with another process, the rest. */
+static uint64_t declined_why[10];
+
+void uspace_declined_faults(uint64_t out[10]) {
+    for (uint32_t k = 0; k < 10u; k++) {
+        out[k] = declined_why[k];
+    }
+}
+
 /* The region a simple fault at `at` may be served in, for an access that needs `want`; NULL for any other. */
 static const struct vma *plain_region_at(const struct uproc *me, virt_t at, uint32_t want) {
     const struct vma *r = vma_find(&me->vmas, at);
     virt_t base = at & ~(virt_t)(MEGAPAGE_SIZE - 1u);
     if (r == NULL || r->file != NULL || (r->prot & want) == 0 || (r->prot & PROT_EXEC) != 0 ||
         (r->flags & (VMA_SHARED | VMA_HUGE)) != 0) {
+        declined_why[r == NULL ? 0 : r->file != NULL ? 1 : (r->flags & VMA_SHARED) != 0 ? 2 : (r->prot & PROT_EXEC) != 0 ? 3 : 4]++;
         return NULL;
     }
     if (transparent_window(r, base) && pgtable_megapage_free(&me->pt, base)) {
+        declined_why[5]++;
         return NULL; /* a 2 MiB page would be given: the long way knows how */
     }
     return r;
@@ -4384,9 +4397,11 @@ static bool back_a_fresh_page(struct uproc *me, virt_t page, uint32_t prot) {
     uint64_t flags = 0, span = 0;
     uint32_t slot = 0;
     if (pgtable_lookup(&me->pt, page, &there, &flags, &span) || pgtable_swapped_slot(&me->pt, page, &slot)) {
+        declined_why[6]++;
         return false; /* mapped (a copy-on-write store, a stale translation) or out in swap: the long way */
     }
     if (mem_alloc_user_page_when_plenty(&frame) != KERR_OK) {
+        declined_why[7]++;
         return false;
     }
     zero_frames(frame, PAGE_SIZE);
@@ -4406,6 +4421,7 @@ bool uspace_fault_without_the_lock(struct trapframe *tf) {
     bool served = false;
     if (!space_locks_on || me == NULL || me->pt.root == NULL || me->shares_pt || swap_enabled() ||
         sched_current_is_ended() || sched_signal_pending()) {
+        declined_why[me != NULL && me->shares_pt ? 8 : 9]++;
         return false;
     }
     lock = space_lock_of(me);

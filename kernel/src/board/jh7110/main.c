@@ -4167,6 +4167,16 @@ static uint32_t trapcost_file(char *out, uint32_t room) {
     }
     at += (uint32_t)kfmt_snprintf(out + at, room - at, "page_fences: %llu\n", (unsigned long long)mmu_page_fences());
     {
+        uint64_t why[10];
+        uspace_declined_faults(why);
+        at += (uint32_t)kfmt_snprintf(out + at, room - at,
+                                      "faults_declined: no_region %llu file %llu shared %llu executable %llu rights_or_huge %llu megapage %llu "
+                                      "already_mapped %llu no_frame %llu shared_table %llu other %llu\n",
+                                      (unsigned long long)why[0], (unsigned long long)why[1], (unsigned long long)why[2], (unsigned long long)why[3],
+                                      (unsigned long long)why[4], (unsigned long long)why[5], (unsigned long long)why[6], (unsigned long long)why[7],
+                                      (unsigned long long)why[8], (unsigned long long)why[9]);
+    }
+    {
         uint64_t hk[3];
         timer_housekeeping_looks(hk);
         at += (uint32_t)kfmt_snprintf(out + at, room - at, "housekeeping: looks %llu cycles_each %llu of_them_asking_when %llu\n", (unsigned long long)hk[0],
