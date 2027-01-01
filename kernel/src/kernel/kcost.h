@@ -1,0 +1,72 @@
+/* kcost — cycles of named stretches of kernel code, on the ordinary kernel
+ * (the file-operations investigation, 2027-01-01: the counting kernel of
+ * kprof.h overstates whatever calls many small functions).
+ *
+ *   rc = KCOST(KCOST_UNLINK_XFS, xfs_unlink(vol, ...));
+ *
+ * adds the expression's cycles and one to the stretch's count. `/proc/kcost`
+ * prints every stretch that ran: "name count cycles_each"; any write to it
+ * starts the counts again. Loosely counted: no lock, no atomics. A stretch
+ * that sleeps counts its sleep. */
+#ifndef MINIKERN_KERNEL_KCOST_H
+#define MINIKERN_KERNEL_KCOST_H
+
+#include <stdint.h>
+
+enum kcost {
+    KCOST_OPENW_MAY_WRITE,
+    KCOST_OPENW_FORGET_CACHED,
+    KCOST_OPENW_CREATE,
+    KCOST_OPENW_TRUNCATE,
+    KCOST_OPENW_MODE,
+    KCOST_OPENW_PAGES,
+    KCOST_UNLINK_TELL_CACHE,
+    KCOST_UNLINK_ABOUT_TO_CHANGE,
+    KCOST_UNLINK_ENTER,
+    KCOST_UNLINK_LOOKUP,
+    KCOST_UNLINK_XFS,
+    KCOST_UNLINK_SETTLE,
+    KCOST_UNLINK_LEAVE,
+    KCOST_WRITE_ENTER,
+    KCOST_WRITE_LOOKUP,
+    KCOST_WRITE_XFS,
+    KCOST_WRITE_LEAVE,
+    KCOST_TXN_SEAL,
+    KCOST_TXN_LOG,
+    KCOST_TXN_PUT,
+    KCOST_CHECKPOINT,
+    KCOST_SPARE_A,
+    KCOST_SPARE_B,
+    KCOST_SPARE_C,
+    KCOST_COUNT
+};
+
+extern uint64_t kcost_cycles[KCOST_COUNT], kcost_times[KCOST_COUNT];
+
+static inline uint64_t kcost_now(void) {
+    uint64_t c;
+    __asm__ volatile("rdcycle %0" : "=r"(c));
+    return c;
+}
+
+#define KCOST(which, expression)                                  \
+    __extension__({                                               \
+        uint64_t kcost_from_ = kcost_now();                       \
+        __typeof__(expression) kcost_value_ = (expression);       \
+        kcost_cycles[which] += kcost_now() - kcost_from_;         \
+        kcost_times[which]++;                                     \
+        kcost_value_;                                             \
+    })
+
+#define KCOST_VOID(which, statement)                              \
+    do {                                                          \
+        uint64_t kcost_from_ = kcost_now();                       \
+        statement;                                                \
+        kcost_cycles[which] += kcost_now() - kcost_from_;         \
+        kcost_times[which]++;                                     \
+    } while (0)
+
+uint32_t kcost_file(char *out, uint32_t room);
+int32_t kcost_write(const char *text, uint32_t n);
+
+#endif

@@ -108,18 +108,28 @@ static void seal_what_is_owed(struct bbuf *b, uint32_t len) {
 }
 
 /* Logs what the transaction holds, in one commit, and lets the blocks go. */
+static uint64_t txn_blocks_committed, txn_commits;
+
+void xfs_txn_sizes(uint64_t *commits, uint64_t *blocks) {
+    *commits = txn_commits, *blocks = txn_blocks_committed;
+}
+
 static int commit(struct xfs *fs, struct xfs_txn *t) {
     int rc = KERR_OK;
     if (t->n == 0 && t->ncancel == 0) {
         return KERR_OK;
     }
+    xfs_step(XFS_STEP_TXN_SEAL);
     for (uint32_t i = 0; i < t->n; i++) {
         seal_what_is_owed(t->joined[i], fs->cache->dev->block_size);
         t->block[i] = t->joined[i]->lba;
     }
+    xfs_step(XFS_STEP_TXN_LOG);
     if (xfs_writable(fs) && fs->log_cache != NULL) {
         rc = xfs_log_transaction(fs, t->cancel, t->ncancel, t->block, t->n);
     }
+    xfs_step(XFS_STEP_TXN_LET_GO);
+    txn_blocks_committed += t->n, txn_commits++;
     for (uint32_t i = 0; i < t->n; i++) {
         note_logged(t, t->block[i]);
         bcache_put(fs->cache, t->joined[i]);
@@ -176,7 +186,9 @@ void xfs_txn_attach(struct xfs *fs) {
 void xfs_txn_begin(struct xfs *fs) {
     struct xfs_txn *t = txn_of(fs);
     t->fs = fs; /* the record the caller holds now: a mount's may have been copied since */
-    t->depth++;
+    if (t->depth++ == 0) {
+        xfs_step(XFS_STEP_OPERATION);
+    }
 }
 
 int xfs_txn_end(struct xfs *fs, int rc) {
@@ -184,6 +196,7 @@ int xfs_txn_end(struct xfs *fs, int rc) {
     int committed = KERR_OK;
     if (t->depth > 0 && --t->depth == 0) {
         committed = commit(fs, t);
+        xfs_step(XFS_STEP_NONE);
         committed = committed != KERR_OK ? committed : checkpoint_if_crowded(fs, t);
     }
     return rc != KERR_OK ? rc : committed;

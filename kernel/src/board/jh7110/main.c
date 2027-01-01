@@ -134,6 +134,7 @@
 #include "drivers/temp_jh7110.h"
 #include "drivers/crypto_jh7110.h"
 #include "kernel/hwhash.h"
+#include "kernel/kcost.h"
 #include "kernel/kprof.h"
 #include "kernel/pcsample.h"
 #include "drivers/trng_jh7110.h"
@@ -4250,6 +4251,8 @@ static uint32_t hwcryptobench_file(char *out, uint32_t room) {
 static void start_the_crypto_engine(const struct fdt *fdt) {
     int rc = crypto_jh7110_init(&soc_crypto, fdt);
     bool abc, block, aes;
+    (void)procfs_add("/proc/kcost", kcost_file);
+    (void)procfs_add_writer("/proc/kcost", kcost_write);
     (void)procfs_add("/proc/kprof", kprof_file);
     (void)procfs_add_writer("/proc/kprof", kprof_write);
     (void)procfs_add("/proc/trapcost", trapcost_file);

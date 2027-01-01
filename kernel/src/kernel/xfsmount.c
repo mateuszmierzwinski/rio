@@ -3,6 +3,7 @@
 #include "kernel/wallclock.h"
 
 #include "kernel/hwhash.h"
+#include "kernel/kcost.h"
 #include "lib/sha256.h"
 
 #include <stddef.h>
@@ -1296,7 +1297,25 @@ static int settle_later(struct xfs *vol) {
 static uint64_t tag_before_the_steps;
 static bool in_steps;
 
+/* The cycles each of the filesystem's steps took, for `/proc/kcost`. */
+static uint32_t step_timed;
+static uint64_t step_since;
+
+static void time_the_step(uint32_t step) {
+    static const uint8_t slot[16] = {0, KCOST_CHECKPOINT, KCOST_SPARE_B, KCOST_SPARE_B, KCOST_SPARE_B, KCOST_SPARE_C, KCOST_SPARE_C,
+                                     KCOST_SPARE_C, KCOST_SPARE_B, KCOST_TXN_SEAL, KCOST_TXN_LOG, KCOST_TXN_PUT, KCOST_SPARE_A,
+                                     KCOST_WRITE_ENTER, KCOST_WRITE_LOOKUP, KCOST_WRITE_LEAVE};
+    uint64_t now = kcost_now();
+    if (step_timed != 0u && step_timed < 16u) {
+        kcost_cycles[slot[step_timed]] += now - step_since;
+        kcost_times[slot[step_timed]]++;
+    }
+    step_timed = step;
+    step_since = now;
+}
+
 static void tag_the_step(uint32_t step) {
+    time_the_step(step);
     if (step == XFS_STEP_NONE) {
         if (in_steps) {
             klock_tag(tag_before_the_steps);
@@ -1595,8 +1614,8 @@ static int dir_and_leaf(struct xfs *vol, const char *within, char *dir, uint32_t
                         const char **leaf, uint32_t *namelen);
 
 int xfsmount_unlink_path(const char *path) {
-    tell_the_cache(path, true);
-    about_to_change(path);
+    KCOST_VOID(KCOST_UNLINK_TELL_CACHE, tell_the_cache(path, true));
+    KCOST_VOID(KCOST_UNLINK_ABOUT_TO_CHANGE, about_to_change(path));
     return remove_path(path, false);
 }
 
@@ -1614,14 +1633,14 @@ static int remove_in(struct xfs *vol, const char *within, bool directory) {
     const char *leaf = NULL;
     uint32_t len;
     int rc = split_parent(within, parent, sizeof parent, &leaf);
-    rc = rc != KERR_OK ? rc : xfs_path_lookup(vol, parent, &dir);
+    rc = rc != KERR_OK ? rc : KCOST(KCOST_UNLINK_LOOKUP, xfs_path_lookup(vol, parent, &dir));
     if (rc != KERR_OK) {
         return rc;
     }
     len = name_length(leaf);
     rc = directory ? xfs_rmdir(vol, &dir, leaf, len, now_seconds())
-                   : xfs_unlink(vol, &dir, leaf, len, now_seconds());
-    return rc != KERR_OK ? rc : settle_later(vol);
+                   : KCOST(KCOST_UNLINK_XFS, xfs_unlink(vol, &dir, leaf, len, now_seconds()));
+    return rc != KERR_OK ? rc : KCOST(KCOST_UNLINK_SETTLE, settle_later(vol));
 }
 
 static int remove_path(const char *path, bool directory) {
@@ -1631,9 +1650,9 @@ static int remove_path(const char *path, bool directory) {
         return m->ops->unlink(m->self, in);
     }
     const char *within = NULL;
-    struct xfs *vol = enter_path(path, &within, EXCLUSIVE);
+    struct xfs *vol = KCOST(KCOST_UNLINK_ENTER, enter_path(path, &within, EXCLUSIVE));
     int rc = vol == NULL ? KERR_NODEV : remove_in(vol, within, directory);
-    leave_volume(vol);
+    KCOST_VOID(KCOST_UNLINK_LEAVE, leave_volume(vol));
     return rc;
 }
 
@@ -1945,9 +1964,9 @@ int xfsmount_mkdir(const char *path, uint32_t mode) {
  * fourth place in this tree where that split was needed, and the rule has
  * settled into a shape — a function holds *one* inode and hands its caller a
  * number. */
-__attribute__((noinline)) static int find_or_make_leaf(struct xfs *vol, const char *within,
-                                                        const char *leaf, uint32_t leaflen,
-                                                        uint64_t *ino) {
+__attribute__((noinline)) static int find_or_make_leaf_as(struct xfs *vol, const char *within, const char *leaf,
+                                                           uint32_t permissions, bool *made, uint64_t *ino) {
+    uint32_t leaflen = name_length(leaf);
     struct xfs_inode parent;
     int rc = xfs_path_lookup(vol, within[0] == '\0' ? "/" : within, &parent);
     if (rc != KERR_OK) {
@@ -1958,9 +1977,37 @@ __attribute__((noinline)) static int find_or_make_leaf(struct xfs *vol, const ch
     }
     rc = xfs_dir_lookup(vol, &parent, leaf, leaflen, ino);
     if (rc == KERR_NOENT) {
-        rc = xfs_create(vol, &parent, leaf, leaflen, 0100000u | create_permissions(0666u),
-                        now_seconds(), ino);
+        rc = xfs_create(vol, &parent, leaf, leaflen, 0100000u | (permissions & 07777u), now_seconds(), ino);
+        *made = rc == KERR_OK;
     }
+    return rc;
+}
+
+static int find_or_make_leaf(struct xfs *vol, const char *within, const char *leaf, uint32_t leaflen, uint64_t *ino) {
+    bool made = false;
+    (void)leaflen;
+    return find_or_make_leaf_as(vol, within, leaf, create_permissions(0666u), &made, ino);
+}
+
+/* **A new file made whole in one transaction**: there with the mode its creator asked for and nothing in it,
+ * or not there at all (the file-operations investigation, 2027-01-01; Matt: "This should be 1 transaction...
+ * If there is a power cut in between ... we just created file that do not have mode applied"). An `open` that
+ * creates used to be three: the file made with a default mode, then truncated though it was new and empty,
+ * then given its mode. `*made` says whether this call made it; a file that was there already is left as it
+ * is, for the caller to treat as an existing file. KERR_NOTSUP for a path that is not on this kernel's XFS. */
+int xfsmount_make_file(const char *dir, const char *leaf, uint32_t permissions, bool *made) {
+    const char *in = NULL, *within = NULL;
+    struct xfs *vol;
+    uint64_t ino = 0;
+    int rc;
+    *made = false;
+    if (vfs_resolve(dir, &in) != NULL) {
+        return KERR_NOTSUP;
+    }
+    vol = enter_path(dir, &within, EXCLUSIVE);
+    rc = vol == NULL ? KERR_NODEV : find_or_make_leaf_as(vol, within, leaf, permissions, made, &ino);
+    rc = rc != KERR_OK ? rc : settle_later(vol);
+    leave_volume(vol);
     return rc;
 }
 
@@ -1978,7 +2025,7 @@ static int write_leaf_in(struct xfs *vol, const char *within, const struct leaf_
     struct xfs_inode file;
     uint64_t ino = 0;
     uint32_t put = 0;
-    int rc = find_or_make_leaf(vol, within, w->leaf, name_length(w->leaf), &ino);
+    int rc = KCOST(KCOST_WRITE_XFS, find_or_make_leaf(vol, within, w->leaf, name_length(w->leaf), &ino));
     rc = rc != KERR_OK ? rc : xfs_inode_read(vol, ino, &file);
     if (rc != KERR_OK) {
         return rc;

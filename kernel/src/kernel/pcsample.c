@@ -84,3 +84,4 @@ int32_t pcsample_write(const char *text, uint32_t n) {
     __atomic_store_n(&on, text[0] == '1' ? 1u : 0u, __ATOMIC_RELEASE);
     return (int32_t)n;
 }
+

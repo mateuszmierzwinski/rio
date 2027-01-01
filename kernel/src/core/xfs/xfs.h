@@ -575,7 +575,17 @@ typedef int (*xfs_dirent_fn)(void *self, const struct xfs_dirent *entry);
 #define XFS_STEP_BLOCKS_OF_A_WRITE 6u /* each block made writable and filled */
 #define XFS_STEP_SIZE 7u   /* the new length recorded */
 #define XFS_STEP_COMMIT 8u /* a transaction's blocks sealed and put in the log */
+#define XFS_STEP_TXN_SEAL 9u      /* a transaction's blocks given their checksums */
+#define XFS_STEP_TXN_LOG 10u      /* its record built and put in the log's cache */
+#define XFS_STEP_TXN_LET_GO 11u   /* its blocks let go */
+#define XFS_STEP_LOG_PACK 13u     /* a record's header and its sectors' cycle words */
+#define XFS_STEP_LOG_SEAL 14u     /* the record's checksum */
+#define XFS_STEP_LOG_STORE 15u    /* the record into the log's cache */
+#define XFS_STEP_OPERATION 12u    /* an operation's own work, from its transaction's beginning to its commit */
 void xfs_set_step_hook(void (*hook)(uint32_t step));
+void xfs_step(uint32_t which); /* for the transaction code: the same hook */
+/* Transactions committed and the blocks they held, since the start. */
+void xfs_txn_sizes(uint64_t *commits, uint64_t *blocks);
 
 /* **A file's `fsync`**: the log forced to the device and every file's
  * contents written after it; nothing else of a checkpoint. What is in the log is

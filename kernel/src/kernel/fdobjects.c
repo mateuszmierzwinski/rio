@@ -2,6 +2,8 @@
 #include "kernel/filecache.h"
 #include "kernel/chardev.h"
 #include "kernel/fdobjects.h"
+
+#include "kernel/kcost.h"
 #include "kernel/pollwait.h"
 #include "kernel/filepages.h"
 
@@ -1117,23 +1119,39 @@ static const char *readable_writer_path(const struct file *f, bool *is_writer) {
     return *is_writer && w->readable ? w->path : NULL;
 }
 
+/* The file there for the descriptor: **a new one made whole in one transaction**, with its mode and empty
+ * (`xfsmount_make_file`); one that exists, or one on another filesystem, the three steps there always were
+ * (made if it is not there, truncated if asked, its mode set if it was new). */
+static int made_or_opened(const struct writefile *w, const char *path, uint32_t flags, bool existed, uint32_t mode) {
+    bool made = false;
+    int rc = existed ? KERR_NOTSUP
+                     : KCOST(KCOST_OPENW_CREATE, xfsmount_make_file(w->dir, w->leaf, xfsmount_create_permissions(mode & 07777u), &made));
+    if (rc == KERR_OK && made) {
+        return KERR_OK;
+    }
+    if (rc != KERR_OK && rc != KERR_NOTSUP) {
+        return rc;
+    }
+    rc = xfsmount_write_at(w->dir, w->leaf, 0, NULL, 0);
+    rc = rc != KERR_OK || (flags & O_TRUNC) == 0 ? rc : KCOST(KCOST_OPENW_TRUNCATE, xfsmount_truncate_path(path, 0));
+    return rc != KERR_OK ? rc : KCOST(KCOST_OPENW_MODE, apply_create_mode(path, existed, mode));
+}
+
 static int open_for_writing(const char *path, uint32_t flags, uint32_t mode) {
     struct writefile *w;
     struct file *f;
     bool existed = false;
-    int rc = writable_open(path, flags, &existed);
+    int rc = KCOST(KCOST_OPENW_MAY_WRITE, writable_open(path, flags, &existed));
     if (rc != KERR_OK) {
         return rc;
     }
-    filecache_forget_path(path);
+    KCOST_VOID(KCOST_OPENW_FORGET_CACHED, filecache_forget_path(path));
     w = writefile_claim();
     if (w == NULL) {
         return KERR_NOMEM;
     }
     rc = split_path(path, w->dir, w->leaf) != KERR_OK ? KERR_INVAL : KERR_OK;
-    rc = rc != KERR_OK ? rc : xfsmount_write_at(w->dir, w->leaf, 0, NULL, 0);
-    rc = rc != KERR_OK || (flags & O_TRUNC) == 0 ? rc : xfsmount_truncate_path(path, 0);
-    rc = rc != KERR_OK ? rc : apply_create_mode(path, existed, mode);
+    rc = rc != KERR_OK ? rc : made_or_opened(w, path, flags, existed, mode);
     f = rc == KERR_OK ? file_new(&writefile_ops, w, flags & (O_ACCMODE | O_APPEND | O_NONBLOCK | O_CLOEXEC)) : NULL;
     if (f == NULL) {
         w->used = false;
@@ -1143,7 +1161,7 @@ static int open_for_writing(const char *path, uint32_t flags, uint32_t mode) {
     w->offset = 0;
     w->readable = (flags & O_ACCMODE) == O_RDWR;
     w->identity = reclock_identity(path);
-    (void)filepages_open(path, &w->pages); /* none for a file that is not on this kernel's XFS */
+    (void)KCOST(KCOST_OPENW_PAGES, filepages_open(path, &w->pages)); /* none for a file that is not on this kernel's XFS */
     return fd_install(f);
 }
 

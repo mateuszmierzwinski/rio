@@ -117,7 +117,7 @@ pages, the idle hart's own turns), which is plan K4.3's next steps and the work 
 
 | What | Seen | Where |
 |---|---|---|
-| **Making, replacing and removing a file: 2.3 to 6 ms each** | `kbench ... create`: a file made and removed 2.3 ms in a small directory, 3.4 to 5.2 ms in one of 780 entries; made, written, renamed over and removed 6 ms. It is not the disk (an operation returns once its transaction is in the log, `settle_later`): the kernel lock is **held 1.3 ms** of each, the processor busy throughout. Linux does these in tens of microseconds. The kernel's own list of slow opens had 764 of them adding up to 14.4 s after a few browser starts, the longest 2.7 s. By the counting kernel, an operation is: about 100 KB put through CRC-32C in 8-byte steps (`fold_eight` 12,600 times, `seal` 8,200, `crc32c` 4,500), whole 4 KiB blocks copied for the log (`memmove`, `memcpy` 470 times), the block cache asking the scheduler to wake sleepers at every block it lets go (`sleep_port_wake_all` 800 times an operation, each taking the scheduler's lock, and 94% of all such wakes find nobody asleep: 1.38 of 1.46 million), the cache's choice of a block to give up (`victim`), and `fdobjects_unlink` walking every open file. Next: phase times on the ordinary kernel (the counting one overstates whatever calls many small functions), then the checksum over whole blocks at once, only the changed part of a block logged, and a wake that looks before it locks | `core/xfs/xfs_txn.c`, `xfs_logwrite.c`, `lib/crc32c.c`, `kernel/irqwait.c`, `sched_wake_on`, `fdobjects_unlink` |
+| **Making, replacing and removing a file: still 1.3 ms, and why** (the section below) | a journal transaction costs 267 us, nine tenths of it whole 4 KiB blocks copied and checksummed for a change of a few hundred bytes; every change forgets every remembered name | `core/xfs/xfs_txn.c`, `xfs_logwrite.c`, `xfsmount_forget_names` |
 | `open` and `stat` are still 13 times Linux's | nothing stands out any more: the resolver asks of every directory in a path "is this a link?", each question through the mount table, the proc table and the kept names, and the `open` resolves its path three times. It wants one pass that answers from the kept names, not a faster layer | `resolve_path_into`, `core/pathres.c`, `kernel_readlink` |
 | Mapping a file works out the file's whole layout again | for the 240 MB library, 1,300 block-map lookups a mapping, some of them waited for from the disk; and the bytes a mapping read are given up when it is dropped | the file cache behind `mmap` (`fdobjects.c`, `filecache.c`) |
 | File services were 20 to 35 times Linux's (see 6 above for what is done) | every `open` asks the proc filesystem's table by string compare several times (1,200 compare steps an open) before the disk's own lookup, which has no name cache; a `pread` of one cached page walks the page allocator 2,500 steps; a mapped file page costs 220 extent lookups | `kernel/procfs.c` `find`, `fdobjects_open_path_mode`, the `pread` path, `extents_lookup` |
@@ -131,6 +131,48 @@ pages, the idle hart's own turns), which is plan K4.3's next steps and the work 
 | What every call still pays | about 3,400 cycles in the handler for a call that does nothing: the lock's statistics and tags, the lockless ways asked first, the dispatcher's counts | `arch/riscv/trap.c`, `kernel/klock.c`, `kernel/syscall.c` |
 | The GPU's part of a start | 3.3 s more than headless; 11,900 `ioctl`s at 307 us each; "Failed to create EGLConfig for WebRender" in every log | not looked at yet |
 
+## Why a file operation takes milliseconds here and microseconds on Linux (2027-01-01)
+
+Matt: "Why we have ms vs linux microseconds for file operations? Investigate this issue." Measured with
+`kbench ... create` (a file made and removed) and the stretch timers of `kernel/kcost.h` (`/proc/kcost`), on the
+ordinary kernel.
+
+**It is not the disk.** An operation returns once its transaction is in the log's cache (`settle_later`); the
+processor is busy for the whole of it and the kernel lock is held for most.
+
+**1. An `open` that made a file was three transactions.** The file made with a default mode (441 us), then
+truncated although it was new and empty (200 us), then given the mode its creator asked for (124 us): three
+helpers that each enter the volume, look the path up and commit. Matt: "This should be 1 transaction ... If
+there is a power cut in between ... we just created file that do not have mode applied". **Done:**
+`xfsmount_make_file` makes it with its mode, empty, in one; an existing file and another filesystem's keep the
+old steps. A file made and removed **2.43 ms to 1.29 ms**; made, written, renamed over and removed 6 ms to
+1.8 to 2.6 ms.
+
+**2. A transaction is 267 us, and 26 us of it is the operation.** Five blocks on average (a directory's, an
+inode cluster's, the allocation group's headers and trees):
+
+| Part of one transaction | us |
+|---|---|
+| the operation's own work | 26 |
+| each block's checksum made again, over the whole 4 KiB (`seal_what_is_owed`) | 51 |
+| the five whole blocks copied into the record (`put_buffer`) | 63 |
+| the record's checksum, over all 20 KiB (`seal`) | 76 |
+| the record into the log's cache (`flush_record`) | 51 |
+
+CRC-32C here is table-driven and runs at some 5 cycles a byte on this core, which has no carry-less multiply:
+it cannot be made much faster, so fewer bytes have to go through it. Linux logs **only the byte ranges an
+operation changed** (the buffer log format carries a map of 128-byte chunks for exactly that; ours sets every
+bit of it) and makes a block's checksum **when the block is written in place**, not at every transaction. With
+both, a transaction here would be the 26 us and a few more.
+
+**3. Every change forgets every remembered name.** An exclusive entry into a volume calls
+`xfsmount_forget_names`, so the `open` that follows a removal looks its path up through the directories' blocks
+again: about 500 us of an `open` that creates, outside the transaction.
+
+**What to do, in order:** (a) a changed range noted with each `bcache_dirty`, and only the chunks that hold it
+logged; (b) checksums of blocks at write-back; (c) names forgotten by directory, not all at once. Each is in
+code with deep tests (`//kernel:deep`) and replay must still read what is written.
+
 ## The tools
 
 | Tool | What it answers |
@@ -138,6 +180,7 @@ pages, the idle hart's own turns), which is plan K4.3's next steps and the work 
 | `tests/userland/kbench` | the table above; `kbench <file> <threads> <rounds> <service>` runs one service alone |
 | `/proc/pcsamples` (`kernel/pcsample.h`) | where every hart is at each timer interrupt: process, thread, and the mapping and offset of the program counter. Sees programs; blind inside the kernel (interrupts are off there) |
 | `/proc/kprof` (`kernel/kprof.h`) | cycles by kernel function, in a kernel built with `-finstrument-functions` (a trial kernel only; it is several times slower and a browser under it brought the board to a stand) |
+| `/proc/kcost` (`kernel/kcost.h`) | cycles of named stretches of kernel code on the ordinary kernel: `KCOST(which, expression)` around a call; the filesystem's own steps are timed through its step hook |
 | `/proc/trapcost` | cycles of one system call between marks along its way (`echo 173 > /proc/trapcost`), every trap by cause, the clock's counts |
 | `/proc/klockphases` after `echo 1 > /proc/klocksites` | the kernel lock's hold time by what the holder was doing |
 | `userland/ui/firefox/test/board/launch_timing.sh` | a browser start timed from outside; `RIO_FIREFOX_LAUNCHER` chooses what is started |

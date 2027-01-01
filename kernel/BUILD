@@ -3540,6 +3540,7 @@ cc_library(
     strip_include_prefix = "src",
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
+        ":kernel_kcost",
         ":access",
         ":arch_riscv",
         ":area",
@@ -3833,6 +3834,7 @@ cc_library(
     strip_include_prefix = "src",
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
+        ":kernel_kcost",
         ":kernel_areas",
         ":klock",
         ":arch_riscv",
@@ -4003,6 +4005,20 @@ cc_library(
     ],
 )
 
+# Cycles of named stretches of kernel code (kernel/kcost.h): on its own, so that any layer may time itself.
+cc_library(
+    name = "kernel_kcost",
+    srcs = ["src/kernel/kcost.c"],
+    hdrs = ["src/kernel/kcost.h"],
+    strip_include_prefix = "src",
+    target_compatible_with = ["//kernel/platforms:riscv64"],
+    deps = [
+        ":core_boot",
+        ":kfmt",
+        ":xfs",
+    ],
+)
+
 # The filesystem on the disk: the carried-over XFS over the live cache.
 cc_library(
     name = "kernel_xfs",
@@ -4023,6 +4039,7 @@ cc_library(
         ":crypto_hash",
         ":kernel_disk",
         ":kernel_hwhash",
+        ":kernel_kcost",
         ":kernel_mem",
         ":netfs",
         ":vfs",

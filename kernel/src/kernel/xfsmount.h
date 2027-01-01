@@ -176,6 +176,10 @@ int xfsmount_write_into(const char *dir, const char *leaf, const void *bytes, ui
 /* Writes at an offset into `dir/leaf`, creating the file if absent. This is
  * what a writable descriptor uses, so that it writes through rather than
  * holding a whole file in memory. */
+/* A file made in `dir` with `permissions`, empty, in one transaction; `*made` false when it was there already
+ * (then nothing was changed). KERR_NOTSUP when `dir` is not on this kernel's XFS. */
+int xfsmount_make_file(const char *dir, const char *leaf, uint32_t permissions, bool *made);
+
 int xfsmount_write_at(const char *dir, const char *leaf, uint64_t off, const void *bytes,
                       uint32_t len);
 

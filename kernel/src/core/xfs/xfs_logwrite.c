@@ -339,9 +339,12 @@ static int emit(struct xfs *fs, uint32_t nops, bool own_tail) {
     if (sectors > XLOG_DATA_MAX_BB || 1u + sectors > log_blocks(fs)) {
         return KERR_NOTSUP; /* a roundoff past one header's reach: a striped log */
     }
+    xfs_step(XFS_STEP_LOG_PACK);
     put_header(fs, sectors, nops, tail);
     pack_cycles(fs, sectors);
+    xfs_step(XFS_STEP_LOG_SEAL);
     seal(fs, sectors);
+    xfs_step(XFS_STEP_LOG_STORE);
     return flush_record(fs, sectors);
 }
 
