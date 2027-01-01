@@ -58,6 +58,6 @@ Brotli, the collector, and a third of its time in the kernel.
 
 | Piece (added to the table above) | What to do |
 |---|---|
-| JavaScript parsed at every load | **tried: the bytecode cache set to eager (`strategy` -1) in the test profile: 29, 28 and 28 s to the first frame where it was 29 and 30.** No gain to speak of, so most of what is parsed is not what that cache keeps (scripts written into the page, or made by `eval`). Next: count which scripts are parsed and how large (`MOZ_LOG=ScriptLoader:4`), try parsing off the main thread held back for big scripts, and measure the parser itself built for this core |
+| JavaScript parsed at every load | **tried: the bytecode cache set to eager (`strategy` -1) in the test profile: 29, 28 and 29 s to the first frame where it was 29 and 30.** No gain to speak of, so most of what is parsed is not what that cache keeps (scripts written into the page, or made by `eval`). Next: count which scripts are parsed and how large (`MOZ_LOG=ScriptLoader:4`), try parsing off the main thread held back for big scripts, and measure the parser itself built for this core |
 | SHA-256 in the main process at start | find the caller; give programs the chip's engine (`/dev` file or a call) if it stays |
 
