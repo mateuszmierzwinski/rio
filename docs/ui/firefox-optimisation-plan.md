@@ -52,12 +52,13 @@ processor parses it again at every load. Firefox keeps a bytecode cache beside t
 default fills it only for scripts seen several times in three days
 (`dom.script_loader.bytecode_cache.strategy`).
 
-In the main process: a second of SHA-256 (`sha2::sha256::compress256`, 1,078 samples: not found yet what is
-hashed; the chip's hash engine does it three times as fast and no program can reach it yet), Snappy and
+In the main process: a second of SHA-256 (`sha2::sha256::compress256`, 1,078 samples: the certificate
+revocation store's filters, below; the chip's hash engine does it three times as fast and no program can reach
+it yet), Snappy and
 Brotli, the collector, and a third of its time in the kernel.
 
 | Piece (added to the table above) | What to do |
 |---|---|
 | JavaScript parsed at every load | **tried: the bytecode cache set to eager (`strategy` -1) in the test profile: 29, 28 and 29 s to the first frame where it was 29 and 30.** No gain to speak of, so most of what is parsed is not what that cache keeps (scripts written into the page, or made by `eval`). Next: count which scripts are parsed and how large (`MOZ_LOG=ScriptLoader:4`), try parsing off the main thread held back for big scripts, and measure the parser itself built for this core |
-| SHA-256 in the main process at start | find the caller; give programs the chip's engine (`/dev` file or a call) if it stays |
+| SHA-256 in the main process at start: **the caller is the certificate revocation store** | found 2027-01-01 with the profiler: 955 samples on two background threads whose other functions are `clubcard_crlite::CRLiteClubcard::from_bytes`, `cert_storage::SecurityState::open_db` and bincode's deserialiser. It hashes its CRLite filters as it opens them. Not switched off (`security.pki.crlite_mode` 0 would): it is what says a certificate was revoked. It is a second of processor on threads beside the start, on a machine whose four harts are all busy then. What would make it cheap: the chip's hash engine reachable by programs (73 MiB a second against 24), which needs a device file and a change in the `sha2` crate's use there |
 
