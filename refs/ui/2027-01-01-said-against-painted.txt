@@ -1,0 +1,32 @@
+Programs said (drawn by the GPU from their lists) against painted by themselves, 2027-01-01 (plan E2.17)
+
+Each program started twice on the board, once painting its window (RIO_SAY=0 on a trial build) and once said only,
+its window cut out of a screenshot through the VNC server each time, and the two compared: the mean difference
+in levels a channel (of 255), and the pixels more than 24 levels off.
+
+terminal: window 664x528; mean 0.750 levels; 49 of 350592 pixels more than 24 off (0.01%)
+files: window 680x450; mean 0.523 levels; 0 of 306000 pixels more than 24 off (0.00%)
+settings: window 880x640; mean 0.700 levels; 1192 of 563200 pixels more than 24 off (0.21%)
+tasks: window 860x580; mean 1.466 levels; 5789 of 498800 pixels more than 24 off (1.16%)
+disks: window 880x560; mean 0.454 levels; 583 of 492800 pixels more than 24 off (0.12%)
+archive: window 780x520; mean 0.423 levels; 82 of 405600 pixels more than 24 off (0.02%)
+typing: window 1000x640; mean 0.156 levels; 440 of 640000 pixels more than 24 off (0.07%)
+logo: window 1180x648; mean 0.118 levels; 866 of 764640 pixels more than 24 off (0.11%)
+paint: window 766x616; mean 0.253 levels; 0 of 471856 pixels more than 24 off (0.00%)
+image: window 1100x620; mean 0.004 levels; 34 of 682000 pixels more than 24 off (0.00%)
+recorder: window 560x374; mean 0.330 levels; 0 of 209440 pixels more than 24 off (0.00%)
+mixer: window 860x372; mean 1.163 levels; 155 of 319920 pixels more than 24 off (0.05%)
+music: window 480x568; mean 1.002 levels; 288 of 272640 pixels more than 24 off (0.11%)
+crownhop: window 464x564; mean 0.385 levels; 54 of 261696 pixels more than 24 off (0.02%)
+flipside: window 464x564; mean 0.204 levels; 16 of 261696 pixels more than 24 off (0.01%)
+kulki: window 612x468; mean 3.514 levels; 9599 of 286416 pixels more than 24 off (3.35%)
+fields: window 704x548; mean 0.490 levels; 72 of 385792 pixels more than 24 off (0.02%)
+riskybirds: window 640x382; mean 5.756 levels; 20785 of 244480 pixels more than 24 off (8.50%)
+
+Reading: sixteen of eighteen are within about a level a channel, the pixels that differ at glyph and circle
+edges. Three show more because their content is not the same at two starts: tasks (live charts), kulki (a
+random board), riskybirds (an animated game). Not compared here: edit, calc, gpio, pictures, video, vlc,
+webcam, shot (pictures and films stay the window's own pixels).
+
+The trial build had saying as the default; it was taken off again the same night, and the board runs the
+opt-in (RIO_SAY=2) as before: Matt's word of 2026-12-28 is that it stays opt-in until he says.
