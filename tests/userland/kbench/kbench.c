@@ -2,7 +2,7 @@
 //
 // kbench: the cost of the kernel's everyday services, in nanoseconds each.
 //
-//   kbench [file, default /proc/self/exe] [threads, default 4] [rounds [one service alone: nothing map fresh rights open stat read filemap yield poll pipes futex thread process]]
+//   kbench [file, default /proc/self/exe] [threads, default 4] [rounds [one service alone: nothing map fresh rights open stat read filemap yield poll pipes futex thread process create replace]]
 //
 // One line a service: "name ns_each"; then the same memory services again
 // from several threads at once ("xN" lines: nanoseconds each as one thread
@@ -114,6 +114,32 @@ static void sixteen_pages_of_a_file(uint32_t rounds)
 		munmap((void *)p, 16 * PAGE);
 	}
 	close(fd);
+}
+
+/* A file made, written a little, renamed over another and removed: what a program that keeps its state in
+ * files does all day (in the directory of `file_path` with ".kbench" after it). */
+static void a_file_made_renamed_and_removed(uint32_t rounds)
+{
+	char a[300], b[300];
+	snprintf(a, sizeof a, "%s.kbench.a", file_path);
+	snprintf(b, sizeof b, "%s.kbench.b", file_path);
+	for (uint32_t i = 0; i < rounds; i++) {
+		int fd = open(a, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+		write(fd, "kbench\n", 7);
+		close(fd);
+		rename(a, b);
+		unlink(b);
+	}
+}
+
+static void a_file_made_and_removed(uint32_t rounds)
+{
+	char a[300];
+	snprintf(a, sizeof a, "%s.kbench.c", file_path);
+	for (uint32_t i = 0; i < rounds; i++) {
+		close(open(a, O_WRONLY | O_CREAT | O_TRUNC, 0600));
+		unlink(a);
+	}
 }
 
 static void the_hart_given_up(uint32_t rounds)
@@ -270,7 +296,8 @@ int main(int argc, char **argv)
 			     {"rights", rights_changed_twice},     {"open", a_file_opened_and_closed},   {"stat", a_file_asked_about},
 			     {"read", a_page_read_from_a_file},    {"filemap", sixteen_pages_of_a_file}, {"yield", the_hart_given_up},
 			     {"poll", a_ready_descriptor_polled},  {"pipes", a_byte_there_and_back},     {"futex", a_turn_there_and_back},
-			     {"thread", a_thread_made_and_joined}, {"process", a_process_made_and_reaped}};
+			     {"thread", a_thread_made_and_joined}, {"process", a_process_made_and_reaped},
+			     {"create", a_file_made_and_removed},   {"replace", a_file_made_renamed_and_removed}};
 		for (uint32_t i = 0; i < sizeof alone / sizeof alone[0]; i++)
 			if (strcmp(argv[4], alone[i].name) == 0)
 				one(alone[i].name, alone[i].s, (uint32_t)atoi(argv[3]), 1);
