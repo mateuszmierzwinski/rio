@@ -542,6 +542,9 @@ uint32_t sched_lock_report(char *out, uint32_t room) {
                                               (unsigned long long)__atomic_load_n(&ticks_finished_under_it, __ATOMIC_RELAXED))
                     : 0u;
     at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "rt_wake_preempts: %llu\n", (unsigned long long)rt_wake_preempts) : 0u;
+    at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "preempts_without_the_kernel_lock: %llu\n",
+                                              (unsigned long long)sched_preempts_without_the_kernel_lock())
+                    : 0u;
     at += at < room ? (uint32_t)kfmt_snprintf(out + at, room - at, "nested_entries: %llu\n", (unsigned long long)nested_entries)
                     : 0u;
     for (uint32_t i = 0; i < UNMARKED_CALLERS && nested[i].entry != 0u && at < room; i++) {
@@ -3635,16 +3638,61 @@ void sched_tick_without_the_kernel_lock(bool on) {
     tick_free = on;
 }
 
-/* After the tick's own part: the timer armed for what holds now, and whether anything is wanted of
- * the thread, both under the scheduler's lock. */
+/* **A pre-emption without the kernel lock** (plan K4.2 stage 3, 2027-01-01; `minikern.freepreempt`, off while it
+ * is new). A thread taken off its hart in its program (its slice ended, or a more important thread woke) took the
+ * kernel lock twice for it: once to go its way back, where it gave the hart up, and once when it was resumed, to
+ * finish a way back that had nothing left in it. Under a film in a browser that was a third of all the lock's
+ * takes. When its hart is the only thing wanted of the thread it gives the hart up here, under the scheduler's
+ * lock alone, and resumed it does not take the kernel lock (`stays_free`, as a futex wait made without it); what
+ * is wanted of it is looked at again then, since a signal or an order to end may have come while it waited. */
+static bool preempt_involuntarily = true; /* `minikern.cooperative` turns it off: the tick takes no hart from a running thread */
+static bool preempt_free;
+static uint64_t preempts_without_the_lock;
+
+void sched_preempt_without_the_kernel_lock(bool on) {
+    preempt_free = on;
+}
+
+uint64_t sched_preempts_without_the_kernel_lock(void) {
+    return __atomic_load_n(&preempts_without_the_lock, __ATOMIC_RELAXED);
+}
+
+static bool only_its_hart_is_wanted(const struct thread *t) {
+    return preempt_free && preempt_involuntarily && me()->preempt_pending && !t->told_to_end && t->freeze == 0 &&
+           t->holds == 0 && signal_nothing_waits_for(&t->signals, t->proc);
+}
+
+/* The hart given up inside the caller's entry; back (on any hart), that hart's timer is armed for the thread. */
+static void give_the_hart_up_free(struct thread *t) {
+    me()->preempt_pending = false;
+    t->stays_free = true;
+    yield_held();
+    t->stays_free = false;
+    sched_arm_timer();
+    armed_by[smp_hart_index() < SMP_MAX_HARTS ? smp_hart_index() : 0u] = cycles_now();
+    __atomic_fetch_add(&preempts_without_the_lock, 1u, __ATOMIC_RELAXED);
+}
+
+/* After the tick's own part (or a poke's): the timer armed for what holds now, the hart given up when that
+ * is all that is wanted, and whether anything is wanted of the thread, all under the scheduler's lock. */
 static enum sched_free_tick after_a_free_tick(void) {
     SCHED_ENTRY;
-    const struct thread *t = running_thread();
+    struct thread *t = running_thread();
     if (t == NULL || t->proc == NULL) {
         return SCHED_FREE_TICK_FINISH;
     }
     sched_arm_timer();
+    if (only_its_hart_is_wanted(t)) {
+        give_the_hart_up_free(t);
+    }
     return nothing_is_wanted_of(t) ? SCHED_FREE_TICK_DONE : SCHED_FREE_TICK_FINISH;
+}
+
+enum sched_free_tick sched_poke_free(bool really) {
+    if (!preempt_free || !tick_free || !wait_free) {
+        return SCHED_FREE_TICK_NOT;
+    }
+    return really ? after_a_free_tick() : SCHED_FREE_TICK_DONE;
 }
 
 enum sched_free_tick sched_tick_free(void) {
@@ -4811,7 +4859,6 @@ void sched_tick(void) {
  * either way; what differs is whether the thread was in the middle of
  * something when it was taken. That is the difference between a bug in what
  * a switch saves and a bug in when it is allowed to occur. */
-static bool preempt_involuntarily = true;
 
 void sched_set_preemption(bool on) {
     preempt_involuntarily = on;

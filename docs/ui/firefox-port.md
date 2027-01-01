@@ -975,6 +975,11 @@ alone), a first run after a boot: 17%.
 temporary fences around each of three submissions a frame: cheap on Linux, and here 2,000 takes of the kernel
 lock a second among the 42,000.
 
+**A pre-emption without the kernel lock makes it worse** (`minikern.freepreempt`, written the same night for
+the 13,800 resumes a second that take the kernel lock under the film): 24% and 20% dropped with it, 7% and 8%
+on the same kernel without (warm runs), and Firefox's own processor time up by half. It stays off; why is not
+found (`kernel/CLAUDE.md`).
+
 What else would move it, neither tried: the short calls a frame makes many of (`fcntl`, `close`, `sched_yield`) served
 without the kernel lock, as `getpid` and the futex calls are; and fewer descriptors a frame in the GPU path
 (which part of Mesa or of Firefox makes them is not found).

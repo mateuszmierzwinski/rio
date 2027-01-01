@@ -456,6 +456,14 @@ void sched_wait_without_the_kernel_lock(bool on);
 enum sched_free_tick { SCHED_FREE_TICK_NOT, SCHED_FREE_TICK_DONE, SCHED_FREE_TICK_FINISH };
 void sched_tick_without_the_kernel_lock(bool on);
 enum sched_free_tick sched_tick_free(void);
+
+/* A pre-emption without the kernel lock (`minikern.freepreempt`): a thread whose hart is the only thing
+ * wanted of it gives the hart up under the scheduler's lock alone, from a free tick or a poke taken in
+ * its program, and resumed takes no kernel lock. `sched_poke_free(false)` says whether a poke from a
+ * program may go this way (NOT when the option is off) and does nothing; `(true)` serves it. */
+void sched_preempt_without_the_kernel_lock(bool on);
+uint64_t sched_preempts_without_the_kernel_lock(void);
+enum sched_free_tick sched_poke_free(bool really);
 enum sched_free_wait sched_futex_wait_user_free(virt_t addr, uint32_t bits, uint64_t deadline_ns);
 
 /* Moves up to `count` waiters from the user futex `from` to `to` without

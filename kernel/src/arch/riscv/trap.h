@@ -113,6 +113,11 @@ void trap_set_fast_finish(void (*finish)(struct trapframe *tf));
  * this way (nothing done), 1 served and the program goes on, 2 served and
  * the way back is made under the lock. */
 void trap_set_free_tick(int (*tick)(void));
+
+/* A poke (software interrupt) taken in a program offered to `poke` before the kernel lock is taken:
+ * `poke(false)` answers 0 when it will not serve pokes and does nothing; `poke(true)` serves one and
+ * answers as a free tick does (1: the program goes on; 2: finish the way back under the lock). */
+void trap_set_free_poke(int (*poke)(bool really));
 void trap_finish_under_the_lock(void);
 
 /* Pokes (software interrupts) taken in kernel mode and answered without the kernel lock. */

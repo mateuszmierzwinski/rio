@@ -687,6 +687,31 @@ static bool a_fault_without_the_lock(struct trapframe *tf) {
     return fast_fault(tf);
 }
 
+/* **A poke taken in a program without the kernel lock**, when the kernel's part says it may
+ * (`trap_set_free_poke`; asked first with `false`, which does nothing): the pending bit cleared, then as a
+ * free tick: 1 the program goes on (perhaps after giving its hart up and getting one back), 2 the way back
+ * is made under the lock. */
+static int (*free_poke)(bool really);
+
+void trap_set_free_poke(int (*poke)(bool really)) {
+    free_poke = poke;
+}
+
+static bool a_poke_without_the_lock(struct trapframe *tf) {
+    if (tf->scause != (SCAUSE_INTERRUPT | IRQ_S_SOFTWARE) || !came_from_user(tf) || free_poke == NULL ||
+        free_poke(false) == 0) {
+        return false;
+    }
+    __asm__ volatile("csrc sip, %0" : : "r"(2ull));
+    software_interrupts++;
+    if (free_poke(true) == 1) {
+        note_returning_to_user(tf);
+    } else {
+        way_back_with_the_lock(tf);
+    }
+    return true;
+}
+
 static bool a_tick_without_the_lock(struct trapframe *tf) {
     int how;
     if (tf->scause != (SCAUSE_INTERRUPT | IRQ_S_TIMER) || !came_from_user(tf) || free_tick == NULL) {
@@ -725,7 +750,7 @@ void trap_handle(struct trapframe *tf) {
         note_returning_to_user(tf);
         return;
     }
-    if (a_tick_without_the_lock(tf)) {
+    if (a_tick_without_the_lock(tf) || a_poke_without_the_lock(tf)) {
         return;
     }
     claimed = claim_an_external(tf, &served);

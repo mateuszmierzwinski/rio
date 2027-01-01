@@ -2725,6 +2725,10 @@ static int free_tick_for_the_trap(void) {
     return (int)sched_tick_free();
 }
 
+static int free_poke_for_the_trap(bool really) {
+    return (int)sched_poke_free(really);
+}
+
 /* The USB sound devices and the camera plugged in at boot (plans K10.2, K10.3). */
 static void start_the_usb_sound(void) {
     uint32_t count = xhci_enumerate_all();
@@ -6992,6 +6996,8 @@ static void run_user_programs(void) {
      * an hour of the stress and four boots of the Go gate with it (a film in Firefox: 23 frames a second of 30
      * shown without it, 25 to 27 with). `minikern.tickheld` is the control; `minikern.freetick` means nothing now. */
     sched_tick_without_the_kernel_lock(!cmdline_has(boot_cmdline, "minikern.tickheld"));
+    /* A pre-emption taken in a program without the kernel lock: off while it is new. */
+    sched_preempt_without_the_kernel_lock(cmdline_has(boot_cmdline, "minikern.freepreempt"));
     if (cmdline_has(boot_cmdline, "minikern.spacelock")) {
         uspace_space_locks(true); /* before any program runs: a lock taken with the kernel lock must be given with it */
         trap_set_fast_fault(uspace_fault_without_the_lock);
@@ -7422,6 +7428,7 @@ static void kmain_high(uint64_t hart, uint64_t dtb) {
     trap_set_fast_call(fastcall_try);
     trap_set_fast_finish(fastcall_finish);
     trap_set_free_tick(free_tick_for_the_trap);
+    trap_set_free_poke(free_poke_for_the_trap);
     klock_set_waiting_hook(trap_serve_lockless_while_waiting);
     /* The tag port, beside the lock itself: a port installed late is a port
      * that was not installed, and this file has paid for that twice. */
@@ -7553,6 +7560,7 @@ void kmain(uint64_t hart, uint64_t dtb) {
     trap_set_fast_call(fastcall_try);
     trap_set_fast_finish(fastcall_finish);
     trap_set_free_tick(free_tick_for_the_trap);
+    trap_set_free_poke(free_poke_for_the_trap);
     klock_set_waiting_hook(trap_serve_lockless_while_waiting);
     struct bootinfo info = {0};
     struct console_port con = jh7110_sbi_console();
