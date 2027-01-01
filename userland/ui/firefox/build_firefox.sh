@@ -221,6 +221,9 @@ environment() {
     export RUSTFLAGS="-C target-feature=-crt-static ${RIO_FIREFOX_RUSTFLAGS:-}"
     export CFLAGS="-g0 -O2 ${RIO_FIREFOX_CFLAGS:-}"
     export CXXFLAGS="-g0 -O2 ${RIO_FIREFOX_CFLAGS:-} -Wno-deprecated-builtins -Wno-deprecated-declarations"
+    # What is compiled for this machine (build scripts' helpers) must not get the board's flags: Rust's `cc`
+    # falls back to CFLAGS for the host unless the host has its own.
+    export HOST_CFLAGS="-O2" HOST_CXXFLAGS="-O2"
     export LDFLAGS="-Wl,-rpath,/opt/rio/firefox"
     export RIO_RUST_HOST=x86_64-unknown-linux-gnu RIO_RUST_TARGET=riscv64gc-unknown-linux-musl
 }
