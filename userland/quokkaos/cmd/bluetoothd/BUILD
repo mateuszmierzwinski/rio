@@ -27,6 +27,7 @@ go_library(
         "//userland/quokkaos/internal/btbond",
         "//userland/quokkaos/internal/btstate",
         "//userland/quokkaos/internal/hci",
+        "//userland/quokkaos/internal/hidmap",
         "//userland/quokkaos/internal/l2cap",
         "//userland/quokkaos/internal/rtlbt",
         "//userland/quokkaos/internal/smp",

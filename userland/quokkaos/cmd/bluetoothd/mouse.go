@@ -6,11 +6,18 @@ import (
 
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/att"
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/hci"
+	"mattmierzwinski.com/rio/userland/quokkaos/internal/hidmap"
 	"mattmierzwinski.com/rio/userland/quokkaos/internal/smp"
 )
 
-// mostCharacteristicAsks bounds the reading of one service's characteristics: each ask must move forward.
-const mostCharacteristicAsks = 32
+const (
+	// mostCharacteristicAsks bounds the reading of one service's characteristics: each ask must move forward.
+	mostCharacteristicAsks = 32
+	mostLongReads          = 256 // reads of one long value: a report map is a few hundred bytes, 22 a read
+	protocolBoot           = 0
+	protocolReport         = 1
+	reportInput            = 1 // a report reference's kind: what the device sends
+)
 
 // encrypt turns the link's encryption on with a kept bond's long-term key
 // and waits for the controller to say it is on: how a paired device is
@@ -115,38 +122,154 @@ func bootMouseOf(found []att.Characteristic, serviceEnd uint16) (report att.Char
 	return report, mode, end, ok
 }
 
+// mouseSource is where a mouse's reports come from and how they are read.
+type mouseSource struct {
+	handle uint16        // the attribute whose notices are the reports
+	layout *hidmap.Mouse // nil: the boot protocol's three or four bytes
+}
+
 // startMouse readies a connected, encrypted mouse: its human-interface
-// service found, the boot protocol chosen (three bytes a report: buttons
-// and movement, which needs no reading of the device's own report format),
-// and the report's notices turned on. The handle its notices come from.
-func (l *link) startMouse(ctx context.Context) (uint16, error) {
+// service found, and its reports' notices turned on. The boot protocol is
+// taken when the mouse offers it (three bytes a report: buttons and
+// movement, which needs no reading of the device's own report format);
+// a mouse that does not is read through its own report map.
+func (l *link) startMouse(ctx context.Context) (mouseSource, error) {
 	services, err := l.services(ctx)
 	if err != nil {
-		return 0, err
+		return mouseSource{}, err
 	}
 	start, end, ok := hidRange(services)
 	if !ok {
-		return 0, errNoMouse
+		return mouseSource{}, errNoMouse
 	}
 	found, err := l.characteristics(ctx, start, end)
 	if err != nil {
-		return 0, err
+		return mouseSource{}, err
 	}
 	report, mode, reportEnd, ok := bootMouseOf(found, end)
 	if !ok {
-		return 0, errNoMouse
+		return l.startReportMouse(ctx, found, end)
 	}
 	if mode != 0 {
-		if err = l.send(attChannel, att.WriteCommand(mode, []byte{0})); err != nil {
-			return 0, err
+		if err = l.send(attChannel, att.WriteCommand(mode, []byte{protocolBoot})); err != nil {
+			return mouseSource{}, err
 		}
 	}
-	cccd, err := l.notifySwitch(ctx, report.Value, reportEnd)
+	return mouseSource{handle: report.Value}, l.turnNoticesOn(ctx, report.Value, reportEnd)
+}
+
+// turnNoticesOn finds a characteristic's notify switch and turns it on.
+func (l *link) turnNoticesOn(ctx context.Context, value, end uint16) error {
+	cccd, err := l.notifySwitch(ctx, value, end)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	_, err = l.request(ctx, att.WriteRequest(cccd, att.NotifyOn()), att.OpWriteResponse)
-	return report.Value, err
+	return err
+}
+
+// readLong reads an attribute's whole value, in as many answers as it takes: each read asks from where the
+// last one ended, until one comes back empty or the device says there is no more.
+func (l *link) readLong(ctx context.Context, handle uint16) ([]byte, error) {
+	pdu, err := l.request(ctx, att.ReadRequest(handle), att.OpReadResponse)
+	if err != nil {
+		return nil, err
+	}
+	value, err := att.ParseRead(pdu)
+	for asks := 0; err == nil && asks < mostLongReads && len(value) < hidmap.MaxMapBytes; asks++ {
+		pdu, askErr := l.request(ctx, att.ReadBlobRequest(handle, uint16(len(value))), att.OpReadBlobResponse) // #nosec G115 -- below MaxMapBytes
+		var refusal att.Refusal
+		if errors.As(askErr, &refusal) {
+			return value, nil // no more of it
+		}
+		if askErr != nil {
+			return nil, askErr
+		}
+		more, _ := att.ParseRead(pdu)
+		if len(more) == 0 {
+			return value, nil
+		}
+		value = append(value, more...)
+	}
+	return value, err
+}
+
+// reportNumbered finds, among a service's characteristics, the input report of this number that sends
+// notices: its value's handle and where its own attributes end. A mouse that names no number (0) is
+// given the first input report.
+func (l *link) reportNumbered(ctx context.Context, found []att.Characteristic, serviceEnd uint16, id byte) (uint16, uint16, error) {
+	for i, c := range found {
+		end := serviceEnd
+		if i+1 < len(found) {
+			end = found[i+1].Declared - 1
+		}
+		if !c.Name.Is(att.NameReport) || c.Properties&att.PropertyNotify == 0 || c.Value >= end {
+			continue
+		}
+		number, kind, err := l.reportReference(ctx, c.Value, end)
+		if err == nil && kind == reportInput && (id == 0 || number == id) {
+			return c.Value, end, nil
+		}
+	}
+	return 0, 0, errNoMouse
+}
+
+// reportReference reads which report a characteristic is: its number and its kind.
+func (l *link) reportReference(ctx context.Context, value, end uint16) (number, kind byte, err error) {
+	pdu, err := l.request(ctx, att.FindInfoRequest(value+1, end), att.OpFindInfoResponse)
+	if err != nil {
+		return 0, 0, err
+	}
+	described, err := att.ParseFindInfo(pdu)
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, d := range described {
+		if !d.Type.Is(att.TypeReportReference) {
+			continue
+		}
+		pdu, err := l.request(ctx, att.ReadRequest(d.Handle), att.OpReadResponse)
+		if err != nil {
+			return 0, 0, err
+		}
+		if reference, _ := att.ParseRead(pdu); len(reference) >= 2 {
+			return reference[0], reference[1], nil
+		}
+	}
+	return 0, 0, errNoMouse
+}
+
+// startReportMouse readies a mouse that has no boot-protocol report: its report map is read for where
+// the buttons and the movement lie, the report that carries them is found, and its notices turned on.
+func (l *link) startReportMouse(ctx context.Context, found []att.Characteristic, serviceEnd uint16) (mouseSource, error) {
+	var reportMap, mode uint16
+	for _, c := range found {
+		if c.Name.Is(att.NameReportMap) {
+			reportMap = c.Value
+		}
+		if c.Name.Is(att.NameProtocolMode) {
+			mode = c.Value
+		}
+	}
+	if reportMap == 0 {
+		return mouseSource{}, errNoMouse
+	}
+	described, err := l.readLong(ctx, reportMap)
+	if err != nil {
+		return mouseSource{}, err
+	}
+	layout, err := hidmap.FindMouse(described)
+	if err != nil {
+		return mouseSource{}, errors.Join(errNoMouse, err)
+	}
+	value, end, err := l.reportNumbered(ctx, found, serviceEnd, layout.ReportID)
+	if err != nil {
+		return mouseSource{}, err
+	}
+	if mode != 0 {
+		_ = l.send(attChannel, att.WriteCommand(mode, []byte{protocolReport}))
+	}
+	return mouseSource{handle: value, layout: &layout}, l.turnNoticesOn(ctx, value, end)
 }
 
 // motionOf reads a boot-protocol mouse report: the buttons, how far it
@@ -165,7 +288,7 @@ func motionOf(report []byte) (buttons uint8, dx, dy, wheel int, ok bool) {
 // followMouse hands the mouse's reports to the desktop until the link
 // ends, ctx ends, or `stop` says something else wants doing (looked at
 // between reports, at least every hearFor). A link that ended is not an error.
-func (l *link) followMouse(ctx context.Context, from uint16, to Pointer, stop func() bool) error {
+func (l *link) followMouse(ctx context.Context, from mouseSource, to Pointer, stop func() bool) error {
 	for ctx.Err() == nil && !stop() {
 		turn, cancel := context.WithTimeout(ctx, hearFor)
 		frame, err := l.nextFrame(turn)
@@ -185,14 +308,20 @@ func (l *link) followMouse(ctx context.Context, from uint16, to Pointer, stop fu
 }
 
 // handMotion passes one frame on when it is the mouse's report; what else the device asks is answered.
-func (l *link) handMotion(channel uint16, payload []byte, from uint16, to Pointer) {
+func (l *link) handMotion(channel uint16, payload []byte, from mouseSource, to Pointer) {
 	if channel != attChannel {
 		return
 	}
 	notice, ok := att.ParseNotice(payload)
-	if !ok || notice.Handle != from {
+	if !ok || notice.Handle != from.handle {
 		if reply := att.AnswerWithNothingToServe(payload); reply != nil {
 			_ = l.send(attChannel, reply)
+		}
+		return
+	}
+	if from.layout != nil {
+		if m, ok := from.layout.Read(notice.Value); ok {
+			to.Motion(m.DX, m.DY, m.Buttons, m.Wheel)
 		}
 		return
 	}

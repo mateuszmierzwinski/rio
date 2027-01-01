@@ -196,3 +196,22 @@ func WriteCommand(handle uint16, value []byte) []byte {
 	pdu := binary.LittleEndian.AppendUint16([]byte{OpWriteCommand}, handle)
 	return append(pdu, value...)
 }
+
+// ReadRequest asks for an attribute's value from its beginning.
+func ReadRequest(handle uint16) []byte {
+	return binary.LittleEndian.AppendUint16([]byte{OpReadRequest}, handle)
+}
+
+// ReadBlobRequest asks for an attribute's value from an offset: the rest of one longer than a unit.
+func ReadBlobRequest(handle, offset uint16) []byte {
+	pdu := binary.LittleEndian.AppendUint16([]byte{OpReadBlobRequest}, handle)
+	return binary.LittleEndian.AppendUint16(pdu, offset)
+}
+
+// ParseRead reads the answer to either read: the bytes of the value it carries.
+func ParseRead(pdu []byte) ([]byte, error) {
+	if len(pdu) < 1 || (pdu[0] != OpReadResponse && pdu[0] != OpReadBlobResponse) {
+		return nil, ErrMalformed
+	}
+	return pdu[1:], nil
+}

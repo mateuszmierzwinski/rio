@@ -15,6 +15,10 @@ const (
 	OpExchangeMTUResponse byte = 0x03
 	OpFindInfoRequest     byte = 0x04
 	OpFindInfoResponse    byte = 0x05
+	OpReadRequest         byte = 0x0a
+	OpReadResponse        byte = 0x0b
+	OpReadBlobRequest     byte = 0x0c // a read from an offset: for a value longer than one unit
+	OpReadBlobResponse    byte = 0x0d
 	OpReadByTypeRequest   byte = 0x08
 	OpReadByTypeResponse  byte = 0x09
 	OpReadByGroupRequest  byte = 0x10
@@ -36,13 +40,16 @@ const CodeAttributeNotFound byte = 0x0a
 
 // The 16-bit names used here (Assigned Numbers).
 const (
-	TypePrimaryService uint16 = 0x2800
-	TypeDeviceName     uint16 = 0x2a00
-	TypeCharacteristic uint16 = 0x2803 // a characteristic's declaration
-	ServiceHID         uint16 = 0x1812 // human interface device: a keyboard, a mouse
-	NameProtocolMode   uint16 = 0x2a4e // 0 the boot protocol, 1 reports
-	NameBootMouse      uint16 = 0x2a33 // the boot protocol's mouse report
-	TypeNotifySwitch   uint16 = 0x2902 // the descriptor that turns a characteristic's notices on
+	TypePrimaryService  uint16 = 0x2800
+	TypeDeviceName      uint16 = 0x2a00
+	TypeCharacteristic  uint16 = 0x2803 // a characteristic's declaration
+	ServiceHID          uint16 = 0x1812 // human interface device: a keyboard, a mouse
+	NameProtocolMode    uint16 = 0x2a4e // 0 the boot protocol, 1 reports
+	NameBootMouse       uint16 = 0x2a33 // the boot protocol's mouse report
+	NameReportMap       uint16 = 0x2a4b // the device's own description of its reports
+	NameReport          uint16 = 0x2a4d // one of its reports
+	TypeReportReference uint16 = 0x2908 // a report's number and kind: 1 input, 2 output, 3 feature
+	TypeNotifySwitch    uint16 = 0x2902 // the descriptor that turns a characteristic's notices on
 )
 
 // LastHandle is the highest handle an attribute can have.

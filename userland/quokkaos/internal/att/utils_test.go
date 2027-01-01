@@ -331,3 +331,24 @@ func BenchmarkWriteCommand(b *testing.B) {
 		_ = WriteCommand(0x14, []byte{0})
 	}
 }
+
+func TestReadsAreAskedAndTheirAnswersRead(t *testing.T) {
+	if got := ReadRequest(0x0021); !bytes.Equal(got, []byte{0x0a, 0x21, 0x00}) {
+		t.Fatalf("% x", got)
+	}
+	if got := ReadBlobRequest(0x0021, 0x0016); !bytes.Equal(got, []byte{0x0c, 0x21, 0x00, 0x16, 0x00}) {
+		t.Fatalf("% x", got)
+	}
+	if v, err := ParseRead([]byte{0x0b, 1, 2, 3}); err != nil || !bytes.Equal(v, []byte{1, 2, 3}) {
+		t.Fatalf("% x %v", v, err)
+	}
+	if v, err := ParseRead([]byte{0x0d}); err != nil || len(v) != 0 {
+		t.Fatalf("an empty rest: % x %v", v, err)
+	}
+	if _, err := ParseRead([]byte{0x13}); err == nil {
+		t.Fatal("another answer was read as a value")
+	}
+	if _, err := ParseRead(nil); err == nil {
+		t.Fatal("nothing was read as a value")
+	}
+}

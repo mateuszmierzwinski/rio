@@ -38,6 +38,53 @@ type mousePeer struct {
 	pairingPeer
 	protocol []byte // what was written to the protocol switch
 	noHID    bool   // it has no human-interface service
+	// reportOnly: a mouse with no boot report. Its service holds the protocol switch (0x12), its report
+	// map (0x14) and input report 2 (0x16, its notify switch at 0x17 and its reference at 0x18).
+	reportOnly bool
+}
+
+// A report map of the kind a Bluetooth mouse gives: a keyboard-like report 1, then report 2 with sixteen
+// buttons, X and Y of twelve bits and a wheel of eight.
+var aReportMap = []byte{
+	0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x85, 0x01, 0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25, 0x01,
+	0x75, 0x01, 0x95, 0x08, 0x81, 0x02, 0xc0,
+	0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x85, 0x02, 0x09, 0x01, 0xa1, 0x00,
+	0x05, 0x09, 0x19, 0x01, 0x29, 0x10, 0x15, 0x00, 0x25, 0x01, 0x95, 0x10, 0x75, 0x01, 0x81, 0x02,
+	0x05, 0x01, 0x16, 0x01, 0xf8, 0x26, 0xff, 0x07, 0x75, 0x0c, 0x95, 0x02, 0x09, 0x30, 0x09, 0x31, 0x81, 0x06,
+	0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x09, 0x38, 0x81, 0x06,
+	0xc0, 0xc0,
+}
+
+// reportOnlyData is the report-only mouse's answers.
+func (p *mousePeer) reportOnlyData(unit []byte, start uint16) [][]byte {
+	switch unit[0] {
+	case att.OpReadByTypeRequest:
+		if start > 0x15 {
+			return notFound(unit[0], start)
+		}
+		return [][]byte{fromPeer([]byte{att.OpReadByTypeResponse, 7, 0x11, 0, 0x06, 0x12, 0, 0x4e, 0x2a,
+			0x13, 0, 0x02, 0x14, 0, 0x4b, 0x2a, 0x15, 0, 0x12, 0x16, 0, 0x4d, 0x2a})}
+	case att.OpFindInfoRequest:
+		return [][]byte{fromPeer([]byte{att.OpFindInfoResponse, 1, 0x17, 0, 0x02, 0x29, 0x18, 0, 0x08, 0x29})}
+	case att.OpReadRequest:
+		if start == 0x18 {
+			return [][]byte{fromPeer([]byte{att.OpReadResponse, 2, 1})} // report 2, an input report
+		}
+		return [][]byte{fromPeer(append([]byte{att.OpReadResponse}, aReportMap[:22]...))}
+	case att.OpReadBlobRequest:
+		from := min(int(binary.LittleEndian.Uint16(unit[3:])), len(aReportMap))
+		return [][]byte{fromPeer(append([]byte{att.OpReadBlobResponse}, aReportMap[from:min(from+22, len(aReportMap))]...))}
+	case att.OpWriteCommand:
+		p.protocol = bytes.Clone(unit[1:])
+	case att.OpWriteRequest:
+		return [][]byte{
+			fromPeer([]byte{att.OpWriteResponse}),
+			fromPeer([]byte{att.OpNotification, 0x16, 0, 0x01, 0x00, 0xfd, 0x5f, 0x00, 0x01, 0x00}), // left held, -3, 5, wheel 1
+			fromPeer([]byte{att.OpNotification, 0x16, 0, 0x02, 0x00, 0x00}),                         // cut short: passed over
+			{hci.KindEvent, hci.EventDisconnectionComplete, 4, 0, byte(peerHandle), 0, 0x13},
+		}
+	}
+	return nil
 }
 
 func notFound(request byte, handle uint16) [][]byte {
@@ -50,6 +97,9 @@ func (p *mousePeer) data(packet []byte) [][]byte {
 	}
 	unit := packet[5+l2cap.HeaderBytes:]
 	start := binary.LittleEndian.Uint16(unit[1:])
+	if p.reportOnly && unit[0] != att.OpReadByGroupRequest {
+		return p.reportOnlyData(unit, start)
+	}
 	switch unit[0] {
 	case att.OpReadByGroupRequest:
 		return p.servicesFrom(start)
@@ -126,6 +176,27 @@ func TestAMouseIsPairedAndUsed(t *testing.T) {
 	}
 	if !connected {
 		t.Errorf("it was never shown as connected: %q", out.texts)
+	}
+}
+
+// A mouse that offers no boot report is read through its own report map.
+func TestAMouseWithNoBootReportIsReadThroughItsReportMap(t *testing.T) {
+	out, bonds, pointer := &keptStatus{}, &keptBonds{saved: map[hci.Address]smp.Bond{}}, &keptPointer{}
+	p := &mousePeer{reportOnly: true}
+	s := served(aRoomWith(p), out)
+	s.bonds, s.random, s.pointer = bonds, fixedRandom{}, pointer
+	runFor(t, s, 400*time.Millisecond)
+	runFor(t, s, 900*time.Millisecond, btstate.Command{Verb: btstate.VerbConnect, Address: theMouse})
+	if len(pointer.moves) == 0 || pointer.moves[0] != (moved{dx: -3, dy: 5, buttons: 1, wheel: 1}) {
+		t.Fatalf("what reached the pointer: %+v; the note: %q", pointer.moves, out.last())
+	}
+	for _, m := range pointer.moves {
+		if m != pointer.moves[0] {
+			t.Fatalf("a report cut short reached the pointer: %+v", pointer.moves)
+		}
+	}
+	if !bytes.Equal(p.protocol, []byte{0x12, 0, 1}) {
+		t.Errorf("the report protocol was not chosen: % x", p.protocol)
 	}
 }
 

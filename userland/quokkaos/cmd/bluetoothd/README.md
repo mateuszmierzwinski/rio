@@ -74,3 +74,19 @@ The controller is a fake on the other side of the `Transport` interface: one tha
 takes it, one that stays in its ROM, one that refuses, one that never answers and one that never stops talking. Behind
 it, for connections, a fake device: one that lists its services over several answers and asks things of its own, one
 that is not there, one whose list never ends, one that answers behind the search, and one that goes away mid-request.
+
+## A paired mouse in use (plan K10.5)
+
+A mouse that is paired and heard is taken up by itself: the link encrypted with its kept keys, its
+human-interface service read, its reports' notices turned on, and its movement, buttons and wheel handed to the
+desktop's one pointer (`mouse.go`).
+
+- **With a boot report** (characteristic 2A33) the boot protocol is chosen: three or four bytes a report, which
+  needs no reading of the device's own format.
+- **Without one** (2026-12-31) the mouse's report map (2A4B) is read whole, in as many reads as it takes, and
+  `internal/hidmap` finds in it the first input report with a relative X and Y: where its buttons, its axes (of
+  any width: many Bluetooth mice send twelve or sixteen bits) and its wheel lie. The report characteristic with
+  that number (its report reference, 2908) is the one listened to, and the report protocol is chosen.
+
+Both are tested against simulated mice only. No real mouse has been paired with this stack yet.
+Not built: passkey and PIN pairing (only "just works"), keyboards, classic Bluetooth, sound.
