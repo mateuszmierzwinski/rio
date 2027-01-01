@@ -114,6 +114,18 @@ void trap_set_fast_finish(void (*finish)(struct trapframe *tf));
  * the way back is made under the lock. */
 void trap_set_free_tick(int (*tick)(void));
 
+/* Where a system call's cycles go: counting on or off for the call numbered `call`, the sums between the
+ * marks along its way, and what one read of the time costs in cycles. */
+void trap_cost(bool on, uint64_t call);
+void trap_every_entry(uint64_t out[2][16]);
+void trap_cost_read(uint64_t sums[11], uint64_t *calls);
+uint64_t trap_cost_of_a_time_read(void);
+uint64_t trap_ticks_of_a_thousand_cycle_reads(void);
+uint64_t trap_ticks_of_a_thousand_additions(void);
+
+/* Where each timer interrupt found the hart goes to `take` (a sampling profiler); NULL for nobody. */
+void trap_set_sampler(void (*take)(uint64_t pc, bool from_user));
+
 /* A poke (software interrupt) taken in a program offered to `poke` before the kernel lock is taken:
  * `poke(false)` answers 0 when it will not serve pokes and does nothing; `poke(true)` serves one and
  * answers as a free tick does (1: the program goes on; 2: finish the way back under the lock). */

@@ -470,9 +470,33 @@ bool timer_housekeeping_cost(uint32_t i, struct timer_hook_cost *out) {
  * under a browser, to find nothing due nine times in ten. `timer_housekeeping_due` keeps the soonest
  * of them a millisecond a hart, ended at once by a beat that ran or a hook added: a hook is at most
  * that late. */
+static inline uint64_t cycles_now(void) {
+    uint64_t c;
+    __asm__ volatile("rdcycle %0" : "=r"(c));
+    return c;
+}
+
+/* Cycles the tick's housekeeping took, for `/proc/trapcost`: all of it, and of that the asking when. */
+static uint64_t hk_looks, hk_cycles, hk_asking_cycles;
+
+void timer_housekeeping_looks(uint64_t out[3]) {
+    out[0] = hk_looks, out[1] = hk_cycles, out[2] = hk_asking_cycles;
+}
+
+static void housekeeping_when_due(bool may_arm);
+
 static void housekeeping_if_due(bool may_arm) {
+    uint64_t from = cycles_now();
+    housekeeping_when_due(may_arm);
+    hk_looks++;
+    hk_cycles += cycles_now() - from;
+}
+
+static void housekeeping_when_due(bool may_arm) {
+    uint64_t asked = cycles_now();
     uint64_t now = timer_ns(), next, soonest = timer_housekeeping_due();
     bool ran = false;
+    hk_asking_cycles += cycles_now() - asked;
     if (soonest == 0u || now < soonest) {
         return;
     }
@@ -637,12 +661,76 @@ static struct {
     uint64_t ns;
 } CACHE_ALIGNED recent[SMP_MAX_HARTS];
 
-uint64_t timer_ns(void) {
-    uint64_t now = ns_of_counter(timer_now());
+/* **The time without the firmware** (the Firefox investigation, 2027-01-01). `rdtime` traps into the
+ * firmware on this chip: 427 cycles a read, and a trap from a program read it four times, a system call
+ * six. The cycle counter is the processor's own and costs three. So each hart keeps the last time it
+ * really read and the cycle count of that moment, and for the next millisecond's worth of cycles answers
+ * from the two; then it reads again, and takes from the pair of readings how long a cycle is just now
+ * (the governor changes it). A hart that waited for an interrupt forgets its pair, because the counter
+ * may have stood still meanwhile (`timer_forget_the_cycles`). What a hart answers never goes back.
+ * `minikern.slowclock` is the control: every read the firmware's, as before. */
+#define QUICK_WINDOW 1500000u      /* cycles answered from one reading: a millisecond at full speed */
+#define QUICK_SCALE 20u
+#define QUICK_AT_FULL_SPEED 699051u /* nanoseconds a cycle at 1.5 GHz, times 2^20 */
+static struct {
+    uint64_t base_ns, base_cycles, last_ns, scaled_ns_a_cycle;
+} CACHE_ALIGNED quick[SMP_MAX_HARTS];
+static bool quick_on = true;
+static uint64_t quick_answers, quick_readings;
+
+void timer_answer_from_the_cycles(bool on) {
+    quick_on = on;
+}
+
+void timer_quick_counts(uint64_t *answers, uint64_t *readings) {
+    *answers = quick_answers, *readings = quick_readings;
+}
+
+void timer_forget_the_cycles(void) {
     uint32_t me = smp_hart_index();
     if (me < SMP_MAX_HARTS) {
-        recent[me].ns = now;
+        quick[me].base_cycles = 0;
     }
+}
+
+/* A real reading, kept with its cycle count; and from it and the one before, how long a cycle is. */
+static uint64_t read_and_keep(uint32_t me, uint64_t cycles) {
+    uint64_t now = ns_of_counter(timer_now());
+    uint64_t ran = cycles - quick[me].base_cycles;
+    if (quick[me].base_cycles != 0u && ran > QUICK_WINDOW / 2u && ran < 64u * QUICK_WINDOW && now > quick[me].base_ns) {
+        uint64_t rate = ((now - quick[me].base_ns) << QUICK_SCALE) / ran;
+        if (rate > QUICK_AT_FULL_SPEED / 2u && rate < QUICK_AT_FULL_SPEED * 8u) {
+            quick[me].scaled_ns_a_cycle = rate;
+        }
+    }
+    quick[me].base_ns = now;
+    quick[me].base_cycles = cycles_now();
+    quick_readings++;
+    return now;
+}
+
+uint64_t timer_ns(void) {
+    uint32_t me = smp_hart_index();
+    uint64_t cycles, ran, now;
+    if (me >= SMP_MAX_HARTS || !quick_on) {
+        now = ns_of_counter(timer_now());
+        if (me < SMP_MAX_HARTS) {
+            recent[me].ns = now;
+        }
+        return now;
+    }
+    cycles = cycles_now();
+    ran = cycles - quick[me].base_cycles;
+    if (quick[me].base_cycles == 0u || ran > QUICK_WINDOW) {
+        now = read_and_keep(me, cycles);
+    } else {
+        uint64_t rate = quick[me].scaled_ns_a_cycle != 0u ? quick[me].scaled_ns_a_cycle : QUICK_AT_FULL_SPEED;
+        now = quick[me].base_ns + ((ran * rate) >> QUICK_SCALE);
+        quick_answers++;
+    }
+    now = now < quick[me].last_ns ? quick[me].last_ns : now;
+    quick[me].last_ns = now;
+    recent[me].ns = now;
     return now;
 }
 

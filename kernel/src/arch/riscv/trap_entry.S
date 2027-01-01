@@ -84,6 +84,10 @@ trap_entry:
      * path instead of swapping to a stack that is already in use. */
     csrw    sscratch, zero
 
+    ld      t2, FRAME_X(0)(sp)      /* the cycle count the last trap on this stack left at its way out */
+    rdcycle t0
+    sub     t2, t0, t2              /* from that way out, through the program, to here: the unused x0 slot */
+    sd      t2, FRAME_X(0)(sp)
     csrr    t0, sepc
     sd      t0, FRAME_SEPC(sp)
     csrr    t0, sstatus
@@ -119,6 +123,8 @@ trap_entry:
     call    trap_handle
     .globl trap_returned            /* what `bt` knows a trap by */
 trap_returned:
+    rdcycle t0                      /* for the next entry's measure (above) */
+    sd      t0, FRAME_X(0)(sp)
 
     /* sepc may have been advanced by the handler — past an ecall, or past an
      * instruction a self-test meant to skip — so it is reloaded rather than

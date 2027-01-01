@@ -486,6 +486,11 @@ virt_t sched_take_clear_tid(void);
 void sched_exit_thread(int64_t status);
 
 /* The calling thread's id, and how many threads are alive. */
+/* A thread made runnable tells every idle and untimed hart (`on`, the default) or one idle hart
+ * (`minikern.pokeone`); and how many tellings were of one, of all, and passed on by a hart leaving its idleness. */
+void sched_poke_every_idle_hart(bool on);
+void sched_poke_counts(uint64_t *one, uint64_t *all, uint64_t *passed_on);
+
 uint64_t sched_current_tid(void);
 uint32_t sched_live_threads(void);
 

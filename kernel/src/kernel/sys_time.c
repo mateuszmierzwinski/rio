@@ -170,6 +170,7 @@ static int64_t sleep_until_or_signal(uint64_t deadline, virt_t rem) {
             /* No thread to block — before the scheduler is running. Then
              * the clock is the only thing to wait on. */
             __asm__ volatile("wfi");
+            timer_forget_the_cycles();
             continue;
         }
         if (timer_ns() < deadline && sched_signal_pending()) {

@@ -1,0 +1,23 @@
+call_that_does_nothing                  222
+clock                                   339
+mapping_made_and_dropped              10374
+fresh_page_written                     5734
+rights_changed                         4312
+file_opened_and_closed                 5130
+file_asked_about                       2980
+page_read_from_a_file                  2604
+file_page_mapped_and_read              2130
+hart_given_up                          1440
+ready_descriptor_polled                 845
+byte_there_and_back (pipes)           23253
+turn_there_and_back (futex)           21422
+thread_made_and_joined               114072
+process_made_and_reaped              227701
+x4 call_that_does_nothing               229
+x4 mapping_made_and_dropped           58701
+x4 fresh_page_written                 16036
+x4 rights_changed                     51363
+x4 file_opened_and_closed              5939
+x4 page_read_from_a_file               2961
+x4 file_page_mapped_and_read           8774
+x4 hart_given_up                       1447

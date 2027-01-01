@@ -50,6 +50,16 @@ uint64_t timer_counter_offset(void);
 /* Nanoseconds since boot, from the counter and the frequency. */
 uint64_t timer_ns(void);
 
+/* `timer_ns` answered from the processor's cycle counter between real readings (on, the default) or by the
+ * firmware every time (off: `minikern.slowclock`); how many of each; and a hart that is about to have waited
+ * for an interrupt forgetting its last reading, since the counter may stand still while it waits. */
+void timer_answer_from_the_cycles(bool on);
+void timer_quick_counts(uint64_t *answers, uint64_t *readings);
+void timer_forget_the_cycles(void);
+
+/* The tick's housekeeping: looks, cycles in all, and of those the cycles asking when it is next due. */
+void timer_housekeeping_looks(uint64_t out[3]);
+
 /* The time this hart last read with `timer_ns`: no older than its last
  * entry into the kernel, and no trap into the firmware. For a caller that
  * decides in milliseconds (a slice, a beat), never for a time a program is

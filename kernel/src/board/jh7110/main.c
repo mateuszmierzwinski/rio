@@ -134,6 +134,8 @@
 #include "drivers/temp_jh7110.h"
 #include "drivers/crypto_jh7110.h"
 #include "kernel/hwhash.h"
+#include "kernel/kprof.h"
+#include "kernel/pcsample.h"
 #include "drivers/trng_jh7110.h"
 #include "kernel/entropy.h"
 #include "drivers/xhci.h"
@@ -784,6 +786,7 @@ static void wait_for_ticks(void) {
     deadline = timer_now() + 2u * want * (timer_frequency() / (timer_hz() == 0 ? 1 : timer_hz()));
     while (timer_ticks() - base < want && timer_now() < deadline) {
         __asm__ volatile("wfi");
+        timer_forget_the_cycles();
     }
     if (timer_ticks() - base < want) {
         kprintf("tick: only %llu of %llu ticks arrived — interrupts are not being delivered"
@@ -4135,6 +4138,60 @@ static bool the_engine_encrypts_the_published_block(void) {
     return rc == KERR_OK && __builtin_memcmp(block, want, sizeof want) == 0;
 }
 
+/* `/proc/trapcost`: cycles of one system call between the marks along its way (arch/riscv/trap.c).
+ * `echo 173 > /proc/trapcost` counts that call from zero; `echo off` stops. */
+static uint32_t trapcost_file(char *out, uint32_t room) {
+    static const char *const part[11] = {"out_of_the_handler_and_back_in", "leaving_user_noted", "lockless_ways_asked", "lock_taken", "entry_checked",
+                                        "the_call_itself", "way_back", "entering_user_noted", "lock_given", "of_the_first_from_the_way_out_to_the_next_entry", "back_in_the_handlers_caller"};
+    uint64_t sums[11], calls = 0;
+    uint32_t at;
+    trap_cost_read(sums, &calls);
+    {
+        uint64_t answers = 0, readings = 0;
+        timer_quick_counts(&answers, &readings);
+        at = (uint32_t)kfmt_snprintf(out, room, "time_from_the_cycles: %llu\ntime_from_the_firmware: %llu\n", (unsigned long long)answers,
+                                     (unsigned long long)readings);
+    }
+    at += (uint32_t)kfmt_snprintf(out + at, room - at, "calls: %llu\ncycles_of_a_time_read: %llu\ntimer_ticks_of_1000_cycle_reads: %llu\ntimer_ticks_of_1000_additions: %llu\ntimer_hz: %llu\n",
+                                 (unsigned long long)calls, (unsigned long long)trap_cost_of_a_time_read(),
+                                 (unsigned long long)trap_ticks_of_a_thousand_cycle_reads(),
+                                 (unsigned long long)trap_ticks_of_a_thousand_additions(), (unsigned long long)timer_frequency());
+    for (uint32_t i = 0; i < 11u && calls != 0u; i++) {
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "%s: %llu\n", part[i], (unsigned long long)(sums[i] / calls));
+    }
+    {
+        uint64_t one = 0, all = 0, passed = 0;
+        sched_poke_counts(&one, &all, &passed);
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "pokes: of_one %llu of_all %llu passed_on %llu missed %u\n", (unsigned long long)one,
+                                      (unsigned long long)all, (unsigned long long)passed, sched_missed_pokes());
+    }
+    {
+        uint64_t hk[3];
+        timer_housekeeping_looks(hk);
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "housekeeping: looks %llu cycles_each %llu of_them_asking_when %llu\n", (unsigned long long)hk[0],
+                                      (unsigned long long)(hk[0] != 0u ? hk[1] / hk[0] : 0u), (unsigned long long)(hk[0] != 0u ? hk[2] / hk[0] : 0u));
+    }
+    {
+        uint64_t every[2][16];
+        trap_every_entry(every);
+        at += (uint32_t)kfmt_snprintf(out + at, room - at,
+                                      "entries: calls %llu page_faults %llu %llu %llu illegal %llu timer %llu software %llu external %llu\n",
+                                      (unsigned long long)every[0][8], (unsigned long long)every[0][12], (unsigned long long)every[0][13],
+                                      (unsigned long long)every[0][15], (unsigned long long)every[0][2], (unsigned long long)every[1][5],
+                                      (unsigned long long)every[1][1], (unsigned long long)every[1][9]);
+    }
+    return at;
+}
+
+static int32_t trapcost_write(const char *text, uint32_t n) {
+    uint64_t call = 0;
+    for (uint32_t i = 0; i < n && text[i] >= '0' && text[i] <= '9'; i++) {
+        call = call * 10u + (uint64_t)(text[i] - '0');
+    }
+    trap_cost(n != 0u && text[0] >= '0' && text[0] <= '9', call);
+    return (int32_t)n;
+}
+
 /* `/proc/hwcrypto`: whether the engine is there and right, and what it has done. */
 static uint32_t hwcrypto_file(char *out, uint32_t room) {
     uint64_t by_engine = 0, by_processor = 0;
@@ -4181,6 +4238,13 @@ static uint32_t hwcryptobench_file(char *out, uint32_t room) {
 static void start_the_crypto_engine(const struct fdt *fdt) {
     int rc = crypto_jh7110_init(&soc_crypto, fdt);
     bool abc, block, aes;
+    (void)procfs_add("/proc/kprof", kprof_file);
+    (void)procfs_add_writer("/proc/kprof", kprof_write);
+    (void)procfs_add("/proc/trapcost", trapcost_file);
+    (void)procfs_add_writer("/proc/trapcost", trapcost_write);
+    (void)procfs_add("/proc/pcsamples", pcsample_file);
+    (void)procfs_add_writer("/proc/pcsamples", pcsample_write);
+    trap_set_sampler(pcsample_take);
     (void)procfs_add("/proc/hwcrypto", hwcrypto_file);
     (void)procfs_add("/proc/hwcryptobench", hwcryptobench_file);
     if (rc != KERR_OK) {
@@ -4554,6 +4618,8 @@ static void bring_up_thermal(uint64_t dtb) {
     (void)timer_add_housekeeping_every(sample_thermal_from_beat, 100000000ull);
     start_the_random_number_block(&fdt);
     start_the_crypto_engine(&fdt);
+    timer_answer_from_the_cycles(!cmdline_has(boot_cmdline, "minikern.slowclock"));
+    sched_poke_every_idle_hart(!cmdline_has(boot_cmdline, "minikern.pokeone")); /* one hart told: no gain shown yet, so asked for */
     (void)timer_add_housekeeping_every(watch_for_borrowed_writes_from_beat, 1000000000ull);
     start_the_governor(&fdt);
     {
@@ -7120,12 +7186,12 @@ static void run_user_programs(void) {
     sched_tick_without_the_kernel_lock(!cmdline_has(boot_cmdline, "minikern.tickheld"));
     /* A pre-emption taken in a program without the kernel lock: off while it is new. */
     sched_preempt_without_the_kernel_lock(cmdline_has(boot_cmdline, "minikern.freepreempt"));
-    if (cmdline_has(boot_cmdline, "minikern.spacelock")) {
+    if (!cmdline_has(boot_cmdline, "minikern.nospacelock")) { /* the default since 2027-01-01; `minikern.spacelock` means nothing now */
         uspace_space_locks(true); /* before any program runs: a lock taken with the kernel lock must be given with it */
         trap_set_fast_fault(uspace_fault_without_the_lock);
         kprintf("uspace: a lock for each address space; simple page faults take no kernel lock (minikern.spacelock)\n");
     }
-    sched_every_return_in_full(!cmdline_has(boot_cmdline, "minikern.plainreturn"));
+    sched_every_return_in_full(cmdline_has(boot_cmdline, "minikern.fullreturn")); /* the plain return is the default since 2027-01-01 */
     sched_set_run_queues((uint32_t)cmdline_number(boot_cmdline, "minikern.runqueues", 1));
     /* `minikern.cooperative` stops the tick taking a hart from a running
      * thread: threads still switch, but only where they chose to. */
@@ -7883,5 +7949,6 @@ static void kmain_after_devices(uint64_t hart, uint64_t dtb) {
     }
     for (;;) {
         __asm__ volatile("wfi");
+        timer_forget_the_cycles();
     }
 }

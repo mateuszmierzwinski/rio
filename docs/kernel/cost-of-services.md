@@ -1,0 +1,94 @@
+# What the kernel's services cost, and the tools that say so
+
+Started 2027-01-01 from one question (Matt: "I do not accept that our native apps are instant and firefox takes
+1 minute to start... Cheap TV chips can play YT"). The answer found that day: **the browser is not what is slow
+here; this kernel is.** This file keeps the evidence, the tools and the list of what is left.
+
+## The evidence
+
+**The same Firefox binary, headless, same board, same profile, launch to its first navigation:**
+
+| | RIO (as it was) | Linux 7.3.9 from RAM |
+|---|---|---|
+| Launch to navigation | 7.6 s | 2.5 s (3.85 s in its first runs) |
+| The whole run (ten page loads, exit) | 20.5 s | 7.5 to 10 s |
+| Firefox's own processor time | 26 s | 16 to 19.5 s |
+| **The kernel's processor time** | **32 s** | **3.3 s** |
+
+With RIO's own C library put in Linux's place the Linux figures do not move (2.5 s): the C library is not it.
+Another allocator preloaded under RIO (mimalloc, jemalloc) gives 10%: not it either.
+
+**`kbench`** (`tests/userland/kbench`, one static binary on both systems), nanoseconds each; the desktop was
+running on RIO and nothing on Linux, so a RIO figure includes sharing the processors:
+
+| Service | Linux | RIO was | RIO 2027-01-01 | now / Linux |
+|---|---|---|---|---|
+| a system call that does nothing | 222 | 7,373 | 3,219 | 14.5 |
+| a mapping made and dropped | 10,374 | 23,492 | 15,011 | 1.4 |
+| a fresh page written (a fault) | 5,734 | 13,489 | 8,681 | 1.5 |
+| a mapping's rights changed | 4,312 | 22,264 | 17,797 | 4.1 |
+| a file opened and closed | 5,130 | 132,722 | 134,964 | 26 |
+| a file asked about (`stat`) | 2,980 | 74,926 | 78,721 | 26 |
+| a cached 4 KiB page read (`pread`) | 2,604 | 52,662 | 49,567 | 19 |
+| a file's page mapped and read | 2,130 | 79,076 | 70,901 | 33 |
+| the hart given up | 1,440 | 13,400 | 7,958 | 5.5 |
+| a ready descriptor polled | 845 | 12,674 | 7,268 | 8.6 |
+| a byte through two pipes and back | 23,253 | 254,148 | 174,473 | 7.5 |
+| a turn through a condition and back (futex) | 21,422 | 51,940 | 52,703 | 2.5 |
+| a thread made and joined | 114,072 | 212,478 | 176,058 | 1.5 |
+| a process made and reaped | 227,701 | 874,849 | 760,332 | 3.3 |
+| four threads: the do-nothing call | 229 | 29,277 | 14,114 | 62 |
+| four threads: a file opened and closed | 5,939 | 540,124 | 541,666 | 91 |
+| four threads: a cached page read | 2,961 | 221,104 | 206,294 | 70 |
+
+Linux's own run is `refs/linux-oracle/2027-01-01-kbench-linux-7.3.9.txt`.
+
+## What was found and done that day
+
+1. **The time was read from the firmware at every turn.** `rdtime` traps into OpenSBI on this chip (427 cycles
+   a read); a trap from a program read it four times and a system call six, to account user time, time each
+   call and feed the vDSO. The cycle counter is the processor's own (3 cycles). `timer_ns` now answers from it
+   between real readings a millisecond apart, each hart calibrating a cycle's length from its own two last
+   readings and forgetting them across a wait for an interrupt (`arch/riscv/timer.c`). 52 million answers to
+   0.25 million firmware reads in the first minutes. `minikern.slowclock` is the control.
+2. **The plain return to a program** (plan K4.2 stage 1) was built and stress-tested and still off. It is the
+   default now; `minikern.fullreturn` is the control.
+3. **A lock for each address space** (plan K4.3 step 4b) likewise: simple page faults take no kernel lock. The
+   default now; `minikern.nospacelock` is the control.
+
+Together: a do-nothing call 7.4 to 3.2 us; headless Firefox 7.6 to 6.8 s to navigation and the kernel's time
+32 to 24 s; Firefox in RIO's window on the GPU 11.35 to 10.1 s and 41 to 34 s.
+
+Tried and not kept as a default: a wake telling one idle hart instead of all (`minikern.pokeone`): 6.7 s both
+ways.
+
+## What is left, by what the measurements say
+
+One Firefox start (headless, 20 s) takes the kernel lock 850,000 times, holds it 6 to 9 s and **waits for it
+7 to 12 s**; it takes 125,000 timer interrupts and 148,000 inter-processor pokes where Linux takes 28,000
+interrupts of every kind, and 240,000 page faults (Linux: 200,000).
+
+| What | Seen | Where |
+|---|---|---|
+| File services are 20 to 35 times Linux's | every `open` asks the proc filesystem's table by string compare several times (1,200 compare steps an open) before the disk's own lookup, which has no name cache; a `pread` of one cached page walks the page allocator 2,500 steps; a mapped file page costs 220 extent lookups | `kernel/procfs.c` `find`, `fdobjects_open_path_mode`, the `pread` path, `extents_lookup` |
+| Mapping a file and dropping it gets slower the more often it is done | 16 us a page after 500 rounds, 72 us after 3,000 | not found yet |
+| The timer interrupts and pokes | 12,000 a second during a start; an idle machine takes 2,300 timer interrupts and 3,100 pokes a second | the scheduler's arming and `poke_idle_harts` |
+| Idle harts queue for the kernel lock | 6 s of spinning in two minutes of uptime (`idle_lock_retake_cycles`) | the idle loop |
+| Page faults still under the kernel lock | 300,000 declined to 470,000 served without it, over three starts: file pages and copies on write | `uspace_fault_without_the_lock` |
+| What every call still pays | about 3,400 cycles in the handler for a call that does nothing: the lock's statistics and tags, the lockless ways asked first, the dispatcher's counts | `arch/riscv/trap.c`, `kernel/klock.c`, `kernel/syscall.c` |
+| The GPU's part of a start | 3.3 s more than headless; 11,900 `ioctl`s at 307 us each; "Failed to create EGLConfig for WebRender" in every log | not looked at yet |
+
+## The tools
+
+| Tool | What it answers |
+|---|---|
+| `tests/userland/kbench` | the table above; `kbench <file> <threads> <rounds> <service>` runs one service alone |
+| `/proc/pcsamples` (`kernel/pcsample.h`) | where every hart is at each timer interrupt: process, thread, and the mapping and offset of the program counter. Sees programs; blind inside the kernel (interrupts are off there) |
+| `/proc/kprof` (`kernel/kprof.h`) | cycles by kernel function, in a kernel built with `-finstrument-functions` (a trial kernel only; it is several times slower and a browser under it brought the board to a stand) |
+| `/proc/trapcost` | cycles of one system call between marks along its way (`echo 173 > /proc/trapcost`), every trap by cause, the clock's counts |
+| `/proc/klockphases` after `echo 1 > /proc/klocksites` | the kernel lock's hold time by what the holder was doing |
+| `userland/ui/firefox/test/board/launch_timing.sh` | a browser start timed from outside; `RIO_FIREFOX_LAUNCHER` chooses what is started |
+
+Two things the tools taught: a profile taken by the timer charges the kernel's time to the first instruction
+after each system call (19% of Firefox's main process sat on one address in the C library: the return from a
+call); and a span measured between two marks includes every other program that ran in between.

@@ -986,6 +986,20 @@ temporary fences around three submissions), 75 `fcntl` and 55 `close`.
 
 Not measured: the sound beside the picture, and whether the page still answers while it plays.
 
+### The start is the kernel's, not the browser's (2027-01-01, later the same day)
+
+The section above ends "that part is Firefox's, and ... it stays". **That was wrong**, and Matt did not accept
+it. The same binary with the same profile, headless, on the same board under Linux reaches its first
+navigation in 2.5 s where it took 7.6 s here, and Linux's kernel spends 3.3 s of processor time on the run
+where this kernel spent 32 s. The C library and the allocator are not it (measured). What is: every service
+of this kernel costs several times Linux's, file services 20 to 35 times, and the one kernel lock is waited
+for 7 to 12 s in a 20 s start. The evidence, the first three fixes (7.6 to 6.8 s headless, 11.35 to 10.1 s in
+RIO's window on the GPU) and the list of what is left are in `docs/kernel/cost-of-services.md`.
+
+In the main process's own time during a start, by a sampling profile: 29% in Firefox's library (flat: no
+function over 1%), 46% in the C library (most of it the kernel's time, charged to the instruction after each
+call; the allocator 14%, copying 4%), 11% in generated code.
+
 ## 5. Checklist for a new Firefox release
 
 **How 151.0.3 became 153.9.0esr (2026-12-26), as a worked example.** The recipe takes a release beside the

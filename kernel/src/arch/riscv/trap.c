@@ -393,6 +393,101 @@ void trap_last(uint32_t index, uint64_t out[3]) {
     out[2] = last_trap[index].stval;
 }
 
+/* **Where a system call's cycles go** (the Firefox investigation, 2027-01-01: a call that does nothing cost
+ * 7.4 us here against 0.2 us on Linux). While `trap_cost_on`, each system call numbered `trap_cost_call` leaves
+ * the cycles between eight marks along its way; `/proc/trapcost` gives the sums. Off, it is one load a mark. */
+#define COST_MARKS 11u
+static uint64_t cost_sum[COST_MARKS], cost_calls, cost_last[SMP_MAX_HARTS];
+static uint8_t cost_on;
+static uint64_t cost_call = 173; /* getppid */
+
+static inline uint64_t cycles_now(void) {
+    uint64_t c;
+    __asm__ volatile("rdcycle %0" : "=r"(c));
+    return c;
+}
+
+static inline void cost_mark(const struct trapframe *tf, uint32_t mark) {
+    uint32_t h;
+    uint64_t now;
+    if (!cost_on || tf->scause != EXC_ECALL_FROM_U || tf->x[17] != cost_call) {
+        return;
+    }
+    h = smp_hart_index();
+    now = cycles_now();
+    if (h < SMP_MAX_HARTS && cost_last[h] != 0u) {
+        cost_sum[mark] += now - cost_last[h]; /* mark 0: from the last call's end, through the program, to this entry */
+    }
+    cost_calls += mark == 0u ? 1u : 0u;
+    cost_sum[9] += mark == 0u ? tf->x[0] : 0u; /* of mark 0's span: from the last way out's first instruction to this entry's twentieth */
+    cost_last[h < SMP_MAX_HARTS ? h : 0u] = now;
+}
+
+void trap_cost(bool on, uint64_t call) {
+    for (uint32_t i = 0; i < COST_MARKS; i++) {
+        cost_sum[i] = 0;
+    }
+    cost_calls = 0;
+    cost_call = call;
+    cost_on = on ? 1u : 0u;
+}
+
+void trap_cost_read(uint64_t sums[11], uint64_t *calls) {
+    for (uint32_t i = 0; i < COST_MARKS; i++) {
+        sums[i] = cost_sum[i];
+    }
+    *calls = cost_calls;
+}
+
+/* What one read of the cycle counter costs, in timer ticks per thousand reads (the timer is the only other clock). */
+uint64_t trap_ticks_of_a_thousand_cycle_reads(void) {
+    uint64_t t0, t1, c = 0;
+    __asm__ volatile("rdtime %0" : "=r"(t0));
+    for (uint32_t i = 0; i < 1000u; i++) {
+        __asm__ volatile("rdcycle %0" : "=r"(c));
+    }
+    (void)c;
+    __asm__ volatile("rdtime %0" : "=r"(t1));
+    return t1 - t0;
+}
+
+/* The same for a thousand additions, as the measure's own floor. */
+uint64_t trap_ticks_of_a_thousand_additions(void) {
+    uint64_t t0, t1;
+    volatile uint64_t c = 0;
+    __asm__ volatile("rdtime %0" : "=r"(t0));
+    for (uint32_t i = 0; i < 1000u; i++) {
+        c += i;
+    }
+    __asm__ volatile("rdtime %0" : "=r"(t1));
+    return t1 - t0;
+}
+
+uint64_t trap_cost_of_a_time_read(void) {
+    uint64_t t, c0 = cycles_now();
+    for (uint32_t i = 0; i < 1000u; i++) {
+        __asm__ volatile("rdtime %0" : "=r"(t));
+    }
+    (void)t;
+    return (cycles_now() - c0) / 1000u;
+}
+
+/* Every trap by cause, counted at the entry, before any lock and whichever way it is then served. Loosely. */
+static uint64_t every_entry[2][16];
+
+void trap_every_entry(uint64_t out[2][16]) {
+    for (uint32_t i = 0; i < 32u; i++) {
+        out[i / 16u][i % 16u] = every_entry[i / 16u][i % 16u];
+    }
+}
+
+/* Who is told where each timer interrupt found the hart (kernel/pcsample.h). NULL: nobody. */
+static void (*sampler)(uint64_t pc, bool from_user);
+
+void trap_set_sampler(void (*take)(uint64_t pc, bool from_user)) {
+    sampler = take;
+}
+
 /* Records a trap against the hart taking it, before and after the lock. */
 static void note_trap(const struct trapframe *tf, bool after_lock) {
     uint32_t h = smp_hart_index();
@@ -400,6 +495,10 @@ static void note_trap(const struct trapframe *tf, bool after_lock) {
         return;
     }
     if (!after_lock) {
+        every_entry[(tf->scause & SCAUSE_INTERRUPT) != 0 ? 1 : 0][(tf->scause & 15u)]++;
+        if (sampler != NULL && tf->scause == (SCAUSE_INTERRUPT | IRQ_S_TIMER)) {
+            sampler(tf->sepc, came_from_user(tf));
+        }
         last_trap[h].scause = tf->scause;
         last_trap[h].sepc = tf->sepc;
         last_trap[h].stval = tf->stval;
@@ -441,6 +540,7 @@ static uint32_t claim_an_external(const struct trapframe *tf, bool *served) {
 /* Everything but a lockless interrupt: under the kernel lock. */
 static void handle_with_the_lock(struct trapframe *tf, uint32_t claimed) {
     bool took = lock_enter != NULL && lock_enter();
+    cost_mark(tf, 3);
     note_trap(tf, true);
     /* The cause, so that the longest hold can be attributed to a kind of trap
      * rather than to `trap_handle`, which is where every one of them takes
@@ -451,11 +551,14 @@ static void handle_with_the_lock(struct trapframe *tf, uint32_t claimed) {
     uint32_t now = __atomic_add_fetch(&inside_the_kernel, 1u, __ATOMIC_RELAXED);
     most_inside = now > most_inside ? now : most_inside;
     check_the_entry_agrees(tf);
+    cost_mark(tf, 4);
     if ((tf->scause & SCAUSE_INTERRUPT) != 0 &&
         handle_interrupt(tf->scause & ~SCAUSE_INTERRUPT, claimed)) {
         on_the_way_back(tf);
     } else if (expected_handler != NULL && expected_handler(tf)) {
+        cost_mark(tf, 5);
         on_the_way_back(tf);
+        cost_mark(tf, 6);
     } else {
         /* Does not return: the lock stays held, which is correct for a
          * machine that is about to stop. */
@@ -463,9 +566,11 @@ static void handle_with_the_lock(struct trapframe *tf, uint32_t claimed) {
     }
     __atomic_sub_fetch(&inside_the_kernel, 1u, __ATOMIC_RELAXED);
     note_returning_to_user(tf);
+    cost_mark(tf, 7);
     if (lock_exit != NULL) {
         lock_exit(took);
     }
+    cost_mark(tf, 8);
 }
 
 /* Routed sources that turned out to need the lock: completed unserved. */
@@ -732,8 +837,10 @@ void trap_handle(struct trapframe *tf) {
     if (recover_a_guarded_store(tf)) {
         return;
     }
+    cost_mark(tf, 0);
     note_leaving_user(tf);
     note_trap(tf, false);
+    cost_mark(tf, 1);
     if (answer_without_the_lock(tf)) {
         if (finish_was_asked()) {
             finish_with_the_lock(tf);
@@ -758,7 +865,9 @@ void trap_handle(struct trapframe *tf) {
         note_returning_to_user(tf);
         return;
     }
+    cost_mark(tf, 2);
     handle_with_the_lock(tf, claimed);
+    cost_mark(tf, 10);
 }
 
 void trap_enable_interrupts(void) {
@@ -767,6 +876,7 @@ void trap_enable_interrupts(void) {
 
 void trap_wait_for_interrupt(void) {
     __asm__ volatile("wfi\n\tcsrsi sstatus, 2\n\tnop\n\tcsrci sstatus, 2" : : : "memory");
+    timer_forget_the_cycles(); /* the cycle counter may have stood still */
 }
 
 void trap_disable_interrupts(void) {

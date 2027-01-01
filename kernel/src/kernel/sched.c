@@ -468,7 +468,7 @@ static void keep_the_sets(uint32_t slot, uint8_t state) {
 static uint64_t arming_changes;
 static uint64_t armings_that_stood, armings_worked_out;
 static uint64_t plain_returns, full_returns;
-static bool every_return_in_full = true; /* the plain return is asked for (minikern.plainreturn) while it is new */
+static bool every_return_in_full; /* the plain return is the default since 2027-01-01; minikern.fullreturn is the control */
 
 void sched_every_return_in_full(bool on) {
     every_return_in_full = on;
@@ -1995,12 +1995,42 @@ static uint32_t claim_held(void) {
  * Only harts that are actually idle, because an IPI is **1499 ns** on this
  * machine — thirty context switches — and poking a hart that is already
  * busy buys nothing at all (docs/scheduler-phase0.md). */
+/* **One idle hart is told, not all of them** (the Firefox investigation, 2027-01-01: a browser's start took
+ * 148,000 pokes and 125,000 timer interrupts where Linux takes 28,000 interrupts in all, and the idle harts,
+ * each woken for one runnable thread, queued for the kernel lock to find nothing: six seconds of it in two
+ * minutes). One thread made runnable needs one hart. The hart that leaves its idleness and still sees threads
+ * waiting tells the next (`no_longer_idle`), so two wakes that picked the same hart lose nothing; and a hart
+ * that runs with no timer is told only when no hart is idle, since an idle one takes the thread without
+ * disturbing it. Asked for with `minikern.pokeone`: a browser's start was no quicker for it (6.7 s both ways), so
+ * every idle and untimed hart is told, as before, until it is shown to gain. */
+static bool poke_everyone = true;
+static uint64_t pokes_of_one, pokes_of_all, pokes_passed_on;
+
+void sched_poke_every_idle_hart(bool on) {
+    poke_everyone = on;
+}
+
+void sched_poke_counts(uint64_t *one, uint64_t *all, uint64_t *passed_on) {
+    *one = pokes_of_one, *all = pokes_of_all, *passed_on = pokes_passed_on;
+}
+
+/* The idle hart to tell, other than this one; SMP_MAX_HARTS when none is idle. */
+static uint32_t an_idle_hart(void) {
+    for (uint32_t i = 0; i < SMP_MAX_HARTS; i++) {
+        if (harts[i].joined && harts[i].idle && i != smp_hart_index()) {
+            return i;
+        }
+    }
+    return SMP_MAX_HARTS;
+}
+
 static void poke_idle_harts(void) {
     uint64_t mask = 0;
-    uint32_t base = 0;
+    uint32_t base = 0, only = poke_everyone ? SMP_MAX_HARTS : an_idle_hart();
     bool any = false;
+    pokes_of_one += only < SMP_MAX_HARTS ? 1u : 0u, pokes_of_all += only < SMP_MAX_HARTS ? 0u : 1u;
     for (uint32_t i = 0; i < SMP_MAX_HARTS; i++) {
-        bool wants_looking = harts[i].idle || harts[i].untimed;
+        bool wants_looking = only < SMP_MAX_HARTS ? i == only : harts[i].idle || harts[i].untimed;
         if (!harts[i].joined || !wants_looking || i == smp_hart_index()) {
             continue;
         }
@@ -3209,6 +3239,10 @@ static bool goes_idle(struct hartstate *h) {
 static void no_longer_idle(struct hartstate *h) {
     SCHED_ENTRY;
     h->idle = false;
+    if (!poke_everyone && waiting_count() > 1u) {
+        pokes_passed_on++;
+        poke_idle_harts(); /* more wait than this hart can take: the next idle hart is told */
+    }
 }
 
 /* Nothing to run: the timer armed, pages zeroed ahead if any are wanted, then the wait. The kernel
