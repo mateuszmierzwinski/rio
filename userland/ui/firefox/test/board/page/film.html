@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>film</title><style>body{margin:0;background:#000}video{width:100vw;height:100vh}</style></head><body>
+<video id="v" src="file:///root/video-test/bbb_sunflower_1080p_30fps_normal.mp4" autoplay></video>
+<script>
+// Plays the film for a minute and says each second where its clock is and how many frames were shown and dropped.
+const v = document.getElementById("v"); const rows = []; let began = 0;
+function say(s) { dump(s + "\n"); }
+v.addEventListener("error", () => say("FILM error " + (v.error && v.error.code) + " " + (v.error && v.error.message)));
+v.addEventListener("playing", () => {
+  if (began) return;
+  began = performance.now(); say("FILM playing after_ms " + Math.round(began) + " size " + v.videoWidth + "x" + v.videoHeight);
+  const t = setInterval(() => {
+    const q = v.getVideoPlaybackQuality();
+    rows.push([Math.round(performance.now() - began), Math.round(v.currentTime * 1000), q.totalVideoFrames, q.droppedVideoFrames]);
+    if (rows.length === 60) { clearInterval(t); say("FILM rows " + JSON.stringify(rows)); setTimeout(() => window.close(), 300); }
+  }, 1000);
+});
+setTimeout(() => { if (!began) { say("FILM never played; readyState " + v.readyState + " paused " + v.paused); window.close(); } }, 40000);
+</script></body></html>

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>harness</title></head><body>
+<script>
+// Loads the simple page in a frame N times, one after another, and says how long each took
+// from asking for it to two animation frames after its load event (drawn).
+const N = 10; let i = 0; const times = [];
+function say(s) { dump(s + "\n"); console.log(s); }
+function next() {
+  if (i === N) { say("HARNESS loads_ms " + JSON.stringify(times)); say("HARNESS closing_epoch_ms " + Date.now()); setTimeout(() => window.close(), 500); return; }
+  const f = document.createElement("iframe"); f.width = 1100; f.height = 600;
+  const t0 = performance.now();
+  f.onload = () => requestAnimationFrame(() => requestAnimationFrame(() => {
+    times.push(Math.round(performance.now() - t0)); f.remove(); i++; next();
+  }));
+  f.src = "index.html?" + i; document.body.appendChild(f);
+}
+window.onload = () => {
+  const n = performance.getEntriesByType("navigation")[0];
+  say("HARNESS origin_epoch_ms " + Math.round(performance.timeOrigin));
+  say("HARNESS own_page dom_ms " + Math.round(n.domContentLoadedEventEnd) + " load_ms " + Math.round(n.loadEventStart));
+  next();
+};
+</script>
+</body></html>

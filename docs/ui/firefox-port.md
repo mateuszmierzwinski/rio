@@ -936,8 +936,36 @@ None of these makes Firefox's own start-up work smaller: 16 s of one processor i
 version does before it shows a page, on a core of this speed. That part is Firefox's, and short of another
 browser or a much lighter profile of this one it stays.
 
-The scripts are a few lines each and are not kept in the tree: the harness page is described above; the runs set
-`RIO_FIREFOX_PROFILE` and `RIO_FIREFOX_GPU` and call `rio-firefox` with the harness's address.
+The page, the harness and the script are in `userland/ui/firefox/test/board/`.
+
+### A film, counted (2027-01-01)
+
+Plan E4.28 asks for a film in Firefox "decoded by the video unit", playing "at its own rate", "measured the way
+VLC's is". The check (`test/board/page/film.html`, `film_timing.sh`): the 1080p30 Big Buck Bunny from the disk in a
+`<video>` that fills the window, and each second for a minute the film's clock and
+`getVideoPlaybackQuality()`; the video unit's own count (`node_frames_given`) before and after.
+
+| | |
+|---|---|
+| Decoded by the video unit | yes: it handed out 1,819 to 1,849 frames in a run |
+| The film's clock against the wall's | 59.2 s in 59.2 s: it plays at its own rate |
+| Frames in a minute, and dropped | 1,775, of them 415 dropped (23%; 20 to 30% over five runs): **about 23 frames a second reach the screen, of 30** |
+| The processors over the run | Firefox's own 63 to 100 s, **the kernel's 205 to 216 s**, idle 45 to 70 s |
+| The kernel lock over the run (about 90 s) | taken 3.8 million times, 87% of them after a wait; **held 47 s, waited for 90 s** |
+
+So the first two parts of the card are met and the third is not: a quarter of the frames do not get to the
+screen, and what stands in the way is the kernel's lock, not the decoder and not Firefox's script. Who holds
+it, of the 47 s: threads coming back from a sleep 11.0 s (746,000 wake-ups), the timer 4.5 s, `mmap` 4.1 s,
+`ioctl` 3.7 s (190,000: the GPU's and the video unit's), `read` 3.3 s, store page faults 2.9 s, `epoll_pwait`
+2.5 s. And Firefox asks a great deal of it for each frame: in a steady second of the film 3,600 `ioctl`, 2,300
+`fcntl`, 1,650 `close`, 1,400 `recvmsg`, 1,100 `sched_yield`: some 120 `ioctl`, 75 `fcntl` and 55 `close` a
+frame, which is descriptors (buffers, and the GPU's fences) made, passed between its processes and closed for
+every picture. A lock for each address space (`minikern.spacelock`) changes nothing here (20% and 30% dropped
+in two runs): the faults are a small part.
+
+What would move it, neither tried: the short calls a frame makes many of (`fcntl`, `close`, `sched_yield`) served
+without the kernel lock, as `getpid` and the futex calls are; and fewer descriptors a frame in the GPU path
+(which part of Mesa or of Firefox makes them is not found).
 
 ## 5. Checklist for a new Firefox release
 
