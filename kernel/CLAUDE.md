@@ -929,6 +929,15 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   to the SPI controller with the signal numbers of the device tree's spi0 group, for `/dev/spidev0.0`. Not
   there: pull-ups and pull-downs, interrupts on an edge, sampling in the kernel with its own clock (what faster
   lines need), and I2C0 and PWM given their pads back once a program took them.
+- **`flock`** (2027-01-01; `core/filelock.h` the table, `kernel/flock.c`, `tests/userland/flock`, Linux the
+  reference). Whole-file advisory locks of an **open file description** (shared by `dup` and `fork`, gone when
+  the description goes: `file_put`, not the first `close`), many shared or one exclusive, a holder's second ask
+  changes its own lock; a wait looks again every 10 ms, as `F_SETLKW` does. 128 locks in all. **Only disk files**:
+  a pipe, a socket or a device answers ENOLCK (Linux says yes to those; nothing is kept here, so nothing is
+  claimed). It was missing, and the sign was silent: Mesa's shader cache locks each entry it writes and drops
+  the entry when it cannot, so nothing compiled was kept and every GL program compiled its shaders at every
+  start (Firefox's start: 13.3 s to 11.7 s with it). **A call that answers ENOSYS can cost a program its cache
+  without a word**: `/proc/callerrors` at 1 shows such calls.
 - **`/dev/usbbulk`: a phone or a camera in a program's hands** (2026-12-31, plan K10.4; `kernel/usbbulk.c`, the
   requests in `core/usbraw.h`). A second node beside `/dev/usbraw` (which the pad service holds all day), for devices
   spoken to over a pair of bulk endpoints: control requests, the pair made ready, and transfers of up to 32 KiB each

@@ -346,6 +346,10 @@ static int64_t sys_fcntl(struct trapframe *tf) {
     }
 }
 
+static int64_t sys_flock(struct trapframe *tf) {
+    return flock_whole((int32_t)sysarg(tf, 0), (uint32_t)sysarg(tf, 1));
+}
+
 static int64_t sys_close(struct trapframe *tf) {
     flock_closing((int32_t)sysarg(tf, 0)); /* POSIX: any close drops the file's locks */
     return fd_close((int32_t)sysarg(tf, 0));
@@ -392,6 +396,7 @@ static int64_t sys_pipe2(struct trapframe *tf) {
 
 const struct syscall_entry sys_io_table[] = {
     {SYS_FCNTL, "fcntl", sys_fcntl},
+    {SYS_FLOCK, "flock", sys_flock},
     {SYS_READ, "read", sys_read},
     {SYS_PREAD64, "pread64", sys_pread64},
     {68u, "pwrite64", sys_pwrite64},

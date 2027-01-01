@@ -723,6 +723,27 @@ cc_test(
     ],
 )
 
+# Whole-file advisory locks: the table `flock` keeps (Mesa's shader cache
+# gives an entry up when it cannot take one).
+cc_library(
+    name = "filelock",
+    srcs = ["src/core/filelock.c"],
+    hdrs = ["src/core/filelock.h"],
+    strip_include_prefix = "src",
+    deps = [":core_boot"],
+)
+
+cc_test(
+    name = "filelock_test",
+    size = "small",
+    srcs = ["test/filelock_test.c"],
+    deps = [
+        ":core_boot",
+        ":filelock",
+        ":ktest",
+    ],
+)
+
 cc_library(
     name = "caps",
     srcs = ["src/core/caps.c"],
@@ -3510,6 +3531,7 @@ cc_library(
         ":portq",
         ":proclabels",
         ":ptyname",
+        ":filelock",
         ":reclock",
         ":sensorlist",
         ":sigperm",

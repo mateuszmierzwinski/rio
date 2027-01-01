@@ -146,6 +146,11 @@ int fdobjects_expect_size(int32_t fd, uint64_t bytes);
  * unlink does not orphan the locks. KERR_BADF for any other descriptor. */
 int fdobjects_identity_of(int32_t fd, uint64_t *identity);
 
+/* A disk file's identity whichever way it was opened, for reading or for
+ * writing: what `flock` keeps its whole-file locks under. KERR_BADF for a
+ * descriptor of anything else. */
+int fdobjects_file_identity_of(int32_t fd, uint64_t *identity);
+
 /* `fstat` for a descriptor opened for writing: the file's real mode, size
  * and link count, and its identity as the inode. SQLite reads the size to
  * know whether a database is empty, and compares the inode with `stat`'s to

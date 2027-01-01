@@ -4,8 +4,10 @@
 
 #include "arch/riscv/timer.h"
 #include "core/errno.h"
+#include "core/filelock.h"
 #include "core/reclock.h"
 #include "kernel/fdobjects.h"
+#include "kernel/file.h"
 #include "kernel/sched.h"
 #include "kernel/uspace.h"
 
@@ -161,4 +163,49 @@ void flock_closing(int32_t fd) {
     if (fdobjects_identity_of(fd, &key) == KERR_OK) {
         reclock_release(key, current_owner());
     }
+}
+
+/* ── whole-file locks: flock ───────────────────────────────────────────── */
+
+#define LOCK_SH 1u
+#define LOCK_EX 2u
+#define LOCK_NB 4u
+#define LOCK_UN 8u
+
+/* The lock taken, waiting for it when `wait`: looks again as F_SETLKW does. */
+static int64_t take_whole(uint64_t key, uint64_t owner, uint32_t type, bool wait) {
+    for (;;) {
+        int rc = filelock_take(key, owner, type);
+        if (rc != KERR_AGAIN || !wait) {
+            return rc;
+        }
+        if (sched_signal_pending()) {
+            return KERR_INTR;
+        }
+        (void)sched_sleep_until(timer_ns() + SETLKW_POLL_NS);
+    }
+}
+
+int64_t flock_whole(int32_t fd, uint32_t op) {
+    const struct file *description = fd_use(fd);
+    uint64_t key = 0, owner = (uint64_t)(uintptr_t)description;
+    uint32_t what = op & ~LOCK_NB;
+    if (description == NULL) {
+        return KERR_BADF;
+    }
+    if (what != LOCK_SH && what != LOCK_EX && what != LOCK_UN) {
+        return KERR_INVAL;
+    }
+    if (fdobjects_file_identity_of(fd, &key) != KERR_OK) {
+        return KERR_NOLCK;
+    }
+    if (what == LOCK_UN) {
+        filelock_drop(key, owner);
+        return 0;
+    }
+    return take_whole(key, owner, what == LOCK_EX ? FILELOCK_EXCLUSIVE : FILELOCK_SHARED, (op & LOCK_NB) == 0u);
+}
+
+void flock_description_gone(const void *description) {
+    filelock_drop_owner((uint64_t)(uintptr_t)description);
 }

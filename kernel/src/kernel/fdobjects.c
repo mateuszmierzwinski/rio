@@ -2117,6 +2117,20 @@ int fdobjects_identity_of(int32_t fd, uint64_t *identity) {
     return KERR_OK;
 }
 
+int fdobjects_file_identity_of(int32_t fd, uint64_t *identity) {
+    const struct writefile *w = writefile_of(fd);
+    struct file *f = fd_use(fd);
+    if (w != NULL) {
+        *identity = w->identity;
+        return KERR_OK;
+    }
+    if (f == NULL || f->ops != &diskfile_ops) {
+        return KERR_BADF;
+    }
+    *identity = ((const struct diskfile *)f->priv)->identity;
+    return KERR_OK;
+}
+
 int fdobjects_stat_of(int32_t fd, uint32_t *mode, uint64_t *size, uint32_t *nlink,
                       uint64_t *ino) {
     const struct writefile *w = writefile_of(fd);

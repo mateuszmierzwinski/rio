@@ -33,6 +33,7 @@
 #define SYS_DUP 23u
 #define SYS_DUP3 24u
 #define SYS_FCNTL 25u
+#define SYS_FLOCK 32u
 #define SYS_IOCTL 29u
 #define SYS_FACCESSAT 48u
 #define SYS_OPENAT 56u

@@ -885,7 +885,7 @@ figures on Firefox's standard output (`devtools.console.stdout.content`) and clo
 |---|---|---|---|---|
 | Firefox's own headless mode, no window, no GPU | 7.7 s | 0.33 to 0.45 s | 4.3 s | 25 s / 30 s |
 | RIO's window, software drawing (with the fewer-processes and quiet-start preferences below; 9.9 s in the one run without them) | 8.5 s | 0.62 to 0.86 s | 3.6 s | 26 s / 32 s |
-| **RIO's window, GPU drawing (as installed)** | **13.3 s** | 0.41 to 0.55 s | 6.6 s | 38 s / 47 s |
+| **RIO's window, GPU drawing** (as installed that night; 11.7 s since the kernel has `flock`, below) | **13.3 s** | 0.41 to 0.55 s | 6.6 s | 38 s / 47 s |
 | the same, a new profile's first start | 18 s | | | |
 
 **So the page is not what is slow: a simple page takes half a second once Firefox runs. Starting Firefox is:**
@@ -899,13 +899,17 @@ software drawing. What that start is made of, as far as it was measured:
   bare GL program has its context in 0.6 s (`glinfo`), so most of it is WebRender starting on this driver. Not found which part (its shaders through Zink and the PowerVR
   compiler are the likely one: not measured). `gfx.webrender.program-binary-disk` changes nothing (13.1 s), nor
   does `mesa_glthread=false` (13.1 s).
-  **Mesa's shader cache is written a little and never read:** with `MESA_SHADER_CACHE_SHOW_STATS=1` Firefox's
-  GL side ends with "disk shader cache: hits = 0, misses = 0" at every start. Pointed at an empty folder
-  (`MESA_SHADER_CACHE_DIR`), a first start leaves some fifty entries of 16 KiB in all, a second a dozen more, and
-  later starts nothing; the start is 13.2 s every time. So no linked program is kept: each start compiles every
-  shader again, through Zink and the PowerVR compiler. Why the front end never asks the cache (its lookup counts
-  a miss when it is made, and none is counted) is the next thing to find, with a Mesa that says what it does;
-  what a cache that works would give is not known until then.
+  **Mesa's shader cache kept nothing, because the kernel had no `flock`** (found and fixed 2027-01-01). Mesa
+  locks each cache entry's temporary file before it writes it and gives the entry up when the lock fails; the
+  call answered "not implemented", so the cache folder filled with empty `.tmp` files and every start compiled
+  every shader again. (`MESA_GLSL=cache_info` is what showed it: "putting program metadata in cache" at every
+  run and never "loading ... from cache". `MESA_SHADER_CACHE_SHOW_STATS` was a false trail: its "hits = 0,
+  misses = 0" came from short-lived helper processes, and Firefox's own GL side never prints it.) With `flock`
+  in the kernel (`kernel/flock.c`, `tests/userland/flock`) a second run of `rio-gears` loads its program from
+  the cache, and **Firefox's launch to navigation is 11.7 s where it was 13.3 s** (four runs: 11.7, 11.6, 11.8,
+  11.7; the whole run 27.6 s where it was 29.5). The cache grows by only some 100 KiB: it keeps the GL front
+  end's work, and Zink's pipelines are still built by the PowerVR compiler at each start, which is what is left
+  of the GPU path's cost.
 - *The kernel.* In every run the kernel's processor time is larger than Firefox's own. One GPU run (31.7 s):
   the kernel lock taken 1.2 million times, 73% of them after a wait; held 14.2 s, **waited for 20.6 s**, beside
   37.6 s of Firefox's own. Who held it: page faults 3.1 s (272,000 of them), traps with no tag 2.5 s, the timer
@@ -922,7 +926,8 @@ software drawing. What that start is made of, as far as it was measured:
 | What | Gives | Costs |
 |---|---|---|
 | Keep Firefox running: started with the desktop, or left running when its last window closes, its window shown when asked | the 13 s, all of it: a window and a simple page in under a second | some 300 MiB held all the time; a decision about what "closed" means |
-| Find what WebRender does for 4 s at its start on this GPU (a trace of its shader compiles) and cache or trim it | up to 4 s of the start, 3 s of the exit | unknown until looked at |
+| Mesa's shader cache made to work (done: the kernel's `flock`) | 1.6 s of the start | done |
+| Zink's pipelines kept from one start to the next (the PowerVR driver's pipeline cache gives back nothing to keep) | up to 2.5 s more of the start | work in Mesa's PowerVR driver |
 | Start with software drawing | 4.3 s of the start | scrolling and film on the processor again: a step back |
 | The kernel's lock taken apart further (K4.3 and on) | not known: the lock is waited for 20 s in a 30 s run, but step 4b alone gave 6% | weeks; it is every program's gain, not Firefox's only |
 | Preferences | under a second | nothing |

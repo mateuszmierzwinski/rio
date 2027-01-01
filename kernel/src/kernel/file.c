@@ -1,4 +1,6 @@
 #include "kernel/file.h"
+
+#include "kernel/flock.h"
 #include "kernel/pollwait.h"
 
 #include "kernel/uspace.h"
@@ -165,6 +167,7 @@ void file_put(struct file *f) {
     if (f == NULL || --f->refs > 0) {
         return;
     }
+    flock_description_gone(f); /* its whole-file locks go with it, not at a close of one of its descriptors */
     if (f->ops->release != NULL) {
         f->ops->release(f);
     }
