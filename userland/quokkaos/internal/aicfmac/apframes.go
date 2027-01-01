@@ -89,7 +89,7 @@ func (a AccessPoint) AssocReply(m Management, status, aid uint16) []byte {
 		subtype = SubtypeReassocReply
 	}
 	f := managementHead(subtype, m.From, a.Address, a.Address)
-	f = append(f, capability()...)
+	f = append(f, a.capability()...)
 	f = le.AppendUint16(f, status)
 	f = le.AppendUint16(f, aid|aidMarks)
 	f = append(f, element(elementRates, firstRates)...)

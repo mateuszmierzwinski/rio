@@ -21,7 +21,7 @@
 #define WIFI_NAME 33u /* a network's name is 32 bytes at most */
 #define WIFI_NETS 24u
 #define WIFI_WORD 20u
-#define WIFI_CONF_BYTES 256u
+#define WIFI_CONF_BYTES 288u
 #define WIFI_LINE 96u /* a line for a person */
 
 struct wifi_net {
@@ -58,6 +58,7 @@ struct wificonf {
     bool hotspot;
     char hotspot_name[WIFI_NAME];
     int32_t hotspot_channel;
+    bool hotspot_portal; /* no password: who joins passes only after the welcome page (plan E4.35) */
 };
 
 /* Whether `name` may be a network's name on a line of a file: 1..32 bytes,

@@ -47,6 +47,9 @@ type service struct {
 	// it is none: Internet sharing is put in force anew (its output may be
 	// the hotspot, which was not there to be shared to before). nil: nothing.
 	afterHotspot func()
+	// gate opens or shuts the kernel's gate on the hotspot's interface: on while
+	// an open hotspot is up, so that its guests meet the welcome page. nil: none.
+	gate func(on bool)
 }
 
 // serve follows the settings, round after round. It ends when the context
@@ -339,7 +342,7 @@ func (s *service) hotspotOf(psk [32]byte) *hotspot {
 	}
 	return &hotspot{
 		m: s.st.m, psk: psk, random: s.random, note: s.logger.Printf, now: time.Now,
-		ap:      aicfmac.AccessPoint{SSID: s.told.hotspotName, Address: s.st.b.Address, Channel: channel},
+		ap:      aicfmac.AccessPoint{SSID: s.told.hotspotName, Address: s.st.b.Address, Channel: channel, Open: s.told.hotspotOpen},
 		clients: map[aicfmac.Address]*client{},
 	}
 }
@@ -352,7 +355,7 @@ func (s *service) offer(ctx context.Context, left time.Duration) error {
 		return s.wait(ctx, stateHotspotNoKey, left)
 	}
 	psk, err := s.keys.Load(s.told.hotspotName)
-	if err != nil {
+	if err != nil && !s.told.hotspotOpen {
 		return s.wait(ctx, stateHotspotNoKey, left)
 	}
 	h := s.hotspotOf(psk)
@@ -374,10 +377,14 @@ func (s *service) offer(ctx context.Context, left time.Duration) error {
 	return err
 }
 
-// hotspotChanged runs what follows the access point coming or going.
+// hotspotChanged runs what follows the access point coming or going:
+// Internet sharing put in force anew, then the gate for an open hotspot's guests.
 func (s *service) hotspotChanged() {
 	if s.afterHotspot != nil {
 		s.afterHotspot()
+	}
+	if s.gate != nil {
+		s.gate(s.spot != nil && s.spot.ap.Open)
 	}
 }
 

@@ -1,0 +1,31 @@
+The hotspot's welcome page, RIO's own (plan E4.35), 2026-12-31
+
+Matt, 2026-12-31: "In AP mode when internet comes via Ethernet port and computers are connected via WiFi add also
+auth options using WPA2 and Captive portal. Make captive portal RIO branded with logotypes etc."
+
+Built
+- Kernel: a gate on a shared interface (nothing of a computer passes until it is admitted; this host itself is
+  still reached), /proc/net/portal (on <interface>, off, admit, forget), the address giver naming this host as the
+  guests' name service and telling them where the page is (DHCP option 114).
+- wifid: an open hotspot (hotspot_guard=portal: no RSN element, no key handshake, a station's port opened when it
+  associates), and the gate set once the hotspot and Internet sharing are up.
+- portald: the page (RIO's logo and colours, the owner's own words from /etc/rio/portal.txt, a Connect button),
+  the name service that leads guests to it, and the admitting; in the default runlevel.
+- System Settings > Wi-Fi: "Way in": a password (WPA2), or RIO's welcome page with no password.
+
+Checked
+- Host: netshare_test (the gate, the room for 32, option 114), aicfmac (an open network's frames), wifid's hotspot
+  (an open one lets a station in with no keys; the gate told on and off), portald (16 tests: the page, the way
+  to it for any request, Connect, the name service for guests through and not, nobody else answered, its
+  security cases). Quick tier 548 of 548. Quality gate OK: kernel, quokkaos, settings.
+- Board: portald runs from boot and says nothing while the gate is off. With an open hotspot switched on:
+  /proc/net/portal says "portal: on, interface: wlan0, address: 10.42.3.1", /proc/net/sharing "input: eth0,
+  output: wlan0 10.42.3.1/24". Switched off: both off, the card back on the house's network. The trial's
+  settings and key were removed. Go gate 40 of 40 (.cache/goregress/20270101T022033Z-workstation.json).
+
+Not checked
+- A guest: no device joined (see 2026-12-31-wifi-access-point.txt, whose correction says the hotspot's beacon was
+  seen once from a far laptop and not again). The page on a phone, Connect pressed for real, and the Internet
+  after it are untried.
+- The maker's start flag for an open network: the first try (no flags) and the second (the "WPA in use" bit, as
+  the maker's driver sets for every network) were both confirmed by the firmware; neither was seen from the laptop.

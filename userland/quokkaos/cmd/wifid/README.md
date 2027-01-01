@@ -32,6 +32,7 @@ revision=7          # optional: a number whoever writes the file raises, so the 
 hotspot=on          # optional: the card is an access point (below); no network is joined meanwhile
 hotspot_name=<the name the hotspot's network has>
 hotspot_channel=6   # optional: 1 to 13 on 2.4 GHz; 6 when not given
+hotspot_guard=wpa2  # or "portal": no password, and guests pass only after RIO's welcome page (cmd/portald)
 ```
 
 The service follows the file as it changes: it looks at it about once a second, leaves the network it is on and
@@ -87,9 +88,11 @@ The firmware only sends the beacon it is given and ciphers traffic. The rest is 
 The status says `state=hotspot`, the network's name and channel, and `stations=<how many have joined>`.
 `state=hotspot-no-key` when no name is given or no password kept.
 
-**Seen on the board (2026-12-31):** the hotspot's network is on the air (a laptop's scan lists it: channel 6, WPA2);
-the firmware hands probe requests and other networks' beacons up; switching the hotspot off gives the card back to
-the network it was on before. **Not seen: a device joining.** The joining, the key handshake and the traffic are
+**Seen on the board (2026-12-31):** the firmware takes the access point's start and says it runs; it hands probe
+requests and other networks' beacons up; switching the hotspot off gives the card back to the network it was on
+before. A laptop in another room listed the network once (channel 6, WPA2, signal 32 of 100) and not again in some
+twenty later scans, with or without a password: **whether the beacon is steadily on the air is not settled**, and
+nothing else here could scan (it wants a phone next to the board). **Not seen: a device joining.** The joining, the key handshake and the traffic are
 tested against a simulated phone (`hotspot_test.go`) and the station side of this same code, not against a real one.
 
 Not built for the hotspot: 5 GHz, 802.11n rates and QoS (stations are added as plain ones: 54 Mb/s at the most),

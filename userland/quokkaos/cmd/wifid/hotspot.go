@@ -95,14 +95,22 @@ func (h *hotspot) started(params []byte) error {
 		return errOr(err, errAPRefused)
 	}
 	h.broadcast = s.Broadcast
-	if err := h.random.Fill(h.group[:]); err != nil {
-		return err
-	}
-	if err := asks(h.m, aicfmac.GroupKey(h.ap.Interface, groupKeyIndex, h.group)); err != nil {
+	if err := h.guard(); err != nil {
 		return err
 	}
 	told := append([]byte{h.ap.Interface, h.broadcast}, h.ap.Address[:]...)
 	return h.m.dev.Write(apUp, told)
+}
+
+// guard makes and installs the key for frames to everybody; an open network has none.
+func (h *hotspot) guard() error {
+	if h.ap.Open {
+		return nil
+	}
+	if err := h.random.Fill(h.group[:]); err != nil {
+		return err
+	}
+	return asks(h.m, aicfmac.GroupKey(h.ap.Interface, groupKeyIndex, h.group))
 }
 
 // errOr gives the error when there is one, and the other otherwise.
@@ -176,7 +184,7 @@ func (h *hotspot) refusalOf(asking aicfmac.Asking, from aicfmac.Address) uint16 
 	switch {
 	case asking.SSID != h.ap.SSID:
 		return aicfmac.StatusRefused
-	case !asking.WPA2:
+	case !asking.WPA2 && !h.ap.Open:
 		return aicfmac.StatusBadKeyManagement
 	case len(h.clients) >= stationsMost && !here:
 		return aicfmac.StatusTooManyStations
@@ -211,7 +219,21 @@ func (h *hotspot) associate(m aicfmac.Management) {
 	h.clients[c.address] = c
 	_ = h.m.dev.Write(apStation, append([]byte{1, c.station}, c.address[:]...))
 	h.send(h.ap.AssocReply(m, aicfmac.StatusSuccess, c.aid))
+	if h.ap.Open {
+		h.welcome(c)
+		return
+	}
 	h.shake(c)
+}
+
+// welcome lets a station of an open network send and receive at once: there are no keys to agree.
+func (h *hotspot) welcome(c *client) {
+	if err := asks(h.m, aicfmac.OpenPort(c.station)); err != nil {
+		h.remove(c, aicfmac.ReasonLeaving)
+		return
+	}
+	c.open = true
+	h.note("a station joined the open network (%d of %d are here)", len(h.clients), stationsMost)
 }
 
 // shake begins a station's key handshake: a fresh random number, and the first message.

@@ -170,6 +170,7 @@ func (flagDesk) Post(status) {
 type sharingFiles struct {
 	conf   string // the settings: sharing=on|off, input=<interface>, outputs=<interface,...>
 	kernel string // where the kernel is told
+	gate   string // where the kernel's gate for a welcome page is told (/proc/net/portal)
 	logger *log.Logger
 }
 
@@ -178,5 +179,16 @@ func (f sharingFiles) Apply() {
 	text, _ := os.ReadFile(f.conf)
 	if err := os.WriteFile(f.kernel, []byte(sharingWord(string(text))+"\n"), 0o600); err != nil {
 		f.logger.Printf("Internet sharing was not put in force: %v", err)
+	}
+}
+
+// Gate tells the kernel to gate the hotspot's interface for a welcome page, or to open it again.
+func (f sharingFiles) Gate(on bool) {
+	word := "off\n"
+	if on {
+		word = "on wlan0\n"
+	}
+	if err := os.WriteFile(f.gate, []byte(word), 0o600); err != nil && on {
+		f.logger.Printf("the welcome page's gate was not set: %v", err)
 	}
 }

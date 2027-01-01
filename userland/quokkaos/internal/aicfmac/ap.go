@@ -86,6 +86,7 @@ type AccessPoint struct {
 	Address   Address // the access point's own: the network's id
 	Channel   int     // 1 to 13, on 2.4 GHz
 	Interface byte
+	Open      bool // no password: anybody joins, and a welcome page decides who passes (plan E4.35)
 }
 
 // MHz is the middle of the access point's channel.
@@ -118,9 +119,12 @@ func element(id byte, body []byte) []byte {
 	return append([]byte{id, byte(len(body))}, body...)
 }
 
-// capability is what the network says of itself in two bytes: an access point's, guarded, with short slots.
-func capability() []byte {
-	c := uint16(capabilityESS | capabilityPrivacy | capabilityShortSlot)
+// capability is what the network says of itself in two bytes: an access point's, with short slots, and guarded unless it is open.
+func (a AccessPoint) capability() []byte {
+	c := uint16(capabilityESS | capabilityShortSlot)
+	if !a.Open {
+		c |= capabilityPrivacy
+	}
 	return []byte{byte(c), byte(c >> 8)}
 }
 
@@ -130,17 +134,21 @@ func (a AccessPoint) describes(subtype byte, to Address) []byte {
 	f := managementHead(subtype, to, a.Address, a.Address)
 	f = append(f, make([]byte, 8)...) // the time: the firmware's to fill
 	f = append(f, beaconInterval, 0)
-	f = append(f, capability()...)
+	f = append(f, a.capability()...)
 	f = append(f, element(elementSSID, []byte(a.SSID))...)
 	f = append(f, element(elementRates, firstRates)...)
 	return append(f, element(elementChannel, []byte{byte(a.Channel)})...)
 }
 
 // follows is what comes after the traffic map: how old stations are
-// protected (not at all), the further rates, and how the network is guarded.
-func follows() []byte {
+// protected (not at all), the further rates, and how the network is
+// guarded; an open network says nothing of a guard.
+func (a AccessPoint) follows() []byte {
 	f := element(elementERP, []byte{0})
 	f = append(f, element(elementMoreRate, moreRates)...)
+	if a.Open {
+		return f
+	}
 	return append(f, rsnElement...)
 }
 
@@ -151,12 +159,12 @@ func (a AccessPoint) Beacon() (frame []byte, mapAt int) {
 	frame = a.describes(SubtypeBeacon, broadcast)
 	mapAt = len(frame)
 	frame = append(frame, elementTIM, 4, 0, 1, 0, 0) // every beacon is a delivery beacon
-	return append(frame, follows()...), mapAt
+	return append(frame, a.follows()...), mapAt
 }
 
 // ProbeResponse answers a station that asked who is there.
 func (a AccessPoint) ProbeResponse(to Address) []byte {
-	return append(a.describes(SubtypeProbeResponse, to), follows()...)
+	return append(a.describes(SubtypeProbeResponse, to), a.follows()...)
 }
 
 // SetBeacon gives the firmware the beacon. One longer than the message holds is not sent: nil.
@@ -195,7 +203,11 @@ func (a AccessPoint) Start() []byte {
 	le.PutUint16(p[36:], uint16(len(beacon))) // #nosec G115 -- a beacon is a few hundred bytes
 	le.PutUint16(p[38:], uint16(mapAt))       // #nosec G115 -- within the beacon
 	le.PutUint16(p[40:], beaconInterval)
-	le.PutUint32(p[44:], flagHostPort|flagWPAInUse)
+	flags := uint32(flagWPAInUse) // the maker's driver sets this for every network that is not WEP, an open one too
+	if !a.Open {
+		flags |= flagHostPort
+	}
+	le.PutUint32(p[44:], flags)
 	p[48], p[49] = byte(EtherTypeEAPOL>>8), byte(EtherTypeEAPOL&0xff)
 	p[50], p[51] = timBytes, a.Interface
 	return Request(MsgAPStart, p)

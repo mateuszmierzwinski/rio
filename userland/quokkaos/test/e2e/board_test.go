@@ -232,11 +232,11 @@ func TestTheBoardBootsOnScripts(t *testing.T) {
 	// for nothing and nothing waits for it.
 	// timesyncd is in default since 2026-12-23: the boot no longer waits for
 	// the network's clock (Matt: the logo stayed for minutes).
-	if got := strings.Join(b.services(), " "); got != "areas binnacle bluetoothd displayd gcupsd hostname network padd qmcd soundd sshd statsd timesyncd wifid" {
+	if got := strings.Join(b.services(), " "); got != "areas binnacle bluetoothd displayd gcupsd hostname network padd portald qmcd soundd sshd statsd timesyncd wifid" {
 		t.Fatalf("services %s", got)
 	}
 	boot, def := b.startOrder("boot"), b.startOrder("default")
-	if fmt.Sprint(boot) != "[[areas hostname]]" || fmt.Sprint(def) != "[[areas bluetoothd gcupsd network qmcd sshd statsd timesyncd wifid] [binnacle displayd padd soundd]]" {
+	if fmt.Sprint(boot) != "[[areas hostname]]" || fmt.Sprint(def) != "[[areas bluetoothd gcupsd network portald qmcd sshd statsd timesyncd wifid] [binnacle displayd padd soundd]]" {
 		t.Fatalf("start order: boot %v, default %v", boot, def)
 	}
 	for _, levels := range [][][]string{boot, def} {
@@ -295,11 +295,12 @@ func (b *board) checkCommands(t *testing.T) {
 		"padd":        "supervise-daemon padd --start " + pid("padd") + "--respawn-policy always --respawn-delay 1s..10s --respawn-max 5 --respawn-period 60s -- /sbin/rio-padd",
 		"wifid":       "supervise-daemon wifid --start " + pid("wifid") + "--respawn-policy always --respawn-delay 2s..30s --respawn-max 5 --respawn-period 120s -- /sbin/wifid -service",
 		"gcupsd":      "supervise-daemon gcupsd --start " + pid("gcupsd") + "--respawn-policy always --respawn-delay 2s..30s --respawn-max 5 --respawn-period 120s -- /sbin/gcupsd",
+		"portald":     "supervise-daemon portald --start " + pid("portald") + "--respawn-policy always --respawn-delay 2s..30s --respawn-max 5 --respawn-period 120s -- /sbin/portald",
 		"hostname":    "hostname -F /etc/hostname",
 		"areactl":     "areactl -dir /etc/rio/areas.d",
 		"rio-network": "rio-network boot",
 	}
-	if len(b.procs.runs) != 14 {
+	if len(b.procs.runs) != 15 {
 		t.Fatalf("%d programs ran", len(b.procs.runs))
 	}
 	for _, r := range b.procs.runs {

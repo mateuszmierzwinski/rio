@@ -66,6 +66,8 @@ func parseSettings(text string) settings {
 			s.hotspot = strings.TrimSpace(value) == "on"
 		case "hotspot_name":
 			s.hotspotName = value
+		case "hotspot_guard":
+			s.hotspotOpen = strings.TrimSpace(value) == "portal"
 		case "hotspot_channel":
 			s.hotspotChannel = hotspotChannel(strings.TrimSpace(value))
 		}

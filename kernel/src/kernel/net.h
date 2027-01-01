@@ -25,6 +25,13 @@ struct frame_sink knet_carry_over(const uint8_t mac[ETH_ALEN], const struct netd
  * held is the first port's again. Nothing when it was in none. */
 void knet_carry_back(void);
 
+/* A shared interface made gated, or open again (plan E4.35): while gated
+ * its computers reach only this host until each is admitted
+ * (net_share_admit), and are given this host as their resolver. Whoever
+ * was admitted is forgotten at each change. KERR_INVAL for an interface
+ * that is not shared. */
+int knet_gate(struct netif *l, bool on);
+
 /* The Wi-Fi adapter is an access point (plan K11.6): wlan0 carries a
  * network of this computer's own, asks nobody for an address, and may be
  * an output of Internet sharing, which gives it its address and its

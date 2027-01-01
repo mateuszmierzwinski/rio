@@ -235,6 +235,7 @@ struct netif {
      * (net_share.h); the three below are the stack's and the interface's
      * parts of that, NULL when there is none. */
     bool shares;
+    bool gated;                /* a shared interface whose computers pass only once admitted: the welcome page's (plan E4.35) */
     struct net_share *share;   /* the stack's (first interface) */
     struct net_filter *filter; /* the stack's (first interface) */
     struct net_dhcpd *dhcpd;   /* this interface's address giver */

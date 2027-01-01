@@ -1,0 +1,10 @@
+#!/sbin/openrc-run
+description="The hotspot's welcome page: RIO's page for guests of an open hotspot, and the name service that leads them to it (plan E4.35)"
+command=/sbin/portald
+# In the background, in the default runlevel: nothing waits for it. It
+# answers only guests of the interface the kernel has gated
+# (/proc/net/portal), which is none unless an open hotspot is up.
+respawn_policy=always
+respawn_delay=2s..30s
+respawn_max=5
+respawn_period=120s

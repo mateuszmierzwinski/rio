@@ -44,3 +44,10 @@ and a hotspot at once; eight stations.
 
 To try: System Settings > Wi-Fi, page down: give the hotspot a name and a password, switch it on. Join from a
 phone. /var/log/wifid.log says each step ("station xx:xx:xx:.. associated", "a station joined").
+
+Correction, later the same night (with the welcome page's work, plan E4.35)
+- "A laptop's scan lists the network" was one sighting, at a signal of 32 of 100 from another room. Some twenty
+  later scans from the same laptop did not list it, in password mode or open, after a fresh start of the service
+  or after a change of settings. The firmware still confirms the start each time, and frames the service sends
+  (answers to probe requests) do go out. Whether the beacon is steadily on the air is therefore NOT settled.
+  It wants a phone next to the board: does the network show in its list, and stay there.

@@ -13,6 +13,7 @@
 #define OPT_MASK       1u
 #define OPT_ROUTER     3u
 #define OPT_DNS        6u
+#define OPT_WELCOME_PAGE 114u /* RFC 8910: where a captive portal's page is */
 #define OPT_REQUESTED  50u
 #define OPT_LEASE      51u
 #define OPT_MSG_TYPE   53u
@@ -107,6 +108,34 @@ static uint32_t put_ip(uint8_t *m, uint32_t at, uint8_t code, ip4_t ip) {
     return at + 6u;
 }
 
+/* A number of 0 to 255 in decimal at m[at]; where the next byte goes. */
+static uint32_t put_decimal(uint8_t *m, uint32_t at, uint32_t n) {
+    if (n >= 100u) {
+        m[at++] = (uint8_t)('0' + n / 100u);
+    }
+    if (n >= 10u) {
+        m[at++] = (uint8_t)('0' + n / 10u % 10u);
+    }
+    m[at++] = (uint8_t)('0' + n % 10u);
+    return at;
+}
+
+/* Where a welcome page is (RFC 8910): "http://<this interface's address>/", for a computer that shows such a
+ * page by itself when it joins. */
+static uint32_t put_welcome_page(uint8_t *m, uint32_t at, ip4_t ip) {
+    static const char scheme[] = "http://";
+    uint32_t text = at + 2u;
+    net_copy(m + text, scheme, sizeof scheme - 1u);
+    text += sizeof scheme - 1u;
+    for (int32_t shift = 24; shift >= 0; shift -= 8) {
+        text = put_decimal(m, text, (ip >> shift) & 255u);
+        m[text++] = shift != 0 ? '.' : '/';
+    }
+    m[at] = OPT_WELCOME_PAGE;
+    m[at + 1] = (uint8_t)(text - at - 2u);
+    return text;
+}
+
 /* The answer to `request` (the client's own bytes): `type`, and `yours`
  * with what goes with an address unless it is a refusal. To everybody on
  * the interface: the client has no address to be reached at yet. */
@@ -129,6 +158,7 @@ static void answer(struct netif *nif, const uint8_t *request, uint8_t type, ip4_
         at = put_ip(m, at, OPT_MASK, nif->mask);
         at = put_ip(m, at, OPT_ROUTER, nif->ip);
         at = g->dns != 0 ? put_ip(m, at, OPT_DNS, g->dns) : at;
+        at = nif->gated ? put_welcome_page(m, at, nif->ip) : at;
     }
     m[at] = OPT_END;
     (void)net_udp_send_from(nif, nif->ip, IP4_BROADCAST, DHCP_SERVER_PORT, DHCP_CLIENT_PORT, m, sizeof m);

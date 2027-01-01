@@ -1107,7 +1107,7 @@ static uint32_t about_fill(struct control *out) {
 
 enum {
     WIFI_SWITCH = 1, WIFI_LIST, WIFI_PASSWORD, WIFI_JOIN, WIFI_BAND, WIFI_ADDRESS, WIFI_SCAN,
-    WIFI_SPOT, WIFI_SPOT_NAME, WIFI_SPOT_PASSWORD, WIFI_SPOT_CHANNEL
+    WIFI_SPOT, WIFI_SPOT_NAME, WIFI_SPOT_PASSWORD, WIFI_SPOT_CHANNEL, WIFI_SPOT_GUARD
 };
 
 #define WIFI_TOOL "/sbin/wifid" /* keeps a network's key: the password is read from its standard input */
@@ -1248,6 +1248,9 @@ static void wifi_hotspot_rows(struct control *out, uint32_t *n) {
     if (c != NULL) {
         snprintf(c->value, sizeof c->value, "%s", wifi.spot_name[0] != '\0' ? wifi.spot_name : wifi.conf.hotspot_name);
     }
+    c = row(out, n, CONTROL_SELECT, WIFI_SPOT_GUARD, "Way in");
+    option_add(c, "A password (WPA2)", !wifi.conf.hotspot_portal);
+    option_add(c, "RIO's welcome page, no password", wifi.conf.hotspot_portal);
     c = row(out, n, CONTROL_FIELD, WIFI_SPOT_PASSWORD, "Hotspot's password (WPA2)");
     if (c != NULL) {
         snprintf(c->value, sizeof c->value, "%s", wifi.spot_password);
@@ -1413,6 +1416,9 @@ static const char *wifi_hotspot_set(const struct control *c) {
     case WIFI_SPOT_CHANNEL:
         wifi.conf.hotspot_channel = number[c->chosen < 3u ? c->chosen : 1u];
         break;
+    case WIFI_SPOT_GUARD:
+        wifi.conf.hotspot_portal = c->chosen == 1u;
+        break;
     default:
         if (c->level != 0) {
             return wifi_hotspot_on();
@@ -1430,6 +1436,7 @@ static void wifi_act(const struct control *c) {
     case WIFI_SPOT_NAME:
     case WIFI_SPOT_PASSWORD:
     case WIFI_SPOT_CHANNEL:
+    case WIFI_SPOT_GUARD:
         fault = wifi_hotspot_set(c);
         if (c->id == WIFI_SPOT_NAME || c->id == WIFI_SPOT_PASSWORD) {
             return; /* typing leaves what was said standing */

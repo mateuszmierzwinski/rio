@@ -190,6 +190,40 @@ static void test_what_cannot_be_passed_is_refused(void) {
     KTEST_CHECK(cap_up.n == 0 && share.refused == 3);
 }
 
+static void test_a_gated_interface_passes_only_the_admitted(void) {
+    uint8_t f[ETH_FRAME_MAX];
+    fresh();
+    in.gated = true;
+    net_input(&in, f, frame_udp(f, mac_in, mac_pc, PC, WORLD, 5555, 53, "ask", 3));
+    KTEST_CHECK(cap_up.n == 0 && share.held == 1 && share.refused == 0); /* held back, and nothing said */
+    KTEST_CHECK(net_udp_bind(&up, 5000, &listener) == KERR_OK);
+    heard = 0;
+    net_input(&in, f, frame_udp(f, mac_in, mac_pc, PC, ADDR_IN, 4000, 5000, "hi", 2));
+    KTEST_CHECK(heard == 1 && share.held == 1); /* this host itself (its welcome page) is reached before admission */
+    KTEST_CHECK(!net_share_admitted(&share, PC) && net_share_admit(&share, PC) && net_share_admit(&share, PC));
+    net_input(&in, f, frame_udp(f, mac_in, mac_pc, PC, WORLD, 5555, 53, "ask", 3));
+    KTEST_CHECK(cap_up.n == 1 && share.held == 1); /* admitted: it passes as any shared computer does */
+    net_input(&in, f, frame_udp(f, mac_in, mac_pc, PC + 1u, WORLD, 5555, 53, "ask", 3));
+    KTEST_CHECK(cap_up.n == 1 && share.held == 2); /* its neighbour is not */
+    net_share_forget(&share, PC);
+    net_input(&in, f, frame_udp(f, mac_in, mac_pc, PC, WORLD, 5556, 53, "ask", 3));
+    KTEST_CHECK(cap_up.n == 1 && share.held == 3);
+    in.gated = false;
+    net_input(&in, f, frame_udp(f, mac_in, mac_pc, PC, WORLD, 5557, 53, "ask", 3));
+    KTEST_CHECK(cap_up.n == 2); /* the gate open: everybody passes */
+}
+
+static void test_no_more_are_admitted_than_there_is_room_for(void) {
+    fresh();
+    KTEST_CHECK(!net_share_admit(&share, 0) && !net_share_admitted(&share, 0));
+    for (uint32_t i = 0; i < SHARE_ADMITTED; i++) {
+        KTEST_CHECK(net_share_admit(&share, PC + i));
+    }
+    KTEST_CHECK(!net_share_admit(&share, PC + SHARE_ADMITTED) && net_share_admit(&share, PC + 3u));
+    net_share_forget_all(&share);
+    KTEST_CHECK(!net_share_admitted(&share, PC) && net_share_admit(&share, PC + SHARE_ADMITTED));
+}
+
 static void test_the_host_itself_is_still_reached_from_inside(void) {
     uint8_t f[ETH_FRAME_MAX];
     fresh();
@@ -263,6 +297,32 @@ static void test_a_computer_is_offered_and_given_an_address(void) {
     KTEST_CHECK(reply_option(ack, 51) == 3600 && net_dhcpd_leases(&giver, in.now_ms) == 1);
     net_input(&in, f, dhcp_from_pc(f, 1, 0, 0)); /* asking again: the same address */
     KTEST_CHECK(cap_in.n == 3 && fg32(cap_in.frame[2] + F_DATA + 16) == PC);
+}
+
+/* The text of an option in a captured reply into `out` (room 40); its length, 0 when it is absent. */
+static uint32_t reply_text(const uint8_t *frame, uint8_t code, char *out) {
+    const uint8_t *m = frame + F_DATA;
+    for (uint32_t at = 240; at < 300 && m[at] != 255;) {
+        if (m[at] == code && m[at + 1] < 40) {
+            memcpy(out, m + at + 2, m[at + 1]);
+            out[m[at + 1]] = '\0';
+            return m[at + 1];
+        }
+        at += 2u + m[at + 1];
+    }
+    return 0;
+}
+
+static void test_a_gated_interface_tells_where_its_welcome_page_is(void) {
+    uint8_t f[ETH_FRAME_MAX];
+    char page[40] = "";
+    giver_on();
+    net_input(&in, f, dhcp_from_pc(f, 1, 0, 0));
+    KTEST_CHECK(reply_text(cap_in.frame[0], 114, page) == 0); /* no gate: no page is named */
+    in.gated = true;
+    net_input(&in, f, dhcp_from_pc(f, 1, 0, 0));
+    KTEST_CHECK(reply_text(cap_in.frame[1], 114, page) != 0 && strcmp(page, "http://10.42.1.1/") == 0);
+    KTEST_CHECK(reply_option(cap_in.frame[1], 6) == IP4(1, 1, 1, 1) && reply_option(cap_in.frame[1], 51) == 3600);
 }
 
 static void test_an_address_not_held_for_the_asker_is_refused(void) {
@@ -367,10 +427,13 @@ int main(void) {
     KTEST_RUN(test_nothing_comes_in_that_was_not_asked_for);
     KTEST_RUN(test_a_connection_and_a_ping_pass_both_ways);
     KTEST_RUN(test_with_sharing_off_nothing_is_passed);
+    KTEST_RUN(test_a_gated_interface_passes_only_the_admitted);
+    KTEST_RUN(test_no_more_are_admitted_than_there_is_room_for);
     KTEST_RUN(test_what_cannot_be_passed_is_refused);
     KTEST_RUN(test_the_host_itself_is_still_reached_from_inside);
     KTEST_RUN(test_a_conversation_left_alone_is_forgotten);
     KTEST_RUN(test_a_computer_is_offered_and_given_an_address);
+    KTEST_RUN(test_a_gated_interface_tells_where_its_welcome_page_is);
     KTEST_RUN(test_an_address_not_held_for_the_asker_is_refused);
     KTEST_RUN(test_the_giver_is_silent_when_off_or_fed_nonsense);
     KTEST_RUN(test_the_firewall_opens_only_the_ports_allowed);

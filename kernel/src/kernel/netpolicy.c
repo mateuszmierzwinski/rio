@@ -126,6 +126,89 @@ uint32_t netpolicy_sharing_file(char *out, uint32_t room) {
     return t.at;
 }
 
+/* A dotted address as a number; false for anything else. */
+static bool read_address(const char *word, uint32_t len, ip4_t *out) {
+    uint32_t part = 0, value = 0, digits = 0;
+    ip4_t ip = 0;
+    for (uint32_t i = 0; i <= len; i++) {
+        if (i < len && word[i] >= '0' && word[i] <= '9' && digits < 3u) {
+            value = value * 10u + (uint32_t)(word[i] - '0'), digits++;
+        } else if ((i == len || word[i] == '.') && digits != 0 && value <= 255u && part < 4u) {
+            ip = (ip << 8) | value, part++, value = 0, digits = 0;
+        } else {
+            return false;
+        }
+    }
+    *out = ip;
+    return part == 4u;
+}
+
+/* The gated interface; NULL when none is. */
+static struct netif *gated_link(void) {
+    for (struct netif *l = (struct netif *)(uintptr_t)knet_interface(); l != NULL; l = l->link_next) {
+        if (l->gated) {
+            return l;
+        }
+    }
+    return NULL;
+}
+
+/* "on <interface>", "off", "admit <address>", "forget <address>" */
+static int portal_command(struct words *w, const char *word, uint32_t len) {
+    const char *arg;
+    uint32_t arg_len;
+    ip4_t computer;
+    if (word_is(word, len, "off")) {
+        return gated_link() != NULL ? knet_gate(gated_link(), false) : KERR_OK;
+    }
+    if (word_is(word, len, "on")) {
+        return gated_link() != NULL ? KERR_BUSY : knet_gate(next_link(w), true);
+    }
+    if (!next_word(w, &arg, &arg_len) || !read_address(arg, arg_len, &computer) || gated_link() == NULL) {
+        return KERR_INVAL;
+    }
+    if (word_is(word, len, "admit")) {
+        return net_share_admit(knet_share_state(), computer) ? KERR_OK : KERR_NOSPC;
+    }
+    if (word_is(word, len, "forget")) {
+        net_share_forget(knet_share_state(), computer);
+        return KERR_OK;
+    }
+    return KERR_INVAL;
+}
+
+int32_t netpolicy_portal_written(const char *text, uint32_t n) {
+    struct words w = {.text = text, .n = n};
+    const char *word;
+    uint32_t len;
+    int rc;
+    if (uspace_euid() != 0u) {
+        return KERR_PERM;
+    }
+    if (!next_word(&w, &word, &len)) {
+        return KERR_INVAL;
+    }
+    rc = portal_command(&w, word, len);
+    return rc == KERR_OK ? (int32_t)n : rc;
+}
+
+uint32_t netpolicy_portal_file(char *out, uint32_t room) {
+    struct text t = {.out = out, .room = room};
+    const struct net_share *s = knet_share_state();
+    const struct netif *l = gated_link();
+    put(&t, "portal: %s\ninterface: %s\naddress: ", l != NULL ? "on" : "off", l != NULL ? l->name : "-");
+    put_address(&t, l != NULL ? l->ip : 0);
+    put(&t, "\nadmitted:");
+    for (uint32_t i = 0; i < SHARE_ADMITTED; i++) {
+        if (s->admitted[i] != 0) {
+            put(&t, " ");
+            put_address(&t, s->admitted[i]);
+        }
+    }
+    put(&t, "\nheld: %llu\n", (unsigned long long)s->held);
+    return t.at;
+}
+
 /* A port, or a range "lo-hi", as decimal; false for anything else. */
 static bool read_ports(const char *word, uint32_t len, uint16_t *lo, uint16_t *hi) {
     uint32_t v[2] = {0, 0}, part = 0, digits = 0;
@@ -214,11 +297,13 @@ uint32_t netpolicy_firewall_file(char *out, uint32_t room) {
 }
 
 void netpolicy_install(void) {
-    bool ok = procfs_add("/proc/net/sharing", netpolicy_sharing_file) == KERR_OK &&
+    bool ok = procfs_add("/proc/net/portal", netpolicy_portal_file) == KERR_OK &&
+              procfs_add_writer("/proc/net/portal", netpolicy_portal_written) == KERR_OK &&
+              procfs_add("/proc/net/sharing", netpolicy_sharing_file) == KERR_OK &&
               procfs_add_writer("/proc/net/sharing", netpolicy_sharing_written) == KERR_OK &&
               procfs_add("/proc/net/firewall", netpolicy_firewall_file) == KERR_OK &&
               procfs_add_writer("/proc/net/firewall", netpolicy_firewall_written) == KERR_OK;
     if (!ok) {
-        kprintf("netpolicy: /proc/net/sharing or /proc/net/firewall not registered (the /proc table is full)\n");
+        kprintf("netpolicy: /proc/net/sharing, /proc/net/portal or /proc/net/firewall not registered (the /proc table is full)\n");
     }
 }

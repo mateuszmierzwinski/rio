@@ -239,6 +239,22 @@ func TestOnlyProbesForThisNetworkOrForAnyAreAnswered(t *testing.T) {
 	}
 }
 
+func TestAnOpenNetworkSaysNothingOfAGuard(t *testing.T) {
+	open := home
+	open.Open = true
+	beacon, _ := open.Beacon()
+	if le.Uint16(beacon[34:]) != 0x0401 || bytes.Contains(beacon, rsnElement) || bytes.Contains(open.ProbeResponse(phone), rsnElement) {
+		t.Fatalf("capability %#x, or an RSN element in an open network's frames", le.Uint16(beacon[34:]))
+	}
+	p := params(open.Start())
+	if le.Uint32(p[44:]) != 0x08 || p[48] != 0x88 || p[49] != 0x8e {
+		t.Fatalf("an open network's start: % x", p[44:50])
+	}
+	if reply := open.AssocReply(Management{Subtype: SubtypeAssocRequest, From: phone}, StatusSuccess, 1); le.Uint16(reply[24:]) != 0x0401 {
+		t.Fatalf("capability in the association's answer: %#x", le.Uint16(reply[24:]))
+	}
+}
+
 func BenchmarkBeacon(b *testing.B) {
 	for b.Loop() {
 		_, _ = home.Beacon()

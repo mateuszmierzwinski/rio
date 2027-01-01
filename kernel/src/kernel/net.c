@@ -343,10 +343,17 @@ static uint32_t place_of(const struct netif *link) {
     return n;
 }
 
+/* Each address giver hands out the resolver of the network; a gated interface's hands out the interface's own
+ * address, where the welcome page's name service answers (plan E4.35). */
 static void tell_the_givers_the_resolver(void) {
     ip4_t dns = knet_resolver();
     for (uint32_t i = 0; i < KNET_LINKS; i++) {
         givers[i].dns = dns;
+    }
+    for (struct netif *l = &knet.nif; l != NULL; l = l->link_next) {
+        if (l->shares && l->gated) {
+            givers[place_of(l)].dns = l->ip;
+        }
     }
 }
 
@@ -379,6 +386,7 @@ static void share_on(struct netif *l) {
  * whose cable has just come in. */
 static void share_off(struct netif *l) {
     l->shares = false;
+    l->gated = false;
     l->dhcpd = NULL;
     forget_all_of(l);
     if (l == &knet.nif) {
@@ -427,6 +435,18 @@ int knet_share_start(struct netif *uplink, struct netif *const outputs[], uint32
     tell_the_givers_the_resolver();
     share.uplink = uplink;
     share.on = true;
+    return KERR_OK;
+}
+
+int knet_gate(struct netif *l, bool on) {
+    if (l == NULL || (on && !l->shares)) {
+        return KERR_INVAL;
+    }
+    if (l->gated != on) {
+        net_share_forget_all(&share);
+    }
+    l->gated = on;
+    tell_the_givers_the_resolver();
     return KERR_OK;
 }
 

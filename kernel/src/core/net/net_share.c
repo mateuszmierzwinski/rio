@@ -209,6 +209,42 @@ static bool is_for_this_host(const struct netif *nif, ip4_t dst) {
     return net_is_local(nif, dst) || ipv4_is_broadcast(nif, dst) || ip4_is_multicast(dst);
 }
 
+bool net_share_admitted(const struct net_share *share, ip4_t computer) {
+    for (uint32_t i = 0; i < SHARE_ADMITTED; i++) {
+        if (computer != 0 && share->admitted[i] == computer) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool net_share_admit(struct net_share *share, ip4_t computer) {
+    if (computer == 0 || net_share_admitted(share, computer)) {
+        return computer != 0;
+    }
+    for (uint32_t i = 0; i < SHARE_ADMITTED; i++) {
+        if (share->admitted[i] == 0) {
+            share->admitted[i] = computer;
+            return true;
+        }
+    }
+    return false;
+}
+
+void net_share_forget(struct net_share *share, ip4_t computer) {
+    for (uint32_t i = 0; i < SHARE_ADMITTED; i++) {
+        if (share->admitted[i] == computer) {
+            share->admitted[i] = 0;
+        }
+    }
+}
+
+void net_share_forget_all(struct net_share *share) {
+    for (uint32_t i = 0; i < SHARE_ADMITTED; i++) {
+        share->admitted[i] = 0;
+    }
+}
+
 bool net_share_takes(struct netif *nif, const uint8_t *p, uint32_t hlen, uint32_t total) {
     struct net_share *sh = nif->stack->share;
     ip4_t dst = get32(p + 16);
@@ -218,6 +254,10 @@ bool net_share_takes(struct netif *nif, const uint8_t *p, uint32_t hlen, uint32_
     if (nif->shares) {
         if (is_for_this_host(nif, dst)) {
             return false;
+        }
+        if (nif->gated && !net_share_admitted(sh, get32(p + 12))) {
+            sh->held++;
+            return true; /* not yet let in: nothing of it goes anywhere */
         }
         pass_out(sh, nif, p, hlen, total);
         return true;

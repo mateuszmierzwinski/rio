@@ -454,3 +454,36 @@ func TestTheHotspotsSettingsAreRead(t *testing.T) {
 		t.Fatal("only \"on\" is on")
 	}
 }
+
+func TestAnOpenHotspotLetsAStationInWithNoKeysAndTheGateIsSet(t *testing.T) {
+	a := &air{}
+	h := &hotspot{m: &messenger{dev: a}, random: steadyRandom(1), note: func(string, ...any) {}, now: time.Now,
+		ap: aicfmac.AccessPoint{SSID: "RIO spot", Address: spotAddress, Channel: 6, Open: true}, clients: map[aicfmac.Address]*client{}}
+	if err := h.begin(0); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range a.asked {
+		if id == aicfmac.MsgKeyAdd {
+			t.Fatal("an open network was given a key")
+		}
+	}
+	p := newPhone(t, "no password")
+	a.inbox = append(a.inbox, p.associates("RIO spot", nil))
+	turn(h)
+	if h.joined() != 1 || len(a.keyFrames) != 0 || a.asked[len(a.asked)-1] != aicfmac.MsgControlPort {
+		t.Fatalf("joined %d, key frames %d, last asked %04x", h.joined(), len(a.keyFrames), a.asked[len(a.asked)-1])
+	}
+	var gates []bool
+	desk := &changingDesk{told: settings{hotspot: true, hotspotName: "RIO spot", hotspotOpen: true}, after: 2}
+	s := &service{dev: a, keys: spotKeys{}, random: steadyRandom(3), logger: log.New(io.Discard, "", 0), desk: desk, told: desk.told,
+		st: &station{m: &messenger{dev: &air{}}, b: aicfmac.Bringup{Address: spotAddress}}, gate: func(on bool) { gates = append(gates, on) }}
+	if err := s.follow(context.Background(), 0); !errors.Is(err, errToldAnew) {
+		t.Fatalf("%v", err)
+	}
+	if len(gates) != 2 || !gates[0] || gates[1] {
+		t.Fatalf("the gate was told %v", gates)
+	}
+	if !parseSettings("hotspot_guard=portal\n").hotspotOpen || parseSettings("hotspot_guard=wpa2\n").hotspotOpen {
+		t.Fatal("the guard's setting")
+	}
+}

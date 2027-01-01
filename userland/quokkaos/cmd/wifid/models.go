@@ -80,6 +80,9 @@ type settings struct {
 	hotspot        bool
 	hotspotName    string
 	hotspotChannel int
+	// hotspotOpen: the hotspot has no password; who joins reaches nothing
+	// until they accept the welcome page (plan E4.35, "hotspot_guard=portal").
+	hotspotOpen bool
 }
 
 // heardNetwork is one network's line in the status: as it was heard

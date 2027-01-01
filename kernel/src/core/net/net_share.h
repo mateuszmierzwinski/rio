@@ -11,6 +11,7 @@
 #define SHARE_FLOWS      256u
 #define SHARE_PORT_LO    16384u /* below the stack's own ephemeral ports */
 #define SHARE_PORT_COUNT 16384u
+#define SHARE_ADMITTED   32u /* computers admitted through a gated interface: as many as one interface is given addresses */
 
 /* One conversation of an inside computer, and the port it wears outside. */
 struct share_flow {
@@ -27,6 +28,8 @@ struct net_share {
     struct share_flow flow[SHARE_FLOWS];
     uint16_t next_port;
     uint64_t passed_out, passed_in, refused; /* refused: no room, or not a kind that is passed */
+    ip4_t admitted[SHARE_ADMITTED];          /* 0: a free place */
+    uint64_t held;                           /* packets of computers not yet admitted, dropped at a gated interface */
 };
 
 /* Names `share` as the stack's. Interfaces are shared by their `shares`. */
@@ -36,6 +39,16 @@ void net_share_attach(struct netif *stack, struct net_share *share);
  * was another computer's and was dealt with here (passed on, or dropped),
  * false when it is for this host's own protocols. */
 bool net_share_takes(struct netif *nif, const uint8_t *p, uint32_t hlen, uint32_t total);
+
+/* A gated interface (`gated` in its netif) passes nothing of a computer
+ * that has not been admitted; what is for this host itself (its welcome
+ * page, its name service) is not the gate's. Admitting one already admitted
+ * is true; false when there is no room. Forgetting closes the gate to it
+ * again; its conversations are left to run out. */
+bool net_share_admit(struct net_share *share, ip4_t computer);
+void net_share_forget(struct net_share *share, ip4_t computer);
+void net_share_forget_all(struct net_share *share);
+bool net_share_admitted(const struct net_share *share, ip4_t computer);
 
 /* How many conversations are held now. */
 uint32_t net_share_flows(const struct net_share *share, uint64_t now_ms);

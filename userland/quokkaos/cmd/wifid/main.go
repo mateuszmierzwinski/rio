@@ -33,6 +33,7 @@ var (
 	onlyBand    = flag.String("band", "", "with -join: join only on this band, 5 or 2.4 (any when not given)")
 	off         = flag.Bool("off", false, "send the adapter back to where it waits for its firmware: its radio is then off")
 	sharingAt   = flag.String("sharing", "/etc/rio/sharing.conf", "with -service: Internet sharing's settings, put in force anew when the adapter becomes an access point and when it stops being one (empty: not)")
+	gateTold    = flag.String("gate-kernel", "/proc/net/portal", "with -sharing: where the kernel's gate for an open hotspot's welcome page is told")
 	sharingTold = flag.String("sharing-kernel", "/proc/net/sharing", "with -sharing: where the kernel is told")
 	hold        = flag.Duration("hold", 0, "with -join: leave after this long, the network back on the wired card (0: stay until stopped)")
 )
@@ -95,7 +96,8 @@ func run(path, firmware string) error {
 	s := &service{dev: dev, files: files, keys: dirKeys{dir: *keysDir}, random: systemRandom{}, sleep: realSleep{}, logger: logger,
 		desk: d, hold: *hold, oneWish: !*asService}
 	if *asService && *sharingAt != "" {
-		s.afterHotspot = sharingFiles{conf: *sharingAt, kernel: *sharingTold, logger: logger}.Apply
+		files := sharingFiles{conf: *sharingAt, kernel: *sharingTold, gate: *gateTold, logger: logger}
+		s.afterHotspot, s.gate = files.Apply, files.Gate
 	}
 	return s.serve(ctx)
 }
