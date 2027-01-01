@@ -68,6 +68,11 @@ Together: a do-nothing call 7.4 to 3.2 us; headless Firefox 7.6 to 6.8 s to navi
 
 With the fourth: headless 6.6 s, Firefox's own time 23 s where it was 26, the kernel's 21 to 23 s.
 
+5. **A hart waking from its idleness took the kernel lock back** only to say it was idle no longer: 1.45
+   million takes and 14 s of spinning in five minutes of browser starts. It says so under the scheduler's own
+   lock now (`idle_once`); `minikern.idleretake` is the control. The spinning is gone; Firefox's start did not
+   move for it (6.65 s), which says the waiting is behind work, not behind idle harts.
+
 Tried and not kept as a default: a wake telling one idle hart instead of all (`minikern.pokeone`): 6.7 s both
 ways.
 
@@ -93,7 +98,7 @@ pages, the idle hart's own turns), which is plan K4.3's next steps and the work 
 | Mapping a file and dropping it gets slower the more often it is done | 16 us a page after 500 rounds, 72 us after 3,000 | not found yet |
 | The timer interrupts and pokes | 12,000 a second during a start; an idle machine takes 2,300 timer interrupts and 3,100 pokes a second | the scheduler's arming and `poke_idle_harts` |
 | Idle harts queue for the kernel lock | 6 s of spinning in two minutes of uptime (`idle_lock_retake_cycles`) | the idle loop |
-| Idle harts work under the kernel lock | an idle hart takes it to arm its timer and to zero pages ahead, and again each time it is woken | `idle_once` in `kernel/sched.c` |
+| Idle harts work under the kernel lock | an idle hart still takes it to arm its timer and to zero pages ahead before it waits (no longer when it wakes) | `idle_once` in `kernel/sched.c` |
 | Page faults still under the kernel lock | 300,000 declined to 470,000 served without it, over three starts: file pages and copies on write | `uspace_fault_without_the_lock` |
 | What every call still pays | about 3,400 cycles in the handler for a call that does nothing: the lock's statistics and tags, the lockless ways asked first, the dispatcher's counts | `arch/riscv/trap.c`, `kernel/klock.c`, `kernel/syscall.c` |
 | The GPU's part of a start | 3.3 s more than headless; 11,900 `ioctl`s at 307 us each; "Failed to create EGLConfig for WebRender" in every log | not looked at yet |

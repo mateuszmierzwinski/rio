@@ -491,6 +491,10 @@ void sched_exit_thread(int64_t status);
 void sched_poke_every_idle_hart(bool on);
 void sched_poke_counts(uint64_t *one, uint64_t *all, uint64_t *passed_on);
 
+/* An idle hart that wakes takes the kernel lock back before it looks for a thread (`on`: as it was, the
+ * control `minikern.idleretake`) or does not (the default). */
+void sched_idle_retakes_the_lock(bool on);
+
 uint64_t sched_current_tid(void);
 uint32_t sched_live_threads(void);
 

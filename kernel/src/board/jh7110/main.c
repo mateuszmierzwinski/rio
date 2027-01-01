@@ -4620,6 +4620,7 @@ static void bring_up_thermal(uint64_t dtb) {
     start_the_random_number_block(&fdt);
     start_the_crypto_engine(&fdt);
     timer_answer_from_the_cycles(!cmdline_has(boot_cmdline, "minikern.slowclock"));
+    sched_idle_retakes_the_lock(cmdline_has(boot_cmdline, "minikern.idleretake"));
     mmu_fence_the_whole_for_a_page(cmdline_has(boot_cmdline, "minikern.tlbwhole"));
     sched_poke_every_idle_hart(!cmdline_has(boot_cmdline, "minikern.pokeone")); /* one hart told: no gain shown yet, so asked for */
     (void)timer_add_housekeeping_every(watch_for_borrowed_writes_from_beat, 1000000000ull);

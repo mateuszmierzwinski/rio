@@ -3245,6 +3245,28 @@ static void no_longer_idle(struct hartstate *h) {
     }
 }
 
+/* **A hart that wakes from its idleness asks for no kernel lock** (the Firefox investigation, 2027-01-01). It
+ * used to take the lock back only to say it was idle no longer and give it up: behind whatever held it, with
+ * the thread it was woken for waiting meanwhile (1.45 million such takes and 14 s of spinning in five minutes
+ * of a browser's starts). Saying so is the scheduler's own, under its own lock, and the loop the hart returns
+ * to holds no kernel lock anyway. `minikern.idleretake` is the control. */
+static bool idle_leaves_without_the_lock = true;
+
+void sched_idle_retakes_the_lock(bool on) {
+    idle_leaves_without_the_lock = !on;
+}
+
+/* The wait itself, holding nothing: until an interrupt brings work, or every `IDLE_STAYS_MOST`th time anyway. */
+static void wait_while_there_is_nothing(struct hartstate *h) {
+    uint32_t stayed = 0;
+    trap_wait_for_interrupt();
+    while (stayed < IDLE_STAYS_MOST && nothing_to_do(h)) {
+        stayed++;
+        __atomic_fetch_add(&idle_stays, 1u, __ATOMIC_RELAXED);
+        trap_wait_for_interrupt();
+    }
+}
+
 /* Nothing to run: the timer armed, pages zeroed ahead if any are wanted, then the wait. The kernel
  * lock is taken for the arming and the zeroing and let go for the wait, as before. */
 static void idle_once(struct hartstate *h) {
@@ -3257,6 +3279,13 @@ static void idle_once(struct hartstate *h) {
         return;
     }
     entered = timer_ns();
+    if (idle_leaves_without_the_lock) {
+        klock_exit(true);
+        wait_while_there_is_nothing(h);
+        h->idle_ns += timer_ns() - entered;
+        no_longer_idle(h); /* the scheduler's own lock; the loop this returns to holds no kernel lock */
+        return;
+    }
     idle_until_there_is_work(h);
     h->idle_ns += timer_ns() - entered;
     no_longer_idle(h);
