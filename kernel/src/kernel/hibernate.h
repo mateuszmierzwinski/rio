@@ -55,6 +55,14 @@ struct hibernate_ports {
      * (Matt, S1.6: only NVMe hibernates; not while USB or an SD card is in
      * use, which a restored kernel does not start again). */
     int (*may_hibernate)(const char **why);
+    /* Every page the caches can give back is given back, after the volumes were
+     * synced (so all of them are clean) and before the memory in use is counted:
+     * what is only a copy of the disk is not written into the image, and does not
+     * have to find its own size free beside it. NULL: nothing is given up. Without
+     * it a hibernation after 4 GiB of file writes was refused "not enough free
+     * memory for the copy" (2027-01-01: the page cache came four days after this
+     * file). */
+    void (*give_up_the_caches)(void);
 };
 
 void hibernate_set_ports(const struct hibernate_ports *ports);

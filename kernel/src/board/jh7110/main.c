@@ -3815,10 +3815,19 @@ static int may_hibernate_now(const char **why) {
     return KERR_OK;
 }
 
+static uint32_t shrink_the_caches(uint32_t pages);
+
+/* Hibernation's port: every clean page of the file cache and the page cache back to the allocator. */
+static void give_up_the_caches_for_the_image(void) {
+    uint32_t freed = shrink_the_caches(UINT32_MAX);
+    klog_kept("hibernate: the caches gave back %u pages\n", freed);
+}
+
 static const struct hibernate_ports hibernation_ports = {
     quiet_for_the_snapshot, wake_after_the_snapshot, sbi_shutdown,   sbi_reboot,
     boot_hart_index,        restart_harts,           resumed_from_an_image,
-    restart_devices_after_a_restore, pvrdev_release,  may_hibernate_now};
+    restart_devices_after_a_restore, pvrdev_release,  may_hibernate_now,
+    give_up_the_caches_for_the_image};
 
 /* `minikern.hibtest=<s>`: at s seconds of uptime, a test hibernation to
  * `/hibernate` that writes the image and lets everything go again (S1.4) —

@@ -516,6 +516,9 @@ static int snapshot_alone(phys_t firmware_end) {
 static int sync_snapshot_write(phys_t firmware_end, uint64_t *mark) {
     int rc = xfsmount_flush();
     last.sync_us = us_since(mark);
+    if (rc == KERR_OK && ports.give_up_the_caches != NULL) {
+        ports.give_up_the_caches();
+    }
     rc = rc != KERR_OK ? rc : reserve_memory(firmware_end);
     if (rc != KERR_OK) {
         last.why = rc == KERR_NOMEM ? "not enough free memory for the copy" : "the volumes would not sync";

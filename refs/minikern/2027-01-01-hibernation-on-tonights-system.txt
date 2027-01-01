@@ -1,0 +1,35 @@
+Hibernation tried on the system as it is on 2027-01-01 (plan S1.8 is Matt's: "by the power button, by hand")
+
+Tried because the row asks for Matt's hands and should be ready for them. It was not: three things, one fixed.
+
+1. Fixed. A hibernation after file activity was refused.
+   echo disk > /sys/power/state   ->  "write error: cannot allocate memory"
+   /proc/hibernate: result -12, "not enough free memory for the copy"; Cached was 4.8 GiB of 8.
+   The page cache (2026-12-24) came after hibernation (2026-12-20 to 23) and was never given up before the
+   snapshot: its clean pages counted as memory in use, to be copied and to find their size free beside them.
+   Now the caches' clean pages go back to the allocator after the sync (hibernate_ports.give_up_the_caches).
+   After the fix, with 3.3 GiB cached:  result 0, "written", pages 175664 (686 MiB), stored 23660 (92 MiB),
+   Cached 41 MiB afterwards.
+
+2. Fixed on the board, not in the tree (it is a file on the board). /hibernate was 1.18 GiB (made 2026-12-20);
+   the system in use is 1.20 GiB now, and the layout is checked before compression: "the image would not write
+   or fit". It is 4 GiB now, as docs/power/hibernate-plan.md proposed; the old file is kept beside it as
+   /hibernate.prev-20270101 (Matt's to delete).
+
+3. NOT fixed: what a restore leaves wrong. One full cycle (hibernate -mode reboot): the image is read, programs
+   go on where they were ("result: 0, state: restored", the same uptime and processes, both wired ports
+   answering), and:
+   a. The display server composes on a processor from then on: "displayd: the GPU's frame failed; composing on
+      a processor from here". Its Vulkan device does not survive the GPU's restart and it has no way back but
+      a restart of the desktop (which closes every window).
+   b. USB behind the controller does not come back. Of five devices one is listed after the restore (the
+      controller's own hub). The log:
+        xhci: port 1: connected, enabled, speed 3, link U0      xhci: port 4: connected, enabled, speed 4
+        xhci: slot 2 got no transfer event ... port 4 would not enumerate (rc -110)
+        xhci: the hub on port 1 would not be configured
+      so the Wi-Fi adapter and the Bluetooth dongle (behind hubs) are gone until a reboot, and wlan0 keeps an
+      address it can no longer use. A keyboard or mouse behind that hub would be gone too. On 2026-12-23
+      this passed with a keyboard and a mouse; hubs, hot-plug and the event routing came after.
+   Both need work before the power button is worth pressing by hand.
+
+The Go gate after all of it: 40 of 40 (20270101T093923Z).

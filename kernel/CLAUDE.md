@@ -945,6 +945,15 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   without. (It was first written down here as making the film worse: that came from runs counted while the
   browser was still starting, whose spread is larger than any difference. **A measurement of a browser starts
   after the browser has.**) Not tried: the sleeper's lateness with it, an hour of stress.
+- **Hibernation gives the caches up first, and a restore is not whole on today's system** (2027-01-01,
+  `refs/minikern/2027-01-01-hibernation-on-tonights-system.txt`). After the volumes are synced every clean page
+  of the file cache and the page cache goes back to the allocator (`hibernate_ports.give_up_the_caches`): the
+  page cache came after hibernation, and with a few gigabytes of it a hibernation was refused "not enough free
+  memory for the copy". `/hibernate` on the board is 4 GiB now (it was smaller than the memory in use). **Not
+  fixed, found by one full cycle:** after a restore displayd composes on a processor for good (its Vulkan
+  device does not outlive the GPU's restart), and USB devices do not come back (control transfers to the hubs
+  time out after `xhci_restart`; the Wi-Fi adapter and the Bluetooth dongle are gone until a reboot). **Whatever
+  is added to the machine is tried through a hibernation too**, or the next one finds it.
 - **`flock`** (2027-01-01; `core/filelock.h` the table, `kernel/flock.c`, `tests/userland/flock`, Linux the
   reference). Whole-file advisory locks of an **open file description** (shared by `dup` and `fork`, gone when
   the description goes: `file_put`, not the first `close`), many shared or one exclusive, a holder's second ask
