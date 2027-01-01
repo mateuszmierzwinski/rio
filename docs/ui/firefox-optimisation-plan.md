@@ -29,9 +29,35 @@ before, 9.95 s after the kernel fixes, 9.24 s with the allocator preloaded. So o
 | Keeping Firefox running | the whole start | a simple page loads in 0.25 to 0.5 s once it runs | start it with the desktop, or keep it when its last window closes: Matt's decision (plan E4.16) | waits for his word |
 | A film | not the start | decoded by the video unit, 28.7 of 30 frames shown once settled; one in four late during the first minute | follows from the rows above: the first minute is the start still going on | measured 2027-01-01 |
 
-## Not yet measured, and it is what Matt sees
+## The real case: a YouTube watch page from the launch (2027-01-01)
 
-A real start on the new-tab page with his own profile, and a YouTube watch page from the click to the first
-frame. The figures above are from a bare page read from the disk, so that nothing but Firefox and RIO is in
-them; the network, YouTube's script and a full profile come on top. That measurement is the next thing to
-take, with the sampling profiler on each process, before more is built.
+`rio-firefox https://www.youtube.com/watch?v=...` with a profile that has been there before, in RIO's window on
+the GPU, mimalloc preloaded, the day's kernel: **the video unit decodes its first frame 29 to 30 s after the
+launch** (three runs), and then plays at its rate (33 frames a second counted). For those 30 s all four harts
+are busy: Firefox's main process has 70 hart-seconds of samples and the page's process 29.
+
+| Where the 30 s go (sampling profile, all harts) | Share |
+|---|---|
+| Firefox's library | 28% |
+| the kernel's time (samples on the instruction after a system call) | 22% |
+| idle, or in the kernel with interrupts on | 16% |
+| generated code (the JIT's) | 11% |
+| other libraries (the GPU driver's shader compiler, mostly) | 8% |
+| copying and strings in the C library | 5% |
+
+**In the page's process, 37% of Firefox's own time is JavaScript being parsed and compiled to bytecode**
+(`js::frontend`: the tokenizer, `NameResolver`, the constant folder, `BytecodeEmitter`), 11% the JIT compiling,
+3% the collector, and 1.4% the interpreter running anything. YouTube sends megabytes of script and this
+processor parses it again at every load. Firefox keeps a bytecode cache beside the HTTP cache for this, and by
+default fills it only for scripts seen several times in three days
+(`dom.script_loader.bytecode_cache.strategy`).
+
+In the main process: a second of SHA-256 (`sha2::sha256::compress256`, 1,078 samples: not found yet what is
+hashed; the chip's hash engine does it three times as fast and no program can reach it yet), Snappy and
+Brotli, the collector, and a third of its time in the kernel.
+
+| Piece (added to the table above) | What to do |
+|---|---|
+| JavaScript parsed at every load | **tried: the bytecode cache set to eager (`strategy` -1) in the test profile: 29, 28 and 28 s to the first frame where it was 29 and 30.** No gain to speak of, so most of what is parsed is not what that cache keeps (scripts written into the page, or made by `eval`). Next: count which scripts are parsed and how large (`MOZ_LOG=ScriptLoader:4`), try parsing off the main thread held back for big scripts, and measure the parser itself built for this core |
+| SHA-256 in the main process at start | find the caller; give programs the chip's engine (`/dev` file or a call) if it stays |
+
