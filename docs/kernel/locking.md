@@ -449,7 +449,7 @@ browser's held time and the place where a mistake costs data.
 
 ### Stage 4: a lock for each address space (plan K4.3)
 
-**Proposed 2026-12-29; approved in the panel 2026-12-31. Step 4a is in, and a first 4b behind `minikern.spacelock` (off), both 2026-12-31; 4c to 4e are not started.**
+**Proposed 2026-12-29; approved in the panel 2026-12-31. Step 4a is in, and 4b behind `minikern.spacelock` (off: stressed for an hour and measured, it is sound and by itself no gain), both 2026-12-31; 4c to 4e are not started.**
 
 *Step 4a as built.* `kernel/mem.c`: a spinning lock of the allocator's own around every allocation, free and share
 count, with the hart's interrupts off while it is held; the old "is anybody else in here" flag stays inside it as the
@@ -468,8 +468,52 @@ file, where no 2 MiB page would be given, memory is not short and there is no sw
 and atomic. On the board, as a trial boot with the option on: a boot to the desktop, the Go gate's 40 checks against the
 running system, `mapguard` eight times under a parallel load and two native windows: 49,356 faults served with no
 kernel lock and 11,337 declined to the long way, the allocator's lock waited for 670 times of 544,523 (it is now really
-shared) with 0 collisions, 0 lock-order breaches. **Not done: the measurement the stage is judged by** (a browser for
-60 s, the ordinary sleeper's lateness) and the hour of stress; until both, it stays off.
+shared) with 0 collisions, 0 lock-order breaches.
+
+*Step 4b, stressed and measured (2026-12-31, the same night).* **It holds, and by itself it does not move the figure
+the stage is judged by. It stays off.**
+
+- *The hour of stress, with the option on:* 2,113 rounds in 3,600 s, each `mapguard` beside a checksum of three large
+  programs, a walk of `/usr/lib` and `lpstat`, the checksums compared with the first round's: no failure, nothing
+  odd. 1,715,896 faults served without the kernel lock, 150,636 declined; the allocator's lock waited for 86,731
+  times of 37.5 million, 0 collisions; 0 lock-order breaches, 0 unmarked changes, 0 stuck locks.
+- *A test of its own,* `tests/userland/faultrace`: four threads store into their own places of the same 192 fresh
+  pages at the same moment (a page backed twice loses one thread's stores) while two others map, write, change the
+  rights of and unmap regions of their own, and every sixteenth round forks a child that checks the pages. Linux
+  passes it (the reference); the board passes it three times of three with the option on, 300 rounds each, some
+  300,000 faults of it through the short path.
+- *The shared-area checks* (`tests/areas/run_on_board.sh`) with the option on: all pass.
+- *K4.2's test, twice each way* (a browser from a fresh profile on a heavy page for 60 s, `tests/userland/lateness`
+  plain and at real-time priority 30 beside it):
+
+  | | option off | option on |
+  |---|---|---|
+  | fresh-page faults under the kernel lock | 303,000 and 321,000 (3.4 and 3.6 s) | 44 and 54 |
+  | fresh-page faults served without it | 0 | 322,000 and 337,000 |
+  | kernel lock held, of 60 s | 30.5 and 30.4 s | 28.6 and 29.3 s |
+  | kernel lock waited for | 45.9 and 45.7 s | 41.6 and 45.1 s |
+  | ordinary sleeper, worst wake | 40.6 and 40.8 ms | 39.1 and 50.7 ms |
+  | ordinary sleeper, average wake | 0.45 and 0.48 ms | 0.55 and 0.63 ms |
+  | ordinary sleeper, wakes over 5 ms / over 20 ms | 54 / 2 and 69 / 3 | 87 / 5 and 97 / 10 |
+  | real-time sleeper, worst wake | 6.5 and 8.5 ms | 9.9 and 12.1 ms |
+
+  Nearly every fresh-page fault left the kernel lock, and the lock is held about 5% less. But it is still wanted
+  three quarters of the time by somebody, so what the faults gave up was taken by whoever waited next, and the
+  sleeper is no earlier: its worst wake is the same within what two runs can tell, and its average and its count of
+  late wakes are a little worse with the option on, both runs. Why worse is not known. Two candidates, neither
+  tested: a fault on the short path spins for its process's lock with interrupts off for as long as a thread of
+  the same process holds the kernel lock, where it used to queue for the kernel lock in its turn; and 64 locks for
+  some thirty processes means two processes often share one.
+- *What this says about the plan:* the 15 ms is not to be had from faults alone. `mmap`, `munmap` and `mprotect`
+  (3.9 s of the 60, step 4d) and the file pages (145,000 faults, 0.9 to 1.6 s, step 4e) are still under the kernel
+  lock, and so is every system call. Step 4b is the ground 4c and 4d stand on, not a gain by itself.
+
+*Found on the way, and not this step's:* **a program started while all 512 thread slots are in use can hang for
+ever with one thread**, asleep on a futex nobody will wake, and the shell that waits for it hangs with it and stops
+reaping its other children. Seen with the option on and reproduced with it off (a script that started three
+programs a round and never waited for them: "all 512 thread slots are in use" after two minutes, forty zombies
+under a stuck shell). The first stress of this step was that script, and its hangs were taken for a fault of the
+new lock for half an hour.
 
 *Why.* After stage 3 the longest hold under a browser's start is 5.5 ms and a real-time sleeper wakes within 15 ms, but
 an ordinary-priority sleeper is still 34 to 46 ms late under the same load. Measured that day: the kernel lock is taken

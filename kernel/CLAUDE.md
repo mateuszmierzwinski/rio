@@ -935,8 +935,16 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   lock of the process it runs as (`klock_set_companion`, found by the page table's root), and a load or store on an
   absent page of a plain private region is served under that lock alone (`uspace_fault_without_the_lock`, offered
   the fault by the trap handler before the kernel lock is asked for). **A path that changes another live process's
-  regions or page table must take that process's lock itself**: nothing does today. Off by default until the
-  browser measurement and the hour of stress are done.
+  regions or page table must take that process's lock itself**: nothing does today (every call that changes one
+  is made for the caller's own process; read 2026-12-31). An hour of stress, `tests/userland/faultrace` and the
+  shared-area checks pass with it on. **Off by default, because by itself it gains nothing**: 320,000 fresh-page
+  faults a minute leave the kernel lock under a browser and an ordinary sleeper wakes no earlier (the lock is still
+  wanted three quarters of the time; the table is in `docs/kernel/locking.md`). It is the ground for the steps
+  that take mappings and copy-on-write off the lock.
+- **A program started while every thread slot is in use can hang for ever** (seen 2026-12-31, not fixed): one
+  thread, asleep on a futex, its other threads never made; the shell that waits for it stops reaping. 512 slots
+  (`SCHED_MAX_THREADS`) are reached by a script that starts programs without waiting for them. "all 512 thread
+  slots are in use" in the log is the sign. **A stress script waits for what it starts.**
 - **The Wi-Fi adapter as an access point** (2026-12-31, plan K11.6). The service (`wifid`) does the joining and the
   key handshake; the kernel carries the traffic: `core/wififrame.c` picks the station index a frame goes to from a
   table of eight (`wififrame_out_ap`; frames to everybody go to the firmware's broadcast index), and takes only frames

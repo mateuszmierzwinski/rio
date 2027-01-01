@@ -20,8 +20,52 @@ Installed with the option off: Go gate 40 of 40 (.cache/goregress/20270101T03112
 faults_without_the_kernel_lock 0, as it must be with the option off. Kernel tests 144 of 144, quick tier 550
 of 550, quality gate OK.
 
+Later the same night: stressed and measured
+
+One hour of stress with the option on (a trial boot of the installed image with minikern.spacelock):
+    DONE rounds=2113 failed=0 odd=0
+    takes: 37477586  waits: 86731  collisions: 0
+    faults_without_the_kernel_lock: 1715896  faults_declined: 150636
+    unmarked_changes: 0  lock_order_breaches: 0  lock_stuck: 0  nested_entries: 0
+Each round: mapguard_test beside sha256sum of three programs, ls -R /usr/lib and lpstat, waited for; the
+checksums compared with round 1's.
+
+tests/userland/faultrace (new: several threads store into the same fresh pages at once, beside mappers and
+forks): "all ok" on Linux, and on the board with the option on three times of three (300 rounds each;
+faults_without_the_kernel_lock went from 778,484 to 1,082,314 over them).
+
+tests/areas/run_on_board.sh with the option on: every line ok.
+
+K4.2's test (Firefox from a fresh profile on a heavy page for 60 s; lateness plain and RR 30), two runs each:
+
+  option ON   run 1: lock held 28640 ms, waited 41647 ms
+                     fresh_page under the lock: 30028 -> 30072; served without it: 1720549 -> 2042715
+                     PLAIN wake: n 5690 avg_us 545 worst_us 39053 over_5ms 87 over_20ms 5 over_50ms 0
+                     RR 30 wake: n 5797 avg_us 350 worst_us 9907 over_5ms 9 over_20ms 0
+              run 2: lock held 29341 ms, waited 45116 ms
+                     fresh_page under the lock: 30130 -> 30184; served without it: 2045508 -> 2382796
+                     PLAIN wake: n 5645 avg_us 629 worst_us 50729 over_5ms 97 over_20ms 10 over_50ms 1
+                     RR 30 wake: n 5782 avg_us 378 worst_us 12064 over_5ms 18 over_20ms 0
+  option OFF  run 1: lock held 30474 ms, waited 45905 ms
+                     fresh_page under the lock: 18547 -> 321828 (3.4 s)
+                     PLAIN wake: n 5745 avg_us 445 worst_us 40595 over_5ms 54 over_20ms 2 over_50ms 0
+                     RR 30 wake: n 5827 avg_us 297 worst_us 6457 over_5ms 8 over_20ms 0
+              run 2: lock held 30388 ms, waited 45694 ms
+                     fresh_page under the lock: 323904 -> 644747 (3.6 s)
+                     PLAIN wake: n 5728 avg_us 476 worst_us 40757 over_5ms 69 over_20ms 3 over_50ms 0
+                     RR 30 wake: n 5819 avg_us 311 worst_us 8492 over_5ms 13 over_20ms 0
+
+Reading: the faults left the kernel lock; the lock is held about 5% less; the ordinary sleeper wakes no
+earlier (the card asks for 15 ms; it is 39 to 51 ms with the option on and 41 ms with it off), and its
+average and its late wakes are a little worse with the option on. The option stays off. The card's figure
+needs the steps that follow (mappings, copy-on-write, file pages), and perhaps more than those.
+
+A fault that was not this step's: the first stress script started three programs a round without waiting for
+them, filled the 512 thread slots ("all 512 thread slots are in use" at 2 minutes), and programs started then
+hung with one thread. Reproduced with the option off (the same script: 40 zombies under a stuck shell, one
+program asleep on a futex with one thread). Not fixed; written down in kernel/CLAUDE.md.
+
 Not done
-- The measurement the stage is judged by: a browser on a heavy page for 60 s and an ordinary sleeper's
-  lateness, before and after. No figure of the gain is claimed.
-- The one-hour stress with the option on, and the shared-area checks (tests/areas/run_on_board.sh).
 - Steps 4c (copy-on-write), 4d (mmap, munmap, mprotect without the kernel lock), 4e (file pages).
+- Why the sleeper is a little later with the option on.
+- The Go gate with the option on as the default (it is not the default).
