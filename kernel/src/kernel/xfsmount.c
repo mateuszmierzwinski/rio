@@ -380,6 +380,10 @@ void xfsmount_log_chunks(uint64_t *logged, uint64_t *spared) {
     }
 }
 
+uint64_t xfsmount_operations_waited(void) {
+    return mounted ? xfs_txn_waited(&fs) : 0u;
+}
+
 void xfsmount_name_counts(uint64_t *found, uint64_t *searched) {
     *found = names_found;
     *searched = names_searched;
@@ -579,6 +583,9 @@ static struct xfs *enter_volume_for(struct xfs *vol, bool exclusive, bool names)
 
 static void leave_volume(struct xfs *vol) {
     if (vol != NULL) {
+        if (vol->lock_exclusive_here) {
+            fschange_note(); /* and after the change: an answer looked up while this hold was waited for is void too */
+        }
         xfs_leave(vol);
     }
 }
@@ -643,16 +650,81 @@ static struct xfs *enter_root(bool exclusive) {
  * KERR_OK the caller leaves `*vol`; on anything else it has been left (and
  * `*vol` is NULL). `noinline`: `ip` is the caller's, and an inode inlined
  * beside another on one frame crosses the kernel's 1 KiB limit. */
+/* **The last few paths looked up, with their inodes** (the file-operations goal, 2027-01-01). One `open`
+ * with O_CREAT and the `unlink` after it asked twenty-three times what a path is (is it a link, may it be
+ * written, what kind, whose, which pages are its), each a walk and an inode read, and between two changes
+ * the answer is the same. Kept by the path's text under a shared hold; an entry stands while nothing has
+ * changed on any filesystem since it was made (`fschange_now`: every exclusive hold counts when it is asked
+ * for and again when it is let go). "No such name" is kept like any answer. */
+#define LOOKED_UP 8u
+#define LOOKED_UP_PATH 96u
+
+static struct looked_up {
+    uint64_t as_of;
+    const struct xfs *vol;
+    uint32_t len;
+    int rc;
+    char path[LOOKED_UP_PATH];
+    struct xfs_inode ip;
+} looked_up[LOOKED_UP];
+static uint32_t looked_up_next;
+static uint64_t lookups_from_memory, lookups_walked;
+
+void xfsmount_lately_counts(uint64_t *from_memory, uint64_t *walked) {
+    *from_memory = lookups_from_memory, *walked = lookups_walked;
+}
+
+static uint32_t text_length(const char *path, uint32_t most) {
+    uint32_t n = 0;
+    while (n < most && path[n] != '\0') {
+        n++;
+    }
+    return n;
+}
+
+/* `look_up_kept` through the paths looked up lately. For a caller that holds `vol` shared. */
+static int look_up_lately(struct xfs *vol, const char *within, struct xfs_inode *ip) {
+    uint32_t len = text_length(within, LOOKED_UP_PATH);
+    uint64_t now = fschange_now();
+    struct looked_up *e;
+    for (uint32_t i = 0; len < LOOKED_UP_PATH && i < LOOKED_UP; i++) {
+        e = &looked_up[i];
+        if (e->as_of == now && e->vol == vol && e->len == len && __builtin_memcmp(e->path, within, len) == 0) {
+            *ip = e->ip;
+            lookups_from_memory++;
+            return e->rc;
+        }
+    }
+    lookups_walked++;
+    e = &looked_up[looked_up_next++ % LOOKED_UP];
+    e->as_of = 0; /* not an answer while it is being made: the walk may wait for the disk */
+    e->rc = look_up_kept(vol, within, ip);
+    if (len < LOOKED_UP_PATH && (e->rc == KERR_OK || e->rc == KERR_NOENT) && now == fschange_now()) {
+        e->vol = vol, e->len = len, e->ip = *ip;
+        __builtin_memcpy(e->path, within, len);
+        e->as_of = now;
+    }
+    return e->rc;
+}
+
+/* A path looked up **under an exclusive hold**, through the names kept (2027-01-01). Such a hold walked
+ * every directory of the path on the disk (`xfs_path_lookup`), a block-format directory entry by entry:
+ * 630 entries looked at for each file made and removed in a directory under /root. The names kept are
+ * right here too: nobody else changes one meanwhile, and whoever holds the volume to change a name forgets
+ * that name before it lets go (`forget_the_name`, or all of them). Not through `look_up_lately`: the holder
+ * is about to change what it looks up. */
+static int look_up_held(struct xfs *vol, const char *within, struct xfs_inode *ip) {
+    return look_up_kept(vol, within, ip);
+}
+
 static __attribute__((noinline)) int enter_and_look_up(const char *path, bool exclusive,
                                                         struct xfs **vol, struct xfs_inode *ip) {
     const char *within = NULL;
     int rc;
     *vol = exclusive ? enter_path_keeping_names(path, &within) : enter_path(path, &within, exclusive);
     within = within[0] == '\0' ? "/" : within;
-    /* The names kept only under a shared hold: an exclusive one is about to
-     * change them, and would leave what it looked up here behind. */
     rc = *vol == NULL ? KERR_NODEV
-                      : (exclusive ? xfs_path_lookup(*vol, within, ip) : look_up_kept(*vol, within, ip));
+                      : (exclusive ? look_up_held(*vol, within, ip) : look_up_lately(*vol, within, ip));
     if (rc != KERR_OK) {
         leave_volume(*vol);
         *vol = NULL;
@@ -1691,7 +1763,7 @@ static int remove_in(struct xfs *vol, const char *within, bool directory) {
     const char *leaf = NULL;
     uint32_t len;
     int rc = split_parent(within, parent, sizeof parent, &leaf);
-    rc = rc != KERR_OK ? rc : KCOST(KCOST_UNLINK_LOOKUP, xfs_path_lookup(vol, parent, &dir));
+    rc = rc != KERR_OK ? rc : KCOST(KCOST_UNLINK_LOOKUP, look_up_held(vol, parent, &dir));
     if (rc != KERR_OK) {
         return rc;
     }
@@ -2028,7 +2100,7 @@ __attribute__((noinline)) static int find_or_make_leaf_as(struct xfs *vol, const
                                                            uint32_t permissions, bool *made, uint64_t *ino) {
     uint32_t leaflen = name_length(leaf);
     struct xfs_inode parent;
-    int rc = xfs_path_lookup(vol, within[0] == '\0' ? "/" : within, &parent);
+    int rc = look_up_held(vol, within[0] == '\0' ? "/" : within, &parent);
     if (rc != KERR_OK) {
         return rc;
     }
@@ -2049,12 +2121,13 @@ __attribute__((noinline)) static int find_or_make_leaf_as(struct xfs *vol, const
  * creates used to be three: the file made with a default mode, then truncated though it was new and empty,
  * then given its mode. `*made` says whether this call made it; a file that was there already is left as it
  * is, for the caller to treat as an existing file. KERR_NOTSUP for a path that is not on this kernel's XFS. */
-int xfsmount_make_file(const char *dir, const char *leaf, uint32_t permissions, bool *made) {
+int xfsmount_make_file(const char *dir, const char *leaf, uint32_t permissions, bool *made, struct xfsmount_made *what) {
     const char *in = NULL, *within = NULL;
     struct xfs *vol;
     uint64_t ino = 0;
     int rc;
     *made = false;
+    *what = (struct xfsmount_made){0};
     if (vfs_resolve(dir, &in) != NULL) {
         return KERR_NOTSUP;
     }
@@ -2062,6 +2135,9 @@ int xfsmount_make_file(const char *dir, const char *leaf, uint32_t permissions, 
     rc = vol == NULL ? KERR_NODEV : find_or_make_leaf_as(vol, within, leaf, permissions, made, &ino);
     if (vol != NULL) {
         forget_the_name(vol, within, leaf); /* made or not: what was kept of the name said it was not there */
+    }
+    if (rc == KERR_OK && *made) {
+        *what = (struct xfsmount_made){.volume = vol_key(vol), .ino = ino};
     }
     rc = rc != KERR_OK ? rc : settle_later(vol);
     leave_volume(vol);
@@ -2292,17 +2368,29 @@ static int one_volume(const char *from, const char *to, const char **fromwithin,
     return a == b ? KERR_OK : KERR_XDEV;
 }
 
-/* `op` on the volume both paths are on, entered exclusive. */
-static int on_one_volume(const char *from, const char *to,
-                         int (*op)(struct xfs *vol, const char *from, const char *to)) {
+/* `op` on the volume both paths are on, entered exclusive; `names`: every kept name forgotten first. */
+static int on_one_volume_for(const char *from, const char *to,
+                             int (*op)(struct xfs *vol, const char *from, const char *to), bool names) {
     const char *fromwithin = NULL;
     const char *towithin = NULL;
     struct xfs *vol = NULL;
     int rc = one_volume(from, to, &fromwithin, &towithin, &vol);
-    vol = rc == KERR_OK ? enter_volume(vol, EXCLUSIVE) : NULL;
+    vol = rc == KERR_OK ? enter_volume_for(vol, EXCLUSIVE, names) : NULL;
     rc = rc != KERR_OK ? rc : (vol == NULL ? KERR_NODEV : op(vol, fromwithin, towithin));
     leave_volume(vol);
     return rc;
+}
+
+/* `op` on the volume both paths are on, entered exclusive, every kept name forgotten. */
+static int on_one_volume(const char *from, const char *to,
+                         int (*op)(struct xfs *vol, const char *from, const char *to)) {
+    return on_one_volume_for(from, to, op, true);
+}
+
+/* The same for an `op` that forgets the names it changes itself (`rename_in`). */
+static int on_one_volume_keeping_names(const char *from, const char *to,
+                                       int (*op)(struct xfs *vol, const char *from, const char *to)) {
+    return on_one_volume_for(from, to, op, false);
 }
 
 /* The second name made on `vol`, entered. */
@@ -2369,18 +2457,32 @@ static __attribute__((noinline)) int rename_resolved(struct xfs *vol, const char
                                                      uint32_t tolen) {
     struct xfs_inode olddir;
     struct xfs_inode newdir;
-    int rc = xfs_path_lookup(vol, fromdir, &olddir);
+    int rc = look_up_held(vol, fromdir, &olddir);
     if (rc != KERR_OK) {
         return rc;
     }
-    rc = xfs_path_lookup(vol, todir, &newdir);
+    rc = look_up_held(vol, todir, &newdir);
     if (rc != KERR_OK) {
         return rc;
     }
     return xfs_rename(vol, &olddir, fromleaf, fromlen, &newdir, toleaf, tolen, now_seconds());
 }
 
-/* The rename on `vol`, entered. */
+/* Whether a rename takes a directory from its place or puts something where one is: then every kept name
+ * that has the directory in its path is stale, and all are forgotten. A file renamed to a name no directory
+ * has changes two names (2027-01-01: every rename forgot them all, and the open after it walked each
+ * directory of its path on the disk again, 467 us). Anything but two plain answers counts as a directory. */
+static bool a_directory_moves(struct xfs *vol, const char *fromwithin, const char *towithin) {
+    struct xfs_inode ip;
+    int rc = look_up_held(vol, fromwithin, &ip);
+    if (rc != KERR_OK || (ip.mode & 0170000u) == 0040000u) {
+        return true;
+    }
+    rc = look_up_held(vol, towithin, &ip);
+    return rc != KERR_NOENT && (rc != KERR_OK || (ip.mode & 0170000u) == 0040000u);
+}
+
+/* The rename on `vol`, entered: the kept names it changes forgotten here (`on_one_volume_keeping_names`). */
 static int rename_in(struct xfs *vol, const char *fromwithin, const char *towithin) {
     char fromdir[256];
     char todir[256];
@@ -2390,8 +2492,14 @@ static int rename_in(struct xfs *vol, const char *fromwithin, const char *towith
     uint32_t tolen = 0;
     int rc = dir_and_leaf(vol, fromwithin, fromdir, sizeof fromdir, &fromleaf, &fromlen);
     rc = rc != KERR_OK ? rc : dir_and_leaf(vol, towithin, todir, sizeof todir, &toleaf, &tolen);
-    return rc != KERR_OK ? rc
-                         : rename_resolved(vol, fromdir, fromleaf, fromlen, todir, toleaf, tolen);
+    if (rc != KERR_OK || a_directory_moves(vol, fromwithin, towithin)) {
+        xfsmount_forget_names(); /* names under a directory that moves or goes are all stale */
+        return rc != KERR_OK ? rc : rename_resolved(vol, fromdir, fromleaf, fromlen, todir, toleaf, tolen);
+    }
+    forget_the_name(vol, fromdir, fromleaf), forget_the_name(vol, todir, toleaf);
+    rc = rename_resolved(vol, fromdir, fromleaf, fromlen, todir, toleaf, tolen);
+    forget_the_name(vol, fromdir, fromleaf), forget_the_name(vol, todir, toleaf);
+    return rc;
 }
 
 /* The rename on `vol`, entered, to a name nothing has. */
@@ -2412,7 +2520,7 @@ int xfsmount_rename_new(const char *from, const char *to) {
         return frc != KERR_OK ? frc : KERR_INVAL;
     }
     about_to_change(to);
-    return on_one_volume(from, to, rename_new_in);
+    return on_one_volume_keeping_names(from, to, rename_new_in);
 }
 
 int xfsmount_rename_path(const char *from, const char *to) {
@@ -2424,7 +2532,7 @@ int xfsmount_rename_path(const char *from, const char *to) {
     }
     tell_the_cache(to, true);
     about_to_change(to); /* the file this name had is replaced; `from`'s keeps its inode */
-    return on_one_volume(from, to, rename_in);
+    return on_one_volume_keeping_names(from, to, rename_in);
 }
 
 /* ── mode and owner ───────────────────────────────────────────────────────

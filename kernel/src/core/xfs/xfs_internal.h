@@ -606,6 +606,14 @@ struct xfs_txn {
     struct xfs *fs;  /* whose operation is inside */
     uint32_t depth;  /* operations begun and not ended: the outermost one commits */
     uint32_t n, ncancel;
+    /* **Operations that wait for the log together** (the file-operations goal, 2027-01-01). An operation
+     * that ends need not be logged at once: its blocks stay joined, the next operation's join them, and all
+     * are logged as one transaction, each block once, as it then is (`xfs_txn_flush`: when the log is forced,
+     * before a checkpoint, when the set is large, and at the end of any operation that freed a block).
+     * `committing` keeps a flush out of the commit that is under way; `freed` says the operation in hand
+     * gave blocks back. */
+    bool committing, freed;
+    uint64_t waited; /* operations that ended without a log record of their own */
     struct bbuf *joined[XFS_TXN_BLOCKS];
     uint64_t block[XFS_TXN_BLOCKS];
     uint64_t cancel[XFS_TXN_BLOCKS];
@@ -636,6 +644,10 @@ int xfs_txn_end(struct xfs *fs, int rc);
 bool xfs_txn_open(const struct xfs *fs);
 /* `count` blocks from `fsb` were freed. */
 void xfs_txn_freed(struct xfs *fs, uint64_t fsb, uint32_t count);
+/* Every ended operation's blocks into the log now, as one transaction (see `struct xfs_txn`): before
+ * anything that writes blocks in place, forces the log or logs something by itself. Nothing while an
+ * operation is open or a commit is under way. */
+int xfs_txn_flush(struct xfs *fs);
 /* A checkpoint was taken: nothing the log holds will be replayed. */
 void xfs_txn_checkpointed(struct xfs *fs);
 bool xfs_txn_is_contents(void *self, uint64_t lba);

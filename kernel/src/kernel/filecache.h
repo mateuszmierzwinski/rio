@@ -41,6 +41,8 @@ void filecache_done(const uint8_t *bytes);
 /* The file at `path` changed or is about to: its cached contents are served
  * to nobody new. Called before the change, while the path still names it. */
 void filecache_forget_path(const char *path);
+/* The same for a file named as the filesystem names it: no path is looked up. */
+void filecache_forget_file(uint64_t volume, uint64_t ino);
 
 /* Frees idle contents until `pages` pages came back or none is idle; says
  * how many came. Never sleeps: the allocator calls it for a page fault. */

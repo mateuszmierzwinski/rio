@@ -81,12 +81,17 @@ struct pagecache_file {
     uint32_t storers;  /* mappings that may store: nobody is told when they do, so a flush that
                         * is asked to (`stored`) writes every page */
     uint64_t used; /* a clock's reading at the last use: the least recent idle file goes first */
+    uint16_t chain; /* the next record of its bucket (`pagecache.bucket`), as index + 1; 0: the last */
 };
 
 struct pagecache {
     struct pagecache_ports ports;
     struct pagecache_file file[PAGECACHE_FILES];
     uint32_t top; /* one past the highest record ever used */
+    /* **Records found by volume and inode through buckets** (2027-01-01): every `stat` asks whether a file
+     * has a length here (`pagecache_find`), and that was a walk of up to 1,024 records, 80 KiB, each time. */
+    uint16_t bucket[PAGECACHE_FILES]; /* the first record of each, as index + 1; 0: none */
+    uint32_t free_hint;               /* a record freed lately: where a new file looks first */
     uint64_t clock;
     uint64_t pages, dirty; /* over every file */
     uint64_t hits, loads, written, evicted;

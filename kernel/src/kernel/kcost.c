@@ -3,6 +3,8 @@
 #include "core/xfs/xfs.h"
 /* kernel/xfsmount.h's, named here: that library is built on this one. */
 void xfsmount_log_chunks(uint64_t *logged, uint64_t *spared);
+uint64_t xfsmount_operations_waited(void);
+void xfsmount_lately_counts(uint64_t *from_memory, uint64_t *walked);
 void xfsmount_name_counts(uint64_t *found, uint64_t *searched);
 #include "lib/kfmt.h"
 
@@ -16,7 +18,10 @@ static const char *const kcost_name[KCOST_COUNT] = {
     "txn.operation", "other_steps", "file_write_steps", "unlinkat.path", "unlinkat.kind", "unlinkat.permission",
     "unlink.writers_of", "openat.reopened_descriptor", "openat.path", "openat.open_path_mode", "openat.after",
     "openat.plain", "close",
+    "call.files_given_back", "release.pages", "release.forget_cached",
+    "fault.without_the_lock", "fault.file_page", "fault.with_the_lock",
     "pread", "pread.pages", "pread.ready", "pread.cache", "pread.out",
+    "openat", "openat.after_the_open", "unlinkat", "unlinkat.fdobjects_unlink",
     "stat.path", "stat.identity", "stat.procfs_has", "stat.whole", "stat.number", "stat.put"};
 
 uint32_t kcost_file(char *out, uint32_t room) {
@@ -34,6 +39,11 @@ uint32_t kcost_file(char *out, uint32_t room) {
                                       (unsigned long long)blocks);
         xfsmount_log_chunks(&commits, &blocks);
         at += (uint32_t)kfmt_snprintf(out + at, room - at, "chunks_logged %llu chunks_spared %llu\n", (unsigned long long)commits,
+                                      (unsigned long long)blocks);
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "operations_that_waited_for_the_log %llu\n",
+                                      (unsigned long long)xfsmount_operations_waited());
+        xfsmount_lately_counts(&commits, &blocks);
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "lookups_from_memory %llu lookups_walked %llu\n", (unsigned long long)commits,
                                       (unsigned long long)blocks);
         xfsmount_name_counts(&commits, &blocks);
         at += (uint32_t)kfmt_snprintf(out + at, room - at, "names_found %llu names_searched %llu\n", (unsigned long long)commits,

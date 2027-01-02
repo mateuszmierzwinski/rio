@@ -183,9 +183,15 @@ void xfsmount_log_chunks(uint64_t *logged, uint64_t *spared);
  * over it (/proc, /dev, /sys, an overlay, a FAT volume, netfs). */
 bool xfsmount_is_of_the_disk(const char *path);
 
+/* Path lookups answered from the last few looked up, and those that walked (`/proc/kcost`). */
+void xfsmount_lately_counts(uint64_t *from_memory, uint64_t *walked);
+
 /* A file made in `dir` with `permissions`, empty, in one transaction; `*made` false when it was there already
  * (then nothing was changed). KERR_NOTSUP when `dir` is not on this kernel's XFS. */
-int xfsmount_make_file(const char *dir, const char *leaf, uint32_t permissions, bool *made);
+struct xfsmount_made {
+    uint64_t volume, ino; /* the new file, as the page cache names files; ino 0: nothing was made */
+};
+int xfsmount_make_file(const char *dir, const char *leaf, uint32_t permissions, bool *made, struct xfsmount_made *what);
 
 int xfsmount_write_at(const char *dir, const char *leaf, uint64_t off, const void *bytes,
                       uint32_t len);

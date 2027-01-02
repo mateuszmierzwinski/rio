@@ -169,6 +169,11 @@ int filepages_open(const char *path, struct pagecache_file **out) {
     return pagecache_hold(&cache, volume, ino, size, out);
 }
 
+int filepages_open_new(uint64_t volume, uint64_t ino, struct pagecache_file **out) {
+    *out = NULL;
+    return pagecache_hold(&cache, volume, ino, 0, out);
+}
+
 void filepages_close(struct pagecache_file *f) {
     if (f != NULL) {
         (void)pagecache_release(&cache, f); /* what it wrote is the flusher's to put on the disk */

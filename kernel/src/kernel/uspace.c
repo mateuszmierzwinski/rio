@@ -1,3 +1,4 @@
+#include "kernel/kcost.h"
 #include "kernel/vdso.h"
 #include "kernel/uspace.h"
 
@@ -4494,10 +4495,10 @@ bool uspace_fault_without_the_lock(struct trapframe *tf) {
         return false;
     }
     lock = space_lock_of(me);
-    spin_lock(lock);
-    region = file_region_at(me, tf->stval, want);
+    KCOST_VOID(KCOST_FAULT_FREE, spin_lock(lock));
+    region = KCOST(KCOST_FAULT_LOCKED, file_region_at(me, tf->stval, want));
     if (region != NULL) {
-        served = back_a_file_page(me, region, tf->stval & ~(virt_t)(PAGE_SIZE - 1u));
+        served = KCOST(KCOST_FAULT_FILE, back_a_file_page(me, region, tf->stval & ~(virt_t)(PAGE_SIZE - 1u)));
     } else {
         region = plain_region_at(me, tf->stval, want);
         if (region != NULL) {

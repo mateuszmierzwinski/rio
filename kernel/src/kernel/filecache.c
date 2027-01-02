@@ -80,11 +80,13 @@ static struct spread_file *spread_of(const uint8_t *at) {
 phys_t filecache_frame(const uint8_t *at) {
     const struct spread_file *s = spread_of(at);
     phys_t frame = 0;
-    uint64_t run = 0;
     if (s == NULL) {
         return mmu_virt_to_phys(at);
     }
-    return area_phys(s->area, (uint64_t)(at - s->bytes), &frame, &run) == KERR_OK ? frame : 0;
+    /* **The frame alone, not the run it begins** (2027-01-01): the run was counted a page at a time to the
+     * end of the file's frames, 60,000 steps and 43 us for a page of a 235 MiB library, at every page fault
+     * of a program that maps it. */
+    return area_phys(s->area, (uint64_t)(at - s->bytes), &frame, NULL) == KERR_OK ? frame : 0;
 }
 
 bool filecache_frame_steady(const uint8_t *at, phys_t *frame) {
@@ -313,6 +315,11 @@ void filecache_done(const uint8_t *bytes) {
         return;
     }
     free_contents(filecache_release(&cache, e, &size), size);
+}
+
+void filecache_forget_file(uint64_t volume, uint64_t ino) {
+    uint32_t held = 0;
+    free_contents(filecache_forget(&cache, volume, ino, &held), held);
 }
 
 void filecache_forget_path(const char *path) {

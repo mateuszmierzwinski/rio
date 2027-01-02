@@ -52,6 +52,10 @@ void filepages_write_through(bool on);
 /* The pages of the regular file at `path`, held once more. KERR_NOTSUP when
  * the file is not on this kernel's XFS: the caller reads and writes by path. */
 int filepages_open(const char *path, struct pagecache_file **out);
+
+/* The pages of a regular file that was made a moment ago and is empty, named as the filesystem names it:
+ * no path is looked up. */
+int filepages_open_new(uint64_t volume, uint64_t ino, struct pagecache_file **out);
 void filepages_close(struct pagecache_file *f);
 
 /* Up to n bytes at off into the caller's (user) buffer; n bytes from it.

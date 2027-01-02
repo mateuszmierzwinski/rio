@@ -589,6 +589,10 @@ void xfs_txn_sizes(uint64_t *commits, uint64_t *blocks);
 /* A transaction logs each block whole (`on`: as it was, the control) or the chunks that changed since the log
  * last had the block (the default); and the chunks written to the log and left out, since the mount. */
 void xfs_log_whole_blocks(bool on);
+/* Whether every operation gets a log record of its own at its end, as until 2027-01-01 (the control for
+ * operations waiting for the log together, xfs_txn.c); and how many have waited. */
+void xfs_log_each_operation(bool on);
+uint64_t xfs_txn_waited(const struct xfs *fs);
 void xfs_txn_chunks(const struct xfs *fs, uint64_t *logged, uint64_t *spared);
 
 /* **A file's `fsync`**: the log forced to the device and every file's

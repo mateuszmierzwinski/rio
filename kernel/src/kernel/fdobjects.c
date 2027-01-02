@@ -752,6 +752,7 @@ struct writefile {
     bool orphan; /* unlinked while open: removed at the last close */
     bool used;
     struct pagecache_file *pages; /* what it reads and writes (kernel/filepages.h); NULL: by path */
+    struct xfsmount_made made; /* the file, when this open made it: named without its path at the close */
 };
 
 static struct writefile writefiles[FILES_MAX];
@@ -1049,14 +1050,20 @@ static bool fdobjects_is_orphan_name(const char *name, uint32_t len) {
 static void release_writefile(struct writefile *w) {
     char path[WRITEFILE_PATH_MAX * 2u];
     struct pagecache_file *pages = w->pages;
+    struct xfsmount_made made = w->made;
     bool orphan = w->orphan;
     copy_path(w->path, path, sizeof path);
     *w = (struct writefile){0};
     if (orphan && writers_of(path) == 0) {
         (void)xfsmount_unlink_path(path); /* the last close of a removed file */
     }
-    filepages_close(pages);
-    filecache_forget_path(path); /* what was cached while it wrote is older than the file */
+    KCOST_VOID(KCOST_RELEASE_PAGES, filepages_close(pages));
+    /* What was cached while it wrote is older than the file. */
+    if (made.ino != 0) {
+        KCOST_VOID(KCOST_RELEASE_FORGET, filecache_forget_file(made.volume, made.ino));
+    } else {
+        KCOST_VOID(KCOST_RELEASE_FORGET, filecache_forget_path(path));
+    }
 }
 
 static void writefile_release(struct file *f) {
@@ -1145,10 +1152,11 @@ static const char *readable_writer_path(const struct file *f, bool *is_writer) {
 /* The file there for the descriptor: **a new one made whole in one transaction**, with its mode and empty
  * (`xfsmount_make_file`); one that exists, or one on another filesystem, the three steps there always were
  * (made if it is not there, truncated if asked, its mode set if it was new). */
-static int made_or_opened(const struct writefile *w, const char *path, uint32_t flags, bool existed, uint32_t mode) {
+static int made_or_opened(const struct writefile *w, const char *path, uint32_t flags, bool existed, uint32_t mode,
+                          struct xfsmount_made *what) {
     bool made = false;
     int rc = existed ? KERR_NOTSUP
-                     : KCOST(KCOST_OPENW_CREATE, xfsmount_make_file(w->dir, w->leaf, xfsmount_create_permissions(mode & 07777u), &made));
+                     : KCOST(KCOST_OPENW_CREATE, xfsmount_make_file(w->dir, w->leaf, xfsmount_create_permissions(mode & 07777u), &made, what));
     if (rc == KERR_OK && made) {
         return KERR_OK;
     }
@@ -1163,6 +1171,7 @@ static int made_or_opened(const struct writefile *w, const char *path, uint32_t 
 static int open_for_writing(const char *path, uint32_t flags, uint32_t mode) {
     struct writefile *w;
     struct file *f;
+    struct xfsmount_made what = {0};
     bool existed = false;
     int rc = KCOST(KCOST_OPENW_MAY_WRITE, writable_open(path, flags, &existed));
     if (rc != KERR_OK) {
@@ -1174,17 +1183,21 @@ static int open_for_writing(const char *path, uint32_t flags, uint32_t mode) {
         return KERR_NOMEM;
     }
     rc = split_path(path, w->dir, w->leaf) != KERR_OK ? KERR_INVAL : KERR_OK;
-    rc = rc != KERR_OK ? rc : made_or_opened(w, path, flags, existed, mode);
+    rc = rc != KERR_OK ? rc : made_or_opened(w, path, flags, existed, mode, &what);
     f = rc == KERR_OK ? file_new(&writefile_ops, w, flags & (O_ACCMODE | O_APPEND | O_NONBLOCK | O_CLOEXEC)) : NULL;
     if (f == NULL) {
         w->used = false;
         return rc != KERR_OK ? rc : KERR_NOMEM;
     }
     copy_path(path, w->path, sizeof w->path);
+    w->made = what;
     w->offset = 0;
     w->readable = (flags & O_ACCMODE) == O_RDWR;
     w->identity = reclock_identity(path);
-    (void)KCOST(KCOST_OPENW_PAGES, filepages_open(path, &w->pages)); /* none for a file that is not on this kernel's XFS */
+    /* None for a file that is not on this kernel's XFS. A file this open made is known already: new, empty,
+     * a regular file (2027-01-02: it was looked up by its path twice more to learn that, 21 us). */
+    (void)KCOST(KCOST_OPENW_PAGES, what.ino != 0 ? filepages_open_new(what.volume, what.ino, &w->pages)
+                                                  : filepages_open(path, &w->pages));
     return fd_install(f);
 }
 

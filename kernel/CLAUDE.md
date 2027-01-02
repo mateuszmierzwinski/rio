@@ -273,6 +273,16 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   - **Not one transaction:** an operation that changes more than 256 blocks (or half the cache) is logged in parts;
     one larger than the whole log (a test's of four blocks) is written in place at once. Mount, replay and repair
     are outside transactions and write their own blocks, as before.
+  - **Operations wait for the log together** (2027-01-02, `xfs_txn.c`'s top). An operation that ends leaves
+    its blocks joined and unsealed; the set is logged as one transaction, each block once (`xfs_txn_flush`):
+    at a log force, before a checkpoint, before anything else is logged, when the set is a sixteenth of the
+    log or half of what may be held, **and at the end of every operation that freed a block** (a freed block
+    may be a file's at once, and contents go to the device with only the log's blocks ahead of them).
+    **Whatever writes a volume's blocks in place, forces its log or logs by itself calls `xfs_txn_flush`
+    first; whatever frees blocks does so through `xfs_txn_freed`.** A power cut loses the operations that
+    waited, all or none. `minikern.logeach` is the control; `operations_that_waited_for_the_log` in
+    `/proc/kcost`. The deep tier's power-cut test now has fewer cut points in its "no checkpoint" pattern
+    (48, was 233): there are fewer writes to cut between.
   - **A record that did not reach the device whole ends the log** (`xfs_log.c`, `end_at_the_last_whole_record`): a
     dirty log is walked from its tail, each record's data blocks must carry its cycle and its checksum must be
     right (and its cycle and place must be the ones the tail's lap puts there: a guard, no failing case is
@@ -980,6 +990,14 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     (`syscall_links_of_elsewhere`, `xfsmount_is_of_the_disk`): `/proc/self/...` leads each process somewhere
     else, and another filesystem changes without a word here. (The first `stat` cache, pushed an hour before,
     kept such paths: found while the opens were designed, before anything used it.)
+  - **The count moves when an exclusive hold is asked for and again when it is let go** (`leave_volume`): an
+    answer looked up while a writer waited is void once the writer is done. The last eight path lookups are
+    kept with their inodes on the same count (`look_up_lately`, shared holds only).
+  - **Lookups under an exclusive hold use the kept names** (`look_up_held`; they walked the directories on the
+    disk). So a holder that changes a name forgets that name before it lets go (`forget_the_name`, before and
+    after the change), or all of them when a directory moves or goes (`a_directory_moves`): a rename of a
+    plain file forgets two names. **A new way to change names under `enter_path_keeping_names` or
+    `on_one_volume_keeping_names` must do the same.**
   - `minikern.nostatcache`, `minikern.noopenskept` are the controls; counts in `/proc/trapcost`;
     `tests/userland/keptpaths/run_on_board.sh` is the test (renames, removals, links retargeted, links into
     /proc, appends).

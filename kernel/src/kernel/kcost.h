@@ -48,11 +48,21 @@ enum kcost {
     KCOST_OPENAT_AFTER,
     KCOST_OPENAT_PLAIN,
     KCOST_CLOSE,
+    KCOST_FILES_DONE,
+    KCOST_RELEASE_PAGES,
+    KCOST_RELEASE_FORGET,
+    KCOST_FAULT_FREE,
+    KCOST_FAULT_FILE,
+    KCOST_FAULT_LOCKED,
     KCOST_PREAD,
     KCOST_PREAD_PAGES,
     KCOST_PREAD_READY,
     KCOST_PREAD_CACHE,
     KCOST_PREAD_OUT,
+    KCOST_OPENAT_WHOLE,
+    KCOST_OPENAT_TAIL,
+    KCOST_UNLINKAT_WHOLE,
+    KCOST_UNLINK_OBJECT,
     KCOST_STAT_PATH,
     KCOST_STAT_IDENTITY,
     KCOST_STAT_PROCFS,
@@ -64,14 +74,16 @@ enum kcost {
 
 extern uint64_t kcost_cycles[KCOST_COUNT], kcost_times[KCOST_COUNT];
 
+/* **The clock, not a hart's cycle counter** (2027-01-02): a stretch that ended on another hart than it began
+ * on was the difference of two unrelated counters, usually huge and left out, sometimes not, and the
+ * averages could not be trusted. 40 cycles a reading. The figures are nanoseconds. */
+uint64_t timer_ns(void);
+
 static inline uint64_t kcost_now(void) {
-    uint64_t c;
-    __asm__ volatile("rdcycle %0" : "=r"(c));
-    return c;
+    return timer_ns();
 }
 
-/* A stretch that ended on another hart than it began on has no length: each hart's counter is its own. Such
- * a difference is huge either way and is left out. */
+/* A stretch of two seconds or more is a wait, not work: left out. */
 static inline void kcost_add(uint32_t which, uint64_t cycles) {
     if (cycles < (1ull << 31)) {
         kcost_cycles[which] += cycles;

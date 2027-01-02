@@ -40,6 +40,7 @@
 #include "kernel/sched.h"
 #include "kernel/swap.h"
 #include "kernel/signal.h"
+#include "arch/riscv/smp.h"
 #include "arch/riscv/sbi.h"
 #include "arch/riscv/mmu.h"
 #include "arch/riscv/sigframe.h"
@@ -1057,7 +1058,7 @@ static int64_t sys_openat(struct trapframe *tf) {
             return fd;
         }
     }
-    return open_the_long_way(tf);
+    return KCOST(KCOST_OPENAT_WHOLE, open_the_long_way(tf));
 }
 
 static int64_t open_the_long_way(struct trapframe *tf) {
@@ -1066,21 +1067,31 @@ static int64_t open_the_long_way(struct trapframe *tf) {
     uint32_t keep = (flags & O_PATH) != 0 ? O_CLOEXEC
                                           : O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC | O_APPEND |
                                                 O_NONBLOCK | O_CLOEXEC;
-    uint64_t from = timer_ns();
-    int rc = KCOST(KCOST_OPENAT_REOPENED, reopened_descriptor(tf, flags));
-    if (rc != KERR_NXIO) {
-        return rc;
-    }
+    uint64_t from = timer_ns(), links_before = syscall_links_of_elsewhere();
+    int rc, again;
     klock_tag(KLOCK_TAG_STEP + 0x111u); /* an open's breadcrumbs: a long hold's trail says which part it was in */
     rc = KCOST(KCOST_OPENAT_PATH, path_to_open(tf, flags, path));
+    /* **Only a path that met /proc can be a descriptor's to open again** (2027-01-01: every open asked that
+     * first, with a resolution of the whole path of its own). What the path led to is on a disk and no link
+     * of /proc's was met on the way: it is not one. Anything else is asked as before. */
+    if (rc != KERR_OK || links_before != syscall_links_of_elsewhere() || !xfsmount_is_of_the_disk(path)) {
+        again = KCOST(KCOST_OPENAT_REOPENED, reopened_descriptor(tf, flags));
+        if (again != KERR_NXIO) {
+            return again;
+        }
+    }
     klock_tag(KLOCK_TAG_STEP + 0x112u);
     rc = rc != KERR_OK ? rc : KCOST(KCOST_OPENAT_OPEN, fdobjects_open_path_mode(path, flags & keep, (uint32_t)sysarg(tf, 3)));
     klock_tag(KLOCK_TAG_STEP + 0x113u);
-    slowopen_note(path, timer_ns() - from);
-    if (rc >= 0) {
-        struct file *f = fd_get(rc);
-        file_set_path(f, path);
-        f->flags |= flags & O_PATH;
+    {
+        uint64_t tail_from = kcost_now();
+        slowopen_note(path, timer_ns() - from);
+        if (rc >= 0) {
+            struct file *f = fd_get(rc);
+            file_set_path(f, path);
+            f->flags |= flags & O_PATH;
+        }
+        kcost_add(KCOST_OPENAT_TAIL, kcost_now() - tail_from);
     }
     return rc;
 }
@@ -1215,9 +1226,7 @@ static char *take_a_scratch(void) {
     for (uint32_t i = 0; i < SCRATCHES_KEPT; i++) {
         char *s = __atomic_exchange_n(&kept_scratch[i], NULL, __ATOMIC_ACQ_REL);
         if (s != NULL) {
-            for (uint32_t k = 0; k < PATHRES_SCRATCH + OPEN_MAX_PATH; k++) {
-                s[k] = '\0';
-            }
+            (void)__builtin_memset(s, 0, PATHRES_SCRATCH + OPEN_MAX_PATH); /* in words: a byte at a time it was 2.6 us a path */
             return s;
         }
     }
@@ -1335,7 +1344,13 @@ static int unlink_kind_refusal(const char *path, uint32_t flags) {
     return !dir && (flags & AT_REMOVEDIR_FLAG) != 0 ? KERR_NOTDIR : KERR_OK;
 }
 
+static int64_t unlinkat_timed(struct trapframe *tf);
+
 static int64_t sys_unlinkat(struct trapframe *tf) {
+    return KCOST(KCOST_UNLINKAT_WHOLE, unlinkat_timed(tf));
+}
+
+static int64_t unlinkat_timed(struct trapframe *tf) {
     char path[OPEN_MAX_PATH];
     int rc = KCOST(KCOST_UNLINKAT_PATH, copy_in_path_at(tf, 0, 1, path));
     rc = rc != KERR_OK ? rc : KCOST(KCOST_UNLINKAT_KIND, unlink_kind_refusal(path, (uint32_t)sysarg(tf, 2)));
@@ -1344,7 +1359,7 @@ static int64_t sys_unlinkat(struct trapframe *tf) {
         return rc;
     }
     return ((uint32_t)sysarg(tf, 2) & AT_REMOVEDIR_FLAG) != 0 ? xfsmount_rmdir_path(path)
-                                                               : fdobjects_unlink(path);
+                                                               : KCOST(KCOST_UNLINK_OBJECT, fdobjects_unlink(path));
 }
 
 /* A NUL-terminated user string of fewer than `room` bytes, into out.
@@ -2731,7 +2746,23 @@ static bool run_call(struct trapframe *tf) {
  * for those that wait (`epoll_pwait`, `futex`, `nanosleep`). */
 static struct {
     uint64_t ns, max_ns;
+    uint64_t cycles, counted; /* of the calls that ended on the hart they began on within a second: the work, mostly */
 } time_by_nr[SYSCALL_COUNTED];
+
+static inline uint64_t call_cycles_now(void) {
+    uint64_t c;
+    __asm__ volatile("rdcycle %0" : "=r"(c));
+    return c;
+}
+
+static void count_the_cycles(uint64_t nr, uint32_t hart, uint64_t since) {
+    uint64_t took = call_cycles_now() - since;
+    nr = nr < SYSCALL_COUNTED ? nr : 0u;
+    if (hart == smp_hart_index() && took < 1500000000ull) {
+        time_by_nr[nr].cycles += took;
+        time_by_nr[nr].counted++;
+    }
+}
 
 static void time_the_call(uint64_t nr, uint64_t ns) {
     nr = nr < SYSCALL_COUNTED ? nr : 0u;
@@ -2768,18 +2799,21 @@ uint32_t syscall_space_file(char *out, uint32_t room) {
 }
 
 bool syscall_dispatch(struct trapframe *tf) {
-    uint64_t nr = tf->x[17], from = timer_ns();
+    uint64_t nr = tf->x[17], from = timer_ns_recent(); /* read at the trap's entry a moment ago: a statistic's start */
     struct spacelog_entry call = {.nr = (uint32_t)nr, .at = tf->x[10], .bytes = tf->x[11], .more = tf->x[12],
                                   .fd = (tf->x[13] & MAP_ANONYMOUS) != 0 ? -1 : (int32_t)tf->x[14]};
     bool mine;
+    uint32_t hart = smp_hart_index();
+    uint64_t since = call_cycles_now();
     trap_cost_point(5);
     mine = run_call(tf);
+    count_the_cycles(nr, hart, since);
     trap_cost_point(12);
     if (spacelog_keeps(nr)) {
         note_space_call(&call, tf);
     }
     trap_cost_point(13);
-    fd_done();
+    KCOST_VOID(KCOST_FILES_DONE, fd_done());
     trap_cost_point(14);
     time_the_call(nr, timer_ns() - from);
     trap_cost_point(15);
@@ -2787,14 +2821,15 @@ bool syscall_dispatch(struct trapframe *tf) {
 }
 
 uint32_t syscall_times_file(char *out, uint32_t room) {
-    uint32_t at = (uint32_t)kfmt_snprintf(out, room, "# call count total_us max_us\n");
+    uint32_t at = (uint32_t)kfmt_snprintf(out, room, "# call count total_us max_us cycles_each_on_one_hart\n");
     for (uint32_t nr = 0; nr < SYSCALL_COUNTED && at < room; nr++) {
         if (calls_by_nr[nr] == 0u) {
             continue;
         }
-        size_t n = kfmt_snprintf(out + at, room - at, "%s %llu %llu %llu\n", name_of(nr),
+        size_t n = kfmt_snprintf(out + at, room - at, "%s %llu %llu %llu %llu\n", name_of(nr),
                                  (unsigned long long)calls_by_nr[nr], (unsigned long long)(time_by_nr[nr].ns / 1000u),
-                                 (unsigned long long)(time_by_nr[nr].max_ns / 1000u));
+                                 (unsigned long long)(time_by_nr[nr].max_ns / 1000u),
+                                 (unsigned long long)(time_by_nr[nr].counted != 0u ? time_by_nr[nr].cycles / time_by_nr[nr].counted : 0u));
         at += n < room - at ? (uint32_t)n : room - at;
     }
     return at;

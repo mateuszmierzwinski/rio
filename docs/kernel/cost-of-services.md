@@ -254,6 +254,40 @@ memory and logs each block once, as it is when the log is written. The same here
 record and no checksum at a transaction's end, only the blocks noted; the record made of their final images
 when the log is forced or a checkpoint comes.
 
+**The night's batch (2027-01-02): a file made and removed 182 us, was 700; replaced 315, was 1,000.** Linux
+on this board, the same binary, XFS on an image in memory: **80 and 141** (`refs/linux-oracle/
+2027-01-01-kbench-create-linux-xfs.txt`; tmpfs 23 and 50). So the yardstick is known now, and the distance is
+2.3 times where it was nine.
+
+| What | Before | After |
+|---|---|---|
+| Operations wait for the log together (`xfs_txn.c`): no record and no checksum at each operation's end; the set logged as one transaction, each block once, at a force, a checkpoint, a free, or when large | 145 us a transaction, 2,800 records a checkpoint | 31 flushes for 12,452 operations |
+| The page cache's files found through buckets (`pagecache_find` walked 1,024 records, 80 KiB, at every `stat` and every lookup that asks a file's length) | up to 10 us a lookup | a bucket |
+| Lookups under an exclusive hold go through the kept names (they walked every directory on the disk: 630 directory entries looked at for one file made and removed under /root) | 14 us a parent | 4 us |
+| The last eight path lookups kept with their inodes between two changes (`look_up_lately`) | 23 walks a round | about half from memory |
+| A rename of a plain file forgets the two names it changes, not all 4,096 | the open after it 467 us | 20 us |
+| A new file's pages and its close named by volume and inode, not looked up by path again | 21 + 12 us | 1 + 2 us |
+| The resolver's scratch cleared in words | 2.6 us a path | 0.3 us |
+| An open asks "is this a descriptor's path" only of paths that met /proc | a resolution an open | none |
+| `area_phys` counted its run a page at a time to the area's end for callers that threw it away (`filecache_frame` at every page fault of a spread file, `map_pages` for every page of an area mapped into the kernel: the 3.8 us a page of 2026-12-29) | up to 60,000 steps | none |
+
+Two instruments changed with it. `/proc/kcost` times by the clock now, not a hart's cycle counter: a stretch
+that ended on another hart was the difference of two unrelated counters, and for an evening its averages
+misled (an "89 us" path resolution that was 19). `/proc/syscalls` has a fifth column, the cycles of each call
+that stayed on one hart.
+
+A thing measured wrongly and put right: the mapped-file line of `kbench ... filemap` alone prints a round of
+sixteen pages, not a page. A file page mapped and read is 2.7 us (Linux 1.8), not 44.
+
+**What a create is now** (`/proc/kcost`, us a round of 194): `openat` 99 (the path resolved twice 20, may it
+be written 10, the making 39 of which XFS's own work 31, the descriptor and its pages 8), `unlinkat` 65 (path
+5, kind 2, permission 9, the removal 33 of which XFS 31, the rest of the descriptor layer 15), `close` 11.
+XFS's own two operations are 62 us of it, against Linux's 80 for everything: a free inode is found and given
+back through some 190 searches of the inode and free-space trees' blocks, each entry's big-endian fields read
+a byte at a time (`last_at_or_below`, `xfs_be16`: 1,000 calls a round). Next, in this order: that; the path
+resolved once for an open; permission asked of the lookup already made; and what every call pays to get in
+and out (1.6 us against 0.22), which is a quarter of an open-and-close.
+
 What a transaction still is: the operation 26 us, **each block's whole checksum 49 us**, the compare and the
 record 36, the record's pack, checksum and store 23, the blocks let go and kept 12. Next: the blocks'
 checksums made when a block is written in place and not at each transaction; then what an `open` and an

@@ -36,6 +36,5 @@ void dma_free(struct dma_mem *m) {
 
 phys_t dma_address(const struct dma_mem *m, uint64_t offset) {
     phys_t phys = 0;
-    uint64_t run = 0;
-    return m->area != NULL && area_phys(m->area, offset, &phys, &run) == KERR_OK ? phys : 0;
+    return m->area != NULL && area_phys(m->area, offset, &phys, NULL) == KERR_OK ? phys : 0;
 }

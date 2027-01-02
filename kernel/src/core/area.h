@@ -102,7 +102,9 @@ void area_put(struct area *a);
 
 /* Where offset is in memory, and how many bytes from there lie together:
  * walked from 0, that is the area's scatter list. KERR_INVAL past the end and
- * for NO_LOCK, whose frames come and may one day go. */
+ * for NO_LOCK, whose frames come and may one day go. **`run` may be NULL, and
+ * is for whoever does not need it**: the run is counted a page at a time, to
+ * the area's end when its frames lie together. */
 int area_phys(const struct area *a, uint64_t offset, phys_t *phys, uint64_t *run);
 
 /* The frame of the page at offset, for a mapping: made now if NO_LOCK has

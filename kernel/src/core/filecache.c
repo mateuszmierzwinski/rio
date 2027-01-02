@@ -3,7 +3,7 @@
 #include <stddef.h>
 
 struct filecache_entry *filecache_find(struct filecache *c, uint64_t volume, uint64_t ino) {
-    for (uint32_t i = 0; i < FILECACHE_ENTRIES; i++) {
+    for (uint32_t i = 0; i < c->top; i++) {
         struct filecache_entry *e = &c->entries[i];
         if ((e->state == FILECACHE_LOADING || e->state == FILECACHE_READY) && e->ino == ino &&
             e->volume == volume) {
@@ -19,6 +19,7 @@ struct filecache_entry *filecache_begin(struct filecache *c, uint64_t volume, ui
         if (e->state == FILECACHE_FREE) {
             *e = (struct filecache_entry){.volume = volume, .ino = ino, .holds = 1,
                                           .stamp = ++c->clock, .state = FILECACHE_LOADING};
+            c->top = i + 1u > c->top ? i + 1u : c->top;
             c->misses++;
             return e;
         }
@@ -48,7 +49,7 @@ void filecache_hold(struct filecache *c, struct filecache_entry *e) {
 }
 
 struct filecache_entry *filecache_of(struct filecache *c, const uint8_t *bytes) {
-    for (uint32_t i = 0; bytes != NULL && i < FILECACHE_ENTRIES; i++) {
+    for (uint32_t i = 0; bytes != NULL && i < c->top; i++) {
         struct filecache_entry *e = &c->entries[i];
         if ((e->state == FILECACHE_READY || e->state == FILECACHE_STALE) && e->bytes == bytes) {
             return e;

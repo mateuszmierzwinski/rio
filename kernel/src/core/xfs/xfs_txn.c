@@ -23,6 +23,18 @@
  * (`xfs_txn_freed`); which blocks the open log has images of is kept in a set
  * that every checkpoint empties.
  *
+ * **Operations wait for the log together** (2027-01-01). A record at every operation's end was 145 us of
+ * checksums and copies for an operation of 20, and the log then held thousands of images of the same few
+ * blocks for the next checkpoint to write (three checkpoints of 215 ms in 1.4 s of making and removing
+ * files). An operation that ends leaves its blocks joined; the set is logged as one transaction, each block
+ * once as it then is and sealed once (`xfs_txn_flush`), when the log is forced (`fsync`), before a
+ * checkpoint (the flusher's, within 2 s), before anything else is logged, when the set has grown to a
+ * sixteenth of the log or half of what may be held, and **at the end of every operation that freed a
+ * block**: a freed block may be taken by a file at once, and a file's contents go to the device with only
+ * the log's own blocks ahead of them, so the freeing must be in the log's blocks by then, as it always was.
+ * A power cut loses the operations that waited, all of them or none: what the device has is a whole number
+ * of operations, as before. `xfs_log_each_operation` is the control.
+ *
  * **What is not one transaction.** An operation that changes more blocks
  * than may be held at once (half the cache, 256 at most) is logged in parts
  * (`rolled`): a power cut between two parts replays the first without the
@@ -160,6 +172,7 @@ static int commit(struct xfs *fs, struct xfs_txn *t) {
     if (t->n == 0 && t->ncancel == 0) {
         return KERR_OK;
     }
+    t->committing = true;
     xfs_step(XFS_STEP_TXN_SEAL);
     for (uint32_t i = 0; i < t->n; i++) {
         seal_what_is_owed(t->joined[i], fs->cache->dev->block_size);
@@ -186,6 +199,7 @@ static int commit(struct xfs *fs, struct xfs_txn *t) {
         bcache_put(fs->cache, t->joined[i]);
     }
     t->n = t->ncancel = 0;
+    t->committing = false;
     if (rc == KERR_2BIG) {
         /* A log too small to hold the transaction (a test's, of a few
          * blocks): the blocks go in place at once, as every operation's did
@@ -214,6 +228,7 @@ static void joined_hook(void *self, struct bbuf *b) {
         seal_what_is_owed(b, fs->cache->dev->block_size); /* nothing will end for it: now */
         return;
     }
+    t->fs = fs;
     for (uint32_t i = 0; i < t->n; i++) {
         if (t->joined[i] == b) {
             return;
@@ -235,6 +250,32 @@ void xfs_txn_attach(struct xfs *fs) {
     bcache_set_dirty_hook(fs->cache, joined_hook, t);
 }
 
+static bool each_operation_logged;
+
+void xfs_log_each_operation(bool on) {
+    each_operation_logged = on;
+}
+
+uint64_t xfs_txn_waited(const struct xfs *fs) {
+    return txn_of(fs)->waited;
+}
+
+/* Whether the operation that just ended, and those that wait with it, go to the log now (the top). */
+static bool logged_now(const struct xfs *fs, const struct xfs_txn *t) {
+    uint32_t most = room(fs) / 2u, of_the_log = fs->logblocks / 16u;
+    most = of_the_log < most ? of_the_log : most;
+    return each_operation_logged || t->freed || t->ncancel != 0 || t->n >= most || !xfs_writable(fs) ||
+           fs->log_cache == NULL;
+}
+
+int xfs_txn_flush(struct xfs *fs) {
+    struct xfs_txn *t = txn_of(fs);
+    if (t->fs != fs || t->depth != 0 || t->committing) {
+        return KERR_OK;
+    }
+    return commit(fs, t);
+}
+
 void xfs_txn_begin(struct xfs *fs) {
     struct xfs_txn *t = txn_of(fs);
     t->fs = fs; /* the record the caller holds now: a mount's may have been copied since */
@@ -247,7 +288,12 @@ int xfs_txn_end(struct xfs *fs, int rc) {
     struct xfs_txn *t = txn_of(fs);
     int committed = KERR_OK;
     if (t->depth > 0 && --t->depth == 0) {
-        committed = commit(fs, t);
+        if (logged_now(fs, t)) {
+            committed = commit(fs, t);
+        } else {
+            t->waited++;
+        }
+        t->freed = false;
         xfs_step(XFS_STEP_NONE);
         committed = committed != KERR_OK ? committed : checkpoint_if_crowded(fs, t);
     }
@@ -273,6 +319,7 @@ static void unjoin(struct xfs *fs, struct xfs_txn *t, uint64_t lba) {
 void xfs_txn_freed(struct xfs *fs, uint64_t fsb, uint32_t count) {
     struct xfs_txn *t = txn_of(fs);
     uint64_t lba = xfs_fsb_to_block(fs, fsb);
+    t->freed = true; /* the operation is logged at its end: the block may be a file's a moment later */
     for (uint32_t i = 0; i < count; i++) {
         if (t->shadow_of[shadow_slot(lba + i)] == lba + i + 1u) {
             t->shadow_of[shadow_slot(lba + i)] = 0; /* freed: the next thing in it is logged whole */

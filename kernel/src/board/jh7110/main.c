@@ -4700,6 +4700,7 @@ static void bring_up_thermal(uint64_t dtb) {
     statcache_enable(!cmdline_has(boot_cmdline, "minikern.nostatcache"));
     syscall_keep_opens(!cmdline_has(boot_cmdline, "minikern.noopenskept"));
     xfs_log_whole_blocks(cmdline_has(boot_cmdline, "minikern.logwhole"));
+    xfs_log_each_operation(cmdline_has(boot_cmdline, "minikern.logeach"));
     uspace_file_faults_without_the_lock(!cmdline_has(boot_cmdline, "minikern.nofilefaults"));
     sched_idle_retakes_the_lock(cmdline_has(boot_cmdline, "minikern.idleretake"));
     mmu_fence_the_whole_for_a_page(cmdline_has(boot_cmdline, "minikern.tlbwhole"));

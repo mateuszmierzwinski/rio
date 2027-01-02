@@ -295,7 +295,9 @@ int area_phys(const struct area *a, uint64_t offset, phys_t *phys, uint64_t *run
         return KERR_INVAL;
     }
     *phys = phys_of(a, page) + in;
-    *run = (uint64_t)run_at(a, page) * AREA_PAGE - in;
+    if (run != NULL) { /* counted a page at a time: not asked for nothing (see area.h) */
+        *run = (uint64_t)run_at(a, page) * AREA_PAGE - in;
+    }
     return KERR_OK;
 }
 

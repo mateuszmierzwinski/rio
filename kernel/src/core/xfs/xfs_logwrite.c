@@ -464,9 +464,9 @@ static int flush_the_contents_device(struct xfs *fs) {
  * a shorter harm, a file not yet acknowledged whose new blocks hold what was
  * there before. A realtime volume's contents go whole. */
 int xfs_log_force(struct xfs *fs) {
-    int rc;
+    int rc = xfs_txn_flush(fs); /* the operations that waited are what is being asked for */
     step(XFS_STEP_LOG);
-    rc = flush_log(fs);
+    rc = rc != KERR_OK ? rc : flush_log(fs);
     step(XFS_STEP_BLOCKS);
     if (rc == KERR_OK && fs->rt_cache != NULL) {
         rc = bcache_flush(fs->rt_cache);
@@ -478,9 +478,9 @@ int xfs_log_force(struct xfs *fs) {
 }
 
 int xfs_log_checkpoint(struct xfs *fs) {
-    int rc;
+    int rc = xfs_txn_flush(fs); /* the operations that waited: into the log before any block goes in place */
     step(XFS_STEP_LOG);
-    rc = flush_log(fs);
+    rc = rc != KERR_OK ? rc : flush_log(fs);
     step(XFS_STEP_BLOCKS);
     rc = rc != KERR_OK ? rc : bcache_flush(fs->cache);
     rc = rc != KERR_OK || !fs->log_open ? rc : close_the_log(fs);
@@ -610,7 +610,8 @@ int xfs_log_inodes(struct xfs *fs, const struct xfs_log_inode_item *items, uint3
          * could put back over an inode changed in place since. */
         return KERR_OK;
     }
-    rc = open_txn(fs, n);
+    rc = xfs_txn_flush(fs); /* in the order things happened: the operations that waited first */
+    rc = rc != KERR_OK ? rc : open_txn(fs, n);
     for (uint32_t i = 0; rc == KERR_OK && i < n; i++) {
         rc = put_inode_item(fs, &items[i]);
     }
@@ -623,7 +624,8 @@ int xfs_log_regions(struct xfs *fs, const struct xfs_log_region *regions, uint32
     if (nregions == 0 || items == 0 || items > nregions) {
         return KERR_INVAL;
     }
-    rc = open_txn(fs, items);
+    rc = xfs_txn_flush(fs);
+    rc = rc != KERR_OK ? rc : open_txn(fs, items);
     for (uint32_t i = 0; rc == KERR_OK && i < nregions; i++) {
         rc = put_op(fs, fs->log_tid, 0, regions[i].data, regions[i].len);
     }

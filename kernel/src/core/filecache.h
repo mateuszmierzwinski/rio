@@ -41,6 +41,7 @@ struct filecache_entry {
 
 struct filecache {
     struct filecache_entry entries[FILECACHE_ENTRIES];
+    uint32_t top; /* one past the highest entry ever used: a search goes no further */
     uint64_t clock;
     uint64_t bytes;      /* in READY and STALE entries */
     uint64_t idle_bytes; /* in READY entries nobody holds: what a shrink can give back */

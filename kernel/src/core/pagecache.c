@@ -204,13 +204,36 @@ static void copy(uint8_t *to, const uint8_t *from, uint32_t n) {
     (void)memcpy(to, from, n); /* a page and a caller's buffer: never the same memory */
 }
 
+static uint32_t bucket_of(uint64_t volume, uint64_t ino) {
+    return (uint32_t)(((ino ^ (volume >> 6)) * 0x9e3779b97f4a7c15ull) >> 54) % PAGECACHE_FILES;
+}
+
 struct pagecache_file *pagecache_find(struct pagecache *c, uint64_t volume, uint64_t ino) {
-    for (uint32_t i = 0; ino != 0 && i < c->top; i++) {
-        if (c->file[i].ino == ino && c->file[i].volume == volume) {
-            return &c->file[i];
+    for (uint32_t at = ino != 0 ? c->bucket[bucket_of(volume, ino)] : 0u; at != 0u; at = c->file[at - 1u].chain) {
+        if (c->file[at - 1u].ino == ino && c->file[at - 1u].volume == volume) {
+            return &c->file[at - 1u];
         }
     }
     return NULL;
+}
+
+/* A record that has just been given its volume and inode, into its bucket. */
+static void into_its_bucket(struct pagecache *c, struct pagecache_file *f) {
+    uint16_t *first = &c->bucket[bucket_of(f->volume, f->ino)];
+    f->chain = *first;
+    *first = (uint16_t)(f - c->file + 1);
+}
+
+/* A record about to be freed, out of its bucket. */
+static void out_of_its_bucket(struct pagecache *c, struct pagecache_file *f) {
+    uint16_t *link = &c->bucket[bucket_of(f->volume, f->ino)];
+    uint16_t me = (uint16_t)(f - c->file + 1);
+    while (*link != 0u && *link != me) {
+        link = &c->file[*link - 1u].chain;
+    }
+    if (*link == me) {
+        *link = f->chain;
+    }
 }
 
 /* Whether the filesystem has all of an idle file: nothing to write, nobody inside. */
@@ -230,12 +253,17 @@ static void forget(struct pagecache *c, struct pagecache_file *f) {
     if (f->chunk != NULL) {
         c->ports.table_free(c->ports.self, f->chunk);
     }
+    out_of_its_bucket(c, f);
+    c->free_hint = (uint32_t)(f - c->file);
     *f = (struct pagecache_file){0};
 }
 
 /* A record for a new file: a free one, else the settled one used longest ago. */
 static struct pagecache_file *free_record(struct pagecache *c) {
     struct pagecache_file *oldest = NULL;
+    if (c->free_hint < c->top && c->file[c->free_hint].ino == 0 && c->file[c->free_hint].users == 0) {
+        return &c->file[c->free_hint]; /* freed a moment ago: no walk of the table */
+    }
     for (uint32_t i = 0; i < PAGECACHE_FILES; i++) {
         struct pagecache_file *f = &c->file[i];
         if (f->ino == 0 && f->users == 0) {
@@ -262,6 +290,7 @@ int pagecache_hold(struct pagecache *c, uint64_t volume, uint64_t ino, uint64_t 
         }
         *f = (struct pagecache_file){.volume = volume, .ino = ino, .size = disk_size,
                                      .disk_size = disk_size, .disk_valid = disk_size};
+        into_its_bucket(c, f);
     }
     f->refs++;
     f->used = ++c->clock;

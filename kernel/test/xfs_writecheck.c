@@ -454,6 +454,9 @@ static void crash_keeping_only_the_log(struct xfs *fs) {
     struct bcache *c = fs->cache;
     uint64_t lba = fs->log_base / BS;
     uint64_t count = ((uint64_t)fs->logblocks * fs->blocksize + BS - 1u) / BS;
+    /* Operations wait for the log together since 2027-01-01 (xfs_txn.c): what the write-ahead rule puts on
+     * the device is the log as it was last made, so it is made first, as a force or a crowded set makes it. */
+    must(xfs_txn_flush(fs), "the operations that waited, into the log");
     must(bcache_flush_range(c, lba, count), "writing the log's blocks alone");
     bcache_lose_what_is_dirty(c);
     bcache_invalidate(c);
@@ -470,6 +473,7 @@ static uint64_t crash_before_flush(struct xfs *fs, uint64_t ino, bool old_close,
     uint32_t put = 0;
     read_inode(fs, ino, &ip);
     must(xfs_file_write(fs, &ip, ip.size, payload, 1000u, &put), "a logged size change");
+    must(xfs_txn_flush(fs), "the size change into the log"); /* the commit this step is about */
     if (old_close) {
         must(xfs_log_mark_clean(fs), "the old unmount record straight after the commit");
     }
@@ -630,6 +634,7 @@ static void step_txncut(struct xfs *fs) {
     must(xfs_flush(fs), "a checkpoint before the two");
     read_inode(fs, fs->rootino, &root);
     (void)make_file(fs, &root, "cut-whole", 0u, 4096u);
+    must(xfs_txn_flush(fs), "the first file's transaction, whole"); /* or the two would be one transaction */
     read_inode(fs, fs->rootino, &root);
     fs->skip_commit_record = true;
     (void)make_file(fs, &root, "cut-short", 0u, 4096u);
@@ -669,10 +674,12 @@ static void step_wrap(struct xfs *fs) {
     read_inode(fs, fs->rootino, &root);
     must(xfs_create(fs, &root, "ring", 4u, 0100644, NOW, &ino), "ring");
     read_inode(fs, ino, &ip);
+    xfs_log_each_operation(true); /* a record a write: waiting together, they would take hours to go round */
     for (uint32_t i = 0; past < WRAP_PAST; i++) {
         must(xfs_file_write(fs, &ip, i, payload + (i % sizeof payload), 1u, &put), "ring write");
         past += fs->log_cycle != start ? 1u : 0u;
     }
+    xfs_log_each_operation(false);
 }
 
 /* Reads back the board fixtures' files — `/p1` to `/pN`, each the 64 KiB

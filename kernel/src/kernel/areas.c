@@ -148,12 +148,11 @@ static void open_the_window(void) {
 static int map_pages(const struct area *a, uint64_t at) {
     for (uint32_t i = 0; i < a->pages; i++) {
         phys_t phys = 0;
-        uint64_t run = 0;
         int rc;
         if (i % MAPS_BETWEEN_BREATHS == MAPS_BETWEEN_BREATHS - 1u) {
             klock_let_others_in_when_long();
         }
-        (void)area_phys(a, (uint64_t)i * AREA_PAGE, &phys, &run);
+        (void)area_phys(a, (uint64_t)i * AREA_PAGE, &phys, NULL); /* the frame alone: the run was counted anew for every page */
         phys = a->cache == AREA_UNCACHED ? mmu_uncached(phys) : phys;
         rc = pgtable_map(mmu_kernel_table(), at + (uint64_t)i * AREA_PAGE, phys, AREA_PAGE, PT_PROT_RW);
         if (rc != KERR_OK) {

@@ -1,0 +1,16 @@
+Linux 7.3.9 on the VisionFive 2 (RAM-only Alpine, tools/linux/boot_board.sh linux-ram), 2027-01-01.
+What making files costs Linux on this chip: the yardstick for the file-operations goal.
+
+tests/userland/kbench, the same static binary as on RIO, one thread, 5,000 rounds, ns a round.
+XFS made by mkfs.xfs (defaults) on a 600 MiB image in RAM, mounted through a loop device: no
+device is waited for, as RIO's operations do not wait for theirs (they settle within 2 s).
+
+                                              XFS (loop, in RAM)    tmpfs
+  create  (open O_CREAT, close, unlink)            80,085 / 80,462   23,365
+  replace (make, write, rename over, unlink)      142,268 / 141,376  50,457
+
+  a call answered at once (getpid)                    238
+  a call that does nothing (getppid)                  222
+
+RIO the same evening, before operations waited for the log together: create 700,000, replace
+1,000,000 (docs/kernel/cost-of-services.md).
