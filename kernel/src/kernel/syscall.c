@@ -6,6 +6,7 @@
 #include "kernel/shmem.h"
 #include "kernel/syscall.h"
 
+#include "kernel/fschange.h"
 #include "kernel/kcost.h"
 #include "kernel/mem.h"
 #include "kernel/memfd.h"
@@ -1137,6 +1138,12 @@ int syscall_program_path(char *path) {
  * `execve`, and `open` and `stat` without their no-follow flags, act on.
  * Nothing followed it — `/bin/nano -> nanog` was read as the four bytes of
  * its target, not a program, and `exec` answered ENOEXEC (2026-12-15). */
+/* A path the kernel holds (absolute), resolved in place; its last component followed too when `follow`. */
+int syscall_resolve(char *path, bool follow) {
+    int rc = resolve_path_into(path, OPEN_MAX_PATH, false); /* the two steps `syscall_path_at` takes, in its order */
+    return rc != KERR_OK || !follow ? rc : resolve_path_into(path, OPEN_MAX_PATH, true);
+}
+
 int syscall_follow_last_link(char *path, uint32_t room) {
     return resolve_path_into(path, room < OPEN_MAX_PATH ? room : OPEN_MAX_PATH, true);
 }
@@ -1300,6 +1307,7 @@ static bool is_device_source(const char *source) {
  * reads MS_RDONLY); anything else goes to the type's hook with its data (an
  * overlay's layers, a netfs server). */
 static int64_t sys_mount(struct trapframe *tf) {
+    fschange_note(); /* what a path is on changes */
     char source[MOUNT_ARG_MAX], fstype[MOUNT_ARG_MAX], target[OPEN_MAX_PATH];
     char *data;
     int rc;
@@ -1325,6 +1333,7 @@ static int64_t sys_mount(struct trapframe *tf) {
 /* umount2(target, flags): takes the mount at exactly `target` out of the
  * table. The root XFS is not in it and cannot be unmounted. */
 static int64_t sys_umount2(struct trapframe *tf) {
+    fschange_note(); /* what a path is on changes */
     char target[OPEN_MAX_PATH];
     int rc;
     if (!uspace_capable(CAP_SYS_ADMIN)) {

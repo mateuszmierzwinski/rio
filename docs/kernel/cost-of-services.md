@@ -28,7 +28,7 @@ running on RIO and nothing on Linux, so a RIO figure includes sharing the proces
 | a fresh page written (a fault) | 5,734 | 13,489 | 8,681 | 1.5 |
 | a mapping's rights changed | 4,312 | 22,264 | 17,797 | 4.1 |
 | a file opened and closed | 5,130 | 132,722 | 134,964 | 26 |
-| a file asked about (`stat`) | 2,980 | 74,926 | 78,721 | 26 |
+| a file asked about (`stat`) | 2,980 | 74,926 | 78,721, then **2,600** with the kept answers (below) | 26, then **0.9** |
 | a cached 4 KiB page read (`pread`) | 2,604 | 52,662 | 49,567 | 19 |
 | a file's page mapped and read | 2,130 | 79,076 | 70,901 | 33 |
 | the hart given up | 1,440 | 13,400 | 7,958 | 5.5 |
@@ -187,6 +187,18 @@ code with deep tests (`//kernel:deep`) and replay must still read what is writte
 | a file made and removed | 2.43 ms | **0.72 ms** |
 | made, written, renamed over, removed | 6.0 ms | **1.0 ms** |
 | one transaction | 267 us | 145 us |
+
+**`stat` of a path asked before: 2.6 us, under Linux's 3.0** (`kernel/statcache.h`). The kernel's own work for
+one `stat` was 28 us (the trap's way in and out 6, the path resolved 12, the attributes read 7) and no trimming
+of layers reaches 3. So the answer is kept, by the path as the program wrote it, its follow flag and the
+caller's ids, and the next such call is answered on the lock-free short way of `kernel/fastcall.h`: the path
+read from the program under the trap's guard, the entry found, its 128 bytes stored. Everything that can change
+an answer counts up one number first (`kernel/fschange.h`: an exclusive hold of a volume, a write or truncation
+through the page cache, a mount) and an entry stands only while the number is what it was before the answer
+was looked for. Only answers from this kernel's XFS are kept. The path is read from the program once, for the
+resolving and the keeping both: read twice, a program could have one file's answer kept under another's name.
+Checked on the board through an append, a `chmod`, a truncation, a removal, a directory made and removed and a
+symbolic link. `minikern.nostatcache` is the control.
 
 What a transaction still is: the operation 26 us, **each block's whole checksum 49 us**, the compare and the
 record 36, the record's pack, checksum and store 23, the blocks let go and kept 12. Next: the blocks'

@@ -1,5 +1,7 @@
 #include "kernel/fastcall.h"
 
+#include "kernel/statcache.h"
+
 #include <stddef.h>
 
 #include "arch/riscv/smp.h"
@@ -15,6 +17,7 @@
 #include "kernel/uspace.h"
 #include "kernel/wallclock.h"
 
+#define SYS_NEWFSTATAT_NR 79u
 #define SYS_GETUID 174u
 #define SYS_GETEUID 175u
 #define SYS_GETGID 176u
@@ -274,6 +277,8 @@ static bool answered(const struct uproc *me, struct trapframe *tf) {
         return clock_gettime_now(tf);
     case SYS_FUTEX:
         return futex_wake_of_nobody(tf) || futex_wait_not_needed(tf) || futex_wait_asleep(tf);
+    case SYS_NEWFSTATAT_NR:
+        return statcache_answer(tf, (struct statcache_asker){me->euid, me->gid});
     default:
         return own_id(me, tf->x[17], &tf->x[10]);
     }

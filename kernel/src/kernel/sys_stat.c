@@ -1,3 +1,6 @@
+#include "kernel/fschange.h"
+#include "kernel/kcost.h"
+#include "kernel/statcache.h"
 /* What a file is, and whether a program may use it: `newfstatat`, `fstat`,
  * `statx`, `faccessat`, `utimensat` (plan B2.6).
  *
@@ -44,6 +47,7 @@ struct file_stat {
     uint64_t mtime;
     uint64_t ctime;
     bool has_times;
+    bool of_the_disk; /* from this kernel's XFS and nothing mounted over it: an answer that may be kept */
 };
 
 /* ── gathering it ───────────────────────────────────────────────────────── */
@@ -79,14 +83,15 @@ static int describe_generated(const char *path, struct file_stat *st) {
  * the path is on another filesystem. */
 static int describe_native(const char *path, struct file_stat *st) {
     struct xfsmount_attrs a;
-    int rc = xfsmount_stat_whole(path, &a);
+    int rc = KCOST(KCOST_STAT_WHOLE, xfsmount_stat_whole(path, &a));
     if (rc != KERR_OK) {
         return rc;
     }
     st->mode = a.mode, st->size = a.size, st->nlink = a.nlink, st->uid = a.uid, st->gid = a.gid;
     st->atime = a.atime_s, st->mtime = a.mtime_s, st->ctime = a.ctime_s;
     st->has_times = a.has_times;
-    st->rdev = synthfs_number_of(path);
+    st->rdev = KCOST(KCOST_STAT_NUMBER, synthfs_number_of(path));
+    st->of_the_disk = xfsmount_is_of_the_disk(path);
     return KERR_OK;
 }
 
@@ -114,8 +119,8 @@ static int describe_stored(const char *path, struct file_stat *st) {
 }
 
 static int describe_path(const char *path, struct file_stat *st) {
-    *st = (struct file_stat){.ino = reclock_identity(path)};
-    return procfs_has(path) ? describe_generated(path, st) : describe_stored(path, st);
+    *st = (struct file_stat){.ino = KCOST(KCOST_STAT_IDENTITY, reclock_identity(path))};
+    return KCOST(KCOST_STAT_PROCFS, procfs_has(path)) ? describe_generated(path, st) : describe_stored(path, st);
 }
 
 /* An object no path names: a pipe, a socket, the console, an epoll. */
@@ -185,7 +190,7 @@ static int describe_at(struct trapframe *tf, uint32_t flags, struct file_stat *s
     if (names_the_descriptor(tf, 1, flags)) {
         return describe_fd((int32_t)sysarg(tf, 0), st);
     }
-    rc = syscall_path_at(tf, 0, 1, path, (flags & AT_SYMLINK_NOFOLLOW) == 0);
+    rc = KCOST(KCOST_STAT_PATH, syscall_path_at(tf, 0, 1, path, (flags & AT_SYMLINK_NOFOLLOW) == 0));
     return rc != KERR_OK ? rc : describe_path(path, st);
 }
 
@@ -222,8 +227,11 @@ static int describe_at(struct trapframe *tf, uint32_t flags, struct file_stat *s
  * usual mistake. */
 #define STAT_REPORTED_BLKSIZE 4096u
 
-static int64_t put_stat(virt_t to, const struct file_stat *st) {
-    uint8_t out[STAT_BYTES] = {0};
+/* `st` as the ABI's 128 bytes. */
+static void stat_bytes(const struct file_stat *st, uint8_t out[STAT_BYTES]) {
+    for (uint32_t i = 0; i < STAT_BYTES; i++) {
+        out[i] = 0;
+    }
     put_stat_u64(out, STAT_DEV, 1u);
     put_stat_u64(out, STAT_INO, st->ino);
     put_stat_u32(out, STAT_MODE, st->mode);
@@ -239,17 +247,50 @@ static int64_t put_stat(virt_t to, const struct file_stat *st) {
     put_stat_u64(out, STAT_ATIME, st->atime);
     put_stat_u64(out, STAT_MTIME, st->mtime);
     put_stat_u64(out, STAT_CTIME, st->ctime);
+}
+
+static int64_t put_stat(virt_t to, const struct file_stat *st) {
+    uint8_t out[STAT_BYTES];
+    stat_bytes(st, out);
     return uspace_copy_out(to, out, STAT_BYTES) == KERR_OK ? 0 : KERR_FAULT;
+}
+
+/* **An absolute path is read from the program once**, and that one reading is both what is resolved and
+ * what the answer is kept under (kernel/statcache.h): read twice, a program could change the path between
+ * the two and have one file's answer kept under another's name, for every other program to be given. KERR_AGAIN
+ * when the call is not of that kind (a relative path, a descriptor's, another flag): the usual way then. */
+static int describe_absolute(struct trapframe *tf, uint32_t flags, struct file_stat *st) {
+    char raw[STATCACHE_PATH], path[SYSCALL_PATH_MAX];
+    uint8_t out[STAT_BYTES];
+    uint64_t as_of = fschange_now(); /* before anything is looked at: a change meanwhile leaves it unkept */
+    const struct uproc *me = uspace_current();
+    uint32_t n = 0;
+    int rc;
+    if (me == NULL || (flags & ~AT_SYMLINK_NOFOLLOW) != 0 ||
+        uspace_copy_in_string(raw, sysarg(tf, 1), sizeof raw) != KERR_OK || raw[0] != '/') {
+        return KERR_AGAIN;
+    }
+    do {
+        path[n] = raw[n];
+    } while (raw[n++] != '\0');
+    rc = KCOST(KCOST_STAT_PATH, syscall_resolve(path, (flags & AT_SYMLINK_NOFOLLOW) == 0));
+    rc = rc != KERR_OK ? rc : describe_path(path, st);
+    if (rc == KERR_OK && st->of_the_disk) {
+        stat_bytes(st, out);
+        statcache_keep(as_of, raw, flags, (struct statcache_asker){me->euid, me->gid}, out);
+    }
+    return rc;
 }
 
 /* `newfstatat(dirfd, path, statbuf, flags)`. */
 static int64_t sys_newfstatat(struct trapframe *tf) {
     uint32_t flags = (uint32_t)sysarg(tf, 3);
     struct file_stat st;
-    int rc = (flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT | AT_EMPTY_PATH)) != 0
-                 ? KERR_INVAL
-                 : describe_at(tf, flags, &st);
-    return rc != KERR_OK ? rc : put_stat(sysarg(tf, 2), &st);
+    int rc = (flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT | AT_EMPTY_PATH)) != 0 ? KERR_INVAL : describe_absolute(tf, flags, &st);
+    if (rc == KERR_AGAIN) {
+        rc = describe_at(tf, flags, &st);
+    }
+    return rc != KERR_OK ? rc : KCOST(KCOST_STAT_PUT, put_stat(sysarg(tf, 2), &st));
 }
 
 static int64_t sys_fstat(struct trapframe *tf) {

@@ -2,6 +2,7 @@
 
 #include "kernel/wallclock.h"
 
+#include "kernel/fschange.h"
 #include "kernel/hwhash.h"
 #include "kernel/kcost.h"
 #include "lib/sha256.h"
@@ -367,6 +368,11 @@ void xfsmount_forget_names(void) {
     names_as_of++;
 }
 
+bool xfsmount_is_of_the_disk(const char *path) {
+    const char *in = NULL;
+    return path != NULL && path[0] == '/' && vfs_resolve(path, &in) == NULL;
+}
+
 void xfsmount_log_chunks(uint64_t *logged, uint64_t *spared) {
     *logged = *spared = 0;
     if (mounted) {
@@ -556,6 +562,7 @@ static struct xfs *enter_volume_for(struct xfs *vol, bool exclusive, bool names)
         return NULL;
     }
     if (exclusive) {
+        fschange_note(); /* whatever is changed under this hold, no answer kept from before it stands */
         xfs_enter_exclusive(vol);
         if (names) {
             xfsmount_forget_names(); /* with the lock held: nobody looks a name up until it is let go */
@@ -1359,8 +1366,7 @@ static void time_the_step(uint32_t step) {
                                      KCOST_WRITE_ENTER, KCOST_WRITE_LOOKUP, KCOST_WRITE_LEAVE};
     uint64_t now = kcost_now();
     if (step_timed != 0u && step_timed < 16u) {
-        kcost_cycles[slot[step_timed]] += now - step_since;
-        kcost_times[slot[step_timed]]++;
+        kcost_add(slot[step_timed], now - step_since);
     }
     step_timed = step;
     step_since = now;

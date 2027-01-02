@@ -3439,6 +3439,7 @@ cc_library(
         "src/kernel/sock_unix.c",
         "src/kernel/unix_rights.c",
         "src/kernel/fastcall.c",
+        "src/kernel/statcache.c",
         "src/kernel/vdso.c",
         "src/kernel/filecache.c",
         "src/kernel/sock_icmp.c",
@@ -3524,6 +3525,7 @@ cc_library(
         "src/kernel/socket.h",
         "src/kernel/unix_rights.h",
         "src/kernel/fastcall.h",
+        "src/kernel/statcache.h",
         "src/kernel/vdso.h",
         "src/kernel/filecache.h",
         "src/kernel/file.h",
@@ -3540,6 +3542,7 @@ cc_library(
     strip_include_prefix = "src",
     target_compatible_with = ["//kernel/platforms:riscv64"],
     deps = [
+        ":kernel_fschange",
         ":kernel_kcost",
         ":access",
         ":arch_riscv",
@@ -4005,6 +4008,16 @@ cc_library(
     ],
 )
 
+# One count of everything that can change what a filesystem answers (kernel/fschange.h): on its own, below
+# every layer that changes something and every one that keeps an answer.
+cc_library(
+    name = "kernel_fschange",
+    srcs = ["src/kernel/fschange.c"],
+    hdrs = ["src/kernel/fschange.h"],
+    strip_include_prefix = "src",
+    target_compatible_with = ["//kernel/platforms:riscv64"],
+)
+
 # Cycles of named stretches of kernel code (kernel/kcost.h): on its own, so that any layer may time itself.
 cc_library(
     name = "kernel_kcost",
@@ -4038,6 +4051,7 @@ cc_library(
         ":console",
         ":crypto_hash",
         ":kernel_disk",
+        ":kernel_fschange",
         ":kernel_hwhash",
         ":kernel_kcost",
         ":kernel_mem",

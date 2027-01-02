@@ -46,6 +46,12 @@ enum kcost {
     KCOST_OPENAT_PATH,
     KCOST_OPENAT_OPEN,
     KCOST_OPENAT_AFTER,
+    KCOST_STAT_PATH,
+    KCOST_STAT_IDENTITY,
+    KCOST_STAT_PROCFS,
+    KCOST_STAT_WHOLE,
+    KCOST_STAT_NUMBER,
+    KCOST_STAT_PUT,
     KCOST_COUNT
 };
 
@@ -57,12 +63,20 @@ static inline uint64_t kcost_now(void) {
     return c;
 }
 
+/* A stretch that ended on another hart than it began on has no length: each hart's counter is its own. Such
+ * a difference is huge either way and is left out. */
+static inline void kcost_add(uint32_t which, uint64_t cycles) {
+    if (cycles < (1ull << 31)) {
+        kcost_cycles[which] += cycles;
+        kcost_times[which]++;
+    }
+}
+
 #define KCOST(which, expression)                                  \
     __extension__({                                               \
         uint64_t kcost_from_ = kcost_now();                       \
         __typeof__(expression) kcost_value_ = (expression);       \
-        kcost_cycles[which] += kcost_now() - kcost_from_;         \
-        kcost_times[which]++;                                     \
+        kcost_add(which, kcost_now() - kcost_from_);              \
         kcost_value_;                                             \
     })
 
@@ -70,8 +84,7 @@ static inline uint64_t kcost_now(void) {
     do {                                                          \
         uint64_t kcost_from_ = kcost_now();                       \
         statement;                                                \
-        kcost_cycles[which] += kcost_now() - kcost_from_;         \
-        kcost_times[which]++;                                     \
+        kcost_add(which, kcost_now() - kcost_from_);              \
     } while (0)
 
 uint32_t kcost_file(char *out, uint32_t room);

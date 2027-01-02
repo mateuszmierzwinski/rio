@@ -136,6 +136,7 @@
 #include "kernel/hwhash.h"
 #include "kernel/kcost.h"
 #include "kernel/kprof.h"
+#include "kernel/statcache.h"
 #include "kernel/pcsample.h"
 #include "drivers/trng_jh7110.h"
 #include "kernel/entropy.h"
@@ -4168,6 +4169,12 @@ static uint32_t trapcost_file(char *out, uint32_t room) {
     }
     at += (uint32_t)kfmt_snprintf(out + at, room - at, "page_fences: %llu\n", (unsigned long long)mmu_page_fences());
     {
+        uint64_t answered = 0, kept = 0;
+        statcache_counts(&answered, &kept);
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "stats_answered_from_memory: %llu\nstat_answers_kept: %llu\n", (unsigned long long)answered,
+                                      (unsigned long long)kept);
+    }
+    {
         uint64_t why[10];
         uspace_declined_faults(why);
         at += (uint32_t)kfmt_snprintf(out + at, room - at,
@@ -4634,6 +4641,7 @@ static void bring_up_thermal(uint64_t dtb) {
     start_the_random_number_block(&fdt);
     start_the_crypto_engine(&fdt);
     timer_answer_from_the_cycles(!cmdline_has(boot_cmdline, "minikern.slowclock"));
+    statcache_enable(!cmdline_has(boot_cmdline, "minikern.nostatcache"));
     xfs_log_whole_blocks(cmdline_has(boot_cmdline, "minikern.logwhole"));
     uspace_file_faults_without_the_lock(!cmdline_has(boot_cmdline, "minikern.nofilefaults"));
     sched_idle_retakes_the_lock(cmdline_has(boot_cmdline, "minikern.idleretake"));

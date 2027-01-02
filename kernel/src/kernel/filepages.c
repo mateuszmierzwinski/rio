@@ -1,6 +1,8 @@
 /* filepages — see filepages.h. */
 #include "kernel/filepages.h"
 
+#include "kernel/fschange.h"
+
 #include <stddef.h>
 
 #include "arch/riscv/mmu.h"
@@ -245,6 +247,7 @@ static int through_now(struct pagecache_file *f) {
 }
 
 int32_t filepages_write(struct pagecache_file *f, const void *buf, uint32_t n, uint64_t off) {
+    fschange_note(); /* a length, a time or contents change: no kept answer of before stands */
     uint8_t *bounce = take_a_bounce();
     uint32_t done = 0;
     int32_t rc = bounce == NULL ? KERR_NOMEM : 0;
@@ -266,6 +269,7 @@ int filepages_size(struct pagecache_file *f, uint64_t *size) {
 }
 
 int filepages_truncate(struct pagecache_file *f, uint64_t size) {
+    fschange_note(); /* a length, a time or contents change: no kept answer of before stands */
     int rc = pagecache_truncate(&cache, f, size);
     return rc != KERR_OK ? rc : through_now(f);
 }
@@ -382,6 +386,7 @@ int filepages_map(struct pagecache_file *f, uint64_t offset, uint64_t span, bool
 }
 
 int filepages_msync(struct file *mapped) {
+    fschange_note(); /* a length, a time or contents change: no kept answer of before stands */
     const struct mapped *m = mapped->priv;
     return mapped->ops == &mapped_ops ? filepages_sync(m->f) : KERR_OK;
 }

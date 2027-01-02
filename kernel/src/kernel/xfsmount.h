@@ -179,6 +179,10 @@ int xfsmount_write_into(const char *dir, const char *leaf, const void *bytes, ui
 /* The root volume's 128-byte chunks written to the log and left out as unchanged, since the mount. */
 void xfsmount_log_chunks(uint64_t *logged, uint64_t *spared);
 
+/* Whether `path` (absolute, resolved) is on one of this kernel's XFS volumes and not on a filesystem mounted
+ * over it (/proc, /dev, /sys, an overlay, a FAT volume, netfs). */
+bool xfsmount_is_of_the_disk(const char *path);
+
 /* A file made in `dir` with `permissions`, empty, in one transaction; `*made` false when it was there already
  * (then nothing was changed). KERR_NOTSUP when `dir` is not on this kernel's XFS. */
 int xfsmount_make_file(const char *dir, const char *leaf, uint32_t permissions, bool *made);

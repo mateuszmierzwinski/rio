@@ -251,6 +251,10 @@ int syscall_path_at(struct trapframe *tf, uint32_t dirfd_argno, uint32_t argno, 
  * the last component included (`room` is the buffer's size). */
 int syscall_follow_last_link(char *path, uint32_t room);
 
+/* An absolute path in the kernel's own buffer of SYSCALL_PATH_MAX bytes, resolved in place; `follow` as
+ * `syscall_path_at`'s. */
+int syscall_resolve(char *path, bool follow);
+
 /* Dispatches one call. Returns true when it was handled — which includes
  * being handled by returning an error. False only for `exit`, which does
  * not return at all. */
