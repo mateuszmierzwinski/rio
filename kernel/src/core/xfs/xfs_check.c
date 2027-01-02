@@ -184,6 +184,7 @@ __attribute__((noinline)) static void check_root(struct xfs *fs, struct report *
 
 int xfs_check(struct xfs *fs) {
     struct report r = {0, NULL, 0};
+    (void)xfs_txn_flush(fs); /* what waited for the log is sealed first: the check sums blocks itself */
     /* **Nothing here returns a device error**, and that is deliberate. A
      * checker exists to count what is wrong, so a structure it cannot read
      * is a fault like any other — stopping at the first one would report a

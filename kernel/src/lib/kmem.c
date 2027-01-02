@@ -25,9 +25,41 @@ void *memset(void *dst, int c, size_t n) {
     return dst;
 }
 
+/* **Two ends that are not aligned alike** (2027-01-02): the destination is brought to a word's boundary and
+ * each of its words is put together from the two aligned source words it lies across. They were copied a
+ * byte at a time, which is what every copy out of a disk structure is (an inode's fork lies 176 bytes into
+ * its 512: reading one inode was 5,400 cycles, most of them these bytes). An aligned source word is read
+ * whole though the copy needs only part of it: it holds at least one byte of the source, so it is on a page
+ * the source is on. Returns what is left for the bytewise end, with both pointers moved on. */
+static size_t copy_across_words(unsigned char **dp, const unsigned char **sp, size_t n) {
+    unsigned char *d = *dp;
+    const unsigned char *s = *sp;
+    const word_t *in;
+    word_t low, high;
+    unsigned int shift;
+    for (; n > 0 && ((unsigned long)d & (WORD - 1u)) != 0; n--) {
+        *d++ = *s++;
+    }
+    shift = (unsigned int)((unsigned long)s & (WORD - 1u)) * 8u;
+    in = (const word_t *)(const void *)(s - ((unsigned long)s & (WORD - 1u)));
+    if (shift != 0u && n >= 2u * WORD) {
+        low = *in++;
+        for (; n >= 2u * WORD; n -= WORD, d += WORD, s += WORD) { /* two words of room: the second read stays inside the source */
+            high = *in++;
+            *(word_t *)(void *)d = (low >> shift) | (high << (8u * WORD - shift));
+            low = high;
+        }
+    }
+    *dp = d, *sp = s;
+    return n;
+}
+
 void *memcpy(void *dst, const void *src, size_t n) {
     unsigned char *d = dst;
     const unsigned char *s = src;
+    if ((((unsigned long)d ^ (unsigned long)s) & (WORD - 1u)) != 0 && n >= 4u * WORD) {
+        n = copy_across_words(&d, &s, n);
+    }
     if ((((unsigned long)d ^ (unsigned long)s) & (WORD - 1u)) == 0) {
         for (; n > 0 && ((unsigned long)d & (WORD - 1u)) != 0; n--) {
             *d++ = *s++;

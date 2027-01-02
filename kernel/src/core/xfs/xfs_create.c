@@ -115,7 +115,8 @@ void xfs_reseal(const struct xfs *fs, uint8_t *at, uint32_t len, uint32_t crc_of
         return;
     }
     if (xfs_txn_open(fs) && bcache_owe(fs->cache, at, len, crc_off + 1u)) {
-        return; /* a whole block inside an operation: sealed once, when its transaction ends (xfs_txn.c) */
+        return; /* a whole block, or one of up to eight equal parts of one (an inode, a header sector), inside
+                 * an operation: sealed once, when its transaction is logged (xfs_txn.c) */
     }
     put_le32(at + crc_off, 0);
     put_le32(at + crc_off, crc32c(at, len));

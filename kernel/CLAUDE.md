@@ -283,6 +283,11 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
     waited, all or none. `minikern.logeach` is the control; `operations_that_waited_for_the_log` in
     `/proc/kcost`. The deep tier's power-cut test now has fewer cut points in its "no checkpoint" pattern
     (48, was 233): there are fewer writes to cut between.
+  - **A block in the cache may owe checksums** (2027-01-02): a whole block's since 2026-12-25, and since
+    now an inode's or a header sector's in a block the waiting operations hold (`bcache_owe`, up to eight
+    equal parts; `seal_what_is_owed` pays when the log is made). **Whoever sums a cached block itself, or
+    keeps its bytes to put back, has the log made first** (`xfs_txn_flush`, `xfs_flush`): `xfs_repair` and
+    `xfs_check` do; `xfs_crc_ok` asks `bcache_is_owed`.
   - **A record that did not reach the device whole ends the log** (`xfs_log.c`, `end_at_the_last_whole_record`): a
     dirty log is walked from its tail, each record's data blocks must carry its cycle and its checksum must be
     right (and its cycle and place must be the ones the tail's lap puts there: a guard, no failing case is

@@ -296,6 +296,24 @@ link. The counting kernel had pointed at the first two with 924 and 192 calls a 
 kernel overstates what it counts: the root has a free-inode tree, and its tree blocks are small. What the two
 XFS operations of a round (29 us each) are made of is still to be timed step by step, on the ordinary kernel.
 
+**Reading one inode was 5,200 cycles, and 4,300 of them were one loop (2027-01-02, 03:00): create 150 us,
+replace 255.** The two XFS operations of a round timed step by step on the ordinary kernel: taking an inode
+17 us, giving one back 13, and each of the rest 4 to 5, with an inode read in most of them. `xfs_inode_read`
+copied the inode's fork a byte at a time, the filesystem's record read again for every byte (`take`, in
+xfs_inode.c); it is a word copy now, 1,600 cycles a read. With it:
+
+- `memcpy` between two ends that are not aligned alike moves words (each destination word put together
+  from the two source words it lies across): that is what every copy out of a disk structure is.
+- An inode, or a group's header sector, changed in a block the waiting operations hold already owes its
+  checksum like a whole block does, and pays once when the log is made (`bcache_owe` for up to eight equal
+  parts of a block). What lies in the cache meanwhile has a checksum that is not yet made: `xfs_crc_ok`
+  knows (`bcache_is_owed`), and a repair or a check, which sum blocks themselves, have the log made first.
+- A held block is marked (`bbuf.joined`): every change looked through all the held blocks to find it.
+
+The distance to Linux now: create 150 us against 80, replace 255 against 141. What a round is made of,
+as last timed: the two inode-tree updates 30 us, the descriptor layer around them about 60 (lookups by path
+that the operation's own lookup has already answered), the three calls' way in and out 5, the rest XFS's.
+
 What a transaction still is: the operation 26 us, **each block's whole checksum 49 us**, the compare and the
 record 36, the record's pack, checksum and store 23, the blocks let go and kept 12. Next: the blocks'
 checksums made when a block is written in place and not at each transaction; then what an `open` and an

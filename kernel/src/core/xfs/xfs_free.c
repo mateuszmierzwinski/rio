@@ -134,9 +134,7 @@ int xfs_inode_clear(struct xfs *fs, uint64_t ino) {
     }
     di = b->data + boffset;
     gen = xfs_be32(di + XFS_DI_GEN) + 1u;
-    for (uint32_t i = 0; i < fs->inodesize; i++) {
-        di[i] = 0;
-    }
+    (void)memset(di, 0, fs->inodesize);
     xfs_put_be16(di + XFS_DI_MAGIC, XFS_DINODE_MAGIC);
     di[XFS_DI_VERSION] = fs->v5 ? XFS_DI_VERSION_3 : XFS_DI_VERSION_2;
     xfs_put_be32(di + XFS_DI_GEN, gen);

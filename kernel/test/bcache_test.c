@@ -177,14 +177,23 @@ static void test_a_check_is_remembered_until_the_block_is_read_again(void) {
 }
 
 /* What a holder owes a whole block is noted on its slot and vouches for it;
- * a part of a block, other bytes or nothing owed are refused; a block read
- * again or claimed zeroed owes nothing. */
+ * other bytes or nothing owed are refused, and so is a part smaller than an
+ * eighth of the block or one of another length than the parts owed already;
+ * a block read again or claimed zeroed owes nothing. */
 static void test_what_is_owed_a_whole_block(void) {
     static uint8_t elsewhere[BS];
     struct bbuf *b, *other;
     setup(false);
     KTEST_CHECK(bcache_get(&cache, 2, &b) == KERR_OK);
-    KTEST_CHECK(b->owed == 0 && !bcache_owe(&cache, b->data, BS / 2u, 5u) && !bcache_owe(&cache, elsewhere, BS, 5u));
+    KTEST_CHECK(b->owed == 0 && !bcache_owe(&cache, b->data, BS / 16u, 5u) && !bcache_owe(&cache, elsewhere, BS, 5u));
+    KTEST_CHECK(!bcache_owe(&cache, b->data + BS / 8u, BS / 8u, 7u) && b->owed_parts == 0); /* nobody holds the block */
+    b->joined = true;
+    KTEST_CHECK(!bcache_is_owed(&cache, b->data + BS / 8u, BS / 8u) && bcache_owe(&cache, b->data + BS / 8u, BS / 8u, 7u));
+    KTEST_CHECK(b->owed_parts == 2u && b->owed_part_what[1] == 7u && bcache_is_owed(&cache, b->data + BS / 8u, BS / 8u) &&
+                bcache_was_checked(&cache, b->data + BS / 8u, BS / 8u) && !bcache_is_owed(&cache, b->data, BS / 8u));
+    KTEST_CHECK(!bcache_owe(&cache, b->data, BS / 4u, 5u) && b->owed_parts == 2u); /* another length while parts are owed */
+    b->owed_parts = 0;
+    b->joined = false;
     KTEST_CHECK(!bcache_owe(&cache, b->data, BS, 0) && b->owed == 0 && !bcache_was_checked(&cache, b->data, BS));
     KTEST_CHECK(bcache_owe(&cache, b->data, BS, 5u) && b->owed == 5u && bcache_was_checked(&cache, b->data, BS));
     bcache_put(&cache, b);

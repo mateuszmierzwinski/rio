@@ -1729,6 +1729,9 @@ static void damage_inode(struct xfs *fs, uint64_t ino, uint8_t *saved) {
     uint64_t block;
     uint32_t boffset;
     xfs_inode_place(fs, ino, &block, &boffset);
+    /* An inode changed by an operation that still waits for the log owes its checksum (xfs_reseal): what is
+     * kept to put back must be the inode as it goes to the disk, so the log is made first. */
+    must(xfs_flush(fs), "the inode as it goes to the disk, before the damage");
     must(bcache_get(fs->cache, block, &b), "reading the inode to damage");
     memcpy(saved, b->data + boffset, fs->inodesize);
     for (uint32_t i = 0; i < fs->inodesize; i++) {

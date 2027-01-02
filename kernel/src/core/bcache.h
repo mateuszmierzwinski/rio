@@ -36,6 +36,12 @@ struct bbuf {
     uint32_t checked;     /* bcache_note_checked's: which parts, each `checked_len` long, were found whole */
     uint32_t checked_len; /* 0: none yet */
     uint32_t owed;        /* bcache_owe's: what its holder still has to do to the whole block; 0: nothing */
+    /* The same for equal parts of the block (an inode of eight, a header sector of eight): which parts, how
+     * long each is, and what each is owed. At most BCACHE_OWED_PARTS of one length at a time. */
+    uint8_t owed_parts;
+    uint16_t owed_part_len;
+    uint16_t owed_part_what[8];
+    bool joined;          /* the dirty hook's own mark (a transaction holds the block): the cache only clears it with `owed` */
     uint32_t dirty_next, dirty_prev; /* the cache's list of its dirty slots, as index + 1; 0: the end */
     bool chained;   /* in the index under `lba` (a large cache's; see bcache_init_large) */
     uint32_t chain; /* the next slot of its bucket, as index + 1; 0: the last */
@@ -46,6 +52,7 @@ struct bbuf {
  * an 8,192-slot cache was millions of slots visited: milliseconds of every
  * `fsync` under a browser (plan K5.7). */
 #define BCACHE_DIRTY_BATCH 128u
+#define BCACHE_OWED_PARTS 8u
 
 /* **`lock` protects the slot table and the gather buffer** — every slot's
  * `lba`, `valid` and `refs`, the choice of a victim and the fill that
@@ -179,6 +186,10 @@ void bcache_note_checked(struct bcache *c, const uint8_t *at, uint32_t len);
  * noted, for anything else: the caller does it now. The holder reads and
  * clears `owed` itself; a block read again or claimed zeroed owes nothing. */
 bool bcache_owe(struct bcache *c, const uint8_t *at, uint32_t len, uint32_t what);
+
+/* Whether `len` bytes at `at` (a whole block, or one of its parts) are owed something still: what is there
+ * is its holder's to finish, and a checksum read from it now says nothing. */
+bool bcache_is_owed(const struct bcache *c, const uint8_t *at, uint32_t len);
 
 /* Every dirty block `wanted` says yes to, written back in block order.
  * **Not behind the write-ahead range, and with no device flush**: its

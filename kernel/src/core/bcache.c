@@ -255,6 +255,7 @@ static int get_zeroed(struct bcache *c, uint64_t lba, struct bbuf **out, bool te
     if (rc == KERR_OK) {
         (*out)->checked_len = 0; /* another block's life: what was found in the old one says nothing */
         (*out)->owed = 0;
+        (*out)->owed_parts = 0;
         (void)memset((*out)->data, 0, c->dev->block_size);
         if (tell) {
             bcache_dirty(*out);
@@ -300,11 +301,39 @@ void bcache_note_checked(struct bcache *c, const uint8_t *at, uint32_t len) {
     }
 }
 
+bool bcache_is_owed(const struct bcache *c, const uint8_t *at, uint32_t len) {
+    uint32_t bit = 0;
+    const struct bbuf *b = part_at(c, at, len, &bit);
+    if (b == NULL) {
+        return false;
+    }
+    return len == c->dev->block_size ? b->owed != 0 : (b->owed_part_len == len && (b->owed_parts & bit) != 0);
+}
+
+/* One of a block's equal parts left owing: only of a block that is held (`joined`), up to eight parts, all of
+ * one length, and a debt that fits. */
+static bool owe_a_part(const struct bcache *c, struct bbuf *b, uint32_t part, uint32_t len, uint32_t what) {
+    if (!b->joined || c->dev->block_size / len > BCACHE_OWED_PARTS || what > 0xffffu ||
+        (b->owed_parts != 0 && b->owed_part_len != len)) {
+        return false; /* `joined`: only a block its holder has already (it will come back to pay); a part changed
+                       * and then marked dirty without a word to the holder would go to the device owing */
+    }
+    b->owed_parts |= (uint8_t)(1u << part);
+    b->owed_part_len = (uint16_t)len;
+    b->owed_part_what[part] = (uint16_t)what;
+    b->checked = b->checked_len == len ? b->checked | (1u << part) : 1u << part; /* its holder vouches for it until then */
+    b->checked_len = len;
+    return true;
+}
+
 bool bcache_owe(struct bcache *c, const uint8_t *at, uint32_t len, uint32_t what) {
     uint32_t bit = 0;
     struct bbuf *b = part_at(c, at, len, &bit);
-    if (b == NULL || len != c->dev->block_size || what == 0) {
+    if (b == NULL || what == 0) {
         return false;
+    }
+    if (len != c->dev->block_size) {
+        return owe_a_part(c, b, (uint32_t)((at - b->data) / len), len, what);
     }
     b->owed = what;
     b->checked = bit; /* its holder vouches for it until then */

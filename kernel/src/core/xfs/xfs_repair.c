@@ -214,6 +214,12 @@ int xfs_repair(struct xfs *fs, const struct xfs_repair_opts *o, struct xfs_repai
         return rc;
     }
     begin(&rp, fs, o, r);
+    /* The operations that waited for the log go into it first (xfs_txn.c): the passes read blocks as they
+     * lie in the cache and sum them themselves, and a block still held owes its checksums until then. */
+    rc = xfs_txn_flush(fs);
+    if (rc != KERR_OK) {
+        return rc;
+    }
     fs->repairing = true;
     rc = passes(&rp);
     fs->repairing = false;

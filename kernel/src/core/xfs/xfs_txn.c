@@ -145,19 +145,37 @@ void xfs_txn_checkpointed(struct xfs *fs) {
 
 /* The checksum a block was left owing (`xfs_reseal` inside an operation):
  * computed now, once, over whatever the operation made of the block. */
+static void seal(uint8_t *data, uint32_t len, uint32_t at) {
+    uint32_t crc;
+    for (uint32_t i = 0; i < 4u; i++) {
+        data[at + i] = 0;
+    }
+    crc = crc32c(data, len);
+    for (uint32_t i = 0; i < 4u; i++) {
+        data[at + i] = (uint8_t)(crc >> (8u * i));
+    }
+}
+
+/* And the parts of a block that were left owing theirs (an inode among eight, a group's header sector):
+ * each once, however many operations changed it while they waited for the log together. */
+static void seal_the_parts_owed(struct bbuf *b) {
+    uint32_t parts = b->owed_parts;
+    b->owed_parts = 0;
+    for (uint32_t i = 0; parts != 0 && i < BCACHE_OWED_PARTS; i++) {
+        if ((parts & (1u << i)) != 0) {
+            seal(b->data + i * b->owed_part_len, b->owed_part_len, b->owed_part_what[i] - 1u);
+        }
+    }
+}
+
 static void seal_what_is_owed(struct bbuf *b, uint32_t len) {
-    uint32_t at = b->owed - 1u, crc;
+    uint32_t at = b->owed - 1u;
+    seal_the_parts_owed(b);
     if (b->owed == 0) {
         return;
     }
     b->owed = 0;
-    for (uint32_t i = 0; i < 4u; i++) {
-        b->data[at + i] = 0;
-    }
-    crc = crc32c(b->data, len);
-    for (uint32_t i = 0; i < 4u; i++) {
-        b->data[at + i] = (uint8_t)(crc >> (8u * i));
-    }
+    seal(b->data, len, at);
 }
 
 /* Logs what the transaction holds, in one commit, and lets the blocks go. */
@@ -196,6 +214,7 @@ static int commit(struct xfs *fs, struct xfs_txn *t) {
     }
     for (uint32_t i = 0; i < t->n; i++) {
         note_logged(t, t->block[i]);
+        t->joined[i]->joined = false;
         bcache_put(fs->cache, t->joined[i]);
     }
     t->n = t->ncancel = 0;
@@ -229,16 +248,15 @@ static void joined_hook(void *self, struct bbuf *b) {
         return;
     }
     t->fs = fs;
-    for (uint32_t i = 0; i < t->n; i++) {
-        if (t->joined[i] == b) {
-            return;
-        }
+    if (b->joined) {
+        return; /* held already: a mark on the block, where every change looked through all that is held */
     }
     if (t->n == room(fs)) {
         (void)commit(fs, t); /* in parts: see the top */
         t->rolled++;
     }
     bcache_pin(b);
+    b->joined = true;
     t->joined[t->n++] = b;
 }
 
@@ -309,6 +327,8 @@ static void unjoin(struct xfs *fs, struct xfs_txn *t, uint64_t lba) {
     for (uint32_t i = 0; i < t->n; i++) {
         if (t->joined[i]->lba == lba) {
             t->joined[i]->owed = 0; /* freed: nothing is owed to what it was */
+            t->joined[i]->owed_parts = 0;
+            t->joined[i]->joined = false;
             bcache_put(fs->cache, t->joined[i]);
             t->joined[i] = t->joined[--t->n];
             return;
