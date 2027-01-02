@@ -329,6 +329,19 @@ it returns 0 now, as on Linux.
 Where a page read's 6 us are: the copy itself 2.5 (the kernel's own `memcpy` of a page from sixteen in turn
 is 1.4 us: the second-level cache, not the loop), the rest of the call 1.2, and 2.3 getting in and out.
 
+**Freed blocks are kept from the allocator until the log has their freeing (2027-01-02, 04:40).** Logging
+at the end of every operation that freed a block was the first answer to "a freed block could be another
+file's at once, before the freeing is in the log"; it made every removal of a file with contents a log
+record of its own (420 us where a removal of an empty file was 60). Up to 32 freed runs are now kept back
+(`xfs_txn_busy`, as Linux keeps its busy extents) and the allocator moves its run past them; when a group
+has no other room the log is made there and then and the operation counted as logged in parts. `kbench`'s
+two file services free nothing that reached the disk, so their figures did not move: this is for `rm` of
+real files. Checked with 200 files of 1 to 40 blocks, every second removed and a new one written, all 200
+contents summed: none wrong.
+
+Also in this commit: on this kernel's XFS, `unlink` and `rmdir` no longer look the path up first to ask
+what kind of thing it is; the removal says EISDIR or ENOTDIR itself.
+
 What a transaction still is: the operation 26 us, **each block's whole checksum 49 us**, the compare and the
 record 36, the record's pack, checksum and store 23, the blocks let go and kept 12. Next: the blocks'
 checksums made when a block is written in place and not at each transaction; then what an `open` and an

@@ -276,8 +276,11 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   - **Operations wait for the log together** (2027-01-02, `xfs_txn.c`'s top). An operation that ends leaves
     its blocks joined and unsealed; the set is logged as one transaction, each block once (`xfs_txn_flush`):
     at a log force, before a checkpoint, before anything else is logged, when the set is a sixteenth of the
-    log or half of what may be held, **and at the end of every operation that freed a block** (a freed block
-    may be a file's at once, and contents go to the device with only the log's blocks ahead of them).
+    log or half of what may be held. **A block an operation freed is kept from the allocator until then**
+    (`xfs_txn_busy`, up to 32 runs; more, or a freed block the log has an image of, and the operation is
+    logged at its end): a freed block could otherwise be a file's at once, and contents go to the device
+    with only the log's blocks ahead of them. An allocator that finds no room but among the blocks kept
+    back has the log made mid-operation (`xfs_txn_log_in_parts`, counted with the transactions in parts).
     **Whatever writes a volume's blocks in place, forces its log or logs by itself calls `xfs_txn_flush`
     first; whatever frees blocks does so through `xfs_txn_freed`.** A power cut loses the operations that
     waited, all or none. `minikern.logeach` is the control; `operations_that_waited_for_the_log` in

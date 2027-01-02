@@ -1341,6 +1341,10 @@ static int unlink_kind_refusal(const char *path, uint32_t flags) {
     if (flags & ~AT_REMOVEDIR_FLAG) {
         return KERR_INVAL;
     }
+    if (xfsmount_is_of_the_disk(path)) {
+        return KERR_OK; /* this kernel's XFS says it itself as it removes (EISDIR, ENOTDIR): no look of its own,
+                         * which was a walk of the path and a search of its directory for every unlink */
+    }
     if (xfsmount_stat_full(path, &mode, &size, &nlink) != KERR_OK) {
         return KERR_OK; /* the unlink itself says what is wrong */
     }

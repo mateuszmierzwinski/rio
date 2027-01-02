@@ -231,10 +231,38 @@ static int covering(struct xfs *fs, uint32_t agno, uint32_t at, struct ext *e) {
 
 /* Where a run of `count` starting at a multiple of `align` fits in `e`, or
  * false. An alignment of one asks only for the length. */
-static bool fits(const struct ext *e, uint32_t count, uint32_t align, uint32_t *at) {
+static bool fits_at_its_start(const struct ext *e, uint32_t count, uint32_t align, uint32_t *at) {
     uint64_t a = ((uint64_t)e->start + align - 1u) / align * align;
     *at = (uint32_t)a;
     return a + count <= (uint64_t)e->start + e->count;
+}
+
+/* Whether any of `count` blocks from `at` in group `agno` is kept back (freed by an operation the log does
+ * not have yet, xfs_txn.c); `*past` is then the group's first block after the freed run. */
+static bool kept_back(const struct xfs *fs, uint32_t agno, uint32_t at, uint32_t count, uint32_t *past) {
+    uint64_t lba = xfs_fsb_to_block(fs, ((uint64_t)agno << fs->agblklog) | at), after = 0;
+    if (!xfs_txn_busy(fs, lba, count, &after)) {
+        return false;
+    }
+    *past = at + (uint32_t)(after - lba);
+    return true;
+}
+
+/* The same, past whatever of `e` is kept back: the run is moved along the extent until it lies clear. */
+static bool fits(const struct xfs *fs, uint32_t agno, const struct ext *e, uint32_t count, uint32_t align, uint32_t *at) {
+    struct ext rest = *e;
+    uint32_t past = 0;
+    while (fits_at_its_start(&rest, count, align, at)) {
+        if (!kept_back(fs, agno, *at, count, &past)) {
+            return true;
+        }
+        if (past <= rest.start || past >= e->start + e->count) {
+            return false;
+        }
+        rest.count = e->start + e->count - past;
+        rest.start = past;
+    }
+    return false;
 }
 
 /* The smallest free extent that can hold the run — the **best fit**, which
@@ -249,8 +277,8 @@ static int best_fit_for(struct xfs *fs, uint32_t agno, uint32_t count, uint32_t 
     rc = rc != KERR_OK ? rc : seek(&cur, &key);
     rc = rc != KERR_OK ? rc : here(&cur, e);
     (void)count; /* the run is cut from the extent's start: what it must hold is `room` */
-    if (rc == KERR_NOENT || (rc == KERR_OK && !fits(e, room, align, at))) {
-        for (rc = after(&cur, e); rc == KERR_OK && !fits(e, room, align, at);) {
+    if (rc == KERR_NOENT || (rc == KERR_OK && !fits(fs, agno, e, room, align, at))) {
+        for (rc = after(&cur, e); rc == KERR_OK && !fits(fs, agno, e, room, align, at);) {
             rc = seek(&cur, e);
             rc = rc != KERR_OK ? rc : after(&cur, e);
         }
@@ -291,9 +319,10 @@ static int alloc_here(struct xfs *fs, uint32_t agno, uint32_t count, uint32_t wa
         return KERR_INVAL;
     }
     if (align <= 1u && want != 0) {
+        uint32_t past = 0;
         rc = covering(fs, agno, want, &e);
         at = want;
-        rc = rc == KERR_OK && want + count > e.start + e.count ? KERR_NOENT : rc;
+        rc = rc == KERR_OK && (want + count > e.start + e.count || kept_back(fs, agno, want, count, &past)) ? KERR_NOENT : rc;
     }
     if (rc == KERR_NOENT) {
         rc = best_fit(fs, agno, count, align, &e, &at);
@@ -304,7 +333,11 @@ static int alloc_here(struct xfs *fs, uint32_t agno, uint32_t count, uint32_t wa
 }
 
 int xfs_alloc_raw(struct xfs *fs, uint32_t agno, uint32_t count, uint32_t *got) {
-    return alloc_here(fs, agno, count, 0, 1u, got);
+    int rc = alloc_here(fs, agno, count, 0, 1u, got);
+    if (rc == KERR_NOSPC && xfs_txn_log_in_parts(fs, count) == KERR_OK) {
+        rc = alloc_here(fs, agno, count, 0, 1u, got); /* the group's only room was among the blocks kept back */
+    }
+    return rc;
 }
 
 /* An allocation with the free list made ready first, and the superblock's
@@ -318,7 +351,11 @@ static int alloc_in(struct xfs *fs, uint32_t agno, uint32_t count, uint32_t want
 
 int xfs_alloc_extent(struct xfs *fs, uint32_t agno, uint32_t count, uint32_t want,
                      uint32_t *got) {
-    return alloc_in(fs, agno, count, want, 1u, got);
+    int rc = alloc_in(fs, agno, count, want, 1u, got);
+    if (rc == KERR_NOSPC && xfs_txn_log_in_parts(fs, count) == KERR_OK) {
+        rc = alloc_in(fs, agno, count, want, 1u, got); /* as `xfs_alloc_raw` */
+    }
+    return rc;
 }
 
 int xfs_alloc_block(struct xfs *fs, uint32_t agno, uint32_t want, uint32_t *got) {
@@ -330,6 +367,9 @@ static int alloc_search(struct xfs *fs, uint32_t *agno, uint32_t count, uint32_t
                         uint32_t align, uint32_t *got) {
     uint32_t first = *agno < fs->agcount ? *agno : 0;
     int rc = alloc_in(fs, first, count, want, align, got);
+    if (rc == KERR_NOSPC && fs->single_group && xfs_txn_log_in_parts(fs, count) == KERR_OK) {
+        rc = alloc_in(fs, first, count, want, align, got); /* what was kept back may be given out now */
+    }
     if (rc != KERR_NOSPC || fs->single_group) {
         *agno = first;
         return rc;
@@ -351,7 +391,13 @@ static int alloc_search(struct xfs *fs, uint32_t *agno, uint32_t count, uint32_t
             return rc;
         }
     }
-    return KERR_NOSPC;
+    /* No room anywhere but, perhaps, among the blocks kept back: the log is given their freeings now
+     * (this operation is then logged in parts), and the first group is asked once more. */
+    if (xfs_txn_log_in_parts(fs, count) != KERR_OK) {
+        return KERR_NOSPC;
+    }
+    *agno = first;
+    return alloc_in(fs, first, count, want, align, got);
 }
 
 int xfs_alloc_find_room(struct xfs *fs, uint32_t *agno, uint32_t room, uint32_t *start) {

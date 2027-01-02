@@ -599,6 +599,7 @@ int xfs_log_transaction_from(struct xfs *fs, const uint64_t *cancels, uint32_t n
 /* ── transactions (xfs_txn.c) ───────────────────────────────────────────── */
 #define XFS_TXN_BLOCKS 256u
 #define XFS_TXN_LOGGED_SLOTS 8192u
+#define XFS_TXN_BUSY 32u
 #define XFS_TXN_SHADOWS 256u
 #define XFS_TXN_SHADOW_BYTES 4096u /* a larger block is logged whole, as before */
 
@@ -613,6 +614,16 @@ struct xfs_txn {
      * `committing` keeps a flush out of the commit that is under way; `freed` says the operation in hand
      * gave blocks back. */
     bool committing, freed;
+    /* **Blocks freed by operations that still wait for the log** (2027-01-02): kept out of the allocator's
+     * reach until the log has the freeing (`xfs_txn_busy`), as Linux keeps its busy extents. Logging at the
+     * end of every operation that freed a block (the first answer to the same danger) made every removal
+     * of a file with anything in it, and every replacement, a log record of its own. When the list is
+     * full the operation is logged at its end, as before. */
+    struct {
+        uint64_t lba;
+        uint32_t count;
+    } busy[XFS_TXN_BUSY];
+    uint32_t nbusy;
     uint64_t waited; /* operations that ended without a log record of their own */
     struct bbuf *joined[XFS_TXN_BLOCKS];
     uint64_t block[XFS_TXN_BLOCKS];
@@ -648,6 +659,14 @@ void xfs_txn_freed(struct xfs *fs, uint64_t fsb, uint32_t count);
  * anything that writes blocks in place, forces the log or logs something by itself. Nothing while an
  * operation is open or a commit is under way. */
 int xfs_txn_flush(struct xfs *fs);
+/* Whether any of `count` blocks from `lba` was freed by an operation that still waits for the log; `*past`
+ * is then the first block after the freed run met. The allocator gives none of them out. */
+bool xfs_txn_busy(const struct xfs *fs, uint64_t lba, uint32_t count, uint64_t *past);
+/* What waits goes to the log now though an operation is open (the allocator found no room for `wanted`
+ * blocks, and as many are kept back): the operation is then logged in parts, and counted so. KERR_NOSPC
+ * when what is kept back could not have held the run: a caller that asks for a long run and then for a
+ * block is not made to log in parts for the run. */
+int xfs_txn_log_in_parts(struct xfs *fs, uint32_t wanted);
 /* A checkpoint was taken: nothing the log holds will be replayed. */
 void xfs_txn_checkpointed(struct xfs *fs);
 bool xfs_txn_is_contents(void *self, uint64_t lba);

@@ -29,9 +29,11 @@
  * files). An operation that ends leaves its blocks joined; the set is logged as one transaction, each block
  * once as it then is and sealed once (`xfs_txn_flush`), when the log is forced (`fsync`), before a
  * checkpoint (the flusher's, within 2 s), before anything else is logged, when the set has grown to a
- * sixteenth of the log or half of what may be held, and **at the end of every operation that freed a
- * block**: a freed block may be taken by a file at once, and a file's contents go to the device with only
- * the log's own blocks ahead of them, so the freeing must be in the log's blocks by then, as it always was.
+ * sixteenth of the log or half of what may be held. **A block an operation freed is kept from the
+ * allocator until then** (`busy`, `xfs_txn_busy`): a freed block could otherwise be a file's at once, and a
+ * file's contents go to the device with only the log's own blocks ahead of them, so the freeing must be in
+ * the log's blocks before the block is anybody's again. (Up to 32 freed runs are kept back; an operation
+ * that frees more is logged at its end, and so is one that voids a logged image.)
  * A power cut loses the operations that waited, all of them or none: what the device has is a whole number
  * of operations, as before. `xfs_log_each_operation` is the control.
  *
@@ -218,6 +220,7 @@ static int commit(struct xfs *fs, struct xfs_txn *t) {
         bcache_put(fs->cache, t->joined[i]);
     }
     t->n = t->ncancel = 0;
+    t->nbusy = 0; /* the log has the freeings now: the blocks may be given out */
     t->committing = false;
     if (rc == KERR_2BIG) {
         /* A log too small to hold the transaction (a test's, of a few
@@ -265,6 +268,7 @@ void xfs_txn_attach(struct xfs *fs) {
     forget_the_shadows(t);
     t->fs = fs;
     t->depth = 0;
+    t->nbusy = 0;
     bcache_set_dirty_hook(fs->cache, joined_hook, t);
 }
 
@@ -284,6 +288,30 @@ static bool logged_now(const struct xfs *fs, const struct xfs_txn *t) {
     most = of_the_log < most ? of_the_log : most;
     return each_operation_logged || t->freed || t->ncancel != 0 || t->n >= most || !xfs_writable(fs) ||
            fs->log_cache == NULL;
+}
+
+bool xfs_txn_busy(const struct xfs *fs, uint64_t lba, uint32_t count, uint64_t *past) {
+    const struct xfs_txn *t = txn_of(fs);
+    for (uint32_t i = 0; i < t->nbusy; i++) {
+        if (lba < t->busy[i].lba + t->busy[i].count && t->busy[i].lba < lba + count) {
+            *past = t->busy[i].lba + t->busy[i].count;
+            return true;
+        }
+    }
+    return false;
+}
+
+int xfs_txn_log_in_parts(struct xfs *fs, uint32_t wanted) {
+    struct xfs_txn *t = txn_of(fs);
+    uint64_t kept = 0;
+    for (uint32_t i = 0; i < t->nbusy; i++) {
+        kept += t->busy[i].count;
+    }
+    if (t->committing || kept < wanted) {
+        return KERR_NOSPC; /* what is kept back could not have held the run: there is no room */
+    }
+    t->rolled++;
+    return commit(fs, t);
 }
 
 int xfs_txn_flush(struct xfs *fs) {
@@ -339,7 +367,12 @@ static void unjoin(struct xfs *fs, struct xfs_txn *t, uint64_t lba) {
 void xfs_txn_freed(struct xfs *fs, uint64_t fsb, uint32_t count) {
     struct xfs_txn *t = txn_of(fs);
     uint64_t lba = xfs_fsb_to_block(fs, fsb);
-    t->freed = true; /* the operation is logged at its end: the block may be a file's a moment later */
+    if (t->depth != 0 && t->nbusy < XFS_TXN_BUSY) {
+        t->busy[t->nbusy].lba = lba, t->busy[t->nbusy].count = count; /* kept from the allocator until logged */
+        t->nbusy++;
+    } else if (t->depth != 0) {
+        t->freed = true; /* no room to keep it back: the operation is logged at its end */
+    }
     for (uint32_t i = 0; i < count; i++) {
         if (t->shadow_of[shadow_slot(lba + i)] == lba + i + 1u) {
             t->shadow_of[shadow_slot(lba + i)] = 0; /* freed: the next thing in it is logged whole */
