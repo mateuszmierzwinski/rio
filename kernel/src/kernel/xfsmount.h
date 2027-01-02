@@ -195,7 +195,11 @@ void xfsmount_lately_counts(uint64_t *from_memory, uint64_t *walked);
 struct xfsmount_made {
     uint64_t volume, ino; /* the new file, as the page cache names files; ino 0: nothing was made */
 };
-int xfsmount_make_file(const char *dir, const char *leaf, uint32_t permissions, bool *made, struct xfsmount_made *what);
+/* Whether the caller may add a name to a directory with this owner, group and mode: asked by
+ * `xfsmount_make_file` of the directory it has looked up, when the name is not there (NULL: not asked). */
+typedef bool (*xfsmount_may_fn)(uint32_t uid, uint32_t gid, uint32_t mode);
+int xfsmount_make_file(const char *dir, const char *leaf, uint32_t permissions, xfsmount_may_fn may_add, bool *made,
+                       struct xfsmount_made *what);
 
 int xfsmount_write_at(const char *dir, const char *leaf, uint64_t off, const void *bytes,
                       uint32_t len);

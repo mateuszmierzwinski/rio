@@ -1156,7 +1156,7 @@ static int made_or_opened(const struct writefile *w, const char *path, uint32_t 
                           struct xfsmount_made *what) {
     bool made = false;
     int rc = existed ? KERR_NOTSUP
-                     : KCOST(KCOST_OPENW_CREATE, xfsmount_make_file(w->dir, w->leaf, xfsmount_create_permissions(mode & 07777u), &made, what));
+                     : KCOST(KCOST_OPENW_CREATE, xfsmount_make_file(w->dir, w->leaf, xfsmount_create_permissions(mode & 07777u), NULL, &made, what));
     if (rc == KERR_OK && made) {
         return KERR_OK;
     }
@@ -1168,22 +1168,50 @@ static int made_or_opened(const struct writefile *w, const char *path, uint32_t 
     return rc != KERR_OK ? rc : KCOST(KCOST_OPENW_MODE, apply_create_mode(path, existed, mode));
 }
 
-static int open_for_writing(const char *path, uint32_t flags, uint32_t mode) {
-    struct writefile *w;
-    struct file *f;
-    struct xfsmount_made what = {0};
-    bool existed = false;
-    int rc = KCOST(KCOST_OPENW_MAY_WRITE, writable_open(path, flags, &existed));
+/* Adding a name to a directory: write and search permission on it (perm.h's `perm_may_change_entry`). */
+static bool may_add_a_name(uint32_t uid, uint32_t gid, uint32_t mode) {
+    return uspace_may_access(uid, gid, mode, ACCESS_WRITE | ACCESS_EXEC);
+}
+
+/* **A file that is not there is made at once, its directory asked for leave by the call that makes it**
+ * (2027-01-02). An open that creates first asked whether the name was there and whether the directory may
+ * be written, two walks of the path, and then made the file with a third. `*made` false with KERR_OK: the
+ * name is there already, or the path is not on this kernel's XFS, and the open goes on as before. */
+static int made_with_leave(const struct writefile *w, uint32_t mode, bool *made, struct xfsmount_made *what) {
+    int rc = KCOST(KCOST_OPENW_CREATE, xfsmount_make_file(w->dir, w->leaf, xfsmount_create_permissions(mode & 07777u),
+                                                           may_add_a_name, made, what));
+    return rc == KERR_NOTSUP ? KERR_OK : rc;
+}
+
+/* An open for writing of a file that is there (or on another filesystem): its leave asked, what was cached
+ * of it forgotten, and made or cut as the flags say. */
+static int opened_as_before(const struct writefile *w, const char *path, uint32_t flags, uint32_t mode, bool *existed,
+                            struct xfsmount_made *what) {
+    int rc = KCOST(KCOST_OPENW_MAY_WRITE, writable_open(path, flags, existed));
     if (rc != KERR_OK) {
         return rc;
     }
     KCOST_VOID(KCOST_OPENW_FORGET_CACHED, filecache_forget_path(path));
+    return made_or_opened(w, path, flags, *existed, mode, what);
+}
+
+static int open_for_writing(const char *path, uint32_t flags, uint32_t mode) {
+    struct writefile *w;
+    struct file *f;
+    struct xfsmount_made what = {0};
+    bool existed = false, made = false;
+    int rc;
     w = writefile_claim();
     if (w == NULL) {
         return KERR_NOMEM;
     }
     rc = split_path(path, w->dir, w->leaf) != KERR_OK ? KERR_INVAL : KERR_OK;
-    rc = rc != KERR_OK ? rc : made_or_opened(w, path, flags, existed, mode, &what);
+    if (rc == KERR_OK && (flags & O_CREAT) != 0) {
+        rc = made_with_leave(w, mode, &made, &what);
+    }
+    if (rc == KERR_OK && !made) {
+        rc = opened_as_before(w, path, flags, mode, &existed, &what);
+    }
     f = rc == KERR_OK ? file_new(&writefile_ops, w, flags & (O_ACCMODE | O_APPEND | O_NONBLOCK | O_CLOEXEC)) : NULL;
     if (f == NULL) {
         w->used = false;

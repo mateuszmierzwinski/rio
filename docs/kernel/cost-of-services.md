@@ -367,6 +367,18 @@ waits. The lock's port may now promise "idle, and nobody else can come until you
 the kernel's callers hold the kernel lock), and a block that is there is handed out on that promise. The
 port still lets the other harts in when the caller has held the kernel lock long, as every take did.
 
+**An open that creates asks the directory's leave inside the create (2027-01-02, 06:25): create 95 us,
+replace 175.** It first asked whether the name was there and whether its directory may be written: two
+walks of the path, then a third to make the file. The call that makes the file has the directory's inode in
+hand and asks then (`xfsmount_make_file` with a `may_add`); a name that is there already goes the old way.
+`tests/userland/createperm` holds the answers as root and as nobody (EACCES in a directory it may not write,
+let in where it may, ENOENT, EEXIST, EISDIR), Linux the reference.
+
+**Found by that test, and not changed here: on RIO a new file is root's whoever made it.** A file nobody
+(uid 65534) creates in a directory everybody may write is owned by uid 0, so its maker cannot open it again
+for writing; Linux gives it to its maker. Nothing in tonight's work made or changed that (the kernel before
+it answers the same). The test says so in a note and stops its checks there.
+
 What a transaction still is: the operation 26 us, **each block's whole checksum 49 us**, the compare and the
 record 36, the record's pack, checksum and store 23, the blocks let go and kept 12. Next: the blocks'
 checksums made when a block is written in place and not at each transaction; then what an `open` and an

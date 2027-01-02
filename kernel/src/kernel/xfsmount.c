@@ -2178,7 +2178,8 @@ int xfsmount_mkdir(const char *path, uint32_t mode) {
  * settled into a shape — a function holds *one* inode and hands its caller a
  * number. */
 __attribute__((noinline)) static int find_or_make_leaf_as(struct xfs *vol, const char *within, const char *leaf,
-                                                           uint32_t permissions, bool *made, uint64_t *ino) {
+                                                           uint32_t permissions, xfsmount_may_fn may_add, bool *made,
+                                                           uint64_t *ino) {
     uint32_t leaflen = name_length(leaf);
     struct xfs_inode parent;
     int rc = look_up_held(vol, within[0] == '\0' ? "/" : within, &parent);
@@ -2189,6 +2190,9 @@ __attribute__((noinline)) static int find_or_make_leaf_as(struct xfs *vol, const
         return KERR_NOTDIR;
     }
     rc = xfs_dir_lookup(vol, &parent, leaf, leaflen, ino);
+    if (rc == KERR_NOENT && may_add != NULL && !may_add(parent.uid, parent.gid, parent.mode)) {
+        return KERR_ACCES; /* asked of the directory this call has in hand: no walk of the path to ask it first */
+    }
     if (rc == KERR_NOENT) {
         rc = xfs_create(vol, &parent, leaf, leaflen, 0100000u | (permissions & 07777u), now_seconds(), ino);
         *made = rc == KERR_OK;
@@ -2202,7 +2206,8 @@ __attribute__((noinline)) static int find_or_make_leaf_as(struct xfs *vol, const
  * creates used to be three: the file made with a default mode, then truncated though it was new and empty,
  * then given its mode. `*made` says whether this call made it; a file that was there already is left as it
  * is, for the caller to treat as an existing file. KERR_NOTSUP for a path that is not on this kernel's XFS. */
-int xfsmount_make_file(const char *dir, const char *leaf, uint32_t permissions, bool *made, struct xfsmount_made *what) {
+int xfsmount_make_file(const char *dir, const char *leaf, uint32_t permissions, xfsmount_may_fn may_add, bool *made,
+                       struct xfsmount_made *what) {
     const char *in = NULL, *within = NULL;
     struct xfs *vol;
     uint64_t ino = 0;
@@ -2213,7 +2218,7 @@ int xfsmount_make_file(const char *dir, const char *leaf, uint32_t permissions, 
         return KERR_NOTSUP;
     }
     vol = enter_path_keeping_names(dir, &within);
-    rc = vol == NULL ? KERR_NODEV : find_or_make_leaf_as(vol, within, leaf, permissions, made, &ino);
+    rc = vol == NULL ? KERR_NODEV : find_or_make_leaf_as(vol, within, leaf, permissions, may_add, made, &ino);
     if (vol != NULL && rc == KERR_OK && *made) {
         keep_the_name_now(vol, within, leaf, ino); /* what was kept of the name said it was not there */
     } else if (vol != NULL) {
@@ -2242,7 +2247,7 @@ static int write_leaf_in(struct xfs *vol, const char *within, const struct leaf_
     uint64_t ino = 0;
     uint32_t put = 0;
     bool made = false;
-    int rc = KCOST(KCOST_WRITE_XFS, find_or_make_leaf_as(vol, within, w->leaf, create_permissions(0666u), &made, &ino));
+    int rc = KCOST(KCOST_WRITE_XFS, find_or_make_leaf_as(vol, within, w->leaf, create_permissions(0666u), NULL, &made, &ino));
     if (made || rc != KERR_OK) {
         forget_the_name(vol, within, w->leaf);
     }
