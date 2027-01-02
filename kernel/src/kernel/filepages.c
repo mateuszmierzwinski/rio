@@ -49,14 +49,29 @@ static bool page_shared(void *self, uint64_t token) {
     return mem_page_shares((phys_t)token) > 1u;
 }
 
+/* **A table of one page is one page frame** (2027-01-02): the heap puts its header before a block, so a
+ * table of exactly a page was a run of two frames, looked for and zeroed for the first write to every new
+ * file. A table from here begins on a page's boundary; one from the heap never does, which is how
+ * `table_free` tells them apart. */
 static void *table_new(void *self, uint32_t bytes) {
+    phys_t frame = 0;
     (void)self;
-    return kzalloc(bytes);
+    if (bytes != PAGE_SIZE) {
+        return kzalloc(bytes);
+    }
+    if (mem_alloc_pages(1, 1, &frame) != KERR_OK) {
+        return NULL;
+    }
+    return __builtin_memset(mmu_phys_to_virt(frame), 0, PAGE_SIZE);
 }
 
 static void table_free(void *self, void *table) {
     (void)self;
-    kfree(table);
+    if (((uintptr_t)table & (PAGE_SIZE - 1u)) == 0) {
+        (void)mem_free_pages(mmu_virt_to_phys(table), 1);
+    } else {
+        kfree(table);
+    }
 }
 
 static int fs_read(void *self, uint64_t volume, uint64_t ino, uint64_t off, uint8_t *buf, uint32_t len,

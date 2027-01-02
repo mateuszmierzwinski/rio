@@ -379,6 +379,15 @@ let in where it may, ENOENT, EEXIST, EISDIR), Linux the reference.
 for writing; Linux gives it to its maker. Nothing in tonight's work made or changed that (the kernel before
 it answers the same). The test says so in a note and stops its checks there.
 
+**A first write to a new file asked the heap for a page and got a search (2027-01-02, 06:45): replace 161
+us; create 94.** The seven bytes `kbench` writes cost 12 us. The page cache's table for a file's first 512
+pages is exactly one page, the heap puts a 16-byte header before every block, so the table was a run of two
+page frames, and a run is looked for among the low frames, which are soon full of single free ones: 20,000
+cycles (`/proc/primcost`: a zeroed 4 KiB block from the heap and back, 21,800 cycles; 64 bytes, 90). Three
+changes: the cache's one-page tables are a page frame each (`table_new` in filepages.c); the frame
+allocator looks for a run after the last run it found before it starts from the bottom (`run_hint`, the
+heap's 4 KiB block now 6,100 cycles); and `kheap_zalloc` zeroes in words.
+
 What a transaction still is: the operation 26 us, **each block's whole checksum 49 us**, the compare and the
 record 36, the record's pack, checksum and store 23, the blocks let go and kept 12. Next: the blocks'
 checksums made when a block is written in place and not at each transaction; then what an `open` and an

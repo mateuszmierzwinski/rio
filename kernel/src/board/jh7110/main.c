@@ -4276,6 +4276,8 @@ static uint32_t primcost_file(char *out, uint32_t room) {
     PRIMCOST("uspace_charge_user_time", uspace_charge_user_time(0));
     PRIMCOST("fd_done", fd_done());
     PRIMCOST("sched_arm_timer", sched_arm_timer());
+    PRIMCOST("kzalloc_4k_and_kfree", kfree(kzalloc(4096u)));
+    PRIMCOST("kzalloc_64_and_kfree", kfree(kzalloc(64u)));
     {
         uint64_t x[4];
         xfsmount_primcosts(x);

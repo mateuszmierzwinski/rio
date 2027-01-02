@@ -130,8 +130,11 @@ static uint32_t next_free(const struct pmm *p, uint32_t i) {
  * used frame, and no run can start before that one: the search goes on after
  * it. (Going on one frame further counted the same run again for each of its
  * frames: 94 ms for 4 MiB on the board, with the kernel lock held.) */
+static int alloc_run_from(struct pmm *p, uint64_t i, uint32_t npages, uint32_t align, uint32_t *index);
+
 static int alloc_run(struct pmm *p, uint32_t npages, uint32_t align, uint32_t *index) {
     uint64_t i;
+    int rc = KERR_NOMEM;
     /* **From the lowest word that may have a free frame, not from frame 0** (the Firefox investigation,
      * 2027-01-01: a read of one cached page asked for a run and walked 2,500 full words of the bitmap to
      * reach the first free one, every time). `low` only ever says too little: a free lowers it, and this
@@ -140,6 +143,16 @@ static int alloc_run(struct pmm *p, uint32_t npages, uint32_t align, uint32_t *i
         p->low++;
     }
     i = (uint64_t)p->low * 32u;
+    if (p->run_hint > i && p->run_hint < p->npages) {
+        rc = alloc_run_from(p, p->run_hint, npages, align, index); /* past the last run first */
+    }
+    rc = rc == KERR_OK ? rc : alloc_run_from(p, i, npages, align, index);
+    p->run_hint = rc == KERR_OK ? *index + npages : 0u;
+    return rc;
+}
+
+/* The first run of `npages` free frames at or after frame `i` whose start is a multiple of `align`. */
+static int alloc_run_from(struct pmm *p, uint64_t i, uint32_t npages, uint32_t align, uint32_t *index) {
     while (i + npages <= p->npages) {
         uint32_t free_at = next_free(p, (uint32_t)i);
         uint32_t n;

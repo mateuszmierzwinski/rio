@@ -1,3 +1,4 @@
+#include "core/bytes.h"
 #include "core/kheap.h"
 
 #include "core/errno.h"
@@ -115,8 +116,10 @@ void *kheap_alloc(struct kheap *h, size_t n) {
 
 void *kheap_zalloc(struct kheap *h, size_t n) {
     uint8_t *p = kheap_alloc(h, n);
-    for (size_t i = 0; p != NULL && i < n; i++) {
-        p[i] = 0;
+    if (p != NULL) {
+        /* In words (2027-01-02): a byte at a time, a zeroed page from here was 16,000 cycles, and every
+         * table, buffer and record the kernel asks for zeroed came through this loop. */
+        (void)memset(p, 0, n);
     }
     return p;
 }

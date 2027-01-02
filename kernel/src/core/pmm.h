@@ -27,6 +27,10 @@ struct pmm {
     uint32_t free;     /* frames currently free */
     uint32_t hint;     /* word index where the next single-page search starts */
     uint32_t low;      /* no word below this one has a free frame: where a search for a run starts */
+    /* Where the last run was found, and one frame past it: the next run is looked for from there first
+     * (2027-01-02). The low frames are soon full of single free ones, and a run of two was looked for
+     * through all of them every time: 20,000 cycles for a heap block a header over one page. */
+    uint32_t run_hint;
 
     /* **How many address spaces are using each frame**, when the caller has
      * given the allocator somewhere to keep it.
