@@ -380,6 +380,48 @@ void xfsmount_log_chunks(uint64_t *logged, uint64_t *spared) {
     }
 }
 
+static int enter_and_look_up(const char *path, bool exclusive, struct xfs **vol, struct xfs_inode *ip);
+
+/* What the filesystem's smallest steps cost on the root volume, in cycles each, for `/proc/primcost`: a block
+ * of the cache taken and let go, one inode read, a group's inode header fetched, a path looked up. */
+void xfsmount_primcosts(uint64_t out[4]) {
+    struct xfs_inode ip;
+    struct bbuf *b = NULL;
+    uint8_t *agi = NULL;
+    uint64_t t[5];
+    out[0] = out[1] = out[2] = out[3] = 0;
+    if (!mounted) {
+        return;
+    }
+    __asm__ volatile("rdcycle %0" : "=r"(t[0]));
+    for (uint32_t i = 0; i < 2000u; i++) {
+        if (bcache_get(fs.cache, 64u + i % 4u, &b) == KERR_OK) {
+            bcache_put(fs.cache, b);
+        }
+    }
+    __asm__ volatile("rdcycle %0" : "=r"(t[1]));
+    for (uint32_t i = 0; i < 2000u; i++) {
+        (void)xfs_inode_read(&fs, fs.rootino, &ip);
+    }
+    __asm__ volatile("rdcycle %0" : "=r"(t[2]));
+    for (uint32_t i = 0; i < 2000u; i++) {
+        if (xfs_agi_get(&fs, 0, &b, &agi) == KERR_OK) {
+            bcache_put(fs.cache, b);
+        }
+    }
+    __asm__ volatile("rdcycle %0" : "=r"(t[3]));
+    for (uint32_t i = 0; i < 2000u; i++) {
+        struct xfs *vol = NULL;
+        if (enter_and_look_up("/etc/hostname", SHARED, &vol, &ip) == KERR_OK) {
+            leave_volume(vol);
+        }
+    }
+    __asm__ volatile("rdcycle %0" : "=r"(t[4]));
+    for (uint32_t i = 0; i < 4u; i++) {
+        out[i] = (t[i + 1u] - t[i]) / 2000u;
+    }
+}
+
 uint64_t xfsmount_operations_waited(void) {
     return mounted ? xfs_txn_waited(&fs) : 0u;
 }
@@ -612,9 +654,11 @@ static struct xfs *enter_path_keeping_names(const char *path, const char **withi
  * one name, under the exclusive hold. Its slot is found as a lookup finds it, by the path's text; the
  * directory's path is taken with and without a `/` at its end, and a path too long to be kept has no entry.
  * (The first version looked through all 4,096 entries for the last component: 600 KiB read for one name.) */
-static void forget_the_name(const struct xfs *vol, const char *within, const char *leaf) {
-    char path[NAME_TEXT + 2u];
+/* `within` and `leaf` spelt as one path, as a lookup spells it: its length, or 0 when it is too long to
+ * be kept (`*too_long`: even the directory does not fit, and nothing can be said of its names). */
+static uint32_t spell_the_name(const char *within, const char *leaf, char *path, bool *too_long) {
     uint32_t n = 0, leaflen = name_length(leaf);
+    *too_long = false;
     while (within[n] != '\0' && n < NAME_TEXT) {
         path[n] = within[n];
         n++;
@@ -623,21 +667,54 @@ static void forget_the_name(const struct xfs *vol, const char *within, const cha
         n--; /* the root, or a directory spelt with its slash */
     }
     if (within[n] != '\0' && within[n] != '/') {
-        xfsmount_forget_names(); /* too long to spell here: everything, rather than a name left standing */
-        return;
+        *too_long = true;
+        return 0;
     }
     if (n + 1u + leaflen > NAME_TEXT) {
-        return; /* no entry is that long */
+        return 0; /* no entry is that long */
     }
     path[n++] = '/';
     for (uint32_t i = 0; i < leaflen; i++) {
         path[n++] = leaf[i];
     }
-    {
+    return n;
+}
+
+static void forget_the_name(const struct xfs *vol, const char *within, const char *leaf) {
+    char path[NAME_TEXT + 2u];
+    bool too_long = false;
+    uint32_t n = spell_the_name(within, leaf, path, &too_long);
+    if (too_long) {
+        xfsmount_forget_names(); /* too long to spell here: everything, rather than a name left standing */
+    } else if (n != 0) {
         struct name_entry *e = name_slot(vol, path, n);
         if (name_is(e, vol, path, n)) {
             e->as_of = 0;
         }
+    }
+}
+
+/* **What the holder has just made of a name, kept** (2027-01-02): `ino` for a name it made, 0 for one it
+ * removed. Forgetting the name instead sent the next question about it (is it a link, may it be written,
+ * which pages are its) to the directory on the disk: 6 to 8 us after every file made and every file
+ * removed. Under the exclusive hold that made the change, so nobody has looked meanwhile. */
+static void keep_the_name_now(struct xfs *vol, const char *within, const char *leaf, uint64_t ino) {
+    char path[NAME_TEXT + 2u];
+    bool too_long = false;
+    uint32_t n = spell_the_name(within, leaf, path, &too_long);
+    struct name_entry *e;
+    if (too_long) {
+        xfsmount_forget_names();
+        return;
+    }
+    if (n == 0 || names_off || names_paused != 0) {
+        return;
+    }
+    e = name_slot(vol, path, n);
+    *e = (struct name_entry){.as_of = names_as_of, .vol = vol, .ino = ino, .rc = ino != 0 ? KERR_OK : KERR_NOENT,
+                             .len = (uint16_t)n, .kind = NAME_UNKNOWN};
+    for (uint32_t i = 0; i < n; i++) {
+        e->text[i] = path[i];
     }
 }
 
@@ -1771,7 +1848,11 @@ static int remove_in(struct xfs *vol, const char *within, bool directory) {
     forget_the_name(vol, parent, leaf); /* before the name goes, and again after: nothing kept of it either way */
     rc = directory ? xfs_rmdir(vol, &dir, leaf, len, now_seconds())
                    : KCOST(KCOST_UNLINK_XFS, xfs_unlink(vol, &dir, leaf, len, now_seconds()));
-    forget_the_name(vol, parent, leaf);
+    if (rc == KERR_OK && !directory) {
+        keep_the_name_now(vol, parent, leaf, 0); /* gone: the next to ask is told so without a search */
+    } else {
+        forget_the_name(vol, parent, leaf);
+    }
     return rc != KERR_OK ? rc : KCOST(KCOST_UNLINK_SETTLE, settle_later(vol));
 }
 
@@ -2133,8 +2214,10 @@ int xfsmount_make_file(const char *dir, const char *leaf, uint32_t permissions, 
     }
     vol = enter_path_keeping_names(dir, &within);
     rc = vol == NULL ? KERR_NODEV : find_or_make_leaf_as(vol, within, leaf, permissions, made, &ino);
-    if (vol != NULL) {
-        forget_the_name(vol, within, leaf); /* made or not: what was kept of the name said it was not there */
+    if (vol != NULL && rc == KERR_OK && *made) {
+        keep_the_name_now(vol, within, leaf, ino); /* what was kept of the name said it was not there */
+    } else if (vol != NULL) {
+        forget_the_name(vol, within, leaf);
     }
     if (rc == KERR_OK && *made) {
         *what = (struct xfsmount_made){.volume = vol_key(vol), .ino = ino};
@@ -2472,9 +2555,10 @@ static __attribute__((noinline)) int rename_resolved(struct xfs *vol, const char
  * that has the directory in its path is stale, and all are forgotten. A file renamed to a name no directory
  * has changes two names (2027-01-01: every rename forgot them all, and the open after it walked each
  * directory of its path on the disk again, 467 us). Anything but two plain answers counts as a directory. */
-static bool a_directory_moves(struct xfs *vol, const char *fromwithin, const char *towithin) {
+static bool a_directory_moves(struct xfs *vol, const char *fromwithin, const char *towithin, uint64_t *moved) {
     struct xfs_inode ip;
     int rc = look_up_held(vol, fromwithin, &ip);
+    *moved = rc == KERR_OK ? ip.ino : 0u;
     if (rc != KERR_OK || (ip.mode & 0170000u) == 0040000u) {
         return true;
     }
@@ -2490,15 +2574,21 @@ static int rename_in(struct xfs *vol, const char *fromwithin, const char *towith
     const char *toleaf = NULL;
     uint32_t fromlen = 0;
     uint32_t tolen = 0;
+    uint64_t moved = 0;
     int rc = dir_and_leaf(vol, fromwithin, fromdir, sizeof fromdir, &fromleaf, &fromlen);
     rc = rc != KERR_OK ? rc : dir_and_leaf(vol, towithin, todir, sizeof todir, &toleaf, &tolen);
-    if (rc != KERR_OK || a_directory_moves(vol, fromwithin, towithin)) {
+    if (rc != KERR_OK || a_directory_moves(vol, fromwithin, towithin, &moved)) {
         xfsmount_forget_names(); /* names under a directory that moves or goes are all stale */
         return rc != KERR_OK ? rc : rename_resolved(vol, fromdir, fromleaf, fromlen, todir, toleaf, tolen);
     }
     forget_the_name(vol, fromdir, fromleaf), forget_the_name(vol, todir, toleaf);
     rc = rename_resolved(vol, fromdir, fromleaf, fromlen, todir, toleaf, tolen);
-    forget_the_name(vol, fromdir, fromleaf), forget_the_name(vol, todir, toleaf);
+    if (rc == KERR_OK) {
+        keep_the_name_now(vol, fromdir, fromleaf, 0); /* the old name is gone, the new one is the file's */
+        keep_the_name_now(vol, todir, toleaf, moved);
+    } else {
+        forget_the_name(vol, fromdir, fromleaf), forget_the_name(vol, todir, toleaf);
+    }
     return rc;
 }
 

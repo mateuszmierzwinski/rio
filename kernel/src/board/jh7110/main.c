@@ -4277,6 +4277,12 @@ static uint32_t primcost_file(char *out, uint32_t room) {
     PRIMCOST("fd_done", fd_done());
     PRIMCOST("sched_arm_timer", sched_arm_timer());
     {
+        uint64_t x[4];
+        xfsmount_primcosts(x);
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "cache_block_taken_and_let_go %llu\ninode_read %llu\ngroup_header_fetched %llu\npath_looked_up %llu\n",
+                                      (unsigned long long)x[0], (unsigned long long)x[1], (unsigned long long)x[2], (unsigned long long)x[3]);
+    }
+    {
         static uint8_t pages[16u * 4096u], page[4096u];
         PRIMCOST("memcpy_4k_in_the_first_cache", (pages[i % 4096u] = (uint8_t)i, (void)__builtin_memcpy(page, pages, 4096u), sink += page[i % 4096u]));
         PRIMCOST("memcpy_4k_of_16_pages_in_turn",

@@ -183,6 +183,10 @@ void xfsmount_log_chunks(uint64_t *logged, uint64_t *spared);
  * over it (/proc, /dev, /sys, an overlay, a FAT volume, netfs). */
 bool xfsmount_is_of_the_disk(const char *path);
 
+/* For `/proc/primcost`: cycles of a cache block taken and let go, an inode read, a group header fetched and
+ * a path looked up (from memory after the first), on the root volume. */
+void xfsmount_primcosts(uint64_t out[4]);
+
 /* Path lookups answered from the last few looked up, and those that walked (`/proc/kcost`). */
 void xfsmount_lately_counts(uint64_t *from_memory, uint64_t *walked);
 

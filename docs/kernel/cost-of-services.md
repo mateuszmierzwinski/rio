@@ -350,6 +350,15 @@ search of its sleepers, for nobody. (Noted on 2027-01-01 as "94% find nobody" an
 wait now counts itself before its last look at the lock, and a give wakes only when the count is not zero.
 Four programs replacing files at once finish with the same results as before.
 
+**A name just made, removed or renamed is kept, not forgotten (2027-01-02, 05:25): create 107 us, replace
+192.** Whoever held the volume to change one name forgot that name before letting go, so the next question
+about it (is it a link, may it be written, which pages are its) went to the directory on the disk: 6 to 8 us
+after every file made and every one removed. The holder knows the answer: the new inode for a name it
+made, "no such name" for one it removed, both for a rename of a plain file. It writes that into the kept
+names instead (`keep_the_name_now`). `/proc/primcost` also times the filesystem's smallest steps now: a
+cache block taken and let go 254 cycles (it was 455 to 675 with the wake), an inode read 1,181, a group's
+header fetched 522, a path looked up from memory 718.
+
 What a transaction still is: the operation 26 us, **each block's whole checksum 49 us**, the compare and the
 record 36, the record's pack, checksum and store 23, the blocks let go and kept 12. Next: the blocks'
 checksums made when a block is written in place and not at each transaction; then what an `open` and an
