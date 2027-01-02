@@ -173,6 +173,27 @@ again: about 500 us of an `open` that creates, outside the transaction.
 logged; (b) checksums of blocks at write-back; (c) names forgotten by directory, not all at once. Each is in
 code with deep tests (`//kernel:deep`) and replay must still read what is written.
 
+### Done the same evening (Matt's goal: file operations at Linux's latency or under)
+
+| What | How | Gives |
+|---|---|---|
+| **Only what changed goes into the log** | the transaction keeps each block as the open log last had it (`shadow`, 256 blocks a volume) and logs the 128-byte chunks that differ, each run of them a region, as Linux's buffer items are; a block the log has nothing of is logged whole; the images are forgotten at every checkpoint and for every freed block. Nine chunks in ten are left out (`chunks_spared` in `/proc/kcost`). `minikern.logwhole` is the control | the record's checksum 76 to 13 us, its store 51 to 9 us |
+| **`memmove` and `memcmp` in words** | the kernel's own (`lib/kmem.c`): `memmove` went a byte at a time whenever the destination lay higher, overlapping or not, and every block copied into a log record went through it; `memcmp` always did | the record's building 63 to 36 us, with the compare that partial logging added |
+| **Names stay kept** | an exclusive hold for a change that is no name (contents, length, mode, owner, times) forgets nothing; the making and the removing of a name forget that name's own entry (`forget_the_name`); a rename, a link, a directory made, a symbolic link still forget all | the lookups after a change found in memory again |
+| **A look for who has a file open stops where the open files end** | `writers_of` walked all 2,048 slots of two tables (2 MiB) at every removal | 78 to 1 us |
+
+| `kbench`, a small directory | afternoon | now |
+|---|---|---|
+| a file made and removed | 2.43 ms | **0.72 ms** |
+| made, written, renamed over, removed | 6.0 ms | **1.0 ms** |
+| one transaction | 267 us | 145 us |
+
+What a transaction still is: the operation 26 us, **each block's whole checksum 49 us**, the compare and the
+record 36, the record's pack, checksum and store 23, the blocks let go and kept 12. Next: the blocks'
+checksums made when a block is written in place and not at each transaction; then what an `open` and an
+`unlink` do around their transaction (about 300 us of the 720 are outside every timer so far: the close, the
+descriptor, the page cache's file), and the path resolver.
+
 ## The tools
 
 | Tool | What it answers |

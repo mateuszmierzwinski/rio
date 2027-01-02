@@ -5,6 +5,8 @@
 #include "core/pagecache.h"
 #include "kernel/shmem.h"
 #include "kernel/syscall.h"
+
+#include "kernel/kcost.h"
 #include "kernel/mem.h"
 #include "kernel/memfd.h"
 
@@ -940,14 +942,14 @@ static int64_t sys_openat(struct trapframe *tf) {
                                           : O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC | O_APPEND |
                                                 O_NONBLOCK | O_CLOEXEC;
     uint64_t from = timer_ns();
-    int rc = reopened_descriptor(tf, flags);
+    int rc = KCOST(KCOST_OPENAT_REOPENED, reopened_descriptor(tf, flags));
     if (rc != KERR_NXIO) {
         return rc;
     }
     klock_tag(KLOCK_TAG_STEP + 0x111u); /* an open's breadcrumbs: a long hold's trail says which part it was in */
-    rc = path_to_open(tf, flags, path);
+    rc = KCOST(KCOST_OPENAT_PATH, path_to_open(tf, flags, path));
     klock_tag(KLOCK_TAG_STEP + 0x112u);
-    rc = rc != KERR_OK ? rc : fdobjects_open_path_mode(path, flags & keep, (uint32_t)sysarg(tf, 3));
+    rc = rc != KERR_OK ? rc : KCOST(KCOST_OPENAT_OPEN, fdobjects_open_path_mode(path, flags & keep, (uint32_t)sysarg(tf, 3)));
     klock_tag(KLOCK_TAG_STEP + 0x113u);
     slowopen_note(path, timer_ns() - from);
     if (rc >= 0) {
@@ -1193,9 +1195,9 @@ static int unlink_kind_refusal(const char *path, uint32_t flags) {
 
 static int64_t sys_unlinkat(struct trapframe *tf) {
     char path[OPEN_MAX_PATH];
-    int rc = copy_in_path_at(tf, 0, 1, path);
-    rc = rc != KERR_OK ? rc : unlink_kind_refusal(path, (uint32_t)sysarg(tf, 2));
-    rc = rc != KERR_OK ? rc : perm_may_change_entry(path);
+    int rc = KCOST(KCOST_UNLINKAT_PATH, copy_in_path_at(tf, 0, 1, path));
+    rc = rc != KERR_OK ? rc : KCOST(KCOST_UNLINKAT_KIND, unlink_kind_refusal(path, (uint32_t)sysarg(tf, 2)));
+    rc = rc != KERR_OK ? rc : KCOST(KCOST_UNLINKAT_PERM, perm_may_change_entry(path));
     if (rc != KERR_OK) {
         return rc;
     }

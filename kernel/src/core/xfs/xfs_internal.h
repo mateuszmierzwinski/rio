@@ -589,9 +589,18 @@ int xfs_log_buffers(struct xfs *fs, const uint64_t *blocks, uint32_t n);
 int xfs_log_transaction(struct xfs *fs, const uint64_t *cancels, uint32_t ncancel,
                         const uint64_t *blocks, uint32_t n);
 
+/* The same, with what each block was when the log last had it whole or in part (`before[i]`, NULL for a
+ * block the open log has nothing of): **only the 128-byte chunks that differ from it are logged**, each run
+ * of them a region, as Linux logs a buffer. A block with no chunk changed is left out. `before` itself NULL
+ * logs every block whole. */
+int xfs_log_transaction_from(struct xfs *fs, const uint64_t *cancels, uint32_t ncancel, const uint64_t *blocks,
+                             uint32_t n, const uint8_t *const *before);
+
 /* ── transactions (xfs_txn.c) ───────────────────────────────────────────── */
 #define XFS_TXN_BLOCKS 256u
 #define XFS_TXN_LOGGED_SLOTS 8192u
+#define XFS_TXN_SHADOWS 256u
+#define XFS_TXN_SHADOW_BYTES 4096u /* a larger block is logged whole, as before */
 
 struct xfs_txn {
     struct xfs *fs;  /* whose operation is inside */
@@ -602,6 +611,16 @@ struct xfs_txn {
     uint64_t cancel[XFS_TXN_BLOCKS];
     uint64_t logged[XFS_TXN_LOGGED_SLOTS]; /* a block the open log has an image of, plus one; 0: empty */
     uint32_t nlogged;
+    /* **What the open log last had of a block** (the file-operations investigation, 2027-01-01): a
+     * transaction logged each of its blocks whole, 20 KiB copied and summed twice for a change of a few
+     * hundred bytes. A block logged once since the last checkpoint is kept here as it was logged, and the next
+     * transaction logs the chunks that differ. Found by the block's number, one slot each way (a block that
+     * takes another's slot is logged whole once more). **Forgotten at every checkpoint and for every freed
+     * block**: a replay must find, under each logged chunk, the block the chunks were taken against. */
+    uint64_t shadow_of[XFS_TXN_SHADOWS]; /* the block it is of, plus one; 0: none */
+    const uint8_t *before[XFS_TXN_BLOCKS]; /* for the commit in hand: each joined block's shadow, or NULL */
+    uint8_t shadow[XFS_TXN_SHADOWS][XFS_TXN_SHADOW_BYTES];
+    uint64_t chunks_logged, chunks_spared; /* of 128 bytes: written to the log, and left out as unchanged */
     uint64_t outside; /* blocks changed outside any operation */
     uint64_t rolled;  /* transactions logged in parts */
     uint64_t unlogged; /* transactions the log was too small for: written in place at once */

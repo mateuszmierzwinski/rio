@@ -367,6 +367,13 @@ void xfsmount_forget_names(void) {
     names_as_of++;
 }
 
+void xfsmount_log_chunks(uint64_t *logged, uint64_t *spared) {
+    *logged = *spared = 0;
+    if (mounted) {
+        xfs_txn_chunks(&fs, logged, spared);
+    }
+}
+
 void xfsmount_name_counts(uint64_t *found, uint64_t *searched) {
     *found = names_found;
     *searched = names_searched;
@@ -575,6 +582,51 @@ static struct xfs *enter_path(const char *path, const char **within, bool exclus
     return enter_volume(owner_of(path, within), exclusive);
 }
 
+static uint32_t name_length(const char *name); /* below */
+
+/* **Entered to change something that is no name** (a file's contents, length, mode, owner, times), or one
+ * name that the caller then forgets by itself (`forget_the_name`): the names kept stay (the
+ * file-operations investigation, 2027-01-01: every exclusive hold forgot them all, so the `open` after any
+ * write walked its path through the directories' blocks again, half a millisecond of it). What a name is kept
+ * as is an inode's number and whether it is a directory, a link or neither, and none of these changes that. */
+static struct xfs *enter_path_keeping_names(const char *path, const char **within) {
+    *within = path;
+    return enter_volume_for(owner_of(path, within), EXCLUSIVE, false);
+}
+
+/* The kept name of `leaf` in the directory `within` of `vol`, forgotten: for the making or the removing of
+ * one name, under the exclusive hold. Its slot is found as a lookup finds it, by the path's text; the
+ * directory's path is taken with and without a `/` at its end, and a path too long to be kept has no entry.
+ * (The first version looked through all 4,096 entries for the last component: 600 KiB read for one name.) */
+static void forget_the_name(const struct xfs *vol, const char *within, const char *leaf) {
+    char path[NAME_TEXT + 2u];
+    uint32_t n = 0, leaflen = name_length(leaf);
+    while (within[n] != '\0' && n < NAME_TEXT) {
+        path[n] = within[n];
+        n++;
+    }
+    while (n > 0 && path[n - 1u] == '/') {
+        n--; /* the root, or a directory spelt with its slash */
+    }
+    if (within[n] != '\0' && within[n] != '/') {
+        xfsmount_forget_names(); /* too long to spell here: everything, rather than a name left standing */
+        return;
+    }
+    if (n + 1u + leaflen > NAME_TEXT) {
+        return; /* no entry is that long */
+    }
+    path[n++] = '/';
+    for (uint32_t i = 0; i < leaflen; i++) {
+        path[n++] = leaf[i];
+    }
+    {
+        struct name_entry *e = name_slot(vol, path, n);
+        if (name_is(e, vol, path, n)) {
+            e->as_of = 0;
+        }
+    }
+}
+
 /* The root filesystem, entered — what the root-relative calls act on. */
 static struct xfs *enter_root(bool exclusive) {
     return enter_volume(mounted ? &fs : NULL, exclusive);
@@ -588,7 +640,7 @@ static __attribute__((noinline)) int enter_and_look_up(const char *path, bool ex
                                                         struct xfs **vol, struct xfs_inode *ip) {
     const char *within = NULL;
     int rc;
-    *vol = enter_path(path, &within, exclusive);
+    *vol = exclusive ? enter_path_keeping_names(path, &within) : enter_path(path, &within, exclusive);
     within = within[0] == '\0' ? "/" : within;
     /* The names kept only under a shared hold: an exclusive one is about to
      * change them, and would leave what it looked up here behind. */
@@ -1638,8 +1690,10 @@ static int remove_in(struct xfs *vol, const char *within, bool directory) {
         return rc;
     }
     len = name_length(leaf);
+    forget_the_name(vol, parent, leaf); /* before the name goes, and again after: nothing kept of it either way */
     rc = directory ? xfs_rmdir(vol, &dir, leaf, len, now_seconds())
                    : KCOST(KCOST_UNLINK_XFS, xfs_unlink(vol, &dir, leaf, len, now_seconds()));
+    forget_the_name(vol, parent, leaf);
     return rc != KERR_OK ? rc : KCOST(KCOST_UNLINK_SETTLE, settle_later(vol));
 }
 
@@ -1650,7 +1704,7 @@ static int remove_path(const char *path, bool directory) {
         return m->ops->unlink(m->self, in);
     }
     const char *within = NULL;
-    struct xfs *vol = KCOST(KCOST_UNLINK_ENTER, enter_path(path, &within, EXCLUSIVE));
+    struct xfs *vol = KCOST(KCOST_UNLINK_ENTER, enter_path_keeping_names(path, &within));
     int rc = vol == NULL ? KERR_NODEV : remove_in(vol, within, directory);
     KCOST_VOID(KCOST_UNLINK_LEAVE, leave_volume(vol));
     return rc;
@@ -1983,12 +2037,6 @@ __attribute__((noinline)) static int find_or_make_leaf_as(struct xfs *vol, const
     return rc;
 }
 
-static int find_or_make_leaf(struct xfs *vol, const char *within, const char *leaf, uint32_t leaflen, uint64_t *ino) {
-    bool made = false;
-    (void)leaflen;
-    return find_or_make_leaf_as(vol, within, leaf, create_permissions(0666u), &made, ino);
-}
-
 /* **A new file made whole in one transaction**: there with the mode its creator asked for and nothing in it,
  * or not there at all (the file-operations investigation, 2027-01-01; Matt: "This should be 1 transaction...
  * If there is a power cut in between ... we just created file that do not have mode applied"). An `open` that
@@ -2004,8 +2052,11 @@ int xfsmount_make_file(const char *dir, const char *leaf, uint32_t permissions, 
     if (vfs_resolve(dir, &in) != NULL) {
         return KERR_NOTSUP;
     }
-    vol = enter_path(dir, &within, EXCLUSIVE);
+    vol = enter_path_keeping_names(dir, &within);
     rc = vol == NULL ? KERR_NODEV : find_or_make_leaf_as(vol, within, leaf, permissions, made, &ino);
+    if (vol != NULL) {
+        forget_the_name(vol, within, leaf); /* made or not: what was kept of the name said it was not there */
+    }
     rc = rc != KERR_OK ? rc : settle_later(vol);
     leave_volume(vol);
     return rc;
@@ -2025,7 +2076,11 @@ static int write_leaf_in(struct xfs *vol, const char *within, const struct leaf_
     struct xfs_inode file;
     uint64_t ino = 0;
     uint32_t put = 0;
-    int rc = KCOST(KCOST_WRITE_XFS, find_or_make_leaf(vol, within, w->leaf, name_length(w->leaf), &ino));
+    bool made = false;
+    int rc = KCOST(KCOST_WRITE_XFS, find_or_make_leaf_as(vol, within, w->leaf, create_permissions(0666u), &made, &ino));
+    if (made || rc != KERR_OK) {
+        forget_the_name(vol, within, w->leaf);
+    }
     rc = rc != KERR_OK ? rc : xfs_inode_read(vol, ino, &file);
     if (rc != KERR_OK) {
         return rc;
@@ -2073,7 +2128,7 @@ static int write_leaf(const struct leaf_write *w) {
     if (w->len != 0) {
         tell_the_cache_of_leaf(w); /* an empty write only makes the file: its contents stay */
     }
-    struct xfs *vol = enter_path(w->dir, &within, EXCLUSIVE);
+    struct xfs *vol = enter_path_keeping_names(w->dir, &within);
     int rc = vol == NULL ? KERR_NODEV : write_leaf_in(vol, within, w);
     leave_volume(vol);
     return rc;

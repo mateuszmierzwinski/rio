@@ -632,35 +632,90 @@ int xfs_log_regions(struct xfs *fs, const struct xfs_log_region *regions, uint32
 
 /* ── whole blocks (plan K6.2) ──────────────────────────────────────────── */
 
-/* A buffer item's format for one cache block, every chunk of it logged:
- * its length in bytes. */
-static uint32_t put_buf_format(const struct xfs *fs, uint8_t *blf, uint64_t block) {
+/* Which of a block's 128-byte chunks go into the log: every one when nothing is known of what the log has
+ * of it (`before` NULL), those that differ from `before` otherwise. How many are set; `*runs` the runs of
+ * set bits, each of which is a region. */
+static uint32_t chunk_map(const struct xfs *fs, const uint8_t *now, const uint8_t *before, uint32_t *map, uint32_t *runs) {
+    uint32_t bs = fs->cache->dev->block_size, chunks = bs / BLF_CHUNK, set = 0;
+    bool in_run = false;
+    *runs = 0;
+    for (uint32_t w = 0; w < XFS_LOG_BLF_WORDS_MAX; w++) {
+        map[w] = 0;
+    }
+    for (uint32_t i = 0; i < chunks; i++) {
+        bool differs = before == NULL || __builtin_memcmp(now + i * BLF_CHUNK, before + i * BLF_CHUNK, BLF_CHUNK) != 0;
+        if (differs) {
+            map[i / 32u] |= (uint32_t)1 << (i % 32u);
+            set++;
+            *runs += in_run ? 0u : 1u;
+        }
+        in_run = differs;
+    }
+    return set;
+}
+
+/* A buffer item's format for one cache block with the chunks of `map` logged, in `runs` regions: its length
+ * in bytes. */
+static uint32_t put_buf_format(const struct xfs *fs, uint8_t *blf, uint64_t block, const uint32_t *map, uint32_t runs) {
     uint32_t bs = fs->cache->dev->block_size, chunks = bs / BLF_CHUNK, words = (chunks + 31u) / 32u;
     zero(blf, BLF_DATA_MAP + words * 4u);
     put_le16(blf, XFS_LI_BUF);
-    put_le16(blf + BLF_SIZE, 2); /* the format and one run of data */
+    put_le16(blf + BLF_SIZE, (uint16_t)(1u + runs)); /* the format and a region for each run of chunks */
     put_le16(blf + BLF_LEN, (uint16_t)(bs / XLOG_SECTOR));
     put_le64(blf + BLF_BLKNO, block * (bs / XLOG_SECTOR));
     put_le32(blf + BLF_MAP_SIZE, words);
-    for (uint32_t i = 0; i < chunks; i++) {
-        blf[BLF_DATA_MAP + i / 8u] |= (uint8_t)(1u << (i % 8u));
+    for (uint32_t w = 0; w < words; w++) {
+        put_le32(blf + BLF_DATA_MAP + w * 4u, map[w]);
     }
     return BLF_DATA_MAP + words * 4u;
 }
 
-/* One block as an item of the open transaction: its format, then its bytes
- * as they stand in the cache. */
-static int put_buffer(struct xfs *fs, uint64_t block) {
+/* Each run of the map's chunks as an operation of its own. */
+static int put_the_runs(struct xfs *fs, const uint8_t *data, const uint32_t *map) {
+    uint32_t chunks = fs->cache->dev->block_size / BLF_CHUNK, start = 0;
+    int rc = KERR_OK;
+    while (rc == KERR_OK && start < chunks) {
+        uint32_t end;
+        if ((map[start / 32u] & ((uint32_t)1 << (start % 32u))) == 0) {
+            start++;
+            continue;
+        }
+        end = start;
+        while (end < chunks && (map[end / 32u] & ((uint32_t)1 << (end % 32u))) != 0) {
+            end++;
+        }
+        rc = put_op(fs, fs->log_tid, 0, data + start * BLF_CHUNK, (end - start) * BLF_CHUNK);
+        start = end;
+    }
+    return rc;
+}
+
+static uint64_t *chunk_counts(struct xfs *fs, bool spared) {
+    struct xfs_txn *t = &xfs_scratch_of(fs)->txn;
+    return spared ? &t->chunks_spared : &t->chunks_logged;
+}
+
+/* One block as an item of the open transaction: its format, then the chunks that changed since `before` (all
+ * of them when it is NULL), as they stand in the cache. `*ops` the operations it took: none for a block with
+ * nothing changed, which is left out. */
+static int put_buffer(struct xfs *fs, uint64_t block, const uint8_t *before, uint32_t *ops) {
     uint8_t blf[BLF_DATA_MAP + XFS_LOG_BLF_WORDS_MAX * 4u];
+    uint32_t map[XFS_LOG_BLF_WORDS_MAX], runs = 0, set, len;
     struct bbuf *b;
-    uint32_t len;
     int rc = bcache_get(fs->cache, block, &b);
+    *ops = 0;
     if (rc != KERR_OK) {
         return rc;
     }
-    len = put_buf_format(fs, blf, block);
-    rc = put_op(fs, fs->log_tid, 0, blf, len);
-    rc = rc != KERR_OK ? rc : put_op(fs, fs->log_tid, 0, b->data, fs->cache->dev->block_size);
+    set = chunk_map(fs, b->data, before, map, &runs);
+    *chunk_counts(fs, false) += set;
+    *chunk_counts(fs, true) += fs->cache->dev->block_size / BLF_CHUNK - set;
+    if (set != 0) {
+        len = put_buf_format(fs, blf, block, map, runs);
+        rc = put_op(fs, fs->log_tid, 0, blf, len);
+        rc = rc != KERR_OK ? rc : put_the_runs(fs, b->data, map);
+        *ops = 1u + runs;
+    }
     bcache_put(fs->cache, b);
     return rc;
 }
@@ -696,7 +751,8 @@ static int next_record(struct xfs *fs, uint32_t *ops, uint64_t first_lsn) {
 /* A cancel item: the format alone, flagged, for one cache block. */
 static int put_cancel(struct xfs *fs, uint64_t block) {
     uint8_t blf[BLF_DATA_MAP + XFS_LOG_BLF_WORDS_MAX * 4u];
-    uint32_t len = put_buf_format(fs, blf, block);
+    uint32_t none[XFS_LOG_BLF_WORDS_MAX] = {0};
+    uint32_t len = put_buf_format(fs, blf, block, none, 0);
     put_le16(blf + BLF_SIZE, 1); /* no data follows */
     put_le16(blf + BLF_FLAGS, XFS_BLF_CANCEL);
     zero(blf + BLF_DATA_MAP, len - BLF_DATA_MAP);
@@ -718,6 +774,11 @@ static int last_record(struct xfs *fs, uint32_t ops, uint64_t first_lsn) {
 
 int xfs_log_transaction(struct xfs *fs, const uint64_t *cancels, uint32_t ncancel,
                         const uint64_t *blocks, uint32_t n) {
+    return xfs_log_transaction_from(fs, cancels, ncancel, blocks, n, NULL);
+}
+
+int xfs_log_transaction_from(struct xfs *fs, const uint64_t *cancels, uint32_t ncancel, const uint64_t *blocks,
+                             uint32_t n, const uint8_t *const *before) {
     uint32_t bs = fs->cache->dev->block_size, ops = 2, records = records_for(fs, n + ncancel / 32u);
     uint64_t first_lsn;
     int rc;
@@ -731,9 +792,13 @@ int xfs_log_transaction(struct xfs *fs, const uint64_t *cancels, uint32_t ncance
         if (!buffer_fits(fs)) {
             rc = next_record(fs, &ops, first_lsn);
         }
-        if (rc == KERR_OK) {
-            rc = i < ncancel ? put_cancel(fs, cancels[i]) : put_buffer(fs, blocks[i - ncancel]);
-            ops += i < ncancel ? 1u : 2u;
+        if (rc == KERR_OK && i < ncancel) {
+            rc = put_cancel(fs, cancels[i]);
+            ops += 1u;
+        } else if (rc == KERR_OK) {
+            uint32_t took = 0;
+            rc = put_buffer(fs, blocks[i - ncancel], before != NULL ? before[i - ncancel] : NULL, &took);
+            ops += took;
         }
     }
     return rc != KERR_OK ? rc : last_record(fs, ops, first_lsn);

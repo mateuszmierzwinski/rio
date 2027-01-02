@@ -586,6 +586,10 @@ void xfs_set_step_hook(void (*hook)(uint32_t step));
 void xfs_step(uint32_t which); /* for the transaction code: the same hook */
 /* Transactions committed and the blocks they held, since the start. */
 void xfs_txn_sizes(uint64_t *commits, uint64_t *blocks);
+/* A transaction logs each block whole (`on`: as it was, the control) or the chunks that changed since the log
+ * last had the block (the default); and the chunks written to the log and left out, since the mount. */
+void xfs_log_whole_blocks(bool on);
+void xfs_txn_chunks(const struct xfs *fs, uint64_t *logged, uint64_t *spared);
 
 /* **A file's `fsync`**: the log forced to the device and every file's
  * contents written after it; nothing else of a checkpoint. What is in the log is

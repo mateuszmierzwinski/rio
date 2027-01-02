@@ -459,6 +459,7 @@ struct diskfile {
 };
 
 static struct diskfile diskfiles[FILES_MAX];
+static uint32_t writefiles_end, diskfiles_end; /* with `writers_of`, below */
 
 static int32_t read_path_bounced(const char *path, void *buf, uint32_t n, uint64_t at);
 static uint32_t writers_of(const char *path);
@@ -471,6 +472,7 @@ static struct diskfile *diskfile_alloc(void) {
     for (uint32_t i = 0; i < FILES_MAX; i++) {
         if (!diskfiles[i].used) {
             diskfiles[i] = (struct diskfile){.used = true};
+            diskfiles_end = i + 1u > diskfiles_end ? i + 1u : diskfiles_end;
             return &diskfiles[i];
         }
     }
@@ -924,10 +926,26 @@ static bool same_path(const char *a, const char *b);
 static uint32_t orphans_made;
 
 /* How many write descriptors hold `path`. */
+/* **The slots in use end somewhere, and a look for a path stops there** (the file-operations investigation,
+ * 2027-01-01: removing a file walked all 2,048 slots of both tables, two megabytes of them, to learn that
+ * nobody had it open: 78 us). Each table keeps the end of its used slots: raised when a slot is claimed,
+ * lowered here past the free ones at its top. */
+static void lower_the_ends(void) {
+    while (writefiles_end > 0 && !writefiles[writefiles_end - 1u].used) {
+        writefiles_end--;
+    }
+    while (diskfiles_end > 0 && !diskfiles[diskfiles_end - 1u].used) {
+        diskfiles_end--;
+    }
+}
+
 static uint32_t writers_of(const char *path) {
     uint32_t n = 0;
-    for (uint32_t i = 0; i < FILES_MAX; i++) {
+    lower_the_ends();
+    for (uint32_t i = 0; i < writefiles_end; i++) {
         n += writefiles[i].used && same_path(writefiles[i].path, path) ? 1u : 0u;
+    }
+    for (uint32_t i = 0; i < diskfiles_end; i++) {
         n += diskfiles[i].used && same_path(diskfiles[i].path, path) ? 1u : 0u;
     }
     return n;
@@ -935,7 +953,8 @@ static uint32_t writers_of(const char *path) {
 
 uint32_t fdobjects_writers_of(const char *path) {
     uint32_t n = 0;
-    for (uint32_t i = 0; i < FILES_MAX; i++) {
+    lower_the_ends();
+    for (uint32_t i = 0; i < writefiles_end; i++) {
         n += writefiles[i].used && same_path(writefiles[i].path, path) ? 1u : 0u;
     }
     return n;
@@ -990,7 +1009,7 @@ __attribute__((noinline)) static void follow_orphan(const char *from, const char
 int fdobjects_unlink(const char *path) {
     char hidden[WRITEFILE_PATH_MAX * 2u];
     int rc;
-    if (writers_of(path) == 0) {
+    if (KCOST(KCOST_UNLINKAT_WRITERS, writers_of(path)) == 0) {
         return xfsmount_unlink_path(path);
     }
     rc = orphan_name(path, hidden);
@@ -1088,6 +1107,7 @@ static struct writefile *writefile_claim(void) {
     for (uint32_t i = 0; i < FILES_MAX; i++) {
         if (!writefiles[i].used) {
             writefiles[i].used = true;
+            writefiles_end = i + 1u > writefiles_end ? i + 1u : writefiles_end;
             return &writefiles[i];
         }
     }

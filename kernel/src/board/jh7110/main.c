@@ -4634,6 +4634,7 @@ static void bring_up_thermal(uint64_t dtb) {
     start_the_random_number_block(&fdt);
     start_the_crypto_engine(&fdt);
     timer_answer_from_the_cycles(!cmdline_has(boot_cmdline, "minikern.slowclock"));
+    xfs_log_whole_blocks(cmdline_has(boot_cmdline, "minikern.logwhole"));
     uspace_file_faults_without_the_lock(!cmdline_has(boot_cmdline, "minikern.nofilefaults"));
     sched_idle_retakes_the_lock(cmdline_has(boot_cmdline, "minikern.idleretake"));
     mmu_fence_the_whole_for_a_page(cmdline_has(boot_cmdline, "minikern.tlbwhole"));

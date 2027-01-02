@@ -82,8 +82,49 @@ bool xfs_txn_is_contents(void *self, uint64_t lba) {
     return !is_log_block(fs, lba) && t->logged[logged_slot(t, lba)] != lba + 1u;
 }
 
+/* The slot a block's last-logged image goes by. */
+static uint32_t shadow_slot(uint64_t lba) {
+    return (uint32_t)((lba * 0x9e3779b97f4a7c15ull) >> 40) % XFS_TXN_SHADOWS;
+}
+
+static bool whole_blocks_only; /* `xfs_log_whole_blocks`: the control */
+
+void xfs_log_whole_blocks(bool on) {
+    whole_blocks_only = on;
+}
+
+void xfs_txn_chunks(const struct xfs *fs, uint64_t *logged, uint64_t *spared) {
+    *logged = txn_of(fs)->chunks_logged, *spared = txn_of(fs)->chunks_spared;
+}
+
+static void forget_the_shadows(struct xfs_txn *t) {
+    for (uint32_t i = 0; i < XFS_TXN_SHADOWS; i++) {
+        t->shadow_of[i] = 0;
+    }
+}
+
+/* The image the open log has of `lba`, or NULL. */
+static const uint8_t *shadow_for(const struct xfs *fs, struct xfs_txn *t, uint64_t lba) {
+    uint32_t slot = shadow_slot(lba);
+    if (whole_blocks_only || fs->cache->dev->block_size > XFS_TXN_SHADOW_BYTES || t->shadow_of[slot] != lba + 1u) {
+        return NULL;
+    }
+    return t->shadow[slot];
+}
+
+/* A block as it has just been logged, kept for the next transaction to log against. */
+static void keep_the_shadow(const struct xfs *fs, struct xfs_txn *t, const struct bbuf *b) {
+    uint32_t slot = shadow_slot(b->lba), bs = fs->cache->dev->block_size;
+    if (bs > XFS_TXN_SHADOW_BYTES) {
+        return;
+    }
+    __builtin_memcpy(t->shadow[slot], b->data, bs);
+    t->shadow_of[slot] = b->lba + 1u;
+}
+
 void xfs_txn_checkpointed(struct xfs *fs) {
     struct xfs_txn *t = txn_of(fs);
+    forget_the_shadows(t);
     for (uint32_t i = 0; t->nlogged != 0 && i < XFS_TXN_LOGGED_SLOTS; i++) {
         t->logged[i] = 0;
     }
@@ -123,13 +164,23 @@ static int commit(struct xfs *fs, struct xfs_txn *t) {
     for (uint32_t i = 0; i < t->n; i++) {
         seal_what_is_owed(t->joined[i], fs->cache->dev->block_size);
         t->block[i] = t->joined[i]->lba;
+        t->before[i] = shadow_for(fs, t, t->block[i]);
+    }
+    for (uint32_t i = 0; i < t->ncancel; i++) {
+        t->shadow_of[shadow_slot(t->cancel[i])] = 0; /* what the log said of a freed block is void */
     }
     xfs_step(XFS_STEP_TXN_LOG);
     if (xfs_writable(fs) && fs->log_cache != NULL) {
-        rc = xfs_log_transaction(fs, t->cancel, t->ncancel, t->block, t->n);
+        rc = xfs_log_transaction_from(fs, t->cancel, t->ncancel, t->block, t->n, t->before);
     }
     xfs_step(XFS_STEP_TXN_LET_GO);
     txn_blocks_committed += t->n, txn_commits++;
+    for (uint32_t i = 0; rc == KERR_OK && i < t->n; i++) {
+        keep_the_shadow(fs, t, t->joined[i]);
+    }
+    if (rc != KERR_OK) {
+        forget_the_shadows(t); /* nothing is known of what the log has now */
+    }
     for (uint32_t i = 0; i < t->n; i++) {
         note_logged(t, t->block[i]);
         bcache_put(fs->cache, t->joined[i]);
@@ -178,6 +229,7 @@ static void joined_hook(void *self, struct bbuf *b) {
 
 void xfs_txn_attach(struct xfs *fs) {
     struct xfs_txn *t = txn_of(fs);
+    forget_the_shadows(t);
     t->fs = fs;
     t->depth = 0;
     bcache_set_dirty_hook(fs->cache, joined_hook, t);
@@ -221,6 +273,11 @@ static void unjoin(struct xfs *fs, struct xfs_txn *t, uint64_t lba) {
 void xfs_txn_freed(struct xfs *fs, uint64_t fsb, uint32_t count) {
     struct xfs_txn *t = txn_of(fs);
     uint64_t lba = xfs_fsb_to_block(fs, fsb);
+    for (uint32_t i = 0; i < count; i++) {
+        if (t->shadow_of[shadow_slot(lba + i)] == lba + i + 1u) {
+            t->shadow_of[shadow_slot(lba + i)] = 0; /* freed: the next thing in it is logged whole */
+        }
+    }
     if (t->depth == 0 || (t->nlogged == 0 && t->n == 0)) {
         return; /* nothing of these blocks is in the log or about to be */
     }
