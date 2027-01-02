@@ -157,9 +157,11 @@ uint32_t smp_index_scans(void) {
  * `0xff` means "no index known yet", which is how a hart asking before
  * enumeration still gets the right answer: there is one hart then, and
  * index 0 is correct for it. */
-#define INDEX_UNKNOWN 0xffu
-static uint8_t index_by_id[SMP_MAX_HARTS];
-static bool index_built;
+#define INDEX_UNKNOWN SMP_INDEX_UNKNOWN
+uint8_t smp_index_by_id[SMP_MAX_HARTS];
+#define index_by_id smp_index_by_id
+bool smp_index_built;
+#define index_built smp_index_built
 
 static void build_index(void) {
     for (uint32_t i = 0; i < SMP_MAX_HARTS; i++) {
@@ -173,7 +175,7 @@ static void build_index(void) {
     index_built = true;
 }
 
-uint32_t smp_hart_index(void) {
+uint32_t smp_hart_index_the_long_way(void) {
     uint64_t me = smp_this_hart();
     if (index_built && me < SMP_MAX_HARTS) {
         uint8_t at = index_by_id[me];

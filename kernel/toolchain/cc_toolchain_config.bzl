@@ -54,6 +54,14 @@ _COMPILE_FLAGS = [
     "-ffunction-sections",
     "-fdata-sections",
     "-O2",
+    # **The kernel is optimised as one program** (2027-01-01, the file-operations goal). Compiled a file at a
+    # time, every small question a call asks (which hart is this, which thread, is the lock held) was a call
+    # of its own with a frame record, ten cycles each and some sixty of them to a system call; at the link
+    # they are inlined across files. Measured on the board, the same source: a call that does nothing 2.9 us
+    # to 1.6, an open and close 16.4 to 9.9, a page read 8.4 to 6.3. What the flags above say travels in the
+    # bitcode (the code model, no relaxation, x4 reserved, no builtins, frame records); `noinline` still
+    # holds, and the frame limit below is checked when the code is made, at the link.
+    "-flto",
     # `bt` in the kernel debugger follows the frame records (core/unwind.h).
     "-fno-omit-frame-pointer",
     "-g",
@@ -77,6 +85,8 @@ def _link_flags(ld):
         "-mno-relax",
         "-nostdlib",
         "-static",
+        "-flto",  # the objects are bitcode (see the compile flags): the code is made here
+        "-O2",
         "--ld-path=" + ld,
         "-Wl,--gc-sections",
         "-Wl,--build-id=none",

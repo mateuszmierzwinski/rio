@@ -117,6 +117,9 @@ void trap_set_free_tick(int (*tick)(void));
 /* Where a system call's cycles go: counting on or off for the call numbered `call`, the sums between the
  * marks along its way, and what one read of the time costs in cycles. */
 void trap_cost(bool on, uint64_t call);
+/* A finer point inside the measured call, from any module on its way (numbers below 32): off, one load. */
+void trap_cost_point(uint32_t point);
+void trap_cost_points(uint64_t sums[32]);
 void trap_every_entry(uint64_t out[2][16]);
 void trap_cost_read(uint64_t sums[11], uint64_t *calls);
 uint64_t trap_cost_of_a_time_read(void);

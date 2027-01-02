@@ -72,7 +72,23 @@ void smp_secondary_arrived(uint64_t hart);
  * JH7110's are an S7 at 0 and four U74s at 1-4, and a tree may list them in
  * any order). Returns 0 for a hart that was never enumerated, which is the
  * boot hart's slot before `smp_enumerate` has run. */
-uint32_t smp_hart_index(void);
+/* **In the header, so that it is three instructions where it is asked** (the file-operations work,
+ * 2027-01-01): it was a call of 15 cycles, and a system call asks some sixty times on its way through the
+ * lock, the scheduler and the accounting. The table is the `.c` file's; the rare way (before the table is
+ * built, a hart not in it) stays there. `tp` is the hart's id, kept out of the compiler's hands (`-ffixed-x4`). */
+#define SMP_INDEX_UNKNOWN 0xffu
+extern uint8_t smp_index_by_id[SMP_MAX_HARTS];
+extern bool smp_index_built;
+uint32_t smp_hart_index_the_long_way(void);
+
+static inline uint32_t smp_hart_index(void) {
+    uint64_t hart;
+    __asm__ volatile("mv %0, tp" : "=r"(hart));
+    if (__builtin_expect(smp_index_built && hart < SMP_MAX_HARTS && smp_index_by_id[hart] != SMP_INDEX_UNKNOWN, 1)) {
+        return smp_index_by_id[hart];
+    }
+    return smp_hart_index_the_long_way();
+}
 
 /* How many hart-index lookups scanned the table after the index was built.
  *

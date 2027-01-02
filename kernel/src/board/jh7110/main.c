@@ -4167,6 +4167,17 @@ static uint32_t trapcost_file(char *out, uint32_t room) {
         at += (uint32_t)kfmt_snprintf(out + at, room - at, "pokes: of_one %llu of_all %llu passed_on %llu missed %u\n", (unsigned long long)one,
                                       (unsigned long long)all, (unsigned long long)passed, sched_missed_pokes());
     }
+    {
+        uint64_t points[32];
+        trap_cost_points(points);
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "points:");
+        for (uint32_t i = 0; i < 32u && calls != 0u; i++) {
+            if (points[i] != 0u) {
+                at += (uint32_t)kfmt_snprintf(out + at, room - at, " %u=%llu", i, (unsigned long long)(points[i] / calls));
+            }
+        }
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "\n");
+    }
     at += (uint32_t)kfmt_snprintf(out + at, room - at, "page_fences: %llu\n", (unsigned long long)mmu_page_fences());
     {
         uint64_t answered = 0, kept = 0;

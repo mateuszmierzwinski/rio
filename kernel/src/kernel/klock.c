@@ -467,12 +467,14 @@ bool klock_enter(void) {
     if (klock_held()) {
         return false;
     }
+    trap_cost_point(1);
     (void)look_for_the_debugger();
     __atomic_add_fetch(&acquisitions, 1u, __ATOMIC_RELAXED);
     /* **Asked before waiting**, so that an uncontended acquisition pays one
      * load and no clock read at all — which is the case that has to stay
      * cheap, because it is nearly all of them. */
     spin_lock_reporting(&began);
+    trap_cost_point(2);
     if (began != 0u) {
         __atomic_add_fetch(&contended, 1u, __ATOMIC_RELAXED);
         __atomic_add_fetch(&wait_cycles, began, __ATOMIC_RELAXED);
@@ -497,9 +499,11 @@ bool klock_enter(void) {
     if (was != 0u) {
         __atomic_add_fetch(&lock_breaches, 1u, __ATOMIC_RELAXED);
     }
+    trap_cost_point(3);
     if (companion_take != NULL) {
         companion_take();
     }
+    trap_cost_point(4);
     return true;
 }
 
@@ -695,9 +699,11 @@ void klock_exit(bool took) {
             account_the_hold(me, now - since);
         }
     }
+    trap_cost_point(20);
     if (companion_give != NULL) {
         companion_give();
     }
+    trap_cost_point(21);
     __atomic_store_n(&owner_plus_one, 0u, __ATOMIC_RELEASE);
     spin_unlock(&the_lock);
 }

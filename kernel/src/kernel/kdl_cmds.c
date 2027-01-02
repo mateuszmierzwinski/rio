@@ -114,7 +114,8 @@ static int cmd_thread(int argc, char **argv, void *ctx) {
                (unsigned long long)t.resumes_at, (unsigned long long)t.waits_on);
         for (uint32_t r = 0; t.user != NULL && r < 32u; r += 4u) {
             const uint64_t *x = &t.user->x[r];
-            RECORD("user x%u=0x%llx x%u=0x%llx x%u=0x%llx x%u=0x%llx", r, (unsigned long long)x[0],
+            /* x0 reads zero: its slot of the frame is the trap entry's own (a cycle count, trap_entry.S). */
+            RECORD("user x%u=0x%llx x%u=0x%llx x%u=0x%llx x%u=0x%llx", r, (unsigned long long)(r == 0u ? 0u : x[0]),
                    r + 1u, (unsigned long long)x[1], r + 2u, (unsigned long long)x[2], r + 3u,
                    (unsigned long long)x[3]);
         }

@@ -401,6 +401,35 @@ static uint64_t cost_sum[COST_MARKS], cost_calls, cost_last[SMP_MAX_HARTS];
 static uint8_t cost_on;
 static uint64_t cost_call = 173; /* getppid */
 
+/* Finer points inside the marks, set from the modules a call passes through (`trap_cost_point`): the cycles
+ * from the point or mark before, for the measured call only. */
+#define COST_POINTS 32u
+static uint64_t point_sum[COST_POINTS], point_last[SMP_MAX_HARTS];
+static uint8_t point_active[SMP_MAX_HARTS];
+
+static inline uint64_t cycles_now(void);
+
+void trap_cost_point(uint32_t point) {
+    uint32_t h;
+    uint64_t now;
+    if (!cost_on) {
+        return;
+    }
+    h = smp_hart_index();
+    if (h >= SMP_MAX_HARTS || !point_active[h] || point >= COST_POINTS) {
+        return;
+    }
+    now = cycles_now();
+    point_sum[point] += now - point_last[h];
+    point_last[h] = now;
+}
+
+void trap_cost_points(uint64_t sums[32]) {
+    for (uint32_t i = 0; i < COST_POINTS; i++) {
+        sums[i] = point_sum[i];
+    }
+}
+
 static inline uint64_t cycles_now(void) {
     uint64_t c;
     __asm__ volatile("rdcycle %0" : "=r"(c));
@@ -418,6 +447,10 @@ static inline void cost_mark(const struct trapframe *tf, uint32_t mark) {
     if (h < SMP_MAX_HARTS && cost_last[h] != 0u) {
         cost_sum[mark] += now - cost_last[h]; /* mark 0: from the last call's end, through the program, to this entry */
     }
+    if (h < SMP_MAX_HARTS) {
+        point_active[h] = mark != 10u;
+        point_last[h] = now;
+    }
     cost_calls += mark == 0u ? 1u : 0u;
     cost_sum[9] += mark == 0u ? tf->x[0] : 0u; /* of mark 0's span: from the last way out's first instruction to this entry's twentieth */
     cost_last[h < SMP_MAX_HARTS ? h : 0u] = now;
@@ -426,6 +459,9 @@ static inline void cost_mark(const struct trapframe *tf, uint32_t mark) {
 void trap_cost(bool on, uint64_t call) {
     for (uint32_t i = 0; i < COST_MARKS; i++) {
         cost_sum[i] = 0;
+    }
+    for (uint32_t i = 0; i < COST_POINTS; i++) {
+        point_sum[i] = 0;
     }
     cost_calls = 0;
     cost_call = call;

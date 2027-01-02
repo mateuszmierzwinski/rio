@@ -2635,6 +2635,7 @@ bool syscall_steps_over_ecall(const struct trapframe *tf) {
 static bool run_call(struct trapframe *tf) {
     uint64_t nr = tf->x[17]; /* a7 */
     bool tracing = traced();
+    trap_cost_point(6);
     calls++;
     calls_by_nr[nr < SYSCALL_COUNTED ? nr : 0u]++;
     /* **Which call is holding the lock.** The trap path tags the cause, which
@@ -2650,7 +2651,11 @@ static bool run_call(struct trapframe *tf) {
      * later into freed page tables: `KLOCK STUCK`, the holder a zombie's
      * thread (2026-12-16 load test, docs/STABILITY.md K15). Nothing is held
      * here, so it leaves at once, as Linux's pending fatal signal does. */
-    sched_leave_if_ended();
+    trap_cost_point(7);
+    if (sched_current_is_ended()) { /* asked without the scheduler's lock: nearly every call's thread is not */
+        sched_leave_if_ended();
+    }
+    trap_cost_point(8);
     if (tracing) {
         trace_budget--;
         kprintf("call: %llu us tid %llu %s(%llu) %llx %llx %llx\n",
@@ -2674,8 +2679,10 @@ static bool run_call(struct trapframe *tf) {
             return true;
         }
     }
+    trap_cost_point(9);
     {
         const struct syscall_entry *e = entry_of(nr);
+        trap_cost_point(10);
         if (e != NULL) {
             /* The arguments are copied **before** the call, because `a0` is
              * both the first argument and the result: printing it afterwards
@@ -2685,6 +2692,7 @@ static bool run_call(struct trapframe *tf) {
             uint64_t a0 = sysarg(tf, 0), a1 = sysarg(tf, 1), a2 = sysarg(tf, 2);
             uint64_t a3 = sysarg(tf, 3);
             tf->x[10] = (uint64_t)e->call(tf);
+            trap_cost_point(11);
             if (tracing) {
                 kprintf("call:   -> %lld\n", (long long)(int64_t)tf->x[10]);
             }
@@ -2763,12 +2771,18 @@ bool syscall_dispatch(struct trapframe *tf) {
     uint64_t nr = tf->x[17], from = timer_ns();
     struct spacelog_entry call = {.nr = (uint32_t)nr, .at = tf->x[10], .bytes = tf->x[11], .more = tf->x[12],
                                   .fd = (tf->x[13] & MAP_ANONYMOUS) != 0 ? -1 : (int32_t)tf->x[14]};
-    bool mine = run_call(tf);
+    bool mine;
+    trap_cost_point(5);
+    mine = run_call(tf);
+    trap_cost_point(12);
     if (spacelog_keeps(nr)) {
         note_space_call(&call, tf);
     }
+    trap_cost_point(13);
     fd_done();
+    trap_cost_point(14);
     time_the_call(nr, timer_ns() - from);
+    trap_cost_point(15);
     return mine;
 }
 

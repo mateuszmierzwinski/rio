@@ -624,11 +624,14 @@ static bool ended_by_a_signal(void) {
 }
 
 static void on_user_return(struct trapframe *tf) {
+    trap_cost_point(16);
     check_the_frame_is_user(tf);
+    trap_cost_point(17);
     /* **The usual return has nothing to do** (plan K4.2 stage 1): nobody wants this thread ended,
      * frozen or off its hart, no signal waits for it, and the hart's timer is armed for what still
      * holds. Looked at once, here; everything below is for the returns that have something. */
     if (sched_return_is_plain() && signal_return_is_plain()) {
+        trap_cost_point(18);
         return;
     }
     /* A thread its process's exit ended while it held a lock finished its

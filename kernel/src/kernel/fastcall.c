@@ -284,8 +284,19 @@ static bool answered(const struct uproc *me, struct trapframe *tf) {
     }
 }
 
+/* Whether the call is one of those answered here at all: asked first, so that every other call pays one
+ * comparison for this door and not the questions about the thread. */
+static bool is_one_of_ours(uint64_t nr) {
+    return nr == SYS_CLOCK_GETTIME || nr == SYS_FUTEX || nr == SYS_NEWFSTATAT_NR || nr == SYS_GETPID ||
+           nr == SYS_GETTID || (nr >= SYS_GETUID && nr <= SYS_GETEGID);
+}
+
 bool fastcall_try(struct trapframe *tf) {
-    const struct uproc *me = sched_current_proc();
+    const struct uproc *me;
+    if (!is_one_of_ours(tf->x[17])) {
+        return false;
+    }
+    me = sched_current_proc();
     if (!may_skip_the_lock(me) || !its_filters_allow(me, tf) || !answered(me, tf)) {
         return false;
     }

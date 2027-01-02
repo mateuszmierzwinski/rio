@@ -218,6 +218,42 @@ everything costs (cycles: the clock 43, the hart's index 15, the current process
 thread been ended" 116, the files a call used given back 73, the timer's arming 103), and there are some
 eighty such steps to a call. That is the next piece of work, and it is every call's, not only a file's.
 
+**The kernel optimised as one program: every service a third to a half faster, with no line of it changed.**
+`/proc/primcost` had the cause in plain sight: which hart this is, which thread, whether the lock is held were
+each a call into another file with a frame record, ten to forty cycles, and a system call asks some sixty such
+questions. The toolchain now compiles to bitcode and makes the code at the link (`-flto`,
+`kernel/toolchain/cc_toolchain_config.bzl`), where they are inlined across files. The same source, on the board:
+
+| ns | Linux 7.3.9 | before | as one program |
+|---|---|---|---|
+| a call answered before the lock | | 687 | **560** |
+| a call that does nothing | 222 | 2,873 | **1,586** |
+| a mapping made and dropped | 10,374 | | **9,901** |
+| a fresh page written | 5,734 | | **4,579** |
+| a file opened and closed | 5,130 | 16,417 | **9,895** |
+| a file asked about | 2,980 | 2,682 | **1,958** |
+| a page read from a file | 2,604 | 8,587 | **6,079** |
+
+Checked as a kernel whose every function was compiled anew: the power-cut test of the whole kernel under the
+emulator (eight cuts under churn, each replayed, `xfs_repair` silent), the debugger's test (break-in, `bt`
+naming its calls through the inlined code, a panic, a hung lock), the Go gate, a 235 MiB file copied and
+summed, 400 files made, renamed and removed with the live check finding nothing, faultrace, flock, the
+kept-paths test, a native window, Firefox (7.3 s to navigation, was 7.6 to 7.8). Before it, by hand:
+`smp_hart_index` into its header, the ended-thread question asked without the scheduler's lock, and the door
+asking for the call's number before it asks about the thread.
+
+Found on the way and not this work's: `tests/areas/run_on_board.sh` has one failing check ("mapped, and the
+policy open") on yesterday's kernel as on today's; and the debugger's `thread` printed the trap entry's cycle
+mark as the program's x0 since this morning (its emulator test failed for it; fixed).
+
+**What a create still is, measured after that: 700 us a round, of which 320 are waiting.** The transaction's
+figures did not move with the faster code (its time is checksums and copies of 4 KiB blocks: memory, not calls),
+and `other_steps` shows three checkpoints of 215 ms in a run of 1.4 s: the flusher writing 2,800 transactions'
+log records to the device and then the blocks in place, with the volume held. Linux keeps what changed in
+memory and logs each block once, as it is when the log is written. The same here is the next step: no log
+record and no checksum at a transaction's end, only the blocks noted; the record made of their final images
+when the log is forced or a checkpoint comes.
+
 What a transaction still is: the operation 26 us, **each block's whole checksum 49 us**, the compare and the
 record 36, the record's pack, checksum and store 23, the blocks let go and kept 12. Next: the blocks'
 checksums made when a block is written in place and not at each transaction; then what an `open` and an

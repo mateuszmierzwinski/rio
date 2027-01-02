@@ -97,7 +97,7 @@ the transmitter's own PLL (voutcrg `0x1C` mux 1, switched with the gate closed o
 
 | Tool | Notes |
 |---|---|
-| **clang, the host's** (21 on the Fedora 43 workstation, 22 on the Fedora 44 laptop; `--target=riscv64-unknown-elf -mcpu=sifive-u74 -mabi=lp64d`) | builds a freestanding S-mode image with no root. Its headers are admitted by the root `/usr/lib/clang` (`toolchain/paths.bzl`), so a clang upgrade needs no edit |
+| **clang, the host's** (21 on the Fedora 43 workstation, 22 on the Fedora 44 laptop; `--target=riscv64-unknown-elf -mcpu=sifive-u74 -mabi=lp64d`) | builds a freestanding S-mode image with no root. **Since 2027-01-01 with `-flto`: the objects are bitcode and the code is made at the link** (a call that does nothing 2.9 us to 1.6, `docs/kernel/cost-of-services.md`). A function is inlined across files unless it says `noinline`; a frame over the limit is reported at the link; `--copt=-fno-lto --linkopt=-fno-lto` builds the old way, to tell a compiler's doing from the source's. Its headers are admitted by the root `/usr/lib/clang` (`toolchain/paths.bzl`), so a clang upgrade needs no edit |
 | `ld.lld`, the host's (19 or newer) | linker, via `--ld-path` = `toolchain/ld_lld.sh`, which runs the first of `/usr/bin/ld.lld`, `ld.lld-23` … `ld.lld-19` the host has. Both machines build the kernel (2026-12-16); the images differ by compiler version, not by source |
 | GNU `ar`, `nm` | work on RV64 objects |
 | `objcopy`/`objdump`/`strip` | unavailable (x86-only BFD); pointed at a failing command so a new need fails loudly |
