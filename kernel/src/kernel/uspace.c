@@ -4513,6 +4513,38 @@ static bool back_a_file_page(struct uproc *me, const struct vma *r, virt_t page)
     return true;
 }
 
+/* **`fcntl(fd, F_GETFD)` and `F_SETFD` under the process's own lock alone** (2027-01-02). musl's `open`
+ * with O_CLOEXEC is `openat` and then `fcntl(F_SETFD)`: a whole trip through the kernel lock to set one bit
+ * of the caller's own descriptor table, a third of what an open-and-close costs here. The table and its
+ * close-on-exec bits are the process's; every other thread of it that is in the kernel holds this lock with
+ * the kernel lock, and nobody else writes them. Everything else `fcntl` does goes the usual way, and so does
+ * a process that borrows its tables (a vfork child) or has none of its own locks. */
+#define FCNTL_GETFD 1u
+#define FCNTL_SETFD 2u
+
+bool uspace_fcntl_without_the_lock(struct trapframe *tf) {
+    struct uproc *me = sched_current_proc();
+    uint64_t fd = tf->x[10], cmd = tf->x[11];
+    struct spinlock *lock;
+    bool there;
+    if ((cmd != FCNTL_GETFD && cmd != FCNTL_SETFD) || fd >= FD_MAX || !space_locks_on || me == NULL ||
+        me->pt.root == NULL || me->shares_pt) {
+        return false;
+    }
+    lock = space_lock_of(me);
+    spin_lock(lock);
+    there = me->fds[fd] != NULL;
+    if (there && cmd == FCNTL_SETFD) {
+        uint64_t bit = (uint64_t)1 << (fd % 64u);
+        me->fd_cloexec[fd / 64u] = (tf->x[12] & 1u) != 0 ? me->fd_cloexec[fd / 64u] | bit : me->fd_cloexec[fd / 64u] & ~bit;
+        tf->x[10] = 0;
+    } else if (there) {
+        tf->x[10] = me->fd_cloexec[fd / 64u] >> (fd % 64u) & 1u;
+    }
+    spin_unlock(lock);
+    return there; /* a descriptor that is not open: the usual way says EBADF */
+}
+
 bool uspace_fault_without_the_lock(struct trapframe *tf) {
     struct uproc *me = sched_current_proc();
     uint32_t want = tf->scause == EXC_STORE_PAGE_FAULT ? PROT_WRITE : PROT_READ;

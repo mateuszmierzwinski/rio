@@ -17,6 +17,7 @@
 #include "kernel/uspace.h"
 #include "kernel/wallclock.h"
 
+#define SYS_FCNTL_NR 25u
 #define SYS_NEWFSTATAT_NR 79u
 #define SYS_GETUID 174u
 #define SYS_GETEUID 175u
@@ -277,6 +278,8 @@ static bool answered(const struct uproc *me, struct trapframe *tf) {
         return clock_gettime_now(tf);
     case SYS_FUTEX:
         return futex_wake_of_nobody(tf) || futex_wait_not_needed(tf) || futex_wait_asleep(tf);
+    case SYS_FCNTL_NR:
+        return uspace_fcntl_without_the_lock(tf);
     case SYS_NEWFSTATAT_NR:
         return statcache_answer(tf, (struct statcache_asker){me->euid, me->gid});
     default:
@@ -287,7 +290,7 @@ static bool answered(const struct uproc *me, struct trapframe *tf) {
 /* Whether the call is one of those answered here at all: asked first, so that every other call pays one
  * comparison for this door and not the questions about the thread. */
 static bool is_one_of_ours(uint64_t nr) {
-    return nr == SYS_CLOCK_GETTIME || nr == SYS_FUTEX || nr == SYS_NEWFSTATAT_NR || nr == SYS_GETPID ||
+    return nr == SYS_CLOCK_GETTIME || nr == SYS_FUTEX || nr == SYS_NEWFSTATAT_NR || nr == SYS_FCNTL_NR || nr == SYS_GETPID ||
            nr == SYS_GETTID || (nr >= SYS_GETUID && nr <= SYS_GETEGID);
 }
 

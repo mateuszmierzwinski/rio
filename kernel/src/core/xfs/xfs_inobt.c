@@ -153,12 +153,26 @@ static int record_for(struct xfs *fs, uint32_t agno, bool free_tree, uint32_t ag
 /* The first record of a tree at or after `from` that has a usable free
  * inode. The free-inode tree's every record does; without one, the inode
  * tree is walked. */
-static int first_with_free(struct xfs *fs, uint32_t agno, bool free_tree, uint8_t *rec) {
+static int first_with_free(struct xfs *fs, uint32_t agno, bool free_tree, uint8_t *rec, struct xfs_btree_cur *at,
+                           bool *on_it) {
     struct xfs_btree_cur cur;
     uint32_t from = !free_tree && fs->ino_hint_ag == agno ? fs->ino_hint_start : 0u;
     int rc = open_tree(fs, agno, free_tree, &cur);
+    *on_it = false;
     rc = rc != KERR_OK ? rc : seek(&cur, from);
     rc = rc != KERR_OK ? rc : xfs_btree_get(&cur, rec);
+    if (rc == KERR_NOENT && from == 0u) {
+        /* Nothing at or below inode 0: the search went down the leftmost blocks, and the tree's first record
+         * is the first of the leaf it ended in. The cursor is put on it, so that whoever changes the record
+         * next need not look for it again (2027-01-02: a look into a tree is 3.7 us). */
+        cur.idx[0] = 0;
+        rc = xfs_btree_get(&cur, rec);
+        cur.idx[0] = rc == KERR_OK ? 0 : -1;
+    }
+    if (rc == KERR_OK && xfs_inobt_usable(fs, rec) != 0) {
+        *at = cur;
+        *on_it = true;
+    }
     if (rc == KERR_NOENT) {
         rc = xfs_btree_peek_next(&cur, rec);
     }
@@ -222,10 +236,12 @@ static uint32_t lowest_free(const struct xfs *fs, const uint8_t *rec) {
 }
 
 int xfs_inobt_take(struct xfs *fs, uint32_t agno, uint32_t *agino) {
+    struct xfs_btree_cur found;
     uint8_t rec[XFS_INOBT_REC_SIZE];
     uint32_t bit, left;
+    bool on_it = false;
     int rc = xfs_agfl_ensure(fs, agno);
-    rc = rc != KERR_OK ? rc : first_with_free(fs, agno, fs->has_finobt, rec);
+    rc = rc != KERR_OK ? rc : first_with_free(fs, agno, fs->has_finobt, rec, &found, &on_it);
     if (rc != KERR_OK) {
         return rc; /* KERR_NOENT: every chunk is full, and the caller adds one */
     }
@@ -235,7 +251,11 @@ int xfs_inobt_take(struct xfs *fs, uint32_t agno, uint32_t *agino) {
                  xfs_be64(rec + XFS_INOBT_REC_FREE) & ~((uint64_t)1 << bit));
     xfs_inobt_set_freecount(fs, rec, left);
     rc = put_record(fs, agno, false, rec, false);
-    rc = rc != KERR_OK || !fs->has_finobt ? rc : put_record(fs, agno, true, rec, left == 0);
+    if (rc == KERR_OK && fs->has_finobt && on_it) {
+        rc = left == 0 ? xfs_btree_delete(&found) : xfs_btree_update(&found, rec); /* the cursor is on it still */
+    } else if (rc == KERR_OK && fs->has_finobt) {
+        rc = put_record(fs, agno, true, rec, left == 0);
+    }
     *agino = xfs_be32(rec + XFS_INOBT_REC_STARTINO) + bit;
     return rc != KERR_OK ? rc : agi_free_count(fs, agno, -1);
 }

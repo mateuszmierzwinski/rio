@@ -395,6 +395,14 @@ file's record is let go, 9,000 cycles for a file of one page. The walk stops whe
 that found the first is the way to find the next: a few cycle counters in the function, printed by
 `/proc/kcost`, on a trial boot, taken out again.
 
+**The bit every `open` sets is set without the kernel lock; the free-inode record is changed where it was
+found (2027-01-02, 07:45): open and close 9.0 us, create 91, replace 147.** musl's `open` with O_CLOEXEC is
+`openat` and then `fcntl(F_SETFD)`: a trip through the kernel lock to set one bit of the caller's own
+descriptor table. F_GETFD and F_SETFD are answered at the door now, under the process's own lock
+(`uspace_fcntl_without_the_lock`; `tests/userland/cloexec` checks the bit, two threads flipping neighbours,
+and an exec). And taking an inode looked into the free-inode tree twice, once to find a record with a free
+inode and once to change it: the cursor is left on the record found (`first_with_free`).
+
 What a transaction still is: the operation 26 us, **each block's whole checksum 49 us**, the compare and the
 record 36, the record's pack, checksum and store 23, the blocks let go and kept 12. Next: the blocks'
 checksums made when a block is written in place and not at each transaction; then what an `open` and an

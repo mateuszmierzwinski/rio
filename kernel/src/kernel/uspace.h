@@ -573,6 +573,10 @@ bool uspace_can_write(virt_t at, uint32_t n);
  * at a time until there is a scheduler. */
 struct uproc *uspace_current(void);
 
+/* `fcntl` F_GETFD and F_SETFD of an open descriptor, answered under the process's own lock (the answer in
+ * the frame) and true; false for anything else, which the usual way takes. */
+bool uspace_fcntl_without_the_lock(struct trapframe *tf);
+
 /* A lock for each address space (plan K4.3, step 4b; `minikern.spacelock`):
  * switched on once, at boot, before any program runs. With it on, a load
  * or store on an absent page of an ordinary private region is served by
