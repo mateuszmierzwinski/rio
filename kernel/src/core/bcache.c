@@ -237,8 +237,32 @@ static int claim(struct bcache *c, uint64_t lba, bool fill, struct bbuf **out) {
 
 /* `claim` under the cache's lock: the victim is chosen and filled by one
  * holder, so nobody else can pick the same slot while its read is waiting. */
+/* **A block that is in the cache is handed out without the cache's lock when the lock's port says it is
+ * idle and stays so** (2027-01-02, `exclusion_port.idle`): the look-up and the count are a few loads and
+ * stores that never wait, and the take and give around them (two calls through the port, the holds
+ * counted, a look for sleepers) were half of the 250 to 480 cycles each of some fifty blocks cost a file
+ * made. Anything else (the block is not here, a port with no such promise) goes the whole way. */
+static bool claim_without_the_lock(struct bcache *c, uint64_t lba, struct bbuf **out) {
+    struct bbuf *b;
+    if (c->lock.idle == NULL || !c->lock.idle(c->lock.self)) {
+        return false;
+    }
+    b = find(c, lba);
+    if (b == NULL) {
+        return false;
+    }
+    c->hits++;
+    b->refs++;
+    b->used = ++c->clock;
+    *out = b;
+    return true;
+}
+
 static int claim_locked(struct bcache *c, uint64_t lba, bool fill, struct bbuf **out) {
     int rc;
+    if (fill && claim_without_the_lock(c, lba, out)) {
+        return KERR_OK;
+    }
     exclusion_take(&c->lock);
     rc = claim(c, lba, fill, out);
     exclusion_give(&c->lock);

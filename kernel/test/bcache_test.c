@@ -816,6 +816,43 @@ static void test_a_long_random_run_on_a_large_cache(void) {
     }
 }
 
+/* A lock whose port promises "idle, and nobody else can come": a block in the cache is handed out
+ * without taking it; a block that must be read, and any block while the port says busy, take it. */
+static uint32_t lock_takes, lock_gives;
+static bool lock_says_idle;
+
+static void counted_take(void *self) {
+    (void)self;
+    lock_takes++;
+}
+
+static void counted_give(void *self) {
+    (void)self;
+    lock_gives++;
+}
+
+static bool counted_idle(void *self) {
+    (void)self;
+    return lock_says_idle;
+}
+
+static void test_a_cached_block_is_handed_out_without_the_lock_when_it_is_idle(void) {
+    struct bbuf *b, *again;
+    setup(false);
+    lock_takes = lock_gives = 0;
+    lock_says_idle = true;
+    bcache_set_lock(&cache, (struct exclusion_port){.take = counted_take, .give = counted_give, .idle = counted_idle});
+    KTEST_CHECK(bcache_get(&cache, 5, &b) == KERR_OK && lock_takes == 1u && lock_gives == 1u); /* read: the whole way */
+    KTEST_CHECK(b->data[0] == 5u && b->refs == 1u);
+    KTEST_CHECK(bcache_get(&cache, 5, &again) == KERR_OK && again == b && b->refs == 2u && lock_takes == 1u);
+    bcache_put(&cache, again);
+    lock_says_idle = false;
+    KTEST_CHECK(bcache_get(&cache, 5, &again) == KERR_OK && again == b && lock_takes == 2u && lock_gives == 2u);
+    bcache_put(&cache, again);
+    bcache_put(&cache, b);
+    bcache_set_lock(&cache, (struct exclusion_port){0});
+}
+
 int main(void) {
     KTEST_RUN(test_a_large_cache_refuses_what_it_cannot_be);
     KTEST_RUN(test_a_large_cache_keeps_as_many_blocks_as_it_has_slots);
@@ -857,5 +894,6 @@ int main(void) {
     KTEST_RUN(test_discard_refuses_a_block_in_use);
     KTEST_RUN(test_discard_needs_a_device_that_can);
     KTEST_RUN(test_a_zeroed_get_does_not_read);
+    KTEST_RUN(test_a_cached_block_is_handed_out_without_the_lock_when_it_is_idle);
     return ktest_failures();
 }

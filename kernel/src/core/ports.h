@@ -116,6 +116,11 @@ struct exclusion_port {
     void (*take)(void *self);
     void (*give)(void *self);
     void *self;
+    /* Optional: whether nobody holds it **and nobody else can come to hold it until the caller waits**
+     * (the kernel's callers hold the kernel lock, so between this answer and the caller's next wait the
+     * object is the caller's alone). A user with something short that never waits may then do it without
+     * `take` and `give`. NULL: no such promise (a host test's mutex), and every use takes it. */
+    bool (*idle)(void *self);
 };
 
 /* **A wait for somebody else to leave, which lets the kernel lock go.**

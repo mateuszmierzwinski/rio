@@ -359,6 +359,14 @@ names instead (`keep_the_name_now`). `/proc/primcost` also times the filesystem'
 cache block taken and let go 254 cycles (it was 455 to 675 with the wake), an inode read 1,181, a group's
 header fetched 522, a path looked up from memory 718.
 
+**A block that is in the cache is handed out without the cache's lock (2027-01-02, 06:15): create 102 us,
+replace 185.** Inside taking and giving back an inode, timed step by step, each look into an inode tree was
+3.7 us and each change 4 to 4.6, for trees of one block: nearly all of it the fetching of a cached block,
+250 to 480 cycles each, half of that the take and the give of the cache's lock around a look-up that never
+waits. The lock's port may now promise "idle, and nobody else can come until you wait" (`exclusion_port.idle`;
+the kernel's callers hold the kernel lock), and a block that is there is handed out on that promise. The
+port still lets the other harts in when the caller has held the kernel lock long, as every take did.
+
 What a transaction still is: the operation 26 us, **each block's whole checksum 49 us**, the compare and the
 record 36, the record's pack, checksum and store 23, the blocks let go and kept 12. Next: the blocks'
 checksums made when a block is written in place and not at each transaction; then what an `open` and an

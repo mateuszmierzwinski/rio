@@ -285,8 +285,17 @@ static void port_give(void *self) {
     irqwait_device_give(self);
 }
 
+/* Nobody holds it: asked under the kernel lock, so until the asker waits nobody else can take it. Others
+ * are let in first when the asker has held the kernel lock long, as a take does (what never takes would
+ * otherwise never let the lock go), and the answer is read after that. */
+static bool port_idle(void *self) {
+    const struct irqwait_device *d = self;
+    klock_let_others_in_when_long();
+    return klock_held() && !d->busy;
+}
+
 struct exclusion_port irqwait_device_port(struct irqwait_device *d) {
-    return (struct exclusion_port){.take = port_take, .give = port_give, .self = d};
+    return (struct exclusion_port){.take = port_take, .give = port_give, .self = d, .idle = port_idle};
 }
 
 /* Lets the kernel lock go until `deadline` — the wait of a caller that is
