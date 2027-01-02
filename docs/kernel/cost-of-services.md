@@ -388,6 +388,13 @@ changes: the cache's one-page tables are a page frame each (`table_new` in filep
 allocator looks for a run after the last run it found before it starts from the bottom (`run_hint`, the
 heap's 4 KiB block now 6,100 cycles); and `kheap_zalloc` zeroes in words.
 
+**Giving one page back looked at 1,024 table entries (2027-01-02, 07:10): replace 149 us; create 93.**
+A removed file's pages are dropped by walking its page table: all 512 entries, and all 512 again as the
+file's record is let go, 9,000 cycles for a file of one page. The walk stops when the file has no page left
+(`drop_from`). And a rename within one directory looks the directory up once, not twice. The trial timing
+that found the first is the way to find the next: a few cycle counters in the function, printed by
+`/proc/kcost`, on a trial boot, taken out again.
+
 What a transaction still is: the operation 26 us, **each block's whole checksum 49 us**, the compare and the
 record 36, the record's pack, checksum and store 23, the blocks let go and kept 12. Next: the blocks'
 checksums made when a block is written in place and not at each transaction; then what an `open` and an

@@ -2546,10 +2546,18 @@ static __attribute__((noinline)) int rename_resolved(struct xfs *vol, const char
     struct xfs_inode olddir;
     struct xfs_inode newdir;
     int rc = look_up_held(vol, fromdir, &olddir);
+    uint32_t i = 0;
     if (rc != KERR_OK) {
         return rc;
     }
-    rc = look_up_held(vol, todir, &newdir);
+    while (fromdir[i] != '\0' && fromdir[i] == todir[i]) {
+        i++;
+    }
+    if (fromdir[i] == todir[i]) {
+        newdir = olddir; /* within one directory: it was just looked up */
+    } else {
+        rc = look_up_held(vol, todir, &newdir);
+    }
     if (rc != KERR_OK) {
         return rc;
     }

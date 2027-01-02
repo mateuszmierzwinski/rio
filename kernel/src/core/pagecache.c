@@ -118,12 +118,15 @@ static void drop_page(struct pagecache *c, struct pagecache_file *f, uint64_t *e
 }
 
 /* Drops every page from index `first` on. */
+/* **Only as far as there are pages** (2027-01-02): a file of one page had all 512 entries of its table
+ * looked at, twice when it was removed (once to drop the page, once more as its record was let go): 9,000
+ * cycles to give one page back. */
 static void drop_from(struct pagecache *c, struct pagecache_file *f, uint64_t first) {
-    for (uint64_t chunk = first / PAGECACHE_CHUNK; chunk < f->nchunks; chunk++) {
-        for (uint32_t i = 0; f->chunk[chunk] != NULL && i < PAGECACHE_CHUNK; i++) {
-            uint64_t *entry = &f->chunk[chunk][i];
-            if (*entry != 0 && chunk * PAGECACHE_CHUNK + i >= first) {
-                drop_page(c, f, entry);
+    for (uint64_t chunk = first / PAGECACHE_CHUNK; f->pages != 0 && chunk < f->nchunks; chunk++) {
+        uint64_t *table = f->chunk[chunk];
+        for (uint32_t i = 0; table != NULL && f->pages != 0 && i < PAGECACHE_CHUNK; i++) {
+            if (table[i] != 0 && chunk * PAGECACHE_CHUNK + i >= first) {
+                drop_page(c, f, &table[i]);
             }
         }
     }

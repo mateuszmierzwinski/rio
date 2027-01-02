@@ -4279,6 +4279,11 @@ static uint32_t primcost_file(char *out, uint32_t room) {
     PRIMCOST("kzalloc_4k_and_kfree", kfree(kzalloc(4096u)));
     PRIMCOST("kzalloc_64_and_kfree", kfree(kzalloc(64u)));
     {
+        phys_t frame = 0;
+        PRIMCOST("zeroed_user_page_and_back", (void)(mem_alloc_zeroed_user_page(&frame) == KERR_OK && mem_free_pages(frame, 1) == KERR_OK));
+        PRIMCOST("page_frame_and_back", (void)(mem_alloc_pages(1, 1, &frame) == KERR_OK && mem_free_pages(frame, 1) == KERR_OK));
+    }
+    {
         uint64_t x[4];
         xfsmount_primcosts(x);
         at += (uint32_t)kfmt_snprintf(out + at, room - at, "cache_block_taken_and_let_go %llu\ninode_read %llu\ngroup_header_fetched %llu\npath_looked_up %llu\n",
