@@ -363,6 +363,12 @@ struct xfs {
      * 328), so reading it returns whatever follows in the sector. Every
      * path that touches the tree has to ask first. */
     bool has_finobt;
+    /* **Where the search for a free inode starts** on a filesystem with no free-inode tree (2027-01-02): every
+     * chunk of group `ino_hint_ag` that begins below `ino_hint_start` is full. The inode tree was walked from
+     * its first record for every inode taken, a tree search a chunk: 95 of them for each file made on a
+     * filesystem of 120 chunks. Zero at a mount (the whole walk, once); lowered when an inode below it is
+     * freed or a chunk below it added, so the inode taken is the same as before. */
+    uint32_t ino_hint_ag, ino_hint_start;
     bool sparse_inodes; /* inode b-tree records carry a hole mask (`SPINODES`) */
     bool inobt_counts;  /* the AGI counts the inode trees' blocks (`INOBTCNT`) */
     bool has_rmapbt;    /* every block in use is in the reverse map, which writes keep */

@@ -288,6 +288,14 @@ a byte at a time (`last_at_or_below`, `xfs_be16`: 1,000 calls a round). Next, in
 resolved once for an open; permission asked of the lookup already made; and what every call pays to get in
 and out (1.6 us against 0.22), which is a quarter of an open-and-close.
 
+**Three smaller things after it (2027-01-02, 01:20), which moved little: 177 and 311.** A tree block is
+searched by halving (it was walked entry by entry, up to 500 comparisons a block); on a filesystem with no
+free-inode tree the search for a free inode starts where the last ended (it walked the inode tree from its
+first record, a tree search a chunk); and a followed path is walked a second time only when its end is a
+link. The counting kernel had pointed at the first two with 924 and 192 calls a round, and the counting
+kernel overstates what it counts: the root has a free-inode tree, and its tree blocks are small. What the two
+XFS operations of a round (29 us each) are made of is still to be timed step by step, on the ordinary kernel.
+
 What a transaction still is: the operation 26 us, **each block's whole checksum 49 us**, the compare and the
 record 36, the record's pack, checksum and store 23, the blocks let go and kept 12. Next: the blocks'
 checksums made when a block is written in place and not at each transaction; then what an `open` and an

@@ -260,24 +260,29 @@ static int entry_for(struct xfs_btree_cur *cur, uint32_t agbno, uint32_t level, 
 
 /* ── lookup and reading ────────────────────────────────────────────────── */
 
-/* The last entry in a block whose low key is at or below `key`, or -1. */
+/* The last entry in a block whose low key is at or below `key`, or -1. **By halving** (2027-01-02): a block's
+ * entries are in key order, and walking them from the first was up to 500 comparisons a block, 924 calls for
+ * one file made and removed (the inode trees and both free-space trees, a few blocks each way). */
 static int32_t last_at_or_below(const struct xfs_btree_cur *cur, const struct bbuf *b,
                                 uint32_t level, const uint8_t *key) {
     uint8_t low[XFS_BTREE_KEY_MAX];
-    int32_t found = -1;
-    for (uint32_t i = 0; i < count_of(b); i++) {
-        const uint8_t *e = entry_at(cur, b, level, i);
+    uint32_t most = max_entries(cur, level), n = count_of(b);
+    uint32_t below = 0, above = n < most ? n : most; /* before `below`: at or below the key; from `above` on: over it */
+    while (below < above) {
+        uint32_t mid = below + (above - below) / 2u;
+        const uint8_t *e = entry_at(cur, b, level, mid);
         if (level == 0) {
             cur->ops->low_key(e, low);
         } else {
             xfs_copy_bytes(low, e, cur->ops->key_size);
         }
         if (cur->ops->cmp(low, key) > 0) {
-            break;
+            above = mid;
+        } else {
+            below = mid + 1u;
         }
-        found = (int32_t)i;
     }
-    return found;
+    return (int32_t)below - 1;
 }
 
 int xfs_btree_lookup_le(struct xfs_btree_cur *cur, const uint8_t *key) {

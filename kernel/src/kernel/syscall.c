@@ -869,10 +869,17 @@ static int64_t sys_ioctl(struct trapframe *tf) {
 static int copy_in_path_at(struct trapframe *tf, uint32_t dirfd_argno, uint32_t argno,
                            char *path);
 
+static bool is_a_link(const char *path);
+
 int syscall_path_at(struct trapframe *tf, uint32_t dirfd_argno, uint32_t argno, char *path,
                     bool follow) {
     int rc = copy_in_path_at(tf, dirfd_argno, argno, path);
-    return rc != KERR_OK || !follow ? rc : syscall_follow_last_link(path, OPEN_MAX_PATH);
+    if (rc != KERR_OK || !follow) {
+        return rc;
+    }
+    /* Every link but the last is resolved by now: the path is walked again only when its end is a link
+     * (2027-01-02: it was walked again always, to find in nearly every case that there was nothing to follow). */
+    return is_a_link(path) ? syscall_follow_last_link(path, OPEN_MAX_PATH) : KERR_OK;
 }
 
 /* **The access mode has to get through.** This once masked the flags down
@@ -1037,7 +1044,7 @@ static int open_plain(const char *raw, uint32_t flags, char *path) {
     if (rc == KERR_OK && procfs_fd_number(path, &pid, &n)) {
         return KERR_AGAIN;
     }
-    rc = rc != KERR_OK ? rc : syscall_follow_last_link(path, OPEN_MAX_PATH);
+    rc = rc != KERR_OK || !is_a_link(path) ? rc : syscall_follow_last_link(path, OPEN_MAX_PATH);
     rc = rc != KERR_OK ? rc : fdobjects_open_path_mode(path, flags, 0);
     if (rc >= 0) {
         file_set_path(fd_get(rc), path);
@@ -1285,7 +1292,7 @@ int syscall_program_path(char *path) {
 /* A path the kernel holds (absolute), resolved in place; its last component followed too when `follow`. */
 int syscall_resolve(char *path, bool follow) {
     int rc = resolve_path_into(path, OPEN_MAX_PATH, false); /* the two steps `syscall_path_at` takes, in its order */
-    return rc != KERR_OK || !follow ? rc : resolve_path_into(path, OPEN_MAX_PATH, true);
+    return rc != KERR_OK || !follow || !is_a_link(path) ? rc : resolve_path_into(path, OPEN_MAX_PATH, true);
 }
 
 int syscall_follow_last_link(char *path, uint32_t room) {

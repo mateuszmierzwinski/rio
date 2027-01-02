@@ -155,8 +155,9 @@ static int record_for(struct xfs *fs, uint32_t agno, bool free_tree, uint32_t ag
  * tree is walked. */
 static int first_with_free(struct xfs *fs, uint32_t agno, bool free_tree, uint8_t *rec) {
     struct xfs_btree_cur cur;
+    uint32_t from = !free_tree && fs->ino_hint_ag == agno ? fs->ino_hint_start : 0u;
     int rc = open_tree(fs, agno, free_tree, &cur);
-    rc = rc != KERR_OK ? rc : seek(&cur, 0);
+    rc = rc != KERR_OK ? rc : seek(&cur, from);
     rc = rc != KERR_OK ? rc : xfs_btree_get(&cur, rec);
     if (rc == KERR_NOENT) {
         rc = xfs_btree_peek_next(&cur, rec);
@@ -165,7 +166,18 @@ static int first_with_free(struct xfs *fs, uint32_t agno, bool free_tree, uint8_
         rc = seek(&cur, xfs_be32(rec + XFS_INOBT_REC_STARTINO));
         rc = rc != KERR_OK ? rc : xfs_btree_peek_next(&cur, rec);
     }
+    if (rc == KERR_OK && !free_tree) {
+        fs->ino_hint_ag = agno; /* every chunk before this one was full just now */
+        fs->ino_hint_start = xfs_be32(rec + XFS_INOBT_REC_STARTINO);
+    }
     return rc;
+}
+
+/* An inode of the chunk at `start` became free, or the chunk is new: the search may not start past it. */
+static void hint_no_later_than(struct xfs *fs, uint32_t agno, uint32_t start) {
+    if (fs->ino_hint_ag == agno && start < fs->ino_hint_start) {
+        fs->ino_hint_start = start;
+    }
 }
 
 /* Writes `rec` over the record with its start in one tree — or, with
@@ -242,6 +254,7 @@ int xfs_inobt_release(struct xfs *fs, uint32_t agno, uint32_t agino) {
                  xfs_be64(rec + XFS_INOBT_REC_FREE) | ((uint64_t)1 << bit));
     xfs_inobt_set_freecount(fs, rec, xfs_inobt_freecount(fs, rec) + 1u);
     rc = xfs_btree_update(&cur, rec);
+    hint_no_later_than(fs, agno, xfs_be32(rec + XFS_INOBT_REC_STARTINO));
     /* A chunk that was full has no free-inode record — Linux takes it out
      * when its last inode goes — so this one is put back in. */
     rc = rc != KERR_OK || !fs->has_finobt ? rc : put_record(fs, agno, true, rec, false);
@@ -252,6 +265,7 @@ int xfs_inobt_add_chunk(struct xfs *fs, uint32_t agno, uint32_t startino) {
     uint8_t rec[XFS_INOBT_REC_SIZE];
     int rc = xfs_agfl_ensure(fs, agno);
     xfs_inobt_rec_init(fs, rec, startino);
+    hint_no_later_than(fs, agno, startino);
     rc = rc != KERR_OK ? rc : put_record(fs, agno, false, rec, false);
     return rc != KERR_OK || !fs->has_finobt ? rc : put_record(fs, agno, true, rec, false);
 }
