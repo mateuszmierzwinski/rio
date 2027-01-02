@@ -553,6 +553,11 @@ int uspace_copy_in_string(char *to, virt_t from, uint32_t room);
 /* Faults not served under the process's own lock, by why (uspace.c, `declined_why`). */
 void uspace_declined_faults(uint64_t out[10]);
 
+/* The copy alone, into a range `uspace_can_write` has just answered for **with nothing in between** (no wait,
+ * no lock let go): for a caller that had to do something between the check and the copy's source being
+ * known (kernel/filepages.c). */
+void uspace_copy_out_ready(virt_t to, const void *from, uint32_t n);
+
 /* A file's page given under the process's own lock (on, the default) or the long way only
  * (`minikern.nofilefaults`), and how many were. */
 void uspace_file_faults_without_the_lock(bool on);

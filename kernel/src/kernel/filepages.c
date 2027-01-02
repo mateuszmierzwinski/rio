@@ -2,6 +2,7 @@
 #include "kernel/filepages.h"
 
 #include "kernel/fschange.h"
+#include "kernel/kcost.h"
 
 #include <stddef.h>
 
@@ -211,24 +212,24 @@ static void give_a_bounce(uint8_t *b) {
     kfree(b);
 }
 
+/* A read's destination in the program: made writable piece by piece, then filled from the page itself. */
+static int program_ready(void *self, uint32_t done, uint32_t n) {
+    klock_let_others_in_when_long(); /* megabytes in one call were 5 ms in one hold (K4.2) */
+    return KCOST(KCOST_PREAD_READY, uspace_can_write((virt_t)(uintptr_t)self + done, n)) ? KERR_OK : KERR_FAULT;
+}
+
+static void program_takes(void *self, uint32_t done, const uint8_t *bytes, uint32_t n) {
+    KCOST_VOID(KCOST_PREAD_OUT, uspace_copy_out_ready((virt_t)(uintptr_t)self + done, bytes, n));
+}
+
+/* **Copied once, from the file's page into the program's** (the file-operations work, 2027-01-01). It went
+ * through a buffer of the kernel's, because making the program's pages writable may give a clean page of the
+ * cache up: the cache now looks at its page again after the program's are ready (`pagecache_read_to`). A
+ * page read was 7,250 cycles of which 6,600 were the two copies. */
 int32_t filepages_read(struct pagecache_file *f, void *buf, uint32_t n, uint64_t off) {
-    uint8_t *bounce = take_a_bounce();
-    uint32_t done = 0;
-    int32_t got = bounce == NULL ? KERR_NOMEM : 0;
-    while (got >= 0 && done < n) {
-        uint32_t chunk = n - done < BOUNCE ? n - done : BOUNCE;
-        got = pagecache_read(&cache, f, off + done, bounce, chunk);
-        if (got > 0 && uspace_copy_out((virt_t)(uintptr_t)buf + done, bounce, (uint32_t)got) != KERR_OK) {
-            got = KERR_FAULT;
-        }
-        done += got > 0 ? (uint32_t)got : 0u;
-        if (got >= 0 && (uint32_t)got < chunk) {
-            break; /* the end of the file */
-        }
-        klock_let_others_in_when_long(); /* megabytes in one call were 5 ms in one hold (K4.2) */
-    }
-    give_a_bounce(bounce);
-    return got < 0 ? got : (int32_t)done;
+    const struct pagecache_taker program = {program_ready, program_takes, buf};
+    int32_t got = KCOST(KCOST_PREAD_CACHE, pagecache_read_to(&cache, f, off, n, &program));
+    return got == KERR_AGAIN ? KERR_NOMEM : got;
 }
 
 /* What may wait in memory for the flusher: past it, a writer writes its own

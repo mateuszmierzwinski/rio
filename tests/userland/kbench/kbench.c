@@ -2,7 +2,7 @@
 //
 // kbench: the cost of the kernel's everyday services, in nanoseconds each.
 //
-//   kbench [file, default /proc/self/exe] [threads, default 4] [rounds [one service alone: nothing map fresh rights open stat read filemap yield poll pipes futex thread process create replace]]
+//   kbench [file, default /proc/self/exe] [threads, default 4] [rounds [one service alone: nothing door map fresh rights open stat read filemap yield poll pipes futex thread process create replace]]
 //
 // One line a service: "name ns_each"; then the same memory services again
 // from several threads at once ("xN" lines: nanoseconds each as one thread
@@ -41,6 +41,14 @@ static void a_call_that_does_nothing(uint32_t rounds)
 {
 	for (uint32_t i = 0; i < rounds; i++)
 		syscall(SYS_getppid);
+}
+
+/* A call the kernel answers without its lock (kernel/fastcall.h): what entering and leaving the kernel costs
+ * when nothing else is done. */
+static void a_call_answered_at_the_door(uint32_t rounds)
+{
+	for (uint32_t i = 0; i < rounds; i++)
+		syscall(SYS_getpid);
 }
 
 static void the_clock(uint32_t rounds)
@@ -292,7 +300,7 @@ int main(int argc, char **argv)
 		static const struct {
 			const char *name;
 			service s;
-		} alone[] = {{"nothing", a_call_that_does_nothing}, {"map", a_mapping_made_and_dropped}, {"fresh", sixteen_fresh_pages},
+		} alone[] = {{"nothing", a_call_that_does_nothing}, {"door", a_call_answered_at_the_door}, {"map", a_mapping_made_and_dropped}, {"fresh", sixteen_fresh_pages},
 			     {"rights", rights_changed_twice},     {"open", a_file_opened_and_closed},   {"stat", a_file_asked_about},
 			     {"read", a_page_read_from_a_file},    {"filemap", sixteen_pages_of_a_file}, {"yield", the_hart_given_up},
 			     {"poll", a_ready_descriptor_polled},  {"pipes", a_byte_there_and_back},     {"futex", a_turn_there_and_back},

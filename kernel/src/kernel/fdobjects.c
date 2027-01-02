@@ -495,7 +495,7 @@ static struct pagecache_file *diskfile_pages(struct diskfile *d) {
 static int32_t diskfile_read_at(const struct diskfile *d, void *buf, uint32_t n, uint64_t off) {
     uint32_t take;
     if (d->bytes == NULL) {
-        struct pagecache_file *pages = diskfile_pages((struct diskfile *)d);
+        struct pagecache_file *pages = KCOST(KCOST_PREAD_PAGES, diskfile_pages((struct diskfile *)d));
         return pages != NULL ? filepages_read(pages, buf, n, off) : read_path_bounced(d->path, buf, n, off);
     }
     take = off >= d->mapped_size ? 0u
@@ -662,14 +662,17 @@ static bool is_directory(const char *path) {
  * §1's identity model and nothing asked them anything; opening a file by name
  * is where the owner/group/other bits mean something, and the mode comes from
  * the filesystem's own inode rather than from a guess. */
+int fdobjects_open_known_file(const char *path, uint32_t flags, uint32_t uid, uint32_t gid, uint32_t mode);
+
 static int open_for_reading(const char *path, uint32_t flags) {
     uint32_t uid = 0, gid = 0, mode = 0;
+    int rc = xfsmount_stat(path, &uid, &gid, &mode);
+    return rc != KERR_OK ? rc : fdobjects_open_known_file(path, flags, uid, gid, mode);
+}
+
+int fdobjects_open_known_file(const char *path, uint32_t flags, uint32_t uid, uint32_t gid, uint32_t mode) {
     struct diskfile *d;
     struct file *f;
-    int rc = xfsmount_stat(path, &uid, &gid, &mode);
-    if (rc != KERR_OK) {
-        return rc;
-    }
     if (!uspace_may_access(uid, gid, mode, ACCESS_READ)) {
         return KERR_ACCES;
     }

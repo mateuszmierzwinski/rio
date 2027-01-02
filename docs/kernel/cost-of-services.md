@@ -200,6 +200,24 @@ resolving and the keeping both: read twice, a program could have one file's answ
 Checked on the board through an append, a `chmod`, a truncation, a removal, a directory made and removed and a
 symbolic link. `minikern.nostatcache` is the control.
 
+**A plain open for reading: 16 us for open and close, was 70** (Linux 5.1). An open spent 43 us finding out
+again what the last open of the same path found: the path resolved twice (and once more only to ask whether it
+is a `/proc/<pid>/fd/<n>`), then that it is no device, no /proc file and no directory, then whose it is. What
+such an open found is kept by the path as the program wrote it (where it led, owner, mode) under the same
+count as the `stat` answers; the next one checks the caller's right and makes the descriptor: 2,500 cycles.
+What is left is not the open: musl's `open` with O_CLOEXEC is three calls (`openat`, `fcntl`, `close`), and
+each costs 3.4 us to get into the kernel and out through its lock.
+
+**A page read: 8.4 us, was 11.8** (Linux 2.6). It was copied twice (into a buffer of the kernel's, then out):
+once now, and the copy loops move four words a turn. Of the call's 4,200 cycles 2,600 are the copy itself
+(the source is sixteen pages in turn, so it comes from the second-level cache: Linux pays the same).
+
+**Where the rest is: getting in and out.** `kbench door` (a call answered before the lock) is 0.95 us and a
+call through the lock 3.4 us, against Linux's 0.22. `/proc/primcost` says why: nothing on the way is slow and
+everything costs (cycles: the clock 43, the hart's index 15, the current process 41, a lock tag 48, "has this
+thread been ended" 116, the files a call used given back 73, the timer's arming 103), and there are some
+eighty such steps to a call. That is the next piece of work, and it is every call's, not only a file's.
+
 What a transaction still is: the operation 26 us, **each block's whole checksum 49 us**, the compare and the
 record 36, the record's pack, checksum and store 23, the blocks let go and kept 12. Next: the blocks'
 checksums made when a block is written in place and not at each transaction; then what an `open` and an

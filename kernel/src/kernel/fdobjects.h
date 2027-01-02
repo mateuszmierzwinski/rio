@@ -50,6 +50,10 @@ int fdobjects_open_epoll(uint32_t flags);
  * call resumes where this one stopped. */
 int32_t fdobjects_getdents(struct file *f, void *buf, uint32_t room);
 
+/* A regular disk file at the resolved `path`, whose owner and mode the caller already knows, opened for
+ * reading as `open` does once it has found those out: the caller's right checked, the descriptor made. */
+int fdobjects_open_known_file(const char *path, uint32_t flags, uint32_t uid, uint32_t gid, uint32_t mode);
+
 /* `fdobjects_open_path` with the mode a created file gets (less the
  * umask), which is openat's third argument. */
 int fdobjects_open_path_mode(const char *path, uint32_t flags, uint32_t mode);

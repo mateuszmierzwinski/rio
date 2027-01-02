@@ -4171,8 +4171,8 @@ static uint32_t trapcost_file(char *out, uint32_t room) {
     {
         uint64_t answered = 0, kept = 0;
         statcache_counts(&answered, &kept);
-        at += (uint32_t)kfmt_snprintf(out + at, room - at, "stats_answered_from_memory: %llu\nstat_answers_kept: %llu\n", (unsigned long long)answered,
-                                      (unsigned long long)kept);
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "stats_answered_from_memory: %llu\nstat_answers_kept: %llu\nopens_from_memory: %llu\n", (unsigned long long)answered,
+                                      (unsigned long long)kept, (unsigned long long)syscall_opens_from_memory());
     }
     {
         uint64_t why[10];
@@ -4225,6 +4225,50 @@ static uint32_t hwcrypto_file(char *out, uint32_t room) {
                                    (unsigned long long)soc_crypto.timeouts, (unsigned long long)soc_crypto.found_taken);
 }
 
+/* What the small things every trap and every call does cost here, in cycles each, measured in place: read it
+ * and the kernel runs each 20,000 times (`/proc/primcost`, the file-operations work of 2027-01-01). */
+#define PRIMCOST_ROUNDS 20000u
+
+static uint64_t primcost_cycles(void) {
+    uint64_t c;
+    __asm__ volatile("rdcycle %0" : "=r"(c));
+    return c;
+}
+
+static uint64_t primcost_word;
+
+#define PRIMCOST(text, statement)                                                                                 \
+    do {                                                                                                          \
+        uint64_t from = primcost_cycles();                                                                        \
+        for (uint32_t i = 0; i < PRIMCOST_ROUNDS; i++) {                                                          \
+            statement;                                                                                            \
+        }                                                                                                         \
+        at += (uint32_t)kfmt_snprintf(out + at, room - at, "%s %llu\n", text,                                     \
+                                      (unsigned long long)((primcost_cycles() - from) / PRIMCOST_ROUNDS));        \
+    } while (0)
+
+static uint32_t primcost_file(char *out, uint32_t room) {
+    uint32_t at = 0;
+    volatile uint64_t sink = 0;
+    PRIMCOST("empty_loop", sink = i);
+    PRIMCOST("rdcycle", sink = primcost_cycles());
+    PRIMCOST("timer_ns", sink = timer_ns());
+    PRIMCOST("smp_hart_index", sink = smp_hart_index());
+    PRIMCOST("uspace_current", sink = (uint64_t)(uintptr_t)uspace_current());
+    PRIMCOST("atomic_add", (void)__atomic_add_fetch(&primcost_word, 1u, __ATOMIC_RELAXED));
+    PRIMCOST("klock_tag", klock_tag(5u));
+    PRIMCOST("klock_held", sink = klock_held());
+    PRIMCOST("sched_leave_if_ended", sched_leave_if_ended());
+    PRIMCOST("sched_signal_pending", sink = sched_signal_pending());
+    PRIMCOST("sched_current_is_ended", sink = sched_current_is_ended());
+    PRIMCOST("vdso_note_time", vdso_note_time(0));
+    PRIMCOST("uspace_charge_user_time", uspace_charge_user_time(0));
+    PRIMCOST("fd_done", fd_done());
+    PRIMCOST("sched_arm_timer", sched_arm_timer());
+    (void)sink;
+    return at;
+}
+
 /* `/proc/hwcryptobench`: 1 MiB through the engine and through the processor, in microseconds. */
 static uint32_t hwcryptobench_file(char *out, uint32_t room) {
     uint8_t digest[SHA256_DIGEST], key[16] = {1, 2, 3};
@@ -4259,6 +4303,7 @@ static void start_the_crypto_engine(const struct fdt *fdt) {
     int rc = crypto_jh7110_init(&soc_crypto, fdt);
     bool abc, block, aes;
     (void)procfs_add("/proc/kcost", kcost_file);
+    (void)procfs_add("/proc/primcost", primcost_file);
     (void)procfs_add_writer("/proc/kcost", kcost_write);
     (void)procfs_add("/proc/kprof", kprof_file);
     (void)procfs_add_writer("/proc/kprof", kprof_write);
@@ -4642,6 +4687,7 @@ static void bring_up_thermal(uint64_t dtb) {
     start_the_crypto_engine(&fdt);
     timer_answer_from_the_cycles(!cmdline_has(boot_cmdline, "minikern.slowclock"));
     statcache_enable(!cmdline_has(boot_cmdline, "minikern.nostatcache"));
+    syscall_keep_opens(!cmdline_has(boot_cmdline, "minikern.noopenskept"));
     xfs_log_whole_blocks(cmdline_has(boot_cmdline, "minikern.logwhole"));
     uspace_file_faults_without_the_lock(!cmdline_has(boot_cmdline, "minikern.nofilefaults"));
     sched_idle_retakes_the_lock(cmdline_has(boot_cmdline, "minikern.idleretake"));

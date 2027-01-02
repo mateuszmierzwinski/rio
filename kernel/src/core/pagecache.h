@@ -112,6 +112,20 @@ int pagecache_size(struct pagecache *c, struct pagecache_file *f, uint64_t *size
 /* Up to n bytes at off into buf: how many, 0 at or past the end, or an error. */
 int32_t pagecache_read(struct pagecache *c, struct pagecache_file *f, uint64_t off, uint8_t *buf, uint32_t n);
 
+/* Who takes a read's bytes straight from the pages, with no buffer between (`pagecache_read_to`). `ready` is
+ * asked before each piece and may do anything, giving memory up included (the kernel's makes the program's
+ * pages writable); `take` is then handed the page's own bytes, with nothing in between that could take the
+ * page away, and must neither wait nor ask for memory. */
+struct pagecache_taker {
+    int (*ready)(void *self, uint32_t done, uint32_t n);
+    void (*take)(void *self, uint32_t done, const uint8_t *bytes, uint32_t n);
+    void *self;
+};
+
+/* `pagecache_read` into a taker: the same bytes and the same answer, copied once. */
+int32_t pagecache_read_to(struct pagecache *c, struct pagecache_file *f, uint64_t off, uint32_t n,
+                          const struct pagecache_taker *to);
+
 /* n bytes at off from buf, growing the file when they reach past its end:
  * n, or an error. */
 int32_t pagecache_write(struct pagecache *c, struct pagecache_file *f, uint64_t off, const uint8_t *buf,

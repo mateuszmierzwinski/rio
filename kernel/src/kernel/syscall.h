@@ -255,6 +255,14 @@ int syscall_follow_last_link(char *path, uint32_t room);
  * `syscall_path_at`'s. */
 int syscall_resolve(char *path, bool follow);
 
+/* Links met that were /proc's or another filesystem's (see `any_readlink`): a count that only grows. */
+uint64_t syscall_links_of_elsewhere(void);
+
+/* Plain opens for reading answered from what the last open of the path found (`minikern.noopenskept` is
+ * the control), and how many were. */
+void syscall_keep_opens(bool on);
+uint64_t syscall_opens_from_memory(void);
+
 /* Dispatches one call. Returns true when it was handled — which includes
  * being handled by returning an error. False only for `exit`, which does
  * not return at all. */

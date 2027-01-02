@@ -32,6 +32,12 @@ void *memcpy(void *dst, const void *src, size_t n) {
         for (; n > 0 && ((unsigned long)d & (WORD - 1u)) != 0; n--) {
             *d++ = *s++;
         }
+        for (; n >= 4u * WORD; n -= 4u * WORD, d += 4u * WORD, s += 4u * WORD) { /* the loads first: none waits for a store */
+            const word_t *in = (const word_t *)(const void *)s;
+            word_t *out = (word_t *)(void *)d;
+            word_t a = in[0], b = in[1], c = in[2], e = in[3];
+            out[0] = a, out[1] = b, out[2] = c, out[3] = e;
+        }
         for (; n >= WORD; n -= WORD, d += WORD, s += WORD) {
             *(word_t *)(void *)d = *(const word_t *)(const void *)s;
         }

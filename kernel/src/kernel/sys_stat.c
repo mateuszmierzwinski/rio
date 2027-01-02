@@ -257,12 +257,15 @@ static int64_t put_stat(virt_t to, const struct file_stat *st) {
 
 /* **An absolute path is read from the program once**, and that one reading is both what is resolved and
  * what the answer is kept under (kernel/statcache.h): read twice, a program could change the path between
- * the two and have one file's answer kept under another's name, for every other program to be given. KERR_AGAIN
+ * the two and have one file's answer kept under another's name, for every other program to be given. **And
+ * nothing is kept that was reached through /proc or a link of /proc's or of another filesystem**
+ * (`syscall_links_of_elsewhere`): `/proc/self/cwd/x` leads each process somewhere else. KERR_AGAIN
  * when the call is not of that kind (a relative path, a descriptor's, another flag): the usual way then. */
 static int describe_absolute(struct trapframe *tf, uint32_t flags, struct file_stat *st) {
     char raw[STATCACHE_PATH], path[SYSCALL_PATH_MAX];
     uint8_t out[STAT_BYTES];
     uint64_t as_of = fschange_now(); /* before anything is looked at: a change meanwhile leaves it unkept */
+    uint64_t links_before = syscall_links_of_elsewhere();
     const struct uproc *me = uspace_current();
     uint32_t n = 0;
     int rc;
@@ -275,7 +278,7 @@ static int describe_absolute(struct trapframe *tf, uint32_t flags, struct file_s
     } while (raw[n++] != '\0');
     rc = KCOST(KCOST_STAT_PATH, syscall_resolve(path, (flags & AT_SYMLINK_NOFOLLOW) == 0));
     rc = rc != KERR_OK ? rc : describe_path(path, st);
-    if (rc == KERR_OK && st->of_the_disk) {
+    if (rc == KERR_OK && st->of_the_disk && xfsmount_is_of_the_disk(raw) && links_before == syscall_links_of_elsewhere()) {
         stat_bytes(st, out);
         statcache_keep(as_of, raw, flags, (struct statcache_asker){me->euid, me->gid}, out);
     }

@@ -2921,6 +2921,12 @@ static void copy_between(volatile uint8_t *to, const volatile uint8_t *from, uin
         for (; i < n && ((uintptr_t)(to + i) & 7u) != 0; i++) {
             to[i] = from[i];
         }
+        for (; i + 32u <= n; i += 32u) { /* four words a turn: the loads first, so none waits for a store */
+            const volatile user_word_t *in = (const volatile user_word_t *)(const void *)(from + i);
+            volatile user_word_t *out = (volatile user_word_t *)(void *)(to + i);
+            uint64_t a = in[0], b = in[1], c = in[2], d = in[3];
+            out[0] = a, out[1] = b, out[2] = c, out[3] = d;
+        }
         for (; i + 8u <= n; i += 8u) {
             *(volatile user_word_t *)(void *)(to + i) = *(const volatile user_word_t *)(const void *)(from + i);
         }
@@ -2958,6 +2964,10 @@ int uspace_copy_in_string(char *to, virt_t from, uint32_t room) {
         }
     }
     return KERR_NAMETOOLONG;
+}
+
+void uspace_copy_out_ready(virt_t to, const void *from, uint32_t n) {
+    copy_between((volatile uint8_t *)(uintptr_t)to, from, n);
 }
 
 int uspace_copy_out(virt_t to, const void *from, uint32_t n) {

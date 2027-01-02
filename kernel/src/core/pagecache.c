@@ -304,6 +304,52 @@ int32_t pagecache_read(struct pagecache *c, struct pagecache_file *f, uint64_t o
     return (int32_t)done;
 }
 
+/* One piece of a read handed to the taker: KERR_OK, an error, or KERR_AGAIN when making the taker ready
+ * took the page away (its memory was wanted) and the piece must be looked for again. */
+static int hand_a_piece(struct pagecache *c, struct pagecache_file *f, uint64_t at, uint32_t done, uint32_t take,
+                        const struct pagecache_taker *to) {
+    uint64_t *entry = NULL, was;
+    const uint64_t *now;
+    int rc = present(c, f, at / PAGECACHE_PAGE, true, &entry);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    was = *entry & ~FLAGS;
+    rc = to->ready(to->self, done, take);
+    if (rc != KERR_OK) {
+        return rc;
+    }
+    now = entry_of(f, at / PAGECACHE_PAGE);
+    if (now == NULL || (*now & ~FLAGS) != was) {
+        return KERR_AGAIN;
+    }
+    to->take(to->self, done, bytes_of(c, was) + at % PAGECACHE_PAGE, take);
+    return KERR_OK;
+}
+
+int32_t pagecache_read_to(struct pagecache *c, struct pagecache_file *f, uint64_t off, uint32_t n,
+                          const struct pagecache_taker *to) {
+    uint32_t done = 0, again = 0;
+    int rc = refreshed(c, f);
+    if (rc != KERR_OK || off >= f->size) {
+        return rc;
+    }
+    n = f->size - off < n ? (uint32_t)(f->size - off) : n;
+    while (done < n) {
+        uint32_t in = (uint32_t)((off + done) % PAGECACHE_PAGE);
+        uint32_t take = PAGECACHE_PAGE - in < n - done ? PAGECACHE_PAGE - in : n - done;
+        rc = hand_a_piece(c, f, off + done, done, take, to);
+        if (rc == KERR_AGAIN && ++again < 64u) {
+            continue;
+        }
+        if (rc != KERR_OK) {
+            return done != 0 && rc != KERR_AGAIN ? (int32_t)done : rc;
+        }
+        done += take;
+    }
+    return (int32_t)done;
+}
+
 int32_t pagecache_write(struct pagecache *c, struct pagecache_file *f, uint64_t off, const uint8_t *buf,
                         uint32_t n) {
     uint32_t done = 0;

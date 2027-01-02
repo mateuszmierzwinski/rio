@@ -934,9 +934,133 @@ static int reopened_descriptor(struct trapframe *tf, uint32_t flags) {
     return memfd_reopen(fd_get((int)n), flags);
 }
 
+static int64_t open_the_long_way(struct trapframe *tf);
+static int resolve_path(char *path);
+
+/* ── plain opens for reading, kept ──────────────────────────────────────────
+ *
+ * An open for reading of an absolute path cost 43 us of the kernel's own work, nearly all of it finding out
+ * again what the last open of the same path found: where the path leads (resolved twice, 11 us), that it is
+ * no device, no /proc file and no directory, and whose the file is (two more walks). What such an open found
+ * is kept, by the path as the program wrote it: where it led and the file's owner and mode. The next one
+ * checks the caller's right against those and makes the descriptor.
+ *
+ * Kept only for a regular file on this kernel's XFS, reached through no link of /proc's or of another
+ * filesystem, and it stands only while nothing has changed on any filesystem since before it was looked for
+ * (kernel/fschange.h). **The path is read from the program once**, for the resolving and the keeping both
+ * (`sys_openat`): read twice, a program could have one file kept under another's name for everybody. Under
+ * the kernel lock, as every open. */
+#define OPENS_KEPT 1024u
+#define OPEN_KEPT_PATH 96u
+
+struct open_kept {
+    uint64_t as_of;
+    uint32_t uid, gid, mode, len;
+    char raw[OPEN_KEPT_PATH];
+    char led_to[OPEN_KEPT_PATH];
+};
+
+static struct open_kept opens_kept[OPENS_KEPT];
+static uint64_t opens_from_memory;
+static bool opens_not_kept;
+
+void syscall_keep_opens(bool on) {
+    opens_not_kept = !on;
+}
+
+uint64_t syscall_opens_from_memory(void) {
+    return opens_from_memory;
+}
+
+static struct open_kept *open_slot(const char *raw, uint32_t *len) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    uint32_t n = 0;
+    for (; raw[n] != '\0'; n++) {
+        h = (h ^ (uint8_t)raw[n]) * 0x100000001b3ull;
+    }
+    *len = n;
+    return &opens_kept[(h ^ (h >> 31)) % OPENS_KEPT];
+}
+
+/* Whether the flags are a plain open for reading: nothing made, cut, refused or promised. */
+static bool opens_plainly(uint32_t flags) {
+    return (flags & ~(O_CLOEXEC | O_NONBLOCK | 0x8000u /* O_LARGEFILE */)) == O_RDONLY;
+}
+
+/* The open of `raw` from what the last one found: a descriptor, an error, or KERR_AGAIN when memory does
+ * not say. */
+static int open_from_memory(const char *raw, uint32_t flags) {
+    uint32_t len = 0;
+    const struct open_kept *e = open_slot(raw, &len);
+    int fd;
+    if (opens_not_kept || e->len != len || e->as_of != fschange_now() || __builtin_memcmp(e->raw, raw, len) != 0) {
+        return KERR_AGAIN;
+    }
+    fd = fdobjects_open_known_file(e->led_to, flags, e->uid, e->gid, e->mode);
+    if (fd >= 0) {
+        file_set_path(fd_get(fd), e->led_to);
+        opens_from_memory++;
+    }
+    return fd;
+}
+
+/* What a plain open of `raw` found, kept when it may be (above). */
+static void keep_the_open(const char *raw, const char *led_to, uint64_t as_of, uint64_t links_before) {
+    uint32_t len = 0, to = 0, uid = 0, gid = 0, mode = 0;
+    struct open_kept *e = open_slot(raw, &len);
+    while (led_to[to] != '\0') {
+        to++;
+    }
+    if (opens_not_kept || to >= OPEN_KEPT_PATH || links_before != syscall_links_of_elsewhere() || as_of != fschange_now() ||
+        !xfsmount_is_of_the_disk(raw) || !xfsmount_is_of_the_disk(led_to) ||
+        xfsmount_stat(led_to, &uid, &gid, &mode) != KERR_OK || (mode & 0170000u) != 0100000u) {
+        return;
+    }
+    *e = (struct open_kept){.as_of = as_of, .uid = uid, .gid = gid, .mode = mode, .len = len};
+    __builtin_memcpy(e->raw, raw, len + 1u);
+    __builtin_memcpy(e->led_to, led_to, to + 1u);
+}
+
+/* A plain open for reading of the absolute path `raw`, which was read from the program once: from memory,
+ * or the long way from this very text and then kept. KERR_AGAIN for a /proc/<pid>/fd/<n>, which
+ * `reopened_descriptor` must judge. */
+static int open_plain(const char *raw, uint32_t flags, char *path) {
+    uint64_t as_of = fschange_now(), links_before = syscall_links_of_elsewhere();
+    uint32_t pid = 0, n = 0;
+    int rc = open_from_memory(raw, flags);
+    if (rc != KERR_AGAIN) {
+        return rc;
+    }
+    __builtin_memcpy(path, raw, OPEN_KEPT_PATH);
+    rc = resolve_path(path);
+    if (rc == KERR_OK && procfs_fd_number(path, &pid, &n)) {
+        return KERR_AGAIN;
+    }
+    rc = rc != KERR_OK ? rc : syscall_follow_last_link(path, OPEN_MAX_PATH);
+    rc = rc != KERR_OK ? rc : fdobjects_open_path_mode(path, flags, 0);
+    if (rc >= 0) {
+        file_set_path(fd_get(rc), path);
+        keep_the_open(raw, path, as_of, links_before);
+    }
+    return rc;
+}
+
 /* An O_PATH descriptor names a place: opened as for reading, and then no
  * call reads through it (`takes`, sys_io.c). */
 static int64_t sys_openat(struct trapframe *tf) {
+    char raw[OPEN_KEPT_PATH];
+    if (opens_plainly((uint32_t)sysarg(tf, 2)) && uspace_copy_in_string(raw, sysarg(tf, 1), sizeof raw) == KERR_OK &&
+        raw[0] == '/') {
+        char led_to[OPEN_MAX_PATH];
+        int fd = KCOST(KCOST_OPENAT_PLAIN, open_plain(raw, (uint32_t)sysarg(tf, 2), led_to));
+        if (fd != KERR_AGAIN) {
+            return fd;
+        }
+    }
+    return open_the_long_way(tf);
+}
+
+static int64_t open_the_long_way(struct trapframe *tf) {
     char path[OPEN_MAX_PATH];
     uint32_t flags = (uint32_t)sysarg(tf, 2);
     uint32_t keep = (flags & O_PATH) != 0 ? O_CLOEXEC
@@ -1052,11 +1176,22 @@ static int join_onto(const char *cwd, char *path) {
 
 /* any_readlink reads a link wherever it lives: /proc's generated links
  * (/proc/self/exe) first, then the filesystem. */
+/* Links answered by something that is not this kernel's XFS: /proc's (whose answers are the asker's own:
+ * `/proc/self`, a working directory, a descriptor) and another filesystem's (which may change with no word
+ * here). Whoever keeps what a path led to (kernel/statcache.h, the opens kept below) keeps nothing that was
+ * reached while this moved. */
+static uint64_t links_of_elsewhere;
+
+uint64_t syscall_links_of_elsewhere(void) {
+    return links_of_elsewhere;
+}
+
 static int any_readlink(const char *path, char *buf, uint32_t max, uint32_t *got) {
-    if (procfs_is_link(path)) {
-        return procfs_readlink(path, buf, max, got);
+    int rc = procfs_is_link(path) ? procfs_readlink(path, buf, max, got) : xfsmount_readlink(path, buf, max, got);
+    if (rc == KERR_OK && !xfsmount_is_of_the_disk(path)) {
+        links_of_elsewhere++;
     }
-    return xfsmount_readlink(path, buf, max, got);
+    return rc;
 }
 
 static int kernel_readlink(void *self, const char *path, char *buf, uint32_t max,

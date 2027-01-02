@@ -162,14 +162,35 @@ static void do_truncate(uint64_t ino, uint64_t size) {
     truth[ino].size = size;
 }
 
-/* Whether a read of [off, off + n) gives what programs should see. */
+/* A taker that, every other time it is made ready, has the cache give a page up: what the kernel's does
+ * when the program's own pages need memory. */
+static uint32_t takers_made_ready;
+static bool takers_give_pages_up; /* only where no test counts the reads from the disk */
+
+static int taker_ready(void *self, uint32_t done, uint32_t n) {
+    (void)self, (void)done, (void)n;
+    if (takers_give_pages_up && ++takers_made_ready % 2u == 0) {
+        (void)pagecache_shrink(&cache, 4u);
+    }
+    return KERR_OK;
+}
+
+static void taker_takes(void *self, uint32_t done, const uint8_t *bytes, uint32_t n) {
+    memcpy((uint8_t *)self + done, bytes, n);
+}
+
+/* Whether a read of [off, off + n) gives what programs should see, through a buffer and straight from the
+ * pages both. */
 static bool reads_right(uint64_t ino, uint64_t off, uint32_t n) {
-    static uint8_t buf[FILE_MAX];
+    static uint8_t buf[FILE_MAX], straight[FILE_MAX];
+    const struct pagecache_taker taker = {taker_ready, taker_takes, straight};
     uint64_t size = 0;
     uint32_t want = off >= truth[ino].size ? 0u : (truth[ino].size - off < n ? (uint32_t)(truth[ino].size - off) : n);
     int32_t got = pagecache_read(&cache, file(ino), off, buf, n);
+    int32_t taken = pagecache_read_to(&cache, file(ino), off, n, &taker);
     return pagecache_size(&cache, file(ino), &size) == KERR_OK && size == truth[ino].size &&
-           got == (int32_t)want && memcmp(buf, truth[ino].bytes + off, want) == 0;
+           got == (int32_t)want && memcmp(buf, truth[ino].bytes + off, want) == 0 && taken == (int32_t)want &&
+           memcmp(straight, truth[ino].bytes + off, want) == 0;
 }
 
 static bool disk_is_the_truth(uint64_t ino) {
@@ -309,6 +330,7 @@ static void one_random_step(void) {
 }
 
 static void test_a_long_random_run_agrees_with_the_model(void) {
+    takers_give_pages_up = true;
     start();
     srand(20261224);
     for (uint32_t i = 0; i < 40000u; i++) {

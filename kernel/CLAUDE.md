@@ -967,6 +967,26 @@ python3 test/hil/board.py "console=sbi minikern.halt=poweroff minikern.dontneed"
   At the end: hibernated to power-off with a window open, switched on by the relay, and the Go gate's forty
   checks pass on the restored system. Seen once and not explained: displayd composing on a processor after a
   restore. **Whatever is added to the machine is tried through a hibernation too**, or the next one finds it.
+- **What a path led to is kept, and one count forgets it all** (2027-01-01, the file-operations goal;
+  `kernel/fschange.h`, `kernel/statcache.h`, "plain opens for reading, kept" in `syscall.c`,
+  `docs/kernel/cost-of-services.md`). A `newfstatat` of an absolute path asked before is answered on the short
+  way of `fastcall.h` with no kernel lock (2.5 us; Linux 3.0), and a plain `open` for reading finds its file
+  from what the last one found (an open and close 16 us, was 70). Both keep by **the path as the program wrote
+  it**, read from the program once for the resolving and the keeping both.
+  - **Whatever changes what a path, an inode or a mount answers calls `fschange_note()` first.** Today: every
+    exclusive hold of a volume (`enter_volume_for`), the page cache's write, truncation and msync, `mount`,
+    `umount`. A kept answer stands only while the count is what it was before the answer was looked for.
+  - **Nothing reached through /proc, or through a link of /proc's or of another filesystem, is kept**
+    (`syscall_links_of_elsewhere`, `xfsmount_is_of_the_disk`): `/proc/self/...` leads each process somewhere
+    else, and another filesystem changes without a word here. (The first `stat` cache, pushed an hour before,
+    kept such paths: found while the opens were designed, before anything used it.)
+  - `minikern.nostatcache`, `minikern.noopenskept` are the controls; counts in `/proc/trapcost`;
+    `tests/userland/keptpaths/run_on_board.sh` is the test (renames, removals, links retargeted, links into
+    /proc, appends).
+  - **A file read is copied once**, from the cache's page into the program's (`pagecache_read_to`: the cache
+    looks at its page again after the program's pages were made ready, since that may give a clean page up).
+  - `/proc/primcost` runs the small things every trap does 20,000 times each and says their cycles;
+    `kbench ... door` is a call answered without the lock (0.95 us; a call through the lock 3.4; Linux 0.22).
 - **`flock`** (2027-01-01; `core/filelock.h` the table, `kernel/flock.c`, `tests/userland/flock`, Linux the
   reference). Whole-file advisory locks of an **open file description** (shared by `dup` and `fork`, gone when
   the description goes: `file_put`, not the first `close`), many shared or one exclusive, a holder's second ask

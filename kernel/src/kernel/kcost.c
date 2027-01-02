@@ -15,6 +15,8 @@ static const char *const kcost_name[KCOST_COUNT] = {
     "log.seal", "write_leaf.xfs", "log.store", "txn.seal", "txn.log", "txn.let_go", "checkpoint.log",
     "txn.operation", "other_steps", "file_write_steps", "unlinkat.path", "unlinkat.kind", "unlinkat.permission",
     "unlink.writers_of", "openat.reopened_descriptor", "openat.path", "openat.open_path_mode", "openat.after",
+    "openat.plain", "close",
+    "pread", "pread.pages", "pread.ready", "pread.cache", "pread.out",
     "stat.path", "stat.identity", "stat.procfs_has", "stat.whole", "stat.number", "stat.put"};
 
 uint32_t kcost_file(char *out, uint32_t room) {

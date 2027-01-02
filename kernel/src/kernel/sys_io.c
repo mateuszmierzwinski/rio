@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "kernel/kcost.h"
 #include "arch/riscv/timer.h"
 #include "core/errno.h"
 #include "kernel/fdobjects.h"
@@ -206,7 +207,7 @@ static int64_t sys_write(struct trapframe *tf) {
  * descriptor's own offset alone — how SQLite reads and writes every page of
  * a database. The buffer is checked by the copy that uses it. */
 static int64_t sys_pread64(struct trapframe *tf) {
-    return whole(tf, false, true);
+    return KCOST(KCOST_PREAD, whole(tf, false, true));
 }
 
 static int64_t sys_pwrite64(struct trapframe *tf) {
@@ -352,7 +353,7 @@ static int64_t sys_flock(struct trapframe *tf) {
 
 static int64_t sys_close(struct trapframe *tf) {
     flock_closing((int32_t)sysarg(tf, 0)); /* POSIX: any close drops the file's locks */
-    return fd_close((int32_t)sysarg(tf, 0));
+    return KCOST(KCOST_CLOSE, fd_close((int32_t)sysarg(tf, 0)));
 }
 
 static int64_t sys_dup(struct trapframe *tf) {
