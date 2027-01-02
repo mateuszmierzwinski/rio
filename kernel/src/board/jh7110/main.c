@@ -4276,6 +4276,17 @@ static uint32_t primcost_file(char *out, uint32_t room) {
     PRIMCOST("uspace_charge_user_time", uspace_charge_user_time(0));
     PRIMCOST("fd_done", fd_done());
     PRIMCOST("sched_arm_timer", sched_arm_timer());
+    {
+        static uint8_t pages[16u * 4096u], page[4096u];
+        PRIMCOST("memcpy_4k_in_the_first_cache", (pages[i % 4096u] = (uint8_t)i, (void)__builtin_memcpy(page, pages, 4096u), sink += page[i % 4096u]));
+        PRIMCOST("memcpy_4k_of_16_pages_in_turn",
+                 (pages[i] = (uint8_t)i, (void)__builtin_memcpy(page, pages + (i % 16u) * 4096u, 4096u), sink += page[i % 4096u]));
+        PRIMCOST("memset_4k", ((void)__builtin_memset(page, (int)i, 4096u), sink += page[i % 4096u]));
+        PRIMCOST("user_copy_4k_of_16_pages_in_turn",
+                 (pages[i] = (uint8_t)i, uspace_copy_out_ready((virt_t)(uintptr_t)page, pages + (i % 16u) * 4096u, 4096u), sink += page[i % 4096u]));
+        PRIMCOST("user_copy_4k_not_aligned_alike",
+                 (pages[i] = (uint8_t)i, uspace_copy_out_ready((virt_t)(uintptr_t)page, pages + (i % 15u) * 4096u + 3u, 4096u), sink += page[i % 4096u]));
+    }
     (void)sink;
     return at;
 }
@@ -4597,6 +4608,7 @@ static void bring_up_proc(void) {
     (void)procfs_add("/proc/filepages", filepages_report);
     (void)procfs_add("/proc/klockphases", klock_phases_file);
     (void)procfs_add("/proc/syscalls", syscall_times_file);
+    (void)procfs_add_writer("/proc/syscalls", syscall_times_write);
     (void)procfs_add("/proc/spacecalls", syscall_space_file);
     (void)procfs_add("/proc/slowopens", slowopen_file);
     (void)procfs_add_writer("/proc/slowopens", slowopens_reset);
@@ -4615,6 +4627,7 @@ static void bring_up_proc(void) {
     procfiles_install();
     /* `minikern.cpuwhy`: where the processors' time goes, every 10 s. */
     if (cmdline_has(boot_cmdline, "minikern.cpuwhy")) {
+        (void)syscall_times_write("1", 1u); /* it prints the calls' times */
         cpuwhy_install(cpufreq_jh7110_current_khz);
     }
 }

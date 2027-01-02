@@ -288,6 +288,8 @@ const char *syscall_name(uint64_t nr);
  * total_us max_us" — time from entry to return, sleeps included (4 KiB is
  * all a /proc file holds, hence the short form). */
 uint32_t syscall_times_file(char *out, uint32_t room);
+/* `/proc/syscalls` written: "1" times every call from now on, "0" stops (they are always counted). */
+int32_t syscall_times_write(const char *text, uint32_t n);
 
 /* /proc/spacecalls: what the last address-space calls asked for, counted by process, call and length
  * (core/spacelog.h): a program that maps the same lengths every frame shows as the largest counts. */

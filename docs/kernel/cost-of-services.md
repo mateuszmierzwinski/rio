@@ -314,6 +314,21 @@ The distance to Linux now: create 150 us against 80, replace 255 against 141. Wh
 as last timed: the two inode-tree updates 30 us, the descriptor layer around them about 60 (lookups by path
 that the operation's own lookup has already answered), the three calls' way in and out 5, the rest XFS's.
 
+**The instruments were on the scales (2027-01-02, 03:45): create 129 us, replace 223.** `/proc/kcost`'s
+stretches read the clock twice each since the evening, on every system call and a dozen times in a create;
+`/proc/syscalls` timed every call. Both are off until asked for now (`echo 1 > /proc/kcost`,
+`echo 1 > /proc/syscalls`; the calls are still counted). Measured from one boot to the next the same kernel
+gives 128 or 146 us for a create: compare within a boot, or over several.
+
+With it: a copy between the kernel and a program whose buffer is not aligned like the kernel's page moves
+words too (`copy_across_words` in uspace.c; it went a byte at a time, 12,000 cycles for a page where the
+aligned copy is 2,500), and `tests/userland/copyalign` reads, writes and pipes at every alignment of the
+buffer and 22 lengths. That test found a read of no bytes from an empty pipe sleeping until somebody wrote:
+it returns 0 now, as on Linux.
+
+Where a page read's 6 us are: the copy itself 2.5 (the kernel's own `memcpy` of a page from sixteen in turn
+is 1.4 us: the second-level cache, not the loop), the rest of the call 1.2, and 2.3 getting in and out.
+
 What a transaction still is: the operation 26 us, **each block's whole checksum 49 us**, the compare and the
 record 36, the record's pack, checksum and store 23, the blocks let go and kept 12. Next: the blocks'
 checksums made when a block is written in place and not at each transaction; then what an `open` and an

@@ -52,10 +52,12 @@ uint32_t kcost_file(char *out, uint32_t room) {
     return at;
 }
 
+uint8_t kcost_on;
+
 int32_t kcost_write(const char *text, uint32_t n) {
-    (void)text;
     for (uint32_t i = 0; i < KCOST_COUNT; i++) {
         kcost_cycles[i] = kcost_times[i] = 0;
     }
+    kcost_on = n >= 2u && text[0] == 'o' && text[1] == 'f' ? 0u : 1u; /* "off" stops; anything else counts from zero */
     return (int32_t)n;
 }

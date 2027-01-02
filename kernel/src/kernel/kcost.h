@@ -79,13 +79,18 @@ extern uint64_t kcost_cycles[KCOST_COUNT], kcost_times[KCOST_COUNT];
  * averages could not be trusted. 40 cycles a reading. The figures are nanoseconds. */
 uint64_t timer_ns(void);
 
+/* **Off until asked for** (2027-01-02): two clock readings a stretch were 80 cycles on every system call
+ * (the files a call used given back) and 240 on a page read. `echo 1 > /proc/kcost` counts from zero,
+ * `echo off` stops; off, a stretch is one load and a branch. */
+extern uint8_t kcost_on;
+
 static inline uint64_t kcost_now(void) {
-    return timer_ns();
+    return kcost_on ? timer_ns() : 0u;
 }
 
 /* A stretch of two seconds or more is a wait, not work: left out. */
 static inline void kcost_add(uint32_t which, uint64_t cycles) {
-    if (cycles < (1ull << 31)) {
+    if (kcost_on && cycles < (1ull << 31)) {
         kcost_cycles[which] += cycles;
         kcost_times[which]++;
     }

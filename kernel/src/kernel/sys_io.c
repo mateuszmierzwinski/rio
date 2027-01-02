@@ -189,8 +189,9 @@ static int64_t whole(struct trapframe *tf, bool writing, bool placed) {
                          placed ? sysarg(tf, 3) : 0};
     uint32_t n = clamped(sysarg(tf, 2));
     int rc = transfer_refused(&t);
-    if (rc != KERR_OK || (writing && n == 0)) {
-        return rc;
+    if (rc != KERR_OK || n == 0) {
+        return rc; /* nothing asked for: nothing moved, and nothing waited for (a read of no bytes from an empty
+                    * pipe slept until somebody wrote: tests/userland/copyalign, 2027-01-02) */
     }
     return move_piece(&t, sysarg(tf, 1), n, true);
 }

@@ -2762,6 +2762,16 @@ static inline uint64_t call_cycles_now(void) {
     return c;
 }
 
+/* **The calls are counted always and timed when asked** (2027-01-02): two clock readings and two of the
+ * cycle counter were 110 cycles of every call's 2,300. `echo 1 > /proc/syscalls` times them from then on
+ * (`echo 0` stops); `minikern.cpuwhy` switches it on, since it prints them. */
+static bool timing_calls;
+
+int32_t syscall_times_write(const char *text, uint32_t n) {
+    timing_calls = n != 0u && text[0] != '0';
+    return (int32_t)n;
+}
+
 static void count_the_cycles(uint64_t nr, uint32_t hart, uint64_t since) {
     uint64_t took = call_cycles_now() - since;
     nr = nr < SYSCALL_COUNTED ? nr : 0u;
@@ -2811,10 +2821,12 @@ bool syscall_dispatch(struct trapframe *tf) {
                                   .fd = (tf->x[13] & MAP_ANONYMOUS) != 0 ? -1 : (int32_t)tf->x[14]};
     bool mine;
     uint32_t hart = smp_hart_index();
-    uint64_t since = call_cycles_now();
+    uint64_t since = timing_calls ? call_cycles_now() : 0u;
     trap_cost_point(5);
     mine = run_call(tf);
-    count_the_cycles(nr, hart, since);
+    if (timing_calls) {
+        count_the_cycles(nr, hart, since);
+    }
     trap_cost_point(12);
     if (spacelog_keeps(nr)) {
         note_space_call(&call, tf);
@@ -2822,13 +2834,16 @@ bool syscall_dispatch(struct trapframe *tf) {
     trap_cost_point(13);
     KCOST_VOID(KCOST_FILES_DONE, fd_done());
     trap_cost_point(14);
-    time_the_call(nr, timer_ns() - from);
+    if (timing_calls) {
+        time_the_call(nr, timer_ns() - from);
+    }
     trap_cost_point(15);
     return mine;
 }
 
 uint32_t syscall_times_file(char *out, uint32_t room) {
-    uint32_t at = (uint32_t)kfmt_snprintf(out, room, "# call count total_us max_us cycles_each_on_one_hart\n");
+    uint32_t at = (uint32_t)kfmt_snprintf(out, room, "# call count total_us max_us cycles_each_on_one_hart%s\n",
+                                          timing_calls ? "" : " (times off: echo 1 > /proc/syscalls)");
     for (uint32_t nr = 0; nr < SYSCALL_COUNTED && at < room; nr++) {
         if (calls_by_nr[nr] == 0u) {
             continue;

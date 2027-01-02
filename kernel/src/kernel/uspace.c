@@ -2919,9 +2919,39 @@ bool uspace_can_write(virt_t at, uint32_t n) {
  * program's memory is another party's. */
 typedef uint64_t __attribute__((may_alias)) user_word_t;
 
+/* **Two ends that are not aligned alike** (2027-01-02), as `memcpy` has it in lib/kmem.c: the destination
+ * brought to a word's boundary, then each of its words put together from the two aligned source words it
+ * lies across. A program's buffer is wherever its stack or its allocator put it: a `char buf[4096]` on a
+ * stack was read into a byte at a time, 3,900 cycles where the aligned copy is 1,100 to 2,000, and that was
+ * most of what a page read cost. An aligned source word is read whole though only part of it is wanted: it
+ * holds a byte of the source, so it is on a page the source is on. How many bytes were copied. */
+static uint32_t copy_across_words(volatile uint8_t *to, const volatile uint8_t *from, uint32_t n) {
+    const volatile user_word_t *in;
+    uint64_t low, high;
+    uint32_t i = 0, shift;
+    for (; i < n && ((uintptr_t)(to + i) & 7u) != 0; i++) {
+        to[i] = from[i];
+    }
+    shift = (uint32_t)((uintptr_t)(from + i) & 7u) * 8u;
+    if (shift == 0u || n - i < 16u) {
+        return i;
+    }
+    in = (const volatile user_word_t *)(const void *)(from + i - shift / 8u);
+    low = *in++;
+    for (; n - i >= 16u; i += 8u) { /* sixteen bytes of room: the second word read lies inside the source */
+        high = *in++;
+        *(volatile user_word_t *)(void *)(to + i) = (low >> shift) | (high << (64u - shift));
+        low = high;
+    }
+    return i;
+}
+
 static void copy_between(volatile uint8_t *to, const volatile uint8_t *from, uint32_t n) {
     uint32_t i = 0;
-    if ((((uintptr_t)to ^ (uintptr_t)from) & 7u) == 0) {
+    if ((((uintptr_t)to ^ (uintptr_t)from) & 7u) != 0 && n >= 32u) {
+        i = copy_across_words(to, from, n);
+    }
+    if ((((uintptr_t)(to + i) ^ (uintptr_t)(from + i)) & 7u) == 0) {
         for (; i < n && ((uintptr_t)(to + i) & 7u) != 0; i++) {
             to[i] = from[i];
         }
