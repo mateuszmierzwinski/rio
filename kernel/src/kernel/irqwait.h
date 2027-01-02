@@ -120,6 +120,7 @@ uint64_t irqwait_polled_count(void);
 struct irqwait_device {
     volatile bool busy;
     uint64_t waited; /* how many takes found it busy: contention, counted */
+    uint32_t sleepers; /* takes inside their wait now: a give wakes only when there is one */
 };
 
 /* Who counts holds: the scheduler's `sched_hold`, so a thread its process's

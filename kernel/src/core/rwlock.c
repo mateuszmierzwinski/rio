@@ -27,8 +27,10 @@ static void unexpect(struct rwlock *l) {
     }
 }
 
+/* Only when somebody waits (2027-01-02): every lookup takes and gives the volume's lock, and each give
+ * went into the scheduler to wake nobody. A waiter counts itself before its last look at the lock. */
 static void wake_everybody(struct rwlock *l) {
-    if (l->sleep.wake_all != NULL) {
+    if (l->sleep.wake_all != NULL && __atomic_load_n(&l->sleepers, __ATOMIC_ACQUIRE) != 0u) {
         l->sleep.wake_all(l->sleep.self, l);
     }
 }
@@ -51,13 +53,17 @@ void rwlock_take_shared(struct rwlock *l) {
     if (reader_must_wait(l)) {
         l->shared_waits++;
     }
-    while (reader_must_wait(l)) {
-        expect(l);
-        if (!reader_must_wait(l)) {
-            unexpect(l);
-            break;
+    if (reader_must_wait(l)) {
+        (void)__atomic_add_fetch(&l->sleepers, 1u, __ATOMIC_ACQ_REL); /* before the look that decides a wait */
+        while (reader_must_wait(l)) {
+            expect(l);
+            if (!reader_must_wait(l)) {
+                unexpect(l);
+                break;
+            }
+            wait_once(l, &waits);
         }
-        wait_once(l, &waits);
+        (void)__atomic_sub_fetch(&l->sleepers, 1u, __ATOMIC_ACQ_REL);
     }
     l->readers++;
     note_held(l, 1);
@@ -77,13 +83,17 @@ void rwlock_take_exclusive(struct rwlock *l) {
     uint32_t waits = 0;
     note_held(l, 1); /* a waiting writer holds readers back already */
     l->writers_waiting++;
-    while (l->writer || l->readers != 0u) {
-        expect(l);
-        if (!l->writer && l->readers == 0u) {
-            unexpect(l);
-            break;
+    if (waited) {
+        (void)__atomic_add_fetch(&l->sleepers, 1u, __ATOMIC_ACQ_REL);
+        while (l->writer || l->readers != 0u) {
+            expect(l);
+            if (!l->writer && l->readers == 0u) {
+                unexpect(l);
+                break;
+            }
+            wait_once(l, &waits);
         }
-        wait_once(l, &waits);
+        (void)__atomic_sub_fetch(&l->sleepers, 1u, __ATOMIC_ACQ_REL);
     }
     l->writers_waiting--;
     l->writer = true;

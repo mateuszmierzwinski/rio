@@ -342,6 +342,14 @@ contents summed: none wrong.
 Also in this commit: on this kernel's XFS, `unlink` and `rmdir` no longer look the path up first to ask
 what kind of thing it is; the removal says EISDIR or ENOTDIR itself.
 
+**A lock given back woke nobody, through the scheduler, forty times a file (2027-01-02, 05:00): create 115
+us, replace 207.** Every block the cache hands out is a take and a give of its device's lock
+(`irqwait_device_give`), and every lookup a take and a give of the volume's (`rwlock_give_*`); each give
+called the scheduler to wake whoever slept on the lock, which is an entry under the scheduler's lock and a
+search of its sleepers, for nobody. (Noted on 2027-01-01 as "94% find nobody" and left.) A taker that has to
+wait now counts itself before its last look at the lock, and a give wakes only when the count is not zero.
+Four programs replacing files at once finish with the same results as before.
+
 What a transaction still is: the operation 26 us, **each block's whole checksum 49 us**, the compare and the
 record 36, the record's pack, checksum and store 23, the blocks let go and kept 12. Next: the blocks'
 checksums made when a block is written in place and not at each transaction; then what an `open` and an

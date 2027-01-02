@@ -37,6 +37,7 @@ struct rwlock {
     uint64_t shared_waits;             /* takes that had to wait: contention, counted */
     uint64_t exclusive_waits;
     uint64_t owner; /* the exclusive holder's `who`, while `writer` */
+    uint32_t sleepers; /* takes inside their wait now: a give wakes only when there is one */
     struct sleep_port sleep;
 };
 

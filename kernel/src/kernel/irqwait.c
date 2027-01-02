@@ -249,21 +249,27 @@ static void watch_with_lock_released(const struct irqwait_device *d, uint64_t de
 void irqwait_device_take(struct irqwait_device *d) {
     if (d->busy) {
         d->waited++;
-    }
-    while (d->busy) {
-        uint64_t deadline = timer_ns() + DEVICE_RECHECK_NS;
-        if (sleeper_wait == NULL || sleeper_wait(d, deadline) == KERR_INVAL) {
-            watch_with_lock_released(d, deadline);
+        (void)__atomic_add_fetch(&d->sleepers, 1u, __ATOMIC_ACQ_REL); /* before the look that decides the wait */
+        while (d->busy) {
+            uint64_t deadline = timer_ns() + DEVICE_RECHECK_NS;
+            if (sleeper_wait == NULL || sleeper_wait(d, deadline) == KERR_INVAL) {
+                watch_with_lock_released(d, deadline);
+            }
         }
+        (void)__atomic_sub_fetch(&d->sleepers, 1u, __ATOMIC_ACQ_REL);
     }
     d->busy = true;
     count_hold(1);
 }
 
+/* **A give wakes only when somebody waits** (2027-01-02): every block the cache hands out is a take and a
+ * give of its device lock, some forty for a file made, and each give went into the scheduler to wake
+ * nobody (the search of its sleepers under its lock). A waiter says it waits before it looks at `busy`
+ * for the last time, so a give that clears `busy` after that sees it. */
 void irqwait_device_give(struct irqwait_device *d) {
     d->busy = false;
     count_hold(-1);
-    if (sleeper_wake != NULL) {
+    if (sleeper_wake != NULL && __atomic_load_n(&d->sleepers, __ATOMIC_ACQUIRE) != 0u) {
         (void)sleeper_wake(d, 1);
     }
 }
